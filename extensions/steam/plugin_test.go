@@ -43,7 +43,7 @@ func TestManifestAndTranslations(t *testing.T) {
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	const release = "0.3.15"
+	const release = "0.3.16"
 	if m.Version != release || version != release {
 		t.Fatalf("manifest version = %q, runtime version = %q, want %q", m.Version, version, release)
 	}
@@ -1221,6 +1221,8 @@ func TestViewsOmitPlayIcon(t *testing.T) {
 			t.Fatalf("locale %s overview section[0] icon = %q, want empty", locale, v.Sections[0].Icon)
 		}
 		assertNoPlayIconInView(t, "configured-overview-"+locale, &v)
+		storage := act(t, h, nav, v, storageAction, nil)
+		assertNoPlayIconInView(t, "storage-view-"+locale, &storage)
 	}
 
 	// Public no-key overview (SteamID64 without Web API key).
