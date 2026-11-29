@@ -52,18 +52,12 @@ type snapshot struct {
 
 func (d *steamData) snapshot(ctx context.Context, storeLanguage string, refresh, includeLibrary bool) snapshot {
 	var s snapshot
-	var reads sync.WaitGroup
-	var profile reading[player]
-	if d.session != nil {
-		// The QR session pins the SteamID, so these reads can start before the profile returns.
-		reads.Go(func() { s.player = d.account(ctx, presenceTTL, refresh) })
-	} else {
-		profile = d.account(ctx, presenceTTL, refresh)
-		s.player = profile
-		if _, issue := d.readID(profile); issue != "" {
-			return s
-		}
+	profile := d.account(ctx, presenceTTL, refresh)
+	s.player = profile
+	if _, issue := d.wishlistID(profile); issue != "" {
+		return s
 	}
+	var reads sync.WaitGroup
 	reads.Go(func() { s.recent = d.recentGames(ctx, profile, refresh) })
 	reads.Go(func() { s.wishlist, s.wishCountry = d.wishlistWithCountry(ctx, profile, storeLanguage, refresh) })
 	if includeLibrary {
@@ -83,9 +77,6 @@ func (a *app) viewText(r *ext.UIRequest) *text {
 func (a *app) viewQuery(value string) string {
 	if a.client.key != "" {
 		value = strings.ReplaceAll(value, a.client.key, "")
-	}
-	if a.qr != nil {
-		value = a.qr.redact(value)
 	}
 	return cleanText(value, maxQueryRunes)
 }
@@ -191,40 +182,36 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 }
 
 func (a *app) page(ctx context.Context, t *text, st pageState, refresh bool) *wire.View {
-	d, ctx, cancel := a.readContext(ctx)
+	ctx, cancel := context.WithTimeout(ctx, readBudget)
 	defer cancel()
-	return a.accountPage(ctx, d, t, st, refresh)
+	return a.accountPage(ctx, a.steamData, t, st, refresh)
 }
 
 func (a *app) accountPage(ctx context.Context, d *steamData, t *text, st pageState, refresh bool) *wire.View {
-	if d.config.AuthMode == modeQR && d.setup != "" {
+	if d.setup != "" {
 		return unavailablePage(t, d.setup)
 	}
-	var view *wire.View
 	st.BacklogAccount, st.TargetAccount = "", ""
 	switch {
 	case st.Recap != "":
-		view = a.recapPage(ctx, d, t, st, refresh)
+		return a.recapPage(ctx, d, t, st, refresh)
 	case st.News:
-		view = a.gameNewsPage(ctx, d, t, st)
+		return a.gameNewsPage(ctx, d, t, st)
 	case st.AppID != 0 && st.From == wishSection:
-		view = a.wishlistDetail(ctx, d, t, st)
+		return a.wishlistDetail(ctx, d, t, st)
 	case st.AppID != 0:
-		view = a.gameDetail(ctx, d, t, st)
-	case d.config.FriendsRadarEnabled && d.setup == "":
+		return a.gameDetail(ctx, d, t, st)
+	case d.config.FriendsRadarEnabled && d.hasKey():
 		var friends wire.Section
 		var reads sync.WaitGroup
 		reads.Go(func() { friends = d.friendsSection(ctx, t) })
-		view = a.overview(ctx, d, t, st, refresh)
+		view := a.overview(ctx, d, t, st, refresh)
 		reads.Wait()
 		view.Sections = append(view.Sections, friends)
+		return view
 	default:
-		view = a.overview(ctx, d, t, st, refresh)
+		return a.overview(ctx, d, t, st, refresh)
 	}
-	if issue := d.sessionIssue(); issue != "" {
-		return unavailablePage(t, issue)
-	}
-	return view
 }
 
 func unavailablePage(t *text, issue problem) *wire.View {
@@ -239,35 +226,47 @@ func (a *app) overview(ctx context.Context, d *steamData, t *text, st pageState,
 	}
 	view := &wire.View{Title: "Steam"}
 	profile := wire.Section{Title: t.overview, Icon: wire.NavIconPlay}
-	var playingApp uint32
-	if p := s.player.Data; p == nil {
-		if d.session == nil {
-			return unavailablePage(t, s.player.Issue)
+	p := s.player.Data
+	if p == nil && s.player.Issue != problemKeyRequired {
+		return unavailablePage(t, s.player.Issue)
+	}
+	var wishTargets map[uint32]WishlistTarget
+	if s.wishlist.Data != nil {
+		if steamID, issue := d.wishlistID(s.player); issue == "" {
+			wishTargets, _ = d.effectiveWishlistTargetsForView(steamID, s.wishCountry, s.wishlist.Data.Items)
 		}
-		profile.Items = []wire.Component{emptyWithIcon(t.message(s.player.Issue, false), wire.NavIconInfo)}
-	} else {
-		playingApp = p.PlayApp
-		name := p.Name
-		if name == "" {
-			name = t.status
+	}
+	wishlist := wishlistSection(t, s.wishlist, &st, wishTargets)
+	if p == nil {
+		profile.Items = []wire.Component{
+			emptyWithIcon(t.message(problemKeyRequired, false), wire.NavIconInfo), button(t.refresh, "refresh"),
 		}
-		header := wire.Component{
-			Type:     wire.ComponentHeader,
-			Title:    name,
-			Subtitle: t.presence(p),
-			Avatar:   playerAvatar(p, name),
-		}
-		if p.Playing != "" || p.PlayApp != 0 {
-			header.Badges = []wire.Badge{{Text: t.inGameBadge, Tone: wire.TonePositive}}
-		}
-		profile.Items = []wire.Component{header}
-		profile.Footer = t.message(s.player.Issue, s.player.Stale)
-		if d.session == nil && !p.Public {
-			profile.Footer = joinText(profile.Footer, t.message(problemPrivate, false))
-			profile.Items = append(profile.Items, button(t.refresh, "refresh"))
-			view.Sections = []wire.Section{profile}
-			return view
-		}
+		view.Sections = []wire.Section{profile, wishlist}
+		view.State = ext.EncodeState(st)
+		view.RefreshAfter = int(wishlistTTL.Seconds())
+		return view
+	}
+
+	name := p.Name
+	if name == "" {
+		name = t.status
+	}
+	header := wire.Component{
+		Type:     wire.ComponentHeader,
+		Title:    name,
+		Subtitle: t.presence(p),
+		Avatar:   playerAvatar(p, name),
+	}
+	if p.Playing != "" || p.PlayApp != 0 {
+		header.Badges = []wire.Badge{{Text: t.inGameBadge, Tone: wire.TonePositive}}
+	}
+	profile.Items = []wire.Component{header}
+	profile.Footer = t.message(s.player.Issue, s.player.Stale)
+	if !p.Public {
+		profile.Footer = joinText(profile.Footer, t.message(problemPrivate, false))
+		profile.Items = append(profile.Items, button(t.refresh, "refresh"))
+		view.Sections = []wire.Section{profile}
+		return view
 	}
 
 	profile.Items = append(profile.Items, wire.Component{Type: wire.ComponentStatGrid, Stats: []wire.Stat{
@@ -285,17 +284,11 @@ func (a *app) overview(ctx context.Context, d *steamData, t *text, st pageState,
 	if s.library.Data != nil {
 		entries, backlogIssue = a.backlogEntries(d, s.player)
 	}
-	var wishTargets map[uint32]WishlistTarget
-	if s.wishlist.Data != nil {
-		if steamID, issue := d.readID(s.player); issue == "" {
-			wishTargets, _ = d.effectiveWishlistTargetsForView(steamID, s.wishCountry, s.wishlist.Data.Items)
-		}
-	}
 	view.Sections = []wire.Section{
 		profile,
-		recentGallerySection(t, s.recent, &st, entries, playingApp),
+		recentGallerySection(t, s.recent, &st, entries, p.PlayApp),
 		gamesSection(t, librarySection, s.library, &st, entries),
-		wishlistSection(t, s.wishlist, &st, wishTargets),
+		wishlist,
 	}
 	if s.library.Data != nil {
 		view.Sections = append(view.Sections, backlogSection(t, s.library.Data, s.recent, entries, backlogIssue))
@@ -416,19 +409,25 @@ func addRecapGames(section *wire.Section, t *text, games []recapGame) {
 }
 
 func (a *app) card(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
-	d, ctx, cancel := a.readContext(ctx)
+	ctx, cancel := context.WithTimeout(ctx, readBudget)
 	defer cancel()
 	t := a.viewText(r)
-	s := d.snapshot(ctx, t.storeLanguage, false, false)
+	s := a.snapshot(ctx, t.storeLanguage, false, false)
 	if s.wishlist.Data != nil {
 		a.images.recordArtwork(s.wishlist.Data.Artwork)
 	}
-	if issue := d.sessionIssue(); issue != "" {
-		s = snapshot{player: reading[player]{Issue: issue}}
-	}
 	issue := s.player.Issue
-	if issue == "" && d.session == nil && s.player.Data != nil && !s.player.Data.Public {
+	if issue == "" && s.player.Data != nil && !s.player.Data.Public {
 		issue = problemPrivate
+	}
+	if issue == problemKeyRequired {
+		section := wire.Section{
+			Footer: t.message(issue, false),
+			Items: []wire.Component{{Type: wire.ComponentStatGrid, Stats: []wire.Stat{
+				{Label: t.discounted, Value: discountValue(t, s.wishlist), Detail: t.message(s.wishlist.Issue, s.wishlist.Stale)},
+			}}},
+		}
+		return &wire.View{Title: t.overview, Sections: []wire.Section{section}, RefreshAfter: int(wishlistTTL.Seconds())}, nil
 	}
 	identity := wire.Component{Type: wire.ComponentText, Text: t.presence(s.player.Data)}
 	if p := s.player.Data; p != nil {
@@ -617,10 +616,7 @@ func wishlistSection(t *text, r reading[wishList], st *pageState, targets map[ui
 
 func (a *app) gameDetail(ctx context.Context, d *steamData, t *text, st pageState) *wire.View {
 	view := &wire.View{Title: t.details, State: ext.EncodeState(st)}
-	var p reading[player]
-	if d.session == nil {
-		p = d.account(ctx, profileTTL, false)
-	}
+	p := d.account(ctx, profileTTL, false)
 	var games reading[gameList]
 	if st.From == recentSection {
 		games = d.recentGames(ctx, p, false)
@@ -661,7 +657,7 @@ func (a *app) gameDetail(ctx context.Context, d *steamData, t *text, st pageStat
 			button(t.back, "back"),
 		},
 	}
-	progress := d.achievements(ctx, p, game.AppID, t.storeLanguage)
+	progress := d.achievements(ctx, p, game.AppID)
 	achievement := wire.Section{Title: t.achievements, Icon: wire.NavIconStar}
 	if progress.Data != nil {
 		achievement.Footer = t.message(progress.Issue, progress.Stale)
@@ -776,14 +772,15 @@ func (a *app) backlogAction(ctx context.Context, r *ext.UIRequest, t *text, st p
 	if args.validate() != nil {
 		return nil, invalid(t.invalidAction)
 	}
-	d, ctx, cancel := a.readContext(ctx)
+	ctx, cancel := context.WithTimeout(ctx, readBudget)
 	defer cancel()
+	d := a.steamData
 	id, issue := d.backlogMarkID(ctx)
 	if issue == "" {
 		if id != st.BacklogAccount {
 			return nil, invalid(t.backlog.accountChanged)
 		}
-		_, issue = a.markBacklog(ctx, d, id, args)
+		_, issue = a.markBacklog(ctx, id, args)
 	}
 	if issue != "" {
 		return nil, &ext.Error{Code: string(issue), Message: t.message(issue, false)}

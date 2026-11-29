@@ -35,7 +35,7 @@ func TestManifestAndTranslations(t *testing.T) {
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	const release = "0.3.7"
+	const release = "0.3.8"
 	if m.Version != release || version != release {
 		t.Fatalf("manifest version = %q, runtime version = %q, want %q", m.Version, version, release)
 	}
@@ -63,21 +63,25 @@ func TestManifestAndTranslations(t *testing.T) {
 		card.ID != summaryID || card.Placement != wire.PlacementOverviewCard || card.Opens != page.ID {
 		t.Fatal("navigation and card declarations do not match")
 	}
-	if m.Auth == nil || m.Auth.Title == "" || len(m.Secrets) != 1 || m.Secrets[0].Name != keyName || m.Secrets[0].Required {
-		t.Fatal("the Hub must offer sign-in with an optional API key")
+	if m.Auth != nil || len(m.Secrets) != 1 || m.Secrets[0].Name != keyName || m.Secrets[0].Required {
+		t.Fatal("Steam must declare only the optional Web API key")
 	}
 	var cfg struct {
 		Required   []string                   `json:"required"`
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
-	var mode struct {
-		Type    string          `json:"type"`
-		Enum    []string        `json:"enum"`
-		Default json.RawMessage `json:"default"`
+	if json.Unmarshal(m.Configuration, &cfg) != nil || len(cfg.Required) != 0 {
+		t.Fatal("configuration must allow startup without account settings")
 	}
-	if json.Unmarshal(m.Configuration, &cfg) != nil || json.Unmarshal(cfg.Properties["auth_mode"], &mode) != nil ||
-		len(cfg.Required) != 0 || mode.Type != "string" || !slices.Equal(mode.Enum, []string{modeQR, modeWebAPIKey}) || mode.Default != nil {
-		t.Fatal("mode selection must preserve the runtime default and let both modes start")
+	if _, exists := cfg.Properties["auth_mode"]; exists {
+		t.Fatal("configuration still declares a login mode")
+	}
+	var playerID struct {
+		Type      string `json:"type"`
+		MaxLength int    `json:"maxLength"`
+	}
+	if json.Unmarshal(cfg.Properties["steam_id"], &playerID) != nil || playerID.Type != "string" || playerID.MaxLength != 128 {
+		t.Fatal("the Steam ID setting must accept profile URLs up to 128 characters")
 	}
 	var country struct {
 		Type    string          `json:"type"`
@@ -125,7 +129,10 @@ func TestManifestAndTranslations(t *testing.T) {
 			translation.UI[card.ID] == "" || translation.Groups[page.Group.ID] == "" {
 			t.Errorf("incomplete %s manifest translations", lang)
 		}
-		for _, key := range []string{"auth_mode", "steam_id", "country_code", "friends_radar_enabled", "discovery_tools_enabled", "discovery_max_results", pluginkit.TriageRulesSetting,
+		if _, exists := translation.Configuration["auth_mode"]; exists {
+			t.Errorf("%s translations still include a login mode", lang)
+		}
+		for _, key := range []string{"steam_id", "country_code", "friends_radar_enabled", "discovery_tools_enabled", "discovery_max_results", pluginkit.TriageRulesSetting,
 			"inbox_events_enabled", "inbox_max_events_per_day", "sale_roundup_enabled", "wishlist_event_triggers", "wishlist_discount_threshold"} {
 			if f := translation.Configuration[key]; f.Title == "" || f.Description == "" {
 				t.Errorf("missing %s translation for %s", lang, key)
@@ -167,9 +174,27 @@ func bilingualCountryLabel(first, second string, chineseFirst bool) bool {
 func TestSetupAndProtocolConformance(t *testing.T) {
 	f := newFakeSteam(t, time.Second)
 	t.Setenv("PERSONA_EXTENSION_DATA_DIR", t.TempDir())
-	exttest.Check(t, manifest, exttest.Serve(t, program(f.http, time.Now)), json.RawMessage(fmt.Sprintf(`{"steam_id":%q}`, fixtureID)))
-	if f.hit(playerPath) != 0 {
-		t.Fatal("missing credentials still triggered a request")
+	exttest.Check(t, manifest, exttest.Serve(t, program(f.http, time.Now)), json.RawMessage(`{}`))
+	if f.hit(playerPath) != 0 || f.hit(wishlistPath) != 0 {
+		t.Fatal("an unconfigured account still triggered a request")
+	}
+}
+
+func TestLegacyAuthModeIsIgnored(t *testing.T) {
+	for _, mode := range []string{"qr", "web_api_key"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFakeSteam(t, time.Second)
+			t.Setenv("PERSONA_EXTENSION_DATA_DIR", t.TempDir())
+			h := exttest.StartWith(t, manifest, exttest.Serve(t, program(f.http, time.Now)), func(p *wire.InitializeParams) {
+				p.Config = json.RawMessage(fmt.Sprintf(`{"auth_mode":%q,"steam_id":%q}`, mode, fixtureID))
+				p.Secrets = map[string]string{keyName: f.key}
+			})
+			contains(t, toolAnswer(t, h, "steam_profile", "{}"), `"available":true`, `"owned_game_count":3`)
+			var issue *ext.Error
+			if err := h.Call("auth.status", ext.Empty{}, nil); !errors.As(err, &issue) || issue.Code != wire.ErrorCodeUnknownMethod {
+				t.Fatalf("retired sign-in handler returned %v", err)
+			}
+		})
 	}
 }
 
@@ -309,9 +334,18 @@ func contains(t *testing.T, haystack string, wants ...string) {
 	}
 }
 
+func assertHidden(t *testing.T, output string, privateValues ...string) {
+	t.Helper()
+	for _, value := range privateValues {
+		if value != "" && strings.Contains(output, value) {
+			t.Fatal("the response included a value that should have been withheld")
+		}
+	}
+}
+
 func TestProtocolTools(t *testing.T) {
 	f := newFakeSteam(t, time.Second)
-	h := startTestHost(t, f, fixtureVanity, "GB", "")
+	h := startTestHost(t, f, "https://www.steamcommunity.com/id/"+fixtureVanity+"/games?tab=all", "GB", "")
 	var status wire.ConnectorStatus
 	if err := h.Call("connector.status", wire.ConnectorParams{Contribution: extensionID}, &status); err != nil ||
 		status.State != wire.ConnectorStateOk || f.hit(vanityPath) != 0 || f.hit(playerPath) != 0 {
@@ -528,6 +562,20 @@ func TestWishlistNamesFollowLocaleAndCacheScope(t *testing.T) {
 }
 
 func TestHiddenAndPartialReads(t *testing.T) {
+	t.Run("invalid API key", func(t *testing.T) {
+		f := newFakeSteam(t, time.Second)
+		f.reply(playerPath, http.StatusForbidden, "forbidden")
+		h := startTestHost(t, f, fixtureID, "", t.TempDir())
+		contains(t, toolAnswer(t, h, "steam_profile", "{}"), `"available":false`, `"code":"api_key_rejected"`)
+		nav := wire.UIParams{Contribution: extensionID, Size: wire.SizeFull, Placement: wire.PlacementNavPage, UIVersion: 12}
+		raw, _ := json.Marshal(viewAnswer(t, h, nav))
+		contains(t, string(raw), english.message(problemKey, false))
+		assertHidden(t, string(raw), f.key)
+		if f.hit(ownedPath) != 0 || f.hit(recentPath) != 0 {
+			t.Fatal("a rejected key triggered downstream library or recent game reads")
+		}
+	})
+
 	t.Run("private profile", func(t *testing.T) {
 		f := newFakeSteam(t, time.Second)
 		f.reply(playerPath, 200, fmt.Sprintf(`{"response":{"players":[{"steamid":%q,"personaname":"Fixture Pilot","communityvisibilitystate":1,"gameextrainfo":"Hidden Game"}]}}`, fixtureID))
@@ -587,7 +635,7 @@ func TestInvalidSteamConfiguration(t *testing.T) {
 		{fixtureID, "US", "US", ""},
 		{fixtureID, "CN", "CN", ""},
 	} {
-		c, issue := (config{AuthMode: modeWebAPIKey, SteamID: test.id, CountryCode: test.country}).normalized("synthetic-key")
+		c, issue := (config{SteamID: test.id, CountryCode: test.country}).normalized("synthetic-key")
 		if issue != test.issue || (issue == "" && c.CountryCode != test.want) {
 			t.Errorf("country %q: got %q, %q; want %q, %q", test.country, c.CountryCode, issue, test.want, test.issue)
 		}
