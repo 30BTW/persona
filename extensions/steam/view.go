@@ -257,7 +257,7 @@ func (a *app) overview(ctx context.Context, d *steamData, t *text, st pageState,
 		a.images.recordArtwork(s.wishlist.Data.Artwork)
 	}
 	view := &wire.View{Title: "Steam"}
-	profile := wire.Section{Title: t.overview, Icon: wire.NavIconPlay}
+	profile := wire.Section{Title: t.overview}
 	p := s.player.Data
 	if p == nil && s.player.Issue != problemKeyRequired {
 		return unavailablePage(t, s.player.Issue)

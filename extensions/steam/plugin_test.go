@@ -35,7 +35,7 @@ func TestManifestAndTranslations(t *testing.T) {
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	const release = "0.3.13"
+	const release = "0.3.14"
 	if m.Version != release || version != release {
 		t.Fatalf("manifest version = %q, runtime version = %q, want %q", m.Version, version, release)
 	}
@@ -1086,15 +1086,39 @@ func TestNavIconAsset(t *testing.T) {
 		t.Fatalf("decode %s: %v", navIconPath, err)
 	}
 	b := img.Bounds()
-	var hasTransparent, hasOpaque bool
+	var (
+		hasTransparent bool
+		hasOpaque      bool
+		alphaSum       uint64
+		minX, minY     = b.Max.X, b.Max.Y
+		maxX, maxY     = b.Min.X - 1, b.Min.Y - 1
+	)
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
-			_, _, _, a := img.At(x, y).RGBA()
+			r, g, bl, a := img.At(x, y).RGBA()
+			if r != 0 || g != 0 || bl != 0 {
+				t.Fatalf("%s pixel (%d,%d) RGB = (%d,%d,%d), want monochrome black (0,0,0)", navIconPath, x, y, r, g, bl)
+			}
 			if a == 0 {
 				hasTransparent = true
 			}
 			if a > 0 {
 				hasOpaque = true
+				alphaSum += uint64(a)
+			}
+			if a > 0x0cff {
+				if x < minX {
+					minX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y > maxY {
+					maxY = y
+				}
 			}
 		}
 	}
@@ -1111,4 +1135,76 @@ func TestNavIconAsset(t *testing.T) {
 			t.Fatalf("%s corner (%d,%d) alpha = %d, want 0 (transparent padding)", navIconPath, corner[0], corner[1], a)
 		}
 	}
+	pixels := float64(b.Dx() * b.Dy())
+	coverage := float64(alphaSum) / (float64(0xffff) * pixels)
+	if coverage < 0.10 || coverage > 0.35 {
+		t.Fatalf("%s effective ink coverage = %.3f, want lightweight outline in [0.10, 0.35]", navIconPath, coverage)
+	}
+	if maxX < minX || maxY < minY {
+		t.Fatalf("%s has no visible glyph bounding box", navIconPath)
+	}
+	bboxArea := float64((maxX - minX + 1) * (maxY - minY + 1))
+	bboxCoverage := float64(alphaSum) / (float64(0xffff) * bboxArea)
+	if bboxCoverage >= 0.45 {
+		t.Fatalf("%s bounding-box ink coverage = %.3f, want < 0.45 (outline mark, not solid filled disc)", navIconPath, bboxCoverage)
+	}
+	margin := min(minX-b.Min.X, minY-b.Min.Y, (b.Max.X-1)-maxX, (b.Max.Y-1)-maxY)
+	if margin < wantDim*6/100 {
+		t.Fatalf("%s optical margin = %dpx (bbox %d,%d..%d,%d), want >= %dpx", navIconPath, margin, minX, minY, maxX, maxY, wantDim*6/100)
+	}
+}
+
+func assertNoPlayIconInView(t *testing.T, label string, v *wire.View) {
+	t.Helper()
+	if v == nil {
+		t.Fatalf("%s: nil view", label)
+	}
+	for i, sec := range v.Sections {
+		if sec.Icon == wire.NavIconPlay {
+			t.Errorf("%s: section[%d] %q unexpectedly uses wire.NavIconPlay", label, i, sec.Title)
+		}
+		for j, item := range sec.Items {
+			if item.Icon == wire.NavIconPlay {
+				t.Errorf("%s: section[%d].items[%d] %q unexpectedly uses wire.NavIconPlay", label, i, j, item.Title)
+			}
+			for k, fact := range item.Facts {
+				if fact.Icon == wire.NavIconPlay {
+					t.Errorf("%s: section[%d].items[%d].facts[%d] %q unexpectedly uses wire.NavIconPlay", label, i, j, k, fact.Label)
+				}
+			}
+		}
+	}
+}
+
+func TestViewsOmitPlayIcon(t *testing.T) {
+	f := newFakeSteam(t, time.Second)
+	h := startTestHost(t, f, fixtureID, "", t.TempDir())
+	for _, locale := range []string{"en", "zh-Hans"} {
+		nav := wire.UIParams{Contribution: extensionID, Size: wire.SizeFull, Placement: wire.PlacementNavPage, UIVersion: 12, Locale: locale}
+		v := viewAnswer(t, h, nav)
+		if len(v.Sections) == 0 || v.Sections[0].Icon != "" {
+			t.Fatalf("locale %s overview section[0] icon = %q, want empty", locale, v.Sections[0].Icon)
+		}
+		assertNoPlayIconInView(t, "configured-overview-"+locale, &v)
+	}
+
+	// Public no-key overview (SteamID64 without Web API key).
+	hPub := startPublicSteamHost(t, f, &app{}, t.TempDir(), fmt.Sprintf(`{"steam_id":%q}`, fixtureID))
+	navPub := wire.UIParams{Contribution: extensionID, Size: wire.SizeFull, Placement: wire.PlacementNavPage, UIVersion: 12, Locale: "en"}
+	vPub := viewAnswer(t, hPub, navPub)
+	if len(vPub.Sections) == 0 || vPub.Sections[0].Icon != "" {
+		t.Fatalf("public overview section[0] icon = %q, want empty", vPub.Sections[0].Icon)
+	}
+	assertNoPlayIconInView(t, "public-overview", &vPub)
+
+	// Unconfigured Store home and on-demand setup guide.
+	hUnconf := startPublicSteamHost(t, f, &app{}, t.TempDir(), `{}`)
+	vUnconf := viewAnswer(t, hUnconf, navPub)
+	assertNoPlayIconInView(t, "unconfigured-home", &vUnconf)
+	assertNoPlayIconInView(t, "setup-guide-en", setupGuidePage(&english))
+	assertNoPlayIconInView(t, "setup-guide-zh", setupGuidePage(&chinese))
+
+	// Generic unavailable fallback page.
+	assertNoPlayIconInView(t, "unavailable-fallback-en", unavailablePage(&english, problemResponse))
+	assertNoPlayIconInView(t, "unavailable-fallback-zh", unavailablePage(&chinese, problemResponse))
 }
