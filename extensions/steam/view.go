@@ -19,9 +19,12 @@ const (
 	recentSection      = "recent"
 	librarySection     = "library"
 	wishSection        = "wishlist"
+	playStatusAction   = "play-status"
+	playStatusField    = "play_status"
 	gameNewsAction     = "game-news"
 	newsPageLimit      = 5
 	backlogStatusField = "backlog_status"
+	backlogRatingField = "backlog_rating"
 	backlogNoteField   = "backlog_note"
 	backlogTagsField   = "backlog_tags"
 	recapAction        = "playtime-recap"
@@ -31,6 +34,7 @@ const (
 type pageState struct {
 	Query          string      `json:"query,omitempty"`
 	Sort           string      `json:"sort,omitempty"`
+	PlayStatus     string      `json:"play_status,omitempty"`
 	RecentPage     int         `json:"recent_page,omitempty"`
 	LibraryPage    int         `json:"library_page,omitempty"`
 	WishPage       int         `json:"wishlist_page,omitempty"`
@@ -96,7 +100,13 @@ func (a *app) readState(r *ext.UIRequest, t *text) (pageState, error) {
 	if st.Sort == "" {
 		st.Sort = sortPlaytime
 	}
-	if st.Sort != sortPlaytime && st.Sort != sortName {
+	if st.Sort != sortPlaytime && st.Sort != sortLastPlayed && st.Sort != sortName {
+		return pageState{}, invalid(t.invalidPage)
+	}
+	if st.PlayStatus == "" {
+		st.PlayStatus = playStatusAll
+	}
+	if st.PlayStatus != playStatusAll && st.PlayStatus != playStatusPlayed && st.PlayStatus != playStatusUnplayed {
 		return pageState{}, invalid(t.invalidPage)
 	}
 	if st.AppID == 0 {
@@ -136,13 +146,22 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		st.AppID, st.From, st.News, st.Recap, st.SetupGuide = 0, "", false, "", true
 	case "sort":
 		order := r.Values["order"]
-		if order != sortPlaytime && order != sortName {
+		if order != sortPlaytime && order != sortLastPlayed && order != sortName {
 			return nil, invalid(t.invalidAction)
 		}
 		if q, ok := r.Values["q"]; ok {
 			st.Query = a.viewQuery(q)
 		}
 		st.Sort, st.LibraryPage = order, 0
+	case playStatusAction:
+		status := r.Values[playStatusField]
+		if status != playStatusAll && status != playStatusPlayed && status != playStatusUnplayed {
+			return nil, invalid(t.invalidAction)
+		}
+		if q, ok := r.Values["q"]; ok {
+			st.Query = a.viewQuery(q)
+		}
+		st.PlayStatus, st.LibraryPage = status, 0
 	case "back":
 		st.AppID, st.From, st.News, st.Recap, st.SetupGuide = 0, "", false, "", false
 	case gameNewsAction:
@@ -288,7 +307,11 @@ func (a *app) overview(ctx context.Context, d *steamData, t *text, st pageState,
 	view.Search = &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}
 	view.Filter = &wire.Filter{
 		Name: "order", Title: t.sort, Value: st.Sort, Action: wire.Action{ID: "sort"},
-		Choices: []wire.Choice{{Value: sortPlaytime, Title: t.byPlaytime}, {Value: sortName, Title: t.byName}},
+		Choices: []wire.Choice{
+			{Value: sortPlaytime, Title: t.byPlaytime},
+			{Value: sortLastPlayed, Title: t.byLastPlayed},
+			{Value: sortName, Title: t.byName},
+		},
 	}
 	var entries map[uint32]BacklogEntry
 	var backlogIssue problem
@@ -512,6 +535,28 @@ func backlogBadge(t *text, status BacklogStatus) *wire.Badge {
 	return badge
 }
 
+func formatRatingStars(rating int) string {
+	if rating < 1 || rating > maxBacklogRating {
+		return ""
+	}
+	return fmt.Sprintf("★ %d", rating)
+}
+
+func ratingBadge(rating int) *wire.Badge {
+	label := formatRatingStars(rating)
+	if label == "" {
+		return nil
+	}
+	badge := &wire.Badge{Text: label}
+	switch {
+	case rating >= 4:
+		badge.Tone = wire.TonePositive
+	case rating <= 2:
+		badge.Tone = wire.ToneCaution
+	}
+	return badge
+}
+
 func recentGallerySection(t *text, r reading[gameList], st *pageState, entries map[uint32]BacklogEntry, playingApp uint32, libraryShowsPrivacy bool) wire.Section {
 	section := wire.Section{Title: t.recent, Footer: t.message(r.Issue, r.Stale)}
 	if r.Data == nil {
@@ -554,6 +599,8 @@ func recentGallerySection(t *text, r reading[gameList], st *pageState, entries m
 			tile.Badge = badge
 		} else if playingApp != 0 && playingApp == game.AppID {
 			tile.Badge = &wire.Badge{Text: t.inGameBadge, Tone: wire.TonePositive}
+		} else if badge := ratingBadge(entries[game.AppID].Rating); badge != nil {
+			tile.Badge = badge
 		}
 		tiles = append(tiles, tile)
 	}
@@ -574,14 +621,26 @@ func recentGallerySection(t *text, r reading[gameList], st *pageState, entries m
 	return section
 }
 
+func libraryEmptyMessage(t *text, st *pageState) string {
+	switch {
+	case st.Query != "" && st.PlayStatus != playStatusAll:
+		return t.noFilteredMatches
+	case st.Query != "":
+		return t.noMatches
+	case st.PlayStatus == playStatusPlayed:
+		return t.noPlayedGames
+	case st.PlayStatus == playStatusUnplayed:
+		return t.noUnplayedGames
+	default:
+		return t.noGames
+	}
+}
+
 func gamesSection(t *text, kind string, r reading[gameList], st *pageState, entries map[uint32]BacklogEntry) wire.Section {
 	title, emptyMessage, sectionIcon := t.recent, t.noRecent, wire.NavIconClock
 	index := &st.RecentPage
 	if kind == librarySection {
-		title, emptyMessage, sectionIcon, index = t.library, t.noGames, wire.NavIconList, &st.LibraryPage
-		if st.Query != "" {
-			emptyMessage = t.noMatches
-		}
+		title, emptyMessage, sectionIcon, index = t.library, libraryEmptyMessage(t, st), wire.NavIconList, &st.LibraryPage
 	}
 	section := wire.Section{Title: title, Icon: sectionIcon, Footer: t.message(r.Issue, r.Stale)}
 	if r.Data == nil {
@@ -594,16 +653,32 @@ func gamesSection(t *text, kind string, r reading[gameList], st *pageState, entr
 	}
 	games := r.Data.Games
 	if kind == librarySection {
-		games = libraryGames(games, st.Query, st.Sort)
+		if len(r.Data.Games) > 0 || st.PlayStatus != playStatusAll {
+			section.Items = append(section.Items, wire.Component{
+				Type:   wire.ComponentSegmented,
+				Key:    "library-play-status",
+				Name:   playStatusField,
+				Value:  st.PlayStatus,
+				Action: &wire.Action{ID: playStatusAction},
+				Choices: []wire.Choice{
+					{Value: playStatusAll, Title: t.playStatusAll},
+					{Value: playStatusPlayed, Title: t.playStatusPlayed},
+					{Value: playStatusUnplayed, Title: t.playStatusUnplayed},
+				},
+			})
+		}
+		games = queryLibraryGames(games, st.Query, st.Sort, st.PlayStatus)
 	}
 	if len(games) == 0 {
-		section.Items = []wire.Component{emptyWithIcon(emptyMessage, sectionIcon)}
+		section.Items = append(section.Items, emptyWithIcon(emptyMessage, sectionIcon))
 	}
 	start, end := window(len(games), index)
 	for _, game := range games[start:end] {
 		subtitle := t.totalTime + " · " + t.playtime(uint64(game.PlaytimeForever))
 		if kind == recentSection {
 			subtitle = t.recentTime + " · " + t.playtime(uint64(game.Playtime2Weeks)) + "  /  " + subtitle
+		} else if game.RtimeLastPlayed > 0 {
+			subtitle += " · " + fmt.Sprintf(t.lastPlayedRow, game.lastPlayedAt().Format(time.DateOnly))
 		}
 		id := appIDText(game.AppID)
 		row := wire.Component{
@@ -614,7 +689,13 @@ func gamesSection(t *text, kind string, r reading[gameList], st *pageState, entr
 			Thumbnail: &wire.Thumbnail{Ref: appCapsuleRef(game.AppID), Aspect: wire.ThumbnailAspectWide},
 			Action:    &wire.Action{ID: kind + "-game-" + id},
 		}
-		if badge := backlogBadge(t, entries[game.AppID].Status); badge != nil {
+		entry := entries[game.AppID]
+		if badge := backlogBadge(t, entry.Status); badge != nil {
+			row.Badge = badge
+			if stars := formatRatingStars(entry.Rating); stars != "" {
+				row.Value = stars
+			}
+		} else if badge := ratingBadge(entry.Rating); badge != nil {
 			row.Badge = badge
 		}
 		section.Items = append(section.Items, row)
@@ -646,6 +727,20 @@ func wishlistSection(t *text, r reading[wishList], st *pageState, targets map[ui
 		section.Footer = joinText(section.Footer, fmt.Sprintf(t.capped, len(items), r.Data.Total))
 	}
 	return section
+}
+
+func lastPlayedStat(t *text, g game) wire.Stat {
+	if g.RtimeLastPlayed > 0 {
+		return wire.Stat{
+			Label:  t.lastPlayedLabel,
+			Value:  g.lastPlayedAt().Format(time.DateOnly),
+			Detail: t.lastPlayedSteamDetail,
+		}
+	}
+	if g.PlaytimeForever == 0 {
+		return wire.Stat{Label: t.lastPlayedLabel, Value: t.lastPlayedNever}
+	}
+	return wire.Stat{Label: t.lastPlayedLabel, Value: t.lastPlayedUnknown}
 }
 
 func (a *app) gameDetail(ctx context.Context, d *steamData, t *text, st pageState) *wire.View {
@@ -680,30 +775,38 @@ func (a *app) gameDetail(ctx context.Context, d *steamData, t *text, st pageStat
 		view.Sections = []wire.Section{section}
 		return view
 	}
-	game := games.Data.Games[i]
-	view.Title = t.gameName(game.AppID, game.Name)
-	stats := []wire.Stat{{Label: t.totalTime, Value: t.playtime(uint64(game.PlaytimeForever))}}
-	if st.From == recentSection || game.Playtime2Weeks > 0 {
-		stats = append(stats, wire.Stat{Label: t.recentTime, Value: t.playtime(uint64(game.Playtime2Weeks))})
+	item := games.Data.Games[i]
+	if st.From == recentSection && item.RtimeLastPlayed == 0 {
+		if owned := d.ownedGames(ctx, p, false); owned.Data != nil {
+			if j := slices.IndexFunc(owned.Data.Games, func(g game) bool { return g.AppID == st.AppID }); j >= 0 && owned.Data.Games[j].RtimeLastPlayed > 0 {
+				item.RtimeLastPlayed = owned.Data.Games[j].RtimeLastPlayed
+			}
+		}
 	}
+	view.Title = t.gameName(item.AppID, item.Name)
+	stats := []wire.Stat{{Label: t.totalTime, Value: t.playtime(uint64(item.PlaytimeForever))}}
+	if st.From == recentSection || item.Playtime2Weeks > 0 {
+		stats = append(stats, wire.Stat{Label: t.recentTime, Value: t.playtime(uint64(item.Playtime2Weeks))})
+	}
+	stats = append(stats, lastPlayedStat(t, item))
 	section := wire.Section{
 		Footer: t.message(games.Issue, games.Stale),
 		Items: []wire.Component{
 			{
 				Type:   wire.ComponentImage,
-				Key:    "hero-" + appIDText(game.AppID),
-				Src:    &wire.ImageSource{Ref: appHeaderRef(game.AppID), Width: 460, Height: 215},
+				Key:    "hero-" + appIDText(item.AppID),
+				Src:    &wire.ImageSource{Ref: appHeaderRef(item.AppID), Width: 460, Height: 215},
 				Alt:    truncateRunes(view.Title, 200),
 				Aspect: wire.ImageAspectAuto,
 				Fit:    wire.ImageFitFill,
 			},
 			{Type: wire.ComponentStatGrid, Stats: stats},
-			{Type: wire.ComponentLink, Title: t.store, URL: storeLink(game.AppID)},
-			{Type: wire.ComponentLink, Title: t.communityHub, URL: communityLink(game.AppID)},
+			{Type: wire.ComponentLink, Title: t.store, URL: storeLink(item.AppID)},
+			{Type: wire.ComponentLink, Title: t.communityHub, URL: communityLink(item.AppID)},
 			button(t.back, "back"),
 		},
 	}
-	progress := d.achievements(ctx, p, game.AppID)
+	progress := d.achievements(ctx, p, item.AppID)
 	achievement := wire.Section{Title: t.achievements, Icon: wire.NavIconStar}
 	if progress.Data != nil {
 		achievement.Footer = t.message(progress.Issue, progress.Stale)
@@ -723,7 +826,7 @@ func (a *app) gameDetail(ctx context.Context, d *steamData, t *text, st pageStat
 	steamID, _ := d.readID(p)
 	st.BacklogAccount = steamID
 	view.State = ext.EncodeState(st)
-	view.Sections = []wire.Section{section, achievement, a.backlogDetail(t, steamID, game.AppID)}
+	view.Sections = []wire.Section{section, achievement, a.backlogDetail(t, steamID, item.AppID)}
 	return view
 }
 
@@ -758,18 +861,43 @@ func (a *app) backlogDetail(t *text, steamID string, appID uint32) wire.Section 
 	status := entry.Status
 	if !marked {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: t.backlog.unmarked, Style: "secondary"})
+	} else {
+		updatedText := t.backlog.updatedAtUnknown
+		if !entry.UpdatedAt.IsZero() {
+			updatedText = fmt.Sprintf(t.backlog.updatedAt, entry.UpdatedAt.UTC().Format(time.DateOnly))
+		}
+		section.Items = append(section.Items, wire.Component{
+			Type: wire.ComponentText, Key: "backlog-updated-at", Text: updatedText, Style: "secondary",
+		})
 	}
 	if t.backlog.statuses[status] == "" {
-		status = BacklogUnplayed
+		status = ""
 	}
-	choices := make([]wire.Choice, 0, len(backlogStatuses))
+	choices := make([]wire.Choice, 0, len(backlogStatuses)+1)
+	choices = append(choices, wire.Choice{Value: "", Title: t.backlog.statusUnset})
 	for _, value := range backlogStatuses {
 		choices = append(choices, wire.Choice{Value: string(value), Title: t.backlog.statuses[value]})
+	}
+	ratingChoices := []wire.Choice{
+		{Value: "0", Title: t.backlog.unrated},
+		{Value: "5", Title: "5 ★"},
+		{Value: "4", Title: "4 ★"},
+		{Value: "3", Title: "3 ★"},
+		{Value: "2", Title: "2 ★"},
+		{Value: "1", Title: "1 ★"},
+	}
+	ratingValue := "0"
+	if entry.Rating >= 1 && entry.Rating <= maxBacklogRating {
+		ratingValue = strconv.Itoa(entry.Rating)
 	}
 	section.Items = append(section.Items,
 		wire.Component{
 			Type: wire.ComponentField, Kind: wire.FieldKindChoice, Label: t.backlog.status, Name: backlogStatusField,
 			Value: string(status), Choices: choices,
+		},
+		wire.Component{
+			Type: wire.ComponentField, Kind: wire.FieldKindChoice, Label: t.backlog.rating, Name: backlogRatingField,
+			Value: ratingValue, Choices: ratingChoices,
 		},
 		wire.Component{
 			Type: wire.ComponentField, Kind: wire.FieldKindMultiline, Label: t.backlog.note, Name: backlogNoteField,
@@ -798,8 +926,20 @@ func (a *app) backlogAction(ctx context.Context, r *ext.UIRequest, t *text, st p
 	}
 	args := backlogMarkArgs{AppID: st.AppID, Clear: r.Action == "backlog-clear"}
 	if !args.Clear {
-		status := BacklogStatus(r.Values[backlogStatusField])
-		args.Status = &status
+		if rawStatus, ok := r.Values[backlogStatusField]; ok {
+			status := BacklogStatus(rawStatus)
+			args.Status = &status
+			if status == "" {
+				args.allowEmptyStatus = true
+			}
+		}
+		if rawRating, ok := r.Values[backlogRatingField]; ok {
+			rating, err := parseBacklogRatingInput(rawRating)
+			if err != nil {
+				return nil, invalid(t.backlog.invalidRating)
+			}
+			args.Rating = &rating
+		}
 		if rawNote, ok := r.Values[backlogNoteField]; ok {
 			note, err := cleanBacklogNoteInput(rawNote)
 			if err != nil {
@@ -822,17 +962,18 @@ func (a *app) backlogAction(ctx context.Context, r *ext.UIRequest, t *text, st p
 	defer cancel()
 	d := a.steamData
 	id, issue := d.backlogMarkID(ctx)
+	var saved *BacklogEntry
 	if issue == "" {
 		if id != st.BacklogAccount {
 			return nil, invalid(t.backlog.accountChanged)
 		}
-		_, issue = a.markBacklog(ctx, id, args)
+		saved, issue = a.markBacklog(ctx, id, args)
 	}
 	if issue != "" {
 		return nil, &ext.Error{Code: string(issue), Message: t.message(issue, false)}
 	}
 	toast := t.backlog.saved
-	if args.Clear {
+	if args.Clear || saved == nil {
 		toast = t.backlog.cleared
 	}
 	return &wire.ActionResult{View: a.accountPage(ctx, d, t, st, false), Toast: toast}, nil

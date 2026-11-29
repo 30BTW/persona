@@ -35,7 +35,7 @@ func TestManifestAndTranslations(t *testing.T) {
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	const release = "0.3.12"
+	const release = "0.3.13"
 	if m.Version != release || version != release {
 		t.Fatalf("manifest version = %q, runtime version = %q, want %q", m.Version, version, release)
 	}
@@ -420,7 +420,8 @@ func TestProtocolTools(t *testing.T) {
 	h := startTestHost(t, f, "https://www.steamcommunity.com/id/"+fixtureVanity+"/games?tab=all", "GB", "")
 	var status wire.ConnectorStatus
 	if err := h.Call("connector.status", wire.ConnectorParams{Contribution: extensionID}, &status); err != nil ||
-		status.State != wire.ConnectorStateOk || f.hit(vanityPath) != 0 || f.hit(playerPath) != 0 {
+		status.State != wire.ConnectorStateOk || status.Via != english.statusViaWebAPIKey ||
+		f.hit(vanityPath) != 0 || f.hit(playerPath) != 0 {
 		t.Fatalf("status must be readable without an upstream request: %+v, %v", status, err)
 	}
 	var list wire.ConnectorTools
@@ -480,6 +481,91 @@ func TestProtocolTools(t *testing.T) {
 	var e *ext.Error
 	if err := h.Call("connector.actions.list", wire.ConnectorParams{Contribution: extensionID}, nil); !errors.As(err, &e) || e.Code != wire.ErrorCodeUnknownMethod {
 		t.Fatalf("write namespace was enabled: %v", err)
+	}
+}
+
+func TestConnectorStatusViaModes(t *testing.T) {
+	cases := []struct {
+		name    string
+		steamID string
+		apiKey  string
+		locale  string
+		wantVia string
+	}{
+		{
+			name:    "unconfigured zh-Hans",
+			locale:  "zh-Hans",
+			wantVia: "公开商店调研（未配置账号）",
+		},
+		{
+			name:    "unconfigured en",
+			locale:  "en",
+			wantVia: "Public Store research (account not configured)",
+		},
+		{
+			name:    "vanity without key zh-Hans",
+			steamID: "https://steamcommunity.com/id/" + fixtureVanity,
+			locale:  "zh-Hans",
+			wantVia: "公开商店调研（未配置账号）",
+		},
+		{
+			name:    "invalid steam id en",
+			steamID: "https://example.com/id/invalid",
+			locale:  "en-US",
+			wantVia: "Public Store research (account not configured)",
+		},
+		{
+			name:    "public no key zh-Hans",
+			steamID: fixtureID,
+			locale:  "zh-Hans",
+			wantVia: "公开只读（无登录会话 · 愿望单与调研）",
+		},
+		{
+			name:    "public no key en",
+			steamID: "https://steamcommunity.com/profiles/" + fixtureID + "/",
+			locale:  "en",
+			wantVia: "Public read-only (no sign-in session · wishlist & research)",
+		},
+		{
+			name:    "web api key zh-Hans",
+			steamID: fixtureID,
+			apiKey:  "synthetic-key",
+			locale:  "zh-Hans",
+			wantVia: "Web API 密钥（只读 · 无登录会话）",
+		},
+		{
+			name:    "web api key en",
+			steamID: fixtureVanity,
+			apiKey:  "synthetic-key",
+			locale:  "en",
+			wantVia: "Web API key (read-only · no sign-in session)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeSteam(t, time.Second)
+			t.Setenv("PERSONA_EXTENSION_DATA_DIR", t.TempDir())
+			h := exttest.StartWith(t, manifest, exttest.Serve(t, program(f.http, time.Now)), func(p *wire.InitializeParams) {
+				p.Config = json.RawMessage(fmt.Sprintf(`{"steam_id":%q}`, tc.steamID))
+				if tc.apiKey != "" {
+					p.Secrets = map[string]string{keyName: tc.apiKey}
+				}
+				p.Hub.Locale = tc.locale
+			})
+			var status wire.ConnectorStatus
+			if err := h.Call("connector.status", wire.ConnectorParams{Contribution: extensionID}, &status); err != nil {
+				t.Fatalf("connector.status failed: %v", err)
+			}
+			if status.State != wire.ConnectorStateOk {
+				t.Fatalf("status.State = %q, want %q", status.State, wire.ConnectorStateOk)
+			}
+			if status.Via != tc.wantVia {
+				t.Fatalf("status.Via = %q, want %q", status.Via, tc.wantVia)
+			}
+			if steamRequests(f) != 0 {
+				t.Fatalf("connector.status made %d upstream requests", steamRequests(f))
+			}
+		})
 	}
 }
 
@@ -550,14 +636,15 @@ func TestDeclarativeViews(t *testing.T) {
 	}
 	v = act(t, h, nav, v, v.Search.Action.ID, map[string]string{"q": "rally"})
 	library := v.Sections[2]
-	if len(library.Items) != 1 || library.Items[0].Title != "Zeta Rally" || library.Items[0].Thumbnail == nil || library.Items[0].Thumbnail.Aspect != wire.ThumbnailAspectWide {
+	if len(library.Items) != 2 || library.Items[0].Type != wire.ComponentSegmented ||
+		library.Items[1].Title != "Zeta Rally" || library.Items[1].Thumbnail == nil || library.Items[1].Thumbnail.Aspect != wire.ThumbnailAspectWide {
 		t.Fatal("library search did not filter the displayed games with wide thumbnails")
 	}
 	v = act(t, h, nav, v, v.Filter.Action.ID, map[string]string{"q": "", "order": sortName})
-	if v.Filter.Value != sortName || v.Sections[2].Items[0].Title != "Alpha Café" {
+	if v.Filter.Value != sortName || v.Sections[2].Items[1].Title != "Alpha Café" {
 		t.Fatal("library name sort was not applied")
 	}
-	fromLibrary := act(t, h, nav, v, v.Sections[2].Items[1].Action.ID, nil)
+	fromLibrary := act(t, h, nav, v, v.Sections[2].Items[2].Action.ID, nil)
 	fromRecent := act(t, h, nav, v, v.Sections[1].Items[0].Tiles[0].Action.ID, nil)
 	for _, detail := range []wire.View{fromLibrary, fromRecent} {
 		if len(detail.Sections) != 3 || detail.Sections[0].Items[0].Type != wire.ComponentImage || detail.Sections[0].Items[0].Src == nil {
@@ -788,19 +875,181 @@ func TestNavigationPagerAndEmptySnapshots(t *testing.T) {
 	if v.Sections[1].Items[0].Title != english.noRecent || v.Sections[3].Items[0].Title != english.noWishes {
 		t.Fatal("explicit empty lists were treated as hidden")
 	}
-	if v.Sections[2].Items[0].Title != "Fixture 13" || v.Sections[2].Items[pageSize].Action.ID != "library-next" {
+	if v.Sections[2].Items[0].Type != wire.ComponentSegmented || v.Sections[2].Items[1].Title != "Fixture 13" || v.Sections[2].Items[pageSize+1].Action.ID != "library-next" {
 		t.Fatal("expected the first library page sorted by playtime")
 	}
 	v = act(t, h, p, v, "library-next", nil)
-	if len(v.Sections[2].Items) != 3 || v.Sections[2].Items[0].Title != "Fixture 01" ||
-		v.Sections[2].Items[2].Action.ID != "library-previous" {
+	if len(v.Sections[2].Items) != 4 || v.Sections[2].Items[1].Title != "Fixture 01" ||
+		v.Sections[2].Items[3].Action.ID != "library-previous" {
 		t.Fatal("expected only the remaining games on the last page")
 	}
 	v = act(t, h, p, v, "library-previous", nil)
-	if v.Sections[2].Items[0].Title != "Fixture 13" || f.hit(ownedPath) != 1 || f.hit(storeBrowsePath) != 0 {
+	if v.Sections[2].Items[1].Title != "Fixture 13" || f.hit(ownedPath) != 1 || f.hit(storeBrowsePath) != 0 {
 		t.Fatal("paging should reuse the local library, with no Store reads for an empty wishlist")
 	}
 	contains(t, toolAnswer(t, h, "steam_wishlist", "{}"), `"wishlist_count":0`, `"items":[]`, `"discounted_count":0`)
+}
+
+func TestLibrarySortPlayStatusFilterAndRowDisplay(t *testing.T) {
+	f := newFakeSteam(t, time.Second)
+	games := []game{
+		{AppID: 101, Name: "Alpha Veteran", PlaytimeForever: 900, RtimeLastPlayed: 1735689600}, // 2025-01-01
+		{AppID: 102, Name: "Beta Recent", PlaytimeForever: 120, RtimeLastPlayed: 1764288000},   // 2025-11-28
+		{AppID: 103, Name: "Gamma NoTimestamp", PlaytimeForever: 45, RtimeLastPlayed: 0},       // played, no rtime
+		{AppID: 104, Name: "Delta Unplayed", PlaytimeForever: 0, RtimeLastPlayed: 1764374400},  // unplayed (0 min)
+		{AppID: 105, Name: "Epsilon RatingOnly", PlaytimeForever: 30, RtimeLastPlayed: 0},      // rating-only 3★
+		{AppID: 106, Name: "Zeta LowRating", PlaytimeForever: 15, RtimeLastPlayed: 0},          // rating-only 2★
+	}
+	for i := range 10 {
+		games = append(games, game{
+			AppID:           uint32(200 + i),
+			Name:            fmt.Sprintf("Filler %02d", i),
+			PlaytimeForever: uint32(10 + i),
+		})
+	}
+	payload, err := json.Marshal(map[string]any{"response": map[string]any{"game_count": len(games), "games": games}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reply(ownedPath, http.StatusOK, string(payload))
+	f.reply(recentPath, http.StatusOK, `{"response":{"total_count":0}}`)
+	f.reply(wishlistPath, http.StatusOK, `{"response":{"items":[]}}`)
+
+	dir := t.TempDir()
+	store := NewBacklogStore(dir)
+	requireStoreOK(t, store.Set(fixtureID, 101, BacklogEntry{Status: BacklogCompleted, Rating: 5}))
+	requireStoreOK(t, store.Set(fixtureID, 102, BacklogEntry{Rating: 5}))
+	requireStoreOK(t, store.Set(fixtureID, 105, BacklogEntry{Rating: 3}))
+	requireStoreOK(t, store.Set(fixtureID, 106, BacklogEntry{Rating: 2}))
+
+	h := startTestHost(t, f, fixtureID, "", dir)
+	for _, tc := range []struct {
+		locale, wantLastPlayedLabel, wantUnplayedChoice, wantLastPlayedPrefix string
+	}{
+		{"en-US", english.byLastPlayed, english.playStatusUnplayed, "Last played 2025-11-28"},
+		{"zh-Hans", chinese.byLastPlayed, chinese.playStatusUnplayed, "上次游玩 2025-11-28"},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			nav := wire.UIParams{Contribution: extensionID, Size: wire.SizeFull, Placement: wire.PlacementNavPage, UIVersion: 12, Locale: tc.locale}
+			v := viewAnswer(t, h, nav)
+			if v.Filter == nil || len(v.Filter.Choices) != 3 || v.Filter.Choices[1].Value != sortLastPlayed || v.Filter.Choices[1].Title != tc.wantLastPlayedLabel {
+				t.Fatalf("missing last_played sort choice: %+v", v.Filter)
+			}
+			seg := v.Sections[2].Items[0]
+			if seg.Type != wire.ComponentSegmented || seg.Name != playStatusField || seg.Value != playStatusAll ||
+				len(seg.Choices) != 3 || seg.Choices[2].Title != tc.wantUnplayedChoice {
+				t.Fatalf("unexpected play status segmented control: %+v", seg)
+			}
+
+			// Move to page 2, then switch to last_played sort -> resets page to 0.
+			v = act(t, h, nav, v, "library-next", nil)
+			v = act(t, h, nav, v, v.Filter.Action.ID, map[string]string{"order": sortLastPlayed})
+			if v.Filter.Value != sortLastPlayed {
+				t.Fatalf("sort did not switch to last_played: %+v", v.Filter)
+			}
+			// Under all + last_played: Delta Unplayed (highest rtime) then Beta Recent then Alpha Veteran.
+			rows := v.Sections[2].Items[1:]
+			if rows[0].Title != "Delta Unplayed" || rows[1].Title != "Beta Recent" || rows[2].Title != "Alpha Veteran" {
+				t.Fatalf("unexpected last_played order under all: %q, %q, %q", rows[0].Title, rows[1].Title, rows[2].Title)
+			}
+			// Check Beta Recent row: official last-played date + positive 5★ rating-only badge.
+			contains(t, rows[1].Subtitle, tc.wantLastPlayedPrefix)
+			if rows[1].Badge == nil || rows[1].Badge.Text != "★ 5" || rows[1].Badge.Tone != wire.TonePositive || rows[1].Value != "" {
+				t.Fatalf("unexpected rating-only 5★ row: badge=%+v value=%q", rows[1].Badge, rows[1].Value)
+			}
+			// Check Alpha Veteran row: status badge + compact trailing ★ 5 value.
+			if rows[2].Badge == nil || rows[2].Badge.Tone != wire.TonePositive || rows[2].Value != "★ 5" {
+				t.Fatalf("unexpected status+rating row: badge=%+v value=%q", rows[2].Badge, rows[2].Value)
+			}
+
+			// Filter to Played: excludes 0-min Delta Unplayed and resets page from page 2 to page 0.
+			v = act(t, h, nav, v, "library-next", nil)
+			v = act(t, h, nav, v, playStatusAction, map[string]string{playStatusField: playStatusPlayed})
+			if v.Sections[2].Items[0].Value != playStatusPlayed || v.Sections[2].Items[1].Title != "Beta Recent" {
+				t.Fatalf("played filter did not exclude 0-min game or reset page: %+v", v.Sections[2].Items[:2])
+			}
+			raw, _ := json.Marshal(v.Sections[2])
+			assertHidden(t, string(raw), "Delta Unplayed")
+
+			// Verify 3★ (neutral tone) and 2★ (caution tone) badges and no last-played suffix when RtimeLastPlayed == 0.
+			var foundGamma, foundEpsilon, foundZeta bool
+			for _, item := range v.Sections[2].Items[1:] {
+				switch item.Title {
+				case "Gamma NoTimestamp":
+					foundGamma = true
+					assertHidden(t, item.Subtitle, "Last played", "上次游玩")
+				case "Epsilon RatingOnly":
+					foundEpsilon = true
+					if item.Badge == nil || item.Badge.Text != "★ 3" || item.Badge.Tone != "" {
+						t.Fatalf("3★ badge should have neutral tone, got %+v", item.Badge)
+					}
+				case "Zeta LowRating":
+					foundZeta = true
+					if item.Badge == nil || item.Badge.Text != "★ 2" || item.Badge.Tone != wire.ToneCaution {
+						t.Fatalf("2★ badge should have caution tone, got %+v", item.Badge)
+					}
+				}
+			}
+			if !foundGamma || !foundEpsilon || !foundZeta {
+				t.Fatalf("expected played rows on first page: gamma=%t epsilon=%t zeta=%t", foundGamma, foundEpsilon, foundZeta)
+			}
+
+			// Filter to Unplayed: shows only 0-minute Delta Unplayed.
+			v = act(t, h, nav, v, playStatusAction, map[string]string{playStatusField: playStatusUnplayed})
+			if len(v.Sections[2].Items) != 2 || v.Sections[2].Items[1].Title != "Delta Unplayed" {
+				t.Fatalf("unplayed filter should show only 0-min games, got %+v", v.Sections[2].Items)
+			}
+
+			// Search + filter empty state keeps segmented control visible.
+			v = act(t, h, nav, v, "search", map[string]string{"q": "Beta"})
+			if len(v.Sections[2].Items) != 2 || v.Sections[2].Items[0].Type != wire.ComponentSegmented ||
+				v.Sections[2].Items[1].Type != wire.ComponentEmpty {
+				t.Fatalf("expected segmented control + empty state for empty search+filter, got %+v", v.Sections[2].Items)
+			}
+			wantEmpty := english.noFilteredMatches
+			if tc.locale == "zh-Hans" {
+				wantEmpty = chinese.noFilteredMatches
+			}
+			if v.Sections[2].Items[1].Title != wantEmpty {
+				t.Fatalf("empty state = %q, want %q", v.Sections[2].Items[1].Title, wantEmpty)
+			}
+
+			// Reject invalid play-status action value.
+			bad := nav
+			bad.Action, bad.State, bad.Values = playStatusAction, v.State, map[string]string{playStatusField: "queued"}
+			var extErr *ext.Error
+			if err := h.Call("ui.action", bad, nil); !errors.As(err, &extErr) || extErr.Code != "invalid" {
+				t.Fatalf("invalid play-status action was accepted: %v", err)
+			}
+		})
+	}
+
+	// Verify dedicated empty-state messages when all games are played (no unplayed) or all games are unplayed (no played).
+	t.Run("dedicated empty states", func(t *testing.T) {
+		f2 := newFakeSteam(t, time.Second)
+		f2.reply(ownedPath, http.StatusOK, `{"response":{"game_count":1,"games":[{"appid":301,"name":"Only Played","playtime_forever":60}]}}`)
+		f2.reply(recentPath, http.StatusOK, `{"response":{"total_count":0}}`)
+		f2.reply(wishlistPath, http.StatusOK, `{"response":{"items":[]}}`)
+		h2 := startTestHost(t, f2, fixtureID, "", t.TempDir())
+		nav := wire.UIParams{Contribution: extensionID, Size: wire.SizeFull, Placement: wire.PlacementNavPage, UIVersion: 12, Locale: "zh-Hans"}
+		v := viewAnswer(t, h2, nav)
+		v = act(t, h2, nav, v, playStatusAction, map[string]string{playStatusField: playStatusUnplayed})
+		if len(v.Sections[2].Items) != 2 || v.Sections[2].Items[1].Title != chinese.noUnplayedGames {
+			t.Fatalf("expected noUnplayedGames empty state, got %+v", v.Sections[2].Items)
+		}
+
+		f3 := newFakeSteam(t, time.Second)
+		f3.reply(ownedPath, http.StatusOK, `{"response":{"game_count":1,"games":[{"appid":302,"name":"Only Unplayed","playtime_forever":0}]}}`)
+		f3.reply(recentPath, http.StatusOK, `{"response":{"total_count":0}}`)
+		f3.reply(wishlistPath, http.StatusOK, `{"response":{"items":[]}}`)
+		h3 := startTestHost(t, f3, fixtureID, "", t.TempDir())
+		navEn := wire.UIParams{Contribution: extensionID, Size: wire.SizeFull, Placement: wire.PlacementNavPage, UIVersion: 12, Locale: "en"}
+		v3 := viewAnswer(t, h3, navEn)
+		v3 = act(t, h3, navEn, v3, playStatusAction, map[string]string{playStatusField: playStatusPlayed})
+		if len(v3.Sections[2].Items) != 2 || v3.Sections[2].Items[1].Title != english.noPlayedGames {
+			t.Fatalf("expected noPlayedGames empty state, got %+v", v3.Sections[2].Items)
+		}
+	})
 }
 
 func TestNavIconAsset(t *testing.T) {
