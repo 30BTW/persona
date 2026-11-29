@@ -122,10 +122,17 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 	if err != nil {
 		return nil, err
 	}
-	return a.page(ctx, t, st, false), nil
+	view := a.page(ctx, t, st, false)
+	a.images.applyArtwork(view)
+	return view, nil
 }
 
-func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+func (a *app) action(ctx context.Context, r *ext.UIRequest) (result *wire.ActionResult, err error) {
+	defer func() {
+		if result != nil {
+			a.images.applyArtwork(result.View)
+		}
+	}()
 	t := a.viewText(r)
 	st, err := a.readState(r, t)
 	if err != nil {
@@ -224,6 +231,7 @@ func (a *app) accountPage(ctx context.Context, d *steamData, t *text, st pageSta
 		}
 		return unavailablePage(t, d.setup)
 	}
+	ctx = context.WithValue(ctx, viewReadKey{}, true)
 	st.SetupGuide = false
 	if st.From == storeSection {
 		st.AppID, st.From = 0, ""
@@ -241,7 +249,7 @@ func (a *app) accountPage(ctx context.Context, d *steamData, t *text, st pageSta
 	case d.config.FriendsRadarEnabled && d.hasKey():
 		var friends wire.Section
 		var reads sync.WaitGroup
-		reads.Go(func() { friends = d.friendsSection(ctx, t) })
+		reads.Go(func() { friends = d.friendsSection(ctx, t, refresh) })
 		view := a.overview(ctx, d, t, st, refresh)
 		reads.Wait()
 		view.Sections = append(view.Sections, friends)
@@ -252,9 +260,23 @@ func (a *app) accountPage(ctx context.Context, d *steamData, t *text, st pageSta
 }
 
 func (a *app) overview(ctx context.Context, d *steamData, t *text, st pageState, refresh bool) *wire.View {
+	epoch := d.cache.disk.generation()
 	s := d.snapshot(ctx, t.storeLanguage, refresh, true)
-	if s.wishlist.Data != nil {
-		a.images.recordArtwork(s.wishlist.Data.Artwork)
+	var artworkIDs []uint32
+	if a.images != nil {
+		defer func() { a.images.prewarmArtwork(artworkIDs, epoch) }()
+		if list := s.recent.Data; list != nil && st.RecentPage > 0 {
+			start, end := window(len(list.Games), &st.RecentPage)
+			for _, game := range list.Games[start:end] {
+				artworkIDs = append(artworkIDs, game.AppID)
+			}
+		}
+		if list := s.wishlist.Data; list != nil && st.WishPage > 0 {
+			start, end := window(len(list.Items), &st.WishPage)
+			for _, item := range list.Items[start:end] {
+				artworkIDs = append(artworkIDs, item.AppID)
+			}
+		}
 	}
 	view := &wire.View{Title: "Steam"}
 	profile := wire.Section{Title: t.overview}
@@ -319,10 +341,16 @@ func (a *app) overview(ctx context.Context, d *steamData, t *text, st pageState,
 		entries, backlogIssue = a.backlogEntries(d, s.player)
 	}
 	libraryShowsPrivacy := s.library.Data == nil && s.library.Issue == problemGameDetails
+	library, visibleGames := gamesSection(t, librarySection, s.library, &st, entries)
+	if a.images != nil {
+		for _, game := range visibleGames {
+			artworkIDs = append(artworkIDs, game.AppID)
+		}
+	}
 	view.Sections = []wire.Section{
 		profile,
 		recentGallerySection(t, s.recent, &st, entries, p.PlayApp, libraryShowsPrivacy),
-		gamesSection(t, librarySection, s.library, &st, entries),
+		library,
 		wishlist,
 	}
 	if s.library.Data != nil {
@@ -443,14 +471,13 @@ func addRecapGames(section *wire.Section, t *text, games []recapGame) {
 	}
 }
 
-func (a *app) card(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
+func (a *app) card(ctx context.Context, r *ext.UIRequest) (view *wire.View, err error) {
+	defer func() { a.images.applyArtwork(view) }()
 	ctx, cancel := context.WithTimeout(ctx, readBudget)
 	defer cancel()
+	ctx = context.WithValue(ctx, viewReadKey{}, true)
 	t := a.viewText(r)
 	s := a.snapshot(ctx, t.storeLanguage, false, false)
-	if s.wishlist.Data != nil {
-		a.images.recordArtwork(s.wishlist.Data.Artwork)
-	}
 	issue := s.player.Issue
 	if issue == "" && s.player.Data != nil && !s.player.Data.Public {
 		issue = problemPrivate
@@ -636,7 +663,7 @@ func libraryEmptyMessage(t *text, st *pageState) string {
 	}
 }
 
-func gamesSection(t *text, kind string, r reading[gameList], st *pageState, entries map[uint32]BacklogEntry) wire.Section {
+func gamesSection(t *text, kind string, r reading[gameList], st *pageState, entries map[uint32]BacklogEntry) (wire.Section, []game) {
 	title, emptyMessage, sectionIcon := t.recent, t.noRecent, wire.NavIconClock
 	index := &st.RecentPage
 	if kind == librarySection {
@@ -646,10 +673,10 @@ func gamesSection(t *text, kind string, r reading[gameList], st *pageState, entr
 	if r.Data == nil {
 		if r.Issue == problemGameDetails {
 			section.Items = privacyChecklistItems(t, kind+"-privacy")
-			return section
+			return section, nil
 		}
 		section.Items, section.Footer = []wire.Component{emptyWithIcon(section.Footer, wire.NavIconInfo)}, ""
-		return section
+		return section, nil
 	}
 	games := r.Data.Games
 	if kind == librarySection {
@@ -673,7 +700,8 @@ func gamesSection(t *text, kind string, r reading[gameList], st *pageState, entr
 		section.Items = append(section.Items, emptyWithIcon(emptyMessage, sectionIcon))
 	}
 	start, end := window(len(games), index)
-	for _, game := range games[start:end] {
+	visible := games[start:end]
+	for _, game := range visible {
 		subtitle := t.totalTime + " · " + t.playtime(uint64(game.PlaytimeForever))
 		if kind == recentSection {
 			subtitle = t.recentTime + " · " + t.playtime(uint64(game.Playtime2Weeks)) + "  /  " + subtitle
@@ -704,7 +732,7 @@ func gamesSection(t *text, kind string, r reading[gameList], st *pageState, entr
 	if r.Data.Truncated {
 		section.Footer = joinText(section.Footer, fmt.Sprintf(t.capped, len(r.Data.Games), r.Data.Total))
 	}
-	return section
+	return section, visible
 }
 
 func wishlistSection(t *text, r reading[wishList], st *pageState, targets map[uint32]WishlistTarget) wire.Section {
@@ -806,7 +834,7 @@ func (a *app) gameDetail(ctx context.Context, d *steamData, t *text, st pageStat
 			button(t.back, "back"),
 		},
 	}
-	progress := d.achievements(ctx, p, item.AppID)
+	progress := d.achievements(ctx, p, item.AppID, false)
 	achievement := wire.Section{Title: t.achievements, Icon: wire.NavIconStar}
 	if progress.Data != nil {
 		achievement.Footer = t.message(progress.Issue, progress.Stale)

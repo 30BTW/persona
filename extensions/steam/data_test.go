@@ -74,7 +74,7 @@ func newFakeSteam(t *testing.T, timeout time.Duration) *fakeSteam {
 		wantKey := false
 		wantHost := apiHost
 		switch req.URL.Path {
-		case vanityPath, playerPath, achievementsPath, keyAchievementSchema, ownedPath, recentPath:
+		case vanityPath, playerPath, achievementsPath, keyAchievementSchema, ownedPath, recentPath, friendListPath:
 			wantKey = true
 		case wishlistPath, globalAchievementsPath, gameAchievementsPath, newsForAppPath, storeBrowsePath, reviewsAPIPath, storeCategoriesPath:
 		case appDetailsPath, storeSearchPath, storeSearchAPIPath, featuredCategoriesPath:
@@ -130,8 +130,17 @@ func (f *fakeSteam) hit(path string) int {
 	return f.hits[path]
 }
 
+func isArtworkLookup(r *http.Request) bool {
+	var input struct {
+		Request storeDataRequest `json:"data_request"`
+	}
+	return r.URL.Path == storeBrowsePath &&
+		json.Unmarshal([]byte(r.URL.Query().Get("input_json")), &input) == nil &&
+		input.Request.Assets && !input.Request.BestPurchase
+}
+
 func (f *fakeSteam) data(dir, id, cc string, now func() time.Time) *steamData {
-	return newSteamData(config{SteamID: id, CountryCode: cc}, f.key, dir, f.http, now)
+	return newSteamData(config{SteamID: id, CountryCode: cc}, f.key, dir, f.http, cacheEnv{disk: newCacheDisk(dir, config{}.cacheLimit()), now: now})
 }
 
 func (f *fakeSteam) seed() {
@@ -274,7 +283,7 @@ func TestSteamReads(t *testing.T) {
 	if got.Playtime2Weeks != 130 || len(got.Games) != 2 || got.Games[0].AppID != firstApp || got.Games[0].PlaytimeForever != 200 {
 		t.Fatalf("recent games %+v", got)
 	}
-	progress := d.achievements(ctx, p, firstApp).Data
+	progress := d.achievements(ctx, p, firstApp, false).Data
 	if progress == nil || progress.Unlocked != 2 || progress.Total != 3 {
 		t.Fatalf("achievements %+v", progress)
 	}
@@ -334,7 +343,7 @@ func TestSteamCacheLayersAndScope(t *testing.T) {
 	for _, path := range []string{vanityPath, playerPath, ownedPath, recentPath, wishlistPath, storeBrowsePath} {
 		count(path, 1)
 	}
-	now = now.Add(11 * time.Minute)
+	now = now.Add(31 * time.Minute)
 	load()
 	count(vanityPath, 1)
 	count(playerPath, 2)
@@ -351,7 +360,7 @@ func TestSteamCacheLayersAndScope(t *testing.T) {
 
 	now = now.Add(8 * time.Hour)
 	load()
-	count(vanityPath, 2)
+	count(vanityPath, 1)
 	count(ownedPath, 2)
 
 	d = f.data(dir, fixtureID2, "GB", clock)
@@ -457,7 +466,7 @@ func TestSteamRedirectAndEchoCannotExposeKey(t *testing.T) {
 	if p.Data == nil || p.Data.Name != "[redacted]" || p.Data.Playing != "[redacted]" {
 		t.Fatal("API response could expose the credential")
 	}
-	raw, err := os.ReadFile(d.profile.path)
+	raw, err := os.ReadFile(filepath.Join(d.cache.disk.root, d.profile.name))
 	if err != nil || strings.Contains(string(raw), f.key) {
 		t.Fatal("unsafe cache record")
 	}

@@ -46,6 +46,7 @@ var tools = append([]wire.ConnectorTool{
 	gameNewsTool,
 	wishlistDealsTool,
 	playtimeRecapTool,
+	storageStatsTool,
 }, backlogTools...)
 
 type listArgs struct {
@@ -83,10 +84,11 @@ func gameForTool(g game, rating int) toolGame {
 }
 
 type toolWarning struct {
-	Dataset string  `json:"dataset"`
-	Code    problem `json:"code"`
-	Message string  `json:"message"`
-	Stale   bool    `json:"stale,omitempty"`
+	Dataset string    `json:"dataset"`
+	Code    problem   `json:"code"`
+	Message string    `json:"message"`
+	Stale   bool      `json:"stale,omitempty"`
+	AsOf    time.Time `json:"as_of,omitzero"`
 }
 
 func invalid(message string) error {
@@ -106,10 +108,24 @@ func decodeArgs(raw json.RawMessage, dest any) bool {
 	return decoder.Decode(dest) == nil
 }
 
-func describeReading[T any](out map[string]any, dataset string, reading reading[T], t *text) {
-	if reading.Issue != "" {
-		warnings, _ := out["warnings"].([]toolWarning)
-		out["warnings"] = append(warnings, toolWarning{dataset, reading.Issue, t.message(reading.Issue, reading.Stale), reading.Stale})
+func appendReadWarning(warnings []toolWarning, dataset string, issue problem, stale bool, at time.Time, t *text) []toolWarning {
+	if issue == "" && !stale {
+		return warnings
+	}
+	warning := toolWarning{Dataset: dataset, Code: issue, Stale: stale, Message: t.message(issue, stale)}
+	if stale {
+		warning.AsOf = at
+		if issue == "" {
+			warning.Code = "stale_cache"
+		}
+	}
+	return append(warnings, warning)
+}
+
+func describeReading[T any](out map[string]any, dataset string, r reading[T], t *text) {
+	warnings, _ := out["warnings"].([]toolWarning)
+	if warnings = appendReadWarning(warnings, dataset, r.Issue, r.Stale, r.At, t); len(warnings) > 0 {
+		out["warnings"] = warnings
 	}
 }
 
@@ -194,6 +210,11 @@ func (d *steamData) toolAccount(ctx context.Context, out map[string]any, t *text
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (wire.ConnectorCallResult, error) {
 	const badPaging = "Use an offset from 0 to 20000 and a limit from 1 to 50."
 	switch name {
+	case storageStatsName:
+		if !decodeArgs(raw, &struct{}{}) {
+			return wire.ConnectorCallResult{}, invalid("steam_storage_stats takes no arguments.")
+		}
+		return encodeSteamTool(a.storageBreakdown(), nil)
 	case achievementHunterName:
 		return encodeSteamTool(a.achievementHunter(ctx, raw))
 	case gameNewsName:
@@ -310,7 +331,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (w
 			return wire.ConnectorCallResult{}, invalid("Provide a positive integer Steam AppID.")
 		}
 		p := d.toolAccount(ctx, out, t)
-		r := d.achievements(ctx, p, args.AppID)
+		r := d.achievements(ctx, p, args.AppID, true)
 		describeReading(out, "achievements", r, t)
 		if r.Data != nil {
 			out["available"], out["progress"] = true, r.Data

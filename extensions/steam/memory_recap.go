@@ -104,10 +104,8 @@ type playtimeRecap struct {
 	Warnings    []toolWarning         `json:"warnings,omitempty"`
 }
 
-func (r *playtimeRecap) warn(t *text, dataset string, issue problem, stale bool) {
-	if issue != "" {
-		r.Warnings = append(r.Warnings, toolWarning{dataset, issue, t.message(issue, stale), stale})
-	}
+func (r *playtimeRecap) warn(t *text, dataset string, issue problem, stale bool, at time.Time) {
+	r.Warnings = appendReadWarning(r.Warnings, dataset, issue, stale, at, t)
 }
 
 func (a *app) callPlaytimeRecap(ctx context.Context, raw json.RawMessage) (playtimeRecap, error) {
@@ -135,27 +133,26 @@ func (a *app) callPlaytimeRecap(ctx context.Context, raw json.RawMessage) (playt
 func (a *app) readPlaytimeRecap(ctx context.Context, d *steamData, t *text, period recapPeriod, top int, refresh bool) playtimeRecap {
 	result := playtimeRecap{Period: period}
 	account := d.account(ctx, profileTTL, refresh)
-	result.warn(t, "profile", account.Issue, account.Stale)
+	result.warn(t, "profile", account.Issue, account.Stale, account.At)
 	id, issue := d.readID(account)
 	if issue != "" {
 		if issue != account.Issue {
-			result.warn(t, "library", issue, false)
+			result.warn(t, "library", issue, false, time.Time{})
 		}
 		return result
 	}
 	var owned, recent reading[gameList]
 	var reads sync.WaitGroup
 	reads.Go(func() {
-		owned = d.ownedGames(ctx, account, refresh)
-		// A still-fresh library cache can cross midnight. Get a new observation for the new day.
-		if !refresh && owned.Data != nil && owned.Issue == "" && !utcDay(owned.At).Equal(utcDay(d.library.now())) {
-			owned = d.ownedGames(ctx, account, true)
-		}
+		// Start a new observation when the library snapshot predates this UTC day.
+		now := d.library.now()
+		ttl := min(libraryTTL, now.Sub(utcDay(now))+time.Nanosecond)
+		owned = d.readGames(ctx, account, d.library, ttl, refresh, false)
 	})
 	reads.Go(func() { recent = d.recentGames(ctx, account, refresh) })
 	reads.Wait()
-	result.warn(t, "library", owned.Issue, owned.Stale)
-	result.warn(t, "recent_games", recent.Issue, recent.Stale)
+	result.warn(t, "library", owned.Issue, owned.Stale, owned.At)
+	result.warn(t, "recent_games", recent.Issue, recent.Stale, recent.At)
 	if r := recent.Data; r != nil {
 		result.Available = true
 		result.Recent = &recapRecent{Playtime: r.Playtime2Weeks, TopGames: make([]recapGame, 0, top), Truncated: r.Truncated}
@@ -172,7 +169,7 @@ func (a *app) readPlaytimeRecap(ctx context.Context, d *steamData, t *text, peri
 	library := snapshotPlaytime(owned.Data, owned.At)
 	result.Library, result.Available, result.Truncated = &library, true, owned.Data.Truncated
 	marks, backlogIssue := a.backlogEntries(d, account)
-	result.warn(t, "backlog", backlogIssue, false)
+	result.warn(t, "backlog", backlogIssue, false, time.Time{})
 	current := recapSnapshot{At: owned.At, Minutes: make(map[uint32]uint32, len(owned.Data.Games))}
 	if backlogIssue == "" {
 		current.Statuses = make(map[uint32]BacklogStatus)
@@ -194,7 +191,7 @@ func (a *app) readPlaytimeRecap(ctx context.Context, d *steamData, t *text, peri
 	}
 	history, historyErr := d.stores.playtime.observeRecap(id, current)
 	if historyErr != nil {
-		result.warn(t, "playtime_history", problemRecapStore, false)
+		result.warn(t, "playtime_history", problemRecapStore, false, time.Time{})
 	}
 	start, today := period.start(current.At), utcDay(current.At)
 	for _, prior := range history {
@@ -326,7 +323,7 @@ func (a *app) memoryEntries(ctx context.Context, method string, raw json.RawMess
 	}
 	id := d.config.SteamID
 	if d.config.steamIDIsVanity {
-		resolved := d.vanity.peek(id, profileTTL)
+		resolved := d.vanity.peek(id, vanityTTL)
 		if resolved == nil || !validSteamID(*resolved) {
 			return result, nil
 		}
@@ -406,19 +403,25 @@ type memoryObservations struct {
 	achievements snapshotFile[observedAchievement]
 }
 
-func (d *steamData) rememberAchievement(id string, p *achievementProgress) {
+func (d *steamData) rememberAchievement(id string, p *achievementProgress, epoch uint64) {
 	if !d.config.exportsMemoryDimension(memoryMilestones) || p == nil || p.Total <= 0 || p.Total > maxGames || p.Unlocked < 0 || p.Unlocked > p.Total {
 		return
 	}
 	_ = d.memory.achievements.update(func(entries map[string]observedAchievement) (bool, error) {
+		if d.cache.disk.generation() != epoch {
+			return false, nil
+		}
 		entries[id+"/"+appIDText(p.AppID)] = observedAchievement{d.library.now(), p.Unlocked, p.Total}
 		trimOldest(entries, memoryEvidenceLimit, func(p observedAchievement) time.Time { return p.at })
 		return true, nil
 	})
 }
 
-func (d *steamData) rememberGenres(games []discoveryGame) {
+func (d *steamData) rememberGenres(games []discoveryGame, epoch uint64) {
 	_ = d.memory.genres.update(func(entries map[string]observedGenres) (bool, error) {
+		if d.cache.disk.generation() != epoch {
+			return false, nil
+		}
 		now := d.library.now()
 		for _, game := range games {
 			if game.Details == nil || len(game.Details.Genres) == 0 || slices.ContainsFunc(game.Warnings, func(w toolWarning) bool {

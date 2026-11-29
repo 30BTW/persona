@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode"
@@ -20,6 +21,13 @@ import (
 	"github.com/nwverse/persona/sdk/go/exttest"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
+
+func serveSteam(t testing.TB, a *app, client *http.Client, now func() time.Time) exttest.Run {
+	t.Helper()
+	run := exttest.Serve(t, a.program(client, now))
+	t.Cleanup(a.work.close)
+	return run
+}
 
 func TestManifestAndTranslations(t *testing.T) {
 	if err := wire.ValidateJSON("Manifest", manifest); err != nil {
@@ -35,7 +43,7 @@ func TestManifestAndTranslations(t *testing.T) {
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	const release = "0.3.14"
+	const release = "0.3.15"
 	if m.Version != release || version != release {
 		t.Fatalf("manifest version = %q, runtime version = %q, want %q", m.Version, version, release)
 	}
@@ -132,7 +140,7 @@ func TestManifestAndTranslations(t *testing.T) {
 		if _, exists := translation.Configuration["auth_mode"]; exists {
 			t.Errorf("%s translations still include a login mode", lang)
 		}
-		for _, key := range []string{"steam_id", "country_code", "friends_radar_enabled", "discovery_tools_enabled", "discovery_max_results", pluginkit.TriageRulesSetting,
+		for _, key := range []string{"steam_id", "country_code", "friends_radar_enabled", "discovery_tools_enabled", "discovery_max_results", "cache_max_mb", pluginkit.TriageRulesSetting,
 			"inbox_events_enabled", "inbox_max_events_per_day", "sale_roundup_enabled", "wishlist_event_triggers", "wishlist_discount_threshold"} {
 			if f := translation.Configuration[key]; f.Title == "" || f.Description == "" {
 				t.Errorf("missing %s translation for %s", lang, key)
@@ -198,10 +206,25 @@ func TestManifestSettingsLayout(t *testing.T) {
 		"memory_export_dimensions":    "advanced",
 		"memory_max_items":            "advanced",
 		"discovery_max_results":       "advanced",
+		"cache_max_mb":                "advanced",
 	}
 	properties := m.Configuration.Properties
 	if len(properties) != len(wantSections) {
 		t.Errorf("configuration has %d properties, want %d", len(properties), len(wantSections))
+	}
+	var raw struct {
+		Configuration struct {
+			Properties map[string]json.RawMessage
+		}
+	}
+	var cacheLimit struct {
+		Type                      string
+		Default, Minimum, Maximum int
+	}
+	if json.Unmarshal(manifest, &raw) != nil ||
+		json.Unmarshal(raw.Configuration.Properties["cache_max_mb"], &cacheLimit) != nil ||
+		cacheLimit.Type != "integer" || cacheLimit.Default != 256 || cacheLimit.Minimum != 32 || cacheLimit.Maximum != 2048 {
+		t.Fatalf("invalid cache size setting: %+v", cacheLimit)
 	}
 	generalCount := 0
 	for name, want := range wantSections {
@@ -246,7 +269,7 @@ func bilingualCountryLabel(first, second string, chineseFirst bool) bool {
 func TestSetupAndProtocolConformance(t *testing.T) {
 	f := newFakeSteam(t, time.Second)
 	t.Setenv("PERSONA_EXTENSION_DATA_DIR", t.TempDir())
-	exttest.Check(t, manifest, exttest.Serve(t, program(f.http, time.Now)), json.RawMessage(`{}`))
+	exttest.Check(t, manifest, serveSteam(t, &app{}, f.http, time.Now), json.RawMessage(`{}`))
 	if f.hit(playerPath) != 0 || f.hit(wishlistPath) != 0 {
 		t.Fatal("an unconfigured account still triggered a request")
 	}
@@ -257,7 +280,7 @@ func TestLegacyAuthModeIsIgnored(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f := newFakeSteam(t, time.Second)
 			t.Setenv("PERSONA_EXTENSION_DATA_DIR", t.TempDir())
-			h := exttest.StartWith(t, manifest, exttest.Serve(t, program(f.http, time.Now)), func(p *wire.InitializeParams) {
+			h := exttest.StartWith(t, manifest, serveSteam(t, &app{}, f.http, time.Now), func(p *wire.InitializeParams) {
 				p.Config = json.RawMessage(fmt.Sprintf(`{"auth_mode":%q,"steam_id":%q}`, mode, fixtureID))
 				p.Secrets = map[string]string{keyName: f.key}
 			})
@@ -344,7 +367,7 @@ func TestSteamToolFeatureGateMatrix(t *testing.T) {
 func startTestHost(t *testing.T, f *fakeSteam, id, country, dataDir string) *exttest.Host {
 	t.Helper()
 	t.Setenv("PERSONA_EXTENSION_DATA_DIR", dataDir)
-	return exttest.StartWith(t, manifest, exttest.Serve(t, program(f.http, time.Now)), func(p *wire.InitializeParams) {
+	return exttest.StartWith(t, manifest, serveSteam(t, &app{}, f.http, time.Now), func(p *wire.InitializeParams) {
 		p.Config = json.RawMessage(fmt.Sprintf(`{"steam_id":%q,"country_code":%q}`, id, country))
 		p.Secrets = map[string]string{keyName: f.key}
 		p.Hub.Locale = "en"
@@ -429,7 +452,7 @@ func TestProtocolTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"steam_profile", "steam_recent_games", "steam_library", "steam_achievements", "steam_wishlist",
-		"steam_achievement_hunter", "steam_game_news", wishlistDealsName, playtimeRecapName,
+		"steam_achievement_hunter", "steam_game_news", wishlistDealsName, playtimeRecapName, storageStatsName,
 		"steam_backlog_summary", "steam_backlog_mark", "steam_tonight_pick", "steam_pick_game",
 		"steam_store_tags", "steam_store_search", "steam_game_details"}
 	var names []string
@@ -545,7 +568,7 @@ func TestConnectorStatusViaModes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeSteam(t, time.Second)
 			t.Setenv("PERSONA_EXTENSION_DATA_DIR", t.TempDir())
-			h := exttest.StartWith(t, manifest, exttest.Serve(t, program(f.http, time.Now)), func(p *wire.InitializeParams) {
+			h := exttest.StartWith(t, manifest, serveSteam(t, &app{}, f.http, time.Now), func(p *wire.InitializeParams) {
 				p.Config = json.RawMessage(fmt.Sprintf(`{"steam_id":%q}`, tc.steamID))
 				if tc.apiKey != "" {
 					p.Secrets = map[string]string{keyName: tc.apiKey}
@@ -713,7 +736,13 @@ func TestWishlistRowShowsOnlyPositiveDiscount(t *testing.T) {
 func TestWishlistNamesFollowLocaleAndCacheScope(t *testing.T) {
 	f := newFakeSteam(t, time.Second)
 	seedWishlistIDs(t, f, []wishItem{{AppID: firstApp}})
+	var lookups atomic.Int32
 	f.handle(storeBrowsePath, func(w http.ResponseWriter, r *http.Request) {
+		if isArtworkLookup(r) {
+			_, _ = fmt.Fprint(w, `{"response":{"store_items":[]}}`)
+			return
+		}
+		lookups.Add(1)
 		var query struct {
 			Context struct {
 				Language    string `json:"language"`
@@ -746,18 +775,18 @@ func TestWishlistNamesFollowLocaleAndCacheScope(t *testing.T) {
 		v := viewAnswer(t, h, wire.UIParams{Contribution: extensionID, Size: wire.SizeFull, Placement: wire.PlacementNavPage, UIVersion: 12, Locale: locale})
 		return v.Sections[3].Items[0].Title
 	}
-	if title := firstTitle(h, "ja-JP"); title != "Fixture Adventure" || f.hit(storeBrowsePath) != 1 {
-		t.Fatalf("non-Chinese locale should reuse the English snapshot, got %q after %d requests", title, f.hit(storeBrowsePath))
+	if title := firstTitle(h, "ja-JP"); title != "Fixture Adventure" || lookups.Load() != 1 {
+		t.Fatalf("non-Chinese locale should reuse the English snapshot, got %q after %d requests", title, lookups.Load())
 	}
-	if title := firstTitle(h, "zh-Hans"); title != "示例冒险" || f.hit(storeBrowsePath) != 2 {
-		t.Fatalf("Chinese locale should fetch a localized snapshot, got %q after %d requests", title, f.hit(storeBrowsePath))
+	if title := firstTitle(h, "zh-Hans"); title != "示例冒险" || lookups.Load() != 2 {
+		t.Fatalf("Chinese locale should fetch a localized snapshot, got %q after %d requests", title, lookups.Load())
 	}
 	h = startTestHost(t, f, fixtureID, "GB", dir)
-	if title := firstTitle(h, "zh_CN"); title != "示例冒险" || f.hit(storeBrowsePath) != 2 {
-		t.Fatalf("Chinese locale variants should reuse the persisted snapshot, got %q after %d requests", title, f.hit(storeBrowsePath))
+	if title := firstTitle(h, "zh_CN"); title != "示例冒险" || lookups.Load() != 2 {
+		t.Fatalf("Chinese locale variants should reuse the persisted snapshot, got %q after %d requests", title, lookups.Load())
 	}
 	contains(t, toolAnswer(t, h, "steam_wishlist", `{"limit":1}`), "Fixture Adventure")
-	if hits := f.hit(storeBrowsePath); hits != 3 {
+	if hits := lookups.Load(); hits != 3 {
 		t.Fatalf("switching back to English should read the English name, got %d requests", hits)
 	}
 	f.reply(wishlistPath, http.StatusForbidden, "hidden")
@@ -869,6 +898,12 @@ func TestNavigationPagerAndEmptySnapshots(t *testing.T) {
 	f.reply(ownedPath, http.StatusOK, string(payload))
 	f.reply(recentPath, http.StatusOK, `{"response":{"total_count":0}}`)
 	f.reply(wishlistPath, http.StatusOK, `{"response":{"items":[]}}`)
+	f.handle(storeBrowsePath, func(w http.ResponseWriter, r *http.Request) {
+		if !isArtworkLookup(r) {
+			t.Error("an empty wishlist requested Store pricing")
+		}
+		_, _ = fmt.Fprint(w, `{"response":{"store_items":[]}}`)
+	})
 	h := startTestHost(t, f, fixtureID, "", "")
 	p := wire.UIParams{Contribution: extensionID, Size: wire.SizeFull, Placement: wire.PlacementNavPage, Locale: "en", UIVersion: 12}
 	v := viewAnswer(t, h, p)
@@ -884,8 +919,8 @@ func TestNavigationPagerAndEmptySnapshots(t *testing.T) {
 		t.Fatal("expected only the remaining games on the last page")
 	}
 	v = act(t, h, p, v, "library-previous", nil)
-	if v.Sections[2].Items[1].Title != "Fixture 13" || f.hit(ownedPath) != 1 || f.hit(storeBrowsePath) != 0 {
-		t.Fatal("paging should reuse the local library, with no Store reads for an empty wishlist")
+	if v.Sections[2].Items[1].Title != "Fixture 13" || f.hit(ownedPath) != 1 {
+		t.Fatal("paging should reuse the local library")
 	}
 	contains(t, toolAnswer(t, h, "steam_wishlist", "{}"), `"wishlist_count":0`, `"items":[]`, `"discounted_count":0`)
 }

@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "steam",
   "name": "Steam",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "icon": "assets/icon.png",
   "description": "Research Steam Store games, check public wishlist prices, and set local price targets. Add a personal Steam Web API key for read-only access to your library, recent playtime, achievements, and optional Friends Radar and gaming profile memory.",
   "publisher": "nwverse",
@@ -180,6 +180,15 @@
         "default": 20,
         "minimum": 1,
         "maximum": 100
+      },
+      "cache_max_mb": {
+        "type": "integer",
+        "title": "Steam disk cache limit (MiB)",
+        "section": "advanced",
+        "description": "Limit disk space for Steam snapshots and images. The oldest cached files are evicted first. Local annotations, price targets and history are kept separately.",
+        "default": 256,
+        "minimum": 32,
+        "maximum": 2048
       },
       "discovery_max_results": {
         "type": "integer",

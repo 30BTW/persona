@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -36,31 +35,35 @@ type steamData struct {
 	wishIDs     *cacheSlot[map[uint32]struct{}]
 	friendList  *cacheSlot[friendRoster]
 	friendState *cacheSlot[[]player]
-	progress    gameReadCache[achievementProgressKey, achievementProgress]
+	progress    keyedCache[achievementProgress]
+	hunter      keyedCache[legacyAchievements]
+	storeBrowse keyedCache[map[uint32]storeBrowseItem]
+	cache       cacheEnv
+	images      *imageProxy
 	stores      steamStores
 	memory      memoryObservations
 	lastAccount atomic.Pointer[reading[player]]
 	inbox       atomic.Pointer[wishlistInbox]
 }
 
-func newSteamData(cfg config, key, dir string, httpClient *http.Client, now func() time.Time) *steamData {
+func newSteamData(cfg config, key, dir string, httpClient *http.Client, cache cacheEnv) *steamData {
 	key = strings.TrimSpace(key)
 	cfg, setup := cfg.normalized(key)
-	var cacheDir string
-	if dir != "" {
-		cacheDir = filepath.Join(dir, "steam-cache-v1")
-	}
 	d := &steamData{
-		client:  steamClient{http: httpClient, key: key},
-		config:  cfg,
-		setup:   setup,
-		vanity:  newSlot[string](cacheDir, "vanity", now),
-		profile: newSlot[player](cacheDir, "profile", now),
-		library: newSlot[gameList](cacheDir, "library", now),
-		recent:  newSlot[gameList](cacheDir, "recent", now),
-		wishes:  newSlot[wishList](cacheDir, "wishlist", now),
-		wishIDs: newSlot[map[uint32]struct{}]("", "", now),
-		stores:  newSteamStores(dir),
+		client:      steamClient{http: httpClient, key: key},
+		config:      cfg,
+		setup:       setup,
+		vanity:      newSlot[string](cache, "vanity.json"),
+		profile:     newSlot[player](cache, "profile.json"),
+		library:     newSlot[gameList](cache, "library.json"),
+		recent:      newSlot[gameList](cache, "recent.json"),
+		wishes:      newSlot[wishList](cache, "wishlist.json"),
+		wishIDs:     newSlot[map[uint32]struct{}](cache, "wish_ids.json"),
+		progress:    newKeyedCache[achievementProgress](cache, "achievements"),
+		hunter:      newKeyedCache[legacyAchievements](cache, "achievement_history"),
+		storeBrowse: newKeyedCache[map[uint32]storeBrowseItem](cache, "store_browse"),
+		cache:       cache,
+		stores:      newSteamStores(dir),
 	}
 	d.wishes.mergeStale = mergeStaleWishlist
 	if cfg.CountryCode == "" {
@@ -68,10 +71,11 @@ func newSteamData(cfg config, key, dir string, httpClient *http.Client, now func
 		d.profile.isFresh = func(p *player) bool { return p.ProfileCountry != nil }
 	}
 	if cfg.FriendsRadarEnabled {
-		d.friendList = newSlot[friendRoster]("", "", now)
-		d.friendState = newSlot[[]player]("", "", now)
-		// Friend membership verifies visibility and selection for subsequent reads.
-		d.friendList.staleLimit, d.friendState.staleLimit = 0, friendMaxStaleAge
+		d.friendList = newSlot[friendRoster](cache, "friend_list.json")
+		d.friendState = newSlot[[]player](cache, "friend_state.json")
+	} else {
+		cache.disk.remove("friend_list.json", cache.disk.generation())
+		cache.disk.remove("friend_state.json", cache.disk.generation())
 	}
 	return d
 }
@@ -92,8 +96,9 @@ func (d *steamData) account(ctx context.Context, ttl time.Duration, refresh bool
 	if issue := d.keyReadIssue(); issue != "" {
 		return reading[player]{Issue: issue}
 	}
+	epoch := d.cache.disk.generation()
 	defer func() {
-		if out.Issue != problemCanceled {
+		if out.Issue != problemCanceled && d.cache.disk.generation() == epoch {
 			d.lastAccount.Store(&out)
 		}
 	}()
@@ -116,7 +121,7 @@ func (d *steamData) account(ctx context.Context, ttl time.Duration, refresh bool
 
 func (d *steamData) resolveVanity(ctx context.Context, refresh bool) reading[string] {
 	name := d.config.SteamID
-	return d.vanity.read(ctx, name, profileTTL, refresh, func(ctx context.Context) (*string, problem) {
+	return d.vanity.read(ctx, name, vanityTTL, refresh, func(ctx context.Context) (*string, problem) {
 		return d.client.resolve(ctx, name)
 	})
 }
@@ -130,8 +135,11 @@ func (d *steamData) confirmedAccountID(ctx context.Context, refresh bool) (strin
 	if !d.config.steamIDIsVanity {
 		return d.config.SteamID, ""
 	}
-	r := d.resolveVanity(ctx, refresh)
-	if r.Issue != "" {
+	name := d.config.SteamID
+	r := d.vanity.readThrough(ctx, name, vanityTTL, refresh, 0, func(ctx context.Context) (*string, problem) {
+		return d.client.resolve(ctx, name)
+	})
+	if r.Data == nil {
 		return "", r.Issue
 	}
 	return *r.Data, ""
@@ -179,7 +187,12 @@ func (d *steamData) ownedGames(ctx context.Context, p reading[player], refresh b
 }
 
 func (d *steamData) recentGames(ctx context.Context, p reading[player], refresh bool) reading[gameList] {
-	return d.readGames(ctx, p, d.recent, recentTTL, refresh, true)
+	epoch := d.cache.disk.generation()
+	result := d.readGames(ctx, p, d.recent, recentTTL, refresh, true)
+	if ctx.Value(viewReadKey{}) == true {
+		d.prewarmRecent(result.Data, epoch)
+	}
+	return result
 }
 
 func (d *steamData) readGames(ctx context.Context, p reading[player], slot *cacheSlot[gameList], ttl time.Duration, refresh, recent bool) reading[gameList] {
@@ -187,14 +200,30 @@ func (d *steamData) readGames(ctx context.Context, p reading[player], slot *cach
 	if issue != "" {
 		return reading[gameList]{Issue: issue}
 	}
+	epoch := d.cache.disk.generation()
+	prewarm := recent && ctx.Value(viewReadKey{}) == true
 	return slot.read(ctx, id, ttl, refresh, func(ctx context.Context) (*gameList, problem) {
 		list, issue := d.client.games(ctx, id, recent)
-		if !recent && issue == "" && list != nil && !list.Truncated && !p.Stale {
+		if prewarm && issue == "" {
+			d.prewarmRecent(list, epoch)
+		}
+		if !recent && issue == "" && list != nil && !list.Truncated && d.canObserve(id, p) {
 			snapshot := snapshotPlaytime(list, slot.now())
 			_ = d.stores.playtime.Record(id, snapshot)
 		}
 		return list, issue
 	})
+}
+
+func (d *steamData) canObserve(id string, p reading[player]) bool {
+	if !p.Stale {
+		return true
+	}
+	if p.Issue != "" || !d.config.steamIDIsVanity {
+		return p.Issue == ""
+	}
+	confirmed := d.vanity.peek(d.config.SteamID, vanityTTL-time.Nanosecond)
+	return confirmed != nil && *confirmed == id
 }
 
 func (d *steamData) wishlist(ctx context.Context, p reading[player], language string, refresh bool) reading[wishList] {
@@ -208,22 +237,54 @@ func (d *steamData) wishlistWithCountry(ctx context.Context, p reading[player], 
 	if issue != "" {
 		return reading[wishList]{Issue: issue}, country
 	}
-	return d.wishes.read(ctx, id+"/"+country+"/"+language, wishlistTTL, refresh, func(ctx context.Context) (*wishList, problem) {
+	epoch := d.cache.disk.generation()
+	prewarm := ctx.Value(viewReadKey{}) == true
+	r := d.wishes.read(ctx, id+"/"+country+"/"+language, wishlistTTL, refresh, func(ctx context.Context) (*wishList, problem) {
 		list, issue := d.client.wishlist(ctx, id, country, language)
-		if list != nil && issue != problemCanceled && !p.Stale {
+		if prewarm {
+			d.prewarmWishlist(list, epoch)
+		}
+		if list != nil && issue != problemCanceled && d.canObserve(id, p) {
 			at, quotes := d.wishes.now(), wishlistQuotes(list)
 			_ = d.stores.prices.Observe(id, country, at, quotes)
 		}
 		return list, issue
-	}), country
+	})
+	if prewarm {
+		d.prewarmWishlist(r.Data, epoch)
+	}
+	return r, country
 }
 
-func (d *steamData) achievements(ctx context.Context, p reading[player], appID uint32) reading[achievementProgress] {
+func (d *steamData) prewarmRecent(list *gameList, epoch uint64) {
+	if list == nil || d.images == nil {
+		return
+	}
+	ids := make([]uint32, 0, pageSize)
+	for _, game := range list.Games[:min(len(list.Games), pageSize)] {
+		ids = append(ids, game.AppID)
+	}
+	d.images.prewarmArtwork(ids, epoch)
+}
+
+func (d *steamData) prewarmWishlist(list *wishList, epoch uint64) {
+	if list == nil || d.images == nil {
+		return
+	}
+	d.images.recordArtworkAt(list.Artwork, epoch)
+	ids := make([]uint32, 0, pageSize)
+	for _, item := range list.Items[:min(len(list.Items), pageSize)] {
+		ids = append(ids, item.AppID)
+	}
+	d.images.prewarmArtwork(ids, epoch)
+}
+
+func (d *steamData) achievements(ctx context.Context, p reading[player], appID uint32, refresh bool) reading[achievementProgress] {
 	id, issue := d.readID(p)
 	if issue != "" {
 		return reading[achievementProgress]{Issue: issue}
 	}
-	return d.readAchievementProgress(ctx, id, appID, func(ctx context.Context) (*achievementProgress, problem) {
+	return d.readAchievementProgress(ctx, id, appID, refresh, func(ctx context.Context) (*achievementProgress, problem) {
 		return d.client.achievements(ctx, id, appID)
 	})
 }
