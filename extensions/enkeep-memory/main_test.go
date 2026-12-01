@@ -6,11 +6,13 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/curate"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/rulebook"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -19,8 +21,94 @@ import (
 )
 
 // The program speaks the protocol and draws every UI contribution in its slot (with no hub data yet).
+// exttest.Check's built-in host stub does not register a default answer for assistant.rulebooks.list,
+// so offline conformance keeps a.rb disconnected while TestConformanceWithRulebooksHub verifies live
+// rulebook RPCs and UIParams.owner_ui_token through exttest.Start with full schema validation.
 func TestConformance(t *testing.T) {
-	exttest.Check(t, manifest, exttest.Serve(t, program(newApp())))
+	a := newApp()
+	a.rb = rulebook.NewService(nil, nil, time.UTC)
+	exttest.Check(t, manifest, exttest.Serve(t, program(a)))
+}
+
+func TestConformanceWithRulebooksHub(t *testing.T) {
+	a := newApp()
+	h := exttest.Start(t, manifest, exttest.Serve(t, program(a)))
+	h.Answer("assistant.rulebooks.list", func(json.RawMessage) (any, error) {
+		return wire.AssistantRulebooksListResult{
+			Rulebooks: []wire.AssistantRulebookConfig{{
+				Slug:     "ops-policy",
+				Title:    "Operations Policy",
+				Groups:   []string{"workflow", "release"},
+				MaxLines: 150,
+				MaxBytes: 16384,
+				Scope:    &wire.AssistantRulebookScope{Executor: "assistant", Personal: true},
+				Writers:  &wire.AssistantRulebookWriters{Roles: []string{"main"}, AppUI: true},
+			}},
+		}, nil
+	})
+	h.Answer("assistant.entries.list", func(json.RawMessage) (any, error) {
+		return wire.AssistantEntriesResult{
+			Entries: []wire.AssistantLedgerEntry{},
+			After:   "",
+			HasMore: false,
+		}, nil
+	})
+	var gotToken string
+	h.Answer("assistant.entries.write", func(raw json.RawMessage) (any, error) {
+		var p wire.AssistantEntriesWriteParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		gotToken = p.OwnerUIToken
+		stored := p.Entry
+		stored.ID = "entry-wire-1"
+		stored.At = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		stored.By = "user"
+		stored.Trust = "user_verbatim"
+		stored.Source.UI = "enkeep-memory"
+		stored.ExpiresAt = json.RawMessage("null")
+		return wire.AssistantEntriesWriteResult{
+			Entry:  stored,
+			ID:     stored.ID,
+			HeadID: stored.ID,
+		}, nil
+	})
+
+	var home wire.View
+	if err := h.Call("ui.render", wire.UIParams{
+		Contribution: "enkeep-memory",
+		State:        "",
+		Placement:    wire.PlacementNavPage,
+		Size:         wire.SizeFull,
+		UIVersion:    6,
+		Locale:       "en",
+	}, &home); err != nil {
+		t.Fatalf("ui.render home with rulebooks: %v", err)
+	}
+
+	var act wire.ActionResult
+	if err := h.Call("ui.action", wire.UIParams{
+		Contribution: "enkeep-memory",
+		State:        ext.EncodeState(page{Tab: tabStart, Open: "rb:ops-policy:new"}),
+		Action:       "rb:create:ops-policy",
+		Values: map[string]string{
+			"rulebook": "ops-policy",
+			"group":    "workflow",
+			"key":      "workflow.wire-check",
+			"text":     "Validate rulebook wire payloads against synced SDK schemas.",
+			"priority": "95",
+		},
+		OwnerUIToken: "tok-conformance-1",
+		Placement:    wire.PlacementNavPage,
+		Size:         wire.SizeFull,
+		UIVersion:    6,
+		Locale:       "en",
+	}, &act); err != nil {
+		t.Fatalf("ui.action rb:create with owner_ui_token: %v", err)
+	}
+	if gotToken != "tok-conformance-1" {
+		t.Fatalf("assistant.entries.write owner_ui_token = %q, want %q", gotToken, "tok-conformance-1")
+	}
 }
 
 type updateErrorSource struct {
@@ -132,12 +220,20 @@ func TestManifestDefaults(t *testing.T) {
 				AgentTools []string `json:"agent_tools"`
 			} `json:"connectors"`
 		} `json:"contributes"`
+		Permissions struct {
+			Hub []string `json:"hub"`
+		} `json:"permissions"`
 	}
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Version != "0.5.2" {
-		t.Errorf("manifest version = %q, want 0.5.2", m.Version)
+	if m.Version != "0.5.3" {
+		t.Errorf("manifest version = %q, want 0.5.3", m.Version)
+	}
+	for _, wantScope := range []string{"assistant.entries.read", "assistant.entries.write"} {
+		if !slices.Contains(m.Permissions.Hub, wantScope) {
+			t.Errorf("manifest permissions.hub missing %q: %v", wantScope, m.Permissions.Hub)
+		}
 	}
 	for _, k := range []string{"daily_at", "weekly_at"} {
 		if got := m.Configuration.Properties[k].Pattern; got != "^$|^[0-2][0-9]:[0-5][0-9]$" {
@@ -177,15 +273,16 @@ func TestManifestDefaults(t *testing.T) {
 	if len(m.Contributes.Connectors) == 0 {
 		t.Fatal("missing connector declaration")
 	}
-	foundPeopleTool := false
-	for _, name := range m.Contributes.Connectors[0].AgentTools {
-		if name == "enkeep_people_manage" {
-			foundPeopleTool = true
-			break
+	agentTools := m.Contributes.Connectors[0].AgentTools
+	for _, required := range []string{"enkeep_people_manage", "enkeep_rule_list", "enkeep_rulebook_render"} {
+		if !slices.Contains(agentTools, required) {
+			t.Errorf("manifest agent_tools missing %s: %v", required, agentTools)
 		}
 	}
-	if !foundPeopleTool {
-		t.Errorf("manifest agent_tools missing enkeep_people_manage: %v", m.Contributes.Connectors[0].AgentTools)
+	for _, forbidden := range []string{"enkeep_rule_upsert", "enkeep_rule_retire"} {
+		if slices.Contains(agentTools, forbidden) {
+			t.Errorf("manifest agent_tools must not expose write action %s: %v", forbidden, agentTools)
+		}
 	}
 }
 

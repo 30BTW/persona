@@ -13,10 +13,9 @@ import (
 
 // RPC methods and hub scope for managed rulebook access (design §6.1, interface I6).
 //
-// Following the assistant.entries.read precedent (#953 -> #1160), assistant.entries.write is not declared
-// in persona-extension.json yet because the synced sdk/go/wire/schema/manifest.schema.json does not list
-// it until the upstream Hub PR merges and sdk/go is synced; it will be added alongside the 0.5.3 bump in
-// the follow-up UI PR. Until then, write/withdraw calls degrade cleanly to ErrWaitingHub / ErrNoScope.
+// assistant.entries.write is declared in persona-extension.json (requires Hub SDK synced from
+// nwverse/persona@77592e9cd2 or later). On older hubs without these RPCs, or before the owner
+// grants the narrow scope, write/withdraw calls still degrade cleanly to ErrWaitingHub / ErrNoScope.
 const (
 	RulebooksListMethod  = "assistant.rulebooks.list"
 	LedgerWriteMethod    = "assistant.entries.write"
@@ -301,6 +300,24 @@ func prepareRuleWrite(req LedgerWriteRequest) (LedgerWriteRequest, error) {
 	if e.RelayedVia == nil {
 		e.RelayedVia = []string{}
 	}
+	if e.Category == nil {
+		e.Category = []string{}
+	}
+	if e.Scope.Executor == "" {
+		e.Scope.Executor = "assistant"
+	}
+	if e.Scope.Machine == nil {
+		e.Scope.Machine = []string{}
+	}
+	if e.Scope.Project == nil {
+		e.Scope.Project = []string{}
+	}
+	if e.Trust == "" {
+		e.Trust = "agent"
+	}
+	if e.By == "" {
+		e.By = "enkeep"
+	}
 	if e.Status == "" {
 		e.Status = "active"
 	}
@@ -374,6 +391,7 @@ func ledgerWriteErr(err error, change, defaultScope string) error {
 	}
 	var coded *ext.Error
 	code, scope, msg := "", defaultScope, err.Error()
+	hasScope := false
 	var data json.RawMessage
 	if errors.As(err, &coded) {
 		code = strings.ToLower(strings.TrimSpace(coded.Code))
@@ -384,6 +402,7 @@ func ledgerWriteErr(err error, change, defaultScope string) error {
 		}
 		if len(data) > 0 && json.Unmarshal(data, &d) == nil && d.Scope != "" {
 			scope = d.Scope
+			hasScope = true
 		}
 	} else {
 		lower := strings.ToLower(msg)
@@ -398,6 +417,14 @@ func ledgerWriteErr(err error, change, defaultScope string) error {
 	case "unknown_method", "method_not_found", "unsupported":
 		return &WaitingHub{Change: change}
 	case "permission_denied", "forbidden":
+		// When the hub answers permission_denied with an explicit {scope} payload (or no detail),
+		// classify it as a missing hub scope grant (ErrNoScope). When the hub returns permission_denied
+		// without a scope payload and with a specific message (e.g. caller conversation role is not
+		// in rulebook writers.roles or rulebook is not configured in assistant.rulebooks), preserve the
+		// hub's error verbatim so callers do not misreport a missing extension grant.
+		if coded != nil && !hasScope && strings.TrimSpace(msg) != "" {
+			return err
+		}
 		return &LedgerDenied{Scope: scope}
 	case "conflict", "409", "entry_superseded", "already_superseded":
 		ce := &ConflictError{Message: msg}
