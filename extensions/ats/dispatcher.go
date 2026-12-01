@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -869,12 +871,46 @@ func indentBlock(s string) string {
 	return "    " + strings.ReplaceAll(s, "\n", "\n    ")
 }
 
+type watchedSession struct {
+	hubSession
+	TurnErrorResetsAt string `json:"turn_error_resets_at"`
+}
+
+func (c *hubClient) sessionWithReset(ctx context.Context, machineID, sessionID string) (*watchedSession, error) {
+	var out struct {
+		Sessions []watchedSession `json:"sessions"`
+	}
+	q := url.Values{"machine_id": {machineID}, "session_id": {sessionID}}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/sessions?"+q.Encode(), nil, &out); err != nil {
+		return nil, err
+	}
+	for i := range out.Sessions {
+		if out.Sessions[i].SessionID == sessionID {
+			return &out.Sessions[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func (d *dispatcher) readSession(ctx context.Context, machineID, sessionID string) (*watchedSession, error) {
+	if api, ok := d.api.(interface {
+		sessionWithReset(ctx context.Context, machineID, sessionID string) (*watchedSession, error)
+	}); ok {
+		return api.sessionWithReset(ctx, machineID, sessionID)
+	}
+	s, err := d.api.Session(ctx, machineID, sessionID)
+	if err != nil || s == nil {
+		return nil, err
+	}
+	return &watchedSession{hubSession: *s}, nil
+}
+
 // watch reads the session's state: waiting for the user, still working, or done with its turn.
 func (d *dispatcher) watch(ctx context.Context, t *Task, att Attempt) bool {
 	e := t.Exec
 	now := d.now()
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	s, err := d.api.Session(cctx, e.MachineID, e.SessionID)
+	s, err := d.readSession(cctx, e.MachineID, e.SessionID)
 	cancel()
 	if err != nil {
 		return false // the hub is briefly unreachable: look again next round
@@ -1060,7 +1096,7 @@ func (d *dispatcher) finishHostHookFailure(ctx context.Context, t *Task, att Att
 	})
 }
 
-func (d *dispatcher) handleTurnError(ctx context.Context, t *Task, att Attempt, s *hubSession, now time.Time, remaining time.Duration) {
+func (d *dispatcher) handleTurnError(ctx context.Context, t *Task, att Attempt, s *watchedSession, now time.Time, remaining time.Duration) {
 	if isHostHookFailure(s.TurnError) {
 		d.finishHostHookFailure(ctx, t, att, s.TurnError, "")
 		return
@@ -1101,7 +1137,7 @@ func (d *dispatcher) handleTurnError(ctx context.Context, t *Task, att Attempt, 
 	if class == "gateway_error" {
 		d.invalidateProbe(e.MachineID, e.Launcher, s.TurnError)
 	}
-	d.finish(ctx, t, att, outcome{state: StateFailed, errClass: class, message: msg})
+	d.finish(ctx, t, att, outcome{state: StateFailed, errClass: class, message: msg, turnErrorResetsAt: s.TurnErrorResetsAt})
 }
 
 func (d *dispatcher) interruptSession(ctx context.Context, e *Execution) {
@@ -1159,6 +1195,20 @@ func turnErrorClass(kind, text string) string {
 		return "rate_limited"
 	}
 	return "task_failed"
+}
+
+var rateLimitResetPattern = regexp.MustCompile(`(?i)\breset\s+after\s+([^\s,;!?。"'\\)\]}]+)`)
+
+func extractRateLimitRetryAfter(now time.Time, msg, resetsAt string) time.Duration {
+	if reset, err := time.Parse(time.RFC3339, strings.TrimSpace(resetsAt)); err == nil && reset.After(now) {
+		return reset.Sub(now)
+	}
+	if match := rateLimitResetPattern.FindStringSubmatch(msg); match != nil {
+		if delay, err := time.ParseDuration(strings.TrimRight(match[1], ".")); err == nil && delay > 0 {
+			return delay
+		}
+	}
+	return 0
 }
 
 // waitingFor says what the session waits for the user with, from the hub's pending cards; known is false when
@@ -1360,6 +1410,8 @@ type outcome struct {
 	headSHA   string
 	dirty     *bool
 	artifacts []Artifact
+
+	turnErrorResetsAt string
 }
 
 func cmpOr(a, b string) string {
@@ -1408,12 +1460,16 @@ func (d *dispatcher) finish(ctx context.Context, t *Task, att Attempt, out outco
 		retryable = &no
 	}
 	now := d.now()
+	var retryAfter time.Duration
+	if out.errClass == "rate_limited" {
+		retryAfter = extractRateLimitRetryAfter(now, out.message, out.turnErrorResetsAt)
+	}
 	_ = d.q.RenewLeases(now)
 	in := CompleteAttemptInput{
 		TaskID: t.ID, AttemptNo: att.AttemptNo, FenceToken: att.FenceToken, WorkerID: att.WorkerID,
 		Outcome: out.state, Verdict: out.verdict, ErrorClass: out.errClass, ExitCode: out.exitCode,
 		Message: out.message, Summary: out.summary, FullReply: out.fullReply, HeadSHA: out.headSHA, Dirty: out.dirty,
-		Artifacts: append(out.artifacts, arts...), Retryable: retryable, Now: now,
+		Artifacts: append(out.artifacts, arts...), Retryable: retryable, RetryAfter: retryAfter, Now: now,
 		TodoDetachPending: todoDetachPending,
 	}
 	if e := t.Exec; e != nil {

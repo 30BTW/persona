@@ -98,6 +98,58 @@ func TestPostTaskQueuesAReadOnlyTaskForTheTodo(t *testing.T) {
 	}
 }
 
+func TestPostTaskAcceptsModelTierFromTaskDetail(t *testing.T) {
+	a := newTestApp(t)
+	body := strings.TrimSuffix(validTask, "}")
+	first := call(t, a, "POST", "/tasks", body+`,"difficulty":"hard"}`)
+	if first.Status != http.StatusCreated {
+		t.Fatalf("create: %d %v", first.Status, first.Body)
+	}
+	detail := call(t, a, "GET", "/tasks/"+taskOf(t, first)["id"].(string), "")
+	if detail.Status != http.StatusOK {
+		t.Fatalf("detail: %d %v", detail.Status, detail.Body)
+	}
+	routing := taskOf(t, detail)
+	second := call(t, a, "POST", "/tasks", fmt.Sprintf(`%s,"difficulty":%q,"model_tier":%q}`, body, routing["difficulty"], routing["model_tier"]))
+	if second.Status != http.StatusCreated {
+		t.Fatalf("create with routing from task detail: %d %v", second.Status, second.Body)
+	}
+	if task := taskOf(t, second); task["difficulty"] != DifficultyHard || task["model_tier"] != TierStrong {
+		t.Fatalf("task routing: %v", task)
+	}
+}
+
+func TestPostTaskValidatesModelTier(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields, difficulty, tier, wantError string
+	}{
+		{name: "tier alone", fields: `"model_tier":"fast"`, difficulty: DifficultyEasy, tier: TierFast},
+		{name: "tier label alone", fields: `"labels":{"tier":"strong"}`, difficulty: DifficultyHard, tier: TierStrong},
+		{name: "matching label", fields: `"model_tier":"STRONG","labels":{"tier":"tier=strong"}`, difficulty: DifficultyHard, tier: TierStrong},
+		{name: "override default tier", fields: `"difficulty":"hard","model_tier":"fast"`, difficulty: DifficultyHard, tier: TierFast},
+		{name: "unknown tier", fields: `"difficulty":"hard","model_tier":"turbo"`, wantError: "tier must be one of"},
+		{name: "conflicting label", fields: `"model_tier":"fast","labels":{"tier":"strong"}`, wantError: "conflicts with tier"},
+		{name: "conflicting tag", fields: `"model_tier":"fast","tags":["tier=strong"]`, wantError: "conflicts with tier"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp(t)
+			ans := call(t, a, "POST", "/tasks", strings.TrimSuffix(validTask, "}")+","+tc.fields+"}")
+			if tc.wantError != "" {
+				if ans.Status != http.StatusBadRequest || ans.Code != "invalid" || !strings.Contains(ans.Error, tc.wantError) {
+					t.Fatalf("invalid tier: %d %v", ans.Status, ans.Body)
+				}
+				return
+			}
+			if ans.Status != http.StatusCreated {
+				t.Fatalf("valid tier: %d %v", ans.Status, ans.Body)
+			}
+			if task := taskOf(t, ans); task["difficulty"] != tc.difficulty || task["model_tier"] != tc.tier {
+				t.Fatalf("task routing: %v", task)
+			}
+		})
+	}
+}
+
 func TestPostTaskCanChooseAnEngine(t *testing.T) {
 	a := newTestApp(t)
 	body := `{"todo_id":"todo_1","prompt":"Fix it","repo":"/srv/code/app","agent_type":"codex","idempotency_key":"engine-choice"}`

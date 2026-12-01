@@ -1704,6 +1704,54 @@ func TestSessionErrorsEndTheAttempt(t *testing.T) {
 	}
 }
 
+func TestWatchUsesRateLimitResetHints(t *testing.T) {
+	for _, tc := range []struct {
+		name, message, resetsAt, wantState string
+		wantDelay                          time.Duration
+	}{
+		{name: "hub timestamp past the cap", message: "HTTP 429: reset after 10m", resetsAt: testStart.Add(8 * time.Hour).Format(time.RFC3339), wantState: StateFailed},
+		{name: "relay error with a duration", message: `HTTP 429: {"error":{"message":"quota exceeded, reset after 10m","type":"rate_limit_error"}}`, wantState: StateQueued, wantDelay: 10 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			task := r.enqueue(EnqueueInput{Labels: map[string]string{}})
+			r.tick()
+			working := r.task(task.ID)
+			if working.Exec == nil || working.Exec.SessionID == "" {
+				t.Fatalf("expected a running session: %+v", working)
+			}
+			sessionID := working.Exec.SessionID
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				query := req.URL.Query()
+				if req.Method != http.MethodGet || req.URL.Path != "/api/v1/sessions" || query.Get("machine_id") != testMachine || query.Get("session_id") != sessionID {
+					t.Errorf("unexpected session request: %s %s", req.Method, req.URL)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"sessions": []map[string]string{{
+					"session_id": sessionID, "state": "idle", "turn_error": tc.message, "turn_error_resets_at": tc.resetsAt,
+				}}})
+			}))
+			defer srv.Close()
+			r.d.api = newHubClient(srv.URL, "test-token")
+			r.tick()
+			got := r.task(task.ID)
+			if got.State != tc.wantState || got.FailureReason != "rate_limited" || got.AttemptNo != 1 {
+				t.Fatalf("state=%s reason=%s attempt=%d, want %s rate_limited after one attempt", got.State, got.FailureReason, got.AttemptNo, tc.wantState)
+			}
+			if tc.wantState == StateFailed {
+				if got.NotBefore != nil {
+					t.Fatalf("terminal rate limit has a retry at %v", got.NotBefore)
+				}
+				return
+			}
+			if want := r.now.Add(tc.wantDelay); got.NotBefore == nil || !got.NotBefore.Equal(want) {
+				t.Fatalf("not_before=%v, want %v", got.NotBefore, want)
+			}
+		})
+	}
+}
+
 type nodeCallFunc func(context.Context, string, string, any, any) error
 
 func (f nodeCallFunc) Call(ctx context.Context, machine, method string, params, out any) error {
