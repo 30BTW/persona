@@ -15,7 +15,15 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-from larkx_persona.connector import DM_UNKNOWN, KEEP_DAYS, Connector, _channel_routing, mention_request  # noqa: E402
+from larkx_persona.connector import (  # noqa: E402
+    AGENT_PREFIX,
+    AGENT_SUFFIX,
+    DM_UNKNOWN,
+    KEEP_DAYS,
+    Connector,
+    _channel_routing,
+    mention_request,
+)
 from larkx_persona.real import normalize  # noqa: E402
 from larkx_persona.store import Store  # noqa: E402
 from larkx_persona.wire import RpcError  # noqa: E402
@@ -1089,7 +1097,13 @@ class NormalizeTest(unittest.TestCase):
         out = b""
         for number, value in fields:
             raw = value.encode()
-            out += bytes([number << 3 | 2, len(raw)]) + raw
+            n = len(raw)
+            varint = bytearray()
+            while n >= 0x80:
+                varint.append((n & 0x7F) | 0x80)
+                n >>= 7
+            varint.append(n)
+            out += bytes([number << 3 | 2]) + bytes(varint) + raw
         return out
 
     def rich(self, *elements):
@@ -1377,6 +1391,43 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(_channel_routing(reply, topics=False), {"chat_id": "g1"})
         self.assertEqual(_channel_routing(topic_group_chat_scope, topics=False), {"chat_id": "g_topic"})
         self.assertEqual(_channel_routing(dm_with_thread, topics=False), {"chat_id": "c_dm", "chat_kind": "direct"})
+
+    def test_tag49_markdown_readback_preserves_suffix_and_blocks_agent_loop(self):
+        body = (
+            "/agent echo\n"
+            "## Report\n"
+            "- `foo_bar` check [docs](https://example.com/a)\n"
+            "<script>alert(1)</script> [xss](javascript:alert(1))\n\n"
+            + AGENT_SUFFIX
+        )
+        data = self.rich((49, self.prop((1, body))))
+        m = normalize({"msg_id": "21", "chat_id": "c1", "msg_type": 2, "msg_type_name": "POST", "content": "[富文本]", "content_data": data}, self.key)
+        self.assertTrue(m["text"].rstrip().endswith(AGENT_SUFFIX))
+        self.assertIn("## Report", m["text"])
+        self.assertIn("[docs](https://example.com/a)", m["markdown"])
+        self.assertNotIn("<script>", m["markdown"])
+        self.assertNotIn("javascript:", m["markdown"])
+        fake_conn = type("C", (), {"suffix": AGENT_SUFFIX, "prefix": AGENT_PREFIX, "mention": True,
+                                   "store": type("S", (), {"claimed": lambda *_: False})()})()
+        self.assertIsNone(Connector._agent_request(fake_conn, m, ME))
+
+    def test_tag49_mixed_with_at_and_links_keeps_mention_spans_aligned(self):
+        nodes = {
+            "md1": self.node(49, fields=((1, "## Status\n- **done**"),)),
+            "p1": self.node(3, children=("at1", "t1", "a1")),
+            "at1": self.node(5, fields=((1, "7001"), (2, "@Example"))),
+            "t1": self.node(1, " see "),
+            "a1": self.node(6, fields=((1, "https://example.com/b"), (2, "docs"))),
+            "md2": self.node(49, fields=((1, AGENT_SUFFIX),)),
+        }
+        data = self.tree(("md1", "p1", "md2"), nodes)
+        m = normalize({"msg_id": "22", "chat_id": "c1", "msg_type": 2, "msg_type_name": "POST", "content": "[富文本]", "content_data": data}, self.key)
+        self.assertTrue(m["text"].endswith(AGENT_SUFFIX))
+        self.assertIn("docs https://example.com/b", m["text"])
+        self.assertEqual(len(m["mentions"]), 1)
+        span = m["mentions"][0]
+        self.assertEqual(span["id"], "7001")
+        self.assertEqual(m["text"][span["start"]:span["end"]], "@Example")
 
 
 if __name__ == "__main__":

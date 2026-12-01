@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "larkx",
   "name": "飞书（LarkAgentX）",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "用 LarkAgentX 以你本人的身份接飞书：扫码登录，全部消息进收件箱和知识库，经手机确认后以你的身份发送；在任意会话里以配置的触发前缀（默认 /agent）或 @自己交给助手。走逆向的网页版协议，不是官方接口。",
   "publisher": "nwverse",
   "homepage": "https://github.com/cv-cat/LarkAgentX",
@@ -66,7 +66,7 @@
         "connector": "larkx",
         "description": "在任意飞书会话里以配置的触发前缀（默认 /agent，如「/agent 要做的事」）发消息，或在本人消息里 @自己，交给助手；助手以你的身份回复在那条消息下面，末尾标明 AI 代答。群里每个话题各用一段助手对话。打开「推送也发到这里」或「同步主对话」后，这些消息只发到你和自己的飞书私聊，不进群。",
         "capabilities": {
-          "format": "plain",
+          "format": "markdown",
           "max_text": 4000,
           "asks": "none",
           "threads": true,

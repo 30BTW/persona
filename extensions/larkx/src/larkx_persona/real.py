@@ -111,7 +111,7 @@ def _ordered(rich, dictionary):
 
 # LarkAgentX's rich text: its tags (RichTextElement.Tag) and what it writes for the ones with no text.
 _TEXT_TAGS = (1, 3, 7, 8, 9, 17)  # TEXT, P, B, I, U, LINK: TextProperty.content (LINK: LinkProperty.url) is field 1
-_AT, _ANCHOR, _PARAGRAPH = 5, 6, 3
+_AT, _ANCHOR, _PARAGRAPH, _MARKDOWN_TAG = 5, 6, 3, 49
 _PLACEHOLDERS = {2: "[图片]", 5: "[@]", 10: "[表情]", 18: "[视频]", 22: "[文档]"}
 
 
@@ -126,7 +126,7 @@ def rich_text(rich):
 
 def _linked(rich, always=False):
     """rich_text's text and the AT elements' spans in that same text ({id, start, end, label}, as _mentions gives them
-    for LarkAgentX's text), or None when the message has no link. POST always rebuilds to retain childIds order."""
+    for LarkAgentX's text), or None when the message has no link or native markdown. POST always rebuilds to retain childIds order."""
     # A decoder of another shape (a dictionary that is not one, elements or ids of another type) leaves LarkAgentX's
     # text as it is: None, never an exception that would lose the whole message.
     try:
@@ -135,10 +135,10 @@ def _linked(rich, always=False):
         return None
     if not isinstance(dictionary, dict):
         return None
-    if not always and not any(isinstance(v, dict) and v.get("tag") == _ANCHOR for v in dictionary.values()):
+    if not always and not any(isinstance(v, dict) and v.get("tag") in (_ANCHOR, _MARKDOWN_TAG) for v in dictionary.values()):
         return None
     ordered = _ordered(rich, dictionary)
-    text, after_link, spans, linked = "", False, [], False
+    text, after_link, after_md, spans, linked, has_md = "", False, False, [], False, False
     for v in ordered:
         if not isinstance(v, dict):
             continue
@@ -161,21 +161,31 @@ def _linked(rich, always=False):
             title = title.strip()
             piece = href if not title or title == href else ("%s %s" % (title, href) if href else title)
             linked = linked or bool(href)
-            if piece and text and not text[-1].isspace():
+            if piece and text and not text[-1].isspace() and not after_md:
                 piece = " " + piece
+        elif tag == _MARKDOWN_TAG:
+            # MarkdownProperty.content is field 1; _string ignores images(2), atUserIds(3), and isAtAll(4).
+            piece = _string(prop, 1)
+            has_md = has_md or bool(piece)
         if piece is None:
             piece = _PLACEHOLDERS.get(tag, "")
-        spaced = after_link and bool(piece) and not piece[0].isspace()
-        if spaced:
-            piece = " " + piece  # an address glued to the next words is a different address
+        prefix = ""
+        if piece:
+            if (tag == _MARKDOWN_TAG or after_md) and text and not text.endswith("\n") and not piece.startswith("\n"):
+                prefix = "\n"
+            elif after_link and not piece[0].isspace():
+                prefix = " "  # an address glued to the next words is a different address
+        if prefix:
+            piece = prefix + piece
         if tag == _AT and user_id:
-            start = len(text) + (1 if spaced else 0)
-            spans.append({"id": user_id, "start": start, "end": len(text) + len(piece), "label": piece[1:] if spaced else piece})
+            start = len(text) + len(prefix)
+            spans.append({"id": user_id, "start": start, "end": len(text) + len(piece), "label": piece[len(prefix):]})
         text += piece
-        if piece:  # an element that adds nothing keeps the last link apart from what comes next
+        if piece:  # an element that adds nothing keeps the last link/markdown boundary intact
             after_link = tag == _ANCHOR
-    if not linked and not always:
-        return None  # an anchor with no readable address adds no link: LarkAgentX's text stays
+            after_md = tag == _MARKDOWN_TAG
+    if not linked and not has_md and not always:
+        return None  # an anchor/markdown with no readable content adds nothing: LarkAgentX's text stays
     return text, spans
 
 
@@ -223,6 +233,96 @@ def _code_block(value):
     longest = max([len(run) for run in re.findall(r"`+", value)] or [0])
     fence = "`" * max(3, longest + 1)
     return fence + "\n" + value + ("" if value.endswith("\n") else "\n") + fence
+
+
+_MD_SANITIZE_FENCE_RE = re.compile(r"^(`{3,}|~{3,})([^`\n]*)$")
+_MD_SANITIZE_LINK_RE = re.compile(r"(!?)\[([^\]\n]*)\]\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)")
+_MD_SANITIZE_HTML_RE = re.compile(r"<([a-zA-Z0-9+/.-]+:[^>\n]*|[/!?a-zA-Z][^>\n]*)>")
+
+
+def _sanitize_markdown(value):
+    """Keep common Markdown while neutralizing raw HTML and unsafe link/image destinations."""
+    if not value:
+        return ""
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+
+    def sanitize_plain(segment):
+        def replace_link(match):
+            bang, label, dest = match.groups()
+            url = dest.strip()
+            if _safe_http_url(url):
+                return "%s[%s](%s)" % (bang, label, url)
+            return _escape_markdown(label or url)
+
+        def replace_angle(match):
+            inner = match.group(1)
+            if inner.lower().startswith(("http://", "https://")) and _safe_http_url(inner):
+                return "<%s>" % inner
+            return "\\<%s\\>" % inner
+
+        cleaned = _MD_SANITIZE_LINK_RE.sub(replace_link, segment)
+        cleaned = _MD_SANITIZE_HTML_RE.sub(replace_angle, cleaned)
+        out = []
+        pos = 0
+        for idx, ch in enumerate(cleaned):
+            if ch == "<" and (idx == 0 or cleaned[idx - 1] != "\\"):
+                end = cleaned.find(">", idx + 1)
+                if end > idx and _safe_http_url(cleaned[idx + 1:end]):
+                    continue
+                out.append(cleaned[pos:idx] + "\\<")
+                pos = idx + 1
+        out.append(cleaned[pos:])
+        return "".join(out)
+
+    def sanitize_inline(line):
+        out = []
+        pos, n = 0, len(line)
+        while pos < n:
+            start = line.find("`", pos)
+            if start < 0:
+                out.append(sanitize_plain(line[pos:]))
+                break
+            tick_end = start
+            while tick_end < n and line[tick_end] == "`":
+                tick_end += 1
+            fence = line[start:tick_end]
+            close = line.find(fence, tick_end)
+            while close >= 0 and close + len(fence) < n and line[close + len(fence)] == "`":
+                run_end = close + len(fence)
+                while run_end < n and line[run_end] == "`":
+                    run_end += 1
+                close = line.find(fence, run_end)
+            if close < 0:
+                out.append(sanitize_plain(line[pos:tick_end]))
+                pos = tick_end
+                continue
+            out.append(sanitize_plain(line[pos:start]))
+            out.append(line[start:close + len(fence)])
+            pos = close + len(fence)
+        return "".join(out)
+
+    lines = text.split("\n")
+    out_lines = []
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
+        fm = _MD_SANITIZE_FENCE_RE.match(stripped)
+        if fm:
+            fence = fm.group(1)
+            fence_ch, fence_n = fence[0], len(fence)
+            j = i + 1
+            while j < len(lines):
+                cand = lines[j].strip()
+                if cand.startswith(fence_ch * fence_n) and not cand[fence_n:].strip(fence_ch + " \t"):
+                    break
+                j += 1
+            if j < len(lines):
+                out_lines.extend(lines[i:j + 1])
+                i = j + 1
+                continue
+        out_lines.append(sanitize_inline(lines[i]))
+        i += 1
+    return "\n".join(out_lines)
 
 
 def _markdown(rich):
@@ -295,6 +395,10 @@ def _markdown(rich):
             return "\n" + _code_block(_string(prop, 1) if prop else "") + "\n\n" + render_children()
         if tag == 32:  # HR
             return "---\n\n" + render_children()
+        if tag == _MARKDOWN_TAG:
+            own = _sanitize_markdown(_string(prop, 1)) if prop else ""
+            body = own + render_children()
+            return body.rstrip("\n") + "\n\n" if body else ""
 
         if tag == _ANCHOR:
             own = _safe_markdown_link(_string(prop, 1), _string(prop, 2) or _string(prop, 3)) if prop else ""
@@ -820,7 +924,7 @@ class RealBackend:
                 out.append("len=%d head=%s" % (len(raw), raw[:24].hex()))
             return " ".join(out)
 
-        def build_and_post(msg_type, use_blocks, use_inner):
+        def build_and_post(msg_type, use_blocks=None, use_inner=None):
             req = L.messages.PutMessageRequest()
             req.type = msg_type
             req.chatId = str(chat)
@@ -836,7 +940,10 @@ class RealBackend:
                 # message, while topic groups reject isReplyInThread altogether ("replyInThread not support chat").
                 if reply_in_thread and not self._client.is_thread_chat(chat):
                     req.isReplyInThread = True
-            tags = _populate_rich_text(req, use_blocks, use_inner, L, P, ids, as_post=(msg_type == 2))
+            if msg_type == 2:
+                tags = _populate_markdown_rich_text(req, text, mentions, inner_text, L, ids)
+            else:
+                tags = _populate_rich_text(req, use_blocks, use_inner, L, P, ids, as_post=False)
             try:
                 content = self._client._gateway_post(builders.wrap_packet(5, req, generate_long_request_id()))
             except Exception as e:
@@ -851,25 +958,21 @@ class RealBackend:
             pkt = P.Packet()
             pkt.ParseFromString(content)
             msg_id = builders.decode_put_message_response(content)
+            neg_id = bool(msg_id) and str(msg_id).startswith("-")
+            if neg_id:
+                msg_id = None
             hint = decode_error_hint(content) if not msg_id else ""
-            return msg_id, pkt.status, (pkt.status != 0), tags, hint
+            return msg_id, pkt.status, (pkt.status != 0 or neg_id), tags, hint
 
         msg_type = 2 if has_markdown else 4
         msg_id, status, rejected, tags, hint = build_and_post(msg_type, blocks, inner_text)
         if msg_id:
             return msg_id
         print("larkx: send rejected: type=%d status=%s tags=%s %s" % (msg_type, status, tags, hint), file=sys.stderr, flush=True)
-        # If Feishu explicitly rejected the POST rich-text payload, nothing was delivered:
-        # 1) try full rich-text blocks as TEXT (type=4),
-        # 2) then inline-only TEXT (type=4 with bold/italic/links/@mentions),
-        # 3) finally plain TEXT (preserving @mentions and reply_in_thread placement).
+        # If Feishu explicitly rejected the POST MARKDOWN(49) payload, nothing was delivered:
+        # 1) try inline-styled TEXT (type=4 with bold/italic/bold_italic/strike/inline-code/links/@mentions),
+        # 2) finally plain TEXT (preserving @mentions and reply_in_thread placement).
         if has_markdown and rejected:
-            t4_id, t4_status, t4_rejected, t4_tags, t4_hint = build_and_post(4, blocks, inner_text)
-            if t4_id:
-                return t4_id
-            print("larkx: text-blocks fallback rejected: type=4 status=%s tags=%s %s" % (t4_status, t4_tags, t4_hint), file=sys.stderr, flush=True)
-            if not t4_rejected:
-                return t4_id
             inline_blocks = _flatten_to_inline_blocks(blocks)
             fb_id, fb_status, fb_rejected, fb_tags, fb_hint = build_and_post(4, inline_blocks, inner_text)
             if fb_id:
@@ -1164,39 +1267,67 @@ def mention_parts(text, mentions):
     return out
 
 
-_FENCE_RE = re.compile(r"^```([a-zA-Z0-9_+#-]*)\s*$")
-_FENCE_CLOSE_RE = re.compile(r"^```\s*$")
-_QUOTE_RE = re.compile(r"^>\s?(.*)$")
-_UL_RE = re.compile(r"^[-*]\s+(.+)$")
-_OL_RE = re.compile(r"^(\d{1,9})\.\s+(.+)$")
-_HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$")
+_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+_MD_CODE_SPAN_RE = re.compile(r"``(?:(?!``)[^\n])+``|`[^`\n]+`")
+_MD_URL_SPAN_RE = re.compile(r"https?://[^\s<>()]+")
+_MD_LINK_SPAN_RE = re.compile(r"\[[^\]\n]+\]\((https?://[^\s<>()]+)\)")
+_QUOTE_RE = re.compile(r"^[ \t]*>\s?(.*)$")
+_HR_RE = re.compile(r"^[ \t]*(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
+_UL_RE = re.compile(r"^[ \t]*[-*+]\s+(\S.*)$")
+_OL_RE = re.compile(r"^[ \t]*(\d{1,9})[.)]\s+(\S.*)$")
+_HEADING_RE = re.compile(r"^#{1,6}\s+(\S.*)$")
+_TABLE_SEP_RE = re.compile(r"^:?-{1,}:?$")
 _INLINE_RE = re.compile(
-    r"`([^`\n]+)`"
-    r"|\[([^\]\n]+)\]\((https?://[^\s<>()]+)\)"
-    r"|\*\*([^*\n]+(?:\*(?!\*)[^*\n]*)*)\*\*"
-    r"|(?<!\*)\*([^\s*\n](?:[^*\n]*[^\s*\n])?)\*(?!\*)"
+    r"``(?P<code2>(?:(?!``)[^\n])+)``"
+    r"|`(?P<code>[^`\n]+)`"
+    r"|\[(?P<link_label>[^\]\n]+)\]\((?P<link_url>https?://[^\s<>()]+)\)"
+    r"|(?P<bare_url>https?://[^\s<>()]+)"
+    r"|\*\*\*(?P<bi_star>[^\s*\n](?:[^*\n]*[^\s*\n])?)\*\*\*"
+    r"|(?<![A-Za-z0-9_])___(?P<bi_under>[^\s_\n](?:[^_\n]*[^\s_\n])?)___(?![A-Za-z0-9_])"
+    r"|\*\*(?P<bold_star>[^*\n]+(?:\*(?!\*)[^*\n]*)*)\*\*"
+    r"|(?<![A-Za-z0-9_])__(?P<bold_under>[^_\n]+(?:_(?!_)[^_\n]*)*)__(?![A-Za-z0-9_])"
+    r"|(?<!\*)\*(?P<italic_star>[^\s*\n](?:[^*\n]*[^\s*\n])?)\*(?!\*)"
+    r"|(?<![A-Za-z0-9_])_(?P<italic_under>[^\s_\n](?:[^_\n]*[^\s_\n])?)_(?![A-Za-z0-9_])"
+    r"|~~(?P<strike>[^\s~\n](?:[^~\n]*[^\s~\n])?)~~"
 )
-_CODE_LANG_ALIASES = {
-    "plain": "PLAIN_TEXT", "text": "PLAIN_TEXT", "txt": "PLAIN_TEXT",
-    "abap": "ABAP", "ada": "ADA", "apache": "APACHE", "apex": "APEX", "asm": "ASSEMBLY", "assembly": "ASSEMBLY",
-    "bash": "BASH", "sh": "SHELL", "shell": "SHELL", "zsh": "SHELL",
-    "cs": "C_SHARP", "csharp": "C_SHARP", "c#": "C_SHARP",
-    "cpp": "CPP", "c++": "CPP", "cc": "CPP", "cxx": "CPP", "c": "C",
-    "cmake": "CMAKE", "css": "CSS", "scss": "SCSS", "coffeescript": "COFFEE_SCRIPT",
-    "dart": "DART", "diff": "DIFF", "django": "DJANGO", "docker": "DOCKER_FILE", "dockerfile": "DOCKER_FILE",
-    "erlang": "ERLANG", "go": "GO", "golang": "GO", "graphql": "GRAPHQL", "gql": "GRAPHQL", "groovy": "GROOVY",
-    "html": "HTML", "http": "HTTP", "haskell": "HASKELL", "json": "JSON", "java": "JAVA",
-    "js": "JAVASCRIPT", "javascript": "JAVASCRIPT", "ts": "TYPESCRIPT", "typescript": "TYPESCRIPT",
-    "julia": "JULIA", "kt": "KOTLIN", "kotlin": "KOTLIN", "latex": "LATEX", "tex": "LATEX",
-    "lisp": "LISP", "lua": "LUA", "matlab": "MATLAB", "makefile": "MAKEFILE", "make": "MAKEFILE",
-    "md": "MARKDOWN", "markdown": "MARKDOWN", "nginx": "NGINX", "objc": "OBJECTIVE_C", "objective-c": "OBJECTIVE_C",
-    "php": "PHP", "perl": "PERL", "pl": "PERL", "powershell": "POWERSHELL", "ps1": "POWERSHELL",
-    "properties": "PROPERTIES", "proto": "PROTOBUF", "protobuf": "PROTOBUF",
-    "py": "PYTHON", "python": "PYTHON", "r": "R", "rb": "RUBY", "ruby": "RUBY",
-    "rs": "RUST", "rust": "RUST", "sql": "SQL", "scala": "SCALA", "scheme": "SCHEME",
-    "solidity": "SOLIDITY", "swift": "SWIFT", "toml": "TOML", "thrift": "THRIFT",
-    "xml": "XML", "yaml": "YAML", "yml": "YAML",
-}
+_INLINE_CODE_STYLE = {"backgroundColor": "#eff0f1", "color": "#1f2329"}
+
+
+def _is_fence_open(line):
+    m = _FENCE_OPEN_RE.match(line)
+    if not m:
+        return None
+    marker, info = m.group(1), m.group(2)
+    if marker[0] == "`" and "`" in info:
+        return None
+    return marker, info.strip()
+
+
+def _is_fence_close(line, marker):
+    stripped = line.strip()
+    return len(stripped) >= len(marker) and set(stripped) == {marker[0]}
+
+
+def _split_table_row(line):
+    stripped = line.strip()
+    if not stripped or "|" not in stripped:
+        return None
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|") and not stripped.endswith(r"\|"):
+        stripped = stripped[:-1]
+    cells = [cell.strip().replace(r"\|", "|") for cell in re.split(r"(?<!\\)\|", stripped)]
+    return cells or None
+
+
+def _is_table_start(lines, idx):
+    if idx + 1 >= len(lines):
+        return False
+    headers = _split_table_row(lines[idx])
+    seps = _split_table_row(lines[idx + 1])
+    if not headers or not seps or len(headers) != len(seps):
+        return False
+    return all(_TABLE_SEP_RE.match(cell) for cell in seps)
 
 
 def _safe_http_url(url):
@@ -1209,14 +1340,7 @@ def _safe_http_url(url):
     )
 
 
-def parse_markdown_rich_text(text, mentions=()):
-    """Parse common Markdown plus explicit mentions into an intermediate Feishu rich-text tree.
-
-    Returns (blocks, inner_text, has_rich, has_markdown). Plain text without mentions or Markdown formatting keeps
-    has_rich=False so callers stay on the original single-TEXT fast path; has_markdown distinguishes messages that
-    carry Markdown formatting (sent as Feishu POST type=2 with empty title) from mentions-only TEXT (type=4).
-    """
-    targets = _validate_mentions(mentions) if mentions else []
+def _make_inline_parser(targets=()):
     mention_re = re.compile("(" + "|".join("@" + re.escape(name) for _, name in targets) + r")(?![\w-])") if targets else None
     by_name = {name: {"id": user_id, "name": name} for user_id, name in targets}
     state = {"matched_at": False, "has_rich": False, "has_markdown": False}
@@ -1241,49 +1365,133 @@ def parse_markdown_rich_text(text, mentions=()):
                 nodes.append((style, part))
         return nodes
 
+    def combine_style(style, default_style):
+        if style == "italic" and default_style == "bold":
+            return "bold_italic"
+        if style == "bold" and default_style == "italic":
+            return "bold_italic"
+        return style
+
     def parse_inline(line, default_style="text"):
         nodes = []
         pos = 0
         for m in _INLINE_RE.finditer(line):
             if m.start() > pos:
                 nodes.extend(split_mentions(line[pos:m.start()], default_style))
-            code, label, url, bold, italic = m.groups()
+            groups = m.groupdict()
+            code = groups["code2"] if groups["code2"] is not None else groups["code"]
             if code is not None:
                 state["has_rich"] = True
                 state["has_markdown"] = True
                 nodes.append(("code", code))
-            elif label is not None and url is not None:
+            elif groups["link_label"] is not None and groups["link_url"] is not None:
+                label, url = groups["link_label"], groups["link_url"]
                 if _safe_http_url(url):
                     state["has_rich"] = True
                     state["has_markdown"] = True
                     nodes.append(("link", label, url))
                 else:
                     nodes.extend(split_mentions(m.group(0), default_style))
-            elif bold is not None:
-                nodes.extend(split_mentions(bold, "bold"))
-            elif italic is not None:
-                nodes.extend(split_mentions(italic, "italic"))
+            elif groups["bare_url"] is not None:
+                nodes.append((default_style, groups["bare_url"]))
+            else:
+                for key, style_name in (
+                    ("bi_star", "bold_italic"),
+                    ("bi_under", "bold_italic"),
+                    ("bold_star", "bold"),
+                    ("bold_under", "bold"),
+                    ("italic_star", "italic"),
+                    ("italic_under", "italic"),
+                    ("strike", "strike"),
+                ):
+                    val = groups[key]
+                    if val is not None:
+                        nodes.extend(split_mentions(val, combine_style(style_name, default_style)))
+                        break
             pos = m.end()
         if pos < len(line):
             nodes.extend(split_mentions(line[pos:], default_style))
-        return nodes
+        merged = []
+        for node in nodes:
+            if (
+                merged
+                and len(node) == 2
+                and len(merged[-1]) == 2
+                and node[0] == merged[-1][0]
+                and node[0] in ("text", "bold", "italic", "bold_italic", "strike")
+            ):
+                merged[-1] = (node[0], merged[-1][1] + node[1])
+            else:
+                merged.append(node)
+        return merged
+
+    return mention_re, state, parse_inline
+
+
+def _line_has_mention(line, mention_re):
+    """Return True when line contains an @mention outside inline code spans and URLs."""
+    if not mention_re or "@" not in line:
+        return False
+    spans = [(m.start(), m.end()) for m in _MD_CODE_SPAN_RE.finditer(line)]
+    for m in _MD_LINK_SPAN_RE.finditer(line):
+        if _safe_http_url(m.group(1)):
+            spans.append((m.start(), m.end()))
+    for m in _MD_URL_SPAN_RE.finditer(line):
+        spans.append((m.start(), m.end()))
+    if not spans:
+        return bool(mention_re.search(line))
+    spans.sort()
+    pos = 0
+    for start, end in spans:
+        if start > pos and mention_re.search(line[pos:start]):
+            return True
+        if end > pos:
+            pos = end
+    return pos < len(line) and bool(mention_re.search(line[pos:]))
+
+
+def parse_markdown_rich_text(text, mentions=()):
+    """Parse common Markdown plus explicit mentions into an intermediate Feishu rich-text tree.
+
+    Returns (blocks, inner_text, has_rich, has_markdown). Plain text without mentions or Markdown formatting keeps
+    has_rich=False so callers stay on the original single-TEXT fast path; has_markdown distinguishes messages that
+    carry Markdown formatting (sent as Feishu POST type=2 with empty title) from mentions-only TEXT (type=4).
+    """
+    targets = _validate_mentions(mentions) if mentions else []
+    _, state, parse_inline = _make_inline_parser(targets)
 
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     blocks = []
     i, n = 0, len(lines)
     while i < n:
         line = lines[i]
-        fence = _FENCE_RE.match(line)
+        fence = _is_fence_open(line)
         if fence:
+            marker, lang = fence
             j = i + 1
-            while j < n and not _FENCE_CLOSE_RE.match(lines[j]):
+            while j < n and not _is_fence_close(lines[j], marker):
                 j += 1
             if j < n:
                 state["has_rich"] = True
                 state["has_markdown"] = True
-                blocks.append(("code_block", fence.group(1).lower(), "\n".join(lines[i + 1:j])))
+                blocks.append(("code_block", lang.lower(), "\n".join(lines[i + 1:j])))
                 i = j + 1
                 continue
+        if _is_table_start(lines, i):
+            headers = [parse_inline(cell, default_style="bold") for cell in _split_table_row(lines[i])]
+            rows = []
+            j = i + 2
+            while j < n:
+                cells = _split_table_row(lines[j])
+                if cells is None:
+                    break
+                rows.append([parse_inline(cell) for cell in cells])
+                j += 1
+            state["has_rich"] = True
+            state["has_markdown"] = True
+            blocks.append(("table", headers, rows))
+            i = j
+            continue
         if _QUOTE_RE.match(line):
             q_children = []
             while i < n:
@@ -1298,9 +1506,17 @@ def parse_markdown_rich_text(text, mentions=()):
             state["has_markdown"] = True
             blocks.append(("quote", q_children or [("text", "")]))
             continue
+        if _HR_RE.match(line):
+            state["has_rich"] = True
+            state["has_markdown"] = True
+            blocks.append(("hr",))
+            i += 1
+            continue
         if _UL_RE.match(line):
             items = []
             while i < n:
+                if _HR_RE.match(lines[i]):
+                    break
                 um = _UL_RE.match(lines[i])
                 if not um:
                     break
@@ -1340,11 +1556,8 @@ def parse_markdown_rich_text(text, mentions=()):
     def inline_plain(nodes):
         out = []
         for node in nodes:
-            kind = node[0]
-            if kind == "at":
+            if node[0] == "at":
                 out.append("@" + node[1]["name"])
-            elif kind == "link":
-                out.append(node[1])
             else:
                 out.append(node[1])
         return "".join(out)
@@ -1358,6 +1571,12 @@ def parse_markdown_rich_text(text, mentions=()):
             plain_lines.append(block[2])
         elif kind == "quote":
             plain_lines.append(inline_plain(block[1]))
+        elif kind == "hr":
+            plain_lines.append("---")
+        elif kind == "table":
+            plain_lines.append(" | ".join(inline_plain(cell) for cell in block[1]))
+            for row in block[2]:
+                plain_lines.append(" | ".join(inline_plain(cell) for cell in row))
         elif kind == "ul":
             for item in block[1]:
                 plain_lines.append("- " + inline_plain(item))
@@ -1367,8 +1586,17 @@ def parse_markdown_rich_text(text, mentions=()):
     return blocks, "\n".join(plain_lines), state["has_rich"], state["has_markdown"]
 
 
+def _join_cell_nodes(cells, clean_fn):
+    out = []
+    for idx, cell in enumerate(cells):
+        if idx > 0:
+            out.append(("text", " | "))
+        out.extend(clean_fn(cell))
+    return out
+
+
 def _flatten_to_inline_blocks(blocks):
-    """Degrade block-only tags (code_block/ul/ol/quote/code) to readable lines while keeping B/I/A/AT inline tags."""
+    """Degrade block-only tags (code_block/ul/ol/quote/table/hr/code) to readable lines while keeping inline styles."""
     def clean_inline(nodes):
         out = []
         for node in nodes:
@@ -1388,6 +1616,12 @@ def _flatten_to_inline_blocks(blocks):
                 lines.append(("line", [("text", code_line)]))
         elif kind == "quote":
             lines.append(("line", [("text", "> ")] + clean_inline(block[1])))
+        elif kind == "hr":
+            lines.append(("line", [("text", "---")]))
+        elif kind == "table":
+            lines.append(("line", _join_cell_nodes(block[1], clean_inline)))
+            for row in block[2]:
+                lines.append(("line", _join_cell_nodes(row, clean_inline)))
         elif kind == "ul":
             for item in block[1]:
                 lines.append(("line", [("text", "• ")] + clean_inline(item)))
@@ -1397,7 +1631,7 @@ def _flatten_to_inline_blocks(blocks):
     return lines
 
 
-def _populate_rich_text(req, blocks, inner_text, L, P, ids, as_post=False):
+def _rich_text_emitters(req, L, ids, as_post=False):
     rte = L.entities.RichTextElement
     rich = req.content.richText
     if as_post:
@@ -1410,7 +1644,7 @@ def _populate_rich_text(req, blocks, inner_text, L, P, ids, as_post=False):
         element = rich.elements.dictionary[element_id]
         element.tag = tag
         # Feishu's server-side proto2 schema requires RichTextElement.property to be present on the wire even when
-        # the serialized property message is empty (e.g. ParagraphProperty, LIProperty, QuoteProperty, CodeProperty).
+        # the serialized property message is empty (e.g. ParagraphProperty) or a MARKDOWN(49) payload.
         if prop_bytes is not None:
             element.property = prop_bytes
         if style:
@@ -1439,9 +1673,22 @@ def _populate_rich_text(req, blocks, inner_text, L, P, ids, as_post=False):
             return add_element(1, rte.TextProperty(content=node[1]).SerializeToString(), style={"fontWeight": "bold"}, top=top)
         if kind == "italic":
             return add_element(1, rte.TextProperty(content=node[1]).SerializeToString(), style={"fontStyle": "italic"}, top=top)
+        if kind == "bold_italic":
+            return add_element(
+                1,
+                rte.TextProperty(content=node[1]).SerializeToString(),
+                style={"fontWeight": "bold", "fontStyle": "italic"},
+                top=top,
+            )
+        if kind == "strike":
+            return add_element(
+                1,
+                rte.TextProperty(content=node[1]).SerializeToString(),
+                style={"textDecoration": "lineThrough"},
+                top=top,
+            )
         if kind == "code":
-            child_id = add_element(1, rte.TextProperty(content=node[1]).SerializeToString(), top=False)
-            return add_element(30, rte.CodeProperty().SerializeToString(), child_ids=[child_id], top=top)
+            return add_element(1, rte.TextProperty(content=node[1]).SerializeToString(), style=_INLINE_CODE_STYLE, top=top)
         if kind == "link":
             label, url = node[1], node[2]
             eid = add_element(6, rte.AnchorProperty(href=url, content=label, textContent=label).SerializeToString(), top=top)
@@ -1453,6 +1700,11 @@ def _populate_rich_text(req, blocks, inner_text, L, P, ids, as_post=False):
         child_ids = [emit_inline(node, top=False) for node in (nodes or [("text", "")])]
         return add_element(3, rte.ParagraphProperty().SerializeToString(), child_ids=child_ids, top=top)
 
+    return rich, rte, used_tags, add_element, emit_inline, wrap_paragraph
+
+
+def _populate_rich_text(req, blocks, inner_text, L, P, ids, as_post=False):
+    rich, rte, used_tags, add_element, emit_inline, wrap_paragraph = _rich_text_emitters(req, L, ids, as_post=as_post)
     for idx, block in enumerate(blocks):
         if not as_post and idx > 0 and block[0] == "line" and blocks[idx - 1][0] == "line":
             add_element(1, rte.TextProperty(content="\n").SerializeToString(), top=True)
@@ -1463,21 +1715,6 @@ def _populate_rich_text(req, blocks, inner_text, L, P, ids, as_post=False):
             else:
                 for node in block[1]:
                     emit_inline(node, top=True)
-        elif kind == "code_block":
-            lang_name, code = block[1], block[2]
-            enum_name = _CODE_LANG_ALIASES.get(lang_name, "PLAIN_TEXT")
-            enum_val = rte.CodeBlockV2Property.Language.DESCRIPTOR.values_by_name.get(enum_name)
-            prop = rte.CodeBlockV2Property(
-                language=enum_val.number if enum_val is not None else 0,
-                wordWrap=True,
-                version=1,
-            )
-            for code_line in code.split("\n"):
-                line_content = prop.contents.add()
-                item = line_content.contents.add()
-                item.content = code_line
-                item.type = 0  # ContentType.TEXT
-            add_element(37, prop.SerializeToString(), top=True)
         elif kind == "quote":
             p_id = wrap_paragraph(block[1], top=False)
             add_element(29, rte.QuoteProperty().SerializeToString(), child_ids=[p_id], top=True)
@@ -1495,5 +1732,102 @@ def _populate_rich_text(req, blocks, inner_text, L, P, ids, as_post=False):
                 li_ids.append(add_element(28, rte.LIProperty().SerializeToString(), child_ids=[p_id], top=False))
             add_element(27, rte.OLProperty(type=0, start=start).SerializeToString(), child_ids=li_ids, top=True)
     rich.innerText = inner_text
+    return used_tags
+
+
+def _populate_markdown_rich_text(req, text, mentions, inner_text, L, ids):
+    """Populate POST type=2 with native MARKDOWN(49), mixing P(3)+AT(5) only on explicit mention lines."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    targets = _validate_mentions(mentions) if mentions else []
+    rich, rte, used_tags, add_element, _, wrap_paragraph = _rich_text_emitters(req, L, ids, as_post=True)
+
+    def emit_markdown(md_text):
+        eid = add_element(_MARKDOWN_TAG, rte.MarkdownProperty(content=md_text).SerializeToString(), top=True)
+        rich.markdownIds.append(eid)
+        return eid
+
+    if not targets:
+        emit_markdown(normalized)
+        rich.innerText = inner_text or normalized
+        return used_tags
+
+    mention_re, _, parse_inline = _make_inline_parser(targets)
+    lines = normalized.split("\n")
+    md_lines = []
+    prev_p_id = None
+
+    def flush_separator_for_p():
+        nonlocal md_lines, prev_p_id
+        if any(md_lines):
+            emit_markdown("\n".join(md_lines).strip("\n"))
+            prev_p_id = None
+        elif prev_p_id is not None:
+            nl_id = add_element(1, rte.TextProperty(content="\n" * (len(md_lines) + 1)).SerializeToString(), top=False)
+            rich.elements.dictionary[prev_p_id].childIds.append(nl_id)
+        md_lines = []
+
+    def emit_p(nodes):
+        nonlocal prev_p_id
+        flush_separator_for_p()
+        prev_p_id = wrap_paragraph(nodes, top=True)
+
+    def render_mention_line(line):
+        hm = _HEADING_RE.match(line)
+        if hm:
+            return parse_inline(hm.group(1), default_style="bold")
+        qm = _QUOTE_RE.match(line)
+        if qm:
+            return [("text", "> ")] + parse_inline(qm.group(1))
+        if not _HR_RE.match(line):
+            um = _UL_RE.match(line)
+            if um:
+                indent = line[:len(line) - len(line.lstrip(" \t"))]
+                return [("text", indent + "• ")] + parse_inline(um.group(1))
+            om = _OL_RE.match(line)
+            if om:
+                indent = line[:len(line) - len(line.lstrip(" \t"))]
+                return [("text", "%s%s. " % (indent, om.group(1)))] + parse_inline(om.group(2))
+        return parse_inline(line)
+
+    i, n = 0, len(lines)
+    while i < n:
+        line = lines[i]
+        fence = _is_fence_open(line)
+        if fence:
+            marker, _ = fence
+            j = i + 1
+            while j < n and not _is_fence_close(lines[j], marker):
+                j += 1
+            if j < n:
+                md_lines.extend(lines[i:j + 1])
+                i = j + 1
+                continue
+        if _is_table_start(lines, i):
+            j = i + 2
+            while j < n and _split_table_row(lines[j]) is not None:
+                j += 1
+            if any(_line_has_mention(lines[k], mention_re) for k in range(i, j) if k != i + 1):
+                headers = [parse_inline(cell, default_style="bold") for cell in _split_table_row(lines[i])]
+                emit_p(_join_cell_nodes(headers, lambda nodes: nodes))
+                for k in range(i + 2, j):
+                    row_cells = [parse_inline(cell) for cell in _split_table_row(lines[k])]
+                    emit_p(_join_cell_nodes(row_cells, lambda nodes: nodes))
+            else:
+                md_lines.extend(lines[i:j])
+            i = j
+            continue
+        if _line_has_mention(line, mention_re):
+            emit_p(render_mention_line(line))
+        else:
+            md_lines.append(line)
+        i += 1
+
+    if any(md_lines):
+        emit_markdown("\n".join(md_lines).strip("\n"))
+    elif prev_p_id is not None and md_lines:
+        nl_id = add_element(1, rte.TextProperty(content="\n" * len(md_lines)).SerializeToString(), top=False)
+        rich.elements.dictionary[prev_p_id].childIds.append(nl_id)
+
+    rich.innerText = inner_text or normalized
     return used_tags
 

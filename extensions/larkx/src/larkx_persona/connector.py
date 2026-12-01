@@ -80,7 +80,7 @@ SEND_SCHEMA = {
     "type": "object",
     "properties": {
         "chat": {"type": "string", "description": "The chat's id, from larkx_chats or an inbox item."},
-        "text": {"type": "string", "description": "The message, plain text. Write @name exactly as in mentions. May be left out when image or file is given."},
+        "text": {"type": "string", "description": "The message, plain text or Markdown. Write @name exactly as in mentions. May be left out when image or file is given."},
         "mentions": {"type": "array", "maxItems": 100, "description": "People or bots to really @; a plain @name without an entry here is ordinary text.",
                      "items": {"type": "object", "additionalProperties": False, "required": ["id", "name"],
                                "properties": {"id": {"type": "string", "description": "The person or bot numeric id from larkx_members or larkx_search."},
@@ -95,7 +95,7 @@ SEND_DM_SCHEMA = {
     "type": "object",
     "properties": {
         "user": {"type": "string", "description": "The person's id, from larkx_search."},
-        "text": {"type": "string", "description": "The message, plain text. May be left out when image or file is given."},
+        "text": {"type": "string", "description": "The message, plain text or Markdown. May be left out when image or file is given."},
         "image": {"type": "string", "description": "Absolute path of a local picture on the hub's machine (PNG, JPEG, GIF, WebP or BMP, at most 10 MB), sent as its own Feishu image message after the text."},
         "file": {"type": "string", "description": "Absolute path of a local file on the hub's machine (at most 30 MB), sent as its own Feishu file message after the text and the picture."},
     },
