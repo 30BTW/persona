@@ -459,8 +459,129 @@ class RealTest(unittest.TestCase):
         mock_client.send_msg.return_value = "m1"
         self.assertEqual(backend.send("6001", "@Example hi", None), "m1")
         mock_client.send_msg.assert_called_once_with("@Example hi", "6001", root_id=None)
+        mock_client.send_msg.reset_mock()
+        mock_client.send_msg.return_value = "m2"
+        self.assertEqual(backend.send("6001", "thread reply", "9001", reply_in_thread=True), "m2")
+        mock_client.send_msg.assert_called_once_with("thread reply", "6001", root_id="9001")
         for method in ("create_chat", "search", "history", "chat_info", "user_name", "chat_members", "download"):
             self.assertTrue(callable(getattr(backend, method)), method)
+
+    def test_reply_in_thread_false_without_mentions_sends_quoted_reply_in_main_chat(self):
+        from larkx_persona.real import RealBackend
+        from larkx.proto import lark_all_pb2 as L
+        backend = RealBackend(ROOT, self.home.name, "feishu")
+        backend._client = self.larkx.LarkClient.__new__(self.larkx.LarkClient)
+        backend._client.send_msg = mock.Mock(side_effect=AssertionError("send_msg must not be used for quote-only replies"))
+        backend._client.is_thread_chat = mock.Mock(side_effect=AssertionError("is_thread_chat is unnecessary when reply_in_thread is False"))
+        sent = []
+        resp = self.P.PutMessageResponse()
+        resp.message.id = "9002"
+        response = self.P.Packet(payload=resp.SerializeToString())
+        backend._client._gateway_post = lambda packet: sent.append(packet) or response.SerializeToString()
+
+        self.assertEqual(backend.send("6001", "quoted answer", "9001", reply_in_thread=False), "9002")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0].cmd, 5)
+        req = self.P.PutMessageRequest()
+        req.ParseFromString(sent[0].payload)
+        full = L.messages.PutMessageRequest()
+        full.ParseFromString(sent[0].payload)
+        self.assertEqual((req.type, req.chatId, req.rootId, req.parentId), (4, "6001", "9001", "9001"))
+        self.assertFalse(req.isReplyInThread)
+        self.assertFalse(req.HasField("isReplyInThread"))
+        self.assertFalse(full.isReplyInThread)
+        self.assertFalse(full.HasField("isReplyInThread"))
+        self.assertEqual(list(full.atUserIdList), [])
+        self.assertEqual(list(req.content.richText.atIds), [])
+        self.assertEqual(req.content.richText.innerText, "quoted answer")
+        self.assertEqual(len(req.content.richText.elementIds), 1)
+        el = req.content.richText.elements.dictionary[req.content.richText.elementIds[0]]
+        self.assertEqual(el.tag, 1)
+        tp = self.P.TextProperty()
+        tp.ParseFromString(el.property)
+        self.assertEqual(tp.content, "quoted answer")
+
+    def test_reply_in_thread_false_with_mentions_omits_thread_flag_and_keeps_mentions(self):
+        from larkx_persona.real import RealBackend
+        from larkx.proto import lark_all_pb2 as L
+        backend = RealBackend(ROOT, self.home.name, "feishu")
+        backend._client = self.larkx.LarkClient.__new__(self.larkx.LarkClient)
+        backend._client.is_thread_chat = mock.Mock(side_effect=AssertionError("is_thread_chat is unnecessary when reply_in_thread is False"))
+        sent = []
+        resp = self.P.PutMessageResponse()
+        resp.message.id = "9003"
+        response = self.P.Packet(payload=resp.SerializeToString())
+        backend._client._gateway_post = lambda packet: sent.append(packet) or response.SerializeToString()
+
+        msg_id = backend.send(
+            "6001", "@Example quoted answer", "9001",
+            mentions=[{"id": "7001", "name": "Example"}], reply_in_thread=False,
+        )
+        self.assertEqual(msg_id, "9003")
+        full = L.messages.PutMessageRequest()
+        full.ParseFromString(sent[0].payload)
+        self.assertEqual((full.chatId, full.rootId, full.parentId), ("6001", "9001", "9001"))
+        self.assertFalse(full.isReplyInThread)
+        self.assertFalse(full.HasField("isReplyInThread"))
+        self.assertEqual(list(full.atUserIdList), [7001])
+        self.assertEqual(len(full.content.richText.atIds), 1)
+        self.assertEqual(full.content.richText.innerText, "@Example quoted answer")
+
+    def test_reply_in_thread_true_with_mentions_respects_regular_and_topic_chats(self):
+        from larkx_persona.real import RealBackend
+        from larkx.proto import lark_all_pb2 as L
+        for is_topic_chat, expect_thread in ((False, True), (True, False)):
+            with self.subTest(is_topic_chat=is_topic_chat):
+                backend = RealBackend(ROOT, self.home.name, "feishu")
+                backend._client = self.larkx.LarkClient.__new__(self.larkx.LarkClient)
+                backend._client.is_thread_chat = lambda chat, flag=is_topic_chat: flag
+                sent = []
+                resp = self.P.PutMessageResponse()
+                resp.message.id = "9004"
+                response = self.P.Packet(payload=resp.SerializeToString())
+                backend._client._gateway_post = lambda packet: sent.append(packet) or response.SerializeToString()
+                msg_id = backend.send(
+                    "6001", "@Example in thread", "9001",
+                    mentions=[{"id": "7001", "name": "Example"}], reply_in_thread=True,
+                )
+                self.assertEqual(msg_id, "9004")
+                full = L.messages.PutMessageRequest()
+                full.ParseFromString(sent[0].payload)
+                self.assertEqual((full.rootId, full.parentId), ("9001", "9001"))
+                self.assertIs(full.isReplyInThread, expect_thread)
+                self.assertIs(full.HasField("isReplyInThread"), expect_thread)
+
+    def test_reply_in_thread_false_with_markdown_and_plain_fallback_omits_thread_flag(self):
+        from larkx_persona.real import RealBackend
+        from larkx.proto import lark_all_pb2 as L
+        backend = RealBackend(ROOT, self.home.name, "feishu")
+        backend._client = self.larkx.LarkClient.__new__(self.larkx.LarkClient)
+        backend._client.send_msg = mock.Mock(side_effect=AssertionError("send_msg must not be used when reply_in_thread is False"))
+        backend._client.is_thread_chat = mock.Mock(side_effect=AssertionError("is_thread_chat is unnecessary when reply_in_thread is False"))
+        sent = []
+        rejected_pkt = self.P.Packet(status=1, payload=b"").SerializeToString()
+        ok_resp = self.P.PutMessageResponse()
+        ok_resp.message.id = "9005"
+        ok_pkt = self.P.Packet(status=0, payload=ok_resp.SerializeToString()).SerializeToString()
+        # Reject POST, text-blocks, and inline fallback so the final plain fallback runs too.
+        replies = iter([rejected_pkt, rejected_pkt, rejected_pkt, ok_pkt])
+        backend._client._gateway_post = lambda packet: sent.append(packet) or next(replies)
+
+        self.assertEqual(backend.send("6001", "**bold** answer", "9001", reply_in_thread=False), "9005")
+        self.assertEqual(len(sent), 4)
+        for pkt in sent:
+            full = L.messages.PutMessageRequest()
+            full.ParseFromString(pkt.payload)
+            self.assertEqual((full.chatId, full.rootId, full.parentId), ("6001", "9001", "9001"))
+            self.assertFalse(full.isReplyInThread)
+            self.assertFalse(full.HasField("isReplyInThread"))
+        first = L.messages.PutMessageRequest()
+        first.ParseFromString(sent[0].payload)
+        self.assertEqual(first.type, 2)
+        last = L.messages.PutMessageRequest()
+        last.ParseFromString(sent[-1].payload)
+        self.assertEqual(last.type, 4)
+        self.assertEqual(last.content.richText.innerText, "**bold** answer")
 
     def test_chat_members_parses_humans_bots_nicknames_and_pagination(self):
         from larkx_persona.real import RealBackend

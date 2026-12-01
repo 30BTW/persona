@@ -407,6 +407,15 @@ def normalize(msg, extract_key):
             topic_id = anchor or thread_id or root or msg_id
         else:
             topic_id = thread_id or root
+    in_topic = (
+        chat_type != 1
+        and (
+            scope == "topic"
+            or (chat_type == 3 and name != "SYSTEM")
+            or bool(anchor)
+            or bool(thread_id)
+        )
+    )
     if not root and chat_type != 1 and scope == "topic":
         # LarkAgentX identifies roots in topic groups before any replies arrive.
         root = msg_id
@@ -415,7 +424,8 @@ def normalize(msg, extract_key):
         "chat_kind": "dm" if chat_type == 1 else "group",
         "position": int(msg.get("position") or 0), "sender": str(msg.get("from_id") or ""), "type": name,
         "text": text, "at": at or time.time(), "root": root,
-        "parent": parent, "topic_id": topic_id, "at_me": bool(msg.get("at_me")), "media": media,
+        "parent": parent, "topic_id": topic_id, "in_topic": in_topic,
+        "at_me": bool(msg.get("at_me")), "media": media,
         "mentions": mentions, "markdown": markdown or "",
     }
 
@@ -770,16 +780,16 @@ class RealBackend:
 
         asyncio.run(until_stopped())
 
-    def send(self, chat, text, root, mentions=()):
-        # Keep LarkAgentX's single-TEXT fast path when there are neither explicit mentions nor Markdown formatting.
+    def send(self, chat, text, root, mentions=(), reply_in_thread=True):
+        # Keep LarkAgentX's single-TEXT fast path when there are neither explicit mentions nor Markdown formatting
+        # and the caller does not request an in-chat quoted reply (root set with reply_in_thread=False).
         blocks, inner_text, has_rich, has_markdown = parse_markdown_rich_text(text, mentions)
-        if not has_rich:
+        if not has_rich and (not root or reply_in_thread):
             return self._client.send_msg(text, chat, root_id=root)
         from larkx.proto import builders, ids
         from larkx.proto import lark_all_pb2 as L
         from larkx.proto import proto_pb2 as P
         from larkx.proto.ids import generate_long_request_id
-
         def decode_error_hint(raw):
             if not raw:
                 return "empty"
@@ -821,7 +831,10 @@ class RealBackend:
                 req.content.title = ""
             if root:
                 req.rootId = req.parentId = str(root)
-                if not self._client.is_thread_chat(chat):
+                # In Feishu's PutMessageRequest protocol, both thread replies and in-chat quoted replies carry rootId
+                # and parentId; omitting isReplyInThread keeps the reply in the main chat stream quoting the target
+                # message, while topic groups reject isReplyInThread altogether ("replyInThread not support chat").
+                if reply_in_thread and not self._client.is_thread_chat(chat):
                     req.isReplyInThread = True
             tags = _populate_rich_text(req, use_blocks, use_inner, L, P, ids, as_post=(msg_type == 2))
             try:
@@ -849,7 +862,7 @@ class RealBackend:
         # If Feishu explicitly rejected the POST rich-text payload, nothing was delivered:
         # 1) try full rich-text blocks as TEXT (type=4),
         # 2) then inline-only TEXT (type=4 with bold/italic/links/@mentions),
-        # 3) finally plain TEXT (preserving @mentions).
+        # 3) finally plain TEXT (preserving @mentions and reply_in_thread placement).
         if has_markdown and rejected:
             t4_id, t4_status, t4_rejected, t4_tags, t4_hint = build_and_post(4, blocks, inner_text)
             if t4_id:
@@ -863,9 +876,9 @@ class RealBackend:
                 return fb_id
             print("larkx: inline fallback rejected: type=4 status=%s tags=%s %s" % (fb_status, fb_tags, fb_hint), file=sys.stderr, flush=True)
             if fb_rejected:
-                if not mentions:
+                if not mentions and (not root or reply_in_thread):
                     return self._client.send_msg(text, chat, root_id=root)
-                plain_blocks = [("line", mention_parts(text, mentions))]
+                plain_blocks = [("line", mention_parts(text, mentions) if mentions else [("text", text)])]
                 p_id, p_status, _, p_tags, p_hint = build_and_post(4, plain_blocks, text)
                 if not p_id:
                     print("larkx: plain fallback rejected: type=4 status=%s tags=%s %s" % (p_status, p_tags, p_hint), file=sys.stderr, flush=True)

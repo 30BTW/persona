@@ -32,6 +32,7 @@ class Backend:
 
     def __init__(self):
         self.sent = []
+        self.sent_calls = []
         self.send_result = "m_new"
         self.send_error = None
         self.reactions = []
@@ -89,10 +90,12 @@ class Backend:
     def unreact(self, msg_id, key):
         self.reactions.append(("-", msg_id, key))
 
-    def send(self, chat, text, root, mentions=()):
+    def send(self, chat, text, root, mentions=(), reply_in_thread=True):
         if self.send_error:
             raise self.send_error
         self.sent.append((chat, text, root) if not mentions else (chat, text, root, mentions))
+        self.sent_calls.append({"chat": chat, "text": text, "root": root, "mentions": list(mentions),
+                                "reply_in_thread": reply_in_thread})
         return self.send_result
 
     def create_chat(self, user):
@@ -145,9 +148,10 @@ class Hub:
         pass
 
 
-def message(msg_id, chat, position, sender="u_a", text="你好", kind="dm", at_me=False, msg_type="TEXT", at=None, root="", parent="", media=None):
+def message(msg_id, chat, position, sender="u_a", text="你好", kind="dm", at_me=False, msg_type="TEXT", at=None, root="", parent="", media=None, in_topic=False):
     return {"id": msg_id, "chat": chat, "chat_kind": kind, "position": position, "sender": sender, "type": msg_type, "text": text,
-            "at": at or time.time() - 60 + position, "root": root, "parent": parent, "at_me": at_me, "media": media or []}
+            "at": at or time.time() - 60 + position, "root": root, "parent": parent, "at_me": at_me, "media": media or [],
+            "in_topic": in_topic}
 
 
 class ConnectorTest(unittest.TestCase):
