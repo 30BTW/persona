@@ -1581,6 +1581,144 @@ func TestNothingRunsWithoutAComputerOrOverItsSlots(t *testing.T) {
 	}
 }
 
+func TestAgentSummaryUsesStructuredCloseout(t *testing.T) {
+	longReport := strings.Repeat("| 1 | Markdown 报告 |\n", 150)
+	longField := strings.Repeat("字", summaryRunes)
+	const closeout = "<closeout status=\"blocked\">\ndid: 核对了记录。\ndid: 保存了报告。\nverified: 校验通过。\nmissing: 审核意见。\nwaiting: 审核人。\nartifact: doc report.md\n</closeout>"
+	const summary = "已做：核对了记录。\n已做：保存了报告。\n验证：校验通过。\n缺少：审核意见。\n等待：审核人。"
+	const fake = "<closeout status=\"done\">\ndid: 这是示例。\n</closeout>"
+	for _, tc := range []struct {
+		name, reply, want string
+	}{
+		{"explicit summary", longReport + closeout + "\n\n**Summary:** 以这段为准。", summary},
+		{"fenced summary after XML", longReport + closeout + "\n\n```markdown\nSummary: example only\n```", summary},
+		{"latest nonempty closeout", longReport + "<closeout>did: 旧记录。</closeout>\n" + closeout + "\n<closeout>\nwaiting: \nartifact: doc old.md\n</closeout>", summary},
+		{"fenced examples", longReport + closeout + "\n\n````markdown\n```xml\n" + fake + "\n```\n" + fake + "\n````\n\n~~~xml\n" + fake + "\n~~~", summary},
+		{"quoted code fence", longReport + closeout + "\n\n> ```xml\n> <closeout>did: 这是引用示例。</closeout>\n> ```", summary},
+		{"unclosed fence", longReport + closeout + "\n\n```xml\n" + fake, summary},
+		{"only example", "示例\n\n```xml\n" + fake + "\n```", "示例\n\n```xml\n" + fake + "\n```"},
+		{"incomplete closeout", "记录\n<closeout>\ndid: 未结束", "记录\n<closeout>\ndid: 未结束"},
+		{"inline code tags", closeout + "\n\nUse ``examples with ` or <closeout>did: fake</closeout>`` here.", summary},
+		{"escaped backtick before real tags", "Escaped \\` <closeout>did: 核对了记录。</closeout>`", "已做：核对了记录。"},
+		{"indented and inline closing tags", "<closeout>\ndid: 核对了记录。\n\n    </closeout>\n\tverified: example only\n\n`</closeout>`\nverified: 校验通过。\n</closeout>", "已做：核对了记录。\n验证：校验通过。"},
+		{"plain report", longReport, headRunes(longReport, summaryRunes)},
+		{"long closeout field", "<closeout>verified: " + longField + "</closeout>", truncateRunes("验证："+longField, summaryRunes)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agentSummary(tc.reply); got != tc.want {
+				t.Errorf("summary = %.100q (%d characters), want %.100q (%d characters)", got, len([]rune(got)), tc.want, len([]rune(tc.want)))
+			}
+		})
+	}
+}
+
+func TestAgentSummaryUsesMarkdownWorkReport(t *testing.T) {
+	longReport := strings.Repeat("| 1 | Markdown 报告 |\n", 150)
+	const fields = "- Status: blocked\n- Merged: no\n- Deployed: n/a\n"
+	const body = "- Did: 核对了记录。\n- Artifact: doc report.md\n- Verified: 校验通过。\n- Missing: 审核意见。\n- Waiting: 审核人。\n"
+	const summary = "已做：核对了记录。\n验证：校验通过。\n缺少：审核意见。\n等待：审核人。"
+	const xml = `<closeout status="done">did: 新的 XML 报告。</closeout>`
+	const english = "### Persona work report\n\n" + fields + body + "\n---"
+	const empty = "### Persona work report\n" + fields + "- Next: Continue.\n---"
+	const fencedExample = "\n\n```markdown\nSummary: example only\n```"
+	fallback := headRunes(longReport, summaryRunes)
+	olderReport := strings.Replace(english, "核对了记录。", "旧报告。", 1)
+	for _, tc := range []struct {
+		name, report, want string
+	}{
+		{"English", english, summary},
+		{"simplified Chinese with footer", "### Persona 工作报告\n" + fields + body + "---\n\n<oai-mem-citation>\nexample\n</oai-mem-citation>", summary},
+		{"traditional Chinese with CRLF", strings.ReplaceAll("### Persona 作業報告\n"+fields+body+"---", "\n", "\r\n"), summary},
+		{"missing closing rule", strings.TrimSuffix(english, "---"), fallback},
+		{"missing status", strings.Replace(english, "- Status: blocked\n", "", 1), fallback},
+		{"missing merged", strings.Replace(english, "- Merged: no\n", "", 1), fallback},
+		{"missing deployed", strings.Replace(english, "- Deployed: n/a\n", "", 1), fallback},
+		{"invalid status", strings.Replace(english, "blocked", "pending", 1), fallback},
+		{"required fields out of order", strings.Replace(english, "- Merged: no\n- Deployed: n/a\n", "- Deployed: n/a\n- Merged: no\n", 1), fallback},
+		{"before fenced examples and remarks", english + fencedExample + "\n\nNote about the example.", summary},
+		{"before standalone citation closer", english + "\n</oai-mem-citation>", summary},
+		{"latest nonempty markdown", olderReport + "\n\n" + empty + "\n\n" + english + "\n\n" + empty + "\n\n<closeout>artifact: doc old.md</closeout>", summary},
+		{"markdown after XML", xml + "\n\n" + english, summary},
+		{"latest nonempty XML", english + "\n\n" + xml + "\n\n" + empty, "已做：新的 XML 报告。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agentSummary(longReport + tc.report); got != tc.want {
+				t.Errorf("summary = %.100q (%d characters), want %.100q (%d characters)", got, len([]rune(got)), tc.want, len([]rune(tc.want)))
+			}
+		})
+	}
+}
+
+func TestAgentSummarySkipsMarkdownExamples(t *testing.T) {
+	const examples = `<closeout status="done">
+did: example only
+</closeout>
+
+### Persona work report
+
+- Status: done
+- Merged: yes
+- Deployed: no
+- Did: example only
+
+---
+
+Summary: example only`
+	indent := func(prefix string) string {
+		lines := strings.Split(examples, "\n")
+		for i, line := range lines {
+			if line != "" {
+				lines[i] = prefix + line
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	for _, tc := range []struct {
+		name, reply string
+	}{
+		{"backtick fence", "   ````markdown\n```\n````` info\n~~~\n> ````\n" + examples + "\n   ````` \t"},
+		{"tilde fence", "~~~markdown `example`\n" + examples + "\n~~~~"},
+		{"blockquote", indent("   > ")},
+		{"four spaces at start", indent("    ")},
+		{"tab after a blank", "Intro\n\n" + indent("\t")},
+		{"tab after an ATX heading", "## Example\n" + indent(" \t")},
+		{"four spaces after a thematic break", "* * *\n" + indent("    ")},
+		{"tab after a fenced block", "~~~\ntext\n~~~\n" + indent("\t")},
+		{"four spaces after a quote", "> Example\n" + indent("    ")},
+		{"four spaces during a paragraph", "Example\n" + indent("    ")},
+		{"indented closing rule", "### Persona work report\n- Status: done\n- Merged: yes\n- Deployed: no\n- Did: example only\n    ---"},
+		{"fenced summary without closeout", "```markdown\nSummary: example only\n```"},
+		{"indented summary without closeout", "    Summary: example only"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, want := agentSummary(tc.reply), headRunes(tc.reply, summaryRunes); got != want {
+				t.Errorf("summary = %q, want prefix fallback %q", got, want)
+			}
+		})
+	}
+}
+
+func TestAgentSummaryUsesPlainSummary(t *testing.T) {
+	const emptyTrailing = "Report.\n\nSummary: Previous summary.\n\n**Summary:**\n"
+	for _, tc := range []struct {
+		name, reply, want string
+	}{
+		{"explicit summary without closeout", "Report.\n\n**Summary:** Real summary.", "Real summary."},
+		{"multiline summary", "Report.\r\n## Summary:\r\nFirst line.\r\nSecond line.", "First line.\r\nSecond line."},
+		{"empty trailing summary", emptyTrailing, headRunes(emptyTrailing, summaryRunes)},
+		{"quote-depth drop ends fence", "> > ```markdown\n> > Summary: example only\n> Another quote.\nSummary: Real summary.", "Real summary."},
+		{"longer fence closes shorter opener", "   ~~~markdown\nSummary: example only\n   ~~~~~ \t\n   Summary: Real summary.", "Real summary."},
+		{"backtick in info prevents opening fence", "```markdown `example`\nSummary: Real summary.", "Real summary."},
+		{"indent prevents opening fence", "   \t~~~markdown\nSummary: Real summary.", "Real summary."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agentSummary(tc.reply); got != tc.want {
+				t.Errorf("summary = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBlockedReason(t *testing.T) {
 	for reply, want := range map[string]string{
 		"All done.": "",
