@@ -197,8 +197,13 @@ func (c *Curator) Observe(e *entry.Entry, run string) string {
 		e.Flags = appendFlag(e.Flags, entry.FlagGuardrailExempt)
 		e.SanitizeGuardrailCategories()
 	}
-	if e.MemoryClass == "" && entry.ClassifyOpsRunbook(e) {
-		e.MemoryClass = entry.ClassOpsRunbook
+	if e.MemoryClassV06 == "" && entry.IsWorkMethodFacet(e.Facet) {
+		mc := entry.ClassifyMemoryClassV06(e)
+		if mc == entry.ClassEnvProcedure || mc == entry.ClassWorkflowPolicy || mc == entry.ClassEphemeral {
+			entry.ApplyMemoryClassV06(e, mc)
+		}
+	} else if e.MemoryClass == "" && entry.ClassifyOpsRunbook(e) {
+		entry.ApplyMemoryClassV06(e, entry.ClassEnvProcedure)
 	}
 	if e.Clock == "" {
 		e.Clock = entry.ClockOf(e)
@@ -245,6 +250,7 @@ func (c *Curator) Observe(e *entry.Entry, run string) string {
 		e.ValidFrom = e.First // a relation holds from when it was first seen until newer evidence says otherwise
 	}
 	e.Scopes = unionScopes(nil, e.Scopes)
+	entry.AccumulateObservedProvenance(e, e.Evidence)
 	recountOwn(e)
 	e.Updated = now
 	c.putNewEntry(e)
@@ -266,6 +272,8 @@ func mergeSightingDelta(old, e *entry.Entry, day string, withScopes bool) *entry
 	}
 	prevTagged := old.Tagged
 	prevEv := slices.Clone(old.Evidence)
+	prevObsScenes := slices.Clone(old.ObservedSceneTypes)
+	prevObsWeeks := slices.Clone(old.ObservedUserWeeks)
 
 	mergeSighting(old, e, day)
 	if withScopes {
@@ -273,6 +281,16 @@ func mergeSightingDelta(old, e *entry.Entry, day string, withScopes bool) *entry
 	}
 
 	p := &entry.EventPatch{Recount: true}
+	for _, sc := range old.ObservedSceneTypes {
+		if !slices.Contains(prevObsScenes, sc) {
+			p.ObsScenesAdd = append(p.ObsScenesAdd, sc)
+		}
+	}
+	for _, wk := range old.ObservedUserWeeks {
+		if !slices.Contains(prevObsWeeks, wk) {
+			p.ObsWeeksAdd = append(p.ObsWeeksAdd, wk)
+		}
+	}
 	// If evidence only grew by appending at the tail (no trim), record only the newly added lines.
 	if len(old.Evidence) >= prevEvLen && slices.Equal(old.Evidence[:prevEvLen], prevEv) {
 		if len(old.Evidence) > prevEvLen {
@@ -342,6 +360,21 @@ func mergeSighting(old, e *entry.Entry, day string) {
 			old.Evidence = append(old.Evidence, ev)
 		}
 	}
+	// I-4: persist ObservedSceneTypes and ObservedUserWeeks monotonically BEFORE trimEvidence(maxEvidence=60)
+	// so old high-frequency rules never lose cross-week/cross-scene provenance when older evidence lines rotate out.
+	entry.AccumulateObservedProvenance(old, e.Evidence)
+	for _, sc := range e.ObservedSceneTypes {
+		if sc != "" && !slices.Contains(old.ObservedSceneTypes, sc) {
+			old.ObservedSceneTypes = append(old.ObservedSceneTypes, sc)
+		}
+	}
+	sort.Strings(old.ObservedSceneTypes)
+	for _, wk := range e.ObservedUserWeeks {
+		if wk != "" && !slices.Contains(old.ObservedUserWeeks, wk) {
+			old.ObservedUserWeeks = append(old.ObservedUserWeeks, wk)
+		}
+	}
+	sort.Strings(old.ObservedUserWeeks)
 	old.Evidence = trimEvidence(old.Evidence)
 	old.MergeCategories(e)              // what a sighting carries, the entry carries (0.2.0-beta.40)
 	old.MergeLeverage(e.Leverage)       // the wider reach, the longer horizon, the first principle (daily/17)
@@ -522,8 +555,22 @@ func recount(s *store.State, e *entry.Entry) {
 	for _, id := range e.Members {
 		if m := s.Entries[id]; m != nil {
 			e.Scopes = unionScopes(e.Scopes, m.Scopes)
+			entry.AccumulateObservedProvenance(e, m.Evidence)
+			for _, sc := range m.ObservedSceneTypes {
+				if sc != "" && !slices.Contains(e.ObservedSceneTypes, sc) {
+					e.ObservedSceneTypes = append(e.ObservedSceneTypes, sc)
+				}
+			}
+			for _, wk := range m.ObservedUserWeeks {
+				if wk != "" && !slices.Contains(e.ObservedUserWeeks, wk) {
+					e.ObservedUserWeeks = append(e.ObservedUserWeeks, wk)
+				}
+			}
 		}
 	}
+	entry.AccumulateObservedProvenance(e, e.Evidence)
+	sort.Strings(e.ObservedSceneTypes)
+	sort.Strings(e.ObservedUserWeeks)
 	if e.Facet == entry.World && e.Predicate != "" {
 		e.SingleSource = len(refs) < 2
 	}
@@ -664,6 +711,22 @@ func applyEventPatch(s *store.State, e *entry.Entry, ev *entry.Event, p *entry.E
 		e.Evidence = slices.Clone(p.EvSet)
 	} else if len(p.EvAdd) > 0 {
 		e.Evidence = trimEvidence(append(e.Evidence, p.EvAdd...))
+	}
+	if len(p.ObsScenesAdd) > 0 {
+		for _, sc := range p.ObsScenesAdd {
+			if sc != "" && !slices.Contains(e.ObservedSceneTypes, sc) {
+				e.ObservedSceneTypes = append(e.ObservedSceneTypes, sc)
+			}
+		}
+		sort.Strings(e.ObservedSceneTypes)
+	}
+	if len(p.ObsWeeksAdd) > 0 {
+		for _, wk := range p.ObsWeeksAdd {
+			if wk != "" && !slices.Contains(e.ObservedUserWeeks, wk) {
+				e.ObservedUserWeeks = append(e.ObservedUserWeeks, wk)
+			}
+		}
+		sort.Strings(e.ObservedUserWeeks)
 	}
 	if p.ScopesClear {
 		e.Scopes = nil
