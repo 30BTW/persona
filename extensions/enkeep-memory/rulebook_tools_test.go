@@ -54,10 +54,14 @@ func (f *fakeRulebookHub) LedgerRaw(_ context.Context, q hubapi.LedgerQuery) ([]
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listCalls++
-	replaced := map[string]bool{}
+	succStatus := map[string]string{}
 	for _, e := range f.entries {
-		if e.Supersedes != "" && e.Status != "wrong" {
-			replaced[e.Supersedes] = true
+		if e.Supersedes != "" {
+			if e.Status == "wrong" {
+				succStatus[e.Supersedes] = "wrong"
+			} else if succStatus[e.Supersedes] == "" {
+				succStatus[e.Supersedes] = "superseded"
+			}
 		}
 	}
 	var out []hubapi.LedgerEntry
@@ -69,8 +73,8 @@ func (f *fakeRulebookHub) LedgerRaw(_ context.Context, q hubapi.LedgerQuery) ([]
 			continue
 		}
 		cp := e
-		if replaced[cp.ID] && cp.Status == "active" {
-			cp.Status = "superseded"
+		if st := succStatus[cp.ID]; st != "" {
+			cp.Status = st
 		}
 		if q.Status == "active" && cp.Status != "active" {
 			continue
@@ -106,12 +110,6 @@ func (f *fakeRulebookHub) WithdrawEntry(_ context.Context, req hubapi.LedgerWith
 	defer f.mu.Unlock()
 	f.withdrawCall++
 	f.lastWithdrawReq = req
-	for i := range f.entries {
-		if f.entries[i].ID == req.ID {
-			f.entries[i].Status = req.Status
-			break
-		}
-	}
 	term := hubapi.LedgerEntry{
 		ID:         fmt.Sprintf("rbw-%d", f.nextID),
 		Type:       "rule",
@@ -330,5 +328,131 @@ func TestRulebookActionsDoConversationIDPassthrough(t *testing.T) {
 	}
 	if fh.lastWithdrawReq.CallerSession != "conv-main-canonical" {
 		t.Fatalf("withdraw CallerSession = %q, want %q", fh.lastWithdrawReq.CallerSession, "conv-main-canonical")
+	}
+}
+
+func TestRulebookImportToolBatchDescribeDoOnceAndLimits(t *testing.T) {
+	a, _ := toolApp(t)
+	fh := newFakeRulebookHub()
+	a.rb = rulebook.NewService(fh, nil, time.UTC)
+
+	raw := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+
+	// 1. actions.describe summarizes batch import and blocks credentials before any card.
+	descOut, err := a.connector(t.Context(), "actions.describe", raw(map[string]any{
+		"contribution": connectorID,
+		"name":         "enkeep_rule_import",
+		"args": map[string]any{
+			"rulebook": "demo-handbook",
+			"items": []map[string]any{
+				{"key": "ops.a", "group": "ops", "text": "Run automated verification before release.", "priority": 80},
+				{"key": "release.b", "group": "release", "text": "Record build checksums on every package.", "priority": 75},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("describe enkeep_rule_import: %v", err)
+	}
+	summary := descOut.(map[string]any)["summary"].(string)
+	if !strings.HasPrefix(summary, "enkeep 记忆：") || !strings.Contains(summary, "共 2 条规矩") || !strings.Contains(summary, "demo-handbook") {
+		t.Fatalf("unexpected describe summary: %q", summary)
+	}
+
+	if _, err := a.connector(t.Context(), "actions.describe", raw(map[string]any{
+		"contribution": connectorID,
+		"name":         "enkeep_rule_import",
+		"args": map[string]any{
+			"rulebook": "demo-handbook",
+			"items": []map[string]any{
+				{"key": "ops.secret", "group": "ops", "text": "Use key sk-ant-abcdefghijklmnopqrstuvwx123456 directly."},
+			},
+		},
+	})); err == nil {
+		t.Fatal("describe enkeep_rule_import accepted a credential")
+	}
+
+	// Exceeding 200 items is rejected before any card.
+	tooMany := make([]map[string]any, rulebookImportMaxItems+1)
+	for i := range tooMany {
+		tooMany[i] = map[string]any{"text": fmt.Sprintf("Synthetic rule %d.", i)}
+	}
+	if _, err := a.connector(t.Context(), "actions.describe", raw(map[string]any{
+		"contribution": connectorID,
+		"name":         "enkeep_rule_import",
+		"args":         map[string]any{"rulebook": "demo-handbook", "items": tooMany},
+	})); err == nil {
+		t.Fatal("describe enkeep_rule_import accepted >200 items")
+	}
+
+	// 2. Dry-run previews without writing to Hub.
+	dryOut, err := a.connector(t.Context(), "actions.do", raw(map[string]any{
+		"contribution":    connectorID,
+		"name":            "enkeep_rule_import",
+		"request_id":      "req-import-dry",
+		"conversation_id": "conv-main-batch",
+		"args": map[string]any{
+			"rulebook": "demo-handbook",
+			"dry_run":  true,
+			"items": []map[string]any{
+				{"key": "ops.a", "group": "ops", "text": "Run automated verification before release.", "priority": 80, "ext_id": "ext:ops.a:v1"},
+				{"key": "release.b", "group": "release", "text": "Record build checksums on every package.", "priority": 75, "ext_id": "ext:release.b:v1"},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("dry-run import: %v", err)
+	}
+	if text := dryOut.(map[string]any)["text"].(string); !strings.Contains(text, "Dry-run import") || !strings.Contains(text, "created=2") || fh.writeCalls != 0 {
+		t.Fatalf("unexpected dry-run result: text=%q writes=%d", text, fh.writeCalls)
+	}
+
+	// 3. Apply imports in one call, forwards conversation_id as caller_session, and honors doOnce.
+	applyPayload := raw(map[string]any{
+		"contribution":    connectorID,
+		"name":            "enkeep_rule_import",
+		"request_id":      "req-import-apply-1",
+		"conversation_id": "conv-main-batch",
+		"args": map[string]any{
+			"rulebook": "demo-handbook",
+			"items": []map[string]any{
+				{"key": "ops.a", "group": "ops", "text": "Run automated verification before release.", "priority": 80, "ext_id": "ext:ops.a:v1"},
+				{"key": "release.b", "group": "release", "text": "Record build checksums on every package.", "priority": 75, "ext_id": "ext:release.b:v1"},
+			},
+		},
+	})
+	first, err := a.connector(t.Context(), "actions.do", applyPayload)
+	if err != nil {
+		t.Fatalf("apply import 1: %v", err)
+	}
+	second, err := a.connector(t.Context(), "actions.do", applyPayload)
+	if err != nil {
+		t.Fatalf("apply import 2 (doOnce): %v", err)
+	}
+	if first.(map[string]any)["text"] != second.(map[string]any)["text"] || fh.writeCalls != 2 {
+		t.Fatalf("doOnce failed: first=%v second=%v writes=%d", first, second, fh.writeCalls)
+	}
+	if fh.lastWriteReq.CallerSession != "conv-main-batch" {
+		t.Fatalf("CallerSession = %q, want conv-main-batch", fh.lastWriteReq.CallerSession)
+	}
+
+	// 4. Replaying with a new request_id is idempotent (skipped=2, zero additional writes).
+	replayOut, err := a.connector(t.Context(), "actions.do", raw(map[string]any{
+		"contribution":    connectorID,
+		"name":            "enkeep_rule_import",
+		"request_id":      "req-import-apply-2",
+		"conversation_id": "conv-main-batch",
+		"args": map[string]any{
+			"rulebook": "demo-handbook",
+			"items": []map[string]any{
+				{"key": "ops.a", "group": "ops", "text": "Run automated verification before release.", "priority": 80, "ext_id": "ext:ops.a:v1"},
+				{"key": "release.b", "group": "release", "text": "Record build checksums on every package.", "priority": 75, "ext_id": "ext:release.b:v1"},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("replay import: %v", err)
+	}
+	if text := replayOut.(map[string]any)["text"].(string); !strings.Contains(text, "created=0") || !strings.Contains(text, "skipped=2") || fh.writeCalls != 2 {
+		t.Fatalf("unexpected replay result: text=%q writes=%d", text, fh.writeCalls)
 	}
 }

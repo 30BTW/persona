@@ -227,8 +227,8 @@ func TestManifestDefaults(t *testing.T) {
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Version != "0.5.3" {
-		t.Errorf("manifest version = %q, want 0.5.3", m.Version)
+	if m.Version != "0.5.4" {
+		t.Errorf("manifest version = %q, want 0.5.4", m.Version)
 	}
 	for _, wantScope := range []string{"assistant.entries.read", "assistant.entries.write"} {
 		if !slices.Contains(m.Permissions.Hub, wantScope) {
@@ -279,7 +279,7 @@ func TestManifestDefaults(t *testing.T) {
 			t.Errorf("manifest agent_tools missing %s: %v", required, agentTools)
 		}
 	}
-	for _, forbidden := range []string{"enkeep_rule_upsert", "enkeep_rule_retire"} {
+	for _, forbidden := range []string{"enkeep_rule_upsert", "enkeep_rule_retire", "enkeep_rule_import"} {
 		if slices.Contains(agentTools, forbidden) {
 			t.Errorf("manifest agent_tools must not expose write action %s: %v", forbidden, agentTools)
 		}
