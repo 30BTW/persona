@@ -16,7 +16,7 @@ import (
 
 const (
 	extensionID = "steam"
-	version     = "0.3.18"
+	version     = "0.3.19"
 	summaryID   = "steam-summary"
 )
 
@@ -28,7 +28,6 @@ var manifest = pluginkit.PackagedManifest(authorManifest)
 type app struct {
 	*steamData
 	publicData  *steamPublicData
-	publicStore *publicStoreService
 	backlog     *BacklogStore
 	discovery   *steamDiscovery
 	images      *imageProxy
@@ -83,11 +82,11 @@ func (a *app) program(client *http.Client, now func() time.Time) ext.Program {
 			a.dataDir = dir
 			a.steamData = newSteamData(cfg, in.Secrets[keyName], dir, client, cache)
 			a.publicData = newSteamPublicData(a.client, cache)
-			a.publicStore = newPublicStoreService(client, cache)
 			a.backlog = NewBacklogStore(dir)
 			a.images = newImageProxy(client, now)
 			a.images.disk, a.images.work = cache.disk, cache.work
 			a.steamData.images = a.images
+			a.publicStore.images = a.images
 			a.now = now
 			a.locale = in.Hub.Locale
 			a.triageRules = pluginkit.TriageRules(in.InitializeParams.Config)
