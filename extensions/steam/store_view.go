@@ -661,6 +661,9 @@ func (a *app) publicStorePage(ctx context.Context, d *steamData, t *text, st pag
 	if st.SetupGuide {
 		return setupGuideView(t, ext.EncodeState(st), true)
 	}
+	if st.TopicAppID != 0 {
+		return a.topicDetailPage(d, t, st)
+	}
 	ctx = context.WithValue(ctx, viewReadKey{}, true)
 	if st.AppID != 0 && st.From == storeSection {
 		return a.publicStoreGameDetailView(ctx, d, t, st, refresh)
@@ -803,6 +806,7 @@ func (a *app) storeTabView(ctx context.Context, d *steamData, t *text, st pageSt
 	country, _, targets, own := a.loadStoreContext(ctx, d, t, publicOnly)
 	view := &wire.View{
 		Title: "Steam",
+		Tabs:  workspaceTabs(t, tabStore, publicOnly),
 		Search: &wire.Search{
 			Placeholder: t.storeUI.searchPlaceholder,
 			Value:       st.StoreQuery,
@@ -811,9 +815,8 @@ func (a *app) storeTabView(ctx context.Context, d *steamData, t *text, st pageSt
 		State: ext.EncodeState(st),
 	}
 
-	sections := []wire.Section{workspaceNavSection(t, tabStore, publicOnly)}
 	discoverySections, refreshAfter := a.buildStoreDiscoverySections(ctx, epoch, t, st, st.StoreQuery, country, targets, own, refresh, true)
-	view.Sections = append(sections, discoverySections...)
+	view.Sections = discoverySections
 	view.RefreshAfter = refreshAfter
 	return view
 }
@@ -1451,6 +1454,7 @@ func (a *app) publicStoreGameDetailView(ctx context.Context, d *steamData, t *te
 		})
 	}
 	overview.Items = append(overview.Items,
+		topicEntryButton(t, st.AppID, a.hasTopic(st.AppID)),
 		wire.Component{Type: wire.ComponentLink, Key: "store-link-" + id, Title: t.wishTarget.viewInStore, URL: storeLink(st.AppID)},
 		wire.Component{Type: wire.ComponentLink, Key: "store-community-" + id, Title: t.communityHub, URL: communityLink(st.AppID)},
 	)
