@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/curate"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/graph"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/ledger"
@@ -52,6 +53,7 @@ type extrasCacheKey struct {
 	rbCacheVersion   uint64
 	includeAllLedger bool
 	promoteMode      string // I-3 standing_auto_promote: shadow and active compile different extras
+	ovStanding       string // v0.7 overview_standing: single keeps overview patterns recall-only
 }
 
 type exitTraceCacheKey struct {
@@ -315,6 +317,7 @@ func (a *app) buildExtrasKey(st *store.State, includeAllLedger bool) (extrasCach
 		rbCacheVersion:   a.rulebookCacheVersion(),
 		includeAllLedger: includeAllLedger,
 		promoteMode:      a.standingPromoteMode(),
+		ovStanding:       a.overviewStandingMode(),
 	}
 	return key, ov, led, pt
 }
@@ -343,7 +346,13 @@ func (a *app) buildExtras(st *store.State, includeAllLedger bool) []memsrc.Extra
 
 	var extras []memsrc.Extra
 	if ov != nil {
-		extras = overview.Exits(ov)
+		if key.ovStanding == curate.OverviewStandingSingle {
+			// v0.7 single source: the overview's patterns stay in recall; they stand only through the ledger and
+			// the portrait they were handed to (migrate-v07).
+			extras = overview.ExitsRecallOnly(nil, ov)
+		} else {
+			extras = overview.Exits(ov)
+		}
 	}
 	var carrier memsrc.Extra
 	if led != nil {

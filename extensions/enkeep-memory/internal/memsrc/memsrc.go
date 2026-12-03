@@ -1572,6 +1572,8 @@ func ledgerPoolItems(st *store.State, items []entry.ResidentLedgerItem, stand ma
 			facet = string(entry.Tools)
 		case kind == entry.LedgerKindGuardrail || kind == entry.LedgerKindCognitivePattern:
 			facet = string(entry.Persona)
+		case kind == entry.LedgerKindPrinciple:
+			facet = string(entry.Judgement)
 		}
 
 		rank := 910

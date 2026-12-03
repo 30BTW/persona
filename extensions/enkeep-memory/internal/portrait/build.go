@@ -159,6 +159,12 @@ func Build(st *store.State, opts BuildOptions) *Portrait {
 				enforceClaimInvariants(&old, spec)
 				byDim[old.Dimension] = append(byDim[old.Dimension], rawClaim{claim: old, priority: 0, weight: 1000})
 			}
+		} else if old.SourceKind == SourceOverviewSynth {
+			// v0.7: the overview's profile and boundary claims live in the portrait from their migration on.
+			if spec, ok := DimSpecOf(old.Dimension); ok {
+				enforceClaimInvariants(&old, spec)
+				byDim[old.Dimension] = append(byDim[old.Dimension], rawClaim{claim: old, priority: 2, weight: 500})
+			}
 		}
 	}
 

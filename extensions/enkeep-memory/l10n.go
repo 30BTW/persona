@@ -289,6 +289,8 @@ func (t tr) ledgerKindTag(k ledger.RuleKind, status ledger.RuleStatus) string {
 		return t.s("[界]", "[Guardrail]")
 	case ledger.KindCognitivePattern:
 		return t.s("[画]", "[Cognitive]")
+	case ledger.KindPrinciple:
+		return t.s("[原]", "[Principle]")
 	default:
 		return t.s("[契]", "[Rule]")
 	}
@@ -300,6 +302,8 @@ func (t tr) ledgerKindLabel(k ledger.RuleKind) string {
 		return t.s("防误读边界", "Anti-misread guardrail")
 	case ledger.KindCognitivePattern:
 		return t.s("沟通与认知模式", "Cognitive pattern")
+	case ledger.KindPrinciple:
+		return t.s("跨事原则", "Cross-event principle")
 	default:
 		return t.s("协作规则", "Collaboration rule")
 	}

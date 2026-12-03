@@ -54,6 +54,7 @@ type Config struct {
 	PeoplePortraitDualChannel bool `json:"people_portrait_dual_channel"` // default true
 	// v0.6 standing auto-promotion shadow switch (I-3) and Option B-S6 four-facet switch.
 	StandingAutoPromote           string `json:"standing_auto_promote,omitempty"`             // "shadow" (default) | "active"
+	OverviewStanding              string `json:"overview_standing,omitempty"`                 // "shadow" (default) | "single" | "direct" (v0.7)
 	AllowS6CorroboratedFourFacets *bool  `json:"allow_s6_corroborated_four_facets,omitempty"` // default true (B-S6 3-condition gated)
 	BackfillDays                  int    `json:"backfill_days"`                               // the first-run replay's reach in days (4.1); 0: none
 	RerunRange                    string `json:"rerun_range"`                                 // "YYYY-MM-DD..YYYY-MM-DD": days to digest again with the current daily prompt, once each
@@ -111,6 +112,41 @@ func (c Config) LedgerPolicy() ledger.Policy {
 		pol.AllowS6CorroboratedFourFacets = *c.AllowS6CorroboratedFourFacets
 	}
 	return pol.Normalized()
+}
+
+// v0.7 single-source cut-over of the standing set (Opus final §3 dispute 2, §4.1 D5):
+//   - "shadow" (default): the standing set is still the 0.6 one (overview patterns stand directly); every completed
+//     daily run also compiles the single-source set and writes a line-by-line anonymous diff of the two, so a week of
+//     diffs is reviewed before the cut-over.
+//   - "single": overview patterns never stand; the ledger and the portrait (which the overview's patterns were handed
+//     to by migrate-v07 -apply) are the only standing sources. The daily diff keeps being written.
+//   - "direct": the 0.6 standing set without the daily diff.
+const (
+	OverviewStandingShadow = "shadow"
+	OverviewStandingSingle = "single"
+	OverviewStandingDirect = "direct"
+	// OverviewStandingEnv, when set, overrides the overview_standing setting.
+	OverviewStandingEnv = "ENKEEP_OVERVIEW_STANDING"
+)
+
+// NormalizeOverviewStanding maps s to a known mode, "shadow" when unknown or empty.
+func NormalizeOverviewStanding(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case OverviewStandingSingle, "single_source", "single-source":
+		return OverviewStandingSingle
+	case OverviewStandingDirect, "legacy":
+		return OverviewStandingDirect
+	default:
+		return OverviewStandingShadow
+	}
+}
+
+// OverviewStandingMode resolves overview_standing as $ENKEEP_OVERVIEW_STANDING > the setting > "shadow".
+func (c Config) OverviewStandingMode() string {
+	if env := strings.TrimSpace(os.Getenv(OverviewStandingEnv)); env != "" {
+		return NormalizeOverviewStanding(env)
+	}
+	return NormalizeOverviewStanding(c.OverviewStanding)
 }
 
 // Defaults are the settings when nothing is set.

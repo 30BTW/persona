@@ -980,6 +980,10 @@ func (s *State) IsRuleBlockedBySafetyGates(r *LedgerRule, st *store.State) (bool
 //
 // Confidence / RankScore is NEVER an admission channel; single-day promotion is strictly 0 by construction.
 func (s *State) MeetsSchemeA(r *LedgerRule, st *store.State, asOfDay string) (bool, *PromotionBasis, string) {
+	if UsesV07Provenance(r) {
+		// v0.7: rules handed over by the overview or re-bound from an abstract entry count same-source leaf evidence.
+		return s.MeetsSchemeAV07(r, st, asOfDay)
+	}
 	if blocked, reason := s.IsRuleBlockedBySafetyGates(r, st); blocked {
 		return false, nil, reason
 	}

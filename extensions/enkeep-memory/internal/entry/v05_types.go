@@ -383,6 +383,7 @@ const (
 	LedgerKindRule             = "rule"
 	LedgerKindGuardrail        = "guardrail"
 	LedgerKindCognitivePattern = "cognitive_pattern"
+	LedgerKindPrinciple        = "principle" // v0.7: cross-event principle migrated from the overview ([原])
 
 	LedgerStatusProposed = "proposed"
 	LedgerStatusActive   = "active"
@@ -395,7 +396,7 @@ const (
 // so resident compilation and ExitTrace stay free of circular imports (v0.5 §2.2, §6.2, §7.2).
 type ResidentLedgerItem struct {
 	ID              string   `json:"id"`
-	Kind            string   `json:"kind"`                       // rule | guardrail | cognitive_pattern
+	Kind            string   `json:"kind"`                       // rule | guardrail | cognitive_pattern | principle
 	Scope           string   `json:"scope,omitempty"`            // "global" | "project:<name>" | "runtime:<name>"
 	Polarity        string   `json:"polarity,omitempty"`         // act | check | communicate | route
 	Text            string   `json:"text"`                       // full canonical rule wording

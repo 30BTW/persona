@@ -476,3 +476,75 @@ func ExitsWithState(st *store.State, s *State) []memsrc.Extra {
 	}
 	return out
 }
+
+// Exit classes of a used pattern, as ExitsWithState routes it (v0.7 single-source migration input).
+const (
+	ExitClassUntrusted = "untrusted" // never exported (agent-only persona evidence)
+	ExitClassGuardrail = "guardrail" // pure anti-misread guardrail ([界], ov:guardrail:)
+	ExitClassSensitive = "sensitive" // sensitive category or space: recall only (ov:cat:)
+	ExitClassRunbook   = "runbook"   // ops runbook: recall only (ov:runbook:)
+	ExitClassProfile   = "profile"   // profile core ([画], ov:profile:)
+	ExitClassContract  = "contract"  // collaboration contract ([契]/[硬], ov:pattern:)
+	ExitClassPrinciple = "principle" // cross-event principle ([原], ov:pattern:)
+)
+
+// ExitClass returns how ExitsWithState routes p, or "" when p is not used.
+func ExitClass(st *store.State, p *Pattern) string {
+	if p == nil || !p.Used() {
+		return ""
+	}
+	if patternIsUntrustedAgentOnly(st, p) {
+		return ExitClassUntrusted
+	}
+	guardExempt := exitIsGuardrailExempt(st, p)
+	boundaryProfileExempt := !guardExempt && patternIsGuardrailExempt(st, p)
+	switch {
+	case guardExempt:
+		return ExitClassGuardrail
+	case !boundaryProfileExempt && (len(p.Categories) > 0 || p.OriginSpace != ""):
+		return ExitClassSensitive
+	case p.IsOpsRunbook() || patternIsOpsRunbook(p):
+		return ExitClassRunbook
+	case p.IsProfileCore():
+		return ExitClassProfile
+	case p.IsContract():
+		return ExitClassContract
+	default:
+		return ExitClassPrinciple
+	}
+}
+
+// ExitID is the memory.entries ID ExitsWithState gives p ("" when p is not exported).
+func ExitID(st *store.State, p *Pattern) string {
+	hex := strings.TrimPrefix(p.ID, "ov:")
+	switch ExitClass(st, p) {
+	case ExitClassGuardrail:
+		return "ov:guardrail:" + hex
+	case ExitClassSensitive:
+		cat := "space"
+		if len(p.Categories) > 0 {
+			cat = p.Categories[0]
+		}
+		return "ov:cat:" + cat + ":" + hex
+	case ExitClassRunbook:
+		return "ov:runbook:" + hex
+	case ExitClassProfile:
+		return "ov:profile:" + hex
+	case ExitClassContract, ExitClassPrinciple:
+		return "ov:pattern:" + hex
+	}
+	return ""
+}
+
+// ExitsRecallOnly is ExitsWithState for the v0.7 single source (Opus final §3 dispute 2): every used pattern stays in
+// on-demand recall with its rank, subjects and coverage, but none is a standing candidate (Kind "" and no L1 kind), so
+// Band 3 and every other band take the overview's content only through the ledger and the portrait.
+func ExitsRecallOnly(st *store.State, s *State) []memsrc.Extra {
+	out := ExitsWithState(st, s)
+	for i := range out {
+		out[i].Kind = ""
+		out[i].L1Kind = ""
+		out[i].Hard = false
+	}
+	return out
+}

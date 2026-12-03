@@ -55,6 +55,9 @@ const (
 	SourceMultiScene     = "multi_scene"
 	SourceUserEdited     = "user_edited"
 	SourceLedgerSynced   = "ledger_synced"
+	// SourceOverviewSynth is a claim the periodic overview handed to the portrait (v0.7 single source): carried across
+	// rebuilds like a user edit, unless a rebuilt claim of the same dimension already covers its lineage.
+	SourceOverviewSynth = "overview_synth"
 
 	// PortraitClaim.Confidence values.
 	ConfidenceHigh   = "high"

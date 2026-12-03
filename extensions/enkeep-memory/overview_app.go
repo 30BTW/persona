@@ -347,6 +347,7 @@ func (a *app) commit(ctx context.Context, n *overview.State) error {
 		return err
 	}
 	if st, err := a.snapshotState(); err == nil {
+		a.syncOverviewSingleSource(st) // v0.7 single mode: new patterns reach the standing set through the ledger
 		a.overviewRefresh(st)
 		a.overviewProfile(ctx, st)
 		a.overviewPortrait(ctx, st)

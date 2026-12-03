@@ -36,10 +36,11 @@ const (
 	KindRule             RuleKind = entry.LedgerKindRule             // "rule": collaboration rule constraining AI behavior
 	KindGuardrail        RuleKind = entry.LedgerKindGuardrail        // "guardrail": anti-misread interaction boundary
 	KindCognitivePattern RuleKind = entry.LedgerKindCognitivePattern // "cognitive_pattern": communication/cognition pattern affecting AI interpretation
+	KindPrinciple        RuleKind = entry.LedgerKindPrinciple        // "principle": cross-event cognitive principle ([原], v0.7 single source)
 )
 
 // RuleKinds lists all valid RuleKind values in canonical display order.
-var RuleKinds = []RuleKind{KindGuardrail, KindRule, KindCognitivePattern}
+var RuleKinds = []RuleKind{KindGuardrail, KindRule, KindCognitivePattern, KindPrinciple}
 
 // Valid reports whether k is a known RuleKind.
 func (k RuleKind) Valid() bool {
@@ -91,6 +92,9 @@ const (
 	OriginSeedHypothesis   = "seed_hypothesis"
 	OriginUserAuthored     = "user_authored"
 	OriginCorroboratedClue = "corroborated_clue"
+	// OriginOverviewSynth marks a rule the periodic overview synthesized and handed to the ledger (v0.7 single
+	// source): the overview no longer feeds the standing set itself.
+	OriginOverviewSynth = "overview_synth"
 )
 
 // Hard promotion reason constants.
@@ -119,6 +123,9 @@ const (
 	PromotionMethod2w2sRelaxed = "2w2s_relaxed"
 	PromotionMethodUser        = "user"
 	PromotionMethodSeed        = "seed"
+	// PromotionMethodOverviewSynth records a rule migrated from an overview pattern that passed Scheme A on its own
+	// same-source leaf evidence (v0.7): not a new auto-promotion, so the shadow auto-promotion hold does not apply.
+	PromotionMethodOverviewSynth = "overview_synth"
 )
 
 // PromotionBasis records auditable provenance for how a rule was promoted to standing without adding a new status enum.
@@ -246,6 +253,10 @@ type LedgerRule struct {
 	PermissionPolarity string          `json:"permission_polarity,omitempty"` // grant_or_relax | restrict_or_verify | neutral
 	SupersedesRuleID   string          `json:"supersedes_rule_id,omitempty"`  // conflict-winner superseding chain
 	ReviewBy           string          `json:"review_by,omitempty"`           // YYYY-MM-DD decay/review check date
+
+	// v0.7 (omitempty; ignored by 0.6 readers): up to MaxBoundClasses depth-1 classes the rule rests on in place of an
+	// abstract umbrella entry, each checked against the rule's wording on its own (BindClasses).
+	BoundClasses []string `json:"bound_classes,omitempty"`
 }
 
 // EffectiveText returns CompactText when present, otherwise Text.
@@ -330,7 +341,8 @@ func (s *State) Clone() *State {
 	return out
 }
 
-// RuleID deterministically derives a stable rule ID (lr-/lg-/lp- + 10 hex chars).
+// RuleID deterministically derives a stable rule ID (lr-/lg-/lp- + 10 hex chars). Principles keep the lr- prefix so
+// every ledger-ID check (mark wrong, lineage, portrait refs) recognizes them; the kind is part of the hash key.
 func RuleID(kind RuleKind, scope, text string) string {
 	prefix := "lr-"
 	switch kind {

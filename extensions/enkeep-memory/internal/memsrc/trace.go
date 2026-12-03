@@ -393,6 +393,8 @@ func ledgerScore(r entry.ResidentLedgerItem) int {
 		base = 140 + min(20, r.EvidenceCount*3) + sovBonus + rankBonus
 	case entry.LedgerKindCognitivePattern:
 		base = 125 + min(20, r.EvidenceCount*3) + sovBonus + rankBonus
+	case entry.LedgerKindPrinciple:
+		base = 110 + min(20, r.EvidenceCount*3) + sovBonus + rankBonus
 	default:
 		if strings.EqualFold(strings.TrimSpace(r.Status), entry.LedgerStatusHard) {
 			base = 120 + min(30, r.ViolationCount*5) + min(20, r.RecentViol14d*8) + min(20, r.EvidenceCount*2) + sovBonus + rankBonus
@@ -564,6 +566,12 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 			maxBytes = ProfileTextMost
 			facet = string(entry.Persona)
 			candKind = entry.KindUnderstanding
+		case entry.LedgerKindPrinciple:
+			// v0.7 single source: cross-event principles the overview handed to the ledger stand in Band 3 [原].
+			bucket = BucketPrinciple
+			maxBytes = PrincipleTextMost
+			facet = string(entry.Judgement)
+			candKind = entry.KindUnderstanding
 		default:
 			if r.GuardrailExempt && kind != entry.LedgerKindRule {
 				bucket = BucketGuardrail
@@ -662,6 +670,9 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 			guardCands = append(guardCands, cand)
 		case BucketProfile:
 			hasMainProfile = true
+			l1Cands = append(l1Cands, cand)
+		case BucketPrinciple:
+			hasMainPrinciple = true
 			l1Cands = append(l1Cands, cand)
 		default:
 			hasMainContract = true

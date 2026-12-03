@@ -439,10 +439,18 @@ func (a *app) UpdateConfig(raw json.RawMessage) error {
 	// I-3: standing_auto_promote switches at once; cached resident extras were compiled under the old mode.
 	promoteChanged := a.c.Cfg.StandingAutoPromote != cfg.StandingAutoPromote
 	a.c.Cfg.StandingAutoPromote = cfg.StandingAutoPromote
+	// v0.7: overview_standing switches at once too (the extras cache key carries the mode).
+	ovStandingChanged := a.c.Cfg.OverviewStanding != cfg.OverviewStanding
+	a.c.Cfg.OverviewStanding = cfg.OverviewStanding
 	a.mu.Unlock()
-	if promoteChanged {
+	if promoteChanged || ovStandingChanged {
 		a.invalidateMemoryCaches()
+	}
+	if promoteChanged {
 		log.Printf("enkeep-memory: standing_auto_promote is now %s", a.standingPromoteMode())
+	}
+	if ovStandingChanged {
+		log.Printf("enkeep-memory: overview_standing is now %s", a.overviewStandingMode())
 	}
 	if cfg.PauseBackground {
 		log.Printf("enkeep-memory: pause_background enabled; automatic background tasks paused")
@@ -828,6 +836,9 @@ func (a *app) start(ctx context.Context, kind, period string) bool {
 				err = a.c.St.Save()
 				a.c.Publish() // enkeep_rerun_status reads the snapshot: the day shows done at once
 				a.c.St.Unlock()
+				if !rerun {
+					a.writeShadowStanding(period) // v0.7: the day's old/new standing diff (0 model calls)
+				}
 			}
 		} else if kind == "synth" {
 			_, err = a.c.RunSynth(ctx, period, false)
