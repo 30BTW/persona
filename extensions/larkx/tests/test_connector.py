@@ -1175,6 +1175,22 @@ class ConnectorTest(unittest.TestCase):
         self.assertEqual(self.c.status({})["state"], "ok")
         self.assertFalse(any(f.endswith(".json") for f in os.listdir(self.dir.name)))
 
+    def test_status_is_starting_while_preparing_runtime(self):
+        st = self.c.status({})
+        self.assertEqual(st, {"state": "starting", "error": "正在准备运行环境，第一次要一两分钟。"})
+        self.assertEqual(
+            self.c.tools_call({"name": "larkx_status"}),
+            {"text": "飞书: 正在准备运行环境，第一次要一两分钟。"},
+        )
+
+    def test_status_is_error_when_runtime_boot_fails(self):
+        self.backend.prepare = lambda: (_ for _ in ()).throw(RuntimeError("pip failed"))
+        self.c._boot()
+        st = self.c.status({})
+        self.assertEqual(st["state"], "error")
+        self.assertIn("运行环境没装好", st["error"])
+        self.assertTrue(st["guide"])
+
     def test_the_qr_is_the_same_until_it_expires(self):
         self.c._ready.set()
         self.assertEqual(self.c.login_step({"step": ""})["url"], "qr-new")

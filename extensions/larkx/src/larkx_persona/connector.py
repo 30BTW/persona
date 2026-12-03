@@ -881,7 +881,7 @@ class Connector:
                         "guide": ["hub 所在的机器要有 Python 3.9 以上，能运行 python3 -m pip，并能访问 PyPI（pypi.org、files.pythonhosted.org）"
                                   "和 GitHub（codeload.github.com）：第一次启动要从这几处下载 LarkAgentX 和它的依赖。"]}
             if not self._ready.is_set():
-                return {"state": "error", "error": "正在准备运行环境，第一次要一两分钟。"}
+                return {"state": "starting", "error": "正在准备运行环境，第一次要一两分钟。"}
             if self._unreachable:
                 return {"state": "error", "error": "连不上飞书，正在重试。"}
             if not self._signed_in:
