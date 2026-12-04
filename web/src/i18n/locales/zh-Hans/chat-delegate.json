@@ -1,6 +1,12 @@
 {
   "looking": "助手查看中",
   "looking_hint": "助手正在评估能否代你回复，尚未向你发送通知。你也可以直接回复，系统将以先到达的回复为准。",
+  "looking_slow_hint": "审核耗时较长——你可以随时直接回复，系统将以你的选择为准。",
+  "looking_view_reviewer": "查看审核对话",
+  "looking_reviewer_main": "主对话",
+  "looking_reviewer_supervisor": "督办对话",
+  "review_turn_live": "正在后台审核卡片（{source}）…",
+  "review_turn_done": "已后台审核卡片（{source}）",
   "context_title": "助手了解到的情况",
   "field_what": "事项",
   "field_why_now": "为何此时询问",

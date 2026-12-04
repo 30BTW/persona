@@ -1,6 +1,12 @@
 {
   "looking": "アシスタントが確認中",
   "looking_hint": "アシスタントが代わりに答えられるか判断しているところで、まだ通知していません。ここで答えることもでき、先に届いた回答が使われます。",
+  "looking_slow_hint": "通常より時間がかかっています。このまま直接回答でき、あなたの回答が優先されます。",
+  "looking_view_reviewer": "確認先を見る",
+  "looking_reviewer_main": "メインチャット",
+  "looking_reviewer_supervisor": "監督チャット",
+  "review_turn_live": "バックグラウンドのカードを確認中（{source}）…",
+  "review_turn_done": "バックグラウンドのカードを確認しました（{source}）",
   "context_title": "アシスタントの補足",
   "field_what": "内容",
   "field_why_now": "今聞く理由",

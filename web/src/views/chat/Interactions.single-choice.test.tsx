@@ -115,4 +115,47 @@ describe("question card submission", () => {
       body: { answers: { "First question": "A", "Second question": "C" } },
     }]);
   });
+
+  it("hides the disabled send arrow on untouched single-choice cards and reveals it when typing custom text (#21793)", async () => {
+    act(() => root.render(<InteractionCard ix={single} />));
+    expect(host.querySelector(`button[aria-label="${t("chat-interactions.send_answer")}"]`)).toBeNull();
+    expect(host.querySelector("[data-single-choice-hint]")).not.toBeNull();
+
+    const field = customAnswer();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Custom choice");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelector("[data-single-choice-hint]")).toBeNull();
+    expect(sendArrow()).not.toBeNull();
+    expect(sendArrow().disabled).toBe(false);
+  });
+
+  it("renders inline backtick code spans in plain-text question titles (#21793)", () => {
+    const withCode = {
+      ...single,
+      questions: [{ question: "Run `bin/check-skills` before merge?", multi_select: false, options: [{ label: "Yes" }] }],
+    } as Interaction;
+    act(() => root.render(<InteractionCard ix={withCode} />));
+    const code = host.querySelector("[data-pending-card] code");
+    expect(code?.textContent).toBe("bin/check-skills");
+  });
+
+  it("shows live elapsed time, reviewer link, and slow-review hint on delegating cards (#21793)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T12:00:00Z"));
+    const delegatingIx = {
+      ...single,
+      delegating: true,
+      created_at: "2026-12-04T11:59:55Z",
+    } as Interaction;
+    act(() => root.render(<InteractionCard ix={delegatingIx} />));
+    expect(host.querySelector("[data-delegating-elapsed]")?.textContent).toBe("0:05");
+    expect(host.querySelector("[data-delegating-reviewer]")?.textContent).toContain(t("chat-delegate.looking_view_reviewer"));
+    expect(host.querySelector("[data-delegating]")?.textContent).toContain(t("chat-delegate.looking_hint"));
+
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(host.querySelector("[data-delegating-elapsed]")?.textContent).toBe("1:05");
+    expect(host.querySelector("[data-delegating]")?.textContent).toContain(t("chat-delegate.looking_slow_hint"));
+  });
 });

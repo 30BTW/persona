@@ -10,6 +10,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { reloadCardChunk } from "../../lib/card-chunk-reload";
 import { mergeRefs } from "../../lib/tap-guard";
 import { delegateLines, isDelegating, recommendedLabels, type DelegatedAnswer } from "../../lib/delegate";
+import { timeMs } from "../../lib/times";
 import { supervisorHeld } from "../../lib/supervisor-held";
 import { Choice, DigitHint } from "./Choice";
 import { BUSY_MOTION, spinStyle } from "../../lib/busy-motion";
@@ -365,6 +366,73 @@ function ToolLoopCard({ ix }: { ix: Interaction }) {
 
 const SessionReviewCard = lazyPage(() => import("./SessionReviewCard").then((m) => m.SessionReviewCard));
 
+/** Safely renders inline backtick code spans inside plain-text question titles without full markdown parsing. */
+function renderInlineCode(text: string): ReactNode {
+  const parts = text.split(/(`[^`\n]+`)/g);
+  if (parts.length === 1) return text;
+  return parts.map((part, i) =>
+    part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
+      <code key={i} className="rounded bg-inset px-1 py-0.5 font-mono text-[0.9em] font-normal text-ink">
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      <Fragment key={i}>{part}</Fragment>
+    ),
+  );
+}
+
+const DELEGATING_SLOW_SECONDS = 60;
+
+function formatElapsed(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function DelegatingBanner({ ix }: { ix: Interaction }) {
+  const createdMs = timeMs(ix.created_at);
+  const fallbackStart = useRef<number>(Date.now());
+  const startMs = createdMs || fallbackStart.current;
+  const [elapsed, setElapsed] = useState(() => Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+  useEffect(() => {
+    const update = () => setElapsed(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [startMs]);
+
+  const supervisorSid = ix.folded_under;
+  const supervisorMid = ix.folded_under_machine_id || ix.machine_id;
+  const reviewerRoute: Route = supervisorSid
+    ? { name: "session", mid: supervisorMid, sid: supervisorSid, ...(ix.manager ? { manager: ix.manager } : {}) }
+    : { name: "persona", ...(ix.manager ? { manager: ix.manager } : {}) };
+  const reviewerLabel = supervisorSid ? t("chat-delegate.looking_reviewer_supervisor") : t("chat-delegate.looking_reviewer_main");
+  const slow = elapsed >= DELEGATING_SLOW_SECONDS;
+
+  return (
+    <div data-delegating className="mb-2 flex items-start gap-2 rounded-control bg-inset px-2.5 py-2 text-[12px] leading-snug shadow-hairline">
+      <span className="mt-0.5 shrink-0"><StatusMark state="working" size="sm" label={false} /></span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="font-medium text-ink">{t("chat-delegate.looking")}</span>
+          <span data-delegating-elapsed className="text-[11px] text-ink-3 tabular-nums">{formatElapsed(elapsed)}</span>
+          <a
+            href={href(reviewerRoute)}
+            onClick={(e) => onLinkClick(e, reviewerRoute)}
+            data-delegating-reviewer
+            className="ml-auto text-[11px] font-medium text-accent-ink hover:underline"
+          >
+            {reviewerLabel} · {t("chat-delegate.looking_view_reviewer")}
+          </a>
+        </span>
+        <span className="block pt-0.5 text-ink-3">{t("chat-delegate.looking_hint")}</span>
+        {slow && <span data-delegating-slow className="block pt-0.5 text-orange">{t("chat-delegate.looking_slow_hint")}</span>}
+      </span>
+    </div>
+  );
+}
+
 export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; canApprove: boolean; onAnswer?: (answers: Record<string, string>) => Promise<boolean> }) {
   const ime = useComposition();
   const qs = ix.questions ?? [];
@@ -523,11 +591,13 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
     else if (!q.multi_select && !last) slide.current = window.setTimeout(() => setQi((i) => Math.min(qs.length - 1, i + 1)), 380);
   };
   toggleRef.current = toggle;
+  const singleChoiceAutoSubmit = qs.length === 1 && !q.multi_select && Boolean(q.options?.length) && !localOnly;
+  const showSendArrow = !singleChoiceAutoSubmit || answered(qi) || busy;
   return (
     <Card
       kicker={q.header || t("chat-interactions.question")}
       title={q.question}
-      titleContent={ix.format === "markdown" ? <Markdown text={q.question} small compact /> : undefined}
+      titleContent={ix.format === "markdown" ? <Markdown text={q.question} small compact /> : q.question.includes("`") ? renderInlineCode(q.question) : undefined}
       looking={looking}
       cardKeys={keys}
       tapGuard={tapGuard}
@@ -563,8 +633,9 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
               </>
             )}
             {q.multi_select && <span className="text-submeta text-ink-3">{t("chat-interactions.multi_select")}</span>}
+            {!showSendArrow && <span data-single-choice-hint className="text-submeta text-ink-3">{t("chat-interactions.single_choice_hint")}</span>}
           </span>
-          <SendArrow ready={last ? all : answered(qi) && allowed(qi)} busy={busy} kbd={keys.focused} label={last ? t("chat-interactions.send_answer") : t("chat-interactions.next_question")} onClick={() => (last ? void send() : advance())} />
+          {showSendArrow && <SendArrow ready={last ? all : answered(qi) && allowed(qi)} busy={busy} kbd={keys.focused} label={last ? t("chat-interactions.send_answer") : t("chat-interactions.next_question")} onClick={() => (last ? void send() : advance())} />}
         </>
       }
     >
@@ -575,15 +646,7 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
           </a>
         </div>
       )}
-      {looking && (
-        <div data-delegating className="mb-2 flex items-start gap-2 rounded-control bg-inset px-2.5 py-2 text-[12px] leading-snug shadow-hairline">
-          <Icon name="eye" size={13} stroke={2.2} className="mt-px shrink-0 text-ink-3" />
-          <span className="min-w-0">
-            <span className="block font-medium text-ink">{t("chat-delegate.looking")}</span>
-            <span className="block text-ink-3">{t("chat-delegate.looking_hint")}</span>
-          </span>
-        </div>
-      )}
+      {looking && <DelegatingBanner ix={ix} />}
       {context.length > 0 && (
         <div data-delegate-context className="mb-2 rounded-control bg-inset px-2.5 py-2 shadow-hairline">
           <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-ink-3">

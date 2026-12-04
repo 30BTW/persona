@@ -55,11 +55,11 @@ describe("the slot", () => {
   it("shows the first waiting card with its place, and the next one as it goes", () => {
     render({ interactions: ids("a", "b", "c") });
     expect(cardsIn()).toEqual(["a"]);
-    expect(chip()?.textContent).toBe("1 / 3");
+    expect(chip()?.textContent).toBe("待处理 1 / 3");
 
     render({ interactions: ids("b", "c"), answered: [ans("a", true, T0)] });
     expect(cardsIn()).toEqual(["b"]);
-    expect(chip()?.textContent).toBe("2 / 3");
+    expect(chip()?.textContent).toBe("待处理 2 / 3");
 
     render({ interactions: ids("c"), answered: [ans("a", true, T0), ans("b", true, T0)] });
     expect(cardsIn()).toEqual(["c"]);
@@ -86,7 +86,7 @@ describe("the slot", () => {
     render({ interactions: ids("a", "b") });
     render({ interactions: ids("b"), answered: [ans("a", true, T0)] });
     render({ interactions: ids("b", "c"), answered: [ans("a", true, T0)] });
-    expect(chip()?.textContent).toBe("2 / 3");
+    expect(chip()?.textContent).toBe("待处理 2 / 3");
   });
 
   it("has no chip for a single card", () => {
@@ -107,7 +107,7 @@ describe("the slot", () => {
     click(chip()!);
     expect(cardsIn()).toEqual(["a"]);
     expect(buttonWith("收起其余")).toBeUndefined();
-    expect(chip()?.textContent).toBe("1 / 3");
+    expect(chip()?.textContent).toBe("待处理 1 / 3");
   });
 
   it("is one card and one answered line however many wait and were answered", () => {
@@ -118,7 +118,7 @@ describe("the slot", () => {
     const boxes = [...host.querySelectorAll("[data-answered]")];
     expect(boxes).toHaveLength(5);
     expect(boxes.every((b) => summary()!.contains(b))).toBe(true);
-    expect(chip()?.textContent).toBe("1 / 6");
+    expect(chip()?.textContent).toBe("待处理 1 / 6");
   });
 });
 
@@ -179,7 +179,7 @@ describe("narrow", () => {
     // narrow keeps the others mounted in a closed (inert) fold; only the first is open to the user
     const open = [...host.querySelectorAll("[data-card]")].filter((e) => !e.closest("[inert]")).map((e) => e.getAttribute("data-card"));
     expect(open).toEqual(["a"]);
-    expect(chip()?.textContent).toBe("1 / 3");
+    expect(chip()?.textContent).toBe("待处理 1 / 3");
     expect(host.textContent).not.toContain("还有");
     click(chip()!);
     expect([...host.querySelectorAll("[data-card]")].filter((e) => !e.closest("[inert]"))).toHaveLength(3);
