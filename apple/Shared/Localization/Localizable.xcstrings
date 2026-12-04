@@ -87194,24 +87194,24 @@
         }
       }
     },
-    "For all your devices. When on, questions, approvals, decisions only you can make, your reminders and the main conversation's notices still notify you; task results, “Please verify” requests and other conversations' notices wait for the briefing and Held Pushes, and finished agents stay silent.": {
+    "For all your devices (on by default). Questions, approvals, decisions only you can make, reminders you asked for and urgent alerts notify you; routine progress, task results and “Please verify” requests wait for the briefing and Notifications, and finished agents stay silent in Notifications.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "For all your devices. When on, questions, approvals, decisions only you can make, your reminders and the main conversation's notices still notify you; task results, “Please verify” requests and other conversations' notices wait for the briefing and Held Pushes, and finished agents stay silent."
+            "value": "For all your devices (on by default). Questions, approvals, decisions only you can make, reminders you asked for and urgent alerts notify you; routine progress, task results and “Please verify” requests wait for the briefing and Notifications, and finished agents stay silent in Notifications."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "すべてのデバイスに適用されます。オンにすると、質問、承認、あなたにしかできない判断、設定したリマインダー、メイン会話からのお知らせは通常どおり通知されます。タスクの結果、「確認してください」の依頼、ほかの会話のお知らせはブリーフィングと「保留された通知」に回り、エージェントの完了は通知されません。"
+            "value": "全デバイスに適用（既定でオン）。質問、承認、あなたにしかできない判断、設定や依頼したリマインダー、緊急通知はそのまま届き、通常の進捗、タスク結果、「確認してください」の依頼はブリーフィングと「通知」に回り、エージェントの完了は鳴動せず「通知」に残ります。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "对你所有的设备生效。开启后，要你回答、批准或拍板的事、你设的提醒和主对话的通知照常提醒；任务结论、「请验收」和其他对话的通知留给简报和「被拦推送」，Agent 做完不再提醒。"
+            "value": "对所有设备生效（默认开启）。开启时，需你回复、批准或决策的事项、你订阅或要求的提醒和紧急告警会推送；常规进度、任务结论和「请验收」请求归入简报与「通知」，Agent 完成不再响铃，也会记在「通知」里。"
           }
         }
       }
@@ -258332,29 +258332,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开链接"
-          }
-        }
-      }
-    },
-    "For all your devices. When on, questions, approvals, decisions only you can make, your reminders and the main conversation's notices still notify you; task results, “Please verify” requests and other conversations' notices wait for the briefing and Notifications, and finished agents stay silent in Notifications.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For all your devices. When on, questions, approvals, decisions only you can make, your reminders and the main conversation's notices still notify you; task results, “Please verify” requests and other conversations' notices wait for the briefing and Notifications, and finished agents stay silent in Notifications."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべてのデバイスに適用されます。オンにすると、質問、承認、あなたにしかできない判断、設定したリマインダー、メイン会話からのお知らせは通常どおり通知されます。タスクの結果、「確認してください」の依頼、ほかの会話のお知らせはブリーフィングと「通知」に回り、エージェントの完了は鳴動せず「通知」に残ります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "对你所有的设备生效。开启后，要你回答、批准或拍板的事、你设的提醒和主对话的通知照常提醒；任务结论、「请验收」和其他对话的通知留给简报和「通知」，Agent 做完不再响铃，也会记在「通知」里。"
           }
         }
       }

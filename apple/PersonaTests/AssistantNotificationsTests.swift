@@ -345,7 +345,7 @@ struct AssistantNotificationsTests {
             Issue.record("expected .pushGrading(enabled: true)")
             return
         }
-        #expect(enabledOn)
+        #expect(enabledOn == true)
 
         let now = try #require(JSON.parseDate("2026-12-03T10:00:00Z"))
         var utc = Calendar(identifier: .gregorian)
@@ -382,5 +382,95 @@ struct AssistantNotificationsTests {
         await store.handlePushGradingChangedAndWait(enabled: false)
         #expect(!store.lowDistractionEnabled)
         #expect(store.entries.isEmpty)
+    }
+
+    // MARK: Push grading follows the hub's default (#22449)
+
+    private func lowDistractionStore(_ hub: FakeHub) -> AssistantNotificationsStore {
+        AssistantNotificationsStore(deps: .init(api: { hub.client }, report: { _ in }, toast: { _ in }, open: { _ in }),
+                                    knownTodoIDs: { [] })
+    }
+
+    /// The hub turns push grading on unless the owner saved off (#22529), so the switch the app keeps before the hub
+    /// answers, and after it starts over for another hub, is on, never a made-up off.
+    @Test func theCachedSwitchIsTheHubsDefaultOnUntilTheHubAnswers() async {
+        let hub = FakeHub()
+        hub.on("GET", listPath, json: #"{"notifications":[]}"#)
+        hub.on("GET", "/api/v1/push/ln-mode", json: #"{"enabled":false}"#)
+        let store = lowDistractionStore(hub)
+        #expect(store.lowDistractionEnabled)
+
+        store.configure(group: "g1")
+        #expect(store.lowDistractionEnabled)
+        await store.load()
+        #expect(!store.lowDistractionEnabled) // the owner's saved off stands
+
+        store.configure(group: "g2") // another hub: its answer is not known yet
+        #expect(store.lowDistractionEnabled)
+    }
+
+    /// A read that fails, or an answer without the switch, says nothing about it: the app keeps the hub's default.
+    @Test(arguments: ["fails", "no value"])
+    func aHubWithoutAnAnswerLeavesTheSwitchOn(_ answer: String) async {
+        let hub = FakeHub()
+        hub.on("GET", listPath, json: #"{"notifications":[]}"#)
+        hub.on("GET", "/api/v1/push/ln-mode") { _ in
+            if answer == "fails" { throw APIError(status: 503, message: "busy") }
+            return Data("{}".utf8)
+        }
+        hub.on("GET", "/api/v1/push/intercepts", json: #"{"intercepts":[]}"#)
+        let store = lowDistractionStore(hub)
+        store.configure(group: "g1")
+        await store.load()
+        #expect(store.lowDistractionEnabled)
+        #expect(store.state == .ready)
+    }
+
+    /// Once the hub answers, its value stands, on or the owner's explicit off.
+    @Test(arguments: [true, false])
+    func theHubsAnswerStands(_ on: Bool) async {
+        let hub = FakeHub()
+        hub.on("GET", listPath, json: #"{"notifications":[]}"#)
+        hub.on("GET", "/api/v1/push/ln-mode", json: #"{"enabled":\#(on)}"#)
+        hub.on("GET", "/api/v1/push/intercepts", json: #"{"intercepts":[]}"#)
+        let store = lowDistractionStore(hub)
+        store.configure(group: "g1")
+        await store.load()
+        #expect(store.lowDistractionEnabled == on)
+        #expect(hub.sent("GET", "/api/v1/push/intercepts").isEmpty == !on)
+    }
+
+    /// A `push_grading` event without the switch changes nothing by itself and reads the hub's switch again.
+    @Test func aPushGradingEventWithoutAValueReadsTheSwitchAgain() async {
+        var on = true
+        let hub = FakeHub()
+        hub.on("GET", listPath, json: #"{"notifications":[]}"#)
+        hub.on("GET", "/api/v1/push/ln-mode") { _ in Data(#"{"enabled":\#(on)}"#.utf8) }
+        hub.on("GET", "/api/v1/push/intercepts", json: #"{"intercepts":[]}"#)
+        let store = lowDistractionStore(hub)
+        store.configure(group: "g1")
+        await store.load()
+        #expect(store.lowDistractionEnabled)
+        let reads = hub.sent("GET", "/api/v1/push/ln-mode").count
+
+        on = false
+        await store.handlePushGradingChangedAndWait(enabled: nil)
+        #expect(hub.sent("GET", "/api/v1/push/ln-mode").count == reads + 1)
+        #expect(!store.lowDistractionEnabled) // the owner's off, as the hub answered it
+    }
+
+    /// The hub's `push_grading` event always names the switch; one that does not is not taken as off.
+    @Test func aPushGradingEventWithoutAValueIsNotOff() {
+        let event = ServerEvent.decode(Data(#"{"type":"push_grading"}"#.utf8))
+        guard case .pushGrading(let enabled) = event else {
+            Issue.record("expected .pushGrading, got \(String(describing: event))")
+            return
+        }
+        #expect(enabled != false)
+        guard case .pushGrading(let off) = ServerEvent.decode(Data(#"{"type":"push_grading","enabled":false}"#.utf8)) else {
+            Issue.record("expected .pushGrading(enabled: false)")
+            return
+        }
+        #expect(off == false)
     }
 }

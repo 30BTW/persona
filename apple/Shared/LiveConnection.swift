@@ -83,8 +83,9 @@ nonisolated enum ServerEvent: Sendable {
     /// The assistant's watches changed (created, paused, resumed, deleted or matched, #21594): Watching for You re-reads
     /// `GET /api/v1/assistant/watches`. `manager`: the assistant whose watches they are when not the default one.
     case assistantWatches(manager: String?)
-    /// The hub's Low-Distraction Mode (push grading) switch changed (`push_grading`).
-    case pushGrading(enabled: Bool)
+    /// The hub's Low-Distraction Mode (push grading) switch changed (`push_grading`); nil when the event did not say to
+    /// what: read it again, never take it as off (#22449).
+    case pushGrading(enabled: Bool?)
     /// Content-free invalidation for one logical conversation's Conversation Topics board.
     case conversationTopics(conversation: String, version: Int64)
     /// An assistant's settings or Labs switches changed on another device (`assistant_settings`): re-read `GET /api/v1/assistant`.
@@ -356,7 +357,7 @@ nonisolated enum ServerEvent: Sendable {
         case "assistant_starred": return .starredMessages(manager: e.manager?.string)
         case "assistant_notifications": return .assistantNotifications(manager: e.manager?.string)
         case "assistant_watches": return .assistantWatches(manager: e.manager?.string)
-        case "push_grading": return .pushGrading(enabled: e.enabled?.bool ?? false)
+        case "push_grading": return .pushGrading(enabled: e.enabled?.bool)
         case "conversation_topics":
             guard let conversation = e.conversation, !conversation.isEmpty else { return nil }
             let version = e.version?.int.map(Int64.init) ?? 0

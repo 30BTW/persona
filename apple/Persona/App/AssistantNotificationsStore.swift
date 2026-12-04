@@ -16,7 +16,9 @@ import PersonaWire
 
     private(set) var group: String?
     private(set) var state = LoadState.idle
-    private(set) var lowDistractionEnabled = false
+    /// The hub's push grading switch as last read. The hub turns it on unless the owner saved off (#22449), so before it
+    /// answers (and after a read without an answer) this is on, never a made-up off; 404 / 405 (a hub without it) is off.
+    private(set) var lowDistractionEnabled = true
     private(set) var entries: [AssistantNotificationEntry] = []
     private(set) var unhandledEntries: [AssistantNotificationEntry] = []
     private(set) var handledEntries: [AssistantNotificationEntry] = []
@@ -76,7 +78,7 @@ import PersonaWire
             pendingReload = false
             records = []
             intercepts = []
-            lowDistractionEnabled = false
+            lowDistractionEnabled = true // another hub's switch: its default until it answers
             busyIDs = []
             errorMessage = nil
             isRefreshing = false
@@ -103,13 +105,14 @@ import PersonaWire
         await load()
     }
 
-    /// Reacts to `push_grading` WebSocket events and Settings › Notifications › Low-Distraction Mode toggles.
-    func handlePushGradingChanged(enabled: Bool) {
+    /// Reacts to `push_grading` WebSocket events and Settings › Notifications › Low-Distraction Mode toggles. Nil (an
+    /// event without the switch) changes nothing here and reads the hub's switch again.
+    func handlePushGradingChanged(enabled: Bool?) {
         Task { await handlePushGradingChangedAndWait(enabled: enabled) }
     }
 
-    func handlePushGradingChangedAndWait(enabled: Bool) async {
-        if lowDistractionEnabled != enabled {
+    func handlePushGradingChangedAndWait(enabled: Bool?) async {
+        if let enabled, lowDistractionEnabled != enabled {
             lowDistractionEnabled = enabled
             if !enabled {
                 intercepts = []

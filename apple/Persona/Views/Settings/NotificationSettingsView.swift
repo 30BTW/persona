@@ -17,10 +17,8 @@ struct NotificationSettingsView: View {
     #endif
     /// The quiet-hours request in flight: an older one's answer does not undo a newer choice.
     @State private var quietRequest = 0
-    /// The hub's low-distraction switch (#8157); nil until read, and on a hub without it (the section stays away).
-    @State private var lowDistraction: Bool?
-    /// The low-distraction write in flight: an older one's answer does not undo a newer choice.
-    @State private var lowDistractionRequest = 0
+    /// The hub's low-distraction switch (#8157, `LowDistractionModel`): no section until the hub answers, or on a hub without it.
+    @State private var lowDistraction: LowDistractionModel?
     /// `-openIslandSettings YES` / `-openUrgentCallSettings YES` (DEBUG): the page opened for screenshots.
     @State private var debugPage: DebugPage?
     private enum DebugPage: Hashable { case island, urgentCalls }
@@ -33,6 +31,11 @@ struct NotificationSettingsView: View {
     #endif
 
     var body: some View {
+        ScrollViewReader { proxy in content(proxy) }
+    }
+
+    /// The page; `proxy` scrolls it to a section (DEBUG launch arguments).
+    private func content(_ proxy: ScrollViewProxy) -> some View {
         SettingsForm {
             if let error = page?.error {
                 Section {
@@ -147,7 +150,7 @@ struct NotificationSettingsView: View {
             #endif
 
             // The hub's switch, for every device (#8157): after this device's own rows.
-            if let lowDistraction { lowDistractionSection(lowDistraction) }
+            if let on = lowDistraction?.enabled { lowDistractionSection(on) }
 
             systemSettingsSection
         }
@@ -192,6 +195,15 @@ struct NotificationSettingsView: View {
             activitiesAllowed = ActivityAuthorizationInfo().areActivitiesEnabled
             #endif
         }
+        #if DEBUG
+        // `-showLowDistraction YES` (with `-openNotificationSettings YES -tab settings`): scrolled to the push grading
+        // section once the hub answered, for screenshots.
+        .task(id: lowDistraction?.enabled != nil) {
+            guard lowDistraction?.enabled != nil, UserDefaults.standard.bool(forKey: "showLowDistraction") else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            proxy.scrollTo(Self.lowDistractionAnchor, anchor: .center)
+        }
+        #endif
     }
 
     /// Allowed for a while (App Clips): iOS only.
@@ -237,51 +249,51 @@ struct NotificationSettingsView: View {
         return String(localized: "After finishing, Persona waits \(delay) and skips the notification if you've already looked on your computer or in the app. It notifies once, after background tasks and subagents are all done. A “long task” is a turn that ran \(long) or longer; quick answers are best read where you asked.")
     }
 
+    /// The push grading footer: for every device, on by default (#22449), and what still notifies; the web's words.
+    static let lowDistractionFooter: LocalizedStringResource = "For all your devices (on by default). Questions, approvals, decisions only you can make, reminders you asked for and urgent alerts notify you; routine progress, task results and “Please verify” requests wait for the briefing and Notifications, and finished agents stay silent in Notifications."
+
     /// Low-distraction mode (#8157): the hub's push grading switch (docs/server/server.md "Push grading"), the same one
     /// persona_settings `notifications.low_distraction` changes after a card. It is the hub's, not this device's: the
-    /// footer says so and what still comes.
+    /// footer says so, that it is on by default, and what still comes.
     private func lowDistractionSection(_ on: Bool) -> some View {
         Section {
             SettingsSwitchRow(title: String(localized: "Low-Distraction Mode"),
                               detail: String(localized: "Only what needs you notifies you; the rest waits for the briefing"),
                               symbol: Theme.Icon.muted, tint: Theme.Hue.orange, iconColor: Theme.Hue.orange,
                               accessibilityID: "notify.lowDistraction",
-                              isOn: Binding { on } set: { saveLowDistraction($0) })
+                              isOn: Binding { on } set: { lowDistraction?.set($0) })
+                .id(Self.lowDistractionAnchor)
         } footer: {
-            Text("For all your devices. When on, questions, approvals, decisions only you can make, your reminders and the main conversation's notices still notify you; task results, “Please verify” requests and other conversations' notices wait for the briefing and Notifications, and finished agents stay silent in Notifications.")
+            Text(Self.lowDistractionFooter)
         }
     }
 
-    /// Reads the switch; a hub without it (404) or one that does not answer shows no section.
+    /// Where `-showLowDistraction YES` (DEBUG) scrolls the page to.
+    private static let lowDistractionAnchor = "notify.lowDistraction.section"
+
+    /// Reads the switch: the hub's answer is shown, and until it answers (or when it has none) no section is.
     private func loadLowDistraction() async {
-        guard let api = model.api, !model.isDemo else { return }
-        let request = lowDistractionRequest
-        let on = try? await api.pushLnMode().enabled
-        guard request == lowDistractionRequest else { return }
-        lowDistraction = on
-    }
-
-    /// Shown at once; the hub's answer then stands, and a refusal puts the switch back and says why.
-    private func saveLowDistraction(_ on: Bool) {
-        guard let api = model.api, let before = lowDistraction, before != on else { return }
-        lowDistraction = on
-        lowDistractionRequest += 1
-        let request = lowDistractionRequest
-        Task {
-            do {
-                let saved = try await api.setPushLnMode(on)
-                guard request == lowDistractionRequest else { return }
-                lowDistraction = saved.enabled
-                #if os(iOS)
-                AssistantNotificationsStore.shared.handlePushGradingChanged(enabled: saved.enabled)
-                #endif
-                Haptics.success()
-            } catch {
-                guard request == lowDistractionRequest else { return }
-                lowDistraction = before
-                model.show(error)
-            }
+        guard model.api != nil, !model.isDemo else { return }
+        if lowDistraction == nil {
+            let api = { [model] in model.api }
+            lowDistraction = LowDistractionModel(deps: .init(
+                read: {
+                    guard let api = api() else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
+                    return try await api.pushLnMode()
+                },
+                write: { on in
+                    guard let api = api() else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
+                    return try await api.setPushLnMode(on)
+                },
+                saved: { on in
+                    #if os(iOS)
+                    AssistantNotificationsStore.shared.handlePushGradingChanged(enabled: on)
+                    #endif
+                    Haptics.success()
+                },
+                failed: { [model] in model.show($0) }))
         }
+        await lowDistraction?.load()
     }
 
     @ViewBuilder private func quietHoursSection(_ quiet: QuietHours) -> some View {
