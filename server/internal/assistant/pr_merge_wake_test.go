@@ -110,7 +110,7 @@ func TestPRMergedWakeUnparkedOpenTaskTransition(t *testing.T) {
 	if !ok {
 		t.Fatal("unparked PR transition to merged did not queue sigPRMerged")
 	}
-	if !g.urgent() || !supervisionBatchImmediate(g) {
+	if !g.immediate() {
 		t.Fatalf("sigPRMerged should be urgent and batch-immediate: %+v", g)
 	}
 

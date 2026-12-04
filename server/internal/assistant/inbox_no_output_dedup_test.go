@@ -74,7 +74,7 @@ func TestInboxNoOutputEscalationReplayAfterRestartDoesNotNotifyTwice(t *testing.
 	inboxRetryTurn(s, f, "empty-1", prompt, "", 10)
 	inboxRetryTurn(s, f, "empty-2", prompt, "", 20)
 	failure := unhandledInboxSignals(s)[0]
-	if failure.urgent() || failure.level() != supervisionTriage {
+	if failure.immediate() || failure.level() != supervisionTriage {
 		t.Fatal("an unhandled external event must retain default supervision urgency")
 	}
 	if !s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{failure}, "", now.Add(-2*time.Hour), time.Time{}) {

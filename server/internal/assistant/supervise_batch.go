@@ -25,10 +25,11 @@ func (b *superviseBook) syncBatchInterval(interval time.Duration) {
 	b.batchInterval = interval
 }
 
-// superviseRoutineCooldown is how long routine signals for a conversation wait after a supervision message went to it,
-// so that several tasks' idle, report and all_stopped signals arriving one after another make one wake, not one every
-// superviseUrgentEvery (#11614). Every wake re-reads the supervisor's whole context, which is what costs. Signals that
-// wait on a decision (supervisionBatchImmediate) never wait for it and take the held ones with them.
+// superviseRoutineCooldown is how long notices for a conversation wait after a supervision message went to it, so that
+// several tasks' progress, no-progress and routine signals arriving one after another make one wake, not one each
+// (#11614). Every wake re-reads the supervisor's whole context, which is what costs. Work handed back and decisions
+// (custodyClass: Return and Decision) never wait for it and take the held notices with
+// them (#22427).
 var superviseRoutineCooldown = 10 * time.Minute
 
 // routineCooldown is p's cooldown, or superviseRoutineCooldown bounded by five times the shortest spacing: the hub's
@@ -66,31 +67,6 @@ func (s *Service) supervisionBatchInterval(ctx context.Context) time.Duration {
 	return time.Duration(supervisionBatchMinutesOf(s.settings(ctx))) * time.Minute
 }
 
-// supervisionBatchImmediate bypasses the optional per-recipient batch and the routine cooldown.
-// A recipient's whole digest goes together when any signal in it is immediate.
-func supervisionBatchImmediate(g superviseSignal) bool {
-	switch g.Kind {
-	case sigReview:
-		return g.TaskResultID != ""
-	case sigIdle:
-		return g.Handoff
-	case sigStalled:
-		return g.reportedBlock()
-	case sigAgentSendReplies:
-		return true // the sending conversation can advance as soon as its batch settles
-	case sigNeedsYou, sigAsk, sigEscalated, sigDecide, sigDecisionReply, sigParkDecided, sigOwnerCannot, sigRecheck, sigUndecidable, sigDeliveryHold, sigAdmissionWait, sigFailed, sigStarted, sigCardlessWait, sigStuck, sigStuckEscalated,
-		sigParkedDue, sigParkContactDue, sigParkPRReviewDue, sigTodoReady, sigPRMerged, sigParentCloseout, sigNeedsUserExternalInfo, sigOutageRecovery, sigOwnerPresent, sigTopicFollowup: // a parked task whose time came (#11614), unblocked dependent (#12606), merge/parent closeout (#13100), external info during needs_user (#13112), outage recovery (#13158; still gated by NotBefore), or owner returned while waiting on owner action (#15087)
-		return true
-	case sigCheck: // the owner's answer to a check's decision; the check's own news can wait for the batch
-		return g.Report == checkDecidedReport
-	case sigReport:
-		return g.Report == upReportQuestion || g.Report == upReportBlocked
-	case sigInbox:
-		return g.inboxForwardFailed()
-	}
-	return g.todoV2Wake()
-}
-
 // digestWaitWithBatch is digestWait while optional batching is off. With it on, recipient batch deadlines replace the
 // legacy shared last-message gap, so one recipient cannot hold up another. New routine signals make one scheduling pass
 // after the ordinary gather, where gateDigestBatches assigns their recipient's deadline.
@@ -104,7 +80,7 @@ func digestWaitWithBatch(now, last time.Time, pending []superviseSignal, p super
 		if g.NotBefore.After(at) {
 			at = g.NotBefore
 		}
-		if batch > 0 && !supervisionBatchImmediate(g) && g.batchUntil.After(at) {
+		if batch > 0 && !g.immediate() && g.batchUntil.After(at) {
 			at = g.batchUntil
 		}
 		if due.IsZero() || at.Before(due) {
@@ -119,7 +95,7 @@ func digestWaitWithBatch(now, last time.Time, pending []superviseSignal, p super
 
 // supervisionBatchDeferred reports whether g stays pending while another recipient or an immediate signal is delivered.
 func supervisionBatchDeferred(g superviseSignal, now time.Time) bool {
-	return !supervisionBatchImmediate(g) && g.batchUntil.After(now.Add(time.Second))
+	return !g.immediate() && g.batchUntil.After(now.Add(time.Second))
 }
 
 // gateDigestBatches holds routine groups until their own recipient's deadline: with a batch interval, that interval
@@ -134,7 +110,7 @@ func (s *Service) gateDigestBatches(order []string, groups map[string][]supervis
 	out := make([]string, 0, len(order))
 	for _, to := range order {
 		list := groups[to]
-		immediate := slices.ContainsFunc(list, supervisionBatchImmediate)
+		immediate := slices.ContainsFunc(list, superviseSignal.immediate)
 		b := &s.supervise
 		b.mu.Lock()
 		deadline, told := b.batch[to], b.told[to]

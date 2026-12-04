@@ -3,31 +3,25 @@ package assistant
 import (
 	"context"
 	"errors"
-	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// A broadcast by conversation_send (11-23): the main conversation sent the same round to 10 leader conversations three
-// times in 12 minutes, and all 30 woke. A sender that wakes fanoutWide or more conversations within fanoutWindow has
-// the ones past that kept for their receivers (relay_later.go) with a durable deferred wake (#14352): each goes to the
-// back of the sender's wake queue and still counts against the cap when it wakes, so a broadcast stays spread out over
-// time instead of firing at once. If the receiver wakes for any other reason first, it reads the kept messages then and
-// the deferred wake is dropped (no double wake). Explicit wake: false messages are never woken later. A conversation it
-// already woke in the window, and a quote of the owner's request (which must wake), still go in immediately.
-const fanoutWide = 3
+// A broadcast by conversation_send: a sender past its wake cap (keptwatch.Wide conversations in keptwatch.Window) has
+// the ones past that kept for their receivers (relay_later.go) with a durable deferred wake (#14352), at the back of the
+// sender's wake queue (keptwatch.NextSlot). If the receiver wakes for any other reason first, it reads the kept
+// messages then and the deferred wake is dropped (no double wake). Explicit wake: false messages are never woken later.
+// A conversation it already woke in the window, and a quote of the owner's request (which must wake), still go in
+// immediately.
 
-var (
-	// fanoutWindow is the rolling window for per-sender conversation_send wake capping. Var so tests can shorten it.
-	fanoutWindow = 10 * time.Minute
-	// fanoutInFlightDelay is how long a due deferred wake waits for an in-flight delivery carrying Later to settle.
-	fanoutInFlightDelay = 2 * time.Second
-)
+// fanoutInFlightDelay is how long a due deferred wake waits for an in-flight delivery carrying Later to settle. Var so
+// tests can shorten it.
+var fanoutInFlightDelay = 2 * time.Second
 
 // fanoutWake is the durable payload of a delayedFanoutWake wait in assistant.delayed_waits (#14352).
 type fanoutWake struct {
@@ -53,145 +47,15 @@ func (ft *fanoutTimer) stop() {
 	}
 }
 
-// sendFanout is, per sender, when it last woke each conversation by conversation_send, along with local timers for
-// pending deferred wakes (and an in-memory fallback list when no durable store is configured).
+// sendFanout is whom each sender woke lately (keptwatch.Woken), along with local timers for pending deferred wakes
+// (and an in-memory fallback list when no durable store is configured).
 //
-// Lock order: delayedMu -> relays.mu -> sendFanout.mu (sendFanout.mu is always a leaf lock).
+// Lock order: delayedMu -> relays.mu -> sendFanout.mu -> the Woken's own (each a leaf below the one before).
 type sendFanout struct {
+	keptwatch.Woken
 	mu      sync.Mutex
-	woken   map[string]map[string]time.Time
 	timers  map[string]*fanoutTimer
 	pending map[string]delayedWait
-}
-
-// admit says whether sender may wake target at now: yes when target is one it woke within the window, or when the
-// conversations it woke within the window, with target, are fewer than fanoutWide. A yes is recorded.
-func (f *sendFanout) admit(sender, target string, now time.Time) bool {
-	ok, _, _, _ := f.admitReturningPrev(sender, target, now)
-	return ok
-}
-
-// admitReturningPrev is admit plus the prior recorded timestamp (for rollback on a failed save) and, when rejected,
-// the earliest time at which sender's window has room for another distinct target.
-func (f *sendFanout) admitReturningPrev(sender, target string, now time.Time) (admitted bool, prev time.Time, hadPrev bool, nextAt time.Time) {
-	now = now.UTC()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.woken == nil {
-		f.woken = map[string]map[string]time.Time{}
-	}
-	seen := f.woken[sender]
-	for id, at := range seen {
-		if now.Sub(at) >= fanoutWindow {
-			delete(seen, id)
-		}
-	}
-	if old, again := seen[target]; again {
-		seen[target] = now
-		return true, old, true, time.Time{}
-	}
-	if len(seen)+1 >= fanoutWide {
-		return false, time.Time{}, false, earliestFanoutSlot(seen, now, now)
-	}
-	if seen == nil {
-		seen = map[string]time.Time{}
-		f.woken[sender] = seen
-	}
-	seen[target] = now
-	return true, time.Time{}, false, time.Time{}
-}
-
-// restore undoes an admission recorded at at if no newer admission replaced it.
-func (f *sendFanout) restore(sender, target string, prev time.Time, hadPrev bool, at time.Time) {
-	at = at.UTC()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	seen := f.woken[sender]
-	if cur, ok := seen[target]; !ok || !cur.Equal(at) {
-		return
-	}
-	if hadPrev {
-		seen[target] = prev
-	} else {
-		delete(seen, target)
-		if len(seen) == 0 {
-			delete(f.woken, sender)
-		}
-	}
-}
-
-// senderWindow returns a copy of sender's active wake timestamps within fanoutWindow at now.
-func (f *sendFanout) senderWindow(sender string, now time.Time) map[string]time.Time {
-	now = now.UTC()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	seen := f.woken[sender]
-	if len(seen) == 0 {
-		return nil
-	}
-	out := make(map[string]time.Time, len(seen))
-	for id, at := range seen {
-		if now.Sub(at) < fanoutWindow {
-			out[id] = at
-		}
-	}
-	return out
-}
-
-// snapshot returns a deep copy of all active wake timestamps within fanoutWindow at now, for durable relayState saves.
-func (f *sendFanout) snapshot(now time.Time) map[string]map[string]time.Time {
-	now = now.UTC()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out map[string]map[string]time.Time
-	for sender, seen := range f.woken {
-		for id, at := range seen {
-			if now.Sub(at) >= fanoutWindow {
-				delete(seen, id)
-				continue
-			}
-			if out == nil {
-				out = map[string]map[string]time.Time{}
-			}
-			if out[sender] == nil {
-				out[sender] = map[string]time.Time{}
-			}
-			out[sender][id] = at
-		}
-		if len(seen) == 0 {
-			delete(f.woken, sender)
-		}
-	}
-	return out
-}
-
-// merge hydrates f.woken with persisted wake timestamps within fanoutWindow at now, keeping whichever timestamp is newer.
-func (f *sendFanout) merge(saved map[string]map[string]time.Time, now time.Time) {
-	if len(saved) == 0 {
-		return
-	}
-	now = now.UTC()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.woken == nil {
-		f.woken = map[string]map[string]time.Time{}
-	}
-	for sender, seen := range saved {
-		for id, at := range seen {
-			at = at.UTC()
-			if now.Sub(at) >= fanoutWindow {
-				continue
-			}
-			cur := f.woken[sender]
-			if cur == nil {
-				cur = map[string]time.Time{}
-				f.woken[sender] = cur
-			}
-			if prev, ok := cur[id]; !ok || at.After(prev) {
-				cur[id] = at
-			}
-		}
-	}
 }
 
 func (f *sendFanout) clearTimer(id string, entry *fanoutTimer) {
@@ -224,98 +88,15 @@ func (f *sendFanout) stopAllTimers() {
 	}
 }
 
-// earliestFanoutSlot returns the earliest time >= max(start, now) when fewer than fanoutWide-1 entries in active remain
-// within fanoutWindow.
-func earliestFanoutSlot(active map[string]time.Time, start, now time.Time) time.Time {
-	if start.Before(now) {
-		start = now
-	}
-	capLimit := fanoutWide - 1
-	if capLimit <= 0 {
-		return start.Add(fanoutWindow)
-	}
-	var ts []time.Time
-	for _, at := range active {
-		if start.Sub(at) < fanoutWindow {
-			ts = append(ts, at)
-		}
-	}
-	if len(ts) < capLimit {
-		return start
-	}
-	slices.SortFunc(ts, time.Time.Compare)
-	t := ts[len(ts)-capLimit].Add(fanoutWindow)
-	if t.Before(start) {
-		return start
-	}
-	return t
-}
-
-// nextFanoutSlot computes the earliest time >= now (and at or after every considered pending deferred wake for sender,
-// so new wakes go to the back of the queue) when sender's rolling fanoutWindow has room for another distinct target.
-// excludeID omits a wait that is itself being rescheduled; when beforeAt is non-zero, only waits ahead of (beforeAt,
-// excludeID) are counted so a slight timer jitter never pushes an earlier wait behind a later wave.
+// nextFanoutSlot is keptwatch.NextSlot over sender's deferred wakes among waits.
 func nextFanoutSlot(actual map[string]time.Time, waits []delayedWait, sender, excludeID string, beforeAt, now time.Time) time.Time {
-	now = now.UTC()
-	type queuedWake struct {
-		target string
-		at     time.Time
-	}
-	var queued []queuedWake
+	var queued []keptwatch.Queued
 	for _, w := range waits {
-		if w.ID == excludeID || w.Kind != delayedFanoutWake || w.Fanout == nil || w.Fanout.Sender != sender {
-			continue
-		}
-		if !beforeAt.IsZero() && (w.At.After(beforeAt) || (w.At.Equal(beforeAt) && w.ID > excludeID)) {
-			continue
-		}
-		// A claimed wait whose target is already recorded in actual has already consumed its slot.
-		if w.Claim != "" {
-			if _, inActual := actual[w.Fanout.Target]; inActual {
-				continue
-			}
-		}
-		queued = append(queued, queuedWake{target: w.Fanout.Target, at: w.At.UTC()})
-	}
-	slices.SortStableFunc(queued, func(a, b queuedWake) int { return a.at.Compare(b.at) })
-
-	active := make(map[string]time.Time, len(actual)+len(queued))
-	for id, at := range actual {
-		if now.Sub(at) < fanoutWindow {
-			active[id] = at.UTC()
+		if w.Kind == delayedFanoutWake && w.Fanout != nil && w.Fanout.Sender == sender {
+			queued = append(queued, keptwatch.NewQueued(w.ID, w.Fanout.Target, w.At, w.Claim != ""))
 		}
 	}
-	start := now
-	for _, q := range queued {
-		at := q.at
-		if at.Before(start) {
-			at = start
-		}
-		t := earliestFanoutSlot(active, at, now)
-		for id, seenAt := range active {
-			if t.Sub(seenAt) >= fanoutWindow {
-				delete(active, id)
-			}
-		}
-		active[q.target] = t
-		start = t
-	}
-	return earliestFanoutSlot(active, start, now)
-}
-
-// fanoutKeptAnswer formats conversation_send's reply when a wake-intended message is held by the per-sender wake cap.
-func fanoutKeptAnswer(name string, kept int, wait time.Duration) string {
-	mins := max(1, int(math.Ceil(wait.Minutes())))
-	unit := "minutes"
-	if mins == 1 {
-		unit = "minute"
-	}
-	winMins := max(1, int(math.Ceil(fanoutWindow.Minutes())))
-	return fmt.Sprintf("Kept for %q (%d kept there); it will be woken automatically in about %d %s (or sooner if another message wakes it first) — no need to send it again. "+
-		// i18n-ignore: a tool answer to the model; the Chinese is how leaders name that rule, kept beside the English.
-		"This conversation reached its wake cap (%d conversations in %d minutes); a rule for every leader belongs in LEAD-COMMON (规矩请写进 LEAD-COMMON), not in a message to each; "+
-		"to wake it immediately, quote the owner's request.",
-		name, kept, mins, unit, fanoutWide-1, winMins)
+	return keptwatch.NextSlot(actual, queued, excludeID, beforeAt, now)
 }
 
 // ensureFanoutLoaded hydrates sendFanout from durable relayState on first use after startup.
@@ -331,7 +112,7 @@ func (s *Service) ensureFanoutLoaded(ctx context.Context) {
 // admitFanout checks the per-sender wake cap after ensuring durable fanout state is loaded.
 func (s *Service) admitFanout(ctx context.Context, sender, target string, now time.Time) (bool, time.Time, bool) {
 	s.ensureFanoutLoaded(ctx)
-	ok, prev, hadPrev, _ := s.sendFanout.admitReturningPrev(sender, target, now)
+	ok, prev, hadPrev, _ := s.sendFanout.AdmitReturningPrev(sender, target, now)
 	return ok, prev, hadPrev
 }
 
@@ -346,7 +127,7 @@ func (s *Service) scheduleFanoutWake(ctx context.Context, sender, target, machin
 			return w.At
 		}
 		s.logf("persist deferred fanout wake %s -> %s: %v", short(sender), short(target), err)
-		at := nextFanoutSlot(s.sendFanout.senderWindow(sender, now), nil, sender, "", time.Time{}, now)
+		at := nextFanoutSlot(s.sendFanout.SenderWindow(sender, now), nil, sender, "", time.Time{}, now)
 		fallback := delayedWait{
 			ID:     "fanout_" + randomHex(12),
 			Kind:   delayedFanoutWake,
@@ -373,13 +154,7 @@ func (s *Service) scheduleFanoutWake(ctx context.Context, sender, target, machin
 	for _, existing := range f.pending {
 		waits = append(waits, existing)
 	}
-	actual := map[string]time.Time{}
-	for id, at := range f.woken[sender] {
-		if now.Sub(at) < fanoutWindow {
-			actual[id] = at
-		}
-	}
-	at := nextFanoutSlot(actual, waits, sender, "", time.Time{}, now)
+	at := nextFanoutSlot(f.SenderWindow(sender, now), waits, sender, "", time.Time{}, now)
 	w := delayedWait{
 		ID:     "fanout_" + randomHex(12),
 		Kind:   delayedFanoutWake,
@@ -505,14 +280,8 @@ func (s *Service) runFanoutWake(ctx context.Context, w delayedWait, persisted bo
 			for _, existing := range f.pending {
 				waits = append(waits, existing)
 			}
-			actual := map[string]time.Time{}
 			now := time.Now().UTC()
-			for id, at := range f.woken[w.Fanout.Sender] {
-				if now.Sub(at) < fanoutWindow {
-					actual[id] = at
-				}
-			}
-			if slot := nextFanoutSlot(actual, waits, w.Fanout.Sender, w.ID, w.At, now); slot.After(nextAt) {
+			if slot := nextFanoutSlot(f.SenderWindow(w.Fanout.Sender, now), waits, w.Fanout.Sender, w.ID, w.At, now); slot.After(nextAt) {
 				nextAt = slot
 			}
 		}
@@ -591,7 +360,7 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 		b.mu.Unlock()
 		return false, now.Add(fanoutInFlightDelay), false, true
 	}
-	admitted, prevFanout, hadPrevFanout, nextSlot := s.sendFanout.admitReturningPrev(sender, target, now)
+	admitted, prevFanout, hadPrevFanout, nextSlot := s.sendFanout.AdmitReturningPrev(sender, target, now)
 	if !admitted {
 		b.mu.Unlock()
 		return false, nextSlot, true, true
@@ -602,16 +371,20 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 	prevSent := slices.Clone(b.sent[sentKey])
 	adm, err := s.relayAdmitLocked(route, sender, target, now, false)
 	if err != nil {
-		s.sendFanout.restore(sender, target, prevFanout, hadPrevFanout, now)
+		s.sendFanout.Restore(sender, target, prevFanout, hadPrevFanout, now)
 		if strings.Contains(err.Error(), "already wait for the rate") {
 			b.mu.Unlock()
 			return false, delayedWaitRetryAt(), false, true
 		}
-		// Permanent relay refusal (hop cap or round-trip cut): keep the messages quietly in Later without retrying
-		// deferred wakes forever.
+		// Permanent relay refusal (hop cap or round-trip cut): keep the messages in Later without retrying deferred
+		// wakes forever; the sender, promised the wake, is told, and the look-by still applies (keptwatch, #22428).
 		for i := range q {
 			if q[i].DeferredWake && q[i].From == sender {
 				q[i].DeferredWake = false
+				if q[i].LookBy.IsZero() {
+					q[i].LookBy = now.Add(keptwatch.LookBy)
+				}
+				s.noteKeptLocked(keptwatch.WakeRefused, target, q[i], err.Error())
 			}
 		}
 		b.st.Later[target] = q
@@ -673,7 +446,7 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 		} else {
 			b.sent[sentKey] = prevSent
 		}
-		s.sendFanout.restore(sender, target, prevFanout, hadPrevFanout, now)
+		s.sendFanout.Restore(sender, target, prevFanout, hadPrevFanout, now)
 		b.loaded = false
 		b.mu.Unlock()
 		return false, delayedWaitRetryAt(), false, true

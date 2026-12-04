@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/chatsearch"
+	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -750,9 +751,9 @@ func TestOwnerSendUndeliveredRetryAndLandedDrainQuietRelay(t *testing.T) {
 func TestOwnerRelayLaterExpiresSoonerThanManagerOnceID(t *testing.T) {
 	s, _ := newQuietService(t)
 	now := time.Now().UTC()
-	ownerFresh := relayLaterKey("conv1", relayLaterOwnerOnce("fresh-owner"))
-	ownerStale := relayLaterKey("conv1", relayLaterOwnerOnce("stale-owner"))
-	managerOnce := relayLaterKey("conv1", "manager-once-1")
+	ownerFresh := keptwatch.CarryKey("conv1", keptwatch.OwnerOnce("fresh-owner"))
+	ownerStale := keptwatch.CarryKey("conv1", keptwatch.OwnerOnce("stale-owner"))
+	managerOnce := keptwatch.CarryKey("conv1", "manager-once-1")
 
 	b := &s.relays
 	b.mu.Lock()

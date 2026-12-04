@@ -343,7 +343,7 @@ func TestReportSignalIDs(t *testing.T) {
 	if q.id() == p.id() {
 		t.Fatal("a progress report replaces a question")
 	}
-	if !q.urgent() || p.urgent() {
+	if !q.immediate() || p.immediate() {
 		t.Fatal("urgency")
 	}
 	if (superviseSignal{Todo: "todo_1", Kind: sigIdle}).id() != "todo_1|idle" {

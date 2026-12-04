@@ -70,6 +70,16 @@ func (f *Facts) Resolve(main string, child Record) outcome.Of[custody.Chain, fai
 	})
 }
 
+// ResolveConversation is the chain above the conversation itself under main, as f's places tell it: the conversation,
+// its space's lead and main (main's own: main alone). An empty main or conversation fails.
+func (f *Facts) ResolveConversation(main, conversation string) outcome.Of[custody.Chain, fail.Fail] {
+	return outcome.Then(custody.ParseConversationID(main), func(top custody.ConversationID) outcome.Of[custody.Chain, fail.Fail] {
+		return outcome.Then(custody.ParseConversationID(conversation), func(c custody.ConversationID) outcome.Of[custody.Chain, custody.Fail] {
+			return custody.ResolveConversation(custody.NewLedger(top, f.links, f.rooms), c)
+		})
+	})
+}
+
 // Party is a conversation (kind conversation, named by its session alone) or an agent session (kind agent) as a
 // custody party. Any other kind is read as an agent only when it names a machine, so an unknown kind from a newer
 // manager never makes a conversation answer for an agent it did not start.

@@ -219,6 +219,7 @@ assistant.entries.read GET /api/v1/assistant/entries
 -                    GET /api/v1/assistant/external-source-policies/effective
 -                    GET /api/v1/assistant/feishu/notices
 -                    GET /api/v1/assistant/followups
+-                    GET /api/v1/assistant/handoff-latency
 health.archive.read  GET /api/v1/assistant/health/archive/batches/{id}
 health.archive.read  GET /api/v1/assistant/health/archive/changes
 health.archive.read  GET /api/v1/assistant/health/archive/samples

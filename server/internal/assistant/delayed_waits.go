@@ -425,7 +425,7 @@ func (s *Service) persistFanoutWake(ctx context.Context, sender, target, machine
 				return false, nil
 			}
 		}
-		at := nextFanoutSlot(s.sendFanout.senderWindow(sender, now), doc.Waits, sender, "", time.Time{}, now)
+		at := nextFanoutSlot(s.sendFanout.SenderWindow(sender, now), doc.Waits, sender, "", time.Time{}, now)
 		selected = delayedWait{
 			ID:     "fanout_" + randomHex(12),
 			Kind:   delayedFanoutWake,
@@ -470,7 +470,7 @@ func (s *Service) releaseFanoutWakeWait(ctx context.Context, w delayedWait, toke
 				targetAt := minAt.UTC()
 				if useQueue && cur.Fanout != nil {
 					now := time.Now().UTC()
-					slot := nextFanoutSlot(s.sendFanout.senderWindow(cur.Fanout.Sender, now), doc.Waits, cur.Fanout.Sender, cur.ID, cur.At, now)
+					slot := nextFanoutSlot(s.sendFanout.SenderWindow(cur.Fanout.Sender, now), doc.Waits, cur.Fanout.Sender, cur.ID, cur.At, now)
 					if slot.After(targetAt) {
 						targetAt = slot
 					}

@@ -17,8 +17,8 @@ import (
 func TestJudgeOutageStopsAreNotUrgent(t *testing.T) {
 	down := superviseSignal{Todo: "todo_1", Kind: sigUnjudged, Key: "k1", Detail: "判定模型未配置", JudgeDown: true}
 	unsure := superviseSignal{Todo: "todo_2", Kind: sigUnjudged, Key: "k2", Detail: "看不出做没做完"}
-	if down.urgent() || down.waitsOnDecision() || !unsure.urgent() {
-		t.Fatalf("urgent: down %v (decision %v), unsure %v", down.urgent(), down.waitsOnDecision(), unsure.urgent())
+	if down.immediate() || down.waitsOnDecision() || !unsure.immediate() {
+		t.Fatalf("urgent: down %v (decision %v), unsure %v", down.immediate(), down.waitsOnDecision(), unsure.immediate())
 	}
 	p := superviseTimings{gather: time.Second, every: 10 * time.Minute, urgent: 2 * time.Minute}
 	now := time.Now()

@@ -63,7 +63,7 @@ func TestAllStoppedSignal(t *testing.T) {
 			if got := slices.ContainsFunc(watch, func(g superviseSignal) bool { return g.Kind == sigAllStopped }); got != tc.want {
 				t.Fatalf("watch signals=%+v, want all_stopped=%v", watch, tc.want)
 			}
-			if ok && (g.Minutes != 30 || !g.urgent() || !strings.Contains(g.Detail, "box/first: agent: the other agent's review") || !strings.Contains(g.Detail, "box/second:")) {
+			if ok && (g.Minutes != 30 || !g.immediate() || !strings.Contains(g.Detail, "box/first: agent: the other agent's review") || !strings.Contains(g.Detail, "box/second:")) {
 				t.Fatalf("incomplete signal: %+v", g)
 			}
 		})

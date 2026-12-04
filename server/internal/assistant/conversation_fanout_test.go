@@ -8,40 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// A sender wakes at most two conversations within the window; a third and later are kept for their receivers, a
-// conversation already woken still wakes, another sender is counted apart, and the window passing frees it again.
-func TestConversationSendFanoutKeepsABroadcastQuiet(t *testing.T) {
-	var f sendFanout
-	now := time.Now()
-	for _, c := range []struct {
-		name           string
-		sender, target string
-		at             time.Duration
-		want           bool
-	}{
-		{"first", "main", "lead1", 0, true},
-		{"second", "main", "lead2", time.Minute, true},
-		{"third", "main", "lead3", 2 * time.Minute, false},
-		{"fourth", "main", "lead4", 3 * time.Minute, false},
-		{"one already woken", "main", "lead1", 4 * time.Minute, true},
-		{"another sender", "lead1", "lead2", 4 * time.Minute, true},
-		{"the window passed for the first two", "main", "lead3", 12 * time.Minute, true},
-	} {
-		if got := f.admit(c.sender, c.target, now.Add(c.at)); got != c.want {
-			t.Errorf("%s: admit %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
 func shortFanoutWindow(t *testing.T, d time.Duration) {
 	t.Helper()
-	oldWin, oldDelay := fanoutWindow, fanoutInFlightDelay
-	fanoutWindow, fanoutInFlightDelay = d, 25*time.Millisecond
+	oldWin, oldDelay := keptwatch.Window, fanoutInFlightDelay
+	keptwatch.Window, fanoutInFlightDelay = d, 25*time.Millisecond
 	t.Cleanup(func() {
-		fanoutWindow, fanoutInFlightDelay = oldWin, oldDelay
+		keptwatch.Window, fanoutInFlightDelay = oldWin, oldDelay
 	})
 }
 
@@ -90,66 +66,7 @@ func fanoutWaitsOf(t *testing.T, s *Service) []delayedWait {
 	return out
 }
 
-func TestNextFanoutSlotSpreadsBurstsAcrossWindows(t *testing.T) {
-	t0 := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
-	actual := map[string]time.Time{
-		"lead1": t0,
-		"lead2": t0.Add(time.Minute),
-	}
-	var waits []delayedWait
-	// 3rd target waits for lead1 to expire (t0 + 10m).
-	at3 := nextFanoutSlot(actual, waits, "main", "", time.Time{}, t0.Add(2*time.Minute))
-	if !at3.Equal(t0.Add(10 * time.Minute)) {
-		t.Fatalf("lead3 at = %v, want %v", at3, t0.Add(10*time.Minute))
-	}
-	waits = append(waits, delayedWait{ID: "w3", Kind: delayedFanoutWake, At: at3, Fanout: &fanoutWake{Sender: "main", Target: "lead3"}})
-
-	// 4th target waits for lead2 to expire (t0 + 11m), behind lead3.
-	at4 := nextFanoutSlot(actual, waits, "main", "", time.Time{}, t0.Add(3*time.Minute))
-	if !at4.Equal(t0.Add(11 * time.Minute)) {
-		t.Fatalf("lead4 at = %v, want %v", at4, t0.Add(11*time.Minute))
-	}
-	waits = append(waits, delayedWait{ID: "w4", Kind: delayedFanoutWake, At: at4, Fanout: &fanoutWake{Sender: "main", Target: "lead4"}})
-
-	// 5th target waits for lead3 to expire (t0 + 20m): deferred wakes count against the cap.
-	at5 := nextFanoutSlot(actual, waits, "main", "", time.Time{}, t0.Add(4*time.Minute))
-	if !at5.Equal(t0.Add(20 * time.Minute)) {
-		t.Fatalf("lead5 at = %v, want %v", at5, t0.Add(20*time.Minute))
-	}
-	waits = append(waits, delayedWait{ID: "w5", Kind: delayedFanoutWake, At: at5, Fanout: &fanoutWake{Sender: "main", Target: "lead5"}})
-
-	// 6th target waits for lead4 to expire (t0 + 21m).
-	at6 := nextFanoutSlot(actual, waits, "main", "", time.Time{}, t0.Add(5*time.Minute))
-	if !at6.Equal(t0.Add(21 * time.Minute)) {
-		t.Fatalf("lead6 at = %v, want %v", at6, t0.Add(21*time.Minute))
-	}
-
-	// If lead3 woke early and left the queue, a new target still goes to the back of the queue (>= lead4's 11m).
-	atAfterDrop := nextFanoutSlot(actual, waits[1:2], "main", "", time.Time{}, t0.Add(5*time.Minute))
-	if atAfterDrop.Before(at4) {
-		t.Fatalf("new target jumped ahead of lead4: got %v < %v", atAfterDrop, at4)
-	}
-
-	// Rescheduling an earlier wait (w3) due to slight jitter must not push it behind a later wave (w5).
-	atJitter := nextFanoutSlot(actual, waits, "main", "w3", at3, t0.Add(9*time.Minute+59*time.Second))
-	if !atJitter.Equal(t0.Add(10 * time.Minute)) {
-		t.Fatalf("jitter reschedule pushed w3 to %v, want %v", atJitter, t0.Add(10*time.Minute))
-	}
-
-	// After a long outage where two deferred wakes just fired at t0+35m, overdue remaining waits still pace by window.
-	outageNow := t0.Add(35 * time.Minute)
-	outageActual := map[string]time.Time{"lead3": outageNow, "lead4": outageNow}
-	overdue := []delayedWait{
-		{ID: "w5", Kind: delayedFanoutWake, At: t0.Add(20 * time.Minute), Fanout: &fanoutWake{Sender: "main", Target: "lead5"}},
-		{ID: "w6", Kind: delayedFanoutWake, At: t0.Add(21 * time.Minute), Fanout: &fanoutWake{Sender: "main", Target: "lead6"}},
-	}
-	at7 := nextFanoutSlot(outageActual, overdue, "main", "", time.Time{}, outageNow)
-	if !at7.Equal(outageNow.Add(20 * time.Minute)) {
-		t.Fatalf("post-outage lead7 at = %v, want %v", at7, outageNow.Add(20*time.Minute))
-	}
-}
-
-// Sender wakes fanoutWide-1 conversations immediately; the next ones are kept with a clear tool answer, woken
+// Sender wakes keptwatch.Wide-1 conversations immediately; the next ones are kept with a clear tool answer, woken
 // automatically after the window without any other message, exactly once, and count against the cap so bursts stay
 // spread out over time.
 func TestConversationSendDeferredWakeFiresOnceAndCountsAgainstCap(t *testing.T) {
@@ -256,8 +173,8 @@ func TestConversationSendDeferredWakeFiresOnceAndCountsAgainstCap(t *testing.T) 
 		if !strings.Contains(ev5.text, "deferred lead5 task") {
 			t.Fatalf("lead5 delivered text = %q", ev5.text)
 		}
-		if gap := ev5.at.Sub(ev3.at); gap < fanoutWindow-40*time.Millisecond {
-			t.Fatalf("lead5 woke only %v after lead3 (window %v): burst was not spread out", gap, fanoutWindow)
+		if gap := ev5.at.Sub(ev3.at); gap < keptwatch.Window-40*time.Millisecond {
+			t.Fatalf("lead5 woke only %v after lead3 (window %v): burst was not spread out", gap, keptwatch.Window)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("lead5 was not woken automatically in the next window")
@@ -697,7 +614,7 @@ func TestConversationSendDeferredWakeWaitsForInFlightOwnerSend(t *testing.T) {
 		t.Fatalf("withOwnerRelayLater: %v", err)
 	}
 
-	// Wait past fanoutWindow while owner send is still unsettled: deferred wake must defer rather than double-wake.
+	// Wait past keptwatch.Window while owner send is still unsettled: deferred wake must defer rather than double-wake.
 	select {
 	case <-time.After(140 * time.Millisecond):
 	}
@@ -754,5 +671,27 @@ func TestConversationSendDeferredWakeStoreless(t *testing.T) {
 	}
 	if got := f.sentTo("lead3"); got != 1 {
 		t.Fatalf("storeless lead3 wakes = %d, want 1", got)
+	}
+}
+
+// #22428: a deferred wake the relay refuses for good is told to its sender, who was promised it, and the message stays
+// kept with its look-by.
+func TestRefusedDeferredWakeIsToldToItsSender(t *testing.T) {
+	f, now := newFakeHub().withMachine(), time.Now()
+	s, ctx, _ := newFanoutTestService(t, nil, f, "worker", "lead3")
+	s.keepRelayLater("lead3", relayMsg{From: "worker", Tool: "conversation_send", Text: "Please rebase.", At: now.UTC(), DeferredWake: true})
+	s.relays.mu.Lock()
+	s.relays.st.Hops = map[string]relayHop{"worker": {Hop: relayMaxHops, At: now}}
+	s.relays.mu.Unlock()
+	if promoted, retry, _, transient := s.promoteFanoutWake(ctx, "worker", "lead3", now); promoted || transient || !retry.IsZero() {
+		t.Fatalf("promote = %v, %v, transient %v; want a permanent refusal", promoted, retry, transient)
+	}
+	if kept := keptFor(s, "lead3"); len(kept) != 1 || kept[0].DeferredWake || kept[0].LookBy.IsZero() {
+		t.Fatalf("the refused message is not kept with a look-by: %+v", kept)
+	}
+	s.sweepKeptRelays(ctx, now)
+	waitFor(t, "the refusal notice to the sender", func() bool { return f.sentTo("worker") == 1 })
+	if text, _ := lastSendTo(f, "worker")["text"].(string); f.sentTo("lead3") != 0 || !strings.Contains(text, "Please rebase.") {
+		t.Fatalf("the receiver was woken, or the notice does not name the message:\n%s", text)
 	}
 }

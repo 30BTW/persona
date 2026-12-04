@@ -101,8 +101,8 @@ func TestDraftPRSignalsSupervisedTasks(t *testing.T) {
 			if ok != tc.want {
 				t.Fatalf("draft signal = %+v, %v; want %v", g, ok, tc.want)
 			}
-			if tc.want && (!g.urgent() || g.level() != supervisionTriage) {
-				t.Fatalf("draft signal is not actionable and urgent: %+v", g)
+			if tc.want && (g.immediate() || g.level() != supervisionTriage) {
+				t.Fatalf("a draft PR is a triage notice, told on the routine schedule (#22427): %+v", g)
 			}
 			got := todoNow(s, task.ID)
 			if tc.draft && triageWaitingForMerge(listedTodo{Todo: got}, "unread", time.Now()) {

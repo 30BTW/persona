@@ -2031,8 +2031,9 @@ other conversations) goes through one per-conversation queue (`assistant.relay`,
 - **Nothing hangs.** A message that waits on a decision is held for a present owner at most 5 minutes from when it queued
   (`relayDecisionMax`, the time a card stays on one rung, `askHoldFor`), however long the owner keeps talking. These are a
   late `ask_user` answer, a supervision message carrying a signal somebody waits on (the queued message's `urgent`,
-  `waitsOnDecision`: the signals supervision sends in its 2-minute gap, `docs/assistant/unified-entry.md` "Supervision",
-  except `started` and a `report` that is neither a question nor blocked, which are told soon but wait on nobody), and a
+  `waitsOnDecision`: the Return and Decision signals supervision sends at once, `docs/assistant/unified-entry.md`
+  "Supervision", except work handed back with its result (`review`, `started`, `agent_send_replies` and a `report` that
+  is neither a question nor blocked), which is told at once but waits on nobody), and a
   task notice of state `needs`, `interrupted` or `failed`.
 - **What ends the hold.** A timer per conversation drains its queue when the first hold ends. The supervision tick (30
   seconds) rechecks queued conversations even when a hold timer still exists: the timer may reflect an owner turn
@@ -2240,10 +2241,11 @@ operation then read as accepted and the bubble waited for the transcript and wen
   `(caller, target)` and 30 per caller per 10 minutes), honest `expires_at` receipts, and protected-space isolation for
   scoped callers.
 - **Per-sender wake cap and deferred wakes** (#13888, #14352, `server/internal/assistant/conversation_fanout.go`,
-  `server/internal/assistant/delayed_waits.go`). To keep one broadcast from waking every leader at once, a sender may
-  immediately wake at most `fanoutWide - 1` (2) distinct conversations within `fanoutWindow` (10 min); a conversation
-  already woken in the window and a `quote` of the owner's request still wake immediately. Wake-intended messages past
-  the cap are kept in `relayState.Later` (`DeferredWake: true`) and get a durable deferred wake in
+  `server/internal/assistant/delayed_waits.go`; the window and the queue order are
+  `server/internal/assistant/keptwatch`). To keep one broadcast from waking every leader at once, a sender may
+  immediately wake at most `keptwatch.Wide - 1` (2) distinct conversations within `keptwatch.Window` (10 min); a
+  conversation already woken in the window and a `quote` of the owner's request still wake immediately. Wake-intended
+  messages past the cap are kept in `relayState.Later` (`DeferredWake: true`) and get a durable deferred wake in
   `assistant.delayed_waits` (`conversation_fanout_wake`) at the back of the sender's wake queue. The tool answer states
   plainly that the message was kept and will wake the receiver automatically in about N minutes. When its window slot
   opens, the deferred wake counts against the sender's cap, promotes the kept message(s) atomically from `Later` to the
@@ -2251,6 +2253,17 @@ operation then read as accepted and the bubble waited for the transcript and wen
   timestamps are also persisted in `relayState.Fanout`). If the receiver wakes for any other reason first and reads the
   kept messages, the deferred wake is dropped so it never double-wakes. Messages sent with explicit `wake: false` keep
   `DeferredWake: false` and are never woken later.
+- **Kept messages are watched** (#22428, `server/internal/assistant/keptwatch`; the sweep is `sweepKeptRelays` in
+  `server/internal/assistant/relay_later.go`). A kept message is part of custody, not a side buffer. Each one
+  `conversation_send` keeps (`wake: false`, or a deferred wake) carries a look-by time, 24 hours after it was kept
+  (`keptwatch.LookBy`). Still unread then, the conversation that answers for its receiver (the lead of the receiver's
+  space, else main; `custody.ResolveConversation`) is told once, in one notice per sweep for everything that came due
+  (`prompts/assistant/relay_kept.md`); the receiver itself is not woken and the message stays kept. A receiver nobody
+  answers for above it (main) has its sender told instead. A deferred wake the relay refuses for good (a hop cap, a
+  round-trip cut) is told to its sender, who had been told no resend was needed; the message stays kept with its
+  look-by. A kept message that leaves unread, because it expired (7 days) or more than 20 waited, is told to its sender
+  instead of dropped silently. Those notes are saved in `relayState.KeptNotes` in the same write that marks or drops the
+  message, and the supervision loop's 30-second sweep tells them, so a restart in between loses none.
 - **Between conversations.** `conversation_send` to a conversation that cannot take the message now no longer fails:
   the message goes into its relay queue and is tried again under the same `once_id`. A conversation that failed to
   take a relayed message is tried again after `relayRetryGap` (30 s), not on every session list.
@@ -2681,6 +2694,23 @@ floor that never auto-confirms by class alone limits extensions and unattested c
 policy must treat `unknown` as needing a card unless an owner rule names the call. Nothing reads the class yet: approval
 routing (`ask_route.go`'s words and verbs), cards and the tool lists sent to models are unchanged. Using it is the rest
 of #19440.
+
+## Hand-off latency (#22427, #22428)
+
+How long work handed to a conversation waits for that conversation's first action on it, per day and kind
+(`server/internal/assistant/handoffstats`; the assistant records the events and its queues give what waits). The kinds
+are `return` and `decision` (a supervision signal of that custody class, from when it arose to the delivery of the
+supervision message that carries it), `send` (a waking `conversation_send`, from when it was sent to its delivery) and
+`kept` (a message kept without waking its receiver, from when it was sent to the delivery of the message it went in
+with). The first action is that delivery: the receiver's next turn starts with it. Each taken hand-off is a
+`handoff_taken` work event and each kept message that left unread a `handoff_dropped` one; both carry only the kind and
+when it was handed off. What still waits is read from the running manager's queues.
+
+`GET /api/v1/assistant/handoff-latency?days=14&tz=<IANA zone>` (default 14 days, at most 30; default zone the owner's)
+answers `{"days","zone","rows":[{"date","kind","samples","median_seconds","p90_seconds","max_seconds","pending","dropped"}]}`,
+one row per day (in `zone`, by when the hand-off was made) and kind that has anything, newest day first, `[]` when
+nothing. Medians and P90s are nearest-rank, in whole seconds. No words, titles, tasks or conversations are recorded or
+returned, so a read-only session may read it alongside a full device; an extension gets 403.
 
 ## Supervision by model (#5086)
 

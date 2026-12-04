@@ -62,6 +62,7 @@ var readOnlyAllowedRoutes = map[string]bool{
 	"GET /api/v1/assistant/conversations/{id}/feed": true,
 	"GET /api/v1/assistant/directions/tree":         true,
 	"GET /api/v1/assistant/directions/{id}":         true,
+	assistantwire.RouteHandoffLatency:               true,
 	"GET /api/v1/assistant/leaders":                 true,
 	"GET /api/v1/assistant/north-star":              true,
 	"GET /api/v1/assistant/tracks":                  true,

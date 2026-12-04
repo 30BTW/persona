@@ -20,6 +20,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
+	"github.com/nwverse/persona/server/internal/assistant/handoffstats"
+	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
@@ -353,7 +355,7 @@ type Service struct {
 	origins          originBook             // origins.go
 	guests           guestBook              // guest.go
 	relays           relayBook              // conversations.go
-	quietMessages    quietMessageBook       // quiet_messages.go: external quiet note rate limiting
+	quietMessages    keptwatch.RateBook     // quiet_messages.go: external quiet note rate limiting
 	eventLaunches    sync.Map               // event ID to systemEventLaunchWait
 	chatReplies      chatReplyBook          // chat_reply.go: what conversations that wrote as the user were told of the chats
 	wakeOns          wakeOnBook             // schedule_wake_on.go: the chats follow-ups wait on for a reply
@@ -676,6 +678,7 @@ func New(o Options) *Service {
 	s.skillImportRoutes()
 	s.readinessRoutes()
 	s.availabilityRoutes()
+	s.handle(assistantwire.RouteHandoffLatency, handoffstats.Handler(s.location, func() any { return s.workDB() }, s.handoffsPending))
 	s.interactiveTurnWake = make(chan struct{}, 2)
 	s.startRoutes()
 	s.skillRoutes()

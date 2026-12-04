@@ -161,7 +161,7 @@ func TestEstimateDueComesOnceRearmsOnlyForEstimateChange(t *testing.T) {
 	}
 	s.briefClock(ctx, todo, dueAt)
 	g, ok := pending()
-	if !ok || !g.urgent() || g.Key != estimateDueKey(initial) {
+	if !ok || !g.immediate() || g.Key != estimateDueKey(initial) {
 		t.Fatalf("estimate_due signal = %+v, %v", g, ok)
 	}
 	if e, ok := s.digestEntry(ctx, g, ""); !ok || e.Kind != sigEstimateDue {

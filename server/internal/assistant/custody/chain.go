@@ -45,6 +45,19 @@ func Resolve(l Ledger, child agentref.Ref) (out outcome.Of[Chain, Fail]) {
 	}
 }
 
+// ResolveConversation is the chain above conversation itself, for what it was handed and left waiting (a message kept
+// for it without waking it that it did not read in time): the conversation, the lead of its space when it is in a
+// space with one and is not that lead, and main. Main's own chain is main alone; the owner is never on it. A zero
+// Ledger or conversation is a defect.
+func ResolveConversation(l Ledger, conversation ConversationID) (out outcome.Of[Chain, Fail]) {
+	l.known("custody.ResolveConversation")
+	var noConversationID ConversationID
+	if conversation == noConversationID {
+		defect.Raise("custody.ResolveConversation", "the zero ConversationID")
+	}
+	return out.Ok(Chain{chain: l.climb(nil, conversation)})
+}
+
 // Accept tells v each level, from the one nearest the agent to main; the zero Chain is a defect.
 func (c Chain) Accept(v LevelVisitor) {
 	c.known("custody.Chain.Accept")

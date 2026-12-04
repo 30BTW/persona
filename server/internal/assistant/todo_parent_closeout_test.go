@@ -113,7 +113,7 @@ func TestParentCloseoutHooksAndPartialCompletion(t *testing.T) {
 			if !ok {
 				t.Fatal("completing last part_of child did not queue sigParentCloseout")
 			}
-			if !g.urgent() || !supervisionBatchImmediate(g) {
+			if !g.immediate() {
 				t.Fatalf("sigParentCloseout should be urgent and batch-immediate: %+v", g)
 			}
 

@@ -85,17 +85,18 @@ func (msg relayMsg) rankIn(lead bool) int {
 	return relayRankOther
 }
 
-// waitsOnDecision: somebody waits on what the signal asks for. Narrower than urgent, which is how soon a supervision
-// message goes out: a start the supervisor's retry brought about and a report that the work is done are told soon, yet
-// nobody waits on them.
+// waitsOnDecision: somebody waits on what the conversation decides about the signal, so a present owner holds the
+// supervision message no longer than relayDecisionMax. Narrower than immediate (custodyClass, #22427), which is how
+// soon it goes out: work handed back with its result (it looks finished, its Agent reported it done, a retry started
+// it, a reply batch settled) goes at once, yet nobody waits on an answer; work that stopped without one does wait.
 func (g superviseSignal) waitsOnDecision() bool {
 	switch g.Kind {
-	case sigStarted, sigAgentSendReplies:
+	case sigReview, sigStarted, sigAgentSendReplies:
 		return false
 	case sigReport:
 		return g.Report == upReportQuestion || g.Report == upReportBlocked
 	}
-	return g.urgent()
+	return g.immediate()
 }
 
 // anyDecision: one of the signals of a supervision message waits on a decision (relayMsg.Urgent).

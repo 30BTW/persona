@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -66,7 +67,7 @@ func TestMessageSourcesInternalRelayNotices(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.known["receiver"] = true
 	s := newTestService(t, f)
-	for _, tool := range []string{prFollowupTool, taskEndTool, relayRefusedTool, spawnNoticeTool, chatReplyTool} {
+	for _, tool := range []string{prFollowupTool, taskEndTool, relayRefusedTool, keptwatch.Tool, spawnNoticeTool, chatReplyTool} {
 		t.Run(tool, func(t *testing.T) {
 			msg := relayMsg{From: "origin", FromTitle: "Example", Tool: tool, Text: "An update from Persona", At: time.Now().UTC()}
 			if err := s.deliverRelay(t.Context(), "server", "receiver", msg); err != nil {

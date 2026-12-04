@@ -147,7 +147,7 @@ func TestInboxNoOutputUnconfirmedNoticeSurvivesAnOwnerWait(t *testing.T) {
 	}
 	s.recoverTaskInboxEvents(ctx)
 	pending := unhandledInboxSignals(s)
-	if len(pending) != 1 || pending[0].urgent() {
+	if len(pending) != 1 || pending[0].immediate() {
 		t.Fatalf("the expired unconfirmed send lost its default-urgency source: %+v", pending)
 	}
 	failure := pending[0]

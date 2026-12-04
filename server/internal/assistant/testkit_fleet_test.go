@@ -4669,7 +4669,7 @@ func parkFor(t *testing.T, s *Service, id, what, on, until string) {
 	}
 }
 
-// holdDigest keeps the next supervision message back, as after any message that just went: what is raised waits.
+// holdDigest keeps the next supervision message back, as after any message that just went: a notice raised waits.
 func holdDigest(s *Service) {
 	s.supervise.mu.Lock()
 	s.supervise.init()

@@ -62,6 +62,7 @@ func externalRunFollowUpFixture(t *testing.T, store Store) (*Service, Todo, time
 	t.Helper()
 	s, _, _ := briefServiceOn(t, store, "Run the release checks")
 	holdDigest(s)
+	quietDigest(s) // an external run's follow-up is an idle wake, which goes at once (#22427)
 	setTodosV2Enabled(t, s, true)
 	todo, err := s.createTodo(t.Context(), "Release", "", "conv1", "")
 	if err != nil {
@@ -115,7 +116,7 @@ func TestTodoExternalRunFollowUpSurvivesRelayFailure(t *testing.T) {
 			simulateSupervisionRestart(t, s)
 			store.blocked.Store(false)
 			restarted, _, _ := briefServiceOn(t, store, "Recover the release")
-			holdDigest(restarted)
+			quietDigest(restarted) // the follow-up is an idle wake, which hands work back and goes at once (#22427)
 			setTodosV2Enabled(t, restarted, true)
 			w = serve(restarted, http.MethodPut, route, body)
 			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"changed":false`) {
@@ -175,7 +176,7 @@ func TestTodoExternalRunFollowUpWaitsThroughPause(t *testing.T) {
 			simulateSupervisionRestart(t, s)
 			store.blocked.Store(false)
 			restarted, _, _ := briefServiceOn(t, store, "Resume the release")
-			holdDigest(restarted)
+			quietDigest(restarted)
 			// The fake hub seeds fresh settings on construction; restore the flag for this pause.
 			setTodosV2Enabled(t, restarted, pause == "reporter stopped")
 			if pause == "reporter stopped" && !restarted.reporterStopped(ctx, todo.Origin) {

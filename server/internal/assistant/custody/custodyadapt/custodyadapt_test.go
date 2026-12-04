@@ -78,3 +78,23 @@ func TestPartyRefusesAnUnknownKindWithoutAMachine(t *testing.T) {
 		t.Error("an unknown kind without a machine was read as a party")
 	}
 }
+
+func TestResolveConversationClimbsFromTheConversation(t *testing.T) {
+	for _, tc := range []struct {
+		conversation string
+		want         []custodyadapt.Record
+	}{
+		{"research", []custodyadapt.Record{{Kind: "session", Session: "research"}, {Kind: "lead", Session: "lead"}, {Kind: "main", Session: "main"}}},
+		{"lead", []custodyadapt.Record{{Kind: "lead", Session: "lead"}, {Kind: "main", Session: "main"}}},
+		{"elsewhere", []custodyadapt.Record{{Kind: "session", Session: "elsewhere"}, {Kind: "main", Session: "main"}}},
+		{"main", []custodyadapt.Record{{Kind: "main", Session: "main"}}},
+	} {
+		chain := domaintest.Ok(t, world().ResolveConversation("main", tc.conversation))
+		if got := custodyadapt.Levels(chain); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: levels %+v, want %+v", tc.conversation, got, tc.want)
+		}
+	}
+	if got, want := domaintest.Fails(t, world().ResolveConversation("main", "")), "invalid custody.conversation.empty conversation"; got != want {
+		t.Errorf("no conversation: got %q, want %q", got, want)
+	}
+}

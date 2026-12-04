@@ -111,7 +111,7 @@ func TestInboxNoOutputRetriesOnceThenNamesUnhandledEvent(t *testing.T) {
 		t.Fatalf("want one unhandled-event signal, got %+v", signals)
 	}
 	g := signals[0]
-	if g.urgent() || g.Inbox == nil || g.Inbox.URL != linkedPRURL+"#discussion_r123" ||
+	if g.immediate() || g.Inbox == nil || g.Inbox.URL != linkedPRURL+"#discussion_r123" ||
 		g.Inbox.Sender != "reviewer" || g.Inbox.ToAgent == "sent" {
 		t.Fatalf("lost source or raised urgency on the failure signal: %+v", g)
 	}

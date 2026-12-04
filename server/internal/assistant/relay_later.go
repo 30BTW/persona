@@ -2,12 +2,15 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
+	"github.com/nwverse/persona/server/internal/assistant/handoffstats"
+	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
+	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -56,25 +59,6 @@ const (
 	ownerLaterDegradedMax = 64
 	ownerLaterWait        = 10 * time.Minute
 )
-
-func relayLaterKey(to, once string) string {
-	identity, _ := json.Marshal([2]string{to, once})
-	return string(identity) // JSON strings are safe as Postgres jsonb keys, unlike a NUL separator.
-}
-
-// relayLaterOwnerOnce scopes an app message's client_msg_id in LaterSends so it never collides with a manager
-// assistant.send once_id (relay_once.go).
-func relayLaterOwnerOnce(clientMsgID string) string {
-	if clientMsgID == "" {
-		return ""
-	}
-	return "owner:" + clientMsgID
-}
-
-func isOwnerRelayLaterKey(key string) bool {
-	var pair [2]string
-	return json.Unmarshal([]byte(key), &pair) == nil && strings.HasPrefix(pair[1], "owner:")
-}
 
 func buildRelayLaterSend(queued []relayMsg, loc *time.Location, language string) relayLaterSend {
 	carry := relayLaterSend{At: time.Now().UTC(), Items: slices.Clone(queued)}
@@ -145,6 +129,9 @@ func (s *Service) keepRelayLaterWithStatus(to string, msg relayMsg, now time.Tim
 		}
 	}
 	msg.QueuedAt = now
+	if msg.conversationSend() && msg.LookBy.IsZero() {
+		msg.LookBy = msg.QueuedAt.Add(keptwatch.LookBy) // read by then, or the receiver's custodian is told
+	}
 	if msg.Tool == externalQuietTool {
 		extCount := 0
 		for _, old := range q {
@@ -172,6 +159,7 @@ func (s *Service) keepRelayLaterWithStatus(to string, msg relayMsg, now time.Tim
 				q = slices.Delete(q, idx, idx+1)
 				continue
 			}
+			s.noteKeptLocked(keptwatch.Overflow, to, q[0], "") // its sender is told, not left to assume it was read (#22428)
 			q = q[1:]
 		}
 		q = slices.Clone(q)
@@ -264,7 +252,7 @@ func (s *Service) relayLaterSendFor(ctx context.Context, to, once string) (strin
 		return "", func(bool) {}, errors.New("cannot read quiet-message delivery state")
 	}
 	s.pruneRelayLaterLocked(time.Now())
-	key := relayLaterKey(to, once)
+	key := keptwatch.CarryKey(to, once)
 	carry, reserved := b.st.LaterSends[key]
 	if once == "" || !reserved {
 		carry = buildRelayLaterSend(b.st.Later[to], loc, language)
@@ -300,13 +288,13 @@ func (s *Service) relayLaterSendFor(ctx context.Context, to, once string) (strin
 // When allowNewCarry is false (an owner Retry of an earlier in-doubt kept send), any existing reservation is still
 // reused, but newly arrived Later items are not attached because the node may still deduplicate clientMsgID.
 func (s *Service) ownerRelayLaterFor(ctx context.Context, to, clientMsgID string, allowNewCarry bool) (string, func(bool), error) {
-	once := relayLaterOwnerOnce(clientMsgID)
+	once := keptwatch.OwnerOnce(clientMsgID)
 	if once == "" {
 		return "", func(bool) {}, nil
 	}
 	loc := s.location(ctx)
 	language := answerLanguage(s.hello(ctx).Locale)
-	key := relayLaterKey(to, once)
+	key := keptwatch.CarryKey(to, once)
 	b := &s.relays
 	b.mu.Lock()
 	if !s.relayLocked(ctx) {
@@ -357,9 +345,16 @@ func (s *Service) settleRelayLaterLocked(to, dropKey string, items []relayMsg) (
 	b := &s.relays
 	laterChanged := false
 	var dropWakeSenders []string
+	var taken []relayMsg
 	if len(items) > 0 {
 		q := b.st.Later[to]
-		rest := slices.DeleteFunc(slices.Clone(q), func(m relayMsg) bool { return slices.Contains(items, m) })
+		rest := slices.DeleteFunc(slices.Clone(q), func(m relayMsg) bool {
+			if slices.ContainsFunc(items, func(i relayMsg) bool { return sameKept(i, m) }) {
+				taken = append(taken, m)
+				return true
+			}
+			return false
+		})
 		if len(rest) != len(q) {
 			laterChanged = true
 			if len(rest) == 0 {
@@ -398,6 +393,11 @@ func (s *Service) settleRelayLaterLocked(to, dropKey string, items []relayMsg) (
 		b.loaded = false
 		return laterChanged, nil
 	}
+	for _, m := range taken {
+		if m.conversationSend() {
+			s.handoffEvent(to, handoffstats.TakenEvent, handoffstats.Kept, m.At) // read with the message that carried it
+		}
+	}
 	return laterChanged, dropWakeSenders
 }
 
@@ -433,7 +433,7 @@ func (s *Service) dropRelayLater(ctx context.Context, to string, items []relayMs
 // forgetOwnerRelayLater removes an abandoned owner carry reservation from LaterSends without touching Later (for
 // example when the owner deletes a kept undelivered message).
 func (s *Service) forgetOwnerRelayLater(ctx context.Context, sid, clientMsgID string) {
-	once := relayLaterOwnerOnce(clientMsgID)
+	once := keptwatch.OwnerOnce(clientMsgID)
 	if sid == "" || once == "" {
 		return
 	}
@@ -441,7 +441,7 @@ func (s *Service) forgetOwnerRelayLater(ctx context.Context, sid, clientMsgID st
 	b.mu.Lock()
 	s.clearOwnerLaterInFlightLocked(sid, clientMsgID)
 	b.mu.Unlock()
-	s.settleRelayLater(ctx, sid, relayLaterKey(sid, once), nil)
+	s.settleRelayLater(ctx, sid, keptwatch.CarryKey(sid, once), nil)
 }
 
 // forgetUnusedOwnerRelayLater clears a stale owner: reservation from LaterSends (without touching Later) when
@@ -449,11 +449,11 @@ func (s *Service) forgetOwnerRelayLater(ctx context.Context, sid, clientMsgID st
 // approval reply), so that send's ConversationDelivered notice cannot drop quiet messages it never carried. Any
 // reservation whose clientMsgID is still kept in undelivered is preserved for undeliveredLook/deliverKept.
 func (s *Service) forgetUnusedOwnerRelayLater(ctx context.Context, sid, clientMsgID string) {
-	once := relayLaterOwnerOnce(clientMsgID)
+	once := keptwatch.OwnerOnce(clientMsgID)
 	if sid == "" || once == "" {
 		return
 	}
-	key := relayLaterKey(sid, once)
+	key := keptwatch.CarryKey(sid, once)
 	b := &s.relays
 	b.mu.Lock()
 	loaded := b.loaded
@@ -532,7 +532,7 @@ func (s *Service) withOwnerRelayLater(ctx context.Context, machine, sid, clientM
 	if err != nil || later == "" {
 		return done, err
 	}
-	later, err = s.budgetQuietRelays(ctx, machine, sid, relayLaterOwnerOnce(clientMsgID), later)
+	later, err = s.budgetQuietRelays(ctx, machine, sid, keptwatch.OwnerOnce(clientMsgID), later)
 	if err != nil {
 		// Keep the relays queued. A storage outage must not hold the owner's input.
 		done(false)
@@ -642,7 +642,7 @@ func (s *Service) relayLaterOwnerOutcome(ctx context.Context, sid, clientMsgID s
 	degradedKey := [2]string{sid, clientMsgID}
 	_, degraded := b.ownerLaterDegraded[degradedKey]
 	delete(b.ownerLaterDegraded, degradedKey)
-	key := relayLaterKey(sid, relayLaterOwnerOnce(clientMsgID))
+	key := keptwatch.CarryKey(sid, keptwatch.OwnerOnce(clientMsgID))
 	laterChanged := false
 	var dropWakeSenders []string
 	if s.relayLocked(context.WithoutCancel(ctx)) {
@@ -704,11 +704,12 @@ func (s *Service) budgetQuietRelays(ctx context.Context, machine, session, once,
 }
 
 // pruneRelayLaterLocked lets go of expired carry reservations (ownerLaterKeep for owner: client_msg_id entries,
-// relayLaterKeep for manager once_id entries) and kept messages older than relayLaterKeep; b.mu is held.
+// relayLaterKeep for manager once_id entries) and kept messages older than relayLaterKeep, noting each such message
+// for its sender (keptwatch); b.mu is held. The caller's save keeps the notes with what was pruned.
 func (s *Service) pruneRelayLaterLocked(now time.Time) {
 	for key, sent := range s.relays.st.LaterSends {
 		keep := relayLaterKeep
-		if isOwnerRelayLaterKey(key) {
+		if keptwatch.IsOwnerCarryKey(key) {
 			keep = ownerLaterKeep
 		}
 		if now.Sub(sent.At) > keep {
@@ -716,11 +717,143 @@ func (s *Service) pruneRelayLaterLocked(now time.Time) {
 		}
 	}
 	for id, q := range s.relays.st.Later {
-		q = slices.DeleteFunc(q, func(m relayMsg) bool { return now.Sub(m.QueuedAt) > relayLaterKeep })
+		q = slices.DeleteFunc(q, func(m relayMsg) bool {
+			if now.Sub(m.QueuedAt) <= relayLaterKeep {
+				return false
+			}
+			s.noteKeptLocked(keptwatch.Expired, id, m, "") // its sender is told, not left to assume it was read (#22428)
+			return true
+		})
 		if len(q) == 0 {
 			delete(s.relays.st.Later, id)
 		} else {
 			s.relays.st.Later[id] = q
 		}
 	}
+}
+
+// conversationSend: m is a message conversation_send sent another conversation, the kind a look-by watches when kept.
+func (m relayMsg) conversationSend() bool { return m.Tool == "conversation_send" && m.From != "" }
+
+// sameKept: a and b are the same kept message, whatever its look-by notice did meanwhile.
+func sameKept(a, b relayMsg) bool {
+	a.LookByTold = b.LookByTold
+	return a == b
+}
+
+// noteKeptLocked saves for the next sweep that m, kept for to, is to be told (why); b.mu is held and the caller saves.
+func (s *Service) noteKeptLocked(why, to string, m relayMsg, reason string) {
+	if !m.conversationSend() || m.From == to {
+		return
+	}
+	n := keptwatch.NewNote(why, to, m.From, m.FromTitle, m.At, m.LookBy, reason, m.Text)
+	s.relays.st.KeptNotes = keptwatch.Add(s.relays.st.KeptNotes, n)
+	if n.Left() {
+		s.handoffEvent(to, handoffstats.DroppedEvent, handoffstats.Kept, m.At)
+	}
+}
+
+// sweepKeptRelays tells what came due about kept messages (superviseLoop, keptwatch): every one still unread past its
+// look-by, once, to the conversation that answers for its receiver, and the saved notes to their senders.
+func (s *Service) sweepKeptRelays(ctx context.Context, now time.Time) {
+	b := &s.relays
+	b.mu.Lock()
+	if !s.relayLocked(ctx) {
+		b.mu.Unlock()
+		return
+	}
+	s.pruneRelayLaterLocked(now)
+	notes, due := b.st.KeptNotes, []keptwatch.Note(nil)
+	for to, q := range b.st.Later {
+		for i := range q {
+			if m := &q[i]; m.conversationSend() && !m.LookBy.IsZero() && !m.LookByTold && !now.Before(m.LookBy) {
+				m.LookByTold = true
+				due = append(due, keptwatch.NewNote(keptwatch.Unread, to, m.From, m.FromTitle, m.At, m.LookBy, "", m.Text))
+			}
+		}
+	}
+	b.st.KeptNotes = nil
+	if len(notes)+len(due) > 0 && s.saveRelayLocked() != nil {
+		b.loaded = false // reloaded before the next sweep, which tells them then
+	}
+	saved := b.loaded
+	b.mu.Unlock()
+	if !saved || len(notes)+len(due) == 0 {
+		return
+	}
+	for _, n := range due {
+		to, detail := n.UnreadEvent()
+		s.workEvent("", to, "kept_unread", detail)
+	}
+	st := s.settings(ctx)
+	custodian := func(to string) string { // the first level above to on its custody chain: its space's lead, or main
+		var facts custodyadapt.Facts
+		s.custodyPlaces(ctx, map[string]bool{to: true}, &facts)
+		chain, f := kitoutcome.Unpack(facts.ResolveConversation(st.Main, to))
+		for _, r := range custodyadapt.Levels(chain) {
+			if f == nil && r.Session != "" && r.Session != to {
+				return r.Session
+			}
+		}
+		return st.Main
+	}
+	title := func(to string) string {
+		if c, ok := s.session(ctx, s.directionMachine(ctx, st, to), to); ok {
+			return conversationName(c, st.Main)
+		}
+		return ""
+	}
+	keptwatch.Tell(notes, due, s.location(ctx), answerLanguage(s.hello(ctx).Locale), custodian, title, func(to, about, text string) {
+		s.relayOrQueueOn(ctx, s.directionMachine(ctx, st, to), to, relayMsg{From: about, FromTitle: "Persona", Tool: keptwatch.Tool,
+			Text: text, At: now.UTC()})
+	})
+}
+
+// handoffEvent records a hand-off of kind, made at handed, for conversation to (handoffstats).
+func (s *Service) handoffEvent(to, event, kind string, handed time.Time) {
+	if !handed.IsZero() {
+		s.workEvent("", to, event, handoffstats.Detail(kind, handed))
+	}
+}
+
+// handoffDelivered records the hand-offs msg carried into to as taken: its signals that go out at once, or itself.
+func (s *Service) handoffDelivered(to string, msg relayMsg) {
+	if msg.conversationSend() {
+		s.handoffEvent(to, handoffstats.TakenEvent, handoffstats.Send, msg.At)
+	} else if msg.Tool == superviseTool {
+		signals, _ := decodeDigestSignals(msg.Signals)
+		for _, g := range signals {
+			if g.immediate() {
+				s.handoffEvent(to, handoffstats.TakenEvent, handoffstats.KindOf(g.custodyClass()), g.At)
+			}
+		}
+	}
+}
+
+// handoffsPending is what still waits in the running manager: the gathered signals that go out at once, and the
+// queued and kept conversation_sends.
+func (s *Service) handoffsPending(ctx context.Context) []handoffstats.Pending {
+	var out []handoffstats.Pending
+	s.supervise.mu.Lock()
+	for _, g := range s.supervise.pending {
+		if g.Kind != "" && g.immediate() {
+			out = append(out, handoffstats.NewPending(handoffstats.KindOf(g.custodyClass()), g.At))
+		}
+	}
+	s.supervise.mu.Unlock()
+	s.relays.mu.Lock()
+	defer s.relays.mu.Unlock()
+	if !s.relayLocked(ctx) {
+		return out
+	}
+	for kind, queues := range map[string]map[string][]relayMsg{handoffstats.Send: s.relays.st.Queue, handoffstats.Kept: s.relays.st.Later} {
+		for _, q := range queues {
+			for _, m := range q {
+				if m.conversationSend() {
+					out = append(out, handoffstats.NewPending(kind, m.At))
+				}
+			}
+		}
+	}
+	return out
 }

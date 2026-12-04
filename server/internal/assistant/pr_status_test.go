@@ -641,7 +641,7 @@ func TestPRStatusConflictSignalsWithoutRunningAgents(t *testing.T) {
 			if ok != tc.want {
 				t.Fatalf("conflict signal = %+v, %v; want %v", g, ok, tc.want)
 			}
-			if tc.want && (!g.urgent() || g.level() != supervisionTriage) {
+			if tc.want && (!g.immediate() || g.level() != supervisionTriage) {
 				t.Fatalf("conflict is not actionable and urgent: %+v", g)
 			}
 			sendPendingPRConflicts(t, s)

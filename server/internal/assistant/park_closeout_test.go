@@ -256,7 +256,7 @@ func TestAutomaticCloseoutSummaryDailyAndDurable(t *testing.T) {
 	s.supervise.mu.Lock()
 	g, ok := s.supervise.pending[task.ID+"|parked_summary"]
 	s.supervise.mu.Unlock()
-	if !ok || g.level() != "info" || g.urgent() {
+	if !ok || g.level() != "info" || g.immediate() {
 		t.Fatalf("missing quiet daily summary: %+v", g)
 	}
 	entry, ok := s.digestEntry(ctx, g, "")

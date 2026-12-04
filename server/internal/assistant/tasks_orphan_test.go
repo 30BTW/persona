@@ -337,7 +337,7 @@ func TestWaitingTaskWhoseAgentDiedIsToldStopped(t *testing.T) {
 	s.supervise.mu.Lock()
 	g, ok := s.supervise.pending[todo.ID+"|"+sigOrphaned]
 	s.supervise.mu.Unlock()
-	if !ok || g.Orphan != orphanClosed || g.Session != "s1" || !g.urgent() {
+	if !ok || g.Orphan != orphanClosed || g.Session != "s1" || !g.immediate() {
 		t.Fatalf("supervision signal = %+v %v", g, ok)
 	}
 	e, ok := s.digestEntry(ctx, g, "")

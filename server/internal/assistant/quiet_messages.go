@@ -8,11 +8,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -23,10 +22,6 @@ const (
 	quietMessageBodyMax   = 32 << 10 // 32 KiB JSON body limit
 	quietMessageTextMost  = 4000     // runes, matching extEventBodyMost
 	quietMessageTitleMost = 100      // runes, matching extEventNameMost
-
-	quietRatePairMax   = 15               // per (caller, target) in quietRateWindow
-	quietRateCallerMax = 30               // per caller globally in quietRateWindow
-	quietRateWindow    = 10 * time.Minute // sliding window for external quiet writes
 )
 
 var quietIdempotencyRe = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$`)
@@ -47,143 +42,6 @@ type quietMessageError struct {
 }
 
 func (e *quietMessageError) Error() string { return e.message }
-
-type quietRateToken struct {
-	caller string
-	target string
-	at     time.Time
-}
-
-// quietMessageBook holds in-memory sliding-window rate limits for external quiet notes.
-type quietMessageBook struct {
-	mu     sync.Mutex
-	pair   map[[2]string][]time.Time
-	caller map[string][]time.Time
-	now    func() time.Time // nil: time.Now; tests override
-}
-
-func (b *quietMessageBook) clock() time.Time {
-	if b.now != nil {
-		return b.now().UTC()
-	}
-	return time.Now().UTC()
-}
-
-func pruneQuietWindow(times []time.Time, cutoff time.Time) []time.Time {
-	keep := times[:0]
-	for _, t := range times {
-		if t.After(cutoff) {
-			keep = append(keep, t)
-		}
-	}
-	return keep
-}
-
-func retrySecondsFor(oldest, now time.Time) int {
-	wait := oldest.Add(quietRateWindow).Sub(now)
-	if wait <= 0 {
-		return 1
-	}
-	secs := int((wait + time.Second - 1) / time.Second)
-	if secs < 1 {
-		return 1
-	}
-	return secs
-}
-
-func (b *quietMessageBook) reserveRate(callerKey, targetID string, now time.Time) (quietRateToken, int, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	cutoff := now.Add(-quietRateWindow)
-	if b.pair == nil {
-		b.pair = map[[2]string][]time.Time{}
-	}
-	if b.caller == nil {
-		b.caller = map[string][]time.Time{}
-	}
-	pk := [2]string{callerKey, targetID}
-	pt := pruneQuietWindow(b.pair[pk], cutoff)
-	if len(pt) == 0 {
-		delete(b.pair, pk)
-	} else {
-		b.pair[pk] = pt
-	}
-	ct := pruneQuietWindow(b.caller[callerKey], cutoff)
-	if len(ct) == 0 {
-		delete(b.caller, callerKey)
-	} else {
-		b.caller[callerKey] = ct
-	}
-	if len(pt) >= quietRatePairMax {
-		return quietRateToken{}, retrySecondsFor(pt[0], now), true
-	}
-	if len(ct) >= quietRateCallerMax {
-		return quietRateToken{}, retrySecondsFor(ct[0], now), true
-	}
-	b.pair[pk] = append(pt, now)
-	b.caller[callerKey] = append(ct, now)
-	return quietRateToken{caller: callerKey, target: targetID, at: now}, 0, false
-}
-
-func (b *quietMessageBook) refundRate(tok quietRateToken) {
-	if tok.at.IsZero() {
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	dropOne := func(list []time.Time, at time.Time) []time.Time {
-		for i := len(list) - 1; i >= 0; i-- {
-			if list[i].Equal(at) {
-				return append(list[:i], list[i+1:]...)
-			}
-		}
-		return list
-	}
-	pk := [2]string{tok.caller, tok.target}
-	if pt := dropOne(b.pair[pk], tok.at); len(pt) == 0 {
-		delete(b.pair, pk)
-	} else {
-		b.pair[pk] = pt
-	}
-	if ct := dropOne(b.caller[tok.caller], tok.at); len(ct) == 0 {
-		delete(b.caller, tok.caller)
-	} else {
-		b.caller[tok.caller] = ct
-	}
-}
-
-func sanitizeQuietText(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if r == '\n' || r == '\t' || (r >= 0x20 && r != 0x7f) {
-			b.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func sanitizeQuietTitle(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if r >= 0x20 && r != 0x7f {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte(' ')
-		}
-	}
-	return strings.Join(strings.Fields(b.String()), " ")
-}
-
-func formatQuietExpiry(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
-}
 
 func (s *Service) quietMessageRoutes() {
 	s.handle(assistantwire.RouteConversationQuietMessages, s.serveQuietMessage)
@@ -273,7 +131,7 @@ func writeQuietMessageError(w http.ResponseWriter, qerr *quietMessageError) {
 }
 
 func (s *Service) postQuietMessage(ctx context.Context, rawTargetID string, in assistantwire.QuietMessageRequest, caller quietCaller) (assistantwire.QuietMessageReceipt, *quietMessageError) {
-	text := sanitizeQuietText(in.Text)
+	text := keptwatch.Text(in.Text)
 	if text == "" {
 		return assistantwire.QuietMessageReceipt{}, &quietMessageError{
 			status:  http.StatusBadRequest,
@@ -288,7 +146,7 @@ func (s *Service) postQuietMessage(ctx context.Context, rawTargetID string, in a
 			message: "text exceeds 4000 characters",
 		}
 	}
-	fromTitle := sanitizeQuietTitle(in.FromTitle)
+	fromTitle := keptwatch.Title(in.FromTitle)
 	if utf8.RuneCountInString(fromTitle) > quietMessageTitleMost {
 		return assistantwire.QuietMessageReceipt{}, &quietMessageError{
 			status:  http.StatusBadRequest,
@@ -425,21 +283,21 @@ func (s *Service) postQuietMessage(ctx context.Context, rawTargetID string, in a
 					canReadTitle = !s.extensionHidesConversation(ctx, row)
 				}
 				if canReadTitle {
-					if t := sanitizeQuietTitle(row.Title); t != "" {
+					if t := keptwatch.Title(row.Title); t != "" {
 						fromTitle = cutRunes(t, quietMessageTitleMost)
 					}
 				}
 			}
 		}
 		if fromTitle == "" && caller.defaultTitle != "" {
-			fromTitle = cutRunes(sanitizeQuietTitle(caller.defaultTitle), quietMessageTitleMost)
+			fromTitle = cutRunes(keptwatch.Title(caller.defaultTitle), quietMessageTitleMost)
 		}
 		if fromTitle == "" {
 			fromTitle = "External"
 		}
 	}
 
-	now := s.quietMessages.clock()
+	now := s.quietMessages.Clock()
 	if idempotencyKey != "" {
 		qCount, expAt, dup, stateOK := s.isExternalQuietDuplicate(targetID, idempotencyKey, now)
 		if !stateOK {
@@ -455,12 +313,12 @@ func (s *Service) postQuietMessage(ctx context.Context, rawTargetID string, in a
 				Deduplicated:   true,
 				ConversationID: wireids.ConversationID(targetID),
 				QueuedCount:    qCount,
-				ExpiresAt:      formatQuietExpiry(expAt),
+				ExpiresAt:      keptwatch.Expiry(expAt),
 			}, nil
 		}
 	}
 
-	rateTok, retryAfter, limited := s.quietMessages.reserveRate(caller.rateKey, targetID, now)
+	rateTok, retryAfter, limited := s.quietMessages.Reserve(caller.rateKey, targetID, now)
 	if limited {
 		return assistantwire.QuietMessageReceipt{}, &quietMessageError{
 			status:     http.StatusTooManyRequests,
@@ -485,7 +343,7 @@ func (s *Service) postQuietMessage(ctx context.Context, rawTargetID string, in a
 	}
 	qCount, expAt, dup, err := s.keepRelayLaterWithStatus(targetID, msg, now)
 	if err != nil {
-		s.quietMessages.refundRate(rateTok)
+		s.quietMessages.Refund(rateTok)
 		if errors.Is(err, errRelayLaterQueueFull) {
 			return assistantwire.QuietMessageReceipt{}, &quietMessageError{
 				status:     http.StatusTooManyRequests,
@@ -501,13 +359,13 @@ func (s *Service) postQuietMessage(ctx context.Context, rawTargetID string, in a
 		}
 	}
 	if dup {
-		s.quietMessages.refundRate(rateTok)
+		s.quietMessages.Refund(rateTok)
 		return assistantwire.QuietMessageReceipt{
 			Kept:           true,
 			Deduplicated:   true,
 			ConversationID: wireids.ConversationID(targetID),
 			QueuedCount:    qCount,
-			ExpiresAt:      formatQuietExpiry(expAt),
+			ExpiresAt:      keptwatch.Expiry(expAt),
 		}, nil
 	}
 	if s.hub != nil {
@@ -518,7 +376,7 @@ func (s *Service) postQuietMessage(ctx context.Context, rawTargetID string, in a
 		Deduplicated:   false,
 		ConversationID: wireids.ConversationID(targetID),
 		QueuedCount:    qCount,
-		ExpiresAt:      formatQuietExpiry(expAt),
+		ExpiresAt:      keptwatch.Expiry(expAt),
 	}, nil
 }
 

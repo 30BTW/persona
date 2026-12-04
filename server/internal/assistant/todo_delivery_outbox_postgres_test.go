@@ -110,6 +110,7 @@ func TestTodoOutboxPREventReceiptsPostgres(t *testing.T) {
 			st := todoTestDB(t)
 			worker := outboxWorker(proto.StatusWorking)
 			s, f, task := newBoundPRTask(t, st, worker)
+			quietDigest(s) // a PR event falling back to the supervisor hands work back and goes at once (#22427)
 			turnPREventsRouteOn(t, s)
 			var sends atomic.Int32
 			f.answerNode(DeviceSessionSend, func(_ string, _ json.RawMessage) (any, error) {
