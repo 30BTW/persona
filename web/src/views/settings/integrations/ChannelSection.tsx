@@ -7,6 +7,7 @@ import type { ConfigurationField } from "../../../lib/configuration/contract";
 import type { ConfigurationController, FormState } from "../../../lib/configuration/controller";
 import { ago } from "../../../lib/format";
 import { Button, cx, Loading } from "../../../ui/atoms";
+import { ErrorNotice } from "../../../ui/ErrorNotice";
 import { Icon } from "../../../ui/icons";
 import { ConfigurationFormView } from "../configuration/ConfigurationForm";
 import { Group, Row, SettingsHint, Switch } from "../SettingsParts";
@@ -187,10 +188,7 @@ export function ChannelDeliveryBlock({
       {loadError}
       {conflictBanner}
       {d.state === "error" && d.error && (
-        <div role="alert" className="mb-4 flex items-start gap-2 rounded-card bg-red-tint px-3.5 py-2.5 text-meta text-red">
-          <Icon name="info" size={14} className="mt-px shrink-0" />
-          <span className="min-w-0 break-words">{d.error}</span>
-        </div>
+        <ErrorNotice role="alert" className="mb-4" message={d.error} />
       )}
 
       {hasMergedCard && (

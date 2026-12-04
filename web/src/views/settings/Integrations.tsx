@@ -15,8 +15,10 @@ import { managerOf, useRoster } from "../../lib/managers";
 import { Button, cx, IconButton, Loading } from "../../ui/atoms";
 import { BrandMark } from "../../ui/BrandMark";
 import { ChannelMark } from "../../ui/ChannelMark";
+import { Empty } from "../../ui/Empty";
 import { ExtensionLogo } from "../../ui/ExtensionLogo";
 import { Icon } from "../../ui/icons";
+import { ListError } from "../../ui/ListError";
 import { Segmented } from "../assistant/parts";
 import { OfflineState, useShownOffline } from "../ManagerParts";
 import { LazySourcesUI } from "../subscriptions/lazy-sources";
@@ -884,7 +886,15 @@ function IntegrationsForManager({
   const listBody = (
     <>
       {catalogError && (
-        <IntegrationReadProblem text={t("settings-integrations.projection_load_error", { error: catalogError })} retry={retryCatalog} />
+        !loaded && items.length === 0 ? (
+          <Group anchor="integrations">
+            <div className="px-2 py-1">
+              <ListError text={t("settings-integrations.projection_load_error", { error: catalogError })} onRetry={retryCatalog} />
+            </div>
+          </Group>
+        ) : (
+          <IntegrationReadProblem text={t("settings-integrations.projection_load_error", { error: catalogError })} retry={retryCatalog} />
+        )
       )}
       {loadErrors.length > 0 && (
         <div className="mb-4">
@@ -905,45 +915,45 @@ function IntegrationsForManager({
           {offline && items.length === 0 ? (
             <OfflineState offline={offline} ring="ring-surface" className="py-8" />
           ) : (
-            <div className="flex flex-col items-center gap-2 px-6 py-8 text-center" data-integrations-empty>
-              <span className="flex size-10 items-center justify-center rounded-card bg-inset text-ink-3 shadow-hairline">
-                <Icon name={hiddenByToggle ? "eyeOff" : "plug"} size={18} />
-              </span>
-              <p className="text-meta font-medium text-ink">
-                {t(
+            <div data-integrations-empty>
+              <Empty
+                icon={hiddenByToggle ? "eyeOff" : "plug"}
+                title={t(
                   hiddenByToggle
                     ? "settings-integrations.empty_hidden_title"
                     : activeFilter === "all"
                       ? "settings-integrations.empty_all_title"
                       : "settings-integrations.empty_filtered_title",
                 )}
-              </p>
-              <p className="max-w-[420px] text-label leading-relaxed text-ink-3">
-                {t(
+                detail={t(
                   hiddenByToggle
                     ? "settings-integrations.empty_hidden_detail"
                     : activeFilter === "all"
                       ? "settings-integrations.empty_all_detail"
                       : "settings-integrations.empty_filtered_detail",
                 )}
-              </p>
-              <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-                {hiddenByToggle && (
-                  <Button tone="secondary" onClick={() => setHideUnconfigured(false)}>
-                    {t("settings-integrations.show_unconfigured")}
-                  </Button>
-                )}
-                {activeFilter !== "all" && (
-                  <Button tone={hiddenByToggle ? "quiet" : "secondary"} onClick={() => setFilter("all")}>
-                    {t("settings-integrations.show_all")}
-                  </Button>
-                )}
-                {!hiddenByToggle && markets && (
-                  <Button tone="accent" icon="search" onClick={() => go({ kind: "catalog" })}>
-                    {t("settings-integrations.browse_market_action")}
-                  </Button>
-                )}
-              </div>
+                action={
+                  hiddenByToggle || activeFilter !== "all" || (!hiddenByToggle && markets) ? (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {hiddenByToggle && (
+                        <Button tone="secondary" onClick={() => setHideUnconfigured(false)}>
+                          {t("settings-integrations.show_unconfigured")}
+                        </Button>
+                      )}
+                      {activeFilter !== "all" && (
+                        <Button tone={hiddenByToggle ? "quiet" : "secondary"} onClick={() => setFilter("all")}>
+                          {t("settings-integrations.show_all")}
+                        </Button>
+                      )}
+                      {!hiddenByToggle && markets && (
+                        <Button tone="accent" icon="search" onClick={() => go({ kind: "catalog" })}>
+                          {t("settings-integrations.browse_market_action")}
+                        </Button>
+                      )}
+                    </div>
+                  ) : undefined
+                }
+              />
             </div>
           )}
         </Group>

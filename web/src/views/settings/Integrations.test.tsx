@@ -645,14 +645,32 @@ describe("Integrations server catalog", () => {
     await act(async () => root.render(<Integrations route={route} onOpen={() => {}} onBack={() => {}} />));
     await flush();
     expect(host.querySelector("[data-integrations-empty]")).toBeNull();
-    const alert = host.querySelector('[role="alert"]')!;
+    const alert = host.querySelector('[data-settings-group="integrations"] [role="alert"]')!;
     expect(alert).not.toBeNull();
     failed = false;
     await act(async () => alert.parentElement?.querySelector("button")?.click());
     await flush();
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(host.querySelector("[data-integrations-empty]")).not.toBeNull();
+    expect(host.querySelector('[data-settings-group="integrations"] [data-integrations-empty]')).not.toBeNull();
     expect(fetcher.mock.calls.every(([url]) => /\/managers$|\/integrations$|\/-\/markets$/.test(url))).toBe(true);
+  });
+
+  it("keeps cached catalog rows and shows read problem banner instead of replacing the list on transient refresh failure", async () => {
+    let failed = false;
+    serveProjection(() => failed ? json({ error: "temporarily unavailable", code: "unavailable" }, 503)
+      : json({ items: [gateway], counts: { all: 1, channels: 1, data: 0, tools: 1 }, availability: [] }));
+    await act(async () => root.render(<Integrations route={route} onOpen={() => {}} onBack={() => {}} />));
+    await flush();
+    expect(host.querySelector('[data-integration-id="gateway"]')).not.toBeNull();
+    failed = true;
+    const refreshBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-integrations.refresh")}"]`)!;
+    await act(async () => refreshBtn.click());
+    await flush();
+    expect(host.querySelector('[data-integration-id="gateway"]')).not.toBeNull();
+    expect(host.querySelector("[data-integrations-empty]")).toBeNull();
+    const alert = host.querySelector('[role="alert"]')!;
+    expect(alert).not.toBeNull();
+    expect(alert.closest('[data-settings-group="integrations"]')).toBeNull();
   });
 
   it("keeps the legacy catalog on a hub from before the roster", async () => {

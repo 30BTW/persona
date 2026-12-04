@@ -348,4 +348,20 @@ describe("Channel detail saves", () => {
     expect(host.querySelector("[data-channel-conflict]")).toBeNull();
     expect(sw("Feature A").getAttribute("aria-checked")).toBe("true");
   });
+
+  it("renders persistent channel error state with ErrorNotice and explicit role=alert without a retry button", async () => {
+    const refreshBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-integrations.refresh")}"]`)!;
+    await act(async () => refreshBtn.click());
+    await answer(hub.asked.shift(), {
+      ...detail(false, false),
+      state: "error",
+      error: "Webhook token expired",
+    });
+
+    const notice = host.querySelector('[data-error-notice][role="alert"]');
+    expect(notice).not.toBeNull();
+    expect(notice?.textContent).toContain("Webhook token expired");
+    expect(notice?.querySelector("button")).toBeNull();
+    expect(host.querySelector("[data-channel-conflict]")).toBeNull();
+  });
 });

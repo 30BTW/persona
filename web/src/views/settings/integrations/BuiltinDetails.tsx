@@ -38,7 +38,7 @@ import {
   originBadgeLabel, IntegrationStatus, SavedRepositoriesRow, type IntegrationDetailSlots,
 } from "./DetailShell";
 import type { IntegrationTarget } from "./model";
-import { DangerZone, DisclosureRow, SectionHeading } from "./primitives";
+import { DangerZone, DisclosureRow, INSET_BANNER_CLASS, SectionHeading } from "./primitives";
 import { withChannelAccess, type IntegrationDetailModel } from "./detailModel";
 import { LARK_USES_COUNT, LarkGatewaySettings, LarkUsesRows, type LarkGatewaySnapshot } from "./LarkGatewaySettings";
 import { Mail, MailInboxSwitch } from "./MailBridge";
@@ -1046,7 +1046,7 @@ export function LarkCLIIntegratedBanner({
   return (
     <div
       data-larkcli-integrated-hint
-      className="mb-6 flex flex-wrap items-center gap-2.5 rounded-card bg-inset px-4 py-2.5 shadow-hairline"
+      className={cx("mb-6 gap-2.5", INSET_BANNER_CLASS)}
     >
       <Icon name="info" size={14} className="shrink-0 text-ink-3" />
       <p className="min-w-0 flex-1 text-label leading-relaxed text-ink-2">

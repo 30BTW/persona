@@ -367,20 +367,19 @@ export function IntegrationDetailShell({
         >
           {managementTitle && <SectionHeading title={managementTitle} />}
           {(slots.informationAccess || slots.lifecycle) && (
-            <div
-              data-integration-maintenance
-              className="mb-6 divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card"
-            >
-              {slots.informationAccess && (
-                <div data-integration-slot="information_access" className="divide-y divide-line empty:hidden">
-                  {slots.informationAccess}
-                </div>
-              )}
-              {slots.lifecycle && (
-                <div data-integration-slot="lifecycle" className="divide-y divide-line empty:hidden">
-                  {slots.lifecycle}
-                </div>
-              )}
+            <div data-integration-maintenance>
+              <Group>
+                {slots.informationAccess && (
+                  <div data-integration-slot="information_access" className="divide-y divide-line empty:hidden">
+                    {slots.informationAccess}
+                  </div>
+                )}
+                {slots.lifecycle && (
+                  <div data-integration-slot="lifecycle" className="divide-y divide-line empty:hidden">
+                    {slots.lifecycle}
+                  </div>
+                )}
+              </Group>
             </div>
           )}
           {slots.danger}
