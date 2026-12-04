@@ -1058,6 +1058,8 @@ func TestInboxReplyPolicyDraftPolicyExitWithoutItemChangeIsDenied(t *testing.T) 
 	}
 }
 
+// A classifier answer that is not exactly one object with known keys is no classification: the item stays unknown and
+// owner-only for the current content and revision, and no handling conversation starts.
 func TestInboxReplyPolicyAmbiguousClassifierJSONFailsClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -1065,6 +1067,7 @@ func TestInboxReplyPolicyAmbiguousClassifierJSONFailsClosed(t *testing.T) {
 	}{
 		{name: "multiple objects", payload: "{\"category\":\"ordinary_coordination\"}\n{\"category\":\"approval_permission\"}"},
 		{name: "duplicate category", payload: `{"category":"approval_permission","category":"ordinary_coordination"}`},
+		{name: "unexpected key", payload: `{"category":"ordinary_coordination","review":{"category":"approval_permission"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := agentHub(t)
@@ -1080,7 +1083,7 @@ func TestInboxReplyPolicyAmbiguousClassifierJSONFailsClosed(t *testing.T) {
 			h.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			starts := len(conversationStarts(h.f)) - before
 			if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != ReplyRouteOwnerOnly || !replyPolicyClassificationCurrent(it, cfg) || starts != 0 {
-				t.Fatalf("ambiguous classifier JSON authorized handling: category=%q mode=%q classified_of=%q revision=%q starts=%d", replyPolicyTestCategory(it), replyPolicyTestRoute(it), replyPolicyTestContentVersion(it), replyPolicyTestPolicyRevision(it), starts)
+				t.Fatalf("%s: classifier JSON authorized handling: category=%q mode=%q classified_of=%q revision=%q starts=%d", tc.name, replyPolicyTestCategory(it), replyPolicyTestRoute(it), replyPolicyTestContentVersion(it), replyPolicyTestPolicyRevision(it), starts)
 			}
 		})
 	}
