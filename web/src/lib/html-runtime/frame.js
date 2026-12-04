@@ -62,11 +62,16 @@
     for (var k in props) if (Object.prototype.hasOwnProperty.call(props, k)) prop(el, k, props[k]);
     return el;
   }
+  var hoverOn = false;
+  var hovered = 0;
   function forget(n) {
     var w = D.createTreeWalker(n, 5);
     for (var x = w.currentNode; x; x = w.nextNode()) {
       var id = ids.get(x);
-      if (id) nodes.delete(id);
+      if (id) {
+        if (id === hovered) hovered = 0;
+        nodes.delete(id);
+      }
     }
   }
   function apply(op) {
@@ -112,6 +117,7 @@
   window.addEventListener("message", function (e) {
     var m = e.data;
     if (e.source !== P || !m || m.n !== N) return;
+    if (m.hover === true) enableHover();
     if (m.ops) for (var i = 0; i < m.ops.length; i++) apply(m.ops[i]);
     if (m.bm) {
       var c = nodes.get(m.bm);
@@ -130,6 +136,10 @@
     }
     return 0;
   }
+  function elIdOf(n) {
+    var x = n && n.nodeType === 1 ? n : n && n.parentNode;
+    return idOf(x);
+  }
   function state(el) {
     if (!el || el.nodeType !== 1) return {};
     switch (el.nodeName) {
@@ -145,19 +155,68 @@
     return {};
   }
   function forward(e) {
-    var target = idOf(e.target);
+    var target = elIdOf(e.target);
     if (!target) return;
-    var ev = state(e.target);
+    var el = nodes.get(target);
+    var ev = state(el);
     ev.type = e.type === "focusin" ? "focus" : e.type;
     ev.target = target;
+    if (e.type === "click") {
+      if (typeof e.button === "number" && e.button >= 0 && e.button <= 2) ev.button = e.button;
+      if (e.shiftKey) ev.shiftKey = true;
+      if (e.ctrlKey) ev.ctrlKey = true;
+      if (e.altKey) ev.altKey = true;
+      if (e.metaKey) ev.metaKey = true;
+    }
     if (e.type === "keydown") {
       ev.key = e.key;
+      if (typeof e.code === "string" && e.code) ev.code = e.code;
+      if (e.repeat) ev.repeat = true;
       ev.shiftKey = e.shiftKey;
       ev.ctrlKey = e.ctrlKey;
       ev.altKey = e.altKey;
       ev.metaKey = e.metaKey;
     }
     post({ ev: ev });
+  }
+  function ptrType(e) {
+    return e.pointerType === "touch" || e.pointerType === "pen" ? e.pointerType : "mouse";
+  }
+  function enterTo(target, pt) {
+    if (!target || target === hovered) return;
+    var prev = hovered;
+    hovered = target;
+    var ev = { type: "pointerenter", target: target, pointerType: pt };
+    if (prev) ev.relatedTarget = prev;
+    post({ ev: ev });
+  }
+  function leaveNow(pt) {
+    if (!hovered) return;
+    var prev = hovered;
+    hovered = 0;
+    post({ ev: { type: "pointerleave", target: prev, pointerType: pt } });
+  }
+  function enableHover() {
+    if (hoverOn) return;
+    hoverOn = true;
+    D.addEventListener("pointerover", function (e) { enterTo(elIdOf(e.target), ptrType(e)); }, true);
+    D.addEventListener("pointerout", function (e) {
+      var next = e.relatedTarget ? elIdOf(e.relatedTarget) : 0;
+      if (!next) leaveNow(ptrType(e));
+    }, true);
+    D.addEventListener("mouseover", function (e) { enterTo(elIdOf(e.target), "mouse"); }, true);
+    D.addEventListener("mouseout", function (e) {
+      var next = e.relatedTarget ? elIdOf(e.relatedTarget) : 0;
+      if (!next) leaveNow("mouse");
+    }, true);
+    D.addEventListener("pointerenter", function (e) { enterTo(elIdOf(e.target), ptrType(e)); }, true);
+    D.addEventListener("pointerleave", function (e) {
+      if (elIdOf(e.target) === hovered && (!e.relatedTarget || !elIdOf(e.relatedTarget))) leaveNow(ptrType(e));
+    }, true);
+    D.addEventListener("focusout", function (e) {
+      var target = elIdOf(e.target);
+      if (target) post({ ev: { type: "blur", target: target } });
+    }, true);
   }
   D.addEventListener(
     "click",

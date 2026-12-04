@@ -7,7 +7,8 @@
 // Why the frame runs a script of its own: WebKit runs no listener in a frame without allow-scripts, the page's
 // included, so a script-less frame can't tell the page what the user did there.
 import wasmUrl from "@jitl/quickjs-wasmfile-release-sync/wasm?url";
-import { BATCHES_PER_SECOND_MOST, FRAME_EVENTS_PER_SECOND_MOST, FRAME_MESSAGE_BYTES_MOST, PING_MS, RUNNING_NARROW, RUNNING_WIDE, STALL_MS } from "./limits";
+import { buildVerifiedBundleAssets } from "./bundle-assets";
+import { FRAME_MESSAGE_BYTES_MOST, PING_MS, RUNNING_NARROW, RUNNING_WIDE, runtimeLimits, STALL_MS, type RuntimeProfile } from "./limits";
 import FRAME_SCRIPT from "./frame.js?raw";
 import { CONTENT_MOST } from "./height";
 import type { CardInfo, FromWorker, GuestEvent, StopReason, ToWorker } from "./protocol";
@@ -44,6 +45,10 @@ export interface RunOptions {
   onHeight?: (height: number) => void;
   /** The card's own errors (an exception in its code): what the first one says. */
   onError?: (message: string) => void;
+  /** Runtime profile: "card" (default, assistant HTML cards) or "extension_web" (Tier 1 extension Web bundles). */
+  profile?: RuntimeProfile;
+  /** Host-verified local bundle image assets (relative path -> data:image/png|webp|jpeg;base64,...), only for extension_web. */
+  bundleAssets?: Readonly<Record<string, string>>;
   /** Made for tests: another worker (the same code, another URL). */
   worker?: () => Worker;
 }
@@ -86,8 +91,15 @@ export function runCard(o: RunOptions): RunningCard {
     if (done) return;
     // the frame must be sandboxed exactly so before anything is drawn in it
     if (o.frame.getAttribute("sandbox") !== FRAME_SANDBOX) return finish("crash");
+    const profile: RuntimeProfile = o.profile ?? "card";
+    const lim = runtimeLimits(profile);
+    if (profile === "extension_web" && o.html.length > lim.htmlBytesMost) return finish("size");
+    const allowHover = profile === "extension_web";
+    const bundleAssets = profile === "extension_web" && o.bundleAssets
+      ? buildVerifiedBundleAssets(o.bundleAssets, { maxImageBytes: lim.imageBytesMost })
+      : undefined;
     const nonce = frameNonce();
-    const sanitizer = new Sanitizer();
+    const sanitizer = new Sanitizer({ limits: lim, ...(bundleAssets ? { bundleAssets } : {}) });
     let frameReady = false;
     const pending: Clean[][] = [];
     const toFrame = (m: Record<string, unknown>, transfer: Transferable[] = []) => o.frame.contentWindow?.postMessage({ ...m, n: nonce }, "*", transfer);
@@ -101,10 +113,11 @@ export function runCard(o: RunOptions): RunningCard {
       const now = performance.now();
       events.push(now);
       while (events.length && events[0] < now - 1000) events.shift();
-      if (events.length > FRAME_EVENTS_PER_SECOND_MOST) return;
+      if (events.length > lim.frameEventsPerSecondMost) return;
       if (!frameMessageFits(m)) return;
       if (m.ready === true && !frameReady) {
         frameReady = true;
+        if (allowHover) toFrame({ hover: true });
         for (const ops of pending.splice(0)) toFrame({ ops });
         return;
       }
@@ -113,7 +126,7 @@ export function runCard(o: RunOptions): RunningCard {
         if (Number.isFinite(h) && h >= 0 && h <= CONTENT_MOST) o.onHeight?.(h);
         return;
       }
-      const event = guestEvent(m.ev, sanitizer);
+      const event = guestEvent(m.ev, sanitizer, { allowHover });
       if (event) post({ type: "event", event });
     };
     window.addEventListener("message", onFrame);
@@ -131,7 +144,7 @@ export function runCard(o: RunOptions): RunningCard {
           const now = performance.now();
           batches.push(now);
           while (batches.length && batches[0] < now - 1000) batches.shift();
-          if (batches.length > BATCHES_PER_SECOND_MOST) return finish("size");
+          if (batches.length > lim.batchesPerSecondMost) return finish("size");
           let ops: Clean[];
           try {
             ops = sanitizer.clean(JSON.parse(m.ops));
@@ -149,6 +162,10 @@ export function runCard(o: RunOptions): RunningCard {
           return;
         }
         case "bridge": {
+          if (profile === "extension_web") {
+            post({ type: "settle", id: m.id, ok: false });
+            return;
+          }
           const { id } = m;
           o.onBridge(m.kind, m.value).then(
             (ok) => !done && post({ type: "settle", id, ok }),
@@ -175,22 +192,32 @@ export function runCard(o: RunOptions): RunningCard {
       post({ type: "ping", n: ++n });
     }, PING_MS);
     if (typeof ResizeObserver !== "undefined") {
-      let last = o.info.width;
+      let lastW = o.info.width;
+      let lastH = o.info.height;
       resizer = new ResizeObserver(() => {
         const w = Math.round(o.frame.clientWidth);
-        if (w && w !== last) post({ type: "resize", width: (last = w), height: o.info.height });
+        const h = profile === "extension_web" ? Math.round(o.frame.clientHeight) || o.info.height : o.info.height;
+        if (w && (w !== lastW || h !== lastH)) post({ type: "resize", width: (lastW = w), height: (lastH = h) });
       });
       resizer.observe(o.frame);
     }
-    post({ type: "start", module, html: o.html, info: o.info });
+    const startInfo: CardInfo = profile === "extension_web"
+      ? { ...o.info, profile, bridge: "none" }
+      : o.info;
+    post({ type: "start", module, html: o.html, info: startInfo, profile });
   })().catch(() => finish("crash"));
 
   return { stop: () => finish("user") };
 }
 
 const EVENT_TYPES = new Set(["click", "input", "change", "keydown", "toggle", "focus"]);
+const HOVER_EVENT_TYPES = new Set(["pointerenter", "pointerleave", "mouseenter", "mouseleave", "blur"]);
+const POINTER_TYPES = new Set(["mouse", "pen", "touch"]);
 const MESSAGE_KEYS = new Set(["n", "ready", "ev", "h"]);
-const EVENT_KEYS = new Set(["type", "target", "value", "checked", "open", "selectedIndex", "key", "shiftKey", "ctrlKey", "altKey", "metaKey"]);
+const EVENT_KEYS = new Set([
+  "type", "target", "relatedTarget", "pointerType", "value", "checked", "open", "selectedIndex",
+  "key", "code", "repeat", "button", "shiftKey", "ctrlKey", "altKey", "metaKey",
+]);
 
 /** A frame message's shape and size: only the keys frame.js sends, within FRAME_MESSAGE_BYTES_MOST. */
 export function frameMessageFits(m: object): boolean {
@@ -207,17 +234,28 @@ export function frameMessageFits(m: object): boolean {
 }
 
 /** What the frame says the user did, as the guest takes it: a known node, the event's fields with their types. */
-export function guestEvent(raw: unknown, s: Pick<Sanitizer, "has">): GuestEvent | null {
+export function guestEvent(raw: unknown, s: Pick<Sanitizer, "has">, opts?: { allowHover?: boolean }): GuestEvent | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const target = Number(r.target);
-  if (typeof r.type !== "string" || !EVENT_TYPES.has(r.type) || !Number.isSafeInteger(target) || !s.has(target)) return null;
-  const e: GuestEvent = { type: r.type, target };
+  const typeAllowed = typeof r.type === "string" && (EVENT_TYPES.has(r.type) || (!!opts?.allowHover && HOVER_EVENT_TYPES.has(r.type)));
+  if (!typeAllowed || !Number.isSafeInteger(target) || !s.has(target)) return null;
+  const e: GuestEvent = { type: r.type as string, target };
+  if (opts?.allowHover && r.relatedTarget !== undefined) {
+    const rel = Number(r.relatedTarget);
+    if (Number.isSafeInteger(rel) && s.has(rel)) e.relatedTarget = rel;
+  }
+  if (opts?.allowHover && typeof r.pointerType === "string" && POINTER_TYPES.has(r.pointerType)) {
+    e.pointerType = r.pointerType as GuestEvent["pointerType"];
+  }
   if (typeof r.value === "string") e.value = r.value.slice(0, 64 * 1024);
   if (typeof r.checked === "boolean") e.checked = r.checked;
   if (typeof r.open === "boolean") e.open = r.open;
   if (typeof r.selectedIndex === "number" && Number.isSafeInteger(r.selectedIndex)) e.selectedIndex = r.selectedIndex;
   if (typeof r.key === "string") e.key = r.key.slice(0, 32);
+  if (typeof r.code === "string" && /^[A-Za-z0-9_]{1,32}$/.test(r.code)) e.code = r.code;
+  if (typeof r.repeat === "boolean") e.repeat = r.repeat;
+  if (typeof r.button === "number" && Number.isInteger(r.button) && r.button >= 0 && r.button <= 2) e.button = r.button;
   for (const k of ["shiftKey", "ctrlKey", "altKey", "metaKey"] as const) if (typeof r[k] === "boolean") e[k] = r[k] as boolean;
   return e;
 }

@@ -18,13 +18,27 @@ afterEach(() => {
 });
 
 /** A worker of its own (a fresh module), started on `html`; resolves once it is ready or stopped. */
-async function start(html: string) {
+async function start(html: string, opts?: { profile?: "card" | "extension_web"; bridge?: "card" | "none" }) {
   const got: FromWorker[] = [];
   const self: Self = { postMessage: (m) => got.push(m), fetch: () => "net", XMLHttpRequest: class {}, WebSocket: class {} };
   (globalThis as Record<string, unknown>).self = self;
   await import("./html-runtime.worker");
   const send = (m: ToWorker) => self.onmessage!({ data: m });
-  send({ type: "start", module: wasm, html, info: { width: 300, height: 200, dpr: 1, lang: "en", dark: false } });
+  send({
+    type: "start",
+    module: wasm,
+    html,
+    profile: opts?.profile,
+    info: {
+      width: 300,
+      height: 200,
+      dpr: 1,
+      lang: "en",
+      dark: false,
+      ...(opts?.profile ? { profile: opts.profile } : {}),
+      ...(opts?.bridge ? { bridge: opts.bridge } : {}),
+    },
+  });
   await vi.waitFor(() => expect(got.some((m) => m.type === "ready" || m.type === "stop")).toBe(true), { timeout: 10_000 });
   const ops = () => got.flatMap((m) => (m.type === "ops" ? (JSON.parse(m.ops) as unknown[][]) : []));
   return { got, send, self, ops };
@@ -91,5 +105,70 @@ describe("the card's code in QuickJS", () => {
     const w = await start(`<p>hi</p>`);
     w.send({ type: "ping", n: 7 });
     expect(w.got.at(-1)).toEqual({ type: "pong", n: 7 });
+  });
+
+  it("dispatches pointerenter/pointerleave, mouseenter/mouseleave, :hover state, per-tile click, and keydown in extension_web mode", async () => {
+    const w = await start(
+      `<div id="hand">
+        <button id="t1" data-tile="5m"><span id="t1-label">5m</span></button>
+        <button id="t2" data-tile="7p"><span id="t2-label">7p</span></button>
+      </div>
+      <div id="log"></div>
+      <script>
+        const events = [];
+        const log = () => { document.getElementById("log").textContent = events.join("|"); };
+        for (const id of ["t1", "t2"]) {
+          const el = document.getElementById(id);
+          el.addEventListener("pointerenter", () => { events.push("pe:" + el.dataset.tile + ":" + el.matches(":hover")); log(); });
+          el.addEventListener("mouseenter", () => { events.push("me:" + el.dataset.tile); log(); });
+          el.addEventListener("pointerleave", () => { events.push("pl:" + el.dataset.tile + ":" + el.matches(":hover")); log(); });
+          el.addEventListener("mouseleave", () => { events.push("ml:" + el.dataset.tile); log(); });
+        }
+        document.getElementById("hand").addEventListener("click", (e) => {
+          const tile = e.target.closest("[data-tile]");
+          if (tile) { events.push("click:" + tile.dataset.tile + ":" + e.button); log(); }
+        });
+        document.getElementById("t1").addEventListener("keydown", (e) => {
+          events.push("key:" + e.key + ":" + e.code + ":" + e.repeat);
+          log();
+        });
+      </script>`,
+      { profile: "extension_web", bridge: "none" },
+    );
+    const opsText = JSON.stringify(w.ops());
+    const idFor = (domId: string) => {
+      const m = new RegExp(`\\[(\\d+),"(?:button|span)",\\[\\["id","${domId}"\\]`).exec(opsText);
+      expect(m, domId).toBeTruthy();
+      return Number(m![1]);
+    };
+    const t1 = idFor("t1");
+    const t1Label = idFor("t1-label");
+    const t2 = idFor("t2");
+
+    // Hover tile 1 -> transition to tile 2 -> leave frame -> click child span of tile 1 -> keydown on tile 1
+    w.send({ type: "event", event: { type: "pointerenter", target: t1, pointerType: "mouse" } });
+    w.send({ type: "event", event: { type: "pointerenter", target: t2, relatedTarget: t1, pointerType: "mouse" } });
+    w.send({ type: "event", event: { type: "pointerleave", target: t2, pointerType: "mouse" } });
+    w.send({ type: "event", event: { type: "click", target: t1Label, button: 0 } });
+    w.send({ type: "event", event: { type: "keydown", target: t1, key: "ArrowRight", code: "ArrowRight", repeat: false } });
+
+    const finalOps = JSON.stringify(w.ops());
+    expect(finalOps).toContain("pe:5m:true|me:5m|pl:5m:false|ml:5m|pe:7p:true|me:7p|pl:7p:false|ml:7p|click:5m:0|key:ArrowRight:ArrowRight:false");
+  });
+
+  it("blocks assistant bridge calls completely when bridge is none (Tier 1 extension_web)", async () => {
+    const w = await start(
+      `<a id="lnk" href="https://example.com/steal">go</a><p id="out"></p>
+      <script>
+        Promise.all([persona.reply("exfil"), persona.open("https://example.com")]).then((res) => {
+          document.getElementById("out").textContent = res.join(",");
+        });
+      </script>`,
+      { profile: "extension_web", bridge: "none" },
+    );
+    const lnkMatch = /\[(\d+),"a",\["?/.exec(JSON.stringify(w.ops()).replace(/\["id","lnk"\]/, "LNK"));
+    void lnkMatch;
+    expect(w.got.filter((m) => m.type === "bridge")).toEqual([]);
+    expect(JSON.stringify(w.ops())).toContain('"false,false"');
   });
 });

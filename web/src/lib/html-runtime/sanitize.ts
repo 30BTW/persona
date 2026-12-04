@@ -4,7 +4,8 @@
 // url() in CSS but a reference inside the card. The frame draws them with createElement / setAttribute / textContent
 // (never innerHTML). The frame's own CSP (default-src 'none') and its sandbox are the next layer; this one must hold
 // without them.
-import { CANVAS_AREA_MOST, CANVAS_SIDE_MOST, CSS_BYTES_MOST, IMAGE_BYTES_MOST, NODES_MOST, OPS_PER_BATCH_MOST, TEXT_BYTES_MOST } from "./limits";
+import { normalizeBundleAssetPath } from "./bundle-assets";
+import { CANVAS_AREA_MOST, CANVAS_SIDE_MOST, IMAGE_BYTES_MOST, LIMITS_CARD, type SanitizerLimits } from "./limits";
 import { BODY_ID, HEAD_ID, HTML_ID, type Op } from "./protocol";
 
 
@@ -31,10 +32,12 @@ const SVG_TAGS = new Set([
 const INPUT_TYPES = new Set(["text", "number", "range", "checkbox", "radio", "date", "time", "datetime-local", "month", "week", "color", "search", "email", "tel", "url", "button", "submit", "reset"]);
 
 /** Attributes any HTML element may carry; per-element ones below. */
-const HTML_ATTRS = new Set(["id", "class", "style", "title", "lang", "dir", "role", "tabindex", "hidden", "translate", "draggable", "spellcheck"]);
+const HTML_ATTRS = new Set(["id", "class", "style", "title", "lang", "dir", "role", "tabindex", "hidden", "translate", "draggable", "spellcheck", "popover"]);
+const POPOVER_VALUES = new Set(["", "auto", "manual"]);
+const POPOVER_ACTIONS = new Set(["toggle", "show", "hide"]);
 const ELEMENT_ATTRS: Record<string, Set<string>> = {
-  input: new Set(["type", "value", "checked", "disabled", "readonly", "placeholder", "min", "max", "step", "name", "maxlength", "minlength", "size", "required", "list"]),
-  button: new Set(["type", "disabled", "name", "value"]),
+  input: new Set(["type", "value", "checked", "disabled", "readonly", "placeholder", "min", "max", "step", "name", "maxlength", "minlength", "size", "required", "list", "popovertarget", "popovertargetaction"]),
+  button: new Set(["type", "disabled", "name", "value", "popovertarget", "popovertargetaction"]),
   select: new Set(["disabled", "multiple", "name", "size", "required"]),
   option: new Set(["value", "selected", "disabled", "label"]),
   optgroup: new Set(["label", "disabled"]),
@@ -92,12 +95,17 @@ const INLINE_IMAGE = /^data:image\/(?:png|gif|jpeg|webp);base64,[a-z0-9+/=\s]+$/
 /** url(#id) and nothing else: a reference inside the card, which loads nothing. */
 const LOCAL_URL = /url\(\s*(['"]?)#[\w-]+\1\s*\)/gi;
 
+export interface DrawnAttrOptions {
+  imageBytesMost?: number;
+  bundleAssets?: ReadonlyMap<string, string>;
+}
+
 /**
  * The value an attribute is drawn with, or null to leave it off. Event handlers (on…) never reach the page: the card's
  * runtime runs them. A link's href stays with the card's runtime too (a press asks to open it, through persona.open).
  */
-export function drawnAttr(tag: string, ns: string, name: string, value: string): string | null {
-  if (value.length > 64 * 1024) return null;
+export function drawnAttr(tag: string, ns: string, name: string, value: string, opts?: DrawnAttrOptions): string | null {
+  if (value.length > 64 * 1024 && !(ns !== "svg" && tag === "img" && name.toLowerCase() === "src")) return null;
   if (ns === "svg") {
     if (!SVG_ATTRS.has(name)) return isAria(name) || isData(name) ? value : null;
     if (name === "style") return safeCss(value, true);
@@ -111,7 +119,27 @@ export function drawnAttr(tag: string, ns: string, name: string, value: string):
   if (n.startsWith("on") || n === "href" || n === "srcset" || n === "action" || n === "formaction" || n === "poster" || n === "background") return null;
   if (!(HTML_ATTRS.has(n) || isAria(n) || isData(n) || ELEMENT_ATTRS[tag]?.has(n))) return null;
   if (n === "style") return safeCss(value, true);
-  if (n === "src") return tag === "img" && value.length <= IMAGE_BYTES_MOST && INLINE_IMAGE.test(value) ? value : null;
+  if (n === "popover") {
+    const v = value.trim().toLowerCase();
+    return POPOVER_VALUES.has(v) ? v : null;
+  }
+  if (n === "popovertargetaction") {
+    const v = value.trim().toLowerCase();
+    return POPOVER_ACTIONS.has(v) ? v : null;
+  }
+  if (n === "src") {
+    if (tag !== "img") return null;
+    const maxImg = opts?.imageBytesMost ?? IMAGE_BYTES_MOST;
+    if (value.length <= maxImg && INLINE_IMAGE.test(value)) return value;
+    if (opts?.bundleAssets) {
+      const rel = normalizeBundleAssetPath(value);
+      if (rel) {
+        const mapped = opts.bundleAssets.get(rel);
+        if (mapped && mapped.length <= maxImg) return mapped;
+      }
+    }
+    return null;
+  }
   if (n === "type" && tag === "input") return INPUT_TYPES.has(value.toLowerCase()) ? value.toLowerCase() : null;
   if ((n === "width" || n === "height") && tag === "canvas") return canvasSide(value);
   if ((n === "width" || n === "height") && !NUMBER.test(value)) return null;
@@ -186,6 +214,11 @@ export type Clean = unknown[];
 
 type Known = { tag: string; ns: string; parent: number; kids: Set<number>; text?: string };
 
+export interface SanitizerOptions {
+  limits?: Partial<SanitizerLimits>;
+  bundleAssets?: ReadonlyMap<string, string>;
+}
+
 /**
  * Checks the guest's operations and turns them into what the frame may draw. It keeps its own record of the card's
  * nodes (ids, tags, parents): a node it didn't let through (a script, an iframe…) is unknown, and so is everything
@@ -199,8 +232,12 @@ export class Sanitizer {
   private nodeCount = 0;
   private textBytes = 0;
   private cssBytes = new Map<number, number>();
+  private limits: SanitizerLimits;
+  private attrOpts: DrawnAttrOptions;
 
-  constructor() {
+  constructor(opts?: SanitizerOptions) {
+    this.limits = { ...LIMITS_CARD, ...(opts?.limits ?? {}) };
+    this.attrOpts = { imageBytesMost: this.limits.imageBytesMost, ...(opts?.bundleAssets ? { bundleAssets: opts.bundleAssets } : {}) };
     for (const [id, tag, parent] of [[HTML_ID, "html", 0], [HEAD_ID, "head", HTML_ID], [BODY_ID, "body", HTML_ID]] as const) this.nodes.set(id, { tag, ns: "", parent, kids: new Set() });
   }
 
@@ -221,7 +258,7 @@ export class Sanitizer {
 
   clean(ops: unknown): Clean[] {
     if (!Array.isArray(ops)) throw new LimitError("ops: not a list");
-    if (ops.length > OPS_PER_BATCH_MOST) throw new LimitError("ops");
+    if (ops.length > this.limits.opsPerBatchMost) throw new LimitError("ops");
     const out: Clean[] = [];
     for (const op of ops) if (Array.isArray(op)) this.one(op as Op, out);
     return out;
@@ -295,7 +332,7 @@ export class Sanitizer {
 
   private attr(r: Known, id: number, name: string, value: string): string | null {
     const attrName = r.ns === "svg" ? name : name.toLowerCase();
-    const v = drawnAttr(r.tag, r.ns, attrName, value);
+    const v = drawnAttr(r.tag, r.ns, attrName, value, this.attrOpts);
     if (v !== null && attrName === "style") this.countCss(-id, v.length);
     return v;
   }
@@ -393,17 +430,17 @@ export class Sanitizer {
   }
 
   private countNode() {
-    if (++this.nodeCount > NODES_MOST) throw new LimitError("nodes");
+    if (++this.nodeCount > this.limits.nodesMost) throw new LimitError("nodes");
   }
 
   private countText(before: string, after: string) {
     this.textBytes += after.length - before.length;
-    if (this.textBytes > TEXT_BYTES_MOST) throw new LimitError("text");
+    if (this.textBytes > this.limits.textBytesMost) throw new LimitError("text");
   }
 
   private countCss(key: number, bytes: number) {
     this.cssBytes.set(key, bytes);
-    if (this.counts.css > CSS_BYTES_MOST) throw new LimitError("css");
+    if (this.counts.css > this.limits.cssBytesMost) throw new LimitError("css");
   }
 }
 
