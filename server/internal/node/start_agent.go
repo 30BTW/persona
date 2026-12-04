@@ -194,7 +194,7 @@ func (n *Node) startOtherAgent(ctx context.Context, launch host.Launcher, cwd, l
 			reclaim := n.canReclaimTimedOutStartPane(cleanupCtx, pane, kind, resume, existing)
 			cancel()
 			if reclaim {
-				n.closeNewTab(ctx, launch, created, ws)
+				n.closeFailedStartTab(ctx, launch, created, ws, resume)
 			}
 			return nil, fmt.Errorf("wait for %s session: %w\n%s", kind, ctx.Err(), lastLines(shown, 12))
 		case <-ticker.C:

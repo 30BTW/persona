@@ -260,7 +260,7 @@ func (n *Node) typeStartMode(ctx context.Context, launch host.Launcher, created 
 	if err := launch.Run(ctx, created.Pane, t.line); err != nil {
 		t.done()
 		if closeOnError {
-			n.closeNewTab(ctx, launch, created, ws)
+			n.closeFailedStartTab(ctx, launch, created, ws, anchor)
 			return nil, startRunError(err)
 		}
 		return t, startRunError(err)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
@@ -18,6 +19,7 @@ type backendLaunch struct {
 	executor     *workspaceExecutor
 	use          string
 	taskDispatch bool
+	pinned       bool
 }
 
 func backendLaunchFrom(ctx context.Context) *backendLaunch {
@@ -37,7 +39,24 @@ func (b *backendLaunch) beforeDispatch(expectedID string) error {
 		return nil // A resume keeps the original session and use.
 	}
 	b.executor.journal.Launch = &taskworkspace.Launch{UseID: b.use, ExpectedSessionID: expectedID, TaskDispatch: b.taskDispatch}
-	return b.executor.save()
+	if err := b.executor.save(); err != nil {
+		b.executor.journal.Launch = nil
+		return err
+	}
+	return nil
+}
+
+// clearConfirmedClosedLaunch releases a fresh launch receipt once its newly
+// created tab has been positively closed and no live session remains. A pinned
+// resume or send never clears the committed launch receipt.
+func (b *backendLaunch) clearConfirmedClosedLaunch(id string) error {
+	if b == nil || b.pinned || b.executor.journal.Launch == nil {
+		return nil
+	}
+	if id == "" {
+		id = b.executor.journal.Launch.ExpectedSessionID
+	}
+	return b.executor.rejectLaunch(id, true)
 }
 
 func (e *workspaceExecutor) startSession(ctx context.Context, req taskworkspace.Request, params json.RawMessage) (any, error) {
@@ -46,7 +65,11 @@ func (e *workspaceExecutor) startSession(ctx context.Context, req taskworkspace.
 		p := taskworkspace.Failure(code, "start", j.OperationID, "", j.Plan.RootPath)
 		for _, cause := range causes {
 			if cause != nil {
-				p = p.WithReason(cause)
+				if re, ok := errors.AsType[*rpc.Error](cause); ok && re.Code != "" && !strings.HasPrefix(re.Message, re.Code+":") {
+					p.Reason = re.Code + ": " + re.Message
+				} else {
+					p = p.WithReason(cause)
+				}
 				break
 			}
 		}
@@ -161,14 +184,23 @@ func (e *workspaceExecutor) recordLaunchSession(id string) error {
 	return e.save()
 }
 
-// A verified close makes the use retryable. Keep the session index so an
-// independent resume cannot bypass the receipt and reopen the rejected start.
+// A verified close makes the use retryable. When a session ID exists, keep it
+// in the session index so an independent resume cannot bypass the receipt and
+// reopen the rejected start. Never write an empty ID into the session index.
 func (e *workspaceExecutor) rejectLaunch(id string, closed bool) error {
 	if !closed {
+		if id == "" {
+			return nil
+		}
 		return e.recordLaunchSession(id)
 	}
-	if err := e.rememberLaunch(id); err != nil {
-		return err
+	if id != "" {
+		if err := e.rememberLaunch(id); err != nil {
+			return err
+		}
+	}
+	if e.journal.Launch == nil {
+		return nil
 	}
 	previous := e.journal.Launch
 	e.journal.Launch = nil

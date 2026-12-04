@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 func testCodexControlSocket(t *testing.T) (home, socket string) {
@@ -848,4 +850,242 @@ func TestCodexStartParamsDefaultPlaceholder(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCodexPreparedBackendLaunchFailureRecoveryAndFailClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix control socket fixture")
+	}
+	setup := func(t *testing.T, wsID string) (*Node, *fakeHerdr, *remoteFixture, taskworkspace.Request, string) {
+		t.Helper()
+		n, f, _, _ := codexStartHerdr(t, 0)
+		home, err := os.MkdirTemp("/tmp", "cxb-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(home) })
+		home = resolved(t, home)
+		n.home, n.dir = home, filepath.Join(home, ".persona")
+		n.shellSettled, n.readyPoll = true, time.Millisecond
+		t.Setenv("HOME", home)
+		t.Setenv("ZDOTDIR", home)
+		t.Setenv("CODEX_HOME", n.codexHome())
+		codexOnPath(t, home)
+		n.codices = newCodexRegistry()
+		n.configureCodex(proto.CodexConfig{})
+		writeFile(t, filepath.Join(n.codexHome(), "config.toml"), "model_reasoning_effort = \"low\"\n")
+		socket := filepath.Join(mkdir(t, filepath.Join(n.codexHome(), "app-server-control")), "app-server-control.sock")
+		listener := listenCodexControlSocket(t, socket)
+		rolloutPath := filepath.Join(n.codexHome(), "rollout-backend.jsonl")
+		rf := &remoteFixture{home: n.codexHome(), threadModel: "example", threadEffort: "low"}
+		rf.response = func(method string, p map[string]any) (any, bool) {
+			if method == "thread/read" && p["includeTurns"] == true {
+				_ = os.WriteFile(rolloutPath, []byte("{\"type\":\"session_meta\"}\n"), 0o600)
+				return &codexError{Code: -32601, Message: "list_turns is not supported yet"}, true
+			}
+			if method != "thread/start" {
+				return nil, false
+			}
+			rf.mu.Lock()
+			rf.threads = []string{remoteRaw}
+			rf.threadEffort = "high"
+			rf.mu.Unlock()
+			reply := map[string]any{
+				"thread":          map[string]any{"id": remoteRaw, "path": rolloutPath, "historyMode": "paginated"},
+				"reasoningEffort": "high",
+				"model":           "example",
+			}
+			if roots, ok := p["runtimeWorkspaceRoots"]; ok {
+				reply["sandbox"] = map[string]any{"type": "workspaceWrite", "writableRoots": roots}
+			}
+			return reply, true
+		}
+		server := &http.Server{Handler: http.HandlerFunc(rf.serve)}
+		go server.Serve(listener)
+		t.Cleanup(func() { server.Close() })
+		endpoint := "unix://" + filepath.Join(canonicalCodexHome(n.codexHome(), n.home), "app-server-control", "app-server-control.sock")
+		connectFixtureEndpoint(t, n, n.codexHome(), "local", endpoint)
+		withCodexLaunchers(t, map[string][]string{"codex": {"codex"}})
+
+		source := localWorkspaceSource(t, n, workspaceRemote(t, "trunk"), "")
+		plan := localWorkspacePlan(t, n, source, "")
+		req := taskworkspace.Request{
+			WorkspaceID:  wsID,
+			OperationID:  "op_" + wsID,
+			UseID:        "launch_" + wsID,
+			Plan:         plan,
+			TaskDispatch: true,
+		}
+		if ready := workspaceCall(t, n, "prepare", req); ready.State != "ready" {
+			t.Fatalf("prepare: %s %v", ready.State, ready.Error)
+		}
+		if acq := workspaceCall(t, n, "acquire", req); acq.Error != nil {
+			t.Fatalf("acquire: %v", acq.Error)
+		}
+		return n, f, rf, req, req.Plan.RootPath
+	}
+
+	t.Run("confirmed close records expected ID, discards thread, clears lock, and allows immediate retry", func(t *testing.T) {
+		n, f, rf, req, root := setup(t, "ws_cx_prep_ok")
+		receiptPath := filepath.Join(n.dir, "task-workspaces", taskworkspace.Hash(req.WorkspaceID), "receipt.json")
+		var observedExpectedID string
+		attempt := 0
+		f.reply("workspace.create", map[string]any{
+			"workspace": map[string]any{"workspace_id": "w-prep", "label": "Prep"},
+			"tab":       map[string]any{"tab_id": "w-prep:t1"},
+			"root_pane": map[string]any{"pane_id": "w-prep:p1"},
+		})
+		f.after(func(c herdrCall) {
+			if c.Method != "pane.send_input" || !strings.Contains(str(c.Params["text"]), "codex-start") {
+				return
+			}
+			attempt++
+			if attempt == 1 {
+				if raw, err := os.ReadFile(receiptPath); err == nil {
+					var journal workspaceJournal
+					if json.Unmarshal(raw, &journal) == nil && journal.Launch != nil {
+						observedExpectedID = journal.Launch.ExpectedSessionID
+					}
+				}
+				f.setScreen(str(c.Params["pane_id"]), "Error: Failed to resume session from rollout.jsonl: no rollout found\n$ ")
+				return
+			}
+			f.setScreen(str(c.Params["pane_id"]), cxReady)
+		})
+
+		_, err := request(t, n, devicewire.MethodStartBackendSession, map[string]any{
+			"backend_workspace": req,
+			"cwd":               root,
+			"launcher":          "codex",
+			"effort":            "high",
+			"model":             "example",
+			"prompt":            "fix the bug",
+			"task_id":           "todo_cx_prep_ok",
+			"workspace_label":   "Codex prep ok",
+		})
+		if err == nil || !strings.Contains(err.Error(), "Failed to resume session") {
+			t.Fatalf("want resume failure, got %v", err)
+		}
+		if observedExpectedID != remoteRaw {
+			t.Fatalf("beforeDispatch recorded ExpectedSessionID = %q, want %q", observedExpectedID, remoteRaw)
+		}
+		if rf.count("thread/unsubscribe") != 1 || rf.count("thread/archive") != 1 {
+			t.Fatalf("prepared thread was not discarded: unsub=%d archive=%d", rf.count("thread/unsubscribe"), rf.count("thread/archive"))
+		}
+		if insp := workspaceCall(t, n, "inspect", req); insp.Launch != nil {
+			t.Fatalf("confirmed close left Launch receipt behind: %+v", insp.Launch)
+		}
+		if _, lock, pinErr := n.pinBackendSession(t.Context(), remoteRaw, root, true); pinErr == nil {
+			if lock != nil {
+				lock.Close()
+			}
+			t.Fatal("discarded prepared thread was not recorded in session index")
+		}
+
+		// Immediate same-use retry succeeds without task_workspace_operation_unknown.
+		f.reply("workspace.create", map[string]any{
+			"workspace": map[string]any{"workspace_id": "w-prep-2", "label": "Prep 2"},
+			"tab":       map[string]any{"tab_id": "w-prep-2:t1"},
+			"root_pane": map[string]any{"pane_id": "w-prep-2:p1"},
+		})
+		f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", remoteRaw, proto.StatusDone, "w-prep-2:p1", "w-prep-2:t1", "w-prep-2", root, "")}, nil))
+		retried, err := request(t, n, devicewire.MethodStartBackendSession, map[string]any{
+			"backend_workspace": req,
+			"cwd":               root,
+			"launcher":          "codex",
+			"effort":            "high",
+			"model":             "example",
+			"prompt":            "fix the bug",
+			"task_id":           "todo_cx_prep_ok",
+			"workspace_label":   "Codex prep ok",
+		})
+		if err != nil {
+			t.Fatalf("immediate retry failed: %v", err)
+		}
+		sess, ok := retried["session"].(map[string]any)
+		if !ok || sess["session_id"] != remoteRaw {
+			t.Fatalf("unexpected retry result: %v", retried)
+		}
+	})
+
+	t.Run("failed close keeps expected ID and fails closed with operation_unknown", func(t *testing.T) {
+		n, f, _, req, root := setup(t, "ws_cx_prep_fc")
+		f.reply("workspace.create", map[string]any{
+			"workspace": map[string]any{"workspace_id": "w-prep-fc", "label": "Prep FC"},
+			"tab":       map[string]any{"tab_id": "w-prep-fc:t1"},
+			"root_pane": map[string]any{"pane_id": "w-prep-fc:p1"},
+		})
+		f.reply("tab.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
+		f.after(func(c herdrCall) {
+			if c.Method == "pane.send_input" && strings.Contains(str(c.Params["text"]), "codex-start") {
+				f.setScreen(str(c.Params["pane_id"]), "Error: Failed to resume session from rollout.jsonl: no rollout found\n$ ")
+			}
+		})
+
+		first, err := request(t, n, devicewire.MethodStartBackendSession, map[string]any{
+			"backend_workspace": req,
+			"cwd":               root,
+			"launcher":          "codex",
+			"effort":            "high",
+			"model":             "example",
+			"prompt":            "fix the bug",
+			"task_id":           "todo_cx_prep_fc",
+			"workspace_label":   "Codex prep fc",
+		})
+		if err != nil {
+			t.Fatalf("unexpected rpc err: %v", err)
+		}
+		if errObj, _ := first["error"].(map[string]any); errObj["code"] != "operation_unknown" {
+			t.Fatalf("want operation_unknown on failed close, got %v", first)
+		}
+		insp := workspaceCall(t, n, "inspect", req)
+		if insp.Launch == nil || insp.Launch.ExpectedSessionID != remoteRaw {
+			t.Fatalf("failed close lost ExpectedSessionID receipt: %+v", insp.Launch)
+		}
+		second, err := request(t, n, devicewire.MethodStartBackendSession, map[string]any{
+			"backend_workspace": req,
+			"cwd":               root,
+			"launcher":          "codex",
+			"effort":            "high",
+			"model":             "example",
+			"prompt":            "fix the bug",
+			"task_id":           "todo_cx_prep_fc",
+			"workspace_label":   "Codex prep fc",
+		})
+		if err != nil {
+			t.Fatalf("unexpected retry rpc err: %v", err)
+		}
+		if errObj, _ := second["error"].(map[string]any); errObj["code"] != "operation_unknown" {
+			t.Fatalf("retry after failed close did not fail closed: %v", second)
+		}
+	})
+
+	t.Run("adopted pane never closes or clears launch receipt", func(t *testing.T) {
+		n, f, _, req, root := setup(t, "ws_cx_adopted")
+		e, lock, err := n.lockBackendReceipt(req.WorkspaceID, "start", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+
+		adopted := &host.Created{SpaceID: "w1", SlotID: "w1:t2", Pane: host.PaneRef{Kind: host.Herdr, ID: "w1:p2"}}
+		b := &backendLaunch{executor: e, use: req.UseID, taskDispatch: true}
+		ctx := context.WithValue(withAdoptedPane(t.Context(), adopted, []string{"/bin/zsh"}), backendLaunchKey{}, b)
+		f.after(func(c herdrCall) {
+			if c.Method == "pane.send_input" && strings.Contains(str(c.Params["text"]), "codex-start") {
+				f.setScreen("w1:p2", "Error: Failed to resume session from rollout.jsonl: no rollout found\n$ ")
+			}
+		})
+
+		_, err = n.startCodex(ctx, n.defaultHost().(host.Launcher), root, "codex", []string{"codex"}, modelExecution{Model: "example", Effort: "high"}, "fix", "w1", "", "")
+		if err == nil {
+			t.Fatal("expected startCodex failure on adopted pane")
+		}
+		if len(f.trace("tab.close", "pane.close")) != 0 {
+			t.Fatalf("adopted pane was closed: %v", f.trace("tab.close", "pane.close"))
+		}
+		if e.journal.Launch == nil || e.journal.Launch.ExpectedSessionID != remoteRaw {
+			t.Fatalf("adopted pane cleared Launch receipt: %+v", e.journal.Launch)
+		}
+	})
 }

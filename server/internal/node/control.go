@@ -667,15 +667,36 @@ func (n *Node) startTabFailed(ctx context.Context, launch host.Launcher, created
 		whole := stalledScreen(shown)
 		return keep(refusal(proto.CodeAgentStartStalled, fmt.Sprintf("%v\n%s", err, whole), map[string]any{"screen": whole}))
 	case errors.As(err, &rejected):
-		n.closeNewTab(ctx, launch, created, ws)
+		n.closeFailedStartTab(ctx, launch, created, ws, id)
 		return refusal(proto.CodeStartLineRejected, fmt.Sprintf("%v, twice; the tab is closed\n%s", err, tail),
 			map[string]any{"line": rejected.line, "screen": tail})
 	}
-	n.closeNewTab(ctx, launch, created, ws)
+	n.closeFailedStartTab(ctx, launch, created, ws, id)
 	if rpcCode(err) != "" { // the tab's shell said why (shellmiss.go): its tail would only repeat the command
 		return err
 	}
 	return fmt.Errorf("%w\n%s", err, tail)
+}
+
+// closeFailedStartTab closes the fresh tab created for a failed start. When a
+// fresh backend workspace launch is active and the tab is positively confirmed
+// closed (never for an adopted pane or a pinned resume), it releases the
+// workspace launch receipt so the next retry does not deadlock on
+// task_workspace_operation_unknown.
+func (n *Node) closeFailedStartTab(ctx context.Context, launch host.Launcher, created *host.Created, ws, id string) bool {
+	if b := backendLaunchFrom(ctx); b != nil && !b.pinned && b.executor.journal.Launch != nil {
+		if adoptedPane(ctx) != nil {
+			return false
+		}
+		closed := n.closeRejectedBackendTab(ctx, launch, created, ws)
+		if closed {
+			if err := b.clearConfirmedClosedLaunch(id); err != nil {
+				n.logf("backend workspace launch clear failed: %v", err)
+			}
+		}
+		return closed
+	}
+	return n.closeNewTab(ctx, launch, created, ws)
 }
 
 // stalledScreen is the last screen.DialogLines rows of a stalled start's pane, the blank rows under what it drew left

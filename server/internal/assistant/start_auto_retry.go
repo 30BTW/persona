@@ -71,8 +71,13 @@ func autoRetryableStart(err error) bool {
 		errors.As(err, &reqBlocked) || isAdmissionDenied(err) || errors.Is(err, errGatewayTaskHandled) {
 		return false
 	}
-	if errors.As(err, &problem) && problem.Code != "operation_unknown" {
-		return false // the workspace's own failure: a checkout or directory problem, not a passing one
+	if errors.As(err, &problem) {
+		if problem.Code != "operation_unknown" {
+			return false // the workspace's own failure: a checkout or directory problem, not a passing one
+		}
+		if strings.TrimSpace(problem.Reason) == "" || workspaceProblemStalledReason(problem.Reason) {
+			return false // bare operation_unknown or a node-stalled start cannot heal by blind auto-retry
+		}
 	}
 	if startRefused(err) || startStalled(err) || launcherSpecificFailure(err) {
 		return false
@@ -93,6 +98,13 @@ func autoRetryableStart(err error) bool {
 		return false
 	}
 	return transientStartWords.MatchString(text)
+}
+
+func workspaceProblemStalledReason(reason string) bool {
+	r := strings.TrimSpace(reason)
+	return strings.HasPrefix(r, proto.CodeAgentStartStalled+":") ||
+		strings.HasPrefix(r, proto.CodeShellWaiting+":") ||
+		strings.HasPrefix(r, proto.CodeStartLineRejected+":")
 }
 
 // startAutoRetries is what the hub kept of a to-do's automatic start retries: how many ran, and why each was needed.

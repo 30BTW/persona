@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 // autoRetryTask plans one supervised task whose start fails with startErr until fail starts have been tried, and
@@ -99,6 +100,11 @@ func TestAutoRetryableStartSortsPassingFromDefinite(t *testing.T) {
 		{errors.New("Failed to authenticate"), false},
 		{errors.New("synthetic start failure"), false},
 		{&rpc.Error{Code: "bad_request", Message: "session.start: missing cwd"}, false},
+		{taskworkspace.Failure("operation_unknown", "start", "op1", "", "/ws"), false},
+		{taskworkspace.FailureReason("operation_unknown", "start", "op1", "", "/ws", errors.New(proto.CodeAgentStartStalled+": Codex exited\nCould not stop pane: context deadline exceeded")), false},
+		{taskworkspace.FailureReason("operation_unknown", "start", "op1", "", "/ws", errors.New("Codex exited during startup")), false},
+		{taskworkspace.FailureReason("operation_unknown", "start", "op1", "", "/ws", errors.New("context deadline exceeded")), true},
+		{taskworkspace.Failure("engine_start_failed", "start", "op1", "", "/ws"), false},
 		{nil, false},
 	} {
 		if got := autoRetryableStart(tc.err); got != tc.want {

@@ -434,3 +434,237 @@ func TestBackendWorkspaceSameUseRetryRecoversConfirmedStop(t *testing.T) {
 		t.Fatalf("confirmed stopped ExpectedSessionID did not release: %+v", r)
 	}
 }
+
+func TestBackendWorkspaceCodexStartupFailureRecoveryAndFailClosed(t *testing.T) {
+	t.Run("unprepared codex confirmed close clears launch and allows launcher switch retry", func(t *testing.T) {
+		n, f, home, runtimeHost := piHerdrNode(t)
+		home = resolved(t, home)
+		n.home, n.dir = home, filepath.Join(home, ".persona")
+		n.shellSettled, n.readyPoll = true, time.Millisecond
+		withCodexLaunchers(t, map[string][]string{"codex": {"codex"}})
+
+		source := localWorkspaceSource(t, n, workspaceRemote(t, "trunk"), "")
+		plan := localWorkspacePlan(t, n, source, "")
+		req := taskworkspace.Request{
+			WorkspaceID:  "ws_codex_unprep",
+			OperationID:  "op_codex_unprep",
+			UseID:        "launch_codex_unprep",
+			Plan:         plan,
+			TaskDispatch: true,
+		}
+		root := req.Plan.RootPath
+		if ready := workspaceCall(t, n, "prepare", req); ready.State != "ready" {
+			t.Fatalf("prepare: %s %v", ready.State, ready.Error)
+		}
+		if acq := workspaceCall(t, n, "acquire", req); acq.Error != nil {
+			t.Fatalf("acquire: %v", acq.Error)
+		}
+
+		f.reply("workspace.create", map[string]any{
+			"workspace": map[string]any{"workspace_id": "w-codex", "label": "Codex"},
+			"tab":       map[string]any{"tab_id": "w-codex:t1"},
+			"root_pane": map[string]any{"pane_id": "w-codex:p1"},
+		})
+		f.after(func(c herdrCall) {
+			if c.Method == "pane.send_input" && str(c.Params["pane_id"]) == "w-codex:p1" {
+				f.setScreen("w-codex:p1", codexStartError+" codex not found in PATH\n$ ")
+			}
+		})
+
+		_, err := request(t, n, devicewire.MethodStartBackendSession, map[string]any{
+			"backend_workspace": req,
+			"cwd":               root,
+			"launcher":          "codex",
+			"prompt":            "investigate",
+			"task_id":           "todo_codex_unprep",
+			"workspace_label":   "Codex unprepared",
+		})
+		if err == nil || !strings.Contains(err.Error(), "codex not found in PATH") {
+			t.Fatalf("want codex startup error, got %v", err)
+		}
+		if len(f.trace("tab.close")) != 1 {
+			t.Fatalf("expected failed codex tab to close once, got %v", f.trace("tab.close"))
+		}
+		if insp := workspaceCall(t, n, "inspect", req); insp.Launch != nil {
+			t.Fatalf("confirmed closed codex failure kept Launch receipt: %+v", insp.Launch)
+		}
+		emptyIndex := filepath.Join(n.dir, "task-workspaces", "sessions", taskworkspace.Hash("")+".json")
+		if _, statErr := os.Stat(emptyIndex); !os.IsNotExist(statErr) {
+			t.Fatalf("empty session ID was written to session index: %v", statErr)
+		}
+
+		// Immediate same-use retry switching launchers (e.g. codex -> agy) succeeds cleanly.
+		hello := map[string]any{
+			"runtime":   "agy",
+			"label":     "Antigravity",
+			"agent":     "agy",
+			"launchers": []map[string]any{{"name": "agy", "agent": "agy"}},
+			"caps":      map[string]any{"start": true, "backend_workspace_root": true},
+		}
+		rt := dialRuntimeAt(t, runtimeHost.path, hello)
+		t.Cleanup(func() { _ = rt.conn.Close() })
+		rt.mu.Lock()
+		rt.answer = func(method string, _ json.RawMessage) (any, error) {
+			if method == "session.start" {
+				return map[string]any{"session": map[string]any{"session_id": "agy-retry-1", "status": "working", "cwd": root}}, nil
+			}
+			return map[string]any{"ok": true}, nil
+		}
+		rt.mu.Unlock()
+
+		retried, err := request(t, n, devicewire.MethodStartBackendSession, map[string]any{
+			"backend_workspace": req,
+			"cwd":               root,
+			"launcher":          "agy",
+			"host":              "agy",
+			"prompt":            "investigate",
+			"task_id":           "todo_codex_unprep",
+			"workspace_label":   "Codex unprepared",
+		})
+		if err != nil {
+			t.Fatalf("immediate retry after confirmed close failed: %v", err)
+		}
+		sess, ok := retried["session"].(map[string]any)
+		if !ok || sess["session_id"] != "agy-retry-1" {
+			t.Fatalf("unexpected retry result: %v", retried)
+		}
+	})
+
+	t.Run("unprepared codex failed close stays fail-closed with operation_unknown", func(t *testing.T) {
+		n, f, home, _ := piHerdrNode(t)
+		home = resolved(t, home)
+		n.home, n.dir = home, filepath.Join(home, ".persona")
+		n.shellSettled, n.readyPoll = true, time.Millisecond
+		withCodexLaunchers(t, map[string][]string{"codex": {"codex"}})
+
+		source := localWorkspaceSource(t, n, workspaceRemote(t, "trunk"), "")
+		plan := localWorkspacePlan(t, n, source, "")
+		req := taskworkspace.Request{
+			WorkspaceID:  "ws_codex_failclosed",
+			OperationID:  "op_codex_failclosed",
+			UseID:        "launch_codex_failclosed",
+			Plan:         plan,
+			TaskDispatch: true,
+		}
+		root := req.Plan.RootPath
+		if ready := workspaceCall(t, n, "prepare", req); ready.State != "ready" {
+			t.Fatalf("prepare: %s %v", ready.State, ready.Error)
+		}
+		if acq := workspaceCall(t, n, "acquire", req); acq.Error != nil {
+			t.Fatalf("acquire: %v", acq.Error)
+		}
+
+		f.reply("workspace.create", map[string]any{
+			"workspace": map[string]any{"workspace_id": "w-codex-fc", "label": "Codex"},
+			"tab":       map[string]any{"tab_id": "w-codex-fc:t1"},
+			"root_pane": map[string]any{"pane_id": "w-codex-fc:p1"},
+		})
+		f.reply("tab.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
+		f.after(func(c herdrCall) {
+			if c.Method == "pane.send_input" && str(c.Params["pane_id"]) == "w-codex-fc:p1" {
+				f.setScreen("w-codex-fc:p1", codexStartError+" codex not found in PATH\n$ ")
+			}
+		})
+
+		first, err := request(t, n, devicewire.MethodStartBackendSession, map[string]any{
+			"backend_workspace": req,
+			"cwd":               root,
+			"launcher":          "codex",
+			"prompt":            "investigate",
+			"task_id":           "todo_codex_fc",
+			"workspace_label":   "Codex failclosed",
+		})
+		if err != nil {
+			t.Fatalf("unexpected rpc err: %v", err)
+		}
+		errObj, _ := first["error"].(map[string]any)
+		reason, _ := errObj["reason"].(string)
+		if errObj["code"] != "operation_unknown" || !strings.HasPrefix(reason, proto.CodeAgentStartStalled+":") || !strings.Contains(reason, "terminal unavailable") {
+			t.Fatalf("expected fail-closed operation_unknown with stalled reason, got %v", first)
+		}
+		if insp := workspaceCall(t, n, "inspect", req); insp.Launch == nil {
+			t.Fatal("failed close cleared Launch receipt")
+		}
+		second, err := request(t, n, devicewire.MethodStartBackendSession, map[string]any{
+			"backend_workspace": req,
+			"cwd":               root,
+			"launcher":          "codex",
+			"prompt":            "investigate",
+			"task_id":           "todo_codex_fc",
+			"workspace_label":   "Codex failclosed",
+		})
+		if err != nil {
+			t.Fatalf("unexpected rpc err on retry: %v", err)
+		}
+		if errObj2, _ := second["error"].(map[string]any); errObj2["code"] != "operation_unknown" {
+			t.Fatalf("retry after failed close must fail closed with operation_unknown, got %v", second)
+		}
+		if len(f.trace("workspace.create")) != 1 {
+			t.Fatalf("failed close authorized duplicate workspace creation: %v", f.trace("workspace.create"))
+		}
+	})
+
+	t.Run("rejectLaunch empty ID skips session index and pinned resume stays intact", func(t *testing.T) {
+		n, _, home, _ := piHerdrNode(t)
+		home = resolved(t, home)
+		n.home, n.dir = home, filepath.Join(home, ".persona")
+		source := localWorkspaceSource(t, n, workspaceRemote(t, "trunk"), "")
+		plan := localWorkspacePlan(t, n, source, "")
+		req := taskworkspace.Request{
+			WorkspaceID:  "ws_reject_empty",
+			OperationID:  "op_reject_empty",
+			UseID:        "launch_reject_empty",
+			Plan:         plan,
+			TaskDispatch: true,
+		}
+		if ready := workspaceCall(t, n, "prepare", req); ready.State != "ready" {
+			t.Fatalf("prepare: %s %v", ready.State, ready.Error)
+		}
+		if acq := workspaceCall(t, n, "acquire", req); acq.Error != nil {
+			t.Fatalf("acquire: %v", acq.Error)
+		}
+		e, lock, err := n.lockBackendReceipt(req.WorkspaceID, "start", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+
+		b := &backendLaunch{executor: e, use: req.UseID, taskDispatch: true}
+		if err := b.beforeDispatch(""); err != nil {
+			t.Fatal(err)
+		}
+		// Unclosed rejection with empty ID leaves Launch intact and writes no empty index.
+		if err := e.rejectLaunch("", false); err != nil {
+			t.Fatal(err)
+		}
+		if e.journal.Launch == nil {
+			t.Fatal("unclosed rejectLaunch cleared Launch")
+		}
+		// Confirmed close with empty ID clears Launch and writes no empty index.
+		if err := b.clearConfirmedClosedLaunch(""); err != nil {
+			t.Fatal(err)
+		}
+		if e.journal.Launch != nil {
+			t.Fatalf("confirmed close kept Launch: %+v", e.journal.Launch)
+		}
+		emptyIndex := filepath.Join(n.dir, "task-workspaces", "sessions", taskworkspace.Hash("")+".json")
+		if _, statErr := os.Stat(emptyIndex); !os.IsNotExist(statErr) {
+			t.Fatalf("empty session ID was indexed: %v", statErr)
+		}
+
+		// Pinned resume must never clear an existing committed Launch receipt.
+		if err := b.beforeDispatch(startID); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.recordLaunchSession(startID); err != nil {
+			t.Fatal(err)
+		}
+		pinned := &backendLaunch{executor: e, use: req.UseID, taskDispatch: true, pinned: true}
+		if err := pinned.clearConfirmedClosedLaunch(startID); err != nil {
+			t.Fatal(err)
+		}
+		if e.journal.Launch == nil || e.journal.Launch.SessionID != startID {
+			t.Fatalf("pinned resume cleared committed launch: %+v", e.journal.Launch)
+		}
+	})
+}
