@@ -131,8 +131,10 @@ func (ts Translations) MCPToolDescription(l i18n.Lang, name, own string) string 
 	return firstText(own, texts...)
 }
 
-// mcpToolConsent is what the user agrees to of each tool, sorted: its name, whether it writes, whether coding Agents
-// get it. Empty for an extension without tools, so every other digest is what it was.
+// mcpToolConsent is the consent identity of each declared tool, sorted: its name, its access (read/write) and the
+// raw agents flag as declared. It binds the manifest's declaration even when a write tool carries agents:true; the
+// effective Agent eligibility used by the consent lines and the upgrade comparison is mcpToolReachesAgents
+// (agents && access == read). Empty for an extension without tools, so every other digest is what it was.
 func mcpToolConsent(m *Manifest) []string {
 	var out []string
 	for _, t := range m.MCPTools() {
@@ -163,7 +165,19 @@ func newMCPTools(old, m *Manifest) []MCPToolItem {
 	return out
 }
 
-// newAgentMCPTools are m's tools coding Agents get that old (nil: none) did not give them.
+// mcpToolReachesAgents reports whether a declared tool is one the coding Agents on the owner's computers get in v1:
+// only a read tool with agents:true. A write tool may validly carry agents:true (the manifest accepts it and the
+// digest records the declared flag), but write tools never reach Agents (docs/extensions/extensions.md "Assistant
+// tools (`mcp_tools`, #13401)"); the assistant still receives every tool and each write use asks the owner. Consent
+// display and upgrade comparison must use this effective eligibility instead of the raw Agents flag, so a
+// write->read change that keeps agents:true is recognised as opening the tool to Agents.
+func mcpToolReachesAgents(t MCPToolItem) bool {
+	return t.Agents && t.Access == wire.MCPToolAccessRead
+}
+
+// newAgentMCPTools are m's read tools coding Agents get that old (nil: none) did not make Agent-eligible. Eligibility
+// is mcpToolReachesAgents (agents && access == read), not the raw flag: a write tool with agents:true is not eligible,
+// so turning it into a read while the flag stays on widens what Agents get and must ask again.
 func newAgentMCPTools(old, m *Manifest) []MCPToolItem {
 	var was []MCPToolItem
 	if old != nil {
@@ -171,7 +185,10 @@ func newAgentMCPTools(old, m *Manifest) []MCPToolItem {
 	}
 	var out []MCPToolItem
 	for _, t := range m.MCPTools() {
-		if t.Agents && !slices.ContainsFunc(was, func(o MCPToolItem) bool { return o.ID == t.ID && o.Agents }) {
+		if !mcpToolReachesAgents(t) {
+			continue
+		}
+		if !slices.ContainsFunc(was, func(o MCPToolItem) bool { return o.ID == t.ID && mcpToolReachesAgents(o) }) {
 			out = append(out, t)
 		}
 	}

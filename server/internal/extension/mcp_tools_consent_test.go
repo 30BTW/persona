@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -273,6 +274,159 @@ func TestMCPToolsReservedFamiliesPreview(t *testing.T) {
 			return line.Key == "mcp_tools" && strings.Contains(line.Detail, "kbtools_find")
 		}) {
 			t.Fatalf("the preview must list kbtools_find: %+v", pv.Permissions)
+		}
+	})
+}
+
+// Agent eligibility is the effective rule agents && access == read, not the raw Agents flag. A write tool may
+// declare agents:true (the manifest accepts it and the digest keeps the flag), but the install text must not claim
+// that coding Agents receive a write tool; and a write->read change that leaves agents:true on widens what Agents
+// get and must ask again. This pins the GPT-verifier blocking finding on #22757.
+func TestMCPToolsAgentEligibility(t *testing.T) {
+	parse := func(tools ...map[string]any) *Manifest {
+		t.Helper()
+		m, err := Parse(mcpToolsManifest(t, "example-notes", tools, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	readAgents := mcpTool(func(it map[string]any) {
+		it["id"] = "examplenotes_read"
+		it["agents"] = true
+	})
+	writeAgents := mcpTool(func(it map[string]any) {
+		it["id"] = "examplenotes_save"
+		it["access"] = "write"
+		it["agents"] = true
+	})
+	writeOnlyAgents := mcpTool(func(it map[string]any) {
+		it["id"] = "examplenotes_buy"
+		it["access"] = "write"
+		it["agents"] = true
+	})
+
+	t.Run("predicate", func(t *testing.T) {
+		for _, c := range []struct {
+			name string
+			tool MCPToolItem
+			want bool
+		}{
+			{"read with agents", MCPToolItem{ID: "examplenotes_read", Access: wire.MCPToolAccessRead, Agents: true}, true},
+			{"read without agents", MCPToolItem{ID: "examplenotes_find", Access: wire.MCPToolAccessRead}, false},
+			{"write with agents", MCPToolItem{ID: "examplenotes_save", Access: wire.MCPToolAccessWrite, Agents: true}, false},
+			{"write without agents", MCPToolItem{ID: "examplenotes_save", Access: wire.MCPToolAccessWrite}, false},
+		} {
+			if got := mcpToolReachesAgents(c.tool); got != c.want {
+				t.Errorf("%s: mcpToolReachesAgents = %v, want %v", c.name, got, c.want)
+			}
+		}
+	})
+
+	t.Run("install display excludes write tools from the Agents line", func(t *testing.T) {
+		m := parse(readAgents, writeAgents)
+		// The digest still binds the declared flag on the write tool; eligibility is a separate, effective rule.
+		if got := mcpToolConsent(m); !slices.Equal(got, []string{
+			"examplenotes_read:read:agents", "examplenotes_save:write:agents",
+		}) {
+			t.Fatalf("mcpToolConsent = %v", got)
+		}
+		for _, l := range i18n.Langs {
+			lines := ExplainIn(l, m)
+			agentsIdx := slices.IndexFunc(lines, func(p PermissionLine) bool { return p.Key == "mcp_tools_agents" })
+			if agentsIdx < 0 {
+				t.Fatalf("%s: the read+agents tool must still produce the Agents line: %+v", l, lines)
+			}
+			agentsDetail := lines[agentsIdx].Detail
+			if !strings.Contains(agentsDetail, "examplenotes_read") {
+				t.Errorf("%s: Agents line must name the read tool: %q", l, agentsDetail)
+			}
+			if strings.Contains(agentsDetail, "examplenotes_save") {
+				t.Errorf("%s: Agents line must not name the write+agents tool: %q", l, agentsDetail)
+			}
+			toolIdx := slices.IndexFunc(lines, func(p PermissionLine) bool { return p.Key == "mcp_tools" })
+			if toolIdx < 0 {
+				t.Fatalf("%s: missing mcp_tools line: %+v", l, lines)
+			}
+			toolDetail := lines[toolIdx].Detail
+			if !strings.Contains(toolDetail, "examplenotes_read") || !strings.Contains(toolDetail, "examplenotes_save") {
+				t.Errorf("%s: the main tools line must name both tools: %q", l, toolDetail)
+			}
+		}
+
+		// A manifest whose only agents-flagged tool is a write has no Agents line at all: nothing is Agent-eligible.
+		writeOnly := parse(writeOnlyAgents)
+		if got := mcpToolConsent(writeOnly); !slices.Equal(got, []string{"examplenotes_buy:write:agents"}) {
+			t.Fatalf("write-only consent = %v", got)
+		}
+		for _, l := range i18n.Langs {
+			for _, line := range ExplainIn(l, writeOnly) {
+				if line.Key == "mcp_tools_agents" {
+					t.Errorf("%s: a write-only agents flag must not produce an Agents line: %+v", l, line)
+				}
+			}
+			if slices.IndexFunc(ExplainIn(l, writeOnly), func(p PermissionLine) bool { return p.Key == "mcp_tools" }) < 0 {
+				t.Errorf("%s: the write tool must still appear on the main tools line", l)
+			}
+		}
+	})
+
+	t.Run("write to read with agents stays on opens Agent eligibility", func(t *testing.T) {
+		old := parse(mcpTool(func(it map[string]any) {
+			it["id"] = "examplenotes_x"
+			it["access"] = "write"
+			it["agents"] = true
+		}))
+		m := parse(mcpTool(func(it map[string]any) {
+			it["id"] = "examplenotes_x"
+			it["access"] = "read"
+			it["agents"] = true
+		}))
+		addedAgents := newAgentMCPTools(old, m)
+		if len(addedAgents) != 1 || string(addedAgents[0].ID) != "examplenotes_x" {
+			t.Fatalf("write->read with agents:true must be newly Agent-eligible: %+v", addedAgents)
+		}
+		var agentsLine *PermissionLine
+		for _, line := range AddedIn(i18n.En, old, m) {
+			if line.Key == "mcp_tools_agents" {
+				agentsLine = &line
+			}
+			if line.Key == "mcp_tools" {
+				t.Errorf("write->read is not an assistant-side widening: %+v", line)
+			}
+		}
+		if agentsLine == nil {
+			t.Fatal("the write->read+agents upgrade must add an mcp_tools_agents line")
+		}
+		if agentsLine.Title != i18n.T(i18n.En, "extension-permissions.mcp_tools_agents_more_title") {
+			t.Errorf("agents more title = %q", agentsLine.Title)
+		}
+		if !strings.Contains(agentsLine.Detail, "examplenotes_x") {
+			t.Errorf("agents added detail must name examplenotes_x: %q", agentsLine.Detail)
+		}
+		if !MorePermissions(&Extension{Full: old, Record: Record{Granted: old.Permissions}}, m) {
+			t.Error("MorePermissions must be true when write->read with agents:true opens Agent eligibility")
+		}
+	})
+
+	t.Run("read to write with agents stays on does not add an Agents line", func(t *testing.T) {
+		old := parse(mcpTool(func(it map[string]any) {
+			it["id"] = "examplenotes_x"
+			it["access"] = "read"
+			it["agents"] = true
+		}))
+		m := parse(mcpTool(func(it map[string]any) {
+			it["id"] = "examplenotes_x"
+			it["access"] = "write"
+			it["agents"] = true
+		}))
+		if got := newAgentMCPTools(old, m); len(got) != 0 {
+			t.Errorf("read->write with agents:true must not be a new Agent tool: %+v", got)
+		}
+		for _, line := range AddedIn(i18n.En, old, m) {
+			if line.Key == "mcp_tools_agents" {
+				t.Errorf("read->write must not add an Agents line: %+v", line)
+			}
 		}
 	})
 }

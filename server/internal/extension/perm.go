@@ -706,7 +706,7 @@ func ExplainWith(l i18n.Lang, m *Manifest, config json.RawMessage) []PermissionL
 	}
 	var agentMCPTools []MCPToolItem
 	for _, t := range m.MCPTools() {
-		if t.Agents {
+		if mcpToolReachesAgents(t) {
 			agentMCPTools = append(agentMCPTools, t)
 		}
 	}
