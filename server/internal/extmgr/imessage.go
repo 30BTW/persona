@@ -28,10 +28,13 @@ const imessageAIKey = "imessage.ai"
 // errNoIMessageModule: this build has no iMessage module (imessageport), so there is no Messages connector to make.
 var errNoIMessageModule = errors.New("this build has no iMessage module")
 
-func (h *Manager) addIMessage(cfg imessagewire.Config) error {
+// newIMessageRemote builds the module's Messages Remote for cfg without registering it in the registry. It applies
+// the "Hand to Persona" choice and the archive fence exactly as addIMessage did; callers that need an atomic
+// hand-off (the package -> built-in rollback) register it through Registry.Replace instead of Add.
+func (h *Manager) newIMessageRemote(cfg imessagewire.Config) (imessagewire.Remote, error) {
 	newRemote := imessageport.Factory(h.modules())
 	if newRemote == nil {
-		return errNoIMessageModule
+		return nil, errNoIMessageModule
 	}
 	name := cfg.Machine
 	if m := h.localMachine(cfg.Machine); m != nil {
@@ -46,6 +49,14 @@ func (h *Manager) addIMessage(cfg imessagewire.Config) error {
 	}
 	h.imessageArchive.init(on, h.store)
 	c.SetAI(on)
+	return c, nil
+}
+
+func (h *Manager) addIMessage(cfg imessagewire.Config) error {
+	c, err := h.newIMessageRemote(cfg)
+	if err != nil {
+		return err
+	}
 	return h.addConnector(c)
 }
 

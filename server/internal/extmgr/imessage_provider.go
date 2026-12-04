@@ -25,9 +25,10 @@ func approvedIMessageProvider(rec extension.Record, specOf func(string) (string,
 
 // applyIMessageProvider reconciles the manager-side reader surface for an installed imessage row that owns the id
 // (applyIMessage's non-built-in branch). In T16271-5 the package's connector is registered by the generic extension
-// path (extensions.go builds its proc.Conn and addExtensionConnector removes the module Remote first), so there is
-// nothing else to register here. T16271-6 fills the providerReader (the /api/v1/imessage status and pages bridge to
-// the package's scoped node reads) from the approved row and its picked Mac; T16271-7 adds the Hand to Persona hold.
+// path (extensions.go builds its proc.Conn and addExtensionConnector atomically swaps the module Remote for it via
+// Registry.Replace, retaining the Remote until the package connector is validated), so there is nothing else to
+// register here. T16271-6 fills the providerReader (the /api/v1/imessage status and pages bridge to the package's
+// scoped node reads) from the approved row and its picked Mac; T16271-7 adds the Hand to Persona hold.
 func (h *Manager) applyIMessageProvider(p *extension.Extension) {
 	_ = p // T16271-6: build or refresh the providerReader for this row
 }

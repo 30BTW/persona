@@ -333,6 +333,44 @@ func (r *Registry) Remove(id string) {
 	}
 }
 
+// Replace atomically swaps the connector holding c.ID() for c. The replacement is validated (the id pattern and
+// Check) before the registry is touched, so an invalid replacement leaves the incumbent serving; the incumbent's
+// removal and the replacement's insertion happen under one lock, so All/Get readers never observe the id missing or
+// registered twice during a hand-off (#16271, T16271-5 follow-up). The incumbent's run is cancelled after the lock
+// is released and the replacement starts with the same switched-off state Add applies. It returns the replaced
+// connector, or nil when no connector of the id was registered (then the call behaves like Add).
+func (r *Registry) Replace(c Connector) (Connector, error) {
+	id := c.ID()
+	if !validID.MatchString(id) {
+		return nil, fmt.Errorf("connector id %q: lowercase letters and digits only", id)
+	}
+	if err := Check(c); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	old := r.currentLocked(id)
+	var oldCancel context.CancelFunc
+	if old != nil {
+		i := slices.IndexFunc(r.list, func(o Connector) bool { return o.ID() == id })
+		r.list = slices.Delete(r.list, i, i+1)
+		if comparableConnector(old) {
+			switchedOff.Delete(old)
+		}
+		oldCancel = r.stop[id]
+		delete(r.stop, id)
+	}
+	r.list = append(r.list, c)
+	if r.off[id] && comparableConnector(c) {
+		switchedOff.Store(c, true)
+	}
+	r.startOneLocked(c) // the replacement is added after Start: it runs at once, unless switched off
+	r.mu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
+	return old, nil
+}
+
 // All are the connectors in the order added.
 func (r *Registry) All() []Connector {
 	if r == nil {

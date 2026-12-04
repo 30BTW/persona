@@ -1567,8 +1567,9 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			extensionConnectors.Delete(c.ID)
 		} else if c.ID == imessagewire.ID && ps.h != nil && approvedIMessageProvider(p.Record, ps.h.marketSpec) {
 			// The approved official Messages package supplies the same id the built-in module used: its connector is
-			// admitted like the built-in's (its Inbox items enter directly, without extension triage), and the module
-			// Remote has been removed by applyIMessage / addExtensionConnector so the id has one connector.
+			// admitted like the built-in's (its Inbox items enter directly, without extension triage), and
+			// addExtensionConnector atomically swaps the module Remote for this proc.Conn so the id has one connector
+			// at every step of the hand-off.
 			extensionConnectors.Delete(c.ID)
 		} else {
 			extensionConnectors.Store(c.ID, p.Record.Source)
@@ -1730,13 +1731,13 @@ func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off b
 	ch := h.connectorChange(c.ID())
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	if c.ID() == imessagewire.ID && h.imessage() != nil {
-		// The official package's connector takes the id from the built-in module Remote (#16271, T16271-5): remove the
-		// module's connector before the Get/StartOff check so the registry never holds two connectors of id imessage.
-		// This path holds connectorChange(imessage).mu and must not take imessageSettingsMu (the lock order is the
-		// other way: imessageSettingsMu first, then this lock).
-		h.connectors.Remove(imessagewire.ID)
-	}
+	// The official package's connector takes the id from the built-in module Remote (#16271, T16271-5 follow-up).
+	// The Remote is retained until the package connector passes the hub-tool shadow check and registry validation,
+	// and the registry swaps the two atomically (Registry.Replace): readers never observe zero or two connectors of
+	// id imessage during the hand-off, and a registration that fails leaves the module Remote serving. This path holds
+	// connectorChange(imessage).mu and must not take imessageSettingsMu (the lock order is the other way:
+	// imessageSettingsMu first, then this lock).
+	swapIMessageRemote := c.ID() == imessagewire.ID && h.imessage() != nil
 	if off {
 		h.connectorsOff.Store(c.ID(), true)
 	}
@@ -1756,12 +1757,21 @@ func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off b
 	}
 	defer endRegistration()
 	h.yieldOwnConnector(c.ID())
-	if h.connectors.Get(c.ID()) == nil {
+	// On the imessage hand-off the incumbent Remote is still registered, so the Get check below is non-nil and
+	// StartOff is skipped; the explicit guard keeps StartOff from marking or cancelling the incumbent before the
+	// swap. Registry.Replace inherits the id's persisted off state onto the new connector itself.
+	if !swapIMessageRemote && h.connectors.Get(c.ID()) == nil {
 		h.connectors.StartOff(c.ID()) // apply the saved preferences before it can run
 	}
-	if err := h.addConnector(c); err != nil {
+	var addErr error
+	if swapIMessageRemote {
+		addErr = h.replaceConnector(c)
+	} else {
+		addErr = h.addConnector(c)
+	}
+	if addErr != nil {
 		h.restoreOwnConnector(c.ID())
-		return err
+		return addErr
 	}
 	h.restoreConnectorPreferences(c, cs, readErr, ch)
 	endRegistration()

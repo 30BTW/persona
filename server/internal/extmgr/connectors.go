@@ -36,6 +36,26 @@ import (
 // to the connector first. A connector may share a prefix with the hub's tools ("lark") as long as it does not offer
 // them; the hub's own then move to it (docs/plans/plan-connectors.md M4).
 func (h *Manager) addConnector(c connector.Connector) error {
+	if err := h.checkConnectorTools(c); err != nil {
+		return err
+	}
+	return h.connectors.Add(c)
+}
+
+// replaceConnector registers c by atomically replacing the connector already holding its id. It is the hand-off
+// path for a reserved id whose previous provider is the compiled-in module (the imessage module Remote -> the
+// official package's proc.Conn, #16271 T16271-5 follow-up): the hub-tool shadow check and the registry swap both
+// complete before the incumbent is dropped, so a refused replacement leaves the previous connector serving.
+func (h *Manager) replaceConnector(c connector.Connector) error {
+	if err := h.checkConnectorTools(c); err != nil {
+		return err
+	}
+	_, err := h.connectors.Replace(c)
+	return err
+}
+
+// checkConnectorTools refuses a connector that offers a tool the hub has itself ("kb_search", "phone_…").
+func (h *Manager) checkConnectorTools(c connector.Connector) error {
 	for _, t := range connector.ToolNames(c) {
 		for _, b := range h.builtinTools() {
 			if t == b || strings.HasSuffix(b, "_") && strings.HasPrefix(t, b) {
@@ -43,7 +63,7 @@ func (h *Manager) addConnector(c connector.Connector) error {
 			}
 		}
 	}
-	return h.connectors.Add(c)
+	return nil
 }
 
 // builtinTools are the names of every tool the hub offers besides connectors', whether or not it is set up to offer
