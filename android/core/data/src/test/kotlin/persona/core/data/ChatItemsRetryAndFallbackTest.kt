@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -36,6 +37,25 @@ class ChatItemsRetryAndFallbackTest {
 
     private fun item(seq: Int) = Item("$seq#0", seq, role = "assistant", kind = "text", text = "Message $seq")
 
+    private var startedConnection: FakeConnection? = null
+    private fun newConnection() = FakeConnection().also { startedConnection = it }
+
+    /**
+     * The repository starts its connection-state collector asynchronously on the caller's scope. Observing before it
+     * runs lets that first Online emission see the open entry and run a reconnect catch-up, a second read the tests
+     * count as a retry (shown by delaying the collector's start); wait for it to subscribe first.
+     */
+    private fun observeAfterStartup(
+        scope: CoroutineScope,
+        repo: HubChatRepository,
+        latest: AtomicReference<ChatSnapshot>,
+    ): Job {
+        val connection = checkNotNull(startedConnection)
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (connection.state.subscriptionCount.value < 1 && System.nanoTime() < deadline) Thread.sleep(2)
+        return scope.launch { repo.observe(key).collect { latest.set(it) } }
+    }
+
     private suspend fun awaitUntil(predicate: () -> Boolean) = withTimeout(5_000) {
         while (!predicate()) delay(5)
     }
@@ -51,7 +71,7 @@ class ChatItemsRetryAndFallbackTest {
                 throw SocketTimeoutException("read timed out")
             }
         }
-        val connection = FakeConnection()
+        val connection = newConnection()
         val repo = HubChatRepository(
             transport = transport,
             connection = connection,
@@ -62,7 +82,7 @@ class ChatItemsRetryAndFallbackTest {
             itemsAutoRetryDelaysMillis = longArrayOf(20L, 30L, 40L),
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             // Initial read (1) + 3 bounded auto-retries = 4 total attempts, then stops.
             awaitUntil { attempts.get() == 4 && !latest.get().retrying && !latest.get().autoRetryPending }
@@ -100,7 +120,7 @@ class ChatItemsRetryAndFallbackTest {
             }
             val repo = HubChatRepository(
                 transport = transport,
-                connection = FakeConnection(),
+                connection = newConnection(),
                 cache = FakeItemsCache(CachedChat()),
                 sessions = FakeSessions(),
                 scope = scope,
@@ -108,7 +128,7 @@ class ChatItemsRetryAndFallbackTest {
                 itemsAutoRetryDelaysMillis = longArrayOf(15L, 20L, 25L),
             )
             val latest = AtomicReference(ChatSnapshot())
-            val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+            val observer = observeAfterStartup(scope, repo, latest)
             try {
                 awaitUntil { attempts.get() == 1 && !latest.get().loading && latest.get().pageError != null }
                 delay(80)
@@ -140,7 +160,7 @@ class ChatItemsRetryAndFallbackTest {
         }
         val repo = HubChatRepository(
             transport = transport,
-            connection = FakeConnection(),
+            connection = newConnection(),
             cache = FakeItemsCache(CachedChat()),
             sessions = FakeSessions(),
             scope = scope,
@@ -148,7 +168,7 @@ class ChatItemsRetryAndFallbackTest {
             itemsAutoRetryDelaysMillis = longArrayOf(15L, 20L, 25L),
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             // Attempt 1 times out, attempt 2 (auto-retry 1) returns `not_loaded` -> stops immediately with 0 further retries!
             awaitUntil { attempts.get() == 2 && latest.get().pageErrorKind == ItemsErrorKind.Unavailable && !latest.get().autoRetryPending }
@@ -173,7 +193,7 @@ class ChatItemsRetryAndFallbackTest {
                 else ItemsResponse(items = listOf(item(1), item(2), item(50)), hasMore = false, toSeq = 50)
             }
         }
-        val connection = FakeConnection()
+        val connection = newConnection()
         val repo = HubChatRepository(
             transport = transport,
             connection = connection,
@@ -185,7 +205,7 @@ class ChatItemsRetryAndFallbackTest {
             itemsAutoRetryDelaysMillis = longArrayOf(10_000L, 10_000L, 10_000L),
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             awaitUntil { attempts.get() == 1 && latest.get().pageErrorKind == ItemsErrorKind.Timeout && latest.get().autoRetryPending }
 
@@ -227,14 +247,14 @@ class ChatItemsRetryAndFallbackTest {
         }
         val repo = HubChatRepository(
             transport = transport,
-            connection = FakeConnection(),
+            connection = newConnection(),
             cache = FakeItemsCache(CachedChat()),
             sessions = FakeSessions(),
             scope = scope,
             continuityFactory = { chat, _ -> KotlinContinuityAdapter(chat) },
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             awaitUntil { latest.get().items.map { it.seq } == listOf(3, 4) }
             assertTrue(latest.get().partial)
@@ -264,7 +284,7 @@ class ChatItemsRetryAndFallbackTest {
         }
         val repo = HubChatRepository(
             transport = transport,
-            connection = FakeConnection(),
+            connection = newConnection(),
             cache = FakeItemsCache(CachedChat()),
             sessions = FakeSessions(),
             scope = scope,
@@ -272,7 +292,7 @@ class ChatItemsRetryAndFallbackTest {
             itemsAutoRetryDelaysMillis = longArrayOf(60L, 60L, 60L),
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             awaitUntil { attempts.get() == 1 && latest.get().autoRetryPending }
             observer.cancelAndJoin()
@@ -298,7 +318,7 @@ class ChatItemsRetryAndFallbackTest {
         }
         val repo = HubChatRepository(
             transport = transport,
-            connection = FakeConnection(),
+            connection = newConnection(),
             cache = cache,
             sessions = FakeSessions(),
             scope = scope,
@@ -306,7 +326,7 @@ class ChatItemsRetryAndFallbackTest {
             itemsAutoRetryDelaysMillis = longArrayOf(15L, 20L, 25L),
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             awaitUntil { attempts.get() == 4 && !latest.get().retrying && !latest.get().autoRetryPending }
             delay(80)
@@ -338,7 +358,7 @@ class ChatItemsRetryAndFallbackTest {
                 }
             }
         }
-        val connection = FakeConnection()
+        val connection = newConnection()
         val repo = HubChatRepository(
             transport = transport,
             connection = connection,
@@ -349,7 +369,7 @@ class ChatItemsRetryAndFallbackTest {
             itemsAutoRetryDelaysMillis = longArrayOf(10_000L, 10_000L, 10_000L),
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             awaitUntil { attempts.get() == 1 && latest.get().partial && latest.get().autoRetryPending }
             assertNull("Fallback-only load has no pageError yet", latest.get().pageError)
@@ -387,7 +407,7 @@ class ChatItemsRetryAndFallbackTest {
                 }
             }
         }
-        val connection = FakeConnection()
+        val connection = newConnection()
         val repo = HubChatRepository(
             transport = transport,
             connection = connection,
@@ -397,7 +417,7 @@ class ChatItemsRetryAndFallbackTest {
             continuityFactory = { chat, _ -> KotlinContinuityAdapter(chat) },
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             awaitUntil { latest.get().anchored && latest.get().items.map { it.seq } == listOf(1) }
             // Trigger catch-up via gap push: first FetchAfter has moreAfter=true, second has moreAfter=false.
@@ -427,7 +447,7 @@ class ChatItemsRetryAndFallbackTest {
                 }
             }
         }
-        val connection = FakeConnection()
+        val connection = newConnection()
         val repo = HubChatRepository(
             transport = transport,
             connection = connection,
@@ -438,7 +458,7 @@ class ChatItemsRetryAndFallbackTest {
             itemsAutoRetryDelaysMillis = longArrayOf(30L, 10_000L, 10_000L),
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             // 1. Initial timeout sets Timeout error & arms auto-retry on async path.
             pumpFrames(frames) { attempts.get() == 1 && latest.get().pageErrorKind == ItemsErrorKind.Timeout && latest.get().autoRetryPending }
@@ -487,7 +507,7 @@ class ChatItemsRetryAndFallbackTest {
         }
         val repo = HubChatRepository(
             transport = transport,
-            connection = FakeConnection(),
+            connection = newConnection(),
             cache = FakeItemsCache(CachedChat()),
             sessions = FakeSessions(),
             scope = scope,
@@ -495,7 +515,7 @@ class ChatItemsRetryAndFallbackTest {
             itemsAutoRetryDelaysMillis = longArrayOf(15L, 20L, 25L),
         )
         val latest = AtomicReference(ChatSnapshot())
-        val observer = scope.launch { repo.observe(key).collect { latest.set(it) } }
+        val observer = observeAfterStartup(scope, repo, latest)
         try {
             pumpFrames(frames) { attempts.get() == 4 && !latest.get().retrying && !latest.get().autoRetryPending }
             delay(80)
