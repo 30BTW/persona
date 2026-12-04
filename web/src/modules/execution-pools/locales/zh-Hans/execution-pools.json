@@ -39,5 +39,14 @@
   "zones_name_placeholder": "办公室网络",
   "pool_conflict_kept": "能力池刚在别处改过。你的修改还在，其余内容已换成最新版本：再保存一次即可。",
   "pool_conflict_clash": "你改过的地方在别处也被改了。现在显示的是你的版本：保存会覆盖那边的改动。",
-  "pool_deleted_elsewhere": "这个能力池已在别处删除。你的修改还在：保存会重新创建它。"
+  "pool_deleted_elsewhere": "这个能力池已在别处删除。你的修改还在：保存会重新创建它。",
+  "pool_fetch_models": "拉取模型",
+  "pool_fetching_models": "拉取中…",
+  "pool_pull_all_machines": "全部在线电脑",
+  "pool_effort_auto": "思考强度：自动",
+  "pool_cli_gateway_aliases": "CLI 网关别名（{count}）",
+  "pool_fetch_err_quota": "上游配额已用尽，请稍后重试或切换线路（{detail}）。",
+  "pool_fetch_err_offline": "暂无在线电脑可拉取模型列表（{detail}）。",
+  "pool_fetch_err_auth": "本机登录态未就绪或未返回可用模型（{detail}），请检查电脑上的 CLI 登录状态或手动输入模型 ID。",
+  "pool_fetch_err_gateway": "拉取模型失败（{detail}）。"
 }
