@@ -364,7 +364,14 @@ describe("the working chat's outgoing queue", () => {
     if (first === "push") await finish(0, sent);
     await pushQueue([]);
     expect(rows()).toEqual([]);
-    expect(host.querySelector('[data-user-bubble]')).toBeNull();
+    expect(host.querySelectorAll('[data-user-bubble]')).toHaveLength(1);
+    expect(host.querySelector('[data-user-bubble]')?.textContent).toContain(text);
+    expect(host.querySelector('[data-message-feedback="processing"]')).not.toBeNull();
+    transcript.items = [{ id: "u-echo#0", seq: 1, role: "user", kind: "text", text, client_msg_id: bodies[0].client_msg_id, ts: new Date().toISOString() }];
+    act(() => root.render(<ChatView mid="hub" sid="c1" />)); await flush();
+    expect(host.querySelectorAll('[data-user-bubble]')).toHaveLength(1);
+    expect(host.querySelector('[data-user-bubble][data-items="u-echo#0"]')).not.toBeNull();
+    transcript.items = [];
   });
 
   it.each(["codex_app_server", "codex_history"])("uses a queued receipt for %s and restores the native queue after remount", async (source_kind) => {

@@ -44,6 +44,8 @@ export interface QueuePanelProps {
   optimistic?: QueueEntry[];
   memory?: RefObject<QueueSnapshot | undefined>;
   onAccepted?: (ids: string[]) => void;
+  onQueueRemoving?: (id: string, active: boolean) => void;
+  onQueueRemoved?: (ids: string[]) => void;
   cancelQueued?: (id: string) => boolean;
   /** A phone on its side: one line, "N queued", in the line of the run's status (outside the composer), that opens the
    *  same rows under it. */
@@ -138,6 +140,8 @@ function QueuePanelBody({
   optimistic: local = [],
   memory,
   onAccepted,
+  onQueueRemoving,
+  onQueueRemoved,
   cancelQueued,
   compact,
   onEditQueue,
@@ -360,22 +364,31 @@ function QueuePanelBody({
     const targetDraftKey = draftKey;
     const targetRestore = onRestoreQueued;
     const targetEdit = onEditQueue;
+    const targetQueueRemoving = onQueueRemoving;
+    const targetQueueRemoved = onQueueRemoved;
     const targetIndex = row.i;
     const targetRaw = row.raw;
     const targetImages = row.images;
     const keep = !local ? keepAllBut(own, targetIndex) : null;
     const mine = keep ? { order: keep, queue: queueKey } : null;
     if (del && mine) setHeld(mine);
+    let removed = false;
+    if (!local && keep) targetQueueRemoving?.(row.id, true);
     void run(row.id, async (ctx) => {
       let r: QueueEditResult | undefined;
       if (!local && keep) {
         const edited = await editQueue(keep, ctx.isMountedRun);
         if (!edited.sent) return false;
+        removed = true;
+        targetQueueRemoved?.([row.id]);
         r = edited.result;
         if (!del && mine && ctx.isMountedRun()) {
           setHeld(mine);
           holdFor(mine);
         }
+      } else if (local) {
+        removed = true;
+        targetQueueRemoved?.([row.id]);
       }
       const raw = local
         ? targetRaw
@@ -398,6 +411,8 @@ function QueuePanelBody({
         else setHeld((h) => (h === mine ? null : h));
       }
       if (ok) toBox(!del);
+    }).finally(() => {
+      if (!removed && !local && keep) targetQueueRemoving?.(row.id, false);
     });
   };
   useEffect(() => {
