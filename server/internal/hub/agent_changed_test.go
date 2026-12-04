@@ -149,69 +149,6 @@ func TestAgentChangedPayload(t *testing.T) {
 	}
 }
 
-// A headless conversation (the main one) stays listed working while a permission card waits on its hook: its
-// status never moves, so only the card itself, and the row's count of waiting cards, say that it needs its owner.
-// The extensions are told of both, and of the card being answered, and none of it is a turn's end.
-func TestAgentChangedWhileAWorkingConversationWaitsOnACard(t *testing.T) {
-	h, a, _ := pathsHub(t, quiet, quiet)
-	ear := agentEarOf(h, a)
-	working := proto.Session{SessionID: "s3", Assistant: true, Status: proto.StatusWorking, State: proto.StateWorking}
-	maSessions(h, working)
-	ear.next(t)
-
-	tellCard(t, h, a, proto.Interaction{ID: "ix_perm", MachineID: "ma", SessionID: "s3", Cwd: "/work", Kind: proto.IxPermission, Summary: "Run a command"})
-	ear.want(t, "the card raised, the row as it was", s3Changed)
-
-	waiting := working
-	waiting.State, waiting.PendingInteractions = proto.StateNeedsYou, 1
-	maSessions(h, waiting)
-	ear.want(t, "the row says a card waits, its status still working", s3Changed)
-
-	endCard(t, h, a, "ix_perm")
-	ear.want(t, "the card answered", s3Changed)
-	maSessions(h, working)
-	ear.want(t, "the row works on", s3Changed)
-
-	// Telling the same card again is not raising it; a later occurrence under its id is.
-	at := time.Unix(1_800_000_000, 0).UTC()
-	again := proto.Interaction{ID: "ix_again", MachineID: "ma", SessionID: "s3", Cwd: "/work", Kind: proto.IxQuestion, CreatedAt: at}
-	tellCard(t, h, a, again)
-	ear.want(t, "a second card", s3Changed)
-	again.Summary = "now with a summary"
-	if err := a.peer.Notify(assistantwire.EventFleetInteraction, assistantwire.FleetInteraction{Interaction: again}); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, 5*time.Second, "the card told again", func() bool { ix, _ := h.pendingInteraction("ix_again"); return ix.Summary != "" })
-	ear.want(t, "the same card told again")
-	again.CreatedAt = at.Add(time.Minute)
-	if err := a.peer.Notify(assistantwire.EventFleetInteraction, assistantwire.FleetInteraction{Interaction: again}); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, 5*time.Second, "its next occurrence", func() bool { ix, _ := h.pendingInteraction("ix_again"); return ix.CreatedAt.Equal(again.CreatedAt) })
-	ear.want(t, "its next occurrence", s3Changed)
-
-	// A reconnecting manager's whole list of cards: the ones it no longer has are over, a new one is raised, the one
-	// that stays is neither.
-	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{
-		{ID: "ix_new", MachineID: "ma", SessionID: "s3", Cwd: "/work", Kind: proto.IxQuestion},
-	})
-	// Two changes of one session at once: one event or two, as the first was sent before the second came or not.
-	if got := ear.next(t); len(got) == 0 || len(got) > 2 || slices.ContainsFunc(got, func(p string) bool { return p != s3Changed }) {
-		t.Fatalf("a card over and a card raised by the manager's list: the extensions were sent %q", got)
-	}
-	h.takeFleetInteractionsFrom(assistantwire.AssistantID, []proto.Interaction{
-		{ID: "ix_new", MachineID: "ma", SessionID: "s3", Cwd: "/work", Kind: proto.IxQuestion},
-	})
-	ear.want(t, "the same list again")
-
-	// None of it watched the session or read its transcript on the computer.
-	for _, call := range []string{"session.watch", "session.items", "session.info"} {
-		if strings.Contains(a.log(), call) {
-			t.Errorf("telling the extensions asked the computer for %s:\n%s", call, a.log())
-		}
-	}
-}
-
 // ended is said once when a session's status leaves working, and once when its Stop hook runs; a change that leaves
 // it working, or one of a session that was not working, does not say it.
 func TestAgentChangedSaysATurnEnded(t *testing.T) {

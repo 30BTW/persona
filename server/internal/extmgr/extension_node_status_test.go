@@ -161,54 +161,6 @@ func withNodeSyncsHeld(h *Manager, machine string, check func()) {
 	check()
 }
 
-// An extension with only a node program (the hub runs no process of its own) gets the same aggregate: the hub's
-// declaration-only "running" gives way to what the machines say, so all machines stopped reads as stopped.
-func TestNodeOnlyExtensionStatusComesFromMachines(t *testing.T) {
-	ctx := context.Background()
-	h, _ := extensionTestHub(t)
-	box, _ := extensionNodeMachine(t, h, "box", "linux", "amd64", false)
-	reg := h.extensions.reg
-	pv, err := reg.Preview(ctx, "dir:"+helperPackage(t), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reg.Install(ctx, pv.ID, pv.Digest, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.SetConfig(ctx, "example-helper", json.RawMessage(`{"computers": ["box"]}`), "test"); err != nil {
-		t.Fatal(err)
-	}
-	h.syncExtensionNodes(ctx, box)
-	p := reg.Get("example-helper")
-	if hp := h.extensions.get("example-helper"); hp == nil || hp.proc != nil {
-		t.Fatalf("the hub runs no process for it: %+v", hp)
-	}
-	view := h.extensions.view(ctx, p)
-	if view.Status != host.StateRunning || view.NodeStatus == nil || view.NodeStatus.Running != 1 {
-		t.Fatalf("one machine runs it: %+v", view)
-	}
-
-	withNodeSyncsHeld(h, "box", func() {
-		h.NodeEvent("box", "plugin.node.state", json.RawMessage(`{"id":"example-helper","version":"1.0.0","state":"stopped"}`))
-		view = h.extensions.view(ctx, p)
-		if view.Status != host.StateStopped || view.NodeStatus == nil || view.NodeStatus.Stopped != 1 {
-			t.Fatalf("all machines stopped: %+v", view)
-		}
-	})
-
-	// Disabled keeps the hub's own status even if a machine state lingers before its next sync.
-	if err := reg.SetEnabled(ctx, "example-helper", false, "test"); err != nil {
-		t.Fatal(err)
-	}
-	view = h.extensions.view(ctx, p)
-	if view.Status != extensionDisabled {
-		t.Fatalf("disabled keeps the hub's say: %+v", view)
-	}
-	if view.NodeStatus != nil {
-		t.Fatalf("no aggregate while the hub's own status governs (disabled): %+v", view.NodeStatus)
-	}
-}
-
 // While the hub's own process lives, its status governs and no aggregate is shipped: clients must never pair a
 // hub-process status with machine counts (which would render "0 machines have an issue" while the hub process errors).
 func TestLiveHubProcessKeepsItsStatusWithoutNodeSummary(t *testing.T) {

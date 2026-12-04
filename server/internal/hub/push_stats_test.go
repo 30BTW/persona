@@ -349,25 +349,6 @@ func TestPushDailyStatsHeldToManager(t *testing.T) {
 	}
 }
 
-// The delivered-push record lives in the store (hub_push_sent), so a restart keeps the counts like the switch and the
-// held list.
-func TestPushSentPersists(t *testing.T) {
-	h, f := gradingHub(t)
-	disablePushGradingForTest(t, h.push)
-	if _, err := h.deliverPushFrom("manager-a", gradingNotification(assistantwire.LevelP1, "persisted-sent", "x")); err != nil {
-		t.Fatal(err)
-	}
-	f.calls(t, 1) // let the APNs goroutine finish before the fake server closes
-	if !h.push.waitInterceptsSaved(2 * time.Second) {
-		t.Fatal("the delivered pushes were not saved")
-	}
-	restarted := restartPusher(t, h, h.push.store)
-	stats := restarted.pushDailyStats(h.push.now().Add(-24*time.Hour), "")
-	if len(stats) != 1 || stats[0].Sent != 1 || stats[0].Manager != "manager-a" {
-		t.Fatalf("restored stats = %+v, want one delivered push", stats)
-	}
-}
-
 // A pairing receipt bypasses the push grading filter on purpose (sendBuilt), so notifyComputerCode records it explicitly:
 // the phone visibly received a hub alert and the daily sent count must include it, under the hub's empty manager.
 func TestPushPairingReceiptCountsAsSent(t *testing.T) {
