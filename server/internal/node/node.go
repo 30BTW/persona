@@ -61,6 +61,7 @@ type Node struct {
 	managerToolVisibility atomic.Bool
 	managerNetTunnel      atomic.Bool
 	managerRouteLeases    atomic.Bool
+	managerListPatch      atomic.Bool // the manager takes sessions.patch (sessions_sent.go)
 	routeFences           routeFenceState
 	netTunnels            netTunnelState
 
@@ -717,7 +718,8 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	defer n.closeFulls()           // none of the web's full herdr clients outlives this hub connection (fullclient.go)
 	defer n.closeAgyModelRunPool() // tear down any warm agy acp model.run worker before Serve exits (modelrun_agy_pool.go)
 	n.peer.OnEvent = func(event string, params json.RawMessage) {
-		if !n.onMCPWait(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) {
+		if !n.onMCPWait(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
+			!n.onSessionsResync(event) {
 			n.onTerminalEvent(event, params)
 		}
 	}
@@ -1682,6 +1684,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				n.managerToolVisibility.Store(slices.Contains(q.ManagerFeatures, nodeproto.ToolVisibility))
 				n.managerNetTunnel.Store(slices.Contains(q.ManagerFeatures, nodeproto.NetTunnel))
 				n.managerRouteLeases.Store(slices.Contains(q.ManagerFeatures, nodeproto.SessionRouteLeases))
+				n.managerListPatch.Store(slices.Contains(q.ManagerFeatures, nodeproto.SessionListPatch))
 			})
 			if q.RouteEpochPrefix != "" {
 				n.noteRouteEpochPrefix(q.RouteEpochPrefix)

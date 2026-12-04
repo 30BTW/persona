@@ -363,7 +363,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 	err = m.useEngine(ictx, peer)
 	if !handshakeInterrupted(err) {
 		c.info, err = buswire.Call(ictx, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{
-			ManagerFeatures:  []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing},
+			ManagerFeatures:  []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch},
 			RouteEpochPrefix: m.d.routeEpochs.prefixID(),
 		})
 	}

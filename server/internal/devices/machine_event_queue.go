@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -38,6 +39,9 @@ type queuedMachineEvent struct {
 	peer   *rpc.Peer
 	event  string
 	params json.RawMessage
+	// listGap: a session-list event queued before this one was evicted, so the manager forgets its copy of the node's
+	// list before this one (a sessions.patch applies only to the list just before it, #18637).
+	listGap bool
 }
 
 // machineEventQueue is a single-consumer FIFO queue owned by one Machine. Peer.Serve enqueues
@@ -64,6 +68,9 @@ type machineEventQueue struct {
 	doneSeq  uint64        // sequence number of the most recently completed event
 	progress chan struct{} // closed and replaced after each completed event or exit
 	exited   bool
+
+	onListGap      func() // forgets the manager's copy of the node's list (Machine.listBase)
+	listGapPending bool   // a list event was evicted with none queued after it: the next one to arrive carries listGap
 }
 
 func newMachineEventQueue(m *Machine, handle func(peer *rpc.Peer, event string, params json.RawMessage)) *machineEventQueue {
@@ -80,6 +87,7 @@ func newMachineEventQueue(m *Machine, handle func(peer *rpc.Peer, event string, 
 		drainWait: eventQueueDrainWait,
 		wake:      make(chan struct{}, 1),
 		done:      make(chan struct{}),
+		onListGap: m.listBase.forget,
 	}
 }
 
@@ -92,6 +100,11 @@ func isDroppableTelemetryEvent(event string) bool {
 	default:
 		return false
 	}
+}
+
+// isSessionListEvent: the node's session-list events, each read against the one before it (sessions.patch, #18637).
+func isSessionListEvent(event string) bool {
+	return event == "sessions.changed" || event == nodeproto.EventSessionsPatch
 }
 
 // enqueue appends one event in O(1) without blocking the rpc read loop. Returns false only if
@@ -108,12 +121,16 @@ func (q *machineEventQueue) enqueue(peer *rpc.Peer, event string, params json.Ra
 		q.evictOneLocked()
 	}
 	q.seq++
-	q.items = append(q.items, queuedMachineEvent{
+	ev := queuedMachineEvent{
 		seq:    q.seq,
 		peer:   peer,
 		event:  event,
 		params: cloned,
-	})
+	}
+	if q.listGapPending && isSessionListEvent(event) {
+		ev.listGap, q.listGapPending = true, false
+	}
+	q.items = append(q.items, ev)
 	q.mu.Unlock()
 
 	select {
@@ -148,12 +165,28 @@ func (q *machineEventQueue) evictOneLocked() {
 	copy(q.items[evictIdx:], q.items[evictIdx+1:])
 	q.items[len(q.items)-1] = queuedMachineEvent{}
 	q.items = q.items[:len(q.items)-1]
+	if isSessionListEvent(evicted.event) {
+		q.markListGapLocked(evictIdx)
+	}
 	total := q.dropped.Add(1)
 	now := time.Now().UnixNano()
 	last := q.lastDropLog.Load()
 	if now-last >= eventQueueDropLogEvery.Nanoseconds() && q.lastDropLog.CompareAndSwap(last, now) && q.logf != nil {
 		q.logf("[%s] event queue full (%d): dropped %q (total dropped=%d)", q.machineID, q.maxDepth, evicted.event, total)
 	}
+}
+
+// markListGapLocked marks the first session-list event from index i on, the one that came after an evicted list, or
+// the next one to arrive when none is queued. A patch read against the list before the evicted one would build a list
+// the node never had; forgetting it instead makes the patch ask for the whole list (sessions.resync).
+func (q *machineEventQueue) markListGapLocked(i int) {
+	for ; i < len(q.items); i++ {
+		if isSessionListEvent(q.items[i].event) {
+			q.items[i].listGap = true
+			return
+		}
+	}
+	q.listGapPending = true
 }
 
 func (q *machineEventQueue) notifyProgressLocked() {
@@ -242,6 +275,9 @@ func (q *machineEventQueue) run() {
 }
 
 func (q *machineEventQueue) dispatch(ev queuedMachineEvent) {
+	if ev.listGap && q.onListGap != nil {
+		q.onListGap()
+	}
 	q.handle(ev.peer, ev.event, ev.params)
 	q.mu.Lock()
 	if ev.seq > q.doneSeq {

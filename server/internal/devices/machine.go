@@ -116,6 +116,7 @@ type Machine struct {
 	sessionsListed  bool                     // the current connection has really supplied a snapshot, successful empty ones included
 	sessionsReady   chan struct{}            // closed once the current connection's first sessions.list has been handled
 	lists           proto.SessionListDecoder // decodes the node's lists, only the sessions whose bytes changed (onEvent)
+	listBase        listBase                 // the node's last list as it wrote it: what its sessions.patch applies to
 	sessionRevision uint64                   // advanced by sessions.changed, independent of node transcript revisions
 	// sessionsEventMu serializes sessions.list response and sessions.changed cache application and forwarding.
 	sessionsEventMu sync.Mutex
@@ -1089,17 +1090,17 @@ func (m *Machine) session(id string) (proto.Session, bool) {
 // decodeSessions decodes a node's sessions.changed as json.Unmarshal does, false when it does not decode: only the
 // sessions whose bytes changed since its last list (proto.SessionListDecoder), unless the event is one
 // proto.ScanSessionList leaves to json.Unmarshal. The event's other members are not decoded: none of them is the
-// list, so json.Unmarshal would skip them.
-func (m *Machine) decodeSessions(params json.RawMessage) ([]proto.Session, bool) {
+// list, so json.Unmarshal would skip them. raws are the rows' bytes, nil for a list json.Unmarshal decoded.
+func (m *Machine) decodeSessions(params json.RawMessage) (list []proto.Session, raws []string, ok bool) {
 	if _, rows, scanned := proto.ScanSessionList(params); scanned && proto.DecodeChangedSessions {
-		list, _, err := m.lists.Decode(rows)
-		return list, err == nil
+		list, raws, err := m.lists.Decode(rows)
+		return list, raws, err == nil
 	}
 	var p struct {
 		Sessions []proto.Session `json:"sessions"`
 	}
 	err := json.Unmarshal(params, &p)
-	return p.Sessions, err == nil
+	return p.Sessions, nil, err == nil
 }
 
 // onEvent takes what is the manager's of a node's event, and passes every event on to the hub as it came.
@@ -1109,6 +1110,18 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 	}
 	if event == "hook.event" && m.spooled.repeat(params) {
 		return // replayed twice by a resident node (spooldedupe.go)
+	}
+	patched := false
+	if event == nodeproto.EventSessionsPatch { // the rows that changed: taken as the whole list they make (session_list_patch.go)
+		full, ask := m.listBase.apply(params)
+		if full == nil {
+			if ask {
+				m.d.logf("[%s] a sessions.patch did not apply to the last list: asking the node for its whole list", m.cfg.ID)
+				m.queueNote(nodeproto.EventSessionsResync, json.RawMessage(`{}`))
+			}
+			return
+		}
+		event, params, patched = "sessions.changed", full, true
 	}
 	m.noteClosed(event, params)
 	switch event {
@@ -1130,7 +1143,10 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 	case "sessions.changed":
 		m.sessionsEventMu.Lock()
 		defer m.sessionsEventMu.Unlock() // held through OnEvent and forward below
-		if list, ok := m.decodeSessions(params); ok {
+		if list, raws, ok := m.decodeSessions(params); !ok {
+			m.listBase.forget()
+		} else {
+			m.listBase.take(list, raws, patched)
 			if m.setSessions(list) {
 				if raw, err := json.Marshal(map[string]any{"sessions": list}); err == nil {
 					params = raw
