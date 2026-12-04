@@ -111,5 +111,22 @@ it("timeline keeps one continuous outer rail across nested groups and narrations
     // Tool-bearing nested group keeps its leading action icon plus the trailing chevron.
     const toolBtn = host.querySelector<HTMLButtonElement>('[data-group-id="nested-tool"] > button')!;
     expect(toolBtn.querySelectorAll("svg")).toHaveLength(2);
+
+    // #22898: nested step summaries use calm typographic hierarchy (no capsules/borders/fills),
+    // with font-medium + text-work-step-ink headings and quieter icon/chevron chrome.
+    for (const btn of [thinkingBtn, toolBtn]) {
+      expect(btn.className).not.toMatch(/\b(border|bg-|rounded-full)\b/);
+      const label = [...btn.querySelectorAll("span")].find((s) => s.textContent?.trim())!;
+      expect(label.className).toContain("font-medium");
+      expect(label.className).toContain("text-work-step-ink");
+      const chevron = btn.querySelectorAll("svg")[btn.querySelectorAll("svg").length - 1]!;
+      expect(chevron.getAttribute("class")).toContain("text-ink-3");
+    }
+    const leadingIconWrap = toolBtn.querySelector("span")!;
+    expect(leadingIconWrap.className).toContain("text-tool-ink");
+    // Outer completed header stays quiet text-tool-ink without nested emphasis.
+    const outerLabel = outerHead.querySelector("span")!;
+    expect(outerLabel.className).toContain("text-tool-ink");
+    expect(outerLabel.className).not.toContain("text-work-step-ink");
   } finally { act(() => root.unmount()); host.remove(); forgetExpanded(); }
 });

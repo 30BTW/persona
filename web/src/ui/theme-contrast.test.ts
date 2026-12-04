@@ -190,6 +190,25 @@ describe("default palette contrast", () => {
     it(`${scheme}: --ink-3 stays a step quieter than --ink-2`, () => {
       expect(contrast(t["ink-3"], t.surface)).toBeLessThan(contrast(t["ink-2"], t.surface));
     });
+    it(`${scheme}: WorkGroup 3-step hierarchy keeps final answer > nested step summary (--work-step-ink) > narration (--ink-3) at WCAG AA`, () => {
+      expect(css).toContain("--work-step-ink: color-mix(in srgb, var(--ink) 74%, var(--ink-2));");
+      expect(css).toContain("[data-work-detail] [data-answer] .prose-j { color: var(--ink-3); }");
+      expect(css).toContain("[data-work-detail] [data-answer] .prose-j code { color: var(--ink-2); }");
+      expect(css).toContain("[data-work-detail] [data-work-group]:not(:first-child) { margin-top: 0.375rem; }");
+      const workStepInk = mix(t.ink, t["ink-2"], 0.26);
+      for (const bg of BACKGROUNDS) {
+        expect(contrast(workStepInk, t[bg]), `--work-step-ink on --${bg}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      }
+      for (const bg of ["page", "surface"] as const) {
+        const finalC = contrast(t.ink, t[bg]);
+        const stepC = contrast(workStepInk, t[bg]);
+        const codeC = contrast(t["ink-2"], t[bg]);
+        const narrationC = contrast(t["ink-3"], t[bg]);
+        expect(finalC, `final > step on --${bg}`).toBeGreaterThan(stepC);
+        expect(stepC, `step > narration code on --${bg}`).toBeGreaterThan(codeC);
+        expect(codeC, `narration code > narration on --${bg}`).toBeGreaterThan(narrationC);
+      }
+    });
     it(`${scheme}: shell/sidebar --canvas sits deeper than main card --page and elevated --surface (#14696)`, () => {
       // Lower luminance than --page in both schemes: darker neutral shell in light, deeper charcoal backdrop in dark.
       const lum = (hex: string) => {
@@ -230,6 +249,12 @@ describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
     expect(t["red-tint"]).toBe(t.inset);
     expect(t["accent-tint"]).toBe(t["hover-2"]);
     expect(contrast(t["ink-2"], t.surface)).toBeGreaterThan(contrast(t["ink-3"], t.surface));
+    const workStepInk = mix(t.ink, t["ink-2"], 0.26);
+    for (const bg of backgrounds) {
+      expect(contrast(workStepInk, t[bg]), `--work-step-ink on --${bg}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    }
+    expect(contrast(t.ink, t.page)).toBeGreaterThan(contrast(workStepInk, t.page));
+    expect(contrast(workStepInk, t.page)).toBeGreaterThan(contrast(t["ink-3"], t.page));
   });
 
   it("keeps the shell deeper than the main card and the card below raised surfaces", () => {

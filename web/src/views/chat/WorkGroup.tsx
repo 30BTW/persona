@@ -239,7 +239,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, limit, liveAnswerTarget
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foldKey, expandFold, attempt]);
   const compactHeader = !p.nested && !g.live;
-  const chevron = <Icon name="chevronRight" size={14} stroke={2.2} className="shrink-0 text-tool-ink transition-transform duration-150 motion-reduce:transition-none" style={{ transform: open ? "rotate(90deg)" : "none" }} />;
+  const chevron = <Icon name="chevronRight" size={14} stroke={2.2} className={cx("shrink-0 transition-transform duration-150 motion-reduce:transition-none", p.nested ? "text-ink-3" : "text-tool-ink")} style={{ transform: open ? "rotate(90deg)" : "none" }} />;
   const disclosure = opens && chevron;
   const leadingIcon = p.nested && actions?.text && actions.icon
     ? <Icon name={actions.icon} size={14} />
@@ -275,7 +275,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, limit, liveAnswerTarget
           className={cx("flex w-full min-w-0 items-center gap-1.5 py-[2px] text-left select-none [@media(pointer:coarse)]:-my-[7.5px] [@media(pointer:coarse)]:min-h-10", compactHeader && "motion-safe:animate-[fade-in_220ms_var(--ease-out-strong)_both]", opens ? "cursor-pointer transition-opacity hover:opacity-80" : "cursor-default")}
         >
           {!compactHeader && leadingIcon && <span className="inline-flex h-[1lh] shrink-0 items-center text-tool-ink">{leadingIcon}</span>}
-          <span className={cx("translate-y-[1px] text-[length:var(--chat-secondary)] text-tool-ink", compactHeader ? "min-w-0 truncate" : "shrink-0")}>{heading}</span>
+          <span className={cx("translate-y-[1px] text-[length:var(--chat-secondary)]", p.nested ? "shrink-0 font-medium text-work-step-ink" : compactHeader ? "min-w-0 truncate text-tool-ink" : "shrink-0 text-tool-ink")}>{heading}</span>
           {compactHeader && disclosure}
           {loading && <Spinner size={11} />}
           {!compactHeader && disclosure}
