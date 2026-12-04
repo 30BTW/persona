@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -51,7 +52,7 @@ func (ph *pluginHost) start(ctx context.Context, s proto.PluginNodeStart) (proto
 	if err := checkProgram(proto.PluginNodeProgram{ID: s.ID, Version: s.Version}); err != nil {
 		return state, err
 	}
-	if _, ok := builtinPrograms[id]; ok { // never a package: it is this process (builtin.go)
+	if _, ok := builtinPrograms[id]; ok && !builtinHandoffs[id] { // never a package: it is this process (builtin.go); a hand-off id may be replaced by an installed package (#16271)
 		return state, fmt.Errorf("plugin %s is built into personad", s.ID)
 	}
 	if s.Keep != extension.KeepLease && s.Keep != extension.KeepAlways {
@@ -138,6 +139,11 @@ func (ph *pluginHost) run(s proto.PluginNodeStart, sum string) (*pluginRun, erro
 		}
 		spec.Env = append(spec.Env, k+"="+v)
 	}
+	// The macOS privacy attribution the node itself runs under, so a package that takes over a built-in program
+	// (#16271) names the same Full Disk Access program in its denial guide. Empty off darwin / when unknown. These
+	// PERSONA_* names are reserved (compat.ReservedEnv), so no manifest env can set or override them.
+	privacy := nodePrivacyValues()
+	spec.Env = append(spec.Env, nodePrivacyEnv(runtime.GOOS, privacy.via, privacy.program)...)
 	if s.HTTP {
 		spec.Socket = filepath.Join(ph.dir, s.StorageKey(), "run.sock")
 		spec.Env = append(spec.Env, "PERSONA_PLUGIN_SOCKET="+spec.Socket, "PERSONA_EXTENSION_SOCKET="+spec.Socket)
@@ -247,8 +253,35 @@ func (ph *pluginHost) status() proto.PluginNodeStates {
 	return out
 }
 
+// callHandoff asks an installed package that has taken over a built-in program's id (#16271). ok is false when no
+// package of that id is running with a live lease, so the caller falls back to the built-in answer. When a package
+// is running, its raw answer and its error are returned exactly as the ordinary package path does, including RPC
+// error codes the package produced.
+func (ph *pluginHost) callHandoff(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, bool, error) {
+	ph.mu.Lock()
+	r := ph.running[id]
+	ph.mu.Unlock()
+	if r == nil || r.expired {
+		return nil, false, nil
+	}
+	var out json.RawMessage
+	var callParams any
+	if len(params) > 0 {
+		callParams = params
+	}
+	if err := r.proc.Call(ctx, method, callParams, &out); err != nil {
+		return nil, true, err
+	}
+	return out, true, nil
+}
+
 func (ph *pluginHost) call(ctx context.Context, p proto.PluginNodeCall) (json.RawMessage, error) {
 	id := p.ID.String()
+	if builtinHandoffs[id] { // an installed package may take over this built-in id while it runs (#16271)
+		if out, ok, err := ph.callHandoff(ctx, id, p.Method, json.RawMessage(p.Params)); ok {
+			return out, err
+		}
+	}
 	if _, ok := builtinPrograms[id]; ok { // cua, ego, imessage, iphone: in this process, always there (builtin.go)
 		ph.mu.Lock()
 		lcu := ph.lcu

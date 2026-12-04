@@ -18,7 +18,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/serve"
+	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/streams"
 )
 
@@ -214,6 +216,30 @@ func runTestPlugin(mode string) {
 			os.Exit(4)
 		}
 		_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("notes on " + r.URL.Path)) }))
+		os.Exit(0)
+	}
+	if mode == "imessage" { // the installed package taking over the built-in imessage program (plugins_handoff_test.go)
+		publicID := os.Getenv("PERSONA_PLUGIN_ID")
+		if publicID == "" {
+			publicID = imessagewire.ID
+		}
+		_ = serve.Serve(context.Background(), os.Stdin, os.Stdout, serve.Program{
+			ID:      publicID,
+			Version: os.Getenv("NODE_TEST_VERSION"),
+			Init: func(_ context.Context, _ extension.InitializeParams, h *serve.Hub) (map[string]any, error) {
+				_ = h.Notify("imessage.ready", map[string]string{"id": publicID})
+				return nil, nil
+			},
+			Namespaces: map[string]serve.Handler{"connector": func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+				switch method {
+				case "list": // the package's connector row, distinct from the built-in's empty list
+					return map[string]any{"connectors": []map[string]any{{"id": imessagewire.ID, "status": "ok", "via": "launchd"}}}, nil
+				case "older": // a coded failure the host must pass through unchanged
+					return nil, &rpc.Error{Code: "no_permission", Message: "no permission to read the Messages data"}
+				}
+				return nil, serve.UnknownMethod("connector." + method)
+			}},
+		})
 		os.Exit(0)
 	}
 	var init extension.InitializeParams

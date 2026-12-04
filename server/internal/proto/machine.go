@@ -278,6 +278,12 @@ type NodeInfo struct {
 	// BuiltinPrograms are the extensions' programs built into this node (cua, ego): the hub asks them over
 	// plugin.node.call (node/builtin.go). An older node leaves it out, and the hub asks it by the old method names.
 	BuiltinPrograms []string `json:"builtin_programs,omitempty"`
+	// BuiltinHandoffs are the built-in program ids this node lets an installed package of the same id replace (#16271):
+	// while such a package runs with a live lease, plugin.node.call {id, method, params} and the legacy direct
+	// connector.* methods answer from it; otherwise the built-in program answers as before. An older node leaves it
+	// out, and the hub then never starts such a package there. Only ids in node/builtin.go's builtinHandoffs are
+	// announced (imessage); cua, ego and iphone are never handed off.
+	BuiltinHandoffs []string `json:"builtin_handoffs,omitempty"`
 	// Clipboard: whether the node reaches a clipboard where it runs (clipboard.get / clipboard.set, capability
 	// clipboard). An older node leaves it out.
 	Clipboard *ClipboardSupport `json:"clipboard,omitempty"`

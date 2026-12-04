@@ -127,6 +127,18 @@ func TestBuiltinProgramsInInfoAndNeverAPackage(t *testing.T) {
 	}
 	for _, id := range builtinProgramIDs {
 		s := proto.PluginNodeStart{ID: proto.PluginNodeExtensionID(id), Version: "1.0.0", Command: "x", RPC: true, Keep: extension.KeepLease}
+		if builtinHandoffs[id] {
+			// A hand-off id (imessage, #16271) is not refused as a package: without an uploaded package the start
+			// reports "missing", and plugins_handoff_test.go covers the successful start and routing.
+			res, err := pluginCall(t, n, "plugin.node.start", s)
+			if err != nil {
+				t.Errorf("handoff id %s start: %v", id, err)
+			}
+			if st := res.(proto.PluginNodeState); st.State != pluginStateMissing {
+				t.Errorf("handoff id %s without a package: %+v", id, st)
+			}
+			continue
+		}
 		if _, err := pluginCall(t, n, "plugin.node.start", s); err == nil || !strings.Contains(err.Error(), "built into") {
 			t.Errorf("start %s: %v", id, err)
 		}

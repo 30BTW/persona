@@ -67,6 +67,15 @@ func (n *Node) plugins() *pluginHost {
 	return ph
 }
 
+// pluginHostIfAny returns this node's plugin host without creating one. The legacy direct connector.* dispatch uses
+// it for the imessage hand-off (#16271): a node that has never handled plugin.node.* has no host and keeps answering
+// through the built-in reader only.
+func (n *Node) pluginHostIfAny() *pluginHost {
+	pluginHosts.Lock()
+	defer pluginHosts.Unlock()
+	return pluginHosts.byDir[n.dir]
+}
+
 type pluginHost struct {
 	dir  string // <persona dir>/node-plugins: <id>/<version>/ the packages, <id>/data/ the programs' own, <id>/.persona-node
 	logf func(string, ...any)
