@@ -789,8 +789,9 @@ on-demand model panel, not the everyday Assistant home (#6887).
   `--ink-2` lines; under the text from its start, above it when the chat has no room below; 250 ms into a hover, held
   on the card, gone 220 ms after the pointer leaves, pinned by a click, Esc or a press elsewhere closes it, the bar
   stays while it is open), or without a cost "23.4k tokens" with their lines in the dark tooltip (`--tooltip-bg`,
-  13 px, at most 420 px, 500 ms into a hover, never pinned by a pointer). A Persona conversation shows only "≈ $0.12"
-  and one plain line, and nothing without a cost (super rules 0 and 4). On touch screens the text ends the copy + ⋯
+  13 px, at most 420 px, 500 ms into a hover, never pinned by a pointer). A Persona conversation's bar says "≈ $0.12"
+  and nothing without a cost; its card is the Agent's, the value marked "Estimated at list prices" (#22903, the
+  owner, 2026-12-05: one card in both chats; the token detail is in the card, opened only on demand, super rule 4). On touch screens the text ends the copy + ⋯
   row: a tap holds the card or the tooltip, and a second tap on the text or a press elsewhere closes it.
   Translate (#8650) loads a hub-paged reply's full text before requesting its translation: the original and its
   full-text loading/retry control stay visible until the complete translation succeeds. Show original restores

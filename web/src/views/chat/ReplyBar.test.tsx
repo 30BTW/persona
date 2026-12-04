@@ -314,31 +314,34 @@ describe("what the exchange cost, after the time", () => {
     expect(usageText()).toBeNull();
   });
 
-  it("in a Persona conversation: only the cost in plain words, nothing about tokens, and nothing without a cost", async () => {
-    await draw({ actions: { ...chat, assistant: true }, usage: OPUS_TURN, usageMs: 65_000 });
+  // #22903: one card in both chats (the owner, 2026-12-05): a Persona reply's is an Agent's, its value marked as an
+  // estimate at list prices; its chip stays "约 $x", and says nothing without a cost
+  it("in a Persona conversation: the Agent's card, the value marked as estimated, and nothing without a cost", async () => {
+    await draw({ actions: { ...chat, assistant: true }, usage: OPUS_TURN, usageMs: 65_000, ttftMs: 420 });
     expect(usageText()?.textContent).toBe("约 $0.35");
     act(() => usageText()!.click());
-    expect(card()?.getAttribute("aria-label")).toBe("本条回复的估算费用");
-    // the value large, what it is in plain words, and nothing about tokens or the cache, in a card no wider than that needs
-    const persona = card()!.querySelector("[data-usage-details=persona]")!;
-    expect(persona.querySelector("[data-usage-value]")?.textContent).toBe("约 $0.35");
-    expect(persona.textContent).toBe("本条回复的估算费用约 $0.35按公开价格估算");
-    expect(card()!.querySelector("[data-usage-tokens]")).toBeNull();
-    expect(card()!.style.width).toBe("240px");
-    await draw({ actions: { ...chat, assistant: true }, usage: usageKey({ entries: [tokens({ model: "claude-haiku-5-5", out: 10 })] }) });
-    expect(usageText()).toBeNull();
-  });
+    expect(card()?.getAttribute("aria-label")).toBe("本轮明细");
+    const details = card()!.querySelector("[data-usage-details]")!;
+    expect(details.getAttribute("data-usage-details")).not.toBe("persona");
+    expect(details.querySelector("[data-usage-value]")?.textContent).toBe("$0.35");
+    expect(details.textContent).toContain("按公开价格估算");
+    expect(details.textContent).not.toContain("本轮 token 价值");
+    expect(card()!.querySelector("[data-usage-tokens]")).not.toBeNull();
+    expect(part("facts")).toContain("首字延迟 420 ms");
+    expect(card()!.style.width).toBe("320px");
+    act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 
-  it("includes TTFT in the Agent turn usage card when observed, while keeping Persona cards plain", async () => {
+    // the Agent's: the same card, its value the turn's token value
     await draw({ usage: OPUS_TURN, usageMs: 65_000, ttftMs: 420 });
     act(() => usageText()!.click());
+    expect(card()?.getAttribute("aria-label")).toBe("本轮明细");
+    expect(card()!.querySelector("[data-usage-details]")!.textContent).toContain("本轮 token 价值");
+    expect(card()!.querySelector("[data-usage-details]")!.textContent).not.toContain("按公开价格估算");
     expect(part("facts")).toContain("首字延迟 420 ms");
     act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 
-    await draw({ actions: { ...chat, assistant: true }, usage: OPUS_TURN, usageMs: 65_000, ttftMs: 420 });
-    act(() => usageText()!.click());
-    expect(card()!.textContent).not.toContain("首字延迟");
-    expect(card()!.querySelector("[data-usage-details=persona]")).not.toBeNull();
+    await draw({ actions: { ...chat, assistant: true }, usage: usageKey({ entries: [tokens({ model: "claude-haiku-5-5", out: 10 })] }) });
+    expect(usageText()).toBeNull();
   });
 });
 

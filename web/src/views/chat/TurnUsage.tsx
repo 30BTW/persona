@@ -3,7 +3,7 @@
 // hover, held while the pointer is on it and closing 220 ms after it leaves, pinned by a click, closed by Esc or a click
 // elsewhere, opened by keyboard focus. Without a cost, the tokens ("23.4k tokens"), their lines in cindy's tooltip
 // (500 ms into a hover or at keyboard focus, gone when the pointer leaves). A Persona conversation (super rules 0 and 4)
-// says only "≈ $0.12", its card the value large and what it is in plain words (PersonaCostDetails); without a cost it
+// says only "≈ $0.12", its card the same as an Agent's, the value marked as estimated at list prices; without a cost it
 // says nothing. On a touch screen it ends the
 // reply's copy + ⋯ row (MessageActions): a tap opens the card or the tooltip, a second tap closes it. Lines and prices:
 // lib/turn-cost.ts.
@@ -11,10 +11,10 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { formatTokens } from "../../lib/tokens";
-import { formatCost, parseUsage, personaLines, turnCost, usageLines, usageTotals, usePrices } from "../../lib/turn-cost";
+import { formatCost, parseUsage, turnCost, usageLines, usageTotals, usePrices } from "../../lib/turn-cost";
 import { cx, EASE, EXIT_MS, useExit } from "../../ui/atoms";
 import { placeMenu, useEscapeClose } from "../../ui/overlay";
-import { PersonaCostDetails, TurnUsageDetails } from "./TurnUsageDetails";
+import { TurnUsageDetails } from "./TurnUsageDetails";
 
 type Mode = "closed" | "hover" | "pinned";
 
@@ -25,8 +25,6 @@ const CARD_CLOSE_MS = 220;
 const TIP_OPEN_MS = 500;
 /** cindy's card: 320 wide, 12 px inside the screen's edges, 4 below the text (its popover's offset); the tooltip 6 above. */
 const CARD_WIDTH = 320;
-/** A Persona conversation's card: its value and a short line, no wider than they need (#21129's 320 px left it empty). */
-const PLAIN_CARD_WIDTH = 240;
 const CARD_MARGIN = 12;
 const CARD_GAP = 4;
 const TIP_GAP = 6;
@@ -61,15 +59,14 @@ export function TurnUsage({ usage: key, ms, ttftMs, persona, touch, onOpen }: {
   const total = usageTotals(usage.models).total;
   if (!priced && total <= 0) return null;
   const label = priced ? t(persona ? "chat-replybar.approx" : "chat-replybar.worth", { cost: formatCost(priced.total) }) : t("chat-replybar.tokens", { tokens: formatTokens(total) });
-  const lines = persona && priced ? personaLines(priced) : usageLines(usage, priced, ms, ttftMs);
-  const title = persona ? t("chat-replybar.persona_title") : t("chat-replybar.details_title");
-  // a priced exchange's card is drawn to be read at a glance: an Agent's with its tokens, a Persona conversation's with
-  // its cost alone in plain words; the tooltip stays text
-  const details = !priced ? undefined : persona ? <PersonaCostDetails cost={priced} /> : <TurnUsageDetails usage={usage} cost={priced} ms={ms} ttftMs={ttftMs} />;
-  return <UsageTrigger label={label} lines={lines} details={details} title={title} tip={!priced} narrow={persona} touch={touch} onOpen={onOpen} />;
+  const lines = usageLines(usage, priced, ms, ttftMs, persona);
+  // a priced exchange's card is drawn to be read at a glance, the same in an Agent's chat and a Persona conversation
+  // (a Persona reply's value says it is an estimate); the tooltip stays text
+  const details = priced ? <TurnUsageDetails usage={usage} cost={priced} ms={ms} ttftMs={ttftMs} estimate={persona} /> : undefined;
+  return <UsageTrigger label={label} lines={lines} details={details} title={t("chat-replybar.details_title")} tip={!priced} touch={touch} onOpen={onOpen} />;
 }
 
-function UsageTrigger({ label, lines, details, title, tip, narrow, touch, onOpen }: { label: string; lines: string[]; details?: ReactNode; title: string; tip: boolean; narrow?: boolean; touch?: boolean; onOpen?: (open: boolean) => void }) {
+function UsageTrigger({ label, lines, details, title, tip, touch, onOpen }: { label: string; lines: string[]; details?: ReactNode; title: string; tip: boolean; touch?: boolean; onOpen?: (open: boolean) => void }) {
   const button = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<Mode>("closed");
@@ -157,7 +154,6 @@ function UsageTrigger({ label, lines, details, title, tip, narrow, touch, onOpen
         open={open}
         pinned={mode === "pinned"}
         tip={tip}
-        narrow={narrow}
         title={title}
         lines={lines}
         details={details}
@@ -216,14 +212,13 @@ function usePlace(shown: boolean, anchor: RefObject<HTMLElement | null>, card: R
   return shown ? place : null;
 }
 
-function UsageCard({ cardRef: ref, id, anchor, open, pinned, tip, narrow, title, lines, details, onPointerEnter, onPointerLeave }: {
+function UsageCard({ cardRef: ref, id, anchor, open, pinned, tip, title, lines, details, onPointerEnter, onPointerLeave }: {
   cardRef: RefObject<HTMLDivElement | null>;
   id: string;
   anchor: RefObject<HTMLElement | null>;
   open: boolean;
   pinned: boolean;
   tip: boolean;
-  narrow?: boolean;
   title: string;
   lines: string[];
   details?: ReactNode;
@@ -232,7 +227,7 @@ function UsageCard({ cardRef: ref, id, anchor, open, pinned, tip, narrow, title,
 }) {
   const exit = useExit(open, EXIT_MS.card, () => [ref.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: EXIT_MS.card, easing: "ease-in", fill: "forwards" })]);
   const text = lines.join("\n");
-  const place = usePlace(exit.mounted, anchor, ref, tip, text, narrow ? PLAIN_CARD_WIDTH : CARD_WIDTH);
+  const place = usePlace(exit.mounted, anchor, ref, tip, text, CARD_WIDTH);
   if (!exit.mounted) return null;
   // measured hidden first, then shown where it fits
   const at: CSSProperties = place ? { left: place.left, top: place.top } : { left: 0, top: 0, visibility: "hidden" };
@@ -259,7 +254,7 @@ function UsageCard({ cardRef: ref, id, anchor, open, pinned, tip, narrow, title,
         onPointerLeave={onPointerLeave}
         onFocusCapture={onPointerEnter}
         className="fixed z-50 max-h-[min(70vh,520px)] overflow-y-auto rounded-xl border border-line bg-surface p-4 text-[12px] leading-[1.5] whitespace-pre-line text-ink-2 shadow-overlay [overflow-wrap:anywhere]"
-        style={{ ...at, width: place?.width ?? (narrow ? PLAIN_CARD_WIDTH : CARD_WIDTH), animation: place ? `pop-in 160ms ${EASE} both` : undefined, transformOrigin: place?.below === false ? "bottom left" : "top left" }}
+        style={{ ...at, width: place?.width ?? CARD_WIDTH, animation: place ? `pop-in 160ms ${EASE} both` : undefined, transformOrigin: place?.below === false ? "bottom left" : "top left" }}
         data-usage-card={state}
       >
         {details ?? text}
