@@ -2061,7 +2061,7 @@ export function TaskDetailView({
                         data-repo-provider={group.provider}
                       >
                         <div className="task-detail-repo-head">
-                          {group.provider === "github" || group.provider === "gitlab" || group.provider.startsWith("ext:") ? (
+                          {group.provider === "github" || group.provider === "gitlab" || group.provider.startsWith("ext:") || group.provider.startsWith("node:") ? (
                             <RepositoryMark provider={group.provider} size={14} />
                           ) : (
                             <Icon name="git" size={14} className="shrink-0 text-ink-3" />

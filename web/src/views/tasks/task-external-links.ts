@@ -6,7 +6,7 @@ import type { TaskLinkRecord, TaskLinkRole } from "../../features/tasks";
 import { safeWebURL } from "../../lib/format";
 import type { TaskDetailBoundRepository } from "./TaskDetailHeaderContext";
 
-export type CodeRepoProvider = "github" | "gitlab" | "git" | `ext:${string}`;
+export type CodeRepoProvider = "github" | "gitlab" | "git" | `ext:${string}` | `node:${string}`;
 export type CodeItemKind = "pr" | "mr" | "issue";
 export type LinkStateTone = "green" | "ai" | "danger" | "muted";
 export type OtherSourceKind = "lark_doc" | "lark_chat" | "kb_project" | "doc" | "web" | "other";

@@ -6,11 +6,12 @@ import { sendDraft } from "../../lib/drafts";
 import { parseRepository, remoteHost, type RepositoryIdentity as Identity } from "../../lib/repository-identity";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
+import { useStore } from "../../lib/store";
 import {
-  InvalidRepositoryReply, isExtensionProvider, loadRepositoryCatalog, loadRepositoryProviders, previewRepository,
-  repositoryProviderName, repositorySource, repositoryVerificationFailed, saveRepository, validRepositoryBinding,
-  type RepositoryBinding as Binding, type RepositoryCatalog, type RepositoryPreview, type RepositoryProvider,
-  type RepositoryRequestContext, type RepositorySaveInput, type RepositoryTaskWorkflow,
+  InvalidRepositoryReply, isCustomProvider, isNodeAdapterProvider, loadRepositoryCatalog, loadRepositoryProviders,
+  previewRepository, repositoryProviderName, repositorySource, repositoryVerificationFailed, saveRepository,
+  validRepositoryBinding, type RepositoryBinding as Binding, type RepositoryCatalog, type RepositoryPreview,
+  type RepositoryProvider, type RepositoryRequestContext, type RepositorySaveInput, type RepositoryTaskWorkflow,
 } from "../../lib/task-repositories";
 import { Button, Dialog, Loading, toast } from "../../ui/atoms";
 import { RepositoryMark } from "../../ui/RepositoryMark";
@@ -20,12 +21,14 @@ import { Group, Pill, Row, settingsInputClass } from "./SettingsParts";
 
 type Draft = { id?: string; url: string; provider: string; name: string; aliases: string; purpose: string; task_workflow: "" | RepositoryTaskWorkflow };
 type Reply = { manager: string; repository?: Binding; receipt?: string };
-/** An extension source's reading of an address (`key`: its source and the address), or why it could not read it. */
+/** A custom source's reading of an address (`key`: its source and the address), or why it could not read it. */
 type Preview = { key: string; identity?: Identity; name?: string; error?: string; checkFailed?: boolean };
 const blank = (): Draft => ({ url: "", provider: "", name: "", aliases: "", purpose: "", task_workflow: "" });
 const publicHosts = ["github.com", "www.github.com", "api.github.com", "ssh.github.com", "gitlab.com", "altssh.gitlab.com"];
-/** How long typing pauses before an extension source is asked to read the address. */
+/** How long typing pauses before a custom source is asked to read the address. */
 const PREVIEW_PAUSE_MS = 400;
+const isNodeSource = (provider: string, info?: RepositoryProvider): boolean =>
+  info?.source_kind === "node_adapter" || isNodeAdapterProvider(provider);
 
 export interface RepositoriesTransport {
   loadCatalog: (context: RepositoryRequestContext, includeReferences?: boolean) => Promise<RepositoryCatalog>;
@@ -55,6 +58,9 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
   const [reference, setReference] = useState<{ preview: RepositoryPreview; input: RepositorySaveInput }>();
   const [workflowOpen, setWorkflowOpen] = useState(false);
   const [removing, setRemoving] = useState<Binding | null>(null);
+  const machines = useStore((s) => s.machines);
+  const formatMachines = (ids?: readonly string[]) =>
+    ids?.length ? ids.map((id) => machines.find((m) => m.id === id)?.name || id).join(", ") : undefined;
   // The sources of repositories, built-ins first; undefined until read (or when it could not be read): only the
   // built-ins are offered then, and no saved row is said to be unavailable.
   const [providers, setProviders] = useState<readonly RepositoryProvider[]>();
@@ -66,32 +72,33 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
   const host = remoteHost(draft?.url ?? "");
   const publicHost = !!host && publicHosts.includes(host);
   const editingReference = draft?.provider === "reference";
-  // The edited repository's source as listed now, followed through its extension's renames (the hub keeps the id it was
-  // saved with); undefined when it is not installed or the sources are not read.
-  const savedSource = original && isExtensionProvider(original.provider) ? repositorySource(original, providers) : undefined;
-  // An extension's address goes to its source: the one picked, or the one that declares the address's host. GitHub and
-  // GitLab, picked or detected, keep the local parse.
-  const extensionId = !draft ? undefined : isExtensionProvider(draft.provider) ? draft.provider
+  // The edited repository's source as listed now, followed through extension renames (the hub keeps the id it was
+  // saved with); undefined when it is offline, not installed, or the sources are not read.
+  const savedSource = original && isCustomProvider(original.provider) ? repositorySource(original, providers) : undefined;
+  // A custom source's address goes to its source: the one picked, or the one that declares the address's host. GitHub
+  // and GitLab, picked or detected, keep the local parse.
+  const customId = !draft ? undefined : isCustomProvider(draft.provider) ? draft.provider
     : draft.provider === "" ? sources?.find((value) => value.hosts.includes(host ?? ""))?.id : undefined;
-  const ownSource = !!extensionId && !!original && (original.provider === extensionId || savedSource?.id === extensionId);
-  const source = ownSource ? savedSource : sources?.find((value) => value.id === extensionId);
+  const ownSource = !!customId && !!original && (original.provider === customId || savedSource?.id === customId);
+  const source = ownSource ? savedSource : sources?.find((value) => value.id === customId);
+  const customIsNode = !!customId && isNodeSource(customId, source);
   const sourceName = (value: Pick<Binding, "provider" | "instance_url" | "provider_name">) =>
     repositorySource(value, providers)?.name || repositoryProviderName(value.provider, undefined, value.provider_name) || t("settings-repositories.another_source");
-  const extensionName = !extensionId ? "" : ownSource ? sourceName(original!) : source?.name || t("settings-repositories.another_source");
-  // A saved extension repository sent back with its own address keeps its identity: no source is asked (it may be off).
+  const customName = !customId ? "" : ownSource ? sourceName(original!) : source?.name || t("settings-repositories.another_source");
+  // A saved custom repository sent back with its own address keeps its identity: no source is asked (it may be off).
   const keep = ownSource && original!.canonical_url === draft?.url;
   const onHost = !!source && source.hosts.includes(host ?? "");
-  // Until the sources are read (or when they could not be), an extension picked for a saved repository is asked
+  // Until the sources are read (or when they could not be), a custom source picked for a saved repository is asked
   // anyway: the hub says whether its source can read the address, rather than this page calling it unavailable.
-  const previewKey = extensionId && !keep && (!providers || source?.state === "available" && onHost) ? `${extensionId}\n${draft!.url}` : "";
+  const previewKey = customId && !keep && (!providers || source?.state === "available" && onHost) ? `${customId}\n${draft!.url}` : "";
   const previewed = previewKey && preview?.key === previewKey ? preview : undefined;
   const identity: Identity | undefined = !draft ? undefined
     : editingReference ? (original?.canonical_url === draft.url ? original : undefined)
-    : !extensionId ? parseRepository(draft.url, draft.provider) : keep ? original : previewed?.identity;
+    : !customId ? parseRepository(draft.url, draft.provider) : keep ? original : previewed?.identity;
   const needsCheck = !original || original.canonical_url !== identity?.canonical_url || original.provider !== identity?.provider;
   const hasAddress = !!draft?.url.trim();
-  const invalidAddress = hasAddress && !identity && !extensionId;
-  const sourceUnavailable = !!extensionId && !!providers && source?.state !== "available";
+  const invalidAddress = hasAddress && !identity && !customId;
+  const sourceUnavailable = !!customId && !!providers && source?.state !== "available";
   const sourceProblem = sourceUnavailable || (!!source && !onHost && !identity) || !!previewed?.error;
   const referenceAddress = /^(https:\/\/|ssh:\/\/git@|git@)/i.test(draft?.url ?? "");
   const unknownHost = invalidAddress && !publicHost && (!!host || /^(https:\/\/|ssh:\/\/git@|git@)\[/i.test(draft?.url ?? ""));
@@ -129,7 +136,7 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
     const settle = (value: Omit<Preview, "key">) => { if (read === previewRead.current && current()) setPreview({ key: previewKey, ...value }); };
     const timer = setTimeout(() => {
       (transport?.preview ?? previewRepository)(context, { url, provider }, controller.signal).then((result) => {
-        if (!isExtensionProvider(result.identity.provider)) throw new InvalidRepositoryReply();
+        if (!isCustomProvider(result.identity.provider)) throw new InvalidRepositoryReply();
         settle({ identity: result.identity, name: result.provider_name });
       }).catch((e) => {
         if (!controller.signal.aborted) settle({
@@ -189,8 +196,8 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
     }
   });
   const prepareReference = () => run("preview-reference", async () => {
-    // A checked public or extension page already has a root. Keep the entered transport for custom roots.
-    const url = ((publicHost || extensionId) && identity?.canonical_url) || draft!.url;
+    // A checked public or custom-source page already has a root. Keep the entered transport for custom roots.
+    const url = ((publicHost || customId) && identity?.canonical_url) || draft!.url;
     const input: RepositorySaveInput = { ...details(), url, save_mode: "reference" };
     const preview = await (transport?.preview ?? previewRepository)(context, input);
     setReference({ preview, input });
@@ -229,7 +236,7 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
     autoLoad.current = false;
     refresh();
   });
-  const showSources = !!providers && (!!sources?.length || !!rows?.some((value) => isExtensionProvider(value.provider)));
+  const showSources = !!providers && (!!sources?.length || !!rows?.some((value) => isCustomProvider(value.provider)));
   const askAssistant = (details?: Draft) => {
     setDraft(null); setError("");
     sendDraft("persona-new", { type: "replace", text: repositoryAssistantPrompt(details) });
@@ -265,7 +272,16 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
           </div>
         </div>
         <p className="break-all font-mono text-xs text-ink-2">{value.canonical_url}</p>
-        {isExtensionProvider(value.provider) && <SavedSource provider={value.provider} name={sourceName(value)} state={providers && (repositorySource(value, providers)?.state ?? "missing")} />}
+        {isCustomProvider(value.provider) && (() => {
+          const liveSource = repositorySource(value, providers);
+          return <SavedSource
+            provider={value.provider}
+            name={sourceName(value)}
+            state={providers && (liveSource?.state ?? "missing")}
+            node={isNodeSource(value.provider, liveSource)}
+            machines={liveSource?.state === "available" ? formatMachines(liveSource.machines) : undefined}
+          />;
+        })()}
         {value.aliases?.length ? <p className="text-label text-ink-2">{t("settings-repositories.aliases")}: {value.aliases.join(", ")}</p> : null}
         {value.purpose && <p className="break-words text-xs text-ink-2">{value.purpose}</p>}
         {value.task_workflow === "shared_branch" && <p data-repository-workflow className="text-xs text-ink-2">{t("settings-repositories.task_workflow_row", { value: t("settings-repositories.task_workflow_shared_branch") })}</p>}
@@ -278,13 +294,17 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
           <h3 className="text-meta font-medium text-ink">{t("settings-repositories.sources")}</h3>
           <p className="text-xs leading-relaxed text-ink-3">{t("settings-repositories.sources_hint")}</p>
           <ul className="space-y-1.5">
-            {providers!.map((value) => <li key={value.id} data-repository-source={value.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <RepositoryMark provider={value.id} />
-              <span className="text-meta text-ink">{value.name}</span>
-              {value.builtin ? <span className="text-xs text-ink-3">{t("settings-repositories.builtin")}</span>
-                : <span className="min-w-0 break-all font-mono text-xs text-ink-3">{value.hosts.join(", ")}</span>}
-              {value.state === "off" && <Pill>{t("settings-repositories.unavailable")}</Pill>}
-            </li>)}
+            {providers!.map((value) => {
+              const onlineMachines = isNodeSource(value.id, value) && value.state === "available" ? formatMachines(value.machines) : undefined;
+              return <li key={value.id} data-repository-source={value.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <RepositoryMark provider={value.id} />
+                <span className="text-meta text-ink">{value.name}</span>
+                {value.builtin ? <span className="text-xs text-ink-3">{t("settings-repositories.builtin")}</span>
+                  : <span className="min-w-0 break-all font-mono text-xs text-ink-3">{value.hosts.join(", ")}</span>}
+                {onlineMachines && <span data-repository-source-machines className="text-xs text-ink-3">{t("settings-repositories.online_machines", { machines: onlineMachines })}</span>}
+                {value.state === "off" && <Pill>{t("settings-repositories.unavailable")}</Pill>}
+              </li>;
+            })}
           </ul>
         </>}
         <Button tone="quiet" className="touch-hit" disabled={!!busy} onClick={() => askAssistant()}>{t("settings-repositories.ask_add_source")}</Button>
@@ -310,27 +330,31 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
           <select className={`${settingsInputClass} mt-1`} value={draft.provider} disabled={!!busy} onChange={(e) => { setDraft({ ...draft, provider: e.target.value }); setError(""); setCheckFailed(false); dropFailedPreview(); }}>
             <option value="">{t("settings-repositories.detect")}</option><option value="github">GitHub / GitHub Enterprise</option><option value="gitlab">GitLab</option>
             {original?.provider === "reference" && <option value="reference">{t("settings-repositories.unverified")}</option>}
-            {/* An extension's source by its name; one that is off can't read a new address, but stays shown for the
-                repository saved from it, under the id that repository keeps (renames included). */}
+            {/* A custom source by its name; one that is off can't read a new address, but stays shown for the
+                repository saved from it, under the id that repository keeps (extension renames included). */}
             {sources?.map((value) => {
               const own = !!savedSource && value.id === savedSource.id;
               return <option key={value.id} value={own ? original!.provider : value.id} disabled={value.state !== "available" && !own}>
                 {value.state === "available" ? value.name : t("settings-repositories.option_unavailable", { provider: value.name })}
               </option>;
             })}
-            {original && isExtensionProvider(original.provider) && !savedSource && <option value={original.provider}>
+            {original && isCustomProvider(original.provider) && !savedSource && <option value={original.provider}>
               {providers ? t("settings-repositories.option_unavailable", { provider: sourceName(original) }) : sourceName(original)}
             </option>}
           </select>
         </label>
         {identity && !editingReference && <div data-repository-preview role="status" aria-live="polite" className="rounded-control bg-field p-3 text-label text-ink-2">
-          <p>{extensionId ? previewed?.name || extensionName : identity.provider} · {identity.instance_url}</p><p className="break-all font-mono">{identity.path}</p>
+          <p>
+            {customId ? previewed?.name || customName : identity.provider} · {identity.instance_url}
+            {customIsNode && source?.state === "available" && source.machines?.length ? ` · ${t("settings-repositories.online_machines", { machines: formatMachines(source.machines)! })}` : ""}
+          </p>
+          <p className="break-all font-mono">{identity.path}</p>
           <p className="break-all font-mono">{identity.canonical_url}</p>
-          <p>{!needsCheck ? t("settings-repositories.edit_check") : extensionId ? t("settings-repositories.unchecked_extension", { provider: previewed?.name || extensionName })
+          <p>{!needsCheck ? t("settings-repositories.edit_check") : customId ? t("settings-repositories.unchecked_extension", { provider: previewed?.name || customName })
             : t("settings-repositories.unchecked")}</p>
         </div>}
         {invalidAddress && !offerReference && <p role="status" className="text-label text-ink-2">{t(sources?.length ? "settings-repositories.invalid_url_sources" : "settings-repositories.invalid_url")}</p>}
-        {hasAddress && extensionId && (!identity || sourceUnavailable) && <ExtensionStatus name={extensionName} source={source} known={!!providers} onHost={onHost}
+        {hasAddress && customId && (!identity || sourceUnavailable) && <CustomSourceStatus name={customName} source={source} node={customIsNode} known={!!providers} onHost={onHost}
           waiting={!!previewKey && !previewed} error={previewed?.error} />}
         {!error && hasAddress && (invalidAddress || sourceProblem) && (!offerReference || previewed?.error) && <div className="flex flex-wrap items-center gap-2">
           {previewed?.error && <Button tone="quiet" className="touch-hit" onClick={retryPreview}>{t("settings-repositories.retry")}</Button>}
@@ -355,7 +379,9 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
             ]}
           />
         </Disclosure>
-        {!editingReference && !offerReference && <p className="text-xs leading-relaxed text-ink-3">{extensionId ? t("settings-repositories.check_hint_extension", { provider: extensionName }) : t("settings-repositories.check_hint")}</p>}
+        {!editingReference && !offerReference && <p className="text-xs leading-relaxed text-ink-3">
+          {customId ? t(customIsNode ? "settings-repositories.check_hint_node" : "settings-repositories.check_hint_extension", { provider: customName }) : t("settings-repositories.check_hint")}
+        </p>}
         {busy === "save" && <Loading label={t(needsCheck ? "settings-repositories.checking" : "settings-repositories.saving")} />}
       </div>}
     </Dialog>
@@ -380,27 +406,37 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
 }
 
 /**
- * A saved extension repository's source by name, and whether it can still check the repository. `state` is unknown
- * while the sources are not read: nothing is claimed then.
+ * A saved custom repository's source by name, its online computers when provided by a node adapter, and whether it can
+ * still check the repository. `state` is unknown while the sources are not read: nothing is claimed then.
  */
-function SavedSource({ provider, name, state }: { provider: string; name: string; state?: RepositoryProvider["state"] | "missing" }) {
+function SavedSource({ provider, name, state, node, machines }: {
+  provider: string; name: string; state?: RepositoryProvider["state"] | "missing"; node?: boolean; machines?: string;
+}) {
   const unavailable = state === "off" || state === "missing";
   return <>
     <p className="flex flex-wrap items-center gap-1.5 text-xs text-ink-2" data-repository-source-name>
-      <RepositoryMark provider={provider} size={12} />{name}{unavailable && <Pill>{t("settings-repositories.unavailable")}</Pill>}
+      <RepositoryMark provider={provider} size={12} />{name}
+      {node && !unavailable && machines && <span data-repository-source-machines className="text-ink-3">· {t("settings-repositories.online_machines", { machines })}</span>}
+      {unavailable && <Pill>{t("settings-repositories.unavailable")}</Pill>}
     </p>
-    {unavailable && <p data-repository-note className="text-xs leading-relaxed text-ink-3">{t("settings-repositories.unavailable_hint", { provider: name })}</p>}
+    {unavailable && <p data-repository-note className="text-xs leading-relaxed text-ink-3">
+      {t(node ? "settings-repositories.node_unavailable_hint" : "settings-repositories.unavailable_hint", { provider: name })}
+    </p>}
   </>;
 }
 
 /**
- * Where an extension's address stands before its source answers: reading it, why it can't, or the source's refusal.
+ * Where a custom source's address stands before its source answers: reading it, why it can't, or the source's refusal.
  * `known`: the sources were read; until then only the hub's answer says the source is unavailable.
  */
-function ExtensionStatus({ name, source, known, onHost, waiting, error }: {
-  name: string; source?: RepositoryProvider; known: boolean; onHost: boolean; waiting: boolean; error?: string;
+function CustomSourceStatus({ name, source, node, known, onHost, waiting, error }: {
+  name: string; source?: RepositoryProvider; node: boolean; known: boolean; onHost: boolean; waiting: boolean; error?: string;
 }) {
-  if (known && (!source || source.state !== "available")) return <p role="status" className="text-label text-ink-2">{t("settings-repositories.source_unavailable", { provider: name })}</p>;
+  if (known && (!source || source.state !== "available")) {
+    return <p role="status" className="text-label text-ink-2">
+      {t(node ? "settings-repositories.node_source_unavailable" : "settings-repositories.source_unavailable", { provider: name })}
+    </p>;
+  }
   if (known && source && !onHost) return <p role="status" className="text-label text-ink-2">{t("settings-repositories.host_mismatch", { provider: name, hosts: source.hosts.join(", ") })}</p>;
   if (waiting) return <Loading label={t("settings-repositories.previewing", { provider: name })} />;
   return error ? <p role="status" className="text-label text-ink-2">{error}</p> : null;

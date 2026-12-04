@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { ApiError, errorText } from "../lib/api";
 import { safeWebURL } from "../lib/format";
 import {
-  cleanRepositoryDraft, formatRequestedRef, isExtensionProvider, isReferenceRepositoryLink, loadRepositoryCatalog, loadTaskRepositories,
+  cleanRepositoryDraft, formatRequestedRef, isCustomProvider, isReferenceRepositoryLink, loadRepositoryCatalog, loadTaskRepositories,
   partitionTaskRepositories, repositoryDraft, repositoryLinkKindLabel, repositoryLinkView, repositoryProviderName,
   saveTaskRepositories, validRepositoryAlias, validRepositoryDraft, validRequestedRef, repositoryDuplicateLink,
   type CreateRepositoryBindings, type RepositoryCatalog, type RepositoryRequestContext, type RepositoryLinkInput, type RequestedRef,
@@ -30,11 +30,11 @@ const linkTag = (identity: RepositoryIdentity, view: RepositoryLinkView) => `${i
 /** The address a person recognises as the project, without the scheme every row shares. */
 const repositoryAddress = (identity: RepositoryIdentity) => identity.canonical_url.replace(/^https?:\/\//, "");
 /**
- * An extension's source as a row names it (the name saved with the repository, never its raw id), and whether it is
+ * A custom source as a row names it (the name saved with the repository, never its raw id), and whether it is
  * unavailable; nothing for GitHub and GitLab, whose own marks say it.
  */
-function extensionSource(identity: RepositoryIdentity, saved?: string, state?: TaskRepository["provider_state"]) {
-  if (!isExtensionProvider(identity.provider)) return undefined;
+function customSource(identity: RepositoryIdentity, saved?: string, state?: TaskRepository["provider_state"]) {
+  if (!isCustomProvider(identity.provider)) return undefined;
   return { name: repositoryProviderName(identity.provider, undefined, saved) ?? t("task-repositories.another_source"), unavailable: state === "off" || state === "missing" };
 }
 /** Why an extension row can't take new links, beneath it in the note style of the catalog's states. */
@@ -95,7 +95,7 @@ function LinkRow({ identity, view, labels, pr, referenceBadge, onRemove, disable
       {onRemove && <IconButton icon="x" size={24} iconSize={12} className="-mt-0.5" label={t("task-repositories.remove_link", { link: view.url })} onClick={onRemove} disabled={disabled} />}
     </div>;
   }
-  const kind = (isExtensionProvider(identity.provider) ? repositoryLinkKindLabel(view.kind, labels) : undefined)
+  const kind = (isCustomProvider(identity.provider) ? repositoryLinkKindLabel(view.kind, labels) : undefined)
     ?? t(view.kind === "issue" ? "task-repositories.issue" : "task-repositories.pull_request");
   const icon = view.kind === "issue" ? "target" : isMergeRequest(identity, view) ? "merge" : "pullRequest";
   const tag = linkTag(identity, view);
@@ -175,7 +175,7 @@ function RepositoryDraftRow({ row, entry, saved, pending, duplicateAlias, onChan
   const refValid = validRequestedRef(ref);
   if (!identity) return null;
   const name = entry && entry.canonical_url === identity.canonical_url ? entry.name || identity.path : identity.path;
-  const source = extensionSource(identity, saved?.source_snapshot.provider_name ?? entry?.provider_name, saved?.provider_state);
+  const source = customSource(identity, saved?.source_snapshot.provider_name ?? entry?.provider_name, saved?.provider_state);
   return <Group>
     <RepositoryRow identity={identity} name={name === identity.path ? undefined : name} source={source?.name}>
       {source?.unavailable && <Pill>{t("task-repositories.unavailable")}</Pill>}
@@ -235,8 +235,8 @@ function RepositoryPicker({ catalog, selected, disabled, onPick }: { catalog: Re
   const [query, setQuery] = useState("");
   const box = useRef<HTMLDivElement | null>(null);
   const available = catalog.repositories.filter((r) => !selected.some((s) => s.repo_id === r.id));
-  const sourceOf = (r: RepositoryCatalog["repositories"][number]) => extensionSource(r, r.provider_name)?.name;
-  const rows = available.filter((r) => `${r.name ?? ""} ${r.path} ${hostOf(r)}${isExtensionProvider(r.provider) ? ` ${sourceOf(r)}` : ""}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const sourceOf = (r: RepositoryCatalog["repositories"][number]) => customSource(r, r.provider_name)?.name;
+  const rows = available.filter((r) => `${r.name ?? ""} ${r.path} ${hostOf(r)}${isCustomProvider(r.provider) ? ` ${sourceOf(r)}` : ""}`.toLowerCase().includes(query.trim().toLowerCase()));
   // Closing hands the focus back to the button that opened this, not to the page.
   const close = () => { setOpen(false); setQuery(""); box.current?.querySelector("button")?.focus(); };
   const pick = (id: string) => { onPick(id); setOpen(false); setQuery(""); };
@@ -266,7 +266,7 @@ function RepositoryPicker({ catalog, selected, disabled, onPick }: { catalog: Re
             <RepositoryMark provider={row.provider} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-meta font-medium text-ink">{row.name || row.path}</span>
-              <span className="block truncate text-submeta text-ink-3">{row.path} · {hostOf(row)}{isExtensionProvider(row.provider) && ` · ${sourceOf(row)}`}</span>
+              <span className="block truncate text-submeta text-ink-3">{row.path} · {hostOf(row)}{isCustomProvider(row.provider) && ` · ${sourceOf(row)}`}</span>
             </span>
             <Icon name="plus" size={13} className="shrink-0 text-ink-3" />
           </button>)}
@@ -644,7 +644,7 @@ function TodoRepositoryBindingsSession({ manager, owner, todoId, legacyPRs = [],
         <span>{t(isTarget ? "task-repositories.role_target_hint" : "task-repositories.role_reference_hint")}</span>
       </div>
       {rows.map((repository) => {
-        const source = extensionSource(repository.source_snapshot.identity, repository.source_snapshot.provider_name, repository.provider_state);
+        const source = customSource(repository.source_snapshot.identity, repository.source_snapshot.provider_name, repository.provider_state);
         const refLabel = formatRequestedRef(repository.requested_ref);
         return <Fragment key={repository.repo_id}>
           <RepositoryRow identity={repository.source_snapshot.identity} source={source?.name} role={role}>
@@ -797,7 +797,7 @@ function TodoRepositoryBindingsSession({ manager, owner, todoId, legacyPRs = [],
                   {renderMatrixGroup("reference", matrix.reference)}
                 </div>
               : repositories.map((repository) => {
-                  const source = extensionSource(repository.source_snapshot.identity, repository.source_snapshot.provider_name, repository.provider_state);
+                  const source = customSource(repository.source_snapshot.identity, repository.source_snapshot.provider_name, repository.provider_state);
                   return <Fragment key={repository.repo_id}>
                     <RepositoryRow identity={repository.source_snapshot.identity} source={source?.name}>
                       {source?.unavailable && <Pill>{t("task-repositories.unavailable")}</Pill>}

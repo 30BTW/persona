@@ -839,6 +839,53 @@ it("offers an extension's saved repository in the picker with the generic mark a
   expect(calls).toHaveLength(1);
 });
 
+it("displays a node adapter repository with its computer mark, source name, custom link label, and pending pasted link", async () => {
+  const nodeIdentity = {
+    provider: "node:acme-code",
+    instance_url: "https://code.example.com",
+    path: "team/app",
+    canonical_url: "https://code.example.com/team/app",
+  };
+  const nodeReview = {
+    kind: "pull_request" as const,
+    number: "42",
+    canonical_url: `${nodeIdentity.canonical_url}/reviews/42`,
+  };
+  const nodeSet: TaskRepositorySet = {
+    schema_version: 1,
+    manager: "assistant",
+    todo_id: "todo_example",
+    revision: 1,
+    repositories: [{
+      repo_id: "node_acme",
+      requested_ref: { kind: "default" },
+      source_snapshot: {
+        identity: nodeIdentity,
+        clone_url: "ssh://git@code.example.com/team/app.git",
+        catalog_revision: 4,
+        transport_origin: "provider",
+        provider_name: "Acme Node",
+      },
+      links: [nodeReview],
+      catalog_state: "current",
+      provider_state: "available",
+      link_kinds: [{ kind: "pull_request", label: "Review" }],
+    }],
+  };
+
+  await render();
+  await answer(calls[0], nodeSet);
+  const section = document.querySelector("[data-todo-repositories]")!;
+  expect(section.querySelector('[data-repository-mark="node"]')?.getAttribute("aria-hidden")).toBe("true");
+  expect(section.querySelector("[data-repository-row] a")!.textContent).toBe("code.example.com/team/app · Acme Node");
+  expect(section.textContent).not.toContain("node:");
+  const link = section.querySelector<HTMLAnchorElement>("[data-repository-link] a")!;
+  expect(link.getAttribute("href")).toBe(nodeReview.canonical_url);
+  expect(link.textContent).toContain("Review");
+  expect(link.textContent).toContain("#42");
+  expect(link.getAttribute("aria-label")).toBe("Review #42 · team/app");
+});
+
 it("keeps repository detail DOM 100% pixel-identical when todosV2 is false or omitted", async () => {
   const multiRepoSet: TaskRepositorySet = {
     schema_version: 1,

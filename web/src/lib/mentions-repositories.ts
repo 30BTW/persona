@@ -69,13 +69,13 @@ export function repositoryTitle(r: Pick<MentionRepository, "name" | "path">): st
   return r.name?.trim() || r.path;
 }
 
-/** Human-readable provider label (never exposes raw `ext:` ids). */
+/** Human-readable provider label (never exposes raw `ext:` or `node:` ids). */
 export function repositoryProviderLabel(r: Pick<MentionRepository, "provider" | "provider_name">): string {
   const saved = r.provider_name?.trim();
   if (saved) return saved;
   const builtin = BUILTIN_PROVIDER_NAMES[r.provider];
   if (builtin) return builtin;
-  return r.provider && !r.provider.startsWith("ext:") ? r.provider : "";
+  return r.provider && !r.provider.startsWith("ext:") && !r.provider.startsWith("node:") ? r.provider : "";
 }
 
 /** Secondary row detail in the @ menu: path (when title differs) · provider · purpose. */
