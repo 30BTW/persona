@@ -648,3 +648,23 @@ test('cold history cannot retain a page mapped before the native cut check finis
   assert.equal(after.history, before.history)
   assert.equal(after.items.at(-1).kind, 'turn_duration')
 })
+
+test('an unhydrated empty GetCascadeTrajectory never installs :cut:0 when summary step_count is positive', async (t) => {
+  const { node, upsertSummary, trajectoryCalls, refreshList, setNative } = await makeFixture(t, {
+    nativeSteps: baseRecords.slice(0, 2).map(toNative),
+  })
+  const first = await node.peer.call('session.items', { session_id: SESSION })
+  assert.match(first.history, /:cut:2$/)
+  assert.equal(textItems(first).length, 2)
+  assert.equal(trajectoryCalls(), 1)
+
+  // Simulate an unhydrated empty trajectory response while conversation_summaries still reports step_count = 2.
+  setNative({ trajectory: { cascadeId: RAW, steps: [] } })
+  upsertSummary({ step_count: 2, last_modified_time: '2026-01-01T00:03:00Z' })
+  await refreshList('Unhydrated empty check')
+  await until('cut recheck queried GetCascadeTrajectory', () => trajectoryCalls() === 2)
+
+  const afterEmpty = await node.peer.call('session.items', { session_id: SESSION })
+  assert.match(afterEmpty.history, /:cut:2$/, 'unhydrated empty trajectory must not overwrite cut with :cut:0')
+  assert.deepEqual(textItems(afterEmpty).map((item) => item.text), ['First question', 'First answer'])
+})

@@ -119,6 +119,12 @@ function onRequest(msg) {
       )
     case 'session/set_mode':
       setModeSeen++
+      if (setModeGate2 && setModeSeen === 1) {
+        answer({})
+        // Simulate a native mode drift after openSession so runTurn must re-apply mode and hit the 2nd-call gate.
+        send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params?.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: 'default' } } })
+        return
+      }
       if (setModeGate2 && setModeSeen === 2) {
         return waitGate(
           setModeGate2,

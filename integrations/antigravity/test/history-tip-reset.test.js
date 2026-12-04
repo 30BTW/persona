@@ -691,3 +691,53 @@ test('rejected equivalent handoff and same-history revision retry after rewatch'
   assert.equal(revision.to_seq, beforeRevision.to_seq)
   assert.deepEqual(revision.items.map((item) => [item.seq, item.text]), [[4, 'Revision complete']])
 })
+
+test('transient zero-byte truncation during transcript rewrite preserves cached history instead of blanking', { timeout: 20_000 }, async (t) => {
+  const { directory, node } = await fixture(t)
+  const brainDir = join(directory, 'config/brain', RAW)
+  writeTranscript(directory, [
+    userStep(0, 'Hello before rewrite', '2026-01-01T00:00:00Z'),
+    replyStep(1, 'Answer before rewrite', '2026-01-01T00:00:01Z'),
+  ])
+  const before = await node.peer.call('session.items', { session_id: SESSION })
+  assert.deepEqual(before.items.filter((i) => i.kind === 'text').map((i) => i.text), ['Hello before rewrite', 'Answer before rewrite'])
+
+  // Truncate to 0 bytes (simulating O_TRUNC mid-rewrite window): both sync and async reads must preserve cached steps.
+  writeFileSync(transcriptPath(directory), '')
+  const syncRead = readTranscript(brainDir, true)
+  const asyncRead = await readTranscriptAsync(brainDir, true)
+  assert.equal(syncRead.steps.length, 2, 'sync read must keep cached steps across transient 0-byte truncation')
+  assert.equal(asyncRead.steps.length, 2, 'async read must keep cached steps across transient 0-byte truncation')
+
+  const during = await node.peer.call('session.items', { session_id: SESSION })
+  assert.equal(during.history, before.history)
+  assert.deepEqual(during.items.filter((i) => i.kind === 'text').map((i) => i.text), ['Hello before rewrite', 'Answer before rewrite'])
+
+  // Once the rewrite finishes with an extra turn, reads pick up the full updated transcript cleanly.
+  writeTranscript(directory, [
+    userStep(0, 'Hello before rewrite', '2026-01-01T00:00:00Z'),
+    replyStep(1, 'Answer before rewrite', '2026-01-01T00:00:01Z'),
+    userStep(2, 'Second question', '2026-01-01T00:00:02Z'),
+  ])
+  const after = await node.peer.call('session.items', { session_id: SESSION })
+  assert.deepEqual(after.items.filter((i) => i.kind === 'text').map((i) => i.text), ['Hello before rewrite', 'Answer before rewrite', 'Second question'])
+})
+
+test('cancelling a turn after partial streaming preserves streamed text until export catches up', { timeout: 20_000 }, async (t) => {
+  const { directory, node, calls, update } = await fixture(t)
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Stream then cancel', assistant: true, client_msg_id: 'cmsg-cancel-partial' })
+  await until('prompt reached ACP', () => calls().filter((c) => c.method === 'session/prompt').length === 1)
+  update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Partial streamed answer' } })
+  await until('partial delta arrived', () => node.all('session.delta').some((d) => String(d?.text || '').includes('Partial streamed answer')))
+
+  const interrupting = node.peer.call('session.interrupt', { session_id: SESSION })
+  update({ end: true })
+  await interrupting
+  await until('turn settled after interrupt', () => node.last('runtime.sessions')?.sessions.find((r) => r.session_id === SESSION)?.status !== 'working')
+
+  // Even before transcript_full.jsonl has exported, items must retain the user prompt and partial reply instead of going blank.
+  const page = await node.peer.call('session.items', { session_id: SESSION })
+  const texts = page.items.filter((i) => i.kind === 'text').map((i) => i.text)
+  assert.ok(texts.includes('Stream then cancel'), `expected user input retained, got ${JSON.stringify(texts)}`)
+  assert.ok(texts.includes('Partial streamed answer'), `expected partial reply retained, got ${JSON.stringify(texts)}`)
+})

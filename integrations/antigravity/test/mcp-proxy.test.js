@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -440,6 +440,55 @@ describe('MCP proxy assistant alwaysLoad filtering', { timeout: 15_000 }, () => 
     const via = await call('tools/call', { name: 'persona_call', arguments: { name: 'kb_get', arguments: {} } })
     assert.deepEqual(JSON.parse(via.result.content[0].text), { name: 'kb_get', args: {} })
   })
+
+  it('caps assistant alwaysLoad declarations to stay within agy eager budget and keeps command gates + core tools eager', async (t) => {
+    const goldenDir = fileURLToPath(new URL('../../../server/internal/hub/testdata/prompts/mcp_tools/assistant', import.meta.url))
+    const coreNames = new Set([
+      'agent_archive', 'agent_interrupt', 'agent_read', 'agent_send', 'agent_start', 'agent_supervise', 'agents_list',
+      'ask_user', 'cancel_followup', 'conversation_read', 'conversation_send', 'conversations_list', 'interaction_answer',
+      'kb_get', 'kb_list', 'kb_search', 'kb_update', 'list_followups', 'machines_list', 'model_profiles_list', 'notify_user',
+      'persona_settings', 'schedule_followup', 'schedule_routine', 'supervision_finish', 'task_plan', 'task_review',
+      'task_scope', 'todo_get', 'todo_list', 'todo_update',
+    ])
+    const catalog = readdirSync(goldenDir).filter((f) => f.endsWith('.golden')).sort().map((file) => {
+      const parsed = JSON.parse(readFileSync(join(goldenDir, file), 'utf8'))
+      return {
+        name: parsed.name,
+        description: parsed.description,
+        inputSchema: parsed.input_schema,
+        ...(coreNames.has(parsed.name) ? { _meta: { 'anthropic/alwaysLoad': true } } : {}),
+      }
+    })
+    catalog.push({
+      name: 'chat_api',
+      description: 'Run the `ex` helper of the chat skill: `args` are the words after `ex`, e.g. ["GET", "/me"], ["GET", "/conversations?scope=group&limit=100"], ["POST", "/conversations/FEED_ID/messages", "{\\"text\\":\\"hi\\"}"]. Reads run at once; writes other people see are confirmed on the phone first, and a refusal comes back as the result. Returns what ex prints.',
+      inputSchema: { type: 'object', required: ['args'], properties: { args: { type: 'array', items: { type: 'string' }, description: 'The words after ex: METHOD PATH [JSON body] and its flags, one per item' } } },
+      _meta: { 'anthropic/alwaysLoad': true },
+    })
+
+    const { call } = proxied(t, catalog)
+    const listed = await call('tools/list', {})
+    const declared = listed.result.tools
+    const names = declared.map((x) => x.name)
+    const weightedBytes = declared.reduce((sum, x) => sum + toolBytes(x) + 256, 0)
+    assert.ok(weightedBytes <= 16_000, `assistant declarations (${weightedBytes} B) must stay under 16 KB weighted budget`)
+    for (const eager of ['chat_api', 'ask_user', 'notify_user', 'agents_list', 'agent_read', 'todo_list', 'todo_get', 'kb_search', 'kb_get', 'conversations_list', 'persona_call']) {
+      assert.ok(names.includes(eager), `expected eager assistant tool ${eager}, got ${names}`)
+    }
+    const dispatch = declared.find((x) => x.name === 'persona_call')
+    assert.ok(declared.every((x) => x === dispatch || toolBytes(x) > toolBytes(dispatch)), 'persona_call stays strictly smallest')
+
+    // Bulky overflow tools (e.g., task_plan, task_review) stay discoverable and callable through persona_call.
+    assert.ok(!names.includes('task_review'), 'bulky task_review stays behind persona_call instead of overflowing eager budget')
+    const summary = (await call('tools/call', { name: 'persona_call', arguments: {} })).result.content[0].text
+    assert.match(summary, /- task_review:/)
+    assert.match(summary, /- task_plan:/)
+    const forwarded = await call('tools/call', {
+      name: 'persona_call',
+      arguments: { name: 'task_plan', arguments: { tasks: [] } },
+    })
+    assert.deepEqual(JSON.parse(forwarded.result.content[0].text), { name: 'task_plan', args: { tasks: [] } })
+  })
 })
 
 describe('MCP proxy --agent mode (#15822)', { timeout: 15_000 }, () => {
@@ -531,6 +580,27 @@ describe('MCP proxy --agent mode (#15822)', { timeout: 15_000 }, () => {
       const via = await call('tools/call', { name: 'persona_call', arguments: { name: forbidden, arguments: {} } })
       assert.match(via.error.message, new RegExp(`unknown tool ${forbidden}`))
     }
+  })
+
+  it('does not greedily backfill secondary phone/mail tools when agent core tools are present', async (t) => {
+    const workerCatalog = [...bulkSecondary, reportTool, smallCore, bigCore, spawnTool]
+    const { call } = proxied(t, workerCatalog, { proxyArgs: ['--agent'] })
+    const listed = await call('tools/list', {})
+    const declared = listed.result.tools
+    const names = declared.map((x) => x.name)
+    assert.deepEqual(names, ['report_to_supervisor', 'file_transfer', 'task_spawn', 'persona_call'])
+    const summary = (await call('tools/call', { name: 'persona_call', arguments: {} })).result.content[0].text
+    assert.match(summary, /- phone_tool_0:/)
+    assert.match(summary, /- mail_tool_0:/)
+    const via = await call('tools/call', { name: 'persona_call', arguments: { name: 'phone_tool_0', arguments: { id: 'p0' } } })
+    assert.deepEqual(JSON.parse(via.result.content[0].text), { name: 'phone_tool_0', args: { id: 'p0' } })
+  })
+
+  it('falls back to budgeting non-core tools in --agent mode when no core tools exist', async (t) => {
+    const { call } = proxied(t, bulkSecondary.slice(0, 3), { proxyArgs: ['--agent'] })
+    const listed = await call('tools/list', {})
+    const names = listed.result.tools.map((x) => x.name)
+    assert.deepEqual(names, ['phone_tool_0', 'phone_tool_1', 'phone_tool_2', 'persona_call'])
   })
 })
 
