@@ -216,7 +216,7 @@ final class MultiHubTests: XCTestCase {
         let relaunch = XCUIApplication()
         relaunch.launchArguments = ["--", "-openAgentsFresh", "YES", "-dev.openChat", "", "-tab", "dev"]
         relaunch.launchPinned()
-        // The current assistant's agents: the mock's MacBook, and its 补齐网络层的单元测试, belong to another assistant.
+        // The current assistant's agents: the mock's MacBook, and its 「补齐网络层的单元测试」, belong to another assistant.
         XCTAssertTrue(relaunch.buttons["agents.filter.all"].waitForExistence(timeout: 20), "no Agents list:\n\(relaunch.debugDescription)")
         for title in ["排查 /orders 接口变慢", "博客迁移到 Astro"] {
             let row = text(relaunch, containing: title)
@@ -344,9 +344,10 @@ final class MultiHubTests: XCTestCase {
     /// A new device whose network can only reach a member hub pairs through `via`, reads center data, survives a cold
     /// relaunch through the saved member candidate, and switches back to the center once the center recovers (#19592).
     /// Start two fresh `scripts/mock/mock_hub.py` instances for every run, as docs/operations/testing.md says (center
-    /// with `MOCK_HUB_ID=hub-center MOCK_PAIR_TOKEN=jp_mockpair MOCK_MESH_CENTER=hub-center
-    /// MOCK_MACHINE_NAMES='{"server":"中心服务器"}'` and member with `MOCK_HUB_ID=hub-member MOCK_MESH_CENTER=hub-center
-    /// MOCK_MESH_FORWARD=<center>`) and pass TEST_RUNNER_PERSONA_PAIR_CENTER / TEST_RUNNER_PERSONA_PAIR_MEMBER.
+    /// with `MOCK_HUB_ID=hub-center MOCK_PAIR_TOKEN=jp_mockpair MOCK_MESH_CENTER=hub-center` and `MOCK_MACHINE_NAMES`
+    /// naming its `server` machine 「中心服务器」, the name this test looks for, and member with
+    /// `MOCK_HUB_ID=hub-member MOCK_MESH_CENTER=hub-center MOCK_MESH_FORWARD=<center>`) and pass
+    /// TEST_RUNNER_PERSONA_PAIR_CENTER / TEST_RUNNER_PERSONA_PAIR_MEMBER.
     @MainActor func testPairThroughMemberOnlyRoute() throws {
         let env = ProcessInfo.processInfo.environment
         guard let center = env["PERSONA_PAIR_CENTER"], let member = env["PERSONA_PAIR_MEMBER"] else {
