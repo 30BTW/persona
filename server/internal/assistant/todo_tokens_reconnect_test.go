@@ -34,7 +34,7 @@ func todoTokenReconnectService(t *testing.T) (*Service, *fleetDevs, []proto.Sess
 	d := newFleetDevs()
 	d.add(todoTokenMachine, "Worker").connected = time.Now()
 	h := &todoTokenTestHub{fakeHub: newFakeHub(), bus: BusHub{opts: BusOptions{Devices: d}}}
-	s := &Service{devs: d, hub: h, logf: testLogf(t)}
+	s := withKnowledge(&Service{devs: d, hub: h, logf: testLogf(t)})
 	s.todos.loaded = true
 	s.todos.todos = map[string]*Todo{"todo": {ID: "todo", Title: "Before reconnect"}}
 	s.todos.activeBySession = map[[2]string]string{{todoTokenMachine, "session"}: "todo"}

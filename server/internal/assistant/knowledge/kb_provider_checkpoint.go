@@ -1,0 +1,251 @@
+package knowledge
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/domainkit/opt"
+	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kb/historyconsent"
+	"github.com/nwverse/persona/server/internal/kb/historyconsent/historyconsentadapt"
+)
+
+// kbHistoryCheckpoint is the core-owned projection of the host importer's durable progress for the chat an installed
+// provider's binding names (kb.import_checkpoint, and the fresh recheck in kb.sent_markers). K2 moved the consent
+// plan, its rules and this projection out of the optional knowledge-history module into internal/kb/historyconsent,
+// so the checkpoint answers with the module compiled out (persona_core_only, persona_without_knowledge_history) or
+// switched off for imports the host still holds on disk. The module's driver keeps running the import while present.
+func (c *Component) kbHistoryCheckpoint(ctx context.Context, b assistantwire.KBImportProvider, history *assistantwire.KBHistory, day string) (*kb.Engine, wire.KBImportCheckpointResult, bool) {
+	engine, err := c.Get(ctx)
+	if err != nil {
+		return nil, wire.KBImportCheckpointResult{}, false
+	}
+	cp, ok := LookupHistoryCheckpoint(engine, history, b, day, time.Now())
+	return engine, cp, ok
+}
+
+// historyCheckpoint resolves the binding's exact connector/chat and returns the wire projection.
+func LookupHistoryCheckpoint(e *kb.Engine, cfg *assistantwire.KBHistory, binding assistantwire.KBImportProvider, day string, now time.Time) (wire.KBImportCheckpointResult, bool) {
+	connector := binding.Connector.String()
+	chatID := kb.ChatID(binding.FiledAs, string(binding.SourceID))
+	cp, ok := historyCheckpointForChat(e, cfg, connector, binding.FiledAs, string(binding.SourceID), chatID, day, now)
+	if !ok {
+		return wire.KBImportCheckpointResult{}, false
+	}
+	// The caller rechecks the installation binding; the projection also proves the matched plan chat is exactly the
+	// bound source chat and filing (the old module seam's wrapper check).
+	if cp.SourceID != string(binding.SourceID) || cp.FiledAs != binding.FiledAs {
+		return wire.KBImportCheckpointResult{}, false
+	}
+	return wire.KBImportCheckpointResult{
+		Approval: cp.Approval,
+		State:    wire.KBImportState(cp.State),
+		Read:     cp.Read,
+		Written:  cp.Written,
+	}, true
+}
+
+// historyCheckpoint is the progress of one owner-approved chat. SourceID and FiledAs are checked against the host's
+// installation binding before any result is sent.
+type historyCheckpointView struct {
+	State    string
+	Read     int
+	Written  int
+	Approval string
+	SourceID string `json:"-"`
+	FiledAs  string `json:"-"`
+}
+
+// historyCheckpointForChat reads the host importer's durable progress for an exact chat. A missing plan, a stopped
+// import or an ambiguous archive identity all withhold the projection.
+func historyCheckpointForChat(e *kb.Engine, cfg *assistantwire.KBHistory, connector, bindingFiledAs, bindingSourceID, chatID, day string, now time.Time) (historyCheckpointView, bool) {
+	if e == nil || e.Store == nil || e.Store.ReadOnly() || cfg == nil || !cfg.On() || connector == "" ||
+		connector != kb.SafeID(connector) || chatID == "" || chatID != kb.SafeID(chatID) {
+		return historyCheckpointView{}, false
+	}
+	if _, ok := cfg.Source(connector); !ok {
+		return historyCheckpointView{}, false
+	}
+	if stop, err := historyconsentadapt.ReadStop(e.Store.Dir); err != nil || !stop.IsNone() {
+		return historyCheckpointView{}, false
+	}
+	recOpt, err := historyconsentadapt.LoadRecord(e.Store.Dir, connector)
+	if err != nil {
+		return historyCheckpointView{}, false
+	}
+	rec, ok := optRecord(recOpt)
+	if !ok || rec.Source != connector || rec.ApprovedAt == nil {
+		return historyCheckpointView{}, false
+	}
+	sel, ret := ConsentSelection(e)
+	if sel.Stopgap() {
+		return historyCheckpointView{}, false
+	}
+	plan, err := historyconsentadapt.RestorePlan(rec)
+	if err != nil {
+		return historyCheckpointView{}, false
+	}
+	if w := historyconsentadapt.WideningView(plan, ConsentCurrentReads(rec, sel, ret, connector)); w.Changed {
+		return historyCheckpointView{}, false
+	}
+	var matched *historyCheckpointChat
+	for i := range rec.Chats {
+		c := &rec.Chats[i]
+		filed := c.FiledAs
+		if filed == "" {
+			filed = connector
+		}
+		if kb.ChatID(filed, c.ID) == chatID {
+			if matched != nil || c.ID == "" {
+				return historyCheckpointView{}, false
+			}
+			matched = &historyCheckpointChat{
+				id: c.ID, kind: c.Kind, filed: filed,
+				bot: c.Bot, muted: c.Muted, collapsed: c.Collapsed, done: c.Done,
+			}
+		}
+	}
+	if matched == nil {
+		return historyCheckpointView{}, false
+	}
+	cID, filed := matched.id, matched.filed
+	need := consentNeed(sel, ret, connector, matched.id, matched.kind, matched.bot, matched.muted, matched.collapsed, matched.done, filed)
+	approved, explicitlyListed := rec.Approved[cID]
+	coreNeed := historyconsentadapt.ReadOf(need.Read, need.Whole, need.Personal, need.Mine, need.Mentions, need.Context, need.Days)
+	coreApproved := historyconsentadapt.ReadOf(approved.Read, approved.Whole, approved.Personal, approved.Mine, approved.Mentions, approved.Context, approved.Days)
+	if !explicitlyListed || !need.Read || coreNeed.Wider(coreApproved) {
+		return historyCheckpointView{}, false
+	}
+	archived, exists := e.Store.Chat(chatID)
+	if exists && (archived.ID != chatID || archived.Source != filed || archived.SourceID != cID ||
+		archived.Connector != connector && !(archived.Connector == "" && filed == connector)) {
+		return historyCheckpointView{}, false
+	}
+	if day != "" {
+		// Sent markers cover only the owner's messages. Other message rules (such as mentions) may retain this chat
+		// for a longer time.
+		mine := sel.Evaluate(ret, consentChatFacts(connector, matched.id, matched.kind, matched.bot, matched.muted, matched.collapsed, matched.done, filed), kb.MessageFacts{Mine: true})
+		if !mine.Store || mine.Days <= 0 {
+			return historyCheckpointView{}, false
+		}
+		zone := e.Store.Zone()
+		today := now.In(zone)
+		date, err := time.ParseInLocation(time.DateOnly, day, zone)
+		if !exists || err != nil || date.Format(time.DateOnly) != day || day > today.Format(time.DateOnly) ||
+			day < today.AddDate(0, 0, -min(need.Days, mine.Days)).Format(time.DateOnly) {
+			return historyCheckpointView{}, false
+		}
+	}
+	// Hash only the approval's identity, never the moving cursor or message data.
+	data, _ := json.Marshal(struct {
+		Connector, Filing, SourceID string
+		GeneratedAt, ApprovedAt     time.Time
+		Need                        kb.ReadPlan
+	}{connector, filed, cID, rec.GeneratedAt, *rec.ApprovedAt, need})
+	sum := sha256.Sum256(data)
+	out := historyCheckpointView{State: "pending", Approval: hex.EncodeToString(sum[:]), SourceID: cID, FiledAs: filed}
+	st, exists, err := e.Store.HistoryState(chatID)
+	if err != nil {
+		return historyCheckpointView{}, false
+	}
+	if !exists {
+		return out, true
+	}
+	// Before the writer recorded the raw identity, let matching canonical archive metadata establish ownership for
+	// an existing checkpoint.
+	if st.Source != filed || st.Connector != "" && st.Connector != connector || st.SourceID != "" && st.SourceID != cID ||
+		(st.Connector == "" || st.SourceID == "") && archived == nil ||
+		st.Plan == nil || !st.Plan.Read || st.Plan.Wider(need) || need.Wider(*st.Plan) ||
+		st.Read < 0 || st.Written < 0 {
+		return historyCheckpointView{}, false
+	}
+	switch st.State {
+	case kb.HistoryRunning, kb.HistoryPaused, kb.HistoryDone, kb.HistoryError, kb.HistoryUnreadable:
+		out.State, out.Read, out.Written = st.State, st.Read, st.Written
+		return out, true
+	default:
+		return historyCheckpointView{}, false
+	}
+}
+
+// historyCheckpointChat is the matched plan chat's identity and selection facts.
+type historyCheckpointChat struct {
+	id, kind, filed             string
+	bot, muted, collapsed, done bool
+}
+
+// ConsentSelection is the engine's selection with the defaults when it has none (the kbhistory Selection helper).
+func ConsentSelection(e *kb.Engine) (*kb.Selection, kb.Retention) {
+	if e.Selection != nil {
+		if s := e.Selection(); s != nil {
+			return s, e.Retention()
+		}
+	}
+	d := kb.Defaults()
+	return &d, e.Retention()
+}
+
+// consentHistoryKind normalizes a kind the source made up to the group kind, as the plan's facts did.
+func consentHistoryKind(kind string) string {
+	for _, k := range connectorwire.HistoryKinds {
+		if k == kind {
+			return kind
+		}
+	}
+	return connectorwire.HistoryKindGroup
+}
+
+func consentChatFacts(connector, id, kind string, bot, muted, collapsed, done bool, filed string) kb.ChatFacts {
+	source := filed
+	if source == "" {
+		source = connector
+	}
+	return kb.ChatFacts{Source: source, ID: id, Kind: consentHistoryKind(kind), Bot: bot, Muted: muted, Collapsed: collapsed, Done: done}
+}
+
+// consentNeed is the selection's read plan for a plan chat, with the source's back_days cap.
+func consentNeed(sel *kb.Selection, ret kb.Retention, connector, id, kind string, bot, muted, collapsed, done bool, filed string) kb.ReadPlan {
+	rp := sel.ReadChat(ret, consentChatFacts(connector, id, kind, bot, muted, collapsed, done, filed))
+	if !rp.Read {
+		return kb.ReadPlan{}
+	}
+	if back := sel.BackDays(connector); back > 0 && back < rp.Days {
+		rp.Days = back
+	}
+	return rp
+}
+
+// ConsentCurrentReads builds the core CurrentReads of every listed chat and the unlisted group for the widening rule.
+func ConsentCurrentReads(rec historyconsentadapt.Record, sel *kb.Selection, ret kb.Retention, connector string) historyconsent.CurrentReads {
+	items := make([]historyconsent.ChatRead, 0, len(rec.Chats))
+	for i := range rec.Chats {
+		c := &rec.Chats[i]
+		filed := c.FiledAs
+		if filed == "" {
+			filed = connector
+		}
+		need := consentNeed(sel, ret, connector, c.ID, c.Kind, c.Bot, c.Muted, c.Collapsed, c.Done, filed)
+		items = append(items, historyconsent.NewChatRead(
+			historyconsentadapt.ChatID(c.ID),
+			historyconsentadapt.ReadOf(need.Read, need.Whole, need.Personal, need.Mine, need.Mentions, need.Context, need.Days),
+		))
+	}
+	u := consentNeed(sel, ret, connector, "", historyconsentUnlistedKind, false, false, false, false, "")
+	unlisted := historyconsentadapt.ReadOf(u.Read, u.Whole, u.Personal, u.Mine, u.Mentions, u.Context, u.Days)
+	return historyconsent.NewCurrentReads(items, unlisted)
+}
+
+const historyconsentUnlistedKind = "unlisted"
+
+func optRecord(o opt.Option[historyconsentadapt.Record]) (historyconsentadapt.Record, bool) {
+	var r historyconsentadapt.Record
+	found := false
+	o.Match(func(v historyconsentadapt.Record) { r, found = v, true }, func() {})
+	return r, found
+}

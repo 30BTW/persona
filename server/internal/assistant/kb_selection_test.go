@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -85,7 +86,7 @@ func TestKBSelectionRoundTrip(t *testing.T) {
 	}
 	// Stored as JSON in the settings table, under its key.
 	var stored json.RawMessage
-	if ok, err := s.store().Setting(context.Background(), kbSelectionKey, &stored); !ok || err != nil || !strings.Contains(string(stored), `"g1"`) {
+	if ok, err := s.store().Setting(context.Background(), knowledge.SelectionKey, &stored); !ok || err != nil || !strings.Contains(string(stored), `"g1"`) {
 		t.Fatalf("stored %s %v %v", stored, ok, err)
 	}
 }
@@ -118,7 +119,7 @@ func TestKBSelectionValidation(t *testing.T) {
 	if w := selectionCall(t, s, "PUT", "/api/v1/kb/selection", good, roleAnswer); w.Code != 403 {
 		t.Fatalf("a read-only device: HTTP %d", w.Code)
 	}
-	if ok, _ := s.store().Setting(context.Background(), kbSelectionKey, &json.RawMessage{}); ok {
+	if ok, _ := s.store().Setting(context.Background(), knowledge.SelectionKey, &json.RawMessage{}); ok {
 		t.Fatal("a refused document was stored")
 	}
 	if w := selectionCall(t, s, "PUT", "/api/v1/kb/selection", good, roleFull); w.Code != 200 {
@@ -148,14 +149,14 @@ func TestKBSelectionUnreadableKeepsEverything(t *testing.T) {
 	st.mu.Lock()
 	st.down = false
 	st.mu.Unlock()
-	s.kb.selection.failedAt.Store(0)
+	s.knowledge.RetrySelection()
 	if sel := e.Selection(); sel.Messages.Rules[kb.RuleGroup].On {
 		t.Fatal("the defaults were not read once the database was back")
 	}
 	st.mu.Lock()
 	st.down = true
 	st.mu.Unlock()
-	s.kb.selection.cur.Load().at = s.kb.selection.cur.Load().at.Add(-2 * kbSelectionFresh)
+	s.knowledge.AgeSelection(2 * knowledge.SelectionFresh)
 	if sel := e.Selection(); sel.Messages.Rules[kb.RuleGroup].On {
 		t.Fatal("what was read did not hold while the database was down")
 	}
@@ -172,7 +173,7 @@ func TestKBSelectionCandidates(t *testing.T) {
 	sel := kb.Defaults()
 	sel.Items = []kb.SelectionItem{{Source: "chat", Kind: kb.ItemChat, ID: "g1", Name: "Old Name", Read: true, Store: true},
 		{Source: "posts", Kind: kb.ItemChat, ID: "p1", Name: "Posts", Read: false}}
-	if _, err := s.putKBSelection(context.Background(), sel); err != nil {
+	if _, err := s.knowledge.PutKBSelection(context.Background(), sel); err != nil {
 		t.Fatal(err)
 	}
 	if w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates", "", roleFull); w.Code != 400 {
@@ -185,11 +186,11 @@ func TestKBSelectionCandidates(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("HTTP %d %s", w.Code, w.Body)
 	}
-	var out kbSelectionCandidates
+	var out selectionCandidatesBody
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	by := map[string]kbSelectionCandidate{}
+	by := map[string]selectionCandidateBody{}
 	for _, c := range out.Chats {
 		by[c.ID] = c
 	}
@@ -224,7 +225,7 @@ func TestKBSelectionCandidatesWhileStopped(t *testing.T) {
 	saveHistoryPlan(t, data, historyPlanFile{Source: "chat", Chats: []historyPlanChat{{ID: "d1", Name: "Direct One", Kind: "dm"}}})
 	writeHistoryStop(t, data, historyStopFile{By: "tool"})
 	w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates?source=chat", "", roleFull)
-	var out kbSelectionCandidates
+	var out selectionCandidatesBody
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 || !out.Cached || len(out.Chats) != 1 {
 		t.Fatalf("HTTP %d %s", w.Code, w.Body)
 	}
@@ -247,13 +248,12 @@ func TestKBSelectionFailedReadBacksOff(t *testing.T) {
 	st.down = true
 	st.reads = 0
 	st.mu.Unlock()
-	c := s.kb.selection.cur.Load()
-	s.kb.selection.cur.Store(&kbSelectionCached{sel: c.sel, at: c.at.Add(-2 * kbSelectionFresh)})
+	s.knowledge.AgeSelection(2 * knowledge.SelectionFresh)
 	for range 20 {
 		if sel := e.Selection(); sel.Stopgap() || sel.Messages.Rules[kb.RuleGroup].On {
 			t.Fatal("what was read did not hold")
 		}
-		if _, err := s.kbSelection(context.Background()); err != nil {
+		if _, err := s.knowledge.Selection(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -275,8 +275,7 @@ func TestKBSelectionStopgapPrunesNothing(t *testing.T) {
 	st.mu.Lock()
 	st.down = true // and nothing read yet (a restart)
 	st.mu.Unlock()
-	s.kb.selection.cur.Store(nil)
-	s.kb.selection.failedAt.Store(0)
+	s.knowledge.ForgetSelection()
 	if !e.Selection().Stopgap() {
 		t.Fatal("not a stopgap while the database is down")
 	}
@@ -291,4 +290,24 @@ func TestKBSelectionStopgapPrunesNothing(t *testing.T) {
 	if n := e.Prune(time.Now()); n != 0 || len(e.Store.Days(ch.ID)) != 1 {
 		t.Fatalf("pruned %d under the stopgap", n)
 	}
+}
+
+// selectionCandidatesBody is GET /api/v1/kb/selection/candidates' answer, as a client reads it.
+type selectionCandidatesBody struct {
+	Source string                   `json:"source"`
+	Cached bool                     `json:"cached"`
+	Chats  []selectionCandidateBody `json:"chats"`
+}
+
+// selectionCandidateBody is one chat of selectionCandidatesBody.
+type selectionCandidateBody struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Kind      string            `json:"kind"`
+	Source    string            `json:"source"`
+	Muted     bool              `json:"muted"`
+	Collapsed bool              `json:"collapsed"`
+	Item      *kb.SelectionItem `json:"item"`
+	Read      string            `json:"read"`
+	Days      int               `json:"days"`
 }

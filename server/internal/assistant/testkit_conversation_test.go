@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -1910,11 +1911,11 @@ func newOwnerStyleHub(t *testing.T) (*inboxHub, *kb.Engine, *ownerStyleMemLedger
 	f.inbox = in
 	mem := newInboxMemStore()
 	ledger := &ownerStyleMemLedgerStore{inboxMemStore: mem}
-	kbo := &KBOptions{Dir: t.TempDir()}
+	kbo := &knowledge.Options{Dir: t.TempDir()}
 	s := New(Options{Hub: f, Store: func() Store { return ledger }, Logf: testLogf(t), KB: kbo})
 	t.Cleanup(func() {
 		waitNeedsYouIdle(t, s)
-		s.kbEnd()
+		s.knowledge.End()
 	})
 	in.svc = s
 	setModel(t, s, purposeTranslate, ModelBinding{Provider: "legacy.kb"})

@@ -10,21 +10,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// The knowledge base is the assistant's (internal/assistant kb*.go, its own tests there); these are the hub's ends:
+// The knowledge base is the assistant's (internal/assistant/knowledge, its own tests there); these are the hub's ends:
 // the tools and the routes the hub relays to it.
 
 // testKBs are the knowledge bases the tests' assistants keep, by hub (dialAssistant passes them on).
 var testKBs sync.Map
 
 // testKBOf is the knowledge base h's assistant keeps; nil: none.
-func testKBOf(h *Hub) *assistant.KBOptions {
+func testKBOf(h *Hub) *knowledge.Options {
 	v, _ := testKBs.Load(h)
-	o, _ := v.(*assistant.KBOptions)
+	o, _ := v.(*knowledge.Options)
 	return o
 }
 
@@ -33,7 +33,7 @@ func testKBOf(h *Hub) *assistant.KBOptions {
 func withKB(t *testing.T, h *Hub) *kb.Engine {
 	t.Helper()
 	dir := t.TempDir()
-	testKBs.Store(h, &assistant.KBOptions{Dir: dir})
+	testKBs.Store(h, &knowledge.Options{Dir: dir})
 	t.Cleanup(func() { testKBs.Delete(h) })
 	st, err := kb.NewStore(dir)
 	if err != nil {

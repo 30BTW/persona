@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1238,7 +1239,7 @@ func TestGoldenBackgroundSupervisor(t *testing.T) {
 
 	bare := claudeMDHub(Device{ID: "server", Name: "服务器", Kind: "local"})
 	s := newTestService(t, bare)
-	s.kb.dir = "<hub>/data"
+	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: "<hub>/data"})
 	off := s.claudeMD(context.Background(), "server", false)
 	s.noBackground = false
 	on := s.claudeMD(context.Background(), "server", false)

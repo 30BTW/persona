@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 )
 
 // putSettings is PUT /api/v1/assistant: what the body sets changes ("-" as main clears it); a launcher is checked
@@ -431,7 +433,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			v.Notes = in.Notes
 		}
 		if in.OwnerAliases != nil {
-			v.OwnerAliases = ownerAliases(in.OwnerAliases)
+			v.OwnerAliases = knowledge.OwnerAliases(in.OwnerAliases)
 		}
 		if in.MainTasksQuiet != nil {
 			v.MainTasksQuiet = in.MainTasksQuiet

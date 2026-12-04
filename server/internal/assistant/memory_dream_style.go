@@ -115,8 +115,8 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 	if !s.sameMachine(machine, cfg.MachineID) {
 		return
 	}
-	e, err := s.kbGet(ctx)
-	if err != nil || e == nil || e.Store == nil || e.Store.ReadOnly() || !s.kbWritable(ctx) {
+	e, err := s.knowledge.Get(ctx)
+	if err != nil || e == nil || e.Store == nil || e.Store.ReadOnly() || !s.knowledge.Writable(ctx) {
 		return
 	}
 
@@ -241,7 +241,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 		if verified.Locked {
 			// Skip LLM when the user or an extension locked communication_style, and
 			// advance this entity's watermark safely so future runs do not spin on it.
-			if s.memoryDreamCanCommit(ctx, cfg, machine) && s.kbWritable(ctx) {
+			if s.memoryDreamCanCommit(ctx, cfg, machine) && s.knowledge.Writable(ctx) {
 				setDreamStyleWatermark(&progress, verified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
 				if err := st.PutSetting(ctx, memoryDreamStyleKey, progress); err != nil {
 					s.logf("memory dreaming (style): checkpoint locked entity %s: %v", verified.Key, err)
@@ -282,7 +282,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 			promptDiffs[i] = prompts.MemoryDreamStyleDiff{Before: bClip, After: aClip}
 		}
 
-		if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.kbWritable(ctx) {
+		if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
 			return
 		}
 		if !checkedAtSaved {
@@ -334,7 +334,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 
 		rawStyle := strings.TrimSpace(result.CommunicationStyle)
 		if result.NoChange || rawStyle == "" {
-			if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.kbWritable(ctx) {
+			if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
 				return
 			}
 			setDreamStyleWatermark(&progress, verified.Key, cand.MaxRowID, time.Now().UTC(), oldestScannedID, cutoff)
@@ -351,7 +351,7 @@ func (s *Service) memoryDreamStyle(ctx context.Context) {
 		}
 
 		// Double fail-closed verification right before writing back to KB.
-		if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.kbWritable(ctx) {
+		if !s.memoryDreamCanCommit(ctx, cfg, machine) || !s.knowledge.Writable(ctx) {
 			return
 		}
 		freshInboxCfg, freshErr := s.inboxConfigFresh(ctx)

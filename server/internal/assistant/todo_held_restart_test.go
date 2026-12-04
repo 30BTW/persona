@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -256,9 +257,9 @@ func TestHeldOutcomeLineSurvivesManagerRestart(t *testing.T) {
 					Hub:   f,
 					Store: func() Store { return st },
 					Logf:  testLogf(t),
-					KB:    &KBOptions{Dir: kbDir},
+					KB:    &knowledge.Options{Dir: kbDir},
 				}))
-				t.Cleanup(s.kbEnd)
+				t.Cleanup(s.knowledge.End)
 				return s
 			}
 
@@ -293,7 +294,7 @@ func TestHeldOutcomeLineSurvivesManagerRestart(t *testing.T) {
 			}
 
 			// Restart manager over the same store and KB directory (close old KB lock first, as a real restart does).
-			s1.kbEnd()
+			s1.knowledge.End()
 			f2 := newFakeHub().withMachine()
 			f2.setSessions("box", proto.Session{SessionID: "s1", Title: "Fix login", Cwd: "/code/weather/ios"})
 			f2.setSessions("server") // still unlisted
@@ -330,7 +331,7 @@ func TestHeldOutcomeLineSurvivesManagerRestart(t *testing.T) {
 			if _, err := st.Setting(ctx, outcomeLinesHeldKey, &persisted); err != nil || len(persisted) != 0 {
 				t.Fatalf("persisted outcome lines after resolve = (%v, %+v), want empty", err, persisted)
 			}
-			s2.kbEnd()
+			s2.knowledge.End()
 			f3 := newFakeHub().withMachine()
 			f3.setSessions("server", conv1)
 			s3 := newSvc(f3)

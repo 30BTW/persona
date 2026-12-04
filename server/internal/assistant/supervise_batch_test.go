@@ -31,7 +31,7 @@ func TestSupervisionBatchImmediateSignals(t *testing.T) {
 
 func TestStartedSignalBypassesRoutineCooldownAfterFailedStart(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 22, 46, 0, time.UTC)
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	s.supervise.init()
 	// Simulate an immediate sigFailed delivered 34s earlier, setting told[recipient].
 	s.toldRecipient("main", now.Add(-34*time.Second))
@@ -66,7 +66,7 @@ func TestDigestWaitWithBatchDefaultMatchesLegacy(t *testing.T) {
 
 func TestSupervisionBatchAnchorsFirstRoutineSignal(t *testing.T) {
 	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	s.supervise.init()
 	first := superviseSignal{Todo: "first", Kind: sigStalled, Key: "one", At: now.Add(-2 * time.Minute)}
 	second := superviseSignal{Todo: "second", Kind: sigInterrupted, Key: "two", At: now.Add(-time.Minute)}
@@ -90,7 +90,7 @@ func TestSupervisionBatchAnchorsFirstRoutineSignal(t *testing.T) {
 
 func TestSupervisionBatchRecipientsHaveIndependentDeadlines(t *testing.T) {
 	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	s.supervise.init()
 	s.supervise.batch["due"] = now.Add(-time.Second)
 	s.supervise.batch["later"] = now.Add(time.Hour)

@@ -417,7 +417,7 @@ func TestReportedNextStepBelongsToLatestAnswer(t *testing.T) {
 	assistantText := func(text string) proto.Item { return proto.Item{Kind: proto.KindText, Role: "assistant", Text: text} }
 	reply := assistantText("The list is ready.\n" + report)
 	owner := proto.Item{Kind: proto.KindText, Role: "user", Text: "Another question"}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for _, tc := range []struct {
 		name  string
 		items []proto.Item

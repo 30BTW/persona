@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -83,8 +84,8 @@ func spawnKBFixture(t *testing.T) (*Service, *fakeHub, Todo) {
 	f.sessions["box"] = nil
 	f.settings = &Settings{Timezone: "Asia/Shanghai"}
 	f.hello.KB = &KBSettings{}
-	s := withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), KB: &KBOptions{Dir: t.TempDir()}}))
-	t.Cleanup(s.kbEnd)
+	s := withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), KB: &knowledge.Options{Dir: t.TempDir()}}))
+	t.Cleanup(s.knowledge.End)
 	shortSupervise(t, s)
 	f.setHello(func(h *Hello) { h.Assistant.MachineID = "server" })
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })

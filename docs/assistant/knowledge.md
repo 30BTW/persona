@@ -9,7 +9,7 @@ Since 2026-11-04 the knowledge base belongs to the manager (the assistant proces
 
 As part of moving hub business logic into managers (`docs/assistant/assistant.md` ("Boundary with hub")), the entire knowledge base moved into the manager (currently there is just one, the assistant):
 
-- **The manager runs the knowledge base** (`server/internal/assistant/kb*.go`): the engine (`server/internal/kb`: archiving, model-based compression and organization, indexing, timezone, people / groups / projects, attaching Moments posts to projects),
+- **The manager runs the knowledge base** (the component `server/internal/assistant/knowledge`, which reaches the rest of the assistant only through its `Host`, wired in `server/internal/assistant/knowledge_wire.go`; #22547): the engine (`server/internal/kb`: archiving, model-based compression and organization, indexing, timezone, people / groups / projects, attaching Moments posts to projects),
   its loop (every 2 minutes, or 5 seconds after a source has new data; its work runs in lanes, "Pipeline" below), and its state (files in the data directory, the `kb_entities` index table, `handles.key`; same layout as before, only the manager writes).
   The assistant's `kb_*` tools, knowledge base in live snapshots, and knowledge directory in the assistant directory's CLAUDE.md are local manager calls (no longer `app.call kb.*`).
 - **Sources** (in the manager's `internal/extmgr` since 2026-11-05; the methods below are unchanged but now called directly in-process, without the bus; attachments also no longer have a 4 MB limit): data delivered by connectors and plugins (chat messages, posts…). The knowledge base asks sources (`app.call connectors.*`, data in and out):
@@ -25,7 +25,7 @@ As part of moving hub business logic into managers (`docs/assistant/assistant.md
   Events seen by the hub are one-way: new source data (connector live events, enabling "Include in knowledge base", enabling "Hand to Persona" for "Information", `kb.kick`),
   and an Agent finishing a turn (before deciding notifications, `kb.agent_turn`, the project timeline entry).
 - **Models**: the knowledge base uses the manager's model configuration (`kb.compress`, `kb.project`, `kb.items`, `kb.dedupe`, `kb.moments`, `kb.topics`, and `meeting.minutes` for meetings' minutes, defaulted by `kb.ai` in its `manager.json`),
-  resolved at every call, all in one place, `assistant/kb_model.go`.
+  resolved at every call, all in one place, `assistant/knowledge/kb_model.go`.
 - **Where data lives**: by default the manager is a hub child process on the same machine. Its knowledge base is the data directory's `~/.persona/data` (`kb_dir` in its `manager.json` can move it), and its `handles.key` is in its own directory, `~/.persona/managers/assistant/` (copied there once from `~/.persona`, [managers.md](managers.md) ("The built-in manager's own files")).
   Storage **follows the manager's `manager.json`**: its `kb` section (`enabled`, `text_days`, `attachment_days`, `extra_dirs`, and `ai` for the models; `docs/operations/config.md` ("manager.json")). Since 2026-11-06 the hub neither reads it nor hands it over in its handshake response (`docs/protocol/protocol.md` ("Handshake")), except raw, once, to a built-in manager it did not start (`legacy_config`, [managers.md](managers.md) ("Configuration"));
   a manager that runs elsewhere reads the `manager.json` on its own machine. With `enabled: false`, the manager does not open the knowledge base and its sources provide nothing
@@ -51,6 +51,22 @@ As part of moving hub business logic into managers (`docs/assistant/assistant.md
   every archive round rechecks it. If settings cannot be read (database did not respond), that round neither archives nor moves files.
 - **Visible differences**: only those under "disconnected" above. The old connector interface the hub read one chat at a time (`connector.Chats`; no connector implements it since the Lark gateway path was removed)
   is no longer read; plugin posts never used it.
+
+### Replaying the move out of the root package (#22547)
+
+The knowledge base left `server/internal/assistant` as the first component (`docs/server/architecture.md` "The
+assistant root package"). The move was made with the codemod `server/scripts/assistant_extract`, and
+`server/scripts/assistant_extract/knowledge.map` describes all of it: the mappings, and a `stay` line for each of the
+root's integration tests that did not go along. A draft written against the old paths replays it instead of merging
+file by file:
+
+1. copy `server/scripts/assistant_extract` and `server/internal/assistant/platform` from `main` onto the branch;
+2. run the command in the header of `knowledge.map` (`rewrite` mode, from `server/`);
+3. make the hand edits that header lists (the `Host` methods for the root's settings, to-dos, hub and extension
+   grants, `module.go`, `hooks.go`, and `withKnowledge` in the root's tests);
+4. rebase on `main` and drop what the replay already did.
+
+The codemod's output is sorted, so two runs of the same command give the same tree.
 
 ## Deleting a connector's saved knowledge (#1836)
 
@@ -101,7 +117,7 @@ and the recovery.
 
 Stored photos are read through the same routes with or without the module: `GET /api/v1/recordings/{id}/photos` lists
 them and `GET …/photos/{n}` serves an image. These are the knowledge base's own read-only routes
-(`assistant/kb_recording_media.go`, full credentials only), answering as the module's did before they moved. Photo
+(`assistant/knowledge/kb_recording_media.go`, full credentials only), answering as the module's did before they moved. Photo
 upload and delete are the module's. No route serves stored audio, with the module or without: the chunks of a
 recording in flight are the module's input and stay on disk untouched.
 
@@ -226,9 +242,9 @@ Every chat, person, project, document, meeting and event has three fields, gener
 
 A value the model writes that doesn't fit is dropped on its own, not with the rest of its answer. An `importance` other than `P0`–`P3` is ignored. A `relevance` written as a numeric string (`"80"`) or a fraction counts as that number, rounded. Anything else, including a number outside 0–100, is ignored and the existing score stays (`server/internal/kb/score.go`, #1099). Before this, a quoted score failed the chat's whole summary, a project's rewrite, a recording's title and summary, or a batch of up to 40 tagged items.
 
-## Pipeline (manager background, `server/internal/kb`, loop in `assistant/kb.go`)
+## Pipeline (manager background, `server/internal/kb`, loop in `assistant/knowledge/kb.go`)
 
-The loop's work runs in **lanes** (`assistant/kb_lanes.go`, #4247), each in its own goroutine, so a slow step in one (a meeting's
+The loop's work runs in **lanes** (`assistant/knowledge/kb_lanes.go`, #4247), each in its own goroutine, so a slow step in one (a meeting's
 minutes, a slow model) no longer holds back the others. Every round (2 minutes, a wake, or 5 seconds after a kick) starts each lane
 that is not still running; a lane that became due while it ran starts again as soon as it ends. The lanes are split by what they write,
 so no two write the same files at once:
@@ -389,7 +405,7 @@ The manager hands the document to the engine (`Engine.Selection`); an engine wit
 
 - **Web settings** (#2217): Settings → Knowledge selection targets an explicit manager independently of the chat switcher. Item overrides always precede the movable priority levels. Rules can share a level, split into a separate level, or move up/down. Chat candidates carry their source and chat id; document overrides use the original source/id from the selected document metadata, never its KB filename or display name. Failed/unsupported reads enable no save. Manager and credential changes retire pending work, and observable `kb_selection` events block dirty drafts until an explicit reload. Android's Settings › Knowledge Selection uses the same optimistic fresh-read/whole-document PUT without a page Save and preserves unknown JSON losslessly; its compact rows, level menus and unsupported-document notice are in `docs/android/android.md` ("Knowledge selection"). Android reloads for an observable `kb_selection` event only while idle (neither loading nor saving) and defers one that arrives while busy; a selection GET 404 hides its Settings entry and search result, while a PUT 403 latches read-only controls with one explanation. Whole-document PUT has no revision precondition: neither the web's warning nor Android's fresh read makes the sequence compare-and-swap, so a write between GET and PUT can still be overwritten. Turning a rule off stops new writes; blank document days do not introduce default pruning.
 
-- **Storage and API** (`server/internal/assistant/kb_selection.go`): the manager keeps the document in its settings table under `kb.selection` (as the workflow
+- **Storage and API** (`server/internal/assistant/knowledge/kb_selection.go`): the manager keeps the document in its settings table under `kb.selection` (as the workflow
   board's switch), so every client and process agrees; the Web app edits it in Settings → Knowledge selection (#2217), and `kb_history_plan` keeps its existing import controls. The Web editor preserves the whole loaded document, including history and optional rule fields. The iPhone and iPad edit it in Settings › Knowledge Selection (`docs/apple/ios.md`, "Knowledge selection"): each change is applied to the document as the hub has it at that moment and saved at once, a document with a version or field the app does not know is shown as unsupported instead of being replaced, and a per-item setting is picked from the chats and documents already in the knowledge base (their `source` and `source_id` / `id`), so a chat of a source without `history_chats` can get one too. Android edits it in Settings › Knowledge Selection (`docs/android/android.md`, "Knowledge selection"), preserving the complete raw JSON document, including unknown fields and rule names, across its immediate whole-document saves. `GET /api/v1/kb/selection` is the document (the defaults when none was saved);
   `PUT /api/v1/kb/selection` takes the whole document, validated as above (400 with what is wrong; 403 from a read-only device), stores it, puts it in force at once
   and tells the apps (`kb_selection` event); `GET /api/v1/kb/selection/candidates?source=<connector id>` lists the source's chats (`connectors.history_chats`: id,
@@ -788,7 +804,7 @@ Files record clock times, not timezones, so each file declares its timezone and 
   - Write first to `messages.rezone/`, then swap with `messages/`, so each chat is entirely new or entirely old.
   - Interrupted work resumes next time: before the swap, original files remain untouched; after it, only `messages.old/` needs deletion. The same data is never converted twice.
 - **Timelines:** `log.md`'s heading includes the timezone (`# 时间线 · Asia/Shanghai`, "Timeline"; bare `# 时间线` means the hub's timezone). Rewrite the whole file once.
-- **When to move:** call `Rezone` when the manager opens the knowledge base (`kbOpenLocked` in `assistant/kb.go`) and before each archive round (`kbRound`); do not move if the user timezone cannot be read. Once all data is moved, the same timezone does not trigger another traversal.
+- **When to move:** call `Rezone` when the manager opens the knowledge base (`kbOpenLocked` in `assistant/knowledge/kb.go`) and before each archive round (`kbRound`); do not move if the user timezone cannot be read. Once all data is moved, the same timezone does not trigger another traversal.
   If the phone changes timezone (travel), the next round moves everything to it.
 - **Reads and writes use the same timezone:**
   - Before reading or writing a chat, ensure it is in the current timezone;
@@ -981,7 +997,7 @@ chat's progress, each Agent's last words, to-do conclusions) and chat summaries,
   `kb_get` (profile + last 7 days' messages) / `kb_update` (create projects, edit profiles, tag, link, add timeline entries; manual tags lock and are not overwritten by compression);
   live snapshots include the 6 most important projects and 8 chats that have not ended ("Chat state and finished projects"). These four tools belong to the assistant (parameter defaults, limits and model-facing copy in `assistant/tools_apps.go`),
   and since 2026-11-04 so does the knowledge base, so they call the engine directly (formerly bus calls to hub `kb.search` / `kb.list` / `kb.get` / `kb.update`).
-- **What `kb_get` hands the model** (#7316, `assistant/kb_get_fit.go`): a project's people (every member of each group chat linked to it, thousands for a large one)
+- **What `kb_get` hands the model** (#7316, `assistant/knowledge/kb_get_fit.go`): a project's people (every member of each group chat linked to it, thousands for a large one)
   are folded to 20, ranked as the detail's links are (importance, relevance, last seen), with a line giving the total and the meta.json that has them all. Any result
   past 20,000 estimated tokens (a CJK character as 1.25, an ASCII one as half) is cut at a line's end (inside the line when it began over 2,000 bytes back), with a
   line saying how much was left out and where the files are: Claude Code refuses an MCP tool's output past 25,000 tokens. Only the tool's text changes; the
@@ -1265,7 +1281,7 @@ forgotten is sent only after source files and index deletion succeed. Notificati
 
 ## App API
 
-Since 2026-11-04 the hub forwards these APIs unchanged to the manager (`assistantwire.Routes`, `assistant/kb_routes.go`), preserving paths and fields; disconnected managers return `503 assistant_offline`,
+Since 2026-11-04 the hub forwards these APIs unchanged to the manager (`assistantwire.Routes`, `assistant/knowledge/kb_routes.go`), preserving paths and fields; disconnected managers return `503 assistant_offline`,
 and a disabled knowledge base (`kb.enabled: false`) returns 503 as before.
 
 | Endpoint | Purpose |
@@ -1284,7 +1300,7 @@ and a disabled knowledge base (`kb.enabled: false`) returns 503 as before.
 | `GET /api/v1/kb/moments/{id}` | One archived Moments post (`post`, `markdown`: body + all comments), opened from a project's Related Moments |
 | `GET /api/v1/kb/chats/{id}/context` | What the knowledge base knows about a chat (`chat_id`, `chat_name`, `kind`, `summary`, first three projects as `projects: [{name, summary}]`), same context the hub puts in prompts; read-only, used by plugin /agent (#1484) |
 | `GET /api/v1/kb/chats/{id}/days/{day}` | All messages for a chat day (`messages[].n` is the file line number), and neighboring days with messages (`prev` / `next`) |
-| `GET /api/v1/kb/stats` | The knowledge base at a glance, for the Overview (hub feature `kb_stats`, full credentials only, `assistant/kb_stats.go`): see "Stats" below |
+| `GET /api/v1/kb/stats` | The knowledge base at a glance, for the Overview (hub feature `kb_stats`, full credentials only, `assistant/knowledge/kb_stats.go`): see "Stats" below |
 
 ### Stats
 
@@ -1309,7 +1325,7 @@ every client shows the same numbers:
 ## A chat's Inbox items
 
 A chat's page leads to the Inbox items that came from it, and an item leads back to the chat's page (#15356,
-`assistant/kb_inbox.go`, with the Inbox's side in `assistant/inbox_kb_chat.go`). Neither side keeps a message id, so a message is matched on its time, sender and text.
+`assistant/knowledge/kb_inbox.go`, with the Inbox's side in `assistant/inbox_kb_chat.go`). Neither side keeps a message id, so a message is matched on its time, sender and text.
 
 - **Which items**: an item is a chat's when its connector and thread are the chat's `connector` (in an older file, its
   `source`) and `source_id`, whatever the connector, or when the chat is the one the AI twin reads for it (`kbChatOf` in

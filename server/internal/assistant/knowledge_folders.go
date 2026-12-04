@@ -26,7 +26,7 @@ func isKnowledgeFolderTool(name string) bool {
 }
 
 func (s *Service) remoteKnowledgeFolders(ctx context.Context) []assistantwire.KBRemoteFolder {
-	if set := s.kbSettings(ctx); set != nil && !set.Off {
+	if set := s.knowledge.Settings(ctx); set != nil && !set.Off {
 		return set.RemoteFolders
 	}
 	return nil

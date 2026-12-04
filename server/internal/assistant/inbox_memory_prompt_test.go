@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -59,11 +60,11 @@ func TestInboxAgentPromptDirectsConclusionsToKBNotMemory(t *testing.T) {
 // sensitivity check (kbWriteCheckOf) when sensitive information is present.
 func TestInboxKBUpdateAllowedWithSensitivityCheckNoCard(t *testing.T) {
 	h, _, it := handledHub(t)
-	h.kb.dir = t.TempDir()
+	h.knowledge = newKnowledge(h.Service, &knowledge.Options{Dir: t.TempDir()})
 	h.f.mu.Lock()
 	h.f.hello.KB = &KBSettings{}
 	h.f.mu.Unlock()
-	t.Cleanup(h.kbEnd)
+	t.Cleanup(h.knowledge.End)
 	h.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 
 	// 1. Ordinary conclusion succeeds directly with 0 approval cards.

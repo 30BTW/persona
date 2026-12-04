@@ -205,7 +205,7 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 		s.settingsChanged(ctx)
 	}
 	if project == "" && newProject != "" {
-		if e, err := s.kbGet(ctx); err == nil && e != nil {
+		if e, err := s.knowledge.Get(ctx); err == nil && e != nil {
 			slug, err := e.Apply(kb.KindProject, newProject, kb.Update{Name: newProject, Kind: "long"})
 			if err != nil {
 				s.logf("direction %s: project %q: %v (filed under none)", short(id), newProject, err)

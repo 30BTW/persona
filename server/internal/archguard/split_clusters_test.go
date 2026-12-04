@@ -37,9 +37,17 @@ var movedClusters = []struct {
 		"supervisorHeldCard", "supervisorHeldOnly"}},
 	{"assistant", "assistant/fleetcount/fleetcountadapt", nil, []string{"needItem", "linkItem"}},
 	{"assistant", "assistant/fleetview", nil, []string{"agentTitle", "agentPlace", "interactionDetail", "unixSeconds"}},
+	// The knowledge base as the first component on platform.Base (#22547): kb.go, kb_* and its two service files. Each
+	// name is a prefix, so kb.go and the service files are listed by their own names, not only by the kb_ prefix.
+	{"assistant", "assistant/knowledge", []string{"kb_", "kb.go", "kbhistory_service", "kbrecovery_service"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
+
+// componentNames are what every component of the assistant (#22547) exports under the same names as the old package's
+// own Service: its constructor and what it is built with. The old package declaring them is not the cluster coming
+// back.
+var componentNames = []string{"New", "Options"}
 
 func TestMovedClustersStayOut(t *testing.T) {
 	for _, c := range movedClusters {
@@ -80,7 +88,7 @@ func TestMovedClustersStayOut(t *testing.T) {
 				continue
 			}
 			for _, n := range topLevelNames(t, f, true) {
-				if where, ok := declared[n]; ok {
+				if where, ok := declared[n]; ok && !slices.Contains(componentNames, n) {
 					t.Errorf("internal/%s/%s declares %s again, which internal/%s exports; %s", c.oldPkg, where, n, c.subPkg, clusterHint)
 				}
 			}

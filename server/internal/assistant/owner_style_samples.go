@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -165,7 +166,7 @@ func (s *Service) ownerStyleGuidanceForTarget(ctx context.Context, target ownerS
 	lookupCtx, cancel := context.WithTimeout(ctx, ownerStyleLookupTimeout)
 	defer cancel()
 
-	e, err := s.kbGet(lookupCtx)
+	e, err := s.knowledge.Get(lookupCtx)
 	if err != nil || e == nil || e.Store == nil {
 		return ownerStyleGuidance{}
 	}
@@ -351,7 +352,7 @@ func resolveOwnerStyleChats(e *kb.Engine, target ownerStyleTarget) ([]*kb.Chat, 
 				if !ok || c == nil || c.SourceID != target.conversation {
 					continue
 				}
-				if kbChatConnector(c) == target.source || (isLarkFamilySource(target.source) && isLarkFamilySource(kbChatConnector(c))) {
+				if knowledge.ChatConnector(c) == target.source || (isLarkFamilySource(target.source) && isLarkFamilySource(knowledge.ChatConnector(c))) {
 					seen[c.ID] = true
 					out = append(out, c)
 				}
@@ -404,7 +405,7 @@ func collectOwnerStyleTargetIDs(target ownerStyleTarget, chats []*kb.Chat) map[s
 	for _, c := range chats {
 		if c.SourceID != "" {
 			ids[c.SourceID] = true
-			if c.Source == "mail" || kbChatConnector(c) == "mail" {
+			if c.Source == "mail" || knowledge.ChatConnector(c) == "mail" {
 				ids[strings.ToLower(c.SourceID)] = true
 			}
 		}
@@ -464,7 +465,7 @@ func (s *Service) ownerStyleVisibilityExcluded(ctx context.Context, target owner
 			if !checkProvider(c.Source) || !checkProvider(c.Connector) {
 				return true
 			}
-			if c.Source == "mail" || kbChatConnector(c) == "mail" {
+			if c.Source == "mail" || knowledge.ChatConnector(c) == "mail" {
 				isMail = true
 			}
 		}
@@ -781,7 +782,7 @@ func ownerStyleLedgerConnectors(chats []*kb.Chat) []string {
 		}
 	}
 	for _, chat := range chats {
-		conn := kbChatConnector(chat)
+		conn := knowledge.ChatConnector(chat)
 		if isLarkFamilySource(conn) || isLarkFamilySource(chat.Source) {
 			for _, lc := range ownerStyleLarkConnectors() {
 				add(lc)
@@ -941,7 +942,7 @@ func ownerStyleRowMatchesTarget(chat *kb.Chat, row db.SentAsUser, chatTargets ma
 			return true
 		}
 	}
-	if chat != nil && (chat.Source == "mail" || kbChatConnector(chat) == "mail") && row.Connector == "mail" {
+	if chat != nil && (chat.Source == "mail" || knowledge.ChatConnector(chat) == "mail") && row.Connector == "mail" {
 		lowerSourceID := strings.ToLower(chat.SourceID)
 		acct, _ := ownerStyleMailMeta(row)
 		// Owner-sent mails are archived by mail_connector under "<account_id>-<owner_email>"
@@ -1073,7 +1074,7 @@ func ownerStyleMatchedByLedger(chat *kb.Chat, chatTargets map[string]bool, id kb
 	if len(rows) == 0 {
 		return false
 	}
-	chatConn := kbChatConnector(chat)
+	chatConn := knowledge.ChatConnector(chat)
 	chatLark := isLarkFamilySource(chatConn) || isLarkFamilySource(chat.Source)
 	chatMail := chatConn == "mail" || chat.Source == "mail"
 
@@ -1537,7 +1538,7 @@ func (s *Service) ownerStyleChatDirectPeopleExcluded(ctx context.Context, e *kb.
 			continue
 		}
 		pt := ownerStyleTarget{
-			source:       kbChatConnector(c),
+			source:       knowledge.ChatConnector(c),
 			conversation: c.SourceID,
 			kbChat:       c.ID,
 			contactID:    p.SourceID,
@@ -1929,7 +1930,7 @@ func (s *Service) ownerStylePersonDMExcluded(ctx context.Context, e *kb.Engine, 
 				return true
 			}
 			ct := ownerStyleTarget{
-				source:       kbChatConnector(c),
+				source:       knowledge.ChatConnector(c),
 				conversation: c.SourceID,
 				kbChat:       c.ID,
 				contactID:    sp.SourceID,

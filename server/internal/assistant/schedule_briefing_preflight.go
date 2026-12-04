@@ -80,7 +80,7 @@ func (s *Service) otherBriefingInputsQuiet(ctx context.Context, t Task, at time.
 		return false
 	}
 	if t.ID == "evening" && s.kbReady(ctx) {
-		if _, err := s.kbGet(ctx); err != nil {
+		if _, err := s.knowledge.Get(ctx); err != nil {
 			return false
 		}
 	}

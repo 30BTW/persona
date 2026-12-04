@@ -65,8 +65,10 @@ type assistantRootKey struct {
 	fix, good string
 }
 
-// assistantRootKeys is the ratchet. Turning a key hard is its mode alone: the line counts turn hard once the platform
-// base and the knowledge component have landed (#22547), the method count when the components take Service's methods.
+// assistantRootKeys is the ratchet. Turning a key hard is its mode alone: the source and test lines are hard since the
+// platform base and the knowledge component landed (#22547), their baselines the merge base's counts then, and the
+// method count turns hard when the components take Service's methods. A line count has no allowance rows: a PR that
+// only moves lines out of the root never trips it, and one that adds lines puts them in a component.
 var assistantRootKeys = []assistantRootKey{
 	{"src_files", hardLimit, "assistant-root-files", "source files",
 		"put it in its component package internal/assistant/<component> or a module",
@@ -82,10 +84,10 @@ var assistantRootKeys = []assistantRootKey{
 	{"service_methods", printedOnly, "assistant-root-methods", "Service methods",
 		"give the behaviour to its component package internal/assistant/<component> or a module",
 		"server/internal/assistant/kbsent/sent.go"},
-	{"src_lines", printedOnly, "assistant-root-src-lines", "source lines",
+	{"src_lines", hardLimit, "assistant-root-src-lines", "source lines",
 		"put new code in its component package internal/assistant/<component> or a module",
 		"server/internal/assistant/kbsent/sent.go"},
-	{"test_lines", printedOnly, "assistant-root-test-lines", "test lines",
+	{"test_lines", hardLimit, "assistant-root-test-lines", "test lines",
 		"test new code in its component package internal/assistant/<component> or its module",
 		"server/internal/assistant/kbsent/sent_test.go"},
 }
@@ -129,8 +131,8 @@ type assistantRootTypes map[string][]ast.Expr
 // own declarations.
 //
 // The Service fields are the ones declared in type Service struct, each build variant's (an embedded type is one field).
-// Fields of the structs Service holds (kbState, the books) are not counted: the owner's decision for #22545 limits the
-// fields of Service itself, and the line counts hold the rest once they turn hard.
+// Fields of the structs Service holds (the books) are not counted: the owner's decision for #22545 limits the fields
+// of Service itself, and the line counts, hard since #22547, hold the rest.
 func measureAssistantRootWith(files map[string][]byte, fallback assistantRootTypes) (assistantRootTree,
 	assistantRootTypes, error) {
 	tree := assistantRootTree{counts: map[string]int{}, names: map[string][]string{}}

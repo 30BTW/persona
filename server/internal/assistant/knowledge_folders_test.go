@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -60,8 +61,8 @@ func TestRemoteKnowledgeTools(t *testing.T) {
 	f.hello = cfg.over(f.hello)
 	h := &knowledgeFolderTestHub{fakeHub: f}
 	st := &memStore{}
-	s := withSettings(t, f, New(Options{Hub: h, Devices: newFleetDevs(), Store: func() Store { return st }, Logf: testLogf(t), KB: &KBOptions{Dir: t.TempDir()}}))
-	t.Cleanup(s.kbEnd)
+	s := withSettings(t, f, New(Options{Hub: h, Devices: newFleetDevs(), Store: func() Store { return st }, Logf: testLogf(t), KB: &knowledge.Options{Dir: t.TempDir()}}))
+	t.Cleanup(s.knowledge.End)
 	for _, assistant := range []bool{true, false} {
 		tools := s.mcpTools(ctx, assistant)
 		for _, name := range []string{knowledgeSearchTool, knowledgeReadTool} {

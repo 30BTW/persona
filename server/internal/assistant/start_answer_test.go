@@ -300,7 +300,7 @@ func TestTaskStartAnswerNeedsANewerNode(t *testing.T) {
 		t.Fatalf("%d starts, to-do %+v", startsSoFar(f), onlyTodo(s))
 	}
 
-	old := &Service{devs: oldNodeDevs{}}
+	old := withKnowledge(&Service{devs: oldNodeDevs{}})
 	pt := PlanTask{ErrorCode: proto.CodeShellWaiting, ErrorArgs: map[string]string{"line": omzLine, "choices": "y,n,enter"}}
 	var refused answerRefused
 	if _, err := old.answerKeptTab(context.Background(), Device{ID: "box", Name: "box"}, pt, "w1:p2", "n"); !errors.As(err, &refused) ||

@@ -45,7 +45,7 @@ func kindsOf(list []superviseSignal) []string {
 // The regression: a session that keeps writing while its agent only sleeps and checks a status is no_progress once
 // max(30 minutes, 1.5 × expect) passed, never stalled; the same stretch keeps one key.
 func TestNoProgressWhileOnlySleepingAndPolling(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	base := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	task := Todo{ID: "t", Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}} // 30 minutes
 	var first superviseSignal
@@ -101,7 +101,7 @@ func TestNoProgressNotRaisedOnRealProgress(t *testing.T) {
 		{"a plan step done", func(_ *Service, _ time.Time, c *proto.Session) { c.Plan = &proto.PlanInfo{Done: 2, Total: 4} }, false},
 	}
 	for _, tc := range cases {
-		s := &Service{}
+		s := withKnowledge(&Service{})
 		raised := false
 		for i := 0; i <= 40; i++ {
 			now := base.Add(time.Duration(i) * time.Minute)
@@ -122,7 +122,7 @@ func TestNoProgressNotRaisedOnRealProgress(t *testing.T) {
 	}
 
 	// Investigating: a different file or test every minute, for an hour.
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for i := 0; i <= 60; i++ {
 		now := base.Add(time.Duration(i) * time.Minute)
 		lines := []string{"在读 f" + string(rune('a'+i%26)) + ".go", "在搜 handler" + string(rune('a'+i%26)), "在跑测试"} // i18n-ignore: node activity
@@ -132,7 +132,7 @@ func TestNoProgressNotRaisedOnRealProgress(t *testing.T) {
 	}
 
 	// Silent: its last call was long ago; stalled says so if the transcript stops too.
-	s = &Service{}
+	s = withKnowledge(&Service{})
 	for i := 0; i <= 10; i++ {
 		s.noProgressSignal(task, spinning(base, i), base.Add(time.Duration(i)*time.Minute))
 	}
@@ -144,7 +144,7 @@ func TestNoProgressNotRaisedOnRealProgress(t *testing.T) {
 	// Not working (stopped, waiting for the owner): nothing.
 	stopped := spinning(base, 0)
 	stopped.State = proto.StateIdle
-	if _, ok := (&Service{}).noProgressSignal(task, stopped, base.Add(time.Hour)); ok {
+	if _, ok := (withKnowledge(&Service{})).noProgressSignal(task, stopped, base.Add(time.Hour)); ok {
 		t.Fatal("a stopped agent raised no_progress")
 	}
 }
@@ -170,7 +170,7 @@ func TestNoProgressPostPRPollingUsesShortWindow(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &Service{}
+			s := withKnowledge(&Service{})
 			for i := 0; i <= 10; i++ {
 				activity := pollActivity(i)
 				c := spinning(base, i, activity)
@@ -196,7 +196,7 @@ func TestNoProgressPrePRGitHubResearchIsNeutral(t *testing.T) {
 		transcript.Activity("Bash", json.RawMessage(`{"command":"gh issue list --state open"}`)),
 		transcript.Activity("Bash", json.RawMessage(`{"command":"gh pr list --state open"}`)),
 	}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for i, read := range reads {
 		c := spinning(base, i, read)
 		if g, ok := s.noProgressSignal(task, c, base.Add(time.Duration(i)*time.Minute)); ok {
@@ -218,7 +218,7 @@ func TestNoProgressPrePRRepeatedGitHubReadIsPolling(t *testing.T) {
 	base := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	task := Todo{ID: "t", Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
 	read := transcript.Activity("Bash", json.RawMessage(`{"command":"gh pr view 202"}`))
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for i := 0; i <= 4; i++ {
 		c := spinning(base, i, read)
 		if g, ok := s.noProgressSignal(task, c, base.Add(time.Duration(i)*time.Minute)); ok {
@@ -237,7 +237,7 @@ func TestNoProgressPostPRNeutralReadsDoNotDiluteWaitRatio(t *testing.T) {
 	task := Todo{ID: "t", PRURL: "https://github.com/o/r/pull/123",
 		PRStatus:    &TodoPRStatus{URL: "https://github.com/o/r/pull/123", State: "open"},
 		Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for i := 0; i <= 10; i++ {
 		var activity string
 		switch i % 4 {
@@ -272,7 +272,7 @@ func TestNoProgressFailedOrDryRunCreateDoesNotStartShortWindow(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			task := Todo{ID: "t", Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
 			create := transcript.Activity("Bash", json.RawMessage(fmt.Sprintf(`{"command":%q}`, command)))
-			s := &Service{}
+			s := withKnowledge(&Service{})
 			for i := 0; i <= 10; i++ {
 				activity := pollActivity(i)
 				if i == 0 {
@@ -295,7 +295,7 @@ func TestNoProgressDryRunCreateAt25MinutesDoesNotResetWindow(t *testing.T) {
 	base := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	task := Todo{ID: "t", Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
 	create := transcript.Activity("Bash", json.RawMessage(`{"command":"gh pr create --dry-run"}`))
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for i := 0; i <= 24; i++ {
 		c := spinning(base, i, pollActivity(i))
 		if g, ok := s.noProgressSignal(task, c, base.Add(time.Duration(i)*time.Minute)); ok {
@@ -318,7 +318,7 @@ func TestNoProgressPostPRWindowIsTaskBoundWithinOneStretch(t *testing.T) {
 	withPR := Todo{ID: "with-pr", PRURL: "https://github.com/o/r/pull/1",
 		Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
 	withoutPR := Todo{ID: "without-pr", Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for i := 0; i <= 10; i++ {
 		c := spinning(base, i, pollActivity(i))
 		if _, ok := s.noProgressSignal(withPR, c, base.Add(time.Duration(i)*time.Minute)); i == 10 && !ok {
@@ -340,7 +340,7 @@ func TestNoProgressTaskBindingPrecedesObservation(t *testing.T) {
 	withPR := Todo{ID: "with-pr", PRURL: "https://github.com/o/r/pull/1",
 		Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
 	withoutPR := Todo{ID: "without-pr", Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 
 	// The first task binds the session watch to its post-PR window.
 	if _, ok := s.noProgressSignal(withPR, spinning(base, 0, pollActivity(0)), base); ok {
@@ -382,7 +382,7 @@ func TestNoProgressPostPRWindowBoundary(t *testing.T) {
 	task := Todo{ID: "t", PRURL: "https://github.com/o/r/pull/123",
 		PRStatus:    &TodoPRStatus{URL: "https://github.com/o/r/pull/123", State: "open"},
 		Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	var c proto.Session
 	for i := 0; i <= 9; i++ {
 		c = spinning(base, i, pollActivity(i))
@@ -408,7 +408,7 @@ func TestNoProgressPostPRDoesNotPenalizeActiveWork(t *testing.T) {
 		Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
 	for _, active := range []string{"在跑测试", "在编译"} { // i18n-ignore: node activity
 		t.Run(active, func(t *testing.T) {
-			s := &Service{}
+			s := withKnowledge(&Service{})
 			for i := 0; i <= 20; i++ {
 				activity := pollActivity(i)
 				if i == 10 {
@@ -433,7 +433,7 @@ func TestNoProgressPostPRWindowRequiresOpenPR(t *testing.T) {
 	task := Todo{ID: "t", PRURL: "https://github.com/o/r/pull/123",
 		PRStatus:    &TodoPRStatus{URL: "https://github.com/o/r/pull/123", State: "merged"},
 		Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	var c proto.Session
 	for i := 0; i <= 10; i++ {
 		c = spinning(base, i, pollActivity(i))
@@ -454,7 +454,7 @@ func TestNoProgressPostPRWindowDoesNotLeakAcrossTasks(t *testing.T) {
 	first := Todo{ID: "first", PRURL: "https://github.com/o/r/pull/1",
 		Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
 	second := Todo{ID: "second", Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for i := 0; i <= 10; i++ {
 		c := spinning(base, i, pollActivity(i))
 		if _, ok := s.noProgressSignal(first, c, base.Add(time.Duration(i)*time.Minute)); i == 10 && !ok {
@@ -621,7 +621,7 @@ func TestNoProgressTracksBackgroundWorkflowAndSubagentProgress(t *testing.T) {
 	task := Todo{ID: "t", Supervision: &Supervision{Supervisor: "main"}}
 
 	t.Run("workflow phase and completed agents advance progress", func(t *testing.T) {
-		s := &Service{}
+		s := withKnowledge(&Service{})
 		c := spinning(base, 0)
 		c.Workflows = []proto.Workflow{{
 			RunID: "wf_1", TaskID: "w1", Name: "audit", Status: proto.WorkflowRunning, Running: true,
@@ -663,7 +663,7 @@ func TestNoProgressTracksBackgroundWorkflowAndSubagentProgress(t *testing.T) {
 	})
 
 	t.Run("stalled workflow does not count as progress or alive work", func(t *testing.T) {
-		s := &Service{}
+		s := withKnowledge(&Service{})
 		c := spinning(base, 0)
 		c.Workflows = []proto.Workflow{{
 			RunID: "wf_2", TaskID: "w2", Status: proto.WorkflowRunning, Running: true,
@@ -685,7 +685,7 @@ func TestNoProgressTracksBackgroundWorkflowAndSubagentProgress(t *testing.T) {
 	})
 
 	t.Run("subagent steps advance progress", func(t *testing.T) {
-		s := &Service{}
+		s := withKnowledge(&Service{})
 		c := spinning(base, 0)
 		c.Subagents = []proto.Subagent{{ID: "a1", Running: true, Steps: 3, StartedAt: base, UpdatedAt: base}}
 		s.observeProgress(c, base)

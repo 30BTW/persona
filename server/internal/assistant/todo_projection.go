@@ -908,7 +908,7 @@ func (s *Service) todoProjectTitleMap(ctx context.Context, projects map[string]b
 	if len(projects) == 0 {
 		return nil
 	}
-	e, err := s.kbGet(ctx)
+	e, err := s.knowledge.Get(ctx)
 	if err != nil {
 		return nil
 	}

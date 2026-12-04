@@ -208,7 +208,7 @@ func TestUpstreamUnavailableReadinessStaysNonBlockingInAllLocales(t *testing.T) 
 	if readinessBlocks(ReadinessStep{State: StepProblem, Code: proto.TurnErrorUpstreamUnavailable}) {
 		t.Fatal("upstream_unavailable must not put readiness into setup mode or block sending")
 	}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	titles := map[string]bool{}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		st := s.readinessStep(lang, StepModel, StepProblem, proto.TurnErrorUpstreamUnavailable, "mac", "gw", "test_assistant")

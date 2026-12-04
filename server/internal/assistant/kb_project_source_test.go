@@ -77,7 +77,7 @@ func TestKBProjectFreshnessHTTPRPCAndTools(t *testing.T) {
 	}
 	getRPC := func(method, raw string) any {
 		t.Helper()
-		out, handled, err := s.kbRequest(ctx, method, json.RawMessage(raw))
+		out, handled, err := s.knowledge.Request(ctx, method, json.RawMessage(raw))
 		if !handled || err != nil {
 			t.Fatalf("%s: %v", method, err)
 		}
@@ -120,7 +120,7 @@ func TestKBProjectFreshnessHTTPRPCAndTools(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, handled, err := s.kbRequest(ctx, assistantwire.MethodKBExtensionUpdate, wrapped)
+		_, handled, err := s.knowledge.Request(ctx, assistantwire.MethodKBExtensionUpdate, wrapped)
 		var rpcErr *rpc.Error
 		if !handled || !errors.As(err, &rpcErr) || rpcErr.Code != "invalid_params" || !strings.Contains(rpcErr.Message, attempt.reason) {
 			t.Fatalf("extension RPC bypassed the boundary: %v", err)
@@ -159,7 +159,7 @@ func TestKBProjectPolicyAndSourceClosureLeaveCancelledTaskClosed(t *testing.T) {
 	if err != nil || !before.Cancelled() || before.DoneAt == nil {
 		t.Fatalf("cancelled fixture: %+v (%v)", before, err)
 	}
-	if n := e.RefreshProjects(ctx, 1); n != 0 || len(e.FinishProjects(now, s.kbProjectBusy(ctx, e))) != 0 {
+	if n := e.RefreshProjects(ctx, 1); n != 0 || len(e.FinishProjects(now, s.knowledge.ProjectBusy(ctx, e))) != 0 {
 		t.Fatal("the reference-only project started maintenance")
 	}
 	after, ok, err := s.todo(ctx, before.ID)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -90,10 +91,10 @@ func kbServiceOnOpts(t *testing.T, f *fakeHub, st Store, dir string, logf func(s
 		opts.Logf = logf
 	}
 	if opts.KB == nil {
-		opts.KB = &KBOptions{Dir: dir}
+		opts.KB = &knowledge.Options{Dir: dir}
 	}
 	s := New(opts)
-	t.Cleanup(s.kbEnd)
+	t.Cleanup(s.knowledge.End)
 	return s
 }
 
@@ -113,7 +114,7 @@ func TestKBAnswersTheHub(t *testing.T) {
 	ask := func(method string, params any) any {
 		t.Helper()
 		raw, _ := json.Marshal(params)
-		out, ok, err := s.kbRequest(ctx, method, raw)
+		out, ok, err := s.knowledge.Request(ctx, method, raw)
 		if !ok || err != nil {
 			t.Fatalf("%s: %v %v", method, ok, err)
 		}
@@ -152,11 +153,11 @@ func TestKBAnswersTheHub(t *testing.T) {
 		t.Fatalf("index rows: %v, deleted %v", st.rows, st.deleted)
 	}
 
-	if _, ok, _ := s.kbRequest(ctx, "kb.nope", nil); ok {
+	if _, ok, _ := s.knowledge.Request(ctx, "kb.nope", nil); ok {
 		t.Fatal("an unknown method was taken")
 	}
 	var re *rpc.Error
-	if _, ok, err := s.kbRequest(ctx, assistantwire.MethodKBForget, json.RawMessage(`[]`)); !ok || !errors.As(err, &re) || re.Code != bus.CodeInvalidParams {
+	if _, ok, err := s.knowledge.Request(ctx, assistantwire.MethodKBForget, json.RawMessage(`[]`)); !ok || !errors.As(err, &re) || re.Code != bus.CodeInvalidParams {
 		t.Fatalf("bad params: %v %v", ok, err)
 	}
 }
@@ -165,16 +166,16 @@ func TestKBAnswersTheHub(t *testing.T) {
 func TestKBOffAnswersTheHub(t *testing.T) {
 	f := newFakeHub()
 	f.hello.KB = &KBSettings{Off: true} // manager.json kb.enabled false
-	s := New(Options{Hub: f, Logf: testLogf(t), KB: &KBOptions{Dir: t.TempDir()}})
+	s := New(Options{Hub: f, Logf: testLogf(t), KB: &knowledge.Options{Dir: t.TempDir()}})
 	ctx := context.Background()
-	out, _, err := s.kbRequest(ctx, assistantwire.MethodKBContext, json.RawMessage(`{"chat_id":"lark-f1"}`))
+	out, _, err := s.knowledge.Request(ctx, assistantwire.MethodKBContext, json.RawMessage(`{"chat_id":"lark-f1"}`))
 	if err != nil || out.(assistantwire.KBContextResult).Context != nil {
 		t.Fatalf("context: %v %v", out, err)
 	}
-	if out, _, err := s.kbRequest(ctx, assistantwire.MethodKBForget, json.RawMessage(`{"source":"x"}`)); err != nil || out.(assistantwire.KBForgotten) != (assistantwire.KBForgotten{}) {
+	if out, _, err := s.knowledge.Request(ctx, assistantwire.MethodKBForget, json.RawMessage(`{"source":"x"}`)); err != nil || out.(assistantwire.KBForgotten) != (assistantwire.KBForgotten{}) {
 		t.Fatalf("forget: %v %v", out, err)
 	}
-	if _, _, err := s.kbRequest(ctx, assistantwire.MethodKBPostsPut, json.RawMessage(`{"connector":"feed"}`)); !errors.Is(err, errKBNone) {
+	if _, _, err := s.knowledge.Request(ctx, assistantwire.MethodKBPostsPut, json.RawMessage(`{"connector":"feed"}`)); !errors.Is(err, knowledge.ErrKBNone) {
 		t.Fatalf("posts: %v", err)
 	}
 }
@@ -189,7 +190,7 @@ func TestKBAgentTurn(t *testing.T) {
 	}
 	turn := func(t assistantwire.KBAgentTurn) {
 		raw, _ := json.Marshal(t)
-		if ok, err := s.kbEvent(context.Background(), assistantwire.EventKBAgentTurn, raw); !ok || err != nil {
+		if ok, err := s.knowledge.Event(context.Background(), assistantwire.EventKBAgentTurn, raw); !ok || err != nil {
 			panic(fmt.Sprint(ok, err))
 		}
 	}
@@ -201,10 +202,10 @@ func TestKBAgentTurn(t *testing.T) {
 	if len(log) != 2 || !strings.Contains(log[0], "Agent · 修排序 · server · 改好了， 测试通过") || !strings.Contains(log[1], "Agent · persona · server · 完成：发好了") {
 		t.Fatalf("log: %v", log)
 	}
-	if ok, _ := s.kbEvent(context.Background(), assistantwire.EventKBKick, nil); !ok || len(s.kb.kick) != 1 {
+	if ok, _ := s.knowledge.Event(context.Background(), assistantwire.EventKBKick, nil); !ok || !s.knowledge.Kicked() {
 		t.Fatal("a kick did not wake the loop")
 	}
-	if ok, _ := s.kbEvent(context.Background(), "kb.nope", nil); ok {
+	if ok, _ := s.knowledge.Event(context.Background(), "kb.nope", nil); ok {
 		t.Fatal("an unknown event was taken")
 	}
 }
@@ -259,7 +260,7 @@ func TestKBZoneAtStart(t *testing.T) {
 	s.prefs.mu.Lock()
 	s.prefs.at = time.Time{} // read the settings again
 	s.prefs.mu.Unlock()
-	if _, err := s.kbGet(context.Background()); !errors.Is(err, errKBNotOpen) {
+	if _, err := s.knowledge.Get(context.Background()); !errors.Is(err, knowledge.ErrKBNotOpen) {
 		t.Fatalf("opened without the user's zone: %v", err)
 	}
 	if _, err := runTool(s, "c1", "kb_update", map[string]any{"kind": "projects", "id": "发布", "log": "写早了"}); err == nil {
@@ -292,11 +293,11 @@ func TestKBZoneAtStart(t *testing.T) {
 
 	// Another process (here another service) cannot open it while this one has the data directory.
 	again := kbServiceOn(t, f, st, dir, logf)
-	if _, err := again.kbGet(context.Background()); !errors.Is(err, errKBNotOpen) {
+	if _, err := again.knowledge.Get(context.Background()); !errors.Is(err, knowledge.ErrKBNotOpen) {
 		t.Fatalf("two have the data directory: %v", err)
 	}
 	// A restart: the lock goes with the old one; the same zone, nothing moves.
-	s.kbClose()
+	s.knowledge.Close()
 	kbEng(t, again)
 	if moved() != 1 {
 		t.Fatalf("moved again at a restart: %v", logs)
@@ -310,13 +311,13 @@ func TestKBEndIsFinal(t *testing.T) {
 	f, st, dir := newFakeHub(), newKBStore(), t.TempDir()
 	s := kbServiceOn(t, f, st, dir, nil)
 	kbEng(t, s)
-	s.kbClose()
+	s.knowledge.Close()
 	kbEng(t, s)
-	s.kbEnd()
+	s.knowledge.End()
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.kbGet(context.Background()); !errors.Is(err, errKBNotOpen) {
+	if _, err := s.knowledge.Get(context.Background()); !errors.Is(err, knowledge.ErrKBNotOpen) {
 		t.Fatalf("opened after the end: %v", err)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
@@ -324,7 +325,7 @@ func TestKBEndIsFinal(t *testing.T) {
 	}
 	next := kbServiceOn(t, f, st, dir, nil)
 	kbEng(t, next)
-	if _, err := s.kbGet(context.Background()); !errors.Is(err, errKBNotOpen) {
+	if _, err := s.knowledge.Get(context.Background()); !errors.Is(err, knowledge.ErrKBNotOpen) {
 		t.Fatalf("the ended one opened beside the next: %v", err)
 	}
 }
@@ -332,24 +333,24 @@ func TestKBEndIsFinal(t *testing.T) {
 // zoneTestTurn hands s an agent's finished turn in the project directory of TestKBZoneAtStart.
 func zoneTestTurn(s *Service, session string) (bool, error) {
 	raw, _ := json.Marshal(assistantwire.KBAgentTurn{MachineID: "server", SessionID: session, Cwd: "/code/persona", Title: "修排序", Line: "改好了"})
-	return s.kbEvent(context.Background(), assistantwire.EventKBAgentTurn, raw)
+	return s.knowledge.Event(context.Background(), assistantwire.EventKBAgentTurn, raw)
 }
 
 // The post archive's index is written after posts came in, not on every round.
 func TestKBPostsIndex(t *testing.T) {
 	s := newKBService(t, newFakeHub())
-	if _, err := s.kbPutPosts(context.Background(), assistantwire.KBPosts{Connector: "feed", Sources: []string{"feed"}, Posts: []connector.PostPut{
+	if _, err := s.knowledge.PutPosts(context.Background(), assistantwire.KBPosts{Connector: "feed", Sources: []string{"feed"}, Posts: []connector.PostPut{
 		{Post: connector.Post{ID: "p1", Text: "第一帖", At: time.Now()}}, {Post: connector.Post{ID: "p2", Text: "第二帖", At: time.Now()}}}}); err != nil {
 		t.Fatal(err)
 	}
 	e := kbEng(t, s)
 	idx := filepath.Join(e.Store.Dir, "moments", "index.jsonl")
-	s.kbPostsUpkeep(e, false)
+	s.knowledge.PostsUpkeep(e, false)
 	if b, _ := os.ReadFile(idx); strings.Count(string(b), "\n") != 2 {
 		t.Fatalf("index:\n%s", b)
 	}
 	_ = os.Remove(idx)
-	s.kbPostsUpkeep(e, false)
+	s.knowledge.PostsUpkeep(e, false)
 	if _, err := os.Stat(idx); err == nil {
 		t.Fatal("the index was written again with nothing new")
 	}
@@ -380,7 +381,7 @@ func TestKBRouteProjectAgents(t *testing.T) {
 	if rec.Code != 503 || !strings.Contains(rec.Body.String(), assistantwire.CodeKBDisabled) {
 		t.Fatalf("off: %d %s", rec.Code, rec.Body)
 	}
-	early := New(Options{Hub: newFakeHub(), Logf: testLogf(t), KB: &KBOptions{Dir: t.TempDir()}})
+	early := New(Options{Hub: newFakeHub(), Logf: testLogf(t), KB: &knowledge.Options{Dir: t.TempDir()}})
 	rec = httptest.NewRecorder()
 	early.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/kb/projects", nil))
 	if rec.Code != 503 || !strings.Contains(rec.Body.String(), assistantwire.CodeKBUnavailable) {
@@ -398,7 +399,7 @@ func TestKBKeptAsTheHubSays(t *testing.T) {
 	if e.TextDays != 30 || e.AttachmentDays != 7 || len(e.ExtraDirs) != 1 || e.ExtraDirs[0] != "/notes" {
 		t.Fatalf("engine %+v", e)
 	}
-	if d := s.kbExtraDirs(context.Background()); len(d) != 1 {
+	if d := s.knowledge.ExtraDirs(context.Background()); len(d) != 1 {
 		t.Fatalf("CLAUDE.md's dirs %v", d)
 	}
 	f.mu.Lock()
@@ -415,41 +416,14 @@ func TestKBKeptAsTheHubSays(t *testing.T) {
 	if e3 := kbEng(t, s); e3.AttachmentDaysBySource["chat"] != 3650 || e3.AttachmentDaysFor("chat") != 90 || e3.AttachmentDaysFor("other") != 30 || e3.Store != e.Store {
 		t.Fatalf("attachment days by source %+v", e3)
 	}
-	if !sameKBSettings(KBSettings{}, KBSettings{AttachmentDaysBySource: map[string]int{}}) ||
-		sameKBSettings(KBSettings{AttachmentDaysBySource: map[string]int{"a": 1}}, KBSettings{AttachmentDaysBySource: map[string]int{"a": 2}}) {
+	if !knowledge.SameKBSettings(KBSettings{}, KBSettings{AttachmentDaysBySource: map[string]int{}}) ||
+		knowledge.SameKBSettings(KBSettings{AttachmentDaysBySource: map[string]int{"a": 1}}, KBSettings{AttachmentDaysBySource: map[string]int{"a": 2}}) {
 		t.Fatal("sameKBSettings and attachment days by source")
 	}
 	f.mu.Lock()
 	f.hello.KB = &KBSettings{Off: true}
 	f.mu.Unlock()
-	if _, err := s.kbGet(context.Background()); !errors.Is(err, errKBOff) {
+	if _, err := s.knowledge.Get(context.Background()); !errors.Is(err, knowledge.ErrKBOff) {
 		t.Fatalf("off at the hub: %v", err)
-	}
-}
-
-// A panic inside one part of a knowledge-base round is recovered and logged with its value and stack, not dropped
-// silently; a cancelled round does not run the part at all.
-func TestKBRunLogsPanic(t *testing.T) {
-	var mu sync.Mutex
-	var lines []string
-	logf := func(format string, args ...any) {
-		mu.Lock()
-		defer mu.Unlock()
-		lines = append(lines, fmt.Sprintf(format, args...))
-	}
-	s := kbServiceOn(t, newFakeHub(), newKBStore(), t.TempDir(), logf)
-	s.kbRun(context.Background(), func() { panic("malformed item") })
-	mu.Lock()
-	got := strings.Join(lines, "\n")
-	mu.Unlock()
-	if !strings.Contains(got, "kb: panic: malformed item") || !strings.Contains(got, "TestKBRunLogsPanic") {
-		t.Fatalf("panic not logged with its value and stack: %q", got)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	ran := false
-	s.kbRun(ctx, func() { ran = true })
-	if ran {
-		t.Fatal("kbRun ran f on a cancelled context")
 	}
 }

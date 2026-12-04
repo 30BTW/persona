@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -312,7 +313,7 @@ func (s *Service) mainKBEntityStyleLines(ctx context.Context, machine, session, 
 	lookupCtx, cancel := context.WithTimeout(ctx, memoryMainKBStyleTimeLimit)
 	defer cancel()
 
-	e, err := s.kbGet(lookupCtx)
+	e, err := s.knowledge.Get(lookupCtx)
 	if err != nil || e == nil || e.Store == nil {
 		return nil
 	}
@@ -416,7 +417,7 @@ func (s *Service) mainKBEntityStyleLines(ctx context.Context, machine, session, 
 		if !safe {
 			continue
 		}
-		ct := ownerStyleTarget{source: kbChatConnector(c), conversation: c.SourceID, kbChat: c.ID, isDirect: c.Kind != "group"}
+		ct := ownerStyleTarget{source: knowledge.ChatConnector(c), conversation: c.SourceID, kbChat: c.ID, isDirect: c.Kind != "group"}
 		chats, okChats := resolveOwnerStyleChats(e, ct)
 		if !okChats {
 			continue

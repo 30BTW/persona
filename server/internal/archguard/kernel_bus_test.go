@@ -23,11 +23,13 @@ import (
 // tests (TestTheCentralSwitchLeavesTheKernelsBusMethods there sends each listed name through BusHub.request).
 
 // busDispatch are the functions that answer the assistant's bus calls besides its kernel, by package, receiver and
-// name: BusHub.request, with each function of its package it hands the method name to, and the Request of the
-// extension manager and of the devices, which BusHub.request calls through its Options (assistant/main.go makes them
-// with extmgr.New and devices.New).
+// name: BusHub.request, with each function of its package it hands the method name to, the knowledge component's
+// Request, which it hands the name to across packages (#22547), and the Request of the extension manager and of the
+// devices, which BusHub.request calls through its Options (assistant/main.go makes them with extmgr.New and
+// devices.New).
 var busDispatch = []struct{ dir, recv, name string }{
 	{"internal/assistant", "BusHub", "request"},
+	{"internal/assistant/knowledge", "Component", "Request"},
 	{"internal/extmgr", "Manager", "Request"},
 	{"internal/devices", "Devices", "Request"},
 }
@@ -64,7 +66,7 @@ func TestModuleBusMethodsGuardFindsPlantedCases(t *testing.T) {
 	}
 	for _, want := range []string{
 		"http.request",              // BusHub.request's own switch
-		"kb.owner",                  // kbRequest, which it hands the name to
+		"kb.owner",                  // the knowledge component's Request, which it hands the name to
 		"assistant.extension_event", // extensionEventRequest's comparison
 		"devices.call",              // its comparison after the kernel
 		"extensions.accept",         // the extension manager's Request

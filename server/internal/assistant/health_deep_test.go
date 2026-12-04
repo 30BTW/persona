@@ -47,7 +47,7 @@ func (p healthPing) Scan(dest ...any) error {
 // The manager's report names its pools by their closed roles and a failed probe by a closed code beside the driver's
 // words (#18792).
 func TestHealthDeepReportTypesRolesAndFailures(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	ctx := t.Context()
 	mem := &memStore{}
 	s.setStore(func() Store {

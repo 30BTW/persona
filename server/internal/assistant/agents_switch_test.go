@@ -155,7 +155,7 @@ func TestAgentsSwitchFilterBusyAndMovedMeanwhile(t *testing.T) {
 // loaded flag under the queue mutex, including the no-store early return.
 func TestAgentsSwitchConcurrentLoadAndList(t *testing.T) {
 	for range 256 {
-		s := &Service{}
+		s := withKnowledge(&Service{})
 		start := make(chan struct{})
 		var done sync.WaitGroup
 		done.Add(2)
@@ -285,7 +285,7 @@ func TestAgentsSwitchStoppedAndFailed(t *testing.T) {
 // the reader and the loader run together, so only a -race run tells it from a read outside the lock.
 func TestSwitchQueueListedReadsLoadedUnderItsLock(t *testing.T) {
 	for range 500 {
-		s := &Service{} // no store: nothing to start, the flag is all there is
+		s := withKnowledge(&Service{}) // no store: nothing to start, the flag is all there is
 		loaded := make(chan struct{})
 		go func() {
 			s.loadSwitchQueue(context.Background())

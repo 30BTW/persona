@@ -44,7 +44,7 @@ func TestOnlyTheOwnersAppSendsAreRecordedAsTheirWordsToAnAgent(t *testing.T) {
 		"another conversation":    {relay, assistantwire.OwnerInputApp},
 		"a scheduled follow-up":   {followup, assistantwire.OwnerInputApp},
 	} {
-		s := &Service{}
+		s := withKnowledge(&Service{})
 		s.noteOwnerAgentInput(ref, c.text, c.source, at)
 		if got := ownerInputEvents(s); len(got) != 0 {
 			t.Errorf("%s was recorded as the owner's words: %+v", name, got)
@@ -52,7 +52,7 @@ func TestOnlyTheOwnersAppSendsAreRecordedAsTheirWordsToAnAgent(t *testing.T) {
 	}
 
 	// A message the owner pasted that quotes one of those templates is still theirs: ProtectUserMessage marks it.
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	s.noteOwnerAgentInput(ref, "Make the sign-in button obvious.", assistantwire.OwnerInputApp, at)
 	s.noteOwnerAgentInput(ref, prompts.ProtectUserMessage(notice), assistantwire.OwnerInputApp, at.Add(time.Minute))
 	got := ownerInputEvents(s)
@@ -67,7 +67,7 @@ func TestOnlyTheOwnersAppSendsAreRecordedAsTheirWordsToAnAgent(t *testing.T) {
 	}
 
 	// Nothing is recorded without a target, and a long message is clipped the way OwnerWords clips.
-	s = &Service{}
+	s = withKnowledge(&Service{})
 	s.noteOwnerAgentInput(SessionRef{SessionID: "a-app"}, "No machine.", assistantwire.OwnerInputApp, at)
 	s.noteOwnerAgentInput(SessionRef{MachineID: "mbp"}, "No session.", assistantwire.OwnerInputApp, at)
 	s.noteOwnerAgentInput(ref, strings.Repeat("x", weeklyReviewWordsMax+100), assistantwire.OwnerInputApp, at)

@@ -69,23 +69,25 @@ func (s *Service) kbDaySent(ctx context.Context, e *kb.Engine, p assistantwire.K
 // knowledgeUIHost is the Service as the module reaches it (knowledgeuihost.Host).
 type knowledgeUIHost struct{ s *Service }
 
-func (h knowledgeUIHost) Logf(format string, args ...any)                { h.s.logf(format, args...) }
-func (h knowledgeUIHost) Lang(ctx context.Context) i18n.Lang             { return h.s.lang(ctx) }
-func (h knowledgeUIHost) Location(ctx context.Context) *time.Location    { return h.s.location(ctx) }
-func (h knowledgeUIHost) Engine(ctx context.Context) (*kb.Engine, error) { return h.s.kbGet(ctx) }
-func (h knowledgeUIHost) Connected() bool                                { return h.s.kbConnected() }
-func (h knowledgeUIHost) Wake()                                          { h.s.kbHistoryWake() }
+func (h knowledgeUIHost) Logf(format string, args ...any)             { h.s.logf(format, args...) }
+func (h knowledgeUIHost) Lang(ctx context.Context) i18n.Lang          { return h.s.lang(ctx) }
+func (h knowledgeUIHost) Location(ctx context.Context) *time.Location { return h.s.location(ctx) }
+func (h knowledgeUIHost) Engine(ctx context.Context) (*kb.Engine, error) {
+	return h.s.knowledge.Get(ctx)
+}
+func (h knowledgeUIHost) Connected() bool { return h.s.knowledge.Connected() }
+func (h knowledgeUIHost) Wake()           { h.s.knowledge.HistoryWake() }
 
 func (h knowledgeUIHost) Settings(ctx context.Context) *assistantwire.KBSettings {
-	return h.s.kbSettings(ctx)
+	return h.s.knowledge.Settings(ctx)
 }
 
 // WritableEngine is the knowledge base open now, when it can be written.
 func (h knowledgeUIHost) WritableEngine(ctx context.Context) (*kb.Engine, error) {
-	if !h.s.kbWritable(ctx) {
+	if !h.s.knowledge.Writable(ctx) {
 		return nil, errors.New("the knowledge base is not writable")
 	}
-	e, err := h.s.kbGet(ctx)
+	e, err := h.s.knowledge.Get(ctx)
 	if err == nil && e.Store.ReadOnly() {
 		err = kb.ErrReadOnly
 	}
@@ -94,17 +96,14 @@ func (h knowledgeUIHost) WritableEngine(ctx context.Context) (*kb.Engine, error)
 
 // History is the history import's settings while the knowledge base is on and writable.
 func (h knowledgeUIHost) History(ctx context.Context) *assistantwire.KBHistory {
-	if set := h.s.kbSettings(ctx); set != nil && !set.Off && !set.ReadOnly {
+	if set := h.s.knowledge.Settings(ctx); set != nil && !set.Off && !set.ReadOnly {
 		return set.History
 	}
 	return nil
 }
 
 func (h knowledgeUIHost) Current() *kb.Engine {
-	if o := h.s.kb.cur.Load(); o != nil {
-		return o.eng
-	}
-	return nil
+	return h.s.knowledge.Current()
 }
 
 func (h knowledgeUIHost) Notify(ctx context.Context, title, body string) {
@@ -112,11 +111,11 @@ func (h knowledgeUIHost) Notify(ctx context.Context, title, body string) {
 }
 
 func (h knowledgeUIHost) UpdateSelection(ctx context.Context, f func(*kb.Selection) (bool, error)) (*kb.Selection, error) {
-	return h.s.updateKBSelection(ctx, f)
+	return h.s.knowledge.UpdateKBSelection(ctx, f)
 }
 
 func (h knowledgeUIHost) RefreshNames(ctx context.Context, connector string, chats []connectorwire.HistoryChat) {
-	h.s.refreshSelectionNames(ctx, connector, chats)
+	h.s.knowledge.RefreshSelectionNames(ctx, connector, chats)
 }
 
 // The connectors' archives, through the hub (connectors.*).

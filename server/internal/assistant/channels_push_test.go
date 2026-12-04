@@ -247,7 +247,7 @@ func TestExtensionPushMarksOnlyAfterSuccessfulSend(t *testing.T) {
 }
 
 func TestChannelPushMarksAreIsolatedAndExpire(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	now := time.Unix(100, 0)
 	s.chans.now = func() time.Time { return now }
 	s.markPushed("examplechat", "server", "s1")

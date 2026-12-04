@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -147,7 +148,7 @@ func (p weeklyReviewPort) OwnerAgentWords(ctx context.Context, from, to time.Tim
 // ChatDays reads each knowledge-base chat that had a message since from, day by day over the local dates the window
 // touches, until maxBytes of lines.
 func (p weeklyReviewPort) ChatDays(ctx context.Context, from, to time.Time, maxBytes int) ([]modapi.WeeklyReviewChatDay, error) {
-	e, err := p.s.kbGet(ctx)
+	e, err := p.s.knowledge.Get(ctx)
 	if err != nil {
 		return nil, weeklyReviewKBErr(err)
 	}
@@ -191,7 +192,7 @@ func (p weeklyReviewPort) ChatDays(ctx context.Context, from, to time.Time, maxB
 
 // ProjectLines reads the live projects' timelines, keeping the lines dated on the window's local dates.
 func (p weeklyReviewPort) ProjectLines(ctx context.Context, from, to time.Time, limit int) ([]modapi.WeeklyReviewLogLine, error) {
-	e, err := p.s.kbGet(ctx)
+	e, err := p.s.knowledge.Get(ctx)
 	if err != nil {
 		return nil, weeklyReviewKBErr(err)
 	}
@@ -218,7 +219,7 @@ func (p weeklyReviewPort) ProjectLines(ctx context.Context, from, to time.Time, 
 // Meetings reads the knowledge base's recorded meetings that started in the window and have minutes; a recording kept
 // in a track (a space's, Health's among them) is never in the knowledge base's list.
 func (p weeklyReviewPort) Meetings(ctx context.Context, from, to time.Time, limit int) ([]modapi.WeeklyReviewMeetingDigest, error) {
-	e, err := p.s.kbGet(ctx)
+	e, err := p.s.knowledge.Get(ctx)
 	if err != nil {
 		return nil, weeklyReviewKBErr(err)
 	}
@@ -254,7 +255,7 @@ func (p weeklyReviewPort) Meetings(ctx context.Context, from, to time.Time, limi
 
 // weeklyReviewKBErr: a knowledge base switched off has nothing to read (no error); one not open yet is read later.
 func weeklyReviewKBErr(err error) error {
-	if errors.Is(err, errKBOff) {
+	if errors.Is(err, knowledge.ErrKBOff) {
 		return nil
 	}
 	return err

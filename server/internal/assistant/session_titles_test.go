@@ -303,7 +303,7 @@ func (st *noIOStore) Setting(ctx context.Context, key string, out any) (bool, er
 
 func TestResolveInteractionSessionTitleNilHubAndZeroIOHotPath(t *testing.T) {
 	// Zero-value Service (s.hub == nil) must never panic in withTask or resolveInteractionSessionTitle.
-	bare := &Service{}
+	bare := withKnowledge(&Service{})
 	bareIx := proto.Interaction{ID: "ix_bare", MachineID: "m1", SessionID: "s1", SessionTitle: "Persona", Kind: proto.IxPermission, ToolName: "Bash"}
 	if got := bare.withTask(bareIx); got.SessionTitle != "Persona" {
 		t.Fatalf("bare withTask = %q, want Persona", got.SessionTitle)
@@ -319,7 +319,7 @@ func TestResolveInteractionSessionTitleNilHubAndZeroIOHotPath(t *testing.T) {
 	devs := newFleetDevs()
 	devs.add("mac", "Mac")
 	devs.setSessions("mac", []proto.Session{{MachineID: "mac", SessionID: "dir-1", Cwd: "/home/u/.persona/assistant", Title: "Raw", Assistant: true}})
-	hot := &Service{hub: hubSpy, devs: devs}
+	hot := withKnowledge(&Service{hub: hubSpy, devs: devs})
 	var fn func() Store = func() Store { return storeSpy }
 	hot.storeFn.Store(&fn)
 	hot.prefs.cached = &Settings{

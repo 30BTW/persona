@@ -116,7 +116,7 @@ func directionName(d *direction, title, projectName string) string {
 // (directionProjects): each is one meta.json, where listing every project read thousands of them every few seconds
 // (#21958).
 func (s *Service) projectNames(ctx context.Context, slugs ...string) (map[string]string, bool) {
-	e, err := s.kbGet(ctx)
+	e, err := s.knowledge.Get(ctx)
 	if err != nil || e == nil {
 		return nil, false
 	}

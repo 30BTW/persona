@@ -126,7 +126,7 @@ func TestSanitizeOriginDeviceID(t *testing.T) {
 }
 
 func TestConversationOriginDeviceConcurrent(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)

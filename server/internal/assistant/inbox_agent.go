@@ -451,12 +451,12 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 		todoID := it.Agent.TodoID
 		a := b.inboxAgentForIn(it, owner, linked[todoID], larkDefault, loc, language)
 		a.ReplyPolicy = replyPolicyItemApplies(replyPolicy, it)
-		a.KnowledgeDir = s.kb.dir // the heading of what the knowledge base knows names where it is
+		a.KnowledgeDir = s.knowledge.Dir() // the heading of what the knowledge base knows names where it is
 		turn := rand.Text()
 		it.Agent.ProcessingTurn = turn
 		jobs = append(jobs, job{it: it, todoID: todoID, chat: b.kbChatOf(it), styleTarget: b.ownerStyleTargetLocked(it), prompt: func(kbc *prompts.KBContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, style ownerStyleGuidance) string {
 			if allowKBContext {
-				a.KnowledgeDir = s.kb.dir // the heading of what the knowledge base knows names where it is
+				a.KnowledgeDir = s.knowledge.Dir() // the heading of what the knowledge base knows names where it is
 				if len(style.Samples) > 0 {
 					a.OwnerStyleSamples = style.Samples
 					a.OwnerStyleTag = newOwnerStyleTag(style.Samples, style.Profile)
@@ -531,7 +531,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 				promptAgent := b.inboxAgentForIn(j.it, owner, linked[a.TodoID], larkDefault, loc, language)
 				promptAgent.ReplyPolicy = replyPolicyItemApplies(jobCfg.ReplyPolicy, j.it)
 				if allowKBContext {
-					promptAgent.KnowledgeDir = s.kb.dir
+					promptAgent.KnowledgeDir = s.knowledge.Dir()
 				}
 				turn := j.turn
 				j.todoID = a.TodoID
@@ -541,7 +541,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 				j.contentVersion = replyPolicyContentVersion(j.it)
 				j.prompt = func(kbc *prompts.KBContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, style ownerStyleGuidance) string {
 					if allowKBContext {
-						promptAgent.KnowledgeDir = s.kb.dir
+						promptAgent.KnowledgeDir = s.knowledge.Dir()
 						if len(style.Samples) > 0 {
 							promptAgent.OwnerStyleSamples = style.Samples
 							promptAgent.OwnerStyleTag = newOwnerStyleTag(style.Samples, style.Profile)
@@ -575,7 +575,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 		var style ownerStyleGuidance
 		if allowKBContext {
 			if j.chat != "" {
-				kbc = s.kbChatContext(ctx, j.chat)
+				kbc = s.knowledge.ChatContext(ctx, j.chat)
 			}
 			if !j.styleTarget.empty() {
 				style = s.ownerStyleGuidanceWithVisibility(ctx, j.styleTarget, jobCfg.Visibility)

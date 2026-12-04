@@ -95,32 +95,33 @@ func TestKBReadOnlyAbsentArchiveAndWriteRefusals(t *testing.T) {
 		if method == assistantwire.MethodKBForget {
 			body = `{"source":"feed"}`
 		}
-		_, handled, err := s.kbRequest(ctx, method, json.RawMessage(body))
+		_, handled, err := s.knowledge.Request(ctx, method, json.RawMessage(body))
 		if !handled || err == nil || !strings.Contains(err.Error(), "read-only") {
 			t.Fatalf("%s: handled=%v err=%v", method, handled, err)
 		}
 	}
-	e, err := s.kbGet(ctx)
+	e, err := s.knowledge.Get(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if e.Model != nil || e.ModelFor != nil || e.Index != nil || e.Unindex != nil {
 		t.Fatal("read-only engine has processing callbacks")
 	}
-	s.kbAgentTurn(ctx, assistantwire.KBAgentTurn{Line: "example"})
-	kbRoundNow(ctx, s, e)
-	s.kbConnectors(ctx, e)
-	s.kbCollectItems(ctx, e, false)
-	if _, _, _, err := (busArchive{s: s}).Changes(ctx, "", 1); !errors.Is(err, kb.ErrReadOnly) {
-		t.Fatal(err)
+	s.knowledge.AgentTurn(ctx, assistantwire.KBAgentTurn{Line: "example"})
+	s.knowledge.RunRound(ctx, e)
+	s.knowledge.Connectors(ctx, e)
+	s.knowledge.CollectItems(ctx, e, false)
+	changes, media, items := s.knowledge.SourceReadErrors(ctx, "")
+	if !errors.Is(changes, kb.ErrReadOnly) {
+		t.Fatal(changes)
 	}
-	if _, err := (busArchiveMedia{busArchive{s: s}}).ArchiveMedia(ctx, ""); !errors.Is(err, kb.ErrReadOnly) {
-		t.Fatal(err)
+	if !errors.Is(media, kb.ErrReadOnly) {
+		t.Fatal(media)
 	}
-	if _, err := (busItems{s: s}).Items(ctx); !errors.Is(err, kb.ErrReadOnly) {
-		t.Fatal(err)
+	if !errors.Is(items, kb.ErrReadOnly) {
+		t.Fatal(items)
 	}
-	if s.kbWaiting() {
+	if s.knowledge.Waiting() {
 		t.Fatal("read-only mode queued an agent turn")
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -174,22 +175,20 @@ func TestKBReadOnlyExistingArchiveRemainsUnchanged(t *testing.T) {
 		assistantwire.MethodKBSearch: `{"query":"Example"}`,
 		assistantwire.MethodKBRecent: `{"since":"2000-01-01T00:00:00Z","kinds":["projects"]}`,
 	} {
-		out, handled, err := s.kbRequest(context.Background(), method, json.RawMessage(raw))
+		out, handled, err := s.knowledge.Request(context.Background(), method, json.RawMessage(raw))
 		if !handled || err != nil || out == nil {
 			t.Fatalf("%s: %v %v", method, out, err)
 		}
 	}
-	e, err := s.kbGet(context.Background())
+	e, err := s.knowledge.Get(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.Store.Since("chat", time.Time{}, 1000)
 	e.Store.FirstAt("chat")
-	s.kb.mu.Lock()
-	s.kb.waiting = []assistantwire.KBAgentTurn{{Line: "must not be written"}}
-	s.kb.mu.Unlock()
-	s.kbTakeWaiting(e)
-	kbRoundNow(context.Background(), s, e)
+	s.knowledge.QueueWaiting(assistantwire.KBAgentTurn{Line: "must not be written"})
+	s.knowledge.TakeWaiting(e)
+	s.knowledge.RunRound(context.Background(), e)
 	if _, err := e.Apply(kb.KindProject, "example", kb.Update{Summary: "overwrite"}); !errors.Is(err, kb.ErrReadOnly) {
 		t.Fatal(err)
 	}
@@ -253,7 +252,7 @@ func TestKBReadOnlyPreservesConfiguredMarkdownSearch(t *testing.T) {
 	f := newFakeHub()
 	f.hello.KB = &KBSettings{ReadOnly: true, ExtraDirs: []string{dir}}
 	s := kbServiceOn(t, f, newKBStore(), filepath.Join(t.TempDir(), "absent"), nil)
-	e, err := s.kbGet(context.Background())
+	e, err := s.knowledge.Get(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

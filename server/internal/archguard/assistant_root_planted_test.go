@@ -59,6 +59,13 @@ func with(files map[string][]byte, add map[string]string) map[string][]byte {
 	return out
 }
 
+// plantedSrcLines and plantedTestLines are the failures a test that plants a source or test file gets along with the
+// one it is about: the lines are hard too (#22547), and a planted file's lines are above the merge base's.
+const (
+	plantedSrcLines  = "RULE assistant-root-src-lines internal/assistant has "
+	plantedTestLines = "RULE assistant-root-test-lines internal/assistant has "
+)
+
 func failuresWith(t *testing.T, v assistantRootVerdict, want ...string) {
 	t.Helper()
 	if len(v.failures) != len(want) {
@@ -96,13 +103,15 @@ func TestAssistantRootFailsOnANewFile(t *testing.T) {
 	failuresWith(t, judgeAssistantRoot(grown, lists, nil),
 		"RULE assistant-root-files internal/assistant has 3 source files, above its limit 2: baseline 2 + 0 "+
 			"allowances in the tree (with CI_BASE_SHA",
-		"RULE assistant-root-test-files internal/assistant has 2 test files, above its limit 1")
+		"RULE assistant-root-test-files internal/assistant has 2 test files, above its limit 1",
+		plantedSrcLines+"16 source lines, above its limit 15", plantedTestLines+"2 test lines, above its limit 1")
 	// With a merge base the message names the new files.
 	base := &assistantRootBase{tree: plantedTree(t, plantedRoot())}
 	v := judgeAssistantRoot(grown, lists, base)
 	failuresWith(t, v, "RULE assistant-root-files internal/assistant gained new.go (3 source files, limit 2: "+
 		"baseline 2 + 0 allowances in the tree; 2 at the merge base). WHY ",
-		"RULE assistant-root-test-files internal/assistant gained new_test.go")
+		"RULE assistant-root-test-files internal/assistant gained new_test.go",
+		plantedSrcLines+"16 source lines", plantedTestLines+"2 test lines")
 	for _, f := range v.failures {
 		if !strings.Contains(f, ". WHY ") || !strings.Contains(f, ". FIX ") || !strings.Contains(f, ". GOOD ") ||
 			!strings.HasSuffix(f, assistantRootDoc) {
@@ -116,7 +125,8 @@ func TestAssistantRootFailsOnANewServiceField(t *testing.T) {
 	files["service.go"] = []byte(strings.Replace(string(files["service.go"]), "\ta, b int\n", "\ta, b int\n\tc string\n", 1))
 	v := judgeAssistantRoot(plantedTree(t, files), plantedLists(t, plantedBaseline, ""),
 		&assistantRootBase{tree: plantedTree(t, plantedRoot())})
-	failuresWith(t, v, "RULE assistant-root-fields internal/assistant gained c (4 Service fields, limit 3")
+	failuresWith(t, v, "RULE assistant-root-fields internal/assistant gained c (4 Service fields, limit 3",
+		plantedSrcLines+"16 source lines")
 }
 
 // A file in, another out, is no rise: the counts are what hold, and a rename is neutral.
@@ -146,37 +156,43 @@ func TestAssistantRootAllowanceAdmitsExactlyItsFile(t *testing.T) {
 	base := &assistantRootBase{tree: plantedTree(t, plantedRoot()), lists: &lists}
 	// Its own file passes, and the tree says the row can fold.
 	v := judgeAssistantRoot(plantedTree(t, with(plantedRoot(), map[string]string{"allowed.go": ""})), lists, base)
-	failuresWith(t, v)
+	// An allowance row names a file, not lines: the file's own line is still above the merge base's count.
+	failuresWith(t, v, plantedSrcLines+"16 source lines")
 	if !slices.ContainsFunc(v.notices, func(n string) bool { return strings.Contains(n, "allowance src_files allowed.go is in the tree") }) {
 		t.Errorf("no fold notice in %q", v.notices)
 	}
 	// Another file does not, whether or not the row's own landed too.
 	failuresWith(t, judgeAssistantRoot(plantedTree(t, with(plantedRoot(), map[string]string{"other.go": ""})), lists, base),
-		"internal/assistant gained other.go (3 source files, limit 2: baseline 2 + 0 allowances in the tree")
+		"internal/assistant gained other.go (3 source files, limit 2: baseline 2 + 0 allowances in the tree",
+		plantedSrcLines+"16 source lines")
 	failuresWith(t, judgeAssistantRoot(plantedTree(t, with(plantedRoot(),
 		map[string]string{"allowed.go": "", "other.go": ""})), lists, base),
-		"internal/assistant gained other.go (4 source files, limit 3: baseline 2 + 1 allowances in the tree")
+		"internal/assistant gained other.go (4 source files, limit 3: baseline 2 + 1 allowances in the tree",
+		plantedSrcLines+"17 source lines")
 	// Without a base the limit holds the same.
 	failuresWith(t, judgeAssistantRoot(plantedTree(t, with(plantedRoot(), map[string]string{"other.go": ""})), lists, nil),
-		"internal/assistant has 3 source files, above its limit 2")
+		"internal/assistant has 3 source files, above its limit 2", plantedSrcLines+"16 source lines")
 	// A field row admits its field.
 	files := plantedRoot()
 	files["service.go"] = []byte(strings.Replace(string(files["service.go"]), "\ta, b int\n", "\ta, b int\n\towned bool\n", 1))
-	failuresWith(t, judgeAssistantRoot(plantedTree(t, files), lists, base))
+	failuresWith(t, judgeAssistantRoot(plantedTree(t, files), lists, base), plantedSrcLines+"16 source lines")
 }
 
-func TestAssistantRootPrintsLinesAndMethods(t *testing.T) {
+// The method count is printed only; the line counts fail, as they have since the platform base and the knowledge
+// component landed (#22547).
+func TestAssistantRootPrintsMethodsAndHoldsLines(t *testing.T) {
 	files := plantedRoot()
 	files["service.go"] = append(files["service.go"], []byte("\nfunc (s *Service) More() {}\n\n// more\n")...)
 	v := judgeAssistantRoot(plantedTree(t, files), plantedLists(t, plantedBaseline, ""),
 		&assistantRootBase{tree: plantedTree(t, plantedRoot())})
-	failuresWith(t, v)
-	for _, rule := range []string{"assistant-root-methods", "assistant-root-src-lines"} {
-		if !slices.ContainsFunc(v.notices, func(n string) bool { return strings.HasPrefix(n, "RULE "+rule+" ") }) {
-			t.Errorf("no notice for %s in %q", rule, v.notices)
-		}
+	failuresWith(t, v, plantedSrcLines+"19 source lines, above its limit 15")
+	if !slices.ContainsFunc(v.notices, func(n string) bool { return strings.HasPrefix(n, "RULE assistant-root-methods ") }) {
+		t.Errorf("no notice for assistant-root-methods in %q", v.notices)
 	}
-	if !strings.Contains(strings.Join(v.summary, ", "), "src_lines 19 (baseline 15; 15 at the merge base; printed only)") {
+	if slices.ContainsFunc(v.notices, func(n string) bool { return strings.HasPrefix(n, "RULE assistant-root-src-lines ") }) {
+		t.Errorf("the source lines are a notice, not a failure: %q", v.notices)
+	}
+	if !strings.Contains(strings.Join(v.summary, ", "), "src_lines 19 (baseline 15; 15 at the merge base)") {
 		t.Errorf("summary %q", v.summary)
 	}
 }
@@ -194,7 +210,8 @@ func TestAssistantRootListsOnlyGoDown(t *testing.T) {
 	// Dropping a row passes, and so does a fold: the row of a name in the tree off, one more in the baseline.
 	failuresWith(t, judge(baseTree, plantedBaseline, "cutoff 4600\nsrc_files 4512 allowed.go\n"))
 	foldBase := &assistantRootBase{tree: landed, lists: &baseLists} // on main, after allowed.go's PR merged
-	failuresWith(t, judgeAssistantRoot(landed, plantedLists(t, raised, "cutoff 4600\ntest_files 4513 allowed_test.go\n"), foldBase))
+	failuresWith(t, judgeAssistantRoot(landed, plantedLists(t, raised, "cutoff 4600\ntest_files 4513 allowed_test.go\n"), foldBase),
+		plantedSrcLines+"16 source lines")
 	// A raise, or a "fold" of a row whose file has not landed (a named room turned into an unnamed one), does not.
 	failuresWith(t, judge(baseTree, raised, pending),
 		"RULE assistant-root-files testdata/assistant_root.txt raises src_files from 2 to 3, but only 0 allowances "+
@@ -203,7 +220,8 @@ func TestAssistantRootListsOnlyGoDown(t *testing.T) {
 		"raises src_files from 2 to 3, but only 0 allowances that landed came off")
 	// That "fold" would have let an unnamed file in with no merge base to name it.
 	cheat := plantedLists(t, raised, "cutoff 4600\ntest_files 4513 allowed_test.go\n")
-	failuresWith(t, judgeAssistantRoot(plantedTree(t, with(plantedRoot(), map[string]string{"cheat.go": ""})), cheat, nil))
+	failuresWith(t, judgeAssistantRoot(plantedTree(t, with(plantedRoot(), map[string]string{"cheat.go": ""})), cheat, nil),
+		plantedSrcLines+"16 source lines")
 	// A new row for a later PR or an issue, or a moved cutoff, does not pass.
 	failuresWith(t, judge(baseTree, plantedBaseline, pending+"src_files 4601 later.go\n"),
 		`adds the allowance "src_files 4601 later.go", which the merge base lacks: only a PR opened before the `+
@@ -242,7 +260,7 @@ func TestAssistantRootGrantsARowToAnEarlierPR(t *testing.T) {
 	base := &assistantRootBase{tree: plantedTree(t, plantedRoot()), lists: &baseLists}
 	tree := plantedTree(t, with(plantedRoot(), map[string]string{"granted.go": ""}))
 	v := judgeAssistantRoot(tree, plantedLists(t, plantedBaseline, pending+"src_files 4590 granted.go\n"), base)
-	failuresWith(t, v)
+	failuresWith(t, v, plantedSrcLines+"16 source lines")
 	if !slices.ContainsFunc(v.notices, func(n string) bool { return strings.HasPrefix(n, "new allowance src_files 4590 granted.go") }) {
 		t.Errorf("no grant notice in %q", v.notices)
 	}
@@ -252,7 +270,8 @@ func TestAssistantRootGrantsARowToAnEarlierPR(t *testing.T) {
 	// Without a cutoff (the lists before it), no grant.
 	noCutoff := plantedLists(t, plantedBaseline, "src_files 4512 allowed.go\n")
 	failuresWith(t, judgeAssistantRoot(tree, plantedLists(t, plantedBaseline, "src_files 4512 allowed.go\nsrc_files 4590 granted.go\n"),
-		&assistantRootBase{tree: base.tree, lists: &noCutoff}), "numbered at most the cutoff 0")
+		&assistantRootBase{tree: base.tree, lists: &noCutoff}), plantedSrcLines+"16 source lines",
+		"numbered at most the cutoff 0")
 }
 
 // A row the owner granted in an issue comment passes after the cutoff, for an issue, or for a name that landed before
@@ -264,20 +283,23 @@ func TestAssistantRootTakesAGrantedRow(t *testing.T) {
 	base := &assistantRootBase{tree: plantedTree(t, plantedRoot()), lists: &baseLists}
 	tree := plantedTree(t, with(plantedRoot(), map[string]string{"later.go": ""}))
 	v := judgeAssistantRoot(tree, plantedLists(t, plantedBaseline, pending+"src_files 4700 later.go "+grant+"\n"), base)
-	failuresWith(t, v)
+	failuresWith(t, v, plantedSrcLines+"16 source lines")
 	if !slices.ContainsFunc(v.notices, func(n string) bool {
 		return strings.Contains(n, "granted at https://github.com/nwverse/persona/issues/7891#issuecomment-123")
 	}) {
 		t.Errorf("no grant notice in %q", v.notices)
 	}
-	failuresWith(t, judgeAssistantRoot(tree, plantedLists(t, plantedBaseline, pending+"src_files issue-9 later.go "+grant+"\n"), base))
+	failuresWith(t, judgeAssistantRoot(tree, plantedLists(t, plantedBaseline, pending+"src_files issue-9 later.go "+grant+"\n"), base),
+		plantedSrcLines+"16 source lines")
 	// A repair: the merge base already has the file, and the granted row brings main back under its limit.
 	landed := &assistantRootBase{tree: tree, lists: &baseLists}
-	failuresWith(t, judgeAssistantRoot(tree, baseLists, landed), "has 3 source files, above its limit 2")
-	failuresWith(t, judgeAssistantRoot(tree, plantedLists(t, plantedBaseline, pending+"src_files 4700 later.go "+grant+"\n"), landed))
+	failuresWith(t, judgeAssistantRoot(tree, baseLists, landed), "has 3 source files, above its limit 2",
+		plantedSrcLines+"16 source lines")
+	failuresWith(t, judgeAssistantRoot(tree, plantedLists(t, plantedBaseline, pending+"src_files 4700 later.go "+grant+"\n"), landed),
+		plantedSrcLines+"16 source lines")
 	// Without the grant it stays refused; a link elsewhere is not a grant.
 	failuresWith(t, judgeAssistantRoot(tree, plantedLists(t, plantedBaseline, pending+"src_files 4700 later.go\n"), base),
-		`adds the allowance "src_files 4700 later.go"`)
+		plantedSrcLines+"16 source lines", `adds the allowance "src_files 4700 later.go"`)
 	_, problems := parseAssistantRootLists(plantedBaseline, pending+"src_files 4700 later.go grant-x\n")
 	if len(problems) != 1 || !strings.Contains(problems[0], "optionally a grant") {
 		t.Errorf("problems %q", problems)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -803,7 +804,7 @@ func ownerStyleItemMatchesConversation(it *InboxItem, wantFamily string, chats [
 		}
 	}
 	for _, c := range chats {
-		if it.Connector != nil && it.Connector.Thread != "" && it.Connector.Thread == c.SourceID && it.Source == kbChatConnector(c) {
+		if it.Connector != nil && it.Connector.Thread != "" && it.Connector.Thread == c.SourceID && it.Source == knowledge.ChatConnector(c) {
 			return true
 		}
 	}

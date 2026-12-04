@@ -132,7 +132,7 @@ var goTypes = map[string]any{
 	"KBOwner":              assistantwire.KBOwner{},
 	// The selected import provider's reads (extmgr/extension_kb_provider.go): the manager decodes kb.sent_markers'
 	// params into assistantwire.KBImportQuery, takes kb.import_checkpoint's only as an empty object, and the assistant
-	// answers both with the generated wire results (assistant/kb_provider.go).
+	// answers both with the generated wire results (assistant/knowledge/kb_provider.go).
 	"KBImportCheckpointParams": struct{}{},
 	"KBImportCheckpointResult": wire.KBImportCheckpointResult{},
 	"KBSentMarkersParams":      assistantwire.KBImportQuery{},

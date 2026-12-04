@@ -343,7 +343,7 @@ func TestBackgroundWaiting(t *testing.T) {
 }
 
 func TestMarkStates(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	t0 := time.Now()
 	list := []proto.Session{{SessionID: "a", State: proto.StateWorking}}
 	s.markStates("m", list, t0)
@@ -365,7 +365,7 @@ func TestMarkStates(t *testing.T) {
 // A session the node stops listing loses its state mark and its hook flag; other machines and listed sessions keep
 // theirs. A hook flag for a session not yet listed (its hook came before the list) is kept.
 func TestMarkStatesForgetsEndedSessions(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	// What a non-report-only hook.event records (NodeEvent; a bare Service has no fleet to take the event).
 	hook := func(machine, sid string) {
 		if s.fleet.hooked == nil {

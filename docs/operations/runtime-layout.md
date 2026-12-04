@@ -87,7 +87,7 @@ example, a note named `meeting.log` stays in the archive. Socket and FIFO entrie
 | Path | Owner or source | Hub-version-coupled | Upgrade backup | Purpose |
 | --- | --- | --- | --- | --- |
 | `.search/` | [Knowledge search](../../server/internal/kb/search_index.go) | No | No | Full-text index can be rebuilt from the knowledge files. |
-| `.lock` | [Manager knowledge base](../../server/internal/assistant/kb_lock_unix.go) | No | No | Process lock for the active knowledge-base writer. |
+| `.lock` | [Manager knowledge base](../../server/internal/assistant/knowledge/kb_lock_unix.go) | No | No | Process lock for the active knowledge-base writer. |
 | `recordings/*/attachments/audio/` | [Manager meeting transcription](../../server/internal/recordingwire/rules.go) | No | No | Intermediate Hub-transcribed audio is deleted after minutes are written. |
 
 ## Runtime paths excluded by default

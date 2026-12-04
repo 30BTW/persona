@@ -53,7 +53,7 @@ func TestTreeTodosCopyReviewHistoryOnce(t *testing.T) {
 	if !isolated(t) {
 		return
 	}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	row := &Todo{ID: "task", Supervision: &Supervision{Reviews: make([]TaskReview, 24)}}
 	for index := range row.Supervision.Reviews {
 		row.Supervision.Reviews[index].Checks = []ReviewCheck{{Criterion: "Check the result", Met: true}}

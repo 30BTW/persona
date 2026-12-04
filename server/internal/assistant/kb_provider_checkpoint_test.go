@@ -3,17 +3,20 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/domainkit/instant"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kb/historyconsent/historyconsentadapt"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // kbProviderUIFake is a non-nil module seam that answers no methods: the K2 markers handler only needs the module
@@ -30,6 +33,15 @@ type kbCheckpointHarness struct {
 	e      *kb.Engine
 	b      assistantwire.KBImportProvider
 	caller assistantwire.KBProviderRequest
+}
+
+// requireKBProviderRPCError fails the test unless a call answered no result and the RPC error code: message.
+func requireKBProviderRPCError(t *testing.T, result any, err error, code, message string) {
+	t.Helper()
+	var re *rpc.Error
+	if result != nil || !errors.As(err, &re) || re.Code != code || re.Message != message {
+		t.Fatalf("got (%+v, %v), want nil result and %s: %s", result, err, code, message)
+	}
 }
 
 func newKBCheckpointHarness(t *testing.T) *kbCheckpointHarness {
@@ -63,8 +75,8 @@ func (h *kbCheckpointHarness) writeApprovedPlan(chats []connectorwire.HistoryCha
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	sel, ret := consentSelection(h.e)
-	reads := consentCurrentReads(rec, sel, ret, h.b.Connector.String())
+	sel, ret := knowledge.ConsentSelection(h.e)
+	reads := knowledge.ConsentCurrentReads(rec, sel, ret, h.b.Connector.String())
 	rec, err = historyconsentadapt.Apply(rec, historyconsentadapt.ApproveCommand(reads, instant.At(at)))
 	if err != nil {
 		h.t.Fatal(err)
@@ -84,7 +96,7 @@ func (h *kbCheckpointHarness) rpc(method string, params string) (any, error) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	out, handled, err := h.s.kbRPCRequest(context.Background(), method, raw)
+	out, handled, err := h.s.knowledge.RPCRequest(context.Background(), method, raw)
 	if !handled {
 		h.t.Fatalf("unhandled %s", method)
 	}
@@ -127,7 +139,7 @@ func TestKBProviderCheckpointCoreOwnedWithoutModule(t *testing.T) {
 			other := h.caller
 			tc.edit(&other)
 			raw, _ := json.Marshal(other)
-			result, handled, err := h.s.kbRPCRequest(context.Background(), assistantwire.MethodKBProviderCheckpoint, raw)
+			result, handled, err := h.s.knowledge.RPCRequest(context.Background(), assistantwire.MethodKBProviderCheckpoint, raw)
 			if !handled {
 				t.Fatal("unhandled")
 			}
@@ -169,19 +181,19 @@ func TestHistoryCheckpointProjectionGates(t *testing.T) {
 	h.writeApprovedPlan([]connectorwire.HistoryChat{{ID: "thread", Name: "Example", Kind: "dm"}}, time.Now().UTC())
 	cfg := h.f.hello.KB.History
 	now := time.Now()
-	if cp, ok := lookupHistoryCheckpoint(h.e, cfg, h.b, "", now); !ok || cp.State != "pending" || len(cp.Approval) != 64 {
+	if cp, ok := knowledge.LookupHistoryCheckpoint(h.e, cfg, h.b, "", now); !ok || cp.State != "pending" || len(cp.Approval) != 64 {
 		t.Fatalf("pending projection %+v ok=%v", cp, ok)
 	}
 	if err := historyconsentadapt.WriteStop(h.data, assistantwire.KBHistoryStop{Code: "asked", By: "tool"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := lookupHistoryCheckpoint(h.e, cfg, h.b, "", now); ok {
+	if _, ok := knowledge.LookupHistoryCheckpoint(h.e, cfg, h.b, "", now); ok {
 		t.Fatal("STOP must withdraw the projection")
 	}
 	if err := historyconsentadapt.RemoveStop(h.data); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := lookupHistoryCheckpoint(h.e, cfg, h.b, "1900-01-01", now); ok {
+	if _, ok := knowledge.LookupHistoryCheckpoint(h.e, cfg, h.b, "1900-01-01", now); ok {
 		t.Fatal("a day outside retention must withhold the projection")
 	}
 	// A conflicting canonical archive identity withholds it.
@@ -189,7 +201,7 @@ func TestHistoryCheckpointProjectionGates(t *testing.T) {
 	if err := h.e.Store.PutChat(&kb.Chat{ID: chatID, Source: h.b.FiledAs, SourceID: "other-thread", Kind: "dm"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := lookupHistoryCheckpoint(h.e, cfg, h.b, "", now); ok {
+	if _, ok := knowledge.LookupHistoryCheckpoint(h.e, cfg, h.b, "", now); ok {
 		t.Fatal("ambiguous archive identity must withhold the projection")
 	}
 }

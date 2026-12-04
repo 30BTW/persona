@@ -24,7 +24,7 @@ import (
 // What CheckProgram asks for, the way the hub does: a thread's page, an archive call's conversations.
 const (
 	programThreadLimit  = 20
-	programArchiveMost  = 20 // assistant/kb_sources.go: kbConnectorLimit
+	programArchiveMost  = 20 // assistant/knowledge/kb_sources.go: kbConnectorLimit
 	programArchiveCall  = 6  // calls to follow the archive's cursor to its end
 	programHistoryChats = 3  // conversations whose history is read back
 	programHistoryPages = 4  // pages read back in each

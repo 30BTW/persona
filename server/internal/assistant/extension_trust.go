@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -175,6 +176,26 @@ func (s *Service) extensionHidesConversation(ctx context.Context, c proto.Sessio
 	cats, _, ok := s.categoryStateIn(ctx, c.SessionID, space, true)
 	info := infoUse{Categories: cats, Known: ok && !s.infoTagWaiting.has(c.SessionID), SourceTrack: space, Rules: s.trackRules(ctx, space)}
 	return usage(info, sceneExtension, readerGrant(ctx)) == usageDeny
+}
+
+// Hides says whether the usage rules deny an extension with grant g a sensitive document of this category: the
+// knowledge base's DocGrant (internal/assistant/knowledge), which it asks of its Host for every document it would
+// show an extension.
+func (g extensionGrant) Hides(sensitive bool, category string) bool {
+	return usage(kbDocInfoUse(sensitive, category), sceneExtension, g) == usageDeny
+}
+
+// kbDocInfoUse is the information a knowledge-base document of this sensitivity and category carries, as the usage
+// rules read it.
+func kbDocInfoUse(sensitive bool, category string) infoUse {
+	if !knowledge.DocSensitive(sensitive, category) {
+		return infoUse{Known: true}
+	}
+	if cats, ok := normalCategories([]string{category}); ok && len(cats) > 0 {
+		return infoUse{Categories: cats, Known: true}
+	}
+	// Explicitly sensitive without a known information category: only owner-trusted extensions may read.
+	return infoUse{Known: false}
 }
 
 // extensionHidesEntryWith decides whether an extension with grant is hidden from ledger entry e, combining its source

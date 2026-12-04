@@ -290,14 +290,14 @@ func (s *Service) directionNames(ctx context.Context, cfg Settings, titles map[s
 	b.mu.Unlock()
 
 	// A list validator needs only projects that supply a direction's fallback name.
-	opened := s.kb.cur.Load()
-	available := opened != nil && s.kbOn(ctx)
+	opened := s.knowledge.Current()
+	available := opened != nil && s.knowledge.On(ctx)
 	projects := map[string]string{}
 	names := make(map[string]string, len(records))
 	for id, d := range records {
 		if _, known := projects[d.Project]; available && d.Name == "" && d.Project != "" && !known {
 			projects[d.Project] = ""
-			if project, ok := opened.eng.Store.Project(d.Project); ok {
+			if project, ok := opened.Store.Project(d.Project); ok {
 				projects[d.Project] = project.Name
 			}
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -329,7 +330,7 @@ func (s *Service) outcomeDecisions(ctx context.Context, t Todo, key string, by o
 // outside the space, where kb.read reads it. Nor yet of one whose verdict cannot be told now (todoUntold): its line
 // waits (holdOutcomeLine), and is written once the verdict is told shown.
 func (s *Service) outcomeLog(ctx context.Context, t Todo, agents []outcomeAgent, o taskOutcome) {
-	if !s.kbWritable(ctx) {
+	if !s.knowledge.Writable(ctx) {
 		return
 	}
 	switch s.todoVerdicts(ctx, []string{t.ID}, map[string]Todo{t.ID: t}, nil)[t.ID] {
@@ -344,13 +345,13 @@ func (s *Service) outcomeLog(ctx context.Context, t Todo, agents []outcomeAgent,
 
 // writeOutcomeLine is outcomeLog's write, its verdict told shown.
 func (s *Service) writeOutcomeLine(ctx context.Context, t Todo, agents []outcomeAgent, o taskOutcome) {
-	e, err := s.kbGet(ctx)
-	if errors.Is(err, errKBNotOpen) {
+	e, err := s.knowledge.Get(ctx)
+	if errors.Is(err, knowledge.ErrKBNotOpen) {
 		select { // it opens once the hub's hello came and the archive's zone is read: one more try
 		case <-time.After(30 * time.Second):
 		case <-ctx.Done():
 		}
-		e, err = s.kbGet(ctx)
+		e, err = s.knowledge.Get(ctx)
 	}
 	if err != nil || e == nil {
 		return
@@ -562,7 +563,7 @@ func (s *Service) retryOutcomeLines() {
 			switch verdicts[l.t.ID] {
 			case todoShown:
 				wctx, wcancel := context.WithTimeout(s.runCtx(), outcomeWriteTimeout)
-				if s.kbWritable(wctx) {
+				if s.knowledge.Writable(wctx) {
 					s.writeOutcomeLine(wctx, l.t, l.agents, l.o)
 				}
 				wcancel()
@@ -662,7 +663,7 @@ func (s *Service) projectContextSlugs(ctx context.Context, machine, dir string) 
 	if strings.TrimSpace(dir) == "" {
 		return "", nil
 	}
-	e, err := s.kbGet(ctx)
+	e, err := s.knowledge.Get(ctx)
 	if err != nil || e == nil {
 		return "", nil
 	}
@@ -673,7 +674,7 @@ func (s *Service) projectContextSlugs(ctx context.Context, machine, dir string) 
 // projectContextForTodoSlugs applies task ownership before directory inference. It is the read counterpart of the
 // worker-memory writer, so a spawned worker whose cwd belongs to another project still sees its explicit direction.
 func (s *Service) projectContextForTodoSlugs(ctx context.Context, machine, dir string, t Todo) (string, []string) {
-	e, err := s.kbGet(ctx)
+	e, err := s.knowledge.Get(ctx)
 	if err != nil || e == nil {
 		return "", nil
 	}

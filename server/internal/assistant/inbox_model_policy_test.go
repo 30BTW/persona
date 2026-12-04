@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -130,8 +131,8 @@ func TestInboxModelReadOnlyInvestigationAndSuggestion(t *testing.T) {
 			t.Fatalf("read-only %s: %+v", name, res)
 		}
 	}
-	h.kb.dir = t.TempDir()
-	t.Cleanup(h.kbEnd)
+	h.knowledge = newKnowledge(h.Service, &knowledge.Options{Dir: t.TempDir()})
+	t.Cleanup(h.knowledge.End)
 	h.f.hello.KB = &KBSettings{ReadOnly: true}
 	if res := inboxTool(t, h, "s1", "kb_search", `{"query":"project context"}`); res.IsError {
 		t.Fatalf("KB read through the model entry point: %+v", res)

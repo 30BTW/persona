@@ -124,7 +124,7 @@ func TestFoldSessionsBlockedRuntimeChild(t *testing.T) {
 // A row decorated on its own (a push of one session) keeps what the machine's last complete list folded it as, and a
 // card sent to the apps names the session its agent folds under.
 func TestFoldSubsetAndInteractions(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	list := []proto.Session{
 		foldRow("lead", proto.StateIdle, nil),
 		foldRow("kid", proto.StateWorking, func(s *proto.Session) { s.IsSubagent, s.ParentSessionID = true, "lead" }),
@@ -220,7 +220,7 @@ func TestFoldLeavesReviewersOut(t *testing.T) {
 	}
 
 	// The manager reads its reviewers off the to-dos, for the machine it folds only.
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	s.todos.todos = map[string]*Todo{"todo_r": {ID: "todo_r", Title: "x",
 		Agents: []TodoAgent{{MachineID: "m1", SessionID: "reviewer", Source: sourceReview}}}}
 	again := []proto.Session{
@@ -376,7 +376,7 @@ func TestFoldSessionsTabWorkerChild(t *testing.T) {
 // A worker pushed on its own keeps folded_as, its lead the workers count, and a card a worker asks names its lead and
 // that it comes from a worker; the next complete list without the team drops both (#5180).
 func TestFoldSubsetAndInteractionsTabTeam(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	team := []proto.Session{
 		foldRow("lead", proto.StateIdle, inTab("w1", "t1", 0)),
 		foldRow("worker", proto.StateWorking, inTab("w1", "t1", 1)),
@@ -772,7 +772,7 @@ func TestFoldInventoryPrunesRemovedMachine(t *testing.T) {
 // Unrelated machines in a multi-machine fleet stay on the local fast path even when two other machines have
 // an active cross-machine subagent, never entering foldMeta or triggering full-fleet recomputation.
 func TestFoldInventoryUnrelatedMachineTakesLocalFastPath(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	box00 := []proto.Session{foldRow("lead", proto.StateIdle, func(r *proto.Session) { r.MachineID = "box00" })}
 	box01 := []proto.Session{foldRow("sub", proto.StateWorking, func(r *proto.Session) {
 		r.MachineID, r.IsSubagent, r.ParentSessionID = "box01", true, "lead"
@@ -834,7 +834,7 @@ func TestFoldInventoryRefreshesPendingInteractionOnFoldChange(t *testing.T) {
 // Adding an outgoing cross-machine edge to an already-cached parent machine is never treated as a
 // cache hit even when foldMeta[machine] was already pre-populated with identical entries (e.g. seeded).
 func TestFoldInventoryAddedOutgoingEdgeIsCacheMiss(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	macList := []proto.Session{foldRow("lead", proto.StateIdle, func(r *proto.Session) { r.MachineID = "mac" })}
 	relayList := []proto.Session{foldRow("mid", proto.StateWorking, func(r *proto.Session) {
 		r.MachineID, r.IsSubagent, r.ParentSessionID = "relay", true, "lead"
@@ -865,7 +865,7 @@ func TestFoldInventoryAddedOutgoingEdgeIsCacheMiss(t *testing.T) {
 // cross-machine rollup when rechecking cross-machine membership under foldMu.
 func TestFoldInventoryLocalRecheckDoesNotClobberConcurrentCrossChild(t *testing.T) {
 	for range 32 {
-		s := &Service{}
+		s := withKnowledge(&Service{})
 		macRows := func() []proto.Session {
 			return []proto.Session{foldRow("lead", proto.StateIdle, func(r *proto.Session) { r.MachineID = "mac" })}
 		}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -48,7 +49,7 @@ func runHistoryTool(t *testing.T, s *Service, name, args string) string {
 // storedSelection is the selection the assistant keeps now.
 func storedSelection(t *testing.T, s *Service) *kb.Selection {
 	t.Helper()
-	sel, err := s.kbSelection(context.Background())
+	sel, err := s.knowledge.Selection(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,8 +326,7 @@ func TestHistoryToolsWaitForTheSelection(t *testing.T) {
 	st.mu.Lock()
 	st.down = true
 	st.mu.Unlock()
-	s.kb.selection.cur.Store(nil)
-	s.kb.selection.failedAt.Store(0)
+	s.knowledge.ForgetSelection()
 	want := i18n.T(l, "assistant-kb_history.selection_unavailable")
 	for _, call := range [][2]string{{"kb_history_resume", `{"source":"chat"}`}, {"kb_history_plan", `{"source":"chat"}`},
 		{"kb_history_plan", `{"source":"chat","set":[{"chat":"g1","read":true,"store":true}]}`}} {
@@ -337,7 +337,7 @@ func TestHistoryToolsWaitForTheSelection(t *testing.T) {
 	if p, ok, _ := loadHistoryPlanErr(t, data, "chat"); !ok || p.ApprovedAt != nil {
 		t.Fatalf("plan %+v", p)
 	}
-	if ok, _ := st.memStore.Setting(context.Background(), kbSelectionKey, &json.RawMessage{}); ok {
+	if ok, _ := st.memStore.Setting(context.Background(), knowledge.SelectionKey, &json.RawMessage{}); ok {
 		t.Fatal("the selection was stored")
 	}
 }
@@ -365,16 +365,9 @@ func TestHistoryWaitsForTheSearchIndexTheLaneBuilds(t *testing.T) {
 		t.Fatalf("resume before the index:\n%s", out)
 	}
 
-	var lane *kbLane
-	for _, k := range s.kbLaneSet(&kbRounds{}).lanes {
-		if k.name == "index" {
-			lane = k
-		}
-	}
-	if lane == nil {
+	if !s.knowledge.RunLaneNamed(ctx, e, "index") {
 		t.Fatal("the knowledge base has no index lane")
 	}
-	s.kbRunLane(ctx, e, lane)
 	if !e.Store.SearchIndexReady() || !historyIndexedNow(s, data) {
 		t.Fatal("no search index after the index lane ran")
 	}

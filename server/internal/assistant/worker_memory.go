@@ -298,10 +298,10 @@ func (s *Service) goRecordWorkerDoneForTodo(ctx context.Context, t Todo, cwd str
 // Live callers pin the outcome text; direct callers may omit it and use the session's listed last text instead.
 func (s *Service) recordWorkerOutcome(ctx context.Context, t Todo, machine, session, cwd string, turn, itemIndex int,
 	itemKey string, allowLegacy bool, conclusion string, links []string, pinnedText ...string) {
-	if strings.TrimSpace(conclusion) == "" || !s.kbWritable(ctx) {
+	if strings.TrimSpace(conclusion) == "" || !s.knowledge.Writable(ctx) {
 		return
 	}
-	e, err := s.kbGet(ctx)
+	e, err := s.knowledge.Get(ctx)
 	if err != nil || e == nil {
 		s.logf("WARN worker memory todo %s: knowledge base unavailable: %v", t.ID, err)
 		return
@@ -632,7 +632,7 @@ func (s *Service) retryWorkerOutcomes() {
 		s.goWorkerOutcome(func() {
 			wctx, wcancel := context.WithTimeout(s.runCtx(), outcomeModelTimeout+outcomeWriteTimeout)
 			defer wcancel()
-			if !s.kbWritable(wctx) {
+			if !s.knowledge.Writable(wctx) {
 				return
 			}
 			switch s.workerOutcomeVerdict(wctx, l.t, l.cwd) {
@@ -642,7 +642,7 @@ func (s *Service) retryWorkerOutcomes() {
 				s.holdWorkerOutcome(l)
 				return
 			}
-			e, err := s.kbGet(wctx)
+			e, err := s.knowledge.Get(wctx)
 			if err != nil || e == nil {
 				s.logf("WARN worker memory todo %s: knowledge base unavailable: %v", l.t.ID, err)
 				return

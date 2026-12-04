@@ -20,7 +20,7 @@ func isPrivateKnowledgeTool(name string) bool {
 // and guests are refused earlier by the node MCP entry points. A logical
 // conversation can run on a different physical computer from its task link.
 func (s *Service) agentKnowledgeAllowed(ctx context.Context, machine, session string) bool {
-	if machine == "" || session == "" || !s.kbOn(ctx) {
+	if machine == "" || session == "" || !s.knowledge.On(ctx) {
 		return false
 	}
 	_, linked := s.taskOf(ctx, s.canonical(machine), session)
@@ -36,7 +36,7 @@ func (s *Service) agentKnowledgeCall(ctx context.Context, name string, args json
 		if err := json.Unmarshal(args, &a); err != nil {
 			return proto.TextResult("invalid knowledge search arguments", true)
 		}
-		paths, truncated, err := kb.SearchAgentNotes(ctx, s.kb.dir, a.Scope, a.Query)
+		paths, truncated, err := kb.SearchAgentNotes(ctx, s.knowledge.Dir(), a.Scope, a.Query)
 		if err != nil {
 			return proto.TextResult(err.Error(), true)
 		}
@@ -55,7 +55,7 @@ func (s *Service) agentKnowledgeCall(ctx context.Context, name string, args json
 	if err := json.Unmarshal(args, &a); err != nil {
 		return proto.TextResult("invalid knowledge read arguments", true)
 	}
-	note, err := kb.ReadAgentNote(s.kb.dir, a.Path)
+	note, err := kb.ReadAgentNote(s.knowledge.Dir(), a.Path)
 	if err != nil {
 		return proto.TextResult(err.Error(), true)
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -130,11 +131,11 @@ func newDreamStyleTestEnv(t *testing.T) *dreamStyleTestEnv {
 		Hub:   h,
 		Store: func() Store { return st },
 		Logf:  testLogf(t),
-		KB:    &KBOptions{Dir: t.TempDir()},
+		KB:    &knowledge.Options{Dir: t.TempDir()},
 	}))
 	t.Cleanup(func() {
 		waitNeedsYouIdle(t, s)
-		s.kbEnd()
+		s.knowledge.End()
 	})
 	in.svc = s
 	s.inbox.init()

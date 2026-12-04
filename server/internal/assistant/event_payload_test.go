@@ -71,7 +71,7 @@ func TestSystemEventLaunchDelivery(t *testing.T) {
 }
 
 func TestSystemEventPayloadBoundary(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for _, budget := range []int{eventFYIBytes, eventExternalBytes, eventRelayBytes, eventA2ABytes, eventSupervisionBytes, eventActionBytes} {
 		exact := " " + strings.Repeat("x", budget-2) + "\n"
 		got, err := s.budgetSystemEvent(t.Context(), "server", "conv1", systemEvent{budget: budget, payload: exact})
@@ -92,7 +92,7 @@ func TestExpandEventRoundTripAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
-	before := &Service{logf: t.Logf}
+	before := withKnowledge(&Service{logf: t.Logf})
 	before.setStore(func() Store { return d })
 	const link = "https://example.com/pull/42"
 	body := "Leading excerpt\n" + strings.Repeat("文", eventPageBytes) + "\nfull ending\n"

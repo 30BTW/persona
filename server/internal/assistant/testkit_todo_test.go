@@ -2297,6 +2297,12 @@ func (e *todoEnv) todoAgentURL(title string) string {
 	return url
 }
 
+// recordedKBEvent is one event a test hub took: its name and its params as JSON.
+type recordedKBEvent struct {
+	name string
+	raw  json.RawMessage
+}
+
 // todoEventHub is a hub that carries extensions: it takes the todo events.
 type todoEventHub struct {
 	*fakeHub

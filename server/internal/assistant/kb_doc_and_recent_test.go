@@ -68,7 +68,7 @@ func TestKBRPCRecentByModifiedAndBackwardCompat(t *testing.T) {
 	since := now.Add(-24 * time.Hour).Format(time.RFC3339)
 
 	// 1. Default kb.recent (by_modified omitted/false): strictly backward compatible (uses Updated / StartedAt).
-	out, ok, err := s.kbRequest(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`"}`))
+	out, ok, err := s.knowledge.Request(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`"}`))
 	if !ok || err != nil {
 		t.Fatalf("default kb.recent: ok=%v err=%v", ok, err)
 	}
@@ -88,7 +88,7 @@ func TestKBRPCRecentByModifiedAndBackwardCompat(t *testing.T) {
 	}
 
 	// 2. kb.recent with by_modified=true: discovers historical redone recording & refreshed historical doc first!
-	out, ok, err = s.kbRequest(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`","by_modified":true}`))
+	out, ok, err = s.knowledge.Request(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`","by_modified":true}`))
 	if !ok || err != nil {
 		t.Fatalf("by_modified kb.recent: ok=%v err=%v", ok, err)
 	}
@@ -109,7 +109,7 @@ func TestKBRPCRecentByModifiedAndBackwardCompat(t *testing.T) {
 
 	// 3. by_modified=true respects until upper bound.
 	until := now.Add(-15 * time.Minute).Format(time.RFC3339) // excludes docUpdated (-10m), keeps histRedone (-20m)
-	out, _, err = s.kbRequest(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`","until":"`+until+`","kinds":["recordings","docs"],"by_modified":true}`))
+	out, _, err = s.knowledge.Request(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`","until":"`+until+`","kinds":["recordings","docs"],"by_modified":true}`))
 	if err != nil {
 		t.Fatalf("by_modified with until: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 		if readerExt != "" {
 			c = assistantwire.WithEntriesReader(c, readerExt)
 		}
-		out, ok, err := s.kbRequest(c, method, json.RawMessage(raw))
+		out, ok, err := s.knowledge.Request(c, method, json.RawMessage(raw))
 		if !ok {
 			t.Fatalf("%s not handled", method)
 		}

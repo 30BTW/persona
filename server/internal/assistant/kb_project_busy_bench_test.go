@@ -32,7 +32,7 @@ func BenchmarkKBProjectBusy(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	s.todos.loaded = true
 	s.todos.todos = map[string]*Todo{}
 	done := time.Now()
@@ -47,7 +47,7 @@ func BenchmarkKBProjectBusy(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if busy := s.kbProjectBusy(ctx, e); !busy("project-1") {
+		if busy := s.knowledge.ProjectBusy(ctx, e); !busy("project-1") {
 			b.Fatal("project-1 has open to-dos")
 		}
 	}

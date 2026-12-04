@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -178,8 +179,8 @@ func TestKnowledgeUIFollowsItsModule(t *testing.T) {
 				return assistantwire.HistoryChatsResult{Chats: []connectorwire.HistoryChat{{ID: "d1", Name: "Direct One", Kind: "dm"}}}, nil
 			})
 			st := &kbSentLedgerStore{kbStore: newKBStore()}
-			s := New(Options{Hub: f, Store: func() Store { return st }, Logf: t.Logf, KB: &KBOptions{Dir: t.TempDir()}, ModulesOff: c.off})
-			t.Cleanup(s.kbEnd)
+			s := New(Options{Hub: f, Store: func() Store { return st }, Logf: t.Logf, KB: &knowledge.Options{Dir: t.TempDir()}, ModulesOff: c.off})
+			t.Cleanup(s.knowledge.End)
 			if (s.ui != nil) != c.on {
 				t.Fatalf("history import layer %v, want %v", s.ui != nil, c.on)
 			}
@@ -213,7 +214,7 @@ func TestKnowledgeUIFollowsItsModule(t *testing.T) {
 				t.Errorf("sent marks (module on: %v): %+v", c.on, day)
 			}
 			if !c.on {
-				if _, _, ok := s.kbProviderBinding(context.Background(), assistantwire.KBProviderRequest{Extension: "knowledge-provider", StorageID: "install", InstalledAt: "2026-11-01T12:00:00Z"}); !ok {
+				if _, _, ok := s.knowledge.ProviderBinding(context.Background(), assistantwire.KBProviderRequest{Extension: "knowledge-provider", StorageID: "install", InstalledAt: "2026-11-01T12:00:00Z"}); !ok {
 					t.Fatal("fixture: the binding does not match the caller")
 				}
 				for _, method := range []string{assistantwire.MethodKBProviderCheckpoint, assistantwire.MethodKBProviderSentMarkers} {
@@ -221,7 +222,7 @@ func TestKnowledgeUIFollowsItsModule(t *testing.T) {
 					if method == assistantwire.MethodKBProviderSentMarkers {
 						params = `{"day":"2026-11-01","approval":"any"}`
 					}
-					out, handled, err := s.kbRPCRequest(context.Background(), method, json.RawMessage(`{"extension":"knowledge-provider","storage_id":"install","installed_at":"2026-11-01T12:00:00Z","params":`+params+`}`))
+					out, handled, err := s.knowledge.RPCRequest(context.Background(), method, json.RawMessage(`{"extension":"knowledge-provider","storage_id":"install","installed_at":"2026-11-01T12:00:00Z","params":`+params+`}`))
 					if !handled {
 						t.Fatalf("unhandled %s", method)
 					}
@@ -239,7 +240,7 @@ func TestKnowledgeUIToolsFollowTheModuleSwitchBeforeTheLayerStarts(t *testing.T)
 		on   bool
 	}{{"build", nil, knowledgeuihost.InBuild(moduleswitch.Set{})}, {"switched off", []string{knowledgeuihost.ModuleID}, false}} {
 		t.Run(c.name, func(t *testing.T) {
-			s := &Service{moduleSwitch: moduleswitch.Off(c.off...)}
+			s := withKnowledge(&Service{moduleSwitch: moduleswitch.Off(c.off...)})
 			var names []string
 			for _, tool := range s.Tools(context.Background()) {
 				names = append(names, tool.Name)
@@ -288,7 +289,7 @@ func TestImportedHistoryStaysReadableWithoutTheModule(t *testing.T) {
 		t.Fatalf("a page read again added %d lines", added)
 	}
 	params, _ := json.Marshal(assistantwire.KBDayParams{ID: assistantwire.KBEntityID(id), Day: start.Format("2006-01-02")})
-	out, _, err := s.kbRequest(context.Background(), assistantwire.MethodKBDay, params)
+	out, _, err := s.knowledge.Request(context.Background(), assistantwire.MethodKBDay, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,10 +338,10 @@ func TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport(t *testing.T) {
 		if _, err := st.Setting(ctx, modulesKey, &stored); err != nil || !slices.Equal(stored.Disabled, c.disabled) {
 			t.Errorf("the stored row changed: %+v (%v), want disabled %v", stored, err, c.disabled)
 		}
-		if s := New(Options{Hub: newFakeHub(), Store: func() Store { return st }, Logf: t.Logf, KB: &KBOptions{Dir: t.TempDir()}, ModulesOff: off}); s.ui != nil {
+		if s := New(Options{Hub: newFakeHub(), Store: func() Store { return st }, Logf: t.Logf, KB: &knowledge.Options{Dir: t.TempDir()}, ModulesOff: off}); s.ui != nil {
 			t.Errorf("disabled %v: the history import still runs", c.disabled)
 		} else {
-			s.kbEnd()
+			s.knowledge.End()
 		}
 	}
 }

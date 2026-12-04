@@ -45,7 +45,7 @@ func physicalSessionProbeFixture() (*Service, *fleetDevs, *fleetNode) {
 		}
 		return map[string]any{}, nil
 	}
-	return &Service{devs: d}, d, n
+	return withKnowledge(&Service{devs: d}), d, n
 }
 
 func TestPhysicalSessionMissingSingleSessionProbe(t *testing.T) {

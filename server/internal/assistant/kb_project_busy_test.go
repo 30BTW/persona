@@ -11,7 +11,7 @@ import (
 // A project with an unfinished to-do filed under it is busy, so FinishProjects leaves it (#9427); a done to-do does not
 // hold it.
 func TestKBProjectBusyFollowsOpenTodos(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	done := time.Now()
 	s.todos.loaded = true
 	s.todos.todos = map[string]*Todo{
@@ -19,7 +19,7 @@ func TestKBProjectBusyFollowsOpenTodos(t *testing.T) {
 		"t2": {ID: "t2", Project: "finished-work", DoneAt: &done},
 		"t3": {ID: "t3"},
 	}
-	busy := s.kbProjectBusy(context.Background(), nil)
+	busy := s.knowledge.ProjectBusy(context.Background(), nil)
 	if !busy("open-work") || busy("finished-work") || busy("other") || busy("") {
 		t.Fatalf("busy: open-work %v, finished-work %v, other %v", busy("open-work"), busy("finished-work"), busy("other"))
 	}
@@ -50,7 +50,7 @@ func TestKBProjectBusyFollowsMergedProjects(t *testing.T) {
 		"t2": {ID: "t2", Project: "gone"},
 	}
 	s.todos.mu.Unlock()
-	busy := s.kbProjectBusy(context.Background(), e)
+	busy := s.knowledge.ProjectBusy(context.Background(), e)
 	for slug, want := range map[string]bool{"keep": true, "old": true, "gone": true, "middle": true, "last": true, "idle": false} {
 		if got := busy(slug); got != want {
 			t.Errorf("busy(%q) = %v, want %v", slug, got, want)

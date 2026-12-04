@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -121,7 +122,7 @@ func TestKBGetFoldsALargeProjectsPeople(t *testing.T) {
 	if printed, stored := topKeys(t, []byte(out[strings.Index(out, "{"):])), topKeys(t, raw); printed != stored {
 		t.Errorf("meta.json's keys reordered: %s, the file has %s", printed, stored)
 	}
-	if n := estTokens(out); n > 2000 {
+	if n := knowledge.EstTokens(out); n > 2000 {
 		t.Errorf("%d tokens", n)
 	}
 	var stored, got kb.Project
@@ -201,11 +202,11 @@ func TestKBGetCutsAResultPastTheCeiling(t *testing.T) {
 		t.Fatalf("not cut at a line's end:\n%s", out)
 	}
 	rest := full[len(kept):]
-	line := prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: estTokens(rest), Path: path})
+	line := prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: knowledge.EstTokens(rest), Path: path})
 	if "[kb_get cut here"+cut != line+"\n" {
 		t.Errorf("cut line %q, want %q", "[kb_get cut here"+cut, line)
 	}
-	if n := estTokens(out); n > kbGetMaxTokens || n < kbGetMaxTokens-kbGetCutReserve-estTokens(path)-50 {
+	if n := knowledge.EstTokens(out); n > knowledge.GetMaxTokens || n < knowledge.GetMaxTokens-knowledge.GetCutReserve-knowledge.EstTokens(path)-50 {
 		t.Errorf("%d tokens after the cut", n)
 	}
 	if out, err := runTool(s, "c1", "kb_get", map[string]any{"kind": "chats", "id": "lark-small"}); err != nil || out != oldKBGet(t, e, kb.KindChat, "lark-small") {
@@ -216,41 +217,41 @@ func TestKBGetCutsAResultPastTheCeiling(t *testing.T) {
 // At the ceiling a result is left as it is; one token past it, it is cut, and what is kept and left out add up to it.
 func TestFitKBGetAtTheCeiling(t *testing.T) {
 	line := strings.Repeat("中", 78) + "aaaa\n" // 100 tokens
-	at := strings.Repeat(line, kbGetMaxTokens/100)
-	if estTokens(at) != kbGetMaxTokens || fitKBGet(at, "/data/x") != at {
-		t.Fatalf("%d tokens, at the ceiling, changed", estTokens(at))
+	at := strings.Repeat(line, knowledge.GetMaxTokens/100)
+	if knowledge.EstTokens(at) != knowledge.GetMaxTokens || knowledge.FitKBGet(at, "/data/x") != at {
+		t.Fatalf("%d tokens, at the ceiling, changed", knowledge.EstTokens(at))
 	}
 	over := at + "a"
-	got := fitKBGet(over, "/data/x")
+	got := knowledge.FitKBGet(over, "/data/x")
 	kept, _, ok := strings.Cut(got, "[kb_get cut here")
 	if !ok || !strings.HasPrefix(over, kept) || len(kept)%len(line) != 0 {
 		t.Fatalf("one past the ceiling:\n%.300s", got)
 	}
 	rest := over[len(kept):]
-	if !strings.HasSuffix(got, prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: estTokens(rest), Path: "/data/x"})+"\n") {
+	if !strings.HasSuffix(got, prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: knowledge.EstTokens(rest), Path: "/data/x"})+"\n") {
 		t.Errorf("cut line:\n%s", got[len(kept):])
 	}
-	if estTokens(got) > kbGetMaxTokens {
-		t.Errorf("%d tokens after the cut", estTokens(got))
+	if knowledge.EstTokens(got) > knowledge.GetMaxTokens {
+		t.Errorf("%d tokens after the cut", knowledge.EstTokens(got))
 	}
 	// One line past the ceiling: cut inside it, at a character.
-	long := strings.Repeat("中", kbGetMaxTokens+10)
-	if got := fitKBGet(long, "/data/x"); !utf8.ValidString(got) || estTokens(got) > kbGetMaxTokens {
-		t.Errorf("one long line: %d tokens", estTokens(got))
+	long := strings.Repeat("中", knowledge.GetMaxTokens+10)
+	if got := knowledge.FitKBGet(long, "/data/x"); !utf8.ValidString(got) || knowledge.EstTokens(got) > knowledge.GetMaxTokens {
+		t.Errorf("one long line: %d tokens", knowledge.EstTokens(got))
 	}
 	// A long line early (a one-paragraph summary.md) is cut inside, not dropped whole for the line before it: the result
 	// keeps nearly the whole budget, and the cut line starts a line of its own.
 	early := "Path: /data/x\n\nmeta.json:\n{}\n\nsummary.md:\n" + strings.Repeat("中文字", 10000) + "\n" + strings.Repeat(line, 50)
-	got = fitKBGet(early, "/data/x")
+	got = knowledge.FitKBGet(early, "/data/x")
 	kept, _, ok = strings.Cut(got, "[kb_get cut here")
 	if !ok || !utf8.ValidString(got) || !strings.HasSuffix(kept, "\n") || !strings.HasPrefix(early, strings.TrimSuffix(kept, "\n")) {
 		t.Fatalf("a long line early:\n%.300s", got)
 	}
 	rest = early[len(kept)-1:]
-	if !strings.HasSuffix(got, prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: estTokens(rest), Path: "/data/x"})+"\n") {
+	if !strings.HasSuffix(got, prompts.RenderKBGetCut(prompts.KBGetCut{Chars: utf8.RuneCountInString(rest), Tokens: knowledge.EstTokens(rest), Path: "/data/x"})+"\n") {
 		t.Errorf("cut line:\n%s", got[len(kept):])
 	}
-	if n := estTokens(got); n > kbGetMaxTokens || n < kbGetMaxTokens-kbGetCutReserve-10 {
+	if n := knowledge.EstTokens(got); n > knowledge.GetMaxTokens || n < knowledge.GetMaxTokens-knowledge.GetCutReserve-10 {
 		t.Errorf("a long line early: %d tokens after the cut", n)
 	}
 }
@@ -263,7 +264,7 @@ func TestEstTokensCountsCJK(t *testing.T) {
 		strings.Repeat("知", 10000): 12500, strings.Repeat("x", 10000): 5000,
 		`    "lark-7000000000000000000",` + "\n": 16,
 	} {
-		if got := estTokens(s); got != want {
+		if got := knowledge.EstTokens(s); got != want {
 			t.Errorf("estTokens(%.20q) = %d, want %d", s, got, want)
 		}
 	}

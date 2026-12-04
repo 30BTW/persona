@@ -1035,7 +1035,7 @@ func TestDailyRunHintNamesTheKnowledgeDir(t *testing.T) {
 	n := newFakeHub().withMachine()
 	n.hello.KB = &KBSettings{}
 	h := newKBService(t, n)
-	dir := h.kb.dir
+	dir := h.knowledge.Dir()
 	if dir == "" || strings.Contains(dir, ".persona") {
 		t.Fatalf("the test needs a custom knowledge directory: %q", dir)
 	}

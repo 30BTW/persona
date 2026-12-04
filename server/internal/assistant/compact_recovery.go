@@ -233,7 +233,7 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 			out.State = append(out.State, projectEntries...)
 		}
 	}
-	if e, err := s.kbGet(ctx); err == nil && e != nil {
+	if e, err := s.knowledge.Get(ctx); err == nil && e != nil {
 		for _, slug := range slugs {
 			project := e.FindProject(slug)
 			if project == nil || !project.Live() {

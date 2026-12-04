@@ -541,6 +541,24 @@ func (s *Service) loadTodosLocked(ctx context.Context) error {
 	return nil
 }
 
+// openTodoProjects are the project slugs the unfinished todos are filed under, read first when nothing read them
+// yet; an error says why they can't be read. The knowledge base asks for them through its Host
+// (knowledge_wire.go) to keep a project alive while a to-do is still in it.
+func (s *Service) openTodoProjects(ctx context.Context) ([]string, error) {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return nil, err
+	}
+	var filed []string
+	s.todos.mu.RLock()
+	defer s.todos.mu.RUnlock()
+	for _, t := range s.todos.todos {
+		if t.DoneAt == nil && t.Project != "" {
+			filed = append(filed, t.Project)
+		}
+	}
+	return filed, nil
+}
+
 // todosLoaded: the todos were read (the session-list work waits for that rather than reading them on every list).
 func (s *Service) todosLoaded() bool {
 	s.todos.mu.RLock()

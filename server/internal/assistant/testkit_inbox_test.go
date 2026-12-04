@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -866,11 +867,11 @@ func newInboxHub(t *testing.T) *inboxHub {
 // newInboxHubKB is newInboxHub with the assistant's knowledge base open in a temp directory.
 func newInboxHubKB(t *testing.T) (*inboxHub, *kb.Engine) {
 	t.Helper()
-	h := newInboxHubWith(t, &KBOptions{Dir: t.TempDir()})
+	h := newInboxHubWith(t, &knowledge.Options{Dir: t.TempDir()})
 	return h, kbEng(t, h.Service)
 }
 
-func newInboxHubWith(t *testing.T, kbo *KBOptions) *inboxHub {
+func newInboxHubWith(t *testing.T, kbo *knowledge.Options) *inboxHub {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	if kbo != nil {
@@ -881,7 +882,7 @@ func newInboxHubWith(t *testing.T, kbo *KBOptions) *inboxHub {
 	st := newInboxMemStore()
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), KB: kbo})
 	if kbo != nil {
-		t.Cleanup(s.kbEnd)
+		t.Cleanup(s.knowledge.End)
 	}
 	in.svc = s
 	// This fixture's synthetic translation model is exposed through legacy.kb, independently of screening.

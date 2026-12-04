@@ -37,7 +37,7 @@ func TestDigestWait(t *testing.T) {
 		{"the soonest of them", now.Add(-time.Minute), []superviseSignal{review, needs}, superviseGather, true},
 		{"long after", now.Add(-time.Hour), []superviseSignal{review}, superviseGather, true},
 	} {
-		got, ok := digestWait(now, c.last, c.pending, (&Service{}).superviseTimings())
+		got, ok := digestWait(now, c.last, c.pending, (withKnowledge(&Service{})).superviseTimings())
 		if got != c.want || ok != c.ok {
 			t.Errorf("%s: digestWait = %v, %v; want %v, %v", c.name, got, ok, c.want, c.ok)
 		}
@@ -47,16 +47,16 @@ func TestDigestWait(t *testing.T) {
 // A Service's own supervision timings take the place of the package's, each one it sets; the rest stay the package's.
 func TestSuperviseTimingsOnService(t *testing.T) {
 	want := superviseTimings{gather: superviseGather, every: superviseEvery, urgent: superviseUrgentEvery}
-	if got := (&Service{}).superviseTimings(); got != want {
+	if got := (withKnowledge(&Service{})).superviseTimings(); got != want {
 		t.Fatalf("defaults = %+v; want %+v", got, want)
 	}
-	s := &Service{superviseTimes: superviseTimings{every: time.Second}}
+	s := withKnowledge(&Service{superviseTimes: superviseTimings{every: time.Second}})
 	want.every = time.Second
 	if got := s.superviseTimings(); got != want {
 		t.Fatalf("with every set = %+v; want %+v", got, want)
 	}
 	now := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
-	short := &Service{superviseTimes: shortSuperviseTimings}
+	short := withKnowledge(&Service{superviseTimes: shortSuperviseTimings})
 	got, ok := digestWait(now, now, []superviseSignal{{Kind: sigNeedsYou, At: now}}, short.superviseTimings())
 	if !ok || got != shortSuperviseTimings.gather {
 		t.Fatalf("digestWait with short timings = %v, %v; want %v, true", got, ok, shortSuperviseTimings.gather)

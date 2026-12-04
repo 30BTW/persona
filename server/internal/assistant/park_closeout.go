@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -649,7 +650,7 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 	phase := assistantwire.TaskPhaseWorking
 	if d := reportedTaskDeploymentWait(t, declaration, now); d != nil && co.Unblock != unblockUser && !strings.HasSuffix(co.Waiting, "…") {
 		deploymentNote := " [wait until local_hub nwverse/persona contains commit " + d.Commit + "]"
-		reason := clipBytes(oneLine(co.Waiting), 600-len(deploymentNote)) + deploymentNote
+		reason := knowledge.ClipBytes(oneLine(co.Waiting), 600-len(deploymentNote)) + deploymentNote
 		candidate := &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: d.Commit, Summary: clip(oneLine(co.Waiting), 200)}, Reason: reason, Until: primary.UpdatedAt.Add(reportedBlockRecheck)}
 		if runtimeDeploymentWait(candidate) == nil {
 			candidate.Reason = deploymentNote
@@ -663,7 +664,7 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 		if p, ok := closeoutPark(reply, nil, primary.UpdatedAt, s.location(ctx)); ok && p.WaitingOn == parkDate {
 			wait = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitDate,
 				Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetTime, Ref: p.Until.Format(time.RFC3339)},
-				Reason: clipBytes(oneLine(co.Waiting), 600), Until: p.Until}
+				Reason: knowledge.ClipBytes(oneLine(co.Waiting), 600), Until: p.Until}
 			phase = assistantwire.TaskPhaseWaiting
 		}
 	}

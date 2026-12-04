@@ -298,7 +298,7 @@ func (b *BusHub) Serve(ctx context.Context, svc *Service) error {
 	b.mu.Lock()
 	b.svc, b.ctx = svc, ctx
 	b.mu.Unlock()
-	defer svc.kbEnd()
+	defer svc.knowledge.End()
 	defer svc.larkWait(2 * time.Second) // the Feishu agent messages' workers end with the connection's last calls
 	go b.takeEvents(ctx)
 	go b.runOutbox(ctx) // what was made while the hub was away, once it is back (outbox.go)
@@ -426,7 +426,7 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 		go svc.channelsReconnected(context.WithoutCancel(ctx))
 		// Turns the hub sent as it connected can be taken before this answer is kept (events come on their own
 		// goroutine): without the hub's kb settings they could not be filed and wait — now they can.
-		go svc.kbFileWaiting(context.WithoutCancel(ctx))
+		go svc.knowledge.FileWaiting(context.WithoutCancel(ctx))
 	}
 	return nil
 }
@@ -887,7 +887,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				return s.healthDeepReport(ctx, b.opts.Extensions), nil
 			})
 	}
-	if out, ok, err := s.kbRequest(ctx, method, params); ok { // the knowledge base's (kb_bus.go)
+	if out, ok, err := s.knowledge.Request(ctx, method, params); ok { // the knowledge base's (kb_bus.go)
 		return out, err
 	}
 	if out, ok, err := s.conversationsRequest(ctx, method, params); ok { // extensions' assistant.read (conversations_rpc.go)
@@ -1380,7 +1380,7 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		if s.FleetEvent(ctx, ev.name, ev.params) { // the hub's fleet.* (fleet_events.go)
 			return nil
 		}
-		if ok, err := s.kbEvent(ctx, ev.name, ev.params); ok { // the knowledge base's (kb_bus.go)
+		if ok, err := s.knowledge.Event(ctx, ev.name, ev.params); ok { // the knowledge base's (kb_bus.go)
 			return err
 		}
 		return fmt.Errorf("unknown event")

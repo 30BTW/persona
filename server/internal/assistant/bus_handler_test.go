@@ -30,7 +30,7 @@ func TestProjectReviewAndTodoBusInvalidParams(t *testing.T) {
 }
 
 func TestProjectReviewOwnerInputBusAcknowledgesWithEmptyObject(t *testing.T) {
-	b := &BusHub{helloed: make(chan struct{}), svc: &Service{}}
+	b := &BusHub{helloed: make(chan struct{}), svc: withKnowledge(&Service{})}
 	close(b.helloed)
 	params := json.RawMessage(`{"machine_id":"box","session_id":"s1","message_id":"msg-1","future_field":true}`)
 	out, err := b.answer(t.Context(), assistantwire.MethodProjectReviewOwnerInput, params)

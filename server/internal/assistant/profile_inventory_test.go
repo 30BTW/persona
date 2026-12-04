@@ -143,7 +143,7 @@ func TestAssistantViewIncludesLogicalOfflinePinnedLeaders(t *testing.T) {
 }
 
 func TestPartialStateMarksKeepOtherSessions(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	start := time.Now()
 	s.markStates("box", []proto.Session{{SessionID: "coding", State: proto.StateWorking}}, start)
 	key := [2]string{"box", "coding"}

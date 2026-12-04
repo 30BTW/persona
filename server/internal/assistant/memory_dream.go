@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -220,7 +221,7 @@ func memoryDreamMessages(items []proto.Item, after int) ([]string, int) {
 		}
 		text := msg.Text
 		if len(text) > memoryDreamMessageBytes {
-			text = clipBytes(text, memoryDreamMessageBytes-len(memoryDreamExcerptSuffix)) + memoryDreamExcerptSuffix
+			text = knowledge.ClipBytes(text, memoryDreamMessageBytes-len(memoryDreamExcerptSuffix)) + memoryDreamExcerptSuffix
 		}
 		if it.Seq != groupSeq && (left <= 0 || len(text) > left) {
 			break

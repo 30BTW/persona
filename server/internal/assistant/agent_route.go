@@ -71,7 +71,7 @@ func (s *Service) routeAgent(ctx context.Context, machine, cwd, prompt string) a
 		return agentRoute{Supervisor: main, Main: true, By: agentRouteDefault}
 	}
 	var slugs []string
-	if e, err := s.kbGet(ctx); err == nil && e != nil && cwd != "" {
+	if e, err := s.knowledge.Get(ctx); err == nil && e != nil && cwd != "" {
 		for _, p := range e.ProjectsForDir(machine, cwd) {
 			slugs = append(slugs, p.Slug)
 		}

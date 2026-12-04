@@ -238,7 +238,7 @@ func TestTodosV2DirectionVisibilityPrecedenceAndInheritance(t *testing.T) {
 		}
 	}
 
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	assertResolved("resolveEffectiveDirections", s.directionOwners(items).resolveEffectiveDirections(items, directions))
 
 	// Verify order-independence by reversing the input slice.

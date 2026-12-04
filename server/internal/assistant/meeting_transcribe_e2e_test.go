@@ -335,7 +335,7 @@ func TestHubTranscriptionEndToEnd(t *testing.T) {
 	if !slices.Equal(got, wantFinal) {
 		t.Fatalf("detail.segments:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantFinal, "\n"))
 	}
-	md, err := os.ReadFile(filepath.Join(e.s.kb.dir, kb.KindRecording, id, "transcript.md"))
+	md, err := os.ReadFile(filepath.Join(e.s.knowledge.Dir(), kb.KindRecording, id, "transcript.md"))
 	if err != nil || !strings.Contains(string(md), e.sentence[2]) || !strings.Contains(string(md), "[Persona 回声] "+e.sentence[4]) {
 		t.Fatalf("transcript.md %s %v", md, err)
 	}
@@ -360,7 +360,7 @@ func TestHubTranscriptionEndToEnd(t *testing.T) {
 			t.Errorf("the minutes' input has %q: %v", s, in)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(e.s.kb.dir, kb.KindRecording, id, "attachments", "audio")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(e.s.knowledge.Dir(), kb.KindRecording, id, "attachments", "audio")); !os.IsNotExist(err) {
 		t.Fatalf("the audio after the minutes: %v", err)
 	}
 	logs := e.manager.String() + e.adapter.String()

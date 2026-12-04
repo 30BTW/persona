@@ -125,7 +125,7 @@ func TestAcceptedLinkNamesOtherHostRequest(t *testing.T) {
 // codeHostFor routes by host: GitHub pull requests and gitlab.com to the built-ins, claimed hosts to their provider, the
 // rest to none.
 func TestCodeHostRouting(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	s.deploy.forge = &fakeForge{}
 	s.repoExt = &mergeRequestProvider{acmeProvider: newAcmeProvider()}
 	for url, want := range map[string]string{

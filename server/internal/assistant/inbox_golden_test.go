@@ -100,21 +100,21 @@ func TestGoldenInboxAgentPrompt(t *testing.T) {
 	for _, name := range []string{"dm", "doc_rows", "doc_plain", "moment", "mail_direct", "github_review", "imessage_dm"} {
 		h := goldenInbox(t)
 		h.f.hello.Owner = "示例用户"
-		golden(t, "inbox_agent."+name, h.inbox.inboxAgentPrompt(items[name], h.owner(ctx), h.kbChatContext(ctx, h.inbox.kbChatOf(items[name]))))
+		golden(t, "inbox_agent."+name, h.inbox.inboxAgentPrompt(items[name], h.owner(ctx), h.knowledge.ChatContext(ctx, h.inbox.kbChatOf(items[name]))))
 	}
 	// With the knowledge base (the assistant's own): the chat's summary and projects follow.
 	h, e := newInboxHubKB(t)
 	h.inboxReady(ctx)
 	goldenKB(t, e)
 	it := *items["mention"]
-	golden(t, "inbox_agent.mention_kb", h.inbox.inboxAgentPrompt(&it, h.owner(ctx), h.kbChatContext(ctx, h.inbox.kbChatOf(&it))))
+	golden(t, "inbox_agent.mention_kb", h.inbox.inboxAgentPrompt(&it, h.owner(ctx), h.knowledge.ChatContext(ctx, h.inbox.kbChatOf(&it))))
 	// A chat in another Feishu account than lark.account: the prompt names it for lark_messages.
 	it = *items["dm"]
 	it.Lark = &InboxLark{AccountID: 2, FeedID: "f2"}
 	golden(t, "inbox_agent.dm_second_account", h.inbox.inboxAgentPromptFor(&it, "示例用户", nil, nil, 1, time.UTC))
 	it = *items["mail_direct"]
 	it.Mail = &InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{3}, From: MailAddress{Email: "Sender@Example.com"}}
-	golden(t, "inbox_agent.mail_kb", h.inbox.inboxAgentPrompt(&it, "", h.kbChatContext(ctx, h.inbox.kbChatOf(&it))))
+	golden(t, "inbox_agent.mail_kb", h.inbox.inboxAgentPrompt(&it, "", h.knowledge.ChatContext(ctx, h.inbox.kbChatOf(&it))))
 
 	// A subscription's row (#6222): the subscription and the connector it reads, its link, and no reply line when it
 	// can't be replied to; its knowledge-base chat while its knowledge base is on.

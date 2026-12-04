@@ -55,9 +55,9 @@ func TestToolSearchRefusalReadinessStep(t *testing.T) {
 		s        *Service
 		fallback bool
 	}{
-		{"a node that falls back", &Service{devs: toolSearchDevs{announced: true}}, true},
-		{"an older node", &Service{devs: toolSearchDevs{}}, false},
-		{"no node to ask", &Service{}, false},
+		{"a node that falls back", withKnowledge(&Service{devs: toolSearchDevs{announced: true}}), true},
+		{"an older node", withKnowledge(&Service{devs: toolSearchDevs{}}), false},
+		{"no node to ask", withKnowledge(&Service{}), false},
 	} {
 		details := map[string]bool{}
 		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
@@ -74,8 +74,8 @@ func TestToolSearchRefusalReadinessStep(t *testing.T) {
 			t.Errorf("%s: not worded in each language: %v", tc.name, details)
 		}
 	}
-	other := (&Service{devs: toolSearchDevs{announced: true}}).toolSearchWords(i18n.En, d,
-		(&Service{}).readinessStep(i18n.En, StepModel, StepProblem, proto.TurnErrorModelRoute, "mac", "gw", "connect_model"))
+	other := (withKnowledge(&Service{devs: toolSearchDevs{announced: true}})).toolSearchWords(i18n.En, d,
+		(withKnowledge(&Service{})).readinessStep(i18n.En, StepModel, StepProblem, proto.TurnErrorModelRoute, "mac", "gw", "connect_model"))
 	if strings.Contains(other.Detail, "every tool") {
 		t.Errorf("another code took the tool-search words: %q", other.Detail)
 	}

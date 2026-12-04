@@ -100,7 +100,7 @@ func TestParkWatchPrivateReadOnlyPolicy(t *testing.T) {
 
 func TestParkWatchPrivatePolicyReadAndRevocation(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "manager.json")
-	s := &Service{repositoryConfig: file}
+	s := withKnowledge(&Service{repositoryConfig: file})
 	w := parkWatch{Command: "custom-cli jobs get 42", Risk: "low"}
 	s.parkWatchApprovedRisk(&w)
 	if w.Risk != "high" {

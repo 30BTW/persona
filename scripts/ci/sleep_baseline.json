@@ -47,7 +47,7 @@
   "server/internal/assistant/inbox_limit_test.go": 1,
   "server/internal/assistant/inbox_parent_persist_test.go": 1,
   "server/internal/assistant/inbox_translate_test.go": 1,
-  "server/internal/assistant/kb_events_test.go": 1,
+  "server/internal/assistant/knowledge/kb_events_test.go": 1,
   "server/internal/assistant/keyrotate_proxy_test.go": 3,
   "server/internal/assistant/keyrotate_test.go": 5,
   "server/internal/assistant/later_test.go": 1,

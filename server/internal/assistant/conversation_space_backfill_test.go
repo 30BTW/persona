@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -360,8 +361,8 @@ func TestSpaceBackfillKeepsAChatOnTheComputerItStartedOn(t *testing.T) {
 		f.hello.KB = &KBSettings{}
 		f.mu.Unlock()
 		st := &noteFailingStore{Store: repositorystore.New(database)}
-		s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), KB: &KBOptions{Dir: dir}}))
-		t.Cleanup(s.kbEnd)
+		s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), KB: &knowledge.Options{Dir: dir}}))
+		t.Cleanup(s.knowledge.End)
 		clock := fakeBackfill(s)
 		setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 		e := &todoEnv{t: t, s: s, f: f}
@@ -388,7 +389,7 @@ func TestSpaceBackfillKeepsAChatOnTheComputerItStartedOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := []Todo{crash, prints}
-	e.s.kbEnd()
+	e.s.knowledge.End()
 
 	e, st, clock := start() // the upgrade's first start
 	timers := fakeOutcomeTimers(e.s)
@@ -453,7 +454,7 @@ func TestSpaceBackfillKeepsAChatOnTheComputerItStartedOn(t *testing.T) {
 	if givenUp(t, database, "conv_far") {
 		t.Fatal("conv_far given up")
 	}
-	e.s.kbEnd()
+	e.s.knowledge.End()
 
 	again, _, _ := start()
 	wantShown(t, again, "after a restart", all, crash)

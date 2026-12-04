@@ -2,7 +2,7 @@
 // (docs/extensions/extensions.md "Messages sent as the user"). It is the core's (#16266): an extension's kb.day with
 // sent.read (kb.extension_day) is marked whether or not the history import module is in the build and switched on.
 // An installed import provider's kb.sent_markers reads the same marks, but only while that module's importer runs:
-// without it the call is refused before the marks are read (assistant/kb_provider.go).
+// without it the call is refused before the marks are read (assistant/knowledge/kb_provider.go).
 package kbsent
 
 import (

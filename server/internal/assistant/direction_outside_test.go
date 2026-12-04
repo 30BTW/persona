@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -24,7 +25,7 @@ func outsideDirectionEnv(t *testing.T, st *memStore) *todoEventEnv {
 	t.Helper()
 	f := &todoEventHub{fakeHub: newFakeHub().withMachine()}
 	f.hello.KB = &KBSettings{}
-	opts := Options{Hub: f, Logf: testLogf(t), KB: &KBOptions{Dir: t.TempDir()}}
+	opts := Options{Hub: f, Logf: testLogf(t), KB: &knowledge.Options{Dir: t.TempDir()}}
 	if st != nil {
 		opts.Store = func() Store { return st }
 	}
@@ -35,7 +36,7 @@ func outsideDirectionEnv(t *testing.T, st *memStore) *todoEventEnv {
 	s.directions.after, s.dtree.after = clock.After, clock.After
 	s = withSettings(t, f.fakeHub, s)
 	shortSupervise(t, s)
-	t.Cleanup(s.kbEnd)
+	t.Cleanup(s.knowledge.End)
 	e := &todoEventEnv{todoEnv: &todoEnv{t: t, s: s, f: f.fakeHub}, hub: f, clock: clock}
 	if err := s.ensureTodosLoaded(context.Background()); err != nil {
 		t.Fatal(err)

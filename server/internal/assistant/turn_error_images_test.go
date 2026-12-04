@@ -66,7 +66,7 @@ func TestImageLimitReadinessDoesNotBlock(t *testing.T) {
 	if readinessBlocks(ReadinessStep{State: StepProblem, Code: proto.TurnErrorImagesTooLarge}) {
 		t.Fatal("images_too_large must not hold the main conversation in setup mode")
 	}
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	titles := map[string]bool{}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		st := s.readinessStep(lang, StepModel, StepProblem, proto.TurnErrorImagesTooLarge, "mac", "gw", "")

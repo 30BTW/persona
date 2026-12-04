@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -264,7 +265,7 @@ func newArchiveSwitchRigMode(t *testing.T, remote bool, mode string, oldPeer boo
 		hub = srv.URL
 	}
 	bh := NewBusHub(BusOptions{Hub: hub, Token: "synthetic"})
-	s := New(Options{Hub: bh, Store: func() Store { return store }, KB: &KBOptions{Dir: t.TempDir()}})
+	s := New(Options{Hub: bh, Store: func() Store { return store }, KB: &knowledge.Options{Dir: t.TempDir()}})
 	s.inbox.init()
 	bh.svc = s
 	h := extmgr.New(extmgr.Options{Dir: t.TempDir(), Config: &extmgr.Config{IMessage: &imessagewire.Config{Machine: "example"}},
@@ -323,7 +324,7 @@ func newArchiveSwitchRigMode(t *testing.T, remote bool, mode string, oldPeer boo
 
 func (r *archiveSwitchRig) startArchive() <-chan struct{} {
 	done := make(chan struct{})
-	go func() { r.s.kbConnectors(r.ctx, r.e); close(done) }()
+	go func() { r.s.knowledge.Connectors(r.ctx, r.e); close(done) }()
 	return done
 }
 
@@ -417,9 +418,7 @@ func TestIMessageDisableDuringArchiveRead(t *testing.T) {
 				t.Fatalf("enabled read: chat=%+v cursor=%s error=%v", chat, cursor, err)
 			}
 			if tc.reenable {
-				r.s.kb.mu.Lock()
-				r.s.kb.archivedAt["imessage"] = time.Time{}
-				r.s.kb.mu.Unlock()
+				r.s.knowledge.SetArchivedAt("imessage", time.Time{})
 				waitArchiveSwitch(t, r.startArchive(), "new generation retry")
 				chat, exists = r.e.Store.Chat(kb.ChatID("imessage", "0123456789ab"))
 				cursor, err = os.ReadFile(filepath.Join(r.e.Store.Dir, "cursors", "imessage.json"))
@@ -629,7 +628,7 @@ func TestIMessageDisableWaitsForAdmittedCommit(t *testing.T) {
 
 func TestIMessageDisableAndForgetDoNotDeadlock(t *testing.T) {
 	r := newArchiveSwitchRig(t, false, false, false)
-	r.s.kb.cur.Store(&kbOpened{eng: r.e, set: KBSettings{}})
+	r.s.knowledge.UseOpened(r.e, KBSettings{})
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once, releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
@@ -650,7 +649,7 @@ func TestIMessageDisableAndForgetDoNotDeadlock(t *testing.T) {
 	}
 	forgotten := make(chan error, 1)
 	go func() {
-		_, err := r.s.kbForget(r.ctx, "imessage")
+		_, err := r.s.knowledge.Forget(r.ctx, "imessage")
 		forgotten <- err
 	}()
 	releaseOnce.Do(func() { close(release) })
@@ -683,9 +682,7 @@ func TestIMessageArchiveFailureRetriesWithoutAdvancingCursor(t *testing.T) {
 	}
 	waitArchiveSetting(t, r.setAsync(r.ctx, false), false)
 	waitArchiveSetting(t, r.setAsync(r.ctx, true), true)
-	r.s.kb.mu.Lock()
-	r.s.kb.archivedAt["imessage"] = time.Time{}
-	r.s.kb.mu.Unlock()
+	r.s.knowledge.SetArchivedAt("imessage", time.Time{})
 	waitArchiveSwitch(t, r.startArchive(), "checkpoint retry")
 	chat, ok = r.e.Store.Chat(kb.ChatID("imessage", "0123456789ab"))
 	cursor, err := os.ReadFile(checkpoint)
@@ -746,9 +743,7 @@ func TestIMessageFailedIngestJournalStaysReservedUntilRecovered(t *testing.T) {
 	}
 	waitArchiveSetting(t, r.setAsync(r.ctx, false), false)
 	waitArchiveSetting(t, r.setAsync(r.ctx, true), true)
-	r.s.kb.mu.Lock()
-	r.s.kb.archivedAt["imessage"] = time.Time{}
-	r.s.kb.mu.Unlock()
+	r.s.knowledge.SetArchivedAt("imessage", time.Time{})
 	waitArchiveSwitch(t, r.startArchive(), "recovered page retry")
 	chat, ok = r.e.Store.Chat(chatID)
 	cursor, err := os.ReadFile(checkpoint)
@@ -819,9 +814,7 @@ func TestIMessageMultipleBatchesResumeAtLastCommittedCursor(t *testing.T) {
 	if cursor, err := os.ReadFile(checkpoint); err != nil || string(cursor) != `{"cursor":"5"}` || !firstOK || !otherOK || first.Messages != 1 || other.Messages != 1 {
 		t.Fatalf("retired page changed committed data: cursor=%s err=%v first=%+v other=%+v", cursor, err, first, other)
 	}
-	r.s.kb.mu.Lock()
-	r.s.kb.archivedAt["imessage"] = time.Time{}
-	r.s.kb.mu.Unlock()
+	r.s.knowledge.SetArchivedAt("imessage", time.Time{})
 	waitArchiveSwitch(t, r.startArchive(), "second page retry")
 	first, firstOK = r.e.Store.Chat(kb.ChatID("imessage", "0123456789ab"))
 	if cursor, err := os.ReadFile(checkpoint); err != nil || string(cursor) != `{"cursor":"9"}` || !firstOK || first.Messages != 2 {
@@ -839,7 +832,7 @@ func TestIMessageCancelledArchiveReadCanRetry(t *testing.T) {
 	r := newArchiveSwitchRig(t, false, false, false)
 	ctx, cancel := context.WithCancel(r.ctx)
 	done := make(chan struct{})
-	go func() { r.s.kbConnectors(ctx, r.e); close(done) }()
+	go func() { r.s.knowledge.Connectors(ctx, r.e); close(done) }()
 	waitArchiveSwitch(t, r.node.entered, "cancelled node read")
 	cancel()
 	waitArchiveSwitch(t, done, "cancelled archive")
@@ -849,9 +842,7 @@ func TestIMessageCancelledArchiveReadCanRetry(t *testing.T) {
 	waitArchiveSetting(t, r.setAsync(r.ctx, false), false)
 	waitArchiveSetting(t, r.setAsync(r.ctx, true), true)
 	r.node.unblock()
-	r.s.kb.mu.Lock()
-	r.s.kb.archivedAt["imessage"] = time.Time{}
-	r.s.kb.mu.Unlock()
+	r.s.knowledge.SetArchivedAt("imessage", time.Time{})
 	waitArchiveSwitch(t, r.startArchive(), "cancelled read retry")
 	chat, ok := r.e.Store.Chat(kb.ChatID("imessage", "0123456789ab"))
 	cursor, err := os.ReadFile(filepath.Join(r.e.Store.Dir, "cursors", "imessage.json"))
@@ -870,7 +861,7 @@ func TestIMessageUnknownLegacyManagerIsSkipped(t *testing.T) {
 	})
 	s := newKBService(t, f)
 	e := kbEng(t, s)
-	s.kbConnectors(context.Background(), e)
+	s.knowledge.Connectors(context.Background(), e)
 	params := f.appParams(AppConnectors, assistantwire.ConnectorsChanges)
 	if len(params) != 1 || params[0]["id"] != "example" {
 		t.Fatalf("legacy iMessage must be skipped while other connectors work: %v", params)
@@ -905,7 +896,7 @@ func TestIMessageLostBeginAcknowledgementFailsClosedAndRecovers(t *testing.T) {
 	if err := r.bus.Client().Wait(connected); err != nil {
 		t.Fatalf("reconnect: %v", err)
 	}
-	if failed := r.s.retryArchiveReservations(connected); len(failed) != 0 {
+	if failed := r.s.knowledge.RetryArchiveReservations(connected); len(failed) != 0 {
 		t.Fatalf("retrying the uncertain reservation: %v", failed)
 	}
 	waitArchiveSetting(t, r.setAsync(r.ctx, false), false)

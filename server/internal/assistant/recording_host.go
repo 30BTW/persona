@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -160,11 +161,11 @@ func (h recordingHost) MeetingGlossary(ctx context.Context) []string {
 	return meetingGlossaryOf(h.s.settings(ctx))
 }
 
-func (h recordingHost) KB(ctx context.Context) (*kb.Engine, error) { return h.s.kbGet(ctx) }
-func (h recordingHost) KBOff(err error) bool                       { return errors.Is(err, errKBOff) }
-func (h recordingHost) KBWake()                                    { h.s.kbWake() }
-func (h recordingHost) KBReadOnly(ctx context.Context) bool        { return h.s.kbReadOnly(ctx) }
-func (h recordingHost) KBConnected() bool                          { return h.s.kbConnected() }
+func (h recordingHost) KB(ctx context.Context) (*kb.Engine, error) { return h.s.knowledge.Get(ctx) }
+func (h recordingHost) KBOff(err error) bool                       { return errors.Is(err, knowledge.ErrKBOff) }
+func (h recordingHost) KBWake()                                    { h.s.knowledge.Wake() }
+func (h recordingHost) KBReadOnly(ctx context.Context) bool        { return h.s.knowledge.ReadOnly(ctx) }
+func (h recordingHost) KBConnected() bool                          { return h.s.knowledge.Connected() }
 func (h recordingHost) SpeakerTurnsImport() bool                   { return h.s.speakerTurnsImport.Load() }
 
 // Setting and PutSetting read and write the manager's settings rows; without a store none is read or written.

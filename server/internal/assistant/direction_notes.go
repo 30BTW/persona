@@ -223,7 +223,7 @@ func (s *Service) directionPrompt(ctx context.Context, id string) prompts.Direct
 	out.Notes = d.Notes
 	out.Name = s.leaderNames(ctx, []string{id})[id]
 	if d.Project != "" {
-		if e, err := s.kbGet(ctx); err == nil && e != nil {
+		if e, err := s.knowledge.Get(ctx); err == nil && e != nil {
 			if p, ok := kbProjectBySlug(e, d.Project); ok {
 				out.ProjectName, out.ProjectGoal = oneLine(p.Name), clip(oneLine(p.Goal), 300)
 			}
@@ -777,7 +777,7 @@ func (s *Service) directionStatus(ctx context.Context, id string) string {
 	if d == nil || d.Notes == "" || d.Project == "" {
 		return ""
 	}
-	e, err := s.kbGet(ctx)
+	e, err := s.knowledge.Get(ctx)
 	if err != nil || e == nil {
 		return ""
 	}

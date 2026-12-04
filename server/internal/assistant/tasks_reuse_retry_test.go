@@ -37,7 +37,7 @@ func (c *countingPlanHistoryStore) StartedTaskPlansForTodo(ctx context.Context, 
 
 func TestCurrentPlanAssignmentReadsOnlyMatchingPlans(t *testing.T) {
 	store := &countingPlanHistoryStore{Store: repositorystore.New(taskRecoveryDatabase(t))}
-	service := &Service{}
+	service := withKnowledge(&Service{})
 	service.setStore(func() Store { return store })
 	ctx := t.Context()
 	at := time.Now().UTC().Truncate(time.Microsecond)

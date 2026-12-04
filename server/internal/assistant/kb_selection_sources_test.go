@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -27,7 +28,7 @@ func TestKBSelectionSourcesAdvertisesHistorySources(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 	}
-	var out kbSelectionSources
+	var out selectionSourcesBody
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
@@ -64,11 +65,11 @@ func TestKBSelectionSourcesUnavailableWithoutImporter(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 	}
-	var out kbSelectionSources
+	var out selectionSourcesBody
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Available || out.Reason != kbSelectionSourcesReasonHistoryUnavailable || len(out.Sources) != 0 {
+	if out.Available || out.Reason != knowledge.SelectionSourcesReasonHistoryUnavailable || len(out.Sources) != 0 {
 		t.Fatalf("expected an explicit unavailable advertisement: %+v", out)
 	}
 	if asked {
@@ -93,4 +94,14 @@ func TestKBSelectionSourcesKBOff(t *testing.T) {
 	if body["code"] != assistantwire.CodeKBDisabled {
 		t.Fatalf("code %v body %s", body["code"], w.Body)
 	}
+}
+
+// selectionSourcesBody is GET /api/v1/kb/selection/sources' answer, as a client reads it.
+type selectionSourcesBody struct {
+	Available bool   `json:"available"`
+	Reason    string `json:"reason"`
+	Sources   []struct {
+		ID             string `json:"id"`
+		HistoryAnchors bool   `json:"history_anchors"`
+	} `json:"sources"`
 }

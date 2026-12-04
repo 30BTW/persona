@@ -1730,7 +1730,7 @@ func (s *Service) setRecordingRetention(ctx context.Context, v json.RawMessage, 
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			s.kbWake() // a shorter retention prunes now
+			s.knowledge.Wake() // a shorter retention prunes now
 			if days == 0 {
 				return key + " is forever: nothing is deleted for its age.", nil
 			}
@@ -1779,7 +1779,7 @@ func (s *Service) setMinutesDays(ctx context.Context, v json.RawMessage) (*ownCh
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			s.kbWake() // a shorter retention prunes now
+			s.knowledge.Wake() // a shorter retention prunes now
 			return i18n.T(s.lang(ctx), "assistant-settings_tool.minutes_applied", args(s.lang(ctx))), nil
 		}}, nil
 }

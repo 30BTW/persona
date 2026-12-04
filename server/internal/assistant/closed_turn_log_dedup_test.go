@@ -83,7 +83,7 @@ func TestClosedTaskTurnLogsDeduplicatedPerCloseCycle(t *testing.T) {
 }
 
 func TestClosedTurnLoggedCapBoundsMemory(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	now := time.Now().UTC()
 	for i := 0; i < closedTurnLoggedCap+10; i++ {
 		td := Todo{ID: fmt.Sprintf("todo_%04d", i), DoneAt: &now}

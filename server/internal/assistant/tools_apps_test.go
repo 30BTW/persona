@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -239,14 +240,14 @@ func TestKBToolsEmptyAnswersAreLocalizedAndPathFree(t *testing.T) {
 func TestKBToolsKnowledgeBaseOff(t *testing.T) {
 	f := newFakeHub()
 	f.hello.KB = &KBSettings{Off: true}
-	s := withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), KB: &KBOptions{Dir: t.TempDir()}}))
+	s := withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), KB: &knowledge.Options{Dir: t.TempDir()}}))
 	for _, name := range []string{"kb_search", "kb_list", "kb_get", "kb_update"} {
 		if _, err := runTool(s, "c1", name, map[string]any{"kind": "projects", "id": "x", "query": "x"}); err == nil ||
 			err.Error() != "the knowledge base is off (manager.json kb.enabled)" {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if s.kbReady(context.Background()) || s.kb.dir == "" {
+	if s.kbReady(context.Background()) || s.knowledge.Dir() == "" {
 		t.Fatal("off, yet ready; or its directory forgotten (CLAUDE.md names it)")
 	}
 }

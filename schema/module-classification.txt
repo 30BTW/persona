@@ -110,9 +110,12 @@ go server/internal/assistant/kblark core
 go server/internal/assistant/kbsent core
 go server/internal/assistant/kernel core
 go server/internal/assistant/kernel/seam core
+go server/internal/assistant/knowledge core
 go server/internal/assistant/launch core
 go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
+go server/internal/assistant/platform core
+go server/internal/assistant/platform/platformtest core
 go server/internal/assistant/repository core
 go server/internal/assistant/repositorystore core
 go server/internal/assistant/saved core
@@ -342,6 +345,7 @@ go server/internal/wireids core
 go server/internal/workspaceboard core
 go server/internal/workspacenaming core
 go server/plugins core
+go server/scripts/assistant_extract core
 go server/scripts/fleetsoak core
 go server/scripts/pushrec core
 

@@ -6,6 +6,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 )
 
 func directionSessionTitle(t *testing.T, snap Snapshot, id string) string {
@@ -113,18 +115,18 @@ func TestDirectionConversationRenameUsesAPlainName(t *testing.T) {
 
 func TestDirectionSessionTitleDoesNotOpenTheKnowledgeBase(t *testing.T) {
 	e := directionTitleEnv(t)
-	e.s.kb.dir = t.TempDir()
+	e.s.knowledge = newKnowledge(e.s, &knowledge.Options{Dir: t.TempDir()})
 	e.f.mu.Lock()
 	e.f.hello.KB = &KBSettings{}
 	e.f.mu.Unlock()
-	t.Cleanup(e.s.kbEnd)
-	if e.s.kb.cur.Load() != nil {
+	t.Cleanup(e.s.knowledge.End)
+	if e.s.knowledge.Current() != nil {
 		t.Fatal("the test's knowledge base was already open")
 	}
 	if got := directionSessionTitle(t, e.s.snapshot(t.Context()), "lead0001"); got != "Platform supervisor" {
 		t.Fatalf("name before the knowledge base opens: %q", got)
 	}
-	if e.s.kb.cur.Load() != nil {
+	if e.s.knowledge.Current() != nil {
 		t.Fatal("title projection opened the knowledge base on the snapshot path")
 	}
 }

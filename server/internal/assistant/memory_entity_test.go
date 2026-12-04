@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 )
@@ -114,8 +115,8 @@ func TestSnapshotEntityMemoryKBCommunicationStyle(t *testing.T) {
 	f.hello.Locale = "zh-Hans"
 	f.mu.Unlock()
 	in.svc = s
-	s.kbInit(&KBOptions{Dir: t.TempDir()})
-	t.Cleanup(s.kbEnd)
+	s.knowledge = newKnowledge(s, &knowledge.Options{Dir: t.TempDir()})
+	t.Cleanup(s.knowledge.End)
 
 	s.memoryEntries = &memEntrySource{}
 	s.setStore(func() Store { return &entriesMemStore{infoCategoryMemStore: st} })
