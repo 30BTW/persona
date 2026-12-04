@@ -64,9 +64,9 @@ type modelExecution struct {
 	ConfigDir          string `json:"-"` // a conversation's directory, not its model; retained across process restarts
 	RequireClaudeHooks bool   `json:"-"` // confirmed takeover must load the managed terminal hooks
 	// MainCompactWindow: the compaction window the manager holds the main conversation (sent with is_main) and each leader
-	// conversation to (assistant.main_compact_window, #7314, #15318); 0 (another conversation, a guest, a launcher Persona
-	// does not manage, an older manager, the setting at 0) leaves the launcher's (assistantCompactionPolicy). Omitted
-	// when 0, so a fingerprint from before it stays the same.
+	// conversation to (assistant.main_compact_window, #7314, #15318); 0 (another conversation, a guest, an unsupported
+	// unmanaged launcher such as Codex or an external adapter, an older manager, the setting at 0) leaves the launcher's
+	// (assistantCompactionPolicy). Omitted when 0, so a fingerprint from before it stays the same.
 	MainCompactWindow int `json:",omitempty"`
 	// SupervisionInstructions is manager-authorized role policy, never task or event data.
 	// It changes the execution fingerprint so a role change resumes in a fresh process.

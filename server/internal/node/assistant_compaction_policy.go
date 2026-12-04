@@ -16,9 +16,10 @@ import (
 )
 
 // assistantCompaction is what a conversation's launcher declares about compaction (#3066). Persona sets no target of
-// its own but one: the main conversation and each leader conversation on a managed launcher are held to the window the
-// manager sends with them (assistant.main_compact_window, #7314, #15318) unless the launcher declares a smaller one.
-// With no launcher or manager limit, the agent uses its model's default window.
+// its own but one: the main conversation and each leader conversation on a managed launcher or a native Claude Code
+// launcher (plain claude, shell functions/aliases, PATH wrapper scripts) are held to the window the manager sends with
+// them (assistant.main_compact_window, #7314, #15318) unless the launcher declares a smaller one. With no launcher or
+// manager limit, the agent uses its model's default window.
 type assistantCompaction struct {
 	cacheProxyBase         string
 	cacheProxyNoProxyUpper string
@@ -27,10 +28,14 @@ type assistantCompaction struct {
 	// CompactWindow); capacity: the declared context window (CLAUDE_CODE_MAX_CONTEXT_TOKENS, MaxContext, the provider
 	// model's ContextWindow, Codex's model_context_window). 0: not declared.
 	window, capacity int
-	// pin: Persona writes them for the start. Only a managed launcher: its environment is Persona's, and an assistant
-	// start leaves its compact window out of the launch (perStartEnv). Any other launcher's own environment, settings
-	// and the user's settings reach the agent as they are, so nothing is written over them.
-	pin         bool
+	// pin: Persona writes the managed launcher's compaction and context windows (CLAUDE_CODE_AUTO_COMPACT_WINDOW,
+	// CLAUDE_CODE_MAX_CONTEXT_TOKENS, Codex model_auto_compact_token_limit). Only a managed launcher: its environment
+	// is Persona's, and an assistant start leaves its compact window out of the launch (perStartEnv).
+	pin bool
+	// pinWindow: Persona writes CLAUDE_CODE_AUTO_COMPACT_WINDOW alone because capWindow applied
+	// assistant.main_compact_window to an unmanaged Claude launcher. Any other launcher declaration (including
+	// CLAUDE_CODE_MAX_CONTEXT_TOKENS and smaller declared windows) stays untouched.
+	pinWindow   bool
 	ownSettings string
 	// profile: the conversation's Claude config directory as the policy resolves it, "" for none (assistantUserSetup).
 	profile string
@@ -154,7 +159,10 @@ func (n *Node) assistantCompactionPolicy(launcher, cwd, settings string, executi
 	declare := func(window, capacity int) {
 		c.window, c.capacity = smallerCapacity(c.window, window), smallerCapacity(c.capacity, capacity)
 	}
-	isCodex := n.agentOf(launcher) == "codex"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	agent, agentErr := n.assistantAgent(ctx, launcher)
+	isCodex := agentErr == nil && agent == "codex"
 	configDir, codexHome := os.Getenv("CLAUDE_CONFIG_DIR"), os.Getenv("CODEX_HOME")
 	if execution.ConfigDir != "" {
 		configDir = n.assistantConfigPath(execution.ConfigDir)
@@ -183,8 +191,6 @@ func (n *Node) assistantCompactionPolicy(launcher, cwd, settings string, executi
 			}
 		}
 	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
 		p, probeErr := n.keptProbe(ctx, launcher)
 		if probeErr == nil { // the probe the message's checks just read (#9097)
 			declare(contextLimit(p.Env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]), contextLimit(p.Env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]))
@@ -228,7 +234,7 @@ func (n *Node) assistantCompactionPolicy(launcher, cwd, settings string, executi
 	if c.window > 0 && c.capacity > 0 && c.capacity < c.window {
 		c.window = c.capacity // no compaction window past the context window
 	}
-	c.capWindow(execution)
+	c.capWindow(execution, canCapMainCompactWindow(c.pin, launcher, agent, agentErr))
 	return c
 }
 
@@ -299,25 +305,52 @@ func claudeEnvLayers(p Probe, own, configDir, cwd, home string) ([]map[string]st
 	return layers, shell
 }
 
-// capWindow holds a conversation on a managed launcher (pin: Persona writes its values) to the window the manager sent
-// with it (execution.MainCompactWindow: the main conversation's, #7314, and a leader conversation's, #15318). The
-// launcher's smaller declaration still wins: its compaction window, or its context window when it declares only that.
-// The context window stays as declared, and the idle threshold is 75% of the effective window. A manager window of 0
-// leaves the launcher's policy in effect.
-func (c *assistantCompaction) capWindow(execution modelExecution) {
+// canCapMainCompactWindow reports whether a start on launcher may apply assistant.main_compact_window:
+// every managed launcher (Claude Code and Codex) and every unmanaged native Claude Code launcher (plain claude,
+// shell functions/aliases, PATH wrapper scripts). Unmanaged Codex, TRAE, runtimes and external adapters keep their
+// own compaction behaviour.
+func canCapMainCompactWindow(managed bool, launcher, agent string, agentErr error) bool {
+	if managed {
+		return true
+	}
+	if proto.IsExternalLauncher(launcher) {
+		return false
+	}
+	return agentErr == nil && agent == "claude"
+}
+
+// capWindow holds an eligible conversation (a managed launcher or an unmanaged native Claude launcher) to the window
+// the manager sent with it (execution.MainCompactWindow: the main conversation's, #7314, and a leader conversation's,
+// #15318). The launcher's smaller declaration still wins: its compaction window, or its context window when it
+// declares only that. The context window stays as declared, and the idle threshold is 75% of the effective window. A
+// manager window of 0 leaves the launcher's policy in effect.
+func (c *assistantCompaction) capWindow(execution modelExecution, eligible bool) {
 	declared := c.declared()
-	if limit := execution.MainCompactWindow; c.pin && limit > 0 && (declared == 0 || declared > limit) {
+	if limit := execution.MainCompactWindow; eligible && limit > 0 && (declared == 0 || declared > limit) {
 		c.window = limit
+		c.pinWindow = true
 	}
 }
 
 // mainWindowOn is the window the manager sent with a conversation's start (window: the main conversation's or a leader
-// conversation's) as that start on launcher carries it (modelExecution.MainCompactWindow): only a managed launcher
-// applies it (capWindow), so anywhere else it is 0, or it would change the fingerprint and restart the conversation,
-// or miss the spare warmed for it, for nothing. assistantSend and assistantWarm both read it, so the main chat's spare
-// matches its next start.
+// conversation's) as that start on launcher carries it (modelExecution.MainCompactWindow): managed launchers and
+// unmanaged native Claude launchers apply it (capWindow); anywhere else it is 0, so it does not change the fingerprint,
+// restart the conversation, or miss the spare warmed for it for nothing. assistantSend, assistantWarm and
+// assistantCompact all read it, so the main chat's spare and cold compaction match its next start.
 func (n *Node) mainWindowOn(launcher string, window int) int {
-	if _, managed := n.managedLauncher(launcher); window > 0 && managed {
+	if window <= 0 {
+		return 0
+	}
+	if _, managed := n.managedLauncher(launcher); managed {
+		return window
+	}
+	if proto.IsExternalLauncher(launcher) {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	agent, err := n.assistantAgent(ctx, launcher)
+	if canCapMainCompactWindow(false, launcher, agent, err) {
 		return window
 	}
 	return 0
@@ -364,16 +397,15 @@ func (p *assistantProc) followWindow(reported int) bool {
 	return true
 }
 
-// env is the managed launcher's effective compaction and context windows, written into the process and settings.
+// env is the compaction and context window variables written into the process and settings: both for a managed
+// launcher (pin), or CLAUDE_CODE_AUTO_COMPACT_WINDOW alone when capWindow capped an unmanaged Claude launcher
+// (pinWindow).
 func (c assistantCompaction) env() []string {
-	if !c.pin {
-		return nil
-	}
 	var env []string
-	if c.window > 0 {
+	if (c.pin || c.pinWindow) && c.window > 0 {
 		env = append(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW="+strconv.Itoa(c.window))
 	}
-	if c.capacity > 0 {
+	if c.pin && c.capacity > 0 {
 		env = append(env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS="+strconv.Itoa(c.capacity))
 	}
 	return env

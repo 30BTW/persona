@@ -40,8 +40,9 @@ import (
 // Claude Code compacts on its own once the context nears the auto-compact window, also under -p (tested on 2.1.314), by
 // default the model's own window. Every conversation follows what the launcher declares (#3066:
 // CLAUDE_CODE_AUTO_COMPACT_WINDOW, CLAUDE_CODE_MAX_CONTEXT_TOKENS, a managed launcher's CompactWindow / MaxContext /
-// model window), else the model; only the main conversation and the leader conversations on a managed launcher are held
-// to the manager's assistant.main_compact_window when the launcher declares no smaller one (#7314, #15318).
+// model window), else the model; only the main conversation and the leader conversations on a managed launcher or a
+// native Claude Code launcher are held to the manager's assistant.main_compact_window when the launcher declares no
+// smaller one (#7314, #15318).
 // Codex alike with model_auto_compact_token_limit. Claude Code's own idle compaction only runs in interactive sessions,
 // so a process about to be let go with more than 75% of its window in context (the declared one, else the one Claude
 // Code reports; assistantIdleCompact until either is known) is sent /compact first, while its cache is still warm: the
@@ -1044,8 +1045,8 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	}
 	execution.IsMain = isMain && guest == nil
 	// The window the manager holds the main conversation and each leader conversation to (#7314, #15318), never a
-	// guest's. Only a managed launcher's start applies it (capWindow): on another one it would only change the
-	// fingerprint and restart the conversation for nothing.
+	// guest's. Managed launchers and unmanaged native Claude launchers apply it (capWindow); anywhere else it would
+	// only change the fingerprint and restart the conversation for nothing.
 	execution.MainCompactWindow = 0
 	if guest == nil {
 		execution.MainCompactWindow = n.mainWindowOn(launcher, mainWindow)

@@ -16,9 +16,9 @@ import (
 // launcher, and the supervision messages of the tasks it hands out wake it so often that it was seldom idle long enough
 // for the idle compaction, so leads grew to 750K-970K before anything compacted them. The manager sends the window with
 // the starts and messages of those conversations (the main one's next to is_main); the node applies it to the
-// conversation it came with, only on a managed launcher whose declared window is larger
-// (node/assistant_compaction_policy.go capWindow). Every other conversation and every Agent keeps its launcher's
-// window.
+// conversation it came with, on a managed launcher or an unmanaged native Claude Code launcher whose declared window
+// is larger or undeclared (node/assistant_compaction_policy.go capWindow). Every other conversation and every Agent
+// keeps its launcher's window.
 const (
 	defaultMainCompactWindow = 400_000
 	// minMainCompactWindow: the main conversation's fixed part (instructions, tools, the snapshot) is tens of thousands of
