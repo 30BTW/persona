@@ -130,3 +130,116 @@ func (ts Translations) MCPToolDescription(l i18n.Lang, name, own string) string 
 	}
 	return firstText(own, texts...)
 }
+
+// mcpToolConsent is what the user agrees to of each tool, sorted: its name, whether it writes, whether coding Agents
+// get it. Empty for an extension without tools, so every other digest is what it was.
+func mcpToolConsent(m *Manifest) []string {
+	var out []string
+	for _, t := range m.MCPTools() {
+		c := string(t.ID) + ":" + t.Access
+		if t.Agents {
+			c += ":agents"
+		}
+		out = append(out, c)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// newMCPTools are m's tools old (nil: none) did not have as they are now: a new name, or a read tool that now writes.
+// One that only reads now asks for less and is not among them.
+func newMCPTools(old, m *Manifest) []MCPToolItem {
+	var was []MCPToolItem
+	if old != nil {
+		was = old.MCPTools()
+	}
+	var out []MCPToolItem
+	for _, t := range m.MCPTools() {
+		i := slices.IndexFunc(was, func(o MCPToolItem) bool { return o.ID == t.ID })
+		if i < 0 || t.Access == wire.MCPToolAccessWrite && was[i].Access != wire.MCPToolAccessWrite {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// newAgentMCPTools are m's tools coding Agents get that old (nil: none) did not give them.
+func newAgentMCPTools(old, m *Manifest) []MCPToolItem {
+	var was []MCPToolItem
+	if old != nil {
+		was = old.MCPTools()
+	}
+	var out []MCPToolItem
+	for _, t := range m.MCPTools() {
+		if t.Agents && !slices.ContainsFunc(was, func(o MCPToolItem) bool { return o.ID == t.ID && o.Agents }) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// mcpToolLines are the lines for tools (the assistant gets them) and agentTools (coding Agents get them too), titled
+// for an install (more false) or for what an upgrade adds.
+func mcpToolLines(l i18n.Lang, tools, agentTools []MCPToolItem, more bool) []PermissionLine {
+	sep := permissionText(l, "list_separator")
+	names := func(list []MCPToolItem, write bool) string {
+		var out []string
+		for _, t := range list {
+			if !write || t.Access == wire.MCPToolAccessWrite {
+				out = append(out, string(t.ID))
+			}
+		}
+		return strings.Join(out, sep)
+	}
+	suffix := "_title"
+	if more {
+		suffix = "_more_title"
+	}
+	var out []PermissionLine
+	if len(tools) > 0 {
+		detail := permissionText(l, "mcp_tools_detail", i18n.Args{"tools": names(tools, false)})
+		if writes := names(tools, true); writes != "" {
+			detail = permissionText(l, "mcp_tools_write_detail", i18n.Args{"tools": names(tools, false), "writes": writes})
+		}
+		out = append(out, PermissionLine{Key: "mcp_tools", Title: permissionText(l, "mcp_tools"+suffix), Detail: detail})
+	}
+	if len(agentTools) > 0 {
+		out = append(out, PermissionLine{Key: "mcp_tools_agents", Title: permissionText(l, "mcp_tools_agents"+suffix),
+			Detail: permissionText(l, "mcp_tools_agents_detail", i18n.Args{"tools": names(agentTools, false)})})
+	}
+	return out
+}
+
+// MCPToolFamily is the family of a tool name: the name up to and including its first '_' (kb_search -> kb_), or the
+// name plus '_' when it has none. The hub reserves its own tool names and every family of them, so an extension cannot
+// pose as a built-in or shadow one by declaring a sibling in the same family (docs/extensions/extensions.md
+// "Assistant tools (`mcp_tools`, #13401)").
+func MCPToolFamily(name string) string {
+	if before, _, ok := strings.Cut(name, "_"); ok {
+		return before + "_"
+	}
+	return name + "_"
+}
+
+// mcpToolFamilyClashes refuses every mcp_tools id whose family is the family of a name the hub reserved under
+// mcp_tools (the hub's own prompts.ToolNames and explicit reservations): an extension id kb declaring kb_newthing when
+// the hub has kb_search, or an extension id ask declaring ask_more beside ask_user. The exact-name reservation in
+// conflictsCandidates already refuses the name itself; this catches the family. Callers hold r.mu, as the
+// surrounding reserved-id check does.
+func (r *Registry) mcpToolFamilyClashes(m *Manifest) []error {
+	reserved := r.reserved["mcp_tools"]
+	var errs []error
+	for _, id := range m.Items("mcp_tools") {
+		family := MCPToolFamily(id)
+		clash := ""
+		for name := range reserved {
+			if MCPToolFamily(name) == family && (clash == "" || name < clash) {
+				clash = name // deterministic message: the first reserved name in the family
+			}
+		}
+		if clash != "" {
+			errs = append(errs, fmt.Errorf("mcp_tools: %q starts like the hub's own tools (%s)", id, clash))
+		}
+	}
+	return errs
+}

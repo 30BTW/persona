@@ -589,6 +589,9 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		if errs := claimClashes(m, owners); len(errs) > 0 {
 			return nil, errors.Join(errs...)
 		}
+		if errs := r.mcpToolFamilyClashes(m); len(errs) > 0 {
+			return nil, errors.Join(errs...)
+		}
 		for point, ids := range m.Contributions() {
 			for _, cid := range ids {
 				if owner := r.reserved[point][cid]; owner != "" {

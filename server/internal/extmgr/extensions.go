@@ -36,6 +36,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -603,6 +604,10 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	// Current and retired app-drawn IDs stay reserved; the hub separately gives its own packs precedence.
 	reg.Reserve("looks", extension.BuiltinLooks...)
 	reg.Reserve("looks", extension.RetiredLookIDs...)
+	// The hub's own assistant tool names are reserved under mcp_tools; the registry also refuses every family of
+	// them (extension/mcp_tools.go), so an extension cannot declare ask_more beside ask_user or kb_newthing beside
+	// kb_search.
+	reg.Reserve("mcp_tools", prompts.ToolNames()...)
 	// No agent_sources id is reserved: the hub has no personal agents source of its own (extension_agents.go).
 	if err := reg.AddBuiltin(cuaManifest(h), "", false); err != nil { // off until the user turns it on (computer.go)
 		h.logf("plugin cua: %v", err)

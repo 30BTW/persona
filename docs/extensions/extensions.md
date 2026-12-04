@@ -2879,7 +2879,7 @@ The [source handler contract](source-api-handlers.md) defines the separate typed
 
 ### Assistant tools (`mcp_tools`, #13401)
 
-A package declares the tools its program serves to the assistant in `contributes.mcp_tools` (extension point version 1; the program must speak the extension protocol). Each item is one tool the model may call, using the same shape as a built-in module's `modapi.Info` `mcp_tools` slot. This slice only reads and checks the declaration while the manifest is parsed: nothing is listed on an install page, offered to a conversation or called yet; the install consent and the serving path land in the following #13401 PRs.
+A package declares the tools its program serves to the assistant in `contributes.mcp_tools` (extension point version 1; the program must speak the extension protocol). Each item is one tool the model may call, using the same shape as a built-in module's `modapi.Info` `mcp_tools` slot. The manifest is checked while it is parsed and the tools are shown and agreed to on the install page (see "Consent at install" below); offering the tools to a conversation and calling them land in the following #13401 PRs.
 
 ```json
 "contributes": {
@@ -2904,9 +2904,25 @@ A package declares the tools its program serves to the assistant in `contributes
 
 The limits are 16 tools per manifest, a 2000-character description per tool and a 16 KB `input_schema` per tool. Each item is decoded strictly, so an unknown field is refused: in particular there is no `output_schema` in v1 (Persona's MCP server answers with text and images, not structured content), and a manifest that names one does not parse.
 
-A manifest without `mcp_tools` is unchanged: it validates and digests exactly as before; the permission digest gains the tools in the next #13401 slice. An older hub that does not know the point installs the package with an unknown-point warning and no tools, as for any newer extension point (see the end of "Extension points" above); a package that needs the new hub can raise `engines.persona`.
+A manifest without `mcp_tools` is unchanged: it validates and digests exactly as before, because the digest's `mcp_tools` field is `omitempty` and empty for such a manifest. An older hub that does not know the point installs the package with an unknown-point warning and no tools, as for any newer extension point (see the end of "Extension points" above); a package that needs the new hub can raise `engines.persona`.
 
-Status: declared and checked at install; the install page and serving land in the following #13401 PRs.
+#### Consent at install
+
+The declared tools are part of what the owner agrees to, with the same treatment `skills[].agents` got in #20470. The install page lists every tool by its name. When the manifest declares write tools, the `mcp_tools` line's detail names both the full tool list and the write ones and says Persona asks before each use of a write tool. A second line, keyed `mcp_tools_agents`, lists the read tools marked `agents` that the coding Agents on the owner's computers get too; its detail notes that only a package from the official marketplace gives tools to Agents. The lines are server-built and localized in `server/internal/i18n/locales/*/extension-permissions.json` under the `mcp_tools_*` keys, so every client's generic permission renderer shows them without a client change.
+
+The permission digest (`extension.Digest`, carried by the preview and checked against the preview when the install plan commits) holds `mcp_tools: ["<name>:<access>[:agents]", …]`: each tool's name, its `read` or `write` access and the optional `:agents` flag, sorted and de-duplicated. The field is appended after `agent_skills` with `omitempty`, so every digest of a manifest without tools is byte-identical to the digest before this point existed (a unit test pins one such fixture).
+
+An upgrade asks again exactly when the tool set widens: a tool is added, a tool changes from `read` to `write`, or a tool's `agents` flag turns on. Removing a tool, changing `write` to `read`, or clearing `agents` never asks again; the `Added` permission lines and `MorePermissions` encode the same widening test.
+
+The `agents` flag is honoured only for a package from the official marketplace or one run under `personad extension dev`, the same `agentSkillsAllowed` rule as `skills[].agents`. Any other package's tools reach the assistant conversations only and the ignored flag is logged. Write tools never go to coding Agents in v1.
+
+#### Names and reserved families
+
+Every tool name follows the prefix rule in the table above and matches `^[a-z][a-z0-9_]{0,63}$`. At install the hub refuses a name equal to one of its own assistant tool names: the manager reserves `prompts.ToolNames()` on the registry under the `mcp_tools` point while attaching the extension registry (`server/internal/extmgr/extensions.go`). It also refuses every name whose family is a built-in family. A tool's family is the name up to and including its first `_` (`kb_search` and `kb_newthing` are both family `kb_`; `ask_more` is family `ask_`, like the built-in `ask_user`), or the name plus `_` when it has no underscore. A name equal to a current or older hub tool name in `server/internal/compat` (`Tool`, `LegacyTool`, `MCPToolIdentity`) is refused at parse time as well. The family check runs in the preview conflict check (`conflictsCandidates`) and again when an install plan commits (`validatePlan`), so a reservation made after the preview is still refused.
+
+At run time, when serving lands in a following #13401 PR, a connector tool or a built-in assistant tool with the same name wins over an extension's tool and the extension's tool is dropped and logged; the install-time reservations and family checks mean a new extension cannot claim a built-in name or family in the first place.
+
+Status: declared, checked and agreed to at install; serving lands in a following #13401 PR.
 
 ### Programs in a skill (#16265)
 

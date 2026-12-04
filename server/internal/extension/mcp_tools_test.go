@@ -223,15 +223,18 @@ func TestMCPToolTranslations(t *testing.T) {
 	}
 }
 
-// This slice only reads and checks the declaration: the digest gains no mcp_tools field yet (consent is the next
-// #13401 slice), so a manifest without mcp_tools validates and digests exactly as before, and adding the point does
-// not move the digest.
+// A manifest without mcp_tools digests exactly as before the point existed (the consent field is omitempty and
+// empty); the consent slice (mcp_tools_consent_test.go) pins one such digest on origin/main. Declaring tools now
+// moves the digest, because the owner agrees to each tool's name, access and Agents flag.
 func TestMCPToolsDigestUnchanged(t *testing.T) {
 	base, err := Parse([]byte(exampleManifest))
 	if err != nil {
 		t.Fatal(err)
 	}
 	digestBefore := Digest(base)
+	if Digest(base) != digestBefore {
+		t.Fatal("digest is not deterministic")
+	}
 	withTools, err := Parse(with(t, func(m map[string]any) {
 		c := m["contributes"].(map[string]any)
 		c["mcp_tools"] = []any{mcpTool(nil)}
@@ -239,10 +242,7 @@ func TestMCPToolsDigestUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if Digest(withTools) != digestBefore {
-		t.Fatal("declaring mcp_tools must not change the digest before the consent slice")
-	}
-	if Digest(base) != digestBefore {
-		t.Fatal("digest is not deterministic")
+	if Digest(withTools) == digestBefore {
+		t.Fatal("the consent slice must include mcp_tools in the digest")
 	}
 }

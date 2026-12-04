@@ -163,5 +163,12 @@
   "web_shells_detail": "Offers {names} as optional Web/Desktop UI shells on the hub origin. Nothing switches automatically on install; when selected, its scripts run on your hub origin and you can always return to the built-in interface via ?shell=builtin",
   "skills_agents_title": "Give skills to the Agents on all your computers",
   "skills_agents_more_title": "Give more skills to the Agents on all your computers",
-  "skills_agents_detail": "The Agents Persona starts on each of your computers also get {names}, beside Persona's own skills. Only a package from the official marketplace does this"
+  "skills_agents_detail": "The Agents Persona starts on each of your computers also get {names}, beside Persona's own skills. Only a package from the official marketplace does this",
+  "mcp_tools_title": "Add tools to your assistant",
+  "mcp_tools_more_title": "Add more tools to your assistant",
+  "mcp_tools_detail": "{tools}",
+  "mcp_tools_write_detail": "{tools}. These act on your behalf, and Persona asks you before each use: {writes}",
+  "mcp_tools_agents_title": "Let the Agents on your computers use tools too",
+  "mcp_tools_agents_more_title": "Let the Agents on your computers use more tools",
+  "mcp_tools_agents_detail": "{tools}. Only a package from the official marketplace gives tools to Agents"
 }

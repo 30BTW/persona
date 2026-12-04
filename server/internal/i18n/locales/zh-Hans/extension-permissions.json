@@ -163,5 +163,12 @@
   "web_shells_detail": "提供 {names} 作为可选的 Web / 桌面端界面外壳。安装后不会自动切换；手动启用后其前端脚本会在你的 hub 同源下运行，随时可通过 ?shell=builtin 切回内置界面",
   "skills_agents_title": "把技能交给你所有电脑上的 Agent",
   "skills_agents_more_title": "把更多技能交给你所有电脑上的 Agent",
-  "skills_agents_detail": "Persona 在你每台电脑上启动的 Agent 也会拿到 {names}，和 Persona 自带的技能放在一起。只有官方市场的扩展包会这样做"
+  "skills_agents_detail": "Persona 在你每台电脑上启动的 Agent 也会拿到 {names}，和 Persona 自带的技能放在一起。只有官方市场的扩展包会这样做",
+  "mcp_tools_title": "为助手添加工具",
+  "mcp_tools_more_title": "为助手添加更多工具",
+  "mcp_tools_detail": "{tools}",
+  "mcp_tools_write_detail": "{tools}。其中会代你执行操作的，每次使用前都会先问你：{writes}",
+  "mcp_tools_agents_title": "让你电脑上的 Agent 也能用工具",
+  "mcp_tools_agents_more_title": "让你电脑上的 Agent 用更多工具",
+  "mcp_tools_agents_detail": "{tools}。只有官方市场的扩展包会把工具交给 Agent"
 }

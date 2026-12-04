@@ -197,8 +197,12 @@ func Digest(m *Manifest) string {
 		// AgentSkills: skills the Agents on every computer get too (skills[].agents, #16265) are agreed to like a
 		// permission (empty for any other extension, so their digests are what they were).
 		AgentSkills []string `json:"agent_skills,omitempty"`
+		// MCPTools: each assistant tool's name, access (read/write) and whether coding Agents get it
+		// (contributes.mcp_tools, #13401) are agreed to like a permission (empty for an extension without tools, so
+		// every other digest is what it was).
+		MCPTools []string `json:"mcp_tools,omitempty"`
 	}{m.Runtime != nil, m.Permissions.normalized(), m.Topics(), m.Surfaces(), m.NodeProgram().consent(), m.ToolsConsent(), sendsAsUserIDs(m), outboundSenderIDs(m),
-		hostIntegrationConsent(m), sortedSchemes(m), sortedRepositoryHosts(m), sortedWebShellIDs(m), agentSkillIDs(m)})
+		hostIntegrationConsent(m), sortedSchemes(m), sortedRepositoryHosts(m), sortedWebShellIDs(m), agentSkillIDs(m), mcpToolConsent(m)})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -700,6 +704,13 @@ func ExplainWith(l i18n.Lang, m *Manifest, config json.RawMessage) []PermissionL
 	if skills := m.AgentSkills(); len(skills) > 0 {
 		out = append(out, agentSkillsLine(l, permissionText(l, "skills_agents_title"), skills))
 	}
+	var agentMCPTools []MCPToolItem
+	for _, t := range m.MCPTools() {
+		if t.Agents {
+			agentMCPTools = append(agentMCPTools, t)
+		}
+	}
+	out = append(out, mcpToolLines(l, m.MCPTools(), agentMCPTools, false)...)
 	if len(m.Secrets) > 0 {
 		names := make([]string, 0, len(m.Secrets))
 		for _, s := range m.Secrets {
@@ -725,8 +736,9 @@ func ExplainWith(l i18n.Lang, m *Manifest, config json.RawMessage) []PermissionL
 
 // Added is what upgrading from old to m adds to what the plugin may do, in Explain's words: running a program when old
 // ran none, the hosts and secrets old did not have, the hub's token or launchers' keys when old did not get them, the
-// channels and the extensions it contributes to that old did not have, and the connectors that send as the user
-// that old did not. Nil when nothing is added.
+// channels and the extensions it contributes to that old did not have, the connectors that send as the user
+// that old did not, and the assistant tools that are new, turn a read into a write or are opened to coding Agents.
+// Removing a tool, turning a write into a read or clearing the Agents flag asks nothing. Nil when nothing is added.
 func Added(old, m *Manifest) []PermissionLine { return AddedIn(i18n.Default, old, m) }
 
 // AddedIn generates only the permissions added by an upgrade, in the requested language.
@@ -867,6 +879,7 @@ func AddedWith(l i18n.Lang, old, m *Manifest, config json.RawMessage) []Permissi
 	if skills := newAgentSkills(old, m); len(skills) > 0 {
 		out = append(out, agentSkillsLine(l, permissionText(l, "skills_agents_more_title"), skills))
 	}
+	out = append(out, mcpToolLines(l, newMCPTools(old, m), newAgentMCPTools(old, m), true)...)
 	var names []string
 	for _, s := range newSecrets(old, m) {
 		if slices.ContainsFunc(m.Secrets, func(fixed SecretSpec) bool { return fixed.Name == s.Name }) {

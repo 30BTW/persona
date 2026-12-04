@@ -163,5 +163,12 @@
   "web_shells_detail": "{names} を選択式の Web / デスクトップ画面シェルとして提供します。インストールだけでは切り替わらず、選択した場合のみ hub と同一オリジンで動作します。いつでも ?shell=builtin で組み込み画面に戻せます",
   "skills_agents_title": "すべてのコンピュータの Agent にスキルを渡す",
   "skills_agents_more_title": "すべてのコンピュータの Agent にさらにスキルを渡す",
-  "skills_agents_detail": "Persona が各コンピュータで起動する Agent にも、Persona 自身のスキルと並べて {names} を渡します。公式マーケットのパッケージだけが対象です"
+  "skills_agents_detail": "Persona が各コンピュータで起動する Agent にも、Persona 自身のスキルと並べて {names} を渡します。公式マーケットのパッケージだけが対象です",
+  "mcp_tools_title": "アシスタントにツールを追加",
+  "mcp_tools_more_title": "アシスタントにツールをさらに追加",
+  "mcp_tools_detail": "{tools}",
+  "mcp_tools_write_detail": "{tools}。このうち、あなたの代わりに操作するもの（使うたびに事前に確認します）：{writes}",
+  "mcp_tools_agents_title": "コンピュータの Agent にもツールを使わせる",
+  "mcp_tools_agents_more_title": "コンピュータの Agent が使えるツールを追加",
+  "mcp_tools_agents_detail": "{tools}。Agent にツールを渡すのは公式マーケットのパッケージだけです"
 }
