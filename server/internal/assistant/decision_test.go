@@ -52,10 +52,9 @@ func TestNeedsUserIsRefusedWithoutEachPartOfADecision(t *testing.T) {
 	} {
 		args := rolloutDecision()
 		tc.edit(args)
+		// The refusal names the missing part; its whole text is in testdata/prompts/tool_results/task_review.golden.
 		_, err := reviewErr(s, todo.ID, args)
-		if err == nil || !strings.Contains(err.Error(), "needs_user is refused") || !strings.Contains(err.Error(), tc.want) ||
-			!strings.Contains(err.Error(), "decide it yourself") || !strings.Contains(err.Error(), "send the work back") ||
-			!strings.Contains(err.Error(), "close it") {
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
@@ -335,8 +334,7 @@ func TestSessionListFailureRecordsDecisionForSupervisor(t *testing.T) {
 func TestPriorityDecisionIsTakenAtItsDefaultTime(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	res, err := reviewErr(s, todo.ID, rolloutDecision())
-	if err != nil || !strings.Contains(res, "takes the recommendation by default") {
+	if res, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
 		t.Fatalf("task_review: %q %v", res, err)
 	}
 	a := askOf(s, todo.ID)
@@ -415,8 +413,7 @@ func TestIrreversibleDecisionWaitsForFreshReviewAfterRecheck(t *testing.T) {
 		waitsForReview(t, s, f, todo.ID, "要删掉旧的生产库表吗？")
 		args := dropTableDecision()
 		args["why_owner"] = why
-		res, err := reviewErr(s, todo.ID, args)
-		if err != nil || !strings.Contains(res, "never taken by default") {
+		if res, err := reviewErr(s, todo.ID, args); err != nil {
 			t.Fatalf("%s: task_review: %q %v", why, res, err)
 		}
 		a := askOf(s, todo.ID)
@@ -785,8 +782,8 @@ func TestYouDecideHandsADecisionBackToTheSupervisor(t *testing.T) {
 	if got := pendingKinds(s, todo.ID); slices.Contains(got, sigUndecidable) || slices.Contains(got, sigOwnerCannot) {
 		t.Fatalf("told again: %v", got)
 	}
-	if _, err := reviewErr(s, todo.ID, rolloutDecision()); err == nil || !strings.Contains(err.Error(), "don't ask them the same thing again") {
-		t.Fatalf("the same decision again: %v", err)
+	if _, err := reviewErr(s, todo.ID, rolloutDecision()); err == nil || askOf(s, todo.ID).Response != "decide_yourself" {
+		t.Fatalf("the same decision again: %v, ask %+v", err, askOf(s, todo.ID))
 	}
 	// Counted: a work event, summed by the conversation that asked.
 	s.work.mu.Lock()

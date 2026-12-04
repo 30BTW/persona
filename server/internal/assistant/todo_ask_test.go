@@ -415,35 +415,33 @@ func TestOKOfAnEarlierRoundTakesNothing(t *testing.T) {
 	}
 }
 
-// With the Lark bot off the decision is pushed all the same. The hub taking a push does not say any phone shows its OK,
-// so the supervisor still asks them as before, and is told OK on the push may take it first.
+// With the Lark bot off the decision is pushed all the same, with no card. The hub taking a push does not say any phone
+// shows its OK, so the supervisor still asks them as before, and is told OK on the push may take it first
+// (testdata/prompts/tool_results/task_review.golden).
 func TestDecisionWithoutTheBotIsPushedAndTheSupervisorStillAsks(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	res := reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	if len(decidePushes(t, f)) != 1 {
 		t.Fatalf("no decide push with the bot off: %v", f.pushed())
 	}
-	if !strings.Contains(res, "Ask them") || !strings.Contains(res, "review it again once they decide") ||
-		!strings.Contains(res, "A push with your recommendation also went to their phone") || strings.Contains(res, "Don't ask them again") {
-		t.Fatalf("answer: %s", res)
+	if a := askOf(s, todo.ID); a == nil || a.MessageID != "" {
+		t.Fatalf("ask %+v, want one without a card", a)
 	}
 }
 
-// With the bot on, the card and the push both go, once each, and the supervisor hears of both.
+// With the bot on, the card and the push both go, once each, and the supervisor hears of both
+// (testdata/prompts/tool_results/task_review.golden).
 func TestDecisionWithTheBotIsCardedAndPushedOnce(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, todo, posts, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	res := reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	if n := len(cardsWith(posts(), "拍板：")); n != 1 {
 		t.Fatalf("%d decision cards", n)
 	}
 	if n := len(decidePushes(t, f)); n != 1 {
 		t.Fatalf("%d decide pushes", n)
-	}
-	if !strings.Contains(res, "Don't ask them again") || !strings.Contains(res, "went to their phone") {
-		t.Fatalf("answer: %s", res)
 	}
 }
 

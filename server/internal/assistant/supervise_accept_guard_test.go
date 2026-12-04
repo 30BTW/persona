@@ -207,12 +207,8 @@ func TestAcceptGuardAllowsNeedsUser(t *testing.T) {
 		},
 		"cost_of_waiting": "问题继续答错",
 	})
-	res, err := s.runTool(ctx, "server", "conv1", "task_review", raw)
-	if err != nil {
+	if _, err := s.runTool(ctx, "server", "conv1", "task_review", raw); err != nil {
 		t.Fatalf("needs_user refused: %v", err)
-	}
-	if !strings.Contains(res, "waits for the user") {
-		t.Fatalf("needs_user result: %s", res)
 	}
 	if cur := todoNow(s, todo.ID); cur.DoneAt != nil || cur.Supervision.State != reviewNeedsUser {
 		t.Fatalf("needs_user did not keep the task open: %+v", cur.Supervision)

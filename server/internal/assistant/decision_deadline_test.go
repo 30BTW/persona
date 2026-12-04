@@ -38,11 +38,8 @@ func deadlinePushes(f *fakeHub, id string) int {
 func TestReversibleDecisionTakesTheDefaultAtTheDeadline(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	res := reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
 		"deadline": "2h", "reversible": true})
-	if !strings.Contains(res, "takes the recommendation by default") {
-		t.Fatalf("task_review does not say the default is taken at the deadline: %q", res)
-	}
 	a := askOf(s, todo.ID)
 	if d := time.Until(a.Deadline); d < 119*time.Minute || d > 2*time.Hour || !a.Reversible {
 		t.Fatalf("deadline %v (in %v), reversible %v", a.Deadline, d, a.Reversible)

@@ -105,10 +105,7 @@ func TestTaskReviewStalledReworkCapKindsAndLegacyDefault(t *testing.T) {
 				{"label": "Accept as-is", "leads_to": "Close with note"},
 				{"label": "Try once more", "leads_to": "Spend another round"},
 			}
-			res := reviewTask(t, s, todo.ID, args3)
-			if !strings.Contains(res, "sent back 2 times") || !strings.Contains(res, "waits for the user") {
-				t.Fatalf("3rd stalled rework with decision: %q", res)
-			}
+			reviewTask(t, s, todo.ID, args3)
 			if v := todoNow(s, todo.ID).Supervision; v.State != reviewNeedsUser || v.Round != 2 {
 				t.Fatalf("after escalated 3rd rework: %+v", v)
 			}
@@ -227,8 +224,9 @@ func TestTaskReviewOverallSafetyValve(t *testing.T) {
 		t.Fatalf("refused safety-cap rework mutated supervision: %+v", v)
 	}
 
-	// With a full owner decision, the 11th rework escalates cleanly to needs_user naming the safety cap.
-	res := reviewTask(t, s, todo.ID, map[string]any{
+	// With a full owner decision, the 11th rework escalates cleanly to needs_user (its answer names the safety cap:
+	// testdata/prompts/tool_results/task_review.golden).
+	reviewTask(t, s, todo.ID, map[string]any{
 		"verdict":         "rework",
 		"rework_kind":     reworkExternalInput,
 		"note":            "yet another PR review cycle",
@@ -241,9 +239,6 @@ func TestTaskReviewOverallSafetyValve(t *testing.T) {
 			{"label": "Drop PR", "leads_to": "Cancel task"},
 		},
 	})
-	if !strings.Contains(res, "sent back 10 times already") || !strings.Contains(res, "overall rework safety cap 10") || !strings.Contains(res, "waits for the user") {
-		t.Fatalf("11th rework with decision: %q", res)
-	}
 	if v := todoNow(s, todo.ID).Supervision; v.State != reviewNeedsUser || v.Round != maxTotalReworkRounds {
 		t.Fatalf("after safety-cap escalation: %+v", v)
 	}

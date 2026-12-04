@@ -145,23 +145,10 @@ func TestBackgroundRoundAsksTheOwnerWithNeedsUser(t *testing.T) {
 						t.Errorf("the decision card lacks %q:\n%s", want, card)
 					}
 				}
-				if !strings.Contains(res, "Don't ask them again") {
-					t.Errorf("the answer with a card out does not say not to ask again:\n%s", res)
-				}
-			} else {
-				// No card: the main conversation was told; the owner does not read this conversation, so the answer
-				// sends what is to decide to them with notify_user, unless the hub's own push already went to their phone.
-				if !strings.Contains(res, "main conversation was told") || strings.Contains(res, "in your answer") {
-					t.Errorf("with no card out, the answer does not say the main conversation was told, or sends the owner to this conversation:\n%s", res)
-				}
-				phone := strings.Contains(res, "A push with your recommendation also went to their phone")
-				if phone && (strings.Contains(res, "notify_user") || !strings.Contains(res, "Don't push it again")) {
-					t.Errorf("with the hub's push out, the answer asks for a second push:\n%s", res)
-				}
-				if !phone && !strings.Contains(res, "notify_user") {
-					t.Errorf("with no push out, the answer does not send the decision to the owner with notify_user:\n%s", res)
-				}
 			}
+			// Without a card the answer tells the background supervisor that the main conversation was told, and to
+			// push the decision with notify_user unless the hub's push went out: each answer's whole text is in
+			// testdata/prompts/tool_results/task_review.golden.
 			waitFor(t, "the main conversation's escalated entry", func() bool {
 				for _, n := range f.noticesTo("conv1") {
 					if strings.Contains(n, "signal="+sigEscalated) {

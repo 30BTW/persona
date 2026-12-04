@@ -943,8 +943,10 @@ func TestDecisionM2PriorDecisionReplyLongSingleSentence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("reviewErr failed: %v", err)
 			}
-			if !strings.Contains(res, "already replied in the Agent conversation") {
-				t.Fatalf("priorDecisionReply missed >120-rune %s question; got: %q", field, res)
+			// The owner's reply is kept with the decision and no card goes out (the answer's text is in
+			// testdata/prompts/tool_results/task_review.golden).
+			if a := askOf(s, todo.ID); a == nil || a.AgentReply == nil || !a.NoCard {
+				t.Fatalf("priorDecisionReply missed >120-rune %s question; ask %+v, answer %q", field, a, res)
 			}
 		})
 	}

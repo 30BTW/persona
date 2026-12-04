@@ -64,18 +64,20 @@ func TestParkedIsRefusedWithoutEachRequiredField(t *testing.T) {
 	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": "cancelled", "until": "3d"}); err == nil || !strings.Contains(err.Error(), "parked only") {
 		t.Fatalf("until on another verdict: %v", err)
 	}
-	// A needs_user that is no decision is told it can park (#3926's refusal).
-	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": "needs_user", "note": "waits for the experiment's scope"}); err == nil ||
-		!strings.Contains(err.Error(), "park it (parked, with reason, waiting_on, evidence and until)") {
-		t.Fatalf("the needs_user refusal does not offer parking: %v", err)
+	// A needs_user that is no decision is refused; the refusal tells it it can park (#3926's refusal; its text is in
+	// testdata/prompts/tool_results/task_review.golden).
+	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": "needs_user", "note": "waits for the experiment's scope"}); err == nil {
+		t.Fatal("a needs_user that is no decision was not refused")
 	}
 	// Only the task's supervisor parks it, as for the other verdicts.
 	args := waitingPark()
 	args["todo_id"] = todo.ID
 	raw, _ := json.Marshal(args)
-	if _, err := s.runTool(context.Background(), "server", "conv2", "task_review", raw); err == nil ||
-		!strings.Contains(err.Error(), "was not handed out from this conversation") {
-		t.Fatalf("another conversation parked it: %v", err)
+	if _, err := s.runTool(context.Background(), "server", "conv2", "task_review", raw); err == nil {
+		t.Fatal("another conversation parked it")
+	}
+	if v := todoNow(s, todo.ID).Supervision; v.State != "" || len(v.Reviews) != 0 {
+		t.Fatalf("another conversation's park changed the ledger: %+v", v)
 	}
 }
 

@@ -6,7 +6,7 @@ Callers only prepare data (machine lists, how to address the owner, collected co
 
 What counts as a prompt: system / user text sent to a model, CLAUDE.md written to the assistant directory, snapshots at the start of each message, the first message sent into a chat,
 and explanatory text that wraps data in a prompt (`<persona-context>` blocks, lines such as "类型：飞书私聊"—"Type: Lark direct message"). The user's own words, collected chat history, and document bodies are **data**, not template content.
-MCP tool descriptions and parameter explanations shown to models are also prompts, in `mcp/` (see "MCP tools" below). Tool-result text returned to models still lives in the respective code.
+MCP tool descriptions and parameter explanations shown to models are also prompts, in `mcp/` (see "MCP tools" below). Tool-result text returned to models still lives in the respective code; golden files lock it (see "Tool results" below).
 
 ## Language migration
 
@@ -498,6 +498,17 @@ On 2026-11-01, these goldens were generated from the original code before the mo
 When assistant business logic moved to `server/internal/assistant` on 2026-11-04 (`docs/assistant/assistant.md`, "Boundary with hub"), its prompt goldens moved unchanged to `assistant/testdata/prompts/`, without regeneration. After assistant settings, main chat, and chat creation moved there the same day, `assistant_claude_md.*` and `main_handoff*` goldens also moved unchanged to `assistant/testdata/prompts/` (`assistant/claude_md_test.go`), byte-for-byte identical. When Inbox moved to the manager the same day, `inbox_triage.*`, `inbox_draft.*`, `inbox_judge*`, `inbox_agent.*`, and `inbox_group.*` goldens moved unchanged to `assistant/testdata/prompts/` (`assistant/inbox_golden_test.go`), without regeneration and byte-for-byte identical. When translation followed, `translate_*` moved there unchanged too (`assistant/inbox_translate_test.go`), also byte-for-byte identical.
 
 A size ratchet watches the same goldens' weight (#6881, step P0 of `docs/design/proposals/assistant-instructions.md` 4a): `assistant/prompt_size_ratchet_test.go` measures the UTF-8 size of every `## ` section of the `assistant_claude_md.*` goldens (the part before the first heading counts as `#head`), of every tool object in the assistant's list (`hub/testdata/prompts/mcp_tools/`, rebuilt with `mcptoolgolden.Load`; the compact `json.Marshal` of the whole tool, description and input schema included, under the key `mcp_tools.assistant#<tool>`) of each `supervise.*` golden as a whole, and of the single `supervision_instructions.golden` fragment, and compares the numbers with the baseline `assistant/testdata/prompt_sizes.json`. Any piece growing past its baseline fails the test: growth is a decision made when the baseline is updated, never something a change slips in. The baseline's total only goes down, like the Apple token ratchet (`TokenRatchetTests` in `apple/PersonaTests`): instructions grow one rule at a time, so a rule that has to grow is shortened or moved elsewhere first. A single piece may still grow when text moves between prompts and the total falls by more (a move into the shared instructions shrinks the goldens it came from); such a PR says where the text moved to. `PROMPT_SIZE_UPDATE=1 go test ./internal/assistant -run PromptSizeRatchet` rewrites the baseline after a shrink or such a move — it adds new keys and drops removed ones (a renamed heading shows up as a removal plus an addition) and refuses to write a larger total. It also records each role's fixed prefix as `fixed_prefix.<role>` (`main`, `leader`, `side`, `background`): the `assistant_claude_md` golden the role runs on, its guided supervision policy as `supervisionPolicy` renders it, and every eager tool (`coreTools`, plus `leaderCoreTools` for a leader). These sums stay out of the total and never grow, not even by a move: text that only moves between one role's pieces must not make its requests heavier. Detailed tool rules that are not needed on every call (field edge cases of `task_plan` and `task_review`) live in the `persona-work` skill's references, which the tool description points to.
+
+### Tool results
+
+What a tool answers the model, and the error text of its refusals, are read like a prompt too (#22296). The text stays
+in the tool's code and is locked once, whole: `assistant/tool_result_golden_test.go` has one golden test per tool that
+drives it through its main outcomes and refusals and compares them with `assistant/testdata/prompts/tool_results/`
+(`task_review.golden`: one `## ` section per outcome, a refusal marked `[error]`, ids and clock times as placeholders;
+the file is compared only when every outcome ran). `UPDATE_GOLDEN=1 go test ./internal/assistant -run Golden` rewrites
+them. Behaviour tests do not quote a tool's answer or refusal: they assert what the tool did (the task's state, the ask,
+the cards and pushes that went out, a refused call that left the task as it was), so rewording an answer changes its
+golden and no behaviour test. A new outcome adds a case to its tool's golden test.
 
 ## Behaviour checks
 
