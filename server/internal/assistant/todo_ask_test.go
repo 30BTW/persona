@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -18,42 +20,6 @@ import (
 
 // The to-do waiting for the owner carries its open ask (#2056): what the briefing's `accept[]` row says of it, so the apps
 // can show the recommendation and take it with POST /api/v1/todos/{id}/accept.
-
-// listedTodos is GET /api/v1/todos as the apps read it: each to-do as JSON, by id.
-func listedTodos(t *testing.T, s *Service) map[string]map[string]any {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/todos", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos: %d %s", rec.Code, rec.Body.String())
-	}
-	var out struct {
-		Todos []map[string]any `json:"todos"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	byID := map[string]map[string]any{}
-	for _, x := range out.Todos {
-		id, _ := x["id"].(string)
-		byID[id] = x
-	}
-	return byID
-}
-
-// listedAsk is the `ask` of to-do id in GET /api/v1/todos (nil: none).
-func listedAsk(t *testing.T, s *Service, id string) map[string]any {
-	t.Helper()
-	x, ok := listedTodos(t, s)[id]
-	if !ok {
-		t.Fatalf("to-do %s is not listed", id)
-	}
-	ask, _ := x["ask"].(map[string]any)
-	if _, there := x["ask"]; there && ask == nil {
-		t.Fatalf("to-do %s: ask %v", id, x["ask"])
-	}
-	return ask
-}
 
 // acceptAt presses OK for to-do id with asked_at as a client read it.
 func acceptAt(s *Service, id, askedAt string) *httptest.ResponseRecorder {
@@ -305,22 +271,6 @@ func TestTodoAskChangesTellTheApps(t *testing.T) {
 	if todosEvents() == before {
 		t.Fatal("no todos event once the ask is taken")
 	}
-}
-
-// decidePushes are the "decide" pushes asked of the hub, as JSON (what goes over the bus).
-func decidePushes(t *testing.T, f *fakeHub) []map[string]any {
-	t.Helper()
-	var out []map[string]any
-	for _, n := range f.pushed() {
-		if n.Kind != "decide" {
-			continue
-		}
-		raw, _ := json.Marshal(n)
-		var m map[string]any
-		_ = json.Unmarshal(raw, &m)
-		out = append(out, m)
-	}
-	return out
 }
 
 // A decision with a recommendation is pushed once as a "decide" push: the to-do, the round's asked_at (what OK sends to

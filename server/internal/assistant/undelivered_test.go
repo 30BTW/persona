@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -18,39 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// keepFor keeps the owner's message id with text for conv1 on "server", as the hub does after a failed send.
-func keepFor(t *testing.T, s *Service, id, text string) proto.UndeliveredMessage {
-	t.Helper()
-	kept, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
-		Params: map[string]any{"text": text, "client_msg_id": id, "session_id": "conv1", "live_snapshot": "not kept"}, Human: true})
-	if err != nil {
-		t.Fatalf("keep %s: %v", id, err)
-	}
-	return kept
-}
-
-func undeliveredOf(t *testing.T, s *Service, sid string) []keptMessage {
-	t.Helper()
-	views, ok := s.undeliveredViews(context.Background())
-	if !ok {
-		t.Fatal("the kept messages could not be read")
-	}
-	return views[sid]
-}
-
-// ownerSends are the session.send calls that carried an owner's kept message, by client_msg_id.
-func ownerSends(f *fakeHub) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, a := range f.agentSent {
-		if id, _ := a["client_msg_id"].(string); id != "" {
-			out = append(out, id)
-		}
-	}
-	return out
-}
 
 // The conversation cannot start: the owner's message is kept (with what the app sent, not what the hub added), shown on
 // its row as waiting, tried again with backoff while it still cannot start, and sent once it can, exactly once.
@@ -560,35 +529,6 @@ func failPuts(st *memStore, err error) {
 	st.failPut = err
 }
 
-// tryInDoubt makes one try of kept message id whose send ends without an answer (the link dropped while it went) and
-// whose line is not in the conversation when looked for right after: the message is then in doubt.
-func tryInDoubt(t *testing.T, s *Service, f *fakeHub, id string) {
-	t.Helper()
-	failSends(f, rpc.ErrDropped)
-	s.undeliveredPass(context.Background(), time.Now().Add(time.Hour))
-	failSends(f, nil)
-	q := undeliveredOf(t, s, "conv1")
-	if len(q) != 1 || q[0].ID != id || q[0].State != proto.UndeliveredWaiting || !q[0].inDoubt() || q[0].LookUntil.IsZero() {
-		t.Fatalf("after a try in doubt: %+v", q)
-	}
-}
-
-// keepUnknown keeps the owner's message id as the hub does after its own first try ended with the outcome unknown.
-func keepUnknown(t *testing.T, s *Service, id, text string, started time.Time) {
-	t.Helper()
-	if _, err := s.KeepUndelivered(context.Background(), assistantwire.KeepUndeliveredParams{MachineID: "server", SessionID: "conv1",
-		Params: map[string]any{"text": text, "client_msg_id": id}, Human: true, Code: assistantwire.CodeDeliveryUnknown, TriedAt: started}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// endLook has the look for kept message id run out: its next look is its last.
-func endLook(s *Service, id string) {
-	s.undelivered.mu.Lock()
-	defer s.undelivered.mu.Unlock()
-	s.updateKeptLocked("conv1", id, func(m *keptMessage) { m.LookUntil = time.Now().Add(-time.Second) })
-}
-
 // stillLooking checks kept message id is waiting to be looked for again, later, never to be sent by itself.
 func stillLooking(t *testing.T, s *Service, id string) {
 	t.Helper()
@@ -596,23 +536,6 @@ func stillLooking(t *testing.T, s *Service, id string) {
 	if len(q) != 1 || q[0].ID != id || q[0].State != proto.UndeliveredWaiting || !q[0].inDoubt() || !q[0].NextAt.After(time.Now()) {
 		t.Fatalf("not waiting for the next look: %+v", q)
 	}
-}
-
-// failedMaybeIn checks kept message id gave up for the owner to decide, saying it may already have gone in.
-func failedMaybeIn(t *testing.T, s *Service, id string) {
-	t.Helper()
-	q := undeliveredOf(t, s, "conv1")
-	if len(q) != 1 || q[0].ID != id || q[0].State != proto.UndeliveredFailed ||
-		q[0].Error != i18n.T(i18n.Lang(q[0].Lang), "assistant-undelivered.may_have_gone_in") {
-		t.Fatalf("want failed, may have gone in: %+v", q)
-	}
-}
-
-// ownerRetry is the owner's Retry on kept message id; its status.
-func ownerRetry(s *Service, id string) int {
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations/conv1/undelivered/"+id+"/retry", nil))
-	return rec.Code
 }
 
 // The manager stops during a try. The try's mark was saved before it, so the manager that starts again only looks:

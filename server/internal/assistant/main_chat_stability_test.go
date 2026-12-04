@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -25,30 +27,6 @@ func (m *durableLogicalMemStore) Setting(ctx context.Context, key string, dst an
 }
 func (m *durableLogicalMemStore) PutSetting(ctx context.Context, key string, v any) error {
 	return m.memHistoryStore.PutSetting(ctx, key, v)
-}
-
-type switchGateMemStore struct {
-	Store
-	logicalSwitchStore
-	conv *db.LogicalConversation
-}
-
-var _ logicalSwitchStore = (*switchGateMemStore)(nil)
-
-func (m *switchGateMemStore) LogicalConversation(_ context.Context, machine, session string) (*db.LogicalConversation, error) {
-	if m.conv != nil && m.conv.MachineID == machine && m.conv.SessionID == session {
-		return m.conv, nil
-	}
-	return nil, nil
-}
-func (m *switchGateMemStore) LogicalConversations(context.Context) ([]db.LogicalConversation, error) {
-	if m.conv != nil {
-		return []db.LogicalConversation{*m.conv}, nil
-	}
-	return nil, nil
-}
-func (m *switchGateMemStore) ConversationSwitch(context.Context, string, string, string) (*db.ConversationSwitch, error) {
-	return nil, nil
 }
 
 type errObserveLogicalStore struct {

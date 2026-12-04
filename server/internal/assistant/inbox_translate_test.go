@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -38,31 +40,6 @@ func TestForeignScript(t *testing.T) {
 			t.Errorf("%q → %s: %v, want %v", c.text, c.target, got, c.want)
 		}
 	}
-}
-
-// translateHub is an inbox whose hub wants mail translated into Chinese (a device asked for it), with mail 7 to read
-// and a translation model answering what it is given; translated counts the model's calls.
-func translateHub(t *testing.T) (h *inboxHub, en, zh *InboxItem, translated func() int) {
-	t.Helper()
-	h = newInboxHub(t)
-	h.inboxReady(context.Background())
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Translate = []string{"zh-Hans"} })
-	model, calls := captureModel(t, `{"subject":"设计评审能改期吗？","text":"你好，周四我要出差。"}`)
-	h.in.mu.Lock()
-	h.in.models[purposeTranslate] = model
-	h.in.mail = &fakeMail{bodies: map[uint32]assistantwire.InboxMailMessage{7: {Subject: "Can we move the design review?",
-		Text: "Hi, I'm travelling on Thursday, so I won't make the review."}}}
-	h.in.mu.Unlock()
-	en = &InboxItem{ID: "mail:a:t:7", Source: "mail", Kind: KindMail, Title: "Can we move the design review?",
-		Preview: "Hi, I'm travelling on Thursday, so I won't make the review.", Last: "7", BodyOf: "7", UpdatedAt: time.Now(),
-		Mail: &InboxMail{AccountID: "a", Mailbox: "INBOX", UIDs: []uint32{7}}}
-	zh = &InboxItem{ID: "mail:a:u:8", Source: "mail", Kind: KindMail, Title: "下周的分享能不能提前到周二？",
-		Preview: "周四我临时要出差，分享能不能挪到周二下午？", Last: "8", BodyOf: "8", UpdatedAt: time.Now(),
-		Mail: &InboxMail{AccountID: "a", Mailbox: "INBOX", UIDs: []uint32{8}}}
-	h.inbox.mu.Lock()
-	h.inbox.items[en.ID], h.inbox.items[zh.ID] = en, zh
-	h.inbox.mu.Unlock()
-	return h, en, zh, func() int { return len(calls()) }
 }
 
 // passOver waits for the translation pass to end.

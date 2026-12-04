@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -66,13 +68,6 @@ func TestQuietAgents(t *testing.T) {
 	if len(got) != 1 || got[0].SessionID != "s2" {
 		t.Fatalf("pushes %+v", got)
 	}
-}
-
-// fastDone shortens the finished push's delay for a test.
-func fastDone(ft *fleetTest) {
-	ft.f.mu.Lock()
-	ft.f.hello.Notify = assistantwire.NotifyTimings{DoneDelayMS: 50, LongTurnMS: 60_000}
-	ft.f.mu.Unlock()
 }
 
 // A turn that ends (working → done) and is left alone is pushed once, with how long it took; the same completion

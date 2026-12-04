@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -12,94 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// requireParkEnded checks the one change besides its receipt that ending a park makes to review history (#10798):
-// the park that ended records park_ended_at, no earlier than the park and no later than the wake. It returns after
-// with that field reset, so the caller still compares every other field with before.
-func requireParkEnded(t *testing.T, before *Supervision, after []TaskReview, wokeBy time.Time) []TaskReview {
-	t.Helper()
-	park := before.parking()
-	if park == nil {
-		t.Fatal("no current park to end")
-	}
-	if len(after) != len(before.Reviews) {
-		t.Fatalf("review history length=%d, want unchanged %d", len(after), len(before.Reviews))
-	}
-	out := slices.Clone(after)
-	ended := 0
-	for i := range out {
-		r, was := &out[i], before.Reviews[i]
-		if r.ParkEndedAt.Equal(was.ParkEndedAt) {
-			continue
-		}
-		ended++
-		if r.Verdict != reviewParked || !r.At.Equal(park.At) || !was.ParkEndedAt.IsZero() {
-			t.Fatalf("park_ended_at changed on review %d (%s at %v, was %v), not on the park that ended (at %v)",
-				i, r.Verdict, r.At, was.ParkEndedAt, park.At)
-		}
-		if r.ParkEndedAt.Before(park.At) || r.ParkEndedAt.After(wokeBy) {
-			t.Fatalf("park_ended_at %v is outside the park: from %v to the wake by %v", r.ParkEndedAt, park.At, wokeBy)
-		}
-		r.ParkEndedAt = was.ParkEndedAt
-	}
-	if ended != 1 {
-		t.Fatalf("park_ended_at was recorded on %d reviews, want exactly the park that ended", ended)
-	}
-	return out
-}
-
-// wakeBound is the latest time a wake run at pass time now can have recorded: the pass time, or for a write that
-// takes the wall clock, the moment the wake returned.
-func wakeBound(now time.Time) time.Time {
-	if wall := time.Now(); wall.After(now) {
-		return wall
-	}
-	return now
-}
-
-// testParkEvidence is a source-backed park fixture for admission tests. Its receipt was sent before the test starts.
-func testParkEvidence(kind, target, sourceURL, wake string) map[string]any {
-	evidence := map[string]any{"kind": kind, "next_actor": "external", "target": target, "wake": wake}
-	switch kind {
-	case "person_reply":
-		evidence["contact"] = map[string]any{"channel": "GitHub discussion", "url": "https://example.com/messages/42", "sender": "task supervisor",
-			"sent_at": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339), "request": "Please reply with the agreed decision.", "status": "sent"}
-	case "merge_review":
-		evidence["url"], evidence["ready"] = sourceURL, true
-		evidence["contact"] = map[string]any{"channel": "GitHub review request", "url": "https://example.com/messages/43", "sender": "task supervisor",
-			"sent_at": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339), "request": "Please review and merge this ready change.", "status": "sent"}
-	case "external_event":
-		evidence["url"] = sourceURL
-	}
-	return evidence
-}
-
-// waitingPark is a complete parked review: the task waits for someone else, for three days.
-func waitingPark() map[string]any {
-	return map[string]any{"verdict": "parked", "reason": "The design team has to pick the icon set first", "waiting_on": "someone_else", "until": "3d",
-		"evidence": testParkEvidence("person_reply", "design team", "", "The design team replies with its icon choice")}
-}
-
-// seedLegacyPark records an old park directly in the persisted supervision ledger. Legacy owner_priority rows remain
-// readable, but new task_review admissions must use needs_user for an owner decision.
-func seedLegacyPark(t *testing.T, s *Service, id, reason, waitingOn, until string) {
-	t.Helper()
-	at := time.Now().UTC()
-	deadline, err := parseParkUntil(until, at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.updateSupervision(context.Background(), id, func(v *Supervision) bool {
-		v.State = reviewParked
-		v.Reviews = append(v.Reviews, TaskReview{At: at, Verdict: reviewParked, Reason: reason, Until: deadline, WaitingOn: waitingOn, Parks: 1})
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// noSessions is a lookup that finds no session: the to-do's agents are closed.
-func noSessions(string, string) (proto.Session, bool) { return proto.Session{}, false }
 
 // forgetUntold drops the signals that wait and what was told, as a manager restarted before its supervision message
 // went out has them: nothing in memory.

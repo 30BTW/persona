@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -304,120 +306,6 @@ func TestFeedOfNeverNotedChatIsNotToldByAnotherComputersAssistantRow(t *testing.
 			t.Fatalf("device should still read h1 feed: %s", device)
 		}
 	})
-}
-
-type feedScopeViewsStore struct {
-	memStore
-	views   []db.AssistantViewRow
-	actions []db.AssistantViewActionRow
-	blocks  []string
-	feed    []db.FeedRow
-}
-
-func (f *feedScopeViewsStore) AppendFeed(_ context.Context, r db.FeedRow) error {
-	f.feed = append(f.feed, r)
-	return nil
-}
-
-func (f *feedScopeViewsStore) Feed(_ context.Context, c string, since time.Time, limit int) ([]db.FeedRow, error) {
-	out := []db.FeedRow{}
-	for _, r := range f.feed {
-		if r.Conversation == c && r.At.After(since) && len(out) < limit {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
-func (f *feedScopeViewsStore) FeedPage(_ context.Context, c string, since, until, afterAt time.Time, afterID string, limit int) ([]db.FeedRow, error) {
-	out := []db.FeedRow{}
-	for _, r := range f.feed {
-		if r.Conversation != c {
-			continue
-		}
-		if !since.IsZero() && !r.At.After(since) {
-			continue
-		}
-		if !until.IsZero() && r.At.After(until) {
-			continue
-		}
-		if !afterAt.IsZero() && !(r.At.After(afterAt) || r.At.Equal(afterAt) && r.ID > afterID) {
-			continue
-		}
-		out = append(out, r)
-		if len(out) >= limit {
-			break
-		}
-	}
-	return out, nil
-}
-
-func (f *feedScopeViewsStore) CreateAssistantView(context.Context, db.AssistantViewRow, db.FeedRow) error {
-	return nil
-}
-
-func (f *feedScopeViewsStore) AssistantView(context.Context, string, string) (*db.AssistantViewRow, error) {
-	return nil, db.ErrAssistantViewNotFound
-}
-
-func (f *feedScopeViewsStore) AssistantViews(_ context.Context, c string) ([]db.AssistantViewRow, error) {
-	out := []db.AssistantViewRow{}
-	for _, v := range f.views {
-		if v.Conversation == c {
-			out = append(out, v)
-		}
-	}
-	return out, nil
-}
-
-func (f *feedScopeViewsStore) UpdateAssistantView(context.Context, string, string, int64, json.RawMessage, time.Time) (*db.AssistantViewRow, error) {
-	return nil, db.ErrAssistantViewNotFound
-}
-
-func (f *feedScopeViewsStore) AssistantCard(context.Context, string, string) (*db.AssistantViewRow, error) {
-	return nil, db.ErrAssistantViewNotFound
-}
-
-func (f *feedScopeViewsStore) BeginAssistantViewAction(context.Context, db.AssistantViewActionRow, int64) (*db.AssistantViewActionRow, bool, error) {
-	return nil, false, nil
-}
-
-func (f *feedScopeViewsStore) AssistantViewAction(context.Context, string, string) (*db.AssistantViewActionRow, error) {
-	return nil, nil
-}
-
-func (f *feedScopeViewsStore) AssistantViewActions(_ context.Context, c string) ([]db.AssistantViewActionRow, error) {
-	out := []db.AssistantViewActionRow{}
-	for _, a := range f.actions {
-		if a.Conversation == c {
-			out = append(out, a)
-		}
-	}
-	return out, nil
-}
-
-func (f *feedScopeViewsStore) ClaimAssistantViewDelivery(context.Context, string, string, time.Time) (*db.AssistantViewActionRow, error) {
-	return nil, nil
-}
-
-func (f *feedScopeViewsStore) SettleAssistantViewDelivery(context.Context, string, string, time.Time, string, string) error {
-	return nil
-}
-
-func (f *feedScopeViewsStore) PendingAssistantViewActions(context.Context, int) ([]db.AssistantViewActionRow, error) {
-	return nil, nil
-}
-
-func (f *feedScopeViewsStore) RegisterAssistantViewBlock(context.Context, db.AssistantViewBlockRow) (bool, error) {
-	return false, nil
-}
-
-func (f *feedScopeViewsStore) AssistantViewBlockKeys(context.Context, string) ([]string, error) {
-	return slices.Clone(f.blocks), nil
-}
-
-func (f *feedScopeViewsStore) RecordAssistantViewErrors(context.Context, string, string, string, []string, time.Time) error {
-	return nil
 }
 
 // #12216 item 16: an extension's feed of a visible conversation keeps non-health feedView items

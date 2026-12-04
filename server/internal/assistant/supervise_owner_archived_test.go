@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -9,37 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// archivedOwnerDeliveryTask leaves a judged read-only result turn on disk while
-// removing its worker from the machine's current live inventory. The original
-// conversation has an open cardless supervision round carrying no result-turn id.
-func archivedOwnerDeliveryTask(t *testing.T, online bool) (*Service, *fakeHub, *fleetDevs, Todo, time.Time) {
-	t.Helper()
-	s, f, todo, at := ownerDeliveryTask(t, nil)
-	devs := archiveOwnerDeliveryWorker(s, online)
-	ownerDeliveryHistory(f, todo.Origin, ownerDeliveryInput(at.Add(time.Nanosecond), true))
-	return s, f, devs, todo, at
-}
-
-func archiveOwnerDeliveryWorker(s *Service, online bool) *fleetDevs {
-	devs := newFleetDevs()
-	worker := devs.add("box", "Worker")
-	worker.connected = time.Now().UTC().Add(-time.Minute)
-	worker.away = !online
-	worker.call = func(method string, _ json.RawMessage) (any, error) {
-		if method == DeviceSessionsList {
-			return map[string]any{"sessions": []proto.Session{}}, nil
-		}
-		return map[string]any{}, nil
-	}
-	hub := devs.add("server", "Hub")
-	hub.connected = time.Now().UTC().Add(-time.Minute)
-	devs.setSessions("server", []proto.Session{{
-		MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusIdle,
-	}})
-	s.devs = devs
-	return devs
-}
 
 func archivedOwnerAliasRow(agent TodoAgent, session string) proto.Session {
 	row := proto.Session{

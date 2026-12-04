@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -21,55 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
-
-func logicalPair(t *testing.T, engine string, source ...string) (*Service, *fakeHub, *db.DB, *db.LogicalConversation) {
-	t.Helper()
-	s, f, d, _ := historyFixture(t, func(string, ...any) {})
-	src := "claude"
-	if len(source) > 0 {
-		src = source[0]
-	}
-	ctx := t.Context()
-	for _, method := range []string{"assistant.segment.restore", "assistant.segment.retire"} {
-		f.answerNode(method, func(string, json.RawMessage) (any, error) { return map[string]bool{"ok": true}, nil })
-	}
-	f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Agent: src, Rev: 100}, proto.Session{SessionID: "target-chat", Assistant: true, Agent: engine, Rev: 100})
-	if err := d.AdoptConversation(ctx, "server", "side-chat", "one", src, "h1"); err != nil {
-		t.Fatal(err)
-	}
-	p, _ := json.Marshal(logicalSwitchRequest{OperationID: "operation", ExpectedEpoch: 1, MachineID: "server", Launcher: engine, Model: "target-model", Effort: "medium"})
-	if err := d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "operation", ExpectedEpoch: 1, SourceSegment: "one", Request: p}); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "operation", json.RawMessage(`{"summary":"fake source summary","recent":[{"role":"user","text":"same conversation"}]}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "operation", logicalFixtureTarget(engine), db.SegmentRoute{}, 6); err != nil {
-		t.Fatal(err)
-	}
-	c, err := d.LogicalConversation(ctx, "server", "side-chat")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s, f, d, c
-}
-
-func logicalFixtureTarget(engine string) conversationlog.Segment {
-	return conversationlog.Segment{ID: "two", MachineID: "server", SessionID: "target-chat", Engine: engine, SourceHistory: "h2", Launcher: engine, Model: "target-model", Effort: "medium"}
-}
-
-func activatePair(t *testing.T, d *db.DB) *db.LogicalConversation {
-	t.Helper()
-	ctx := t.Context()
-	if err := d.ActivateConversationSegment(ctx, "server", "side-chat", "operation", 1); err != nil {
-		t.Fatal(err)
-	}
-	c, err := d.LogicalConversation(ctx, "server", "side-chat")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
-}
 
 func TestLogicalUserInputsKeepsExcerptsWithinVisibleSegments(t *testing.T) {
 	s, f, d, _ := logicalPair(t, "pi")
@@ -323,22 +276,6 @@ func TestLogicalInDoubtSendIsNeverRepeated(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("ambiguous input repeated or overtaken %d", count)
 	}
-}
-
-func logicalSummaryTestTimeout(t *testing.T, d time.Duration) {
-	t.Helper()
-	old := logicalSummaryTimeout
-	logicalSummaryTimeout = d
-	t.Cleanup(func() { logicalSummaryTimeout = old })
-}
-
-func logicalSummaryTestHandoff() mainHandoff {
-	h := mainHandoff{}
-	h.Recent = append(h.Recent, struct {
-		Role string `json:"role"`
-		Text string `json:"text"`
-	}{Role: "user", Text: "fake recent turn"})
-	return h
 }
 
 func TestLogicalSummaryIsOneBoundedCall(t *testing.T) {

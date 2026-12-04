@@ -1,10 +1,11 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,153 +17,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type logicalRouteRecord struct {
-	route   db.ConversationInteractionRoute
-	pending bool
-}
-
-type logicalRouteMemStore struct {
-	*fleetMem
-	logical *logicalHistoryMemStore
-
-	rmu        sync.Mutex
-	routes     map[string]*logicalRouteRecord
-	staleKept  []proto.Interaction
-	staleEnded []proto.Interaction
-}
-
-var (
-	_ logicalConversationStore = (*logicalRouteMemStore)(nil)
-	_ logicalInteractionStore  = (*logicalRouteMemStore)(nil)
-	_ staleInteractionStore    = (*logicalRouteMemStore)(nil)
-)
-
 func newLogicalRouteMemStore(ft *fleetTest, conv db.LogicalConversation) *logicalRouteMemStore {
 	return &logicalRouteMemStore{
 		fleetMem: ft.st,
 		logical:  newLogicalHistoryMemStore(conv),
 		routes:   map[string]*logicalRouteRecord{},
 	}
-}
-
-func (s *logicalRouteMemStore) LogicalConversation(ctx context.Context, machine, session string) (*db.LogicalConversation, error) {
-	return s.logical.LogicalConversation(ctx, machine, session)
-}
-func (s *logicalRouteMemStore) LogicalConversations(ctx context.Context) ([]db.LogicalConversation, error) {
-	return s.logical.LogicalConversations(ctx)
-}
-func (s *logicalRouteMemStore) AdoptConversationAliases(ctx context.Context, m, id, seg, eng, hist string, aliases []string) error {
-	return s.logical.AdoptConversationAliases(ctx, m, id, seg, eng, hist, aliases)
-}
-func (s *logicalRouteMemStore) AcquireConversationLease(ctx context.Context, req db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error) {
-	return s.logical.AcquireConversationLease(ctx, req)
-}
-func (s *logicalRouteMemStore) RenewConversationLease(ctx context.Context, l *db.ConversationLease, ttl time.Duration) (time.Time, error) {
-	return s.logical.RenewConversationLease(ctx, l, ttl)
-}
-func (s *logicalRouteMemStore) ReleaseConversationLease(ctx context.Context, l *db.ConversationLease) error {
-	return s.logical.ReleaseConversationLease(ctx, l)
-}
-func (s *logicalRouteMemStore) CheckConversationEpoch(ctx context.Context, machine, session string, epoch int64) (*db.LogicalConversation, error) {
-	return s.logical.CheckConversationEpoch(ctx, machine, session, epoch)
-}
-func (s *logicalRouteMemStore) BeginConversationSwitch(ctx context.Context, m, id string, sw db.ConversationSwitch) error {
-	return s.logical.BeginConversationSwitch(ctx, m, id, sw)
-}
-func (s *logicalRouteMemStore) PrepareConversationSegment(ctx context.Context, m, id, op string, seg conversationlog.Segment, route db.SegmentRoute, frozen int) error {
-	return s.logical.PrepareConversationSegment(ctx, m, id, op, seg, route, frozen)
-}
-func (s *logicalRouteMemStore) ActivateConversationSegment(ctx context.Context, m, id, op string, expected int64) error {
-	return s.logical.ActivateConversationSegment(ctx, m, id, op, expected)
-}
-func (s *logicalRouteMemStore) ConversationSwitch(ctx context.Context, m, id, op string) (*db.ConversationSwitch, error) {
-	return s.logical.ConversationSwitch(ctx, m, id, op)
-}
-func (s *logicalRouteMemStore) ObserveConversationSource(ctx context.Context, m, id, hist string) error {
-	return s.logical.ObserveConversationSource(ctx, m, id, hist)
-}
-func (s *logicalRouteMemStore) ObserveConversationRevision(ctx context.Context, m, id string, rev int64) error {
-	return s.logical.ObserveConversationRevision(ctx, m, id, rev)
-}
-func (s *logicalRouteMemStore) ConversationSegmentClosed(ctx context.Context, id string) error {
-	return s.logical.ConversationSegmentClosed(ctx, id)
-}
-func (s *logicalRouteMemStore) EnqueueConversationInput(ctx context.Context, m, id, msgID string, epoch int64, raw json.RawMessage) error {
-	return s.logical.EnqueueConversationInput(ctx, m, id, msgID, epoch, raw)
-}
-func (s *logicalRouteMemStore) ConversationInputReceipt(ctx context.Context, m, id, msgID string, raw json.RawMessage) (string, error) {
-	return s.logical.ConversationInputReceipt(ctx, m, id, msgID, raw)
-}
-func (s *logicalRouteMemStore) ClaimConversationInput(ctx context.Context, m, id string, epoch int64) (*db.ConversationInput, error) {
-	return s.logical.ClaimConversationInput(ctx, m, id, epoch)
-}
-func (s *logicalRouteMemStore) ResolveConversationInput(ctx context.Context, m, id, msgID, state string) error {
-	return s.logical.ResolveConversationInput(ctx, m, id, msgID, state)
-}
-
-func (s *logicalRouteMemStore) InsertInteractionOccurrence(ctx context.Context, ix proto.Interaction) error {
-	return s.fleetMem.InsertInteraction(ctx, ix)
-}
-
-func (s *logicalRouteMemStore) ReserveConversationInteraction(_ context.Context, ix proto.Interaction, machine, session, physicalMachine, physicalSession string, epoch int64) error {
-	s.rmu.Lock()
-	defer s.rmu.Unlock()
-	if old, ok := s.routes[ix.ID]; ok {
-		if old.route.MachineID != machine || old.route.SessionID != session ||
-			old.route.PhysicalMachine != physicalMachine || old.route.PhysicalSession != physicalSession ||
-			old.route.Epoch != epoch {
-			return db.ErrConversationEpoch
-		}
-		old.pending = true
-		return nil
-	}
-	s.routes[ix.ID] = &logicalRouteRecord{
-		route: db.ConversationInteractionRoute{
-			MachineID:       machine,
-			SessionID:       session,
-			PhysicalMachine: physicalMachine,
-			PhysicalSession: physicalSession,
-			Epoch:           epoch,
-		},
-		pending: true,
-	}
-	return nil
-}
-
-func (s *logicalRouteMemStore) ConversationInteraction(_ context.Context, id string) (*db.ConversationInteractionRoute, error) {
-	s.rmu.Lock()
-	defer s.rmu.Unlock()
-	rec, ok := s.routes[id]
-	if !ok {
-		return nil, nil
-	}
-	cp := rec.route
-	return &cp, nil
-}
-
-func (s *logicalRouteMemStore) FinishConversationInteraction(_ context.Context, id string) error {
-	s.rmu.Lock()
-	defer s.rmu.Unlock()
-	if rec, ok := s.routes[id]; ok {
-		rec.pending = false
-	}
-	return nil
-}
-
-func (s *logicalRouteMemStore) ExpireStaleInteractions(context.Context) ([]proto.Interaction, []proto.Interaction, error) {
-	s.rmu.Lock()
-	defer s.rmu.Unlock()
-	return append([]proto.Interaction(nil), s.staleKept...), append([]proto.Interaction(nil), s.staleEnded...), nil
-}
-
-func (s *logicalRouteMemStore) routePending(id string) (bool, bool) {
-	s.rmu.Lock()
-	defer s.rmu.Unlock()
-	rec, ok := s.routes[id]
-	if !ok {
-		return false, false
-	}
-	return rec.pending, true
 }
 
 func logicalAssistantFixture(t *testing.T) (*fleetTest, *logicalRouteMemStore) {

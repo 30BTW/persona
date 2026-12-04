@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -10,27 +12,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/prompts"
 )
-
-// cannedJSON is a jsonModel that answers every call with the same JSON (or error) and keeps what it was asked.
-type cannedJSON struct {
-	answer       string
-	err          error
-	calls        int
-	system, user string
-}
-
-func (m *cannedJSON) JSON(_ context.Context, system, user string, out any) error {
-	m.calls++
-	m.system, m.user = system, user
-	if m.err != nil {
-		return m.err
-	}
-	return json.Unmarshal([]byte(m.answer), out)
-}
-
-func doneReply(text string) taskDoneReply {
-	return taskDoneReply{TaskDoneReply: prompts.TaskDoneReply{Machine: "desk", Ask: "Fix the login retry", Text: text}}
-}
 
 func TestTaskDoneWithoutModel(t *testing.T) {
 	merged := doneReply("Merged https://github.com/example/app/pull/7 into main.")

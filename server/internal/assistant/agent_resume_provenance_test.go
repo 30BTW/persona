@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -155,12 +157,6 @@ func TestCodexHistoryPlainSendAndAutomaticRelayStayRefused(t *testing.T) {
 		len(got.Agents) != len(before.Agents) || got.Agents[0].SessionID != before.Agents[0].SessionID {
 		t.Fatalf("task changed after refused send/relay: before=%+v after=%+v", before, got)
 	}
-}
-
-func stoppedWithCause(sid string, cause proto.StopCause) proto.Session {
-	c := stoppedBoxAgent(sid)
-	c.Capabilities.StopCause = cause
-	return c
 }
 
 func assertNoResumeSideEffects(t *testing.T, f *fakeHub) {

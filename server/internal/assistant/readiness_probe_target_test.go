@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -13,8 +15,6 @@ import (
 // "Try it" checks the main conversation's next turn (readiness_probe_target.go, #10365): the launcher and model a
 // message would run, shaped as a turn of that conversation; a pass on another model, or from a node that ran the plain
 // check, never clears what the conversation's own turn said.
-
-const routeText = "There's an issue with the selected model (model-a). It may not exist or you may not have access to it."
 
 // lastCheck is the last launchers.check's params.
 func lastCheck(t *testing.T, f *fakeHub) map[string]any {

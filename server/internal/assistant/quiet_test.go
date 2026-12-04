@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -13,83 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// newQuietService is newTaskService with the main conversation conv1 (idle, on machine server), a short notice
-// delay and supervision messages (supervise_digest.go) that come at once and often.
-func newQuietService(t testing.TB) (*Service, *fakeHub) {
-	t.Helper()
-	return newQuietServiceOn(t, nil)
-}
-
-// newQuietServiceOn is newQuietService with st as its database (nil: none).
-func newQuietServiceOn(t testing.TB, st Store) (*Service, *fakeHub) {
-	t.Helper()
-	return newQuietServiceTimed(t, st, shortSuperviseTimings)
-}
-
-// newQuietServiceTimed is newQuietServiceOn with times as the supervision timings. A database that already holds
-// pending signals has the fixture's own steps set the digest timer, so a test that wants other timings on such a
-// Service gives them here: written after the fixture returns, they race with that timer's read (#16344).
-func newQuietServiceTimed(t testing.TB, st Store, times superviseTimings) (*Service, *fakeHub) {
-	t.Helper()
-	return newQuietServiceWithOpts(t, st, times, Options{})
-}
-
-// newQuietServiceWithOpts is newQuietServiceTimed with caller-supplied Options (such as Hub or Devices) installed
-// before New starts any background work.
-func newQuietServiceWithOpts(t testing.TB, st Store, times superviseTimings, opts Options) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	return newQuietServiceOnHub(t, f, st, times, opts), f
-}
-
-// newQuietServiceOnHub is newQuietServiceWithOpts on a caller-constructed fakeHub f (for tests that wrap f in opts.Hub).
-func newQuietServiceOnHub(t testing.TB, f *fakeHub, st Store, times superviseTimings, opts Options) *Service {
-	t.Helper()
-	if quietNoticeDelay != 30*time.Millisecond {
-		old := quietNoticeDelay
-		quietNoticeDelay = 30 * time.Millisecond
-		t.Cleanup(func() { quietNoticeDelay = old })
-	}
-	if agentReachAttempts != 2 || agentReachBackoff != time.Millisecond || agentReachMax != 200*time.Millisecond {
-		reachA, reachB, reachM := agentReachAttempts, agentReachBackoff, agentReachMax
-		agentReachAttempts, agentReachBackoff, agentReachMax = 2, time.Millisecond, 200*time.Millisecond
-		t.Cleanup(func() { agentReachAttempts, agentReachBackoff, agentReachMax = reachA, reachB, reachM })
-	}
-	s := newServiceOnOpts(t, f, st, opts)
-	// Cleanups run last registered first: the digest and notice timers below are stopped and drained, then the
-	// answered cards' hooks still running are waited for (they read the reach timings, tasks_follow.go), and only
-	// then are the timings above put back.
-	t.Cleanup(func() { waitAnsweredCardHooks(t, s) })
-	t.Cleanup(s.stopQuietTimers)
-	superviseTimed(t, s, times)
-	f.mu.Lock()
-	f.inbox = newFakeInbox() // under the hub's lock: the service's first publish may already be reading its hello
-	f.hello.Assistant.MachineID = "server"
-	f.known["conv1"] = true
-	f.mu.Unlock()
-	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	return s
-}
-
-// waitAnsweredCardHooks waits for the answered cards' hooks still running on s (interactionResolvedSoon). One that
-// never ends fails the test by name rather than holding its cleanup until the package's timeout.
-func waitAnsweredCardHooks(t testing.TB, s *Service) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		s.fleet.resolvedRuns.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Errorf("an answered card's hook was still running 10 seconds after the test ended")
-	}
-}
 
 // The fixture puts the package's reach timings back when its test ends. An answered card's hook (InteractionResolved)
 // runs on its own goroutine and reads them (taskNeedsRecheck), so the fixture waits for it first (#16344).
@@ -122,64 +47,6 @@ func TestQuietFixtureWaitsForAnsweredCardHook(t *testing.T) {
 	if !ended.Load() {
 		t.Fatal("the fixture's cleanup returned while an answered card's hook was still running")
 	}
-}
-
-// sessionsListCalls counts the sessions.list calls one machine got.
-func (f *fakeHub) sessionsListCalls(machine string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := 0
-	for _, c := range f.calls {
-		if c.Device == machine && c.Method == DeviceSessionsList {
-			n++
-		}
-	}
-	return n
-}
-
-// notices are the texts sent into the main conversation.
-func (f *fakeHub) notices() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, a := range f.sends {
-		if a["session_id"] == "conv1" {
-			text, _ := a["text"].(string)
-			out = append(out, text)
-		}
-	}
-	return out
-}
-
-// agentTurn sets the task agent s1 on box and tells the assistant its turn ended (or started).
-func agentTurn(s *Service, f *fakeHub, status, text string, pending int) {
-	ctx := context.Background()
-	st := proto.StateUnread
-	if pending > 0 {
-		st = proto.StateNeedsYou
-	}
-	if status == proto.StatusWorking {
-		st = proto.StateWorking
-	}
-	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: status, State: st,
-		LastText: text, PendingInteractions: pending, UpdatedAt: time.Now()})
-	if status == proto.StatusWorking {
-		s.taskWorking(ctx, "box", "s1", startRow{})
-	} else {
-		s.taskTurnEnded(ctx, "box", "s1")
-	}
-}
-
-type failingSupervisionStore struct {
-	*db.DB
-	onWrite func()
-}
-
-func (f failingSupervisionStore) PutTodoSupervision(context.Context, db.TodoSupervisionRow) error {
-	if f.onWrite != nil {
-		f.onWrite()
-	}
-	return errors.New("injected supervision write failure")
 }
 
 // A task whose supervision ledger could not be persisted is not tracked and never reaches session.start.

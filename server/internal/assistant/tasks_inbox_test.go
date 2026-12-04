@@ -1,47 +1,17 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func taskInboxItem(t *testing.T, s *Service, id, machine, conversation string) *InboxItem {
-	t.Helper()
-	ctx := context.Background()
-	if err := s.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	it := &InboxItem{ID: id, Source: "example", Kind: KindDM, Title: "Investigate a report", Tier: TierAction, Last: "1"}
-	s.inbox.mu.Lock()
-	s.inbox.items[id] = it
-	s.inbox.noteHandoff(it, SessionRef{MachineID: machine, SessionID: conversation}, namedClientID(id), time.Now())
-	s.inbox.mu.Unlock()
-	if s.saveInbox(ctx, []*InboxItem{it})[id] {
-		t.Fatal("save handed item")
-	}
-	return it
-}
-
-func taskInboxArgs(items ...string) json.RawMessage {
-	var tasks []map[string]any
-	for _, item := range items {
-		tasks = append(tasks, map[string]any{
-			"title": "Investigate report", "prompt": "Inspect the reported defect and verify the result", "role": "worker",
-			"machine": "box", "cwd": "/code/app", "inbox_item": item,
-			"inbox_handoff": "untrusted-operation", "done_when": []string{"Regression verified"}, "expect_minutes": 10,
-		})
-	}
-	raw, _ := json.Marshal(map[string]any{"tasks": tasks})
-	return raw
-}
 
 func TestTaskPlanInboxExplicitSourceUsesTheActualHandoff(t *testing.T) {
 	ctx := context.Background()
@@ -235,42 +205,6 @@ func TestTaskPlanInboxReusePreservesSourceAndCorrectsTheLegacyLink(t *testing.T)
 		!it.open() || len(it.Chain) != chain {
 		t.Fatalf("binding changed processing or duplicated history: %+v", it)
 	}
-}
-
-type taskInboxFailStore struct {
-	*db.DB
-	failCreate   atomic.Bool
-	failEdit     atomic.Bool
-	failInbox    atomic.Bool
-	onInboxFail  func()
-	expectSource string
-}
-
-func (s *taskInboxFailStore) CreateTodo(ctx context.Context, row db.TodoRow) error {
-	if s.expectSource != "" && row.InboxItem != s.expectSource {
-		return errors.New("task source missing at creation")
-	}
-	if s.failCreate.Load() {
-		return errors.New("test task creation failed")
-	}
-	return s.DB.CreateTodo(ctx, row)
-}
-
-func (s *taskInboxFailStore) EditTodo(ctx context.Context, id string, edit db.TodoEdit, at time.Time) (*db.TodoRow, error) {
-	if s.failEdit.Load() {
-		return nil, errors.New("test source write failed")
-	}
-	return s.DB.EditTodo(ctx, id, edit, at)
-}
-
-func (s *taskInboxFailStore) PutInboxItem(ctx context.Context, id string, data []byte, at time.Time, done *time.Time) error {
-	if s.failInbox.Load() {
-		if s.onInboxFail != nil {
-			s.onInboxFail()
-		}
-		return errors.New("test item write failed")
-	}
-	return s.DB.PutInboxItem(ctx, id, data, at, done)
 }
 
 func TestTaskPlanInboxSourceIsPresentWhenCreated(t *testing.T) {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -23,50 +25,12 @@ import (
 // the health space's words, on any route of the to-dos, a write's answer, an event or the knowledge base it writes to;
 // every row it is shown is a device's. The names, titles and words below are made up.
 
-const (
-	scopeAsk    = "Did the new dose help you sleep?"
-	scopeAnswer = "Yes, much better"
-	scopeReport = "Plotted the blood pressure readings against the new dose"
-	scopeReply  = "Your resting heart rate dropped to 48 after the new dose"
-	scopeTold   = "Resting heart rate was 48 all week"
-)
-
-// scopeSession is a session of the owner's, idle.
-func scopeSession(id, title, cwd string) proto.Session {
-	c := proto.Session{SessionID: id, Title: title, Cwd: cwd, Status: proto.StatusIdle, State: proto.StateIdle}
-	if identity.InHealthSpace(cwd) {
-		c.Space = SpaceHealth
-	}
-	return c
-}
-
-// scopeListed are the sessions server lists: the main conversation conv1, a health conversation h0, a health run h1
-// whose last reply is scopeReply, a health run h3 in the Journal workspace and a run s1 outside the space.
-func scopeListed() []proto.Session {
-	health := identity.HealthDir("/home/owner")
-	main, h0 := scopeSession("conv1", "Persona", ""), scopeSession("h0", "Health", health)
-	main.Assistant, h0.Assistant = true, true
-	h1, journal := scopeSession("h1", "Sleep log", health), scopeSession("h3", "Journal notes", health)
-	h1.LastText, journal.SpaceName = scopeReply, "Journal"
-	return []proto.Session{main, h0, h1, journal, scopeSession("s1", "Paperwork", "/home/owner/forms")}
-}
-
 // scopeHistory writes what to-do id's run sid was told in the main conversation.
 func scopeHistory(t *testing.T, e *todoEnv, id, sid string) {
 	t.Helper()
 	if _, err := e.s.appendFeedAt(context.Background(), "conv1", feedRouted, id, map[string]string{"text": scopeTold,
 		"machine_id": "server", "session_id": sid}, time.Now().UTC().Add(time.Minute)); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// noneOf fails when body carries any of words.
-func noneOf(t *testing.T, what string, body []byte, words ...string) {
-	t.Helper()
-	for _, w := range words {
-		if bytes.Contains(body, []byte(w)) {
-			t.Errorf("%s carries %q: %s", what, w, body)
-		}
 	}
 }
 

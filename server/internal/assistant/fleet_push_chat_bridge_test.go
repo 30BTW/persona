@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -51,14 +53,6 @@ func bridgeHerdrSession(t *testing.T) proto.Session {
 		t.Fatalf("a herdr pane's origin = %q, want terminal", got)
 	}
 	return sess
-}
-
-// finishOnce drives one finished turn of sess (supAgent on mac) and decides it at once.
-func (e *supervisedEnv) finishOnce(sess proto.Session) {
-	e.t.Helper()
-	e.holdDone()
-	driveAgentDone(e.fleetTest, sess)
-	e.finishNow()
 }
 
 // A session a Lark chat bridge hosts answers in the topic it was asked in (#8592): its normal finish sends neither the

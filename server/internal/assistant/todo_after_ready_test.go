@@ -1,11 +1,11 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,103 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// todoReadyRepoStore augments memStore with in-memory todoRepositoryStore bindings for offline delivery-role tests.
-type todoReadyRepoStore struct {
-	*memStore
-	mu    sync.Mutex
-	repos map[string]repository.TaskSet
-	err   error
-}
-
-func (m *todoReadyRepoStore) setErr(err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.err = err
-}
-
-func (m *todoReadyRepoStore) setRepo(id string, set repository.TaskSet) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.repos == nil {
-		m.repos = map[string]repository.TaskSet{}
-	}
-	m.repos[id] = set
-}
-
-func (m *todoReadyRepoStore) TodoRepositories(_ context.Context, id string) (repository.TaskSet, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.err != nil {
-		return repository.TaskSet{}, m.err
-	}
-	if set, ok := m.repos[id]; ok {
-		return set, nil
-	}
-	return repository.TaskSet{TodoID: id}, nil
-}
-
-func (m *todoReadyRepoStore) CreateTodoWithRepositories(context.Context, db.TodoRow, repository.CreateBindings) error {
-	return errors.New("not implemented")
-}
-
-func (m *todoReadyRepoStore) SetTodoRepositories(context.Context, string, repository.SetInput) (repository.TaskSet, error) {
-	return repository.TaskSet{}, errors.New("not implemented")
-}
-
-func (m *todoReadyRepoStore) SetTodoRepositoryLinks(context.Context, string, string, repository.LinksInput) (repository.TaskSet, error) {
-	return repository.TaskSet{}, errors.New("not implemented")
-}
-
-func newTodoReadyService(t *testing.T, st Store) (*Service, *fakeHub) {
-	t.Helper()
-	presenceTimes(t, 0, 0)
-	ownerTurnTimes(t, 0, 0)
-	s, f := newQuietServiceOn(t, st)
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{PublicURL: "https://persona.example"}, nil
-	})
-	return s, f
-}
-
-func sendsToConversation(f *fakeHub, sessionID string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, a := range f.sends {
-		if a["session_id"] == sessionID {
-			text, _ := a["text"].(string)
-			out = append(out, text)
-		}
-	}
-	return out
-}
-
-func createRequestAndPiece(t *testing.T, s *Service, origin, title, notes, partOf string, after []string) Todo {
-	t.Helper()
-	ctx := context.Background()
-	var plan db.TodoEdit
-	if partOf != "" {
-		plan.PartOf = &partOf
-	}
-	if len(after) > 0 {
-		a := append([]string(nil), after...)
-		plan.After = &a
-	}
-	var (
-		todo Todo
-		err  error
-	)
-	if origin != "" {
-		todo, err = s.createPieceTodo(ctx, origin, title, notes, plan)
-	} else {
-		todo, err = s.createPlainTodo(ctx, title, notes, plan)
-	}
-	if err != nil {
-		t.Fatalf("create todo %q: %v", title, err)
-	}
-	return todo
-}
 
 func TestTodoAfterReadySinglePrereqTodoCompleteRoutesToMainNotBackground(t *testing.T) {
 	st := &memStore{}

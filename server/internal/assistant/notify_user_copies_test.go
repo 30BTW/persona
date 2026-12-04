@@ -1,10 +1,11 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -13,20 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
-
-// runToolOn is runTool for conversation self on machine: the copies' marks and the mirrors are keyed by both.
-func runToolOn(s *Service, machine, self, name string, args any) (string, error) {
-	raw, _ := json.Marshal(args)
-	r := s.Tool(context.Background(), ToolCall{Name: name, Arguments: raw, MachineID: machine, SessionID: self})
-	var b strings.Builder
-	for _, c := range r.Content {
-		b.WriteString(c.Text)
-	}
-	if r.IsError {
-		return "", errors.New(b.String())
-	}
-	return b.String(), nil
-}
 
 // notifyCopyService is a scheduled task's conversation s1 with the Feishu bot's pushes on and two extension channels
 // with pushes on, and a hub that answers notify.request with res.

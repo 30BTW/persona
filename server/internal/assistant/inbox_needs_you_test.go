@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -44,26 +46,6 @@ func waitNeedsYou(t *testing.T, f *fakeHub, want int) []int {
 		return len(got) >= want
 	})
 	return got
-}
-
-// waitNeedsYouIdle waits for the one teller to finish, including a queued change.
-func waitNeedsYouIdle(t *testing.T, s *Service) {
-	t.Helper()
-	waitFor(t, "the inbox count teller to finish", func() bool {
-		s.inbox.needsYouMu.Lock()
-		defer s.inbox.needsYouMu.Unlock()
-		return !s.inbox.needsYou.telling
-	})
-}
-
-// setHub makes h s's hub; tests swap the hub with it, never with s.hub = h. Background callers (the "Needs you"
-// teller, broadcastEvent, publish) read s.hub through currentHub() under s.hubMu, and setHub swaps it under that
-// lock. It does not wait for the teller: in a synctest bubble a wait's sleep moves the clock, and the bubble's timers
-// would fire while the hub changes.
-func setHub(s *Service, h Hub) {
-	s.hubMu.Lock()
-	defer s.hubMu.Unlock()
-	s.hub = h
 }
 
 // The hub is told how many open items are in "Needs you" (the roster's inbox_needs_you): the items the apps list

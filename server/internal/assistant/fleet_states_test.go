@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -14,11 +16,6 @@ import (
 )
 
 // The finished push's decision and the unified states (fleet_push.go, fleet.go), moved from the hub's tests.
-
-// markStates is fillStateMarks with the machine's whole list.
-func (s *Service) markStates(machine string, list []proto.Session, now time.Time) {
-	s.fillStateMarks(machine, list, now, true)
-}
 
 func TestTurnTracker(t *testing.T) {
 	t0 := time.Date(2026, 10, 29, 10, 0, 0, 0, time.UTC)

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -10,18 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func decisionAgentReplyService(t *testing.T) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	presenceTimes(t, 0, 0)
-	ownerTurnTimes(t, 0, 0)
-	s, f, todo := newSupervisedService(t)
-	waitsForReview(t, s, f, todo.ID, "The agent needs a choice between two rollout options.")
-	if _, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
-		t.Fatal(err)
-	}
-	return s, f, todo
-}
 
 func TestUserSpokePausesPendingAgentDecision(t *testing.T) {
 	s, f, todo := decisionAgentReplyService(t)

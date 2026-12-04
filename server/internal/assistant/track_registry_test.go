@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -9,14 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 )
-
-// trackRegistryStore is a memStore with a registry (assistant_tracks) of its own.
-type trackRegistryStore struct {
-	*memStore
-	rows []db.Track
-}
-
-func (st *trackRegistryStore) Tracks(context.Context) ([]db.Track, error) { return st.rows, nil }
 
 // The registry and the policy (#13104): the main space turns nothing on, the health space everything, and a slug the
 // registry does not know is as strict as the health space.

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -7,13 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
-
-func taskNotification(sender string) *InboxConnector {
-	return &InboxConnector{Thread: "larkcli:chat:example", Tags: []connector.Tag{{Key: "sender", Value: sender}}}
-}
 
 func TestInboxTaskBulkNotificationsSkipBothRouters(t *testing.T) {
 	for _, title := range []string{"Build result", "Daily menu"} {

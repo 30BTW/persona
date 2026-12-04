@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -24,37 +26,6 @@ func TestTaskReviewDismissalErrorsLocalized(t *testing.T) {
 			}
 		}
 	}
-}
-
-func dismissalEnv(t *testing.T, st *memStore, at time.Time, ask bool) *todoEnv {
-	t.Helper()
-	e := newTodoEnv(t, st)
-	e.s.todos.loaded = true
-	e.s.todos.todos = map[string]*Todo{"task": {ID: "task", Title: "Example task", Supervision: &Supervision{
-		State: reviewNeedsUser, Reviews: []TaskReview{{At: at, Verdict: reviewNeedsUser, Note: "Original explanation"}},
-	}}}
-	if ask {
-		e.s.accept.loaded = true
-		e.s.accept.asks = map[string]*acceptAsk{"task": {AskedAt: at.Add(time.Second), Conclusion: true, Outcome: outcomeDecide,
-			Reason: "Which option?", Recommend: "Option A", Options: []DecisionOption{{Label: "Option A"}, {Label: "Option B"}},
-			Deadline: at.Add(-time.Minute), Reversible: true}}
-	}
-	return e
-}
-
-func dismissalBody(at time.Time, receipt string) string {
-	b, _ := json.Marshal(map[string]string{"review_at": at.Format(time.RFC3339Nano), "dismissal_id": receipt})
-	return string(b)
-}
-
-func dismissReview(t *testing.T, e *todoEnv, at time.Time) decisionReview {
-	t.Helper()
-	w := e.must("POST", "/api/v1/todos/task/decision-dismiss", dismissalBody(at, ""))
-	var state decisionReview
-	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil || state.DismissalID == "" || !state.ReviewAt.Equal(at) {
-		t.Fatalf("dismissal receipt: %s (%v)", w.Body, err)
-	}
-	return state
 }
 
 func TestTaskReviewDismissalReceiptAndRestart(t *testing.T) {

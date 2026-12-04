@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -16,21 +18,6 @@ import (
 )
 
 // agents_switch (agents_switch.go, #6008): many agents to another launcher at once, each as its state allows.
-
-func batchSwitch(ft *fleetTest, args map[string]any) (string, error) {
-	raw, _ := json.Marshal(args)
-	return ft.s.runTool(context.Background(), "server", "conv1", "agents_switch", raw)
-}
-
-// agentRow is a running Claude Code agent s on mac, on launcher, in status.
-func agentRow(id, launcher, status string) proto.Session {
-	state := proto.StateIdle
-	if status == proto.StatusWorking {
-		state = proto.StateWorking
-	}
-	return proto.Session{SessionID: id, MachineID: "mac", Cwd: "/code/" + id, Agent: "claude", Launcher: launcher, Status: status,
-		State: state, UpdatedAt: time.Now()}
-}
 
 // callsFor are the node calls about session id, by method.
 func callsFor(f *fakeHub, id string) []string {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -6,41 +8,11 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// listCountingDevs counts the copies of a machine's whole list (Sessions): a reader of one row makes none.
-type listCountingDevs struct {
-	*fleetDevs
-	n atomic.Int64
-}
-
-func (d *listCountingDevs) Sessions(id string) ([]proto.Session, bool) {
-	d.n.Add(1)
-	return d.fleetDevs.Sessions(id)
-}
-
-func (d *listCountingDevs) lists() int { return int(d.n.Load()) }
-
-// settle waits until no background pass has copied a machine's whole list for a quiet window (longer than liveLoop's
-// 100 ms coalescing): a pass the fixture started counts too, so the count after it belongs to the call under test
-// alone, not to whenever the background work happened to land.
-func (d *listCountingDevs) settle() {
-	poll := time.NewTicker(200 * time.Millisecond)
-	defer poll.Stop()
-	for {
-		n := d.lists()
-		<-poll.C
-		if d.lists() == n {
-			return
-		}
-	}
-}
 
 // countLists has s count the whole lists its readers copy. Called before anything starts a goroutine on s.
 func countLists(s *Service) *listCountingDevs {

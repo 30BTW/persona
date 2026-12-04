@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -419,13 +421,6 @@ func TestLinkAttentionNotifiesACardOnceAnnounced(t *testing.T) {
 	from := len(af.d.handedAttention())
 	close(af.gate)
 	af.notifiedBy(t, from)
-}
-
-// startAttention runs s's liveLoop until the test ends: its devices keep every summary it hands over.
-func startAttention(t *testing.T, s *Service) {
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go s.liveLoop(ctx)
 }
 
 // lookAt has s's liveLoop look twice and returns how the second summary handed to d lists session sid (false: not

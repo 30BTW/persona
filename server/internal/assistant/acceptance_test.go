@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -13,64 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-const deployedReply = "已合入 https://github.com/o/r/pull/9 并已部署到 n37。打开 https://hub.example.com/settings?tab=feishu 能看到新开关"
-
-// These acceptance fixtures start with a recorded task PR. The deploy checker tests exercise the node proof separately.
-func turnWithRecordedDeployment(t *testing.T, s *Service, f *fakeHub) {
-	t.Helper()
-	if todo, ok := s.openTodoOfAgent("box", "s1"); ok && todo.PRURL == "" {
-		s.setTaskStage(t.Context(), todo.ID, "", "https://github.com/o/r/pull/9")
-	}
-	agentTurn(s, f, proto.StatusDone, deployedReply, 0)
-}
-
-// acceptService is reportService with the small model answering the "Please verify" lines, the cards' updates and notes kept.
-func acceptService(t *testing.T, stores ...Store) (*Service, *fakeHub, func() []string) {
-	t.Helper()
-	s, f, posts := reportService(t, true, stores...)
-	s.ownerVerifiesAll = true // these tests cover the owner's "Please verify" (a big feature's; ownerVerifies)
-	f.judge = `{"changed":"飞书机器人多了任务进展开关","link":"https://hub.example.com/settings?tab=feishu","how":"打开设置 › 飞书机器人，应看到「任务进展发到飞书」"}`
-	f.answerApp(AppFeishu, FeishuUpdateCard, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	return s, f, posts
-}
-
-// askOf is task id's "Please verify" ask as it is now (nil: none), read under the lock the hub's goroutines write it under.
-func askOf(s *Service, id string) *acceptAsk {
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	a, ok := s.accept.asks[id]
-	if !ok {
-		return nil
-	}
-	cp := *a
-	return &cp
-}
-
-func acceptCardOf(posts []string) string {
-	for _, p := range posts {
-		if strings.Contains(p, "请验收") {
-			return p
-		}
-	}
-	return ""
-}
-
-func countAcceptCards(posts []string) (n int) {
-	for _, p := range posts {
-		if strings.Contains(p, "请验收") {
-			n++
-		}
-	}
-	return n
-}
-
-// waitAcceptCard waits for the final ask (MessageID stored only after botPost), so ask reads do not race it under -race.
-func waitAcceptCard(t *testing.T, s *Service, id string, posts func() []string) {
-	t.Helper()
-	waitFor(t, "the 请验收 card", func() bool { a := askOf(s, id); return a != nil && a.MessageID != "" && acceptCardOf(posts()) != "" })
-}
 
 // A turn that says the work is deployed gets a "Please verify" card: what changed, a link straight to the page (one from the
 // reply, never made up), how to check, and "Pass". "Pass" marks the task verified.

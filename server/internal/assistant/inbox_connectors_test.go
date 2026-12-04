@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -11,41 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extwire"
 )
-
-// inboxConnector is a connector with an inbox, on made-up data.
-type inboxConnector struct {
-	things  []connector.InboxThing
-	replies []string
-}
-
-func (*inboxConnector) ID() string   { return "example" }
-func (*inboxConnector) Name() string { return "Example" }
-func (*inboxConnector) Manifest() connector.Manifest {
-	return connector.Manifest{Capabilities: []connector.Capability{connector.CapInbox}, Kinds: []string{"review_requested"}}
-}
-func (c *inboxConnector) Collect(context.Context) ([]connector.InboxThing, error) {
-	return c.things, nil
-}
-func (c *inboxConnector) Reply(_ context.Context, r connector.InboxReply) error {
-	c.replies = append(c.replies, r.Thread+": "+r.Text)
-	return nil
-}
-
-func thing(last string, at time.Time) connector.InboxThing {
-	return connector.InboxThing{Thread: "example-org/example-repo#12", Kind: "review_requested", Label: "请你 review",
-		Title: "Add the example", Sender: "bob", Preview: "请看一下", Context: "上下文", At: at, Last: last,
-		URL: "https://github.com/example-org/example-repo/pull/12", ReplyTo: "评论到 example-org/example-repo#12", CanReply: true, Tier: TierAction}
-}
-
-func openItems(h *inboxHub) []*InboxItem {
-	var out []*InboxItem
-	for _, it := range h.inbox.items {
-		if it.open() {
-			out = append(out, it)
-		}
-	}
-	return out
-}
 
 // One open item per thread gathers its moves; done, a later move starts a new item, the same one does not; a thing
 // that is over closes the open item.

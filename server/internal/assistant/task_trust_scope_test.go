@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -100,14 +102,6 @@ func TestTrustCoversTreeSpellingsAndBreadth(t *testing.T) {
 			t.Errorf("win trustTreeDir(%q) = %v, want %v", dir, got, want)
 		}
 	}
-}
-
-func trustFixture(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.devices = []Device{{ID: "box", Name: "Box", Home: "/home/me", HomeReal: "/data/home/me", Online: true, Reachable: true},
-		{ID: "server", Name: "Server", Home: "/root", Online: true, Reachable: true}}
-	return newServiceOn(t, f, &memStore{}), f
 }
 
 // The plan card's "Start these directly" on a task in a folder lets the next writable tasks in that folder's subfolders

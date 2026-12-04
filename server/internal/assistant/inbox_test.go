@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -66,12 +68,6 @@ func TestInboxMailReplyTargetConflict(t *testing.T) {
 	if response.Code != http.StatusOK || len(h.in.mail.sent) != 2 {
 		t.Fatalf("legacy reply: %d %s", response.Code, response.Body)
 	}
-}
-
-func newInbox() *inboxBook {
-	b := &inboxBook{}
-	b.init()
-	return b
 }
 
 func TestInboxMailThreads(t *testing.T) {
@@ -234,12 +230,6 @@ func TestInboxKeptAcrossRestarts(t *testing.T) {
 		t.Fatalf("after the restart: %+v, mutes %+v", list, again.listedMutes())
 	}
 }
-
-var errMuteStoreDown = &storeDown{}
-
-type storeDown struct{}
-
-func (*storeDown) Error() string { return "the database is down" }
 
 // A source's data deleted (inbox.forget): its items go, from memory and the database; the others stay. A source read
 // with nothing (switched off for the inbox) keeps what it had.

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -9,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func batchDecisionsRequest(s *Service, role, body string) *httptest.ResponseRecorder {
@@ -75,53 +75,6 @@ func newBatchDecisionEnv(t *testing.T, n int) (*Service, *fakeHub, []Todo) {
 		t.Fatalf("got %d linked todos, want %d", len(todos), n)
 	}
 	return s, f, todos
-}
-
-func setAllBatchSessions(f *fakeHub, todos []Todo, activeSession, status, text string) {
-	sessions := make([]proto.Session, 0, len(todos))
-	for _, td := range todos {
-		if len(td.Agents) == 0 {
-			continue
-		}
-		ag := td.Agents[0]
-		sStatus, sState, lastText := proto.StatusIdle, proto.StateUnread, ""
-		if ag.SessionID == activeSession {
-			sStatus, lastText = status, text
-			if status == proto.StatusWorking {
-				sState = proto.StateWorking
-			}
-		}
-		sessions = append(sessions, proto.Session{
-			SessionID: ag.SessionID,
-			MachineID: ag.MachineID,
-			Cwd:       ag.Cwd,
-			Agent:     "claude",
-			Status:    sStatus,
-			State:     sState,
-			LastText:  lastText,
-			UpdatedAt: time.Now(),
-		})
-	}
-	f.setSessions("box", sessions...)
-}
-
-func raiseDecision(t *testing.T, s *Service, f *fakeHub, todo Todo, allTodos []Todo, decision map[string]any) {
-	t.Helper()
-	ctx := context.Background()
-	sid := todo.Agents[0].SessionID
-	f.judge = `{"verdict":"done","reason":"Ready for a decision."}`
-	setAllBatchSessions(f, allTodos, sid, proto.StatusWorking, "")
-	s.taskWorking(ctx, "box", sid, startRow{})
-	setAllBatchSessions(f, allTodos, sid, proto.StatusDone, "Ready for a decision.")
-	s.taskTurnEnded(ctx, "box", sid)
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
-	if _, err := reviewErr(s, todo.ID, decision); err != nil {
-		t.Fatalf("reviewErr(%s): %v", todo.ID, err)
-	}
-	a, err := s.askRound(context.Background(), todo.ID, "")
-	if err != nil || a == nil {
-		t.Fatalf("expected pending decision on %s, got ask=%v err=%v", todo.ID, a, err)
-	}
 }
 
 func releaseDecision() map[string]any {

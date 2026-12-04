@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -5,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -54,16 +55,6 @@ func newQuietTasks(t *testing.T, e *todoEnv) quietTasks {
 	e.s.superviseTodo(ctx, q.led.ID, "conv_lead", nil, 0)
 	q.own = e.create("Water the plants")
 	return q
-}
-
-// extensionDo is a request of an extension's token, the hub naming the extension.
-func extensionDo(e *todoEnv, method, path, body string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	r.Header.Set(RoleHeader, roleExtension)
-	r.Header.Set(ExtensionHeader, "example-mover")
-	w := httptest.NewRecorder()
-	e.s.ServeHTTP(w, r)
-	return w
 }
 
 // extensionSees says which of ids GET /api/v1/todos answers an extension's token.
@@ -244,33 +235,6 @@ func TestQuietConversationsEventsAreTold(t *testing.T) {
 		e.clock.advance(todoRetryMost)
 		told("nothing more", e.told())
 	})
-}
-
-// outcomeTimers holds the judgements again of s's held outcome lines (holdOutcomeLine) for the test to run.
-type outcomeTimers struct {
-	mu  sync.Mutex
-	due []func()
-}
-
-func fakeOutcomeTimers(s *Service) *outcomeTimers {
-	c := &outcomeTimers{}
-	h := &s.outcomeLines
-	h.mu.Lock()
-	h.after = func(_ time.Duration, f func()) { c.mu.Lock(); c.due = append(c.due, f); c.mu.Unlock() }
-	h.mu.Unlock()
-	return c
-}
-
-// fire runs the judgements due now; it says how many there were.
-func (c *outcomeTimers) fire() int {
-	c.mu.Lock()
-	due := c.due
-	c.due = nil
-	c.mu.Unlock()
-	for _, f := range due {
-		f()
-	}
-	return len(due)
 }
 
 // A closed task's outcome line waits while its to-do's verdict cannot be told (the conversation that handed it out

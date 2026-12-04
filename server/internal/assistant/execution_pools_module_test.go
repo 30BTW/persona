@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -21,11 +23,6 @@ func needsPoolsModule(t testing.TB) {
 	if !execpoolhost.InBuild(moduleswitch.Set{}) {
 		t.Skip("the execution-pools module is not in this build")
 	}
-}
-
-// withOptIn is the switched-off list ReadModuleSwitch returns for disabled on a switch that enables nothing.
-func withOptIn(disabled ...string) []string {
-	return append(slices.Clone(disabled), modapi.OptInModules()...)
 }
 
 // The execution pools module is opt-in: a new hub runs without it, the enabled list turns it on, and a disabled

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -996,5 +998,11 @@ func TestConversationTopicsDeterministicLimitBackoff(t *testing.T) {
 	}
 	if d2 := s.conversationTopicsRecordError(key, "sig-err", 0, false); d2 != 2*conversationTopicErrorBackoffBase {
 		t.Fatalf("second standard error delay = %s, want %s", d2, 2*conversationTopicErrorBackoffBase)
+	}
+}
+
+func TestConversationTopicsInvalidationIsConversationContent(t *testing.T) {
+	if !conversationContentEvent(string(assistantwire.ConversationTopicsChanged)) {
+		t.Fatal("a deleted conversation could replay its review invalidation")
 	}
 }

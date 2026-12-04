@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -14,10 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// #10527: an external-event park may name the worker's existing pending owner prompt by its interaction id.
-// The tests read the JSON contract rather than production struct fields so they compile against the pre-fix hub.
-const parkOwnerInteractionID = "ix_read_only_permission"
 
 // parkOwnerStore keeps the two existing stores this acceptance path uses: the supervision ledger and interaction history.
 // It is test infrastructure only; task_review, projection and resolution still run through the Service.
@@ -84,20 +82,6 @@ func parkExternalInteractionArgs(kind, interactionID string) map[string]any {
 	a := parkEvidenceArgs(kind)
 	a["evidence"].(map[string]any)["interaction_id"] = interactionID
 	return a
-}
-
-func parkOwnerPrompt() proto.Interaction {
-	now := time.Now().UTC()
-	deadline := now.Add(6 * time.Hour)
-	return proto.Interaction{
-		ID: parkOwnerInteractionID, MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion,
-		ToolName: "AskUserQuestion", CreatedAt: now.Add(-5 * time.Minute), ExpiresAt: now.Add(2 * time.Hour),
-		Questions: []proto.Question{{
-			Question: "Allow read-only access to the connector?",
-			Options:  []proto.QuestionOption{{Label: "Allow read-only"}, {Label: "Later", Action: proto.QuestionOptionDefer}},
-		}},
-		Delegate: &proto.Delegate{What: "Read-only connector preflight", Deadline: &deadline},
-	}
 }
 
 func releaseParkWorker(t *testing.T, s *Service, id string) {

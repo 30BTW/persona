@@ -1,14 +1,14 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -58,18 +58,6 @@ func TestExactDecisionOption(t *testing.T) {
 				t.Fatalf("ambiguous answer %q chose %q", tc.text, got)
 			}
 		})
-	}
-}
-
-func agentChoiceMessage(t *testing.T, s *Service, r SessionRef, text string) {
-	t.Helper()
-	raw, err := json.Marshal(assistantwire.UserSpokeParams{SessionRef: r, Text: text})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := &BusHub{svc: s}
-	if err := b.event(context.Background(), busEvent{name: assistantwire.EventUserSpoke, params: raw}); err != nil {
-		t.Fatal(err)
 	}
 }
 

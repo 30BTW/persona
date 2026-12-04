@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -8,97 +10,11 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
-
-// trackKindMemStore is a trackRegistryStore that also keeps the user's kinds and takes registry writes.
-type trackKindMemStore struct {
-	*trackRegistryStore
-	kmu   sync.Mutex
-	kinds []db.TrackKind
-}
-
-func (st *trackKindMemStore) TrackKinds(context.Context) ([]db.TrackKind, error) {
-	st.kmu.Lock()
-	defer st.kmu.Unlock()
-	return slices.Clone(st.kinds), nil
-}
-
-func (st *trackKindMemStore) InsertTrack(_ context.Context, t db.Track) error {
-	st.kmu.Lock()
-	defer st.kmu.Unlock()
-	for _, r := range st.rows {
-		if r.Slug == t.Slug {
-			return db.ErrTrackExists
-		}
-	}
-	t.Revision = 1
-	st.rows = append(st.rows, t)
-	return nil
-}
-
-func (st *trackKindMemStore) UpdateTrack(_ context.Context, t db.Track, revision int64) (int64, error) {
-	st.kmu.Lock()
-	defer st.kmu.Unlock()
-	for i, r := range st.rows {
-		if r.Slug != t.Slug {
-			continue
-		}
-		if r.Revision != revision {
-			return 0, db.ErrTrackRevision
-		}
-		r.Title, r.Icon, r.Description, r.DefaultCategories, r.Template = t.Title, t.Icon, t.Description, t.DefaultCategories, t.Template
-		r.ConfigOverride, r.ArchivedAt, r.Revision = t.ConfigOverride, t.ArchivedAt, r.Revision+1
-		st.rows[i] = r
-		return r.Revision, nil
-	}
-	return 0, db.ErrTrackNotFound
-}
-
-func (st *trackKindMemStore) InsertTrackKind(_ context.Context, k db.TrackKind) error {
-	st.kmu.Lock()
-	defer st.kmu.Unlock()
-	for _, r := range st.kinds {
-		if r.Slug == k.Slug {
-			return db.ErrTrackExists
-		}
-	}
-	k.Revision = 1
-	st.kinds = append(st.kinds, k)
-	return nil
-}
-
-func (st *trackKindMemStore) UpdateTrackKind(_ context.Context, k db.TrackKind, revision int64) (int64, error) {
-	st.kmu.Lock()
-	defer st.kmu.Unlock()
-	for i, r := range st.kinds {
-		if r.Slug != k.Slug {
-			continue
-		}
-		if r.Revision != revision {
-			return 0, db.ErrTrackRevision
-		}
-		r.Title, r.Config, r.Revision = k.Title, k.Config, r.Revision+1
-		st.kinds[i] = r
-		return r.Revision, nil
-	}
-	return 0, db.ErrTrackNotFound
-}
-
-// validKind is a valid kind config to change field by field.
-func validKind() assistantwire.TrackKindConfig {
-	return assistantwire.TrackKindConfig{
-		Schema: assistantwire.TrackKindSchema, Template: trackTemplateSpace, UserInstructions: "space_md", Context: "track",
-		DefaultCategories: []string{}, TagFocus: []string{}, Rhythms: []assistantwire.TrackRhythm{},
-		Attention:   assistantwire.TrackAttention{PushCap: assistantwire.LevelP0, DeepDefault: "quick", EnterMode: "none"},
-		Supervision: "none", Usage: []assistantwire.TrackUsageRule{}, Assembly: "track", CaptureTarget: true,
-		Channels: []string{"topics", "single"}, Sidebar: assistantwire.TrackSidebar{Group: "spaces"},
-	}
-}
 
 // Kind configs (#13472): the built-in ones are valid; every field takes only its options; a newer schema is not
 // enabled; a field this manager does not know is refused.

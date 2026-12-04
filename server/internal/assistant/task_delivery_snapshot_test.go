@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -272,14 +274,6 @@ func TestSnapshotOrdinarySeenFinishedTurnWaitsToClose(t *testing.T) {
 			t.Fatalf("%s control = %+v, want awaiting review", todo.Title, got[todo.ID])
 		}
 	}
-}
-
-func snapshotStatesForTest(s *Service, ctx context.Context) map[string]struct{ State, Health string } {
-	out := map[string]struct{ State, Health string }{}
-	for _, task := range s.snapshotTasks(ctx, "https://hub.example.com") {
-		out[task.ID] = struct{ State, Health string }{task.State, task.Health}
-	}
-	return out
 }
 
 func TestSnapshotOpenPRParkedAndConcernStates(t *testing.T) {

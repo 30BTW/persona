@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -13,20 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func branchQuestion() proto.Interaction {
-	return proto.Interaction{ID: "ix_1", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion,
-		Questions: []proto.Question{{Question: "用哪个分支？", Options: []proto.QuestionOption{
-			{Label: "feat/x", Description: "推荐：任务就在这上面"}, {Label: "main"}}}},
-		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(30 * time.Minute).UTC()}
-}
-
-func mergeQuestion() proto.Interaction {
-	return proto.Interaction{ID: "ix_2", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion,
-		Questions: []proto.Question{{Question: "CI 过了，现在合并 PR 吗？", Options: []proto.QuestionOption{
-			{Label: "合并"}, {Label: "先不合并"}}}},
-		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(30 * time.Minute).UTC()}
-}
 
 func delegateOutOf(t *testing.T, s string) delegateOut {
 	t.Helper()

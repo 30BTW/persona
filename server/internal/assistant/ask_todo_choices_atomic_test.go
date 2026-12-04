@@ -1,45 +1,18 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// Reject real database writes, not an adapter method: acceptance must also survive failures inside its transaction.
-func rejectExpiredAnswerWrite(t *testing.T, database *db.DB, table, condition string) func() {
-	t.Helper()
-	exec := func(sql string) {
-		t.Helper()
-		if err := database.Transaction(context.Background(), func(tx pgx.Tx) error {
-			_, err := tx.Exec(context.Background(), sql)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec(fmt.Sprintf(`CREATE FUNCTION test_reject_expired_answer() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN
-			IF %s THEN RAISE EXCEPTION 'synthetic expired answer write failure'; END IF;
-			RETURN NEW;
-		END $$;
-		CREATE TRIGGER test_reject_expired_answer BEFORE INSERT OR UPDATE ON %s
-			FOR EACH ROW EXECUTE FUNCTION test_reject_expired_answer()`, condition, table))
-	remove := func() {
-		exec("DROP TRIGGER IF EXISTS test_reject_expired_answer ON " + table +
-			"; DROP FUNCTION IF EXISTS test_reject_expired_answer()")
-	}
-	t.Cleanup(remove)
-	return remove
-}
 
 func TestExpiredQuestionCompleteAnswerCommitsOrRemainsRetryableWithoutSending(t *testing.T) {
 	for _, failure := range []struct {

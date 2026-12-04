@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -14,32 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-func scratchTaskService(t *testing.T) (*Service, *fakeHub, *[]nodeproto.ScratchWorkspaceRequest) {
-	t.Helper()
-	s, f := workspaceTaskService(t)
-	f.devices = []Device{{ID: "box", Name: "Box", Home: "/home/me", DataDir: "/home/me/.persona", Online: true, Reachable: true, ScratchWorkspace: true}}
-	var calls []nodeproto.ScratchWorkspaceRequest
-	created := map[string]bool{}
-	f.nodes[nodeproto.MethodWorkspaceScratchPrepare] = func(_ string, raw json.RawMessage) (any, error) {
-		var req nodeproto.ScratchWorkspaceRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return nil, err
-		}
-		calls = append(calls, req)
-		todoID := string(req.TodoID)
-		path := "/home/me/.persona/scratch/" + todoID
-		if req.DryRun {
-			return nodeproto.ScratchWorkspaceResult{Path: path, Reused: created[todoID]}, nil
-		}
-		if created[todoID] {
-			return nodeproto.ScratchWorkspaceResult{Path: path, Reused: true}, nil
-		}
-		created[todoID] = true
-		return nodeproto.ScratchWorkspaceResult{Path: path, Created: true}, nil
-	}
-	return s, f, &calls
-}
 
 func TestTaskWorkspaceScratchJSONRoundTrip(t *testing.T) {
 	var ws TaskWorkspace

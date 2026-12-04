@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -10,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -574,11 +575,3 @@ func TestLogicalSweepAdvancesNothingWhenTheInputReadFails(t *testing.T) {
 		t.Fatalf("the closures were read %d time(s); want 1", closures)
 	}
 }
-
-// The manager's store is the database wrapped by repositorystore, and the sweeps find their stores on it by type
-// assertion: a method it lacked would switch them off without a word.
-var (
-	_ logicalSwitchStore       = (*repositorystore.Store)(nil)
-	_ logicalConversationStore = (*repositorystore.Store)(nil)
-	_ conversationHistoryStore = (*repositorystore.Store)(nil)
-)

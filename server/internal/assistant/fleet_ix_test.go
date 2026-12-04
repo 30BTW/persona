@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -391,11 +393,6 @@ func TestWorkCardBypassesUnroutedInternalAgentHold(t *testing.T) {
 }
 
 // ---- resumable cards ----
-
-func resumable(id string) proto.Interaction {
-	return proto.Interaction{ID: id, MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, OutwardWrite: true,
-		ExpiresAt: time.Now().Add(time.Hour), Resumable: true}
-}
 
 type overlappingAdmissionStore struct {
 	*fleetMem
@@ -934,42 +931,6 @@ func TestFinishPreparedCannotFinishReplacement(t *testing.T) {
 	}
 }
 
-// restoreMem is the interactions table as the next manager reads it: the resumable ones still pending, the others
-// cancelled (db ExpireStaleInteractions).
-type restoreMem struct{ *fleetMem }
-
-func (r *restoreMem) ExpireStaleInteractions(context.Context) ([]proto.Interaction, []proto.Interaction, error) {
-	r.fmu.Lock()
-	defer r.fmu.Unlock()
-	var out []proto.Interaction
-	var cancelled []proto.Interaction
-	for _, rec := range r.recs {
-		switch id := rec.Interaction.ID; {
-		case r.status[id] != "pending":
-		case rec.Interaction.Resumable:
-			out = append(out, rec.Interaction)
-		default:
-			r.status[id] = "cancelled"
-			cancelled = append(cancelled, rec.Interaction)
-		}
-	}
-	return out, cancelled, nil
-}
-
-// ResumableInteractions is the read-only startup retry: unlike
-// ExpireStaleInteractions it never cancels cards created by the current process.
-func (r *restoreMem) ResumableInteractions(context.Context) ([]proto.Interaction, error) {
-	r.fmu.Lock()
-	defer r.fmu.Unlock()
-	var out []proto.Interaction
-	for _, rec := range r.recs {
-		if r.status[rec.Interaction.ID] == "pending" && rec.Interaction.Resumable && rec.Interaction.ExpiresAt.After(time.Now()) {
-			out = append(out, rec.Interaction)
-		}
-	}
-	return out, nil
-}
-
 // The assistant's question that a hub switch took its manager away from (#4568): the next manager cancels it, as no
 // tool call waits on it any more, and tells the hub it is over, so an app that resumed its event stream across the
 // switch drops the card instead of showing it next to the question the assistant asks again.
@@ -1052,32 +1013,6 @@ func TestNodeRequestResumes(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the hook that came back never got the answer")
 	}
-}
-
-// slowEndMem holds the first interaction outcome write until release is closed, so a test can act inside it.
-type slowEndMem struct {
-	*fleetMem
-	entered, release chan struct{}
-	once             sync.Once
-	mu               sync.Mutex
-	ends             []string // the statuses written, in order
-}
-
-func (m *slowEndMem) FinishInteraction(ctx context.Context, id, status string, res *proto.Resolution) error {
-	m.mu.Lock()
-	m.ends = append(m.ends, status)
-	m.mu.Unlock()
-	m.once.Do(func() {
-		close(m.entered)
-		<-m.release
-	})
-	return m.fleetMem.FinishInteraction(ctx, id, status, res)
-}
-
-func (m *slowEndMem) written() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.ends)
 }
 
 // slowEndTest is a fleet test whose first outcome write waits for st.release, and a resumable card id whose hook
@@ -1232,13 +1167,6 @@ func newHookedFleet(t *testing.T) (*fleetTest, *hookedHub) {
 	d.add("mac", "Mac")
 	s := New(Options{Hub: h, Logf: testLogf(t), Devices: d})
 	return &fleetTest{t: t, s: s, d: d, f: h.fakeHub}, h
-}
-
-// hold registers card ix as pending, not told yet (as a card the assistant or a supervisor holds).
-func (ft *fleetTest) hold(ix proto.Interaction) {
-	ft.s.fleet.mu.Lock()
-	ft.s.ixMapLocked()[ix.ID] = &pending{ix: ix, done: make(chan proto.Resolution, 1)}
-	ft.s.fleet.mu.Unlock()
 }
 
 // cancelBeforeTold has the node withdraw card id (interaction.cancel) right before the hub is told it: the cancel lands

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -470,27 +472,6 @@ func TestDropMixedDigestKeepsNewerDurableSignal(t *testing.T) {
 	}
 }
 
-// relayWriteWatch records each durable relay state so a test can stop at any write and check that the review survives.
-type relayWriteWatch struct {
-	Store
-	writes []relayState
-}
-
-func (s *relayWriteWatch) PutSetting(ctx context.Context, key string, v any) error {
-	if key == relayKey {
-		raw, err := json.Marshal(v)
-		if err != nil {
-			return err
-		}
-		var state relayState
-		if err := json.Unmarshal(raw, &state); err != nil {
-			return err
-		}
-		s.writes = append(s.writes, state)
-	}
-	return s.Store.PutSetting(ctx, key, v)
-}
-
 func relayHasSignal(state relayState, g superviseSignal) bool {
 	for _, queue := range state.Queue {
 		for _, msg := range queue {
@@ -596,21 +577,6 @@ func (h *blockedAssistantDrain) count(session string) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.texts[session])
-}
-
-// setSuperviseTimingsForTest waits out an in-flight digest and stops its timer before changing timings. Every
-// production read is under at least one of these locks; the tests must not write the configuration concurrently.
-func setSuperviseTimingsForTest(s *Service, timings superviseTimings) {
-	b := &s.supervise
-	b.dedupMu.Lock()
-	defer b.dedupMu.Unlock()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.timer != nil {
-		b.timer.Stop()
-	}
-	b.timer, b.timerAt = nil, time.Time{}
-	s.superviseTimes = timings
 }
 
 // A restart drops supervise.queued while the persisted relay queue survives. Even when the old side has already started
@@ -771,15 +737,4 @@ func TestManualLeaderCanAcceptAssignedAgentTask(t *testing.T) {
 	if todoNow(s, todo.ID).DoneAt == nil {
 		t.Fatal("the manual leader's acceptance did not close its task")
 	}
-}
-
-// endNotices are the task-end notices sent into conversation id.
-func endNotices(f *fakeHub, id string) []string {
-	var out []string
-	for _, n := range f.noticesTo(id) {
-		if strings.Contains(n, "这段对话派出去的任务") {
-			out = append(out, n)
-		}
-	}
-	return out
 }

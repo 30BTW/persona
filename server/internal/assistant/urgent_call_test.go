@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -5,7 +7,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -14,154 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// callStore is the fleet store with urgent calls kept in memory, versioned as db.UpdateUrgentCall does.
-type callStore struct {
-	*fleetMem
-	cmu   sync.Mutex
-	calls map[string]db.UrgentCall
-}
-
-func (m *callStore) InsertUrgentCall(_ context.Context, c db.UrgentCall) error {
-	m.cmu.Lock()
-	defer m.cmu.Unlock()
-	m.calls[c.ID] = c
-	return nil
-}
-
-func (m *callStore) UrgentCall(_ context.Context, id string) (db.UrgentCall, bool, error) {
-	m.cmu.Lock()
-	defer m.cmu.Unlock()
-	c, ok := m.calls[id]
-	return c, ok, nil
-}
-
-func (m *callStore) UrgentCallsSince(_ context.Context, since time.Time) ([]db.UrgentCall, error) {
-	m.cmu.Lock()
-	defer m.cmu.Unlock()
-	var out []db.UrgentCall
-	for _, c := range m.calls {
-		if !c.CreatedAt.Before(since) {
-			out = append(out, c)
-		}
-	}
-	slices.SortFunc(out, func(a, b db.UrgentCall) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	return out, nil
-}
-
-func (m *callStore) UrgentCallsDue(_ context.Context, now time.Time) ([]db.UrgentCall, time.Time, error) {
-	m.cmu.Lock()
-	defer m.cmu.Unlock()
-	var due []db.UrgentCall
-	var next time.Time
-	for _, c := range m.calls {
-		switch {
-		case c.NextAt == nil:
-		case !c.NextAt.After(now):
-			due = append(due, c)
-		case next.IsZero() || c.NextAt.Before(next):
-			next = *c.NextAt
-		}
-	}
-	return due, next, nil
-}
-
-func (m *callStore) UpdateUrgentCall(_ context.Context, c db.UrgentCall) (bool, error) {
-	m.cmu.Lock()
-	defer m.cmu.Unlock()
-	cur, ok := m.calls[c.ID]
-	if !ok || cur.Version != c.Version {
-		return false, nil
-	}
-	c.Version++
-	m.calls[c.ID] = c
-	return true, nil
-}
-
-func (m *callStore) only(t *testing.T) db.UrgentCall {
-	t.Helper()
-	m.cmu.Lock()
-	defer m.cmu.Unlock()
-	if len(m.calls) != 1 {
-		t.Fatalf("%d calls, want 1", len(m.calls))
-	}
-	for _, c := range m.calls {
-		return c
-	}
-	return db.UrgentCall{}
-}
-
-// ringHub is the fake hub with call.ring: phones is how many take each ring.
-type ringHub struct {
-	*fakeHub
-	rmu    sync.Mutex
-	phones int
-	rings  []assistantwire.CallRing
-}
-
-func (h *ringHub) CallRing(_ context.Context, c assistantwire.CallRing) (assistantwire.CallRingResult, error) {
-	h.rmu.Lock()
-	defer h.rmu.Unlock()
-	h.rings = append(h.rings, c)
-	if h.phones == 0 {
-		return assistantwire.CallRingResult{Reason: assistantwire.CallNoPhone}, nil
-	}
-	return assistantwire.CallRingResult{Devices: h.phones}, nil
-}
-
-func (h *ringHub) ringCount() int {
-	h.rmu.Lock()
-	defer h.rmu.Unlock()
-	return len(h.rings)
-}
-
-type callTest struct {
-	*fleetTest
-	st  *callStore
-	hub *ringHub
-}
-
-// newCallTest is a manager with urgent calls on (when on) and one phone that takes calls.
-func newCallTest(t *testing.T, on bool, edit func(*urgentCallSettings)) *callTest {
-	t.Helper()
-	ft := newFleetTest(t)
-	st := &callStore{fleetMem: ft.st, calls: map[string]db.UrgentCall{}}
-	ft.s.setStore(func() Store { return st })
-	h := &ringHub{fakeHub: ft.f, phones: 1}
-	setHub(ft.s, h)
-	set := defaultUrgentCallSettings()
-	set.Enabled = on
-	if edit != nil {
-		edit(&set)
-	}
-	if err := st.PutSetting(context.Background(), urgentCallSettingsKey, set); err != nil {
-		t.Fatal(err)
-	}
-	return &callTest{fleetTest: ft, st: st, hub: h}
-}
-
-func (ct *callTest) call(args map[string]any) string {
-	ct.t.Helper()
-	b, _ := json.Marshal(args)
-	out, err := ct.s.toolUrgentCall(context.Background(), "mac", "conv", b)
-	if err != nil {
-		ct.t.Fatalf("urgent_call: %v", err)
-	}
-	return out
-}
-
-func (ct *callTest) pushTitles() []string {
-	ct.f.mu.Lock()
-	defer ct.f.mu.Unlock()
-	var out []string
-	for _, p := range ct.f.pushes {
-		out = append(out, p.Title)
-	}
-	return out
-}
-
-var moneyLoss = map[string]any{"title": "云账单扣费失控", "why": "rule", "rule": "money_loss",
-	"happening": "GPU 实例近 1 小时扣了 2300 元还在涨", "body": "要不要现在停掉这批实例？"}
 
 // TestUrgentCallOffPushesInstead: with urgent calls off nothing rings; the matter goes as a P0 push and the model hears why.
 func TestUrgentCallOffPushesInstead(t *testing.T) {
@@ -302,13 +155,6 @@ func TestUrgentCallNoPhone(t *testing.T) {
 	ct.hub.phones = 1
 	if out := ct.call(moneyLoss); !strings.Contains(out, "Ringing") {
 		t.Fatalf("a failed call is not the matter's call: %q", out)
-	}
-}
-
-func (ct *callTest) report(id, body string) {
-	ct.t.Helper()
-	if w := serve(ct.s, "POST", "/api/v1/assistant/calls/"+id+"/state", body); w.Code != 200 {
-		ct.t.Fatalf("report %s: %d %s", body, w.Code, w.Body)
 	}
 }
 

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -121,34 +123,6 @@ func restartCardlessClaimWithManualDigest(t *testing.T, store *cardlessClaimStor
 	}
 	s.restoreSupervisePending(t.Context())
 	return s, f
-}
-
-// cardlessRuns holds, for each manager runCardlessManager started, what cancels its run context.
-var cardlessRuns sync.Map
-
-// runCardlessManager gives s a run context that stopCardlessManager cancels, as a manager's Run has. A digest timer
-// reads the run context when it fires (sendDigest(s.runCtx())). Without one of its own, a timer that fired just
-// before the stop read context.Background, waited for digestMu, and digested after the stop. The store's failure
-// was cleared by then, so it spent the claim the next manager had to recover (#13631). Call it before the watch
-// whose failure the restart recovers.
-func runCardlessManager(t *testing.T, s *Service) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	s.running.Store(&ctx)
-	cardlessRuns.Store(s, cancel)
-	t.Cleanup(func() {
-		cardlessRuns.Delete(s)
-		cancel()
-	})
-}
-
-// A restart ends the old manager before the failed store recovers. Its retry timer must not race the new manager
-// and turn this process-crash fixture into two writers sharing one outbox.
-func stopCardlessManager(s *Service) {
-	if stop, ok := cardlessRuns.LoadAndDelete(s); ok {
-		stop.(context.CancelFunc)() // what a timer that already fired read
-	}
-	stopSupervisionTimers(s)
 }
 
 // drainMainRelays gives s the idle main conversation as the hub's next session list does (SessionsChanged drains the

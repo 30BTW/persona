@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 // What this manager's own readers of a machine's sessions cost (#3197): a turn end reads one session, the per-minute

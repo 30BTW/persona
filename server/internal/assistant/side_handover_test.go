@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -12,62 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// sideReviewFixture installs a pre-#5732 ledger: side1 handed out the task and still owns its pending review, with
-// the old supervision message already delivered there. New task_plan work is supervised by conv1; this fixture keeps
-// the legacy handover path testable without restoring that old routing. Both conversations are idle.
-func sideReviewFixture(t *testing.T) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	s, f := newQuietService(t)
-	f.judge = `{"verdict":"done","reason":"PR 已合并"}`
-	f.known["side1"] = true
-	listSide(f, proto.StatusIdle)
-	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app", "readonly": true,
-		"why": "这个仓库最近在 box 上", "done_when": []string{"PR 合并到 main"}, "expect_minutes": 30,
-	}}})
-	if _, err := s.toolTaskPlan(context.Background(), "side1", raw); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
-	return s, f, deliverPendingReview(t, s, f, onlyTodo(s), "side1")
-}
-
-// deliverPendingReview starts the fixture with a review already delivered to its supervisor.
-func deliverPendingReview(t *testing.T, s *Service, f *fakeHub, todo Todo, supervisor string) Todo {
-	t.Helper()
-	v, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
-		v.Supervisor, v.State = supervisor, reviewPending
-		return true
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.signal(superviseSignal{Todo: todo.ID, Kind: sigReview, Key: reviewKey(&v), To: supervisor})
-	waitFor(t, "the initial review notice", func() bool { return reviewsTold(f, supervisor, todo.ID) == 1 })
-	if v := todoNow(s, todo.ID).Supervision; v == nil || v.Supervisor != supervisor || v.State != reviewPending {
-		t.Fatalf("ledger = %+v, want %s waiting for review", v, supervisor)
-	}
-	return todoNow(s, todo.ID)
-}
-
-// listSide has the assistant's machine list the main conversation conv1, idle, and the side conversation side1 in
-// status.
-func listSide(f *fakeHub, status string) {
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
-		proto.Session{SessionID: "side1", MachineID: "server", Assistant: true, Status: status})
-}
-
-// reviewsTold counts the supervision messages sent into conversation conv that name task id.
-func reviewsTold(f *fakeHub, conv, id string) int {
-	n := 0
-	for _, text := range f.noticesTo(conv) {
-		if strings.Contains(text, "📋 督办") && strings.Contains(text, id) {
-			n++
-		}
-	}
-	return n
-}
 
 // A review a side conversation leaves waiting is handed to the main conversation's follow-up (#8043). Within the
 // bound, and while the side conversation is in a turn (it may be the review), the task stays its own. Past the bound
@@ -201,14 +147,6 @@ func TestReviewLeftWaitingByALeaderStaysWithIt(t *testing.T) {
 	if n := reviewsTold(f, "conv1", todo.ID); n != 0 {
 		t.Fatalf("main got %d supervision messages for the lead's review", n)
 	}
-}
-
-func flushSuperviseDigest(t testing.TB, ctx context.Context, s *Service) {
-	t.Helper()
-	setSuperviseTimingsForTest(s, superviseTimings{gather: 1, every: 1, urgent: 1})
-	s.sendDigest(ctx)
-	setSuperviseTimingsForTest(s, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
-	waitForTodoRelayDrain(t, s)
 }
 
 // reviewSignalsTold counts sigReview supervision notices sent to conv for task id, ignoring non-review wakes

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -12,31 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type taskHandoffTestHub struct {
-	*fakeHub
-	info      map[string]proto.NodeInfo
-	infoErr   error
-	infoWait  bool
-	infoCalls []string
-}
-
-func (h *taskHandoffTestHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == "node.info" {
-		h.mu.Lock()
-		h.infoCalls = append(h.infoCalls, p.Device)
-		h.mu.Unlock()
-		if h.infoWait {
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}
-		if h.infoErr != nil {
-			return nil, h.infoErr
-		}
-		return json.Marshal(h.info[p.Device])
-	}
-	return h.fakeHub.DeviceCall(ctx, p)
-}
 
 func taskHandoffTestFixture(t *testing.T, agent string) (*Service, *fakeHub, *taskHandoffTestHub) {
 	t.Helper()
@@ -69,20 +46,6 @@ func taskHandoffTestCall(t *testing.T, s *Service, f *fakeHub, tool string, args
 	waitFor(t, "the handed-off Agent", func() bool { return len(startsOf(f)) == 1 })
 	waitFor(t, "the dispatch to finish", func() bool { return s.taskStarting.Load() == 0 })
 	return startsOf(f)[0]["prompt"].(string)
-}
-
-func taskHandoffTestExecutable(t *testing.T, prompt string) string {
-	t.Helper()
-	for _, line := range strings.Split(prompt, "\n") {
-		if value, ok := strings.CutPrefix(line, "Executable (JSON string, decode as a path and quote for your terminal's shell): "); ok {
-			var path string
-			if err := json.Unmarshal([]byte(value), &path); err != nil {
-				t.Fatalf("invalid executable data %q: %v", value, err)
-			}
-			return path
-		}
-	}
-	return ""
 }
 
 func assertScopedHandoff(t *testing.T, prompt string) {
@@ -257,13 +220,6 @@ func taskHandoffTestFleet(s *Service, exe string) {
 	d.add("server", "Server")
 	d.add("box", "Box").executable = exe
 	s.devs = d
-}
-
-// nodeInfoAsked is the machines node.info was asked of, in order.
-func (h *taskHandoffTestHub) nodeInfoAsked() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return append([]string(nil), h.infoCalls...)
 }
 
 // A node.info that answers later than the hint may wait no longer drops the terminal entry (#14446). A node works

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -13,16 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// originErrorStore makes the origin book unreadable while every other assistant setting remains available.
-type originErrorStore struct{ Store }
-
-func (s originErrorStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == originsKey {
-		return false, fmt.Errorf("origin store unavailable")
-	}
-	return s.Store.Setting(ctx, key, out)
-}
 
 // policyExtensions is an extension registry whose read/write declarations and calls can be observed without any
 // connector running. Embedding keeps this test double small while ToolAccess and CallTool are the policy boundary.

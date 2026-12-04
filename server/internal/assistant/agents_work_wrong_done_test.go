@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -30,12 +32,6 @@ func storedEvents(st *workMemStore) []db.WorkEvent {
 	st.wmu.Lock()
 	defer st.wmu.Unlock()
 	return append([]db.WorkEvent(nil), st.events...)
-}
-
-func testEvents(s *Service) []db.WorkEvent {
-	s.work.mu.Lock()
-	defer s.work.mu.Unlock()
-	return append([]db.WorkEvent(nil), s.work.testEvents...)
 }
 
 // eventsOf are the details of events of kind, by to-do.

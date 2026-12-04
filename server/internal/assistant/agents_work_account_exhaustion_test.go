@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -5,21 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func autoContinueTextForTest(text string) string {
-	return prompts.MessageSourceText(text, &proto.MessageSource{Kind: "auto-continue"})
-}
-
-func requireAutoContinueSource(t *testing.T, params map[string]any) {
-	t.Helper()
-	source, _ := params["message_source"].(map[string]any)
-	if source["kind"] != "auto-continue" {
-		t.Fatalf("message_source = %v, want kind auto-continue", params["message_source"])
-	}
-}
 
 func TestAccountExhaustionDoesNotAutoContinueByDefault(t *testing.T) {
 	for _, errText := range []string{

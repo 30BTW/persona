@@ -1,26 +1,12 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 )
-
-// planArgsWithStep is planArgs(false) with the task's owner_step set to step.
-func planArgsWithStep(t *testing.T, step string) json.RawMessage {
-	t.Helper()
-	var in map[string]any
-	if err := json.Unmarshal(planArgs(false), &in); err != nil {
-		t.Fatal(err)
-	}
-	in["tasks"].([]any)[0].(map[string]any)["owner_step"] = step
-	raw, err := json.Marshal(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
-}
 
 // Decision rights: the main conversation is the supervisor of what it plans, so its writable plan starts at once
 // without the owner having asked for that very task (user_requested false): no card, no push.

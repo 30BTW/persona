@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -12,12 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// agentTasksOn turns assistant.agent_tasks on.
-func agentTasksOn(t *testing.T, s *Service) {
-	t.Helper()
-	setSettings(t, s, func(v *Settings) { v.AgentTasks = new(true) })
-}
 
 // appAgent is agent s1 on box as an app's New Agent leaves it after its turn: started by Persona (or not), stopped.
 func appAgent(f *fakeHub, byPersona bool, tools ...string) {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -19,76 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
-
-// selfCheckTestStore implements confirmationStore, northStarStore, modelUsageStore, and selfCheckSentAsUserArchiveStore
-// in memory for deterministic self-check unit tests without requiring Postgres.
-type selfCheckTestStore struct {
-	*memStore
-	confirmCounts  []db.ConfirmationCount
-	confirmErr     error
-	nsCards        []db.NorthStarCard
-	nsErr          error
-	modelUsage     map[string]db.ModelUsage
-	sentAsUser     []db.SentAsUser
-	cardSettingErr error
-}
-
-func (s *selfCheckTestStore) Setting(ctx context.Context, key string, dst any) (bool, error) {
-	if s.cardSettingErr != nil && (key == cardLedgerKey || key == cardLedgerToldKey) {
-		return false, s.cardSettingErr
-	}
-	return s.memStore.Setting(ctx, key, dst)
-}
-
-func (s *selfCheckTestStore) MarkConfirmationNotified(context.Context, string, time.Time, time.Time, string) error {
-	return nil
-}
-
-func (s *selfCheckTestStore) MarkConfirmationAutoAuthorized(context.Context, string, time.Time, time.Time, string, string) error {
-	return nil
-}
-
-func (s *selfCheckTestStore) ConfirmationCounts(context.Context, time.Time, time.Time) ([]db.ConfirmationCount, error) {
-	if s.confirmErr != nil {
-		return nil, s.confirmErr
-	}
-	return s.confirmCounts, nil
-}
-
-func (s *selfCheckTestStore) NorthStarCards(_ context.Context, since, until time.Time) ([]db.NorthStarCard, error) {
-	if s.nsErr != nil {
-		return nil, s.nsErr
-	}
-	// Mimic Postgres inclusive <= $2 filter on user_notified_at / auto_authorized_at so half-open tests verify the -1µs clamp.
-	var out []db.NorthStarCard
-	in := func(t *time.Time) bool { return t != nil && !t.Before(since) && !t.After(until) }
-	for _, c := range s.nsCards {
-		if in(c.UserNotifiedAt) || in(c.AutoAuthorizedAt) {
-			out = append(out, c)
-		}
-	}
-	return out, nil
-}
-
-func (s *selfCheckTestStore) WorkEventsBetween(context.Context, time.Time, time.Time, []string) ([]db.WorkEvent, error) {
-	return nil, nil
-}
-
-func (s *selfCheckTestStore) AddModelCall(context.Context, time.Time, db.ModelCall) error { return nil }
-
-func (s *selfCheckTestStore) ModelUsageByPurpose(context.Context, time.Time, int) (map[string]db.ModelUsage, error) {
-	return s.modelUsage, nil
-}
-
-func (s *selfCheckTestStore) SentAsUsersForArchive(_ context.Context, connector string, since, until time.Time) ([]db.SentAsUser, error) {
-	var out []db.SentAsUser
-	for _, row := range s.sentAsUser {
-		if (connector == "" || row.Connector == connector) && !row.At.Before(since) && row.At.Before(until) {
-			out = append(out, row)
-		}
-	}
-	return out, nil
-}
 
 // selfCheckConfirmOnlyStore implements confirmationStore only (no northStarStore) to test the fallback path.
 type selfCheckConfirmOnlyStore struct {

@@ -1,71 +1,18 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"path"
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// spaceMDNode is a fake node's SPACE.md of track qa-plain: what it holds, the calls it was made, and whether its
-// computer is away.
-type spaceMDNode struct {
-	content string
-	calls   []assistantwire.SpaceMDCall
-	offline bool
-}
-
-// spaceMDService is spaceTrackService with nodes that keep SPACE.md, a conversation in qa-plain (plain-00-0000), and
-// a node answering assistant.space_md the way node/assistant_space_md.go does, its digest the content's length.
-func spaceMDService(t *testing.T) (*Service, *fakeHub, *spaceMDNode) {
-	t.Helper()
-	s, f := spaceTrackService(t)
-	f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "plain-00-0000", Cwd: "/home/me/.persona/tracks/qa-plain",
-		Assistant: true, Space: "qa-plain", Title: "QA plain", LastText: "budget"})
-	// With devices the manager answers session.get from its own nodes' lists, never the fake hub's: the server's node
-	// lists the same conversations, so selfSpace finds plain-00-0000 in qa-plain.
-	fd := newFleetDevs()
-	fd.add("server", "server").home = "/home/me"
-	fd.setSessions("server", append([]proto.Session(nil), f.sessions["server"]...))
-	s.devs = spaceDevs{fleetDevs: fd}
-	n := &spaceMDNode{content: "# QA plain\n\n" + spaceStateBegin + "\n" + spaceStateEnd + "\n"}
-	digest := func(s string) string { return fmt.Sprint(len(s)) }
-	f.answerNode(assistantwire.DeviceAssistantSpaceMD, func(_ string, raw json.RawMessage) (any, error) {
-		var c assistantwire.SpaceMDCall
-		if err := json.Unmarshal(raw, &c); err != nil {
-			return nil, err
-		}
-		n.calls = append(n.calls, c)
-		if n.offline {
-			return nil, fmt.Errorf("server: %w", apierr.ErrOffline)
-		}
-		cur := assistantwire.SpaceMD{Content: n.content, Digest: digest(n.content)}
-		switch c.Op {
-		case assistantwire.SpaceMDPutHuman:
-			switch {
-			case c.BaseDigest != cur.Digest:
-				cur.Refused = assistantwire.SpaceMDStale
-			case !strings.Contains(c.Content, spaceStateBegin+"\n"+spaceStateEnd):
-				cur.Refused = assistantwire.SpaceMDManaged
-			default:
-				n.content = c.Content
-				cur = assistantwire.SpaceMD{Content: n.content, Digest: digest(n.content)}
-			}
-		case assistantwire.SpaceMDPutState:
-			cur.State = c.State
-		}
-		return cur, nil
-	})
-	return s, f, n
-}
 
 // The SPACE.md routes (#13472): reads for full-access clients, writes for the user only, each on the assistant's
 // machine in the track's own directory; a refusal of the node's is the route's status, and a write prepares the track

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -131,12 +133,4 @@ func TestAdmissionSettingCardSaysTheLinesThatChange(t *testing.T) {
 	if got := s.admissionSettings(context.Background()); len(got.Machines) != 0 || len(got.LauncherGroups) != 0 {
 		t.Fatalf("a refused card changed the setting: %+v", got)
 	}
-}
-
-func mustMarshal(v any) []byte {
-	b, err := json.Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	return b
 }

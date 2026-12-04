@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -17,12 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// secretary is an agent the main conversation did not hand out (a long-lived one the user opened), working on no todo.
-func secretary(f *fakeHub) {
-	f.setSessions("box", proto.Session{SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "秘书",
-		Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()})
-}
 
 // agent_send with task hands new work to an agent already running: the message goes as written, and the agent becomes
 // a supervised task of the main conversation (a todo with the instruction as its notes, the agent linked, done_when
@@ -68,22 +64,6 @@ func TestAgentSendTaskToAClosedAgentResumesIt(t *testing.T) {
 	if got := taskCardWake(s, "conv1", onlyTodo(s).ID); got != wakeResumed {
 		t.Fatalf("card wake %q", got)
 	}
-}
-
-// taskCardWake is the wake on task todoID's card in conversation conv ("" without one, or without a body).
-func taskCardWake(s *Service, conv, todoID string) string {
-	items, _, _ := s.feed(context.Background(), conv, time.Time{})
-	for _, it := range items {
-		if it.Kind != feedTask || it.Ref != todoID {
-			continue
-		}
-		var body taskCardBody
-		if len(it.Body) > 0 && json.Unmarshal(it.Body, &body) != nil {
-			return "unreadable"
-		}
-		return body.Wake
-	}
-	return ""
 }
 
 // A task handed without a title is named as task_plan's are (#3020): the instruction cleaned now, not its first 40
@@ -388,44 +368,6 @@ var replyTasks = []string{``, `null`, `{}`, `{"title":""}`, `{"title":"","done_w
 var handOffTasks = []string{`{"title":"Weekly numbers"}`, `{"done_when":["the sheet link is posted"]}`, `{"expect_minutes":30}`,
 	`"Weekly numbers"`, `""`, `[]`, `true`, `0`, `{"title":123}`, `{"done_when":"a PR"}`, `{"expect_minutes":"30"}`,
 	`{"titel":"Weekly numbers"}`, `{"title":"","done_when":[],"expect_minutes":0,"note":""}`}
-
-// sendArgs are agent_send's arguments to agent sid of box, with task as raw JSON ("": left out).
-func sendArgs(sid, text, task string) json.RawMessage {
-	b, _ := json.Marshal(map[string]string{"machine": "box", "session_id": sid, "text": text})
-	if task == "" {
-		return b
-	}
-	return json.RawMessage(strings.TrimSuffix(string(b), "}") + `,"task":` + task + `}`)
-}
-
-// boxAgent is an idle agent sid on box, its title its id.
-func boxAgent(sid string) proto.Session {
-	return proto.Session{SessionID: sid, MachineID: "box", Cwd: "/code/" + sid, Agent: "claude", Title: sid, Status: proto.StatusIdle,
-		State: proto.StateIdle, UpdatedAt: time.Now()}
-}
-
-// onBoxTask puts agent sid of box on a new todo of origin ("": the user's own), supervised by origin when doneWhen is
-// given, closed when closed.
-func onBoxTask(t *testing.T, s *Service, sid, origin string, closed bool, doneWhen ...string) Todo {
-	t.Helper()
-	ctx := t.Context()
-	todo, err := s.createTodo(ctx, "Task of "+sid, "notes of "+sid, origin, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(doneWhen) > 0 {
-		s.superviseTodo(ctx, todo.ID, origin, doneWhen, 30)
-	}
-	if err := s.linkTodoAgent(ctx, todo.ID, "box", sid, todo.Title, "/code/"+sid, "claude"); err != nil {
-		t.Fatal(err)
-	}
-	if closed {
-		if err := s.failTodo(ctx, todo.ID, "test"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return todo
-}
 
 // taskLedger is every todo as stored (the user's own included: todosOf leaves them out) and every item of these
 // conversations' feeds, for a before and after that a send must leave alone.

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -129,13 +131,6 @@ func TestDispatchGuardEnabledEmptyTargetsClears(t *testing.T) {
 		})
 	}
 }
-
-type guardLangWriter struct {
-	*httptest.ResponseRecorder
-	lang i18n.Lang
-}
-
-func (w guardLangWriter) Lang() i18n.Lang { return w.lang }
 
 func TestDispatchGuardValidationResponseLanguage(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -18,20 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-func agentHub(t *testing.T) *inboxHub {
-	h := newInboxHub(t)
-	if err := h.inboxReady(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	waitNeedsYouIdle(t, h.Service)
-	return h
-}
-
-func actionItem(id string, at time.Time) *InboxItem {
-	return &InboxItem{ID: id, Kind: KindDM, Tier: TierAction, Last: "12", TriagedAt: "12", Context: "张三：1013 合了吗？",
-		UpdatedAt: at, Lark: &InboxLark{FeedID: "f1"}}
-}
 
 // Every newly triaged Needs you item is escalated to the manager (no judge filters it): queued, In progress; new content goes
 // to the same conversation; old, untriaged, not Needs you, done ones are not.

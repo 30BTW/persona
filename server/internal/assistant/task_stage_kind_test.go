@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -74,36 +76,6 @@ func TestTaskStageKind(t *testing.T) {
 			}
 		})
 	}
-}
-
-// planTaskArgs is a one-task plan on box with its goal and criteria.
-func planTaskArgs(readonly bool, title, goal string, doneWhen ...string) json.RawMessage {
-	permission := "bypassPermissions"
-	if readonly {
-		permission = "plan"
-	}
-	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title": title, "prompt": title, "machine": "box", "cwd": "/code/app", "readonly": readonly, "why": "the repository is on box",
-		"permission": permission, "goal": goal, "done_when": doneWhen, "expect_minutes": 30,
-	}}})
-	return raw
-}
-
-// startPlanTask plans args in conv1 and starts it as the card's Start does (a writable task waits for it).
-func startPlanTask(t *testing.T, s *Service, args json.RawMessage) Todo {
-	t.Helper()
-	ctx := context.Background()
-	res, err := s.toolTaskPlan(ctx, "conv1", args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if onlyTodo(s).ID == "" {
-		if _, err := s.startPlan(ctx, planID(t, res), nil, false); err != nil {
-			t.Fatal(err)
-		}
-	}
-	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
-	return onlyTodo(s)
 }
 
 // Without delivery evidence, new execute tasks start general regardless of the words in their criteria.

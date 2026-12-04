@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -34,21 +36,6 @@ func briefEventsOf(b TaskBrief, kind string) []BriefEvent {
 		}
 	}
 	return out
-}
-
-func startEstimateTask(t *testing.T, st Store, over map[string]any) (*Service, *fakeHub, Todo, TaskBrief) {
-	t.Helper()
-	s, f, _ := briefServiceOn(t, st, "please fix the login crash before Friday")
-	if got, isErr := tool(t, s, "task_plan", briefTask(over)); isErr {
-		t.Fatalf("task_plan: %s", got)
-	}
-	waitFor(t, "the agent", func() bool { return len(onlyTodo(s).Agents) == 1 })
-	todo := onlyTodo(s)
-	brief, ok := s.briefOfTodo(todo.ID)
-	if !ok {
-		t.Fatal("the started task has no brief")
-	}
-	return s, f, todo, brief
 }
 
 func TestTaskPlanAutomaticEstimateSource(t *testing.T) {

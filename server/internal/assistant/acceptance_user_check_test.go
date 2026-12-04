@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -13,23 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func acceptedForUserCheck(t *testing.T) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	return acceptedForUserCheckOn(t, nil)
-}
-
-func acceptedForUserCheckOn(t *testing.T, store Store) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	s, f, todo, _, _ := conclusionServiceOn(t, store, false)
-	waitsForReview(t, s, f, todo.ID, "The layout is ready to inspect.")
-	f.judge = `{"changed":"The layout is updated","link":"","how":"Inspect the task page"}`
-	reviewTask(t, s, todo.ID, map[string]any{
-		"verdict": "accepted", "user_check": true, "note": "Ready for the owner's check",
-		"checks": completeReviewChecks(todoNow(s, todo.ID)),
-	})
-	return s, f, todoNow(s, todo.ID)
-}
 
 func TestUserCheckKeepsTaskAndAgentOpenUntilPass(t *testing.T) {
 	ctx := context.Background()

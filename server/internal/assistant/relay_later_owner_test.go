@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -7,9 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,38 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// countingRelayStore wraps memStore to count PutSetting calls on relayKey and inspect its serialized size.
-type countingRelayStore struct {
-	*memStore
-	cntMu      sync.Mutex
-	relayWrite int
-}
-
-func newCountingRelayStore() *countingRelayStore {
-	return &countingRelayStore{memStore: &memStore{}}
-}
-
-func (c *countingRelayStore) PutSetting(ctx context.Context, key string, v any) error {
-	if key == relayKey {
-		c.cntMu.Lock()
-		c.relayWrite++
-		c.cntMu.Unlock()
-	}
-	return c.memStore.PutSetting(ctx, key, v)
-}
-
-func (c *countingRelayStore) relayWrites() int {
-	c.cntMu.Lock()
-	defer c.cntMu.Unlock()
-	return c.relayWrite
-}
-
-func (c *countingRelayStore) relayRaw() []byte {
-	c.memStore.mu.Lock()
-	defer c.memStore.mu.Unlock()
-	return slices.Clone(c.memStore.vals[relayKey])
-}
 
 func laterSendsCount(s *Service) int {
 	b := &s.relays
@@ -64,37 +32,6 @@ func storedRelayState(t *testing.T, st Store) relayState {
 		t.Fatalf("read stored relay state: %v", err)
 	}
 	return rs
-}
-
-func requestSendParams(t *testing.T, s *Service, machine, id string, params map[string]any) (map[string]any, error) {
-	t.Helper()
-	b := &BusHub{svc: s, helloed: make(chan struct{})}
-	close(b.helloed)
-	raw, err := json.Marshal(assistantwire.SendParams{
-		MachineID: machine,
-		SessionID: id,
-		Params:    params,
-		Human:     true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := b.request(context.Background(), assistantwire.MethodSendParams, raw)
-	if err != nil {
-		return nil, err
-	}
-	m, _ := out.(map[string]any)
-	got, _ := m["params"].(map[string]any)
-	return got, nil
-}
-
-func snapshotQueuedFor(snap Snapshot, id string) []string {
-	for _, sv := range snap.Sessions {
-		if sv.SessionID == id {
-			return sv.Queued
-		}
-	}
-	return nil
 }
 
 // Sending a user message to a managed assistant conversation carries queued wake:false relays in front as a

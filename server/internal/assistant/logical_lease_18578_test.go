@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -21,48 +23,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func openObservedTestDB(t *testing.T, opts ...db.OpenOption) (*db.DB, *pgx.Conn, string) {
-	t.Helper()
-	base := os.Getenv("PERSONA_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("PERSONA_TEST_DATABASE_URL not set")
-	}
-	ctx := t.Context()
-	url, cleanup, err := dbtest.Own(ctx, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cleanup)
-	allOpts := append([]db.OpenOption{db.WithStrictReentrant(), db.WithLogf(t.Logf)}, opts...)
-	database, err := db.Open(ctx, url, db.ManagerSet, allOpts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(database.Close)
-	obs, err := pgx.Connect(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = obs.Close(context.Background()) })
-	return database, obs, url
-}
-
-func countIdleInTx(t *testing.T, ctx context.Context, obs *pgx.Conn, pids []int32) int {
-	t.Helper()
-	var n int
-	err := obs.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-		WHERE datname = current_database()
-		  AND pid = ANY($1::int4[])
-		  AND state IN ('idle in transaction', 'idle in transaction (aborted)')`, pids).Scan(&n)
-	if err != nil {
-		t.Fatalf("observer pg_stat_activity: %v", err)
-	}
-	return n
-}
 
 func countLiveExecutionLeases(t *testing.T, ctx context.Context, obs *pgx.Conn, machine, session string) int {
 	t.Helper()

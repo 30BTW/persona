@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -14,140 +16,13 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// turnPage is what the node pages as an agent's latest turn: the prompt, what the agent did since and, once the
-// runtime closed the turn, its end as the transcript reader maps it (Codex's task_complete, transcript/codex.go).
-// An open turn ends on a tool call still running.
-func turnPage(turn, reply string, closed bool) []proto.Item {
-	at := time.Now().UTC()
-	items := []proto.Item{{ID: turn + "-ask#0", Kind: proto.KindText, Role: "user", Text: "iPad 横屏时登录页崩溃，修好并补测试", TS: at}}
-	if reply != "" {
-		items = append(items, proto.Item{ID: turn + "-reply#0", Kind: proto.KindText, Role: "assistant", Text: reply, TS: at})
-	}
-	if !closed {
-		return append(items, proto.Item{ID: turn + "-tool#0", Kind: proto.KindToolUse, Role: "assistant", ToolName: "shell", ToolUseID: turn + "-call", TS: at})
-	}
-	return append(items, proto.Item{ID: turn + "-end#0", Kind: "turn_duration", Role: "system", TS: at,
-		TurnDuration: &proto.TurnDuration{DurationMS: 1200, Source: "codex_task_complete", TurnID: turn}})
-}
-
-// turnRow is the task's agent s1 on box as its node lists it: status, the transcript's size rev and its last words.
-func turnRow(status string, rev int64, text string) proto.Session {
-	state := proto.StateUnread
-	switch status {
-	case proto.StatusWorking:
-		state = proto.StateWorking
-	case proto.StatusIdle:
-		state = proto.StateIdle
-	case proto.StatusUnknown:
-		state = proto.StateUnknown
-	}
-	return proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "codex", Status: status, State: state,
-		LastText: text, Rev: rev, UpdatedAt: time.Now()}
-}
-
-// nodeListed has box's node list row, and the manager hear that list (setSessions): all the manager is told of a session
-// whose runtime sends no hook.
-func nodeListed(s *Service, f *fakeHub, row proto.Session) {
-	f.setSessions("box", row)
-	s.setSessions("box", []proto.Session{row})
-}
-
-// turnCounts are what completion handling did for a task: the receipts in its conversation, the done judge's calls
-// to the model, and the supervision messages put into the main conversation.
-type turnCounts struct{ receipts, judgments, messages int }
-
-func countTurns(t *testing.T, s *Service, todo string, hubs ...*fakeHub) (n turnCounts) {
-	t.Helper()
-	n.receipts = len(recoveryReceipts(t, s, todo))
-	for _, f := range hubs {
-		f.mu.Lock()
-		n.judgments += f.judged
-		f.mu.Unlock()
-		n.messages += len(f.notices())
-	}
-	return n
-}
-
-// wantTurns waits until completion handling did want, and fails with what it did when it does not get there.
-func wantTurns(t *testing.T, what string, want turnCounts, s *Service, todo string, hubs ...*fakeHub) {
-	t.Helper()
-	var got turnCounts
-	waitFor(t, what, func() bool {
-		got = countTurns(t, s, todo, hubs...)
-		return got == want
-	})
-	if got != want {
-		t.Fatalf("%s: receipts=%d judgments=%d supervision messages=%d, want %d, %d, %d", what, got.receipts, got.judgments, got.messages,
-			want.receipts, want.judgments, want.messages)
-	}
-}
-
-// stillTurns gives late duplicates the time to show (several supervision messages' spacing), then checks the counts.
-// The quiet window is the same length as before; a ticker drives it so the wait is not a fixed time.Sleep.
-func stillTurns(t *testing.T, what string, want turnCounts, s *Service, todo string, hubs ...*fakeHub) {
-	t.Helper()
-	quiet := time.NewTicker(4 * shortSuperviseTimings.every)
-	defer quiet.Stop()
-	<-quiet.C
-	if got := countTurns(t, s, todo, hubs...); got != want {
-		t.Fatalf("%s: receipts=%d judgments=%d supervision messages=%d, want %d, %d, %d", what, got.receipts, got.judgments, got.messages,
-			want.receipts, want.judgments, want.messages)
-	}
-}
-
 var oneEach = turnCounts{1, 1, 1}
-
-// workMark is when the manager last took a start of todo's work (zero: none).
-func workMark(s *Service, todo string) time.Time {
-	s.tasks.mu.Lock()
-	defer s.tasks.mu.Unlock()
-	return s.tasks.working[todo]
-}
-
-// startTaken waits until the manager took a start of todo's work after the one at before.
-func startTaken(t *testing.T, s *Service, todo string, before time.Time) {
-	t.Helper()
-	waitFor(t, "the start to be taken", func() bool { return workMark(s, todo).After(before) })
-}
-
-// sweeps runs the supervision sweep n times, each after the looks of the one before finished.
-func sweeps(t *testing.T, s *Service, todo string, n int) {
-	t.Helper()
-	for range n {
-		s.superviseWatch(context.Background(), time.Now())
-		turnsQuiet(t, s, todo)
-	}
-}
 
 // itemReadsCounted counts the session.items reads from here on.
 func itemReadsCounted(f *fakeHub) *atomic.Int32 {
 	var n atomic.Int32
 	f.hookReads(receiptHooks{before: func(int) { n.Add(1) }})
 	return &n
-}
-
-// shortTurnRetries has the sweep's looks that could not finish tried again at once, and puts the spacing back.
-func shortTurnRetries(t *testing.T, base time.Duration) {
-	t.Helper()
-	old := turnRetryBase
-	turnRetryBase = base
-	t.Cleanup(func() { turnRetryBase = old })
-}
-
-// restartedOn is the manager started again on database st: newQuietServiceOn without setting the package's timings a
-// second time. The test's first manager is not stopped the way a process is, and what it still runs reads them.
-func restartedOn(t *testing.T, st Store) (*Service, *fakeHub) {
-	t.Helper()
-	s, f := newTaskServiceOn(t, st)
-	shortSupervise(t, s)
-	f.mu.Lock()
-	f.hello.Assistant.MachineID = "server"
-	f.known["conv1"] = true
-	f.mu.Unlock()
-	// Settings changes can deliver a restored digest at once, so list main before they can look it up (#13418).
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-	return s, f
 }
 
 func TestTaskJudgmentReplayChecksSavedRun(t *testing.T) {
@@ -183,18 +58,6 @@ func TestTaskJudgmentReplayChecksSavedRun(t *testing.T) {
 			}
 		})
 	}
-}
-
-// turnsQuiet waits until manager s is in the middle of nothing for task todo: no turn end being settled or judged, no
-// sweep's look going. A restart is taken from there, so that the two managers of a test never work at once.
-func turnsQuiet(t *testing.T, s *Service, todo string) {
-	t.Helper()
-	waitFor(t, "the manager to be done with the turn", func() bool {
-		b := &s.tasks.turns
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return !b.settling(todo) && !b.recovering[todo]
-	})
 }
 
 // A supervised task whose agent's turn opens and completes while its node never lists it as working (a Codex

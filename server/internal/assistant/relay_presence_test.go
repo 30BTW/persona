@@ -1,90 +1,17 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-var testTimerServices struct {
-	mu sync.Mutex
-	m  map[testing.TB][]*Service
-}
-
-// trackTestTimers records a Service whose background timers read package-level relay timing globals so
-// presenceTimes/ownerTurnTimes cleanups drain those timers before restoring globals even if registered later.
-func trackTestTimers(t testing.TB, s *Service) {
-	testTimerServices.mu.Lock()
-	if testTimerServices.m == nil {
-		testTimerServices.m = map[testing.TB][]*Service{}
-	}
-	testTimerServices.m[t] = append(testTimerServices.m[t], s)
-	testTimerServices.mu.Unlock()
-	t.Cleanup(func() {
-		testTimerServices.mu.Lock()
-		list := slices.DeleteFunc(testTimerServices.m[t], func(cur *Service) bool { return cur == s })
-		if len(list) == 0 {
-			delete(testTimerServices.m, t)
-		} else {
-			testTimerServices.m[t] = list
-		}
-		testTimerServices.mu.Unlock()
-	})
-}
-
-func stopTrackedTimers(t testing.TB) {
-	testTimerServices.mu.Lock()
-	services := slices.Clone(testTimerServices.m[t])
-	testTimerServices.mu.Unlock()
-	for _, s := range services {
-		s.stopSuperviseTimers()
-		s.stopQuietTimers()
-		waitAnsweredCardHooks(t, s)
-	}
-}
-
-// presenceTimes sets how long the owner counts as present and the longest a decision waits, for a test.
-func presenceTimes(t testing.TB, present, decision time.Duration) {
-	t.Helper()
-	oldPresent, oldDecision := ownerPresentFor, relayDecisionMax
-	ownerPresentFor, relayDecisionMax = present, decision
-	t.Cleanup(func() {
-		stopTrackedTimers(t)
-		ownerPresentFor, relayDecisionMax = oldPresent, oldDecision
-	})
-}
-
-// ownerTurnTimes sets the owner-turn gate's safety limits for a test (#6394).
-func ownerTurnTimes(t *testing.T, startWait, max time.Duration) {
-	t.Helper()
-	oldStart, oldMax := ownerTurnStartWait, ownerTurnMax
-	ownerTurnStartWait, ownerTurnMax = startWait, max
-	t.Cleanup(func() {
-		stopTrackedTimers(t)
-		ownerTurnStartWait, ownerTurnMax = oldStart, oldMax
-	})
-}
-
-// stopHolds stops the timers a test's held queues left.
-func stopHolds(t *testing.T, s *Service) {
-	t.Helper()
-	t.Cleanup(func() {
-		b := &s.relays
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		for id, tm := range b.holds {
-			tm.Stop()
-			delete(b.holds, id)
-		}
-	})
-}
 
 // The ranks: the owner's late answer, what waits on a decision, an outcome to report, then the rest.
 func TestRelayRanks(t *testing.T) {
@@ -152,14 +79,6 @@ func TestRelayRanks(t *testing.T) {
 	if !anyDecision([]superviseSignal{{Kind: sigReview}, {Kind: sigNeedsYou}}) || anyDecision([]superviseSignal{{Kind: sigStarted}, {Kind: sigStalled}}) {
 		t.Fatal("a supervision message waits on a decision exactly when one of its signals does")
 	}
-}
-
-// queuedRelays is a copy of conversation id's queue.
-func queuedRelays(s *Service, id string) []relayMsg {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]relayMsg(nil), b.st.Queue[id]...)
 }
 
 // The supervision message itself (deliverDigest): held for the owner in an idle conversation, it waits on a decision

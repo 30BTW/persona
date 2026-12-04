@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -55,45 +57,6 @@ func pendingHandovers(s *Service) int {
 	s.handovers.mu.Lock()
 	defer s.handovers.mu.Unlock()
 	return len(s.handovers.pending)
-}
-
-// setStatus shows conversation id with status in the harness's list, every other one idle.
-func (d *dispatchPolicyHarness) setStatus(id, status string) {
-	var list []proto.Session
-	for _, c := range []string{d.mainID, d.leaderID, d.bgID, d.patrolID, d.sideID} {
-		st := proto.StatusIdle
-		if c == id {
-			st = status
-		}
-		list = append(list, proto.Session{MachineID: "server", SessionID: c, Assistant: true, Status: st})
-	}
-	d.f.setSessions("server", list...)
-}
-
-// idle is conversation id as the harness lists it when it is idle.
-func (d *dispatchPolicyHarness) idle(id string) proto.Session {
-	return proto.Session{MachineID: "server", SessionID: id, Assistant: true, Status: proto.StatusIdle}
-}
-
-// send is conversation_send from → to with args (JSON members after id), which must be accepted; its result.
-func (d *dispatchPolicyHarness) send(t *testing.T, from, to, args string) string {
-	t.Helper()
-	res := d.tool(t, from, "conversation_send", `{"id":"`+to+`",`+args+`}`)
-	if res.IsError {
-		t.Fatalf("conversation_send %s → %s: %s", from, to, res.Content[0].Text)
-	}
-	return res.Content[0].Text
-}
-
-// handoverLogs are the log lines about hand-over id.
-func (d *dispatchPolicyHarness) handoverLogs(id string) []string {
-	var out []string
-	for _, line := range strings.Split(d.log(), "\n") {
-		if strings.HasPrefix(line, "hand-over "+id+" ") {
-			out = append(out, line)
-		}
-	}
-	return out
 }
 
 // A quoted conversation_send with a direction's lead on either end is one hand-over: from the main conversation to the

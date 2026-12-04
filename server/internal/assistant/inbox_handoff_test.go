@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -16,73 +18,6 @@ import (
 
 // Hand to AI with write-back (inbox_handoff.go): the user hands an item to the main conversation, which may write
 // back to it with inbox_suggest (item); what the user does with its suggestion is told there.
-
-const handoffClient = "6f1c2b9e-4d3a-4c5b-8e7f-0a1b2c3d4e5f"
-
-// handoffHub has a Feishu DM (through the plugin that took Feishu over) no processing conversation took, and the
-// main conversation m1 on the assistant's machine.
-func handoffHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
-	t.Helper()
-	h := agentHub(t)
-	lark := &extensionLark{}
-	h.addConnector(lark, true)
-	now := time.Now()
-	it := &InboxItem{ID: "lark:f1:100", Source: "lark", Kind: KindDM, Account: "feishu", AccountName: "飞书", Title: "张三", Sender: "张三",
-		Last: "100", Count: 1, StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "100",
-		Summary: "张三问报价", Context: "飞书私聊（张三）的新消息：\n[11-05 10:00] 张三：周五前能给报价吗？",
-		Lark: &InboxLark{AccountID: 1, FeedID: "f1", StartPosition: "100"}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
-	setSettings(t, h.Service, func(v *Settings) { v.Main = "m1" })
-	h.f.setSessions("server", proto.Session{SessionID: "m1", Assistant: true, Status: proto.StatusIdle})
-	return h, lark, it
-}
-
-func handoffCall(t *testing.T, h *inboxHub, id, body string) (int, map[string]any) {
-	t.Helper()
-	return inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+id+"/handoff", body)
-}
-
-// handOff hands it to the main conversation, which must answer 200.
-func handOff(t *testing.T, h *inboxHub, it *InboxItem) {
-	t.Helper()
-	if code, out := handoffCall(t, h, it.ID, `{"text":"看下这件事","client_id":"`+handoffClient+`"}`); code != 200 {
-		t.Fatalf("hand-off: %d %v", code, out)
-	}
-}
-
-func mainSuggest(h *inboxHub, sid, args string) (string, error) {
-	return h.runTool(context.Background(), "server", sid, "inbox_suggest", json.RawMessage(args))
-}
-
-// sendOnces are the session.send_once calls the manager made, their params.
-func sendOnces(f *fakeHub) []map[string]any {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []map[string]any
-	for _, c := range f.calls {
-		if c.Method != DeviceSessionSendOnce {
-			continue
-		}
-		var p map[string]any
-		_ = json.Unmarshal(c.Params, &p)
-		out = append(out, p)
-	}
-	return out
-}
-
-// toMain is every text sent to the main conversation m1 once-only (the user's hand-offs).
-func toMain(f *fakeHub) []string {
-	var out []string
-	for _, p := range sendOnces(f) {
-		if p["session_id"] == "m1" {
-			text, _ := p["text"].(string)
-			out = append(out, text)
-		}
-	}
-	return out
-}
 
 // notesOf are the texts the manager sent conversation sid with a plain session.send (its notes, not the user's words).
 func notesOf(f *fakeHub, sid string) []string {

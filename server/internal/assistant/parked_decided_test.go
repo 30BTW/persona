@@ -1,14 +1,14 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,35 +18,6 @@ import (
 
 // A decision recorded on a parked task (#8044): the owner's own call ends a parking that waits for them or for someone
 // else and goes to the task's supervisor; anything else leaves the parking alone.
-
-// parkFor parks the supervised task of newSupervisedService for what, waiting on on, until until.
-func parkFor(t *testing.T, s *Service, id, what, on, until string) {
-	t.Helper()
-	if on == parkOwnerPriority {
-		seedLegacyPark(t, s, id, what, on, until)
-	} else {
-		kind, target, sourceURL, wake := "person_reply", "the design team", "", "The design team replies with the requested decision"
-		switch on {
-		case parkExternalEvent:
-			kind, target, sourceURL, wake = "external_event", "the upstream release", "https://example.com/releases/next", "The upstream release is published"
-		case parkDate:
-			kind, target, wake = "date", "the agreed date", "The recorded date arrives"
-			at, err := parseParkUntil(until, time.Now())
-			if err != nil {
-				t.Fatal(err)
-			}
-			until = at.UTC().Format(time.RFC3339)
-		}
-		args := map[string]any{"verdict": "parked", "reason": what, "waiting_on": on, "until": until,
-			"evidence": testParkEvidence(kind, target, sourceURL, wake)}
-		if _, err := reviewErr(s, id, args); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if cur := todoNow(s, id); cur.Supervision.state(cur) != reviewParked {
-		t.Fatalf("not parked: %+v", cur.Supervision)
-	}
-}
 
 // ownerAnswersCard has the owner answer a question card of the task's agent (s1 on box) with answer.
 func ownerAnswersCard(s *Service, question, answer string) {
@@ -65,14 +36,6 @@ func writeDecision(t *testing.T, s *Service, id, question, choice string) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST decisions: %d %s", rec.Code, rec.Body.String())
 	}
-}
-
-// holdDigest keeps the next supervision message back, as after any message that just went: what is raised waits.
-func holdDigest(s *Service) {
-	s.supervise.mu.Lock()
-	s.supervise.init()
-	s.supervise.last = time.Now().Add(time.Hour)
-	s.supervise.mu.Unlock()
 }
 
 // The owner answers the agent's question while the task is parked for their call: the parking ends, and the task's
@@ -229,29 +192,6 @@ func TestParkedDueCarriesTheRecordedDecisions(t *testing.T) {
 			t.Errorf("the message lacks %q:\n%s", want, n)
 		}
 	}
-}
-
-// releaseDigest lets the supervision message holdDigest kept back go now.
-func releaseDigest(s *Service) {
-	b := &s.supervise
-	b.mu.Lock()
-	b.init()
-	b.last = time.Time{}
-	s.scheduleDigestLocked(time.Now())
-	b.mu.Unlock()
-}
-
-// ledgerDown is a database whose supervision ledger cannot be written while down is set.
-type ledgerDown struct {
-	*db.DB
-	down atomic.Bool
-}
-
-func (d *ledgerDown) PutTodoSupervision(ctx context.Context, r db.TodoSupervisionRow) error {
-	if d.down.Load() {
-		return errors.New("the database did not answer")
-	}
-	return d.DB.PutTodoSupervision(ctx, r)
 }
 
 // The decision is stored but the ledger cannot be written as it ends the parking: the request that recorded it

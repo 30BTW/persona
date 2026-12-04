@@ -1,31 +1,17 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func viewErrorsDB(t *testing.T) *db.DB {
-	t.Helper()
-	connection := os.Getenv("PERSONA_TEST_DATABASE_URL")
-	if connection == "" {
-		t.Skip("PERSONA_TEST_DATABASE_URL not set")
-	}
-	database, err := db.Open(context.Background(), connection, db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(database.Close)
-	return database
-}
 
 // nodeContext is what a node's assistant.context call gets, through the path the hub routes it on (NodeAnswer): the
 // machine is the connection's, whatever the params say.

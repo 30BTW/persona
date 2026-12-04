@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -268,11 +270,6 @@ func TestChannelModelsAndVerdictsHonorNoEffort(t *testing.T) {
 		t.Errorf("storedChannel.providerModels() = %+v, want [0].NoEffort=true and [1].NoEffort=false", pms)
 	}
 }
-
-const testChannel = `{"base_url":"https://gw.example.com","api_key":"` + fakeKey + `",
-	"endpoints":["anthropic_messages","openai_responses"],
-	"models":[{"canonical":"m1","efforts":["low","high"]}],
-	"bindings":[{"runtime":"claude","alias":"gw-claude"},{"runtime":"codex","alias":"gw-codex","model":"m1"}]}`
 
 // One channel, one key, one scope: two runtimes run it through two launcher aliases, which every launcher reader
 // sees and launchers.managed never keeps; they are edited only through the channel.

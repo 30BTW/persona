@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -8,27 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// stoppedBoxAgent is agent sid of box as a node after #4754 lists it once it stopped: read-only, its terminal kept.
-func stoppedBoxAgent(sid string) proto.Session {
-	c := boxAgent(sid)
-	c.Status, c.State = proto.StatusOffline, ""
-	c.Capabilities, c.ReadOnlyReason = &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopIdle}, "stopped"
-	return c
-}
-
-// resumingNode has box's node answer session.start as a resume does: the same session, running again.
-func resumingNode(f *fakeHub) {
-	f.answerNode(DeviceSessionStart, func(_ string, params json.RawMessage) (any, error) {
-		var p map[string]any
-		_ = json.Unmarshal(params, &p)
-		id, _ := p["resume_session_id"].(string)
-		return map[string]any{"session": proto.Session{SessionID: id, Agent: "claude", Status: proto.StatusIdle}}, nil
-	})
-}
 
 func TestAgentSendUncertainResume(t *testing.T) {
 	for _, tc := range []struct {
@@ -66,22 +48,6 @@ func TestAgentSendUncertainResume(t *testing.T) {
 			}
 		})
 	}
-}
-
-// startCalls are the session.start params the nodes were asked for.
-func startCalls(f *fakeHub) []map[string]any {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []map[string]any
-	for _, c := range f.calls {
-		if c.Method != DeviceSessionStart {
-			continue
-		}
-		var p map[string]any
-		_ = json.Unmarshal(c.Params, &p)
-		out = append(out, p)
-	}
-	return out
 }
 
 // routedTexts are the routed lines on task todoID's card in conversation conv, in order.

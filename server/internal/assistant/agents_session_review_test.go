@@ -1,130 +1,24 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
-)
-
-// An explicit review belongs to an existing source Agent. The fake node already
-// knows how to provide its real diff, a disposable snapshot and reviewer replies.
-const (
-	sessionReviewMachine  = "mac"
-	sessionReviewSource   = "source"
-	sessionReviewSourceWD = "/code/app"
 )
 
 const sessionReviewDisplayReport = "1. P0 login/view.swift:11 Landscape still crashes → call layout()\n" +
 	"2. P2 login/view.swift:12 The name is unclear → rename it"
 
 const sessionReviewRawReport = sessionReviewDisplayReport + "\n<review-findings count=\"2\" blocking=\"1\"/>"
-
-type sessionReviewFixture struct {
-	ft      *fleetTest
-	node    *reviewNode
-	handler http.Handler
-}
-
-func sessionReviewSourceSession(agent string) proto.Session {
-	return proto.Session{SessionID: sessionReviewSource, MachineID: sessionReviewMachine, Cwd: sessionReviewSourceWD,
-		Agent: agent, Launcher: agent, Status: proto.StatusIdle, Title: "Fix login"}
-}
-
-func newSessionReviewFixture(t *testing.T) *sessionReviewFixture {
-	t.Helper()
-	return newSessionReviewFixtureOn(t, newFleetMem())
-}
-
-func newSessionReviewFixtureOn(t *testing.T, st Store) *sessionReviewFixture {
-	t.Helper()
-	ft := newFleetTestOn(t, st)
-	switch mem := st.(type) {
-	case *fleetMem:
-		ft.st = mem
-	case *restoreMem:
-		ft.st = mem.fleetMem
-	}
-	ft.f.mu.Lock()
-	ft.f.hello.Locale = "en"
-	ft.f.mu.Unlock()
-	n := &reviewNode{change: reviewChangeOf()}
-	withReviewNode(ft.f, n)
-	ft.f.nodes[DeviceSessionSendOnce] = func(_ string, raw json.RawMessage) (any, error) {
-		if ft.f.failSend != nil {
-			return nil, ft.f.failSend
-		}
-		var params map[string]any
-		_ = json.Unmarshal(raw, &params)
-		ft.f.agentSent = append(ft.f.agentSent, params)
-		return map[string]any{}, nil
-	}
-	fx := &sessionReviewFixture{ft: ft, node: n, handler: ft.s.fleetHandler(ft.s)}
-	fx.setSource(sessionReviewSourceSession("claude"))
-	ft.f.setItems(
-		proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, ClientMsgID: "ask-1",
-			Text: "Fix the login crash without changing the session API."},
-		proto.Item{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "SOURCE_AGENT_REASONING: I anchored on the layout cache."},
-		proto.Item{Seq: 3, Role: "user", Kind: proto.KindText, ClientMsgID: "ask-2",
-			Text: "Also add a regression test for landscape."},
-		proto.Item{Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "SOURCE_AGENT_FINAL: everything is fixed and all tests pass."},
-		proto.Item{Seq: 5, Role: "user", Kind: proto.KindText, Text: "INJECTED_NOT_A_USER_ASK",
-			Injected: &proto.Injected{Kind: proto.InjectedFollowup}},
-		proto.Item{Seq: 6, Role: "user", Kind: proto.KindText, From: "other-agent", Text: "OTHER_AGENT_MESSAGE"},
-	)
-	return fx
-}
-
-func (fx *sessionReviewFixture) setSource(sess proto.Session) {
-	fx.ft.d.setSessions(sessionReviewMachine, []proto.Session{sess})
-	fx.ft.f.setSessions(sessionReviewMachine, sess)
-}
-
-func (fx *sessionReviewFixture) post(t *testing.T, path string, body any) *httptest.ResponseRecorder {
-	t.Helper()
-	var encoded bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&encoded).Encode(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	req := httptest.NewRequest(http.MethodPost, path, &encoded)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	fx.handler.ServeHTTP(w, req)
-	return w
-}
-
-func (fx *sessionReviewFixture) requestReview(t *testing.T) *httptest.ResponseRecorder {
-	t.Helper()
-	return fx.post(t, "/api/v1/sessions/"+sessionReviewMachine+"/"+sessionReviewSource+"/review", nil)
-}
-
-// start chooses the review explicitly and waits for its fresh reviewer. The
-// source session was already present; every session.start here is a reviewer.
-func (fx *sessionReviewFixture) start(t *testing.T) (map[string]any, string) {
-	t.Helper()
-	before := len(startsOf(fx.ft.f))
-	w := fx.requestReview(t)
-	if w.Code < 200 || w.Code >= 300 {
-		t.Fatalf("start review: status %d: %s", w.Code, w.Body)
-	}
-	waitFor(t, "the explicit session reviewer", func() bool { return len(startsOf(fx.ft.f)) == before+1 })
-	starts := startsOf(fx.ft.f)
-	reviewer := fmt.Sprintf("s%d", fx.ft.f.agentCount())
-	return starts[len(starts)-1], reviewer
-}
 
 func sessionReviewIDs(list []proto.Session) []string {
 	out := make([]string, len(list))
@@ -134,45 +28,9 @@ func sessionReviewIDs(list []proto.Session) []string {
 	return out
 }
 
-func sessionReviewCards(s *Service) []proto.Interaction {
-	var out []proto.Interaction
-	for _, ix := range s.pendingInteractions() {
-		if ix.MachineID == sessionReviewMachine && ix.SessionID == sessionReviewSource {
-			out = append(out, ix)
-		}
-	}
-	return out
-}
-
 func sessionReviewJSON(ix proto.Interaction) string {
 	b, _ := json.Marshal(ix)
 	return string(b)
-}
-
-func sessionReviewOneCard(t *testing.T, s *Service) proto.Interaction {
-	t.Helper()
-	cards := sessionReviewCards(s)
-	if len(cards) != 1 {
-		t.Fatalf("source review cards = %+v, want exactly one", cards)
-	}
-	return cards[0]
-}
-
-// finish delivers the reviewer turn end through the same manager entry point as
-// a node turn end, then waits for this result (not an older pending result).
-func (fx *sessionReviewFixture) finish(t *testing.T, reviewer, raw, displayed string) proto.Interaction {
-	t.Helper()
-	fx.node.answer(fx.ft.f, reviewer, raw)
-	fx.ft.s.TurnEnded(context.Background(), assistantwire.SessionRef{MachineID: sessionReviewMachine, SessionID: reviewer})
-	waitFor(t, "the finished session-review card", func() bool {
-		for _, ix := range sessionReviewCards(fx.ft.s) {
-			if strings.Contains(ix.ReviewReport, displayed) {
-				return true
-			}
-		}
-		return false
-	})
-	return sessionReviewOneCard(t, fx.ft.s)
 }
 
 func sessionReviewNestedCount(v any) (int, bool) {
@@ -233,11 +91,6 @@ func sessionReviewSendResolution(t *testing.T, ix proto.Interaction) proto.Resol
 	}
 	t.Fatalf("review card has no Send to agent choice: %+v", q.Options)
 	return proto.Resolution{}
-}
-
-func (fx *sessionReviewFixture) resolve(t *testing.T, ix proto.Interaction, resolution proto.Resolution) *httptest.ResponseRecorder {
-	t.Helper()
-	return fx.post(t, "/api/v1/interactions/"+url.PathEscape(ix.ID)+"/resolve", resolution)
 }
 
 func sessionReviewSuccessfulSends(f *fakeHub) []map[string]any {

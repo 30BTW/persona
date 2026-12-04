@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -16,14 +18,6 @@ import (
 // The To-dos view stays fresh (todo_view_push.go, #10226): the apps are told to read the list again
 // ({"type":"todos"}) when what a row is filed under changes with no write to its to-do, because one of its runs
 // changed or time alone moved it; never for a working run's every step.
-
-// todoViewClock puts the views' clock, the pushes' settle and the direction tree on one fake clock, now.
-func todoViewClock(e *todoEnv) *fakeClock {
-	c := &fakeClock{now: time.Now()}
-	e.s.tview.now, e.s.tview.after = c.Now, c.After
-	e.s.tpush.after, e.s.dtree.after = c.After, c.After
-	return c
-}
 
 // todosSent is how many {"type":"todos"} the apps were sent so far.
 func todosSent(e *todoEnv) int {

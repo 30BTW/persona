@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -116,36 +118,6 @@ func TestEveryExternalAdapterRefusalWaits(t *testing.T) {
 			t.Errorf("%s ends a message (%d): list it in relayBusyCodes or relayAdapterSetupCodes", m[1], f)
 		}
 	}
-}
-
-// refuseSendsTo has the fake node refuse every assistant.send into conversation id with err, and take the others.
-func refuseSendsTo(f *fakeHub, id string, err error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	prev := f.onAssistantSend
-	f.onAssistantSend = func(f *fakeHub, p map[string]any) {
-		if prev != nil {
-			prev(f, p)
-		}
-		f.failAssistant = nil
-		if p["session_id"] == id {
-			f.failAssistant = err
-		}
-	}
-}
-
-// sentTexts are the texts of the sends that went into conversation id.
-func (f *fakeHub) sentTexts(id string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, a := range f.sends {
-		if a["session_id"] == id {
-			text, _ := a["text"].(string)
-			out = append(out, text)
-		}
-	}
-	return out
 }
 
 func (f *fakeHub) pushList() []Notification {

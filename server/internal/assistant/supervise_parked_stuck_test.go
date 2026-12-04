@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -91,23 +93,5 @@ func TestLeaderReportsParkedInsideWindowIsNotStuck(t *testing.T) {
 	e.s.lreports.mu.Unlock()
 	if told {
 		t.Fatal("an in-window parked to-do recorded a stuck tell, which also raises sigLeaderStuck")
-	}
-}
-
-// seedParkUntil records a current parked review with the given Until on id.
-func (e *todoEventEnv) seedParkUntil(id string, until time.Time) {
-	e.t.Helper()
-	if _, _, err := e.s.updateSupervision(context.Background(), id, func(v *Supervision) bool {
-		v.State = reviewParked
-		v.Reviews = append(v.Reviews, TaskReview{
-			At:        time.Now().UTC(),
-			Verdict:   reviewParked,
-			Until:     until,
-			WaitingOn: parkSomeoneElse,
-			Parks:     1,
-		})
-		return true
-	}); err != nil {
-		e.t.Fatal(err)
 	}
 }

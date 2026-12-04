@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -10,52 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// trackConversationsService is an assistant on the server with two space tracks, qa-plain (no categories) and
-// qa-finance (finance by default), on a store that keeps information categories and extension trust. qa-plain has
-// three open conversations and an archived one; qa-finance one; the main space one.
-func trackConversationsService(t *testing.T) (*Service, *trustMemStore) {
-	t.Helper()
-	f := healthHub()
-	f.devices[0].Online = true
-	plain := func(sid string, hours int, last string) proto.Session {
-		return proto.Session{MachineID: "server", SessionID: sid, Cwd: "/home/me/.persona/tracks/qa-plain", Assistant: true,
-			Space: "qa-plain", Title: "Plain " + sid, LastText: last, UpdatedAt: convDay.Add(time.Duration(hours) * time.Hour)}
-	}
-	old := plain("plain-03-0000", 9, "archived")
-	old.Archived = true
-	f.sessions["server"] = []proto.Session{
-		{MachineID: "server", SessionID: "main-0000-0000", Cwd: "/home/me/.persona/assistant", Assistant: true, Title: "Persona",
-			UpdatedAt: convDay.Add(8 * time.Hour)},
-		plain("plain-00-0000", 1, "oldest"),
-		plain("plain-01-0000", 5, strings.Repeat("é", 250)),
-		plain("plain-02-0000", 3, "middle"),
-		old,
-		{MachineID: "server", SessionID: "fin-00-0000", Cwd: "/home/me/.persona/tracks/qa-finance", Assistant: true,
-			Space: "qa-finance", Title: "Budget", LastText: "bills", UpdatedAt: convDay.Add(2 * time.Hour)},
-	}
-	st := &trustMemStore{infoCategoryMemStore: &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{
-		{Slug: "qa-plain", Kind: trackKindSpace, Title: "QA plain", Template: trackTemplateSpace, Revision: 1},
-		{Slug: "qa-finance", Kind: trackKindSpace, Title: "QA finance", Template: trackTemplateSpace, DefaultCategories: []string{categoryFinance}, Revision: 1},
-		{Slug: "qa-health-like", Kind: trackKindSpace, Title: "QA health-like", Template: trackTemplateHealth, Revision: 1},
-	}}}}
-	s := newServiceOn(t, f, st)
-	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
-	return s, st
-}
-
-// serveExtension is a request an extension's token sent, as the hub relays it.
-func serveExtension(s *Service, ext, path string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodGet, path, nil)
-	r.Header.Set(RoleHeader, roleExtension)
-	r.Header.Set(ExtensionHeader, ext)
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, r)
-	return w
-}
 
 func decodeTrackConversations(t *testing.T, w *httptest.ResponseRecorder) (assistantwire.TrackConversations, string) {
 	t.Helper()

@@ -1,9 +1,10 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -16,9 +17,6 @@ import (
 // failed row's Retry and "Use <launcher> instead", and task_retry may act on the same start. A Retry, task_retry and a
 // plan taking the to-do over share one claim (claimTaskStart), so whichever comes first is the one start; the others
 // start nothing and say so when they asked for a launcher. Machine and launcher names are placeholders.
-
-// errDiskFull fails a start for a reason that is not its launcher's: no health record keeps work off box after it.
-var errDiskFull = errors.New("the disk is full")
 
 // waitingTodoIDPlan plans, from conv1, a task on to-do id that waits for the owner's Start (not read-only), and
 // answers the plan's id.

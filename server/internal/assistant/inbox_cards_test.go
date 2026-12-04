@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -5,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -17,58 +18,6 @@ import (
 
 // The message cards of the AI twin's drafts about a task (docs/assistant/unified-entry.md "Message cards link to tasks"): the card is in the
 // task's conversation, and its "Send" is the inbox's reply, once per card.
-
-// cardHub has a task in conv1 and an inbox item about it (a GitHub-like review thread) whose agent is drafting.
-func cardHub(t *testing.T) (*inboxHub, *replierConnector, *InboxItem) {
-	t.Helper()
-	s, f := newTaskService(t)
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	h := &inboxHub{Service: s, f: f, in: in}
-	h.inboxReady(context.Background())
-	rc := &replierConnector{}
-	h.addConnector(rc, false)
-	todo := startedTask(t, s, f)
-	it := &InboxItem{ID: "example:1", Source: "example", Last: "m1", UpdatedAt: time.Now(),
-		Connector: &InboxConnector{Thread: "example-org/example-repo#12", CanReply: true},
-		Agent:     &InboxAgent{State: AgentRunning, SessionID: "s1", TodoID: todo.ID}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
-	return h, rc, it
-}
-
-// cards are the message cards of conv1's feed after since, as the app reads it (not its task's plan and card).
-func cards(t *testing.T, h *inboxHub, since time.Time) []FeedItem {
-	t.Helper()
-	path := "/api/v1/assistant/conversations/conv1/feed"
-	if !since.IsZero() {
-		path += "?since=" + url.QueryEscape(since.Format(time.RFC3339Nano))
-	}
-	code, out := inboxCall(t, h.Service, "GET", path, "")
-	if code != http.StatusOK {
-		t.Fatalf("feed: %d", code)
-	}
-	raw, _ := json.Marshal(out["items"])
-	var items []FeedItem
-	_ = json.Unmarshal(raw, &items)
-	var cards []FeedItem
-	for _, it := range items {
-		if it.Kind == feedMessage {
-			cards = append(cards, it)
-		}
-	}
-	return cards
-}
-
-func cardBody(t *testing.T, it FeedItem) MessageCard {
-	t.Helper()
-	var b MessageCard
-	if err := json.Unmarshal(it.Body, &b); err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
 
 // "Send" on a card: the reply goes out once, the card says so for good — on a reload, after the item opens again and
 // the AI twin drafts a new card, and to the clients at once.
@@ -293,33 +242,6 @@ func TestInboxDraftRefusesPlaceholders(t *testing.T) {
 		t.Fatalf("a draft with a blank was taken: %+v", it.Agent)
 	}
 	draft(t, h, "修好了，合进去了")
-}
-
-// draft is the AI twin in conversation s1 handing in its draft (inbox_draft).
-func draft(t *testing.T, h *inboxHub, text string) {
-	t.Helper()
-	if _, err := runTool(h.Service, "s1", "inbox_draft", map[string]any{"text": text}); err != nil {
-		t.Fatalf("inbox_draft: %v", err)
-	}
-}
-
-// replierConnector records the replies it gets.
-type replierConnector struct {
-	mu  sync.Mutex
-	got []connector.InboxReply
-}
-
-func (*replierConnector) ID() string                                              { return "example" }
-func (*replierConnector) Name() string                                            { return "Example" }
-func (*replierConnector) Collect(context.Context) ([]connector.InboxThing, error) { return nil, nil }
-func (*replierConnector) Manifest() connector.Manifest {
-	return connector.Manifest{Capabilities: []connector.Capability{connector.CapInbox}}
-}
-func (c *replierConnector) Reply(_ context.Context, r connector.InboxReply) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.got = append(c.got, r)
-	return nil
 }
 
 // An item the user filed while its AI twin worked ("Done", "Ignore", read and filed elsewhere) needs nothing more: the

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -17,21 +19,6 @@ func sendV2WakeupDigest(t *testing.T, s *Service) {
 	s.sendDigest(t.Context())
 	setSuperviseTimingsForTest(s, heldSuperviseTimings())
 	waitForTodoRelayDrain(t, s)
-}
-
-func waitForTodoRelayDrain(t testing.TB, s *Service) {
-	t.Helper()
-	waitFor(t, "in-flight to-do relay", func() bool {
-		r := &s.relays
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		for to := range r.draining {
-			if q := r.st.Queue[to]; len(q) > 0 && q[0].TodoDeliveryID != "" {
-				return false
-			}
-		}
-		return true
-	})
 }
 
 func wakeupDigests(f *fakeHub, to, todoID, kind string) []string {

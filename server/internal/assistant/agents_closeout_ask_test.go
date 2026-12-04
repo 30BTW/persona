@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -13,35 +15,6 @@ import (
 
 // The status question (agents_closeout_ask.go): one message to an agent nobody supervises whose turn did work and
 // ended without a closeout.
-
-const askReply = "改了重试的逻辑，先到这。"
-
-// askService has the triage and the status question on, and a turn on box that edited a file and ended with reply.
-func askService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	s, f := workService(t)
-	s.work.switches = &TriageSwitches{Enabled: true, CloseoutAsk: true}
-	f.triage = `{"phase":"","line":""}` // unsure
-	workedTurn(f, askReply)
-	return s, f
-}
-
-// workedTurn makes the fake's latest turn one that edited a file and ended with reply.
-func workedTurn(f *fakeHub, reply string) {
-	f.setItems(proto.Item{Kind: proto.KindText, Role: "user", Text: "把重试改成退避"},
-		proto.Item{Kind: proto.KindToolUse, Role: "assistant", ToolName: "Edit"},
-		proto.Item{Kind: proto.KindText, Role: "assistant", Text: reply})
-}
-
-// justStopped is stopped with a turn that ended ago before now (a status question is not sent for an old turn).
-func justStopped(id, last string, ago time.Duration) proto.Session {
-	c := stopped(id, last)
-	c.UpdatedAt = time.Now().Add(-ago).UTC().Truncate(time.Second)
-	c.StartedByPersona = true // only an agent Persona started is asked
-	return c
-}
-
-func askTick(s *Service) { s.workTick(context.Background(), time.Now().Add(time.Second)) }
 
 // askTickNoBackfill is askTick with the tick's backfill pass not due. A case that moves the session on to a later turn
 // makes that transcript look like a turn that ended unseen, so the tick also triages it in a background goroutine

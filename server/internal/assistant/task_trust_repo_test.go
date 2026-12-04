@@ -1,42 +1,18 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// repoMachine has the fake's machines answer worktree.status as a computer with two repositories: /code/app with its
-// worktrees under /wt/app, and /code/other with its worktrees under /wt/other. Any other folder is in no repository.
-// offline makes every machine unreachable while it is true.
-func repoMachine(f *fakeHub, offline *bool) {
-	f.answerNode("worktree.status", func(_ string, raw json.RawMessage) (any, error) {
-		if offline != nil && *offline {
-			return nil, apierr.ErrOffline
-		}
-		var in struct{ Cwd string }
-		_ = json.Unmarshal(raw, &in)
-		switch {
-		case in.Cwd == "/code/app" || in.Cwd == "/code/other":
-			return proto.WorktreeStatus{Path: in.Cwd, Branch: "main"}, nil
-		case strings.HasPrefix(in.Cwd, "/code/app/"): // a folder inside the main checkout
-			return proto.WorktreeStatus{Path: "/code/app", Branch: "main"}, nil
-		case strings.HasPrefix(in.Cwd, "/wt/app/"):
-			return proto.WorktreeStatus{Worktree: true, Path: in.Cwd, Root: "/code/app", Branch: "fix"}, nil
-		case strings.HasPrefix(in.Cwd, "/wt/other/"):
-			return proto.WorktreeStatus{Worktree: true, Path: in.Cwd, Root: "/code/other", Branch: "fix"}, nil
-		}
-		return proto.WorktreeStatus{}, nil
-	})
-}
 
 // resolvedTask is a task on box in cwd, with its repository as box says.
 func resolvedTask(s *Service, cwd string, readonly bool) PlanTask {
@@ -172,8 +148,6 @@ func TestTaskTrustUnresolvedRepositoryFallsBackToTheFolder(t *testing.T) {
 	}
 }
 
-var planIDPattern = regexp.MustCompile(`plan_[0-9a-f]+`)
-
 // End to end through task_plan and the card's remember box: the plan resolves each task's repository itself (what the
 // tool call says is ignored), Start keeps the repository's kind, and the next plan in another worktree of it starts at
 // once while one in another repository waits for Start. Start re-resolves after the card moved the task.
@@ -257,12 +231,6 @@ func repoPlan(t *testing.T, s *Service, cwd string, extra map[string]any) (id, o
 		t.Fatal(err)
 	}
 	return planIDPattern.FindString(out), out
-}
-
-func fakeStarts(f *fakeHub) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.starts)
 }
 
 // A plan made in repository A whose card picks an existing workspace in repository B: Start with "start these

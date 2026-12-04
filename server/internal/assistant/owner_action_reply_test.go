@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -26,23 +28,9 @@ func ownerReplyTestService(t *testing.T) (*Service, *fakeHub, *ownerActionTestSt
 	return s, f, st, book
 }
 
-func putOwnerReplyPending(s *Service, ix proto.Interaction) {
-	s.fleet.mu.Lock()
-	if s.fleet.interactions == nil {
-		s.fleet.interactions = map[string]*pending{}
-	}
-	s.fleet.interactions[ix.ID] = &pending{ix: ix, done: make(chan proto.Resolution, 1)}
-	s.fleet.mu.Unlock()
-}
-
 func keepOwnerReplyCard(s *Service, ix proto.Interaction, messageID string) {
 	putOwnerReplyPending(s, ix)
 	keepChatCard(s, ix.ID, &botCard{MessageID: messageID, Ix: ix, At: time.Unix(1000, 0)})
-}
-
-func ownerReplyBatchIX(batch ownerActionBatch) proto.Interaction {
-	return proto.Interaction{ID: ownerActionInteractionID(batch.ID, ""), MachineID: batch.MachineID, SessionID: batch.SessionID,
-		Kind: proto.IxPermission, ToolName: ownerActionBatchTool, ApprovalBatchID: batch.ID, OwnerProposal: true, Resumable: true, NoExpiry: true, CreatedAt: batch.CreatedAt}
 }
 
 func ownerReplyItemIX(batch ownerActionBatch, item ownerActionItem) proto.Interaction {

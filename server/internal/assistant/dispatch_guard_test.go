@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -11,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -52,14 +53,6 @@ func putGuard(t *testing.T, s *Service, g DispatchGuard) {
 // which only a conversation that writes dashboards gets (off in these tests, pages_tool.go).
 func conversationNames(all []string) []string {
 	return slices.DeleteFunc(slices.Clone(all), func(name string) bool { return name == pageToolName })
-}
-
-func guardNamesOf(tools []proto.Tool) []string {
-	out := make([]string, 0, len(tools))
-	for _, tool := range tools {
-		out = append(out, tool.Name)
-	}
-	return out
 }
 
 func TestDispatchGuardRefusalAndToolNarrowing(t *testing.T) {

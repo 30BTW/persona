@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -9,49 +11,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// newDispatchService is an assistant on two computers: an agent ("caller-0001") works on "mac", "box" has none. A
-// start on box lists its new session as working, as a node does. The switch is on unless on is false.
-func newDispatchService(t *testing.T, on bool) (*Service, *fakeHub, *memStore) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["mac"] = []proto.Session{{SessionID: "caller-0001", Title: "fix the build", Status: proto.StatusWorking, Cwd: "/code/app"}}
-	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "UTC"}
-	if on {
-		f.hello.Agents.Dispatch.Enabled = &on
-	}
-	f.onStart = func(f *fakeHub, _ map[string]any) {
-		f.sessions["box"] = append(f.sessions["box"], proto.Session{SessionID: fmt.Sprintf("s%d", f.agents+1), Status: proto.StatusWorking})
-	}
-	st := &memStore{}
-	return newServiceOn(t, f, st), f, st
-}
-
-func dispatchCall(s *Service, machine, session, name, args string) proto.ToolResult {
-	return s.mcpCall(context.Background(), machine, session, name, json.RawMessage(args), false)
-}
-
-func setStatus(f *fakeHub, machine, id, status string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i := range f.sessions[machine] {
-		if f.sessions[machine][i].SessionID == id {
-			f.sessions[machine][i].Status = status
-		}
-	}
-}
-
-func toolListed(tools []proto.Tool, name string) bool {
-	for _, t := range tools {
-		if t.Name == name {
-			return true
-		}
-	}
-	return false
-}
 
 // Off by default: an agent is not offered the tools, and a call of one starts nothing.
 func TestDispatchIsOffByDefault(t *testing.T) {
@@ -441,5 +403,15 @@ func TestDispatchClaudeBypassesPermissions(t *testing.T) {
 				t.Fatalf("permission_mode = %q, want %q; start = %v", got, tc.want, f.starts[0])
 			}
 		})
+	}
+}
+
+// `personad tool` waits for dispatch_read as long as the read itself may wait, plus its own short deadline
+// (assistantwire.ReadToolWaits, #14400). A longer wait here would have the command line give up on a read that is
+// still waiting as asked.
+func TestDispatchReadWaitIsTheCommandLines(t *testing.T) {
+	if dispatchWaitMost != assistantwire.DispatchReadWaitMost {
+		t.Fatalf("dispatch_read waits up to %v, but personad tool allows for %v (assistantwire.DispatchReadWaitMost)",
+			dispatchWaitMost, assistantwire.DispatchReadWaitMost)
 	}
 }

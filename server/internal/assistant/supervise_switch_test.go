@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -36,17 +38,6 @@ func putAutoSupervision(t *testing.T, s *Service, on bool) map[string]any {
 	return view
 }
 
-func getAssistantView(t *testing.T, s *Service) map[string]any {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil))
-	var view map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || rec.Code != http.StatusOK {
-		t.Fatalf("GET: %d %v %s", rec.Code, err, rec.Body.String())
-	}
-	return view
-}
-
 // setAutoSupervisionQuietly saves the switch without the settings-changed hook: what a timer, a drain or a restart finds
 // when the switch was turned off a moment before they run.
 func setAutoSupervisionQuietly(t *testing.T, s *Service, on bool) {
@@ -68,20 +59,6 @@ func setSupervisionModeQuietly(t *testing.T, s *Service, mode string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// restartedService is a new manager on the database st that keeps the saved settings (a restart does not rewrite them
-// the way the other fixtures do) and finds the main conversation where it was.
-func restartedService(t *testing.T, st Store) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	s := newServiceOn(t, f, st)
-	shortSupervise(t, s)
-	f.hello.Assistant.MachineID = "server"
-	f.known["conv1"] = true
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	return s, f
 }
 
 // queuedSupervise counts the supervision messages in conversation to's saved relay queue.
@@ -717,25 +694,6 @@ func TestAutoSupervisionPersonaSettingsToolSwitchesAtOnce(t *testing.T) {
 }
 
 // ---- the three modes: all, outcomes, off (#16417) ----
-
-// putAssistant writes body to PUT /api/v1/assistant and answers the status and the view.
-func putAssistant(t *testing.T, s *Service, body string) (int, map[string]any) {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(body)))
-	var view map[string]any
-	_ = json.Unmarshal(rec.Body.Bytes(), &view)
-	return rec.Code, view
-}
-
-func putSupervisionMode(t *testing.T, s *Service, mode string) map[string]any {
-	t.Helper()
-	code, view := putAssistant(t, s, `{"auto_supervision_mode":"`+mode+`"}`)
-	if code != http.StatusOK {
-		t.Fatalf("PUT mode %s: %d %v", mode, code, view)
-	}
-	return view
-}
 
 func savedSupervision(t *testing.T, s *Service) (string, *bool) {
 	t.Helper()

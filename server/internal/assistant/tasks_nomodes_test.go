@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -15,26 +17,6 @@ import (
 // TRAE CLI and omp refuse a Persona permission mode. TRAE CLI keeps a named effort, and omp refuses it.
 
 const readonlyConstraint = "本任务只读：不改项目文件、不提交、不对外写入"
-
-// noModesService is readonlyTaskService with a store (model profiles live there), and launcher agent besides claude.
-func noModesService(t *testing.T, agent string) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}, {Name: agent, Agent: agent}}
-	f.ownModels = true
-	return newServiceOn(t, f, &memStore{}), f
-}
-
-// noModesStart fails t when start carries what the node refuses for an agent that takes no modes.
-func noModesStart(t *testing.T, start map[string]any) {
-	t.Helper()
-	for _, k := range []string{"permission_mode", "plan_then", "effort"} {
-		if v, ok := start[k]; ok && v != "" {
-			t.Fatalf("start sends %s %v to an agent that takes none: %v", k, v, start)
-		}
-	}
-}
 
 // A read-only task for pi, cursor or agy is refused instead (#8316, TestReadonlyTaskPlanRefusesLaunchersWithoutReadonly).
 func TestReadonlyNonClaudeTaskCarriesTheConstraintNotPlan(t *testing.T) {

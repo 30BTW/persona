@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -18,27 +20,6 @@ import (
 // extension's token never shown a private card or one of the health space.
 
 var historyDay = time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
-
-type historyRow struct {
-	Interaction  proto.Interaction `json:"interaction"`
-	Status       string            `json:"status"`
-	Resolution   *proto.Resolution `json:"resolution"`
-	Reanswerable bool              `json:"reanswerable"`
-}
-
-type historyAnswer struct {
-	Interactions []historyRow `json:"interactions"`
-	NextBefore   string       `json:"next_before"`
-	NextBeforeID string       `json:"next_before_id"`
-}
-
-func (a historyAnswer) ids() string {
-	var out []string
-	for _, r := range a.Interactions {
-		out = append(out, r.Interaction.ID)
-	}
-	return strings.Join(out, ",")
-}
 
 func getHistory(t *testing.T, ft *fleetTest, query url.Values, role string) (int, historyAnswer) {
 	t.Helper()

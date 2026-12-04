@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -6,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -360,8 +361,4 @@ func TestStandInTitleFallsBackOnTheHint(t *testing.T) {
 	if got, final, _ := s.makeTitle(context.Background(), started, titleInputForTest("", "", "部署进度  \n 示例群")); got != "1102 | 探索 | 部署进度 示例群" || final {
 		t.Fatalf("%q final=%v", got, final)
 	}
-}
-
-func titleInputForTest(user, reply, hint string) prompts.SessionTitleInput {
-	return prepareTitleInput([]titleExchange{{user: user, reply: reply}}, hint)
 }

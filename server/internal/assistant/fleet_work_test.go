@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -60,15 +62,6 @@ func TestWorkState(t *testing.T) {
 			t.Errorf("workState(%s, %+v) = %s, want %s", c.state, c.w, got, c.want)
 		}
 	}
-}
-
-func listed(t *testing.T, s *Service, machine, sid string) proto.Session {
-	t.Helper()
-	sess, ok := s.decoratedSession(machine, sid)
-	if !ok {
-		t.Fatalf("no session %s", sid)
-	}
-	return sess
 }
 
 func workReport(on bool, ws map[string]proto.WorkState) *WorkReport {
@@ -468,13 +461,6 @@ func TestSnapshotLeavesMutedAgentsOut(t *testing.T) {
 	if strings.Join(got, ",") != "bbbbbbbb,cccccccc,dddddddd" {
 		t.Fatalf("已屏蔽 %v: want the muted ones apart", got)
 	}
-}
-
-// setMutes is the user's mutes as the hub told them (GET /api/v1/mutes).
-func setMutes(s *Service, p Pins) {
-	s.fleet.mutesMu.Lock()
-	s.fleet.mutes = &p
-	s.fleet.mutesMu.Unlock()
 }
 
 func TestWorkProjectionRejectsStoredUnsupportedModelWait(t *testing.T) {

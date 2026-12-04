@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -9,8 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-const sealedCompaction = "This conversation was compacted natively by <account>: the compaction is sealed (encrypted) to that account and can't go to it now"
 
 func TestSealedCompactionCannotContinue(t *testing.T) {
 	for _, text := range []string{sealedCompaction, "API Error: 503 upstream: " + sealedCompaction, strings.ToUpper(sealedCompaction)} {

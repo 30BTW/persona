@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -12,77 +14,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// reviewTestTask plans one supervised task from conv1 and waits for either its linked Agent or its failed start.
-func reviewTestTask(t *testing.T, s *Service, f *fakeHub, over map[string]any, startErr error) Todo {
-	t.Helper()
-	known := map[string]bool{}
-	for _, todo := range s.todosOf(context.Background(), "conv1") {
-		known[todo.ID] = true
-	}
-	f.mu.Lock()
-	f.failStart = startErr
-	f.mu.Unlock()
-	raw, err := json.Marshal(briefTask(over))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", raw); err != nil {
-		t.Fatal(err)
-	}
-	var found Todo
-	waitFor(t, "the planned task's start result", func() bool {
-		for _, todo := range s.todosOf(context.Background(), "conv1") {
-			if known[todo.ID] {
-				continue
-			}
-			if startErr == nil && len(todo.Agents) == 1 {
-				found = todo
-				return true
-			}
-			// A failed start records the to-do's failure first and the plan task's error after it (#18538), so the
-			// start result is whole only once the plan shows the error too.
-			if startErr != nil && todo.StartError != "" && todo.DoneAt != nil {
-				if p, i, err := s.currentPlanAssignment(context.Background(), todo); err == nil && p.Tasks[i].Error != "" {
-					found = todo
-					return true
-				}
-			}
-		}
-		return false
-	})
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
-	return found
-}
-
 func reviewTestAsk(s *Service, id string) *todoAsk {
 	ask, ok := s.todoAsks(context.Background())[id]
 	if !ok {
 		return nil
 	}
 	return &ask
-}
-
-func failedStartReviewService(t *testing.T, withStore bool) (*Service, *fakeHub, Store) {
-
-	t.Helper()
-	var st Store
-	if withStore {
-		st = todoTestDB(t)
-	}
-	s, f := newQuietServiceOn(t, st)
-	s.reports.mu.Lock()
-	s.reports.delay = time.Hour
-	s.reports.mu.Unlock()
-	t.Cleanup(func() {
-		s.reports.mu.Lock()
-		defer s.reports.mu.Unlock()
-		if s.reports.timer != nil {
-			s.reports.timer.Stop()
-		}
-	})
-	return s, f, st
 }
 
 // Accepted and cancelled reviews both settle the failed-start fields in memory and in the store, without inventing

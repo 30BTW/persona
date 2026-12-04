@@ -1,160 +1,20 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// heldRestartStore is an in-memory Store + todoStore so manager restarts can be exercised
-// deterministically without Postgres while sharing todos, agents, decisions, and settings.
-type heldRestartStore struct {
-	*memStore
-	todoStore
-	mu        sync.Mutex
-	todos     map[string]db.TodoRow
-	agents    []db.TodoAgentRow
-	decisions []db.TodoDecisionRow
-}
-
-func newHeldRestartStore() *heldRestartStore {
-	return &heldRestartStore{
-		memStore: &memStore{},
-		todos:    map[string]db.TodoRow{},
-	}
-}
-
-func (s *heldRestartStore) ListTodos(context.Context) ([]db.TodoRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]db.TodoRow, 0, len(s.todos))
-	for _, r := range s.todos {
-		out = append(out, r)
-	}
-	return out, nil
-}
-
-func (s *heldRestartStore) ListAllTodoSpaces(context.Context) ([]db.TodoSpaceRow, error) {
-	return nil, nil
-}
-
-func (s *heldRestartStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.agents), nil
-}
-
-func (s *heldRestartStore) ListTodoThreads(context.Context) (map[string]db.TodoThread, error) {
-	return map[string]db.TodoThread{}, nil
-}
-
-func (s *heldRestartStore) ListTodoSources(context.Context) (map[string]db.TodoSource, error) {
-	return map[string]db.TodoSource{}, nil
-}
-
-func (s *heldRestartStore) CreateTodo(_ context.Context, r db.TodoRow) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.todos[r.ID] = r
-	return nil
-}
-
-func (s *heldRestartStore) EditTodo(_ context.Context, id string, edit db.TodoEdit, updatedAt time.Time) (*db.TodoRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.todos[id]
-	if !ok {
-		return nil, nil
-	}
-	if edit.Title != nil {
-		r.Title = *edit.Title
-	}
-	if edit.Notes != nil {
-		r.Notes = *edit.Notes
-	}
-	if edit.Done != nil {
-		if *edit.Done {
-			t := updatedAt
-			r.DoneAt = &t
-		} else {
-			r.DoneAt = nil
-		}
-	}
-	r.UpdatedAt = updatedAt
-	s.todos[id] = r
-	cp := r
-	return &cp, nil
-}
-
-func (s *heldRestartStore) DeleteTodo(_ context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.todos, id)
-	s.agents = slices.DeleteFunc(s.agents, func(a db.TodoAgentRow) bool { return a.TodoID == id })
-	return nil
-}
-
-func (s *heldRestartStore) LinkTodoAgentWithSource(_ context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, _ ...*db.TodoRun) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.agents = append(s.agents, db.TodoAgentRow{
-		TodoID:     todoID,
-		MachineID:  machineID,
-		SessionID:  sessionID,
-		LinkedAt:   linkedAt,
-		Title:      title,
-		Cwd:        cwd,
-		Agent:      agent,
-		StartError: startError,
-		Source:     source,
-		Via:        via,
-	})
-	return nil, nil
-}
-
-func (s *heldRestartStore) UpdateTodoAgentSnapshot(_ context.Context, machineID, sessionID, title, startError string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.agents {
-		if s.agents[i].MachineID == machineID && s.agents[i].SessionID == sessionID {
-			if title != "" {
-				s.agents[i].Title = title
-			}
-			s.agents[i].StartError = startError
-		}
-	}
-	return nil
-}
-
-func (s *heldRestartStore) InsertTodoDecision(_ context.Context, r db.TodoDecisionRow) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.decisions = append(s.decisions, r)
-	return true, nil
-}
-
-func (s *heldRestartStore) ListTodoDecisions(_ context.Context, todoID string, _ bool) ([]db.TodoDecisionRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []db.TodoDecisionRow
-	for _, d := range s.decisions {
-		if d.TodoID == todoID {
-			out = append(out, d)
-		}
-	}
-	return out, nil
-}
 
 // Item 14 of #12216: held todo.changed events (created, updated, deleted) survive a manager restart,
 // are delivered once their verdict becomes todoShown, are dropped once todoHidden, and do not replay

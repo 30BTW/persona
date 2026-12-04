@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -10,32 +12,6 @@ import (
 
 // A reply answers what the item held when it was sent (#1828, ported from the hub's inbox_reply_test.go of #2123):
 // what collection gathers into the item while the reply is out keeps it open.
-
-// replyRacingConnector is an inbox connector whose Reply runs a hook first: what collection does while a reply is out.
-type replyRacingConnector struct {
-	inboxConnector
-	during func()
-}
-
-func (c *replyRacingConnector) Reply(ctx context.Context, r connector.InboxReply) error {
-	if c.during != nil {
-		c.during()
-		c.during = nil
-	}
-	return c.inboxConnector.Reply(ctx, r)
-}
-
-// openItem is the one open item of h's inbox.
-func openItem(t *testing.T, h *inboxHub) *InboxItem {
-	t.Helper()
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
-	open := openItems(h)
-	if len(open) != 1 {
-		t.Fatalf("open items: %d", len(open))
-	}
-	return open[0]
-}
 
 // stillOpen says, under the inbox's lock, whether it is open, and its Last and DoneBy.
 func stillOpen(h *inboxHub, it *InboxItem) (bool, string, string) {
@@ -138,20 +114,6 @@ func TestReplyFilesWhenNothingNewCameIn(t *testing.T) {
 	if open, _, by := stillOpen(h, it); open || by != "replied" {
 		t.Fatalf("filed meanwhile: open %v, by %q", open, by)
 	}
-}
-
-// extensionLarkRacing is extensionLark with a hook run before Reply records.
-type extensionLarkRacing struct {
-	*extensionLark
-	during func()
-}
-
-func (c *extensionLarkRacing) Reply(ctx context.Context, r connector.InboxReply) error {
-	if c.during != nil {
-		c.during()
-		c.during = nil
-	}
-	return c.extensionLark.Reply(ctx, r)
 }
 
 // The same for a Feishu item a plugin took over: the new message keeps it open, the retry keeps the derived client

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -122,12 +124,6 @@ func TestGoldenAgentLanguageDeliveries(t *testing.T) {
 			golden(t, "agent_language.readonly."+locale, text)
 		})
 	}
-}
-
-func setAgentLanguage(f *fakeHub, locale string) {
-	f.mu.Lock()
-	f.hello.Locale = locale
-	f.mu.Unlock()
 }
 
 func TestAgentLanguageReanswerIdentity(t *testing.T) {

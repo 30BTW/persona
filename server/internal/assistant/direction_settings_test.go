@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -9,47 +11,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// directionSettingCall is one persona_settings call whose card may keep it waiting.
-type directionSettingCall struct {
-	text  string
-	isErr bool
-}
-
-func callDirectionSetting(s *Service, session, args string) directionSettingCall {
-	r := s.Tool(context.Background(), ToolCall{Name: "persona_settings", MachineID: "server", SessionID: session,
-		Arguments: json.RawMessage(args)})
-	return directionSettingCall{text: r.Content[0].Text, isErr: r.IsError}
-}
-
-func setDirectionSetting(s *Service, session, value string) chan directionSettingCall {
-	done := make(chan directionSettingCall, 1)
-	go func() {
-		done <- callDirectionSetting(s, session, `{"action":"set","key":"direction.conv_lead.prompt","value":`+value+`}`)
-	}()
-	return done
-}
-
-func answerDirectionSettingCard(t *testing.T, s *Service, id string, allow bool) {
-	t.Helper()
-	raw, _ := json.Marshal(proto.Resolution{Allow: &allow})
-	if _, err := s.Action(context.Background(), Action{Op: "answer", InteractionID: id, Answer: raw}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func waitDirectionSetting(t *testing.T, done <-chan directionSettingCall) directionSettingCall {
-	t.Helper()
-	select {
-	case got := <-done:
-		return got
-	case <-time.After(5 * time.Second):
-		t.Fatal("persona_settings did not return")
-		return directionSettingCall{}
-	}
-}
 
 func directionSettingNotes(s *Service) string {
 	return s.directionOf("conv_lead").Notes

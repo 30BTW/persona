@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -380,92 +382,6 @@ func listLeads(f *fakeHub, rows ...proto.Session) {
 	f.setSessions("server", rows...)
 }
 
-// ownerParams are what the hub asks for before it sends the owner's message params (nil: "go on") to conversation id
-// (assistant.send_params, as hub/send.go does): the role policy they carry, or their refusal. How the send went is the
-// test's to tell (hubSent).
-func ownerParams(t *testing.T, s *Service, id string, params map[string]any) (string, error) {
-	t.Helper()
-	b := &BusHub{svc: s, helloed: make(chan struct{})}
-	close(b.helloed) // the hub's hello is answered: the request does not wait for it
-	if params == nil {
-		params = map[string]any{"text": "go on"}
-	}
-	raw, err := json.Marshal(assistantwire.SendParams{MachineID: "server", SessionID: id, Params: params, Human: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := b.request(context.Background(), assistantwire.MethodSendParams, raw)
-	if err != nil {
-		return "", err
-	}
-	sent, _ := out.(map[string]any)["params"].(map[string]any)
-	policy, _ := sent["supervision_instructions"].(string)
-	return policy, nil
-}
-
-// ownerPolicy is the role policy the owner's next message to conversation id carries; the hub has yet to tell how it
-// went (hubSent).
-func ownerPolicy(t *testing.T, s *Service, id string) string {
-	t.Helper()
-	policy, err := ownerParams(t, s, id, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return policy
-}
-
-// hubSent is the hub's notice of how the owner's message to conversation id went (session.assistant_sent), naming no
-// message: one sent without a client_msg_id, or an older hub's notice.
-func hubSent(s *Service, id, outcome string) {
-	hubSentID(s, id, "", outcome)
-}
-
-// hubSentID is the hub's notice of how the owner's message msg (its client_msg_id) to conversation id went.
-func hubSentID(s *Service, id, msg, outcome string) {
-	s.ConversationSent(context.Background(), ConversationSent{MachineID: "server", SessionID: id, Outcome: outcome, ClientMsgID: msg})
-}
-
-// ownerMessage is the role policy the owner's message msg (its client_msg_id) to conversation id is sent with; the hub
-// has yet to tell how it went (hubSentID).
-func ownerMessage(t *testing.T, s *Service, id, msg string) string {
-	t.Helper()
-	policy, err := ownerParams(t, s, id, map[string]any{"text": "go on", "client_msg_id": msg})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return policy
-}
-
-// within waits for c, failing the test after a bound instead of hanging when a regression never sends.
-func within[T any](t *testing.T, c <-chan T, what string) T {
-	t.Helper()
-	select {
-	case v := <-c:
-		return v
-	case <-time.After(30 * time.Second):
-		t.Fatalf("%s never came", what)
-		var zero T
-		return zero
-	}
-}
-
-// dispatchedPolicy is the role policy the owner's next message to conversation id is sent with, which the node takes.
-func dispatchedPolicy(t *testing.T, s *Service, id string) string {
-	t.Helper()
-	policy := ownerPolicy(t, s, id)
-	hubSent(s, id, assistantwire.ConversationDelivered)
-	return policy
-}
-
-// managerSend is the manager's own message to conversation id (call), with the role policy it carried and the node's
-// answer.
-func managerSend(s *Service, id string) (string, error) {
-	p := map[string]any{"session_id": id, "text": "a supervision message"}
-	err := s.call(context.Background(), "server", DeviceSessionSend, p, nil)
-	policy, _ := p["supervision_instructions"].(string)
-	return policy, err
-}
-
 // nodePolicy is the role policy the node's own next message to conversation id runs on (assistant.model), which is
 // the block the lead is taken to run: asking moves nothing.
 func nodePolicy(t *testing.T, s *Service, id string) string {
@@ -487,8 +403,6 @@ func nodePolicy(t *testing.T, s *Service, id string) string {
 func nodeRefuses(string, json.RawMessage) (any, error) {
 	return nil, &rpc.Error{Code: "busy", Message: "busy", Data: json.RawMessage(`{"delivered":"none"}`)}
 }
-
-func nodeTakes(string, json.RawMessage) (any, error) { return map[string]any{"ok": true}, nil }
 
 // A direction ended and made again does not bring back the notes block or role it had before it ended: once unpinned,
 // an idle send restarts the conversation as a side supervisor. Re-pinning it while that side process works holds the
@@ -1211,61 +1125,6 @@ func TestDirectionNotesRetryAfterALaterMessageWasTaken(t *testing.T) {
 		t.Fatalf("taken to run %q", strings.TrimPrefix(got, mustSupervisionRole(t, supervisionrole.RoleLeader())))
 	}
 }
-
-// noticeBus has the hub's notices reach s as the bus takes them: read off the connection they came on (queueEvent
-// stamps it), then handed to ConversationSent as event hands them, here at once rather than on a goroutine of their
-// own. hello is the hub's answer to a new connection's hello (onHello).
-type noticeBus struct {
-	t *testing.T
-	b *BusHub
-	s *Service
-}
-
-func newNoticeBus(t *testing.T, s *Service) *noticeBus {
-	b := NewBusHub(BusOptions{Logf: t.Logf})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // what onHello starts once a connection is up never starts: none is
-	b.mu.Lock()
-	b.svc, b.ctx = s, ctx
-	b.mu.Unlock()
-	return &noticeBus{t, b, s}
-}
-
-func (n *noticeBus) hello() {
-	n.t.Helper()
-	n.b.client.OnConnecting()
-	if err := n.b.onHello(json.RawMessage(`{}`)); err != nil {
-		n.t.Fatal(err)
-	}
-}
-
-// read is the notice of how the owner's message msg (its client_msg_id; "" none) to the lead went, as the bus reads it
-// off the current connection; handle hands it on.
-func (n *noticeBus) read(msg, outcome string) busEvent {
-	n.t.Helper()
-	raw, err := json.Marshal(ConversationSent{MachineID: "server", SessionID: "conv_lead", Outcome: outcome, ClientMsgID: msg})
-	if err != nil {
-		n.t.Fatal(err)
-	}
-	n.b.queueEvent(assistantwire.EventConversationSent, raw)
-	ev, ok := n.b.events.take()
-	if !ok {
-		n.t.Fatal("the notice is not in line")
-	}
-	n.b.pending.Add(-1)
-	return ev
-}
-
-func (n *noticeBus) handle(ev busEvent) {
-	n.t.Helper()
-	var p ConversationSent
-	if err := json.Unmarshal(ev.params, &p); err != nil {
-		n.t.Fatal(err)
-	}
-	n.s.ConversationSent(ev.ctx(context.Background()), p)
-}
-
-func (n *noticeBus) sent(msg, outcome string) { n.handle(n.read(msg, outcome)) }
 
 // Once the hub has named a message in a notice on a connection, a notice on it that names none is about a message sent
 // without an id (here one sent just before the manager restarted, which it does not know): it settles no message that

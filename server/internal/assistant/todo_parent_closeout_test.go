@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -7,22 +9,9 @@ import (
 	"time"
 
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func dbTodoDoneEdit(done bool) db.TodoEdit {
-	return db.TodoEdit{Done: &done}
-}
-
-func pendingParentCloseout(s *Service, parentID string) (superviseSignal, bool) {
-	b := &s.supervise
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	g, ok := b.pending[(superviseSignal{Todo: parentID, Kind: sigParentCloseout}).id()]
-	return g, ok
-}
 
 func TestGoldenParentCloseoutWakeLanguages(t *testing.T) {
 	children := []prompts.ParentCloseoutChild{

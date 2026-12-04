@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -11,127 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// InteractionRecord is fleetMem's interaction with its outcome (the "Change answer" route reads it).
-func (m *fleetMem) InteractionRecord(_ context.Context, id string) (*db.InteractionRecord, error) {
-	m.fmu.Lock()
-	defer m.fmu.Unlock()
-	for _, r := range m.recs {
-		if r.Interaction.ID == id {
-			r.Status, r.Resolution = m.status[id], m.res[id]
-			return &r, nil
-		}
-	}
-	return nil, nil
-}
-
-// delegateFleet is a manager with agents.delegate on and one agent session on "mac", whose assistant.delegate decides
-// with decide; calls counts how often it was asked.
-type delegateFleet struct {
-	*fleetTest
-	mu    sync.Mutex
-	calls int
-}
-
-func newDelegateFleet(t *testing.T, decide func(DelegateParams) (DelegateResult, error)) *delegateFleet {
-	t.Helper()
-	ft := newFleetTest(t)
-	setSettings(t, ft.s, func(v *Settings) { v.Main = "" }) // exercise the manual node-question fallback
-	on := true
-	ft.f.setHello(func(h *Hello) { h.Agents.Delegate.Enabled = &on }) // off by default
-	list := []proto.Session{{SessionID: "s1", Title: "修登录", Cwd: "/code/app", Status: proto.StatusBlocked, UpdatedAt: time.Now().UTC()}}
-	ft.d.setSessions("mac", list)
-	ft.f.setSessions("mac", list...) // where messages to agents go (session.send through the hub)
-	df := &delegateFleet{fleetTest: ft}
-	ft.s.delegateHook = func(_ context.Context, p DelegateParams) (DelegateResult, error) {
-		df.mu.Lock()
-		df.calls++
-		df.mu.Unlock()
-		return decide(p)
-	}
-	return df
-}
-
-func (df *delegateFleet) delegateCalls() int {
-	df.mu.Lock()
-	defer df.mu.Unlock()
-	return df.calls
-}
-
-func delegateQuestion(id string) proto.Interaction {
-	return proto.Interaction{ID: id, MachineID: "mac", SessionID: "s1", Kind: proto.IxQuestion,
-		Questions: []proto.Question{{Question: "用哪个分支？", Options: []proto.QuestionOption{{Label: "main"}, {Label: "feat/x"}}}},
-		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC()}
-}
-
-// ask raises ix as a hook would; the channel has its answer once it has one.
-func (df *delegateFleet) ask(ix proto.Interaction) <-chan proto.Resolution {
-	out := make(chan proto.Resolution, 1)
-	go func() {
-		res, _ := df.s.waitInteraction(context.Background(), ix)
-		out <- res
-	}()
-	return out
-}
-
-// askWorkCard raises ix, one of the manager's own cards about an agent's turn, as ask does, with the card in the
-// manager's card table where openCard puts every such card: since #18157 an answer to it that sends the agent text is
-// delivered from there, inside the resolve.
-func (df *delegateFleet) askWorkCard(ix proto.Interaction) <-chan proto.Resolution {
-	df.s.work.mu.Lock()
-	df.s.work.init()
-	df.s.work.cards[ix.ID] = ix
-	df.s.work.mu.Unlock()
-	return df.ask(ix)
-}
-
-func answerOf(t *testing.T, ch <-chan proto.Resolution) proto.Resolution {
-	t.Helper()
-	select {
-	case res := <-ch:
-		return res
-	case <-time.After(10 * time.Second):
-		t.Fatal("the hook got no answer")
-	}
-	return proto.Resolution{}
-}
-
-// pushedFor is the push for interaction id; nil when there was none.
-func (df *delegateFleet) pushedFor(id string) *proto.Interaction {
-	for _, n := range df.f.pushed() {
-		if n.Interaction != nil && n.Interaction.ID == id {
-			return n.Interaction
-		}
-	}
-	return nil
-}
-
-// shownAs is each time the hub was told of interaction id (fleet.interaction), in order.
-func (df *delegateFleet) shownAs(id string) []proto.Interaction {
-	var out []proto.Interaction
-	for _, raw := range df.toldOf(assistantwire.EventFleetInteraction) {
-		var p assistantwire.FleetInteraction
-		if json.Unmarshal(raw, &p) == nil && p.Interaction.ID == id {
-			out = append(out, p.Interaction)
-		}
-	}
-	return out
-}
-
-func (df *delegateFleet) resolvedAs(id string) *assistantwire.FleetResolved {
-	for _, raw := range df.toldOf(assistantwire.EventFleetResolved) {
-		var p assistantwire.FleetResolved
-		if json.Unmarshal(raw, &p) == nil && p.ID == assistantwire.FleetResolvedID(id) {
-			return &p
-		}
-	}
-	return nil
-}
 
 func waitDelegate(t *testing.T, what string, ok func() bool) {
 	t.Helper()

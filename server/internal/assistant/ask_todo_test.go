@@ -1,8 +1,9 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -15,98 +16,6 @@ import (
 
 // An ask_user nobody answers in time becomes a to-do that waits for the owner's call, and the call goes back to the
 // conversation that asked (#1617, ask_todo.go). All ids are placeholders.
-
-const askTodoArgs = `{"why_owner":"priority","questions":[{"question":"Merge the release PR now?","header":"Merge","options":[` +
-	`{"label":"Merge (Recommended)","description":"CI is green"},{"label":"Wait","description":"until the review is in"}]}]}`
-
-// askTodoEnv is threadEnv (a paired bot, the main conversation m1 and the conversation c1x1x1 on server) where c1x1x1 asks.
-type askTodoEnv struct{ *threadEnv }
-
-func newAskTodoEnv(t *testing.T, st Store) *askTodoEnv {
-	t.Helper()
-	e := &askTodoEnv{newThreadEnv(t, st)}
-	e.f.mu.Lock()
-	e.f.known["c1x1x1"], e.f.known["m1"] = true, true
-	e.f.mu.Unlock()
-	e.sessions("server", proto.Session{SessionID: "m1", Assistant: true, Status: proto.StatusIdle},
-		proto.Session{SessionID: "c1x1x1", Title: "Release chat", Assistant: true, Status: proto.StatusIdle})
-	return e
-}
-
-// ask has c1x1x1 ask with ask_user and hands its question answer (what askOnPhone hands it when the card ends) once its
-// card is out; it returns the card and the tool's result.
-func (e *askTodoEnv) ask(answer string) (proto.Interaction, string) {
-	e.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	done := make(chan string, 1)
-	go func() {
-		text, err := e.s.toolAskUser(ctx, "server", "c1x1x1", json.RawMessage(askTodoArgs))
-		if err != nil {
-			text = "error: " + err.Error()
-		}
-		done <- text
-	}()
-	var ix proto.Interaction
-	waitFor(e.t, "the question out", func() bool {
-		if qs := e.s.pendingQuestions(); len(qs) == 1 {
-			ix = qs[0]
-			return true
-		}
-		return false
-	})
-	if answer == "user spoke" {
-		e.s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "c1x1x1"})
-	} else if _, err := e.s.Action(ctx, Action{Op: "answer", InteractionID: ix.ID, Answer: json.RawMessage(answer)}); err != nil {
-		e.t.Fatal(err)
-	}
-	select {
-	case text := <-done:
-		return ix, text
-	case <-ctx.Done():
-		e.t.Fatal("ask_user did not return")
-		return ix, ""
-	}
-}
-
-// expire is ask with the expiry askOnPhone hands the question when its card expires unanswered.
-func (e *askTodoEnv) expire() (proto.Interaction, string) {
-	return e.ask(`{"dismiss":true,"reason":"` + proto.DismissedExpired + `"}`)
-}
-
-// askTodos are the to-dos that came from a question.
-func (e *askTodoEnv) askTodos() []Todo {
-	var out []Todo
-	for _, t := range e.list() {
-		if isAskTodo(t.ID) {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-func (e *askTodoEnv) onlyAskTodo() Todo {
-	e.t.Helper()
-	list := e.askTodos()
-	if len(list) != 1 {
-		e.t.Fatalf("%d to-dos from the question, want 1: %+v", len(list), list)
-	}
-	return list[0]
-}
-
-// told are the messages sent into conversation id (through the relay queue, assistant.send).
-func (e *askTodoEnv) told(id string) []string {
-	e.f.mu.Lock()
-	defer e.f.mu.Unlock()
-	var out []string
-	for _, a := range e.f.sends {
-		if a["session_id"] == id {
-			text, _ := a["text"].(string)
-			out = append(out, text)
-		}
-	}
-	return out
-}
 
 // An ask_user whose card expires unanswered becomes one to-do: the question its title, the options (descriptions and the
 // recommended one as written), when and where it was asked in its notes, no Agent and no origin (it is no task of the

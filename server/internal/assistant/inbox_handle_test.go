@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -15,59 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// handledHub has a Feishu DM (through the plugin that took Feishu over) whose processing conversation s1 runs on the
-// assistant's machine.
-func handledHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
-	t.Helper()
-	h := agentHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-	lark := &extensionLark{}
-	h.addConnector(lark, true)
-	now := time.Now()
-	it := &InboxItem{ID: "lark:f1:100", Source: "lark", Kind: KindDM, Account: "feishu", AccountName: "飞书", Title: "张三", Sender: "张三",
-		Last: "100", Count: 1, StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "100",
-		Summary: "张三问报价", Reason: "私聊直接提问", Context: "飞书私聊（张三）的新消息：\n[11-05 10:00] 张三：周五前能给报价吗？",
-		Lark: &InboxLark{AccountID: 1, FeedID: "f1", StartPosition: "100"}}
-	h.inbox.mu.Lock()
-	h.inbox.items[it.ID] = it
-	h.inbox.mu.Unlock()
-	h.inbox.escalate(now.Add(-time.Hour), now)
-	h.inbox.mu.Lock()
-	it.Agent.State, it.Agent.MachineID, it.Agent.SessionID, it.Agent.Pending, it.Agent.Wake = AgentRunning, "server", "s1", nil, false
-	h.inbox.noteHandling(it, "server", "s1")
-	h.inbox.setHandling(it, HandlingLooking, "", now)
-	h.inbox.mu.Unlock()
-	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking})
-	return h, lark, it
-}
-
-func suggestTool(t *testing.T, h *inboxHub, args string) (string, error) {
-	t.Helper()
-	turn := inboxTestProcessingTurn(h, "s1")
-	if turn != "" {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(args), &fields); err != nil {
-			t.Fatal(err)
-		}
-		fields["processing_turn"], _ = json.Marshal(turn)
-		raw, err := json.Marshal(fields)
-		if err != nil {
-			t.Fatal(err)
-		}
-		args = string(raw)
-	}
-	return h.runTool(context.Background(), "server", "s1", "inbox_suggest", json.RawMessage(args))
-}
-
-func inboxTestProcessingTurn(h *inboxHub, session string) string {
-	h.inbox.mu.Lock()
-	defer h.inbox.mu.Unlock()
-	if it := h.inbox.itemOfAgent(session); it != nil {
-		return it.Agent.ProcessingTurn
-	}
-	return ""
-}
-
 func inboxTestNotificationText(prompt string) string {
 	sourcePrefix := prompts.MessageSourceText("", inboxProcessingSource())
 	if i := strings.Index(prompt, ": "+sourcePrefix); i >= 0 {
@@ -79,31 +28,10 @@ func inboxTestNotificationText(prompt string) string {
 	return text
 }
 
-func suggestionCall(t *testing.T, h *inboxHub, id string, body string, role ...string) (int, map[string]any) {
-	t.Helper()
-	return inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+id+"/suggestion", body, role...)
-}
-
 func lastChain(h *inboxHub, it *InboxItem) InboxChainEntry {
 	h.inbox.mu.Lock()
 	defer h.inbox.mu.Unlock()
 	return it.Chain[len(it.Chain)-1]
-}
-
-// told waits for the conversation to be told something containing want, and returns everything it was told.
-func toldConv(t *testing.T, h *inboxHub, want string) string {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		all := strings.Join(h.f.sentToAgents(), "\n")
-		if strings.Contains(all, want) {
-			return all
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the conversation was not told %q:\n%s", want, all)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 func TestInboxSuggestionRejectsSupersededProcessingTurn(t *testing.T) {

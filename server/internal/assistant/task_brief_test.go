@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -12,62 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// briefService is the main conversation conv1 on a fake hub, with task_plan held to what a brief requires, and the
-// owner's message said in it at asked.
-func briefService(t testing.TB, said string) (*Service, *fakeHub, time.Time) {
-	t.Helper()
-	return briefServiceOn(t, nil, said)
-}
-
-func briefServiceOn(t testing.TB, st Store, said string) (*Service, *fakeHub, time.Time) {
-	t.Helper()
-	s, f := newQuietServiceOn(t, st)
-	s.briefsOptional = false
-	asked := time.Date(2026, 11, 3, 9, 30, 0, 0, time.UTC)
-	f.setItems(proto.Item{ID: "m1", Seq: 1, TS: asked, Role: "user", Kind: proto.KindText, Text: said})
-	return s, f, asked
-}
-
-// tool is a model's call of an assistant tool from conv1, as the hub passes it on.
-func tool(t testing.TB, s *Service, name string, args any) (string, bool) {
-	t.Helper()
-	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := s.Tool(context.Background(), ToolCall{Name: name, Arguments: raw, MachineID: "server", SessionID: "conv1"})
-	if len(r.Content) == 0 {
-		t.Fatalf("%s: no answer", name)
-	}
-	return r.Content[0].Text, r.IsError
-}
-
-func briefTask(over map[string]any) map[string]any {
-	task := map[string]any{"title": "fix the login crash", "prompt": "the login page crashes in landscape: fix it and add a test",
-		"role": "worker", "machine": "box", "cwd": "/code/app", "readonly": true, "permission": "bypassPermissions", "why": "the repository is on box",
-		"goal": "the login page no longer crashes in landscape", "done_when": []string{"PR merged to main", "a test covers landscape"},
-		"expect_minutes": 30}
-	for k, v := range over {
-		if v == nil {
-			delete(task, k)
-		} else {
-			task[k] = v
-		}
-	}
-	return map[string]any{"tasks": []map[string]any{task}}
-}
-
-func todoByTitle(s *Service, title string) (Todo, bool) {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	for _, t := range s.todos.todos {
-		if t.Title == title {
-			return copyTodoLocked(t), true
-		}
-	}
-	return Todo{}, false
-}
 
 // task_plan refuses a writable task without criteria and a read-only one without a goal. Missing time is automatic;
 // a negative override is still invalid. Refusals name what is missing and plan nothing.

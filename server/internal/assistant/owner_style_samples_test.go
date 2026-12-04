@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -9,8 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -20,79 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 )
-
-type ownerStyleMemLedgerStore struct {
-	*inboxMemStore
-	mu    sync.Mutex
-	rows  []db.SentAsUser
-	fail  bool
-	delay time.Duration
-	reads atomic.Int32
-}
-
-func (st *ownerStyleMemLedgerStore) SentAsUsersForArchive(ctx context.Context, conn string, since, until time.Time) ([]db.SentAsUser, error) {
-	st.reads.Add(1)
-	st.mu.Lock()
-	delay := st.delay
-	fail := st.fail
-	rows := slices.Clone(st.rows)
-	st.mu.Unlock()
-	if delay > 0 {
-		select {
-		case <-time.After(delay):
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	if fail {
-		return nil, errors.New("sent_as_user ledger unavailable")
-	}
-	var out []db.SentAsUser
-	for _, r := range rows {
-		if r.Connector == conn && !r.At.Before(since) && r.At.Before(until) {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
-func (st *ownerStyleMemLedgerStore) addSent(rows ...db.SentAsUser) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.rows = append(st.rows, rows...)
-}
-
-type ownerStyleKBSource struct{ name string }
-
-func (s ownerStyleKBSource) Name() string                                        { return s.name }
-func (s ownerStyleKBSource) Chats(context.Context, int) ([]kb.SourceChat, error) { return nil, nil }
-func (s ownerStyleKBSource) Messages(context.Context, kb.SourceChat, string, int) ([]kb.SourceMessage, string, bool, error) {
-	return nil, "", false, nil
-}
-func (s ownerStyleKBSource) Download(context.Context, string, string) error { return nil }
-
-func newOwnerStyleHub(t *testing.T) (*inboxHub, *kb.Engine, *ownerStyleMemLedgerStore) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.hello.KB = &KBSettings{}
-	f.hello.Owner = "Alex"
-	in := newFakeInbox()
-	f.inbox = in
-	mem := newInboxMemStore()
-	ledger := &ownerStyleMemLedgerStore{inboxMemStore: mem}
-	kbo := &KBOptions{Dir: t.TempDir()}
-	s := New(Options{Hub: f, Store: func() Store { return ledger }, Logf: testLogf(t), KB: kbo})
-	t.Cleanup(func() {
-		waitNeedsYouIdle(t, s)
-		s.kbEnd()
-	})
-	in.svc = s
-	setModel(t, s, purposeTranslate, ModelBinding{Provider: "legacy.kb"})
-	h := &inboxHub{Service: s, f: f, in: in, st: mem}
-	h.inbox.init()
-	e := kbEng(t, s)
-	return h, e, ledger
-}
 
 func TestOwnerStyleSamplesSelfPollutionAndBoundedLookback(t *testing.T) {
 	ctx := context.Background()

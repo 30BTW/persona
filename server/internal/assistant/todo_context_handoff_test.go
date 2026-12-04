@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -7,7 +9,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,102 +38,6 @@ func (b *blockingStartHub) DeviceCall(ctx context.Context, p DeviceCall) (json.R
 		<-b.release
 	}
 	return b.Hub.DeviceCall(ctx, p)
-}
-
-func todoHandoffHTTPReq(t *testing.T, s *Service, method, path, body, role string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	if role != "" {
-		req.Header.Set(RoleHeader, role)
-	}
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, req)
-	return w
-}
-
-func setupHandoffFixture(t *testing.T, store Store, srcLauncher, srcAgent, srcPerm string, srcSess proto.Session) (*threadEnv, Todo, TaskBrief) {
-	t.Helper()
-	e := newThreadEnv(t, store)
-	ctx := context.Background()
-	e.f.launcherList = []proto.Launcher{
-		{Name: "claude", Agent: "claude"},
-		{Name: "profiles-ag", Agent: "claude"},
-		{Name: "codex", Agent: "codex"},
-	}
-	e.f.ownModels = true
-
-	todo, err := e.s.createTaskTodo(ctx, "Fix auth token refresh race", "Investigate and fix the refresh race.", "m1", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	brief, err := e.s.putTaskBrief(ctx, briefRecord{
-		StartedBy:    briefByOwner,
-		Conversation: "m1",
-		Goal:         "Eliminate duplicate refresh calls under concurrent 401s",
-		Request:      &BriefRequest{Text: "Fix the refresh race and add regression tests", At: time.Now().UTC()},
-		DoneWhen:     []string{"go test -race passes", "no duplicate refresh requests"},
-		OutOfBounds:  []string{"Do not change wire schema"},
-	}, todo.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.s.linkTodoAgent(ctx, todo.ID, "box", srcSess.SessionID, todo.Title, "/code/app", srcAgent); err != nil {
-		t.Fatal(err)
-	}
-	if st := e.s.todoDB(); st != nil {
-		_, err := st.InsertTodoDecision(ctx, db.TodoDecisionRow{
-			ID:        "dec_1",
-			TodoID:    todo.ID,
-			Question:  "How should refresh be serialized?",
-			Choice:    "Single-flight per token key",
-			Reason:    "Avoids lock contention across unrelated tokens",
-			Source:    db.DecisionCard,
-			CreatedAt: time.Now().UTC(),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	srcSess.MachineID = "box"
-	srcSess.Cwd = "/code/app"
-	srcSess.Agent = srcAgent
-	srcSess.Launcher = srcLauncher
-	srcSess.PermissionMode = srcPerm
-	if srcSess.UpdatedAt.IsZero() {
-		srcSess.UpdatedAt = time.Now().UTC()
-	}
-	e.sessions("box", srcSess)
-
-	e.f.nodes = map[string]nodeAnswer{
-		DeviceSessionItems: func(_ string, _ json.RawMessage) (any, error) {
-			return map[string]any{
-				"items": []proto.Item{
-					{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Fix the refresh race in server/auth.go"},
-					{Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Edit", ToolUseID: "t1",
-						ToolInput: json.RawMessage(`{"file_path":"server/auth.go"}`)},
-					{Seq: 3, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "t2",
-						ToolInput: json.RawMessage(`{"command":"go test ./internal/auth"}`)},
-					{Seq: 4, Role: "user", Kind: proto.KindToolResult, ToolUseID: "t2", IsError: true,
-						Text: "FAIL github.com/nwverse/persona/server/internal/auth\nexit code: 1"},
-					{Seq: 5, Role: "assistant", Kind: proto.KindText, Text: "Identified the race in refreshLocked; updating tests next."},
-				},
-				"has_more": false,
-			}, nil
-		},
-		"git.review": func(_ string, _ json.RawMessage) (any, error) {
-			return proto.GitReview{
-				Root:  "/code/app",
-				Scope: proto.ReviewUncommitted,
-				Base:  proto.GitReviewBase{Hash: "1111222233334444", Short: "1111222", Subject: "base commit"},
-				Head:  &proto.GitReviewHead{Hash: "1111222233334444", Short: "1111222", Branch: "fix/auth-race"},
-				Files: []proto.GitReviewFile{
-					{Path: "server/auth.go", Status: "modified", Added: 18, Deleted: 4},
-					{Path: ".env.local", Status: "modified", Refused: true},
-				},
-			}, nil
-		},
-	}
-	return e, todoNow(e.s, todo.ID), brief
 }
 
 // Acceptance Criterion A1:
@@ -1351,127 +1256,6 @@ func TestTodoContextHandoffSnapshotIsCommittedBeforeStop(t *testing.T) {
 	if starts := startCalls(e.f); len(starts) != 1 || starts[0]["op_id"] != seen.ID {
 		t.Fatalf("standard launch did not use the committed handoff identity: %+v", starts)
 	}
-}
-
-type failingHandoffStore struct {
-	Store
-	todoStore
-	mu                 sync.Mutex
-	rows               map[string]db.TodoContextHandoffRow
-	byOp               map[string]string
-	failUpdateDelivery error
-	failLinkAgent      error
-	linkAttempts       int
-}
-
-func newFailingHandoffStore(base Store, failUpdateDelivery, failLinkAgent error) *failingHandoffStore {
-	if base == nil {
-		base = &memStore{}
-	}
-	return &failingHandoffStore{
-		Store:              base,
-		rows:               map[string]db.TodoContextHandoffRow{},
-		byOp:               map[string]string{},
-		failUpdateDelivery: failUpdateDelivery,
-		failLinkAgent:      failLinkAgent,
-	}
-}
-
-func (f *failingHandoffStore) CreateTodoContextHandoff(_ context.Context, r db.TodoContextHandoffRow) (*db.TodoContextHandoffRow, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	opKey := r.TodoID + "|" + r.OperationID
-	if id, exists := f.byOp[opKey]; exists {
-		cp := f.rows[id]
-		return &cp, false, nil
-	}
-	f.rows[r.ID] = r
-	f.byOp[opKey] = r.ID
-	cp := r
-	return &cp, true, nil
-}
-
-func (f *failingHandoffStore) UpdateTodoContextHandoffDelivery(_ context.Context, id, targetMachine, targetSession, targetAgent, deliveryStatus, deliveryError string, at time.Time) (*db.TodoContextHandoffRow, error) {
-	if f.failUpdateDelivery != nil {
-		return nil, f.failUpdateDelivery
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	r, ok := f.rows[id]
-	if !ok {
-		return nil, errors.New("not found")
-	}
-	if targetMachine != "" {
-		r.TargetMachine = targetMachine
-	}
-	if targetSession != "" {
-		r.TargetSession = targetSession
-	}
-	if targetAgent != "" {
-		r.TargetAgent = targetAgent
-	}
-	r.DeliveryStatus = deliveryStatus
-	r.DeliveryError = deliveryError
-	r.UpdatedAt = at
-	if deliveryStatus == handoffDeliveryAccepted && r.DeliveredAt == nil {
-		r.DeliveredAt = &at
-	}
-	f.rows[id] = r
-	cp := r
-	return &cp, nil
-}
-
-func (f *failingHandoffStore) GetTodoContextHandoff(_ context.Context, id string) (*db.TodoContextHandoffRow, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if r, ok := f.rows[id]; ok {
-		cp := r
-		return &cp, nil
-	}
-	return nil, nil
-}
-
-func (f *failingHandoffStore) GetTodoContextHandoffByOperation(_ context.Context, todoID, operationID string) (*db.TodoContextHandoffRow, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if id, ok := f.byOp[todoID+"|"+operationID]; ok {
-		cp := f.rows[id]
-		return &cp, nil
-	}
-	return nil, nil
-}
-
-func (f *failingHandoffStore) ListTodoContextHandoffs(_ context.Context, todoID string) ([]db.TodoContextHandoffRow, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []db.TodoContextHandoffRow
-	for _, r := range f.rows {
-		if r.TodoID == todoID {
-			out = append(out, r)
-		}
-	}
-	slices.SortFunc(out, func(a, b db.TodoContextHandoffRow) int {
-		if byTime := b.CreatedAt.Compare(a.CreatedAt); byTime != 0 {
-			return byTime
-		}
-		return strings.Compare(b.ID, a.ID)
-	})
-	return out, nil
-}
-
-func (f *failingHandoffStore) ListTodoDecisions(_ context.Context, _ string, _ bool) ([]db.TodoDecisionRow, error) {
-	return nil, nil
-}
-
-func (f *failingHandoffStore) LinkTodoAgentWithSource(_ context.Context, _, _, _, _, _, _, _, _, _ string, _ time.Time, _ ...*db.TodoRun) ([]string, error) {
-	f.mu.Lock()
-	f.linkAttempts++
-	err := f.failLinkAgent
-	f.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	return nil, nil
 }
 
 func TestTodoContextHandoffReviewRegressions(t *testing.T) {

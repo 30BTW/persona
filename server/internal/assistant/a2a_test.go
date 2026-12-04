@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -20,40 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type a2aTestHub struct {
-	*fakeHub
-	sends   []DeviceCall
-	sendErr error
-	wakes   chan DeviceCall
-}
-
-func (h *a2aTestHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
-	if call.Method == "session.a2a.send" {
-		h.mu.Lock()
-		h.sends = append(h.sends, call)
-		sendErr := h.sendErr
-		h.mu.Unlock()
-		return json.RawMessage(`{}`), sendErr
-	}
-	if call.Method == "session.a2a.wake" && h.wakes != nil {
-		h.wakes <- call
-		var p struct {
-			SessionID string `json:"session_id"`
-		}
-		_ = json.Unmarshal(call.Params, &p)
-		return json.Marshal(map[string]any{"session": proto.Session{SessionID: p.SessionID}})
-	}
-	return h.fakeHub.DeviceCall(ctx, call)
-}
-
-func (h *a2aTestHub) sentCalls() []DeviceCall {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := make([]DeviceCall, len(h.sends))
-	copy(out, h.sends)
-	return out
-}
 
 func a2aFixture(t *testing.T) (*Service, *a2aTestHub, *db.DB, assistantwire.A2AConfig, a2aCaller, a2aRef) {
 	t.Helper()

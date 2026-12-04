@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -16,25 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/connector"
 )
-
-// extensionLark is the plugin that took Feishu over (connector lark), on made-up things.
-type extensionLark struct {
-	things []connector.InboxThing
-	got    []connector.InboxReply
-}
-
-func (*extensionLark) ID() string   { return "lark" }
-func (*extensionLark) Name() string { return "飞书" }
-func (*extensionLark) Manifest() connector.Manifest {
-	return connector.Manifest{Capabilities: []connector.Capability{connector.CapInbox}, Kinds: []string{KindDM, KindDoc}}
-}
-func (c *extensionLark) Collect(context.Context) ([]connector.InboxThing, error) {
-	return c.things, nil
-}
-func (c *extensionLark) Reply(_ context.Context, r connector.InboxReply) error {
-	c.got = append(c.got, r)
-	return nil
-}
 
 // triageModelStub is a triage model whose answer the test switches: ok (reply), fail (HTTP 500), quota (429, quota
 // used up, back after a second), busy (503, no channel for the model), gone (404), slow (answers after delay). It
@@ -104,18 +87,6 @@ func (m *triageModelStub) asked() []capturedCall {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]capturedCall(nil), m.calls...)
-}
-
-// admitHub is an assistant with an inbox, a store that records writes, a triage model and the given connectors (a
-// plugin's each).
-func admitHub(t *testing.T, model *ai.Client, cs ...connector.Connector) (*inboxHub, *inboxMemStore) {
-	t.Helper()
-	h := newInboxHub(t)
-	h.in.model = model
-	for _, c := range cs {
-		h.addConnector(c, true)
-	}
-	return h, h.st
 }
 
 // collectAndAdmit is one round, and the triage of its new plugin items (in the background) done.

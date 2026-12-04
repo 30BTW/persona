@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -74,18 +76,6 @@ func TestFixedTaskPreviewKeepsTheRequestedMachine(t *testing.T) {
 	if restored.Tasks[0].MachinePolicy != machineFixed || restored.Tasks[0].Machine != "l4" {
 		t.Fatalf("stored routing changed: %+v", restored)
 	}
-}
-
-func taskStartMachines(f *fakeHub) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var machines []string
-	for _, call := range f.calls {
-		if call.Method == DeviceSessionStart {
-			machines = append(machines, call.Device)
-		}
-	}
-	return machines
 }
 
 func TestFixedTaskHealthChangesBetweenPreviewDispatchAndRetry(t *testing.T) {

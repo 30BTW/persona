@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -9,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -176,16 +177,6 @@ func toldAllocation(s *Service, d *fleetDevs, lists [2][]proto.Session) uint64 {
 	return total / runs
 }
 
-// summaryIn is the entry of list with the id canon: how a fake's Summary answers from its List.
-func summaryIn(list []devices.Summary, canon string) (devices.Summary, bool) {
-	for _, s := range list {
-		if s.ID == canon {
-			return s, true
-		}
-	}
-	return devices.Summary{}, false
-}
-
 // fleetMachineByList is fleetMachine as it was: every machine built to pick the one with the id's canonical form.
 func fleetMachineByList(s *Service, id string) (fleetMachine, bool) {
 	if s.devs == nil || id == "" {
@@ -198,23 +189,6 @@ func fleetMachineByList(s *Service, id string) (fleetMachine, bool) {
 		}
 	}
 	return fleetMachine{}, false
-}
-
-// aliasDevs are devices where an id another machine absorbed names that machine, as the real ones have it.
-type aliasDevs struct {
-	*fleetDevs
-	alias map[string]string
-}
-
-func (d *aliasDevs) Canonical(id string) string {
-	if to, ok := d.alias[id]; ok {
-		return to
-	}
-	return id
-}
-
-func (d *aliasDevs) Summary(id string) (devices.Summary, bool) {
-	return summaryIn(d.List(), d.Canonical(id))
 }
 
 // fleetMachine asks the devices for one machine and gets what the whole list gave: for a machine, an id another one

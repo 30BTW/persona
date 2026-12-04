@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 // Review tests for the grouping connector's read/replied state reports (inbox_group_state.go, docs/assistant/inbox.md

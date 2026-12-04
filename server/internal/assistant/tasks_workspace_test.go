@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -13,27 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
-
-func workspaceTaskService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	s, f := readonlyTaskService(t)
-	f.nodes = map[string]nodeAnswer{
-		"worktree.status": func(string, json.RawMessage) (any, error) {
-			return proto.WorktreeStatus{Path: "/code/app", Branch: "main"}, nil
-		},
-		"workspace.resolve": func(_ string, raw json.RawMessage) (any, error) {
-			var in struct{ Path string }
-			_ = json.Unmarshal(raw, &in)
-			return proto.Workspace{Cwd: strings.TrimSuffix(in.Path, "/"), Available: true}, nil
-		},
-		"workspaces.list": func(string, json.RawMessage) (any, error) {
-			return proto.WorkspacesResponse{Workspaces: []proto.Workspace{
-				{ID: "ws-one", Source: "herdr", SourceID: "ws-one", Cwd: "/code/other", Branch: "fix/login", Available: true},
-			}}, nil
-		},
-	}
-	return s, f
-}
 
 func workspacePlan(t *testing.T, s *Service, choice string) *TaskPlan {
 	t.Helper()

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -11,18 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type failingDeferredWorkStore struct {
-	workMemStore
-	fail bool
-}
-
-func (s *failingDeferredWorkStore) PutSessionWork(ctx context.Context, w db.SessionWork) error {
-	if s.fail {
-		return errors.New("database unavailable")
-	}
-	return s.workMemStore.PutSessionWork(ctx, w)
-}
 
 func deferredCardFixture(t *testing.T, store *failingDeferredWorkStore, options ...proto.QuestionOption) (*Service, *fakeHub, proto.Interaction) {
 	t.Helper()

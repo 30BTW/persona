@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -11,21 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-func directoryStats(path, kind string) any {
-	return map[string]any{"stats": []map[string]any{{"path": path, "kind": kind, "missing_confirmed": kind == "missing"}}}
-}
-
-func statRequestPath(t *testing.T, raw json.RawMessage) string {
-	t.Helper()
-	var in struct {
-		Paths []string `json:"paths"`
-	}
-	if err := json.Unmarshal(raw, &in); err != nil || len(in.Paths) != 1 {
-		t.Fatalf("directory check request = %s, error = %v", raw, err)
-	}
-	return in.Paths[0]
-}
 
 func TestFlexibleTaskSkipsMachinesWithoutItsDirectory(t *testing.T) {
 	for _, cwd := range []string{"/home/me/code/app", "/srv/app"} {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -65,28 +67,6 @@ func TestLeadPlanStartsAtOnce(t *testing.T) {
 	if got := f2.pushed(); len(got) != 0 {
 		t.Fatalf("an ordinary conversation without authority must not push a category-zero plan: %+v", got)
 	}
-}
-
-func planArgsWithOverrides(t *testing.T, overrides map[string]any) json.RawMessage {
-	t.Helper()
-	task := map[string]any{
-		"title":      "Fix login crash",
-		"prompt":     "Fix the crash and add a regression test",
-		"machine":    "box",
-		"cwd":        "/code/app",
-		"role":       "worker",
-		"readonly":   false,
-		"why":        "repository is on box",
-		"permission": "bypassPermissions",
-	}
-	for k, v := range overrides {
-		task[k] = v
-	}
-	raw, err := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
 }
 
 func setupScheduledTurn(f *fakeHub, s *Service, machine, session, sourceKind string, noteActiveRound bool) {

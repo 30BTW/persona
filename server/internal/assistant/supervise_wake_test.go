@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -464,14 +466,6 @@ func TestQuietRelayCarrySaveFailureStopsBeforeTheNodeWrite(t *testing.T) {
 	if err == nil || f.sentTo("conv1") != 0 {
 		t.Fatalf("unreserved carry reached the node: err=%v sends=%d", err, f.sentTo("conv1"))
 	}
-}
-
-// laterFor is what is kept for conversation id (relay_later.go).
-func laterFor(s *Service, id string) []relayMsg {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.st.Later[id])
 }
 
 // The block that carries kept messages, in each language (prompts/assistant/relay_later.md).

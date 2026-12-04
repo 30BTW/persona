@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -9,17 +11,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type resourceDevs struct {
-	*fleetDevs
-	machines map[string]*proto.Machine
-	samples  map[string]*proto.MetricSample
-	versions map[string]*bool
-}
-
-func (d *resourceDevs) MachineResources(id string) (*proto.Machine, *proto.MetricSample, *bool) {
-	return d.machines[id], d.samples[id], d.versions[id]
-}
 
 func TestMachinesListFacts(t *testing.T) {
 	f := newFakeHub()

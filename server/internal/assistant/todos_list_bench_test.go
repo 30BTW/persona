@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -16,57 +18,6 @@ import (
 
 // The to-do list as it grows: what GET /api/v1/todos and the supervision pass cost with n finished supervised tasks
 // (#5995), and how many {"type":"todos"} events one task's life sends the apps.
-
-// manyTodos is a manager holding n finished supervised tasks from the main conversation, each on a brief of its own,
-// except that every fourth one took over the one before it (two to-dos on one brief, a lineage of two steps). All its
-// times are fixed: the same n gives the same list, byte for byte.
-func manyTodos(n int) *Service { return manyTodosOn(n, Options{Hub: newFakeHub()}) }
-
-// manyTodosOn is manyTodos on a manager made with o (a fleet, a store), its log quiet.
-func manyTodosOn(n int, o Options) *Service {
-	o.Logf = func(string, ...any) {}
-	s := New(o)
-	base := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
-	b := &s.todos
-	b.mu.Lock()
-	b.todos = make(map[string]*Todo, n)
-	b.activeBySession, b.spacesByKey = map[[2]string]string{}, map[string]string{}
-	b.loaded = true
-	tb := &s.tbriefs
-	tb.mu.Lock()
-	tb.init()
-	brief := ""
-	for i := range n {
-		id := fmt.Sprintf("todo_bench%06d", i)
-		at := base.Add(time.Duration(i) * time.Minute)
-		done := at.Add(40 * time.Minute)
-		b.todos[id] = &Todo{ID: id, Title: fmt.Sprintf("fix the login crash %d", i), Notes: "the login page crashes in landscape",
-			CreatedAt: at, UpdatedAt: done, DoneAt: &done, Origin: "conv1", DoneBy: "review", DoneReason: "merged and covered by a UI test",
-			Spaces: []TodoSpace{}, Stage: "merge", PRURL: fmt.Sprintf("https://github.com/o/r/pull/%d", i), StageKind: "code",
-			Agents: []TodoAgent{{MachineID: "box", SessionID: fmt.Sprintf("s%06d", i), LinkedAt: at, Title: "fix the login crash",
-				Cwd: "/code/app", Agent: "claude", Source: "plan"}},
-			Check: &TodoCheck{Verdict: "done", Reason: "PR merged, test added", At: done, WorkSince: at},
-			Supervision: &Supervision{Supervisor: "conv1", DoneWhen: []string{"PR merged to main", "a test covers landscape"},
-				ExpectMinutes: 30, State: reviewAccepted, UpdatedAt: done, Reviews: []TaskReview{{At: done, Verdict: reviewAccepted,
-					Note: "merged and covered by a UI test", Checks: []ReviewCheck{{Criterion: "PR merged to main", Met: true,
-						Evidence: "merged at 3f2c1ab"}, {Criterion: "a test covers landscape", Met: true, Evidence: "LoginLandscapeUITests"}}}}}}
-		link := taskBriefLink{At: at}
-		if i%4 == 3 {
-			link.Brief, link.Continues, link.Reason = brief, fmt.Sprintf("todo_bench%06d", i-1), "the first agent stopped"
-		} else {
-			brief = fmt.Sprintf("brief_bench%06d", i)
-			link.Brief = brief
-			req := &BriefRequest{Text: "the login page crashes in landscape on the iPad, please fix it and add a test", At: at}
-			tb.briefs[brief] = &taskBrief{rec: briefRecord{ID: brief, CreatedAt: at, StartedBy: briefByOwner, Conversation: "conv1",
-				Request: req, Goal: "the login page no longer crashes in landscape",
-				DoneWhen: []string{"PR merged to main", "a test covers landscape"}, ExpectMinutes: 30}}
-		}
-		tb.links[id] = link
-	}
-	tb.mu.Unlock()
-	b.mu.Unlock()
-	return s
-}
 
 func todosListBody(tb testing.TB, s *Service) []byte { return todosListBodyAs(tb, s, "") }
 

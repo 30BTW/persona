@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -8,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -613,5 +614,3 @@ func TestAgentModesPrivacySpaceAndTOCTOU(t *testing.T) {
 		}
 	})
 }
-
-var _ = devicewire.AssistantModeActor

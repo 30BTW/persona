@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -13,12 +15,6 @@ import (
 )
 
 // Open tasks nobody works on (tasks_orphan.go).
-
-// closedAgent is s1 on box with its tab closed, last active at.
-func closedAgent(at time.Time) proto.Session {
-	return proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusOffline,
-		State: proto.StateOffline, StartedByPersona: true, UpdatedAt: at, LastText: "API Error: 400"}
-}
 
 func TestAgentGone(t *testing.T) {
 	now := time.Now()
@@ -148,21 +144,6 @@ func TestTaskOrphan(t *testing.T) {
 	if b.detail == "" || b.session != "s1" {
 		t.Fatalf("the error's agent: %+v", b)
 	}
-}
-
-// orphanTask is a supervised task of conv1 with its agent s1 on box.
-func orphanTask(t *testing.T, s *Service) Todo {
-	t.Helper()
-	ctx := context.Background()
-	todo, err := s.createTodo(ctx, "Example task", "Collect task evidence.", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTodo(ctx, todo.ID, "conv1", []string{"Tests pass"}, 30)
-	if err := s.linkTodoAgent(ctx, todo.ID, "box", "s1", "Example task", "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
-	return todoNow(s, todo.ID)
 }
 
 // listedOrphan is what GET /api/v1/todos says of to-do id's `orphaned`.

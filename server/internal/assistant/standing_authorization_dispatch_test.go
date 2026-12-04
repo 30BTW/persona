@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -31,14 +33,6 @@ func dispatchAuthorization() StandingAuthorization {
 		Actions: []string{"merge", "deploy-test"}, Conditions: []string{"CI is green", "No merge conflicts"},
 		Quote: "Merge this repository after its checks pass without asking again.", Source: "Main conversation",
 		GrantedAt: time.Date(2026, time.November, 11, 7, 36, 0, 0, time.UTC), Reversible: true}
-}
-
-func saveDispatchAuthorizations(t *testing.T, database *db.DB, grants ...StandingAuthorization) {
-	t.Helper()
-	if err := database.PutSetting(t.Context(), standingAuthorizationsKey,
-		StandingAuthorizations{Revision: 1, Authorizations: grants}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func assertDispatchAuthorization(t *testing.T, text string, grant StandingAuthorization, want bool) {

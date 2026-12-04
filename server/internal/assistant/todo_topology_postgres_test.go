@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -12,10 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
-	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -135,29 +135,6 @@ func TestTodoTopologyPostgresReopenWinsQueuedClaim(t *testing.T) {
 	if err != nil || plan.Tasks[0].Queue == nil || plan.Tasks[0].Queue.Claimed {
 		t.Fatalf("reopen should leave the same start queued: plan=%+v err=%v", plan, err)
 	}
-}
-
-func topologyPostgres(t *testing.T) (*todoEnv, *repositorystore.Store) {
-	t.Helper()
-	st := repositorystore.New(todoTestDB(t))
-	e := newTodoEnv(t, st)
-	return e, st
-}
-
-func rejectTopologyWrite(t *testing.T, st *repositorystore.Store, table, name, check string) func() {
-	t.Helper()
-	exec := func(sql string) {
-		if err := st.Transaction(context.Background(), func(tx pgx.Tx) error {
-			_, err := tx.Exec(context.Background(), sql)
-			return err
-		}); err != nil {
-			t.Error(err)
-		}
-	}
-	exec("ALTER TABLE " + table + " ADD CONSTRAINT " + name + " CHECK (" + check + ")")
-	drop := func() { exec("ALTER TABLE " + table + " DROP CONSTRAINT IF EXISTS " + name) }
-	t.Cleanup(drop)
-	return drop
 }
 
 func requireTopologyConstraint(t *testing.T, err error, name string) {

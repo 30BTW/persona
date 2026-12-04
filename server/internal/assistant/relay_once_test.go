@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -13,45 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// relayTries records the once_id of every assistant.send try into conversation to.
-func relayTries(f *fakeHub, to string) *[]string {
-	var ids []string
-	f.mu.Lock()
-	prev := f.onAssistantSend
-	f.onAssistantSend = func(f *fakeHub, p map[string]any) {
-		if prev != nil {
-			prev(f, p)
-		}
-		if p["session_id"] == to {
-			id, _ := p["once_id"].(string)
-			ids = append(ids, id)
-			if _, tied := p["client_msg_id"]; tied {
-				ids = append(ids, "client_msg_id set") // a tied line reads as the owner's own message
-			}
-		}
-	}
-	f.mu.Unlock()
-	return &ids
-}
-
-func triesOf(f *fakeHub, ids *[]string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), (*ids)...)
-}
-
-func drainingNow(s *Service, id string) bool {
-	s.relays.mu.Lock()
-	defer s.relays.mu.Unlock()
-	return s.relays.draining[id]
-}
-
-func drainFinished(s *Service, id string) bool {
-	s.relays.mu.Lock()
-	defer s.relays.mu.Unlock()
-	return !s.relays.draining[id] && s.relays.drainActive[id] == 0
-}
 
 // Every try of a queued message goes under one once_id (the node sends an id once), and no client_msg_id; another message
 // has its own id.
@@ -392,41 +355,6 @@ func TestRelayInDoubtLooksAgainBeforeSendingAgain(t *testing.T) {
 	if got := triesOf(f, tries); len(got) != 1 {
 		t.Fatalf("sent %d times, want once: the late line was not looked for first", len(got))
 	}
-}
-
-func drainRelayTest(t *testing.T, s *Service, c proto.Session) {
-	t.Helper()
-	s.drainRelays(c.MachineID, []proto.Session{c})
-	waitFor(t, "the relay drain", func() bool { return drainFinished(s, c.SessionID) })
-}
-
-func stopRelayTimer(s *Service, to string) {
-	s.relays.mu.Lock()
-	defer s.relays.mu.Unlock()
-	if timer := s.relays.holds[to]; timer != nil {
-		timer.Stop()
-		delete(s.relays.holds, to)
-	}
-}
-
-func advanceRelayLook(t *testing.T, s *Service, to string, looks int) {
-	t.Helper()
-	s.relays.mu.Lock()
-	defer s.relays.mu.Unlock()
-	q := s.relays.st.Queue[to]
-	if len(q) == 0 || q[0].Looks != looks || q[0].TriedAt.IsZero() || q[0].LookAfter.IsZero() {
-		t.Fatalf("want a queued relay waiting after %d checks, got %+v", looks, q)
-	}
-	q[0].LookAfter = time.Now().Add(-time.Second)
-}
-
-func savedRelay(t *testing.T, store *memStore, to string) relayMsg {
-	t.Helper()
-	var state relayState
-	if ok, err := store.Setting(t.Context(), relayKey, &state); !ok || err != nil || len(state.Queue[to]) != 1 {
-		t.Fatalf("read saved relay to %s: found %v, err %v, state %+v", to, ok, err, state)
-	}
-	return state.Queue[to][0]
 }
 
 func TestRelayInDoubtSurvivesManagerAndNodeRestart(t *testing.T) {

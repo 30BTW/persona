@@ -1,7 +1,8 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -10,99 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type memClearSwitchStore struct {
-	*memLogicalStore
-	switches map[string]*db.ConversationSwitch
-	begun    int
-}
-
-func (m *memClearSwitchStore) BeginConversationSwitch(_ context.Context, _, _ string, op db.ConversationSwitch) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.begun++
-	if m.switches == nil {
-		m.switches = map[string]*db.ConversationSwitch{}
-	}
-	accepted := op
-	accepted.Phase = "accepted"
-	m.switches[op.OperationID] = &accepted
-	return nil
-}
-
-func (m *memClearSwitchStore) ConversationSwitch(_ context.Context, _, _, opID string) (*db.ConversationSwitch, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	op := m.switches[opID]
-	if op == nil {
-		return nil, nil
-	}
-	cp := *op
-	return &cp, nil
-}
-
-func (m *memClearSwitchStore) ResolveConversationDelivery(context.Context, string, string, string, int64, string, string) error {
-	return nil
-}
-func (m *memClearSwitchStore) RequeueConversationInput(context.Context, string, string, string, int64, string) error {
-	return nil
-}
-func (m *memClearSwitchStore) RecordConversationPreparedCandidate(context.Context, db.ConversationPreparedCandidate) error {
-	return nil
-}
-func (m *memClearSwitchStore) ConversationPreparedCandidates(context.Context) ([]db.ConversationPreparedCandidate, error) {
-	return nil, nil
-}
-func (m *memClearSwitchStore) ConversationPreparedCandidateDone(context.Context, string, string) error {
-	return nil
-}
-func (m *memClearSwitchStore) PutConversationHandoff(context.Context, string, string, string, json.RawMessage) error {
-	return nil
-}
-func (m *memClearSwitchStore) ConversationPreparation(context.Context, string, string, string) (json.RawMessage, bool, error) {
-	return nil, false, nil
-}
-func (m *memClearSwitchStore) ConversationPendingHandoff(context.Context, string, string, string) (json.RawMessage, error) {
-	return nil, nil
-}
-func (m *memClearSwitchStore) ClearConversationPreparedSupervision(context.Context, string, string, string) error {
-	return nil
-}
-func (m *memClearSwitchStore) ClaimConversationPreparation(context.Context, string, string, string, string) (bool, error) {
-	return false, nil
-}
-func (m *memClearSwitchStore) ConversationPreparedSession(context.Context, string, string, string, string, int64) (string, error) {
-	return "", nil
-}
-func (m *memClearSwitchStore) ResolveConversationPreparation(context.Context, string, string, string, string, string) error {
-	return nil
-}
-func (m *memClearSwitchStore) ConversationUnresolvedInput(context.Context, string, string) (*db.ConversationInput, error) {
-	return nil, nil
-}
-func (m *memClearSwitchStore) ConversationInputPending(context.Context, string, string) (bool, error) {
-	return false, nil
-}
-func (m *memClearSwitchStore) ConversationsWithPendingInput(context.Context) (map[[2]string]bool, error) {
-	return nil, nil
-}
-func (m *memClearSwitchStore) AcceptIdleConversationSwitch(context.Context, string, string, string, int64) (bool, error) {
-	return true, nil
-}
-func (m *memClearSwitchStore) CancelConversationSwitch(context.Context, string, string, string, int64, string) (bool, error) {
-	return true, nil
-}
-func (m *memClearSwitchStore) NoteConversationSwitchError(context.Context, string, string, string, string) error {
-	return nil
-}
-func (m *memClearSwitchStore) ConversationClosures(context.Context) ([][2]string, error) {
-	return nil, nil
-}
-func (m *memClearSwitchStore) ConversationClosureDone(context.Context, string, string) error {
-	return nil
-}
-
-var _ logicalSwitchStore = (*memClearSwitchStore)(nil)
 
 func newClearPreflightFixture(t *testing.T, row proto.Session, turnState map[string]any) (*Service, *memClearSwitchStore, clearTestDevices) {
 	t.Helper()

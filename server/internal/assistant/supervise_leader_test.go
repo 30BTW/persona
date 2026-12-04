@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -11,66 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// noticesTo are the texts sent into assistant conversation id.
-func (f *fakeHub) noticesTo(id string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, a := range f.sends {
-		if a["session_id"] == id {
-			text, _ := a["text"].(string)
-			out = append(out, text)
-		}
-	}
-	return out
-}
-
-// newLeaderService plans work from direction lead1, which owns its task from dispatch through review.
-func newLeaderService(t *testing.T) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	return newLeaderServiceOn(t, nil)
-}
-
-func newLeaderServiceOn(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	return newLeaderServiceFromAgentNumberOn(t, st, 0)
-}
-
-// Public agent tools require at least eight characters of the session id. A seeded fake counter lets those tests
-// exercise the real tool without relaxing its lookup contract; older fixtures keep their usual s1, s2 ids.
-func newLeaderServiceFromAgentNumberOn(t *testing.T, st Store, agentNumber int) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	return newConversationPlanServiceOn(t, st, "lead1", agentNumber)
-}
-
-func newConversationPlanServiceOn(t *testing.T, st Store, conversation string, agentNumber int) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	s, f := newQuietServiceOn(t, st)
-	f.agents = agentNumber
-	f.judge = `{"verdict":"done","reason":"PR 已合并"}`
-	f.known["lead1"] = true
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
-		proto.Session{SessionID: "lead1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
-	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app", "readonly": true,
-		"why": "这个仓库最近在 box 上", "done_when": []string{"PR 合并到 main"}, "expect_minutes": 30,
-	}}})
-	res, err := s.toolTaskPlan(context.Background(), conversation, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(res, "You supervise them") {
-		t.Fatalf("the leader conversation is not told who supervises: %s", res)
-	}
-	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
-	todo := onlyTodo(s)
-	if v := todo.Supervision; v == nil || v.Supervisor != conversation || len(v.DoneWhen) != 1 {
-		t.Fatalf("supervision = %+v", todo.Supervision)
-	}
-	return s, f, todo
-}
 
 // The planning lead receives ordinary supervision, reworks its Agent and accepts delivery without involving main.
 func TestLeaderConversationTaskIsSupervisedByItsLead(t *testing.T) {

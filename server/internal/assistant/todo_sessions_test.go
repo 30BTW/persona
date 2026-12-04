@@ -1,8 +1,9 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -13,20 +14,6 @@ import (
 
 // The todos and the machines' session lists (todo_sessions.go): whole workspaces, agents following their workspace
 // or the agent that spawned them, the herdr marks.
-
-// seedTodos puts todos in the store before the assistant reads it.
-func seedTodos(t *testing.T, database *db.DB, rows ...db.TodoRow) {
-	t.Helper()
-	now := time.Now().UTC()
-	for _, r := range rows {
-		if r.CreatedAt.IsZero() {
-			r.CreatedAt, r.UpdatedAt = now, now
-		}
-		if err := database.CreateTodo(context.Background(), r); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
 
 // A whole workspace (its name may have a slash) goes to a todo with its online agents; moved to another todo it takes
 // them along (an agent linked by hand stays); unlinked, the agents it brought go.
@@ -401,13 +388,6 @@ func TestTodoSyncTokensLatestWins(t *testing.T) {
 		_, s1 := got["s1"]
 		return !s1 && got["s2"]["persona_todo"] == "Second"
 	})
-}
-
-// newTodo makes a todo through the API, its id.
-func (e *todoEnv) newTodo(title string) string {
-	var created struct{ Todo Todo }
-	_ = json.Unmarshal(e.must("POST", "/api/v1/todos", `{"title":"`+title+`"}`).Body.Bytes(), &created)
-	return created.Todo.ID
 }
 
 // A botmux topic dispatched (`botmux dispatch`) by an agent of an open todo joins it, on another machine too and with

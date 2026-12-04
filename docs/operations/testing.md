@@ -451,6 +451,36 @@ The Codex app-server fixture registers a reply waiter before sending each reques
 JSON-RPC response. Its five-second request budget, approval assertions and recorded responses remain intact;
 cancellation, transport errors and EOF remove pending waiters without leaving its reader blocked.
 
+### Shard tags for the assistant root package's tests (#22546)
+
+Compiling the test binary of `server/internal/assistant` builds every test file of the package, whatever `-run`
+selects. While the package is being split into components, the test files of its six largest clusters (todo,
+fleet, inbox, task, supervise, conversation) carry an opt-in, exclusive build tag:
+
+```go
+//go:build !assistant_shard || assistant_todo
+```
+
+A build without tags (CI, the pre-merge run, gopls, `go vet`, a plain `go test`) compiles every file, as before. A
+change that only touches one cluster's tests can compile the package's sources, the untagged tests and that
+cluster's tests only:
+
+```sh
+cd server
+go test -tags assistant_shard,assistant_todo -run 'TestTodo' ./internal/assistant
+```
+
+Helpers that tests outside a cluster also use live in `testkit_<cluster>_test.go` (and `fake_test.go`,
+`helpers_test.go`), which carry no tag, so every shard compiles them. `TestAssistantShardTags`
+(`server/internal/archguard/assistant_shard_test.go`) keeps testkit files untagged and free of Test, Benchmark,
+Fuzz and Example functions, and accepts only the clusters above in that form (after another constraint as
+`<constraint> && (!assistant_shard || assistant_<cluster>)`). A cluster is a set of file-name prefixes, not one
+prefix: `workspace_`, `decision_` and `plan_` files are todo tests, and some prefixes (`agent_`, `owner_`) are
+split between clusters. For a new test file, copy the tag of the existing test files that share the longest name
+prefix with it, or leave it untagged: every shard then compiles it, slower but complete. A shard build that fails because a test uses a helper from another
+cluster's file fails loudly at compile time; move the helper into that cluster's testkit file. The tags are
+temporary: remove them once the root package's tests are under 250,000 lines.
+
 ## Go build cache across worktrees
 
 Unless `-trimpath` is set, Go's build cache key for a package includes the package's absolute directory. The same

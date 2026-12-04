@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -16,47 +18,6 @@ import (
 // A failed start because of its launcher on that computer suggests the other launchers there, and starts again on one
 // only when someone asks (task_retry's launcher, the app's "Use <launcher> instead"), in the same to-do and workspace
 // (#10365). Machine and launcher names are placeholders.
-
-// launcherRetryHub is a service whose computer box has Claude Code and the launchers work and work2 (Claude Code) and
-// cx (Codex), with the launcher health records on.
-func launcherRetryHub(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.sessions["box"] = nil
-	f.devices = []Device{
-		{ID: "server", Name: "server", Home: "/home/me", Online: true, Reachable: true},
-		{ID: "box", Name: "box", Home: "/Users/me", Online: true, Reachable: true, ClaudeVersion: "2.1.300"},
-	}
-	f.launcherList = []proto.Launcher{{Name: "work"}, {Name: "work2"}, {Name: "cx", Agent: "codex"}}
-	f.checks = map[string]proto.LauncherCheck{}
-	f.hello.Agents.LauncherHealth.Enabled = new(true)
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	return newStorelessService(t, f), f
-}
-
-// failOnWork plans a read-only task on box with launcher work and a model of its own, which the terminal cannot run:
-// the task fails to start, and its plan keeps why.
-func failOnWork(t *testing.T, s *Service, f *fakeHub, failure error) (Todo, *TaskPlan) {
-	t.Helper()
-	f.mu.Lock()
-	f.failStart = failure
-	f.mu.Unlock()
-	args, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{"title": "Inspect", "prompt": "Inspect the logs", "machine": "box",
-		"cwd": "/code/app", "launcher": "work", "model": "glm-4.6", "readonly": true, "why": "the logs are on box"}}})
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", args); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the start to fail", func() bool { return onlyTodo(s).StartError != "" && s.taskStarting.Load() == 0 })
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
-	todo := onlyTodo(s)
-	_, p, _, err := s.remedyOf(context.Background(), todo.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return todo, p
-}
 
 // terminalPathRefusal is the node's refusal of a start whose new tab could not run the file launcher starts through
 // (a managed launcher's personad, node/shellmiss.go).

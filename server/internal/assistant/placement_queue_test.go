@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -6,11 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,171 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type placementTaskStore struct {
-	*profileTaskStore
-}
-
-func (st *placementTaskStore) TaskPlansQueued(_ context.Context, _ time.Time) ([]db.TaskPlanRow, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	out := make([]db.TaskPlanRow, 0, len(st.plans))
-	for _, row := range st.plans {
-		out = append(out, row)
-	}
-	return out, nil
-}
-
-type placementTestEnv struct {
-	s      *Service
-	f      *todoEventHub
-	d      *resourceDevs
-	store  *placementTaskStore
-	mu     sync.Mutex
-	now    time.Time
-	events []recordedKBEvent
-}
-
-func (e *placementTestEnv) clockNow() time.Time {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.now
-}
-
-func (e *placementTestEnv) advance(d time.Duration) {
-	e.mu.Lock()
-	e.now = e.now.Add(d)
-	e.mu.Unlock()
-}
-
-func (e *placementTestEnv) placementEvents() []assistantwire.PlacementPendingEvent {
-	e.f.mu.Lock()
-	defer e.f.mu.Unlock()
-	var out []assistantwire.PlacementPendingEvent
-	for _, ev := range e.f.sent {
-		if ev.name != assistantwire.EventPlacementPending {
-			continue
-		}
-		var p assistantwire.PlacementPendingEvent
-		if json.Unmarshal(ev.raw, &p) == nil {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func newPlacementTestEnv(t *testing.T) *placementTestEnv {
-	t.Helper()
-	base := newFakeHub().withMachine()
-	base.devices = []Device{
-		{ID: "hub-1", Name: "Hub", Kind: "local", Home: "/home/hub", Online: true, Reachable: true},
-		{ID: "linux-heavy", Name: "Linux Heavy", Kind: "remote", Home: "/home/linux", Online: true, Reachable: true},
-		{ID: "linux-idle", Name: "Linux Idle", Kind: "remote", Home: "/home/linux", Online: true, Reachable: true},
-		{ID: "mac-1", Name: "Mac Mini", Kind: "remote", Home: "/Users/dev", Online: true, Reachable: true},
-	}
-	base.devicesFull = true
-	base.launcherList = []proto.Launcher{
-		{Name: "codex"},
-		{Name: "claude"},
-	}
-	base.sessions["hub-1"] = []proto.Session{
-		{SessionID: "conv_pub", Title: "Public Chat", Assistant: true},
-		{SessionID: "conv_priv", Title: "Private Health Chat", Assistant: true, Space: SpaceHealth},
-	}
-	base.sessions["linux-heavy"] = nil
-	base.sessions["linux-idle"] = nil
-	base.sessions["mac-1"] = nil
-	th := &todoEventHub{fakeHub: base}
-
-	d := &resourceDevs{
-		fleetDevs: newFleetDevs(),
-		machines: map[string]*proto.Machine{
-			"hub-1":       {Kind: "local", OS: "linux", Arch: "amd64", System: &proto.System{OS: "linux", Arch: "amd64", Cores: 16}},
-			"linux-heavy": {Kind: "remote", OS: "linux", Arch: "amd64", System: &proto.System{OS: "linux", Arch: "amd64", Cores: 8}},
-			"linux-idle":  {Kind: "remote", OS: "linux", Arch: "amd64", System: &proto.System{OS: "linux", Arch: "amd64", Cores: 8}},
-			"mac-1":       {Kind: "remote", OS: "darwin", Arch: "arm64", System: &proto.System{OS: "darwin", Arch: "arm64", Cores: 12}},
-		},
-		samples: map[string]*proto.MetricSample{
-			"hub-1":       admissionSample(0.2, 32<<30, 8<<30, 0),
-			"linux-heavy": admissionSample(4.0, 32<<30, 20<<30, 2),
-			"linux-idle":  admissionSample(0.5, 32<<30, 6<<30, 0),
-			"mac-1":       admissionSample(1.0, 32<<30, 8<<30, 1),
-		},
-		versions: map[string]*bool{},
-	}
-	for _, dev := range base.devices {
-		d.add(dev.ID, dev.Name)
-		d.setSessions(dev.ID, base.sessions[dev.ID])
-	}
-
-	store := &placementTaskStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
-	env := &placementTestEnv{
-		f:     th,
-		d:     d,
-		store: store,
-		now:   time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC),
-	}
-	s := New(Options{
-		Hub:   th,
-		Store: func() Store { return store },
-		Logf:  func(string, ...any) {},
-	})
-	env.s = s
-	s.discoveredAllowAll = true
-	t.Cleanup(func() {
-		waitFor(t, "task starts settle", func() bool { return s.taskStarting.Load() == 0 })
-	})
-	s.devs = d
-	s.health.loaded = true
-	s.health.recheck = map[string]*healthRecheck{}
-	s.health.recheckAt = map[string]time.Time{}
-	on := true
-	s.admission.cached = &AdmissionSettings{Enabled: &on}
-	s.admission.at = time.Now()
-	s.admission.machineClaims = map[string]int{}
-	s.admission.directionClaims = map[string]int{}
-	setSettings(t, s, func(v *Settings) {
-		v.Main = "conv_pub"
-		v.MachineID = "hub-1"
-	})
-
-	s.placementSched.now = env.clockNow
-	s.placementSched.manualSweep = true
-	// Register public/private conversation spaces in the space book so todoVerdicts knows them immediately.
-	s.noteConversationSpaces(context.Background(), []db.ConversationSpace{
-		{MachineID: "hub-1", SessionID: "conv_pub", Space: ""},
-		{MachineID: "hub-1", SessionID: "conv_priv", Space: SpaceHealth},
-	})
-	return env
-}
-
-func (e *placementTestEnv) doReq(method, path, role, extID, body string) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	var r *http.Request
-	if body != "" {
-		r = httptest.NewRequest(method, path, strings.NewReader(body))
-		r.Header.Set("Content-Type", "application/json")
-	} else {
-		r = httptest.NewRequest(method, path, nil)
-	}
-	if role != "" {
-		r.Header.Set(RoleHeader, role)
-	}
-	if extID != "" {
-		r.Header.Set(ExtensionHeader, extID)
-	}
-	e.s.ServeHTTP(rec, r)
-	return rec
-}
-
-func extractPlanID(t *testing.T, res string) string {
-	t.Helper()
-	id := regexp.MustCompile(`plan_[0-9a-f]+`).FindString(res)
-	if id == "" {
-		t.Fatalf("no plan id in response: %s", res)
-	}
-	return id
-}
 
 func TestTaskPlanExplicitMachineKeepsBackwardCompatibility(t *testing.T) {
 	e := newPlacementTestEnv(t)
@@ -777,16 +611,6 @@ func TestPlacementFallbackZeroSecondFifteenSecondAndTimeout(t *testing.T) {
 			t.Fatalf("todo should record StartError at 30m timeout: %+v", todo)
 		}
 	})
-}
-
-func (e *placementTestEnv) setDevicesOnline(online map[string]bool) {
-	e.f.mu.Lock()
-	defer e.f.mu.Unlock()
-	for i := range e.f.devices {
-		on := online[e.f.devices[i].ID]
-		e.f.devices[i].Online = on
-		e.f.devices[i].Reachable = on
-	}
 }
 
 func TestPlacementFallbackUsesHubWhenNoEligibleNonHubOnline(t *testing.T) {

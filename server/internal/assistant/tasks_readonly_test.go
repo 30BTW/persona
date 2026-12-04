@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -16,50 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-func readonlyTaskArgs(t *testing.T, tasks ...PlanTask) json.RawMessage {
-	t.Helper()
-	type input struct {
-		PlanTask
-		TodoID string `json:"todo_id,omitempty"`
-	}
-	inputs := make([]input, 0, len(tasks))
-	for _, task := range tasks {
-		inputs = append(inputs, input{PlanTask: task, TodoID: task.ReuseTodo})
-	}
-	raw, err := json.Marshal(map[string]any{"tasks": inputs})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
-}
-
-func readonlyTestTask(permission string) PlanTask {
-	return PlanTask{Title: "Inspect source", Prompt: "Read the source and explain the login flow.", Machine: "box",
-		Cwd: "/code/app", Readonly: true, Permission: permission}
-}
-
-// Avoid a real model server in a synctest bubble: these tests inspect dispatch, not generated tab names.
-func readonlyTaskService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
-	f.ownModels = true
-	return newStorelessService(t, f), f
-}
-
-func readonlyFeedPlan(t *testing.T, s *Service, conversation string) *TaskPlan {
-	t.Helper()
-	_, plans, err := s.feed(context.Background(), conversation, time.Time{})
-	if err != nil || len(plans) != 1 {
-		t.Fatalf("feed plans = %v, error = %v", plans, err)
-	}
-	for _, p := range plans {
-		return p
-	}
-	return nil
-}
 
 func TestReadonlyTaskPlanLaunchPermissions(t *testing.T) {
 	for _, permission := range []string{"", "default", "plan", "acceptEdits", "bypassPermissions"} {
@@ -661,13 +619,6 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 			})
 		}
 	}
-}
-
-// readonlyEngineLaunchers is box's list with every engine a task names: Claude Code's and Codex's launchers, which take a
-// read-only task, and pi, the Cursor CLI and the Antigravity CLI, which have no read-only mode (#8316).
-func readonlyEngineLaunchers() []proto.Launcher {
-	return []proto.Launcher{{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"},
-		{Name: "pi", Agent: "pi"}, {Name: "cursor", Agent: "cursor"}, {Name: "agy", Agent: "agy"}}
 }
 
 // A read-only task for pi, cursor or agy is refused when it is planned, naming the launchers on that computer that take

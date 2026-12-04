@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -5,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,117 +26,6 @@ import (
 // that names neither a launcher nor a tier, and whose previous Agent ran on no tier, gets Model configuration › Agents
 // as it is now. What a default or the Agents binding resolved on an earlier start is not kept. Launcher, model and tier
 // names are placeholders.
-
-// restartHistoryStore is profileTaskStore that lists every plan as the plans' history, as the database does, so a
-// continuation's failed start is retried through the plan that binds its to-do now (currentPlanAssignment).
-type restartHistoryStore struct{ *profileTaskStore }
-
-func (st restartHistoryStore) TaskPlansMadeSince(context.Context, time.Time) ([]db.TaskPlanRow, error) {
-	st.planMu.Lock()
-	defer st.planMu.Unlock()
-	out := make([]db.TaskPlanRow, 0, len(st.plans))
-	for _, p := range st.plans {
-		p.Tasks = slices.Clone(p.Tasks)
-		out = append(out, p)
-	}
-	return out, nil
-}
-
-// restartHub: box has Claude Code and launchers of its own, first and second (Claude Code) and other (another agent);
-// conv1 is the main conversation. Model configuration › Agents starts first with model-one at high effort.
-func restartHub(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	return restartHubWithStore(t, restartHistoryStore{&profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}})
-}
-
-func restartHubWithStore(t *testing.T, store Store) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.sessions["box"] = nil
-	f.devices = []Device{
-		{ID: "server", Name: "server", Home: "/home/me", Online: true, Reachable: true},
-		{ID: "box", Name: "box", Home: "/Users/me", Online: true, Reachable: true, ClaudeVersion: "2.1.0"},
-	}
-	f.zshrc = map[string][]proto.Launcher{"box": {
-		{Name: "first", Source: "zshrc"}, {Name: "second", Source: "zshrc"}, {Name: "other", Source: "zshrc", Agent: "codex"},
-	}}
-	s := newServiceOn(t, f, store)
-	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "conv1" })
-	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.first", Model: "model-one", Effort: "high"})
-	return s, f
-}
-
-// restartTask is a writable task on box with extra (its launcher, tier, model, effort, continues…) merged in.
-func restartTask(extra map[string]any) json.RawMessage {
-	task := map[string]any{"title": "Fix the build", "prompt": "Fix the build", "machine": "box", "cwd": "/Users/me/code/app",
-		"why": "the repository is on box", "done_when": []string{"CI is green"}}
-	for k, v := range extra {
-		task[k] = v
-	}
-	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
-	return raw
-}
-
-// planRestartTask plans task in conv1 and answers its plan's id.
-func planRestartTask(t *testing.T, s *Service, extra map[string]any) string {
-	t.Helper()
-	res, err := s.toolTaskPlan(context.Background(), "conv1", restartTask(extra))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return planID(t, res)
-}
-
-// startRestartPlan starts plan id (the card's Start) with the node answering failure (nil: the agent starts), waits
-// until its start is over, and answers the to-do and what its session.start carried.
-func startRestartPlan(t *testing.T, s *Service, f *fakeHub, id string, failure error) (string, map[string]any) {
-	t.Helper()
-	f.mu.Lock()
-	f.failStart = failure
-	before := len(f.starts)
-	f.mu.Unlock()
-	if _, err := s.startPlan(context.Background(), id, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	todo := todoIDOfPlan(t, s, id)
-	waitFor(t, "the start to be over", func() bool {
-		cur := todoNow(s, todo)
-		inRemedy := false
-		if p, err := s.loadPlan(context.Background(), id); err == nil && len(p.Tasks) == 1 && p.Tasks[0].Start != nil {
-			inRemedy = p.Tasks[0].Start.State == remedying
-		}
-		over := len(cur.Agents) == 1 || failure != nil && (cur.StartError != "" || inRemedy)
-		return over && len(startsOf(f)) > before && s.taskStarting.Load() == 0
-	})
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
-	return todo, startsOf(f)[before]
-}
-
-// retryRestart is task_retry from the main conversation with extra (launcher, model), waiting for its start.
-func retryRestart(t *testing.T, s *Service, f *fakeHub, todo string, extra map[string]any) map[string]any {
-	t.Helper()
-	before := len(startsOf(f))
-	a := map[string]any{"todo_id": todo, "reason": "the start failed once"}
-	for k, v := range extra {
-		a[k] = v
-	}
-	args, _ := json.Marshal(a)
-	if _, err := s.runTool(context.Background(), "server", "conv1", "task_retry", args); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the retry's start", func() bool { return len(startsOf(f)) > before && s.taskStarting.Load() == 0 })
-	return startsOf(f)[before]
-}
-
-// launchOf is what a session.start carried: launcher, model, effort ("" for one it did not carry).
-func launchOf(st map[string]any) [3]string {
-	l, _ := st["launcher"].(string)
-	m, _ := st["model"].(string)
-	e, _ := st["effort"].(string)
-	return [3]string{l, m, e}
-}
 
 // failedOnceOnFirst plans a task with extra (nothing of its launch when nil) while Model configuration › Agents runs
 // the other agent, then starts it after the default moved to first (model-one, high): Claude Code runs with Allow all,

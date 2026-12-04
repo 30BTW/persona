@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -10,90 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type privacyHub struct {
-	*fakeHub
-	phoneCalls int
-}
-
-func (f *privacyHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
-	if p.AppID == assistantwire.AppPhone {
-		f.phoneCalls++
-		if p.Method == assistantwire.PhoneTools {
-			return json.Marshal(map[string]any{"tools": []proto.Tool{{Name: "phone_contacts"}}})
-		}
-		return json.Marshal(proto.TextResult("phone result", false))
-	}
-	return f.fakeHub.AppCall(ctx, p)
-}
-
-type privacyExt struct {
-	guestExt
-	lark proto.AssistantLark
-}
-
-func (e *privacyExt) AgentTools(_ context.Context, assistant bool) ([]proto.Tool, []proto.Tool) {
-	agents := []proto.Tool{{Name: "mail_search"}}
-	if assistant {
-		return agents, []proto.Tool{{Name: "lark_chats"}, {Name: "computer_run"}}
-	}
-	return agents, nil
-}
-func (e *privacyExt) CallTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) (proto.ToolResult, bool) {
-	if name == "mail_search" {
-		e.called = append(e.called, name)
-		return proto.TextResult("mail result", false), true
-	}
-	if !assistant {
-		return proto.ToolResult{}, false
-	}
-	return e.guestExt.CallTool(ctx, machine, session, name, args, assistant)
-}
-func (e *privacyExt) AssistantLark(context.Context) (proto.AssistantLark, error) {
-	e.called = append(e.called, "assistant.lark")
-	return e.lark, nil
-}
-
-func privacyService(t *testing.T) (*Service, *fleetDevs, *privacyHub, *privacyExt) {
-	t.Helper()
-	f := &privacyHub{fakeHub: newFakeHub().withMachine()}
-	f.hello.Assistant.Machines = []string{"server", "twin", "other", "work"}
-	f.hello.Models.InboxAgentMachine = "twin"
-	d := newFleetDevs()
-	for _, id := range f.hello.Assistant.Machines {
-		d.add(id, id)
-	}
-	d.machines["work"].trust = "work"
-	s := New(Options{Hub: f, Devices: d, Logf: testLogf(t)})
-	e := &privacyExt{}
-	s.SetExtensions(e)
-	return s, d, f, e
-}
-func privacyRequest(t *testing.T, s *Service, machine, method string, p any) any {
-	t.Helper()
-	raw, _ := json.Marshal(p)
-	out, handled, err := s.NodeRequest(context.Background(), machine, method, raw)
-	if err != nil || !handled {
-		t.Fatalf("%s: %v handled=%v", method, err, handled)
-	}
-	return out
-}
-func privacyTools(t *testing.T, s *Service, machine, session string, assistant bool) []string {
-	t.Helper()
-	out := privacyRequest(t, s, machine, "mcp.tools", map[string]any{"session_id": session, "assistant": assistant})
-	var names []string
-	for _, tool := range out.(map[string]any)["tools"].([]proto.Tool) {
-		names = append(names, tool.Name)
-	}
-	return names
-}
-func privacyCall(t *testing.T, s *Service, machine, session, name string, assistant bool) proto.ToolResult {
-	t.Helper()
-	return privacyRequest(t, s, machine, "mcp.call", map[string]any{"session_id": session, "name": name, "assistant": assistant, "args": map[string]any{}}).(proto.ToolResult)
-}
 
 func TestAssistantMachineAuthorization(t *testing.T) {
 	s, d, _, ext := privacyService(t)

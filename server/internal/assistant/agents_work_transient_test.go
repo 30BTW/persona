@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -10,35 +12,6 @@ import (
 )
 
 // Transient model errors are continued by default, as a rule, also with the triage off (transient_retry, #3208).
-
-// transientService is a manager whose user never turned the triage on: only transient_retry's default is in force.
-func transientService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	s, f := workService(t)
-	s.work.switches = &TriageSwitches{}
-	// Any model call would settle the turn as the model read it: none may happen with the triage off.
-	f.triage = `{"phase":"blocked","on":"user","line":"选哪个"}`
-	return s, f
-}
-
-func modelRetryService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	st := &memStore{}
-	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
-	return s, f
-}
-
-// failAgain: s1 went on (the manager's "Continue", or the user) and its next turn, the i-th, ended on errText.
-func failAgain(t *testing.T, s *Service, f *fakeHub, i int, errText string) {
-	t.Helper()
-	s.workStarted(context.Background(), "box", "s1", time.Now())
-	c := apiErrorTurn("s1", errText)
-	c.UpdatedAt = turnEnd.Add(time.Duration(i) * time.Minute)
-	f.setSessions("box", c)
-	triage(t, s, "s1")
-}
 
 func TestRateLimitError(t *testing.T) {
 	for text, want := range map[string]bool{
@@ -324,14 +297,6 @@ func TestTransientRetryStopsWithUnusableLauncher(t *testing.T) {
 			}
 		})
 	}
-}
-
-func setGatewayHealth(s *Service, machine, launcher string) {
-	s.health.mu.Lock()
-	defer s.health.mu.Unlock()
-	s.healthLoadLocked(context.Background())
-	s.health.recs[healthKey(machine, launcher)] = &LauncherHealth{Machine: machine, Launcher: launcher,
-		State: healthFailing, Kind: errKindTimeout, CheckedAt: time.Now()}
 }
 
 func TestAssistantTransientBudgetResetsAfterSuccess(t *testing.T) {

@@ -1,12 +1,12 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -18,139 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
 )
-
-var planIDRe = regexp.MustCompile(`plan_[0-9a-f]+`)
-
-// leaderPlanArgs is a main-conversation task_plan for one writable task leader.
-func leaderPlanArgs(role string) json.RawMessage {
-	task := map[string]any{"title": "拆开做登录改造", "prompt": "把登录改造拆成几块交给 worker 做", "machine": "box", "cwd": "/code/app",
-		"readonly": false, "permission": "bypassPermissions", "why": "这个仓库在 box 上", "done_when": []string{"所有 worker 的改动合进一个 PR"}}
-	if role != "" {
-		task["role"] = role
-	}
-	raw, _ := json.Marshal(map[string]any{"tasks": []any{task}})
-	return raw
-}
-
-// workerArgs is a task leader's task_plan of one worker.
-func workerArgs(extra map[string]any) json.RawMessage {
-	task := map[string]any{"title": "改登录页", "prompt": "只改登录页的布局，补测试", "role": "worker", "readonly": false, "permission": "bypassPermissions",
-		"done_when": []string{"登录页布局改好", "测试通过"}}
-	for k, v := range extra {
-		task[k] = v
-	}
-	raw, _ := json.Marshal(map[string]any{"tasks": []any{task}})
-	return raw
-}
-
-// startTaskLeader makes a task leader of the main conversation's task (its agent s1 on box, listed and idle) and waits for
-// the link.
-func startTaskLeader(t *testing.T, s *Service, f *fakeHub) Todo {
-	t.Helper()
-	ctx := context.Background()
-	res, err := s.toolTaskPlan(ctx, "conv1", leaderPlanArgs("leader"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A writable task waits for the user's Start on its card.
-	if _, err := s.startPlan(ctx, planIDRe.FindString(res), nil, false); err != nil {
-		t.Fatalf("%s: %v", res, err)
-	}
-	waitFor(t, "the leader's link", func() bool { return len(onlyTodo(s).Agents) == 1 })
-	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Title: "leader",
-		Status: proto.StatusIdle, UpdatedAt: time.Now()})
-	return onlyTodo(s)
-}
-
-func todosOpenedBy(s *Service, origin string) []Todo {
-	return s.todosOf(context.Background(), origin)
-}
-
-// planWorker has the leader (s1 on box) plan one worker, waits for its agent, and lists it as session sN on box.
-func planWorker(t *testing.T, s *Service, f *fakeHub, extra map[string]any) Todo {
-	t.Helper()
-	known := map[string]bool{}
-	for _, o := range todosOpenedBy(s, "box/s1") {
-		known[o.ID] = true
-	}
-	if _, titled := extra["title"]; !titled && len(known) > 0 {
-		// Another worker of the same leader is other work: the same title in the same place while the first one runs
-		// would be that task again (#20861).
-		extra = maps.Clone(extra)
-		if extra == nil {
-			extra = map[string]any{}
-		}
-		extra["title"] = fmt.Sprintf("改登录页 %d", len(known)+1)
-	}
-	res := s.mcpCall(context.Background(), "box", "s1", "task_plan", workerArgs(extra), false)
-	if res.IsError {
-		t.Fatalf("the leader's task_plan: %s", res.Content[0].Text)
-	}
-	var w Todo
-	waitFor(t, "the worker's link", func() bool {
-		for _, o := range todosOpenedBy(s, "box/s1") {
-			if !known[o.ID] && len(o.Agents) == 1 {
-				w = o
-				return true
-			}
-		}
-		return false
-	})
-	list := todosOpenedBy(s, "box/s1")
-	sessions := []proto.Session{{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle, UpdatedAt: time.Now()}}
-	for _, o := range list {
-		for _, a := range o.Agents {
-			sessions = append(sessions, proto.Session{SessionID: a.SessionID, MachineID: "box", Cwd: "/code/app", Agent: "claude",
-				Status: proto.StatusWorking, UpdatedAt: time.Now()})
-		}
-	}
-	f.setSessions("box", sessions...)
-	return w
-}
-
-// sendsTo are the texts session.send put into machine's session.
-func sendsTo(f *fakeHub, machine, session string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, c := range f.calls {
-		if c.Device != machine || c.Method != DeviceSessionSend {
-			continue
-		}
-		var p struct {
-			SessionID string `json:"session_id"`
-			Text      string `json:"text"`
-		}
-		raw, _ := json.Marshal(c.Params)
-		if json.Unmarshal(raw, &p) == nil && p.SessionID == session {
-			out = append(out, p.Text)
-		}
-	}
-	return out
-}
-
-// deliveredTo are the texts session.send put into session and the fake hub took (sendsTo also has those it refused
-// with f.failSend).
-func deliveredTo(f *fakeHub, session string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, a := range f.agentSent {
-		if a["session_id"] == session {
-			text, _ := a["text"].(string)
-			out = append(out, text)
-		}
-	}
-	return out
-}
-
-func leaderToolNames(tools []proto.Tool) []string {
-	var out []string
-	for _, tl := range tools {
-		out = append(out, tl.Name)
-	}
-	return out
-}
 
 // The main conversation's task_plan marks a task's agent as a task leader (role leader): the agent's todo_agents row
 // says so, and only that agent's tool list has the restricted task_plan; any other agent, a worker included, has none.
@@ -501,26 +368,6 @@ func TestTaskPlanRoleFromAnyConversation(t *testing.T) {
 	if task.Role != roleLeader || task.Parent != "" {
 		t.Fatalf("an edit changed the role or the parent: %+v", task)
 	}
-}
-
-// gotMessage waits for a supervision message into the leader's session s1 that has all of words, and gives it.
-func gotMessage(t *testing.T, f *fakeHub, words ...string) string {
-	t.Helper()
-	var found string
-	waitFor(t, "a supervision message to the leader with "+strings.Join(words, ", "), func() bool {
-		for _, m := range sendsTo(f, "box", "s1") {
-			ok := true
-			for _, w := range words {
-				ok = ok && strings.Contains(m, w)
-			}
-			if ok {
-				found = m
-				return true
-			}
-		}
-		return false
-	})
-	return found
 }
 
 // A worker's reports, urgent or not, are supervision signals to its leader's agent session on the leader's machine; the
@@ -1931,11 +1778,6 @@ func TestNeedsUserFromTaskLeaderIsReviewedByMain(t *testing.T) {
 	if res, err := review("conv1", map[string]any{"todo_id": w2.ID, "verdict": "cancelled", "note": "不用做了"}); err != nil || !strings.Contains(res, "cancelled and closed") {
 		t.Fatalf("main's cancel of the rehomed worker: %s %v", res, err)
 	}
-}
-
-func mustJSON(v any) json.RawMessage {
-	raw, _ := json.Marshal(v)
-	return raw
 }
 
 // Every start of a plan task (runPlanTaskStart) needs no permission: without one the task takes the default mode.

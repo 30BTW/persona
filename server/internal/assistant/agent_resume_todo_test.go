@@ -1,36 +1,13 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// releaseBoxLink marks sid's link on todo released and drops it from the active index, the in-memory effect of
-// releaseStoppedAgents after the agent stopped.
-func releaseBoxLink(t *testing.T, s *Service, todoID, sid string) {
-	t.Helper()
-	at := time.Now().UTC()
-	s.todos.mu.Lock()
-	defer s.todos.mu.Unlock()
-	todo, ok := s.todos.todos[todoID]
-	if !ok {
-		t.Fatalf("no todo %s", todoID)
-	}
-	found := false
-	for i := range todo.Agents {
-		if todo.Agents[i].MachineID == "box" && todo.Agents[i].SessionID == sid {
-			todo.Agents[i].ReleasedAt = &at
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("todo %s has no agent box/%s", todoID, sid)
-	}
-	delete(s.todos.activeBySession, [2]string{"box", sid})
-}
 
 // A stopped agent the conversation still has on an open, now unassigned to-do is resumed with todo_id back onto that
 // same to-do: the historical link is reactivated, no new to-do is made, and the node's resume call goes out (#13192).

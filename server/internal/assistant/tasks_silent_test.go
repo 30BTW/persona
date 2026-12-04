@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -114,33 +116,6 @@ func TestSilentTurn(t *testing.T) {
 			t.Errorf("%s: silentTurn = %v", c.name, got)
 		}
 	}
-}
-
-// newFleetTaskTest is newQuietService with the fleet on and no database: the manager lists the machines' sessions
-// itself (decorateInventory), as a hub with the manager split off does. The main conversation conv1 is on server; a
-// task's agent starts as s1 on box.
-func newFleetTaskTest(t *testing.T) *fleetTest {
-	t.Helper()
-	return fleetTaskTest(t, newFleetTestNoStore(t))
-}
-
-// fleetTaskTest is newFleetTaskTest on ft (with a store or none).
-func fleetTaskTest(t *testing.T, ft *fleetTest) *fleetTest {
-	t.Helper()
-	old := quietNoticeDelay
-	quietNoticeDelay = 30 * time.Millisecond
-	t.Cleanup(func() { quietNoticeDelay = old })
-	ft.d.add("box", "box")
-	ft.d.add("server", "server")
-	ft.f.sessions["box"], ft.f.sessions["server"] = nil, nil
-	ft.f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	withSettings(t, ft.f, ft.s)
-	shortSupervise(t, ft.s)
-	ft.f.hello.Assistant.MachineID = "server"
-	setSettings(t, ft.s, func(v *Settings) { v.Main = "conv1" })
-	ft.f.known["conv1"] = true
-	ft.sessions("server", proto.Session{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle})
-	return ft
 }
 
 // A task Agent's turn with no output at all is not shown as done, on the Agent's row, in the task's state the apps

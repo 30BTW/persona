@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -16,46 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// queuedStart builds a supervised todo and a started one-task plan on machine, then runs its start synchronously.
-func queuedStart(t *testing.T, s *Service, machine string) (*TaskPlan, Todo) {
-	t.Helper()
-	return queuedStartFor(t, s, machine, "conv1", "")
-}
-
-func queuedStartFor(t *testing.T, s *Service, machine, conversation, supervisorSource string) (*TaskPlan, Todo) {
-	t.Helper()
-	ctx := context.Background()
-	todo, err := s.createTodo(ctx, "排队活", "排队活", conversation, "plan_q")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTodo(ctx, todo.ID, conversation, nil, 0, supervisorSource)
-	task := admissionPlanTask(machine, machineFixed)
-	task.TodoID = todo.ID
-	p := &TaskPlan{ID: "plan_q", Conversation: conversation, State: planStarted,
-		Tasks: []PlanTask{*task}, CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	if err := s.savePlan(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	s.startPlanTask(p.ID, p.Conversation, 0, *task, false)
-	loaded, err := s.loadPlan(ctx, p.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return loaded, todoNow(s, todo.ID)
-}
-
-func busyOverloaded(d *resourceDevs) {
-	d.machines["busy"] = admissionMachine(8)
-	// load 99 on 8 cores: far over the 4x line, memory and procs fine.
-	d.samples["busy"] = admissionSample(99.0, 16*1024*1024*1024, 2*1024*1024*1024, 1)
-}
-
-func busyHealthy(d *resourceDevs) {
-	d.machines["busy"] = admissionMachine(8)
-	d.samples["busy"] = admissionSample(0.5, 16*1024*1024*1024, 2*1024*1024*1024, 1)
-}
 
 // An admission-gate refusal parks the task: it is not failed, gets no failure receipt, and the plan carries the queue.
 func TestAdmissionQueueParksInsteadOfFailing(t *testing.T) {
@@ -167,29 +129,6 @@ func TestAdmissionQueueRetryStartsWhenGateOpens(t *testing.T) {
 	}
 }
 
-// admissionHubOn is admissionHub with a real database, for the SQL-only queue-selection cases.
-func admissionHubOn(t *testing.T, st *db.DB) (*Service, *fakeHub, *resourceDevs) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.devices = []Device{
-		{ID: "busy", Name: "Busy", Home: "/home/me", Online: true, Reachable: true},
-		{ID: "idle", Name: "Idle", Home: "/home/me", Online: true, Reachable: true},
-	}
-	f.sessions["busy"], f.sessions["idle"] = nil, nil
-	f.launcherList = []proto.Launcher{{Name: "work"}}
-	s := newServiceOn(t, f, st)
-	d := &resourceDevs{fleetDevs: newFleetDevs(), machines: map[string]*proto.Machine{}, samples: map[string]*proto.MetricSample{}, versions: map[string]*bool{}}
-	d.add("busy", "Busy")
-	d.add("idle", "Idle")
-	s.devs = d
-	on := true
-	s.admission.cached = &AdmissionSettings{Enabled: &on}
-	s.admission.at = time.Now()
-	s.admission.machineClaims = map[string]int{}
-	s.admission.directionClaims = map[string]int{}
-	return s, f, d
-}
-
 // A task still refused after the queue bounds fails for good, with the ordinary failure receipt.
 func TestAdmissionQueueTimeoutFailsWithReceipt(t *testing.T) {
 	s, _, d := admissionHub(t)
@@ -241,32 +180,6 @@ func TestAdmissionQueueTimeoutCannotFailNewRun(t *testing.T) {
 	if err != nil || state.State.RunEpoch != run.RunEpoch || state.State.ExecutionState != "queued" || state.Legacy.StartError != "" {
 		t.Fatalf("the saved queue failed the new attempt: %+v, %v", state, err)
 	}
-}
-
-// timeOutQueue makes task 0's queue record overdue and past the queue bounds, then sweeps it.
-func timeOutQueue(t *testing.T, s *Service, planID string) {
-	t.Helper()
-	if err := s.patchPlanTask(context.Background(), planID, 0, func(pt *PlanTask) {
-		pt.Queue.Attempt = admissionQueueMaxAttempts
-		pt.Queue.QueuedAt = time.Now().Add(-admissionQueueMaxWait - time.Minute)
-		pt.Queue.NextAt = time.Now().Add(-time.Second)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	s.sweepAdmissionQueue(context.Background())
-}
-
-// supervisedQueueHub is admissionHub with conv1 as the main conversation on the hub machine, whose sessions the
-// manager's own device layer answers for, so supervision messages reach conv1 (f.notices).
-func supervisedQueueHub(t *testing.T) (*Service, *fakeHub, *resourceDevs) {
-	t.Helper()
-	s, f, d := admissionHub(t)
-	shortSupervise(t, s)
-	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-	f.known["conv1"] = true
-	d.add("server", "Server")
-	d.setSessions("server", []proto.Session{{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle}})
-	return s, f, d
 }
 
 // queuedRetryTimedOut runs a supervised task whose start the gate refuses until the queue times out, then a
@@ -360,21 +273,6 @@ func passGateThenFail(t *testing.T, s *Service, f *fakeHub, d *resourceDevs, p *
 		return strings.Contains(todoNow(s, todoID).StartError, "Failed to authenticate")
 	})
 	waitFor(t, "the starts to finish their bookkeeping", func() bool { return s.taskStarting.Load() == 0 })
-}
-
-// queuedCard is the card of plan p's only task as clients get it now.
-func queuedCard(t *testing.T, s *Service, planID string) TaskCard {
-	t.Helper()
-	loaded, err := s.loadPlan(context.Background(), planID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	items := []FeedItem{{ID: "plan", Kind: feedPlan, Ref: planID, At: time.Now()}}
-	cards, err := s.taskCards(context.Background(), items, map[string]*TaskPlan{planID: loaded})
-	if err != nil || len(cards) != 1 {
-		t.Fatalf("cards %+v, %v", cards, err)
-	}
-	return cards[0]
 }
 
 // A first start the gate parked whose retry gets past the gate and then fails for another reason is told as a first
@@ -514,10 +412,6 @@ func TestIsAdmissionDenied(t *testing.T) {
 	if isAdmissionDenied(machineOffline("box")) {
 		t.Fatal("an unrelated error must not be classified as an admission denial")
 	}
-}
-
-func i18nArgsLoad() i18n.Args {
-	return i18n.Args{"load": "99.0", "cores": 8, "multiplier": 4.0}
 }
 
 // An old started plan with a current queue record must still be a retry candidate (#7405).

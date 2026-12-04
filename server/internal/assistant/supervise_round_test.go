@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -40,28 +42,6 @@ func newRoundService(t *testing.T) (*Service, *fakeHub, Todo, Store) {
 	return s, f, todo, st
 }
 
-// assistantSendsTo are the assistant.send params that went to conversation id, in order.
-func assistantSendsTo(f *fakeHub, id string) []map[string]any {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []map[string]any
-	for _, a := range f.sends {
-		if a["session_id"] == id {
-			out = append(out, a)
-		}
-	}
-	return out
-}
-
-// lastSendTo is the last assistant.send to conversation id (nil: none).
-func lastSendTo(f *fakeHub, id string) map[string]any {
-	all := assistantSendsTo(f, id)
-	if len(all) == 0 {
-		return nil
-	}
-	return all[len(all)-1]
-}
-
 // wakeRound has explicitly addressed legacy signals gs go out now, as the digest's timer would. New task signals still
 // default to main (#5732); these fixtures name the already configured background conversation to exercise old notices.
 func wakeRound(s *Service, gs ...superviseSignal) {
@@ -83,29 +63,6 @@ func wakeRound(s *Service, gs ...superviseSignal) {
 	b.last = time.Time{}
 	b.mu.Unlock()
 	s.sendDigest(context.Background())
-}
-
-// listRound has the assistant's machine list the main conversation idle and the background supervisor id in status
-// (Starting when starting).
-func listRound(f *fakeHub, id, status string, starting bool) []proto.Session {
-	list := []proto.Session{{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
-		{SessionID: id, MachineID: "server", Assistant: true, Status: status, Starting: starting}}
-	f.setSessions("server", list...)
-	return list
-}
-
-// withBackgroundBG1 has bg1 be the background supervisor on the assistant's machine, started an hour ago and idle.
-func withBackgroundBG1(t *testing.T, s *Service, f *fakeHub) string {
-	t.Helper()
-	at := time.Now().Add(-time.Hour).UTC()
-	setSettings(t, s, func(v *Settings) {
-		v.BackgroundSupervisor, v.BackgroundSupervisorMachineID, v.BackgroundSupervisorAt = "bg1", "server", &at
-	})
-	f.mu.Lock()
-	f.known["bg1"] = true
-	f.mu.Unlock()
-	listRound(f, "bg1", proto.StatusIdle, false)
-	return "bg1"
 }
 
 // roundAnswers has the fake node answer each round's assistant.send with answer.

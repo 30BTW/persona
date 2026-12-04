@@ -1,171 +1,24 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The batch plan read behind GET /api/v1/todos (#15683): a list whose request-gated pieces name plans reads every
 // plan in one TaskPlansByID call, never one TaskPlan per piece, and the paged answer keeps the byte-budget pass's
 // encoded rows, so repeated walks answer byte-identical bodies. Everything here is in memory and deterministic; no
 // time.Sleep and no external database.
-
-const (
-	batchPlansPieces = 300
-	batchPlansPlain  = 600
-	batchPlansClosed = 60
-	batchPlansTotal  = 2*batchPlansPieces + batchPlansPlain // 300 roots, 300 pieces, 600 plain rows: 1200
-)
-
-type batchPlanCountKey struct{}
-
-func withBatchPlanCount(ctx context.Context) context.Context {
-	return context.WithValue(ctx, batchPlanCountKey{}, true)
-}
-
-func batchPlanCountEnabled(ctx context.Context) bool {
-	enabled, _ := ctx.Value(batchPlanCountKey{}).(bool)
-	return enabled
-}
-
-// countingBatchPlanStore counts the single-plan and batch reads on top of an in-memory plan store, so a test can
-// prove the list makes exactly one batch read and no single-plan reads.
-type countingBatchPlanStore struct {
-	*planMemStore
-	one      atomic.Int64
-	batch    atomic.Int64
-	batchIDs atomic.Int64
-	fail     atomic.Bool
-}
-
-func newCountingBatchPlanStore() *countingBatchPlanStore {
-	return &countingBatchPlanStore{planMemStore: &planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
-}
-
-func (c *countingBatchPlanStore) TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
-	if batchPlanCountEnabled(ctx) {
-		c.one.Add(1)
-	}
-	return c.planMemStore.TaskPlan(ctx, id)
-}
-
-func (c *countingBatchPlanStore) TaskPlansByID(ctx context.Context, ids []string) ([]db.TaskPlanRow, error) {
-	if batchPlanCountEnabled(ctx) {
-		c.batch.Add(1)
-		c.batchIDs.Add(int64(len(ids)))
-	}
-	if c.fail.Load() {
-		return nil, errors.New("connection reset")
-	}
-	return c.planMemStore.TaskPlansByID(ctx, ids)
-}
-
-func (c *countingBatchPlanStore) snapshot() (one, batch, ids int64) {
-	return c.one.Load(), c.batch.Load(), c.batchIDs.Load()
-}
-
-func (c *countingBatchPlanStore) reset() {
-	c.one.Store(0)
-	c.batch.Store(0)
-	c.batchIDs.Store(0)
-}
-
-// batchPlansService builds batchPlansTotal synthetic to-dos: batchPlansPieces request-gated pieces, each under its own
-// RequireAcceptedAfter root and naming a distinct started plan, batchPlansPlain plain rows (the first batchPlansClosed
-// closed), and one open decision ask. Every time is fixed, so the same build gives the same bytes on every read. With
-// a nil store the plans live in the service's memory; otherwise they live in st.
-func batchPlansService(tb testing.TB, st *countingBatchPlanStore) *Service {
-	tb.Helper()
-	f := newFakeHub().withMachine()
-	var s *Service
-	if st == nil {
-		s = storelessService(tb, f)
-	} else {
-		s = newServiceOn(tb, f, st)
-	}
-	setSettings(tb, s, func(v *Settings) { v.Main = "conv1" })
-	main := scopeSession("conv1", "Persona", "")
-	main.Assistant = true
-	f.setSessions("server", main)
-	s.SessionsChanged(context.Background(), DeviceSessions{MachineID: "server", Sessions: []proto.Session{main}})
-	// Neither store used here is a durable conversationSpaceStore, so SessionsChanged noted the spaces synchronously
-	// (the "book alone" path): there is no writer goroutine and nothing to sleep-poll. A direct check keeps this
-	// fixture off the waitFor helper, whose loop sleeps.
-	if !s.listedSpacesWritten() {
-		tb.Fatal("the in-memory store left listed spaces unwritten")
-	}
-
-	base := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
-	at := func(i int) time.Time { return base.Add(time.Duration(i) * time.Minute) }
-	s.todos.mu.Lock()
-	s.todos.todos = make(map[string]*Todo, batchPlansTotal)
-	s.todos.activeBySession, s.todos.spacesByKey = map[[2]string]string{}, map[string]string{}
-	s.todos.loaded = true
-	for i := range batchPlansPieces {
-		rootID := fmt.Sprintf("todo_root%06d", i)
-		pieceID := fmt.Sprintf("todo_piece%06d", i)
-		planID := fmt.Sprintf("plan_gate%06d", i)
-		created := at(i)
-		s.todos.todos[rootID] = &Todo{ID: rootID, Title: "Request root " + rootID, Origin: "conv1",
-			CreatedAt: created, UpdatedAt: created, Spaces: []TodoSpace{}, RequireAcceptedAfter: true}
-		pieceCreated := at(batchPlansPieces + i)
-		s.todos.todos[pieceID] = &Todo{ID: pieceID, Title: "Gated piece " + pieceID, Origin: "conv1",
-			CreatedAt: pieceCreated, UpdatedAt: pieceCreated, Spaces: []TodoSpace{}, PartOf: rootID, PlanID: planID}
-		task := PlanTask{TodoID: pieceID, RequestGate: rootID, OwnerStarted: true}
-		if st == nil {
-			s.tasks.mu.Lock()
-			if s.tasks.plans == nil {
-				s.tasks.plans = map[string]*TaskPlan{}
-			}
-			s.tasks.plans[planID] = &TaskPlan{ID: planID, Conversation: "conv1", State: planStarted,
-				Tasks: []PlanTask{task}, CreatedAt: pieceCreated, UpdatedAt: pieceCreated}
-			s.tasks.mu.Unlock()
-		} else {
-			row := db.TaskPlanRow{ID: planID, Conversation: "conv1", State: planStarted,
-				Tasks: marshalPlanTasks([]PlanTask{task}), CreatedAt: pieceCreated, UpdatedAt: pieceCreated}
-			if err := st.CreateTaskPlan(context.Background(), row); err != nil {
-				tb.Fatal(err)
-			}
-		}
-	}
-	for j := range batchPlansPlain {
-		id := fmt.Sprintf("todo_plain%06d", j)
-		created := at(2*batchPlansPieces + j)
-		todo := &Todo{ID: id, Title: "Plain row " + id, Origin: "conv1",
-			CreatedAt: created, UpdatedAt: created, Spaces: []TodoSpace{}}
-		if j < batchPlansClosed {
-			done := created.Add(30 * time.Minute)
-			todo.DoneAt, todo.DoneBy, todo.UpdatedAt = &done, db.DoneByReview, done
-		}
-		s.todos.todos[id] = todo
-	}
-	// One open decision ask: a needs_user review on an open row, asked and not answered.
-	askTodoID := fmt.Sprintf("todo_plain%06d", batchPlansPlain-1)
-	askAt := at(2*batchPlansPieces + batchPlansPlain).Add(time.Minute)
-	s.todos.todos[askTodoID].Supervision = &Supervision{State: reviewNeedsUser, UpdatedAt: askAt}
-	s.todos.mu.Unlock()
-	s.accept.mu.Lock()
-	s.accept.loaded = true
-	s.accept.asks = map[string]*acceptAsk{askTodoID: {
-		Conclusion: true, Outcome: outcomeDecide, AskedAt: askAt,
-		Reason: "Choose the rollout order", Recommend: "Use the first option",
-	}}
-	s.accept.mu.Unlock()
-	return s
-}
 
 // batchListGet is one GET /api/v1/todos as a device, failing unless it answers 200.
 func batchListGet(tb testing.TB, s *Service, query string) []byte {

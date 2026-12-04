@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -10,7 +12,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,66 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// stubStartDefaults makes s ask fn for every task start's defaults; seen are the facts each start gave, in order.
-func stubStartDefaults(s *Service, fn func(StartFacts) (StartDefaults, bool)) (seen func() []StartFacts) {
-	var mu sync.Mutex
-	var facts []StartFacts
-	s.startDefaultsFor = func(_ context.Context, f StartFacts) (StartDefaults, bool, error) {
-		mu.Lock()
-		facts = append(facts, f)
-		mu.Unlock()
-		d, ok := fn(f)
-		return d, ok, nil
-	}
-	return func() []StartFacts {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(facts)
-	}
-}
-
-// saveTiers makes a model profile with these tiers in use.
-func saveTiers(t *testing.T, s *Service, tiers map[string]ModelTier) {
-	t.Helper()
-	ctx := context.Background()
-	ps := modelProfiles{Revision: 1, Profiles: []ModelProfile{{ID: "p", Name: "P", Tiers: tiers}}}
-	if err := s.store().PutSetting(ctx, modelProfilesKey, ps); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.store().PutSetting(ctx, modelProfileStateKey, modelProfileState{Active: "p"}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// fullDefaults asks for everything: ultracode, effort max, a goal from done_when, and these presets in order.
-func fullDefaults(presets ...string) StartDefaults {
-	on := true
-	d := StartDefaults{Ultracode: &on, Effort: "max", Goal: GoalFromDoneWhen, By: "Example"}
-	for _, p := range presets {
-		d.Presets = append(d.Presets, PresetChoice{Name: p})
-	}
-	return d
-}
-
-// defaultsTask is a writable task on box that names nothing it runs on, with two criteria.
-func defaultsTask() PlanTask {
-	return PlanTask{Title: "Fix the build", Prompt: "fix the build", Machine: "box", Cwd: "/Users/me/code/app",
-		Permission: "bypassPermissions", DoneWhen: []string{"CI is green", "the fix is merged"}}
-}
-
-// defaultsHub is launcherFitHub (box has the launcher gateway, l4 has other; Model Settings › Agents runs gateway's
-// gw-model at high) with three presets in use.
-func defaultsHub(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	s, f := launcherFitHub(t)
-	saveTiers(t, s, map[string]ModelTier{
-		"deep":  {Launcher: "gateway", Model: "gw-deep", Effort: "high"},
-		"quick": {Launcher: "gateway", Model: "gw-quick"},
-		"plain": {Launcher: "claude", Model: "claude-plain"},
-	})
-	return s, f
-}
 
 // The defaults fill in what the task says nothing about: the first usable preset (its effort overridden), ultracode,
 // effort max and a goal from done_when; the card's task records what ran and why.
@@ -388,22 +329,6 @@ func TestStartDefaultsFactsSayWhoSupervises(t *testing.T) {
 	if c := got[2]; c.Supervisor != dispatchClassLeader {
 		t.Fatalf("task with an explicit supervisor: %+v", c)
 	}
-}
-
-// putStartDefaults sends PUT /api/v1/assistant/start-defaults as role (full, extension, read-only) and answers the code
-// and body.
-func putStartDefaults(t *testing.T, s *Service, role, ext, body string) (int, string) {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/assistant/start-defaults", strings.NewReader(body))
-	if role != "" {
-		req.Header.Set(RoleHeader, role)
-	}
-	if ext != "" {
-		req.Header.Set(ExtensionHeader, ext)
-	}
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
-	return rec.Code, rec.Body.String()
 }
 
 // A policy matches the actual supervisor, not the planning conversation. A leader-only rule leaves new work alone even

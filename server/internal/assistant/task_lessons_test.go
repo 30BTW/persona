@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -202,17 +204,6 @@ func TestTaskLessonsWithoutAModelInventNothing(t *testing.T) {
 	}
 	if l := kbEng(t, s).ProjectLessons("天气-app"); len(l.IDs) != 0 {
 		t.Fatalf("a failed model call wrote %+v", l)
-	}
-}
-
-func appendTestLesson(t *testing.T, e *kb.Engine, slug, id, kind, text string, at time.Time) {
-	t.Helper()
-	stamp := at.UTC().Format(time.RFC3339Nano)
-	if _, err := e.UpdateProjectLessons(slug, func(kb.ProjectLessons) ([]kb.ProjectMemoryRecord, error) {
-		return []kb.ProjectMemoryRecord{{ID: id, Type: kb.ProjectMemoryLesson, Kind: kind, Conclusion: text, TodoID: "todo-old",
-			Verification: kb.ProjectMemoryAccepted, RecordedAt: stamp, Seen: 1, FirstSeenAt: stamp, LastSeenAt: stamp, Sources: []string{"todo-old"}}}, nil
-	}); err != nil {
-		t.Fatal(err)
 	}
 }
 

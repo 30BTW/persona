@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -385,25 +387,6 @@ func TestOwnerWaitCardlessDigestDropsStaleClaim(t *testing.T) {
 			}
 		})
 	}
-}
-
-// pendingCardlessSignal returns the queued card-less signal for id, failing the test if it is not there.
-// quietDigest keeps the supervision digest from running in a test that reads what is pending and needs no message to
-// go out. The card-less claim is immediate, so holdDigest does not keep it in, and a digest takes what it delivers out
-// of the pending signals (#13877).
-func quietDigest(s *Service) {
-	setSuperviseTimings(s, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
-}
-
-// setSuperviseTimings changes s's supervision timings under the locks every reader of them holds, digestMu then b.mu
-// in sendDigest's order, so a digest or timer reading them meanwhile does not race the write.
-func setSuperviseTimings(s *Service, p superviseTimings) {
-	b := &s.supervise
-	b.digestMu.Lock()
-	defer b.digestMu.Unlock()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	s.superviseTimes = p
 }
 
 // rearmDigest puts s back on the short timings and arms the digest timer for what is pending, as queueing an

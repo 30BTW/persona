@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -36,8 +38,6 @@ func TestDirectionNameOrder(t *testing.T) {
 		}
 	}
 }
-
-func (e *todoEventEnv) changedNames() []assistantwire.LeaderChangedEvent { return e.syncLeaders() }
 
 // The name is told with leader.changed, once per change; the owner's PUT and the secretary's tool set it; clearing
 // shows the fallback again; GET leaders lists it.

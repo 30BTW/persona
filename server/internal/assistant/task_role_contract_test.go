@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -43,13 +45,6 @@ func roleContractGeneralCall(t *testing.T, s *Service, self string, task map[str
 		t.Fatal(err)
 	}
 	return s.mcpCall(context.Background(), "server", self, "task_plan", raw, true)
-}
-
-func roleContractStoredService(t *testing.T) (*Service, *fakeHub, *profileTaskStore) {
-	t.Helper()
-	st := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
-	s, f := newQuietServiceOn(t, st)
-	return s, f, st
 }
 
 func roleContractStoredPlanCount(st *profileTaskStore) int {

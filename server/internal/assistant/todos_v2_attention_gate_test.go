@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -7,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -64,17 +65,6 @@ func TestTodosV2SettingsBroadcastOnlyAfterEffectiveChanges(t *testing.T) {
 			t.Errorf("PUT %s: got %d settings broadcasts, want one = %v", tc.body, events, tc.event)
 		}
 	}
-}
-
-func putAssistantSettingsReq(s *Service, body string, withTarget bool) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	if withTarget {
-		r.Header.Set(assistantwire.ManagerHeader, s.managerIdentity())
-	}
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, r)
-	return w
 }
 
 func TestTodosV2AttentionPrefsValidationAndPersistence(t *testing.T) {

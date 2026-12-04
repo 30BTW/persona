@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -12,27 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// answerFleet is a manager with one agent session whose question waits for an answer; done is what its hook hears.
-func answerFleet(t *testing.T) (*fleetTest, proto.Interaction, chan proto.Resolution) {
-	t.Helper()
-	ft := newFleetTest(t)
-	ft.d.setSessions("mac", []proto.Session{{SessionID: "abcdef12-agent", Title: "修登录", Cwd: "/code/app", Status: proto.StatusWorking,
-		UpdatedAt: time.Now().UTC()}})
-	ix := proto.Interaction{
-		ID: "ix_ask1", MachineID: "mac", SessionID: "abcdef12-agent", Kind: proto.IxQuestion,
-		Questions: []proto.Question{{Question: "发吗？", Options: []proto.QuestionOption{{Label: "发"}, {Label: "不发"}}}},
-		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour).UTC(),
-	}
-	done := make(chan proto.Resolution, 1)
-	ft.s.fleet.mu.Lock()
-	ft.s.ixMapLocked()[ix.ID] = &pending{ix: ix, done: done}
-	ft.s.fleet.mu.Unlock()
-	if err := ft.st.InsertInteraction(context.Background(), ix); err != nil {
-		t.Fatal(err)
-	}
-	return ft, ix, done
-}
 
 // queueCall is app.call interactions.<method> as the assistant's own code makes it (what the hub answered before).
 func queueCall(t *testing.T, s *Service, method string, params map[string]any) (map[string]any, error) {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -6,8 +8,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-const similarityReply = `{"candidate":1,"proposed_evidence":"landscape login crash","existing_evidence":"landscape crash on login"}`
 
 func TestDispatchReuseHighOverlapRequiresAChoice(t *testing.T) {
 	for _, entry := range []string{"task_plan", "agent_start", "Start"} {

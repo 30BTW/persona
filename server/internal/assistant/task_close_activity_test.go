@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -13,18 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func setTaskViewer(t *testing.T, s *Service, machine, session string, viewing bool) {
-	t.Helper()
-	c := assistantwire.Clients{}
-	if viewing {
-		c.Viewing = []SessionRef{{MachineID: machine, SessionID: session}}
-	}
-	raw, _ := json.Marshal(c)
-	if !s.FleetEvent(context.Background(), assistantwire.EventClients, raw) {
-		t.Fatal("viewing report was not handled")
-	}
-}
 
 func TestTaskReviewRefusesOwnerActivityWithoutSideEffects(t *testing.T) {
 	for _, verdict := range []string{reviewAccepted, reviewCancelled} {

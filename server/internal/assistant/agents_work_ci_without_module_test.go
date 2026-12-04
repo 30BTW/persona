@@ -1,4 +1,4 @@
-//go:build persona_core_only || persona_without_github
+//go:build (persona_core_only || persona_without_github) && (!assistant_shard || assistant_fleet)
 
 package assistant
 

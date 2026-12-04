@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -187,26 +189,6 @@ func TestTodoOutboxPREventReceiptsPostgres(t *testing.T) {
 
 func outboxWorker(status string) proto.Session {
 	return proto.Session{SessionID: "agent-outbox", MachineID: "box", Cwd: "/code/app", Agent: "claude", Title: "Worker", Status: status}
-}
-
-func todoDeliveryState(t *testing.T, s *Service, key todoruntime.Key) todoruntime.State {
-	t.Helper()
-	box, _ := s.todoOutbox()
-	e, _, err := box.Lookup(t.Context(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e.State()
-}
-
-func requireTodoDeliveryState(t *testing.T, s *Service, key todoruntime.Key, state todoruntime.State) todoruntime.Envelope {
-	t.Helper()
-	box, _ := s.todoOutbox()
-	e, found, err := box.Lookup(t.Context(), key)
-	if err != nil || !found || e.State() != state {
-		t.Fatalf("delivery %v: found %t state %v, want %v, err %v", key, found, e.State(), state, err)
-	}
-	return e
 }
 
 func blockOutboxWrites(t *testing.T, st *db.DB, when string) {

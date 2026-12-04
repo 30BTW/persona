@@ -1,62 +1,15 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
-
-const (
-	recoveryFirstError = "API Error: 529 Overloaded"
-	recoveryNewError   = "API Error: 503 Service Unavailable"
-)
-
-// retryDecisionFixture reaches the real exhausted-retry decision after one automatic continuation. The work tick uses
-// a due timestamp; no test waits for backoff.
-func retryDecisionFixture(t *testing.T, st *workMemStore) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	f.hello.Agents.Triage.MaxRetries = 1
-	s := newServiceOn(t, f, st)
-	if err := s.putTriageSwitches(context.Background(), TriageSwitches{Enabled: true, Decide: true, Wake: true, AutoContinue: true}); err != nil {
-		t.Fatal(err)
-	}
-	failed := apiErrorTurn("s1", recoveryFirstError)
-	failed.UpdatedAt = time.Now().UTC().Add(-2 * time.Minute)
-	f.setSessions("box", failed)
-	triage(t, s, "s1")
-	s.workTick(context.Background(), time.Now().Add(16*time.Second))
-	retryFailureAt(t, s, f, recoveryFirstError, time.Now().UTC().Add(-time.Minute))
-	// Simulate a retry-decision card persisted by a previous version. New
-	// transient failures never create one, but its recovery lifecycle remains supported.
-	e := entryOf(t, s, "s1")
-	e.WakeAt, e.Work.WakeAt = nil, time.Time{}
-	e.Work.On = proto.WaitUser
-	e.Work.Questions = []proto.Question{{Question: recoveryFirstError, Options: []proto.QuestionOption{{Label: answerRetry}, {Label: answerSkip}}}}
-	e.InteractionID = s.openCard("box", failed, e.Work)
-	e.Work.InteractionID = wireids.InteractionID(e.InteractionID)
-	s.putWork(context.Background(), e)
-	cards := s.workCards()
-	if len(cards) != 1 || cards[0].ToolName != workCardTool || !strings.Contains(cards[0].Questions[0].Question, recoveryFirstError) {
-		t.Fatalf("setup: retry decision %+v", cards)
-	}
-	return s, f
-}
-
-func retryFailureAt(t *testing.T, s *Service, f *fakeHub, text string, at time.Time) {
-	t.Helper()
-	s.workStarted(context.Background(), "box", "s1", time.Now())
-	failed := apiErrorTurn("s1", text)
-	failed.UpdatedAt = at
-	f.setSessions("box", failed)
-	triage(t, s, "s1")
-}
 
 func TestRetiredRetryEvidence(t *testing.T) {
 	at := time.Now().UTC()

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -33,26 +35,6 @@ func heldDigest(t *testing.T, s *Service, raise func()) (let func()) {
 		t.Fatal("no digest took the signal")
 	}
 	return let
-}
-
-// settledDigests waits until nothing waits in s's gather and no digest is running, and checks that no digest left a
-// key marked taken behind it.
-func settledDigests(t *testing.T, s *Service) {
-	t.Helper()
-	b := &s.supervise
-	waitFor(t, "the gather to empty", func() bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return len(b.pending) == 0
-	})
-	// The digest that took the last signal holds digestMu until it is done.
-	b.digestMu.Lock()
-	defer b.digestMu.Unlock()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(b.taken) != 0 {
-		t.Fatalf("still taken after every digest finished: %v", b.taken)
-	}
 }
 
 // withMainConversation gives s the quiet fixture's main conversation (conv1 on machine server, idle): without one,

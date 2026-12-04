@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -21,17 +23,6 @@ import (
 // These tests pin the way out of a batch switch that never activates its target (#15317): its retries are bounded
 // from the switch's start, it ends refused with its real reason, and restore_batch_id can cancel it while its
 // conversation is still on its saved settings.
-
-// conversationSwitchTestSettle waits until no sweep goroutine is advancing a conversation, so a test can change
-// logicalSwitchPrepareLimit without racing one.
-func conversationSwitchTestSettle(t *testing.T, s *Service) {
-	t.Helper()
-	waitFor(t, "segment sweeps to finish", func() bool {
-		s.logical.mu.Lock()
-		defer s.logical.mu.Unlock()
-		return len(s.logical.running) == 0
-	})
-}
 
 func conversationSwitchTestLimit(t *testing.T, s *Service, limit time.Duration) {
 	t.Helper()

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -8,7 +10,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,26 +21,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// replyLedger is a store with the sent-as-user ledger, read as the manager's Postgres reads it for an archive day.
-type replyLedger struct {
-	*memStore
-	mu   sync.Mutex
-	rows []db.SentAsUser
-}
-
-func (l *replyLedger) SentAsUsersForArchive(_ context.Context, connector string, since, until time.Time) ([]db.SentAsUser, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	var out []db.SentAsUser
-	for _, r := range l.rows {
-		if r.Connector == connector && !r.At.Before(since) && r.At.Before(until) {
-			out = append(out, r)
-		}
-	}
-	slices.SortStableFunc(out, func(a, b db.SentAsUser) int { return a.At.Compare(b.At) })
-	return out, nil
-}
 
 const (
 	replyChat      = "feed-ops"   // the chat the tests' conversations write into
@@ -76,15 +57,6 @@ func (h *chatReplyHarness) list(convs ...proto.Session) {
 
 func replyConv(id string) proto.Session {
 	return proto.Session{SessionID: id, MachineID: "server", Assistant: true, Status: proto.StatusIdle}
-}
-
-func replyJSON(t *testing.T, v any) json.RawMessage {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
 }
 
 // wrote records a message conversation session of machine wrote into chat feed as the user at at, through the node's

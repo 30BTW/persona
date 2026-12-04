@@ -1,7 +1,8 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"sync/atomic"
@@ -9,36 +10,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type replyRecoveryMemStore struct {
-	*delayedWaitTestStore
-	mem *planMemStore
-}
-
-func (s *replyRecoveryMemStore) FeedItem(_ context.Context, id string) (*db.FeedRow, error) {
-	s.mem.pmu.Lock()
-	defer s.mem.pmu.Unlock()
-	for _, it := range s.mem.feed {
-		if it.ID == id {
-			return &it, nil
-		}
-	}
-	return nil, nil
-}
-
-func (s *replyRecoveryMemStore) SettingsPrefix(ctx context.Context, prefix string) (map[string]json.RawMessage, error) {
-	return s.mem.SettingsPrefix(ctx, prefix)
-}
-
-func newReplyRecoveryMemStore() *replyRecoveryMemStore {
-	mem := &planMemStore{memStore: &memStore{}}
-	return &replyRecoveryMemStore{delayedWaitTestStore: &delayedWaitTestStore{Store: mem}, mem: mem}
-}
 
 func TestMissingReplyAfterSupervisionAndManagerRestart(t *testing.T) {
 	for _, sid := range []string{"main-chat", "direction-chat"} {

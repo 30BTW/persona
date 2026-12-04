@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -13,71 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-const handoffCheck = "Verify the release candidate"
-
-func handoffTestTodos(t *testing.T, store Store) (*Service, *fakeHub, Todo, Todo, Todo) {
-	t.Helper()
-	s, f := newQuietServiceOn(t, store)
-	presenceTimes(t, 0, 0)
-	ownerTurnTimes(t, 0, 0)
-	ctx := context.Background()
-	var runs []proto.Session
-	add := func(title, sid string) Todo {
-		task, err := s.createTodo(ctx, title, "", "conv1", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.superviseTodo(ctx, task.ID, "conv1", []string{handoffCheck}, 120)
-		if err = s.linkTodoAgent(ctx, task.ID, "box", sid, title, "/code/app", "codex"); err != nil {
-			t.Fatal(err)
-		}
-		runs = append(runs, proto.Session{MachineID: "box", SessionID: sid, Status: proto.StatusIdle, State: proto.StateIdle,
-			Agent: "codex", UpdatedAt: time.Now()})
-		return todoNow(s, task.ID)
-	}
-	a, b, receiving := add("Candidate A", "origin-a"), add("Candidate B", "origin-b"), add("Release verification", "receiver")
-	f.setSessions("box", runs...)
-	f.mu.Lock()
-	f.nodes = map[string]nodeAnswer{
-		DeviceSessionSend: func(_ string, raw json.RawMessage) (any, error) {
-			var params map[string]any
-			if err := json.Unmarshal(raw, &params); err != nil {
-				return nil, err
-			}
-			f.agentSent = append(f.agentSent, params)
-			return map[string]bool{"ok": true, "queued": true}, nil
-		},
-	}
-	f.mu.Unlock()
-	return s, f, a, b, receiving
-}
-
-func sendHandoffTest(t *testing.T, s *Service, f *fakeHub, self, origin, receiving, head string) (map[string]string, error) {
-	t.Helper()
-	args, _ := json.Marshal(map[string]any{
-		"machine": "box", "session_id": "receiver", "text": "Please run the release check.",
-		"handoff": map[string]string{
-			"todo_id": origin, "receiving_todo_id": receiving, "head": head, "check": handoffCheck, "until": "2h",
-		},
-	})
-	_, err := s.runTool(context.Background(), "server", self, "agent_send", args)
-	if err != nil {
-		return nil, err
-	}
-	var receipt map[string]string
-	for _, line := range strings.Split(strings.Join(sentToAgent(f), "\n"), "\n") {
-		if !strings.HasPrefix(line, "{") {
-			continue
-		}
-		var fields map[string]string
-		if json.Unmarshal([]byte(line), &fields) == nil && fields["todo_id"] == origin {
-			// The latest request for this origin is the one its Agent just received.
-			receipt = fields
-		}
-	}
-	return receipt, nil
-}
 
 func reportHandoffTest(s *Service, session, kind string, receipt map[string]string) (string, error) {
 	args, _ := json.Marshal(map[string]any{"kind": kind, "text": "The release check ran.",

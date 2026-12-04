@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -8,157 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// logicalSpaceMemStore is an in-memory Store implementing logicalConversationStore,
-// conversationSpaceStore, and track lookup so logicalDevices offline-placeholder space
-// isolation tests always run (including under go test -race without Postgres).
-type logicalSpaceMemStore struct {
-	*fleetMem
-	mu         sync.Mutex
-	logical    []db.LogicalConversation
-	spaces     map[string]string
-	tracks     []db.Track
-	trackKinds []db.TrackKind
-	spaceErr   error
-}
-
-var (
-	_ logicalConversationStore = (*logicalSpaceMemStore)(nil)
-	_ conversationSpaceStore   = (*logicalSpaceMemStore)(nil)
-	_ trackStore               = (*logicalSpaceMemStore)(nil)
-	_ trackKindStore           = (*logicalSpaceMemStore)(nil)
-)
-
-func (st *logicalSpaceMemStore) Tracks(context.Context) ([]db.Track, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return slices.Clone(st.tracks), nil
-}
-
-func (st *logicalSpaceMemStore) TrackKinds(context.Context) ([]db.TrackKind, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return slices.Clone(st.trackKinds), nil
-}
-
-func (st *logicalSpaceMemStore) NoteConversationSpaces(_ context.Context, rows []db.ConversationSpace) error {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.spaces == nil {
-		st.spaces = map[string]string{}
-	}
-	for _, r := range rows {
-		if existing, ok := st.spaces[r.SessionID]; !ok || existing == "" {
-			st.spaces[r.SessionID] = r.Space
-		}
-	}
-	return nil
-}
-
-func (st *logicalSpaceMemStore) ConversationSpaces(_ context.Context, sessions []string) (map[string]string, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.spaceErr != nil {
-		return nil, st.spaceErr
-	}
-	out := map[string]string{}
-	for _, id := range sessions {
-		if sp, ok := st.spaces[id]; ok {
-			out[id] = sp
-		}
-	}
-	return out, nil
-}
-
-func (st *logicalSpaceMemStore) LogicalConversations(context.Context) ([]db.LogicalConversation, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	out := make([]db.LogicalConversation, len(st.logical))
-	for i, c := range st.logical {
-		c.Segments = slices.Clone(c.Segments)
-		out[i] = c
-	}
-	return out, nil
-}
-
-func (st *logicalSpaceMemStore) LogicalConversation(_ context.Context, machine, session string) (*db.LogicalConversation, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for i := range st.logical {
-		c := st.logical[i]
-		if c.MachineID == machine && c.SessionID == session {
-			cp := c
-			cp.Segments = slices.Clone(c.Segments)
-			return &cp, nil
-		}
-		for _, seg := range c.Segments {
-			if seg.MachineID == machine && seg.SessionID == session {
-				cp := c
-				cp.Segments = slices.Clone(c.Segments)
-				return &cp, nil
-			}
-		}
-	}
-	return nil, nil
-}
-
-func (st *logicalSpaceMemStore) AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error {
-	return nil
-}
-func (st *logicalSpaceMemStore) CheckConversationEpoch(context.Context, string, string, int64) (*db.LogicalConversation, error) {
-	return nil, db.ErrConversationEpoch
-}
-func (st *logicalSpaceMemStore) AcquireConversationLease(context.Context, db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error) {
-	return nil, nil, db.ErrConversationEpoch
-}
-func (st *logicalSpaceMemStore) RenewConversationLease(context.Context, *db.ConversationLease, time.Duration) (time.Time, error) {
-	return time.Time{}, db.ErrConversationLeaseLost
-}
-func (st *logicalSpaceMemStore) ReleaseConversationLease(context.Context, *db.ConversationLease) error {
-	return nil
-}
-func (st *logicalSpaceMemStore) BeginConversationSwitch(context.Context, string, string, db.ConversationSwitch) error {
-	return nil
-}
-func (st *logicalSpaceMemStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, db.SegmentRoute, int) error {
-	return nil
-}
-func (st *logicalSpaceMemStore) ActivateConversationSegment(context.Context, string, string, string, int64) error {
-	return nil
-}
-func (st *logicalSpaceMemStore) ResolveConversationSwitch(context.Context, string, string, string, string, string) error {
-	return nil
-}
-func (st *logicalSpaceMemStore) ConversationSwitch(context.Context, string, string, string) (*db.ConversationSwitch, error) {
-	return nil, nil
-}
-func (st *logicalSpaceMemStore) ObserveConversationSource(context.Context, string, string, string) error {
-	return nil
-}
-func (st *logicalSpaceMemStore) ObserveConversationRevision(context.Context, string, string, int64) error {
-	return nil
-}
-func (st *logicalSpaceMemStore) ConversationSegmentClosed(context.Context, string) error { return nil }
-func (st *logicalSpaceMemStore) EnqueueConversationInput(context.Context, string, string, string, int64, json.RawMessage) error {
-	return nil
-}
-func (st *logicalSpaceMemStore) ConversationInputReceipt(context.Context, string, string, string, json.RawMessage) (string, error) {
-	return "", nil
-}
-func (st *logicalSpaceMemStore) ClaimConversationInput(context.Context, string, string, int64) (*db.ConversationInput, error) {
-	return nil, nil
-}
-func (st *logicalSpaceMemStore) ResolveConversationInput(context.Context, string, string, string, string) error {
-	return nil
-}
 
 func switchedLogical(machine, rootID, activeSegID string) db.LogicalConversation {
 	return db.LogicalConversation{
@@ -171,13 +28,6 @@ func switchedLogical(machine, rootID, activeSegID string) db.LogicalConversation
 			placeholderSegment("seg-2", 2, machine, activeSegID, "codex", "active"),
 		},
 	}
-}
-
-// placeholderSegment is one segment of switchedLogical, built from the documented zero (archguard's out-literal rule).
-func placeholderSegment(id string, ordinal int, machine, session, engine, state string) conversationlog.Segment {
-	var s conversationlog.Segment
-	s.ID, s.Ordinal, s.MachineID, s.SessionID, s.Engine, s.State = id, ordinal, machine, session, engine, state
-	return s
 }
 
 func TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed(t *testing.T) {

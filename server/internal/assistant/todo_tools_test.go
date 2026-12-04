@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -11,25 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// todoTool runs one of the todo tools from conversation conv1.
-func (e *todoEnv) tool(name string, args map[string]any) (string, error) {
-	e.t.Helper()
-	return runJSON(e.t, e.s, "conv1", name, args)
-}
-
-// todoByID is the todo as the apps read it now.
-func (e *todoEnv) todo(id string) (Todo, bool) {
-	e.t.Helper()
-	var res struct{ Todos []Todo }
-	_ = json.Unmarshal(e.must("GET", "/api/v1/todos", "").Body.Bytes(), &res)
-	for _, t := range res.Todos {
-		if t.ID == id {
-			return t, true
-		}
-	}
-	return Todo{}, false
-}
 
 // idIn is the first todo id in a tool's answer.
 func idIn(t *testing.T, res string) string {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -10,34 +12,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// These tests inspect decisions and queued signals, not digest delivery. Keep the digest timer out of the fixture's
-// short-lived reachability settings so it cannot outlive a subtest and race their restoration.
-func newDecisionAnswerServiceOn(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	s, f := newQuietServiceTimed(t, st, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
-	f.judge = `{"verdict":"done","reason":"The example change is reviewed."}`
-	args := json.RawMessage(`{"tasks":[{"title":"Fix the example UI","prompt":"Fix the example UI and add regression tests.","machine":"box","cwd":"/code/app","readonly":true,"why":"The example project is on this computer.","done_when":["The change is reviewed","Regression tests pass"],"expect_minutes":30}]}`)
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", args); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the task agent link", func() bool { return len(onlyTodo(s).Agents) == 1 })
-	return s, f, onlyTodo(s)
-}
-
-func assertAnswerDismissal(t *testing.T, s *Service, st Store, id string, want taskReviewDismissal) {
-	t.Helper()
-	s.reviewDismissals.mu.Lock()
-	got := s.reviewDismissals.byTodo[id]
-	s.reviewDismissals.mu.Unlock()
-	var saved map[string]taskReviewDismissal
-	if _, err := st.Setting(context.Background(), taskReviewDismissalsKey, &saved); err != nil {
-		t.Fatal(err)
-	}
-	if got != want || saved[id] != want {
-		t.Fatalf("dismissal changed: memory %+v, stored %+v; want %+v", got, saved[id], want)
-	}
-}
 
 func dismissalAnswerEnv(t *testing.T) (*todoEnv, *memStore, taskReviewDismissal) {
 	t.Helper()

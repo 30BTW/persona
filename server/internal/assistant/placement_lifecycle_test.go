@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -5,45 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/nwverse/persona/server/internal/db"
 )
-
-type storedPlacementEntry struct {
-	row db.PlacementRow
-	dec placement
-}
-
-func storedPlacements(t *testing.T, st *memStore) []storedPlacementEntry {
-	t.Helper()
-	st.mu.Lock()
-	rows := make([]db.PlacementRow, 0, len(st.placements))
-	for _, row := range st.placements {
-		cp := row
-		cp.Decision = slices.Clone(row.Decision)
-		rows = append(rows, cp)
-	}
-	st.mu.Unlock()
-	slices.SortFunc(rows, func(a, b db.PlacementRow) int {
-		if c := a.At.Compare(b.At); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	out := make([]storedPlacementEntry, 0, len(rows))
-	for _, row := range rows {
-		var p placement
-		if err := json.Unmarshal(row.Decision, &p); err != nil {
-			t.Fatalf("unmarshal placement %s: %v", row.ID, err)
-		}
-		out = append(out, storedPlacementEntry{row: row, dec: p})
-	}
-	return out
-}
 
 func newPlacementLifecycleEnv(t *testing.T) *placementTestEnv {
 	t.Helper()
@@ -51,17 +18,6 @@ func newPlacementLifecycleEnv(t *testing.T) *placementTestEnv {
 	e.s.health.loaded = true
 	e.s.health.recs = map[string]*LauncherHealth{}
 	return e
-}
-
-func storedPlacementsForTask(t *testing.T, st *memStore, taskID string) []storedPlacementEntry {
-	t.Helper()
-	var out []storedPlacementEntry
-	for _, e := range storedPlacements(t, st) {
-		if e.dec.TaskID == taskID || e.row.TaskID == taskID {
-			out = append(out, e)
-		}
-	}
-	return out
 }
 
 func TestPlacementLifecycleConfirmedStart(t *testing.T) {

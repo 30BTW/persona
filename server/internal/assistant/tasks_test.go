@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -24,48 +26,6 @@ import (
 // The hub's end-to-end tests of tasks (real todos, a real node) are hub/tasks_test.go; these need the assistant's own
 // state or timing.
 
-// toolTaskPlan is task_plan from the conversation sessionID on the main machine. Valid fixtures get the ordinary
-// worker role centrally; the role-contract tests call MCP directly so an omitted role stays omitted.
-func (s *Service) toolTaskPlan(ctx context.Context, sessionID string, args json.RawMessage) (string, error) {
-	var in map[string]any
-	if json.Unmarshal(args, &in) == nil {
-		tasks, _ := in["tasks"].([]any)
-		for _, item := range tasks {
-			task, _ := item.(map[string]any)
-			if task != nil {
-				if _, ok := task["role"]; !ok {
-					task["role"] = "worker"
-				}
-			}
-		}
-		if raw, err := json.Marshal(in); err == nil {
-			args = raw
-		}
-	}
-	return s.toolTaskPlanFrom(ctx, s.mainMachine(ctx), sessionID, args)
-}
-
-// newTaskService is an assistant on a fake hub with machine box, whose task agents are followed at once.
-func newTaskService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	return newTaskServiceOn(t, nil)
-}
-
-// newTaskServiceOn is newTaskService with st as its database (nil: none).
-func newTaskServiceOn(t testing.TB, st Store) (*Service, *fakeHub) {
-	t.Helper()
-	return newTaskServiceWithOpts(t, st, Options{})
-}
-
-// newTaskServiceWithOpts is newTaskServiceOn with caller-supplied Options installed at construction.
-func newTaskServiceWithOpts(t testing.TB, st Store, opts Options) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	return newServiceOnOpts(t, f, st, opts), f
-}
-
 func TestStoreLessFeedKeepsAnEarlierCardAtItsPosition(t *testing.T) {
 	s := New(Options{Hub: newFakeHub()})
 	ctx := t.Context()
@@ -84,48 +44,6 @@ func TestStoreLessFeedKeepsAnEarlierCardAtItsPosition(t *testing.T) {
 	if len(items) != 2 || items[0].ID != earlier.ID || items[1].ID != later.ID {
 		t.Fatalf("feed = %+v, want plan %s before task %s", items, earlier.ID, later.ID)
 	}
-}
-
-func planArgs(readonly bool) json.RawMessage {
-	permission := "bypassPermissions"
-	if readonly {
-		permission = "plan"
-	}
-	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app",
-		"role": "worker", "readonly": readonly, "why": "这个仓库最近在 box 上", "permission": permission,
-	}}})
-	return raw
-}
-
-// waitFor returns as soon as ok holds; the long cap only matters on a machine loaded enough to starve the goroutine being waited on.
-func waitFor(t testing.TB, what string, ok func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if ok() {
-			return
-		}
-	}
-	t.Fatalf("timed out waiting for %s", what)
-}
-
-func feedKinds(s *Service, conv string) string {
-	items, _, _ := s.feed(context.Background(), conv, time.Time{})
-	var out []string
-	for _, it := range items {
-		out = append(out, it.Kind)
-	}
-	return strings.Join(out, ",")
-}
-
-// startedTask opens a read-only task from conv1 and waits for its agent (s1 on box) to be linked.
-func startedTask(t *testing.T, s *Service, f *fakeHub) Todo {
-	t.Helper()
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", planArgs(true)); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
-	return onlyTodo(s)
 }
 
 // A dropped link is retried once: the machine back by then, the task starts as usual; still down, the task ends.
@@ -426,16 +344,6 @@ func TestTaskTrust(t *testing.T) {
 	if ok, _ := h.forgetTrust(context.Background(), "nope"); ok {
 		t.Fatal("forgot a kind that was never remembered")
 	}
-}
-
-// storedTrust is tasks.trust as st keeps it.
-func storedTrust(t *testing.T, st *memStore) []string {
-	t.Helper()
-	var keys []string
-	if _, err := st.Setting(context.Background(), trustSetting, &keys); err != nil {
-		t.Fatal(err)
-	}
-	return keys
 }
 
 // Remembering a kind while tasks.trust cannot be read remembers nothing rather than replacing the kinds remembered

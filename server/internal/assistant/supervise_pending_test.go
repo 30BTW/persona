@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -14,55 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// storedSupervisePending reads the durable outbox without depending on its in-memory representation.
-func storedSupervisePending(t *testing.T, s *Service) map[string]superviseSignal {
-	t.Helper()
-	var state struct {
-		Pending map[string]superviseSignal `json:"supervise_pending"`
-	}
-	if _, err := s.store().Setting(context.Background(), relayKey, &state); err != nil {
-		t.Fatal(err)
-	}
-	return state.Pending
-}
-
-// simulateSupervisionRestart clears memory only after digest and restoration can no longer use the old state.
-// Replacing the whole book would replace its mutexes while timers still reference them.
-func simulateSupervisionRestart(t *testing.T, s *Service) {
-	t.Helper()
-	b := &s.supervise
-	b.digestMu.Lock()
-	b.pendingLoadMu.Lock()
-	b.dedupMu.Lock()
-	b.mu.Lock()
-	if b.timer != nil {
-		b.timer.Stop()
-	}
-	b.timer, b.timerAt = nil, time.Time{}
-	b.pending, b.pendingLoaded, b.sent, b.dedup = nil, false, nil, nil
-	b.queued, b.last, b.asks = nil, time.Time{}, nil
-	b.legacyBackground, b.failSeen, b.taken = nil, nil, nil // taken is never persisted (#17838)
-	b.mu.Unlock()
-	b.dedupMu.Unlock()
-	b.pendingLoadMu.Unlock()
-	b.digestMu.Unlock()
-	s.relays.mu.Lock()
-	s.relays.loaded = false
-	s.relays.mu.Unlock()
-}
-
-// markLeaderTurnSignalled puts a terminated turn and its untold signal on the real turn ledger.
-func markLeaderTurnSignalled(t *testing.T, s *Service, g superviseSignal) {
-	t.Helper()
-	last := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle, UpdatedAt: time.Now().UTC()}
-	if _, again := s.takeTurn(context.Background(), Todo{ID: g.Todo}, last, nil, turnClose{Key: "turn-" + g.Key}, true, time.Now().Add(-time.Hour), turnDone); again {
-		t.Fatal("the terminated test turn was already taken")
-	}
-	if s.turnSignalled(g) {
-		t.Fatal("the test turn signal was told before delivery")
-	}
-}
 
 // requireLeaderTurnToldAfterRestart drops the in-memory ledger and requires the persisted told receipt to deduplicate.
 func requireLeaderTurnToldAfterRestart(t *testing.T, s *Service, g superviseSignal) {

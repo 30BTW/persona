@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -14,47 +16,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// deliveryReviewService is a supervised task with a GitHub PR, the hub running oldHub and the forge as given, with
-// delivery_gate=live (legacy done_needs_delivery=true) unless off (delivery_gate=off).
-func deliveryReviewService(t *testing.T, forge *fakeForge, hub *runningHub, off bool) (*Service, Todo) {
-	t.Helper()
-	return deliveryReviewServiceOn(t, forge, hub, off, nil)
-}
-
-func deliveryReviewServiceOn(t *testing.T, forge *fakeForge, hub *runningHub, off bool, st Store) (*Service, Todo) {
-	t.Helper()
-	s, _, todo := newSupervisedServiceOn(t, st)
-	s.deploy.forge = forge
-	if hub != nil {
-		s.deploy.hubBuild = hub.build
-	} else { // a hub that does not say its commit: nothing to check the deploy against
-		s.deploy.hubBuild = func(context.Context) (string, string, error) { return "dev", "", nil }
-	}
-	s.deploy.listPaths = []string{}
-	if off {
-		setDeliveryGate(t, s, deliveryGateOff)
-	} else {
-		deliveryOn(t, s)
-	}
-	s.setTaskStage(context.Background(), todo.ID, "review", "https://github.com/o/r/pull/9")
-	return s, todo
-}
-
-func setDeliveryGate(t *testing.T, s *Service, gate string) {
-	t.Helper()
-	if _, err := s.updateSettings(context.Background(), func(v *Settings) error {
-		v.DeliveryGate = &gate
-		v.DoneNeedsDelivery = nil
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestDeliveryGateContractPrecedence(t *testing.T) {
 	for _, tc := range []struct {
@@ -133,16 +97,6 @@ artifact: pr https://github.com/example/app/pull/45
 	}
 }
 
-type scopeChangeForge struct {
-	*fakeForge
-	change func()
-}
-
-func (f scopeChangeForge) PRMerge(ctx context.Context, repo string, number int) (bool, string, error) {
-	f.change()
-	return f.fakeForge.PRMerge(ctx, repo, number)
-}
-
 func TestDeliveryGateRetriesWhenCompletionModeChangesDuringVerification(t *testing.T) {
 	ctx := t.Context()
 	forge := &fakeForge{merged: true, sha: mergeSHA}
@@ -160,19 +114,6 @@ func TestDeliveryGateRetriesWhenCompletionModeChangesDuringVerification(t *testi
 	if _, _, err := s.acceptedDeliveryError(ctx, todoNow(s, todo.ID), "", ""); err == nil || !strings.Contains(err.Error(), "changed its completion mode") {
 		t.Fatalf("review used stale delivery checks: %v", err)
 	}
-}
-
-func acceptReview(s *Service, todo string, extra map[string]any) (string, error) {
-	args := map[string]any{"todo_id": todo, "verdict": "accepted", "note": "做完了",
-		"checks": []ReviewCheck{
-			{Criterion: "PR 合并到 master", Met: true, Evidence: "draft PR"},
-			{Criterion: "浅色 / 深色截图贴进 PR", Met: true, Evidence: "both screenshots verified"},
-		}}
-	for k, v := range extra {
-		args[k] = v
-	}
-	raw, _ := json.Marshal(args)
-	return s.runTool(context.Background(), "server", "conv1", "task_review", raw)
 }
 
 // With done_needs_delivery on, accepted closes a task only once its PR is live (#6428): an unmerged PR, a merge the
@@ -470,147 +411,6 @@ func TestDefaultMergedDeliveryGate(t *testing.T) {
 			}
 		})
 	}
-}
-
-// memRepoStore adds in-memory todoRepositoryStore and task_plan/feed support to memStore so repository-linked
-// delivery gate tests run without requiring PostgreSQL.
-type memRepoStore struct {
-	*memStore
-	sets         map[string]repository.TaskSet
-	plans        map[string]db.TaskPlanRow
-	todoReposErr error
-}
-
-func newMemRepoStore() *memRepoStore {
-	return &memRepoStore{memStore: &memStore{}, sets: map[string]repository.TaskSet{}, plans: map[string]db.TaskPlanRow{}}
-}
-
-func (m *memRepoStore) CreateTaskPlan(_ context.Context, row db.TaskPlanRow) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.plans[row.ID] = row
-	return nil
-}
-
-func (m *memRepoStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	row, ok := m.plans[id]
-	if !ok {
-		return nil, nil
-	}
-	cp := row
-	return &cp, nil
-}
-
-func (m *memRepoStore) TaskPlans(_ context.Context, conv string) ([]db.TaskPlanRow, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []db.TaskPlanRow
-	for _, row := range m.plans {
-		if conv == "" || row.Conversation == conv {
-			out = append(out, row)
-		}
-	}
-	return out, nil
-}
-
-func (m *memRepoStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []db.TaskPlanRow
-	for _, id := range ids {
-		if row, ok := m.plans[id]; ok {
-			out = append(out, row)
-		}
-	}
-	return out, nil
-}
-
-func (m *memRepoStore) UpdateTaskPlan(_ context.Context, id, from, to string, body json.RawMessage, at time.Time) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	row, ok := m.plans[id]
-	if !ok || (from != "" && row.State != from) {
-		return false, nil
-	}
-	row.State, row.Tasks, row.UpdatedAt = to, body, at
-	m.plans[id] = row
-	return true, nil
-}
-
-func (m *memRepoStore) AppendFeed(context.Context, db.FeedRow) error { return nil }
-func (m *memRepoStore) Feed(context.Context, string, time.Time, int) ([]db.FeedRow, error) {
-	return nil, nil
-}
-func (m *memRepoStore) FeedItem(context.Context, string) (*db.FeedRow, error) { return nil, nil }
-func (m *memRepoStore) MarkFeedSent(context.Context, string, string, time.Time, json.RawMessage) ([]db.FeedRow, error) {
-	return nil, nil
-}
-func (m *memRepoStore) FeedByRef(context.Context, string, []string, int) ([]db.FeedRow, error) {
-	return nil, nil
-}
-
-func (m *memRepoStore) TodoRepositories(_ context.Context, id string) (repository.TaskSet, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.todoReposErr != nil {
-		return repository.TaskSet{}, m.todoReposErr
-	}
-	if set, ok := m.sets[id]; ok {
-		return set, nil
-	}
-	return repository.TaskSet{SchemaVersion: 1, TodoID: id, Repositories: []repository.TaskRepository{}}, nil
-}
-
-func (m *memRepoStore) CreateTodoWithRepositories(context.Context, db.TodoRow, repository.CreateBindings) error {
-	return nil
-}
-
-func (m *memRepoStore) SetTodoRepositories(_ context.Context, id string, in repository.SetInput) (repository.TaskSet, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	cur := m.sets[id]
-	cur.SchemaVersion, cur.TodoID, cur.Revision = 1, id, cur.Revision+1
-	cur.Repositories = make([]repository.TaskRepository, 0, len(in.Repositories))
-	for _, r := range in.Repositories {
-		row := repository.TaskRepository{RepoID: r.RepoID}
-		for _, l := range r.Links {
-			if l.Resolved != nil {
-				row.Links = append(row.Links, l.Resolved.Link)
-			} else if _, link, err := repository.ParseTaskLinkInput(l); err == nil {
-				row.Links = append(row.Links, link)
-			}
-		}
-		cur.Repositories = append(cur.Repositories, row)
-	}
-	m.sets[id] = cur
-	return cur, nil
-}
-
-func (m *memRepoStore) SetTodoRepositoryLinks(_ context.Context, id, repoID string, in repository.LinksInput) (repository.TaskSet, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	cur := m.sets[id]
-	cur.SchemaVersion, cur.TodoID, cur.Revision = 1, id, cur.Revision+1
-	var links []repository.TaskLink
-	for _, l := range in.Links {
-		if l.Resolved != nil {
-			links = append(links, l.Resolved.Link)
-		} else if _, link, err := repository.ParseTaskLinkInput(l); err == nil {
-			links = append(links, link)
-		}
-	}
-	for i := range cur.Repositories {
-		if cur.Repositories[i].RepoID == repoID {
-			cur.Repositories[i].Links = links
-			m.sets[id] = cur
-			return cur, nil
-		}
-	}
-	cur.Repositories = append(cur.Repositories, repository.TaskRepository{RepoID: repoID, Links: links})
-	m.sets[id] = cur
-	return cur, nil
 }
 
 // Under merged (default) and live, linked repository issues must be CLOSED and repository PR links must be MERGED;

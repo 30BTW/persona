@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -14,57 +16,11 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// getReadiness is GET /api/v1/assistant/readiness (query: its query string) as the hub relays it, in lang.
-func getReadiness(t *testing.T, s *Service, query, lang string) Readiness {
-	t.Helper()
-	header := map[string][]string{}
-	if lang != "" {
-		header["Accept-Language"] = []string{lang}
-	}
-	res, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{Method: "GET", Path: "/api/v1/assistant/readiness",
-		Query: query, Header: header}, s.lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Status != 200 {
-		t.Fatalf("readiness: %d %s", res.Status, res.Body)
-	}
-	var out Readiness
-	if err := json.Unmarshal(res.Body, &out); err != nil {
-		t.Fatalf("readiness: %s", res.Body)
-	}
-	return out
-}
-
-func readinessStep(t *testing.T, r Readiness, id string) ReadinessStep {
-	t.Helper()
-	for _, st := range r.Steps {
-		if st.ID == id {
-			return st
-		}
-	}
-	t.Fatalf("no step %s in %+v", id, r.Steps)
-	return ReadinessStep{}
-}
-
 func nextOf(r Readiness) string {
 	if r.Next == nil {
 		return ""
 	}
 	return *r.Next
-}
-
-// readyMachine is a hub with the assistant's machine "server" on Claude Code 2.1.308, its main conversation m1.
-func readyMachine(t *testing.T, main ...proto.Session) (*fakeHub, *Service, *memStore) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.doctor = map[string]string{"server": "2.1.308，支持 --plugin-dir"}
-	f.settings = &Settings{Main: "m1"}
-	if len(main) > 0 {
-		f.setSessions("server", main...)
-	}
-	st := &memStore{}
-	return f, newServiceOn(t, f, st), st
 }
 
 // With no computer the first missing step is the computer, said in plain words with what to do; what comes after it

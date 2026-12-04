@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -13,50 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// testReportDelay is the tests' reportDelay: short, set on each service (never the shared constant).
-const testReportDelay = 50 * time.Millisecond
-
-// reportService is a task service whose Feishu bot is paired, with reports on (or off) and the execution steps on (the
-// card as it was before #3218), recording the posts.
-func reportService(t *testing.T, on bool, stores ...Store) (*Service, *fakeHub, func() []string) {
-	t.Helper()
-	return reportServiceWith(t, FeishuFeatures{Main: true, Cards: true, Reports: on, ReportSteps: true}, stores...)
-}
-
-// reportServiceWith is reportService with the bot's switches as given.
-func reportServiceWith(t *testing.T, feats FeishuFeatures, stores ...Store) (*Service, *fakeHub, func() []string) {
-	t.Helper()
-	var st Store
-	if len(stores) > 0 {
-		st = stores[0]
-	}
-	s, f := newTaskServiceOn(t, st)
-	s.reports.mu.Lock()
-	s.reports.delay = testReportDelay
-	s.reports.mu.Unlock()
-	var mu sync.Mutex
-	var posts []string
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: "https://hub.example.com",
-			Features: feats}, nil
-	})
-	f.answerApp(AppFeishu, FeishuPost, func(p json.RawMessage) (any, error) {
-		var m struct {
-			Card string `json:"card"`
-		}
-		_ = json.Unmarshal(p, &m)
-		mu.Lock()
-		posts = append(posts, m.Card)
-		mu.Unlock()
-		return map[string]any{"message_id": "om_r"}, nil
-	})
-	return s, f, func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]string(nil), posts...)
-	}
-}
 
 // A task's turn that ends with a merged PR is one card in the chat: the task, its stage, what was said, links to the
 // task's page, the PR and the agent; never a bare id. The todo carries the stage and the PR for the apps.

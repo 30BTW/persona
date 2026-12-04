@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -67,12 +69,6 @@ func autoRetryTask(t *testing.T, s *Service, f *fakeHub, startErr error, fail in
 	return found
 }
 
-func startCount(f *fakeHub) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.starts)
-}
-
 func stuckSignals(list []superviseSignal, kind string) []superviseSignal {
 	var out []superviseSignal
 	for _, g := range list {
@@ -81,17 +77,6 @@ func stuckSignals(list []superviseSignal, kind string) []superviseSignal {
 		}
 	}
 	return out
-}
-
-// assignSupervisor makes conversation to the task's explicitly assigned supervisor, apart from the main one.
-func assignSupervisor(t *testing.T, s *Service, id, to string) {
-	t.Helper()
-	if _, _, err := s.updateSupervision(context.Background(), id, func(v *Supervision) bool {
-		v.Supervisor, v.SupervisorSource = to, "explicit"
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestAutoRetryableStartSortsPassingFromDefinite(t *testing.T) {
@@ -241,11 +226,6 @@ func TestStuckWakeHandledInTimeIsNotEscalated(t *testing.T) {
 	if len(again) != 0 {
 		t.Fatalf("handled failure woke again: %+v", again)
 	}
-}
-
-func stuckLedgerTask(now time.Time) Todo {
-	return Todo{ID: "todo_sample", Title: "sample", CreatedAt: now.Add(-3 * time.Hour),
-		Supervision: &Supervision{Supervisor: "conv1", UpdatedAt: now.Add(-3 * time.Hour)}}
 }
 
 func TestStuckOfOpenTasks(t *testing.T) {

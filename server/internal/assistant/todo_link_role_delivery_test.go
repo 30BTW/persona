@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -20,45 +22,6 @@ const (
 	ownDeliveryPR = "https://github.com/o/r/pull/21"
 	foreignPR     = "https://github.com/o/r/pull/6206"
 )
-
-// linkRoleTask is a supervised, merge-criterion task on a real Postgres store with the merged delivery gate.
-func linkRoleTask(t *testing.T) (*Service, Todo, *fakeForge) {
-	t.Helper()
-	st := repositorystore.New(todoTestDB(t))
-	s, _, todo := newSupervisedServiceOn(t, st)
-	setDeliveryGate(t, s, deliveryGateMerged)
-	forge := &fakeForge{} // nothing is merged or owned by default
-	s.deploy.forge = forge
-	s.deploy.hubBuild = func(context.Context) (string, string, error) { return "dev", "", nil }
-	s.deploy.listPaths = []string{}
-	return s, todo, forge
-}
-
-func linkRoles(t *testing.T, s *Service, todoID string) map[string]string {
-	t.Helper()
-	set, err := s.savedTodoRepositories(context.Background(), todoID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]string{}
-	for _, row := range set.Repositories {
-		for _, l := range row.Links {
-			role := l.Role
-			if role == "" {
-				role = repository.LinkRoleDelivery
-			}
-			got[l.CanonicalURL] = role
-		}
-	}
-	return got
-}
-
-func setTestTodoLinkRole(t *testing.T, s *Service, todoID, u, role string) {
-	t.Helper()
-	if _, err := s.store().(*repositorystore.Store).SetTodoRepositoryLinkRole(t.Context(), todoID, u, role); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestAcceptanceRejectsRepositoryLinksChangedDuringVerification(t *testing.T) {
 	for _, edit := range []string{"add delivery", "promote reference"} {

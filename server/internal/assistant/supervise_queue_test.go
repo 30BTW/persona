@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -13,32 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func queuedDigestFixture(t *testing.T, titles ...string) (*Service, *fakeHub, []Todo) {
-	t.Helper()
-	s, f := newQuietService(t)
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
-	var tasks []Todo
-	var signals []superviseSignal
-	for _, title := range titles {
-		task, err := s.createTodo(context.Background(), title, "Check the example", "conv1", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.superviseTodo(context.Background(), task.ID, "conv1", []string{"Verified"}, 0)
-		tasks = append(tasks, task)
-		signals = append(signals, superviseSignal{Todo: task.ID, Kind: sigInterrupted, Key: "interrupted", Detail: "Capacity unavailable"}, superviseSignal{Todo: task.ID, Kind: sigUnjudged, Key: "unjudged", Detail: "Needs review"})
-	}
-	if !s.deliverDigest(context.Background(), s.settings(context.Background()), "conv1", signals, "", time.Now(), time.Time{}) {
-		t.Fatal("digest not queued")
-	}
-	if s.queuedFor("conv1") != 1 {
-		t.Fatal("expected one digest")
-	}
-	waitFor(t, "the backfill's read of the to-dos", s.spaceBackfillScanIdle)
-	return s, f, tasks
-}
-
 func TestQueuedRoutineSignalsStayQuietWhenTaskWaitsForUser(t *testing.T) {
 	s, f, tasks := queuedDigestFixture(t, "Waiting for owner", "Still active")
 	if _, _, err := s.updateSupervision(t.Context(), tasks[0].ID, func(v *Supervision) bool {
@@ -52,18 +28,6 @@ func TestQueuedRoutineSignalsStayQuietWhenTaskWaitsForUser(t *testing.T) {
 	if strings.Contains(got, "Waiting for owner") || !strings.Contains(got, "Still active") {
 		t.Fatalf("queued digest did not follow the current task states: %s", got)
 	}
-}
-
-func drainQueuedDigest(t *testing.T, s *Service, f *fakeHub) {
-	t.Helper()
-	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
-	f.setSessions("server", idle)
-	s.drainRelays("server", []proto.Session{idle})
-	waitFor(t, "drain completed", func() bool {
-		s.relays.mu.Lock()
-		defer s.relays.mu.Unlock()
-		return !s.relays.draining["conv1"]
-	})
 }
 
 func TestQueuedDigestDropsAcceptedTasks(t *testing.T) {

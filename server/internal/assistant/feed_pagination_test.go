@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -8,19 +10,6 @@ import (
 	"testing"
 	"time"
 )
-
-func pageItems(t *testing.T, out map[string]any) []FeedItem {
-	t.Helper()
-	raw, err := json.Marshal(out["items"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var items []FeedItem
-	if err := json.Unmarshal(raw, &items); err != nil {
-		t.Fatal(err)
-	}
-	return items
-}
 
 func TestFeedPaginationCursorRoundtrip(t *testing.T) {
 	s, _ := newTaskService(t)

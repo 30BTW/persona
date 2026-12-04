@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -54,27 +56,6 @@ func TestUndoAutoLink(t *testing.T) {
 			}
 		})
 	}
-}
-
-// slowAutoLink is the database with its automatic links held until release, so a test can act while one is on its
-// way to the store.
-type slowAutoLink struct {
-	*db.DB
-	started  chan struct{}
-	release  chan struct{}
-	finished chan bool // whether the held link was inserted
-}
-
-func (s *slowAutoLink) AutoLinkUnlinkedTodoAgent(ctx context.Context, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, linkedAt time.Time, run *db.TodoRun) (bool, []string, error) {
-	s.started <- struct{}{}
-	select {
-	case <-s.release:
-	case <-ctx.Done():
-		return false, nil, ctx.Err()
-	}
-	inserted, released, err := s.DB.AutoLinkUnlinkedTodoAgent(ctx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, linkedAt, run)
-	s.finished <- inserted
-	return inserted, released, err
 }
 
 // A manual link submitted while an automatic workspace write is in flight wins

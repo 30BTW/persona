@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -6,7 +8,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -14,43 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// shortSuperviseTimings are the supervision timings shortSupervise gives a test's Service.
-var shortSuperviseTimings = superviseTimings{gather: 20 * time.Millisecond, every: 150 * time.Millisecond, urgent: 60 * time.Millisecond}
-
-// shortSupervise makes s's supervision messages come at once and often, for a test. The timings are s's own, not the
-// package's: a digest timer still running after the test ends reads only them, never another test's. Pending and
-// in-flight digest timers are stopped and drained when the test ends.
-func shortSupervise(t testing.TB, s *Service) {
-	t.Helper()
-	superviseTimed(t, s, shortSuperviseTimings)
-}
-
-// heldSuperviseTimings are shortSuperviseTimings with an hour's gather: no digest goes out during the test.
-func heldSuperviseTimings() superviseTimings {
-	times := shortSuperviseTimings
-	times.gather = time.Hour
-	return times
-}
-
-// superviseTimed is shortSupervise with times as s's timings. Call it before anything of s can set a digest timer:
-// the timer reads the timings with no lock of their own.
-func superviseTimed(t testing.TB, s *Service, times superviseTimings) {
-	t.Helper()
-	s.superviseTimes = times
-	trackTestTimers(t, s)
-	t.Cleanup(s.stopSuperviseTimers)
-}
-
-// stopSupervisionTimers lets a test drive watch and delivery explicitly. Once
-// stopped, neither scheduling path can arm another digest and any in-flight
-// timer callback finishes before this returns.
-func stopSupervisionTimers(s *Service) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	s.running.Store(&ctx)
-	s.stopSuperviseTimers()
-}
 
 // The first signal waits superviseGather; after a message, a signal waits superviseEvery (an urgent one
 // superviseUrgentEvery) from it.
@@ -260,51 +224,6 @@ func TestWatchSignalsIgnoresAliveBackgroundWork(t *testing.T) {
 	}
 }
 
-// newSupervisedService is newQuietService with a task handed out from the main conversation, its agent s1 on box
-// at work, and the criteria given.
-func newSupervisedService(t *testing.T) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	return newSupervisedServiceOn(t, nil)
-}
-
-// newSupervisedServiceOn is newSupervisedService with st as its database (nil: none).
-func newSupervisedServiceOn(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	return newSupervisedServiceWithOpts(t, st, Options{})
-}
-
-// newSupervisedServiceWithOpts is newSupervisedServiceOn with caller-supplied Options (such as Logf) installed before
-// New starts any background work.
-func newSupervisedServiceWithOpts(t *testing.T, st Store, opts Options) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	s, todo := newSupervisedServiceOnHub(t, f, st, opts)
-	return s, f, todo
-}
-
-// newSupervisedServiceOnHub is newSupervisedServiceWithOpts on a caller-constructed fakeHub f (for tests that wrap f in opts.Hub).
-func newSupervisedServiceOnHub(t *testing.T, f *fakeHub, st Store, opts Options) (*Service, Todo) {
-	t.Helper()
-	s := newQuietServiceOnHub(t, f, st, shortSuperviseTimings, opts)
-	f.judge = `{"verdict":"done","reason":"PR 已合并"}`
-	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app", "readonly": true,
-		"why": "这个仓库最近在 box 上", "done_when": []string{"PR 合并到 master", " ", "浅色 / 深色截图贴进 PR", "PR 合并到 master"},
-		"expect_minutes": 30,
-	}}})
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", raw); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
-	todo := onlyTodo(s)
-	if v := todo.Supervision; v == nil || len(v.DoneWhen) != 2 || v.ExpectMinutes != 30 || v.Supervisor != "conv1" {
-		t.Fatalf("supervision = %+v", todo.Supervision)
-	}
-	return s, todo
-}
-
 func TestSupervisionRejectsStaleLedgerOnSameRun(t *testing.T) {
 	ctx := t.Context()
 	database := taskRecoveryDatabase(t)
@@ -329,17 +248,6 @@ func TestSupervisionRejectsStaleLedgerOnSameRun(t *testing.T) {
 	if got, _, err := peer.updateSupervision(ctx, todo.ID, update); err != nil || got.State != reviewPending || got.ExpectMinutes != todo.Supervision.ExpectMinutes+1 {
 		t.Fatalf("retry must keep the committed review round: %+v, %v", got, err)
 	}
-}
-
-func sentToAgent(f *fakeHub) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, a := range f.agentSent {
-		text, _ := a["text"].(string)
-		out = append(out, text)
-	}
-	return out
 }
 
 // The whole round: the agent is told the criteria; it stops asking which way to go and the main conversation hears
@@ -787,33 +695,6 @@ func TestStalledTimeExcludesParkedIntervals(t *testing.T) {
 	if got := watchSignals(task, []proto.Session{c}, resumed.Add(17*time.Minute)); len(got) != 1 || got[0].Kind != sigStalled || got[0].Minutes != 22 {
 		t.Fatalf("want 22 active minutes, got %+v", got)
 	}
-}
-
-type blockingRelayStore struct {
-	*memStore
-	block   bool
-	mu      sync.Mutex
-	started chan struct{}
-	release chan struct{}
-	once    sync.Once
-	onDone  func()
-}
-
-func (b *blockingRelayStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == relayKey {
-		b.mu.Lock()
-		block := b.block
-		b.mu.Unlock()
-		if block {
-			b.once.Do(func() { close(b.started) })
-			<-b.release
-			if b.onDone != nil {
-				b.onDone()
-			}
-			return false, errors.New("injected relay read failure")
-		}
-	}
-	return b.memStore.Setting(ctx, key, out)
 }
 
 func TestStopSuperviseTimersDrainsInFlightRetryAndPreventsRearm(t *testing.T) {

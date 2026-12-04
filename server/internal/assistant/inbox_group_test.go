@@ -1,14 +1,11 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -21,207 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// groupLark stands in for a plugin's Feishu connector that relates new messages to events: it hands one batch of a
-// chat until every message of it is in an event, writes events the way the plugin does (id from the first message,
-// meta = the messages, the Feishu block, its rule tier fyi) and groups by "structure" when asked (fallback).
-type groupLark struct {
-	mu        sync.Mutex
-	batch     *connector.InboxThing // nil once written
-	placed    map[string]bool
-	appends   []connector.GroupAppend
-	tools     []connector.GroupToolCall
-	fallbacks []connector.GroupFallback
-	fallback  connector.GroupFallbackResult
-	failNext  map[string]int // event (or "" for a new one) → appends to fail first
-	hold      chan struct{}  // when set, appends wait for it
-	count     int            // when set, the count its answers say (the hub does not read it for an event)
-	ruleTier  string         // when set, the rule tier its answers carry (else the chat's fyi)
-	tier      string         // when set, the tier its answers carry (a rule tier the item takes, as a migrated thing does)
-	kind      string         // when set, the conversation kind its append answers carry
-	at        time.Time      // when set, the deterministic activity time its append answers carry
-}
-
-func (*groupLark) ID() string   { return "lark" }
-func (*groupLark) Name() string { return "飞书" }
-func (*groupLark) Manifest() connector.Manifest {
-	return connector.Manifest{Capabilities: []connector.Capability{connector.CapInbox, connector.CapGroup, connector.CapMeta}, Kinds: []string{KindGroup},
-		MetaDescription: "示例 meta 说明：messages 是这件事的消息，旧的在前"}
-}
-func (g *groupLark) Collect(context.Context) ([]connector.InboxThing, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.batch == nil {
-		return nil, nil
-	}
-	return []connector.InboxThing{*g.batch}, nil
-}
-func (*groupLark) Reply(context.Context, connector.InboxReply) error { return nil }
-func (g *groupLark) GroupTool(_ context.Context, c connector.GroupToolCall) (json.RawMessage, error) {
-	g.mu.Lock()
-	g.tools = append(g.tools, c)
-	g.mu.Unlock()
-	return json.RawMessage(`{"messages":[{"id":"m1050","sender":"甲","text":"示例：周四评审 A 方案","avatar":"avatar:1"}]}`), nil
-}
-func (g *groupLark) GroupAppend(_ context.Context, a connector.GroupAppend) (connector.InboxThing, error) {
-	if g.hold != nil {
-		<-g.hold
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.appends = append(g.appends, a)
-	if g.failNext[a.Event] > 0 {
-		g.failNext[a.Event]--
-		return connector.InboxThing{}, fmt.Errorf("示例：写 %q 失败", a.Event)
-	}
-	var meta struct {
-		Messages  []string `json:"messages"`
-		Continues string   `json:"continues,omitempty"`
-	}
-	_ = json.Unmarshal(a.Meta, &meta)
-	meta.Messages = append(meta.Messages, a.Messages...)
-	if a.Continues != "" {
-		meta.Continues = a.Continues
-	}
-	raw, _ := json.Marshal(meta)
-	first := strings.TrimPrefix(meta.Messages[0], "m")
-	last := strings.TrimPrefix(meta.Messages[len(meta.Messages)-1], "m")
-	id := a.Event
-	if id == "" {
-		id = "lark:F1:" + first
-	}
-	for _, m := range a.Messages {
-		g.placed[m] = true
-	}
-	if g.batch != nil && !slices.ContainsFunc(g.batch.Group.New, func(m string) bool { return !g.placed[m] }) {
-		g.batch = nil
-	}
-	kind := cmp.Or(g.kind, KindGroup)
-	at := g.at
-	if at.IsZero() {
-		at = time.Now().Add(-time.Minute)
-	}
-	return connector.InboxThing{ID: id, Thread: a.Thread, Kind: kind, Title: "示例兜底标题 " + id, Sender: "丙", Preview: "示例预览",
-		Context: "示例群：" + strings.Join(meta.Messages, "、"), At: at, Last: last, Meta: raw, Tier: connector.Tier(g.tier),
-		Extra: &connector.ThingExtra{Source: "lark", Account: "feishu", AccountName: "飞书", Count: cmp.Or(g.count, len(meta.Messages)), RuleTier: cmp.Or(g.ruleTier, TierFYI),
-			Lark: rawJSON(InboxLark{AccountID: 1, FeedID: "F1", IsGroup: kind == KindGroup, StartPosition: first})}}, nil
-}
-func (g *groupLark) GroupFallback(_ context.Context, f connector.GroupFallback) (connector.GroupFallbackResult, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.fallbacks = append(g.fallbacks, f)
-	return g.fallback, nil
-}
-
-func (g *groupLark) counts() (appends, tools, fallbacks int) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return len(g.appends), len(g.tools), len(g.fallbacks)
-}
-
-// groupBatch is a batch of chat F1's two new messages.
-func groupBatch() *connector.InboxThing {
-	return &connector.InboxThing{Thread: "chat:F1", Group: &connector.ThingGroup{Batch: "chat:F1@1061", New: []string{"m1060", "m1061"}},
-		Context: "10:05 丙：示例 A 那个周四下午可以 (m1060)\n10:06 丁：示例 B 的接口改了 (m1061)", Rules: "示例来源规则：接口变更都需要我", Last: "1061"}
-}
-
-// groupModel is a model that answers the relating prompts with replies in turn (the last one again after that), or
-// fails (down); the judge is told nothing is handed over. It keeps the relating requests.
-type groupModel struct {
-	mu      sync.Mutex
-	replies []string
-	stops   []string // stop_reason per reply ("" none): "max_tokens" cuts it off, "refusal" is a decline
-	hold    bool     // hold the response until the caller gives up, without a fixed sleep
-	down    bool
-	calls   []capturedCall
-	budgets []int
-}
-
-func newGroupModel(t *testing.T, replies ...string) (*groupModel, *ai.Client) {
-	t.Helper()
-	m := &groupModel{replies: replies}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			System    string `json:"system"`
-			MaxTokens int    `json:"max_tokens"`
-			Messages  []struct {
-				Content string `json:"content"`
-			} `json:"messages"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&in)
-		reply := `{"handle":false,"reason":"示例"}`
-		stop := ""
-		if strings.Contains(in.System, `"assign"`) && strings.Contains(in.System, "messages_around") {
-			m.mu.Lock()
-			c := capturedCall{System: in.System}
-			if len(in.Messages) > 0 {
-				c.User = in.Messages[0].Content
-			}
-			m.calls = append(m.calls, c)
-			m.budgets = append(m.budgets, in.MaxTokens)
-			down := m.down
-			hold := m.hold
-			i := min(len(m.calls), len(m.replies)) - 1
-			reply = m.replies[i]
-			if i < len(m.stops) {
-				stop = m.stops[i]
-			}
-			m.mu.Unlock()
-			if hold {
-				<-r.Context().Done()
-				return
-			}
-			if down {
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":{"type":"api_error","message":"example failure"}}`))
-				return
-			}
-		}
-		body := map[string]any{"content": []any{map[string]any{"type": "text", "text": reply}}}
-		if stop != "" {
-			body["stop_reason"] = stop
-		}
-		_ = json.NewEncoder(w).Encode(body)
-	}))
-	t.Cleanup(srv.Close)
-	key := filepath.Join(t.TempDir(), "key")
-	_ = os.WriteFile(key, []byte("k"), 0o600)
-	return m, ai.New(ai.Config{BaseURL: srv.URL, APIKeyFile: key, Model: "m"})
-}
-
-func (m *groupModel) asked() []capturedCall {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]capturedCall(nil), m.calls...)
-}
-
-func (m *groupModel) tokenBudgets() []int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]int(nil), m.budgets...)
-}
-
-// groupHub is a hub with the connector and model, an open event of chat F1 (lark:F1:1051) and one done yesterday
-// (lark:F1:900).
-func groupHub(t *testing.T, g *groupLark, model *ai.Client) (*inboxHub, *inboxMemStore) {
-	t.Helper()
-	h, st := admitHub(t, model, g)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Rules = "示例全局规则" })
-	now := time.Now()
-	yesterday := now.Add(-24 * time.Hour)
-	for _, it := range []*InboxItem{
-		{ID: "lark:F1:1051", Source: "lark", Kind: KindGroup, Title: "示例 A 方案评审", Summary: "等你定时间", Tier: TierAction, Reason: "示例",
-			Last: "1051", TriagedAt: "1051", TriagedBy: "model", Count: 1, UpdatedAt: now.Add(-time.Hour), Context: "示例",
-			Meta: json.RawMessage(`{"messages":["m1051"]}`), Group: &InboxGroup{Connector: "lark", Thread: "chat:F1"},
-			Lark: &InboxLark{AccountID: 1, FeedID: "F1", IsGroup: true, StartPosition: "1051"}},
-		{ID: "lark:F1:900", Source: "lark", Kind: KindGroup, Title: "示例上周的发布", Tier: TierFYI, Last: "900", TriagedAt: "900",
-			UpdatedAt: yesterday, DoneAt: &yesterday, DoneBy: "user", Meta: json.RawMessage(`{"messages":["m900"]}`),
-			Group: &InboxGroup{Connector: "lark", Thread: "chat:F1"}, Lark: &InboxLark{AccountID: 1, FeedID: "F1", IsGroup: true}},
-	} {
-		h.inbox.items[it.ID] = it
-	}
-	return h, st
-}
 
 // setGroupConversationKind makes the batch, its candidates and append answers agree on the conversation kind.
 func setGroupConversationKind(g *groupLark, h *inboxHub, kind string) {
@@ -249,12 +45,6 @@ func groupDMJoinFixture(t *testing.T, fallback connector.GroupFallbackResult) (*
 	done.Count = 1
 	return g, h, open, done
 }
-
-func (h *inboxHub) waitGrouping() { h.inbox.grouping.wg.Wait() }
-
-const groupAnswerOK = `{"assign":[{"message":"m1060","event":"lark:F1:1051"},{"message":"m1061","event":"new:1"}],
-	"events":[{"event":"lark:F1:1051","title":"示例 A 方案周四下午评审","summary":"丙说周四下午可以，等你确认","tier":"action","reason":"等你确认"},
-	{"event":"new:1","title":"示例 B 接口变更","summary":"丁说 B 的接口改了","tier":"fyi","reason":"同步","continues":"lark:F1:900"}]}`
 
 // The model reads the conversation (one tool call), puts each new message in an event (one existing, one new that
 // continues a done one); the connector writes each event once and the items take the model's words, triaged_by model.

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -412,25 +414,6 @@ func TestSupervisionEventsContainFactsNotPolicy(t *testing.T) {
 		}
 	}
 	// #5732 has no background startup prompt: an existing legacy conversation only finishes its old work.
-}
-
-// mustSupervisionRole is the compact policy a conversation of role runs on.
-func mustSupervisionRole(t *testing.T, role supervisionrole.Role) string {
-	t.Helper()
-	text := supervisionPolicy(role)
-	if text == "" {
-		t.Fatal("empty supervision policy")
-	}
-	return text
-}
-
-func mustSupervisionInstructions(t *testing.T, s *Service, ctx context.Context, machine, id string) string {
-	t.Helper()
-	text, err := s.supervisionInstructions(ctx, machine, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return text
 }
 
 type supervisionUnavailableStore struct {

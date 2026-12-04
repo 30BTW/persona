@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -14,34 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/db"
 )
-
-func repositoryDuplicateService(t *testing.T, links ...string) (*Service, *fakeHub, *db.DB, Todo) {
-	t.Helper()
-	database, err := db.Open(t.Context(), newDatabase(t), db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(database.Close)
-	s, f := newQuietServiceOn(t, database)
-	s.briefsOptional = false
-	todo, err := s.createTodo(t.Context(), "Repair the parser", "Existing work", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addRepositoryDuplicateLinks(t, s, todo.ID, links...)
-	return s, f, database, todo
-}
-
-func addRepositoryDuplicateLinks(t *testing.T, s *Service, id string, links ...string) {
-	t.Helper()
-	if len(links) == 0 {
-		return
-	}
-	raw, _ := json.Marshal(map[string]any{"id": id, "urls": links})
-	if _, err := s.toolTodoRepositoryLinksAdd(t.Context(), "", "", "todo_repository_links_add", raw); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func assertRepositoryDuplicateNoDispatch(t *testing.T, s *Service, f *fakeHub, database *db.DB, plans, todos int) {
 	t.Helper()

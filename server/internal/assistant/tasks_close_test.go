@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -203,18 +205,6 @@ func TestDoneTaskStartupCleanupRechecksTaskOwnership(t *testing.T) {
 }
 
 // Closing the agents of finished tasks (tasks_close.go).
-
-// idleAgent is s1 as a finished agent in a pane Persona started, last active at.
-func idleAgent(at time.Time) proto.Session {
-	return proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle, PaneID: "w1:p1",
-		StartedByPersona: true, UpdatedAt: at, LastText: "做完了"}
-}
-
-func (f *fakeHub) retires() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.retired...)
-}
 
 // A done task's agent closes once it has been still long enough; one working, waiting for the user, running
 // something in the background, or not running is left as it is.

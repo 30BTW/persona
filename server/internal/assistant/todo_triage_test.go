@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -54,16 +56,6 @@ func readTriageCases(t *testing.T, file string) []triageFixtureCase {
 		t.Fatalf("%s: %v (version %d, %d cases)", file, err, f.Version, len(f.Cases))
 	}
 	return f.Cases
-}
-
-func lookupOf(list []proto.Session) triageLookup {
-	return func(machine, session string) (proto.Session, bool) {
-		i := slices.IndexFunc(list, func(s proto.Session) bool { return s.MachineID == machine && s.SessionID == session })
-		if i < 0 {
-			return proto.Session{}, false
-		}
-		return list[i], true
-	}
 }
 
 func TestTriageFollowsTheSharedCases(t *testing.T) {

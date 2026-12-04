@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -22,47 +24,6 @@ func existingInboxArgs(name string, todo Todo, item string) map[string]any {
 		}
 	}
 	return args
-}
-
-func existingInboxCall(t *testing.T, s *Service, name string, args map[string]any) (string, error) {
-	t.Helper()
-	if name == "agent_send(task)" {
-		name = "agent_send"
-	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := s.Tool(t.Context(), ToolCall{MachineID: "server", SessionID: "conv1", Name: name, Arguments: raw})
-	if len(result.Content) == 0 {
-		t.Fatal("empty MCP response")
-	}
-	text := result.Content[0].Text
-	if result.IsError {
-		return text, errors.New(text)
-	}
-	return text, nil
-}
-
-func assertExistingInboxLink(t *testing.T, s *Service, id string, todo Todo) {
-	t.Helper()
-	raw, ok := s.InboxItemJSON(t.Context(), id)
-	var item InboxItem
-	if !ok || json.Unmarshal(raw, &item) != nil {
-		t.Fatal("Inbox detail is unavailable", string(raw))
-	}
-	if item.Agent == nil || item.Agent.TodoID != todo.ID || item.Agent.SessionID != "" {
-		t.Fatal("task backlink missing, or the processing conversation was replaced", item.Agent)
-	}
-	agentLinks := 0
-	for _, entry := range item.Chain {
-		if entry.Kind == ChainAgent && inboxChainSession(entry, todo.Agents[0].MachineID, todo.Agents[0].SessionID) {
-			agentLinks++
-		}
-	}
-	if agentLinks != 1 || !item.open() {
-		t.Fatalf("Inbox detail needs exactly one live Agent link and must remain open: %d, %+v", agentLinks, item)
-	}
 }
 
 func TestExistingTaskInboxHandoffBindsSendAndScopeWithoutTaskPlan(t *testing.T) {

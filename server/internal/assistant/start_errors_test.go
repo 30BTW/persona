@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -12,24 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// serveJSON is a request as the hub relays it, in lang ("": none said), and its answer's body.
-func serveJSON(t *testing.T, s *Service, method, path, lang, body string) (int, map[string]any) {
-	t.Helper()
-	header := map[string][]string{}
-	if lang != "" {
-		header["Accept-Language"] = []string{lang}
-	}
-	res, err := serveHTTP(context.Background(), s, assistantwire.HTTPRequest{Method: method, Path: path, Header: header, Body: []byte(body)}, s.lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out map[string]any
-	if err := json.Unmarshal(res.Body, &out); err != nil {
-		t.Fatalf("%s %s: %s", method, path, res.Body)
-	}
-	return res.Status, out
-}
 
 // With no machine the main conversation says why in plain words, in the request's language, with what to do; the
 // words it had are the detail (docs/assistant/onboarding.md 5.2). It used to be 502 internal "assistant machine is not

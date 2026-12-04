@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -1102,42 +1104,6 @@ func TestCICompletedTodoGuardsAfterRetirementWriteFailure(t *testing.T) {
 	if closed, _, err = restarted.ciClosedTodo(ctx, "box", "ci", "", proto.WorkState{}, time.Time{}); err != nil || closed {
 		t.Fatalf("reopened todo blocked: %v %v", closed, err)
 	}
-}
-
-// restoredTodoCIStore keeps the completed todo and its agent separately from
-// work-state writes, as the production database does across a restart.
-type restoredTodoCIStore struct {
-	failingDeferredWorkStore
-	todoStore
-	doneAt     time.Time
-	reopenedAt *time.Time
-	failTodo   bool
-}
-
-func (s *restoredTodoCIStore) ListTodos(context.Context) ([]db.TodoRow, error) {
-	if s.failTodo {
-		return nil, errors.New("todo database unavailable")
-	}
-	if s.doneAt.IsZero() {
-		return nil, nil
-	}
-	row := db.TodoRow{ID: "done", DoneAt: &s.doneAt, ReopenedAt: s.reopenedAt}
-	if s.reopenedAt != nil {
-		row.DoneAt = nil
-	}
-	return []db.TodoRow{row}, nil
-}
-func (*restoredTodoCIStore) ListAllTodoSpaces(context.Context) ([]db.TodoSpaceRow, error) {
-	return nil, nil
-}
-func (*restoredTodoCIStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
-	return []db.TodoAgentRow{{TodoID: "done", MachineID: "box", SessionID: "ci"}}, nil
-}
-func (*restoredTodoCIStore) ListTodoThreads(context.Context) (map[string]db.TodoThread, error) {
-	return nil, nil
-}
-func (*restoredTodoCIStore) ListTodoSources(context.Context) (map[string]db.TodoSource, error) {
-	return nil, nil
 }
 
 func TestCIWatchRetriesTriageAfterTodoReadFailure(t *testing.T) {

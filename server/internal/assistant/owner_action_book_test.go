@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -9,87 +11,6 @@ import (
 	"testing"
 	"time"
 )
-
-// ownerActionTestStore has the same revision-checked replacement semantics as
-// db.CompareSetting. The mutex covers the read/compare/write sequence, so two
-// independent books exercise cross-manager arbitration rather than a book lock.
-type ownerActionTestStore struct {
-	noPlans
-	mu                   sync.Mutex
-	values               map[string][]byte
-	casErr               error
-	casAfterCommitErr    error
-	casFailuresRemaining int
-	casCall              atomic.Int32
-	casEntered           chan struct{}
-	casRelease           chan struct{}
-}
-
-func (st *ownerActionTestStore) Setting(_ context.Context, key string, out any) (bool, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	raw, ok := st.values[key]
-	if !ok {
-		return false, nil
-	}
-	return true, json.Unmarshal(raw, out)
-}
-
-func (st *ownerActionTestStore) PutSetting(_ context.Context, key string, value any) error {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.values == nil {
-		st.values = map[string][]byte{}
-	}
-	st.values[key] = raw
-	return nil
-}
-
-func (st *ownerActionTestStore) CompareSetting(_ context.Context, key string, revision int64, value any) (bool, error) {
-	st.casCall.Add(1)
-	if st.casEntered != nil {
-		st.casEntered <- struct{}{}
-	}
-	if st.casRelease != nil {
-		<-st.casRelease
-	}
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return false, err
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.casFailuresRemaining > 0 {
-		st.casFailuresRemaining--
-		return false, errors.New("transient compare-and-swap failure")
-	}
-	if st.casErr != nil {
-		return false, st.casErr
-	}
-	var current struct {
-		Revision int64 `json:"revision"`
-	}
-	if len(st.values[key]) > 0 {
-		if err := json.Unmarshal(st.values[key], &current); err != nil {
-			return false, err
-		}
-	}
-	if current.Revision != revision {
-		return false, nil
-	}
-	if st.values == nil {
-		st.values = map[string][]byte{}
-	}
-	st.values[key] = raw
-	if st.casAfterCommitErr != nil {
-		return false, st.casAfterCommitErr
-	}
-	return true, nil
-}
 
 func newOwnerActionTestBook(t *testing.T) (*ownerActionBook, *ownerActionTestStore) {
 	t.Helper()
@@ -110,19 +31,6 @@ func validOwnerProof(batch, item string) ownerReplyProof {
 		BatchID:            batch,
 		ItemID:             item,
 	}
-}
-
-func createOwnerTestBatch(t *testing.T, book *ownerActionBook, inputs ...string) ownerActionBatch {
-	t.Helper()
-	drafts := make([]ownerActionDraft, len(inputs))
-	for i, input := range inputs {
-		drafts[i] = ownerActionDraft{Tool: "mail_send", Input: json.RawMessage(input)}
-	}
-	batch, err := book.create(context.Background(), "machine-1", "session-1", drafts)
-	if err != nil {
-		t.Fatalf("create batch: %v", err)
-	}
-	return batch
 }
 
 func TestOwnerActionCanonicalPayload(t *testing.T) {

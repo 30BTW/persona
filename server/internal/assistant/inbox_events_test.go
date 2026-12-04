@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -22,14 +24,6 @@ func larkDM(feed, start, last string, count int, at time.Time, lines ...string) 
 	return connector.InboxThing{Thread: "chat:" + feed, Kind: KindDM, Title: "Alice", Sender: "Alice", Preview: lines[len(lines)-1],
 		Context: ctx, At: at, Last: last, Extra: &connector.ThingExtra{Source: "lark", Account: "feishu", AccountName: "飞书",
 			Count: count, RuleTier: TierAction, Lark: block}}
-}
-
-func chainKinds(it *InboxItem) []string {
-	var out []string
-	for _, e := range it.Chain {
-		out = append(out, e.Kind)
-	}
-	return out
 }
 
 func larkItem(h *inboxHub, feed string) *InboxItem {

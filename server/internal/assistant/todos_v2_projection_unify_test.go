@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -11,7 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func intPtr(v int) *int              { return &v }
 func timePtr(t time.Time) *time.Time { return &t }
 
 func setProjectionUnifySettings(t *testing.T, s *Service, todosV2 bool, pendingSLA, canWaitSLA *int) {

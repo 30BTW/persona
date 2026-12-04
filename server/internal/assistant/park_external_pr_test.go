@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -16,47 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-const externalPRSource = "https://github.com/example/app/pull/12"
-
-func externalPRParkArgs(source string) map[string]any {
-	evidence := testParkEvidence("external_event", "the upstream change", source, "The PR becomes terminal")
-	evidence["pr_event"] = "terminal"
-	return map[string]any{"verdict": "parked", "reason": "Waiting for the recorded external object",
-		"waiting_on": parkExternalEvent, "until": "2d",
-		"evidence": evidence}
-}
-
-type externalPRForge struct {
-	fakeForge
-	terminal string
-	calls    []string
-	before   func()
-}
-
-func (f *externalPRForge) PRStatus(_ context.Context, repo string, number int) (TodoPRStatus, error) {
-	f.calls = append(f.calls, fmt.Sprintf("%s#%d", repo, number))
-	if f.before != nil {
-		before := f.before
-		f.before = nil
-		before()
-	}
-	if repo == "example/app" && number == 12 {
-		return TodoPRStatus{State: f.terminal}, nil
-	}
-	return TodoPRStatus{State: "open", HeadOID: "other-head"}, nil
-}
-
-func externalPRReceipt(t *testing.T, task Todo) map[string]any {
-	t.Helper()
-	raw, _ := json.Marshal(task.Supervision.Reviews)
-	var reviews []map[string]any
-	if err := json.Unmarshal(raw, &reviews); err != nil || len(reviews) == 0 {
-		t.Fatalf("reviews: %s %v", raw, err)
-	}
-	receipt, _ := reviews[len(reviews)-1]["external_pr"].(map[string]any)
-	return receipt
-}
 
 // Existing entrypoints/raw JSON keep these compiling when the added production implementation is removed.
 func TestExternalPRParkWakesFromItsBoundObject(t *testing.T) {

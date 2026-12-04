@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -21,12 +23,6 @@ func capacityRig(t *testing.T) (*Service, *fleetDevs) {
 	d.add("m1", "m1")
 	d.add("m2", "m2")
 	return New(Options{Hub: f, Logf: t.Logf, Devices: d}), d
-}
-
-func saturated(provider string, recovery time.Time, stale bool) proto.CapacitySnapshot {
-	return proto.CapacitySnapshot{CheckedAt: time.Now(), Providers: []proto.ProviderCapacity{{
-		Provider: provider, Accounts: 2, Available: 0, EarliestRecovery: &recovery, Stale: stale,
-	}}}
 }
 
 // capacityNote only speaks on fresh data that proves the launcher's provider is saturated.

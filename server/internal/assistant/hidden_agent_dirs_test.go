@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -6,77 +8,12 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// memAgentDirs keeps hidden Agent folders like the devices do (internal/devices agentdirs.go): per machine, one edit at
-// a time, the assistant told after each change.
-type memAgentDirs struct {
-	mu      sync.Mutex
-	rules   map[string][]proto.HiddenAgentDir
-	err     error
-	changed func(machine string)
-}
-
-func (f *memAgentDirs) HiddenAgentDirs(_ context.Context, id string) ([]proto.HiddenAgentDir, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return nil, "", f.err
-	}
-	return slices.Clone(f.rules[id]), "", nil
-}
-
-func (f *memAgentDirs) EditHiddenAgentDirs(_ context.Context, id string, edit func([]proto.HiddenAgentDir) ([]proto.HiddenAgentDir, error)) ([]proto.HiddenAgentDir, error) {
-	f.mu.Lock()
-	next, err := edit(slices.Clone(f.rules[id]))
-	if err != nil {
-		f.mu.Unlock()
-		return nil, err
-	}
-	for i := range next { // as the devices store them: a rule without an action hides
-		if next[i].Action == "" {
-			next[i].Action = proto.AgentDirHide
-		}
-	}
-	f.rules[id] = slices.Clone(next)
-	changed := f.changed
-	f.mu.Unlock()
-	if changed != nil {
-		changed(id)
-	}
-	return next, nil
-}
-
-func newMemAgentDirs() *memAgentDirs {
-	return &memAgentDirs{rules: map[string][]proto.HiddenAgentDir{}}
-}
-
-func (f *memAgentDirs) bind(s *Service) {
-	f.mu.Lock()
-	f.changed = s.HiddenAgentDirsChanged
-	f.mu.Unlock()
-}
-
-// set replaces machine's rules, as a PUT from the settings page does.
-func (f *memAgentDirs) set(t *testing.T, machine string, rules ...proto.HiddenAgentDir) {
-	t.Helper()
-	if _, err := f.EditHiddenAgentDirs(context.Background(), machine, func([]proto.HiddenAgentDir) ([]proto.HiddenAgentDir, error) { return rules, nil }); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func useAgentDirs(s *Service) *memAgentDirs {
-	f := newMemAgentDirs()
-	f.changed = s.HiddenAgentDirsChanged
-	s.agentDirs = f
-	return f
-}
 
 func hideExposureDirectory(s *Service, machine, pattern string) {
 	f, ok := s.agentDirs.(*memAgentDirs)
@@ -140,10 +77,6 @@ func TestHiddenDirectoryRules(t *testing.T) {
 	if !ft.s.hiddenByDirectory("mac", proto.Session{SessionID: "s", Cwd: "/work/a"}) || ft.s.hiddenByDirectory("mac", proto.Session{SessionID: "s", Cwd: "/code/app"}) {
 		t.Fatal("rules not applied again after the read recovered")
 	}
-}
-
-func settingsTool(s *Service, args string) proto.ToolResult {
-	return s.Tool(context.Background(), ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1", Arguments: json.RawMessage(args)})
 }
 
 // Changes made through persona_settings wait for the user's own approval on the phone, like agents.blocked_claude_dirs.

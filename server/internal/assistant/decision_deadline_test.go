@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -18,18 +20,6 @@ import (
 // Decision deadlines (#3127, decision_deadline.go): a decision for the owner may carry a recommended default and a
 // deadline; past it unanswered, a reversible one takes the default and records so on its to-do, one that cannot be
 // undone is only reminded. Without a deadline nothing changes. All ids are placeholders.
-
-// pastDeadline moves task id's decision deadline into the past, as if it had passed.
-func pastDeadline(t *testing.T, s *Service, id string) {
-	t.Helper()
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	a := s.accept.asks[id]
-	if a == nil || a.Deadline.IsZero() {
-		t.Fatalf("task %s has no decision with a deadline: %+v", id, a)
-	}
-	a.Deadline = time.Now().Add(-time.Minute)
-}
 
 func deadlinePushes(f *fakeHub, id string) int {
 	f.mu.Lock()
@@ -273,48 +263,6 @@ func TestParseDeadline(t *testing.T) {
 }
 
 // ---- ask_user ----
-
-const askDeadlineArgsJSON = `{"why_owner":"priority","deadline":"%s","reversible":%s,"questions":[{"question":"Merge the release PR now?","header":"Merge",` +
-	`"recommend":"Merge","options":[{"label":"Merge","description":"CI is green"},{"label":"Wait"}]}]}`
-
-// askWith is askTodoEnv.ask with args, the card expiring unanswered.
-func (e *askTodoEnv) expireWith(args string) (proto.Interaction, string) {
-	e.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	done := make(chan string, 1)
-	go func() {
-		text, err := e.s.toolAskUser(ctx, "server", "c1x1x1", json.RawMessage(args))
-		if err != nil {
-			text = "error: " + err.Error()
-		}
-		done <- text
-	}()
-	var ix proto.Interaction
-	waitFor(e.t, "the question card", func() bool {
-		select {
-		case text := <-done: // refused before any card
-			e.t.Fatalf("ask_user returned before a card: %s", text)
-		default:
-		}
-		if qs := e.s.pendingQuestions(); len(qs) == 1 {
-			ix = qs[0]
-			return true
-		}
-		return false
-	})
-	if _, err := e.s.Action(ctx, Action{Op: "answer", InteractionID: ix.ID,
-		Answer: json.RawMessage(`{"dismiss":true,"reason":"` + proto.DismissedExpired + `"}`)}); err != nil {
-		e.t.Fatal(err)
-	}
-	select {
-	case text := <-done:
-		return ix, text
-	case <-ctx.Done():
-		e.t.Fatal("ask_user did not return")
-		return ix, ""
-	}
-}
 
 // A reversible question whose card waits until its deadline answers itself with the recommended option when it ends
 // unanswered: the tool returns it, saying it was taken by default; its to-do is closed, and nothing else is told.

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -6,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/db"
 )
 
 func TestAutoDueSpanStaysWithinBounds(t *testing.T) {
@@ -100,15 +100,6 @@ func TestOverdueStuckOf(t *testing.T) {
 				t.Fatalf("overdue = %v (%+v), want %v", ok, c, tc.want)
 			}
 		})
-	}
-}
-
-// setTodoDue gives to-do id the deadline at.
-func setTodoDue(t *testing.T, s *Service, id string, at time.Time) {
-	t.Helper()
-	at = at.UTC()
-	if _, err := s.editTodo(context.Background(), id, db.TodoEdit{SetDue: true, DueAt: &at}); err != nil {
-		t.Fatal(err)
 	}
 }
 

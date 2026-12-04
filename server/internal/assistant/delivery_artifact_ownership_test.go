@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -16,17 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
-
-const researchNoPRCloseout = "<closeout status=\"done\" merged=\"n/a\" deployed=\"n/a\">\n" +
-	"artifact: doc docs/research.md\nartifact: url https://github.com/o/r/issues/4\n" +
-	"verified: Research findings checked against the original criteria.\n</closeout>"
-
-const researchMarkdown = "### Persona work report\n\n- Status: done\n- Merged: n/a\n- Deployed: n/a\n" +
-	"- Artifact: doc docs/research.md\n- Verified: Research findings checked against the original criteria.\n\n---"
-
-const relatedMemoryFooter = "\n<oai-mem-citation>\n<citation_entries>\n" +
-	"notes.md:1-2|note=[related work https://github.com/o/r/pull/10]\n" +
-	"</citation_entries>\n</oai-mem-citation>"
 
 func researchDeliveryTask(t *testing.T) (*Service, *fakeHub, Todo, string) {
 	t.Helper()

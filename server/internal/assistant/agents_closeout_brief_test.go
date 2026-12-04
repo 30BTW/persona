@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -22,14 +24,6 @@ func TestGoldenAgentCloseoutBrief(t *testing.T) {
 	golden(t, "agent_closeout_brief", brief(prompts.AgentCloseoutBrief{Language: "English"}))
 	golden(t, "agent_closeout_brief.after_delivery", brief(prompts.AgentCloseoutBrief{AfterDelivery: true}))
 	golden(t, "agent_closeout_brief.session", brief(prompts.AgentCloseoutBrief{Session: true}))
-}
-
-// closeoutOn turns the triage and its closeout switch on.
-func closeoutOn(t *testing.T, s *Service) {
-	t.Helper()
-	if err := s.putTriageSwitches(context.Background(), TriageSwitches{Enabled: true, Closeout: true}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // A task's agent is told the closeout's form with its prompt only while the switches are on; with the delivery

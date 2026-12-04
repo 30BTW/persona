@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -14,20 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func artifactNodeProof(f *fakeHub, url, author, viewer, branch, head, oid, localOID string) {
-	f.answerNode("git.pr", func(_ string, args json.RawMessage) (any, error) {
-		var in struct {
-			Cwd       string `json:"cwd"`
-			Ownership bool   `json:"ownership"`
-		}
-		if json.Unmarshal(args, &in) != nil || in.Cwd == "" || !in.Ownership {
-			return nil, errors.New("ownership must use the actual session checkout")
-		}
-		return map[string]any{"branch": branch, "head_oid": localOID, "viewer": viewer,
-			"pr": map[string]string{"url": url, "author": author, "head": head, "head_oid": oid}}, nil
-	})
-}
 
 func TestTaskRepositoryOwnershipDeploymentReportCannotClaimOthersPRs(t *testing.T) {
 	for _, entry := range []string{"progress report", "closeout", "model artifacts"} {

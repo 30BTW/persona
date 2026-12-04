@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 // "Say anything on an event with no suggestion" (DECISIONS B-3): POST /api/v1/inbox/{id}/suggestion with

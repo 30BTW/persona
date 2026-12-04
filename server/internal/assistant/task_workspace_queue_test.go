@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -13,108 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func workspaceQueueService(t *testing.T, database *db.DB) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub()
-	f.devices = []Device{
-		{ID: "server", Name: "Server", Home: "/home/me", Online: true, Reachable: true},
-		{ID: "box", Name: "Box", Home: "/home/me", Online: true, Reachable: true},
-	}
-	f.sessions["server"], f.sessions["box"] = nil, nil
-	f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
-	f.ownModels = true
-	f.nodes = map[string]nodeAnswer{
-		"worktree.status": func(string, json.RawMessage) (any, error) {
-			return proto.WorktreeStatus{Path: "/code/app", Branch: "main"}, nil
-		},
-		"workspace.resolve": func(_ string, raw json.RawMessage) (any, error) {
-			var in struct{ Path string }
-			_ = json.Unmarshal(raw, &in)
-			return proto.Workspace{Cwd: strings.TrimSuffix(in.Path, "/"), Available: true}, nil
-		},
-		"workspaces.list": func(string, json.RawMessage) (any, error) {
-			return proto.WorkspacesResponse{Workspaces: []proto.Workspace{
-				{ID: "ws-one", Source: "herdr", SourceID: "ws-one", Cwd: "/code/other", Branch: "fix/login", Available: true},
-			}}, nil
-		},
-	}
-	var s *Service
-	if database != nil {
-		s = newServiceOn(t, f, database)
-	} else {
-		s = newStorelessService(t, f)
-	}
-	s.briefsOptional = true
-	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-	return s, f
-}
-
-func planWorkspaceQueueTask(t *testing.T, s *Service, chat string, task map[string]any) (string, *TaskPlan) {
-	t.Helper()
-	if _, ok := task["role"]; !ok {
-		task["role"] = "worker"
-	}
-	if _, ok := task["machine"]; !ok {
-		task["machine"] = "box"
-	}
-	if _, ok := task["cwd"]; !ok {
-		task["cwd"] = "/code/app"
-	}
-	if _, ok := task["permission"]; !ok {
-		task["permission"] = "bypassPermissions"
-	}
-	if _, ok := task["user_requested"]; !ok {
-		task["user_requested"] = true
-	}
-	if _, ok := task["why"]; !ok {
-		task["why"] = "Work sequentially on the feature branch"
-	}
-	if _, ok := task["done_when"]; !ok {
-		task["done_when"] = []string{"Changes verified"}
-	}
-	raw, err := json.Marshal(map[string]any{"tasks": []any{task}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The plan this call made is chat's plan that was not there before it. On Postgres, task_plans and assistant_feed
-	// are not emptied between tests: chat's feed can begin with plans earlier tests made there, and its first page end
-	// before this one. A task queued without asking answers with no plan id to read it by (task_terminal_test.go), and
-	// in a synctest bubble the plan's time is the time before the call.
-	ctx := context.Background()
-	before, err := s.conversationPlans(ctx, chat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	known := make(map[string]bool, len(before))
-	for _, p := range before {
-		known[p.ID] = true
-	}
-	out, err := s.toolTaskPlan(ctx, chat, raw)
-	if err != nil {
-		t.Fatalf("task_plan(%v): %v", task["title"], err)
-	}
-	after, err := s.conversationPlans(ctx, chat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range after {
-		if !known[p.ID] {
-			return out, p
-		}
-	}
-	t.Fatalf("task_plan(%v) made no plan in %s", task["title"], chat)
-	return "", nil
-}
-
-func waitWorkspaceStarts(t *testing.T, s *Service, f *fakeHub, want int) {
-	t.Helper()
-	waitFor(t, "workspace queue starts to settle", func() bool {
-		return s.taskStarting.Load() == 0 && len(taskStartMachines(f)) == want
-	})
-}
 
 func TestTaskWorkspaceQueueJSONValidation(t *testing.T) {
 	var w TaskWorkspace

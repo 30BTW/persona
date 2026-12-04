@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -11,53 +13,6 @@ import (
 
 // An Inbox item linked to a task that was closed and carried on by another (continues) follows it there (#6423,
 // supervise_inbox.go followContinuations).
-
-// closeTodo marks task id done, as an accepted review leaves it.
-func closeTodo(t *testing.T, s *Service, id string) {
-	t.Helper()
-	now := time.Now()
-	s.todos.mu.Lock()
-	defer s.todos.mu.Unlock()
-	s.todos.todos[id].DoneAt = &now
-}
-
-// continuesTask records that to-do next carries on to-do prev (task_brief_todos.continues).
-func continuesTask(s *Service, next, prev string) {
-	b := &s.tbriefs
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.init()
-	b.links[next] = taskBriefLink{Brief: "brief_x", Continues: prev, At: time.Now()}
-}
-
-// continuesService is a quiet service whose inbox saves to st, with the inbox signals on and the supervisor's message
-// held back, so what waits can be read.
-func continuesService(t *testing.T) (*Service, *inboxMemStore) {
-	t.Helper()
-	st := newInboxMemStore()
-	s, _ := newQuietServiceOn(t, st)
-	if err := s.inboxReady(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTimes.gather = time.Hour
-	turnInboxSignalsOn(t, s)
-	return s, st
-}
-
-// heldItem is linkedItem kept in the inbox, as a pass finds it.
-func heldItem(s *Service, todo string) *InboxItem {
-	it := linkedItem(s, "lark:f1:12", todo, "12", "改好了，你再试试", 1)
-	s.inbox.mu.Lock()
-	s.inbox.items[it.ID] = it
-	s.inbox.mu.Unlock()
-	return it
-}
-
-func linkOf(s *Service, it *InboxItem) string {
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
-	return it.Agent.TodoID
-}
 
 func storedLink(t *testing.T, st *inboxMemStore, id string) string {
 	t.Helper()

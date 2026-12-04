@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -33,17 +35,6 @@ func noMainLog(s *Service) func(part string) int {
 		}
 		return n
 	}
-}
-
-// supervisionTo are the supervision messages sent into conversation id that carry signal kind.
-func supervisionTo(f *fakeHub, id, kind string) []string {
-	var out []string
-	for _, n := range f.noticesTo(id) {
-		if strings.Contains(n, "📋 督办") && strings.Contains(n, "signal="+kind) {
-			out = append(out, n)
-		}
-	}
-	return out
 }
 
 // With no main conversation set, a task a side conversation dispatched with task_plan whose start fails (here at its

@@ -1,7 +1,8 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
-	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,47 +11,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func transferEnv(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	s, f := newQuietService(t)
-	f.known["lead0001"] = true
-	f.known["lead0002"] = true
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true},
-		proto.Session{SessionID: "lead0001", MachineID: "server", Assistant: true},
-		proto.Session{SessionID: "lead0002", MachineID: "server", Assistant: true},
-		proto.Session{SessionID: "side0001", MachineID: "server", Assistant: true})
-	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead0001", "lead0002"} })
-	working := boxAgent("work0001")
-	working.Status, working.State = proto.StatusWorking, proto.StateWorking
-	leadWork := boxAgent("leadw001")
-	leadWork.Status, leadWork.State = proto.StatusWorking, proto.StateWorking
-	otherLead := boxAgent("lead2001")
-	otherLead.Status, otherLead.State = proto.StatusWorking, proto.StateWorking
-	sideWork := boxAgent("sidew001")
-	sideWork.Status, sideWork.State = proto.StatusWorking, proto.StateWorking
-	taskLeaderWork := boxAgent("tldr0001")
-	taskLeaderWork.Status, taskLeaderWork.State = proto.StatusWorking, proto.StateWorking
-	f.setSessions("box", working, leadWork, otherLead, sideWork, taskLeaderWork,
-		boxAgent("free0001"), boxAgent("ownr0001"), boxAgent("closed01"))
-	return s, f
-}
-
-func transferArgs(machine, sid, supervisor string) json.RawMessage {
-	raw, _ := json.Marshal(map[string]string{"machine": machine, "session_id": sid, "supervisor": supervisor})
-	return raw
-}
-
-func assertNoAgentControlCalls(t *testing.T, f *fakeHub, callsBefore int) {
-	t.Helper()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, c := range f.calls[callsBefore:] {
-		if slices.Contains([]string{"session.send", "session.start", "session.interrupt", "session.close", "session.resume"}, c.Method) {
-			t.Fatalf("transfer controlled the Agent: %s", c.Method)
-		}
-	}
-}
 
 func TestAgentTransferPreservesRunningWorkAndRoutesSupervision(t *testing.T) {
 	s, f := transferEnv(t)

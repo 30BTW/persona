@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -21,52 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func findingTask(t *testing.T, st Store) (*Service, Todo) {
-	t.Helper()
-	s, _, todo := findingTaskWithHub(t, st)
-	return s, todo
-}
-
-func findingTaskWithHub(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	return findingTaskWithOpts(t, st, Options{})
-}
-
-func findingTaskWithOpts(t *testing.T, st Store, opts Options) (*Service, *fakeHub, Todo) {
-	t.Helper()
-	s, f := newQuietServiceWithOpts(t, st, shortSuperviseTimings, opts)
-	holdDigest(s)
-	raw := json.RawMessage(`{"tasks":[{"title":"Investigate request problems","prompt":"Find and classify each error.","goal":"A list of findings","machine":"box","cwd":"/code/app","readonly":true,"multi_issue_report":true}]}`)
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", raw); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "investigation Agent linked", func() bool { return len(onlyTodo(s).Agents) == 1 })
-	todo := onlyTodo(s)
-	if todo.Supervision == nil || todo.Supervision.Investigation == nil || todo.Supervision.Investigation.Version != 0 {
-		t.Fatalf("explicit plan did not opt in: %+v", todo.Supervision)
-	}
-	return s, f, todo
-}
-
-func reportFindings(t *testing.T, s *Service, todo Todo, findings []investigationFinding) *investigationFindings {
-	t.Helper()
-	raw, err := json.Marshal(map[string]any{"kind": "done", "text": "Investigation report is ready.", "findings": findings})
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker := todo.Agents[0]
-	if _, err := s.reportToSupervisor(context.Background(), worker.MachineID, worker.SessionID, raw, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	return todoNow(s, todo.ID).Supervision.Investigation
-}
-
-func confirmTestFindings(s *Service, id string, version uint64, dispositions ...findingDisposition) (string, error) {
-	return reviewErr(s, id, map[string]any{
-		"verdict": reviewFindings, "findings_review": findingReview{Version: version, Dispositions: dispositions},
-	})
-}
 
 func setFindingTestCriterion(t *testing.T, s *Service, id, criterion string) {
 	t.Helper()
@@ -105,7 +61,6 @@ func completeTestFinding(t *testing.T, s *Service, id string, version uint64, fi
 
 var (
 	investigateRollout = investigationFinding{ID: "rollout", Summary: "External rollout", Next: "Check rollout result", Source: "report#rollout"}
-	investigateLogs    = investigationFinding{ID: "logs", Summary: "Missing detailed log", Next: "Diagnose the missing log", Source: "report#logs"}
 )
 
 func TestInvestigationGuardSupervisorMessages(t *testing.T) {

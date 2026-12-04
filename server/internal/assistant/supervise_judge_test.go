@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -11,16 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// fastJudgeRetry makes a failed judgment's second call come at once.
-func fastJudgeRetry(t *testing.T) {
-	t.Helper()
-	old := taskDoneRetryAfter
-	taskDoneRetryAfter = time.Millisecond
-	t.Cleanup(func() { taskDoneRetryAfter = old })
-}
-
-func text(role, s string) proto.Item { return proto.Item{Kind: proto.KindText, Role: role, Text: s} }
 
 const fullReport = "Super Relay 新空间加模型做完了：PR https://github.com/o/r/pull/77 已合并，已部署，接口实测返回新模型列表。"
 

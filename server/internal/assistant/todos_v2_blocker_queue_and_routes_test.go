@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -152,27 +154,6 @@ func createAndStartBlockedPlan(t *testing.T, s *Service, st *memBlockerQueueStor
 		}
 	}
 	return plan
-}
-
-func waitForCondition(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
-	t.Helper()
-	if cond() {
-		return
-	}
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-deadline.C:
-			t.Fatalf("timed out waiting for %s", desc)
-		case <-ticker.C:
-			if cond() {
-				return
-			}
-		}
-	}
 }
 
 func doBlockerHTTP(s *Service, method, path, role, body string) *httptest.ResponseRecorder {

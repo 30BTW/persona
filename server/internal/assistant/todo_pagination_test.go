@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -20,29 +22,6 @@ import (
 // GET /api/v1/todos's pages (#14506): a walk reads every row once in the list's order, repeated walks are the same,
 // a row added between two pages shifts nothing, bad limits and cursors are refused, a full answer over 4 MiB is read
 // in pages that stay below it, and a single oversized row is answered whole and flagged rather than truncated.
-
-// todoPageRows is a paginated answer decoded back into rows for assertions: the wire type keeps the rows as the
-// json.RawMessage the handler already encoded, and decoding them here keeps these assertions on the row values.
-type todoPageRows struct {
-	Todos          []listedTodo                      `json:"todos"`
-	Counts         assistantwire.TodoCounts          `json:"counts"`
-	SharedBlockers []assistantwire.TodoSharedBlocker `json:"shared_blockers,omitempty"`
-	assistantwire.TodoPageMetadata
-}
-
-// todoPageGet is GET /api/v1/todos with query, failing unless it answers 200.
-func todoPageGet(t *testing.T, s *Service, query string) (todoPageRows, []byte) {
-	t.Helper()
-	w := serve(s, "GET", "/api/v1/todos"+query, "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/todos%s: %d %s", query, w.Code, w.Body)
-	}
-	var p todoPageRows
-	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
-		t.Fatalf("GET /api/v1/todos%s: %v", query, err)
-	}
-	return p, w.Body.Bytes()
-}
 
 // walkTodoPages follows next_cursor from the first page, limit rows a page, and answers every page read.
 func walkTodoPages(t *testing.T, s *Service, limit int) []todoPageRows {

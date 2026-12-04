@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -11,19 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// qaKindConfig is the kind of acceptance item 23 (#13472): a space whose information carries emotion, with a daily
-// rhythm, pushes capped at P1, reviewed by its own routine and listed under a group of its own.
-func qaKindConfig() assistantwire.TrackKindConfig {
-	c := validKind()
-	c.DefaultCategories = []string{categoryEmotion}
-	c.TagFocus = []string{categoryRelationships}
-	c.Rhythms = []assistantwire.TrackRhythm{{Title: "Daily check-in", Cron: "0 21 * * *", Prompt: "Ask how the day went", TopicPolicy: "new", Enabled: true}}
-	c.Attention.PushCap = assistantwire.LevelP1
-	c.Supervision = "routine"
-	c.Sidebar = assistantwire.TrackSidebar{Group: "Testing"}
-	return c
-}
 
 // trackSettingsService is the health hub's assistant on a registry it can write, with qa-kind and a track of it
 // (qa-k) made through the API, and a conversation of that track (qa-k-chat).

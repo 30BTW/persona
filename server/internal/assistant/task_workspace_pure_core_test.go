@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -62,15 +64,6 @@ func pureCoreEnv(t *testing.T, st *repositorystore.Store, f *fakeHub) *todoEnv {
 		t.Fatalf("module-off board = %d %s, want 404", w.Code, w.Body)
 	}
 	return e
-}
-
-func pureCoreJSON[T any](t *testing.T, data []byte) T {
-	t.Helper()
-	var value T
-	if err := json.Unmarshal(data, &value); err != nil {
-		t.Fatalf("decode %s: %v", data, err)
-	}
-	return value
 }
 
 func testPureCoreDirection(t *testing.T) {

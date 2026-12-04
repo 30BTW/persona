@@ -1,8 +1,9 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -14,53 +15,6 @@ import (
 
 // What the leaders report up (leader_reports.go, #3485): reached, decision and stuck, each told once from the ledger;
 // a replay or a restart tells nothing again; stuck at most once per 24 hours. All ids are placeholders.
-
-func (e *todoEventEnv) reports(at time.Time, stuckToo bool) []assistantwire.LeaderReportEvent {
-	e.t.Helper()
-	e.s.leaderReportsSync(context.Background(), at, stuckToo)
-	var out []assistantwire.LeaderReportEvent
-	for _, ev := range e.told() {
-		if ev.name != assistantwire.EventLeaderReport {
-			continue
-		}
-		var r assistantwire.LeaderReportEvent
-		if err := json.Unmarshal(ev.raw, &r); err != nil {
-			e.t.Fatal(err)
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
-// leaderTask is a task of leader lead, created now.
-func (e *todoEventEnv) leaderTask(title, lead string) string {
-	e.t.Helper()
-	id := e.create(title).ID
-	e.s.superviseTodo(context.Background(), id, lead, []string{"it works"}, 0)
-	return id
-}
-
-// worked gives todo id an agent that worked on it and was let go: it has started, so it can be stuck (taskStuck).
-func (e *todoEventEnv) worked(id string) {
-	e.t.Helper()
-	gone := time.Now().UTC().Add(-time.Hour)
-	e.s.todos.mu.Lock()
-	t := e.s.todos.todos[id]
-	t.Agents = append(t.Agents, TodoAgent{MachineID: "mac", SessionID: "s-worked", Cwd: "/home/owner/work", LinkedAt: gone.Add(-time.Hour), ReleasedAt: &gone})
-	e.s.todos.mu.Unlock()
-}
-
-func (e *todoEventEnv) review(id, verdict, note string) {
-	e.t.Helper()
-	_, _, err := e.s.updateSupervision(context.Background(), id, func(v *Supervision) bool {
-		v.State = verdict
-		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: verdict, Note: note})
-		return true
-	})
-	if err != nil {
-		e.t.Fatal(err)
-	}
-}
 
 func TestLeaderReportsReachedAndDecisionOncePerReview(t *testing.T) {
 	st := &memStore{}

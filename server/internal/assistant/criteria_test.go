@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -12,17 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func completeReviewChecks(todo Todo) []ReviewCheck {
-	if todo.Supervision == nil {
-		return nil
-	}
-	checks := make([]ReviewCheck, 0, len(todo.Supervision.DoneWhen))
-	for _, criterion := range todo.Supervision.DoneWhen {
-		checks = append(checks, ReviewCheck{Criterion: criterion, Met: true, Evidence: "verified: " + criterion})
-	}
-	return checks
-}
 
 func TestCriteriaLegacyAndReordering(t *testing.T) {
 	v := supervisionFromRow(db.TodoSupervisionRow{DoneWhen: []string{"build", "test"}, Reviews: json.RawMessage("[]")})

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -5,41 +7,9 @@ import (
 	"path"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/nodeproto"
 )
-
-// spaceDevs are the manager's computers, whose nodes keep track directories and their SPACE.md unless old (neither)
-// or noSpaceMD (not SPACE.md) says otherwise.
-type spaceDevs struct {
-	*fleetDevs
-	old, noSpaceMD bool
-}
-
-func (d spaceDevs) NodeAnnounced(_, capability string) bool {
-	return !d.old && (capability == nodeproto.TrackSpaces || capability == nodeproto.TrackSpaceMD && !d.noSpaceMD)
-}
-
-// spaceTrackService is the health hub's assistant on a registry with a space track (qa-plain) and tracks that have
-// no directory of their own here: one elsewhere, an archived one, one with another template.
-func spaceTrackService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	f := healthHub()
-	f.devices[0].Online = true
-	gone := time.Unix(1_800_000_000, 0)
-	st := &trackKindMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}, rows: []db.Track{
-		{Slug: "qa-plain", Kind: trackKindSpace, Title: "QA plain", Template: trackTemplateSpace, Revision: 1},
-		{Slug: "qa-elsewhere", Kind: trackKindSpace, Title: "QA elsewhere", Template: trackTemplateSpace, DirName: "kept/elsewhere", Revision: 1},
-		{Slug: "qa-gone", Kind: trackKindSpace, Title: "QA gone", Template: trackTemplateSpace, ArchivedAt: &gone, Revision: 1},
-		{Slug: "qa-health-like", Kind: trackKindSpace, Title: "QA health-like", Template: trackTemplateHealth, Revision: 1},
-	}}}
-	s := newServiceOn(t, f, st)
-	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
-	return s, f
-}
 
 // A track whose template is space has a directory of its own (#13472): tracks/<slug> on the assistant's machine,
 // prepared with its first SPACE.md and the space baseline, only on a node that keeps track directories; the health

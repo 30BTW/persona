@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -182,13 +184,6 @@ func TestTodoDetachKeepsAnUnrelatedWorkCard(t *testing.T) {
 	if got := s.workCards(); len(got) != 1 || got[0].ID != cards[0].ID {
 		t.Fatalf("detachment withdrew an unrelated card: %+v", got)
 	}
-}
-
-func (e *todoEnv) todoAgentURL(title string) string {
-	e.t.Helper()
-	url := "/api/v1/todos/" + e.create(title).ID + "/agents/box/s1"
-	e.must(http.MethodPut, url, "")
-	return url
 }
 
 func recentTodoRetryFailure() proto.Session {

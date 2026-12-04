@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -12,29 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// setQuietForTest makes quietModeOn answer on without the store; nil goes back to reading it.
-func (s *Service) setQuietForTest(on *bool) {
-	s.pushQuiet.mu.Lock()
-	s.pushQuiet.force = on
-	s.pushQuiet.mu.Unlock()
-}
-
-func pushQuietFor(t *testing.T, s *Service, on bool) {
-	t.Helper()
-	s.setQuietForTest(&on)
-	t.Cleanup(func() { s.setQuietForTest(nil) })
-}
-
-// cardPushes are the pushes of card id with the level each carried.
-func (e *routeEnv) cardPushes(id string) (levels []string) {
-	for _, p := range e.f.pushed() {
-		if p.Interaction != nil && p.Interaction.ID == id {
-			levels = append(levels, p.Level)
-		}
-	}
-	return levels
-}
 
 // heldNotices are the P1 notices the assistant gave the hub for task todo's held cards.
 func (e *routeEnv) heldNotices(todo string) []Notification {

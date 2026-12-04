@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -10,51 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// The launcher group the tests configure: the tasks' launcher "work" and a second member "work-2" share one budget of
-// two running tasks; "free" is a launcher outside every group.
-var testPool = LauncherGroup{Name: "pool", Launchers: []string{"work", "work-2"}, Cap: 2}
-
-// withLauncherGroups pins an admission setting carrying groups (the cache stands in for the stored setting).
-func withLauncherGroups(s *Service, groups ...LauncherGroup) {
-	on := true
-	s.admission.mu.Lock()
-	s.admission.cached = &AdmissionSettings{Enabled: &on, LauncherGroups: groups}
-	s.admission.at = time.Now()
-	s.admission.mu.Unlock()
-}
-
-// fleetRow is one session row of a node's list: its launcher and whether it is working a turn.
-type fleetRow struct {
-	id, launcher string
-	working      bool
-}
-
-// admissionFleet replaces machine's fleet snapshot with rows, as a node's session list would.
-func admissionFleet(s *Service, machine string, rows ...fleetRow) {
-	list := make([]proto.Session, 0, len(rows))
-	for _, r := range rows {
-		status := proto.StatusIdle
-		if r.working {
-			status = proto.StatusWorking
-		}
-		list = append(list, proto.Session{SessionID: r.id, Status: status, Launcher: r.launcher})
-	}
-	s.fleetKeepPrevious(machine, list)
-}
-
-// runningTask puts an open task of direction with one linked agent into the todo book.
-func runningTask(t *testing.T, s *Service, id, direction, machine, session string) {
-	t.Helper()
-	if err := s.ensureTodosLoaded(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	s.todos.mu.Lock()
-	s.todos.todos[id] = admissionDirTask(id, direction, machine, session, nil)
-	s.todos.mu.Unlock()
-}
 
 // The group counts running tasks on its launchers on every computer, whatever their direction: tasks on another
 // launcher, idle agents and parked tasks do not count, and a task counts once however many working agents it links.
@@ -180,23 +138,6 @@ func TestAdmissionLauncherGroupRefusesAgentStart(t *testing.T) {
 	if _, err := s.admitAgentStart(context.Background(), "busy", "work"); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("the claim step must refuse the same way: %v", err)
 	}
-}
-
-// fullPoolQueued queues a task of launcher "work" behind a one-slot group held by a task on the idle computer.
-func fullPoolQueued(t *testing.T, s *Service, d *resourceDevs) *TaskPlan {
-	t.Helper()
-	healthyIdle(d)
-	busyHealthy(d)
-	one := testPool
-	one.Cap = 1
-	withLauncherGroups(s, one)
-	runningTask(t, s, "holder", "dir-9", "idle", "sh")
-	admissionFleet(s, "idle", fleetRow{"sh", "work-2", true})
-	p, _ := queuedStart(t, s, "busy")
-	if q := p.Tasks[0].Queue; q == nil || q.Key != admissionGroupFullKey {
-		t.Fatalf("precondition: the task waits on the group: %+v", q)
-	}
-	return p
 }
 
 // pastBounds makes task 0's queue record overdue and past every queue bound.

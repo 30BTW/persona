@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -125,15 +127,6 @@ func TestStartDispatchedPlanReturnsExistingHandoff(t *testing.T) {
 	if todoCount(s) != 1 || len(startsOf(f)) != 1 || trustedTask(s.trustCover(t.Context()), PlanTask{Machine: "box", Cwd: "/code/app"}) {
 		t.Fatal("repeat Start created another handoff or remembered new trust")
 	}
-}
-
-func dispatchedCardPlan(t *testing.T, item FeedItem) *TaskPlan {
-	t.Helper()
-	var body struct{ Plan *TaskPlan }
-	if err := json.Unmarshal(item.Body, &body); err != nil || body.Plan == nil {
-		t.Fatalf("invalid plan feed item %s: %v", item.Body, err)
-	}
-	return body.Plan
 }
 
 func TestAutomaticReleaseUpdatesMatchingPendingCard(t *testing.T) {

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -11,19 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func stoppedFixture(now time.Time) (Todo, []proto.Session) {
-	at := now.Add(-superviseAllStoppedAfter)
-	t := Todo{ID: "task", Title: "Example task", Supervision: &Supervision{Supervisor: "supervisor", ExpectMinutes: 1440}}
-	var sessions []proto.Session
-	for _, id := range []string{"first", "second"} {
-		t.Agents = append(t.Agents, TodoAgent{MachineID: "box", SessionID: id})
-		sessions = append(sessions, proto.Session{MachineID: "box", SessionID: id, State: proto.StateUnread,
-			Status: proto.StatusDone, StateSince: at, UpdatedAt: at, LastText: "Waiting for the other agent",
-			Work: &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitAgent, Wait: "the other agent's review", TurnAt: at}})
-	}
-	return t, sessions
-}
 
 func TestAllStoppedSignal(t *testing.T) {
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)

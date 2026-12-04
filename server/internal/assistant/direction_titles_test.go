@@ -1,42 +1,12 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
 	"context"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// Seed the persisted records directly so setup has no asynchronous direction sync
-// publishing a snapshot on behalf of the name-change operation under test.
-func directionTitleEnv(t *testing.T) *todoEventEnv {
-	t.Helper()
-	e := directionEnv(t, &memStore{})
-	e.s.titleSet("server", "lead0001", "1117 | 文档 | Handoff notes", titleByAssistant)
-	e.s.titleSet("server", "side0001", "1117 | 研究 | A question", titleByAssistant)
-	e.s.titleSet("server", "conv_main", "1117 | 探索 | Main history", titleByAssistant)
-	setSettings(t, e.s, func(v *Settings) {
-		v.MachineID, v.Main = "server", "conv_main"
-		v.Leaders = []string{"lead0001", "conv_main"}
-	})
-	cfg := e.s.settings(t.Context())
-	e.f.setSessions(cfg.MachineID,
-		proto.Session{MachineID: cfg.MachineID, SessionID: "conv_main", Assistant: true, Agent: "codex"},
-		proto.Session{MachineID: cfg.MachineID, SessionID: "lead0001", Assistant: true, Agent: "codex"},
-		proto.Session{MachineID: cfg.MachineID, SessionID: "side0001", Assistant: true, Agent: "codex"})
-	b := &e.s.directions
-	b.mu.Lock()
-	if !e.s.directionsLocked(t.Context()) {
-		b.mu.Unlock()
-		t.Fatal("direction records unavailable")
-	}
-	b.m["lead0001"] = &direction{MachineID: cfg.MachineID, By: directionByUser, At: time.Now(),
-		Name: "Platform supervisor", NameBy: directionByAssistant}
-	b.mu.Unlock()
-	return e
-}
 
 func directionSessionTitle(t *testing.T, snap Snapshot, id string) string {
 	t.Helper()

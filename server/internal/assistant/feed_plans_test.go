@@ -1,16 +1,16 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,26 +61,6 @@ func BenchmarkFeedPlans(b *testing.B) {
 			b.Fatalf("feed: %d items, %d plans, %v", len(items), len(plans), err)
 		}
 	}
-}
-
-// countingPlans counts the plan reads that reach the database; with failBatch set, the batch read fails.
-type countingPlans struct {
-	*db.DB
-	one, batch atomic.Int64
-	failBatch  atomic.Bool
-}
-
-func (c *countingPlans) TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
-	c.one.Add(1)
-	return c.DB.TaskPlan(ctx, id)
-}
-
-func (c *countingPlans) TaskPlansByID(ctx context.Context, ids []string) ([]db.TaskPlanRow, error) {
-	c.batch.Add(1)
-	if c.failBatch.Load() {
-		return nil, errors.New("connection reset")
-	}
-	return c.DB.TaskPlansByID(ctx, ids)
 }
 
 // A feed's plans come from one read however many plan cards it has (one read per card was a round trip each), and

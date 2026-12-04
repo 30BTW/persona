@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -5,82 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// successorGateHub holds session.start at a gate, outside the fake's own lock, the way a node that is still building
-// the session holds its answer; fail answers that many of the held starts with an error once the gate opens.
-type successorGateHub struct {
-	*fakeHub
-	arrived  chan struct{}
-	gate     chan struct{}
-	mu       sync.Mutex
-	fail     int
-	startErr error
-}
-
-func (h *successorGateHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == DeviceSessionStart {
-		h.arrived <- struct{}{}
-		<-h.gate
-		h.mu.Lock()
-		failing := h.fail > 0
-		if failing {
-			h.fail--
-		}
-		h.mu.Unlock()
-		if failing {
-			if h.startErr != nil {
-				return nil, h.startErr
-			}
-			return nil, errors.New("the node could not start the agent")
-		}
-	}
-	return h.fakeHub.DeviceCall(ctx, p)
-}
-
-// stoppedTaskOnGate is newQuietService with h as the service's hub from the start, and a task whose only agent has
-// stopped (read-only, #4754).
-func stoppedTaskOnGate(t *testing.T) (*Service, *successorGateHub, Todo) {
-	t.Helper()
-	old := quietNoticeDelay
-	quietNoticeDelay = 30 * time.Millisecond
-	t.Cleanup(func() { quietNoticeDelay = old })
-	reachA, reachB, reachM := agentReachAttempts, agentReachBackoff, agentReachMax
-	agentReachAttempts, agentReachBackoff, agentReachMax = 2, time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { agentReachAttempts, agentReachBackoff, agentReachMax = reachA, reachB, reachM })
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	// No fake model server: its listener would never count as durably blocked in the test's bubble, and nothing here
-	// asks a model.
-	f.ownModels = true
-	h := &successorGateHub{fakeHub: f, arrived: make(chan struct{}, 4), gate: make(chan struct{})}
-	s := withSettings(t, f, New(Options{Hub: h, Logf: testLogf(t)}))
-	t.Cleanup(s.stopQuietTimers)
-	shortSupervise(t, s)
-	f.hello.Assistant.MachineID = "server"
-	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-	f.known["conv1"] = true
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	secretary(f)
-	if _, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"machine": "box", "session_id": "sec00001", "text": "把周报数据拉一下",
-		"task": map[string]any{"title": "拉周报数据"}}); err != nil {
-		t.Fatal(err)
-	}
-	todo := onlyTodo(s)
-	f.setSessions("box", proto.Session{SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "秘书",
-		Launcher: "work", PermissionMode: "acceptEdits", LastText: "表格在 /code/desk/out.xlsx",
-		Status: proto.StatusOffline, State: proto.StateOffline, UpdatedAt: time.Now(),
-		Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true}, ReadOnlyReason: "stopped"})
-	return s, h, todo
-}
 
 type routed struct {
 	text string

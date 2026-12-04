@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -7,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,18 +103,6 @@ func ryokanDecision() map[string]any {
 		"cost_of_waiting": "Rooms for that weekend sell out"}
 }
 
-// viewRound is the time in the id of the ask to-do id's row lists with prefix: the round the replay answers.
-func viewRound(t *testing.T, s *Service, id, prefix string) string {
-	t.Helper()
-	for _, ask := range rowAsks(t, s, id) {
-		if round, ok := strings.CutPrefix(ask, prefix); ok {
-			return round
-		}
-	}
-	t.Fatalf("to-do %s lists no %s ask: %v", id, prefix, rowAsks(t, s, id))
-	return ""
-}
-
 // todoAskScene sets up what state names (spec/fixtures/todo-asks/README.md "States").
 func todoAskScene(t *testing.T, state string) askScene {
 	t.Helper()
@@ -182,30 +171,6 @@ func todoAskScene(t *testing.T, state string) askScene {
 		t.Fatalf("no state %q", state)
 	}
 	return sc
-}
-
-// answerTodoAsk posts body to the answer route of ask (one path segment, encoded) on to-do row's row.
-func answerTodoAsk(s *Service, row, ask, body string) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	path := "/api/v1/todos/" + url.PathEscape(row) + "/asks/" + url.PathEscape(ask) + "/answer"
-	s.ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader(body)))
-	return rec
-}
-
-// rowAsks are the ids of the asks to-do id's row lists in its view.
-func rowAsks(t *testing.T, s *Service, id string) []string {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/todos/"+id, nil))
-	var out struct{ Todo listedTodo }
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Todo.View == nil {
-		t.Fatalf("GET /api/v1/todos/%s: %d %s", id, rec.Code, rec.Body)
-	}
-	var ids []string
-	for _, a := range out.Todo.View.Asks {
-		ids = append(ids, a.ID)
-	}
-	return ids
 }
 
 // drainAskScene stops background supervise/quiet timers and waits for in-flight starts before

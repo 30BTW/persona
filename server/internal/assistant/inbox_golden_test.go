@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 // Golden tests for the inbox's prompts (testdata/prompts/inbox_*.golden; docs/assistant/prompts.md): UPDATE_GOLDEN=1 writes them.
@@ -12,87 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
-
-func goldenCall(t *testing.T, name string, c capturedCall) {
-	t.Helper()
-	golden(t, name+".system", c.System)
-	golden(t, name+".user", c.User)
-}
-
-// goldenInbox is an inbox whose sources describe Telegram's kinds in the extension's own words (kind_descriptions,
-// #1704: the hub's template had the same).
-func goldenInbox(t *testing.T) *inboxHub {
-	t.Helper()
-	h := agentHub(t)
-	h.inbox.srcMu.Lock()
-	for kind, d := range map[string]string{"dm": "Telegram 里有人私聊用户，还没读", "mention": "Telegram 群里 @ 了用户，或回复了用户的消息"} {
-		h.inbox.kinds["telegram/"+kind] = d
-	}
-	h.inbox.srcMu.Unlock()
-	return h
-}
-
-func goldenItems(t *testing.T) map[string]*InboxItem {
-	t.Helper()
-	at := time.Date(2026, 10, 31, 9, 0, 0, 0, time.UTC)
-	agent := &InboxAgent{State: AgentQueued, Task: "查清楚构建为什么挂了，回复对方结论"}
-	return map[string]*InboxItem{
-		"dm": {ID: "lark:f2:1", Kind: KindDM, Title: "张三", Context: "张三：1013 合了吗？", Summary: "张三问 1013 是否合入", UpdatedAt: at,
-			Lark: &InboxLark{FeedID: "f2"}, Agent: agent},
-		"mention": {ID: "lark:f1:1", Kind: KindMention, Title: "发布群", Context: "张三：@我 周五灰度能提前吗", UpdatedAt: at,
-			Lark: &InboxLark{FeedID: "f1", IsGroup: true}, Agent: agent},
-		"group": {ID: "lark:f3:1", Kind: KindGroup, Title: "闲聊群", Context: "李四：午饭吃啥", UpdatedAt: at, Lark: &InboxLark{FeedID: "f3"}},
-		"bot":   {ID: "lark:f9:1", Kind: KindBot, Title: "告警机器人", Context: "告警：示例服务 5xx 升高", UpdatedAt: at, Lark: &InboxLark{FeedID: "f9"}},
-		"doc_rows": {ID: "doc:1", Kind: KindDoc, Title: "排期表", Context: "表格「排期表」第 3 行 @我：状态 进行中", UpdatedAt: at,
-			Doc: &InboxDoc{URL: "https://example.feishu.cn/sheets/AbC", Rows: []DocRow{{}}}, Agent: agent},
-		"doc_plain": {ID: "doc:2", Kind: KindDoc, Title: "设计文档", Context: "评论：这里要改吗", UpdatedAt: at,
-			Doc: &InboxDoc{URL: "https://example.feishu.cn/docx/AbC"}, Agent: agent},
-		"moment": {ID: "moment:1", Kind: KindMoment, Title: "我的帖子", Context: "王五评论：写得好", UpdatedAt: at,
-			Moment: &InboxMoment{PostID: "p1", Notice: "comment"}, Agent: agent},
-		"mail_direct": {ID: "mail:1", Kind: KindMail, Title: "季度汇报", Context: "来信：请周五前提交", UpdatedAt: at,
-			Mail: &InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{7, 9}, Direct: true, From: MailAddress{Email: "Sender@Example.com"}}, Agent: agent},
-		"mail_cc": {ID: "mail:2", Kind: KindMail, Title: "周报", Context: "抄送：本周进展", UpdatedAt: at,
-			Mail: &InboxMail{AccountID: "acc1", Mailbox: "INBOX"}},
-		"github_review": {ID: "github:1", Source: "github", Kind: "review_requested", Title: "Add the example",
-			Context: "GitHub PR example-org/example-repo#12：Add the example\n状态：open · 作者 alice · 等这些人 review：me", UpdatedAt: at,
-			Connector: &InboxConnector{Thread: "example-org/example-repo#12", Label: "请你 review", URL: "https://github.com/example-org/example-repo/pull/12",
-				ReplyTo: "评论到 example-org/example-repo#12（仓库可见的人都能看到）", CanReply: true, RuleTier: TierAction}, Agent: agent},
-		"imessage_dm": {ID: "imessage:1", Source: "imessage", Kind: "dm", Title: "张三", UpdatedAt: at,
-			Context: "我（10-30 07:58）：在吗\n张三（10-30 07:59）：示例：周五下午三点见，地方你定",
-			Connector: &InboxConnector{Thread: "imessage-0123456789ab", OpenURL: "sms:+15550100", ReplyTo: "在「信息」里回复（Persona 不替你发）",
-				RuleTier: TierAction}, Agent: agent},
-		"imessage_group": {ID: "imessage:2", Source: "imessage", Kind: "group", Title: "周末徒步", UpdatedAt: at,
-			Context: "李四（10-30 08:01）：示例：明天十点出发", Connector: &InboxConnector{Thread: "imessage-ba9876543210", Label: "群聊", RuleTier: TierFYI}},
-		"telegram_dm": {ID: "telegram:u1", Source: "telegram", Kind: "dm", Title: "示例用户", UpdatedAt: at,
-			Context:   "示例用户（Telegram 私聊）\n2026-10-30 07:58 我：在吗\n2026-10-30 07:59 示例用户：示例：周五下午三点见",
-			Connector: &InboxConnector{Thread: "u1", Label: "私聊", OpenURL: "tg://resolve?domain=example", RuleTier: TierAction}, Agent: agent},
-		"telegram_mention": {ID: "telegram:c2", Source: "telegram", Kind: "mention", Title: "示例群", UpdatedAt: at,
-			Context:   "示例群（Telegram 群）\n2026-10-30 08:01 另一个示例用户：@example 示例方案你怎么看？",
-			Connector: &InboxConnector{Thread: "c2", Label: "@你", OpenURL: "https://t.me/c/2/12", RuleTier: TierAction}},
-	}
-}
-
-// goldenKB is the knowledge base the golden prompts read (the assistant's own): a Feishu group with its summary and
-// one project, a mail correspondent's chat without a summary.
-func goldenKB(t *testing.T, e *kb.Engine) {
-	t.Helper()
-	now := time.Date(2026, 10, 31, 9, 0, 0, 0, time.UTC)
-	for _, p := range []*kb.Project{
-		{Slug: "demo-release", Name: "示例发布", Kind: "short", Status: "active", Tagging: kb.Tagging{Importance: "P0", Relevance: 95}, OneLine: "周五灰度", Updated: now},
-		{Slug: "demo-infra", Name: "示例基建", Kind: "long", Status: "active", Tagging: kb.Tagging{Importance: "P2", Relevance: 40}, Updated: now},
-	} {
-		if err := e.Store.PutProject(p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = e.Store.PutSummary(kb.KindProject, "demo-release", "# 示例发布\n\n## 目标\n周五灰度")
-	c := &kb.Chat{ID: kb.ChatID("lark", "f1"), Source: "lark", SourceID: "f1", Kind: "group", Name: "发布群", Created: now,
-		LastAt: now, OneLine: "在推示例发布", Tagging: kb.Tagging{Importance: "P1", Relevance: 70}, Projects: []string{"demo-release", "missing"}}
-	_ = e.Store.PutChat(c)
-	_ = e.Store.PutSummary(kb.KindChat, c.ID, "# 发布群\n\n## 这是什么\n发布协调")
-	_ = e.Store.PutChat(&kb.Chat{ID: kb.ChatID("mail", "acc1-sender@example.com"), Source: "mail", SourceID: "acc1-sender@example.com", Kind: "mail",
-		Name: "示例来信", Created: now, LastAt: now, Tagging: kb.Tagging{Importance: "P3", Relevance: 10}})
-}
 
 func TestGoldenInboxTriage(t *testing.T) {
 	ctx := context.Background()

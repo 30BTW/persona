@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -10,8 +12,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 )
-
-const gib = int64(1024 * 1024 * 1024)
 
 // swapSample is a healthy 8-core reading (light load, two working sessions) with memUsed of 16 GiB in use and the swap
 // figures given, so only the swap line can refuse it.
@@ -145,16 +145,6 @@ func TestAdmissionChangeCardSwapLine(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("card:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-}
-
-// swapSampleOS sets a healthy 8-core machine with explicit OS, total RAM, used RAM and swap figures.
-func swapSampleOS(d *resourceDevs, osName string, memTotal, memUsed, swapUsed, swapTotal int64) {
-	m := admissionMachine(8)
-	m.System.OS = osName
-	d.machines["busy"] = m
-	s := admissionSample(1.0, memTotal, memUsed, 2)
-	s.SwapUsed, s.SwapTotal = swapUsed, swapTotal
-	d.samples["busy"] = s
 }
 
 func swapMemoryRefusal(s *Service, used, memTotal, available int64, maxSwap float64) string {

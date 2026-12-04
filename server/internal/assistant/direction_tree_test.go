@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -17,55 +19,6 @@ import (
 
 // The direction tree (direction_tree.go, #4352): grouping by supervisor, the secretary group, the task states and
 // counts, the Agents and the Agents under them, the route and the apps' event. All ids are placeholders.
-
-const treeMain = "conv_main"
-
-// treeEnv is directionEnv with a main conversation and two current leaders, A and B.
-func treeEnv(t *testing.T) *todoEventEnv {
-	t.Helper()
-	e := directionEnv(t, &memStore{})
-	setSettings(t, e.s, func(v *Settings) { v.Main = treeMain })
-	e.title("conv_lead_a", "1110 | 功能 | Android parity")
-	e.title("conv_lead_b", "1110 | 功能 | Push relay")
-	e.leaders("conv_lead_a", "conv_lead_b")
-	e.syncLeaders()
-	return e
-}
-
-// task is a new to-do changed by fn.
-func (e *todoEventEnv) task(title string, fn func(*Todo)) string {
-	e.t.Helper()
-	id := e.create(title).ID
-	e.s.todos.mu.Lock()
-	if fn != nil {
-		todo := e.s.todos.todos[id]
-		e.s.todos.indexTodoLocked(todo, false)
-		fn(todo)
-		e.s.todos.indexTodoLocked(todo, true)
-	}
-	e.s.todos.mu.Unlock()
-	return id
-}
-
-func supervisedBy(sup string) func(*Todo) {
-	return func(t *Todo) {
-		t.DirectionID = sup
-		t.Supervision = &Supervision{Supervisor: sup}
-	}
-}
-
-func (e *todoEventEnv) tree() directionTree {
-	e.t.Helper()
-	return e.s.directionTree(context.Background(), time.Now())
-}
-
-func taskIDs(d treeDirection) []string {
-	var out []string
-	for _, t := range d.Tasks {
-		out = append(out, t.ID)
-	}
-	return out
-}
 
 func sortedIDs(ids ...string) []string {
 	out := slices.Clone(ids)
@@ -479,18 +432,6 @@ func TestDirectionTreeRouteShape(t *testing.T) {
 	}
 }
 
-func (e *todoEventEnv) directionsEvents() int {
-	e.f.mu.Lock()
-	defer e.f.mu.Unlock()
-	n := 0
-	for _, ev := range e.f.events {
-		if ev == "directions" {
-			n++
-		}
-	}
-	return n
-}
-
 func TestDirectionTreeSharesChangedBuild(t *testing.T) {
 	for _, order := range []string{"notification first", "GET first"} {
 		t.Run(order, func(t *testing.T) {
@@ -734,19 +675,6 @@ func TestDirectionTreeCountsAddUpToTheOpenCount(t *testing.T) {
 	if sec := taskIDs(ds[len(ds)-1]); !slices.Contains(sec, ask) || !slices.Contains(sec, concern) {
 		t.Fatalf("the secretary's tasks: %v, want the ask to-do %s and the concern %s", sec, ask, concern)
 	}
-}
-
-// askTask is an open to-do as an expired question becomes one (ask_todo.go): its id starts with askTodoPrefix.
-func (e *todoEventEnv) askTask(title string) string {
-	e.t.Helper()
-	id := e.task(title, nil)
-	e.s.todos.mu.Lock()
-	t := e.s.todos.todos[id]
-	delete(e.s.todos.todos, id)
-	t.ID = askTodoPrefix + "q1"
-	e.s.todos.todos[t.ID] = t
-	e.s.todos.mu.Unlock()
-	return t.ID
 }
 
 // Inside a state the newest activity comes first; the same activity is ordered by id.

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -11,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/nwverse/persona/server/internal/db"
 )
 
 func reorganizeRequest(s *Service, role, body string) *httptest.ResponseRecorder {
@@ -461,8 +461,4 @@ func TestTodoReorganizeTodosV2LosslessRollback(t *testing.T) {
 	if len(gotChild.Agents) != 1 || gotChild.Agents[0].SessionID != "sess_live" || gotChild.Agents[0].ReleasedAt != nil {
 		t.Fatalf("child active agent mutated: %+v", gotChild.Agents)
 	}
-}
-
-func todoDoneEdit(done bool) db.TodoEdit {
-	return db.TodoEdit{Done: &done}
 }

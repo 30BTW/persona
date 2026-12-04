@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -10,20 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func sentTextsTo(f *fakeHub, sessionID string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, m := range f.sends {
-		if sid, _ := m["session_id"].(string); sid == sessionID {
-			if txt, _ := m["text"].(string); txt != "" {
-				out = append(out, txt)
-			}
-		}
-	}
-	return out
-}
 
 // When a supervisor's owner-only card expires while the user is away, the hub wakes that
 // supervisor once as soon as the user's app comes online, and never repeats for the same matter

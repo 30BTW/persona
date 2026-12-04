@@ -1,10 +1,10 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/conversationlog"
@@ -242,19 +242,6 @@ func TestLogicalHistoryPageForwardCatchUpAndFromSeqContract(t *testing.T) {
 			t.Fatalf("expected partial=false when stopping cleanly at truncated segment, got %+v", page)
 		}
 	})
-}
-
-type trackingLogicalStore struct {
-	*memLogicalStore
-	mu       sync.Mutex
-	observed []string
-}
-
-func (m *trackingLogicalStore) ObserveConversationSource(_ context.Context, _, _, history string) error {
-	m.mu.Lock()
-	m.observed = append(m.observed, history)
-	m.mu.Unlock()
-	return nil
 }
 
 func TestLogicalHistoryPagePartialFallbackGuardsSourceGeneration(t *testing.T) {

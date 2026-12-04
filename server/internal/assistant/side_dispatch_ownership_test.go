@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -10,70 +12,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type sideFeedStore struct {
-	memStore
-	fmu  sync.Mutex
-	feed []db.FeedRow
-}
-
-func (m *sideFeedStore) AppendFeed(_ context.Context, r db.FeedRow) error {
-	m.fmu.Lock()
-	defer m.fmu.Unlock()
-	m.feed = append(m.feed, r)
-	return nil
-}
-
-func (m *sideFeedStore) Feed(_ context.Context, conversation string, since time.Time, limit int) ([]db.FeedRow, error) {
-	m.fmu.Lock()
-	defer m.fmu.Unlock()
-	var out []db.FeedRow
-	for _, r := range m.feed {
-		if r.Conversation == conversation && (since.IsZero() || r.At.After(since)) {
-			out = append(out, r)
-		}
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[len(out)-limit:]
-	}
-	return out, nil
-}
-
-func (m *sideFeedStore) FeedItem(_ context.Context, id string) (*db.FeedRow, error) {
-	m.fmu.Lock()
-	defer m.fmu.Unlock()
-	for _, r := range m.feed {
-		if r.ID == id {
-			cp := r
-			return &cp, nil
-		}
-	}
-	return nil, nil
-}
-
-// sideDispatchEnv creates a service with main chat conv1 and a live, titled side conversation side1.
-func sideDispatchEnv(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	s, f := newQuietServiceOn(t, &sideFeedStore{})
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{PublicURL: "https://hub.example.com"}, nil
-	})
-	f.mu.Lock()
-	f.hello.Locale = "en"
-	f.known["side1"] = true
-	f.known["side2"] = true
-	f.mu.Unlock()
-	f.setSessions("server",
-		proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
-		proto.Session{SessionID: "side1", MachineID: "server", Assistant: true, Title: "Billing migration", Status: proto.StatusIdle},
-		proto.Session{SessionID: "side2", MachineID: "server", Assistant: true, Title: "Other project", Status: proto.StatusIdle},
-	)
-	return s, f
-}
 
 // TestSideConversationAgentStartOwnedAndSignalledThere verifies that an agent_start from a live side conversation
 // creates a task supervised by that side conversation and routes its signals back there, falling back to main only

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -15,28 +17,6 @@ import (
 
 // Subscription usage limits in the Agents business (docs/assistant/agent-work.md "Usage limits", #1710): the turn waits
 // for the reset; the CLI goes on by itself or the manager continues it; no push or receipt says it ended meanwhile.
-
-const limitText = "You've hit your session limit · resets 4:20pm (UTC)"
-
-// limitTurn is stopped on a subscription's usage limit, as the lists have it once decorated: its reset known, and
-// whether the CLI said it goes on by itself.
-func limitTurn(id string, reset time.Time, resumes bool) proto.Session {
-	c := apiErrorTurn(id, limitText)
-	c.TurnErrorKind, c.TurnErrorResetsAt, c.TurnErrorResumes = proto.TurnErrorUsageLimit, &reset, resumes
-	return c
-}
-
-func workEvents(s *Service, kind string) int {
-	s.work.mu.Lock()
-	defer s.work.mu.Unlock()
-	n := 0
-	for _, e := range s.work.testEvents {
-		if e.Kind == kind {
-			n++
-		}
-	}
-	return n
-}
 
 // With its reset known a usage limit is an external wait for it, its line saying when; without, the user's card. It
 // is never transient, whatever its words; a gateway's 429 with no subscription limit behind it is as before.

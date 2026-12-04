@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -13,12 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-func runJSON(t *testing.T, s *Service, self, name string, args map[string]any) (string, error) {
-	t.Helper()
-	raw, _ := json.Marshal(args)
-	return s.runTool(context.Background(), "server", self, name, raw)
-}
 
 // agent_interrupt stops a working agent's turn and sends the new instruction right after it; an agent not working
 // is not stopped (then still goes); assistant conversations are not its to stop.

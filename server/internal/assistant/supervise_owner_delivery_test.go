@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -14,112 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const investigationAnswer = "Both samples have the same checksum."
-
 var silentOwnerResultFinish = json.RawMessage(`{"visibility":"silent","summary":"Checked the samples."}`)
-
-func ownerDeliveryTask(t *testing.T, st Store) (*Service, *fakeHub, Todo, time.Time) {
-	t.Helper()
-	s, f := newQuietServiceTimed(t, st, heldSuperviseTimings())
-	todo := startOwnerDeliveryTask(t, s, PlanTask{Title: "Compare two samples", Prompt: "Check whether the samples match.", Cwd: "/code/app"})
-	f.mu.Lock()
-	f.judge = `{"verdict":"done","reason":"The read-only checks are complete."}`
-	f.mu.Unlock()
-	return s, f, todo, ownerDeliveryAgentTurn(t, s, f, todo.ID)
-}
-
-func startOwnerDeliveryTask(t *testing.T, s *Service, task PlanTask) Todo {
-	t.Helper()
-	ctx := t.Context()
-	task.Machine, task.Readonly, task.UserRequested = "box", true, true
-	raw, err := json.Marshal(map[string][]PlanTask{"tasks": {task}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.toolTaskPlan(ctx, "conv1", raw); err != nil {
-		t.Fatal(err)
-	}
-	plans, err := s.conversationPlans(ctx, "conv1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	index := slices.IndexFunc(plans, func(p *TaskPlan) bool { return len(p.Tasks) == 1 && p.Tasks[0].Title == task.Title })
-	if index < 0 {
-		t.Fatal("missing investigation plan")
-	}
-	plan := plans[index]
-	if plan.State == planOpen {
-		if _, err := s.startPlan(ctx, plan.ID, nil, false); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var todo Todo
-	waitFor(t, "task Agent", func() bool {
-		s.todos.mu.RLock()
-		defer s.todos.mu.RUnlock()
-		for _, td := range s.todos.todos {
-			if td.PlanID == plan.ID && len(td.Agents) == 1 {
-				todo = copyTodoLocked(td)
-				return true
-			}
-		}
-		return false
-	})
-	return todo
-}
-
-func ownerDeliveryAgentTurn(t *testing.T, s *Service, f *fakeHub, id string) time.Time {
-	t.Helper()
-	agent := todoNow(s, id).Agents[0]
-	ctx := t.Context()
-	setStatus := func(status, state, text string) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		rows := slices.DeleteFunc(f.sessions[agent.MachineID], func(row proto.Session) bool { return row.SessionID == agent.SessionID })
-		f.sessions[agent.MachineID] = append(rows, proto.Session{
-			MachineID: agent.MachineID, SessionID: agent.SessionID, Cwd: agent.Cwd, Agent: "claude",
-			Status: status, State: state, LastText: text, UpdatedAt: time.Now(),
-		})
-	}
-	setStatus(proto.StatusWorking, proto.StateWorking, "")
-	s.taskWorking(ctx, agent.MachineID, agent.SessionID, startRow{})
-	now := time.Now().UTC()
-	items := ownerDeliveryReply(ownerDeliveryInput(now, false), now)
-	items[2].ID = now.Format(time.RFC3339Nano)
-	ownerDeliveryHistory(f, agent.SessionID, items...)
-	setStatus(proto.StatusDone, proto.StateUnread, investigationAnswer)
-	s.taskTurnEnded(ctx, agent.MachineID, agent.SessionID)
-	waitFor(t, "supervisor review", func() bool { return todoNow(s, id).Supervision.State == reviewPending })
-	turn, ok := s.turnOf(t.Context(), id)
-	if !ok || turn.Key != items[2].ID {
-		t.Fatalf("missing Agent turn: %+v", turn)
-	}
-	return items[2].TS
-}
-
-func ownerDeliveryHistory(f *fakeHub, conversation string, items ...proto.Item) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.sentItems == nil {
-		f.sentItems = make(map[string][]proto.Item)
-	}
-	f.sentItems[conversation] = items
-}
-
-func ownerDeliveryInput(at time.Time, supervision bool) proto.Item {
-	in := proto.Item{ID: "input", Seq: 1, TS: at, Role: "user", Kind: proto.KindText, Text: "What did you find?"}
-	if supervision {
-		in.Source = &proto.MessageSource{Kind: proto.SourceSupervision}
-	}
-	return in
-}
-
-func ownerDeliveryReply(input proto.Item, at time.Time, middle ...proto.Item) []proto.Item {
-	items := append([]proto.Item{input}, middle...)
-	return append(items,
-		proto.Item{ID: "result", Seq: 4, TS: at, Role: "assistant", Kind: proto.KindText, Text: investigationAnswer},
-		proto.Item{ID: "end", Seq: 5, TS: at.Add(time.Nanosecond), Kind: "turn_duration"})
-}
 
 func ownerDeliveryFinish(at time.Time, visibility string) []proto.Item {
 	return []proto.Item{

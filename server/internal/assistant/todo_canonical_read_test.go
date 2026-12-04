@@ -1,12 +1,12 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"reflect"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,47 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type todoReadScopeStore struct {
-	*repositorystore.Store
-	mu       sync.Mutex
-	full     int
-	displays [][]string
-	blockers [][]string
-}
-
-func (s *todoReadScopeStore) ListTodos(ctx context.Context) ([]db.TodoRow, error) {
-	s.mu.Lock()
-	s.full++
-	s.mu.Unlock()
-	return s.Store.ListTodos(ctx)
-}
-
-func (s *todoReadScopeStore) ListTodoStates(ctx context.Context, ids []string) (map[string]db.TodoStateRow, error) {
-	s.mu.Lock()
-	s.displays = append(s.displays, slices.Clone(ids))
-	s.mu.Unlock()
-	return s.Store.ListTodoStates(ctx, ids)
-}
-
-func (s *todoReadScopeStore) ListTodoReadinessBlockers(ctx context.Context, ids []string) ([]db.TodoBlockerRow, error) {
-	s.mu.Lock()
-	s.blockers = append(s.blockers, slices.Clone(ids))
-	s.mu.Unlock()
-	return s.Store.ListTodoReadinessBlockers(ctx, ids)
-}
-
-func storeTodoViewState(t *testing.T, st *db.DB, id string, next db.TodoStateRecord) {
-	t.Helper()
-	prior, err := st.ReadTodoState(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	next.ReopenEpoch, next.RunEpoch, next.RepoRevision = prior.State.ReopenEpoch, prior.State.RunEpoch, prior.State.RepoRevision
-	if err := st.WriteTodoState(t.Context(), prior, next, db.TodoStateProjection{Todo: prior.Legacy}); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestTodoCanonicalDetailReadsOnlyNeighborhoodPostgres(t *testing.T) {
 	st := &todoReadScopeStore{Store: repositorystore.New(todoTestDB(t))}

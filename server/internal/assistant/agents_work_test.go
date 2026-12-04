@@ -1,13 +1,13 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http/httptest"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,108 +21,6 @@ import (
 // The Agents business (agents_*.go, docs/assistant/agent-work.md): the triage of a stopped turn, what the manager does about
 // it, its cards and their answers, the switches. The hub's machine "box" is the fake's; what the hub shows of it is
 // the hub's tests' (hub/agents_link_test.go).
-
-// workStarted is workStartedObserved for a turn that just began.
-func (s *Service) workStarted(ctx context.Context, machine, sid string, now time.Time) {
-	s.workStartedObserved(ctx, machine, sid, now, true)
-}
-
-// The unit tests read the snapshot right after a change.
-func init() { workPublishDelay = 0 }
-
-func workService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	s := newTestService(t, f)
-	s.work.switches = &TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true}
-	return s, f
-}
-
-var turnEnd = time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
-
-// stopped is a session as the hub lists it once its turn ended unseen.
-func stopped(id, last string) proto.Session {
-	return proto.Session{SessionID: id, Title: "修登录", Cwd: "/code/app", Status: proto.StatusDone, State: proto.StateUnread,
-		UpdatedAt: turnEnd, LastText: last}
-}
-
-// apiErrorTurn is stopped with the model API error its turn ended in (the hub's turn_error).
-func apiErrorTurn(id, errText string) proto.Session {
-	c := stopped(id, errText)
-	c.TurnError = errText
-	return c
-}
-
-func entryOf(t *testing.T, s *Service, sid string) db.SessionWork {
-	t.Helper()
-	e, ok := s.workEntry([2]string{"box", sid})
-	if !ok {
-		t.Fatalf("no work entry for %s", sid)
-	}
-	return e
-}
-
-// triage triages sid's turn on box as the hub lists it now.
-func triage(t *testing.T, s *Service, sid string) {
-	t.Helper()
-	ctx := context.Background()
-	v := s.newWorkView(ctx)
-	c, ok := v.session("box", sid)
-	if !ok {
-		t.Fatalf("no session %s", sid)
-	}
-	s.triageTurn(ctx, v, "box", c)
-}
-
-// sentToAgents are the session.send the manager made, as "session: text".
-func (f *fakeHub) sentToAgents() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, p := range f.agentSent {
-		out = append(out, p["session_id"].(string)+": "+p["text"].(string))
-	}
-	return out
-}
-
-// answerCard is the user's answer to card id (manager.action).
-func answerCard(t *testing.T, s *Service, id string, r proto.Resolution) {
-	t.Helper()
-	raw, _ := json.Marshal(r)
-	if _, err := s.Action(context.Background(), Action{Op: "answer", InteractionID: id, Answer: raw}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// serveAs is an app's request as the hub relays it, from a device with role ("" a full one).
-func serveAs(s *Service, role, method, path, body string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	if role != "" {
-		r.Header.Set(RoleHeader, role)
-	}
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, r)
-	return w
-}
-
-func serve(s *Service, method, path, body string) *httptest.ResponseRecorder {
-	return serveAs(s, "", method, path, body)
-}
-
-func reportOf(t *testing.T, s *Service, sid string) (proto.WorkState, bool) {
-	t.Helper()
-	r := s.workReport(context.Background())
-	if r == nil {
-		t.Fatal("no report")
-	}
-	for _, w := range r.Sessions {
-		if w.SessionID == sid {
-			return w.Work, true
-		}
-	}
-	return proto.WorkState{}, false
-}
 
 func TestTransientErrors(t *testing.T) {
 	for text, want := range map[string]bool{
@@ -715,55 +613,6 @@ func TestGoldenAgentTriage(t *testing.T) {
 	golden(t, "agent_triage_input.task_approved", prompts.RenderAgentTriageInput(prompts.AgentTriageInput{Now: "2026-01-02 09:00 Fri",
 		Agent: "修登录", Machine: "示例电脑", Reply: "质检还在跑", ApprovedWait: "发布质检跑完", ApprovedThen: "推进后续发布", ApprovedByTask: true}))
 	golden(t, "agent_answer", renderAnswer([]agentAnswerItem{{"用哪个方案？", "用 D4"}, {"要不要推到 beta？", "先不推"}}, ""))
-}
-
-// workMemStore is a store with session_work and its events in memory, as Postgres keeps them.
-type workMemStore struct {
-	memStore
-	wmu    sync.Mutex
-	rows   map[[2]string]db.SessionWork
-	events []db.WorkEvent
-	// eventLag makes each event insert take this long, as a database round trip does (the service writes them
-	// in the background, #4179).
-	eventLag time.Duration
-}
-
-func (m *workMemStore) PutSessionWork(_ context.Context, w db.SessionWork) error {
-	m.wmu.Lock()
-	defer m.wmu.Unlock()
-	if m.rows == nil {
-		m.rows = map[[2]string]db.SessionWork{}
-	}
-	m.rows[[2]string{w.MachineID, w.SessionID}] = w
-	return nil
-}
-
-func (m *workMemStore) SessionWorks(_ context.Context, since time.Time) ([]db.SessionWork, error) {
-	m.wmu.Lock()
-	defer m.wmu.Unlock()
-	var out []db.SessionWork
-	for _, w := range m.rows {
-		if w.TurnAt.After(since) || w.WakeAt != nil && (w.Work.CI != nil || w.Work.On == proto.WaitTransient) || !w.Work.RetiredAt.IsZero() && w.UpdatedAt.After(since) {
-			out = append(out, w)
-		}
-	}
-	return out, nil
-}
-
-func (m *workMemStore) PruneSessionWork(context.Context, time.Time) error { return nil }
-
-func (m *workMemStore) AddWorkEvent(_ context.Context, e db.WorkEvent) error {
-	time.Sleep(m.eventLag)
-	m.wmu.Lock()
-	defer m.wmu.Unlock()
-	m.events = append(m.events, e)
-	return nil
-}
-
-func (m *workMemStore) WorkEvents(context.Context, time.Time) ([]db.WorkEvent, error) {
-	m.wmu.Lock()
-	defer m.wmu.Unlock()
-	return append([]db.WorkEvent(nil), m.events...), nil
 }
 
 // The manager restarts: what it found and the cards it had out come back from the database (a card whose machine is

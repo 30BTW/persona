@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -7,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -20,16 +21,6 @@ func launcherRetryDBHub(t *testing.T) (*Service, *fakeHub) {
 	t.Helper()
 	_, f := launcherRetryHub(t)
 	return newServiceOn(t, f, todoTestDB(t)), f
-}
-
-// retryMoves reports whether conversation's feed records a move of todo's start from launcher from to launcher to.
-func retryMoves(s *Service, conversation, todo, from, to string) bool {
-	items, _, _ := s.feed(context.Background(), conversation, time.Time{})
-	return slices.ContainsFunc(items, func(it FeedItem) bool {
-		var b startRemedyBody
-		_ = json.Unmarshal(it.Body, &b)
-		return it.Kind == feedStartRemedy && it.Ref == todo && b.LauncherFrom == from && b.LauncherTo == to
-	})
 }
 
 // A task whose tier or start-defaults policy chose launcher work names no launcher itself. "Use claude instead"

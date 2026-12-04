@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -10,101 +12,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
-	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type externalRoutingFixture struct {
-	*Service
-	store *repositorystore.Store
-	hub   *fakeHub
-}
-
-func newExternalRoutingFixture(t *testing.T) externalRoutingFixture {
-	t.Helper()
-	s, store := externalSourceHTTPFixture(t)
-	h := s.hub.(*fakeHub).withMachine()
-	h.inbox = newFakeInbox()
-	h.inbox.svc = s
-	return externalRoutingFixture{Service: s, store: store, hub: h}
-}
-
-func (f externalRoutingFixture) todo(t *testing.T, id, agent string) externalTarget {
-	t.Helper()
-	if _, err := f.createTaskTodoAs(t.Context(), id, "Work "+id, "A compact scope", "", "", "", "", "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if agent != "" {
-		f.hub.mu.Lock()
-		f.hub.sessions["server"] = append(f.hub.sessions["server"], proto.Session{SessionID: agent, Status: proto.StatusWorking})
-		f.hub.mu.Unlock()
-		if err := f.linkTodoAgent(t.Context(), id, "server", agent, agent, "", "claude"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return externalTarget{ID: w.ExternalTargetID(id), Kind: "todo"}
-}
-
-func (f externalRoutingFixture) bind(t *testing.T, ref w.ExternalRef, target externalTarget, policy w.ExternalPolicy) {
-	t.Helper()
-	if _, err := f.store.CreateExternalBinding(t.Context(), w.ExternalBindingInput{ExternalRef: ref,
-		TargetID: target.ID, TargetKind: target.Kind, Policy: policy}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (f externalRoutingFixture) policy(t *testing.T, ref w.ExternalRef, policy w.ExternalPolicy) {
-	t.Helper()
-	if err := f.store.PutExternalSourcePolicy(t.Context(), w.ExternalScopedPolicy{ExternalRef: ref, Policy: policy}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (f externalRoutingFixture) collect(t *testing.T, sources ...w.InboxSource) time.Time {
-	t.Helper()
-	if err := f.InboxCollected(t.Context(), w.InboxRound{Sources: sources}); err != nil {
-		t.Fatal(err)
-	}
-	return time.Now()
-}
-
-func (f externalRoutingFixture) sweep(t *testing.T, at time.Time) {
-	t.Helper()
-	if err := f.sweepExternalInbox(t.Context(), at); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (f externalRoutingFixture) feed(t *testing.T, target externalTarget) []db.FeedRow {
-	t.Helper()
-	rows, err := f.store.FeedByRef(t.Context(), string(target.ID), []string{feedRouted}, 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rows
-}
-
-func (f externalRoutingFixture) routingTodos(t *testing.T) []db.TodoRow {
-	t.Helper()
-	rows, err := f.store.ListTodos(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rows
-}
-
-func (f externalRoutingFixture) sent() []string {
-	f.hub.mu.Lock()
-	defer f.hub.mu.Unlock()
-	var sent []string
-	for _, args := range f.hub.agentSent {
-		sent = append(sent, args["session_id"].(string))
-	}
-	return sent
-}
 
 func externalPushRef() w.ExternalRef {
 	return w.ExternalRef{Provider: "push", Container: externalNode("source", "push")}
@@ -113,10 +25,6 @@ func externalPushRef() w.ExternalRef {
 func externalPush(thread, cursor, summary string) connector.InboxThing {
 	return connector.InboxThing{Thread: thread, Last: cursor, Title: "Update " + thread,
 		Preview: summary, Sender: "Reviewer", At: time.Now(), Context: "Private historical context that is outside the summary"}
-}
-
-func externalRealtime() w.ExternalPolicy {
-	return w.ExternalPolicy{Mode: new(w.ExternalForwardMode("realtime")), ActionRole: new(w.ExternalActionRole("owner"))}
 }
 
 func TestExternalInboxLegacyForwardCutoverAndRollback(t *testing.T) {

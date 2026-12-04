@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -203,19 +205,5 @@ func TestOrcaStartTabNamedLater(t *testing.T) {
 	params := f.sends[0]["rename"].(map[string]any)
 	if params["tab_id"] != "tab1" || params["expected_tab_name"] != "inspect-the-failure" || params["tab_name"] != "async-login" {
 		t.Fatalf("guarded rename of the Orca tab = %v", params)
-	}
-}
-
-func waitAgentTabNaming(t *testing.T, s *Service) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		s.agentNames.runs.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("background tab naming did not finish")
 	}
 }
