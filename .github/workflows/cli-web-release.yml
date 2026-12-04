@@ -90,15 +90,21 @@ jobs:
           NODE_OPTIONS: '--max-old-space-size=4096'
         run: scripts/release/publish.sh
 
-      - name: Bind the verified downloads to a release-evidence directory
+      - name: Bind the verified downloads and evidence under release/
         run: |
           set -euo pipefail
-          mkdir -p release/downloads release-evidence
+          # Everything the downstream Windows job downloads lives under one release/
+          # root, matching the coupled release-pr cli-web artifact layout: upload-artifact
+          # then stores paths relative to release/, and downloading into path: release
+          # restores release/downloads/... exactly. A sibling release-evidence/ directory
+          # would change the common upload root to the workspace and nest the files one
+          # level too deep for the Windows job's relative paths.
+          mkdir -p release/downloads release/evidence
           for path in build-publish/bin/*.gz build-publish/bin/VERSION build-publish/bin/SHA256SUMS build-publish/bin/latest.json build-publish/install.sh; do
             test -f "$path"
             cp "$path" "release/downloads/${path##*/}"
           done
-          cp build-publish/bin/latest.json release-evidence/cli-web-latest.json
+          cp build-publish/bin/latest.json release/evidence/cli-web-latest.json
           python3 - <<'PY'
           import json, os
           from pathlib import Path
@@ -112,7 +118,7 @@ jobs:
               'manifest': 'latest.json',
               'archives': sorted(p.name for p in Path('release/downloads').glob('*.gz')),
           }
-          Path('release-evidence/cli-web-release.json').write_text(json.dumps(evidence, indent=2) + '\n')
+          Path('release/evidence/cli-web-release.json').write_text(json.dumps(evidence, indent=2) + '\n')
           print(json.dumps(evidence, indent=2)[:2000])
           assert evidence['version'] == os.environ['RELEASE_VERSION']
           # The manifest lists every built node/connector archive; require the core
@@ -130,9 +136,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cli-web-release-${{ inputs.version }}-${{ github.run_id }}
-          path: |
-            release/downloads/
-            release-evidence/
+          path: release/
           if-no-files-found: error
           retention-days: 30
 
