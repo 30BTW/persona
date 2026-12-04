@@ -416,12 +416,16 @@ test('Wave 29B UI components wire splitter, hover approvals, keyboard HUD, palet
   assert.doesNotMatch(batchBar, /#[0-9A-Fa-f]{6,8}\b/);
 
   const index = readEts('pages/Index.ets');
-  assert.match(index, /ShortcutCheatSheetHud\(/);
+  const overlayHost = readEts('components/ShellOverlayHost.ets');
+  const hoverDeck = readEts('components/ShellHoverDeck.ets');
+  assert.match(index, /ShellOverlayHost\(/);
+  assert.match(index, /ShellHoverDeck\(/);
+  assert.match(overlayHost, /ShortcutCheatSheetHud\(/);
   assert.match(index, /WORKSTATION_LAYOUT_STORAGE_KEY/);
   assert.match(index, /id\('workstation\.code\.detached_pane'\)/);
-  assert.match(index, /id\('fold\.hover\.approval\.approve'\)/);
-  assert.match(index, /id\('fold\.hover\.approval\.deny'\)/);
-  assert.match(index, /id\('fold\.hover\.approval\.jump'\)/);
+  assert.match(hoverDeck, /id\('fold\.hover\.approval\.approve'\)/);
+  assert.match(hoverDeck, /id\('fold\.hover\.approval\.deny'\)/);
+  assert.match(hoverDeck, /id\('fold\.hover\.approval\.jump'\)/);
   assert.match(index, /resolveGlobalShortcut\(/);
   assert.match(index, /KEYCODE_F6/);
   assert.match(index, /KEYCODE_SLASH/);
@@ -567,13 +571,14 @@ test('Wave 29B review regressions B1-B7 & P1-P8: text focus guard, hover safety,
   assert.match(conv, /split\.rejectedCount \+ payload\.rejectedCount/);
   assert.match(conv, /droppedChipsTargetKey/);
 
-  // B2: hoverTabletopDeck ownerApprovalPhrase / secret guard + unified target + TOCTOU re-verify
-  assert.match(index, /interactionOwnerApprovalPhrase\(dec\)/);
-  assert.match(index, /interactionIsSecretHandoff\(dec\)/);
-  assert.match(index, /interactionIsSecretRun\(dec\)/);
-  assert.match(index, /private resolveHoverPendingTarget\(\): HoverPendingTarget \| undefined/);
-  assert.match(index, /confirmHoverQuickApproval\(approve: boolean, snapshot: HoverPendingTarget\)/);
-  assert.match(index, /live\.raw !== expected\.raw/);
+  // B2: ShellHoverDeck ownerApprovalPhrase / secret guard + unified target + TOCTOU re-verify
+  const hoverDeckSrc = readEts('components/ShellHoverDeck.ets');
+  assert.match(hoverDeckSrc, /interactionOwnerApprovalPhrase\(dec\)/);
+  assert.match(hoverDeckSrc, /interactionIsSecretHandoff\(dec\)/);
+  assert.match(hoverDeckSrc, /interactionIsSecretRun\(dec\)/);
+  assert.match(hoverDeckSrc, /private resolveHoverPendingTarget\(\): HoverPendingTarget \| undefined/);
+  assert.match(hoverDeckSrc, /confirmHoverQuickApproval\(approve: boolean, snapshot: HoverPendingTarget\)/);
+  assert.match(hoverDeckSrc, /live\.raw !== expected\.raw/);
 
   // B3: detachedWideCodePane wires onWorkspaceReady + SessionTools monitors initialTab
   assert.match(index, /this\.detachedCodeWorkspace\?\.selectTab\(tab\)/);
@@ -639,6 +644,8 @@ test('Wave 29B review regressions B1-B7 & P1-P8: text focus guard, hover safety,
   const ourStrings = JSON.parse(readFileSync(new URL('base/element/workstation_keyboard_batch.json', resRoot), 'utf8')).string;
   const allSources = [
     readEts('pages/Index.ets'),
+    readEts('components/ShellHoverDeck.ets'),
+    readEts('components/ShellOverlayHost.ets'),
     readEts('components/FoldInspectorPanel.ets'),
     readEts('components/QuickCommandSheet.ets'),
     readEts('components/ShortcutCheatSheetHud.ets'),

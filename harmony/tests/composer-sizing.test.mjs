@@ -423,7 +423,7 @@ test('compact slab resting composer sizing calibrates ergonomics across 0.85x to
 
 test('talk mode on a resting composer avoids mutual recursion between trailingActionWidth and expandedComposer', () => {
   const v = fixture();
-  v.talkMode = true;
+  v.voiceHost = { talkMode: true };
   v.modeMenuOpen = false;
   assert.equal(v.expandedComposer(), false);
   assert.equal(v.trailingActionWidth(v.composerActionSize()), 0);

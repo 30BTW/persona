@@ -360,6 +360,8 @@ test('UrgentCallSettingsPage, TriageExampleCard, SettingsPage, SettingsDirectory
   }
   assert.match(settingsPage, /if \(Object\.keys\(this\.management\.data\)\.length === 0 \|\| this\.management\.triageUnsupported\) return;/);
   assert.match(settingsPage, /else if \(Object\.keys\(this\.management\.data\)\.length > 0\)/);
+  const routeState = readFileSync(new URL('../entry/src/main/ets/core/ShellRouteState.ts', import.meta.url), 'utf8');
   assert.match(settingsPage, /else if \(this\.page === 'urgent_calls'\) UrgentCallSettingsPage/);
-  assert.match(index, /urgent_calls/);
+  assert.match(index, /resolveSettingsLabelKey\(/);
+  assert.match(routeState, /urgent_calls/);
 });

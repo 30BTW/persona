@@ -787,7 +787,9 @@ test('4-locale parity & zero collisions for phonetools_vision_nlp.json and ArkUI
   assert.match(todoPage, /todos\.nlp\.apply/);
 
   const indexEts = readEts('pages/Index.ets');
-  assert.match(indexEts, /ClipboardOfferBanner/);
+  const overlayHostEts = readEts('components/ShellOverlayHost.ets');
+  assert.match(indexEts, /ShellOverlayHost\(/);
+  assert.match(overlayHostEts, /ClipboardOfferBanner/);
   assert.match(indexEts, /DocumentScanner/);
   assert.match(indexEts, /Column\(\)\.width\(0\)\.height\(0\)\.bindSheet\(\$\$this\.docScanSheetOpen/);
   const hasChainedBindSheet = (src) => {

@@ -605,21 +605,25 @@ test('Wave 28B obeys HarmonyOS SDK rules, ArkUI guardrails, multi-locale unlock,
     assert.doesNotMatch(src, /\/\^zh\(\?:-hans\|-cn\|-sg\|\$\)\/i/, `${rel} must not hard-lock dictation to zh`);
   }
 
-  // ComposerFieldHoldCatcher wired in ComposerTalkCapsule & Conversation
+  // ComposerFieldHoldCatcher wired in ComposerTalkCapsule & ConversationVoiceHost (hosted by Conversation)
   assert.match(readEts('components/ComposerTalkCapsule.ets'), /export class ComposerFieldHoldCatcher/);
   const convSrc = readEts('components/Conversation.ets');
-  assert.match(convSrc, /ComposerFieldHoldCatcher/);
-  assert.match(convSrc, /VoiceBar\(/);
-  assert.match(convSrc, /id\('chat\.voice\.start'\)/);
+  const voiceHostSrc = readEts('components/ConversationVoiceHost.ets');
+  assert.match(convSrc, /ConversationVoiceHost\(/);
+  assert.match(voiceHostSrc, /ComposerFieldHoldCatcher/);
+  assert.match(voiceHostSrc, /VoiceBar\(/);
+  assert.match(voiceHostSrc, /id\('chat\.voice\.start'\)/);
 
   // DevicePage never unconditionally kills voice on hide/disappear/page switch
   const devicePageSrc = readEts('components/DevicePage.ets');
   assert.doesNotMatch(devicePageSrc, /this\.device\.hide\(\)/);
 
-  // Index mounts CallReturnPill, UrgentCallScreen, and WeeklyReviewCallSheet cleanly
+  // Index mounts ShellOverlayHost (CallReturnPill + UrgentCallScreen) and WeeklyReviewCallSheet cleanly
   const indexSrc = readEts('pages/Index.ets');
-  assert.match(indexSrc, /CallReturnPill\(/);
-  assert.match(indexSrc, /UrgentCallScreen\(\)/);
+  const overlayHostSrc = readEts('components/ShellOverlayHost.ets');
+  assert.match(indexSrc, /ShellOverlayHost\(/);
+  assert.match(overlayHostSrc, /CallReturnPill\(/);
+  assert.match(overlayHostSrc, /UrgentCallScreen\(\)/);
   assert.match(indexSrc, /WeeklyReviewCallSheet\(/);
 
   // Zero hardcoded hex colors, zero chained .bindSheet, zero .bindMenu({ builder }), zero `any`/`unknown`

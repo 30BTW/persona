@@ -23,7 +23,7 @@ registerHooks({
     }
     if (context.parentURL?.endsWith('/ClientModel.ets')) {
       if ([
-        './Wire', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
+        './Wire', './ClientBootstrap', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
         './HubRepository', './MutationStore', './Compatibility', './InteractionDecision',
         '../core/ClientLocale', '../core/Domain', '../core/AgentEvents', '../core/ConversationPlan',
         '../core/ScopePolicy', '../core/StorageOwnership', '../core/MessageContent',

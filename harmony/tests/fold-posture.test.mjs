@@ -470,13 +470,15 @@ test('Ctrl/Meta+0 opens XiaoYi, and Hover Tabletop + Workbench quick controls st
   assert.equal(resolveFoldShortcut('0', false, true), 'none');
 
   const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const hoverDeck = readFileSync(new URL('../entry/src/main/ets/components/ShellHoverDeck.ets', import.meta.url), 'utf8');
   const inspector = readFileSync(new URL('../entry/src/main/ets/components/FoldInspectorPanel.ets', import.meta.url), 'utf8');
 
   assert.match(index, /KEYCODE_0/);
   assert.match(index, /open_xiaoyi/);
   assert.match(index, /resolveHoverSplitGeometry\(/);
   assert.match(index, /id\('fold\.hover\.crease'\)/);
-  assert.match(index, /id\('fold\.hover\.deck'\)/);
+  assert.match(index, /ShellHoverDeck\(/);
+  assert.match(hoverDeck, /id\('fold\.hover\.deck'\)/);
   assert.match(index, /id\('fold\.hover\.tabletop'\)/);
   assert.match(index, /onInterruptSession:/);
   assert.match(index, /onOpenXiaoYi:/);

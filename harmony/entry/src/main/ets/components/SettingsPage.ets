@@ -4055,6 +4055,14 @@ export struct SettingsPage {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary).width('100%')
             }
+            Text(this.model.bootstrapDiagnosticsSummary())
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontFeature(Tokens.tabularNumerals)
+              .fontColor(Colors.secondary)
+              .width('100%')
+              .id('settings.diagnostics.bootstrap')
           }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: 12, bottom: 12 }).alignItems(HorizontalAlign.Start)
         }
         .width('100%')

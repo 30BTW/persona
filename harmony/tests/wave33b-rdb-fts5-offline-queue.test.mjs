@@ -90,7 +90,7 @@ registerHooks({
     if (specifier === '../platform/SessionSnapshotWorker') return { url: 'w33b-stub:snapshot-worker', shortCircuit: true };
     if (context.parentURL?.endsWith('/ClientModel.ets')) {
       const realTargets = [
-        './Wire', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
+        './Wire', './ClientBootstrap', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
         './HubRepository', './MutationStore', './Compatibility', './InteractionDecision',
         './AgentAttention', './SessionArchive', './SessionRelations',
         '../platform/IndexedArchiveStore', '../platform/HubTransport', '../platform/LocalStore'

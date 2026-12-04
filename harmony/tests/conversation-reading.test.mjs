@@ -754,9 +754,11 @@ test('dragging within a single tall last log row holds incoming updates until re
 });
 
 test('talkMode unmounts trailing dictation control and releases full composer width', () => {
+  const voiceHostSource = readFileSync(new URL('../entry/src/main/ets/components/ConversationVoiceHost.ets', import.meta.url), 'utf8');
   assert.match(source, /restingComposerSize\(this\.environment\.fontScale,\s*this\.environment\.isCompactSlab\)/);
-  assert.match(source, /if\s*\(!this\.talkMode\s*\|\|\s*this\.expandedComposer\(\)\s*\|\|\s*!this\.composerAvailable\(\)\)\s*\{\s*PhoneDictationControl\(/);
-  assert.match(source, /const micWidth = this\.talkMode && !explicitlyExpanded && this\.composerAvailable\(\) \? 0 : size;/);
+  assert.match(source, /if\s*\(!this\.voiceHost\.talkMode\s*\|\|\s*this\.expandedComposer\(\)\s*\|\|\s*!this\.composerAvailable\(\)\)\s*\{\s*ConversationDictationButton\(/);
+  assert.match(voiceHostSource, /PhoneDictationControl\(/);
+  assert.match(source, /const micWidth = this\.voiceHost\?\.talkMode && !explicitlyExpanded && this\.composerAvailable\(\) \? 0 : size;/);
   assert.match(source, /if\s*\(!this\.expandedComposer\(\)\s*&&\s*trailing\s*<=\s*0\)\s*return\s*0;/);
   assert.match(source, /constraintSize\(\{\s*minHeight:\s*Tokens\.controlCompact\s*\}\)/);
 });

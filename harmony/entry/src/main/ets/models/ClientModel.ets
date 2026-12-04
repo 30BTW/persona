@@ -1,4 +1,11 @@
 import { turnChangesFromWork } from '../core/WorkPresentation';
+import {
+  emptyColdStartMetrics,
+  executeColdStartStages,
+  finalizeColdStartMetrics,
+  formatColdStartMetricsSummary
+} from './ClientBootstrap';
+import type { ColdStartMetrics } from './ClientBootstrap';
 import type { BotmuxAttachmentMeta, BotmuxMessage } from '../core/BotmuxPresentation';
 import type { BackgroundRound } from '../core/BackgroundActivity';
 import { activityFeedRound, splitBackgroundRounds } from '../core/BackgroundActivity';
@@ -376,6 +383,10 @@ export class ClientModel {
     root.publishDirectory();
   }
   @Trace ready: boolean = false;
+  @Trace bootstrapMetrics: ColdStartMetrics = emptyColdStartMetrics();
+  bootstrapDiagnosticsSummary(): string {
+    return formatColdStartMetricsSummary(this.bootstrapMetrics);
+  }
   @Trace projectsRequested: boolean = false;
   @Trace pairingLink: string = '';
   @Trace notificationTarget: string = '';
@@ -1613,29 +1624,36 @@ export class ClientModel {
   }
 
   async initialize(context: common.UIAbilityContext): Promise<void> {
+    const bootStart = Date.now();
     this.context = context;
     dictationPreference.load(context);
     this.ssh.initialize(context);
     this.vault = new CredentialVault(context);
-    await this.local.open(context);
-    await this.archiveStore.open(context).catch(() => {});
-    if (!this.detached) {
-      nativeLiveView.initialize(context, new LocalLiveViewPrefsStorage(this.local)).catch(() => {});
-    }
-    const storedCardHeight = await this.local.get('ui.questionCardHeight');
-    const share = Number(storedCardHeight);
-    if (storedCardHeight && Number.isFinite(share)) this.questionCardHeightShare = Math.max(0,Math.min(1,share));
-    const preferences = Wire.parse(await this.local.get('preferences'));
+    const phase = await executeColdStartStages({
+      openStore: (): Promise<void> => this.local.open(context),
+      readQuestionCardHeight: (): Promise<string> => this.local.get('ui.questionCardHeight'),
+      readPreferences: (): Promise<string> => this.local.get('preferences'),
+      initializeNotifications: (): Promise<void> => nativeNotifications.initialize(context),
+      readProfiles: (): Promise<string> => this.local.get('profiles'),
+      restoreCleanup: (): Promise<void> => this.restoreCleanup(),
+      openArchiveStore: (): Promise<void> => this.archiveStore.open(context).catch(() => {}),
+      warmBackgroundCaches: (): void => {
+        if (!this.detached) {
+          nativeLiveView.initialize(context, new LocalLiveViewPrefsStorage(this.local)).catch(() => {});
+          replyTranslationStore.loadLocalPrefs(this.local).catch(() => {});
+        }
+      }
+    });
+    const share = Number(phase.questionCardHeight);
+    if (phase.questionCardHeight && Number.isFinite(share)) this.questionCardHeightShare = Math.max(0, Math.min(1, share));
+    const preferences = Wire.parse(phase.preferencesRaw);
     this.appearance = Wire.number(preferences, 'appearance');
     const savedStyle = Wire.text(preferences, 'style', 'system');
     this.style = storedPhoneInterfaceStyle(savedStyle);
     this.alerts = Wire.bool(preferences, 'alerts', true); this.language = Wire.text(preferences, 'language', 'default');
     if (!['default', 'en-US', 'zh-CN', 'ja-JP'].includes(this.language)) this.language = 'default';
     i18n.System.setAppPreferredLanguage(this.language); initializeClientLanguage(this.language);
-    if (!this.detached) replyTranslationStore.loadLocalPrefs(this.local).catch(() => {});
-    await nativeNotifications.initialize(context);
-    const saved = Wire.parse(await this.local.get('profiles'));
-    await this.restoreCleanup();
+    const saved = Wire.parse(phase.profilesRaw);
     this.profiles = Wire.rows(saved, 'profiles').map((item: Record<string, Object>) => {
       const profile = new HubProfile(Wire.text(item, 'id'), Wire.text(item, 'name'), Wire.text(item, 'baseUrl'));
       const label = Wire.text(item, 'label');
@@ -1644,10 +1662,32 @@ export class ClientModel {
       return profile;
     });
     this.ready = true;
-    await this.retryCleanup();
-    const active = Wire.text(saved, 'active');
-    const profile = this.profiles.find((item: HubProfile) => item.id === active) || this.profiles.find((item: HubProfile) => !this.cleanupProfiles.has(item.id));
-    if (profile) { if (this.foreground) await this.selectProfile(profile); else this.profile = profile; }
+    this.bootstrapMetrics = finalizeColdStartMetrics(
+      phase.openMs,
+      phase.parallelStageMs,
+      0,
+      Math.max(0, Date.now() - bootStart),
+      phase.failedTasks
+    );
+    const profileSelectStart = Date.now();
+    try {
+      await this.retryCleanup();
+      const active = Wire.text(saved, 'active');
+      const profile = this.profiles.find((item: HubProfile) => item.id === active) || this.profiles.find((item: HubProfile) => !this.cleanupProfiles.has(item.id));
+      if (profile) { if (this.foreground) await this.selectProfile(profile); else this.profile = profile; }
+    } finally {
+      const profileSelectMs = Math.max(0, Date.now() - profileSelectStart);
+      const totalMs = Math.max(0, Date.now() - bootStart);
+      this.bootstrapMetrics = finalizeColdStartMetrics(
+        phase.openMs,
+        phase.parallelStageMs,
+        profileSelectMs,
+        totalMs,
+        phase.failedTasks
+      );
+      hilog.info(0x0000, 'PersonaBootstrap', 'coldStart open=%{public}dms parallel=%{public}dms select=%{public}dms total=%{public}dms',
+        this.bootstrapMetrics.openMs, this.bootstrapMetrics.parallelStageMs, this.bootstrapMetrics.profileSelectMs, this.bootstrapMetrics.totalMs);
+    }
   }
   scope(): string { return scopeKey({ groupId: this.profile.id, managerId: this.profile.manager }); }
   target(row: ResourceRow = this.selected): string { return JSON.stringify([this.scope(), row.kind, row.machine, row.id]); }
@@ -1928,38 +1968,52 @@ export class ClientModel {
     if (!keep && !this.detached) { this.directoryReady = false; this.directoryLoading = false; this.directoryUnavailable = 0; this.publishDirectory(); }
     if (!keep) { this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; }
     await Promise.all([saved, flushed]); if (!this.owns(generation, scope)) return;
-    try { this.rememberedHubModules = parseStoredHubModules(await this.local.get(this.hubModulesKey(profile.id))); } catch (_) { this.rememberedHubModules = null; }
     const hubKey = this.activeHubKey();
-    if (!this.detached && hubKey && !this.countsViews[hubKey]) {
+    const shouldLoadCounts = !this.detached && !!hubKey && !this.countsViews[hubKey];
+    const profileReads = await Promise.allSettled([
+      this.local.get(this.hubModulesKey(profile.id)),
+      shouldLoadCounts ? this.local.get(this.countsViewsKey(hubKey)) : Promise.resolve(''),
+      this.local.get('agents-introduced-unread-hint-dismissed'),
+      this.local.get(this.agentsDisplayKey(profile.id))
+    ]);
+    if (!this.owns(generation, scope)) return;
+    const displayRes = profileReads[3] as PromiseSettledResult<string>;
+    if (displayRes.status === 'fulfilled' && displayRes.value) {
       try {
-        const savedCounts = await this.local.get(this.countsViewsKey(hubKey));
-        if (!this.owns(generation, scope)) return;
-        const decodedCounts = decodeStoredCountsViews(savedCounts, hubKey);
+        const p = Wire.parse(displayRes.value);
+        if (typeof p['use_herdr_tab_name'] === 'boolean') {
+          this.useHerdrTabName = p['use_herdr_tab_name'] === true;
+          this.agentsDisplaySupported = true;
+        }
+        if (typeof p['keep_seen_unread'] === 'boolean') {
+          this.keepSeenUnread = p['keep_seen_unread'] === true;
+          this.keepSeenUnreadSupported = true;
+        }
+        if (typeof p['hide_agent_introduced_unread'] === 'boolean') {
+          this.hideAgentIntroducedUnread = p['hide_agent_introduced_unread'] === true;
+          this.hideAgentIntroducedUnreadSupported = true;
+        }
+      } catch (_) {}
+    }
+    const hubModulesRes = profileReads[0] as PromiseSettledResult<string>;
+    const countsRes = profileReads[1] as PromiseSettledResult<string>;
+    const hintRes = profileReads[2] as PromiseSettledResult<string>;
+    if (hubModulesRes.status === 'fulfilled') {
+      try { this.rememberedHubModules = parseStoredHubModules(hubModulesRes.value); } catch (_) { this.rememberedHubModules = null; }
+    } else {
+      this.rememberedHubModules = null;
+    }
+    if (shouldLoadCounts && countsRes.status === 'fulfilled' && countsRes.value) {
+      try {
+        const decodedCounts = decodeStoredCountsViews(countsRes.value, hubKey);
         if (decodedCounts[hubKey]) {
           this.countsViews = decodedCounts;
           this.countsRevision++;
         }
       } catch (_) {}
     }
-    let cachedDisplay = '';
-    try { cachedDisplay = await this.local.get(this.agentsDisplayKey(profile.id)); if (await this.local.get('agents-introduced-unread-hint-dismissed') === '1') this.agentIntroducedUnreadHintDismissed = true; } catch (_) {}
-    if (!this.owns(generation, scope)) return;
-    if (cachedDisplay) {
-      try {
-        const parsedDisplay = Wire.parse(cachedDisplay);
-        if (typeof parsedDisplay['use_herdr_tab_name'] === 'boolean') {
-          this.useHerdrTabName = parsedDisplay['use_herdr_tab_name'] === true;
-          this.agentsDisplaySupported = true;
-        }
-        if (typeof parsedDisplay['keep_seen_unread'] === 'boolean') {
-          this.keepSeenUnread = parsedDisplay['keep_seen_unread'] === true;
-          this.keepSeenUnreadSupported = true;
-        }
-        if (typeof parsedDisplay['hide_agent_introduced_unread'] === 'boolean') {
-          this.hideAgentIntroducedUnread = parsedDisplay['hide_agent_introduced_unread'] === true;
-          this.hideAgentIntroducedUnreadSupported = true;
-        }
-      } catch (_) {}
+    if (hintRes.status === 'fulfilled' && hintRes.value === '1') {
+      this.agentIntroducedUnreadHintDismissed = true;
     }
     await this.saveProfiles(); if (!this.owns(generation, scope) || !this.foreground) return;
     let access: HubAccess | undefined;

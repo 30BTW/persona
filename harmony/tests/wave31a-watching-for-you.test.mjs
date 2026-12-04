@@ -637,9 +637,11 @@ test('7. Placements, ClientModel WS hook, and 4-locale assistant_watches.json pa
   assert.match(settingsPageSrc, /this\.page === 'assistant_watches'/);
 
   const indexSrc = readEts('pages/Index.ets');
+  const routeStateSrc = readEts('core/ShellRouteState.ts');
   assert.match(indexSrc, /AssistantWatchesPage/);
   assert.match(indexSrc, /this\.phoneSettingsPage==='assistant_watches'/);
-  assert.match(indexSrc, /page === 'assistant_watches'/);
+  assert.match(indexSrc, /resolveSettingsLabelKey\(/);
+  assert.match(routeStateSrc, /page === 'assistant_watches'/);
 
   const clientModelSrc = readEts('models/ClientModel.ets');
   assert.match(clientModelSrc, /assistantWatchesRevision/);
