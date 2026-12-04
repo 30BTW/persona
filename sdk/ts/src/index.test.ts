@@ -151,6 +151,39 @@ test("a routine collects only from its named provider", async () => {
   expect((await call("routine_facts.status", params)).error.code).toBe("unknown_method");
 });
 
+test("a scheduled run dispatches by contribution and passes the hub", async () => {
+  let seen: { run?: string; hub?: unknown } | undefined;
+  const { call, sent } = harness({
+    id: "example",
+    version: "1.0.0",
+    schedules: {
+      water: async (req) => {
+        seen = req;
+        req.hub.notify("schedule.ran", { run: req.run });
+        return {};
+      },
+    },
+  });
+  await call("initialize", { protocol: 1, hub: { build: 0 }, granted: {} });
+  const params = {
+    contribution: "water",
+    run: "20261205T070000Z-3fa9c1",
+    due: "2026-12-05T07:00:00Z",
+    attempt: 1,
+    language: "en",
+    time_zone: "Asia/Shanghai",
+  };
+  const ok = await call("schedule.run", params);
+  expect(ok.result).toEqual({});
+  expect(seen?.run).toBe(params.run);
+  expect(seen?.hub).toBeDefined();
+  expect(sent).toContainEqual({ event: "schedule.ran", params: { run: params.run } });
+  for (const contribution of ["missing", "toString"]) {
+    expect((await call("schedule.run", { ...params, contribution })).error.code).toBe("no_contribution");
+  }
+  expect((await call("schedule.status", params)).error.code).toBe("unknown_method");
+});
+
 test("shortcuts and widgets", async () => {
   const { call } = harness({
     id: "example",

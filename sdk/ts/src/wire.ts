@@ -2355,6 +2355,12 @@ export interface ExtensionNotification {
   ui?: string;
   state?: string;
   actions?: NotifyAction[];
+  /**
+   * The extension's notification category id (one of its manifest notification_categories), when the alert named one
+   * (#13402). Older hubs omit it and older apps ignore it. Declared after actions so the generated positional
+   * constructors keep the historical (extension, ui, state, actions) parameter order.
+   */
+  category?: NotificationCategoryID;
 }
 
 /**
@@ -10675,6 +10681,30 @@ export interface RoutineFactsResult {
   sections?: RoutineReportSection[];
 }
 
+export interface ScheduleRunParams {
+  contribution: ScheduleContributionID;
+  /**
+   * The occurrence's opaque identity, for example 20261204T070000Z-3fa9c1. A durable job's retry repeats the same run
+   * id with a higher attempt.
+   */
+  run: string;
+  /** The occurrence's due time as RFC 3339. */
+  due: string;
+  /** 1 for the first dispatch; a durable retry uses 2 or 3. */
+  attempt: number;
+  /** The owner's language for any words the run produces. */
+  language: string;
+  /** The owner's IANA time zone, for example Asia/Shanghai. */
+  time_zone: string;
+}
+
+/**
+ * Reserved for later additive fields. A successful run returns an empty object; a failed run returns a JSON-RPC error
+ * with a code instead.
+ */
+export interface ScheduleRunResult {
+}
+
 /**
  * A provider's own id of one of its scopes.
  */
@@ -10983,6 +11013,7 @@ export const CALLS: Record<string, Call> = {
   "code_intel.hover": { from: "hub", params: "CodeIntelPositionParams", result: "CodeIntelHoverResult" },
   "code_intel.symbols": { from: "hub", params: "CodeIntelFileParams", result: "CodeIntelSymbolsResult" },
   "routine_facts.collect": { from: "hub", params: "RoutineFactsParams", result: "RoutineFactsResult" },
+  "schedule.run": { from: "hub", params: "ScheduleRunParams", result: "ScheduleRunResult" },
   "inbox_scope.list": { from: "hub", params: "InboxScopeListParams", result: "InboxScopeListResult" },
   "inbox_scope.channels": { from: "hub", params: "InboxScopeChannelsParams", result: "InboxScopeChannelsResult" },
   "mcp_tools.call": { from: "hub", params: "MCPToolCallParams", result: "MCPToolCallResult" },

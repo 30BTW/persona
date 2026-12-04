@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -167,6 +168,33 @@ class ExtensionCodegenTests(unittest.TestCase):
                     "type": "object", "additionalProperties": True,
                     "properties": {name: {"type": "string"}},
                 }})
+
+
+    def test_extension_notification_category_keeps_legacy_positional_order(self):
+        # Round-1 finding on PR #22981: adding optional category between extension and ui reordered the generated
+        # Kotlin constructor to (String, ExtensionNotificationCategoryID?, String?, String?, List?), so existing
+        # positional callers stopped compiling (Kotlin does not convert String to the value class). The schema keeps
+        # category after actions; every generator then preserves the historical (extension, ui, state, actions)
+        # positional prefix and appends the new optional field last.
+        defs = GEN.load()
+        notification = defs["ExtensionNotification"]
+        self.assertEqual(
+            [field.name for field in notification.fields],
+            ["extension", "ui", "state", "actions", "category"],
+        )
+        kotlin = GEN.gen_kotlin(GEN.for_apps(defs))
+        match = re.search(r"data class ExtensionNotification\((.*?)\n\)", kotlin, re.S)
+        self.assertIsNotNone(match, "generated ExtensionNotification data class not found")
+        self.assertEqual(
+            re.findall(r"val (\w+):", match.group(1)),
+            ["extension", "ui", "state", "actions", "category"],
+        )
+        swift = GEN.gen_swift(GEN.for_apps(defs))
+        self.assertRegex(
+            swift,
+            r"public init\(`extension`: String = \"\", ui: String\? = nil, state: String\? = nil, "
+            r"actions: \[ExtensionNotifyAction\]\? = nil, category: ExtensionNotificationCategoryID\? = nil\)",
+        )
 
 
 if __name__ == "__main__":
