@@ -401,7 +401,7 @@ test('priority inheritance promotes a shared low-priority flight when foreground
   assert.equal(readCountB, 1, 'shared flight must coalesce to a single disk read and survive one waiter cancelling')
 })
 
-test('coldTailPage serves turns, before_seq=1 probe, and after_seq tail identically to full page() and stays fail-closed on insufficient tail', async (t) => {
+test('coldTailPage serves turns, cursor reads, and fold ranges and stays fail-closed on insufficient tail', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'agy-cold-tail-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const agyDir = join(home, 'agy')
@@ -429,16 +429,23 @@ test('coldTailPage serves turns, before_seq=1 probe, and after_seq tail identica
 
   const meter = installReadCounter(t, agyDir)
 
-  // Warm coldHistory with a single initial latest read.
+  // Read a fold range from disk before the cold tail exists.
+  const foldParams = { from_seq: steps.length - 5, through_seq: steps.length + 20 }
+  const foldRequest = { session_id: sid, ...foldParams, lazy_images: true }
+  const fullFold = await node.peer.call('session.items', foldRequest)
+  assert.ok(meter.stats.bytesRead > 8 * 1024 * 1024)
   const initial = await node.peer.call('session.items', { session_id: sid, limit: 20, lazy_images: true })
   assert.equal(initial.has_more, true)
-  assert.ok(meter.stats.bytesRead > 8 * 1024 * 1024)
-
-  // Compute exact ground truth from sync full projection (settled idle session has turnEnded=true).
   const fullMapped = stepsToItems(readTranscript(brainDir, true).steps, { brainDir, full: false, includeMedia: true, skipCache: true, turnEnded: true })
   const meta = { history: initial.history, toSeq: fullMapped.toSeq }
+  assert.ok(initial.history)
+  assert.equal(fullFold.history, initial.history)
+  assert.equal(fullFold.from_seq, foldParams.from_seq - 1)
+  assert.equal(fullFold.to_seq, fullMapped.toSeq)
+  assert.equal(fullFold.more, false)
+  assert.deepEqual(fullFold.items.map(({ id }) => id), fullMapped.items.filter(({ seq }) => seq >= foldParams.from_seq).map(({ id }) => id))
 
-  // Reset meter and verify watch (cursor), turns=3 after watch, before_seq=1 probe, and tail after_seq all read 0 bytes!
+  // The same fold range is available from the cached tail after watching.
   meter.reset()
   const watchRes = await node.peer.call('session.watch', { session_id: sid })
   assert.equal(watchRes.ok, true)
@@ -446,8 +453,10 @@ test('coldTailPage serves turns, before_seq=1 probe, and after_seq tail identica
   const probePage = await node.peer.call('session.items', { session_id: sid, before_seq: 1, limit: 1, lazy_images: true })
   const tipAfter = await node.peer.call('session.items', { session_id: sid, after_seq: fullMapped.toSeq, limit: 500, lazy_images: true })
   const tailAfter = await node.peer.call('session.items', { session_id: sid, after_seq: fullMapped.toSeq - 6, limit: 500, lazy_images: true })
+  const tailFold = await node.peer.call('session.items', foldRequest)
 
-  assert.equal(meter.stats.bytesRead, 0, 'watch cursor, turns=3 after watch, before_seq=1 probe, and tail after_seq must read 0 bytes from disk')
+  assert.equal(meter.stats.bytesRead, 0, 'cached cursor and fold reads must read 0 bytes from disk')
+  assert.deepEqual(tailFold, fullFold)
   assert.deepEqual(turnsPage, page(fullMapped.items, { turns: 3 }, meta))
   assert.deepEqual(probePage, page(fullMapped.items, { before_seq: 1, limit: 1 }, meta))
   assert.deepEqual(tipAfter, page(fullMapped.items, { after_seq: fullMapped.toSeq, limit: 500 }, meta))

@@ -174,7 +174,26 @@ test('pages history back from the end, by turns, before a seq, after a seq and o
   assert.deepEqual(caughtUp.items, [])
   const range = await n.peer.call('session.items', { session_id: 'session-p', from_seq: 2, through_seq: 3 })
   assert.deepEqual(range.items.map((i) => i.text), ['a1', 'two'])
+  assert.deepEqual([range.history, range.from_seq, range.to_seq, range.more], ['dsh:session-p', 1, 3, false])
   await assert.rejects(n.peer.call('session.items', { session_id: 'nope' }), /没有会话/)
+})
+
+test('DSH fold pagination starts at the requested sequence even when the range exceeds the event read buffer', async (t) => {
+  const { n, ctl, rt } = await setup(t)
+  const events = Array.from({ length: 2501 }, (_, seq) => text(seq, 'assistant', `message ${seq}`))
+  ctl.add('session-long', {}, events)
+  rt.start()
+  await n.ready
+
+  const request = { session_id: 'session-long', through_seq: 3000 }
+  const first = await n.peer.call('session.items', { ...request, from_seq: 101 })
+  assert.deepEqual([first.history, first.from_seq, first.to_seq, first.more], ['dsh:session-long', 100, 1100, true])
+  assert.deepEqual(first.items.map(({ seq }) => seq), Array.from({ length: 1000 }, (_, i) => i + 101))
+  const second = await n.peer.call('session.items', { ...request, from_seq: first.to_seq + 1 })
+  assert.deepEqual([second.from_seq, second.to_seq, second.more], [1100, 2100, true])
+  const last = await n.peer.call('session.items', { ...request, from_seq: second.to_seq + 1 })
+  assert.deepEqual([last.from_seq, last.to_seq, last.more], [2100, 2501, false])
+  assert.deepEqual([...first.items, ...second.items, ...last.items].map(({ seq }) => seq), Array.from({ length: 2401 }, (_, i) => i + 101))
 })
 
 test('catch-up over more than 2,000 DSH events begins at the requested cursor', async (t) => {

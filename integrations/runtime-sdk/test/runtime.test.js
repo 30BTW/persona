@@ -850,9 +850,29 @@ test('page: from the end by turns or limit, back from a seq, forward with a cut,
   assert.deepEqual([fwd.from_seq, fwd.to_seq, fwd.more_after, fwd.items.length], [4, 9, false, 2])
   const span = page(all, { from_seq: 2, through_seq: 3 }, at)
   assert.deepEqual(span.items.map((i) => i.seq), [2, 3])
+  assert.deepEqual([span.history, span.from_seq, span.to_seq, span.more], ['h', 1, 3, false])
   const many = Array.from({ length: 600 }, (_, i) => it(i + 1, 'assistant'))
   const cut = page(many, { after_seq: 0 }, { history: 'h', toSeq: 600 })
   assert.deepEqual([cut.items.length, cut.more_after, cut.to_seq], [500, true, 500])
+})
+
+test('fold range pages keep sequence groups intact and cover gaps up to the transcript tip', async () => {
+  const { page } = await import('../index.js')
+  const all = Array.from({ length: 1000 }, (_, i) => ({ seq: i + 1 }))
+  all.push({ seq: 1000 }, { seq: 1002 })
+  const state = { history: 'h', toSeq: 1005 }
+
+  const first = page(all, { through_seq: 1007 }, state)
+  assert.deepEqual([first.history, first.from_seq, first.to_seq, first.more], ['h', 0, 1000, true])
+  assert.deepEqual(first.items, all.slice(0, 1001))
+  const rest = page(all, { from_seq: first.to_seq + 1, through_seq: 1007 }, state)
+  assert.deepEqual(rest, { items: [{ seq: 1002 }], more: false, history: 'h', from_seq: 1000, to_seq: 1005 })
+
+  const wholeGroup = page(all, { through_seq: 1001 }, state)
+  assert.deepEqual([wholeGroup.history, wholeGroup.from_seq, wholeGroup.to_seq, wholeGroup.more], ['h', 0, 1001, false])
+  assert.deepEqual(wholeGroup.items, first.items)
+  const pastTip = page(all, { from_seq: 1008, through_seq: 1010 }, state)
+  assert.deepEqual(pastTip, { items: [], more: false, history: 'h', from_seq: 1005, to_seq: 1005 })
 })
 
 test('a runtime that requires a node feature stays off an older node until a new one replaces the socket', async (t) => {

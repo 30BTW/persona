@@ -443,3 +443,9 @@ step's creation time for completion. Cron iterations and heartbeat messages leav
 - Terminal Codex paginated history needs the database originator and CLI source to include its running turn. Keep the
   old-schema sidebar fallback, decode compressed rollout metadata as a stream, and bump the projection cache version
   when adding item types so existing history rebuilds instead of retaining dropped items (#17768).
+
+## Fold range reads carry the source history generation (#22899)
+
+- Logical conversations read folded steps from the runtime when durable history is stale. Return `history`, `from_seq`,
+  and `to_seq` on fold range reads, including reads served from a cached tail. When there is another page, keep all items
+  from the same source record together and report the covered sequence so the next page can resume without skipping steps.
