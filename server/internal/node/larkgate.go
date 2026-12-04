@@ -255,6 +255,16 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			describeLarkDownloadApproval(&ix, cfg.Gates, v, command, write, i18n.From(ctx))
 			return n.confirmLark(ctx, session, ix, nil, confirmWrites, title)
 		}
+		if effectivePolicy.AllowInboxLocalReadOnlyBash &&
+			origin == originInbox &&
+			mode == proto.ModeDefault &&
+			!inSpace && !remote && !guest &&
+			!n.assistantLarkInvalid() &&
+			cuaBashVerdict(ctx, command) == "" &&
+			opBashVerdict(command) == "" &&
+			n.inboxLocalReadOnlyBash(command, cwd, launchCwd, cfg, v) {
+			return larkCheckOutcome{decision: "allow", reason: "读操作"}, nil
+		}
 		return larkCheckOutcome{}, nil
 	}
 	// A conversation in a space or remote runtime has its writes confirmed each time: no rule's allow, no "Always allow for this session" (docs/assistant/health.md "Outbound").
