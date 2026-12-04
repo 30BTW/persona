@@ -355,3 +355,35 @@ func TestNotifyPushNonAskedMainConvStaysP1(t *testing.T) {
 		t.Fatalf("non-Asked main-conv under fragment mode: out=%+v attempts=%d, want %s", outAttn, *attempts, assistantwire.AttentionReasonFragmentBatch)
 	}
 }
+
+// Parity with phone_notify under default-on push grading: for an owner-subscribed scheduled run,
+// omitting push_level promotes to P0 and delivers, while explicit P1 is held with ln_p1_held.
+func TestPushGradingNotifyUserSubscribedOmittedVsExplicitP1(t *testing.T) {
+	h, f := gradingHub(t)
+	mainGradingProfile(h)
+	if err := h.push.setPushGrading(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	attempts := gradingAttempts(h)
+
+	omitted := gradingNotifyUserPush("routine-conv", "")
+	omitted.GateClass = assistantwire.PushGateSubscribed
+	outOmitted, err := h.deliverPushFrom(assistantwire.AssistantID, omitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if heldOf(outOmitted) != "" || *attempts != 1 {
+		t.Fatalf("subscribed omitted push_level: out=%+v attempts=%d, want delivered", outOmitted, *attempts)
+	}
+	f.calls(t, 1)
+
+	explicitP1 := gradingNotifyUserPush("routine-conv-p1", assistantwire.LevelP1)
+	explicitP1.GateClass = assistantwire.PushGateSubscribed
+	outP1, err := h.deliverPushFrom(assistantwire.AssistantID, explicitP1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if heldOf(outP1) != interceptReasonP1 || *attempts != 1 {
+		t.Fatalf("subscribed explicit P1: out=%+v attempts=%d, want held %q", outP1, *attempts, interceptReasonP1)
+	}
+}

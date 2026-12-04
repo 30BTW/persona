@@ -451,7 +451,7 @@ func augmentPhoneNotifyTools(tools []proto.Tool) []proto.Tool {
 			props["push_level"] = phoneNotifyPropSchema{
 				Type:        "string",
 				Enum:        []string{assistantwire.LevelP0, assistantwire.LevelP1},
-				Description: "Urgency level: P0 for real emergencies (subject to track push_cap), P1 otherwise.",
+				Description: "Omit for default (rings if subscribed/quoted; else held). P1: hold under grading. P0: urgent (subject to track push_cap).",
 			}
 			changed = true
 		}

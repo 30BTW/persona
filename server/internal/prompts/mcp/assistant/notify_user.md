@@ -14,7 +14,7 @@ Send a push notification (tapping opens this chat). By default only owner decisi
     "push_level": {
       "type": "string",
       "enum": ["P0", "P1"],
-      "description": "P1 (default): progress/results (silent in the App notification list unless subscribed). P0: urgent item needing the user now."
+      "description": "Omit for default (rings if subscribed/quoted; else held). P1: hold under grading. P0: urgent item needing the user now."
     },
     "owner_quote": {
       "type": "string",
