@@ -63,7 +63,7 @@ export function installSetupIPC(window: BrowserWindow, deps: {
       return { ok: false, errorCode: "invalid_url", error: "Enter the hub's web address or pairing link." };
     }
     try {
-      parseConnectInput(value);
+      parseConnectInput(value, { allowLoopbackHTTP: !app.isPackaged });
     } catch (error) {
       return {
         ok: false,
