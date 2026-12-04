@@ -126,6 +126,7 @@ type Service struct {
 	a2aWake            chan struct{}
 	a2aLogicalWrites   chan struct{}
 	a2aWakes           a2aWakeBook
+	a2aInTurn          a2aInTurnBook // children's reports for the parent's next tool call (a2a_inturn.go)
 	history            conversationHistoryBook
 	notifs             notificationBook
 	branches           branchBook

@@ -1,0 +1,332 @@
+package readonlycmd
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestSafeClassifier(t *testing.T) {
+	const cwd = "/code/app"
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		{"git show", `git show HEAD`},
+		{"git show stat", `git show --stat abc1234`},
+		{"git diff", `git diff origin/main...HEAD -- server/internal/assistant`},
+		{"git diff quoted pathspec", `git diff -- '*.go'`},
+		{"git log", `git log -n 20 --oneline`},
+		{"git log quoted pathspec", `git log -- 'server/*.go'`},
+		{"git status", `git status -sb`},
+		{"git no pager and -C cwd", `git --no-pager -C /code/app diff --stat`},
+		{"git -C relative subdir", `git -C server log -n 5`},
+		{"git grep", `git grep -n normalizeReadonlyPermission`},
+		{"git grep -ne pattern", `git grep -nefoo`},
+		{"git grep -e literal -O", `git grep -e -O`},
+		{"git grep context and regex", `git grep -C 2 "foo.*bar"`},
+		{"git grep after-context and single-quoted dollar", `git grep -A 3 'end$'`},
+		{"git grep max-depth and regex", `git grep --max-depth 2 "foo[0-9]"`},
+		{"git grep quoted pathspec", `git grep foo -- '*.go'`},
+		{"gh pr view", `gh pr view 123 --json title,body,files`},
+		{"gh pr view repo attached", `gh pr view 123 -Rowner/repo`},
+		{"gh pr diff", `gh pr diff 123`},
+		{"gh pr list", `gh pr list --state open --limit 10`},
+		{"gh pr checks", `gh pr checks 123`},
+		{"gh issue view", `gh issue view 456 --json title,body`},
+		{"rg relative", `rg -n "foo..bar" server/internal/assistant`},
+		{"rg quoted glob and regex", `rg -g "*.go" "foo{1,3}" server/internal/assistant`},
+		{"rg attached glob containing f", `rg -g'*.feature' foo server/internal/assistant`},
+		{"rg attached glob containing e", `rg -g'*test*' 'foo.*bar' server/internal/assistant`},
+		{"rg single-quoted dollar", `rg -n 'end$' server/internal/assistant`},
+		{"rg color separate value", `rg --color never -n "test" server/internal/assistant`},
+		{"rg context separate value", `rg --context 3 -n "test" server/internal/assistant`},
+		{"rg files relative dir", `rg --files server/internal/assistant`},
+		{"rg with -e and cwd path", `rg -e "pattern" /code/app/server`},
+		{"grep relative", `grep -n -i "test" README.md`},
+		{"grep color equals", `grep --color=auto -n "test" README.md`},
+		{"grep context equals", `grep --context=3 -n "test" README.md`},
+		{"cat relative", `cat server/internal/assistant/tasks_placement.go`},
+		{"cat inside cwd", `cat /code/app/README.md`},
+		{"ls relative", `ls -la server/internal/assistant`},
+		{"ls color equals", `ls --color=never -la server/internal/assistant`},
+		{"pipeline git diff head", `git diff HEAD~1 | head -n 50`},
+		{"pipeline git log grep stderr", `git log -n 20 --oneline 2>&1 | grep -i fix`},
+		{"chained read-only", `git status -sb && git diff --stat`},
+		{"pwd", `pwd`},
+		{"wc", `wc -l server/internal/assistant/tasks_placement.go`},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if !Safe(raw, cwd) {
+				t.Fatalf("expected safe read-only bash to be allowed: %q", tc.cmd)
+			}
+		})
+	}
+
+	blocked := []struct {
+		name string
+		cmd  string
+	}{
+		{"empty", ``},
+		{"whitespace", `   `},
+		{"git commit", `git commit -m "wip"`},
+		{"git push", `git push origin main`},
+		{"git checkout", `git checkout main`},
+		{"git reset", `git reset --hard HEAD`},
+		{"git -c pager injection", `git -c core.pager='touch /tmp/pwn' log`},
+		{"git config-env", `git --config-env=core.pager=X log`},
+		{"git ext-diff", `git diff --ext-diff`},
+		{"git textconv", `git diff --textconv`},
+		{"git no-index", `git diff --no-index /etc/passwd /dev/null`},
+		{"git output file", `git diff --output=patch.diff`},
+		{"git -C outside cwd", `git -C /etc status`},
+		{"git -C traversal", `git -C ../other status`},
+		{"git grep -f", `git grep -f .env`},
+		{"git grep -f attached", `git grep -f.env .`},
+		{"git grep -nf bundle", `git grep -nf .env .`},
+		{"git grep -O pager rce", `git grep -O 'touch /tmp/pwn #' package`},
+		{"git grep -O attached", `git grep -Osh package`},
+		{"git grep -nO bundle", `git grep -nO 'sh -c id' package`},
+		{"git grep open-files-in-pager", `git grep --open-files-in-pager='sh -c "id > /tmp/pwn"' package`},
+		{"git grep open-files-in-pager bare", `git grep --open-files-in-pager package`},
+		{"git grep open-files-in-pager abbrev", `git grep --op='sh -c id' package`},
+		{"git grep no-index abbrev", `git grep --no-ind . /etc/passwd`},
+		{"git grep untracked", `git grep --untracked . .env`},
+		{"git grep untracked abbrev", `git grep --unt . .env`},
+		{"git grep untracked short abbrev", `git grep --u . .env`},
+		{"git grep no-exclude-standard", `git grep --no-exclude-standard . .env`},
+		{"git grep no-exclude-standard abbrev", `git grep --no-ex . .env`},
+		{"git grep textconv abbrev", `git grep --textc foo`},
+		{"git cat-file filters", `git cat-file --filters HEAD:README.md`},
+		{"git cat-file filters abbrev", `git cat-file --fi HEAD:README.md`},
+		{"git cat-file textconv short abbrev", `git cat-file --t HEAD:README.md`},
+		{"git cat-file batch-command abbrev", `git cat-file --batch-co`},
+		{"git blame contents", `git blame --contents /etc/passwd README.md`},
+		{"git blame contents equals", `git blame --contents=/etc/passwd README.md`},
+		{"git blame contents abbrev", `git blame --con /etc/passwd README.md`},
+		{"git blame ignore-revs-file", `git blame --ignore-revs-file=/etc/passwd README.md`},
+		{"git blame -S revs file", `git blame -S /etc/passwd README.md`},
+		{"git blame -nS bundled revs file", `git blame -nS/etc/passwd README.md`},
+		{"git diff implicit no-index outside", `git diff /dev/null /etc/passwd`},
+		{"git diff implicit no-index env", `git diff /dev/null .env`},
+		{"git diff implicit no-index tilde", `git diff /dev/null ~/.ssh/id_rsa`},
+		{"git diff dashdash outside", `git diff -- /dev/null /etc/passwd`},
+		{"git diff -o attached", `git diff -o/tmp/patch.diff`},
+		{"git log -x attached", `git log -xsh`},
+		{"git brace expansion flag", `git ""{,-c} core.pager=sh log`},
+		{"git diff brace expansion output", `git diff ""{,--output=/tmp/pwn}`},
+		{"git diff var expansion", `git diff "$EXTRA_FLAGS"`},
+		{"git ansi-c quoting", `git $'\x2dc' core.pager=sh log`},
+		{"git diff ansi-c output", `git diff $'\x2d\x2doutput=/tmp/pwn'`},
+		{"double-quoted backslash newline rg pre", "rg \"--pr\\\ne=sh\" foo ."},
+		{"double-quoted backslash newline cat abs", "cat \"\\\n/etc/passwd\""},
+		{"double-quoted backslash newline cat env", "cat \".\\\nenv\""},
+		{"inline env override", `GIT_PAGER=sh git log`},
+		{"env wrapper", `env git log`},
+		{"output redirect", `git show HEAD > patch.diff`},
+		{"append redirect", `git log >> out.txt`},
+		{"command substitution", `git show $(touch /tmp/pwn)`},
+		{"backtick substitution", "git show `id`"},
+		{"heredoc", "cat <<EOF\nhi\nEOF"},
+		{"subshell", `(git status)`},
+		{"chained write", `git diff && rm -rf /tmp/x`},
+		{"gh pr merge", `gh pr merge 123 --squash`},
+		{"gh pr comment", `gh pr comment 123 --body "ok"`},
+		{"gh pr review", `gh pr review 123 --approve`},
+		{"gh pr view web", `gh pr view 123 --web`},
+		{"gh pr view web equals", `gh pr view 123 --web=true`},
+		{"gh pr view -w equals", `gh pr view 123 -w=true`},
+		{"gh pr view -cw bundle", `gh pr view 123 -cw`},
+		{"gh pr checks watch", `gh pr checks 123 --watch`},
+		{"gh issue create", `gh issue create --title hi`},
+		{"gh api", `gh api repos/nwverse/persona`},
+		{"rm", `rm -rf build`},
+		{"sed inplace", `sed -i 's/a/b/' file.go`},
+		{"awk", `awk '{print}' file.go`},
+		{"rg pre hook", `rg --pre sh foo .`},
+		{"rg hostname-bin", `rg --hostname-bin=env --hyperlink-format=default . .`},
+		{"rg -z", `rg -z foo .`},
+		{"rg -f", `rg -f .env .`},
+		{"rg -uu hidden no-ignore", `rg -uu . .`},
+		{"rg -. --no-ignore-vcs", `rg -. --no-ignore-vcs . .`},
+		{"rg --follow symlinks", `rg --follow . .`},
+		{"rg -L symlinks", `rg -L . .`},
+		{"rg attached -Tmake skips path", `rg -e . -Tmake /etc/passwd`},
+		{"rg attached -g ending e skips path", `rg -e . -g'!e' /etc/passwd`},
+		{"rg outside cwd", `rg foo /etc`},
+		{"rg files outside cwd", `rg --files /etc`},
+		{"rg files home tilde", `rg --files ~/.ssh`},
+		{"rg no pattern", `rg -n`},
+		{"grep -f", `grep -f .env README.md`},
+		{"grep -R symlinks", `grep -R foo .`},
+		{"grep dereference-recursive abbrev", `grep --der foo .`},
+		{"grep exclude-from", `grep --exclude-from /etc/passwd foo README.md`},
+		{"grep exclude-from abbrev", `grep --exclude-f=/etc/passwd foo README.md`},
+		{"grep color skips path", `grep -e . --color /etc/passwd`},
+		{"grep color skips tilde path", `grep -e . --color ~/.ssh/id_rsa`},
+		{"grep color positional path", `grep --color . /etc/passwd`},
+		{"grep context skips path", `grep -e . --context /etc/passwd`},
+		{"ls color skips tilde path", `ls --color ~/.ssh`},
+		{"ls color skips outside path", `ls -la --color /etc`},
+		{"ls bsd -w skips tilde path", `ls -w ~/.ssh`},
+		{"ls bsd -I skips tilde path", `ls -I ~/.ssh`},
+		{"cat .env", `cat .env`},
+		{"cat env glob star", `cat .env*`},
+		{"cat env glob qmark", `cat .e?v`},
+		{"cat traversal glob", `cat .?/.?/.?/etc/passwd`},
+		{"cat home tilde", `cat ~/.persona/hub.json`},
+		{"cat tilde user", `cat ~root/.bashrc`},
+		{"cat var expansion unquoted", `cat $HOME/.bashrc`},
+		{"cat var expansion double-quoted", `cat "$HOME/.bashrc"`},
+		{"cat brace expansion midword", `cat ""{,/}etc/passwd`},
+		{"cat traversal", `cat ../../etc/passwd`},
+		{"cat outside cwd", `cat /etc/passwd`},
+		{"cat credential in cwd", `cat /code/app/.env.local`},
+		{"cat pem key", `cat certs/server.pem`},
+		{"tail follow", `tail -f server.log`},
+		{"tail long follow", `tail --follow server.log`},
+		{"tail follow abbrev", `tail --f server.log`},
+		{"tail pid abbrev", `tail --p=1 server.log`},
+		{"wc files0-from", `wc --files0-from=/etc/passwd`},
+		{"wc files0-from abbrev", `wc --f=/etc/passwd`},
+		{"unbalanced quote", `git log --grep="unclosed`},
+	}
+	for _, tc := range blocked {
+		t.Run("block/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if Safe(raw, cwd) {
+				t.Fatalf("expected unsafe bash to be blocked: %q", tc.cmd)
+			}
+		})
+	}
+
+	if Safe(nil, cwd) {
+		t.Fatal("nil ToolInput must not be allowed")
+	}
+	if Safe(json.RawMessage(`{"command":"git status"}`), "/home/user/.persona") {
+		t.Fatal("guarded cwd must not be allowed")
+	}
+}
+
+func TestReadonlyTaskSafeBashHardeningBypasses(t *testing.T) {
+	blocked := []struct {
+		name string
+		cwd  string
+		cmd  string
+	}{
+		// Guarded credential dirs (.config/gh, .config/gcloud) accessed via relative, absolute,
+		// parent-dir, backslash, or chained git -C paths.
+		{"cat relative .config/gh", "/Users/alice", `cat .config/gh/config.yml`},
+		{"cat relative .config/gcloud", "/Users/alice", `cat .config/gcloud/credentials.db`},
+		{"ls relative .config/gh", "/Users/alice", `ls .config/gh`},
+		{"rg relative .config/gcloud", "/Users/alice", `rg token .config/gcloud`},
+		{"cat abs .config/gcloud inside cwd", "/Users/alice", `cat /Users/alice/.config/gcloud/access_tokens.db`},
+		{"cat child gh from .config cwd", "/Users/alice/.config", `cat gh/config.yml`},
+		{"cat child gcloud from .config cwd", "/Users/alice/.config", `cat gcloud/credentials.db`},
+		{"git diff relative .config/gcloud", "/Users/alice", `git diff /dev/null .config/gcloud/credentials.db`},
+		{"git chained -C into .config/gh", "/Users/alice", `git -C .config -C gh status`},
+		{"git chained -C into .config/gcloud", "/Users/alice", `git -C .config -C gcloud status`},
+		{"cat backslash .env traversal", "/code/app", `cat '..\.env'`},
+		{"cat backslash .config/gh", "/Users/alice", `cat '.config\gh\config.yml'`},
+
+		// UNC paths, backslash root paths, Windows drive-relative paths, and git -C backslash roots.
+		{"cat UNC share", "/code/app", `cat '\\server\share\secret.txt'`},
+		{"cat slash UNC share", "/code/app", `cat //server/share/secret.txt`},
+		{"cat backslash root Windows hosts", "/code/app", `cat '\Windows\System32\drivers\etc\hosts'`},
+		{"cat Windows drive-relative secret", "/code/app", `cat C:secret.txt`},
+		{"cat Windows drive-relative .config/gh", "/Users/alice", `cat 'C:.config\gh\config.yml'`},
+		{"cat Windows drive-relative .ssh", "/Users/alice", `cat 'C:.ssh\config'`},
+		{"git -C backslash root", "/code/app", `git -C '\Windows' status`},
+		{"git -C UNC share", "/code/app", `git -C '\\server\share' status`},
+		{"git -C drive-relative", "/code/app", `git -C C:repo status`},
+		{"git diff UNC share", "/code/app", `git diff '\\server\share\secret.txt'`},
+		{"git diff drive-relative .config/gh", "/Users/alice", `git diff 'C:.config\gh\config.yml'`},
+		{"git diff drive-relative secret", "/code/app", `git diff C:secret.txt`},
+
+		// git rev:path and :(magic) pathspec prefixes targeting sensitive paths.
+		{"git show HEAD:.config/gh/config.yml", "/Users/alice", `git show HEAD:.config/gh/config.yml`},
+		{"git show :0:.env.local", "/code/app", `git show :0:.env.local`},
+		{"git diff :(top).config/gh/config.yml", "/Users/alice", `git diff -- ':(top).config/gh/config.yml'`},
+		{"git diff :(icase,top)gh/config.yml from .config", "/Users/alice/.config", `git diff -- ':(icase,top)gh/config.yml'`},
+		{"git diff :/.env", "/code/app", `git diff -- :/.env`},
+		{"git show HEAD:../etc/passwd", "/code/app", `git show HEAD:../etc/passwd`},
+
+		// git arbitrary file-read flags and bundled short-flag bypasses (including boolean -D).
+		{"git diff -O orderfile attached", "/code/app", `git diff -O/etc/passwd`},
+		{"git diff -O orderfile separate", "/code/app", `git diff -O /etc/passwd`},
+		{"git diff -DO boolean D before O", "/code/app", `git diff -DO/etc/passwd`},
+		{"git show -O orderfile attached", "/code/app", `git show -O/etc/passwd HEAD`},
+		{"git show -DO boolean D before O", "/code/app", `git show -DO/etc/passwd HEAD`},
+		{"git log -O orderfile attached", "/code/app", `git log -O/etc/passwd -n 1`},
+		{"git log -DpO boolean D and p before O", "/code/app", `git log -n1 -DpO/etc/passwd`},
+		{"git diff bundled -pO orderfile", "/code/app", `git diff -pO/etc/passwd`},
+		{"git show bundled -po output", "/code/app", `git show -po/tmp/patch.diff HEAD`},
+		{"git log bundled -px exec", "/code/app", `git log -pxsh -n 1`},
+		{"git ls-files -X exclude-from attached", "/code/app", `git ls-files -X/etc/passwd`},
+		{"git ls-files -X exclude-from separate", "/code/app", `git ls-files -X /etc/passwd`},
+		{"git ls-files bundled -cX", "/code/app", `git ls-files -cX/etc/passwd`},
+		{"git ls-files --exclude-from", "/code/app", `git ls-files --exclude-from=/etc/passwd`},
+		{"git ls-files --exclude-from abbrev", "/code/app", `git ls-files --exclude-f=/etc/passwd`},
+		{"git ls-files --exclude-per-directory", "/code/app", `git ls-files --exclude-per-directory=.env`},
+		{"git rev-parse --resolve-git-dir", "/code/app", `git rev-parse --resolve-git-dir=/etc/passwd`},
+
+		// gh boolean short flags misclassified as value-taking flags skip --web / -w / --watch.
+		{"gh run view -e skips --web", "/code/app", `gh run view 123 -e --web`},
+		{"gh run view -e skips -w", "/code/app", `gh run view 123 -e -w`},
+		{"gh run view -v skips --web", "/code/app", `gh run view 123 -v --web`},
+		{"gh pr view -b skips --web", "/code/app", `gh pr view 123 -b --web`},
+		{"gh pr view -c skips --web", "/code/app", `gh pr view 123 -c --web`},
+		{"gh pr view -j skips --web", "/code/app", `gh pr view 123 -j --web`},
+		{"gh pr list -d skips --web", "/code/app", `gh pr list -d --web`},
+		{"gh pr checks -e skips --watch", "/code/app", `gh pr checks 123 -e --watch`},
+		{"gh issue view -u skips --web", "/code/app", `gh issue view 456 -u --web`},
+		{"gh issue view -c skips --web", "/code/app", `gh issue view 456 -c --web`},
+		{"gh run list -a skips --web", "/code/app", `gh run list -a --web`},
+		{"gh pr view dangling -R", "/code/app", `gh pr view 123 -R`},
+		{"gh pr diff dangling -e", "/code/app", `gh pr diff 123 -e`},
+
+		// ls symlink dereference flags.
+		{"ls -L dereference", "/code/app", `ls -L .`},
+		{"ls -H dereference command line", "/code/app", `ls -H .`},
+		{"ls bundled -lL", "/code/app", `ls -lL .`},
+		{"ls --dereference", "/code/app", `ls --dereference .`},
+		{"ls --dereference short abbrev --de", "/code/app", `ls --de .`},
+		{"ls --dereference abbrev --der", "/code/app", `ls --der .`},
+		{"ls --dereference-command-line", "/code/app", `ls --dereference-command-line .`},
+	}
+
+	for _, tc := range blocked {
+		t.Run("block/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if Safe(raw, tc.cwd) {
+				t.Fatalf("expected unsafe readonly bash to be blocked (cwd=%q): %q", tc.cwd, tc.cmd)
+			}
+		})
+	}
+
+	allowed := []struct {
+		name string
+		cwd  string
+		cmd  string
+	}{
+		{"git diff -S pattern containing O", "/code/app", `git diff -SORDER HEAD~1`},
+		{"git log -n20 --oneline", "/code/app", `git log -n20 --oneline`},
+		{"git show HEAD:README.md", "/code/app", `git show HEAD:README.md`},
+		{"git diff :/README.md", "/code/app", `git diff -- :/README.md`},
+		{"git -C chained safe subdirs", "/code/app", `git -C server -C internal status -sb`},
+		{"gh run view -e --log", "/code/app", `gh run view 123 -e --log`},
+		{"gh run list -e push -L 5", "/code/app", `gh run list -e push -L 5`},
+		{"gh pr diff -e attached", "/code/app", `gh pr diff 123 -e'*.go'`},
+		{"gh repo view -b main", "/code/app", `gh repo view -b main`},
+		{"ls -lh human readable", "/code/app", `ls -lh server/internal/assistant`},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if !Safe(raw, tc.cwd) {
+				t.Fatalf("expected safe readonly bash to be allowed (cwd=%q): %q", tc.cwd, tc.cmd)
+			}
+		})
+	}
+}

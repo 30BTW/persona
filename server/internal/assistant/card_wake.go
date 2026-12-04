@@ -604,6 +604,10 @@ func (s *Service) escalateCardWakeWithContext(ctx context.Context, machine strin
 	}
 	r := p.route
 	ix := p.ix
+	if msg.CardRouted && r.onChain {
+		s.escalateChainCardWakeLocked(p, wake.To, now) // up the custody chain, stopping at main; never the owner
+		return true
+	}
 	if msg.CardRouted && !r.parked && r.step+1 < len(r.ladder) {
 		r.step++
 		r.since, r.held, r.delivered = now, now, false

@@ -1,0 +1,487 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/capability/capabilityadapt"
+	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
+	"github.com/nwverse/persona/server/internal/assistant/readonlycmd"
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// Where a card goes: one function (the unified dispatch and supervision design, section 3.3.2). A card an Agent raises
+// is settled in three steps, the same for every way the Agent was started:
+//
+//  1. Its session's level decides (capability.Decide, capabilityDecide): within the level it is allowed, past a
+//     read-only level it is refused with the reason; neither becomes a card. This runs in nodeInteraction, before the
+//     card exists. A standing authorization answers next.
+//  2. A card that is the owner's own (the six kinds: direction and goals, what only the owner knows, acting in the
+//     owner's name, spending, what cannot be undone, the owner's own action; and an owner proposal) goes to the owner
+//     (ownersOwnCard). Closing or stopping an agent within the asker's own custody is not "cannot be undone".
+//  3. Every other card of an agent a party dispatched (a permission, a question, a plan) climbs that agent's custody
+//     chain (custody.Chain): the conversation that dispatched it, its space's lead, and the main conversation. Each rung
+//     gets the card as a relay and answers it itself (interaction_answer); one that does not within askHoldFor, or ends
+//     its turns without acting on it, hands it up. The chain stops at the main conversation: there the card waits for the
+//     main conversation, and no timeout ever hands it to the owner (askTick, climbChainCardLocked). The owner is not on
+//     the chain.
+//
+// The owner's switch "Agents' cards to me" (Settings.AgentCardSupervision "off") short-cuts step 3 to the owner; it is
+// the owner's choice, never a timeout's. A supervised to-do's agent still has its cards delivered through its to-do's
+// supervision ladder (routeAsk), whose supervisor is the chain's first conversation; any card that ladder does not take
+// (a plan without leaders, a task leader's worker) climbs the chain. A card of a conversation itself, or of an Agent no
+// party started, keeps the routes it had (an assistant conversation's own reviewer, the owner).
+
+// capabilityDecide is step 1 for a permission or plan card ix: the level of the session that raised it settles it when
+// the hub resolved one (sessionLevel). It returns the answer and true when the level settled the card, so no card is
+// made; false leaves the card to its route.
+func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool, error) {
+	if ix.Kind != proto.IxPermission && ix.Kind != proto.IxPlan {
+		return proto.Resolution{}, false, nil
+	}
+	level, err := s.sessionLevel(ctx, ix)
+	if err != nil || level == "" {
+		return proto.Resolution{}, false, err
+	}
+	tool, persona := compat.PersonaMCPTool(ix.ToolName)
+	if !persona {
+		tool = ix.ToolName
+	}
+	// A report with no supervisor to read it is not the level's to settle (report_to_supervisor says nobody gets it).
+	if persona && tool == "report_to_supervisor" && !s.reportHasSupervisor(ctx, ix) {
+		return proto.Resolution{}, false, nil
+	}
+	safe := false
+	if ix.Kind == proto.IxPermission && !persona && tool == "Bash" {
+		// A command from the inbox, or one with no text, is not the level's to settle: whoever answers the card
+		// sees where it came from and what it is.
+		if s.isInboxOrigin(ctx, ix.MachineID, ix.SessionID, false) || bashCommand(ix.ToolInput) == "" {
+			return proto.Resolution{}, false, nil
+		}
+		safe = readonlycmd.Safe(ix.ToolInput, ix.Cwd)
+	}
+	rule := capabilityadapt.Rule(level, ix.Kind, tool, persona, safe)
+	var r proto.Resolution
+	switch {
+	case rule.Verdict == "allow":
+		allow := true
+		r = proto.Resolution{Allow: &allow}
+	case rule.Verdict == "deny" && ix.Kind == proto.IxPlan:
+		approve := false
+		r = proto.Resolution{Approve: &approve, Feedback: prompts.RenderReadonlyTaskPlanExit()}
+	case rule.Verdict == "deny":
+		allow := false
+		r = proto.Resolution{Allow: &allow, Message: prompts.RenderReadonlyTaskPlanExit()}
+	default:
+		return proto.Resolution{}, false, nil
+	}
+	s.workEvent(ix.MachineID, ix.SessionID, "capability_decided", map[string]any{
+		"kind": ix.Kind, "tool": tool, "level": level, "verdict": rule.Verdict, "reason": rule.Reason,
+	})
+	return r, true, nil
+}
+
+// sessionLevel is the level ("readonly", "workspace" or "full") the session that raised ix runs at, as the hub
+// resolved it: a read-only task of a started plan is readonly; an agent a party dispatched runs at its permission mode's
+// level. Empty when the hub resolved none: a session the owner
+// started, or an assistant conversation, keeps every card for its route.
+func (s *Service) sessionLevel(ctx context.Context, ix proto.Interaction) (string, error) {
+	if todo, ok := s.taskOf(ctx, ix.MachineID, ix.SessionID); ok {
+		plans, err := s.conversationPlans(ctx, todo.Origin)
+		if err != nil {
+			return "", err
+		}
+		for _, plan := range plans {
+			if plan.State != planStarted {
+				continue
+			}
+			for _, task := range plan.Tasks {
+				if task.TodoID == todo.ID && task.Readonly {
+					return capabilityadapt.Level(true, "").Level, nil
+				}
+			}
+		}
+	}
+	machine := s.canonical(ix.MachineID)
+	if !s.dispatchedAgent(ctx, machine, ix.SessionID) {
+		return "", nil
+	}
+	sess, ok := s.nodeSession(machine, ix.SessionID)
+	if !ok || sess.Assistant {
+		return "", nil
+	}
+	return capabilityadapt.Level(false, sess.PermissionMode).Level, nil
+}
+
+// dispatchedAgent says whether a party (a conversation or another agent) started the agent machine/session, so a
+// custody record names it; an agent the owner started by hand has none.
+func (s *Service) dispatchedAgent(ctx context.Context, machine, session string) bool {
+	if session == "" || s.settings(ctx).supervisorConversation(session) {
+		return false
+	}
+	return len(s.custodyRows(ctx, s.canonical(machine), session)) > 0
+}
+
+// routeCard is where new card ix goes (announce): the routes fixed before any decision (an Orca owner item, a watch
+// command's reviewer), a standing authorization, then steps 2 and 3 for an agent a party dispatched, and for any other
+// card the routes it had.
+func (s *Service) routeCard(ix proto.Interaction) {
+	// The owner answers this in Orca. Do not delegate it, route it to a supervisor, or fold a quiet task's
+	// copy into the main conversation: an answer from there cannot be written back.
+	if orcaOwnerItemCard(ix) {
+		if s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
+			s.tellApps(ix)
+			return
+		}
+		s.tellUser(s.tellApps(ix), true)
+		return
+	}
+	// A watch command's approval goes to its internal reviewer before anything else could answer it (park_watch_route.go).
+	if s.routeParkWatchCard(ix) {
+		return
+	}
+	// Standing authorizations answer after the level (step 1, capabilityDecide) and before anyone is asked, as for
+	// any session: hiding a folder changes what is shown, not what the user already approved.
+	if s.approveStandingInteraction(ix) {
+		return
+	}
+	if s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
+		s.tellApps(ix) // Retain the card for explicit inspection without routing it into Assistant context.
+		return
+	}
+	// The owner is in this turn and no task supervises the agent. Do not relay the question, and do not let a
+	// word list call it an outward send. The source stamped here is what the ledger records.
+	if s.claimOwnerTurnQuestion(ix) {
+		s.tell(ix)
+		return
+	}
+	if s.routeDispatchedCard(ix) {
+		return
+	}
+	// A card of a conversation itself, or of an Agent no party started. Ordinary Agents outside the active supervisor
+	// scope (Settings.AgentCardSupervision, #22285 / #20354) go straight to the owner instead of a supervisor, stamping
+	// their subscribed ledger source for non-six-class cards. When scope is "off" (legacy agent_cards_to_owner=true),
+	// opt-in agents.delegate is also skipped.
+	ownerKeeps := !ix.Private && s.ownerKeepsAgentCard(context.Background(), ix)
+	if ownerKeeps && s.agentCardsToOwner(context.Background()) {
+		s.stampOwnerAgentCard(ix)
+		s.tell(ix)
+		return
+	}
+	if !ownerKeeps && s.routeAsk(ix) {
+		return
+	}
+	if forget := s.delegable(ix); forget != nil {
+		s.delegate(ix, forget)
+		return
+	}
+	if ownerKeeps {
+		s.stampOwnerAgentCard(ix)
+		s.tell(ix)
+		return
+	}
+	if s.handNonOwnerCard(ix) {
+		return
+	}
+	if !s.wasEscalated(context.Background(), ix) && s.holdUnroutedInternalAgentCard(ix, "route_unavailable") {
+		return
+	}
+	s.tell(ix)
+}
+
+// chainCard says whether card ix of a dispatched agent climbs its custody chain rather than going to the owner: not
+// private, not a hub card, not the owner's own, and the owner's switch "Agents' cards to me" is off.
+func (s *Service) chainCard(ctx context.Context, ix proto.Interaction) bool {
+	return !ix.Private && ix.SessionID != "" && hubCardSource(ix) == "" && s.dispatchedAgent(ctx, ix.MachineID, ix.SessionID) &&
+		!s.ownersOwnCard(ctx, ix) && !s.agentCardsToOwner(ctx)
+}
+
+// restoreOnChain routes a card restored after a restart onto its custody chain (restoreRoute), as routeDispatchedCard
+// does for a new one, unless its supervised to-do's ladder takes it.
+func (s *Service) restoreOnChain(ctx context.Context, ix proto.Interaction) bool {
+	if !s.chainCard(ctx, ix) {
+		return false
+	}
+	if _, _, _, ladder := s.askLadder(ctx, ix); ladder || s.openTaskSupervises(ctx, ix.MachineID, ix.SessionID) {
+		return false
+	}
+	return s.routeOnChain(ix)
+}
+
+// routeDispatchedCard is steps 2 and 3 for card ix of an agent a party dispatched: the owner's switch "Agents' cards
+// to me" hands every card to the owner, a supervised to-do's ladder delivers what it takes (and an open to-do's card it
+// declines keeps its routes), the owner's own card goes to the owner, and every other card climbs the agent's custody
+// chain. False for any other card, which keeps the routes it had: a private card, a hub card (an extension or a
+// confirmation), an agent no party started.
+func (s *Service) routeDispatchedCard(ix proto.Interaction) bool {
+	if ix.Private || ix.SessionID == "" || hubCardSource(ix) != "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), askOwnerLookup)
+	defer cancel()
+	if !s.dispatchedAgent(ctx, ix.MachineID, ix.SessionID) {
+		return false
+	}
+	if s.agentCardsToOwner(ctx) {
+		if !s.ownersOwnCard(ctx, ix) {
+			s.stampOwnerAgentCard(ix)
+		}
+		s.tell(ix)
+		return true
+	}
+	// A supervised to-do's ladder delivers what it takes, the owner's own cards included: its supervisor (the
+	// dispatching conversation) sees them in its task's context and may refuse one, but only the owner allows it
+	// (ask_escalate), as before (#3589).
+	if s.routeAsk(ix) {
+		return true
+	}
+	// An open supervised to-do whose ladder declined the card (the task waits for the owner, its supervisor is away)
+	// keeps the routes it had: the to-do's state, not the chain, says who sees it.
+	if s.openTaskSupervises(ctx, ix.MachineID, ix.SessionID) {
+		return false
+	}
+	if s.ownersOwnCard(ctx, ix) {
+		s.tell(ix) // step 2: only the owner answers it, and no level of the chain may answer it for them
+		return true
+	}
+	return s.routeOnChain(ix)
+}
+
+// ownersOwnCard is step 2: card ix is one only the owner decides. The six kinds and an owner proposal as the routes
+// already tell them (a form or a secret, a write in the owner's name, a typed decision class, an owner proposal or
+// batch, an approval userApproval reserves, an Orca owner item, an outside login link, an ask_user the asker marked as
+// the owner's, a terminal dialog that is the user's). Stopping or closing an agent within the asker's own custody is
+// not one: the asker answers for that agent (releaseWithinCustody).
+func (s *Service) ownersOwnCard(ctx context.Context, ix proto.Interaction) bool {
+	if s.releaseWithinCustody(ctx, ix) {
+		return false
+	}
+	if secretOrForm(ix) || ix.OutwardWrite || ix.DecisionClass.Valid() || ix.OwnerProposal || ix.ApprovalBatchID != "" ||
+		orcaOwnerItemCard(ix) || ownerAuthLinkQuestion(ix) {
+		return true
+	}
+	switch ix.Kind {
+	case proto.IxQuestion:
+		return ix.ToolName == "ask_user" && questionOwnerSource(ix) != ""
+	case proto.IxPermission:
+		return userApproval(ix) != ""
+	case proto.IxScreen:
+		return userScreen(ix) != ""
+	}
+	return false
+}
+
+// custodyReleaseTools are the tools that stop or close an agent: within the caller's own custody they are the
+// caller's to use (section 3.3.4), not an irreversible step the owner must allow.
+var custodyReleaseTools = []string{"agent_archive", "agent_interrupt"}
+
+// releaseWithinCustody says whether permission ix stops or closes an agent the asking agent answers for (it started
+// it, directly or through agents it started).
+func (s *Service) releaseWithinCustody(ctx context.Context, ix proto.Interaction) bool {
+	if ix.Kind != proto.IxPermission || !slices.Contains(custodyReleaseTools, compat.MCPToolIdentity(ix.ToolName)) {
+		return false
+	}
+	var target struct {
+		Machine   string `json:"machine"`
+		SessionID string `json:"session_id"`
+	}
+	if json.Unmarshal(ix.ToolInput, &target) != nil || target.SessionID == "" || target.SessionID == ix.SessionID {
+		return false
+	}
+	machine := target.Machine
+	if machine == "" {
+		machine = ix.MachineID
+	}
+	return s.custodyCovers(ctx, s.canonical(ix.MachineID), ix.SessionID, s.canonical(machine), target.SessionID)
+}
+
+// chainRungs are the conversations of a custody chain, nearest first, as a ladder: the conversation that dispatched the
+// agent, its space's lead and main. Agents between the asker and its conversation are left out (their cards reach them
+// through their own conversation), and so is the asker itself.
+func chainRungs(levels []custodyadapt.Record, asker string) []string {
+	var out []string
+	for _, l := range levels {
+		if l.Machine != "" || l.Session == "" || l.Session == asker || slices.Contains(out, l.Session) {
+			continue
+		}
+		out = append(out, l.Session)
+	}
+	return out
+}
+
+// routeOnChain is step 3: card ix climbs the custody chain of the agent that raised it, from its first conversation.
+// False when ix is not a card a conversation can decide (routable) or no chain names the agent.
+func (s *Service) routeOnChain(ix proto.Interaction) bool {
+	if !routable(ix) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if s.wasEscalated(ctx, ix) {
+		return false
+	}
+	machine := s.canonical(ix.MachineID)
+	chain, ok := s.custodyChain(ctx, machine, ix.SessionID)
+	if !ok {
+		return false
+	}
+	ladder := chainRungs(custodyadapt.Levels(chain), ix.SessionID)
+	if len(ladder) == 0 {
+		return false
+	}
+	cfg := s.settings(ctx)
+	home := s.canonical(cfg.MachineID)
+	machines := s.askLadderMachines(ctx, ladder, home)
+	work := ""
+	if t, found := s.taskOf(ctx, machine, ix.SessionID); found && t.Supervision != nil {
+		if state := t.Supervision.state(t); state != reviewAccepted && state != reviewCancelled {
+			work = t.ID
+		}
+	}
+	s.fleet.mu.Lock()
+	p := s.fleet.interactions[ix.ID]
+	if p == nil || p.claimed || p.told || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
+		s.fleet.mu.Unlock()
+		return true // a stale announcement never falls through to the owner
+	}
+	if p.route != nil {
+		s.fleet.mu.Unlock()
+		return true
+	}
+	now := time.Now()
+	p.route = &askRoute{machine: home, machines: machines, ladder: ladder, routedAt: now, since: now, held: now,
+		onChain: true, work: work}
+	p.ix.Delegating = true
+	shown := p.ix
+	s.fleet.mu.Unlock()
+	s.show(shown)
+	s.workEvent(ix.MachineID, ix.SessionID, "ask_routed_chain", map[string]any{
+		"to": ladder[0], "kind": ix.Kind, "id": ix.ID, "chain": strings.Join(ladder, " > "),
+	})
+	s.logf("card %s on its custody chain: %s", ix.ID, custodyadapt.Log(chain))
+	s.relayChainCard(ctx, ix, ladder[0], machines[0], now)
+	return true
+}
+
+// relayChainCard hands card ix to conversation to on computer machine as a relay tied to the rung it reached at held,
+// so a relay left from an earlier rung cannot answer it. A relay that cannot be queued durably leaves the card where it
+// is: its rung's hold still runs out and hands it up.
+func (s *Service) relayChainCard(ctx context.Context, ix proto.Interaction, to, machine string, held time.Time) {
+	src := s.inputCardSource(ix, false)
+	// The rung answers the card itself, so the relay carries the answer instructions (not Supervisory) and is tied
+	// to the rung it reached (CardRouted, at held), so a turn without action escalates it (escalateChainCardWake).
+	msg := routedCardRelay(ix, src, held, prompts.RoutedCard{Language: string(s.lang(ctx))})
+	msg.CardRouted = true
+	if _, err := s.queueRelayDurable(to, msg); err != nil {
+		s.workEvent(ix.MachineID, ix.SessionID, "ask_chain_delivery_failed", map[string]any{"id": ix.ID, "to": to, "reason": "queue_not_durable"})
+		return
+	}
+	s.drainAfter(machine, to, 0)
+	s.publish(ctx)
+}
+
+// climbChainCardLocked moves chain card p one rung up, as a timeout, an explicit hand-up or a rung's turns without
+// action do. At the main conversation it stays: it waits there, reminded at most askRemindMax times, and is never handed
+// to the owner. It returns the rung to deliver to now ("" when nothing is delivered), its computer and its step.
+// s.fleet.mu is held.
+func (s *Service) climbChainCardLocked(r *askRoute, now time.Time) (to, machine string, step int) {
+	r.since, r.held, r.delivered = now, now, false
+	if r.step+1 < len(r.ladder) {
+		r.step++
+		return r.at(), r.machineAt(), r.step
+	}
+	r.step, r.parked = len(r.ladder)-1, true
+	if r.reminders >= askRemindMax {
+		return "", "", r.step
+	}
+	r.reminders++
+	r.reminded = true
+	return r.at(), r.machineAt(), r.step
+}
+
+// chainUp is a chain card that moved to (or was reminded at) conversation to on computer machine, at rung step, held
+// there from held.
+type chainUp struct {
+	ix                proto.Interaction
+	from, to, machine string
+	step              int
+	held              time.Time
+}
+
+// climbChainCards delivers chain cards that moved or were reminded (askTick, escalateChainCardWake, ask_escalate).
+func (s *Service) climbChainCards(ups []chainUp) {
+	if len(ups) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for _, u := range ups {
+		s.logf("ask %s: up its custody chain from %s to %s (rung %d)", u.ix.ID, short(u.from), short(u.to), u.step)
+		s.workEvent(u.ix.MachineID, u.ix.SessionID, "ask_chain_escalated", map[string]any{"id": u.ix.ID, "from": u.from, "to": u.to, "step": u.step})
+		s.relayChainCard(ctx, u.ix, u.to, u.machine, u.held)
+	}
+}
+
+// escalateChainCardWake is a chain card's wake that ended without action (card_wake.go): the card climbs a rung, and
+// at the main conversation it stays (reminded a bounded number of times). Never the owner. s.fleet.mu is held and
+// released here.
+func (s *Service) escalateChainCardWakeLocked(p *pending, from string, now time.Time) {
+	r := p.route
+	to, machine, step := s.climbChainCardLocked(r, now)
+	up := chainUp{ix: p.ix, from: from, to: to, machine: machine, step: step, held: r.held}
+	s.fleet.mu.Unlock()
+	if to == "" {
+		s.workEvent(up.ix.MachineID, up.ix.SessionID, "ask_chain_parked", map[string]any{"id": up.ix.ID, "at": from})
+		return
+	}
+	s.climbChainCards([]chainUp{up})
+}
+
+// escalateChainAskLocked is ask_escalate on a chain card by the conversation self holding it: below the main
+// conversation the card goes one conversation up the chain; at the main conversation only a card the owner must
+// decide (why_owner) goes to the owner, which the caller does. It returns the result text and true when it handled the
+// call. s.fleet.mu is held; it is released when handled.
+func (s *Service) escalateChainAskLocked(ctx context.Context, p *pending, self string, esc escalation) (string, bool, error) {
+	r := p.route
+	if !r.onChain {
+		return "", false, nil
+	}
+	if r.step+1 >= len(r.ladder) {
+		if esc.whyOwner != "" {
+			return "", false, nil
+		}
+		s.fleet.mu.Unlock()
+		return "", true, fmt.Errorf("interaction %s is a card of an agent your conversation answers for: decide it with interaction_answer, or give why_owner when only the owner can decide it", p.ix.ID)
+	}
+	before := *r
+	now := time.Now()
+	to, machine, step := s.climbChainCardLocked(r, now)
+	up := chainUp{ix: p.ix, from: self, to: to, machine: machine, step: step, held: r.held}
+	s.fleet.mu.Unlock()
+	s.retireRoutedCardWakes(ctx, self, p.ix.ID, before)
+	s.climbChainCards([]chainUp{up})
+	return "The card went one level up its custody chain, to " + to + ".", true, nil
+}
+
+// bashCommand is a Bash permission's command text, trimmed; empty when it has none.
+func bashCommand(raw json.RawMessage) string {
+	var in struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(raw, &in) != nil {
+		return ""
+	}
+	return strings.TrimSpace(in.Command)
+}
+
+// reportHasSupervisor says whether the to-do of the agent that raised ix has a supervisor its report reaches.
+func (s *Service) reportHasSupervisor(ctx context.Context, ix proto.Interaction) bool {
+	todo, ok := s.taskOf(ctx, ix.MachineID, ix.SessionID)
+	return ok && todo.Supervision != nil && todo.Supervision.Supervisor != ""
+}

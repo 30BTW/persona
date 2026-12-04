@@ -538,7 +538,11 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if rec, room, err := s.roomOf(ctx, machine, p.SessionID); err == nil && room {
 			return s.roomToolCall(ctx, rec, p.Name, p.Args), true, nil // bound to its own recording
 		}
-		return s.mcpCallWithOrigin(ctx, machine, p.SessionID, p.Name, p.Args, p.Assistant, p.Origin), true, nil
+		res := s.mcpCallWithOrigin(ctx, machine, p.SessionID, p.Name, p.Args, p.Assistant, p.Origin)
+		if p.Assistant {
+			res = s.a2aAttachInTurn(ctx, p.SessionID, res) // a child's report kept while this turn runs (a2a_inturn.go)
+		}
+		return res, true, nil
 	}
 	return nil, false, nil
 }

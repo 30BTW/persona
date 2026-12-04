@@ -135,6 +135,13 @@ func (s *Service) ownerKeepsAgentCard(ctx context.Context, ix proto.Interaction)
 	if cfg.supervisorConversation(ix.SessionID) {
 		return false
 	}
+	// A dispatched agent outside an open supervised to-do climbs its custody chain (card_route.go), so the scope
+	// governs only to-do agents and agents no party started. "off" is the owner's own switch and still hands them
+	// every card.
+	if scope != agentCardSupervisionOff && !s.openTaskSupervises(ctx, ix.MachineID, ix.SessionID) &&
+		s.dispatchedAgent(ctx, ix.MachineID, ix.SessionID) {
+		return false
+	}
 	// A scheduled or hub-opened assistant conversation is known from what the manager persisted, so it keeps its
 	// reviewer while its node cannot be asked (#18619).
 	if s.unattendedAssistantConversation(ctx, ix.MachineID, ix.SessionID) {

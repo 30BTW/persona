@@ -1383,6 +1383,42 @@ direction (listed by `GET /api/v1/assistant/leaders`). It never messages the own
 A failed save changes no cached progress and emits no success event; once a report is durable, failure to decorate
 its response does not turn the committed write into an HTTP failure.
 
+#### One route for every card: capability, the owner's own, the custody chain
+
+**Audience: people who run Agents through Persona.** Every card an Agent raises is settled in three steps, the same for
+every way the Agent was started (the unified dispatch and supervision design, section 3.3.2;
+`server/internal/assistant/card_route.go`):
+
+1. **The session's level decides first** (`server/internal/assistant/capability`, `capabilityDecide` in
+   `nodeInteraction`). A read-only task is `readonly`; an Agent a party dispatched runs at its permission mode's level
+   (`plan`, `default`, `acceptEdits`, `auto`: `workspace`; `bypassPermissions`: `full`). A report, a read, a web read and a
+   strictly read-only command (`server/internal/assistant/readonlycmd`) run without a card; at `readonly` a write or leaving plan mode is refused with the reason.
+   Neither becomes a card. A session no party started (the owner's own) has no resolved level and keeps its cards.
+   Standing authorizations answer next.
+2. **The owner's own card goes to the owner**: direction and goals, what only the owner knows, acting in the owner's
+   name, spending, what cannot be undone, the owner's own action, and an owner proposal. Stopping or closing an agent
+   within the asker's own custody (`agent_archive`, `agent_interrupt` on an agent it answers for) is not "cannot be
+   undone".
+3. **Every other card of a dispatched Agent climbs its custody chain**: the conversation that dispatched it, its space's
+   lead, then main. Each rung gets the card as a relay and answers it with `interaction_answer`; a rung that lets its hold
+   run out, ends its turn without acting, or hands it up (`ask_escalate`) passes it one rung up. **The chain stops at
+   main**: there the card waits, reminded at most `askRemindMax` times, and no timeout hands it to the owner; only main's
+   explicit `ask_escalate` with `why_owner` does. Who may answer is custody (`custody.Chain.Covers`): the dispatching
+   conversation covers its own agents, a lead every agent in its space, main every agent. An open supervised to-do keeps
+   its own routes, ahead of step 2: its ladder (whose first rung is the dispatching conversation) delivers its cards, the
+   owner's own included, which its supervisor may refuse but only the owner allows (#3589); a card the ladder declines
+   (the task waits for the owner) keeps its earlier route. Conversations in a space supervise their own tasks like any
+   other.
+
+The owner's switch "Agents' cards to me" (`agent_card_supervision` `off`, below) still hands every card to the owner; the
+other scopes now govern only open to-dos' Agents and Agents no party started. Not yet: an Agent between the asker and its conversation
+(an Agent that started a helper) is skipped as a rung, and standing authorizations still need a to-do.
+
+**A child's report in the parent's turn.** An A2A child's report (a question, completion, progress) waits while its
+parent's owner is on a turn (up to `ownerTurnMax`) or the parent is busy. It is also kept for the parent's next Persona
+tool call in that turn, which carries it after the tool's result (its body budgeted as an `expand_event`), and is marked
+delivered then, so it is shown once (`server/internal/assistant/a2a_inturn.go`).
+
 #### Agents' cards to the owner (#20354, #22285)
 
 **Audience: owners who control which Agents go to a supervisor first.** Settings › Assistant › Agent follow-up › "Which

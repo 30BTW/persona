@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -89,6 +90,12 @@ type askRoute struct {
 	// askRemindMax. None of it is kept over a restart: a restored route starts again from the supervisor.
 	reminded, parked bool
 	reminders        int
+	// onChain: the card climbs the custody chain of the agent that raised it (card_route.go routeOnChain): ladder is
+	// the chain's conversations (custody.Chain's levels), it parks at the main conversation and is never handed to the
+	// user, and work is the agent's open supervised to-do, if any. The chain itself is not kept: its conversations are
+	// exactly the ones it covers (custody.Chain.Covers), so the ladder answers who may decide the card.
+	onChain bool
+	work    string
 }
 
 func (r *askRoute) at() string {
@@ -754,7 +761,8 @@ func (s *Service) askLadder(ctx context.Context, ix proto.Interaction) (ladder [
 }
 
 // sideAskSupervisor reports whether lead is a side conversation that can supervise non-screen interaction cards
-// (permission, question, plan) for task t. Archived, deleted, missing, inbox, guest, reporting, non-main-space,
+// (permission, question, plan) for task t. A conversation in a space supervises its own tasks as any other does
+// (custody: the dispatching session is the first rung). Archived, deleted, missing, inbox, guest, reporting,
 // outside-direction, former-main, or supervision-policy-incapable conversations return false so askLadder falls back
 // cleanly to ownSupervisor (main) instead of silently dropping cards. For an assigned side supervisor, a transient
 // home-machine disconnect or incomplete runtime inventory preserves lead instead of prematurely misrouting to main;
@@ -781,7 +789,7 @@ func (s *Service) sideAskSupervisor(ctx context.Context, cfg Settings, t Todo, l
 		return false
 	}
 	if c, ok := s.session(ctx, machine, lead); ok {
-		return c.Assistant && !c.IsDeleted() && !c.Archived && c.Space == "" && !runtimeSessionLacksSupervisionPolicy(c)
+		return c.Assistant && !c.IsDeleted() && !c.Archived && !runtimeSessionLacksSupervisionPolicy(c)
 	}
 	if !t.Supervision.assigned() {
 		return false
@@ -795,7 +803,7 @@ func (s *Service) sideAskSupervisor(ctx context.Context, cfg Settings, t Todo, l
 	}
 	for _, c := range list {
 		if c.SessionID == lead {
-			return c.Assistant && !c.IsDeleted() && !c.Archived && c.Space == "" && !runtimeSessionLacksSupervisionPolicy(c)
+			return c.Assistant && !c.IsDeleted() && !c.Archived && !runtimeSessionLacksSupervisionPolicy(c)
 		}
 	}
 	if _, deleted, err := s.deletedConversation(ctx, machine, lead); err == nil && deleted {
@@ -986,7 +994,18 @@ func (s *Service) routedTo(id, self string, main bool) (string, bool) {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	p := s.fleet.interactions[id]
-	if p == nil || p.route == nil || p.claimed || self == p.ix.SessionID || p.route.step >= len(p.route.ladder) || !main && !slices.Contains(p.route.ladder[p.route.step:], self) {
+	if p == nil || p.route == nil || p.claimed || self == p.ix.SessionID || p.route.step >= len(p.route.ladder) {
+		return "", false
+	}
+	if r := p.route; r.onChain {
+		// Custody decides who answers: the conversation that dispatched the agent, the lead of its space and main (the
+		// chain's levels, which are what custody.Chain.Covers covers), whichever rung the card waits at, and no one else.
+		if main || slices.Contains(r.ladder, self) {
+			return cmp.Or(r.todo, r.work), true
+		}
+		return "", false
+	}
+	if !main && !slices.Contains(p.route.ladder[p.route.step:], self) {
 		return "", false
 	}
 	return p.route.todo, true
@@ -1010,6 +1029,7 @@ func (s *Service) askTick(now time.Time) {
 		reason   string
 	}
 	var ups, reminds []up
+	var chained []chainUp
 	var standalone, rehand []proto.Interaction
 	toUser := map[string][]string{}
 	s.fleet.mu.Lock()
@@ -1047,6 +1067,14 @@ func (s *Service) askTick(now time.Time) {
 				continue
 			}
 		}
+		if r.onChain {
+			// A chain card climbs one conversation; at the main conversation it waits there. Never the user.
+			from := r.at()
+			if to, machine, step := s.climbChainCardLocked(r, now); to != "" {
+				chained = append(chained, chainUp{ix: p.ix, from: from, to: to, machine: machine, step: step, held: r.held})
+			}
+			continue
+		}
 		if r.parked {
 			r.since, r.held = now, now
 			if r.reminders < askRemindMax {
@@ -1077,6 +1105,7 @@ func (s *Service) askTick(now time.Time) {
 	for _, u := range reminds {
 		s.quietRemind(u.todo, u.to, u.ix, u.step)
 	}
+	s.climbChainCards(chained)
 	for todo, ids := range toUser {
 		s.logf("asks %v of task %s: no supervisor holds them, to the user", ids, todo)
 		s.ringAsks(todo, ids, nil, escalation{})
@@ -1380,6 +1409,9 @@ func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d 
 	if todo := p.route.todo; todo != "" {
 		s.fleet.mu.Unlock()
 		return "", fmt.Errorf("interaction %s belongs to a task; escalate with todo_id %s", id, todo)
+	}
+	if text, handled, err := s.escalateChainAskLocked(ctx, p, self, esc); handled {
+		return text, err // a chain card climbs its custody chain; it stops at the main conversation (card_route.go)
 	}
 	route := *p.route
 	ix := p.ix

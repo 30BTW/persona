@@ -1,4 +1,9 @@
-package assistant
+// Package readonlycmd tells whether a Bash command is a strictly read-only inspection (git show/diff/log, gh pr view,
+// rg/grep/cat inside the workspace), for the capability step of a card's route (docs/assistant/unified-entry.md, "One
+// route for every card"). It fails closed on anything it cannot read.
+//
+//persona:layer library
+package readonlycmd
 
 import (
 	"encoding/json"
@@ -10,11 +15,11 @@ import (
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
-// readonlyTaskSafeBash reports whether a Bash permission request from an active read-only task is a
+// Safe reports whether a Bash permission request is a
 // strictly read-only inspection command (for example git show/diff/log, gh pr view/diff, rg/grep/cat
 // within the task workspace). It fails closed on any unparseable syntax, command substitution,
 // output redirection, inline environment override, mutating subcommand, dangerous flag, or credential path.
-func readonlyTaskSafeBash(raw json.RawMessage, cwd string) bool {
+func Safe(raw json.RawMessage, cwd string) bool {
 	if len(raw) == 0 {
 		return false
 	}
