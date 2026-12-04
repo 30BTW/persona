@@ -13,13 +13,6 @@ import (
 // A turn is judged once, whichever comes first: a sweep's look, or the list's start and end (#13711). Synthetic
 // machine "box", session "s1".
 
-func sweepLooksDone(s *Service, todo string) bool {
-	b := &s.tasks.turns
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return !b.recovering[todo]
-}
-
 func judgedCalls(f *fakeHub) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
