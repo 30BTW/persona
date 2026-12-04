@@ -280,6 +280,18 @@ class ManualWorkflowTests(unittest.TestCase):
                     self.assertEqual(set(triggers['pull_request']), {'types'})
                     self.assertCountEqual(triggers['pull_request']['types'],
                                           ['opened', 'synchronize', 'reopened', 'ready_for_review', 'edited'])
+                elif workflow.name == 'harmony-native.yml':
+                    self.assertEqual(set(triggers), {'workflow_dispatch', 'pull_request'})
+                    self.assertEqual(set(triggers['pull_request']), {'types'})
+                    self.assertCountEqual(triggers['pull_request']['types'],
+                                          ['opened', 'labeled', 'synchronize', 'reopened'])
+                    jobs = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)['jobs']
+                    self.assertTrue(jobs)
+                    for job_name, job in jobs.items():
+                        with self.subTest(job=job_name):
+                            self.assertIn("github.event_name == 'workflow_dispatch'", job.get('if', ''))
+                            self.assertIn("contains(github.event.pull_request.labels.*.name, 'harmony-native')",
+                                          job.get('if', ''))
                 else:
                     self.assertIn('workflow_dispatch', triggers)
                     automatic = {event: value for event, value in triggers.items()
