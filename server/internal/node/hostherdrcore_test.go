@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -406,9 +405,10 @@ func TestHerdrCoreScreenIsPlain(t *testing.T) {
 	})
 }
 
-// A live stream is not available: the hub falls back to screen reads.
-func TestHerdrCoreHasNoTerminalStream(t *testing.T) {
+// An older core without size notifications falls back to screen reads.
+func TestHerdrCoreOldCoreHasNoTerminalStream(t *testing.T) {
 	n, _ := hcSession(t)
+	watchHerdrCore(t, n.hosts.Get(host.HerdrCore).(host.Watcher))
 	// herdr can stream here (the default-binary cache terminal tests use): only herdr-core cannot.
 	observeSupport.set("", true)
 	_, err := request(t, n, "terminal.watch", map[string]any{"session_id": sidA})
@@ -486,7 +486,7 @@ func TestHerdrCoreAbsentOrGone(t *testing.T) {
 	if _, ok := n.agent(sidB); !ok {
 		t.Fatal("herdr-core's session not found")
 	}
-	if err := os.Remove(hc.sock); err != nil {
+	if err := hc.stop(); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Second) // past the failed list kept for Agents

@@ -258,7 +258,10 @@ func (c *Client) callOnce(ctx context.Context, timeout time.Duration, method str
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	id := c.seq.Add(1)
+	return requestReply(ctx, conn, bufio.NewReaderSize(conn, 64<<10), c.seq.Add(1), method, params, out)
+}
+
+func requestReply(ctx context.Context, conn net.Conn, r *bufio.Reader, id int64, method string, params, out any) error {
 	idStr := strconv.FormatInt(id, 10)
 	if err := writeRequest(conn, id, method, params); err != nil {
 		if ctx.Err() != nil {
@@ -266,7 +269,6 @@ func (c *Client) callOnce(ctx context.Context, timeout time.Duration, method str
 		}
 		return fmt.Errorf("herdr-core %s: %w", method, err)
 	}
-	r := bufio.NewReaderSize(conn, 64<<10)
 	for {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("herdr-core %s: %w", method, err)
