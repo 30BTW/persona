@@ -186,25 +186,6 @@ export function channelSubtitle(c: Channel): string {
   return c.description ?? "";
 }
 
-/** The list's sections: the apps, the installed ones, those a market has. Empty sections are left out. */
-export function channelSections(list: Channel[]): { title: string; footer?: string; channels: Channel[] }[] {
-  const apps = list.filter((c) => c.kind === "app");
-  const installed = list.filter((c) => c.kind !== "app" && c.source !== "market");
-  const market = list.filter((c) => c.source === "market");
-  return [
-    { title: "Persona", footer: t("lib-channels.section_apps_footer"), channels: apps },
-    { title: t("lib-channels.section_installed"), footer: t("lib-channels.section_installed_footer"), channels: installed },
-    { title: t("lib-channels.section_market"), footer: t("lib-channels.section_market_footer"), channels: market },
-  ].filter((s) => s.channels.length > 0);
-}
-
-/** "3 connected", with the ones that went wrong. */
-export function channelsSummary(list: Channel[]): string {
-  const on = list.filter((c) => c.kind !== "app" && c.state === "connected").length;
-  const bad = list.filter((c) => c.state === "error").length;
-  return bad > 0 ? t("settings-channels.summary_with_errors", { on, bad }) : t("settings-channels.summary", { count: on });
-}
-
 export function targetText(target?: ChannelTarget): string {
   switch (target?.kind) {
     case "new":

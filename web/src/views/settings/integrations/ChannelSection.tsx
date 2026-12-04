@@ -8,14 +8,14 @@ import type { ConfigurationController, FormState } from "../../../lib/configurat
 import { ago } from "../../../lib/format";
 import { Button, cx, Loading } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
-import { ChannelBindingBlock, ChannelTargetControls, ChannelStateInline } from "../Channels";
 import { ConfigurationFormView } from "../configuration/ConfigurationForm";
 import { Group, Row, SettingsHint, Switch } from "../SettingsParts";
 import type { ChannelController } from "../useChannelController";
+import { ChannelTargetControls } from "./ChannelControls";
 import type { IntegrationTarget } from "./model";
 import { DisclosureRow } from "./primitives";
 
-export { ChannelBindingBlock, ChannelStateInline, type ChannelController };
+export type { ChannelController };
 export { useChannelController } from "../useChannelController";
 
 export const THREAD_IDLE_PRESETS: readonly { hours: number; labelKey: string }[] = [

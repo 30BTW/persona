@@ -9,6 +9,5 @@
   "copy_failed": "コピーできませんでした",
   "waiting_confirm": "{app}で確認してください…",
   "unsupported": "このページではこの手順を表示できません。ページを再読み込みして最新のWeb版にしてから「やり直す」を押してください。",
-  "unsupported_elsewhere": "このページではこの手順を表示できません。ページを再読み込みして最新のWeb版にしてから「やり直す」を押してください。{elsewhere}",
   "restart": "やり直す"
 }

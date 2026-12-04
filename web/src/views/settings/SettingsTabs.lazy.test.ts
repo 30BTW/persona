@@ -1,12 +1,12 @@
 /// <reference types="node" />
 // Settings loads Integrations on demand. Its detail and market routes have their own loading boundaries.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const root = new URL("../../", import.meta.url);
+const retiredPages = ["Extensions", "Channels", "Connectors", "HubConnector", "FeishuBot", "ChannelResource"];
 // each module, and the modules allowed to import it statically (admin/ is an entry of its own)
 const pages: Record<string, string[]> = {
-  Connectors: ["views/settings/IntegrationDetail.tsx", "views/settings/integrations/BuiltinDetails.tsx"],
   IntegrationDetail: [],
   Integrations: [],
   ExtensionMarket: ["admin/pages/Extensions.tsx"],
@@ -16,16 +16,28 @@ const pages: Record<string, string[]> = {
   ExtensionConfiguration: ["views/settings/IntegrationDetail.tsx"],
   ExtensionPack: ["views/settings/IntegrationDetail.tsx", "views/settings/ExtensionMarket.tsx"],
   ExtensionOperation: ["views/settings/ExtensionMarket.tsx"],
-  HubConnector: [
-    "views/settings/Connectors.tsx",
-    "views/settings/FeishuBot.tsx",
+  ChannelControls: [
     "views/settings/IntegrationDetail.tsx",
-    "views/settings/integrations/BuiltinDetails.tsx",
+    "views/settings/integrations/ChannelSection.tsx",
     "views/settings/integrations/FeishuBotSection.tsx",
-    "views/settings/integrations/ConnectorSection.tsx",
   ],
-  FeishuBot: ["views/settings/Connectors.tsx", "views/settings/integrations/FeishuBotSection.tsx"],
-  SentSettings: ["views/settings/Connectors.tsx", "views/settings/Integrations.tsx"],
+  ConnectorControls: [
+    "views/settings/integrations/BuiltinDetails.tsx",
+    "views/settings/integrations/ConnectorSection.tsx",
+    "views/settings/integrations/FeishuBotSection.tsx",
+  ],
+  ConnectorSignIn: [
+    "views/settings/integrations/BuiltinDetails.tsx",
+    "views/settings/integrations/ConnectorControls.tsx",
+    "views/settings/integrations/ConnectorSection.tsx",
+    "views/settings/integrations/FeishuBotSection.tsx",
+  ],
+  FeishuBotControls: ["views/settings/integrations/FeishuBotSection.tsx"],
+  FeishuBotSection: ["views/settings/IntegrationDetail.tsx"],
+  LarkGatewaySettings: ["views/settings/integrations/BuiltinDetails.tsx"],
+  MailBridge: ["views/settings/integrations/BuiltinDetails.tsx"],
+  useIMessageSettings: ["views/settings/IntegrationDetail.tsx", "views/settings/integrations/BuiltinDetails.tsx"],
+  SentSettings: ["views/settings/Integrations.tsx"],
   SentChatRules: ["views/settings/SentSettings.tsx"],
 };
 
@@ -51,10 +63,18 @@ describe("Settings loading boundaries", () => {
     }
   });
 
-  it("mounts only the lazy Integrations page in Settings", () => {
+  it("keeps the retired Settings pages absent", () => {
+    for (const name of retiredPages) {
+      expect(existsSync(new URL(`./${name}.tsx`, import.meta.url)), name).toBe(false);
+    }
+  });
+
+  it("loads Integrations from Settings and its detail from the catalog on demand", () => {
     const settings = readFileSync(new URL("../Settings.tsx", import.meta.url), "utf8");
-    expect(settings).not.toMatch(/"\.\/settings\/(?:Extensions|Connectors|Channels)"/);
-    expect(settings).toMatch(/const Integrations = lazyPage\(\(\) => import\("\.\/settings\/Integrations"\)\.then\(\(m\) => m\.Integrations\)\)/);
+    expect(settings).toContain('const Integrations = lazyPage(() => import("./settings/Integrations").then((m) => m.Integrations))');
+    expect(settings).not.toMatch(new RegExp(`["']\\./settings/(?:${retiredPages.join("|")})(?:\\.tsx)?["']`));
+    const integrations = readFileSync(new URL("./Integrations.tsx", import.meta.url), "utf8");
+    expect(integrations).toContain('const IntegrationDetail = lazyPage(() => import("./IntegrationDetail").then((m) => m.IntegrationDetail))');
   });
 
   it("loads extension UI when a launcher's extension sections mount", () => {

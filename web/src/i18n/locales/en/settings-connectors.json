@@ -1,5 +1,4 @@
 {
-  "intro": "Where Persona's data comes from, and what it can act on for you. The assistant, AI twin, and agents use these to check your calendar, read messages, and send email, and they ask you before acting on your behalf. This iPhone (contacts, calendar, reminders, photos, health, location) is only available in the phone app, not on the web.",
   "mail_deleted": "Deleted {email}",
   "delete_failed": "Couldn't delete: {error}",
   "mail": "Mail",
@@ -58,10 +57,7 @@
   "unreachable": "Can't reach the Lark gateway",
   "lark_footer_unconfigured": "The hub isn't connected to Lark yet. Run the Lark gateway on the hub machine and add it under lark in the assistant's manager.json (docs/extensions/feishu.md).",
   "lark_footer": "Lark accounts sign in through the Lark gateway on the hub machine. This only shows the connection status.",
-  "recheck": "Check again",
-  "last_event": "Last live message",
   "lark_status_failed": "Couldn't get Lark status: {error}",
-  "accounts": "Accounts",
   "accounts_note": "All signed-in accounts feed the Inbox, and you can switch accounts on the Messages page. /agent, the assistant, and the knowledge base use the default account. Add or sign out of accounts in the Lark gateway.",
   "lark_uses": "What Persona does with Lark",
   "outlook_title": "Add Outlook on your phone",

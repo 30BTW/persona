@@ -1,5 +1,4 @@
 {
-  "intro": "这里管理 Persona 读取数据与代你执行操作的来源。助手、AI 分身和 Agent 会通过它们查看日程、读取消息或发送邮件，所有代表你对外执行的操作都会事先征求你的同意。「这台 iPhone」（通讯录、日历、提醒事项、照片、健康与位置）仅可在手机 App 中开启，网页端暂不提供。",
   "mail_deleted": "已删除 {email}",
   "delete_failed": "删除失败：{error}",
   "mail": "邮箱",
@@ -58,10 +57,7 @@
   "unreachable": "无法连接飞书网关",
   "lark_footer_unconfigured": "当前 hub 尚未连接飞书。请在 hub 所在机器上运行飞书网关，并在助手的 manager.json 的 lark 字段中完成配置（参见 docs/extensions/feishu.md）。",
   "lark_footer": "飞书账号需在 hub 所在机器的飞书网关中登录，此处仅显示连接状态。",
-  "recheck": "重新检查",
-  "last_event": "最近一条实时消息",
   "lark_status_failed": "无法获取飞书状态：{error}",
-  "accounts": "账号",
   "accounts_note": "所有已登录账号的消息都会进入收件箱，你可以在「消息」页切换账号。/agent、助手和知识库均使用默认账号。如需添加或退出账号，请前往飞书网关操作。",
   "lark_uses": "Persona 在飞书中的能力",
   "outlook_title": "在手机上添加 Outlook",

@@ -5,7 +5,7 @@ import {
   otherConnectors, reachMessage, setGitHubAuth, signInFooter, signsInHere, needsSignIn, startsGroup, stepView, storesData, switchFooter, switchLabel, undescribed,
   type HubConnector, type ThreadMessage, type ThreadPage,
 } from "./connectors";
-import { connectorHasAccountAuth, connectorViaLabel, showConnectorHubSideNote } from "../views/settings/HubConnector";
+import { connectorHasAccountAuth, connectorViaLabel, showConnectorHubSideNote } from "../views/settings/integrations/ConnectorControls";
 
 const conn = (status: string, extra: Partial<HubConnector> = {}): HubConnector => ({ id: "github", name: "GitHub", status, ...extra });
 

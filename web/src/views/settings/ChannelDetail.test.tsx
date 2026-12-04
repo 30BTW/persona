@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { ApiError, setPairedToken } from "../../lib/api";
 import type { ChannelDetail, ChannelTestResult } from "../../lib/channels";
+import { setRoster } from "../../lib/managers";
 
 type Asked = {
   kind: "get" | "put" | "unbind" | "test";
@@ -27,7 +28,7 @@ vi.mock("../../lib/channels", async (original) => ({
 }));
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
 import { toast } from "../../ui/atoms";
-import { ChannelPage } from "./Channels";
+import { IntegrationDetail } from "../../test/legacy-integration-detail";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -45,7 +46,10 @@ const detail = (a: boolean, b: boolean): ChannelDetail => ({
 
 let host: HTMLDivElement;
 let root: Root;
-let onSettings: ReturnType<typeof vi.fn<(url: string) => void>>;
+let onSettings: ReturnType<typeof vi.fn<(url: string, manager?: string) => void>>;
+const draw = (id: string) => act(async () => root.render(
+  <IntegrationDetail target={{ kind: "builtin", id, channelId: id, connectorId: null, manager: "assistant" }} onSettings={onSettings} />,
+));
 const settle = async () => {
   for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
 };
@@ -70,26 +74,34 @@ const puts = () => hub.asked.filter((a) => a.kind === "put");
 
 beforeEach(async () => {
   setPairedToken("");
+  setRoster({ default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true, builtin: true }] });
   hub.asked = [];
   vi.mocked(toast).mockReset();
-  onSettings = vi.fn<(url: string) => void>();
+  onSettings = vi.fn<(url: string, manager?: string) => void>();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ bindings: [] }))));
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root.render(<ChannelPage id="demo" onBack={() => {}} onSettings={onSettings} />));
-  await act(async () => vi.dynamicImportSettled());
-  await answer(hub.asked.shift(), detail(false, false));
+  await draw("demo");
+  const initialReads = hub.asked.splice(0);
+  expect(initialReads.length).toBeGreaterThan(0);
+  await act(async () => {
+    for (const read of initialReads) read.answer(detail(false, false));
+  });
+  await settle();
   hub.asked = [];
 });
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
+  setRoster(null);
 });
 
 it("offers a test message only when the connected channel can send without a reply", async () => {
   expect(byText(t("settings-channels.send_test"))).toBeDefined();
 
-  const refresh = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-channels.refresh")}"]`)!;
+  const refresh = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-integrations.refresh")}"]`)!;
   await act(async () => refresh.click());
   await answer(hub.asked.shift(), { ...detail(false, false), source: "plugin", capabilities: { format: "plain" } });
 
@@ -98,7 +110,7 @@ it("offers a test message only when the connected channel can send without a rep
 });
 
 it("offers Check connection for reply-only channels and displays the returned note", async () => {
-  const refresh = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-channels.refresh")}"]`)!;
+  const refresh = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-integrations.refresh")}"]`)!;
   await act(async () => refresh.click());
   await answer(hub.asked.shift(), {
     ...detail(false, false),
@@ -110,7 +122,7 @@ it("offers Check connection for reply-only channels and displays the returned no
   expect(byText(t("settings-channels.send_test"))).toBeUndefined();
   const check = byText(t("settings-channels.check_connection"));
   expect(check).toBeDefined();
-  expect(host.textContent).toContain(t("settings-channels.check_connection_footer"));
+  expect(check.closest("[data-channel-hero-test]")).not.toBeNull();
 
   await act(async () => check.click());
   await settle();
@@ -120,7 +132,7 @@ it("offers Check connection for reply-only channels and displays the returned no
   await answer(req, { ok: true, reply_only: true, note });
 
   expect(toast).toHaveBeenCalledWith(note, "ok");
-  expect(host.querySelector('[role="status"]')?.textContent).toBe(note);
+  expect(host.querySelector('[data-channel-hero-test] [role="status"]')?.textContent).toBe(note);
 });
 
 it("displays non-502 cannot_send error messages cleanly without gateway wording", async () => {
@@ -133,13 +145,13 @@ it("displays non-502 cannot_send error messages cleanly without gateway wording"
   await fail(req, new ApiError(409, explanation, { code: "cannot_send", error: explanation }, true, undefined, "/channels/demo/test"));
 
   expect(toast).toHaveBeenCalledWith(explanation, "error");
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(explanation);
+  expect(host.querySelector('[data-channel-hero-test] [role="alert"]')?.textContent).toBe(explanation);
   expect(host.textContent).not.toContain("502");
 });
 
-describe("ChannelPage target override hint", () => {
+describe("Channel detail target override hint", () => {
   const refreshWith = async (next: ChannelDetail) => {
-    const refresh = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-channels.refresh")}"]`)!;
+    const refresh = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-integrations.refresh")}"]`)!;
     await act(async () => refresh.click());
     await answer(hub.asked.shift(), next);
   };
@@ -171,7 +183,7 @@ describe("ChannelPage target override hint", () => {
     const link = byText(t("settings-channels.target_override_extension_settings"));
     expect(link).toBeDefined();
     await act(async () => link.click());
-    expect(onSettings).toHaveBeenCalledWith("settings/plugins/topic-ext");
+    expect(onSettings).toHaveBeenCalledWith("settings/plugins/topic-ext", "assistant");
   });
 
   it("shows the thread routing hint without a settings link when settings_url is absent", async () => {
@@ -199,11 +211,11 @@ describe("ChannelPage target override hint", () => {
     const link = byText(t("settings-channels.target_override_settings"));
     expect(link).toBeDefined();
     await act(async () => link.click());
-    expect(onSettings).toHaveBeenCalledWith("settings/connectors/feishu-bot");
+    expect(onSettings).toHaveBeenCalledWith("settings/connectors/feishu-bot", "assistant");
   });
 });
 
-describe("ChannelPage saves", () => {
+describe("Channel detail saves", () => {
   it("keeps the other switches off while a change is with the hub", async () => {
     await flip("Feature A");
     expect(puts()).toHaveLength(1);
@@ -221,7 +233,7 @@ describe("ChannelPage saves", () => {
   it("waits for the write before reading a refresh requested during the change", async () => {
     await flip("Feature A");
     const change = hub.asked.shift();
-    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-channels.refresh")}"]`)!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-integrations.refresh")}"]`)!.click());
     expect(hub.asked).toHaveLength(0);
     await answer(change, detail(true, false));
     expect(sw("Feature A").getAttribute("aria-checked")).toBe("true");
@@ -283,7 +295,7 @@ describe("ChannelPage saves", () => {
     await settle();
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 
-    await act(async () => root.render(<ChannelPage id="other" onBack={() => {}} onSettings={onSettings} />));
+    await draw("other");
     await answer(hub.asked.shift(), { ...detail(false, false), id: "other", name: "Other" });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
 
@@ -295,13 +307,13 @@ describe("ChannelPage saves", () => {
     await settle();
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 
-    await act(async () => root.render(<ChannelPage id="demo" onBack={() => {}} onSettings={onSettings} />));
+    await draw("demo");
     await answer(hub.asked.shift(), detail(false, false));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("sends expected_revision on save, shows inline conflict banner with one-click Refresh on 409 settings_moved, and keeps saved target distinct from target_override", async () => {
-    const refreshBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-channels.refresh")}"]`)!;
+    const refreshBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-integrations.refresh")}"]`)!;
     await act(async () => refreshBtn.click());
     await answer(hub.asked.shift(), {
       ...detail(false, false),

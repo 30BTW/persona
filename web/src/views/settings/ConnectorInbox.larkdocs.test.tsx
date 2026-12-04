@@ -13,13 +13,12 @@ const lark: HubConnector = {
 };
 vi.mock("../../lib/connectors", async (original) => ({
   ...(await original<typeof import("../../lib/connectors")>()),
-  listConnectors: async () => [lark],
   setConnector: async (_id: string, body: { options?: unknown }) => {
     saved.push(body.options);
     return { ...lark, options: body.options };
   },
 }));
-import { ConnectorDetail } from "./HubConnector";
+import { ConnectorInboxBlock } from "./integrations/ConnectorSection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -31,7 +30,7 @@ beforeEach(async () => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<ConnectorDetail id="larkcli" onBack={() => {}} />));
+  await act(async () => root.render(<ConnectorInboxBlock connector={lark} manager="assistant" reload={async () => {}} onSaved={() => {}} />));
 });
 
 afterEach(() => {

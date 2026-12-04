@@ -1,5 +1,5 @@
 // Settings › Connectors › Lark bot (docs/extensions/bots.md, the app's FeishuBotModel): GET / PUT /api/v1/bots/feishu, pairing with a
-// code sent to the bot from Feishu, and what the bot may do. Pure helpers here; the page is views/settings/FeishuBot.tsx.
+// code sent to the bot from Feishu, and what the bot may do. Pure helpers here; Settings uses views/settings/integrations/FeishuBotSection.tsx.
 import { t } from "../i18n";
 import { api } from "./api";
 import type { ScopedAssistantClient } from "./scoped-assistant-api";

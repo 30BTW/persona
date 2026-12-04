@@ -16,32 +16,21 @@ const defer = <T,>(): Deferred<T> => {
   return { promise, resolve, reject };
 };
 
-const hub = vi.hoisted(() => ({
-  listCalls: [] as { manager: string | undefined; req: Deferred<Channel[]> }[],
-}));
-
-vi.mock("../../lib/channels", async (original) => ({
-  ...(await original<typeof import("../../lib/channels")>()),
-  listChannels: vi.fn((manager?: string) => {
-    const req = defer<Channel[]>();
-    hub.listCalls.push({ manager, req });
-    return req.promise;
-  }),
-  forgetChannels: vi.fn(),
-}));
-
 vi.mock("../../ui/atoms", async (original) => ({
   ...(await original<typeof import("../../ui/atoms")>()),
   toast: vi.fn(),
 }));
 
 import { t } from "../../i18n";
-import { BindSteps, ChannelList } from "./Channels";
+import { bindScopedAssistant, ownedAssistant } from "../../lib/scoped-assistant-api";
+import { getState } from "../../lib/store";
+import { BindSteps, ChannelLink } from "./integrations/ChannelControls";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;
 let root: Root;
+const initialFeatures = getState().features;
 
 const settle = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
@@ -61,7 +50,7 @@ const makeChannel = (id: string, name: string): Channel =>
   }) as Channel;
 
 beforeEach(() => {
-  hub.listCalls = [];
+  getState().features = ["channels"];
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false,
     media: query,
@@ -78,30 +67,36 @@ afterEach(() => {
   host.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  getState().features = initialFeatures;
 });
 
-describe("ChannelList and BindSteps async races", () => {
-  it("reloads ChannelList when manager changes and ignores stale responses from the prior manager", async () => {
-    act(() => root.render(<ChannelList manager="alpha" onOpen={() => {}} onMarketItem={() => {}} />));
-    await settle();
-    expect(hub.listCalls).toHaveLength(1);
-    expect(hub.listCalls[0].manager).toBe("alpha");
+describe("channel link and binding races", () => {
+  it("keeps the new assistant's channel link when the previous assistant's list arrives late", async () => {
+    const alphaList = defer<{ channels: Channel[] }>();
+    const betaList = defer<{ channels: Channel[] }>();
+    const extension = { kind: "extension", id: "example-chat" };
+    const alpha = { ...bindScopedAssistant(ownedAssistant("alpha"), extension), read: vi.fn().mockReturnValue(alphaList.promise) };
+    const beta = { ...bindScopedAssistant(ownedAssistant("beta"), extension), read: vi.fn().mockReturnValue(betaList.promise) };
+    const openAlpha = vi.fn();
+    const openBeta = vi.fn();
 
-    // Switch manager while alpha's listChannels is still in flight.
-    act(() => root.render(<ChannelList manager="beta" onOpen={() => {}} onMarketItem={() => {}} />));
-    await settle();
-    expect(hub.listCalls).toHaveLength(2);
-    expect(hub.listCalls[1].manager).toBe("beta");
+    await act(async () => root.render(<ChannelLink id="chat" client={alpha} onOpen={openAlpha} />));
+    expect(alpha.read).toHaveBeenCalledOnce();
+    expect(alpha.read).toHaveBeenCalledWith("/channels", { signal: expect.any(AbortSignal) });
 
-    // Beta responds first, then stale alpha responds late (or fails).
-    await act(async () => hub.listCalls[1].req.resolve([makeChannel("slack", "Beta Slack")]));
-    await settle();
+    await act(async () => root.render(<ChannelLink id="chat" client={beta} onOpen={openBeta} />));
+    expect(beta.read).toHaveBeenCalledOnce();
+    expect(beta.read).toHaveBeenCalledWith("/channels", { signal: expect.any(AbortSignal) });
+
+    await act(async () => betaList.resolve({ channels: [makeChannel("chat", "Beta Slack")] }));
     expect(host.textContent).toContain("Beta Slack");
-
-    await act(async () => hub.listCalls[0].req.resolve([makeChannel("wechat", "Alpha WeChat")]));
-    await settle();
+    await act(async () => alphaList.resolve({ channels: [makeChannel("chat", "Alpha Slack")] }));
     expect(host.textContent).toContain("Beta Slack");
-    expect(host.textContent).not.toContain("Alpha WeChat");
+    expect(host.textContent).not.toContain("Alpha Slack");
+
+    await act(async () => host.querySelector("button")!.click());
+    expect(openBeta).toHaveBeenCalledOnce();
+    expect(openAlpha).not.toHaveBeenCalled();
   });
 
   it("prevents an in-flight BindSteps poll from resurrecting a cancelled QR flow or restarting polling", async () => {
@@ -122,7 +117,7 @@ describe("ChannelList and BindSteps async races", () => {
     act(() =>
       root.render(
         <BindSteps
-          c={{ id: "wechat", name: "WeChat", bind: "qr" }}
+          c={{ name: "WeChat", bind: "qr" }}
           bind={bind}
           onDone={async () => {}}
         />,

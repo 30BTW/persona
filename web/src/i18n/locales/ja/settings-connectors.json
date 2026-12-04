@@ -1,5 +1,4 @@
 {
-  "intro": "Persona が読み取り、あなたの代わりに操作できるデータソースです。アシスタント、AI 分身、エージェントはこれらを使って予定の確認、メッセージの読み取り、メール送信を行います。あなたの代わりに行う操作は、必ず先に確認します。スマートフォンの「この iPhone」（連絡先、カレンダー、リマインダー、写真、ヘルスケア、位置情報）はスマートフォンのアプリでのみ利用でき、Web にはありません。",
   "mail_deleted": "{email} を削除しました",
   "delete_failed": "削除できませんでした：{error}",
   "mail": "メール",
@@ -58,10 +57,7 @@
   "unreachable": "Lark ゲートウェイ に接続できません",
   "lark_footer_unconfigured": "ハブはまだ Lark に接続されていません。ハブのマシンで Lark ゲートウェイ を実行し、アシスタントの manager.json の lark に設定してください（docs/extensions/feishu.md）。",
   "lark_footer": "Lark アカウントはハブのマシンの Lark ゲートウェイ でログインします。ここでは接続状態のみ表示します。",
-  "recheck": "再確認",
-  "last_event": "最新のリアルタイムメッセージ",
   "lark_status_failed": "Lark の状態を取得できません：{error}",
-  "accounts": "アカウント",
   "accounts_note": "ログイン中のアカウントはすべて受信トレイに集まり、「メッセージ」ページでアカウントを切り替えられます。/agent、アシスタント、ナレッジはデフォルトのアカウントを使います。アカウントの追加やログアウトは Lark ゲートウェイ で行います。",
   "lark_uses": "Persona が Lark でできること",
   "outlook_title": "Outlook はスマートフォンで追加",

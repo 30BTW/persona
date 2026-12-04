@@ -10,6 +10,8 @@ const bareAdmin = (value: string) => value === "/admin" || value.startsWith("/ad
 const compatibility = fileURLToPath(new URL("./compat", import.meta.url));
 const boundary = fileURLToPath(new URL("./useIntegrationData.ts", import.meta.url));
 const webRoot = fileURLToPath(new URL("../../../../", import.meta.url));
+const retiredPages = new Set(["Extensions", "Channels", "Connectors", "HubConnector", "FeishuBot", "ChannelResource"]
+  .map((name) => fileURLToPath(new URL(`../${name}`, import.meta.url))));
 const isCompatibility = (path: string) => path === compatibility || path.startsWith(compatibility + sep);
 
 function moduleSpecifier(node: ts.Node): ts.Node | undefined {
@@ -26,10 +28,14 @@ function violations(path: string, source: string) {
   }
   function visit(node: ts.Node) {
     const specifier = moduleSpecifier(node);
-    if (path !== boundary && !isCompatibility(path) && specifier) {
-      const value = ts.isStringLiteralLike(specifier) ? specifier.text
-        : ts.isTemplateExpression(specifier) ? specifier.head.text : undefined;
-      if (value && isCompatibility(value.startsWith("/src/") ? join(webRoot, value) : resolve(dirname(path), value))) {
+    const value = specifier && (ts.isStringLiteralLike(specifier) ? specifier.text
+      : ts.isTemplateExpression(specifier) ? specifier.head.text : undefined);
+    if (value) {
+      const imported = value.startsWith("/src/") ? join(webRoot, value) : resolve(dirname(path), value);
+      if (retiredPages.has(imported.replace(/\.[jt]sx?$/, ""))) {
+        report(node, "use the unified integration detail for retired Settings pages");
+      }
+      if (path !== boundary && !isCompatibility(path) && isCompatibility(imported)) {
         report(node, "compose integration compatibility at the route or data boundary");
       }
     }
@@ -91,4 +97,18 @@ it("catches static, dynamic, type and re-export dependencies on compatibility fr
   const component = fileURLToPath(new URL("./Example.tsx", import.meta.url));
   expect(violations(component, input)).toHaveLength(7);
   expect(violations(boundary, input)).toEqual([]);
+});
+
+it("rejects dependencies on retired Settings pages by resolved path", () => {
+  const input = [
+    'import { BindSteps } from "../Channels";',
+    'import type { FeishuProps } from "../FeishuBot.tsx";',
+    'export * from "../HubConnector";',
+    'const load = () => import(`../ChannelResource`);',
+    'type Mail = import("/src/views/settings/Connectors").Mail;',
+    'import { ChannelBindingBlock } from "./ChannelControls";',
+    'import { Extensions } from "../../admin/pages/Extensions";',
+  ].join("\n");
+  const component = fileURLToPath(new URL("./Example.tsx", import.meta.url));
+  expect(violations(component, input)).toHaveLength(5);
 });

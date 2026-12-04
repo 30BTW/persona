@@ -18,7 +18,7 @@ import { chooseManager, chosenManager, managerHeaderFor, pinManagerAt, resetMana
 import { setRoster, type ManagerList } from "../../lib/managers";
 import { applyCompleteSessions, getState, subscribe } from "../../lib/store";
 import type { ExtensionTrust } from "../../lib/tracks";
-import { FEATURES } from "./FeishuBot";
+import { FEATURES } from "./integrations/FeishuBotControls";
 import { IntegrationDetail as DetailView, partitionExtensionFields } from "./IntegrationDetail";
 import { IntegrationDetail } from "../../test/legacy-integration-detail";
 import { projectedDetailModel } from "./integrations/projectedDetail";

@@ -1,13 +1,6 @@
 {
-  "more_title": "More connectors",
-  "more_footer": "Connectors built into the hub or provided by extensions. Open one to see its status, sign in and change settings.",
-  "list_failed": "Couldn't load connectors: {error}",
   "not_on_hub": "The hub doesn't have this connector",
-  "status_failed": "Couldn't load the connector's status: {error}",
-  "back": "Connectors",
   "recheck": "Check again",
-  "checking": "Checking…",
-  "no_status": "Status unavailable",
   "signed_in_via": "Signed in via",
   "connection_via": "Connection",
   "last_sync": "Last sync",
@@ -61,10 +54,6 @@
   "imessage_read_only": "Persona only reads and never sends for you; it reads that Mac directly and marks nothing as read.",
   "imessage_ai_failed": "Couldn't change it: {error}",
   "imessage_delete_failed": "Couldn't delete: {error}",
-  "extension_title": "Connector {name}",
-  "extension_inbox_on": "New {name} items come into the Inbox. This is the same switch as Add to Inbox on the connector's page.",
-  "extension_open": "Connector Settings",
-  "extension_open_hint": "Sign-in, status and more Inbox settings",
   "lark_docs": "Watched documents",
   "lark_docs_footer": "Comments that mention you on watched documents, and new replies in comment threads you wrote in, come into the Inbox. Checked every 2 minutes. Your own documents need no link: turn on “All comments on documents I own” in the Lark dialog.",
   "lark_docs_links": "Document links",
@@ -77,6 +66,5 @@
   "lark_triage": "Inbox triage rules",
   "lark_triage_footer": "Say in a sentence or two what in Lark is Needs you, FYI or Collapsed. Empty uses the Inbox's default judgment; when set, Lark items are triaged by these rules only.",
   "lark_triage_placeholder": "For example: build, release and alert bots are FYI unless they ask me to act; questions to me and review requests are Needs you.",
-  "lark_triage_save": "Save rules",
-  "bind_in_integrations": "You can also link it in Settings › Integrations & Extensions › {name}."
+  "lark_triage_save": "Save rules"
 }
