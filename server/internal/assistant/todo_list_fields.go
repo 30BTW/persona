@@ -1,9 +1,11 @@
 package assistant
 
 import (
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -36,13 +38,26 @@ type todoListRequest struct {
 }
 
 type todoListSupervision struct {
-	Supervisor string            `json:"supervisor"` // task ownership and the supervising conversation link
-	State      string            `json:"state"`      // row status and review affordances
-	Round      int               `json:"round"`      // rework count
-	UpdatedAt  time.Time         `json:"updated_at"` // recent activity ordering
-	Progress   *todoListProgress `json:"progress,omitempty"`
-	Reviews    []todoListReview  `json:"reviews"`
-	Parked     *todoListParked   `json:"parked,omitempty"`
+	Supervisor string              `json:"supervisor"` // task ownership and the supervising conversation link
+	State      string              `json:"state"`      // row status and review affordances
+	Round      int                 `json:"round"`      // rework count
+	UpdatedAt  time.Time           `json:"updated_at"` // recent activity ordering
+	DoneWhen   []string            `json:"done_when,omitempty"`
+	Criteria   []todoListCriterion `json:"criteria,omitempty"`
+	Progress   *todoListProgress   `json:"progress,omitempty"`
+	Reviews    []todoListReview    `json:"reviews"`
+	Parked     *todoListParked     `json:"parked,omitempty"`
+}
+
+// Checklist text is a lookup key. Keep it whole so distinct criteria still match their own states (#22450).
+type todoListCriterion struct {
+	Criterion string             `json:"criterion"`
+	State     string             `json:"state"`
+	Artifacts []todoListArtifact `json:"artifacts,omitempty"`
+}
+
+type todoListArtifact struct {
+	Stale bool `json:"stale"`
 }
 
 // Keep the progress status, step counter, activity time and one display line. Text also serves consumers that
@@ -55,12 +70,18 @@ type todoListProgress struct {
 	Text  string    `json:"text"`
 }
 
-// Keep the review time and verdict for row status and decision identity, and the reason and note for summaries.
+// Keep the review time and verdict for row status and decision identity, summaries, and checklist results.
 type todoListReview struct {
-	At      time.Time `json:"at"`
-	Verdict string    `json:"verdict"`
-	Reason  string    `json:"reason,omitempty"`
-	Note    string    `json:"note,omitempty"`
+	At      time.Time       `json:"at"`
+	Verdict string          `json:"verdict"`
+	Reason  string          `json:"reason,omitempty"`
+	Note    string          `json:"note,omitempty"`
+	Checks  []todoListCheck `json:"checks,omitempty"`
+}
+
+type todoListCheck struct {
+	Criterion string `json:"criterion"`
+	Met       bool   `json:"met"`
 }
 
 // Keep the parked markers for labels, deadlines, handoff links and the fallback when there is no top-level wait.
@@ -121,7 +142,14 @@ func listSupervision(v *Supervision) *todoListSupervision {
 	if v == nil {
 		return nil
 	}
-	out := &todoListSupervision{Supervisor: v.Supervisor, State: v.State, Round: v.Round, UpdatedAt: v.UpdatedAt}
+	out := &todoListSupervision{Supervisor: v.Supervisor, State: v.State, Round: v.Round, UpdatedAt: v.UpdatedAt,
+		DoneWhen: v.DoneWhen, Criteria: make([]todoListCriterion, len(v.Criteria))}
+	for i, c := range v.Criteria {
+		out.Criteria[i] = todoListCriterion{Criterion: c.Criterion, State: c.State}
+		if slices.ContainsFunc(c.Artifacts, func(a assistantwire.CriterionArtifact) bool { return a.Stale }) {
+			out.Criteria[i].Artifacts = []todoListArtifact{{Stale: true}}
+		}
+	}
 	if p := v.Progress; p != nil {
 		out.Progress = &todoListProgress{Kind: p.Kind, Step: p.Step, Steps: p.Steps, At: p.At,
 			Text: textfmt.Cut(textfmt.FirstNonEmpty(p.Line, p.Text), todoListPreviewRunes)}
@@ -129,15 +157,21 @@ func listSupervision(v *Supervision) *todoListSupervision {
 	out.Reviews = make([]todoListReview, 0, min(len(v.Reviews), 2))
 	if last := len(v.Reviews) - 1; last >= 0 {
 		// Notifications look back for the latest owner decision. Keep the final review last, in ledger order.
+		ownerReview := -1
 		if v.Reviews[last].Verdict != reviewNeedsUser {
 			for i := last - 1; i >= 0; i-- {
 				if v.Reviews[i].Verdict == reviewNeedsUser {
+					ownerReview = i
 					out.Reviews = append(out.Reviews, listReview(&v.Reviews[i]))
 					break
 				}
 			}
 		}
 		out.Reviews = append(out.Reviews, listReview(&v.Reviews[last]))
+		if len(v.DoneWhen) == 0 && len(v.Reviews) > len(out.Reviews) {
+			final := &out.Reviews[len(out.Reviews)-1]
+			final.Checks = append(final.Checks, listOmittedChecks(v.Reviews, ownerReview)...)
+		}
 	}
 	if p := v.Parked; p != nil {
 		out.Parked = &todoListParked{Reason: p.Reason, Until: p.Until, WaitingOn: p.WaitingOn, Count: p.Count,
@@ -151,6 +185,33 @@ func listSupervision(v *Supervision) *todoListSupervision {
 }
 
 func listReview(r *TaskReview) todoListReview {
-	return todoListReview{At: r.At, Verdict: r.Verdict, Reason: textfmt.Cut(r.Reason, todoListPreviewRunes),
-		Note: textfmt.Cut(r.Note, todoListPreviewRunes)}
+	out := todoListReview{At: r.At, Verdict: r.Verdict, Reason: textfmt.Cut(r.Reason, todoListPreviewRunes),
+		Note: textfmt.Cut(r.Note, todoListPreviewRunes), Checks: make([]todoListCheck, len(r.Checks))}
+	for i, c := range r.Checks {
+		out.Checks[i] = todoListCheck{Criterion: c.Criterion, Met: c.Met}
+	}
+	return out
+}
+
+// Legacy checklists read the last check for each criterion across all reviews (#22450).
+// Carry those results forward when their reviews were left out.
+func listOmittedChecks(reviews []TaskReview, ownerReview int) []todoListCheck {
+	last := len(reviews) - 1
+	seen := make(map[string]bool)
+	var carried []todoListCheck
+	for i := last; i >= 0; i-- {
+		checks := reviews[i].Checks
+		for j := len(checks) - 1; j >= 0; j-- {
+			c := checks[j]
+			if seen[c.Criterion] {
+				continue
+			}
+			seen[c.Criterion] = true
+			if i != last && i != ownerReview {
+				carried = append(carried, todoListCheck{Criterion: c.Criterion, Met: c.Met})
+			}
+		}
+	}
+	slices.Reverse(carried)
+	return carried
 }

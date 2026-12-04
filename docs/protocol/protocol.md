@@ -2835,8 +2835,14 @@ detail, reporting, or editing.
 | --- | --- |
 | `notes` | Omitted. `notes_preview` holds the first nonblank line with surrounding whitespace trimmed. It is absent when no line has text. |
 | `brief` | Still present when the row has a brief. It contains `request.at` and `request.text` when there is a request, and is `{}` otherwise. The brief's log, result, and other fields are omitted. |
-| `supervision` | Carries `supervisor`, `state`, `round`, and `updated_at`. `progress` keeps `kind`, `step`, `steps`, `at`, and one `text` summary, drawn from `line` when present and `text` otherwise. `reviews` keeps the newest `needs_user` review and the last review in ledger order, once each, with `at`, `verdict`, `reason`, and `note`. `parked` keeps `reason`, `until`, `waiting_on`, `count`, `watch_stopped`, `handoff`, and `evidence` with `kind`, `target`, `url`, `wake`, `ready`, `contact`, and `interaction_id`. Other fields, including full review history, `done_when`, `criteria`, `auto_review`, progress details and evidence, `waits`, and `investigation_findings`, are available on the full row. |
+| `supervision` | Carries `supervisor`, `state`, `round`, and `updated_at`. `progress` keeps `kind`, `step`, `steps`, `at`, and one `text` summary, drawn from `line` when present and `text` otherwise. `reviews` keeps the newest `needs_user` review and the last review in ledger order, once each, with `at`, `verdict`, `reason`, `note`, and checklist results. `parked` keeps `reason`, `until`, `waiting_on`, `count`, `watch_stopped`, `handoff`, and `evidence` with `kind`, `target`, `url`, `wake`, `ready`, `contact`, and `interaction_id`. The full row carries full review history, `auto_review`, progress details and evidence, `waits`, and `investigation_findings`. |
 | `lineage` | At most one step, with `current: true` and `machine`, `session_id`, and `agent` when known. A current step can exist before it has a session. The field is omitted when no step is current. |
+
+The checklist count uses `supervision.done_when` and `supervision.criteria` (#22450). Each criterion carries
+`criterion` and `state`. If any of its artifacts is stale, it also carries `artifacts: [{"stale":true}]`.
+Each retained review's `checks` carry `criterion` and `met`. For older ledgers without `done_when`, the last
+projected review also carries any latest check results from omitted reviews, so later results still take precedence.
+Criterion text is kept whole across all three fields so clients can match the entries exactly.
 
 The notes, request, progress, and review text summaries contain at most 160 Unicode code points each. The manager
 computes values such as `view`, `wait`, `primary_wait`, `ask`, `decision_review`, `goal_review`, `counts`, and `board`

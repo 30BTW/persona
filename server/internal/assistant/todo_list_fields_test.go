@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -162,9 +164,15 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 	assertTodoListField(t, row, "lineage", []map[string]any{{"current": true}})
 	assertTodoListField(t, row, "supervision", map[string]any{
 		"supervisor": "conv1", "state": reviewParked, "round": 4, "updated_at": last,
+		"done_when": []string{"PR merged to main", "a test covers landscape"},
+		"criteria": []map[string]any{
+			{"criterion": "PR merged to main", "state": "pending"},
+			{"criterion": "a test covers landscape", "state": "pending"},
+		},
 		"progress": map[string]any{"at": at, "kind": "progress", "step": 2, "steps": 5, "text": prefix},
 		"reviews": []map[string]any{
-			{"at": at, "verdict": reviewNeedsUser, "reason": prefix, "note": prefix},
+			{"at": at, "verdict": reviewNeedsUser, "reason": prefix, "note": prefix,
+				"checks": []map[string]any{{"criterion": "PR merged to main", "met": false}}},
 			{"at": last, "verdict": reviewParked, "reason": "Waiting for a response", "note": prefix},
 		},
 		"parked": map[string]any{"reason": "Waiting for a response", "until": until, "waiting_on": "external_event", "count": 3,
@@ -177,7 +185,8 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 	assertTodoListField(t, acceptedSup, "progress", map[string]any{"at": at, "kind": "done", "text": "Tests passed"})
 	assertTodoListField(t, acceptedSup, "reviews", []map[string]any{
 		{"at": acceptedAskAt, "verdict": reviewNeedsUser, "reason": "Confirm the result"},
-		{"at": accepted.UpdatedAt, "verdict": reviewAccepted, "note": "merged and covered by a UI test"},
+		{"at": accepted.UpdatedAt, "verdict": reviewAccepted, "note": "merged and covered by a UI test",
+			"checks": []map[string]any{{"criterion": "PR merged to main", "met": true}, {"criterion": "a test covers landscape", "met": true}}},
 	})
 	decisionRow := todoListJSON[map[string]json.RawMessage](t, projected[2])
 	for _, key := range []string{"decision_review", "ask"} {
@@ -191,6 +200,7 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 		t.Errorf("goal review did not use the full brief and ledger: %v", goal)
 	}
 	decisionSup := todoListJSON[map[string]json.RawMessage](t, decisionRow["supervision"])
+	// The goal check is already represented in goal_review before this projection runs.
 	assertTodoListField(t, decisionSup, "reviews", []map[string]any{{"at": at, "verdict": reviewNeedsUser, "note": "Choose a destination"}})
 	plainRow := todoListJSON[map[string]json.RawMessage](t, projected[3])
 	for _, key := range projectionKeys {
@@ -230,6 +240,115 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 		len(item.Supervision.Progress.Evidence) != 1 || item.Supervision.Waits == nil || item.Supervision.Investigation == nil {
 		t.Fatal("detail lost full row data after a list read")
 	}
+}
+
+// Count the marks the same way as checklist and checkCount in web/src/lib/supervision.ts (#22450).
+func todoListChecklistCount(v *Supervision) (met, total int) {
+	latest := make(map[string]bool)
+	current := len(v.DoneWhen) > 0 && v.Criteria != nil
+	if current {
+		for _, c := range v.Criteria {
+			latest[c.Criterion] = c.State == "met" && !slices.ContainsFunc(c.Artifacts, func(a assistantwire.CriterionArtifact) bool { return a.Stale })
+		}
+	} else {
+		for _, review := range v.Reviews {
+			for _, check := range review.Checks {
+				latest[check.Criterion] = check.Met
+			}
+		}
+	}
+	settled := !current && v.State == reviewAccepted && len(v.Reviews) > 0 && v.Reviews[len(v.Reviews)-1].Verdict == reviewAccepted
+	for _, criterion := range v.DoneWhen {
+		if passed, checked := latest[criterion]; checked || !settled {
+			total++
+			if passed {
+				met++
+			}
+		}
+	}
+	if !current {
+		for criterion, passed := range latest {
+			if !slices.Contains(v.DoneWhen, criterion) {
+				total++
+				if passed {
+					met++
+				}
+			}
+		}
+	}
+	return met, total
+}
+
+func TestTodosListFieldsKeepsChecklistCounts(t *testing.T) {
+	const currentID, legacyID = "todo_bench000001", "todo_bench000000"
+	prefix := strings.Repeat("界", 160) // i18n-ignore
+	passed, stale, missing := prefix+" passes", prefix+" needs fresh evidence", "Release notes are ready"
+	s := manyTodos(2)
+	s.todos.mu.Lock()
+	current, legacy := s.todos.todos[currentID], s.todos.todos[legacyID]
+	at := current.UpdatedAt
+	current.PRStatus = &TodoPRStatus{URL: current.PRURL, HeadOID: "current", State: "open", CheckedAt: at}
+	current.Supervision.DoneWhen = []string{passed, stale, missing}
+	current.Supervision.Criteria = []db.TodoCriterion{
+		{Criterion: passed, State: "met", Evidence: "Tests passed",
+			Artifacts: []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindFile, Path: "report.txt"}}},
+		{Criterion: stale, State: "met", At: &at,
+			Artifacts: []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindPr, URL: current.PRURL, HeadOid: "previous"}}},
+		{Criterion: missing, State: "not_met", Evidence: "Still in draft"},
+	}
+	legacy.Supervision.DoneWhen = nil
+	legacy.Supervision.Reviews = []TaskReview{
+		{At: at.Add(-3 * time.Minute), Verdict: reviewRework, Checks: []ReviewCheck{{Criterion: "Send summary", Met: true}}},
+		{At: at.Add(-2 * time.Minute), Verdict: reviewNeedsUser, Checks: []ReviewCheck{
+			{Criterion: "Confirm numbers", Met: true}, {Criterion: "Publish report", Met: false, Evidence: "Awaiting a decision"},
+		}},
+		{At: at.Add(-time.Minute), Verdict: reviewRework, Checks: []ReviewCheck{{Criterion: "Confirm numbers", Met: false}}},
+		{At: at, Verdict: reviewAccepted, Checks: []ReviewCheck{{Criterion: "Publish report", Met: true, Evidence: "Report is ready"}}},
+	}
+	s.todos.mu.Unlock()
+
+	full, _ := readTodoListJSON(t, s, "")
+	projected, _ := readTodoListJSON(t, s, "?fields=list")
+	if len(full) != 2 || len(projected) != 2 {
+		t.Fatalf("got %d full and %d projected rows, want two each", len(full), len(projected))
+	}
+	for i, want := range []struct {
+		id  string
+		met int
+	}{{currentID, 1}, {legacyID, 2}} {
+		p := todoListJSON[map[string]json.RawMessage](t, projected[i])
+		f := todoListJSON[map[string]json.RawMessage](t, full[i])
+		assertTodoListField(t, p, "id", want.id)
+		assertTodoListField(t, f, "id", want.id)
+		fullMet, fullTotal := todoListChecklistCount(todoListJSON[*Supervision](t, f["supervision"]))
+		projMet, projTotal := todoListChecklistCount(todoListJSON[*Supervision](t, p["supervision"]))
+		if fullMet != want.met || fullTotal != 3 || projMet != fullMet || projTotal != fullTotal {
+			t.Errorf("%s: projected count %d/%d, full count %d/%d, want both %d/3",
+				want.id, projMet, projTotal, fullMet, fullTotal, want.met)
+		}
+	}
+
+	currentRow := todoListJSON[map[string]json.RawMessage](t, projected[0])
+	currentSup := todoListJSON[map[string]json.RawMessage](t, currentRow["supervision"])
+	assertTodoListField(t, currentSup, "done_when", []string{passed, stale, missing})
+	assertTodoListField(t, currentSup, "criteria", []map[string]any{
+		{"criterion": passed, "state": "met"},
+		{"criterion": stale, "state": "pending", "artifacts": []map[string]any{{"stale": true}}},
+		{"criterion": missing, "state": "not_met"},
+	})
+	legacyRow := todoListJSON[map[string]json.RawMessage](t, projected[1])
+	legacySup := todoListJSON[map[string]json.RawMessage](t, legacyRow["supervision"])
+	if legacySup["done_when"] != nil || legacySup["criteria"] != nil {
+		t.Error("legacy review checks should be the only source of criteria")
+	}
+	assertTodoListField(t, legacySup, "reviews", []map[string]any{
+		{"at": at.Add(-2 * time.Minute), "verdict": reviewNeedsUser, "checks": []map[string]any{
+			{"criterion": "Confirm numbers", "met": true}, {"criterion": "Publish report", "met": false},
+		}},
+		{"at": at, "verdict": reviewAccepted, "checks": []map[string]any{
+			{"criterion": "Publish report", "met": true}, {"criterion": "Send summary", "met": true}, {"criterion": "Confirm numbers", "met": false},
+		}},
+	})
 }
 
 func TestTodosListFieldsPageBudgetUsesProjectedBytes(t *testing.T) {
