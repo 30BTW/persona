@@ -2,7 +2,7 @@
 import { isCommandPrompt } from "./command-prompt";
 import type { Interaction } from "./types";
 
-export type ApprovalImpact = "push" | "publish" | "deploy" | "remote_read" | "send" | "external" | "unknown";
+export type ApprovalImpact = "push" | "publish" | "deploy" | "remote_read" | "send" | "external" | "money" | "irreversible" | "in_person" | "unknown";
 type Impact = ApprovalImpact | null;
 
 // Only paths with an unambiguous local spelling qualify for one-tap approval. File contents are not paths.
@@ -106,6 +106,22 @@ export function approvalImpact(ix: Interaction): Impact {
   if (ix.gated_command && ix.gated_command.risk !== "read" && ix.gated_command.risk !== "write") return "unknown";
   if (ix.outward_write) return "external";
   const tool = ix.tool_name ?? "";
+  if (tool === "persona_settings") {
+    if (ix.fields?.length) return "unknown";
+    switch (ix.decision_class) {
+      case "direction":
+      case "owner_knows":
+        return null;
+      case "outward":
+        return "external";
+      case "money":
+      case "irreversible":
+      case "in_person":
+        return ix.decision_class;
+      default:
+        return "unknown";
+    }
+  }
   const input = ix.tool_input;
   if (input?.workdir !== undefined && !localPath(input.workdir)) return "unknown";
   if (input?.cwd !== undefined && !localPath(input.cwd)) return "unknown";

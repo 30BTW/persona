@@ -10,5 +10,8 @@
   "hint": "In this browser, ask again before sharing code, publishing changes or sending messages, or when the effect is unclear.",
   "deploy": "This changes a shared environment and may affect people using it.",
   "external": "This changes something outside this computer on your behalf.",
+  "money": "This change may affect what you pay.",
+  "irreversible": "You may not be able to undo this change.",
+  "in_person": "This change requires your direct approval.",
   "remote_read": "This reads information from a shared deployment environment."
 }

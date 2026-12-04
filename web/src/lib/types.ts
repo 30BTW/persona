@@ -1190,6 +1190,8 @@ export interface Interaction {
   gated_command?: GatedCommandSummary;
   /** A trusted connector gate marked this as an outward write on behalf of the owner. */
   outward_write?: boolean;
+  /** The decision class from a trusted server-produced card. Older servers can omit it. */
+  decision_class?: string;
   /** The outgoing text the server lets the user edit before Allow, only for an eligible outbound send/reply card. */
   editable_text?: string;
   /** Manager-prepared sender choices for an outbound approval card, and the initial default matching the owner's configured channel identity (never auto-promoted from bot to user or to another connector's personal option). */

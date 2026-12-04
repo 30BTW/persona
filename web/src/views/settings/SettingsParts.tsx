@@ -67,15 +67,17 @@ export function SettingsHint({ children, id, caution, alert }: { children: React
 
 // A row's destructive action, confirmed in the row itself: the trigger gives way to "Cancel" and the confirm button. A
 // popover under the trigger would be clipped by the card (Group's overflow-hidden) on the card's last row (#1504).
-export function RowConfirm({ open, trigger, confirm, busy, onCancel, onConfirm }: {
+export function RowConfirm({ open, trigger, confirm, busy, onCancel, onConfirm, alignEnd }: {
   open: boolean;
   trigger: React.ReactNode;
   confirm: string;
   busy?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  /** Keep the trigger and confirmation in one right-aligned flex item in a card footer. */
+  alignEnd?: boolean;
 }) {
-  // display:contents, so the row's flex layout sees the same children as before; it only scopes the focus moves below
+  // Settings rows lay out the controls directly. A card footer orders the whole group as its last flex item.
   const box = useRef<HTMLSpanElement>(null);
   // which of the trigger's controls had the focus, counted from the end (ShortcutSettings' recorder keeps its place there
   // while the reset / clear buttons before it come and go), so closing hands it back to the same one
@@ -101,11 +103,11 @@ export function RowConfirm({ open, trigger, confirm, busy, onCancel, onConfirm }
     if (i >= 0) fromEnd.current = list.length - 1 - i;
   };
   return (
-    <span ref={box} className="contents" onFocus={remember}>
+    <span ref={box} className={alignEnd ? "ml-auto flex min-w-0 justify-end" : "contents"} onFocus={remember}>
       {open ? (
         <span
           className="flex shrink-0 items-center gap-1"
-          style={{ animation: `pop-in 160ms ${EASE} both` }}
+          style={{ animation: `pop-in 160ms ${EASE} both`, transformOrigin: alignEnd ? "right" : undefined }}
           onKeyDown={(e) => {
             if (e.key !== "Escape" || busy) return;
             e.preventDefault();

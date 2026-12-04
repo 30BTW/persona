@@ -116,7 +116,7 @@ function CommandScreenCardView({
               {t("chat-interactions.deny")}
             </Button>
           )}
-          <RowConfirm open={review.choice !== null} confirm={t("approval-impact.confirm")} onCancel={review.cancel} onConfirm={confirm} busy={busy !== null} trigger={pair ? (
+          <RowConfirm open={review.choice !== null} alignEnd={!!pair || review.choice !== null} confirm={t("approval-impact.confirm")} onCancel={review.cancel} onConfirm={confirm} busy={busy !== null} trigger={pair ? (
             <Button tone="primary" busy={busy === pair.allow.key} disabled={busy !== null} onClick={() => choose(pair.allow.key)}>
               {t("chat-interactions.allow")}
               {keys.focused && <Kbd>Enter</Kbd>}

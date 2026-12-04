@@ -109,6 +109,52 @@ describe("a waiting card cut off below the dock's box", () => {
     expect(document.activeElement).toBe(whole);
   });
 
+  it("keeps the permission action group in the trailing flex item across clipping and confirmation", () => {
+    draw([{ ...permission, tool_name: "persona_settings", summary: "Change the default model profile", decision_class: "money" }]);
+    const footer = card("p_1").querySelector("[data-card-actions]")!;
+    const trailing = footer.lastElementChild!;
+    const button = (label: string) => [...footer.querySelectorAll("button")].find((b) => b.textContent === label)!;
+    const preview = () => footer.querySelector("[data-card-answers]");
+    const expectTrailing = (label: string) => {
+      expect(footer.lastElementChild).toBe(trailing);
+      expect(trailing.classList.contains("flex")).toBe(true);
+      expect(trailing.classList.contains("ml-auto")).toBe(true);
+      expect(trailing.contains(button(label))).toBe(true);
+    };
+    const allow = t("chat-interactions.allow");
+    const confirm = t("approval-impact.confirm");
+
+    say("p_1", true);
+    expect(preview()).not.toBeNull();
+    expect(footer.classList.contains("[&>:last-child]:order-2")).toBe(true);
+    expectTrailing(allow);
+
+    say("p_1", false);
+    expect(preview()).toBeNull();
+    expectTrailing(allow);
+    act(() => button(allow).click());
+    expectTrailing(confirm);
+    expect(trailing.contains(button(t("common.cancel")))).toBe(true);
+    expect(button(confirm).parentElement?.style.transformOrigin).toBe("right");
+
+    say("p_1", true);
+    expect(preview()).not.toBeNull();
+    expectTrailing(confirm);
+  });
+
+  it("requires a fresh confirmation when a settings card's decision class changes", () => {
+    const settings = { ...permission, tool_name: "persona_settings", decision_class: "outward" };
+    draw([settings]);
+    const footer = card("p_1").querySelector("[data-card-actions]")!;
+    const button = (label: string) => [...footer.querySelectorAll("button")].find((b) => b.textContent === label);
+    act(() => button(t("chat-interactions.allow"))!.click());
+    expect(button(t("approval-impact.confirm"))).toBeDefined();
+
+    draw([{ ...settings, decision_class: "irreversible" }]);
+    expect(button(t("approval-impact.confirm"))).toBeUndefined();
+    expect(button(t("chat-interactions.allow"))).toBeDefined();
+  });
+
   it("uses the gated risk and tool reference in the sticky footer", () => {
     const command = "set -e\npython3 - <<'PY'\nprint('example')\nPY";
     draw([{

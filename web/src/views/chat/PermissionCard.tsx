@@ -197,8 +197,8 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
             >
               {t("chat-interactions.deny")}
             </Button>
-            <RowConfirm open={confirming && canAllow} onCancel={review.cancel} onConfirm={confirm}
-              confirm={t("approval-impact.confirm")} busy={anyBusy} trigger={<span className="flex flex-wrap items-center gap-2">
+            <RowConfirm open={confirming && canAllow} onCancel={review.cancel} onConfirm={confirm} alignEnd
+              confirm={t("approval-impact.confirm")} busy={anyBusy} trigger={<span className="flex flex-wrap items-center justify-end gap-2">
               {/* Only where an Always is kept (offersAlways): never on the manager's own cards or sender-option cards. */}
               {!review.impact && !sender.hasOptions && offersAlways(ix) && !editable.changed && (
                 <Button tone="secondary" busy={busy === "always"} disabled={anyBusy || !canAllow} onClick={allowAlways} className="rounded-[9px]">
