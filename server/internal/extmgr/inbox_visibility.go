@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/imessagewire"
 )
 
 // inboxVisibilityForConnectors gives a plugin only the boundary for a connector it contributes. Chat ids stay in
@@ -58,12 +59,14 @@ func (h *Manager) inboxVisibilitySubscriptionAllowed(id, backing string) bool {
 
 // enforceIMessageVisibility also stops its background Watch loop, which otherwise constructs unread DM context before
 // Collect is called. The user's stored Hand-to-Persona choice is not rewritten; the runtime source simply stays off.
+// The surface is whichever provider serves the id: the module Remote (built-in row) or the providerReader bridge
+// (approved official package row, #16271 T16271-6).
 func (h *Manager) enforceIMessageVisibility() {
-	if h == nil || h.connectors == nil || !h.inboxVisibilityBlocksSource("imessage") {
+	if h == nil || h.connectors == nil || !h.inboxVisibilityBlocksSource(imessagewire.ID) {
 		return
 	}
-	if c := h.imessage(); c != nil {
-		c.SetAI(false)
+	if s := h.imessageSurface(); s != nil {
+		s.SetAI(false)
 	}
 }
 

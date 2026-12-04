@@ -34,7 +34,14 @@ var (
 	ErrNoPermission = errors.New("no permission to read the Messages data")
 	// ErrNoChat: no conversation has that id.
 	ErrNoChat = errors.New("no such conversation")
+	// ErrReaderNotRunning: the Mac's Messages reader program is not running yet (the node answers the reader RPC with
+	// the plugin code "not_running"); the routes map it to the reader-starting state and HTTP 502.
+	ErrReaderNotRunning = errors.New("the Messages reader is not running on the Mac")
 )
+
+// CodeReaderNotRunning is the node RPC error code a not-yet-running reader program answers with (the node plugin
+// host's pluginNotRunning code). The manager maps it to ErrReaderNotRunning before the generic call wrap.
+const CodeReaderNotRunning = "not_running"
 
 // Caller asks the Mac's node: method with params, the result decoded into out.
 type Caller func(ctx context.Context, method string, params, out any) error

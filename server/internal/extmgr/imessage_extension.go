@@ -157,9 +157,12 @@ func (h *Manager) applyIMessage() {
 		// The installed row owns the id; its *proc.Conn is registered by the generic extension path and atomically
 		// replaces any module Remote there. Retaining the Remote here is what keeps the exactly-one invariant while
 		// the package connector is not registered yet (the both-orders test drives this ordering explicitly).
-		h.applyIMessageProvider(row) // T16271-6 fills the providerReader surface; the connector itself is generic
+		h.applyIMessageProvider(row) // builds/refreshes the providerReader route surface for the approved row
 		return
 	}
+	// The row is the compiled-in built-in (or absent on a build with the module): any providerReader bridge from a
+	// previous installed package (rollback, removal or a non-approved row) is stopped; the module Remote serves.
+	h.replaceIMessageProviderLocked(nil)
 	want := h.imessageMachine()
 	if want == "" {
 		// No Mac to read (the built-in row is off or has no picked Mac and manager.json has no fallback): the

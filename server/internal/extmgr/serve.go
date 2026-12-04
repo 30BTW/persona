@@ -76,6 +76,7 @@ func (h *Manager) Run(ctx context.Context) error {
 	h.sendReport()
 	go h.inboxManagerConnected() // the assistant is here: its inbox gets a full round now, as when it connected to the hub
 	<-ctx.Done()
+	h.stopIMessageProviderForShutdown() // the approved package's Messages bridge loop stops and clears with the manager
 	h.stopIPhoneFollowups()
 	if h.extensions != nil {
 		h.extensions.agentSkillsState.stop() // no round tried again by a manager that is going (agent_skills.go)
@@ -792,6 +793,7 @@ func (h *Manager) NodeConnected(machine string) {
 		return
 	}
 	h.connectors.MachineOnline(machine)
+	h.imessageProviderMachineOnline(machine) // the approved package's reader bridge pokes its status loop too
 	bg := context.Background()
 	h.reconcileNodePrograms(bg, m) // cua, ego and the extensions' programs on this computer (builtin_programs.go)
 }

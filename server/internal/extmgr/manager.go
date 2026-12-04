@@ -195,7 +195,12 @@ type Manager struct {
 	imessageSettingsMu imessageContextLock
 	imessageArchive    imessageArchiveFence
 	imessageAIPending  atomic.Bool
-	subs               *subscriptions.Service // source subscriptions (subscriptions.go); nil until Run
+	// imessageProvider is the host-side reader bridge for the approved official imessage package row (#16271,
+	// T16271-6): it asks the picked Mac directly with the scoped list/chats/older reads and serves the same
+	// /api/v1/imessage routes as the module Remote. The pointer is guarded by imessageSettingsMu, which
+	// applyIMessage holds while filling or replacing it; the providerReader's own status fields have their mutex.
+	imessageProvider *providerReader
+	subs             *subscriptions.Service // source subscriptions (subscriptions.go); nil until Run
 	// subsLive is subs once it runs, for the connectors' events, which start before it (connectorChanged).
 	subsLive         atomic.Pointer[subscriptions.Service]
 	connectorsOff    sync.Map // connector ID -> true for connectors that default to off
