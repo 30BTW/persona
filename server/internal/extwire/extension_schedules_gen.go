@@ -79,9 +79,10 @@ func (v ExtensionScheduleState) Valid() bool {
 
 // ExtensionScheduleRunStatus: the newest occurrence's outcome: `ok` the program finished without error; `failed` the
 // program returned a typed RPC error with a kept `error_code`; `interrupted` the run lost its lease, timed out or was
-// replaced (a durable job may retry the same run id); `skipped` the occurrence was not run, with a `skip_reason`;
-// `running` an open occurrence has a live lease (the view shows its `attempt`). Closed: a client decodes a newer
-// value as unknown and uses the localized `status_text`.
+// replaced (a durable job may retry the same run id); a lease-loss crash is written as a closed record carrying
+// `started` but omitting `finished` and `duration_ms`, since the real end is unknown; `skipped` the occurrence was
+// not run, with a `skip_reason`; `running` an open occurrence has a live lease (the view shows its `attempt`).
+// Closed: a client decodes a newer value as unknown and uses the localized `status_text`.
 // A value this side does not know keeps its raw string and is not Valid.
 type ExtensionScheduleRunStatus string
 
@@ -143,16 +144,25 @@ type ExtensionScheduleRule struct {
 
 // ExtensionScheduleRun: one occurrence of a scheduled job: the open run with a live lease, or the newest closed
 // record from the job's history (at most 20, newest first). The stored record carries no localized words; the owner
-// view fills `status_text` in the request language.
+// view fills `status_text` in the request language. A closed `interrupted` record for a run whose lease expired (a
+// crash) keeps its stamped `started` and `start_delay_ms` but omits `finished` and `duration_ms`: the process died
+// without a finish, so the real end instant and execution duration are unknowable and the discovery clock is not the
+// run's finish.
 type ExtensionScheduleRun struct {
 	// The occurrence id; the same value across a durable job's retries.
 	Run ExtensionScheduleRunID `json:"run"`
 	// The occurrence's scheduled due time as RFC 3339 UTC. Late interval occurrences keep their original due time;
 	// missed cron occurrences are recorded against it.
 	Due time.Time `json:"due"`
-	// When the manager stamped the run as started; absent for an occurrence that was skipped before dispatch.
+	// When the manager stamped the run as started. It is present for every attempt that reached dispatch, including a
+	// closed `interrupted` crash record whose lease expired: the stamped start is the only known instant of that
+	// attempt. It is absent for an occurrence skipped before dispatch (`skipped` with `missed` or `unavailable`).
 	Started time.Time `json:"started,omitzero"`
-	// When the run closed (ok, failed, interrupted or skipped record written); absent while `status` is `running`.
+	// When the run reached a known close with a known end instant (an `ok` or `failed` record, or an `interrupted`
+	// outcome classified from a returned error, timeout, drop or replacement). Absent while `status` is `running`. It is
+	// also absent on a closed `interrupted` crash record discovered after the lease expired: the run died with the
+	// process and no finish was written, so the real end instant is unknowable and the manager must not substitute the
+	// discovery clock.
 	Finished time.Time `json:"finished,omitzero"`
 	// The occurrence's current outcome.
 	Status ExtensionScheduleRunStatus `json:"status"`
@@ -172,8 +182,12 @@ type ExtensionScheduleRun struct {
 	// dispatched with its original due time however late, so this value can exceed the 32-bit millisecond range
 	// (2,147,483,647 ms, about 24.9 days).
 	StartDelayMs *int64 `json:"start_delay_ms,omitempty"`
-	// Execution duration in milliseconds: `finished - started`; absent while the run is still running or never started.
-	// An explicit 0 is a valid instant finish and stays on the wire (the Go field is a pointer so zero is not omitted).
+	// Execution duration in milliseconds: `finished - started`. Present only when both `started` and a known `finished`
+	// are present; an explicit 0 is a valid instant finish and stays on the wire (the Go field is a pointer so zero is
+	// not omitted). Absent while the run is still running, when it never started, or on a crash `interrupted` record
+	// whose finish is unknown, so the manager never sends the length of the whole outage. A known run is bounded by the
+	// lease and the schedule call timeout and stays within the generated integer widths; the Android model reads this
+	// field as a nullable 32-bit `Int`, which is why an unbounded fabricated outage duration must never be produced.
 	DurationMs *int `json:"duration_ms,omitempty"`
 }
 

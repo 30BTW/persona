@@ -153,9 +153,14 @@ func scheduleRunID(due time.Time, random io.Reader) string {
 //
 // The rules are design 7.3:
 //   - An open run with a non-empty lease token whose lease has expired is a crash: its attempt is recorded
-//     interrupted. A durable occurrence with attempts left is redispatched now with the same run id and
-//     attempt+1; otherwise the occurrence closes.
-//   - An open run without a lease is a finish-scheduled durable retry: it is dispatched once its next_due is due.
+//     interrupted with only its stamped start (the end and duration are unknowable, so no finished/duration_ms
+//     is fabricated). A durable occurrence with attempts left is redispatched now with the same run id and
+//     attempt+1; otherwise the occurrence falls through to the next cadence slot.
+//   - An open run without a lease is a finish-scheduled retry: it is dispatched with the same run id once its
+//     next_due is due while the trigger is still durable and attempts remain. If the trigger no longer retries
+//     it (durability switched off by an upgrade, or the attempt budget exhausted), the occurrence is closed with
+//     a write-only claim and the pointer moves to following(row.RunDue, now); the retry timestamp itself is
+//     never treated as a schedule slot.
 //   - With no open occurrence (or after a crashed occurrence closes), the row's next_due is the candidate: a future
 //     or zero candidate only persists the closed records as a write-only claim; a cron candidate more than
 //     scheduleCatchUp late is recorded skipped/missed and the pointer moves to the next match; otherwise a fresh
@@ -172,10 +177,18 @@ func planClaim(t scheduleTrigger, loc *time.Location, newRun func(time.Time) str
 		if row.RunID != "" {
 			crashed := row.LeaseToken != ""
 			if crashed {
-				// The lease ran out without a finish: the attempt died with the process or manager. The record
-				// keeps the attempt that was running and its stamped start.
+				// The lease ran out without a finish: the attempt died with the process or manager. The
+				// record keeps the attempt that was running and its stamped start. The real end instant and
+				// execution duration are unknowable: `now` is the discovery clock of the next claim, not the
+				// run's finish. Passing it as finished would measure the whole outage: a 25-day outage is
+				// 2,160,000,000 ms, above the Android generated `durationMs: Int?` (Kotlin 32-bit Int) range,
+				// so that client cannot decode the field (the wire-safe regression reproduces the overflow
+				// with an int32 shape). The Swift generated field is `Int?`, 64-bit on every supported Apple
+				// target, and its decoder uses `try?`, so the same number decodes there; the demonstrated
+				// decode failure is the Android 32-bit width. Omit finished and duration_ms, exactly as for
+				// a record whose run never started.
 				closed = append(closed, scheduleRecord(
-					row.RunID, row.RunDue, row.StartedAt, now,
+					row.RunID, row.RunDue, row.StartedAt, time.Time{},
 					extwire.ExtensionScheduleRunStatusInterrupted, row.Attempt, "", ""))
 			}
 
@@ -196,7 +209,26 @@ func planClaim(t scheduleTrigger, loc *time.Location, newRun func(time.Time) str
 			if !crashed && row.NextDue.After(now) {
 				return db.ExtensionScheduleClaim{}, false
 			}
-			// The open occurrence is over. Fall through to plan the next occurrence from the row's schedule
+
+			// An open occurrence without a lease whose retry is due can no longer be retried under the
+			// current trigger: durability was switched off by an extension upgrade (durable is deliberately
+			// absent from canonical(), and upgrades preserve installed_at, so the row survives the manifest
+			// change), or the attempt budget is exhausted. The last attempt's record was already prepended
+			// by FinishExtensionScheduleRun when the retry was scheduled, so close the occurrence with a
+			// write-only claim and advance the pointer from the ORIGINAL RunDue on the cadence grid.
+			// Falling through to the candidate branch with row.NextDue would treat the 30-second retry
+			// timestamp as a fresh schedule slot: it would mint a new run id at a non-schedule time and
+			// re-anchor the interval cadence.
+			if !crashed {
+				return db.ExtensionScheduleClaim{
+					Dispatch: false,
+					RunID:    "",
+					RunDue:   time.Time{},
+					Attempt:  0,
+					NextDue:  t.following(row.RunDue, now, loc),
+				}, true
+			}
+			// A crashed occurrence falls through to plan the next occurrence from the row's schedule
 			// pointer; the interrupted record in Closed is written by the same claim.
 		}
 

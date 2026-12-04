@@ -195,6 +195,31 @@
           }
         }
       }
+    },
+    {
+      "name": "crashed_interrupted_unknown_finish",
+      "expected": {
+        "view": {
+          "id": "nightly-backup",
+          "title": "Nightly backup",
+          "rule": {
+            "kind": "interval",
+            "every_minutes": 30
+          },
+          "rule_text": "Every 30 minutes",
+          "state": "on",
+          "next_run": "2026-11-09T10:30:00Z",
+          "last_run": {
+            "run": "20261109T100000Z-7c2e9a",
+            "due": "2026-11-09T10:00:00Z",
+            "started": "2026-11-09T10:00:02Z",
+            "status": "interrupted",
+            "status_text": "Interrupted",
+            "attempt": 1,
+            "start_delay_ms": 2000
+          }
+        }
+      }
     }
   ]
 }

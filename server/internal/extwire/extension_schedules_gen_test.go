@@ -17,9 +17,9 @@ import (
 // TestExtensionScheduleViewsRoundTrip reads every case of spec/fixtures/extension-schedules/views.json (#13402):
 // each expected.view decodes into the generated ExtensionScheduleView with unknown fields refused, marshals back as
 // the same JSON values (no field lost, renamed or added, and every time written the way Go writes it), and holds to
-// schema/wire/extension-schedules.schema.json. The eight cases pin the on/off/held states, both rule kinds, the
-// ok/failed/running/skipped outcomes and both skip reasons, plus the explicit-zero timing and the above-Int32 delay
-// boundaries; the generated closed enum also declares "interrupted", which no fixture case uses.
+// schema/wire/extension-schedules.schema.json. The nine cases pin the on/off/held states, both rule kinds, the
+// ok/failed/interrupted/running/skipped outcomes and both skip reasons, plus the explicit-zero timing, the
+// above-Int32 delay boundary and the crash record that keeps `started` but omits the unknown `finished`/`duration_ms`.
 func TestExtensionScheduleViewsRoundTrip(t *testing.T) {
 	root := extensionSchedulesSchema(t)
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "fixtures", "extension-schedules", "views.json"))
@@ -37,8 +37,8 @@ func TestExtensionScheduleViewsRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Cases) != 8 {
-		t.Fatalf("extension-schedules/views.json has %d cases, want 8", len(doc.Cases))
+	if len(doc.Cases) != 9 {
+		t.Fatalf("extension-schedules/views.json has %d cases, want 9", len(doc.Cases))
 	}
 
 	seenState := map[ExtensionScheduleState]bool{}
@@ -110,7 +110,8 @@ func TestExtensionScheduleViewsRoundTrip(t *testing.T) {
 	}
 	for _, want := range []ExtensionScheduleRunStatus{
 		ExtensionScheduleRunStatusOk, ExtensionScheduleRunStatusFailed,
-		ExtensionScheduleRunStatusSkipped, ExtensionScheduleRunStatusRunning,
+		ExtensionScheduleRunStatusInterrupted, ExtensionScheduleRunStatusSkipped,
+		ExtensionScheduleRunStatusRunning,
 	} {
 		if !seenStatus[want] {
 			t.Errorf("extension-schedules/views.json misses run status %q", want)
