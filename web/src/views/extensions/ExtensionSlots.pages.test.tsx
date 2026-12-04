@@ -27,7 +27,8 @@ vi.mock("../settings/ExtensionView", () => ({
 }));
 const routes = vi.hoisted(() => [] as unknown[]);
 vi.mock("../../lib/router", async (original) => ({ ...(await original<typeof import("../../lib/router")>()), navigate: (to: unknown) => routes.push(to) }));
-import { ExtensionNavPage, OverviewCards } from "./ExtensionSlots";
+import { ExtensionNavPage } from "./ExtensionSlots";
+import { OverviewCards } from "./ExtensionPlaces";
 import { arrangeOverview, type ArrangedCard } from "../../lib/overview-cards";
 import type { UIPlace } from "../../lib/extension-ui";
 

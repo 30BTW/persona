@@ -26,7 +26,7 @@ import { makeSessionLookup } from "../lib/todos";
 import type { Machine } from "../lib/types";
 import { cx, IconButton, useNow } from "../ui/atoms";
 import { Icon } from "../ui/icons";
-import { OverviewArrangeButton } from "./extensions/ExtensionSlots";
+import { OverviewArrangeButton } from "./extensions/ExtensionPlaces";
 import { OverviewBody, type OverviewSections } from "./OverviewBody";
 import { Rule } from "./overview/MorningParts";
 import { FollowUps, Today, Yesterday } from "./overview/MorningStory";

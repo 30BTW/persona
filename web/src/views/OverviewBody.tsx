@@ -8,7 +8,7 @@ import { useExtensionSlot } from "../lib/extension-slots";
 import { useChosenManager, useShownManager } from "../lib/manager-choice";
 import { arrangeOverview, overviewRuns, useOverviewPrefs, type SectionId } from "../lib/overview-cards";
 import { useFolded } from "../lib/use-folded";
-import { OverviewArranging, OverviewCards } from "./extensions/ExtensionSlots";
+import { OverviewArranging, OverviewCards } from "./extensions/ExtensionPlaces";
 
 /** What each of Overview's own sections draws (nothing while it has no rows). */
 export type OverviewSections = Record<SectionId, React.ReactNode>;

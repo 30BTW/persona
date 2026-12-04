@@ -76,7 +76,7 @@ import { PersonaSessionFilter } from "./PersonaSessionFilter";
 import { ENGINE_HOSTS } from "../../lib/engines";
 import { NodeHealth } from "./NodeHealth";
 import { UsageSection } from "./UsageSection";
-import { MachineExtensionSections } from "../extensions/ExtensionSlots";
+import { MachineExtensionSections } from "../extensions/ExtensionPlaces";
 import { t } from "../../i18n";
 
 // MACHINE_RENAME_FEATURE: the hub renames computers (PUT /api/v1/machines/{id}/name, docs/server/machines.md

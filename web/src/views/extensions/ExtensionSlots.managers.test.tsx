@@ -27,7 +27,7 @@ import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { getWorkspaceBoardSetting } from "../../lib/workspace-board-setting";
 import { InboxExtensionBody } from "../inbox/InboxExtensionBody";
 import { ExtensionUI } from "../settings/ExtensionView";
-import { MachineExtensionSections } from "./ExtensionSlots";
+import { MachineExtensionSections } from "./ExtensionPlaces";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

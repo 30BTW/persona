@@ -31,7 +31,7 @@ vi.mock("../lib/sessions", async (importOriginal) => {
   return { ...real, useAgentSessions: () => fake.sessions };
 });
 
-vi.mock("./extensions/ExtensionSlots", () => ({
+vi.mock("./extensions/ExtensionPlaces", () => ({
   OverviewCards: () => null,
   OverviewArrangeButton: () => null,
   OverviewArranging: () => null,

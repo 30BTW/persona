@@ -47,7 +47,7 @@ import { chooseManager, resetManagerChoice, setRosterDefault } from "../../lib/m
 import { adoptOverview, getOverviewPrefs, noteOverviewKept, noteSectionsLocal, onOverviewSaved, overviewRevision, SECTIONS, type OverviewEntry, type SectionId } from "../../lib/overview-cards";
 import { Toasts } from "../../ui/atoms";
 import { OverviewBody, type OverviewSections } from "../OverviewBody";
-import { OverviewArrangeButton } from "./ExtensionSlots";
+import { OverviewArrangeButton } from "./ExtensionPlaces";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -213,7 +213,7 @@ describe("arranging them", () => {
     expect(from.dataset.drag).toBe("from");
     drag("dragover", onto);
     expect(onto.dataset.drag).toBe("over");
-    expect(onto.className).toContain("data-[drag=over]:shadow-[inset_0_0_0_2px_var(--accent)]");
+    expect(onto.className).toContain("data-[drag=over]:inset-ring-2 data-[drag=over]:inset-ring-accent");
     drag("drop", onto);
     drag("dragend", from);
     expect(host.querySelector("[data-drag]")).toBeNull();
