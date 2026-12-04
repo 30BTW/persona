@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
@@ -43,6 +44,25 @@ if (process.argv.includes('models')) {
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n')
 let seq = 0
 let authed = ''
+const pendingPerms = new Map()
+const askRefusePermission = (sid) => {
+  const permId = 'perm-' + (++seq)
+  const wait = new Promise((resolve) => pendingPerms.set(permId, resolve))
+  send({
+    jsonrpc: '2.0',
+    id: permId,
+    method: 'session/request_permission',
+    params: {
+      sessionId: sid,
+      toolCall: { toolCallId: 'call-' + seq, title: 'run_command', rawInput: { command: 'ls' } },
+      options: [
+        { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+        { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+      ],
+    },
+  })
+  return wait
+}
 
 let exitRecorded = false
 const recordExit = (signal) => {
@@ -59,6 +79,12 @@ process.on('exit', () => recordExit('EOF'))
 createInterface({ input: process.stdin }).on('line', async (line) => {
   const msg = JSON.parse(line)
   record({ kind: 'rpc', method: msg.method, params: msg.params })
+  if (!msg.method && msg.id !== undefined && pendingPerms.has(msg.id)) {
+    const done = pendingPerms.get(msg.id)
+    pendingPerms.delete(msg.id)
+    done(msg.result)
+    return
+  }
   if (msg.method === 'initialize') {
     send({
       jsonrpc: '2.0',
@@ -101,6 +127,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   if (msg.method === 'session/prompt') {
     const sid = msg.params?.sessionId
     const promptText = (msg.params?.prompt || []).map((b) => b.text || '').join(' ')
+    if (promptText.includes('ask_refuse')) {
+      await askRefusePermission(sid)
+    }
     // Support hold:<file> so tests can keep a turn active while a new channel_rev starts.
     const holdMatch = /hold:(\\S+)/.exec(promptText)
     if (holdMatch) {
@@ -155,6 +184,19 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       return
     }
     send({ jsonrpc: '2.0', id: msg.id, result: {} })
+    if (msg.method === 'session/set_config_option' && msg.params?.configId === 'thought_level' && msg.params?.value === 'auto_refuse') {
+      const marker = join(home, 'auto-refuse-fired')
+      if (!existsSync(marker)) {
+        writeFileSync(marker, '1')
+        const sid = msg.params?.sessionId
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { sessionId: sid, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'autonomous refusal wake' } } },
+        })
+        void askRefusePermission(sid).then(() => record({ kind: 'auto_perm_done', sessionId: sid }))
+      }
+    }
     return
   }
   if (msg.id !== undefined) {
@@ -187,6 +229,9 @@ async function poolFixture(t, options = {}) {
     coldStartGateMs: options.coldStartGateMs,
     checkTimeoutMs: options.checkTimeoutMs,
     assistantAcpIdleMs: options.assistantAcpIdleMs ?? 300_000,
+    autonomousIdleMs: options.autonomousIdleMs,
+    credentialCheckMs: options.credentialCheckMs,
+    readCredentialStamp: options.readCredentialStamp,
     exportPollMs: options.exportPollMs ?? 20,
     env: options.env ?? { ...process.env },
     fetchImpl: options.fetchImpl,
@@ -1022,4 +1067,277 @@ test('memory-estimated PERSONA_AGY_SHARED_MAX scales above 4 without explicit ov
   const exited = new Set(events().filter((e) => e.kind === 'exit').map((e) => e.pid))
   const live = new Set(events().filter((e) => e.kind === 'spawn' && e.argv.includes('acp')).map((e) => e.pid).filter((pid) => !exited.has(pid)))
   assert.equal(live.size, 5, '5 distinct workers should stay resident when estimated cap is 6')
+})
+
+test('runQueue refusal follow-up preserves managed channel after pool supersession (explicit and implicit channel)', { timeout: 15_000 }, async (t) => {
+  const { home, node, events } = await poolFixture(t, {
+    sharedAcpIdleMs: 0,
+    sharedAcpMax: 4,
+    coldStartGateMs: 0,
+  })
+  const scriptPath = join(home, 'fake-acp.mjs')
+  const binV2 = join(home, 'fake-agy-v2')
+  writeFileSync(binV2, `#!/bin/sh\nexport PERSONA_ASSISTANT_BIN=binary-v2\nexec '${process.execPath}' '${scriptPath}' '${home}' "$@"\n`)
+  chmodSync(binV2, 0o700)
+
+  const chRefuse = {
+    id: 'gw-refuse',
+    auth_mode: 'gemini-api-key',
+    rev: 'r1',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: 'https://refuse.example.com',
+      GEMINI_API_KEY: 'secret-refuse-001',
+      PERSONA_AGY_MODEL_PROVIDER: 'gemini',
+    },
+  }
+
+  // Case 1: explicit channel on session.start + mid-turn binary_update superseding the shared pool.
+  node.resolve = () => ({ allow: false, message: 'Use another command' })
+  const gate1 = join(home, 'gate-refuse-1')
+  const s1 = await node.peer.call('session.start', { cwd: home, channel: chRefuse, prompt: `ask_refuse hold:${gate1}` })
+  const raw1 = toAgyId(s1.session.session_id)
+  await until('first turn holding after refusal ask', () => events().some((e) => e.kind === 'holding' && e.sessionId === raw1))
+  await node.peer.call('runtime.binary_update', { path: binV2 })
+  writeFileSync(gate1, 'go')
+
+  await until('refusal follow-up completed for s1', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === raw1).length === 2)
+  const done1 = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === raw1)
+  assert.equal(done1[0].key, 'secret-refuse-001')
+  assert.equal(done1[0].base, 'https://refuse.example.com')
+  assert.match(done1[1].reply, /（没有执行）Use another command/)
+  assert.equal(done1[1].ext, 'binary-v2')
+  assert.equal(done1[1].authed, 'gemini-api-key')
+  assert.equal(done1[1].key, 'secret-refuse-001')
+  assert.equal(done1[1].base, 'https://refuse.example.com')
+
+  // Case 2: follow-up session.send omits channel on an already-bound managed-channel session,
+  // then a second binary_update supersedes the pool before the refusal follow-up runs.
+  const binV3 = join(home, 'fake-agy-v3')
+  writeFileSync(binV3, `#!/bin/sh\nexport PERSONA_ASSISTANT_BIN=binary-v3\nexec '${process.execPath}' '${scriptPath}' '${home}' "$@"\n`)
+  chmodSync(binV3, 0o700)
+
+  node.resolve = () => ({ allow: false, message: 'Keep managed channel' })
+  const gate2 = join(home, 'gate-refuse-2')
+  await node.peer.call('session.send', { session_id: s1.session.session_id, text: `ask_refuse hold:${gate2}` })
+  await until('third turn holding after refusal ask', () => events().filter((e) => e.kind === 'holding' && e.sessionId === raw1).length === 2)
+  await node.peer.call('runtime.binary_update', { path: binV3 })
+  writeFileSync(gate2, 'go')
+
+  await until('refusal follow-up completed for implicit-channel send', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === raw1).length === 4)
+  const doneAll = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === raw1)
+  assert.match(doneAll[3].reply, /（没有执行）Keep managed channel/)
+  assert.equal(doneAll[3].ext, 'binary-v3')
+  assert.equal(doneAll[3].authed, 'gemini-api-key')
+  assert.equal(doneAll[3].key, 'secret-refuse-001')
+  assert.equal(doneAll[3].base, 'https://refuse.example.com')
+})
+
+test('retireAutonomousTurn refusal follow-up preserves bound managed channel after pool supersession', { timeout: 15_000 }, async (t) => {
+  const { home, agyDir, node, runtime, events } = await poolFixture(t, {
+    sharedAcpIdleMs: 0,
+    sharedAcpMax: 4,
+    coldStartGateMs: 0,
+  })
+  const scriptPath = join(home, 'fake-acp.mjs')
+  const binV2 = join(home, 'fake-agy-auto-v2')
+  writeFileSync(binV2, `#!/bin/sh\nexport PERSONA_ASSISTANT_BIN=binary-auto-v2\nexec '${process.execPath}' '${scriptPath}' '${home}' "$@"\n`)
+  chmodSync(binV2, 0o700)
+
+  const chAuto = {
+    id: 'gw-auto-refuse',
+    auth_mode: 'gemini-api-key',
+    rev: 'r1',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: 'https://auto-refuse.example.com',
+      GEMINI_API_KEY: 'secret-auto-refuse-001',
+      PERSONA_AGY_MODEL_PROVIDER: 'gemini',
+    },
+  }
+
+  const s = await node.peer.call('session.start', { cwd: home, channel: chAuto })
+  const rawId = toAgyId(s.session.session_id)
+  await node.peer.call('session.send', { session_id: s.session.session_id, text: 'seed-channel', channel: chAuto })
+  await until('seed turn completed', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === rawId).length === 1)
+  await until('runtime idle after seed turn', () => runtime.idle())
+
+  // Trigger an autonomous wake that requests permission, deny with note, and supersede the v1 pool before natural export settles it.
+  node.resolve = () => ({ allow: false, message: 'Autonomous refusal note' })
+  await node.peer.call('session.modes', { session_id: s.session.session_id, effort: 'auto_refuse' })
+  await until('autonomous permission answered', () => events().some((e) => e.kind === 'auto_perm_done' && e.sessionId === rawId))
+  await node.peer.call('runtime.binary_update', { path: binV2 })
+
+  // Settle the autonomous wake naturally: append the exported reply step and mark native summary IDLE.
+  const logsDir = join(agyDir, 'brain', rawId, '.system_generated', 'logs')
+  const step = `${JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', thinking: 'autonomous refusal wake', content: 'autonomous done' })}\n`
+  appendFileSync(join(logsDir, 'transcript.jsonl'), step)
+  appendFileSync(join(logsDir, 'transcript_full.jsonl'), step)
+  const db = new DatabaseSync(join(agyDir, 'conversation_summaries.db'))
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER, step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT)')
+    db.prepare('INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?, 0, 0, ?, ?, ?, ?)')
+      .run(rawId, 'CASCADE_RUN_STATUS_IDLE', 3, '', '[]', new Date().toISOString())
+  } finally {
+    db.close()
+  }
+
+  await until('autonomous refusal follow-up completed', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === rawId).length === 2)
+  const follow = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === rawId)[1]
+  assert.match(follow.reply, /（没有执行）Autonomous refusal note/)
+  assert.equal(follow.ext, 'binary-auto-v2')
+  assert.equal(follow.authed, 'gemini-api-key')
+  assert.equal(follow.key, 'secret-auto-refuse-001')
+  assert.equal(follow.base, 'https://auto-refuse.example.com')
+})
+
+test('refusal follow-up on a superseded channel rev keeps its rev without reverting latestByChannel or killing the newer rev pool', { timeout: 15_000 }, async (t) => {
+  const { home, node, runtime, events } = await poolFixture(t, {
+    sharedAcpIdleMs: 300_000,
+    sharedAcpMax: 4,
+    coldStartGateMs: 0,
+  })
+  const chR1 = {
+    id: 'gw-rot',
+    auth_mode: 'gemini-api-key',
+    rev: 'r1',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: 'https://rot-r1.example.com',
+      GEMINI_API_KEY: 'secret-rot-r1',
+      PERSONA_AGY_MODEL_PROVIDER: 'gemini',
+    },
+  }
+  const chR2 = {
+    id: 'gw-rot',
+    auth_mode: 'gemini-api-key',
+    rev: 'r2',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: 'https://rot-r2.example.com',
+      GEMINI_API_KEY: 'secret-rot-r2',
+      PERSONA_AGY_MODEL_PROVIDER: 'gemini',
+    },
+  }
+
+  // Start s1 on rev r1 with a refusal ask and hold it while s2 advances latestByChannel to rev r2.
+  node.resolve = () => ({ allow: false, message: 'Finish on r1' })
+  const gate = join(home, 'gate-rev-rot')
+  const s1 = await node.peer.call('session.start', { cwd: home, channel: chR1, prompt: `ask_refuse hold:${gate}` })
+  const raw1 = toAgyId(s1.session.session_id)
+  const r1Pid = await until('s1 holding on r1 worker', () => events().find((e) => e.kind === 'holding' && e.sessionId === raw1)?.pid)
+
+  const s2 = await node.peer.call('session.start', { cwd: home, channel: chR2 })
+  const raw2 = toAgyId(s2.session.session_id)
+  await node.peer.call('session.send', { session_id: s2.session.session_id, text: 'hello-r2', channel: chR2 })
+  const r2Done1 = await until('s2 turn done on r2 worker', () => events().find((e) => e.kind === 'prompt_done' && e.sessionId === raw2))
+  const r2Pid = r2Done1.pid
+  assert.notEqual(r2Pid, r1Pid)
+  assert.equal(r2Done1.key, 'secret-rot-r2')
+
+  // Release s1: its refusal follow-up finishes on r1, then the superseded r1 worker is reaped while r2 stays live.
+  writeFileSync(gate, 'go')
+  await until('s1 refusal follow-up done on r1', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === raw1).length === 2)
+  const s1Follow = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === raw1)[1]
+  assert.match(s1Follow.reply, /（没有执行）Finish on r1/)
+  assert.equal(s1Follow.key, 'secret-rot-r1')
+  assert.equal(s1Follow.base, 'https://rot-r1.example.com')
+
+  await until('superseded r1 worker reaped after s1 refusal follow-up', () => events().some((e) => e.kind === 'exit' && e.pid === r1Pid))
+  await until('runtime idle after r1 reap', () => runtime.idle())
+  assert.equal(events().some((e) => e.kind === 'exit' && e.pid === r2Pid), false, 'newer rev r2 worker must not be superseded or reaped')
+
+  // Implicit-channel send on s2 must still succeed on the live r2 worker (no channel_required).
+  await node.peer.call('session.send', { session_id: s2.session.session_id, text: 'still-on-r2' })
+  await until('s2 second turn done on r2', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === raw2).length === 2)
+  const r2Done2 = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === raw2)[1]
+  assert.equal(r2Done2.pid, r2Pid)
+  assert.equal(r2Done2.key, 'secret-rot-r2')
+})
+
+test('refusal follow-up preserves native-channel env across pool supersession and preserves/clears assistant env across worker rotation', { timeout: 15_000 }, async (t) => {
+  let stamp = 'stamp-1'
+  const stampReads = []
+  const { home, node, runtime, events } = await poolFixture(t, {
+    sharedAcpIdleMs: 0,
+    sharedAcpMax: 4,
+    coldStartGateMs: 0,
+    credentialCheckMs: 25,
+    readCredentialStamp: async () => {
+      stampReads.push(stamp)
+      return stamp
+    },
+  })
+  const scriptPath = join(home, 'fake-acp.mjs')
+  const binV2 = join(home, 'fake-agy-native-env-v2')
+  writeFileSync(binV2, `#!/bin/sh\nexport PERSONA_ASSISTANT_BIN=binary-native-v2\nexec '${process.execPath}' '${scriptPath}' '${home}' "$@"\n`)
+  chmodSync(binV2, 0o700)
+
+  // 1. Native channel whose key matches defaultChannel.key but carries custom env survives binary_update on implicit-channel refusal follow-up.
+  const nativeDir = join(home, 'native-env-dir')
+  mkdirSync(nativeDir)
+  const nativeWithEnv = {
+    id: 'native',
+    auth_mode: 'oauth',
+    rev: '',
+    env: { GOOGLE_GEMINI_BASE_URL: 'https://native-override.example.com' },
+  }
+  const sNative = await node.peer.call('session.start', { cwd: nativeDir, channel: nativeWithEnv })
+  const rawNative = toAgyId(sNative.session.session_id)
+  node.resolve = () => ({ allow: false, message: 'Keep native env' })
+  const gate = join(home, 'gate-native-env')
+  await node.peer.call('session.send', { session_id: sNative.session.session_id, text: `ask_refuse hold:${gate}` })
+  await until('native-env turn holding', () => events().some((e) => e.kind === 'holding' && e.sessionId === rawNative))
+  await node.peer.call('runtime.binary_update', { path: binV2 })
+  writeFileSync(gate, 'go')
+  await until('native-env refusal follow-up completed', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === rawNative).length === 2)
+  const nativeFollow = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === rawNative)[1]
+  assert.match(nativeFollow.reply, /（没有执行）Keep native env/)
+  assert.equal(nativeFollow.ext, 'binary-native-v2')
+  assert.equal(nativeFollow.base, 'https://native-override.example.com')
+
+  // 2. Assistant session started with env + prompt (start() does not forward env to send()):
+  // rotate the sign-in stamp mid-turn so the refusal follow-up MUST replace the assistant worker,
+  // proving refusalFollowUpParams recovers acp.assistantEnv onto the replacement PID.
+  const asstDir = join(home, 'asst-env')
+  mkdirSync(asstDir)
+  node.resolve = () => ({ allow: false, message: 'Keep assistant env' })
+  const gateAsst1 = join(home, 'gate-asst-1')
+  const sAsst = await node.peer.call('session.start', {
+    cwd: asstDir,
+    assistant: true,
+    permission_mode: 'default',
+    env: { OLD_KEY: 'keep-asst-env' },
+    prompt: `ask_refuse hold:${gateAsst1}`,
+  })
+  const rawAsst = toAgyId(sAsst.session.session_id)
+  await until('assistant Turn 1 holding after refusal ask', () => events().some((e) => e.kind === 'holding' && e.sessionId === rawAsst))
+  await until('initial stamp-1 observed', () => stampReads.includes('stamp-1'))
+  stamp = 'stamp-2'
+  await until('stamp-2 observed twice so worker is marked sign-in stale', () => stampReads.filter((s) => s === 'stamp-2').length >= 2)
+  writeFileSync(gateAsst1, 'go')
+  await until('assistant refusal follow-up completed on replacement worker', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === rawAsst).length === 2)
+  const asstDone = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === rawAsst)
+  assert.notEqual(asstDone[1].pid, asstDone[0].pid, 'refusal follow-up must respawn onto a fresh worker after sign-in rotation')
+  assert.match(asstDone[1].reply, /（没有执行）Keep assistant env/)
+  assert.equal(asstDone[1].oldKey, 'keep-asst-env')
+
+  // 3. Keep the OLD_KEY worker live, send Turn 3 with explicit env: {} clear, rotate the stamp mid-turn so
+  // Turn 4 (refusal follow-up) replaces the worker, proving refusalFollowUpParams preserves env: {} instead of
+  // resurrecting acp.assistantEnv.
+  await until('runtime idle before env-clear turn', () => runtime.idle())
+  node.resolve = () => ({ allow: false, message: 'Cleared assistant env' })
+  const gateAsst2 = join(home, 'gate-asst-2')
+  await node.peer.call('session.send', {
+    session_id: sAsst.session.session_id,
+    assistant: true,
+    env: {},
+    text: `ask_refuse hold:${gateAsst2}`,
+  })
+  await until('assistant Turn 3 holding on live worker', () => events().filter((e) => e.kind === 'holding' && e.sessionId === rawAsst).length === 2)
+  stamp = 'stamp-3'
+  await until('stamp-3 observed twice so worker is marked sign-in stale', () => stampReads.filter((s) => s === 'stamp-3').length >= 2)
+  writeFileSync(gateAsst2, 'go')
+  await until('assistant cleared-env refusal follow-up completed on fresh worker', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === rawAsst).length === 4)
+  const asstAll = events().filter((e) => e.kind === 'prompt_done' && e.sessionId === rawAsst)
+  assert.equal(asstAll[2].pid, asstDone[1].pid, 'Turn 3 stayed on live OLD_KEY worker')
+  assert.notEqual(asstAll[3].pid, asstAll[2].pid, 'Turn 4 refusal follow-up must respawn onto a fresh worker')
+  assert.match(asstAll[3].reply, /（没有执行）Cleared assistant env/)
+  assert.equal(asstAll[3].oldKey, '', 'refusal follow-up must honor explicit env: {} clear instead of resurrecting OLD_KEY')
 })

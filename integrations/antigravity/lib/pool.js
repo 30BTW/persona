@@ -59,14 +59,14 @@ import{resolve}from"node:path";import{nativeAuthError}from"./errors.js";import{A
     }
     return this.authGen
   }
-  get(spec, cwd) {
+  get(spec, cwd, opts) {
     const s = spec || this.defaultSpec, key = this.keyFor(s, cwd)
     let acp = this.pools.get(key)
     if (!acp) {
       acp = this.make(s, key, this.binaryGen, this.authGen)
       this.pools.set(key, acp)
     }
-    if (s.id !== 'native') this.latestByChannel.set(s.id, s.key)
+    if (s.id !== 'native' && (opts?.markLatest !== false || !this.latestByChannel.has(s.id))) this.latestByChannel.set(s.id, s.key)
     return acp
   }
   bindSession(rawId, spec, cwd) {

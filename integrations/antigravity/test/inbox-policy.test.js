@@ -1400,3 +1400,41 @@ test('queued inbox turn re-attests with its own origin_token after active worker
   const qAttest = f.n.attestations.find((a) => a.origin_token === 'tok-queued-2')
   assert.ok(qAttest && qAttest.worker_pid !== liveWorker, 'queued turn must attest the replacement worker PID')
 })
+
+test('inbox refusal follow-up stays on the live attested worker without replaying origin_token', async (t) => {
+  const f = await setupInboxFixture(t)
+  const { session } = await f.n.peer.call('session.start', {
+    cwd: f.assistantDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-refuse-start',
+    inbox_policy: f.inboxPolicy,
+  })
+  const pid = session.session_id
+  const rawId = toAgyId(pid)
+  const liveWorker = f.records().filter((r) => r.event === 'started').at(-1).started
+  assert.equal(f.n.attestations.length, 1)
+
+  f.n.resolve = () => ({ allow: false, message: 'Stay inside workspace' })
+  const prompt = 'perm ' + JSON.stringify({ toolCall: { _meta: { toolName: 'run_command' }, rawInput: { CommandLine: 'echo check' } } })
+  await f.n.peer.call('session.send', {
+    session_id: pid,
+    text: prompt,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-refuse-turn',
+    inbox_policy: f.inboxPolicy,
+  })
+
+  await until('inbox refusal follow-up prompt delivered and ended', () => {
+    const prompts = f.records().filter((r) => r.method === 'session/prompt' && r.params?.sessionId === rawId)
+    const ended = f.records().filter((r) => r.event === 'ended' && r.ended === rawId)
+    return prompts.length === 2 && ended.length >= 2
+  }, SLOW)
+
+  const prompts = f.records().filter((r) => r.method === 'session/prompt' && r.params?.sessionId === rawId)
+  assert.deepEqual(prompts[1].params.prompt, [{ type: 'text', text: '（没有执行）Stay inside workspace' }])
+  assert.equal(f.records().filter((r) => r.event === 'started').length, 1, 'refusal follow-up must reuse the live attested inbox worker')
+  assert.equal(f.records().filter((r) => r.event === 'started')[0].started, liveWorker)
+  assert.equal(f.n.attestations.length, 1, 'refusal follow-up must not replay origin_token')
+})
