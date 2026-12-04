@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # GitHub-hosted GA runner label added after actionlint v1.7.12 shipped.
+  labels:
+    - xcode-27

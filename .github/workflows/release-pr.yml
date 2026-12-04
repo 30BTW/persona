@@ -355,7 +355,7 @@ jobs:
     name: Archive and verify iPhone and Watch TestFlight
     needs: [plan, cli-web, android]
     if: needs.plan.outputs.pr != '0' && needs.plan.outputs.version != ''
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 180
     environment: persona-release
     steps:
@@ -372,6 +372,26 @@ jobs:
         with:
           name: release-pr-android-${{ needs.plan.outputs.pr }}-${{ needs.plan.outputs.commit }}
           path: release/downloads
+      - name: Select and verify Xcode 27 for native iPhone Duo SDK
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_27.2.app/Contents/Developer ]; then
+            DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+          else
+            DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          fi
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          version_output="$(DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -version)"
+          printf '%s\n' "$version_output"
+          version="${version_output%%$'\n'*}"
+          case "$version" in
+            "Xcode 27."*) ;;
+            *)
+              echo "Expected Xcode 27.x for native iPhone Duo SDK support, got: $version" >&2
+              exit 1
+              ;;
+          esac
       - name: Install the locked Apple build tools
         run: |
           set -euo pipefail

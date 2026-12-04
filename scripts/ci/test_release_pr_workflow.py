@@ -10,6 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 PR = ROOT / ".github/workflows/release-pr.yml"
+IOS_RELEASE = ROOT / ".github/workflows/ios-release.yml"
 PUBLISH = ROOT / ".github/workflows/release-publish.yml"
 SCHEDULE = ROOT / ".github/workflows/release-schedule.yml"
 
@@ -17,6 +18,7 @@ SCHEDULE = ROOT / ".github/workflows/release-schedule.yml"
 class ReleaseWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.pr = yaml.load(PR.read_text(), Loader=yaml.BaseLoader)
+        self.ios_release = yaml.load(IOS_RELEASE.read_text(), Loader=yaml.BaseLoader)
         self.publish = yaml.load(PUBLISH.read_text(), Loader=yaml.BaseLoader)
 
     def test_only_explicit_admin_same_repository_release_prs_run(self):
@@ -596,8 +598,106 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('git merge-base --is-ancestor "$COMMIT" "$MERGE_COMMIT"', publish_text)
         self.assertIn('verify-artifacts --plan release/plan.json --commit "$COMMIT" --merge-commit "$MERGE_COMMIT"', publish_text)
 
+    def test_ios_testflight_release_workflows_use_xcode_27_for_duo_sdk(self):
+        self.assertEqual(self.pr["jobs"]["cli-web"]["runs-on"], "macos-latest")
+        cases = (
+            ("release-pr.yml", self.pr["jobs"]["apple"], "Archive, export and upload the formal iPhone/Watch build"),
+            (
+                "ios-release.yml",
+                self.ios_release["jobs"]["ios-testflight-release"],
+                "Archive, export and upload the formal iPhone/Watch build to TestFlight",
+            ),
+        )
+        for workflow_name, job, archive_step_name in cases:
+            with self.subTest(workflow=workflow_name):
+                self.assertEqual(job["runs-on"], "xcode-27")
+                steps = job["steps"]
+                select_step = next(
+                    step for step in steps if step.get("name") == "Select and verify Xcode 27 for native iPhone Duo SDK"
+                )
+                archive_step = next(step for step in steps if step.get("name") == archive_step_name)
+                self.assertLess(steps.index(select_step), steps.index(archive_step))
+                script = select_step["run"]
+                self.assertIn("/Applications/Xcode_27.2.app/Contents/Developer", script)
+                self.assertIn("/Applications/Xcode.app/Contents/Developer", script)
+                self.assertIn('sudo xcode-select --switch "$DEVELOPER_DIR"', script)
+                self.assertIn('printf \'DEVELOPER_DIR=%s\\n\' "$DEVELOPER_DIR" >> "$GITHUB_ENV"', script)
+
+                for fake_version, should_pass in (
+                    ("Xcode 27.2\nBuild version 27B52", True),
+                    ("Xcode 26.3\nBuild version 26C123", False),
+                ):
+                    with self.subTest(workflow=workflow_name, version=fake_version.splitlines()[0]), tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory)
+                        bin_dir = root / "bin"
+                        bin_dir.mkdir()
+                        sudo_log = root / "sudo.log"
+                        github_env = root / "github.env"
+                        (bin_dir / "sudo").write_text(
+                            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SUDO_LOG\"\n"
+                        )
+                        (bin_dir / "sudo").chmod(0o755)
+                        (bin_dir / "xcodebuild").write_text(
+                            "#!/bin/sh\nprintf '%s\\n' \"$FAKE_XCODE_VERSION\"\n"
+                        )
+                        (bin_dir / "xcodebuild").chmod(0o755)
+                        env = {
+                            "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                            "SUDO_LOG": str(sudo_log),
+                            "GITHUB_ENV": str(github_env),
+                            "FAKE_XCODE_VERSION": fake_version,
+                        }
+                        result = subprocess.run(
+                            ["bash", "-c", script],
+                            cwd=root,
+                            env=env,
+                            capture_output=True,
+                            text=True,
+                            timeout=10,
+                        )
+                        if should_pass:
+                            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                            self.assertIn("xcode-select --switch ", sudo_log.read_text())
+                            self.assertRegex(github_env.read_text(), r"^DEVELOPER_DIR=/Applications/Xcode(_27\.2)?\.app/Contents/Developer$")
+                        else:
+                            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                            self.assertIn("Expected Xcode 27.x", result.stderr)
+
+        # Verify ci_release_config.prepare_apple + persona_config.env preserves the selected DEVELOPER_DIR.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            probe = subprocess.run(
+                [
+                    "python3",
+                    "-c",
+                    (
+                        "import json, os, sys; from pathlib import Path; "
+                        "sys.path.insert(0, 'scripts'); sys.path.insert(0, 'scripts/operations'); "
+                        "import ci_release_config, persona_config; "
+                        "cfg_path = ci_release_config.prepare_apple(Path(sys.argv[1]), {"
+                        "'GITHUB_REPOSITORY': 'nwverse/persona', 'PERSONA_APPLE_API_KEY': 'k', "
+                        "'PERSONA_APPLE_API_KEY_ID': 'kid', 'PERSONA_APPLE_API_ISSUER': 'iss', "
+                        "'PERSONA_APPLE_APP_ID': '1', 'PERSONA_APPLE_TEAM_ID': 'T', "
+                        "'PERSONA_APP_BUNDLE_ID': 'org.example.app', "
+                        "'PERSONA_TESTFLIGHT_FEEDBACK_EMAIL': 'me@example.com', "
+                        "'PERSONA_TESTFLIGHT_EXTERNAL_JSON': '{}'}); "
+                        "cfg = json.loads(cfg_path.read_text()); "
+                        "assert cfg['xcode'] == ''; "
+                        "os.environ['DEVELOPER_DIR'] = '/Applications/Xcode_27.2.app/Contents/Developer'; "
+                        "out = persona_config.env(cfg); "
+                        "assert 'DEVELOPER_DIR' not in out"
+                    ),
+                    str(root),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
+
     def test_workflows_lint(self):
-        result = subprocess.run(["actionlint", str(PR), str(PUBLISH), str(SCHEDULE)], capture_output=True, text=True)
+        result = subprocess.run(["actionlint", str(PR), str(IOS_RELEASE), str(PUBLISH), str(SCHEDULE)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
