@@ -412,60 +412,77 @@ func TestATaskFromAConversationFallsBackToItsOwn(t *testing.T) {
 // scheduleMux is the routes as the hub relays them.
 func scheduleMux(h *Service) http.Handler { return h }
 
-// A run the node accepts and whose turn then ends in an API error (503 / no such model) is failed, pushed and retried
-// once — the node reports the send as accepted, so it used to stay "ok" and the user was never told.
-func TestTaskTurnEndingInAPIErrorFailsAndRetriesOnce(t *testing.T) {
-	n := newFakeHub().withMachine()
-	h := newStorelessService(t, n)
-	h.runRetry = 50 * time.Millisecond
-	h.turnPoll = 200 * time.Millisecond
-	n.items = []proto.Item{{Role: "assistant", Kind: "text", Text: "API Error: 503 upstream attempt budget is exhausted"}}
-	setTasks(h, Task{ID: "p", Title: "值守", Prompt: "go", Repeat: repeatInterval, EveryMinutes: 30, At: time.Now().Add(-time.Minute), Enabled: true, MachineID: "server", CreatedBy: "assistant"})
-
-	// The turn runs, then ends: the watcher sees working and then idle.
-	n.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
-		Cwd: "/home/me/.persona/assistant"})
-	if _, err := runNow(t, h, "p"); err != nil {
-		t.Fatal(err)
-	}
-	// The turn ends after the first poll saw it working (started after the run went, so the watcher's polls line up).
-	go func() {
-		time.Sleep(3 * h.turnPoll / 2)
-		n.mu.Lock()
-		for i := range n.sessions["server"] {
-			n.sessions["server"][i].Status, n.sessions["server"][i].State = proto.StatusOffline, proto.StateIdle
-		}
-		n.mu.Unlock()
-	}()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		sc := h.loadSchedule(context.Background())
-		sc.mu.Lock()
-		failed := len(sc.runs) > 0 && slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool {
-			return r.RefID == "p" && r.Status == runFailed && strings.Contains(r.Error, "503")
-		})
-		sc.mu.Unlock()
-		if failed {
-			if p := n.pushedBy(deadline); len(p) == 0 || p[0].Title != "定时任务失败：值守" || p[0].SessionID != "s1" || p[0].DeviceID != "server" {
-				t.Fatalf("the failure is pushed: %+v", p)
+// A run the node accepts and whose turn then ends in an error is failed, pushed and retried once: an API error in the
+// transcript (503 / no such model; the node reports the send as accepted, so it used to stay "ok" and the user was
+// never told), or a TurnError the session carries with no assistant text (e.g. a Codex turn failure on the model
+// service, #2571).
+func TestTaskTurnEndingInAnErrorFailsAndRetriesOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		turnError bool
+	}{{"API error in the transcript", false}, {"session turn error", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := newFakeHub().withMachine()
+			h := newStorelessService(t, n)
+			if tc.turnError {
+				h.work.switches = &TriageSwitches{TransientRetry: new(false)}
+			} else {
+				n.items = []proto.Item{{Role: "assistant", Kind: "text", Text: "API Error: 503 upstream attempt budget is exhausted"}}
 			}
-			// and the retry went, marked as such
-			for time.Now().Before(deadline) {
-				if n.sent() >= 2 {
-					sc.mu.Lock()
-					retried := slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool { return r.RefID == "p" && r.Retried })
-					sc.mu.Unlock()
-					if retried {
-						return
+			h.runRetry = 50 * time.Millisecond
+			h.turnPoll = 200 * time.Millisecond
+			setTasks(h, Task{ID: "p", Title: "值守", Prompt: "go", Repeat: repeatInterval, EveryMinutes: 30, At: time.Now().Add(-time.Minute), Enabled: true, MachineID: "server", CreatedBy: "assistant"})
+
+			// The turn runs, then ends: the watcher sees working and then idle.
+			n.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
+				Cwd: "/home/me/.persona/assistant"})
+			if _, err := runNow(t, h, "p"); err != nil {
+				t.Fatal(err)
+			}
+			// The turn ends after the first poll saw it working (started after the run went, so the watcher's polls line up).
+			go func() {
+				time.Sleep(3 * h.turnPoll / 2)
+				n.mu.Lock()
+				for i := range n.sessions["server"] {
+					n.sessions["server"][i].Status, n.sessions["server"][i].State = proto.StatusOffline, proto.StateIdle
+					if tc.turnError {
+						n.sessions["server"][i].TurnError = "unexpected status 503 upstream attempt budget is exhausted"
+						n.sessions["server"][i].TurnErrorKind = proto.TurnErrorTransient
 					}
+				}
+				n.mu.Unlock()
+			}()
+			deadline := time.Now().Add(15 * time.Second)
+			for time.Now().Before(deadline) {
+				sc := h.loadSchedule(context.Background())
+				sc.mu.Lock()
+				failed := len(sc.runs) > 0 && slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool {
+					return r.RefID == "p" && r.Status == runFailed && strings.Contains(r.Error, "503")
+				})
+				sc.mu.Unlock()
+				if failed {
+					if p := n.pushedBy(deadline); len(p) == 0 || p[0].Title != "定时任务失败：值守" || p[0].SessionID != "s1" || p[0].DeviceID != "server" {
+						t.Fatalf("the failure is pushed: %+v", p)
+					}
+					// and the retry went, marked as such
+					for time.Now().Before(deadline) {
+						if n.sent() >= 2 {
+							sc.mu.Lock()
+							retried := slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool { return r.RefID == "p" && r.Retried })
+							sc.mu.Unlock()
+							if retried {
+								return
+							}
+						}
+						time.Sleep(50 * time.Millisecond)
+					}
+					return
 				}
 				time.Sleep(50 * time.Millisecond)
 			}
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+			t.Fatal("the failed run was not recorded")
+		})
 	}
-	t.Fatal("the failed run was not recorded")
 }
 
 // A run whose turn ends with no output at all (the model service answered 200 with nothing: no reply, no tool call,
@@ -858,64 +875,6 @@ func TestSilentRunInAReusedChat(t *testing.T) {
 	if items := page(func(b *strings.Builder) { previous(b); user(b, run); end(b) }); !slices.ContainsFunc(items, func(it proto.Item) bool { return it.Text == "今天三个会" }) {
 		t.Fatalf("the page did not reach the previous run: %+v", items)
 	}
-}
-
-// A run where the turn ends and the session carries a TurnError (e.g. a Codex turn failure on the model service)
-// is failed, pushed and retried once (#2571).
-func TestTaskTurnEndingInSessionTurnErrorFailsAndRetriesOnce(t *testing.T) {
-	n := newFakeHub().withMachine()
-	h := newStorelessService(t, n)
-	h.work.switches = &TriageSwitches{TransientRetry: new(false)}
-	h.runRetry = 50 * time.Millisecond
-	h.turnPoll = 200 * time.Millisecond
-	setTasks(h, Task{ID: "p", Title: "值守", Prompt: "go", Repeat: repeatInterval, EveryMinutes: 30, At: time.Now().Add(-time.Minute), Enabled: true, MachineID: "server", CreatedBy: "assistant"})
-
-	// The turn runs, then ends: the session carries TurnError and no assistant text item.
-	n.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
-		Cwd: "/home/me/.persona/assistant"})
-	if _, err := runNow(t, h, "p"); err != nil {
-		t.Fatal(err)
-	}
-	// The turn ends after the first poll saw it working (started after the run went, so the watcher's polls line up).
-	go func() {
-		time.Sleep(3 * h.turnPoll / 2)
-		n.mu.Lock()
-		for i := range n.sessions["server"] {
-			n.sessions["server"][i].Status, n.sessions["server"][i].State = proto.StatusOffline, proto.StateIdle
-			n.sessions["server"][i].TurnError = "unexpected status 503 upstream attempt budget is exhausted"
-			n.sessions["server"][i].TurnErrorKind = proto.TurnErrorTransient
-		}
-		n.mu.Unlock()
-	}()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		sc := h.loadSchedule(context.Background())
-		sc.mu.Lock()
-		failed := len(sc.runs) > 0 && slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool {
-			return r.RefID == "p" && r.Status == runFailed && strings.Contains(r.Error, "503")
-		})
-		sc.mu.Unlock()
-		if failed {
-			if p := n.pushedBy(deadline); len(p) == 0 || p[0].Title != "定时任务失败：值守" || p[0].SessionID != "s1" || p[0].DeviceID != "server" {
-				t.Fatalf("the failure is pushed: %+v", p)
-			}
-			// and the retry went, marked as such
-			for time.Now().Before(deadline) {
-				if n.sent() >= 2 {
-					sc.mu.Lock()
-					retried := slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool { return r.RefID == "p" && r.Retried })
-					sc.mu.Unlock()
-					if retried {
-						return
-					}
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatal("the failed run was not recorded")
 }
 
 // The failure push sends the user to the task's page. A task switched off or deleted while the retry waited must not

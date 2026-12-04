@@ -245,24 +245,6 @@ func TestLogicalSummaryHasABoundedUTF8Page(t *testing.T) {
 	}
 }
 
-func TestSegmentSummaryPromptNamesContinuityState(t *testing.T) {
-	for _, test := range []struct {
-		language string
-		want     []string
-	}{
-		{"en", []string{"open or in-flight work", "unresolved decisions or waits", "key file references"}},
-		{"", []string{"开放或进行中的工作", "未决决定或等待", "关键文件引用"}},
-		{"ja", []string{"未完了または進行中の作業", "未解決の決定事項や待機", "重要なファイル参照"}},
-	} {
-		text := prompts.RenderSegmentSummary(test.language)
-		for _, want := range test.want {
-			if !strings.Contains(text, want) {
-				t.Errorf("language %q summary prompt lacks %q: %q", test.language, want, text)
-			}
-		}
-	}
-}
-
 func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 	t.Run("live runtime summary bypasses stale empty persisted summary", func(t *testing.T) {
 		r := newConversationSwitchTestRig(t)

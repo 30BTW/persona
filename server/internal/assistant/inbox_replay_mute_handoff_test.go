@@ -153,46 +153,32 @@ func TestInboxReplayWithoutMuteKeepsAlertActionableAndHandsOffOwner(t *testing.T
 	}
 }
 
-func TestInboxReplayMatchingOwnerMuteSuppressesMainHandoff(t *testing.T) {
-	mute := InboxMute{ID: "synthetic-owner-mute", Source: replayMuteSource, Tag: connector.TagSender, Value: replayMuteOwnerSender, Name: "Example Owner"}
-	h := newReplayMuteHandoffHub(t, mute)
-	things := replayMuteHandoffThings()[1:]
-	if err := h.Service.InboxCollected(context.Background(), replayMuteRound(things)); err != nil {
-		t.Fatal(err)
-	}
-	// Drain the same idempotent manager path synchronously as well: the replay's background pass may still be queued.
-	h.Service.forwardLarkMentions(context.Background())
+// A replay whose item a sender (owner) mute or a chat mute matches keeps the general mute's priority: read and done,
+// no Main handoff, no processing agent.
+func TestInboxReplayMatchingMuteSuppressesMainHandoff(t *testing.T) {
+	for _, mute := range []InboxMute{
+		{ID: "synthetic-owner-mute", Source: replayMuteSource, Tag: connector.TagSender, Value: replayMuteOwnerSender, Name: "Example Owner"},
+		{ID: "synthetic-chat-mute", Source: replayMuteSource, Tag: connector.TagChat, Value: replayMuteChat, Name: "Example Chat"},
+	} {
+		t.Run(mute.ID, func(t *testing.T) {
+			h := newReplayMuteHandoffHub(t, mute)
+			things := replayMuteHandoffThings()[1:]
+			if err := h.Service.InboxCollected(context.Background(), replayMuteRound(things)); err != nil {
+				t.Fatal(err)
+			}
+			// Drain the same idempotent manager path synchronously as well: the replay's background pass may still be queued.
+			h.Service.forwardLarkMentions(context.Background())
 
-	owner := replayMuteItemsByThread(h)[replayMuteOwnerThread]
-	if !owner.found || !owner.done || owner.doneBy != "read" || owner.tier != TierFYI || owner.handoffs != 0 {
-		t.Fatalf("matching owner mute did not retain general mute priority: %+v", owner)
-	}
-	if sent := toMain(h.f); len(sent) != 0 {
-		t.Fatalf("matching owner mute still sent a Main handoff: %v", sent)
-	}
-	if starts := h.f.started(); len(starts) != 0 {
-		t.Fatalf("processing agent started for muted handoff: %+v", starts)
-	}
-}
-
-func TestInboxReplayMatchingChatMuteSuppressesMainHandoff(t *testing.T) {
-	mute := InboxMute{ID: "synthetic-chat-mute", Source: replayMuteSource, Tag: connector.TagChat, Value: replayMuteChat, Name: "Example Chat"}
-	h := newReplayMuteHandoffHub(t, mute)
-	things := replayMuteHandoffThings()[1:]
-	if err := h.Service.InboxCollected(context.Background(), replayMuteRound(things)); err != nil {
-		t.Fatal(err)
-	}
-	// The replay's background handoff pass may still be queued; the item is already muted in either ordering.
-	h.Service.forwardLarkMentions(context.Background())
-
-	owner := replayMuteItemsByThread(h)[replayMuteOwnerThread]
-	if !owner.found || !owner.done || owner.doneBy != "read" || owner.tier != TierFYI || owner.handoffs != 0 {
-		t.Fatalf("matching chat mute did not retain general mute priority: %+v", owner)
-	}
-	if sent := toMain(h.f); len(sent) != 0 {
-		t.Fatalf("matching chat mute still sent a Main handoff: %v", sent)
-	}
-	if starts := h.f.started(); len(starts) != 0 {
-		t.Fatalf("processing agent started for muted handoff: %+v", starts)
+			owner := replayMuteItemsByThread(h)[replayMuteOwnerThread]
+			if !owner.found || !owner.done || owner.doneBy != "read" || owner.tier != TierFYI || owner.handoffs != 0 {
+				t.Fatalf("matching mute did not retain general mute priority: %+v", owner)
+			}
+			if sent := toMain(h.f); len(sent) != 0 {
+				t.Fatalf("matching mute still sent a Main handoff: %v", sent)
+			}
+			if starts := h.f.started(); len(starts) != 0 {
+				t.Fatalf("processing agent started for muted handoff: %+v", starts)
+			}
+		})
 	}
 }

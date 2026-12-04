@@ -513,109 +513,73 @@ func TestSessionsChangedDoesNotDrainAfterARelayReadFailure(t *testing.T) {
 	}
 }
 
-// An empty relay queue does not make a told outbox entry harmless: the next digest restores it before watchTurn runs.
-// Reconcile that durable form at the session-list boundary too, even without a current creation-id row (#5732).
-func TestSessionsChangedRetractsToldOutboxBeforeDigest(t *testing.T) {
-	s, f := newQuietServiceOn(t, &memStore{})
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	presenceTimes(t, 0, 0)
-	ownerTurnTimes(t, 0, 0)
-	ctx := context.Background()
-	todo, err := s.createTodo(ctx, "Retract the outbox before its digest", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTodo(ctx, todo.ID, "conv1", nil, 0)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
-	markLeaderTurnSignalled(t, s, g)
-	s.signal(g)
-	if got := storedSupervisePending(t, s)[g.id()]; got.Key != g.Key {
-		t.Fatalf("the outbox fixture was not persisted: %+v", got)
-	}
-	if !s.turnsToldDurably(ctx, []superviseSignal{g}) {
-		t.Fatal("the crash-boundary fixture did not persist told")
-	}
-	simulateSupervisionRestart(t, s)
-	s.tasks.turns.mu.Lock()
-	s.tasks.turns.loaded, s.tasks.turns.doc = false, taskTurnsDoc{}
-	s.tasks.turns.mu.Unlock()
-	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
-
-	s.SessionsChanged(ctx, DeviceSessions{MachineID: "server", Sessions: []proto.Session{idle}})
-	s.supervise.mu.Lock()
-	pending := s.supervise.pending[g.id()]
-	s.supervise.mu.Unlock()
-	if pending.Key == g.Key {
-		t.Errorf("the confirmed signal remained in memory after session-list reconciliation: %+v", pending)
-	}
-	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: 1}
-	s.sendDigest(ctx)
-	s.drainRelays("server", []proto.Session{idle})
-	if got := storedSupervisePending(t, s)[g.id()]; got.Key == g.Key {
-		t.Error("the confirmed outbox entry survived the session-list reconciliation")
-	}
-	if text := strings.Join(f.noticesTo("conv1"), "\n"); strings.Contains(text, "stale unknown start") {
-		t.Fatalf("the empty-queue path let the digest deliver the confirmed start-unknown: %s", text)
-	}
-	for _, msg := range queuedRelays(s, "conv1") {
-		if strings.Contains(msg.Text, "stale unknown start") {
-			t.Fatalf("the empty-queue path let the digest queue the confirmed start-unknown: %+v", msg)
-		}
-	}
-}
-
-// Startup recovery reaches the same outbox restoration before any session list arrives. A told receipt from the old
-// process must therefore be reconciled by restoration itself, not only by SessionsChanged (#5732).
-func TestRecoverTaskStartsRetractsToldOutboxBeforeDigest(t *testing.T) {
-	s, f := newQuietServiceOn(t, &memStore{})
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	presenceTimes(t, 0, 0)
-	ownerTurnTimes(t, 0, 0)
-	ctx := context.Background()
-	todo, err := s.createTodo(ctx, "Retract the outbox during startup recovery", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.superviseTodo(ctx, todo.ID, "conv1", nil, 0)
-	g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
-	markLeaderTurnSignalled(t, s, g)
-	s.signal(g)
-	if got := storedSupervisePending(t, s)[g.id()]; got.Key != g.Key {
-		t.Fatalf("the outbox fixture was not persisted: %+v", got)
-	}
-	if !s.turnsToldDurably(ctx, []superviseSignal{g}) {
-		t.Fatal("the crash-boundary fixture did not persist told")
-	}
-	simulateSupervisionRestart(t, s)
-	s.tasks.turns.mu.Lock()
-	s.tasks.turns.loaded, s.tasks.turns.doc = false, taskTurnsDoc{}
-	s.tasks.turns.mu.Unlock()
-	s.todos.mu.Lock()
-	s.todos.loaded = false
-	s.todos.mu.Unlock()
-
-	// Service.Run calls this before superviseLoop and before the first SessionsChanged.
-	if err := s.recoverTaskStarts(ctx, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	s.supervise.mu.Lock()
-	pending := s.supervise.pending[g.id()]
-	s.supervise.mu.Unlock()
-	if pending.Key == g.Key {
-		t.Errorf("startup restored the already-told signal into memory: %+v", pending)
-	}
-	s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: 1}
-	s.sendDigest(ctx)
-	if got := storedSupervisePending(t, s)[g.id()]; got.Key == g.Key {
-		t.Error("startup recovery left the confirmed outbox entry deliverable")
-	}
-	if text := strings.Join(f.noticesTo("conv1"), "\n"); strings.Contains(text, "stale unknown start") {
-		t.Fatalf("startup recovery delivered the confirmed start-unknown: %s", text)
-	}
-	for _, msg := range queuedRelays(s, "conv1") {
-		if strings.Contains(msg.Text, "stale unknown start") {
-			t.Fatalf("startup recovery queued the confirmed start-unknown: %+v", msg)
-		}
+// A told outbox entry is reconciled before the next digest can restore it (#5732): at the session-list boundary (an
+// empty relay queue does not make it harmless, even without a current creation-id row), and in startup recovery,
+// which reaches the same outbox restoration before any session list arrives.
+func TestToldOutboxRetractedBeforeDigest(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		startup bool
+	}{{"sessions changed", false}, {"startup recovery", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := newQuietServiceOn(t, &memStore{})
+			s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
+			presenceTimes(t, 0, 0)
+			ownerTurnTimes(t, 0, 0)
+			ctx := context.Background()
+			todo, err := s.createTodo(ctx, "Retract the outbox before its digest", "", "conv1", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.superviseTodo(ctx, todo.ID, "conv1", nil, 0)
+			g := superviseSignal{Todo: todo.ID, Kind: sigUnjudged, Key: "start-unknown@" + todo.ID, Detail: "stale unknown start", At: time.Now()}
+			markLeaderTurnSignalled(t, s, g)
+			s.signal(g)
+			if got := storedSupervisePending(t, s)[g.id()]; got.Key != g.Key {
+				t.Fatalf("the outbox fixture was not persisted: %+v", got)
+			}
+			if !s.turnsToldDurably(ctx, []superviseSignal{g}) {
+				t.Fatal("the crash-boundary fixture did not persist told")
+			}
+			simulateSupervisionRestart(t, s)
+			s.tasks.turns.mu.Lock()
+			s.tasks.turns.loaded, s.tasks.turns.doc = false, taskTurnsDoc{}
+			s.tasks.turns.mu.Unlock()
+			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+			if tc.startup {
+				s.todos.mu.Lock()
+				s.todos.loaded = false
+				s.todos.mu.Unlock()
+				// Service.Run calls this before superviseLoop and before the first SessionsChanged.
+				if err := s.recoverTaskStarts(ctx, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				s.SessionsChanged(ctx, DeviceSessions{MachineID: "server", Sessions: []proto.Session{idle}})
+			}
+			s.supervise.mu.Lock()
+			pending := s.supervise.pending[g.id()]
+			s.supervise.mu.Unlock()
+			if pending.Key == g.Key {
+				t.Errorf("the confirmed signal remained in memory after reconciliation: %+v", pending)
+			}
+			s.superviseTimes = superviseTimings{gather: 1, every: 1, urgent: 1}
+			s.sendDigest(ctx)
+			if !tc.startup {
+				s.drainRelays("server", []proto.Session{idle})
+			}
+			if got := storedSupervisePending(t, s)[g.id()]; got.Key == g.Key {
+				t.Error("the confirmed outbox entry survived the reconciliation")
+			}
+			if text := strings.Join(f.noticesTo("conv1"), "\n"); strings.Contains(text, "stale unknown start") {
+				t.Fatalf("the digest delivered the confirmed start-unknown: %s", text)
+			}
+			for _, msg := range queuedRelays(s, "conv1") {
+				if strings.Contains(msg.Text, "stale unknown start") {
+					t.Fatalf("the digest queued the confirmed start-unknown: %+v", msg)
+				}
+			}
+		})
 	}
 }
 

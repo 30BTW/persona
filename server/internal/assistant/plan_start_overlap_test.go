@@ -158,69 +158,95 @@ func TestHTTPPlanStartOverlapReturnsLocalizedUserMessageAndLink(t *testing.T) {
 	}
 }
 
-func TestHTTPPlanStartRepositoryDuplicateOverlapReturnsUserMessageAndLink(t *testing.T) {
+// A plan whose repository link another open to-do took meanwhile: starting it over HTTP answers a localized,
+// plain-language 409 plan_overlap with the task's link, on the database and on an in-memory store; the agent-facing
+// task_plan refusal keeps its words.
+func TestHTTPPlanStartRepositoryDuplicateOverlap(t *testing.T) {
 	link := "https://github.com/example/project/issues/42"
-	s, _, database, existing := repositoryDuplicateService(t)
-	s.mainPlansWait = true
+	for _, tc := range []struct {
+		name  string
+		title bool // the user-facing error names the to-do's title
+		setup func(t *testing.T) (s *Service, existing Todo, bind func())
+	}{
+		{"database", true, func(t *testing.T) (*Service, Todo, func()) {
+			s, _, _, existing := repositoryDuplicateService(t)
+			s.mainPlansWait = true
+			return s, existing, func() { addRepositoryDuplicateLinks(t, s, existing.ID, link) }
+		}},
+		{"in memory", false, func(t *testing.T) (*Service, Todo, func()) {
+			st := &fakeRepoDupStore{
+				planMemStore: &planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
+				links:        map[string][]string{},
+			}
+			s, _, _ := briefServiceOn(t, st, "Follow up on issue 42")
+			existing, err := s.createTodo(t.Context(), "Repair the parser", "Existing work", "conv1", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s, existing, func() { st.links[existing.ID] = []string{link} }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, existing, bind := tc.setup(t)
+			// Create an open waiting plan before the repository link is bound to the existing to-do.
+			got, refused := tool(t, s, "task_plan", briefTask(map[string]any{
+				"title":          "Follow up on issue 42",
+				"prompt":         "Investigate " + link,
+				"user_requested": true,
+				"owner_step":     "outward",
+			}))
+			planID := planIDRe.FindString(got)
+			if refused || planID == "" {
+				t.Fatalf("waiting plan: refused=%v got=%s", refused, got)
+			}
+			bind()
 
-	// Create an open waiting plan before the repository link is bound to the existing to-do.
-	got, refused := tool(t, s, "task_plan", briefTask(map[string]any{
-		"title":          "Follow up on issue 42",
-		"prompt":         "Investigate " + link,
-		"user_requested": true,
-		"owner_step":     "outward",
-	}))
-	planID := planIDRe.FindString(got)
-	if refused || planID == "" {
-		t.Fatalf("waiting plan: refused=%v got=%s", refused, got)
-	}
-	addRepositoryDuplicateLinks(t, s, existing.ID, link)
+			// User clicks Start over HTTP -> localized plain-language 409 plan_overlap with task link.
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/"+planID+"/start", strings.NewReader(`{}`))
+			req.Header.Set("Accept-Language", "zh-Hans")
+			rec := httptest.NewRecorder()
+			s.ServeHTTP(rec, req)
+			if rec.Code != http.StatusConflict {
+				t.Fatalf("status = %d, want 409; body = %s", rec.Code, rec.Body.String())
+			}
+			var body struct {
+				Error     string `json:"error"`
+				Code      string `json:"code"`
+				TodoID    string `json:"todo_id"`
+				TodoTitle string `json:"todo_title"`
+				TodoURL   string `json:"todo_url"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if body.Code != "plan_overlap" || body.TodoID != existing.ID || body.TodoTitle != existing.Title || body.TodoURL != "/todos/"+existing.ID {
+				t.Fatalf("unexpected overlap body: %+v", body)
+			}
+			if tc.title && !strings.Contains(body.Error, existing.Title) {
+				t.Fatalf("error = %q, want title %q", body.Error, existing.Title)
+			}
+			for _, forbidden := range []string{existing.ID, "todo_", "agent_send", "continues", "distinct_from", "Nothing was dispatched"} {
+				if strings.Contains(body.Error, forbidden) {
+					t.Errorf("user-facing error leaked %q: %q", forbidden, body.Error)
+				}
+			}
 
-	// User clicks Start over HTTP -> localized plain-language 409 plan_overlap with task link.
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/"+planID+"/start", strings.NewReader(`{}`))
-	req.Header.Set("Accept-Language", "zh-Hans")
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409; body = %s", rec.Code, rec.Body.String())
+			// Agent-facing task_plan refusal text remains unchanged.
+			agentRefusal, agentRefused := tool(t, s, "task_plan", briefTask(map[string]any{
+				"title":          "Another follow up on issue 42",
+				"prompt":         "Investigate " + link,
+				"user_requested": true,
+			}))
+			if !agentRefused {
+				t.Fatalf("expected repository duplicate refusal, got %s", agentRefusal)
+			}
+			for _, want := range []string{existing.ID, existing.Title, link, "agent_send", "continues", "distinct_from", "Nothing was dispatched"} {
+				if !strings.Contains(agentRefusal, want) {
+					t.Errorf("agent-facing repository duplicate refusal lost %q: %s", want, agentRefusal)
+				}
+			}
+		})
 	}
-	var body struct {
-		Error     string `json:"error"`
-		Code      string `json:"code"`
-		TodoID    string `json:"todo_id"`
-		TodoTitle string `json:"todo_title"`
-		TodoURL   string `json:"todo_url"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if body.Code != "plan_overlap" || body.TodoID != existing.ID || body.TodoTitle != existing.Title || body.TodoURL != "/todos/"+existing.ID {
-		t.Fatalf("unexpected overlap body: %+v", body)
-	}
-	if !strings.Contains(body.Error, existing.Title) {
-		t.Fatalf("error = %q, want title %q", body.Error, existing.Title)
-	}
-	for _, forbidden := range []string{existing.ID, "todo_", "agent_send", "continues", "distinct_from", "Nothing was dispatched"} {
-		if strings.Contains(body.Error, forbidden) {
-			t.Errorf("user-facing error leaked %q: %q", forbidden, body.Error)
-		}
-	}
-
-	// Agent-facing task_plan refusal text remains unchanged.
-	agentRefusal, agentRefused := tool(t, s, "task_plan", briefTask(map[string]any{
-		"title":          "Another follow up on issue 42",
-		"prompt":         "Investigate " + link,
-		"user_requested": true,
-	}))
-	if !agentRefused {
-		t.Fatalf("expected repository duplicate refusal, got %s", agentRefusal)
-	}
-	for _, want := range []string{existing.ID, existing.Title, link, "agent_send", "continues", "distinct_from", "Nothing was dispatched"} {
-		if !strings.Contains(agentRefusal, want) {
-			t.Errorf("agent-facing repository duplicate refusal lost %q: %s", want, agentRefusal)
-		}
-	}
-	_ = database
 }
 
 func TestParentTodoWithRunningSubtaskRollsUpInBoardDetailAndSnapshotPostgres(t *testing.T) {
@@ -361,70 +387,6 @@ func (f *fakeRepoDupStore) UpdateTaskPlan(_ context.Context, id, from, to string
 
 func (f *fakeRepoDupStore) SetTodoRepositoryLinks(context.Context, string, string, repository.LinksInput) (repository.TaskSet, error) {
 	return repository.TaskSet{}, nil
-}
-
-func TestHTTPPlanStartRepositoryDuplicateOverlapInMemory(t *testing.T) {
-	link := "https://github.com/example/project/issues/42"
-	st := &fakeRepoDupStore{
-		planMemStore: &planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
-		links:        map[string][]string{},
-	}
-	s, _, _ := briefServiceOn(t, st, "Follow up on issue 42")
-	existing, err := s.createTodo(t.Context(), "Repair the parser", "Existing work", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, refused := tool(t, s, "task_plan", briefTask(map[string]any{
-		"title":          "Follow up on issue 42",
-		"prompt":         "Investigate " + link,
-		"user_requested": true,
-		"owner_step":     "outward",
-	}))
-	planID := planIDRe.FindString(got)
-	if refused || planID == "" {
-		t.Fatalf("waiting plan: refused=%v got=%s", refused, got)
-	}
-	st.links[existing.ID] = []string{link}
-
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/"+planID+"/start", strings.NewReader(`{}`))
-	req.Header.Set("Accept-Language", "zh-Hans")
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, req)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409; body = %s", rec.Code, rec.Body.String())
-	}
-	var body struct {
-		Error     string `json:"error"`
-		Code      string `json:"code"`
-		TodoID    string `json:"todo_id"`
-		TodoTitle string `json:"todo_title"`
-		TodoURL   string `json:"todo_url"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if body.Code != "plan_overlap" || body.TodoID != existing.ID || body.TodoTitle != existing.Title || body.TodoURL != "/todos/"+existing.ID {
-		t.Fatalf("unexpected overlap body: %+v", body)
-	}
-	for _, forbidden := range []string{existing.ID, "todo_", "agent_send", "continues", "distinct_from", "Nothing was dispatched"} {
-		if strings.Contains(body.Error, forbidden) {
-			t.Errorf("user-facing error leaked %q: %q", forbidden, body.Error)
-		}
-	}
-
-	agentRefusal, agentRefused := tool(t, s, "task_plan", briefTask(map[string]any{
-		"title":          "Another follow up on issue 42",
-		"prompt":         "Investigate " + link,
-		"user_requested": true,
-	}))
-	if !agentRefused {
-		t.Fatalf("expected repository duplicate refusal, got %s", agentRefusal)
-	}
-	for _, want := range []string{existing.ID, existing.Title, link, "agent_send", "continues", "distinct_from", "Nothing was dispatched"} {
-		if !strings.Contains(agentRefusal, want) {
-			t.Errorf("agent-facing repository duplicate refusal lost %q: %s", want, agentRefusal)
-		}
-	}
 }
 
 func TestParentTodoWithRunningSubtaskRollsUpInBoardAndDetailInMemory(t *testing.T) {

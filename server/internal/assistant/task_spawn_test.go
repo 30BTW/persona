@@ -257,85 +257,47 @@ func TestTaskSpawnDoesNotElevatePermissions(t *testing.T) {
 	}
 }
 
-func TestTaskSpawnUsesOriginalAssignmentModelOnSameLauncher(t *testing.T) {
-	s, f, todo := spawnFixture(t, "claude", "default")
-	ctx := context.Background()
-	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Agent: "claude", Launcher: "claude",
-		Cwd: "/code/app", PermissionMode: "default", Model: "upstream/model-x", Status: proto.StatusWorking})
-	if err := s.patchPlanTask(ctx, todo.PlanID, 0, func(task *PlanTask) {
-		task.Launcher, task.Model = "claude", "relay/model-x-1m"
-	}); err != nil {
-		t.Fatal(err)
-	}
-	res := s.mcpCall(ctx, "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false)
-	if res.IsError {
-		t.Fatal(res.Content)
-	}
-	if got := f.starts[len(f.starts)-1]["model"]; got != "relay/model-x-1m" {
-		t.Fatalf("child model = %v, want the original assignment's relay/model-x-1m", got)
-	}
-}
-
-func TestTaskSpawnDoesNotUseAssignmentModelAfterLauncherSwitch(t *testing.T) {
-	s, f, todo := spawnFixture(t, "codex", "default")
-	ctx := context.Background()
-	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Agent: "codex", Launcher: "codex",
-		Cwd: "/code/app", PermissionMode: "default", Model: "upstream/model-x", Status: proto.StatusWorking})
-	if err := s.patchPlanTask(ctx, todo.PlanID, 0, func(task *PlanTask) {
-		task.Launcher, task.Model = "claude", "relay/model-x-1m"
-	}); err != nil {
-		t.Fatal(err)
-	}
-	res := s.mcpCall(ctx, "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false)
-	if res.IsError {
-		t.Fatal(res.Content)
-	}
-	if got := f.starts[len(f.starts)-1]["model"]; got != "upstream/model-x" {
-		t.Fatalf("child model = %v, want the current launcher's reported upstream/model-x", got)
-	}
-}
-
-func TestTaskSpawnUsesOriginalAssignmentModelWithDefaultLauncher(t *testing.T) {
-	s, f, todo := spawnFixture(t, "claude", "default")
-	ctx := context.Background()
-	if got := s.startLauncher(ctx, ""); got != "claude" {
-		t.Fatalf("fixture default launcher = %q, want claude for the empty-assignment-launcher case", got)
-	}
-	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Agent: "claude", Launcher: "claude",
-		Cwd: "/code/app", PermissionMode: "default", Model: "upstream/model-x", Status: proto.StatusWorking})
-	if err := s.patchPlanTask(ctx, todo.PlanID, 0, func(task *PlanTask) {
-		task.Launcher, task.Model = "", "relay/model-x-1m"
-	}); err != nil {
-		t.Fatal(err)
-	}
-	res := s.mcpCall(ctx, "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false)
-	if res.IsError {
-		t.Fatal(res.Content)
-	}
-	if got := f.starts[len(f.starts)-1]["model"]; got != "relay/model-x-1m" {
-		t.Fatalf("child model = %v, want the default-launcher assignment's relay/model-x-1m", got)
-	}
-}
-
-func TestTaskSpawnNonAssignmentAgentKeepsReportedModel(t *testing.T) {
-	s, f, todo := spawnFixture(t, "claude", "default")
-	ctx := context.Background()
-	s.todos.mu.Lock()
-	s.todos.todos[todo.ID].Agents[0].Source = "spawned"
-	s.todos.mu.Unlock()
-	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Agent: "claude", Launcher: "claude",
-		Cwd: "/code/app", PermissionMode: "default", Model: "upstream/model-x", Status: proto.StatusWorking})
-	if err := s.patchPlanTask(ctx, todo.PlanID, 0, func(task *PlanTask) {
-		task.Launcher, task.Model = "claude", "relay/model-x-1m"
-	}); err != nil {
-		t.Fatal(err)
-	}
-	res := s.mcpCall(ctx, "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false)
-	if res.IsError {
-		t.Fatal(res.Content)
-	}
-	if got := f.starts[len(f.starts)-1]["model"]; got != "upstream/model-x" {
-		t.Fatalf("child model = %v, want the parent's unchanged upstream/model-x", got)
+// A child task_spawn starts takes the model of its parent's original assignment while the parent still runs on that
+// assignment's launcher (named, or the default one); a parent switched to another launcher, or one that is no agent of
+// the assignment (spawned itself), passes on the model it reports.
+func TestTaskSpawnModelFollowsTheAssignment(t *testing.T) {
+	for _, tc := range []struct {
+		name, agent, assigned, want string
+		spawned                     bool
+	}{
+		{"same launcher", "claude", "claude", "relay/model-x-1m", false},
+		{"launcher switched", "codex", "claude", "upstream/model-x", false},
+		{"default launcher", "claude", "", "relay/model-x-1m", false},
+		{"not the assignment's agent", "claude", "claude", "upstream/model-x", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, todo := spawnFixture(t, tc.agent, "default")
+			ctx := context.Background()
+			if tc.assigned == "" {
+				if got := s.startLauncher(ctx, ""); got != "claude" {
+					t.Fatalf("fixture default launcher = %q, want claude for the empty-assignment-launcher case", got)
+				}
+			}
+			if tc.spawned {
+				s.todos.mu.Lock()
+				s.todos.todos[todo.ID].Agents[0].Source = "spawned"
+				s.todos.mu.Unlock()
+			}
+			f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Agent: tc.agent, Launcher: tc.agent,
+				Cwd: "/code/app", PermissionMode: "default", Model: "upstream/model-x", Status: proto.StatusWorking})
+			if err := s.patchPlanTask(ctx, todo.PlanID, 0, func(task *PlanTask) {
+				task.Launcher, task.Model = tc.assigned, "relay/model-x-1m"
+			}); err != nil {
+				t.Fatal(err)
+			}
+			res := s.mcpCall(ctx, "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false)
+			if res.IsError {
+				t.Fatal(res.Content)
+			}
+			if got := f.starts[len(f.starts)-1]["model"]; got != tc.want {
+				t.Fatalf("child model = %v, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

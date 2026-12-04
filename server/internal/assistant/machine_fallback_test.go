@@ -277,57 +277,43 @@ func TestMachineFallbackReconnectNoSplitBrainAndEpochFenceProtectsManualChange(t
 	}
 }
 
-// 4. Empty assistant.machine_fallbacks preserves existing behavior (no failover, no routine fallback).
-func TestMachineFallbackEmptyListNoOp(t *testing.T) {
-	r := newMachineFallbackRig(t)
-	ctx := context.Background()
-	mins := 5
-	setSettings(t, r.s, func(cfg *Settings) {
-		cfg.MachineID = "server"
-		cfg.Main = "main-chat"
-		cfg.MainMachineID = "server"
-		cfg.MachineFallbacks = nil
-		cfg.MachineFallbackMinutes = &mins
-	})
-	r.seedHistory(t, "server", "main-chat", "Context.")
-	r.setOnline("server", false)
+// 4. Empty assistant.machine_fallbacks preserves existing behavior, and 5. an offline duration below the threshold
+// does not move either: no failover, no routine fallback.
+func TestMachineFallbackDoesNotMove(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		mins               int
+		fallbacks          []string
+		offlineFor, offset time.Duration
+	}{
+		{"empty list", 5, nil, 30 * time.Minute, 20 * time.Minute},
+		{"below threshold", 10, []string{"backup-a"}, 5 * time.Minute, 5 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newMachineFallbackRig(t)
+			ctx := context.Background()
+			mins := tc.mins
+			setSettings(t, r.s, func(cfg *Settings) {
+				cfg.MachineID = "server"
+				cfg.Main = "main-chat"
+				cfg.MainMachineID = "server"
+				cfg.MachineFallbacks = tc.fallbacks
+				cfg.MachineFallbackMinutes = &mins
+			})
+			r.seedHistory(t, "server", "main-chat", "Context.")
+			r.setOnline("server", false)
 
-	base := time.Now().Add(-30 * time.Minute)
-	r.s.noteNodeOffline("server", base)
-	r.s.machineFallbackSweep(ctx, base.Add(20*time.Minute))
+			base := time.Now().Add(-tc.offlineFor)
+			r.s.noteNodeOffline("server", base)
+			r.s.machineFallbackSweep(ctx, base.Add(tc.offset))
 
-	if batches := machineFallbackBatches(t, r.s); len(batches) != 0 {
-		t.Fatalf("expected no failover batches when machine_fallbacks is empty, got %+v", batches)
-	}
-	if got := r.s.taskMachine(ctx, Task{ID: "t1"}); got != "server" {
-		t.Fatalf("expected taskMachine to remain server when machine_fallbacks is empty, got %q", got)
-	}
-}
-
-// 5. Offline duration below threshold does not trigger failover or routine fallback.
-func TestMachineFallbackBelowThresholdDoesNotMove(t *testing.T) {
-	r := newMachineFallbackRig(t)
-	ctx := context.Background()
-	mins := 10
-	setSettings(t, r.s, func(cfg *Settings) {
-		cfg.MachineID = "server"
-		cfg.Main = "main-chat"
-		cfg.MainMachineID = "server"
-		cfg.MachineFallbacks = []string{"backup-a"}
-		cfg.MachineFallbackMinutes = &mins
-	})
-	r.seedHistory(t, "server", "main-chat", "Context.")
-	r.setOnline("server", false)
-
-	base := time.Now().Add(-5 * time.Minute)
-	r.s.noteNodeOffline("server", base)
-	r.s.machineFallbackSweep(ctx, base.Add(5*time.Minute))
-
-	if batches := machineFallbackBatches(t, r.s); len(batches) != 0 {
-		t.Fatalf("expected no failover below threshold, got %+v", batches)
-	}
-	if got := r.s.taskMachine(ctx, Task{ID: "t1"}); got != "server" {
-		t.Fatalf("expected taskMachine to remain server below threshold, got %q", got)
+			if batches := machineFallbackBatches(t, r.s); len(batches) != 0 {
+				t.Fatalf("expected no failover batches, got %+v", batches)
+			}
+			if got := r.s.taskMachine(ctx, Task{ID: "t1"}); got != "server" {
+				t.Fatalf("expected taskMachine to remain server, got %q", got)
+			}
+		})
 	}
 }
 

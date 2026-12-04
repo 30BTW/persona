@@ -1276,57 +1276,37 @@ func TestLogicalUnreachableElicitationDoesNotReplaceTerminalOccurrence(t *testin
 	}
 }
 
-func TestLogicalTerminalDetachableReplayDoesNotReopen(t *testing.T) {
-	s, _, d, _ := logicalPair(t, "codex")
-	activatePair(t, d)
-	ctx := context.WithValue(t.Context(), logicalAuthenticatedKey{}, logicalAuthenticated{Machine: "server", Session: "side-chat", PhysicalMachine: "server", PhysicalSession: "target-chat", Epoch: 2})
-	original := proto.Interaction{ID: "logical-terminal-detachable-replay", MachineID: "server", SessionID: "side-chat", Kind: proto.IxPermission, CreatedAt: time.Now().UTC(), Private: true, ExpiresAt: time.Now().Add(time.Hour), Resumable: true, Detachable: true, ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"write-file"}`), ExecutionCwd: "/workspace"}
-	if err := d.InsertInteraction(ctx, original); err != nil {
-		t.Fatal(err)
-	}
-	allow := true
-	if err := d.FinishInteraction(ctx, original.ID, "approved", &proto.Resolution{Allow: &allow}); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.PutConversationInteraction(ctx, original.ID, "server", "side-chat", "server", "target-chat", 2); err != nil {
-		t.Fatal(err)
-	}
-	replay := original
-	replay.CreatedAt = original.CreatedAt.Add(time.Second)
-	fresh, err := s.logicalPublishInteraction(ctx, replay)
-	if err != nil || fresh {
-		t.Fatalf("terminal detachable replay: fresh=%v err=%v", fresh, err)
-	}
-	record, err := d.InteractionRecord(ctx, original.ID)
-	if err != nil || record == nil || record.Status != "approved" || !record.Interaction.CreatedAt.Equal(original.CreatedAt) {
-		t.Fatalf("terminal detachable replay reopened the operation: %+v, %v", record, err)
-	}
-}
-
-func TestLogicalTerminalPersistentOwnerReplayDoesNotReopen(t *testing.T) {
-	s, _, d, _ := logicalPair(t, "codex")
-	activatePair(t, d)
-	ctx := context.WithValue(t.Context(), logicalAuthenticatedKey{}, logicalAuthenticated{Machine: "server", Session: "side-chat", PhysicalMachine: "server", PhysicalSession: "target-chat", Epoch: 2})
-	original := proto.Interaction{ID: ownerActionInteractionID("logical-owner-batch", "item"), MachineID: "server", SessionID: "side-chat", Kind: proto.IxPermission, CreatedAt: time.Now().UTC(), Private: true, ExpiresAt: time.Now().Add(time.Hour), Resumable: true, NoExpiry: true, OwnerProposal: true, ApprovalBatchID: "logical-owner-batch", ApprovalItemID: "item", ToolName: "persona_settings"}
-	if err := d.InsertInteraction(ctx, original); err != nil {
-		t.Fatal(err)
-	}
-	allow := true
-	if err := d.FinishInteraction(ctx, original.ID, "approved", &proto.Resolution{Allow: &allow}); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.PutConversationInteraction(ctx, original.ID, "server", "side-chat", "server", "target-chat", 2); err != nil {
-		t.Fatal(err)
-	}
-	replay := original
-	replay.CreatedAt = original.CreatedAt.Add(time.Second)
-	fresh, err := s.logicalPublishInteraction(ctx, replay)
-	if err != nil || fresh {
-		t.Fatalf("terminal persistent-owner replay: fresh=%v err=%v", fresh, err)
-	}
-	record, err := d.InteractionRecord(ctx, original.ID)
-	if err != nil || record == nil || record.Status != "approved" || !record.Interaction.CreatedAt.Equal(original.CreatedAt) {
-		t.Fatalf("terminal persistent-owner replay reopened the operation: %+v, %v", record, err)
+// A replay of an interaction that already ended (a detachable one, a persistent owner proposal) does not reopen it.
+func TestLogicalTerminalReplayDoesNotReopen(t *testing.T) {
+	for _, original := range []proto.Interaction{
+		{ID: "logical-terminal-detachable-replay", MachineID: "server", SessionID: "side-chat", Kind: proto.IxPermission, CreatedAt: time.Now().UTC(), Private: true, ExpiresAt: time.Now().Add(time.Hour), Resumable: true, Detachable: true, ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"write-file"}`), ExecutionCwd: "/workspace"},
+		{ID: ownerActionInteractionID("logical-owner-batch", "item"), MachineID: "server", SessionID: "side-chat", Kind: proto.IxPermission, CreatedAt: time.Now().UTC(), Private: true, ExpiresAt: time.Now().Add(time.Hour), Resumable: true, NoExpiry: true, OwnerProposal: true, ApprovalBatchID: "logical-owner-batch", ApprovalItemID: "item", ToolName: "persona_settings"},
+	} {
+		t.Run(original.ID, func(t *testing.T) {
+			s, _, d, _ := logicalPair(t, "codex")
+			activatePair(t, d)
+			ctx := context.WithValue(t.Context(), logicalAuthenticatedKey{}, logicalAuthenticated{Machine: "server", Session: "side-chat", PhysicalMachine: "server", PhysicalSession: "target-chat", Epoch: 2})
+			if err := d.InsertInteraction(ctx, original); err != nil {
+				t.Fatal(err)
+			}
+			allow := true
+			if err := d.FinishInteraction(ctx, original.ID, "approved", &proto.Resolution{Allow: &allow}); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.PutConversationInteraction(ctx, original.ID, "server", "side-chat", "server", "target-chat", 2); err != nil {
+				t.Fatal(err)
+			}
+			replay := original
+			replay.CreatedAt = original.CreatedAt.Add(time.Second)
+			fresh, err := s.logicalPublishInteraction(ctx, replay)
+			if err != nil || fresh {
+				t.Fatalf("terminal replay: fresh=%v err=%v", fresh, err)
+			}
+			record, err := d.InteractionRecord(ctx, original.ID)
+			if err != nil || record == nil || record.Status != "approved" || !record.Interaction.CreatedAt.Equal(original.CreatedAt) {
+				t.Fatalf("terminal replay reopened the operation: %+v, %v", record, err)
+			}
+		})
 	}
 }
 

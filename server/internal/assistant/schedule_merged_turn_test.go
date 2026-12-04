@@ -492,157 +492,96 @@ func TestScheduledMergedTurnBackgroundAndSettleKeepsQuietAndState(t *testing.T) 
 	})
 }
 
-func TestScheduledMergedTurnFailureRetryKeepsLiveRound(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		node := newFakeHub().withMachine()
-		s := New(Options{Hub: node, Logf: testLogf(t)})
-		s.turnPoll, s.runRetry = time.Second, 5*time.Second
-		setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "main-1", "server" })
-		task := Task{ID: "retry", Title: "Retry check", Prompt: "Check; report only failures.",
-			Repeat: repeatInterval, EveryMinutes: 30, Enabled: true}
-		setTasks(s, task)
-		sess, err := runNow(t, s, task.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		now := time.Now()
-		prompt := proto.Item{ID: "u-first", Role: "user", Kind: proto.KindText,
-			Text: node.lastSend(t)["text"].(string), Source: taskMessageSource(task), TS: now}
-		working := proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
-			Status: proto.StatusWorking, State: proto.StateWorking, Rev: 1, UpdatedAt: now}
-		node.setItems(prompt)
-		node.setSessions("server", working)
-		synctest.Wait()
-		<-time.After(2 * s.turnPoll)
-		synctest.Wait()
+// A scheduled round whose turn fails is retried in the same conversation, after the retry delay for an ordinary
+// failure and after the usage limit's wait for a limit; the retry keeps the round live and a clean retry is quiet.
+func TestScheduledMergedTurnRetryKeepsLiveRound(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit bool
+	}{{"failure", false}, {"usage limit", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				node := newFakeHub().withMachine()
+				s := New(Options{Hub: node, Logf: testLogf(t)})
+				s.turnPoll, s.runRetry = time.Second, 5*time.Second
+				wait := 10 * s.runRetry
+				if tc.limit {
+					s.runRetry, wait = time.Hour, 20*time.Second
+					s.sched.limitWait = func(time.Time, time.Time) time.Duration { return 5 * time.Second }
+				}
+				setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "main-1", "server" })
+				task := Task{ID: "retry", Title: "Retry check", Prompt: "Check; report only failures.",
+					Repeat: repeatInterval, EveryMinutes: 30, Enabled: true}
+				setTasks(s, task)
+				sess, err := runNow(t, s, task.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now()
+				prompt := proto.Item{ID: "u-first", Role: "user", Kind: proto.KindText,
+					Text: node.lastSend(t)["text"].(string), Source: taskMessageSource(task), TS: now}
+				working := proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
+					Status: proto.StatusWorking, State: proto.StateWorking, Rev: 1, UpdatedAt: now}
+				node.setItems(prompt)
+				node.setSessions("server", working)
+				synctest.Wait()
+				<-time.After(2 * s.turnPoll)
+				synctest.Wait()
 
-		failed := working
-		failed.Status, failed.State = proto.StatusDone, proto.StateIdle
-		failed.TurnError, failed.TurnErrorKind = "authentication failed", proto.TurnErrorUser
-		failed.Rev, failed.UpdatedAt = 2, now.Add(time.Second)
-		node.setSessions("server", failed)
-		retrySent := make(chan proto.Item, 1)
-		node.mu.Lock()
-		node.onAssistantSend = func(f *fakeHub, p map[string]any) {
-			retryPrompt := proto.Item{ID: "u-retry", Role: "user", Kind: proto.KindText,
-				Text: p["text"].(string), Source: taskMessageSource(task), TS: time.Now()}
-			f.items = []proto.Item{retryPrompt}
-			f.sessions["server"] = []proto.Session{{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
-				Status: proto.StatusWorking, State: proto.StateWorking, Rev: 3, UpdatedAt: time.Now()}}
-			retrySent <- retryPrompt
-		}
-		node.mu.Unlock()
+				failed := working
+				failed.Status, failed.State = proto.StatusDone, proto.StateIdle
+				failed.TurnError, failed.TurnErrorKind = "authentication failed", proto.TurnErrorUser
+				if tc.limit {
+					reset := now.Add(time.Hour)
+					failed.TurnError, failed.TurnErrorKind, failed.TurnErrorResetsAt = limitText, proto.TurnErrorUsageLimit, &reset
+				}
+				failed.Rev, failed.UpdatedAt = 2, now.Add(time.Second)
+				node.setSessions("server", failed)
+				retrySent := make(chan proto.Item, 1)
+				node.mu.Lock()
+				node.onAssistantSend = func(f *fakeHub, p map[string]any) {
+					retryPrompt := proto.Item{ID: "u-retry", Role: "user", Kind: proto.KindText,
+						Text: p["text"].(string), Source: taskMessageSource(task), TS: time.Now()}
+					f.items = []proto.Item{retryPrompt}
+					f.sessions["server"] = []proto.Session{{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
+						Status: proto.StatusWorking, State: proto.StateWorking, Rev: 3, UpdatedAt: time.Now()}}
+					retrySent <- retryPrompt
+				}
+				node.mu.Unlock()
 
-		var retryPrompt proto.Item
-		select {
-		case retryPrompt = <-retrySent:
-		case <-time.After(10 * s.runRetry):
-			t.Fatal("same-conversation failure retry was not sent")
-		}
-		synctest.Wait() // the failed watcher has returned after dispatching its retry
-		if got := node.sent(); got != 2 {
-			t.Fatalf("scheduled sends = %d, want the initial run and its retry", got)
-		}
-		round, ok := s.liveRound("server", sess.SessionID, time.Now())
-		if !ok || round.task != task.ID {
-			t.Fatalf("retry live round = %+v, %v; want task %s", round, ok, task.ID)
-		}
-		node.setItems(retryPrompt, quietUse("retry-quiet", scheduleRunQuietTool))
-		if err := runQuietTool(s, "server", sess.SessionID, "retry clean"); err != nil {
-			t.Fatalf("clean retry could not call schedule_run_quiet: %v", err)
-		}
-		done := proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
-			Status: proto.StatusDone, State: proto.StateIdle, LastText: "All clean.", Rev: 4, UpdatedAt: time.Now().Add(time.Second)}
-		node.setItems(retryPrompt, quietUse("retry-quiet", scheduleRunQuietTool), quietResult("retry-quiet", false), quietReply("All clean."))
-		node.setSessions("server", done)
-		<-time.After(4 * s.turnPoll)
-		synctest.Wait()
+				var retryPrompt proto.Item
+				select {
+				case retryPrompt = <-retrySent:
+				case <-time.After(wait):
+					t.Fatal("same-conversation retry was not sent")
+				}
+				synctest.Wait() // the failed watcher has returned after dispatching its retry
+				if got := node.sent(); got != 2 {
+					t.Fatalf("scheduled sends = %d, want the initial run and its retry", got)
+				}
+				round, ok := s.liveRound("server", sess.SessionID, time.Now())
+				if !ok || round.task != task.ID {
+					t.Fatalf("retry live round = %+v, %v; want task %s", round, ok, task.ID)
+				}
+				node.setItems(retryPrompt, quietUse("retry-quiet", scheduleRunQuietTool))
+				if err := runQuietTool(s, "server", sess.SessionID, "retry clean"); err != nil {
+					t.Fatalf("clean retry could not call schedule_run_quiet: %v", err)
+				}
+				done := proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
+					Status: proto.StatusDone, State: proto.StateIdle, LastText: "All clean.", Rev: 4, UpdatedAt: time.Now().Add(time.Second)}
+				node.setItems(retryPrompt, quietUse("retry-quiet", scheduleRunQuietTool), quietResult("retry-quiet", false), quietReply("All clean."))
+				node.setSessions("server", done)
+				<-time.After(4 * s.turnPoll)
+				synctest.Wait()
 
-		if _, quiet := s.quietRunTurn(context.Background(), "server", done); !quiet {
-			t.Fatal("clean retry turn was not quiet")
-		}
-		_, runs := scheduleState(s)
-		if got := runs[len(runs)-1]; !got.Retried || !got.Quiet || got.Summary != "retry clean" {
-			t.Fatalf("retry run was not recorded quiet: %+v", got)
-		}
-	})
-}
-
-func TestScheduledMergedTurnLimitRetryKeepsLiveRound(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		node := newFakeHub().withMachine()
-		s := New(Options{Hub: node, Logf: testLogf(t)})
-		s.turnPoll, s.runRetry = time.Second, time.Hour
-		s.sched.limitWait = func(time.Time, time.Time) time.Duration { return 5 * time.Second }
-		setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "main-1", "server" })
-		task := Task{ID: "limit-retry", Title: "Limit retry check", Prompt: "Check; report only failures.",
-			Repeat: repeatInterval, EveryMinutes: 30, Enabled: true}
-		setTasks(s, task)
-		sess, err := runNow(t, s, task.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		now := time.Now()
-		prompt := proto.Item{ID: "u-limit-first", Role: "user", Kind: proto.KindText,
-			Text: node.lastSend(t)["text"].(string), Source: taskMessageSource(task), TS: now}
-		working := proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
-			Status: proto.StatusWorking, State: proto.StateWorking, Rev: 1, UpdatedAt: now}
-		node.setItems(prompt)
-		node.setSessions("server", working)
-		synctest.Wait()
-		<-time.After(2 * s.turnPoll)
-		synctest.Wait()
-
-		reset := now.Add(time.Hour)
-		failed := working
-		failed.Status, failed.State = proto.StatusDone, proto.StateIdle
-		failed.TurnError, failed.TurnErrorKind = limitText, proto.TurnErrorUsageLimit
-		failed.TurnErrorResetsAt = &reset
-		failed.Rev, failed.UpdatedAt = 2, now.Add(time.Second)
-		node.setSessions("server", failed)
-		retrySent := make(chan proto.Item, 1)
-		node.mu.Lock()
-		node.onAssistantSend = func(f *fakeHub, p map[string]any) {
-			retryPrompt := proto.Item{ID: "u-limit-retry", Role: "user", Kind: proto.KindText,
-				Text: p["text"].(string), Source: taskMessageSource(task), TS: time.Now()}
-			f.items = []proto.Item{retryPrompt}
-			f.sessions["server"] = []proto.Session{{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
-				Status: proto.StatusWorking, State: proto.StateWorking, Rev: 3, UpdatedAt: time.Now()}}
-			retrySent <- retryPrompt
-		}
-		node.mu.Unlock()
-
-		var retryPrompt proto.Item
-		select {
-		case retryPrompt = <-retrySent:
-		case <-time.After(20 * time.Second):
-			t.Fatal("same-conversation usage-limit retry was not sent")
-		}
-		synctest.Wait() // the failed watcher has returned after dispatching its retry
-		if got := node.sent(); got != 2 {
-			t.Fatalf("scheduled sends = %d, want the initial run and its retry", got)
-		}
-		round, ok := s.liveRound("server", sess.SessionID, time.Now())
-		if !ok || round.task != task.ID {
-			t.Fatalf("limit-retry live round = %+v, %v; want task %s", round, ok, task.ID)
-		}
-		node.setItems(retryPrompt, quietUse("limit-retry-quiet", scheduleRunQuietTool))
-		if err := runQuietTool(s, "server", sess.SessionID, "limit retry clean"); err != nil {
-			t.Fatalf("clean limit retry could not call schedule_run_quiet: %v", err)
-		}
-		done := proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
-			Status: proto.StatusDone, State: proto.StateIdle, LastText: "All clean.", Rev: 4, UpdatedAt: time.Now().Add(time.Second)}
-		node.setItems(retryPrompt, quietUse("limit-retry-quiet", scheduleRunQuietTool), quietResult("limit-retry-quiet", false), quietReply("All clean."))
-		node.setSessions("server", done)
-		<-time.After(4 * s.turnPoll)
-		synctest.Wait()
-
-		if _, quiet := s.quietRunTurn(context.Background(), "server", done); !quiet {
-			t.Fatal("clean limit-retry turn was not quiet")
-		}
-		_, runs := scheduleState(s)
-		if got := runs[len(runs)-1]; !got.Retried || !got.Quiet || got.Summary != "limit retry clean" {
-			t.Fatalf("limit-retry run was not recorded quiet: %+v", got)
-		}
-	})
+				if _, quiet := s.quietRunTurn(context.Background(), "server", done); !quiet {
+					t.Fatal("clean retry turn was not quiet")
+				}
+				_, runs := scheduleState(s)
+				if got := runs[len(runs)-1]; !got.Retried || !got.Quiet || got.Summary != "retry clean" {
+					t.Fatalf("retry run was not recorded quiet: %+v", got)
+				}
+			})
+		})
+	}
 }

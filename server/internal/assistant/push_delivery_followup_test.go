@@ -370,116 +370,97 @@ func TestP0PushDeliveryFailedFallsBackToFeishuBotOnce(t *testing.T) {
 	}
 }
 
-// When no Feishu bot is configured, P0 zero-acceptance must not send to Feishu, must record not_configured,
-// and must follow up in the originating conversation once.
-func TestP0PushDeliveryFailedWithoutFeishuBotRecordsAndFollowsUp(t *testing.T) {
-	f := newFakeHub().withMachine()
-	f.ownModels = true
-	f.hello.Locale = "en"
-	f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
-	f.sessions = map[string][]proto.Session{
-		"server": {{MachineID: "server", SessionID: "chat-1", Title: "Incident", Assistant: true, Status: proto.StatusIdle}},
+// A P0 nobody's device accepted, when its Feishu fallback DM cannot go: with no Feishu bot configured or the lark
+// module off nothing is sent to Feishu and the record says not_configured; with the bot configured but its post
+// failing the failure is recorded. Either way the originating conversation is woken once, so the owner is not left
+// unnotified.
+func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T) {
+	prep := func(f *fakeHub) {
+		f.ownModels = true
+		f.hello.Locale = "en"
+		f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
+		f.sessions = map[string][]proto.Session{
+			"server": {{MachineID: "server", SessionID: "chat-1", Title: "Incident", Assistant: true, Status: proto.StatusIdle}},
+		}
+		f.known["chat-1"] = true
 	}
-	f.known["chat-1"] = true
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: false, Enabled: false}, nil
-	})
-	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return nil, errors.New("must not be called when Feishu bot is unconfigured")
-	})
-	s := newTestService(t, f)
+	for _, tc := range []struct {
+		name          string
+		setup         func(t *testing.T) (*Service, *fakeHub)
+		event         map[string]any
+		posts         int
+		status, chann string
+		reason        string // in the follow-up text
+	}{
+		{"no Feishu bot", func(t *testing.T) (*Service, *fakeHub) {
+			f := newFakeHub().withMachine()
+			prep(f)
+			f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
+				return FeishuStatus{Ready: false, Enabled: false}, nil
+			})
+			f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+				return nil, errors.New("must not be called when Feishu bot is unconfigured")
+			})
+			return newTestService(t, f), f
+		}, map[string]any{"outcome": "refused", "reason": "APNs 410 Unregistered", "refused_count": 1}, 0, "not_configured", "", ""},
+		{"Feishu post fails", func(t *testing.T) (*Service, *fakeHub) {
+			needsLarkLayer(t)
+			f := newFakeHub().withMachine()
+			prep(f)
+			f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
+				return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true}}, nil
+			})
+			f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+				return nil, errors.New("feishu api 503 unavailable")
+			})
+			return newTestService(t, f), f
+		}, map[string]any{"outcome": "unknown", "reason": "request timeout"}, 1, "failed", "feishu", "feishu api 503 unavailable"},
+		{"lark module off", func(t *testing.T) (*Service, *fakeHub) {
+			s, _ := serviceWithLarkOff(t)
+			f := s.hub.(*fakeHub)
+			f.withMachine()
+			prep(f)
+			return s, f
+		}, map[string]any{"outcome": "refused", "reason": "APNs 410 Unregistered"}, 0, "not_configured", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := tc.setup(t)
+			if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
+				"title":      "Disk full",
+				"body":       "Root volume at 99%.",
+				"push_level": "P0",
+			}); err != nil {
+				t.Fatalf("notify_user P0: %v", err)
+			}
+			f.mu.Lock()
+			pushedID := f.pushes[0].ID
+			f.mu.Unlock()
+			event := map[string]any{"push_id": "push_p0_nofeishu", "notification_id": pushedID, "level": "P0",
+				"title": "Disk full", "body": "Root volume at 99%."}
+			for k, v := range tc.event {
+				event[k] = v
+			}
+			deliverPushFailedEvent(t, s, event)
 
-	if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
-		"title":      "Disk full",
-		"body":       "Root volume at 99%.",
-		"push_level": "P0",
-	}); err != nil {
-		t.Fatalf("notify_user P0: %v", err)
-	}
-	f.mu.Lock()
-	pushedID := f.pushes[0].ID
-	f.mu.Unlock()
-
-	deliverPushFailedEvent(t, s, map[string]any{
-		"push_id":         "push_p0_nofeishu",
-		"notification_id": pushedID,
-		"level":           "P0",
-		"title":           "Disk full",
-		"body":            "Root volume at 99%.",
-		"outcome":         "refused",
-		"reason":          "APNs 410 Unregistered",
-		"refused_count":   1,
-	})
-
-	if got := len(assistantSendCalls(f, "chat-1")); got != 1 {
-		t.Fatalf("conversation follow-up wakes when Feishu bot unconfigured = %d, want 1", got)
-	}
-	if got := len(f.appParams(AppFeishu, FeishuPost)); got != 0 {
-		t.Fatalf("FeishuPost called %d times when bot is unconfigured, want 0", got)
-	}
-	if got := len(f.appParams(AppFeishu, FeishuText)); got != 0 {
-		t.Fatalf("FeishuText called %d times when bot is unconfigured, want 0", got)
-	}
-	items := fetchNotificationItems(t, s)
-	if len(items) != 1 || items[0]["fallback_status"] != "not_configured" || items[0]["delivery_followup_sent"] != true {
-		t.Fatalf("notification record = %#v, want fallback_status=not_configured and delivery_followup_sent=true", items)
-	}
-}
-
-// When the Feishu bot is configured but posting the P0 fallback DM fails, the failure is recorded and the
-// originating conversation is still woken once so the owner is not left unnotified.
-func TestP0PushDeliveryFailedWhenFeishuPostFailsRecordsAndFollowsUp(t *testing.T) {
-	needsLarkLayer(t)
-	f := newFakeHub().withMachine()
-	f.ownModels = true
-	f.hello.Locale = "en"
-	f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
-	f.sessions = map[string][]proto.Session{
-		"server": {{MachineID: "server", SessionID: "chat-1", Title: "Incident", Assistant: true, Status: proto.StatusIdle}},
-	}
-	f.known["chat-1"] = true
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true}}, nil
-	})
-	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return nil, errors.New("feishu api 503 unavailable")
-	})
-	s := newTestService(t, f)
-
-	if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
-		"title":      "Critical alert",
-		"body":       "Primary cluster down.",
-		"push_level": "P0",
-	}); err != nil {
-		t.Fatalf("notify_user P0: %v", err)
-	}
-	f.mu.Lock()
-	pushedID := f.pushes[0].ID
-	f.mu.Unlock()
-
-	deliverPushFailedEvent(t, s, map[string]any{
-		"push_id":         "push_p0_fb_fail",
-		"notification_id": pushedID,
-		"level":           "P0",
-		"title":           "Critical alert",
-		"body":            "Primary cluster down.",
-		"outcome":         "unknown",
-		"reason":          "request timeout",
-	})
-
-	if got := len(f.appParams(AppFeishu, FeishuPost)); got != 1 {
-		t.Fatalf("FeishuPost attempts = %d, want 1", got)
-	}
-	sends := assistantSendCalls(f, "chat-1")
-	if len(sends) != 1 {
-		t.Fatalf("follow-up wakes after Feishu fallback failure = %d, want 1", len(sends))
-	}
-	if text, _ := sends[0]["text"].(string); !strings.Contains(text, "feishu api 503 unavailable") {
-		t.Fatalf("follow-up text = %q, want Feishu fallback failure reason", text)
-	}
-	items := fetchNotificationItems(t, s)
-	if len(items) != 1 || items[0]["fallback_channel"] != "feishu" || items[0]["fallback_status"] != "failed" || items[0]["delivery_followup_sent"] != true {
-		t.Fatalf("notification = %#v, want fallback_status=failed and delivery_followup_sent=true", items)
+			if got := len(f.appParams(AppFeishu, FeishuPost)); got != tc.posts {
+				t.Fatalf("FeishuPost attempts = %d, want %d", got, tc.posts)
+			}
+			if got := len(f.appParams(AppFeishu, FeishuText)); tc.posts == 0 && got != 0 {
+				t.Fatalf("FeishuText called %d times without a Feishu copy, want 0", got)
+			}
+			sends := assistantSendCalls(f, "chat-1")
+			if len(sends) != 1 {
+				t.Fatalf("conversation follow-up wakes = %d, want 1", len(sends))
+			}
+			if text, _ := sends[0]["text"].(string); !strings.Contains(text, tc.reason) {
+				t.Fatalf("follow-up text = %q, want the Feishu fallback failure reason %q", text, tc.reason)
+			}
+			items := fetchNotificationItems(t, s)
+			if len(items) != 1 || items[0]["fallback_status"] != tc.status || items[0]["delivery_followup_sent"] != true ||
+				tc.chann != "" && items[0]["fallback_channel"] != tc.chann {
+				t.Fatalf("notification record = %#v, want fallback_status=%s and delivery_followup_sent=true", items, tc.status)
+			}
+		})
 	}
 }
 
@@ -532,51 +513,6 @@ func TestP0PushDeliveryFailedDoesNotDuplicateAlreadyCopiedFeishuDM(t *testing.T)
 	items := fetchNotificationItems(t, s)
 	if len(items) != 1 || items[0]["fallback_channel"] != "feishu" || items[0]["fallback_status"] != "sent" {
 		t.Fatalf("notification = %#v, want fallback_channel=feishu fallback_status=sent", items)
-	}
-}
-
-// When the lark module is switched off / absent, P0 zero-acceptance must not send to Feishu, must record
-// not_configured, and must wake the originating conversation once.
-func TestP0PushDeliveryFailedWithLarkModuleOffRecordsAndFollowsUp(t *testing.T) {
-	s, _ := serviceWithLarkOff(t)
-	f := s.hub.(*fakeHub)
-	f.withMachine()
-	f.ownModels = true
-	f.hello.Locale = "en"
-	f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
-	f.sessions = map[string][]proto.Session{
-		"server": {{MachineID: "server", SessionID: "chat-1", Title: "Incident", Assistant: true, Status: proto.StatusIdle}},
-	}
-	f.known["chat-1"] = true
-	if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
-		"title":      "Cluster alert",
-		"body":       "Node unreachable.",
-		"push_level": "P0",
-	}); err != nil {
-		t.Fatalf("notify_user P0: %v", err)
-	}
-	f.mu.Lock()
-	pushedID := f.pushes[0].ID
-	f.mu.Unlock()
-
-	deliverPushFailedEvent(t, s, map[string]any{
-		"push_id":         "push_p0_nolark",
-		"notification_id": pushedID,
-		"level":           "P0",
-		"title":           "Cluster alert",
-		"body":            "Node unreachable.",
-		"outcome":         "refused",
-		"reason":          "APNs 410 Unregistered",
-	})
-	if got := len(f.appParams(AppFeishu, FeishuPost)); got != 0 {
-		t.Fatalf("FeishuPost called %d times with lark off, want 0", got)
-	}
-	if got := len(assistantSendCalls(f, "chat-1")); got != 1 {
-		t.Fatalf("follow-up wakes with lark off = %d, want 1", got)
-	}
-	items := fetchNotificationItems(t, s)
-	if len(items) != 1 || items[0]["fallback_status"] != "not_configured" || items[0]["delivery_followup_sent"] != true {
-		t.Fatalf("notification = %#v, want not_configured and delivery_followup_sent=true", items)
 	}
 }
 

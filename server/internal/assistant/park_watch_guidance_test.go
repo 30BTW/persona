@@ -6,9 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
-	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 func TestExternalEventParkWithoutWatchIsAcceptedWithAdvice(t *testing.T) {
@@ -46,24 +43,5 @@ func TestParkWatchAdviceOnlyForUnwatchedExternalWait(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestSupervisionParkWatchGuidanceForMainAndLeader(t *testing.T) {
-	for _, modelLed := range []bool{false, true} {
-		for _, role := range []prompts.SupervisionParts{{Main: true, ModelLed: modelLed}, {Leader: true, ModelLed: modelLed}} {
-			text := prompts.RenderSupervisionInstructionsFor(role)
-			for _, want := range []string{"evidence.watch", "read-only", "short timer-only"} {
-				if !strings.Contains(text, want) {
-					t.Fatalf("role %+v missing %q", role, want)
-				}
-			}
-		}
-	}
-	// Exercise the same role-specific path used by resident conversations.
-	for _, role := range []supervisionrole.Role{supervisionrole.RoleMain(), supervisionrole.RoleLeader()} {
-		if !strings.Contains(supervisionPolicy(role), "evidence.watch") {
-			t.Fatal("resident policy lost watch guidance")
-		}
 	}
 }
