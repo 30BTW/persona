@@ -20,6 +20,15 @@ the node with the keep the manager sends (`node.configure keep_sessions`), as th
 the keep accepts the ids the runtime uses: `setKept` took only hex ids and dropped every `agy-<uuid>`. Detail fields the
 protocol reserves for full session info stay out of whole lists and deltas even when the encoded row holds them.
 
+## Flush finished turns and pre-publish dequeued inputs before slow setup (#22388)
+
+Between turns in Antigravity's `runQueue` (`integrations/antigravity/lib/runtime.js`), deferring `syncTranscriptAppend` until after `queuedTurns` shifts—and waiting for
+`ensureStarted`, `loadSession`, and `applySessionOptions` before calling `beginLiveTurn`—holds back the previous turn's
+answer and hides the dequeued prompt for 5–10s on Assistant chats (which pass unchanged `supervision_instructions`).
+Flush `syncTranscriptAppend` immediately after each turn ends, start `beginLiveTurn` before ACP setup for queued turns
+whenever `(!hasPolicy || nextPolicy === prevPolicy)`, and roll back the synthetic `USER_INPUT` cleanly if setup fails
+before `acp.prompt` executes.
+
 ## A conversation a terminal ran and left is not done, it is offline (#21257)
 
 The Antigravity companion lists every recent conversation in agy's data directory, also those an agy CLI in a terminal

@@ -111,8 +111,10 @@ Never leave the user waiting without feedback; make the work itself faster, not 
 
 - Show local feedback immediately, using local state before network work. A message starts as Sending and becomes
   Processing when the hub receives it, without waiting for scheduling, process startup or the model's first output.
-- Receipt is not delivery or execution. Reconcile optimistic state with authoritative outcomes; show queued work,
-  uncertain delivery and failure honestly, preserve recoverable input, and never retry an uncertain send as a new one.
+- Keep receipt, feedback and execution separate: reconcile optimistic state with authoritative outcomes; preserve
+  optimistic continuity across queue acceptance, server dequeue and transcript echo with exactly one owning surface at a
+  time (never clearing a queued message before its echo arrives); keep explicit withdrawal separate from server dequeue;
+  and never retry an uncertain send as a new one.
 - Measure the full path and remove avoidable waits without changing the user's model, permissions or answer quality.
 
 **How to check**: measure send-to-feedback and send-to-execution separately, before and after in an isolated environment.
@@ -130,6 +132,7 @@ Recent examples, so the principles are concrete. Numbers are issues and PRs in t
 | A manual rollback of an extension was reinstalled by auto-upgrade about a minute later (#1826); #1951 records the rolled-back version as skipped. | 3 User control | An undo or rollback the user made must stick; background automation never silently reverses it. |
 | A finished task's Agent opened from the iPhone showed "No Terminal" (#4328): the hub had closed its tab when the task was done, and the node closed any Persona tab left with a bare shell after ten minutes. #4754 stops the Agent and keeps its terminal, and a guard test pins every place that may close one. | 3 User control | Automation may stop work, but closing what the user may still want to see (a terminal, a tab) is the user's call. |
 | Agents started from the main chat always ran in "Ask every step", ignoring the permission mode the user had set in the computer's Agent settings (#3026); #3047 follows that setting. | 1 Defaults first, 4 Consistency | A built-in default must not override a choice the user already made, and the same start should behave the same from every entry point. |
+| A follow-up queued during an active turn vanished for 5–10s after leaving `Session.queued` while the runtime ran slow turn setup before echoing `client_msg_id` (#22388). | 7 Fast, local-first and stateful, 4 Consistency | Keep queue-to-turn handoff atomic with one owning surface per send, never settle local continuity on queue acceptance, and keep explicit withdrawal separate from implicit server dequeue. |
 
 ## How the principles enter the workflow
 

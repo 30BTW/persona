@@ -44,6 +44,7 @@ Read this before changing a UI, interaction, setting or default. The product pri
 - **Say what you followed**: a PR that changes UI or interactions lists the principles and rules it followed, and for every
   deviation the reason. Run the "UI change self-check" in `docs/design/DESIGN_SYSTEM.md` and put the result in the PR.
 - **Spec and code change together**: a new component, token or interaction pattern updates `docs/design/DESIGN_SYSTEM.md` in the same PR.
+- **Zero-blackout send and queue continuity**: follow `docs/design/PRINCIPLES.md` ("7. Fast, local-first and stateful") and `docs/design/DESIGN_SYSTEM.md` ("4.3 Feedback and haptics") so every send has one owner surface at a time, survives queue-to-turn handoff before echo without blackout or duplication, and separates explicit withdrawal from server dequeue.
 
 ## Performance (Apple clients)
 

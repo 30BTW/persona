@@ -4976,6 +4976,8 @@ Now the node recognizes that line and tags each of its items with `client_msg_id
   lines already matched still carry the field, and ones not yet matched before the restart keep being matched. Without a database on the hub, it's only in the node process's memory.
 - **How the App uses it**: an item with `client_msg_id` collapses the pending message with the same id (regardless of role or kind) and won't match another one by text;
   items without it are matched by text as before (old hubs, ones the node didn't recognize). iOS `PendingMessage.tied`, Android `MessageEcho.tag`, web `lib/echo.ts`.
+- **Monotonic idempotent convergence by `client_msg_id`** (#22388): clients track outbound sends by `client_msg_id`, keep queued acceptance distinct from transcript echo, and apply out-of-order or repeated `sessions_delta`, `items`, `message_send_state`, and HTTP `session.send` responses idempotently so a late HTTP failure after `queued` admission never creates a failed bubble and a withdrawn or echoed send never resurrects.
+- **Atomic queue-to-turn handoff without blackout** (#22388): clearing an entry from `Session.queued` while a runtime prepares the next turn must not drop local continuity; clients promote the dequeued `client_msg_id` back to a pending bubble with `Processing` feedback until `items` echoes that id (`web/src/views/chat/queue-handoff.ts`), matching duplicate queued texts from the newest tail so FIFO dequeue frees the oldest head.
 
 ### File preview
 

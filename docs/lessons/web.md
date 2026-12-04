@@ -1,5 +1,17 @@
 # Lessons: web UI and interactions
 
+## Queue acceptance must not drop pre-echo handoff continuity (#22388)
+
+Deleting local `pending`, outbox, and `message_send` tracking when `QueuePanel.onAccepted` sees a queued send leaves a
+5–10s blackout window once the server shifts that entry out of `Session.queued` and before the next turn echoes
+`client_msg_id`. Keep the entry tracked as `queueAccepted` in the queue slice, partition render ownership
+synchronously (assigning remaining `ownQueued` slots from the newest tail so FIFO dequeue releases the oldest head), and
+promote dequeued entries to `handoff` bubbles with `Processing` feedback until `items` echoes. Keep explicit user
+`Delete`, `Pull back`, and `Interrupt` separate (`removing`) so cancelled entries never resurrect on queue clear, only
+mark `removing` once an authoritative queue edit actually starts (never blocking deferred in-flight POST deletion), keep
+`flight.accepted()` so late HTTP failures after `Session.queued` admission never invent failed bubbles, and check
+`backgroundEndedRef` before putting background-round sends into silent queue mode.
+
 ## A terminal already opened owns its connection state (#19589)
 
 A pane inventory read can fail while keeping its cached layout, and a session refresh can briefly project a live
