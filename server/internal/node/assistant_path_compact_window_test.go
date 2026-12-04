@@ -103,7 +103,11 @@ func TestAssistantPathLauncherCompactWindowPolicy(t *testing.T) {
 	writePathLauncher(t, "customccsettings200", "#!/bin/sh\nexec claude --settings \""+settings200K+"\" \"$@\"\n")
 	helper := writePathLauncher(t, "fwd-helper", "#!/bin/sh\nshift 2\nexport CLAUDE_CONFIG_DIR=\""+filepath.Join(home, ".claude-custom")+"\"\nexec claude \"$@\"\n")
 	writePathLauncher(t, "fwdcc", "#!/bin/sh\nexec \""+helper+"\" --scope work \"$@\"\n")
-	writeFile(t, filepath.Join(home, ".bashrc"), "function shellcodex { command codex \"$@\"; }\n")
+	// In both shells' startup files: which shell the node runs launchers in depends on the machine (pickLoginShell: zsh
+	// where it is installed and a ~/.zshrc exists, as here, unless the login shell is bash on macOS; else bash).
+	shellFunction := "function shellcodex { command codex \"$@\"; }\n"
+	writeFile(t, filepath.Join(home, ".bashrc"), shellFunction)
+	writeFile(t, filepath.Join(home, ".zshrc"), shellFunction)
 
 	n := codexTestNode(t)
 	n.dir = t.TempDir()
