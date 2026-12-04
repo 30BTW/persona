@@ -1353,6 +1353,9 @@ export interface AssistantInfo extends TodoReadMetadata {
   machine_handoffs?: boolean;
   /** The manager that answered, including the default whose request carried no manager header. */
   manager?: string;
+  dictation_transcription_mode?: "auto" | "hub" | "device";
+  dictation_transcription_extension?: string;
+  dictation_transcription_ready?: boolean;
   machine_id: string;
   main_machine_id?: string;
   launcher?: string;

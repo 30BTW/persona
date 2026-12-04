@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type RefObject } from "react";
 import { t } from "../../i18n";
 import { hubDictationAvailable, useDictationConfig, warmDictationConfig } from "../../lib/dictation-config";
 import type { InlineDocument, InlineSelection } from "../../lib/inline-mentions";
+import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { Icon } from "../../ui/icons";
 import type { InlineMentionInputHandle } from "./InlineMentionInput";
 
@@ -33,11 +34,13 @@ export interface DictationDraftBridge {
 export function ComposerDictation({ className, draft, onActive }: { className: string; draft: DictationDraftBridge; onActive: (active: boolean) => void }) {
   const [session, setSession] = useState<{ doc: InlineDocument; selection: InlineSelection | null } | null>(null);
   useDictationConfig();
+  const manager = useChosenManager();
+  const defaultId = useKnownDefault();
   useEffect(() => {
     if (!window.personaDesktop && !window.matchMedia?.("(pointer: fine)").matches) return;
     const id = setTimeout(() => void warmDictationConfig(), 0);
     return () => clearTimeout(id);
-  }, []);
+  }, [manager, defaultId]);
   useEffect(() => () => onActive(false), [onActive]);
   if (session) {
     return (
