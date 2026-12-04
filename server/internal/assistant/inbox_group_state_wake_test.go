@@ -5,6 +5,9 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -200,6 +203,15 @@ func TestInboxGroupStateWakeRepliedKeepsAgentAndReportsStop(t *testing.T) {
 	if state, _, _ := handlingNow(h, it); state != HandlingLooking {
 		t.Fatalf("handling after the Agent stop = %q, want looking", state)
 	}
+
+	// A recap-only answer to the stop notice must not resume the stopped Agent.
+	h.deliverPending(ctx)
+	if _, _, err := h.suggest(ctx, "session-1", suggestIn{ProcessingTurn: inboxTestProcessingTurn(h, "session-1"), Recap: "Synthetic recap after the Agent stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	if state, wake, back := handlingNow(h, it); state == HandlingAgent {
+		t.Fatalf("recap-only response to the Agent-stop notice resumed the stopped Agent: handling %q, wake %v, back %q", state, wake, back)
+	}
 }
 
 func TestInboxGroupStateWakeReadOnlyRecordsWaitingOrAgent(t *testing.T) {
@@ -349,5 +361,706 @@ func TestInboxGroupStateWakeRepliedRejectsStaleLast(t *testing.T) {
 	requireInboxGroupStateIgnored(t, rest, changed)
 	if got := string(rawJSON(it)); got != string(before) {
 		t.Fatalf("stale replied changed the item:\nwant %s\n got %s", before, got)
+	}
+}
+
+// inboxGroupStateWakeBlockingSessionHub holds one session lookup outside the fake's lock, so a test can deliver a new
+// source reply while an older no-draft sweep is deciding what to do.
+type inboxGroupStateWakeBlockingSessionHub struct {
+	*fakeHub
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (h *inboxGroupStateWakeBlockingSessionHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+	if p.Method == DeviceSessionGet {
+		h.once.Do(func() { close(h.entered) })
+		select {
+		case <-h.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return h.fakeHub.DeviceCall(ctx, p)
+}
+
+func TestInboxGroupStateWakeOldSweepDoesNotSettleNewReply(t *testing.T) {
+	ctx := context.Background()
+	h := inboxGroupStateTestHub(t, true)
+	it := inboxGroupStateTestItem(h, "event-adversarial-stale-sweep", true)
+	h.f.setSessions("server", proto.Session{SessionID: "session-1", Status: proto.StatusIdle})
+
+	// An earlier self_read wake from done is already delivered and is old enough for the no-draft sweep.
+	read := inboxGroupStateReport(it, true, "")
+	rest, changed := h.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{read})
+	requireInboxGroupStateChange(t, rest, changed, it)
+	h.deliverPending(ctx)
+	started := time.Now().Add(-2 * time.Minute)
+	h.inbox.mu.Lock()
+	it.Agent.StartedAt = &started
+	h.inbox.mu.Unlock()
+
+	blocking := &inboxGroupStateWakeBlockingSessionHub{fakeHub: h.f, entered: make(chan struct{}), release: make(chan struct{})}
+	h.Service.hub = blocking
+	swept := make(chan struct{})
+	go func() {
+		h.sweepInboxAgents(ctx, InboxAgentConfig{Enabled: true}, time.Now())
+		close(swept)
+	}()
+	select {
+	case <-blocking.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old sweep did not reach its session lookup")
+	}
+
+	// The source reply is a newer turn in the same session and the same visible looking state, but with a new Back/start.
+	replied := inboxGroupStateReport(it, false, connector.DoneReplied)
+	rest, changed = h.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{replied})
+	requireInboxGroupStateChange(t, rest, changed, it)
+	close(blocking.release)
+	select {
+	case <-swept:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old sweep did not finish")
+	}
+
+	state, wake, back := handlingNow(h, it)
+	if state != HandlingLooking || !wake || back != HandlingWaiting {
+		t.Fatalf("the old sweep settled the newer reply wake: handling %q, wake %v, back %q", state, wake, back)
+	}
+	followCheckNoFailure(t, h, it)
+
+	h.deliverPending(ctx)
+	if _, _, err := h.suggest(ctx, "session-1", suggestIn{ProcessingTurn: inboxTestProcessingTurn(h, "session-1"), Recap: "Synthetic recap after the stale sweep"}); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+		t.Fatalf("the newer reply turn ended in %q, want waiting", state)
+	}
+}
+
+// inboxGroupStateWakeBlockingHelloHub holds the first hello asked for once armed, outside the fake's lock. An expired
+// sweep asks for it after it has copied the turn (isWorkMachine, the timeout's words) and before it settles, so a test
+// can deliver a new source reply there; later hellos pass.
+type inboxGroupStateWakeBlockingHelloHub struct {
+	*fakeHub
+	armed   atomic.Bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h *inboxGroupStateWakeBlockingHelloHub) Hello(ctx context.Context) (Hello, error) {
+	if h.armed.CompareAndSwap(true, false) {
+		close(h.entered)
+		select {
+		case <-h.release:
+		case <-ctx.Done():
+			return Hello{}, ctx.Err()
+		}
+	}
+	return h.fakeHub.Hello(ctx)
+}
+
+// The timeout branch of the same race (#8426): the old turn is past agentTimeout and its session still working, so the
+// sweep times it out without asking for the session. A newer source reply in the same session and the same looking
+// state, with a new Back and start, arrives after the sweep copied the old turn; the sweep must leave it alone.
+func TestInboxGroupStateWakeOldTimeoutSweepDoesNotSettleNewReply(t *testing.T) {
+	ctx := context.Background()
+	h := inboxGroupStateTestHub(t, true)
+	it := inboxGroupStateTestItem(h, "event-adversarial-stale-timeout-sweep", true)
+	h.f.setSessions("server", proto.Session{SessionID: "session-1", Status: proto.StatusWorking})
+
+	// An earlier self_read wake from done is delivered, still working and past the sweep's timeout.
+	read := inboxGroupStateReport(it, true, "")
+	rest, changed := h.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{read})
+	requireInboxGroupStateChange(t, rest, changed, it)
+	h.deliverPending(ctx)
+	cfg := InboxAgentConfig{Enabled: true}
+	started := time.Now().Add(-agentTimeout(cfg) - time.Minute)
+	h.inbox.mu.Lock()
+	it.Agent.StartedAt = &started
+	oldBack := it.Agent.Back
+	h.inbox.mu.Unlock()
+	if state, _, _ := handlingNow(h, it); state != HandlingLooking || oldBack == HandlingWaiting {
+		t.Fatalf("setup: handling %q, back %q; want an old looking turn not from waiting", state, oldBack)
+	}
+
+	blocking := &inboxGroupStateWakeBlockingHelloHub{fakeHub: h.f, entered: make(chan struct{}), release: make(chan struct{})}
+	blocking.armed.Store(true)
+	h.Service.hub = blocking
+	swept := make(chan struct{})
+	go func() {
+		h.sweepInboxAgents(ctx, cfg, time.Now())
+		close(swept)
+	}()
+	select {
+	case <-blocking.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old sweep did not get past its copy of the turn")
+	}
+
+	replied := inboxGroupStateReport(it, false, connector.DoneReplied)
+	rest, changed = h.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{replied})
+	requireInboxGroupStateChange(t, rest, changed, it)
+	close(blocking.release)
+	select {
+	case <-swept:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old sweep did not finish")
+	}
+
+	state, wake, back := handlingNow(h, it)
+	if state != HandlingLooking || !wake || back != HandlingWaiting {
+		t.Fatalf("the old timeout sweep settled the newer reply wake: handling %q, wake %v, back %q", state, wake, back)
+	}
+	followCheckNoFailure(t, h, it)
+
+	h.deliverPending(ctx)
+	if _, _, err := h.suggest(ctx, "session-1", suggestIn{ProcessingTurn: inboxTestProcessingTurn(h, "session-1"), Recap: "Synthetic recap after the stale timeout sweep"}); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+		t.Fatalf("the newer reply turn ended in %q, want waiting", state)
+	}
+}
+
+// An instruction interrupted a waiting matter, and its turn started an Agent. The Agent's stop must not erase the
+// waiting state to which that instruction's turn returns (the existing B-7 restoration rule): a recap-only answer, an
+// empty turn and a timed-out turn all go back to the same four-hour wait.
+func TestInboxGroupStateWakeAgentStopPreservesWaitingBack(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		timeoutMinutes int    // sweep rows: the turn ends without a draft, or times out
+		status         string // the processing conversation's session at the sweep; empty: the turn hands in a recap
+	}{
+		{name: "recap"},
+		{name: "no draft", timeoutMinutes: 15, status: proto.StatusIdle},
+		{name: "timeout", timeoutMinutes: 1, status: proto.StatusWorking},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			h, _, it := handledHub(t)
+			h.inbox.handing.Lock()
+			t.Cleanup(h.inbox.handing.Unlock)
+
+			if _, err := suggestTool(t, h, `{"recap":"Waiting for the synthetic quote","follow":{"who":"Example teammate","next":"Wait for the quote","check_in":"4h"}}`); err != nil {
+				t.Fatal(err)
+			}
+			if code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Investigate the synthetic request"}`); code != 200 {
+				t.Fatalf("instruct: %d %v", code, out)
+			}
+			if state, _, back := handlingNow(h, it); state != HandlingLooking || back != HandlingWaiting {
+				t.Fatalf("instruction did not remember waiting: handling %q, back %q", state, back)
+			}
+			h.deliverPending(ctx)
+
+			h.inboxAgentStarted(ctx, "s1", "box", "s-sub", "Investigate the synthetic request")
+			if state, _, back := handlingNow(h, it); state != HandlingAgent || back != HandlingWaiting {
+				t.Fatalf("Agent startup changed the instruction's restoration state: handling %q, back %q", state, back)
+			}
+			h.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s-sub", Status: proto.StatusIdle,
+				LastText: "Synthetic Agent result", UpdatedAt: time.Now().UTC()})
+			h.inboxAgentTurnSettled(ctx, "box", "s-sub")
+			h.deliverPending(ctx)
+			if state, _, back := handlingNow(h, it); state != HandlingLooking || back != HandlingWaiting || inboxAgentStoppedCount(it) != 1 {
+				t.Fatalf("Agent stop did not return to the processing conversation behind waiting: handling %q, back %q, stops %d",
+					state, back, inboxAgentStoppedCount(it))
+			}
+
+			if tc.status == "" {
+				if _, err := suggestTool(t, h, `{"recap":"The Agent finished; still waiting for the synthetic quote"}`); err != nil {
+					t.Fatal(err)
+				}
+				if state, wake, back := handlingNow(h, it); state != HandlingWaiting || wake || back != "" {
+					t.Fatalf("recap after the instructed Agent stopped lost the original wait: handling %q, wake %v, back %q; want waiting", state, wake, back)
+				}
+			} else {
+				started := time.Now().Add(-2 * time.Minute)
+				h.inbox.mu.Lock()
+				it.Agent.StartedAt = &started
+				h.inbox.mu.Unlock()
+				h.f.setSessions("server", proto.Session{SessionID: "s1", Status: tc.status})
+				h.sweepInboxAgents(ctx, InboxAgentConfig{Enabled: true, TimeoutMinutes: tc.timeoutMinutes}, time.Now())
+				if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+					t.Fatalf("%s after the waiting-backed Agent stop ended in %q, want waiting", tc.name, state)
+				}
+			}
+			wantCheckIn(t, h, it, 4*time.Hour, tc.name+" waiting restoration after Agent stop")
+			followCheckNoFailure(t, h, it)
+		})
+	}
+}
+
+func TestInboxGroupStateWakeAgentStopWhileLookingClearsAgentBack(t *testing.T) {
+	ctx := context.Background()
+	h := inboxGroupStateTestHub(t, true)
+	h.inbox.handing.Lock()
+	t.Cleanup(h.inbox.handing.Unlock)
+	it := inboxGroupStateTestItem(h, "event-adversarial-stop-looking", true)
+	h.inboxAgentStarted(ctx, "session-1", "server", "agent-session", "synthetic Agent task")
+
+	// A newer instruction has already interrupted Agent work, so the stop arrives while handling is looking.
+	h.inbox.mu.Lock()
+	h.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed}, true, time.Now())
+	h.inbox.setHandling(it, HandlingLooking, "", time.Now())
+	h.inbox.mu.Unlock()
+	if state, _, back := handlingNow(h, it); state != HandlingLooking || back != HandlingAgent {
+		t.Fatalf("instruction did not interrupt Agent work: handling %q, back %q", state, back)
+	}
+	h.f.setSessions("server",
+		proto.Session{SessionID: "session-1", Status: proto.StatusIdle},
+		proto.Session{MachineID: "server", SessionID: "agent-session", Status: proto.StatusIdle,
+			LastText: "Synthetic Agent result", UpdatedAt: time.Now().UTC()})
+	h.inboxAgentTurnSettled(ctx, "server", "agent-session")
+	h.deliverPending(ctx)
+
+	if _, _, err := h.suggest(ctx, "session-1", suggestIn{ProcessingTurn: inboxTestProcessingTurn(h, "session-1"), Recap: "Synthetic recap after the looking stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, _ := handlingNow(h, it); state != HandlingDone {
+		t.Fatalf("recap after a stop while looking restored the stopped Agent or another state: %q, want done", state)
+	}
+}
+
+// A waiting matter was interrupted by an instruction that started an Agent. A source reply during that Agent's work
+// must not erase the waiting restoration point: after the Agent stops, a recap-only turn still returns to waiting.
+func TestInboxGroupStateWakeReplyDuringWaitingBackedAgentRestoresWaiting(t *testing.T) {
+	ctx := context.Background()
+	h, _, it := handledHub(t)
+	h.inbox.handing.Lock()
+	t.Cleanup(h.inbox.handing.Unlock)
+	h.inbox.mu.Lock()
+	it.Source = inboxGroupStateSource
+	it.Group = &InboxGroup{Connector: inboxGroupStateSource, Thread: inboxGroupStateThread}
+	h.inbox.mu.Unlock()
+
+	if _, err := suggestTool(t, h, `{"recap":"Waiting for the synthetic quote","follow":{"who":"Example teammate","next":"Wait for the quote","check_in":"4h"}}`); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Investigate the synthetic request"}`); code != 200 {
+		t.Fatalf("instruct: %d %v", code, out)
+	}
+	h.deliverPending(ctx)
+	h.inboxAgentStarted(ctx, "s1", "box", "s-sub", "Investigate the synthetic request")
+	if state, _, back := handlingNow(h, it); state != HandlingAgent || back != HandlingWaiting {
+		t.Fatalf("Agent startup did not preserve waiting: handling %q, back %q", state, back)
+	}
+
+	report := inboxGroupStateReport(it, false, connector.DoneReplied)
+	rest, changed := h.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
+	requireInboxGroupStateChange(t, rest, changed, it)
+	if state, _, _ := handlingNow(h, it); state != HandlingAgent {
+		t.Fatalf("source reply changed Agent handling to %q", state)
+	}
+	wantCheckIn(t, h, it, inboxFollowDefault, "source reply during waiting-backed Agent work")
+	h.deliverPending(ctx)
+
+	h.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s-sub", Status: proto.StatusIdle,
+		LastText: "Synthetic Agent result", UpdatedAt: time.Now().UTC()})
+	h.inboxAgentTurnSettled(ctx, "box", "s-sub")
+	h.deliverPending(ctx)
+	if state, _, _ := handlingNow(h, it); state != HandlingLooking || inboxAgentStoppedCount(it) != 1 {
+		t.Fatalf("Agent stop did not return to the processing conversation: handling %q, stops %d", state, inboxAgentStoppedCount(it))
+	}
+
+	if _, err := suggestTool(t, h, `{"recap":"The Agent finished; still waiting for the synthetic quote"}`); err != nil {
+		t.Fatal(err)
+	}
+	state, wake, back := handlingNow(h, it)
+	if state != HandlingWaiting || wake || back != "" {
+		t.Fatalf("recap after the source reply and Agent stop lost waiting: handling %q, wake %v, back %q", state, wake, back)
+	}
+	f := followOf(h, it)
+	if f == nil || f.Who != "Example teammate" || f.Next != "Wait for the quote" || f.Checks != 0 || f.Due {
+		t.Fatalf("follow after the source reply and Agent stop = %+v", f)
+	}
+	wantCheckIn(t, h, it, inboxFollowDefault, "waiting restoration after source reply and Agent stop")
+	followCheckNoFailure(t, h, it)
+}
+
+// The source can echo Persona's direct reply after a due check has already interrupted the wait. SentOf still proves
+// that this position is Persona's own send: the echo must not become another owner reply or read wake.
+func TestInboxGroupStateWakeOwnSendDuringDueCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		read bool
+		done string
+	}{
+		{name: "replied", done: connector.DoneReplied},
+		{name: "read", read: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			h := inboxGroupStateTestHub(t, true)
+			it := inboxGroupStateTestItem(h, "event-own-send-during-check-"+tc.name, true)
+			h.inbox.mu.Lock()
+			// This is the persisted state POST /reply leaves: SentOf marks its send and the matter waits.
+			it.Agent.SentOf = it.Last
+			it.Follow = defaultInboxFollow(time.Now().UTC())
+			h.inbox.setHandling(it, HandlingWaiting, "", time.Now().UTC())
+			// The scheduled check has begun but its conversation has not answered yet.
+			it.Follow.Checks, it.Follow.CheckAt = 1, nil
+			h.inbox.tell(it, inboxNote{Name: prompts.NoteCheck, Checks: 1}, true, time.Now().UTC())
+			h.inbox.setHandling(it, HandlingLooking, "", time.Now().UTC())
+			h.inbox.mu.Unlock()
+			if state, wake, back := handlingNow(h, it); state != HandlingLooking || !wake || back != HandlingWaiting {
+				t.Fatalf("due check did not interrupt the wait: handling=%q wake=%v back=%q", state, wake, back)
+			}
+
+			h.inbox.mu.Lock()
+			before := rawJSON(it)
+			pending := len(it.Agent.Pending)
+			h.inbox.mu.Unlock()
+			report := inboxGroupStateReport(it, tc.read, tc.done)
+			rest, changed := h.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
+			if len(rest) != 0 {
+				t.Fatalf("state report left as an ordinary thing: %+v", rest)
+			}
+
+			var want InboxItem
+			if err := json.Unmarshal(before, &want); err != nil {
+				t.Fatal(err)
+			}
+			if tc.read {
+				want.Read = true
+				if len(changed) != 1 || changed[0] != it {
+					t.Fatalf("own-send read changed = %+v, want only its Read flag", changed)
+				}
+			} else {
+				if len(changed) != 0 {
+					t.Errorf("Persona's own source reply was processed as a new reply: %+v", changed)
+				}
+				if got := len(inboxGroupStateSelfReplies(it)); got != 0 {
+					t.Errorf("Persona's own source reply recorded %d self_replied entries, want none", got)
+				}
+			}
+			if got := string(rawJSON(it)); got != string(rawJSON(&want)) {
+				t.Errorf("own-send source report changed more than allowed:\nwant %s\n got %s", rawJSON(&want), got)
+			}
+			if f := followOf(h, it); f == nil || f.Checks != 1 || f.CheckAt != nil {
+				t.Errorf("own-send source report disturbed the active check: %+v", f)
+			}
+			h.inbox.mu.Lock()
+			afterPending := len(it.Agent.Pending)
+			h.inbox.mu.Unlock()
+			if afterPending != pending {
+				t.Fatalf("own-send source report queued another wake: pending %d -> %d", pending, afterPending)
+			}
+		})
+	}
+}
+
+// Agent A and then Agent B belong to the same matter. An older Agent's stop is still timeline history, but it must not
+// clear a newer instruction's restoration point: a recap-only turn returns to B, which is still running.
+func TestInboxGroupStateWakeOlderAgentStopRecapKeepsNewerAgent(t *testing.T) {
+	ctx := context.Background()
+	h, _, it := handledHub(t)
+	h.inbox.handing.Lock()
+	t.Cleanup(h.inbox.handing.Unlock)
+
+	h.inboxAgentStarted(ctx, "s1", "box", "agent-a", "first synthetic Agent task")
+	h.inboxAgentStarted(ctx, "s1", "box", "agent-b", "second synthetic Agent task")
+	if link := inboxLatestAgentLink(it); link == nil || link.MachineID != "box" || link.SessionID != "agent-b" {
+		t.Fatalf("current Agent link = %+v, want Agent B", link)
+	}
+
+	if code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Check the newer synthetic instruction"}`); code != 200 {
+		t.Fatalf("instruct: %d %v", code, out)
+	}
+	h.deliverPending(ctx)
+	if state, _, back := handlingNow(h, it); state != HandlingLooking || back != HandlingAgent {
+		t.Fatalf("instruction did not interrupt Agent B: handling %q, back %q", state, back)
+	}
+
+	h.f.setSessions("box",
+		proto.Session{MachineID: "box", SessionID: "agent-a", Status: proto.StatusIdle,
+			LastText: "Older synthetic Agent result", UpdatedAt: time.Now().UTC()},
+		proto.Session{MachineID: "box", SessionID: "agent-b", Status: proto.StatusWorking,
+			LastText: "Newer synthetic Agent still running", UpdatedAt: time.Now().UTC()})
+	h.inboxAgentTurnSettled(ctx, "box", "agent-a")
+	h.deliverPending(ctx)
+
+	if got := inboxAgentStoppedCount(it); got != 1 {
+		t.Fatalf("Agent A stops = %d, want one", got)
+	}
+	if stop := latestInboxAgentStop(t, it); stop.Link == nil || stop.Link.MachineID != "box" || stop.Link.SessionID != "agent-a" {
+		t.Fatalf("recorded stop = %+v, want Agent A", stop)
+	}
+
+	if _, _, err := h.suggest(ctx, "s1", suggestIn{ProcessingTurn: inboxTestProcessingTurn(h, "s1"), Recap: "Synthetic recap while Agent B continues"}); err != nil {
+		t.Fatal(err)
+	}
+	state, wake, back := handlingNow(h, it)
+	if state != HandlingAgent || wake || back != HandlingAgent {
+		t.Fatalf("recap after Agent A stopped lost running Agent B: handling %q, wake %v, back %q; want agent with agent restoration", state, wake, back)
+	}
+	if got := inboxAgentStoppedCount(it); got != 1 {
+		t.Fatalf("Agent A stops after recap = %d, want one", got)
+	}
+}
+
+// A waiting matter's instruction starts Agent A and then Agent B. Agent A's older stop must not replace the waiting
+// restoration point while B is still current; after B stops, a recap-only turn belongs back in waiting.
+func TestInboxGroupStateWakeOlderStopPreservesWaitingBehindNewerAgent(t *testing.T) {
+	ctx := context.Background()
+	h, _, it := handledHub(t)
+	h.inbox.handing.Lock()
+	t.Cleanup(h.inbox.handing.Unlock)
+
+	if _, err := suggestTool(t, h, `{"recap":"Waiting for the synthetic quote","follow":{"who":"Example teammate","next":"Wait for the quote","check_in":"4h"}}`); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Investigate with two synthetic Agents"}`); code != 200 {
+		t.Fatalf("instruct: %d %v", code, out)
+	}
+	h.deliverPending(ctx)
+	h.inboxAgentStarted(ctx, "s1", "box", "agent-a", "first synthetic Agent task")
+	h.inboxAgentStarted(ctx, "s1", "box", "agent-b", "second synthetic Agent task")
+	if state, _, back := handlingNow(h, it); state != HandlingAgent || back != HandlingWaiting {
+		t.Fatalf("Agent startup lost waiting: handling %q, back %q", state, back)
+	}
+
+	h.f.setSessions("box",
+		proto.Session{MachineID: "box", SessionID: "agent-a", Status: proto.StatusIdle,
+			LastText: "Older synthetic Agent result", UpdatedAt: time.Now().UTC()},
+		proto.Session{MachineID: "box", SessionID: "agent-b", Status: proto.StatusWorking,
+			LastText: "Newer synthetic Agent still running", UpdatedAt: time.Now().UTC()})
+	h.inboxAgentTurnSettled(ctx, "box", "agent-a")
+	h.deliverPending(ctx)
+	if state, _, back := handlingNow(h, it); state != HandlingAgent || back != HandlingWaiting {
+		t.Errorf("older Agent stop changed the newer Agent's restoration point: handling %q, back %q; want agent backed by waiting", state, back)
+	}
+
+	h.f.setSessions("box",
+		proto.Session{MachineID: "box", SessionID: "agent-a", Status: proto.StatusIdle,
+			LastText: "Older synthetic Agent result", UpdatedAt: time.Now().UTC()},
+		proto.Session{MachineID: "box", SessionID: "agent-b", Status: proto.StatusIdle,
+			LastText: "Newer synthetic Agent result", UpdatedAt: time.Now().UTC().Add(time.Second)})
+	h.inboxAgentTurnSettled(ctx, "box", "agent-b")
+	h.deliverPending(ctx)
+	if _, err := suggestTool(t, h, `{"recap":"Both synthetic Agents finished; still waiting for the quote"}`); err != nil {
+		t.Fatal(err)
+	}
+	state, wake, back := handlingNow(h, it)
+	if state != HandlingWaiting || wake {
+		t.Fatalf("recap after older and current Agent stops ended in handling %q, wake %v, back %q; want waiting", state, wake, back)
+	}
+	wantCheckIn(t, h, it, 4*time.Hour, "waiting restoration after two Agent stops")
+	followCheckNoFailure(t, h, it)
+}
+
+// Agent A and then Agent B belong to the same matter. A's older stop is still delivered to the processing conversation,
+// but its wake must not restart B's bounded timeout when B's node is unreachable.
+func TestInboxGroupStateWakeOlderAgentStopDoesNotRefreshNewerAgentTimeout(t *testing.T) {
+	ctx := context.Background()
+	h, _, it := handledHub(t)
+	h.inbox.handing.Lock()
+	t.Cleanup(h.inbox.handing.Unlock)
+
+	h.inboxAgentStarted(ctx, "s1", "box", "agent-a", "first synthetic Agent task")
+	h.inboxAgentStarted(ctx, "s1", "box", "agent-b", "second synthetic Agent task")
+	if link := inboxLatestAgentLink(it); link == nil || link.MachineID != "box" || link.SessionID != "agent-b" {
+		t.Fatalf("current Agent link = %+v, want Agent B", link)
+	}
+
+	cfg := InboxAgentConfig{Enabled: true, TimeoutMinutes: 1}
+	started := time.Now().UTC().Add(-4*agentTimeout(cfg) - time.Second)
+	h.inbox.mu.Lock()
+	it.Agent.StartedAt = &started
+	h.inbox.mu.Unlock()
+	if state, _, _ := handlingNow(h, it); state != HandlingAgent {
+		t.Fatalf("handling before the older stop = %q, want agent", state)
+	}
+
+	h.f.setSessions("box",
+		proto.Session{MachineID: "box", SessionID: "agent-a", Status: proto.StatusIdle,
+			LastText: "Older synthetic Agent result", UpdatedAt: time.Now().UTC()},
+		proto.Session{MachineID: "box", SessionID: "agent-b", Status: proto.StatusWorking,
+			LastText: "Newer synthetic Agent still running", UpdatedAt: time.Now().UTC()})
+	h.inboxAgentTurnSettled(ctx, "box", "agent-a")
+	h.deliverPending(ctx)
+	if state, wake, _ := handlingNow(h, it); state != HandlingAgent || wake {
+		t.Fatalf("older Agent stop was not delivered behind Agent B: handling %q, wake %v", state, wake)
+	}
+	if got := inboxAgentStoppedCount(it); got != 1 {
+		t.Fatalf("Agent stops after A's stop = %d, want one", got)
+	}
+	if stop := latestInboxAgentStop(t, it); stop.Link == nil || stop.Link.MachineID != "box" || stop.Link.SessionID != "agent-a" {
+		t.Fatalf("recorded stop = %+v, want Agent A", stop)
+	}
+
+	// An unreachable current Agent has only the four-timeout bound; there is no settled-session answer to wait for.
+	h.f.mu.Lock()
+	delete(h.f.sessions, "box")
+	h.f.mu.Unlock()
+	h.sweepInboxAgents(ctx, cfg, time.Now().UTC())
+
+	snapshot := inboxAgentStoppedSnapshot(t, h, it)
+	if snapshot.Handling == nil || snapshot.Handling.State != HandlingFailed || snapshot.Agent == nil || snapshot.Agent.State != AgentFailed {
+		t.Fatalf("older Agent wake kept the expired current Agent alive: handling %+v, agent %+v", snapshot.Handling, snapshot.Agent)
+	}
+	if got := inboxAgentStoppedCount(&snapshot); got != 1 {
+		t.Fatalf("Agent stops after the sweep = %d, want only Agent A's stop", got)
+	}
+	if stop := latestInboxAgentStop(t, &snapshot); stop.Link == nil || stop.Link.MachineID != "box" || stop.Link.SessionID != "agent-a" {
+		t.Fatalf("stop retained after the sweep = %+v, want Agent A", stop)
+	}
+}
+
+// A source reply wakes the processing conversation but is not activity by the current Agent. Reusing the processing
+// wake's StartedAt as the Agent's timeout clock lets an already expired, unreachable Agent wait for four more timeouts.
+func TestInboxGroupStateWakeReplyDoesNotRefreshCurrentAgentTimeout(t *testing.T) {
+	ctx := context.Background()
+	h := inboxGroupStateTestHub(t, true)
+	h.inbox.handing.Lock()
+	t.Cleanup(h.inbox.handing.Unlock)
+	it := inboxGroupStateTestItem(h, "event-r7-agent-timeout", true)
+	h.inboxAgentStarted(ctx, "session-1", "box", "agent-session", "synthetic Agent task")
+
+	cfg := InboxAgentConfig{Enabled: true, TimeoutMinutes: 1}
+	started := time.Now().UTC().Add(-4*agentTimeout(cfg) - time.Second)
+	h.inbox.mu.Lock()
+	it.Agent.StartedAt = &started
+	h.inbox.mu.Unlock()
+
+	report := inboxGroupStateReport(it, false, connector.DoneReplied)
+	rest, changed := h.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
+	requireInboxGroupStateChange(t, rest, changed, it)
+	h.deliverPending(ctx)
+
+	// The current Agent's node is unreachable, so only the existing four-timeout bound can settle it.
+	h.f.mu.Lock()
+	delete(h.f.sessions, "box")
+	h.f.mu.Unlock()
+	h.sweepInboxAgents(ctx, cfg, time.Now().UTC())
+
+	snapshot := inboxAgentStoppedSnapshot(t, h, it)
+	if snapshot.Handling == nil || snapshot.Handling.State != HandlingFailed || snapshot.Agent == nil || snapshot.Agent.State != AgentFailed {
+		t.Fatalf("source reply refreshed the expired Agent's timeout: handling %+v, agent %+v", snapshot.Handling, snapshot.Agent)
+	}
+}
+
+// Agent A's older stop is still delivered to the processing conversation while current Agent B continues. Delivery is
+// informational only: it must not wake the conversation or replace B's handling state, restoration point or turn clock.
+func TestInboxGroupStateWakeOlderAgentStopDeliveryPreservesCurrentAgent(t *testing.T) {
+	ctx := context.Background()
+	h, _, it := handledHub(t)
+	h.inbox.handing.Lock()
+	t.Cleanup(h.inbox.handing.Unlock)
+
+	h.inboxAgentStarted(ctx, "s1", "box", "agent-a", "first synthetic Agent task")
+	h.inboxAgentStarted(ctx, "s1", "box", "agent-b", "second synthetic Agent task")
+	started := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Second)
+	h.inbox.mu.Lock()
+	it.Agent.StartedAt = &started
+	h.inbox.mu.Unlock()
+	before := inboxAgentStoppedSnapshot(t, h, it)
+	if before.Handling == nil || before.Agent == nil || before.Handling.State != HandlingAgent || before.Agent.StartedAt == nil {
+		t.Fatalf("Agent B setup: handling %+v, agent %+v", before.Handling, before.Agent)
+	}
+
+	const olderResult = "Older synthetic Agent result"
+	h.f.setSessions("box",
+		proto.Session{MachineID: "box", SessionID: "agent-a", Status: proto.StatusIdle,
+			LastText: olderResult, UpdatedAt: time.Now().UTC()},
+		proto.Session{MachineID: "box", SessionID: "agent-b", Status: proto.StatusWorking,
+			LastText: "Newer synthetic Agent still running", UpdatedAt: time.Now().UTC()})
+	h.inboxAgentTurnSettled(ctx, "box", "agent-a")
+
+	// Do not call deliverPending: the stop itself must schedule delivery of its non-waking note.
+	told := toldConv(t, h, "Agent 停了")
+	for _, want := range []string{olderResult, "agent-a"} {
+		if !strings.Contains(told, want) {
+			t.Errorf("Agent A's stop notice lacks %q:\n%s", want, told)
+		}
+	}
+
+	after := inboxAgentStoppedSnapshot(t, h, it)
+	if got := inboxAgentStoppedCount(&after); got != 1 {
+		t.Fatalf("Agent stops = %d, want only Agent A's stop", got)
+	}
+	if stop := latestInboxAgentStop(t, &after); stop.Link == nil || stop.Link.MachineID != "box" ||
+		stop.Link.SessionID != "agent-a" || stop.Detail != olderResult {
+		t.Fatalf("recorded stop = %+v, want Agent A", stop)
+	}
+	if after.Handling.State != before.Handling.State || after.Agent.Back != before.Agent.Back ||
+		after.Agent.StartedAt == nil || !after.Agent.StartedAt.Equal(*before.Agent.StartedAt) {
+		t.Fatalf("Agent A's delivery changed current Agent B: before handling %q, back %q, started %v; after handling %q, back %q, started %v",
+			before.Handling.State, before.Agent.Back, before.Agent.StartedAt,
+			after.Handling.State, after.Agent.Back, after.Agent.StartedAt)
+	}
+	if link := inboxLatestAgentLink(&after); link == nil || link.MachineID != "box" || link.SessionID != "agent-b" {
+		t.Fatalf("current Agent link = %+v, want Agent B", link)
+	}
+}
+
+// The self_replied note asks a matter that waits on the other side for recap + follow. A follow handed in while the
+// current Agent still runs is the wait behind that Agent: it must not replace HandlingAgent, the Agent's stop still hands
+// the matter back to its processing conversation, and that turn ending with a recap only, no draft or a timeout restores
+// the same four-hour wait (none of them is a handling failure).
+func TestInboxGroupStateWakeFollowSurvivesCurrentAgentStop(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		timeoutMinutes int    // sweep rows: the stop's turn ends without a draft, or times out
+		status         string // the processing conversation's session at the sweep; empty: the turn hands in a recap
+	}{
+		{name: "recap"},
+		{name: "no_draft", timeoutMinutes: 15, status: proto.StatusIdle},
+		{name: "timeout", timeoutMinutes: 1, status: proto.StatusWorking},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			h := inboxGroupStateTestHub(t, true)
+			h.inbox.handing.Lock()
+			t.Cleanup(h.inbox.handing.Unlock)
+			it := inboxGroupStateTestItem(h, "event-follow-agent-stop-"+tc.name, true)
+			h.inboxAgentStarted(ctx, "session-1", "box", "agent-session", "synthetic Agent task")
+
+			report := inboxGroupStateReport(it, false, connector.DoneReplied)
+			rest, changed := h.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
+			requireInboxGroupStateChange(t, rest, changed, it)
+			h.deliverPending(ctx)
+			_, _, err := h.suggest(ctx, "session-1", suggestIn{ProcessingTurn: inboxTestProcessingTurn(h, "session-1"),
+				Recap:  "The owner replied; keep waiting while the synthetic Agent finishes",
+				Follow: &suggestFollow{Who: "Example teammate", Next: "Wait for the answer", CheckIn: "4h"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state, _, _ := handlingNow(h, it); state != HandlingAgent {
+				t.Fatalf("the prompted recap + follow replaced the running Agent with %q", state)
+			}
+
+			h.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "agent-session", Status: proto.StatusIdle,
+				LastText: "Synthetic Agent result", UpdatedAt: time.Now().UTC()})
+			h.inboxAgentTurnSettled(ctx, "box", "agent-session")
+			h.deliverPending(ctx)
+			if got := inboxAgentStoppedCount(it); got != 1 {
+				t.Fatalf("Agent stops = %d, want one", got)
+			}
+			if state, _, back := handlingNow(h, it); state != HandlingLooking || back != HandlingWaiting {
+				t.Fatalf("the current Agent's stop left handling %q with back %q, want looking behind waiting", state, back)
+			}
+
+			if tc.status == "" {
+				if _, _, err := h.suggest(ctx, "session-1", suggestIn{ProcessingTurn: inboxTestProcessingTurn(h, "session-1"), Recap: "The Agent finished; the wait is unchanged"}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				started := time.Now().Add(-2 * time.Minute)
+				h.inbox.mu.Lock()
+				it.Agent.StartedAt = &started
+				h.inbox.mu.Unlock()
+				h.f.setSessions("server", proto.Session{SessionID: "session-1", Status: tc.status})
+				h.sweepInboxAgents(ctx, InboxAgentConfig{Enabled: true, TimeoutMinutes: tc.timeoutMinutes}, time.Now())
+			}
+			if state, wake, back := handlingNow(h, it); state != HandlingWaiting || wake {
+				t.Fatalf("%s after the current Agent's stop discarded the follow: handling %q, wake %v, back %q; want waiting",
+					tc.name, state, wake, back)
+			}
+			wantCheckIn(t, h, it, 4*time.Hour, tc.name+" follow restored after the current Agent stop")
+			followCheckNoFailure(t, h, it)
+		})
 	}
 }
