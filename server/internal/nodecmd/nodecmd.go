@@ -67,6 +67,8 @@ const deviceUsage = `  personad resource status [resource]  shared runner status
   personad claude-plugin status|install|uninstall|on|off
                            the Persona plugin for Claude Code on this computer, as JSON (persona-link plugin says it in
                            words; docs/operations/link.md "Claude Code plugin")
+  personad agy [agy args…]  agy with a token for its language server, so a message from the phone reaches it in any
+                           terminal (alias agy='personad agy'; docs/integrations/runtimes.md "agy in your own terminal")
   personad codex-start <file>
                            run the Codex launcher in file (written by the node, removed once read) with the first
                            message as its last argument, no shell in between (docs/integrations/codex.md "Starting from the phone")
@@ -101,6 +103,8 @@ func Run(ctx context.Context, stop func(), args []string, b Build) (handled bool
 		os.Exit(netCommand(ctx, rest, os.Stdin, os.Stdout, os.Stderr))
 	case "hook":
 		nodeclient.RunHook(ctx, rest, os.Stdin, os.Stdout)
+	case "agy": // agy with a language-server token the node can read, for a terminal no engine runs (agy.go)
+		return true, runAgy(stop, rest)
 	case node.CodexHookCommand:
 		node.RunCodexHook(ctx, rest, os.Stdin, os.Getenv)
 	case "launch": // a launcher kept in Settings › Models: its settings from the local node, then claude (docs/integrations/launchers.md)

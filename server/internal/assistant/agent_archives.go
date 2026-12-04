@@ -254,7 +254,7 @@ func archiveSnapshot(s proto.Session) proto.Session {
 		caps.Terminal = s.Capabilities.Terminal
 	}
 	reason := s.ReadOnlyReason
-	if reason == proto.ReadOnlyAgyTerminal {
+	if reason == proto.ReadOnlyAgyTerminal || reason == proto.ReadOnlyAgyTerminalBefore22853 {
 		reason = "" // true only while a terminal's agy holds the conversation (node/agyexited.go, #22517)
 	}
 	return proto.Session{

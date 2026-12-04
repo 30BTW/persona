@@ -246,6 +246,20 @@ func TestClaudeComputerAttentionSuggestsTmuxOrPersona(t *testing.T) {
 	}
 }
 
+// An older node still sends the agy terminal sentence used before #22853; a new hub localizes it as the current one. In
+// zh-Hans the node's own sentence is shown as it came, and the older one is right for an older node, which cannot deliver.
+func TestLegacyAgyTerminalReasonIsLocalized(t *testing.T) {
+	for _, lang := range []i18n.Lang{i18n.En, i18n.Ja} {
+		legacy := proto.Session{ReadOnlyReason: proto.ReadOnlyAgyTerminalBefore22853}
+		current := proto.Session{ReadOnlyReason: proto.ReadOnlyAgyTerminal}
+		localizeSession(lang, &legacy)
+		localizeSession(lang, &current)
+		if legacy.ReadOnlyReason != current.ReadOnlyReason || legacy.ReadOnlyReason == proto.ReadOnlyAgyTerminalBefore22853 {
+			t.Errorf("%s: legacy reason %q, want the localized current one %q", lang, legacy.ReadOnlyReason, current.ReadOnlyReason)
+		}
+	}
+}
+
 // A Claude Desktop session with Persona's permission plugin waiting on a computer-only safety check (e.g. Auto mode
 // personOnly review that bypassed hooks) gets accurate Desktop guidance and never tells the user to start in tmux.
 func TestClaudeDesktopComputerAttentionDoesNotSuggestTmux(t *testing.T) {

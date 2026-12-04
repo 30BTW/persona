@@ -56,9 +56,11 @@ func TestArchiveSnapshotKeepsStopCauseWithoutLiveControls(t *testing.T) {
 		t.Fatalf("snapshot inferred capabilities: %+v", got)
 	}
 	// A terminal's agy holding the conversation lasts only as long as that agy (#22517): an archive keeps no such reason.
-	c.ReadOnlyReason = proto.ReadOnlyAgyTerminal
-	if got := archiveSnapshot(c).ReadOnlyReason; got != "" {
-		t.Fatalf("archived a passing reason: %q", got)
+	for _, reason := range []string{proto.ReadOnlyAgyTerminal, proto.ReadOnlyAgyTerminalBefore22853} { // an older node's too
+		c.ReadOnlyReason = reason
+		if got := archiveSnapshot(c).ReadOnlyReason; got != "" {
+			t.Fatalf("archived a passing reason: %q", got)
+		}
 	}
 }
 

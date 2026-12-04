@@ -155,7 +155,7 @@
   "conversation_retired": "This session no longer runs the conversation.",
   "agent_assistant_workspace": "Cannot start an agent in the assistant workspace. Choose the project folder or a separate worktree; no agent was started.",
   "codex_writable_symlink": "Cannot start Codex in workspace-write mode: {name} is a symlink under a writable root, so its sandbox cannot enforce the read-only path. Choose a project folder as cwd or use read-only mode. Nothing was started; the symlink was not changed.",
-  "agy_in_terminal": "This Antigravity conversation is open in agy in a terminal on that computer, and Persona can’t reach that terminal. Nothing was sent. Answer in the terminal, or close agy there and try again.",
+  "agy_in_terminal": "This Antigravity conversation is open in agy in a terminal on that computer, and Persona can’t reach that terminal. Nothing was sent. Answer in the terminal, or start agy there with “~/.persona/bin/persona-node agy” so messages reach it.",
   "effort_input_draft": "The terminal’s input box has text that hasn’t been sent (“{draft}”), so the effort wasn’t changed and nothing was typed. Clear it on the computer and try again.",
   "effort_input_draft_plain": "The terminal’s input box shows text (“{draft}”), so the effort wasn’t changed and nothing was typed. This terminal is read without colors, so Claude’s grey suggested message counts as text too. Clear it on the computer and try again.",
   "speed_input_draft": "The terminal’s input box has text that hasn’t been sent (“{draft}”), so the speed wasn’t changed and nothing was typed. Clear it on the computer and try again.",

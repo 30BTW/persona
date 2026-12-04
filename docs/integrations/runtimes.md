@@ -701,7 +701,8 @@ lock file, the conversation is in the node's agy data directory and its folder n
 macOS, and never takes it (#14561); on other systems it cannot tell whether a lock is held, so only the missing-folder
 case applies. A lock the node cannot read leaves the row as the companion lists it. A held lock with no pane the node
 knows running the conversation (agy in Warp, Terminal or any terminal no engine runs) lists any of the companion's rows,
-whoever started it, view only: `send` and `interrupt` off and a `read_only_reason` the hub words in the app's language,
+whoever started it, view only, unless that agy was started with a token the node can read ("agy in your own terminal"
+below): `send` and `interrupt` off and a `read_only_reason` the hub words in the app's language,
 so the app says it can only be answered in that terminal before a message is typed; those calls are refused
 (`agy_in_terminal`) anyway, and `session.seen` is not (#22517). Not while the companion itself runs a turn on it. An offline row keeps
 its history and search, a message to it goes to the companion as before, and its stop cause stays unknown, as for a
@@ -709,6 +710,33 @@ Claude Code pane that was closed; By Project shows it with the sessions that are
 own. A companion from before `agy_native` does not send it, and the node lists its rows unchanged. Only the local `agy`
 companion's rows are read this way: a remote-agent instance (`agy-remote`, "Antigravity remote agents" below) lists from
 its own agy directory, and the node lists its rows as it sends them.
+
+#### agy in your own terminal
+
+A message from the phone reaches an agy you run yourself, in Warp, Terminal or any terminal no engine runs, when that agy
+was started through Persona: `~/.persona/bin/persona-node agy [agy arguments]` (or `personad agy` where personad runs),
+usually as an alias, `alias agy="$HOME/.persona/bin/persona-node agy"` in `~/.zshrc` or `~/.bashrc`. It runs the `agy` on
+`PATH` (a wrapper such as agy-swap's included) with `ANTIGRAVITY_SERVER_CSRF_TOKEN` set to a fresh random 256-bit token,
+the token agy's language server asks every call for; an agy started from such a terminal keeps the one it inherits.
+
+For a conversation an agy holds (its presence lock) while no pane runs it, the node looks for the `agy` process holding
+that lock whose environment names a token (`/proc/<pid>/environ` on Linux, `ps -E` on macOS: only the same user's
+processes), takes the loopback port that same process serves its language server on (the one answering `GET /healthz`
+over plain HTTP; no token goes with the probe), and calls `SendUserCascadeMessage` with the token
+(`server/internal/node/agyoutside.go`). agy takes the message as the user's turn of that one conversation: the terminal
+shows it at once and agy answers it there, so the conversation stays one line and nothing forks it. While a turn runs,
+agy folds the message into that turn, as Codex's steer does. `session.interrupt` calls `CancelCascadeInvocation`. Neither
+goes in while the companion runs its own turn on the conversation or within its settle window (`not_delivered`, reason
+`agy_acp_active`, as for a pane). The
+row stays sendable in the session list (rescanned at most every 5 seconds); a send scans again. An agy started any other
+way has no token the node can read: its conversation is view only and a message is refused (`agy_in_terminal`) as before.
+
+Why the token is set at start: agy 1.5.24 gives the language server's address and token to the commands its model runs
+only, not to its hooks or MCP servers, and writes no discovery file for a terminal session (#22517); its language server
+does take the token it asks for from `ANTIGRAVITY_SERVER_CSRF_TOKEN`. The token stays on the computer: the node reads it
+when it sends, never stores, logs or forwards it, and sends it only to a loopback port of the process that holds the
+conversation. Any process of the same user can read that agy's environment, as it can the user's other files; agy's own
+commands inherit the token, and they already get a token for the same language server.
 
 The companion lists every conversation in the assistant's directory, whatever its age or number, and the node bounds
 them as it bounds the assistant's own transcripts (`server/internal/node/agyassistants_bound.go`): an assistant

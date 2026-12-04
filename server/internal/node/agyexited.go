@@ -28,8 +28,9 @@ import (
 // which makes the conversation Persona's.
 //
 // A conversation whose lock is held while no pane the node knows runs it is open in agy in a terminal no engine runs
-// (Warp, Terminal…): the node refuses to drive it (agy_in_terminal, agypresence.go), and nothing can reach that agy's
-// language server, which only the commands its model runs are told how to call (#22517). Its row is listed view only
+// (Warp, Terminal…). When that agy was started with a language-server token the node can read (`personad agy`,
+// agyoutside.go), a message goes to it and the row stays as it is. Otherwise the node refuses to drive it
+// (agy_in_terminal, agypresence.go): nothing can reach that agy's language server (#22517). Its row is listed view only
 // with a reason, so the app says so before a message is typed rather than after it fails. Any row of the companion's,
 // whoever started it, as the refusal is; not while the companion itself runs a turn on it.
 
@@ -70,7 +71,8 @@ func (n *Node) markAgyExited(list []proto.Session) {
 			if panes == nil {
 				panes = n.agyLivePanes()
 			}
-			if _, inPane := panes[conversations[k]]; !inPane && !n.runtimes.agyCompanionOwnsWrite(conversations[k], now, now) {
+			if _, inPane := panes[conversations[k]]; !inPane && !n.runtimes.agyCompanionOwnsWrite(conversations[k], now, now) &&
+				!n.agyOutsideReachable(conversations[k]) {
 				agyInTerminalRow(s)
 			}
 			continue

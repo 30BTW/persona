@@ -2150,16 +2150,19 @@ Calls that drive the conversation go to the pane, or are refused (`agy_in_termin
 run agy must list it as a pane and learn the pane's conversation: Orca did neither, and every message to an agy open in
 an Orca terminal was refused (#16531).
 
-### An agy in a terminal no engine runs cannot be reached (#22517)
+### An agy in a terminal no engine runs is reached through a token set at its start (#22517)
 
 agy's language server (`SendUserCascadeMessage`, #22029) takes a call only with its CSRF token. With agy 1.5.24 the token
-and the server's address are in no place a node can read for an agy outside its panes: not in the agy process's
+and the server's address are in no place a node can read for an agy it did not start: not in the agy process's
 environment (the server runs in-process), not in any hook's environment or input (`SessionStart`, `PreInvocation`,
-`Stop`, Persona's own included, so a hook's `ANTIGRAVITY_LS_ADDRESS` is always empty), only in the commands its model
-runs (a token scoped to `run_command`, which is enough to send a message: the TUI shows it as a user turn at once). And
-macOS 26 returns no environment for another process (`KERN_PROCARGS2`, `ps -E`), not even a child's, so the node cannot
-read even those. Without a token every call answers `401 missing CSRF token`. Do not make the agent hand its token
-over or read another process's memory: list such a conversation view only and say why (`agyexited.go`).
+`Stop`, Persona's own included, so a hook's `ANTIGRAVITY_LS_ADDRESS` is always empty), not in a plugin MCP server's
+(only `PLUGIN_ROOT`), not in a discovery file; only in the commands its model runs. Hooks cannot replace it either: they
+run only inside agy's own loop, so none fires while the conversation is idle. But agy reads the token its server asks
+for from `ANTIGRAVITY_SERVER_CSRF_TOKEN` when it starts, so `persona-node agy` starts it with a fresh one and the node
+reads it back from that agy's environment (`agyoutside.go`; docs/integrations/runtimes.md "agy in your own terminal").
+Reading another process's environment does work on macOS 26 for the same user (`ps -E` from the node's process tree
+read every agy started in Warp); an earlier note here said it did not. Still: do not make the agent hand its token over or
+read another process's memory. An agy started without the token stays view only (`agyexited.go`).
 `session.seen` drives nothing: leave it out of `agyDrives`, or every chat opened on such a row is refused.
 
 ## First tool discovery can precede the session list (#14855)

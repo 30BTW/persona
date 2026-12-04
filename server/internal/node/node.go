@@ -45,6 +45,7 @@ import (
 
 type Node struct {
 	cacheWarm           *assistantCachePool
+	agyOutside          agyOutsideCache // the agy processes in terminals no engine runs (agyoutside.go)
 	agyModelPool        *agyModelRunPool
 	segmentStarts       segmentStarts
 	segmentInputs       segmentInputs
@@ -1631,6 +1632,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		// or an interrupt goes to the pane running it; nothing else may drive it from the companion.
 		if pane != "" && (method == "session.send" || method == "session.interrupt") {
 			if res, err, handled := n.workAgentCalls(ctx, method, pane, a, params, paneMessage{Text: p.Text, Images: p.Images, Source: p.MessageSource}); handled {
+				return res, err
+			}
+		}
+		if pane == "" { // an agy in a terminal no engine runs, started with a token the node can read (agyoutside.go)
+			if res, err, handled := n.agyOutsideCall(ctx, method, p.SessionID, params, paneMessage{Text: p.Text, Images: p.Images, Source: p.MessageSource}); handled {
 				return res, err
 			}
 		}
