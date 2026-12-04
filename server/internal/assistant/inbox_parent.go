@@ -264,7 +264,18 @@ func (s *Service) inboxParentRoutes() {
 		case err != nil:
 			apierr.Write(w, http.StatusBadRequest, err)
 		default:
-			apierr.WriteJSON(w, t)
+			var others []*InboxItem
+			if t.Item != nil {
+				others = append(others, t.Item)
+			}
+			for _, ancestor := range t.Ancestors {
+				if ancestor.Item != nil {
+					others = append(others, ancestor.Item)
+				}
+			}
+			if s.projectInboxItems(w, r, t.Children, others...) {
+				apierr.WriteJSON(w, t)
+			}
 		}
 	})
 }

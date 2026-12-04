@@ -84,11 +84,11 @@ func TestOwnerPromisePrivateReminderAndActions(t *testing.T) {
 
 	// The task write can succeed just before a restart. The second action
 	// recovers that exact task and can finish filing the reminder.
-	task, created, err := s.createTodoForInbox(ctx, id, "Check the import", candidate.OpenURL, db.TodoEdit{}, p, candidate.Last)
+	task, created, err := s.createTodoForInbox(ctx, id, "Check the import", candidate.OpenURL, db.TodoEdit{}, db.PersonalTodoFieldsEdit{}, p, candidate.Last)
 	if err != nil || !created {
 		t.Fatalf("first action: created=%v err=%v", created, err)
 	}
-	taskAgain, created, err := s.createTodoForInbox(ctx, id, "Check again", "", db.TodoEdit{}, p, candidate.Last)
+	taskAgain, created, err := s.createTodoForInbox(ctx, id, "Check again", "", db.TodoEdit{}, db.PersonalTodoFieldsEdit{}, p, candidate.Last)
 	if err != nil || created || taskAgain.ID != task.ID {
 		t.Fatalf("repeat action created another task: %+v created=%v err=%v", taskAgain, created, err)
 	}
@@ -123,7 +123,7 @@ func TestOwnerPromiseUsesOnlyVerifiedTaskCoverage(t *testing.T) {
 	if !h.ownerPromiseCovered(p, "om_example_owner", "item") {
 		t.Fatal("a linked open request did not cover the promise")
 	}
-	if _, _, err := h.createTodoForInbox(ctx, "item", "Duplicate", "", db.TodoEdit{}, p, "om_example_owner"); err == nil {
+	if _, _, err := h.createTodoForInbox(ctx, "item", "Duplicate", "", db.TodoEdit{}, db.PersonalTodoFieldsEdit{}, p, "om_example_owner"); err == nil {
 		t.Fatalf("the click did not recheck coverage: %v", err)
 	}
 	if err := h.deleteTodo(ctx, request.ID); err != nil && !errors.Is(err, db.ErrTodoNotFound) {

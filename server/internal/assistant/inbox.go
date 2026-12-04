@@ -145,6 +145,8 @@ type InboxItem struct {
 	// InboxItemOffers are can_reply and can_draft, what the item offers now (inbox_offers.go, #19151): listed only,
 	// written by listed() from the item alone, so its kept list bytes stay right.
 	assistantwire.InboxItemOffers
+	// Filled only on response copies. The stored item owns the inputs, not today's links.
+	assistantwire.InboxItemProjection
 
 	// Bookkeeping: persisted, not listed (GET /api/v1/inbox/{id} returns Context).
 	Last      string `json:"last,omitempty"`       // newest message position / mail uid in the item

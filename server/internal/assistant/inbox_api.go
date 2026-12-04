@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -53,14 +54,14 @@ func (s *Service) inboxRoutes() {
 			return
 		}
 		if id := r.URL.Query().Get("scope"); id != "" { // only an extension's scope (inbox_scope.go); never a delta
-			s.writeInboxScoped(r.Context(), w, r.URL.Query().Get("sources") == "all", id)
+			s.writeInboxScoped(w, r, r.URL.Query().Get("sources") == "all", id)
 			return
 		}
 		if q := r.URL.Query(); q.Has("since") { // only what changed since a list it had (inbox_delta.go)
-			s.writeInboxSince(r.Context(), w, inboxShape{all: q.Get("sources") == "all", lean: q.Get("chain") == "last"}, q.Get("since"))
+			s.writeInboxSince(w, r, inboxShape{all: q.Get("sources") == "all", lean: q.Get("chain") == "last"}, q.Get("since"))
 			return
 		}
-		s.writeInboxList(r.Context(), w, r.URL.Query().Get("sources") == "all") // from each item's kept bytes (inbox_list_memo.go)
+		s.writeInboxList(w, r, r.URL.Query().Get("sources") == "all")
 	})
 	s.handle("GET /api/v1/inbox/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !s.inboxUp(w, r) {
@@ -99,13 +100,12 @@ func (s *Service) inboxRoutes() {
 		// apps: an extension reading the item learns nothing of the user's Agents.
 		var chat *inboxKBChat
 		var handoff *assistantwire.InboxHandoffOffers
+		if !s.projectInboxItems(w, r, nil, &c) {
+			return
+		}
 		if fullRole(r) {
 			chat = s.itemKBChat(r.Context(), &c)
-			lang := i18n.OfWriter(w) // the relayed request's (its Accept-Language, else the user's)
-			if lang == "" {
-				lang = i18n.FromRequest(r)
-			}
-			handoff = s.inboxHandoffOffers(r.Context(), &c, lang, r.URL.Query().Get("handoff_conversations") == "all")
+			handoff = s.inboxHandoffOffers(r.Context(), &c, inboxResponseLang(w, r), r.URL.Query().Get("handoff_conversations") == "all")
 		}
 		apierr.WriteJSON(w, struct {
 			InboxItem
@@ -318,8 +318,67 @@ func (s *Service) inboxRoutes() {
 				"error": i18n.T(l, "assistant-inbox.refresh_failed"), "detail": i18n.Localize(err, l), "retryable": true})
 			return
 		}
-		s.writeInboxList(r.Context(), w, r.URL.Query().Get("sources") == "all")
+		s.writeInboxList(w, r, r.URL.Query().Get("sources") == "all")
 	})
+}
+
+func inboxResponseLang(w http.ResponseWriter, r *http.Request) i18n.Lang {
+	return i18n.OfWriter(w).Or(i18n.FromRequest(r))
+}
+
+func inboxViewItem(it *InboxItem) inboxview.Item {
+	var forward, agent string
+	if it.TodoForward != nil {
+		forward = it.TodoForward.TodoID
+	}
+	if it.Agent != nil {
+		agent = it.Agent.TodoID
+	}
+	return inboxview.NewItem(it.ExternalPath, forward, agent)
+}
+
+func (s *Service) readInboxProjection(w http.ResponseWriter, r *http.Request, ids []string, hints inboxview.Hints) (map[string]assistantwire.InboxItemProjection, bool) {
+	var bindings func(context.Context, []assistantwire.ExternalRef) ([]assistantwire.ExternalBindingMatch, error)
+	if store, ok := s.store().(interface {
+		InboxTodoBindings(context.Context, []assistantwire.ExternalRef) ([]assistantwire.ExternalBindingMatch, error)
+	}); ok {
+		bindings = store.InboxTodoBindings
+	}
+	projected, err := inboxview.Project(r.Context(), inboxResponseLang(w, r), ids, hints, s.inboxTodoLinkReader(), bindings, s.inboxTodoSummaries)
+	if err != nil {
+		s.logf("inbox: read item associations: %v", err)
+		apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeInboxUnavailable, errInboxUnavailable)
+	}
+	return projected, err == nil
+}
+
+func (s *Service) projectInboxItems(w http.ResponseWriter, r *http.Request, items []InboxItem, others ...*InboxItem) bool {
+	if !fullRole(r) || len(items)+len(others) == 0 {
+		return true
+	}
+	ids := make([]string, 0, len(items)+len(others))
+	var hints inboxview.Hints
+	capture := func(item *InboxItem) {
+		ids = append(ids, item.ID)
+		hints.Capture(item.ID, inboxViewItem(item))
+	}
+	for i := range items {
+		capture(&items[i])
+	}
+	for _, item := range others {
+		capture(item)
+	}
+	projected, ok := s.readInboxProjection(w, r, ids, hints)
+	if !ok {
+		return false
+	}
+	for i := range items {
+		items[i].InboxItemProjection = projected[items[i].ID]
+	}
+	for _, item := range others {
+		item.InboxItemProjection = projected[item.ID]
+	}
+	return true
 }
 
 type inboxMailTarget struct {

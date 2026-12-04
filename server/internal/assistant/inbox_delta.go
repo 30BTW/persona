@@ -1,19 +1,16 @@
 package assistant
 
 import (
-	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"hash/maphash"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -39,7 +36,7 @@ const (
 
 // inboxShape is what a list holds besides its items' state: the connectors' items too (sources=all), and done items'
 // chains cut to their newest entry (chain=last, #4742). A cursor follows only a list of its own shape.
-type inboxShape struct{ all, lean bool }
+type inboxShape struct{ all, lean, owner bool }
 
 // inboxSnapshot is a list a cursor names: each item's sum by id, and a sum of the whole (ids and sums in order).
 type inboxSnapshot struct {
@@ -145,13 +142,18 @@ func (k *inboxSnapshots) expire(now time.Time) {
 // writeInboxSince answers GET /api/v1/inbox?since=: the delta from the list since names, or the whole list, either with
 // the cursor of the list now. Without the memo's bytes it answers the whole list as before, with no cursor (and every
 // chain whole).
-func (s *Service) writeInboxSince(ctx context.Context, w http.ResponseWriter, shape inboxShape, since string) {
-	raws, ids, asOf, ok := s.inboxListRawIDs(shape)
+func (s *Service) writeInboxSince(w http.ResponseWriter, r *http.Request, shape inboxShape, since string) {
+	shape.owner = fullRole(r)
+	var hints inboxview.Hints
+	raws, ids, asOf, ok := s.inboxListBytes(shape, true, &hints)
 	if !inboxListMemoOn || !ok {
-		s.writeInboxList(ctx, w, shape.all)
+		s.writeInboxList(w, r, shape.all)
 		return
 	}
-	stored, known := s.inboxStoredSources(ctx)
+	if !s.projectInboxBytes(w, r, ids, hints, raws) {
+		return
+	}
+	stored, known := s.inboxStoredSources(r.Context())
 	var presence *assistantwire.InboxStoredSources
 	if known {
 		presence = &stored
@@ -161,82 +163,9 @@ func (s *Service) writeInboxSince(ctx context.Context, w http.ResponseWriter, sh
 	now := k.note(shape, ids, raws, asOf)
 	cursor := k.cursor(now)
 	if old == nil {
-		writeInboxAnswer(w, raws, nil, cursor, false, asOf, s.inboxTriage(), presence)
+		inboxview.WriteSince(w, raws, nil, cursor, false, asOf, s.inboxTriageJSON(), presence)
 		return
 	}
-	changed, removed := inboxDelta(old, now, ids, raws)
-	writeInboxAnswer(w, changed, removed, cursor, true, asOf, s.inboxTriage(), presence)
-}
-
-// inboxDelta is the list now (ids and their bytes in order, with its snapshot) against the one then: the bytes of the
-// items new or changed, in the list's order, and the ids gone, sorted.
-func inboxDelta(then, now *inboxSnapshot, ids []string, raws [][]byte) (changed [][]byte, removed []string) {
-	for i, id := range ids {
-		if sum, ok := then.items[id]; !ok || sum != now.items[id] {
-			changed = append(changed, raws[i])
-		}
-	}
-	for id := range then.items {
-		if _, ok := now.items[id]; !ok {
-			removed = append(removed, id)
-		}
-	}
-	slices.Sort(removed)
-	return changed, removed
-}
-
-// writeInboxAnswer writes a list answered for `since`, its keys ordered as encoding/json orders the response: as_of,
-// cursor, delta (a delta only), items, removed (a delta only: {"id"} objects, so the hub stamps their manager as it
-// stamps the items'), stored_sources when known, triage.
-func writeInboxAnswer(w http.ResponseWriter, items [][]byte, removed []string, cursor string, delta bool, asOf time.Time, triage InboxTriage, stored *assistantwire.InboxStoredSources) {
-	at, err1 := json.Marshal(asOf)
-	tr, err2 := json.Marshal(triage)
-	cur, _ := json.Marshal(cursor)
-	var sr []byte
-	var err3 error
-	if stored != nil {
-		sr, err3 = json.Marshal(stored)
-	}
-	if err1 != nil || err2 != nil || err3 != nil {
-		http.Error(w, "inbox: cannot encode the list", http.StatusInternalServerError)
-		return
-	}
-	var b bytes.Buffer
-	b.WriteString(`{"as_of":`)
-	b.Write(at)
-	b.WriteString(`,"cursor":`)
-	b.Write(cur)
-	if delta {
-		b.WriteString(`,"delta":true`)
-	}
-	b.WriteString(`,"items":[`)
-	for i, raw := range items {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.Write(raw)
-	}
-	b.WriteByte(']')
-	if delta {
-		b.WriteString(`,"removed":[`)
-		for i, id := range removed {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			q, _ := json.Marshal(id)
-			b.WriteString(`{"id":`)
-			b.Write(q)
-			b.WriteByte('}')
-		}
-		b.WriteByte(']')
-	}
-	if stored != nil {
-		b.WriteString(`,"stored_sources":`)
-		b.Write(sr)
-	}
-	b.WriteString(`,"triage":`)
-	b.Write(tr)
-	b.WriteString("}\n")
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = w.Write(b.Bytes())
+	changed, removed := inboxview.Difference(old.items, now.items, ids, raws)
+	inboxview.WriteSince(w, changed, removed, cursor, true, asOf, s.inboxTriageJSON(), presence)
 }

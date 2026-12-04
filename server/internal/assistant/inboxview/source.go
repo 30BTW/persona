@@ -1,0 +1,121 @@
+package inboxview
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/repositorywire"
+)
+
+func ExternalNode(kind, id string) assistantwire.ExternalRefNode {
+	if id == "" {
+		return assistantwire.ExternalRefNode{}
+	}
+	return assistantwire.ExternalRefNode{Kind: assistantwire.ExternalRefKind(kind), ID: assistantwire.ExternalRefID(id)}
+}
+
+func LarkRef(feed string, account int, thing connector.InboxThing) assistantwire.ExternalRef {
+	ref := assistantwire.ExternalRef{Provider: "lark"}
+	chat, topic := feed, ""
+	if account > 1 {
+		ref.Channel = assistantwire.ExternalChannelID(strconv.Itoa(account))
+	}
+	if rest, ok := strings.CutPrefix(thing.Thread, "larkcli:chat:"); ok {
+		chat, topic, _ = strings.Cut(rest, ":thread:")
+	}
+	if u, err := url.Parse(thing.OpenURL); err == nil && u.Scheme == "https" && u.User == nil &&
+		(u.Host == "applink.feishu.cn" || u.Host == "applink.larksuite.com") && u.Path == "/client/thread/open" {
+		q := u.Query()
+		if linkedChat := q.Get("open_chat_id"); linkedChat != "" && (chat == "" || chat == linkedChat) {
+			chat, topic = linkedChat, q.Get("open_thread_id")
+		}
+	}
+	if tagged := ThingTag(thing.Tags, connector.TagChat); tagged != "" && (chat == "" || !strings.HasPrefix(chat, "oc_")) {
+		chat = tagged
+	}
+	if chat == "" {
+		if raw, ok := strings.CutPrefix(thing.Thread, "chat:"); ok {
+			if account, feed, found := strings.Cut(raw, ":"); found {
+				if n, err := strconv.Atoi(account); err == nil && n > 1 {
+					ref.Channel, raw = assistantwire.ExternalChannelID(account), feed
+				}
+			}
+			chat = raw
+		}
+	}
+	ref.Container, ref.Item = ExternalNode("chat", chat), ExternalNode("thread", topic)
+	return ref
+}
+
+func GitHubRef(thing connector.InboxThing) assistantwire.ExternalRef {
+	// The notification's own object, or the PR associated with its CI
+	// branch, comes from source metadata. A URL in the message is just text.
+	raw := ThingTag(thing.Tags, connector.TagExternalObject)
+	if raw == "" {
+		raw = thing.URL
+	}
+	if raw == "" {
+		raw = thing.OpenURL
+	}
+	ref := assistantwire.ExternalRef{Provider: "github"}
+	u, err := url.Parse(raw)
+	if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.Host != "" && u.RawPath == "" {
+		ref.Channel = assistantwire.ExternalChannelID(u.Scheme + "://" + u.Host)
+		path := strings.Trim(u.Path, "/")
+		if strings.EqualFold(u.Hostname(), "api.github.com") {
+			path = strings.TrimPrefix(path, "repos/")
+		}
+		parts := strings.Split(path, "/")
+		if len(parts) >= 2 {
+			ref.Container = ExternalNode("repository", parts[0]+"/"+parts[1])
+		}
+		if len(parts) >= 4 {
+			switch parts[2] {
+			case "pull", "pulls":
+				ref.Item = ExternalNode("pull_request", parts[3])
+			case "issues":
+				ref.Item = ExternalNode("issue", parts[3])
+			}
+		}
+	}
+	if ref.Container == (assistantwire.ExternalRefNode{}) {
+		repo := ThingTag(thing.Tags, connector.TagRepo)
+		if repo == "" {
+			repo, _, _ = strings.Cut(thing.Thread, "#")
+			if _, err := repositorywire.Parse("https://github.com/"+repo, "github"); err != nil {
+				repo = ""
+			}
+		}
+		ref.Container = ExternalNode("repository", repo)
+	}
+	return ref
+}
+
+// GitLabRef uses a connector's source object URL, which can describe a project in nested groups.
+func GitLabRef(thing connector.InboxThing) assistantwire.ExternalRef {
+	for _, raw := range [...]string{ThingTag(thing.Tags, connector.TagExternalObject), thing.URL, thing.OpenURL} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		u.RawQuery, u.Fragment, u.RawFragment, u.ForceQuery = "", "", "", false
+		identity, link, err := repositorywire.ParseTaskLink(u.String())
+		if err == nil && identity.Provider == "gitlab" {
+			return assistantwire.ExternalRef{Provider: "gitlab", Channel: assistantwire.ExternalChannelID(identity.InstanceURL),
+				Container: ExternalNode("repository", identity.Path), Item: ExternalNode(link.Kind, link.Number)}
+		}
+	}
+	return assistantwire.ExternalRef{}
+}
+
+func ThingTag(tags []connector.Tag, key string) string {
+	for _, tag := range tags {
+		if tag.Key == key {
+			return tag.Value
+		}
+	}
+	return ""
+}

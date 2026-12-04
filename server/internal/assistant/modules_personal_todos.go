@@ -18,8 +18,12 @@ import (
 // personalTodoPort exposes checklist operations on the shared to-do book.
 type personalTodoPort struct{ s *Service }
 
-type personalTodoStore interface {
+type personalTodoCreator interface {
 	CreatePersonalTodo(ctx context.Context, row db.TodoRow, edit db.PersonalTodoFieldsEdit) error
+}
+
+type personalTodoStore interface {
+	personalTodoCreator
 	PersonalTodoDetails(ctx context.Context, ids []string) (map[string]db.PersonalTodoFields, error)
 	PersonalTodoTaskIDs(ctx context.Context, ids []string) (map[string][]string, error)
 	PersonalTodoHandoffReceipt(ctx context.Context, id, op string) (*db.PersonalTodoHandoff, error)
@@ -108,18 +112,13 @@ func (p personalTodoPort) project(ctx context.Context, rows []Todo) ([]modapi.Pe
 		if isAskTodo(t.ID) || t.isConcern() {
 			continue
 		}
-		itemType := strings.TrimSpace(t.ItemType)
-		t.ItemType = "" // a legacy personal label does not erase linked execution work
-		task := itemType == db.ItemTypeTask || t.ExternalRun != nil ||
-			effectiveTodoItemType(t, len(repositories[t.ID]) > 0) == db.ItemTypeTask
+		task := strings.TrimSpace(t.ItemType) == db.ItemTypeTask || workspaceHasTaskWork(t, len(repositories[t.ID]) > 0)
 		if !task {
 			// The brief book also holds history that has no agent or plan on the to-do row.
 			_, task = p.s.briefOfTodo(t.ID)
 		}
 		fields, captured := details[t.ID]
-		personal := captured || itemType == db.ItemTypePersonal || t.DueAt != nil ||
-			t.DueDate != "" || t.RemindAt != nil || t.Priority != ""
-		if !task || personal {
+		if personalTodoMember(t, task, captured) {
 			item := personalTodoItem(t, task)
 			if captured {
 				item.Section = fields.Section
@@ -134,6 +133,12 @@ func (p personalTodoPort) project(ctx context.Context, rows []Todo) ([]modapi.Pe
 		}
 	}
 	return out, nil
+}
+
+// Mixed legacy rows can have both a personal schedule and Core Task execution.
+func personalTodoMember(t Todo, task, captured bool) bool {
+	return !task || captured || strings.TrimSpace(t.ItemType) == db.ItemTypePersonal ||
+		t.DueAt != nil || t.DueDate != "" || t.RemindAt != nil || t.Priority != ""
 }
 
 // addLinkedTasks projects just the linked tasks in one pass through the Core Task read model.
@@ -268,17 +273,23 @@ func (p personalTodoPort) Create(ctx context.Context, title, notes string, plan 
 	if !ok {
 		return modapi.PersonalTodo{}, modapi.ErrPersonalTodoUnavailable
 	}
-	row := newPlannedTodo(title, notes, edit)
-	p.s.setCreatedDirection(ctx, &row)
-	if err := store.CreatePersonalTodo(ctx, row, fields); err != nil {
+	t, err := p.s.putPersonalTodo(ctx, store, newPlannedTodo(title, notes, edit), fields)
+	if err != nil {
 		return modapi.PersonalTodo{}, err
 	}
-	p.s.todos.mu.Lock()
-	t := p.s.addTodoRowLocked(row)
-	p.s.todos.mu.Unlock()
 	p.s.categoryAfterTodoWrite(ctx, t.ID)
 	p.s.todosChanged(ctx)
 	return p.Get(ctx, modapi.PersonalTodoID(t.ID))
+}
+
+func (s *Service) putPersonalTodo(ctx context.Context, store personalTodoCreator, row db.TodoRow, fields db.PersonalTodoFieldsEdit) (Todo, error) {
+	s.setCreatedDirection(ctx, &row)
+	if err := store.CreatePersonalTodo(ctx, row, fields); err != nil {
+		return Todo{}, err
+	}
+	s.todos.mu.Lock()
+	defer s.todos.mu.Unlock()
+	return s.addTodoRowLocked(row), nil
 }
 
 func (p personalTodoPort) Edit(ctx context.Context, id modapi.PersonalTodoID, in modapi.PersonalTodoEdit) (modapi.PersonalTodo, error) {

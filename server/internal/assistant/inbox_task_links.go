@@ -3,16 +3,78 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+func (s *Service) inboxTodoLinkReader() func(context.Context, []string) ([]db.InboxTodoLink, error) {
+	if store, ok := s.store().(inboxview.TodoLinkStore); ok {
+		return store.InboxTodoLinks
+	}
+	backed := s.todoDB() != nil
+	s.todos.mu.RLock()
+	hasTodos := len(s.todos.todos) > 0 || !s.todos.loaded && backed
+	s.todos.mu.RUnlock()
+	if hasTodos {
+		return s.inboxTodoBacklinks
+	}
+	return nil
+}
+
+func (s *Service) inboxTodoBacklinks(ctx context.Context, ids []string) ([]db.InboxTodoLink, error) {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	s.todos.mu.RLock()
+	defer s.todos.mu.RUnlock()
+	var links []db.InboxTodoLink
+	for _, todo := range s.todos.todos {
+		if wanted[todo.InboxItem] {
+			links = append(links, db.InboxTodoLink{InboxItem: todo.InboxItem, Todo: todo.ID, Backlink: true})
+		}
+	}
+	return links, nil
+}
+
+func (s *Service) inboxTodoSummaries(ctx context.Context, ids, backlinks map[string]bool) (map[string]assistantwire.TaskSummary, map[string]assistantwire.InboxLinkedPersonalTodo, error) {
+	cfg, _ := s.settingsLastGood(ctx)
+	rows, err := s.collectTodoReadRows(ctx, false, false, ids, zoneOf(cfg.Timezone))
+	if err != nil {
+		return nil, nil, err
+	}
+	views := s.projectTodoReads(ctx, rows, s.todoViewNow(), nil, cfg, false, false)
+	if views.err != nil || views.taskListErr != nil {
+		return nil, nil, errors.Join(views.err, views.taskListErr)
+	}
+	tasks := make(map[string]assistantwire.TaskSummary)
+	personal := make(map[string]assistantwire.InboxLinkedPersonalTodo)
+	for i, row := range rows {
+		view := views.tasks[i]
+		if view.listed {
+			tasks[row.ID] = view.summary
+		}
+		if captured, ok := backlinks[row.ID]; ok && !isAskTodo(row.ID) && !row.isConcern() && personalTodoMember(row.Todo, view.listed, captured) {
+			personal[row.ID] = assistantwire.InboxLinkedPersonalTodo{ID: wireids.TodoID(row.ID), Title: row.Title, Done: row.DoneAt != nil}
+		}
+	}
+	return tasks, personal, nil
+}
 
 var (
 	inboxTaskURL = lazyre.New(`https?://[^\s<>"\x60]+`)

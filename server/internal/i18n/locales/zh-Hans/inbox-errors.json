@@ -1,4 +1,5 @@
 {
+  "todo_section_invalid": "待办分组名称最多 64 个字符。",
   "retry_stale": "这件事已经不需要重试",
   "no_item": "没有这条收件箱内容。",
   "item_done": "这条内容已归档，没有发送任何内容。",

@@ -155,8 +155,8 @@ type inboxScopedResponse struct {
 // writeInboxScoped answers GET /api/v1/inbox?scope=<id>: always the whole scoped list (no cursor: ?since is not
 // read). An unknown scope is 404 not_found; a provider that could not be asked is 503 scope_unavailable, so the apps
 // keep what they show instead of taking an empty or unfiltered list for the scope's.
-func (s *Service) writeInboxScoped(ctx context.Context, w http.ResponseWriter, all bool, id string) {
-	scope, err := s.inboxScopeOf(ctx, modapi.InboxScopeID(id))
+func (s *Service) writeInboxScoped(w http.ResponseWriter, r *http.Request, all bool, id string) {
+	scope, err := s.inboxScopeOf(r.Context(), modapi.InboxScopeID(id))
 	switch {
 	case errors.Is(err, modapi.ErrInboxScopeUnknown):
 		apierr.WriteCode(w, http.StatusNotFound, proto.CodeNotFound, i18n.Err("assistant-inbox.scope_not_found"))
@@ -165,13 +165,15 @@ func (s *Service) writeInboxScoped(ctx context.Context, w http.ResponseWriter, a
 		apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeInboxScopeUnavailable, i18n.Err("assistant-inbox.scope_unavailable"))
 		return
 	}
-	stored, known := s.inboxStoredSources(ctx)
+	stored, known := s.inboxStoredSources(r.Context())
 	var presence *assistantwire.InboxStoredSources
 	if known {
 		presence = &stored
 	}
 	items, asOf := s.inboxListWhere(all, inboxScopeMatch(scope.Channels))
-	apierr.WriteJSON(w, inboxScopedResponse{AsOf: asOf, Items: items, Scope: scope, StoredSources: presence, Triage: s.inboxTriage()})
+	if s.projectInboxItems(w, r, items) {
+		apierr.WriteJSON(w, inboxScopedResponse{AsOf: asOf, Items: items, Scope: scope, StoredSources: presence, Triage: s.inboxTriage()})
+	}
 }
 
 // inboxScopeRoutes: GET /api/v1/inbox/scopes lists what the apps' scope switcher offers; none, no switcher.

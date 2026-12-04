@@ -1,4 +1,5 @@
 {
+  "todo_section_invalid": "Use a to-do section name of up to 64 characters.",
   "retry_stale": "This item no longer has failed handling to retry",
   "no_item": "no such inbox item",
   "item_done": "the inbox item was filed: nothing was sent",

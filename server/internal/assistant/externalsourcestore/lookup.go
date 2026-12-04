@@ -27,6 +27,21 @@ func (s *Store) LookupExternalBindings(ctx context.Context, path []assistantwire
 	return out, err
 }
 
+// InboxTodoBindings reads the saved task bindings for the distinct refs in a page of Inbox paths.
+func (s *Store) InboxTodoBindings(ctx context.Context, refs []assistantwire.ExternalRef) ([]assistantwire.ExternalBindingMatch, error) {
+	var matches []assistantwire.ExternalBindingMatch
+	err := db.ReadSnapshot(ctx, s.database, func(tx pgx.Tx) error {
+		var err error
+		matches, err = explicitMatches(ctx, tx, `
+			SELECT b.external_ref, b.target_kind, b.target_id, b.id
+			FROM jsonb_array_elements($1::jsonb) AS paths(ref)
+			JOIN assistant_external_bindings b ON b.external_ref = paths.ref
+			WHERE b.target_kind = 'todo'`, refs)
+		return err
+	})
+	return matches, err
+}
+
 func lookupMatches(ctx context.Context, tx pgx.Tx, path []assistantwire.ExternalRef) ([]assistantwire.ExternalBindingMatch, error) {
 	matches, err := explicitMatches(ctx, tx, `
 		SELECT b.external_ref, b.target_kind, b.target_id, b.id

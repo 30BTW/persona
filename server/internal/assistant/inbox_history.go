@@ -66,7 +66,9 @@ func (s *Service) inboxHistoryRoutes() {
 			apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeInboxUnavailable, errInboxUnavailable)
 			return
 		}
-		apierr.WriteJSON(w, page)
+		if s.projectInboxItems(w, r, page.Items) {
+			apierr.WriteJSON(w, page)
+		}
 	})
 	// ?tz=<IANA zone> (required) and ?sources=all, as above: how many items each calendar day of the history has
 	// there, so the apps' Done shows every day's count and jumps to one with ?before= (#2967).

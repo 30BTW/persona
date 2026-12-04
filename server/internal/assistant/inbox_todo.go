@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // Turning Inbox rows into to-dos by hand (#6480, docs/assistant/inbox.md "Add to to-dos"). The machine cannot read a
@@ -90,13 +91,18 @@ func todoFromItem(it *InboxItem, title string) (string, string) {
 
 // addInboxTodos makes a to-do of each open target (one each, sharing plan) and files the rows. A row that cannot be filed
 // (gone, filed already, new messages since the list) gets no to-do: the to-do made for it is deleted again.
-func (s *Service) addInboxTodos(ctx context.Context, targets []inboxTodoTarget, plan db.TodoEdit, now time.Time) (inboxTodoReply, error) {
+func (s *Service) addInboxTodos(ctx context.Context, targets []inboxTodoTarget, plan db.TodoEdit, fields db.PersonalTodoFieldsEdit, now time.Time) (inboxTodoReply, error) {
 	made := map[string]Todo{}
 	created := map[string]Todo{}
 	var bulk []inboxBulkTarget
+	seen := map[string]bool{}
 	todoOf := map[string]string{}
 	b := &s.inbox
 	for _, t := range targets {
+		if seen[t.ID] {
+			continue
+		}
+		seen[t.ID] = true
 		b.mu.Lock()
 		it, ok := b.items[t.ID]
 		var title, notes string
@@ -113,7 +119,7 @@ func (s *Service) addInboxTodos(ctx context.Context, targets []inboxTodoTarget, 
 			bulk = append(bulk, inboxBulkTarget{ID: t.ID, Version: t.Version}) // reported as missing / unchanged by the filing
 			continue
 		}
-		td, newTodo, err := s.createTodoForInbox(ctx, t.ID, title, notes, plan, promise, message)
+		td, newTodo, err := s.createTodoForInbox(ctx, t.ID, title, notes, plan, fields, promise, message)
 		if err != nil {
 			s.rollbackTodos(ctx, created)
 			return inboxTodoReply{}, err
@@ -127,28 +133,19 @@ func (s *Service) addInboxTodos(ctx context.Context, targets []inboxTodoTarget, 
 	}
 	res := s.setInboxBulkTodos(ctx, bulkTodo, bulk, nil, time.Time{}, now, todoOf)
 	out := inboxTodoReply{inboxBulkResult: res, Todos: []inboxTodoMade{}}
-	kept := map[string]bool{}
+	var undo []inboxTodoUndoItem
 	for _, it := range res.Changed {
-		kept[it.ID] = true
-	}
-	drop := map[string]Todo{}
-	for id, td := range made {
-		if kept[id] {
-			out.Todos = append(out.Todos, inboxTodoMade{Item: inboxTodoRow{ID: id}, Todo: td})
-			out.Undo = &inboxTodoUndo{Items: append(undoItems(out.Undo), inboxTodoUndoItem{ID: id, Todo: td.ID})}
-		} else if _, createdHere := created[id]; createdHere {
-			drop[id] = td
+		if td, ok := made[it.ID]; ok {
+			out.Todos = append(out.Todos, inboxTodoMade{Item: inboxTodoRow{ID: it.ID}, Todo: td})
+			undo = append(undo, inboxTodoUndoItem{ID: it.ID, Todo: td.ID})
+			delete(created, it.ID)
 		}
 	}
-	s.rollbackTodos(ctx, drop)
-	return out, nil
-}
-
-func undoItems(u *inboxTodoUndo) []inboxTodoUndoItem {
-	if u == nil {
-		return nil
+	if len(undo) > 0 {
+		out.Undo = &inboxTodoUndo{Items: undo}
 	}
-	return u.Items
+	s.rollbackTodos(ctx, created)
+	return out, nil
 }
 
 func (s *Service) rollbackTodos(ctx context.Context, made map[string]Todo) {
@@ -186,7 +183,7 @@ func (s *Service) undoInboxTodos(ctx context.Context, items []inboxTodoUndoItem,
 }
 
 func (s *Service) inboxTodoRoutes() {
-	// {"items": [{"id", "version"?, "title"?}], "due_at"? | "due_date"?}: one to-do per row, the same due time.
+	// A batch shares a due time and optional section.
 	s.handle("POST /api/v1/inbox/todo", func(w http.ResponseWriter, r *http.Request) {
 		if !s.inboxUp(w, r) {
 			return
@@ -200,7 +197,8 @@ func (s *Service) inboxTodoRoutes() {
 			return
 		}
 		var in struct {
-			Items []inboxTodoTarget `json:"items"`
+			Items   []inboxTodoTarget `json:"items"`
+			Section *string           `json:"section,omitempty"`
 			todoPlanIn
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
@@ -221,7 +219,12 @@ func (s *Service) inboxTodoRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		out, err := s.addInboxTodos(r.Context(), in.Items, plan, time.Now())
+		fields, err := inboxTodoFields(in.Section)
+		if err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		out, err := s.addInboxTodos(r.Context(), in.Items, plan, fields, time.Now())
 		if err != nil {
 			apierr.Write(w, http.StatusInternalServerError, err)
 			return
@@ -285,7 +288,7 @@ func planOfDue(due string) db.TodoEdit {
 
 // confirmTodo adds the confirmed to-do suggestion (title text, due as the user left it) and files the row as turned into
 // it, as the manual way does: one tap, nothing more to ask.
-func (s *Service) confirmTodo(ctx context.Context, it *InboxItem, text, due string, sourceNote ...string) (InboxItem, error) {
+func (s *Service) confirmTodo(ctx context.Context, it *InboxItem, text, due string, fields db.PersonalTodoFieldsEdit, sourceNote *string) (InboxItem, error) {
 	title := clipRunesTo(strings.TrimSpace(text), inboxTodoTitleMax)
 	if err := checkSuggestedDue(due); err != nil || title == "" {
 		return InboxItem{}, errTodoSuggestion
@@ -296,8 +299,8 @@ func (s *Service) confirmTodo(ctx context.Context, it *InboxItem, text, due stri
 	b := &s.inbox
 	var notes string
 	b.mu.Lock()
-	if len(sourceNote) > 0 {
-		notes = sourceNote[0]
+	if sourceNote != nil {
+		notes = *sourceNote
 	} else {
 		_, notes = todoFromItem(it, "")
 	}
@@ -307,7 +310,7 @@ func (s *Service) confirmTodo(ctx context.Context, it *InboxItem, text, due stri
 		promise = it.Connector.OwnerPromise
 	}
 	b.mu.Unlock()
-	td, newTodo, err := s.createTodoForInbox(ctx, it.ID, title, notes, planOfDue(due), promise, message)
+	td, newTodo, err := s.createTodoForInbox(ctx, it.ID, title, notes, planOfDue(due), fields, promise, message)
 	if err != nil {
 		return InboxItem{}, err
 	}
@@ -324,27 +327,29 @@ func (s *Service) confirmTodo(ctx context.Context, it *InboxItem, text, due stri
 // A promise's stable task id makes a repeated tap or a restart after task
 // creation retry the filing without creating a second to-do.
 func (s *Service) createTodoForInbox(ctx context.Context, inboxID, title, notes string, plan db.TodoEdit,
-	promise *connectorwire.OwnerPromise, message string) (Todo, bool, error) {
-	if promise == nil {
-		td, err := s.createTodoFrom(ctx, title, notes, inboxID, plan)
-		return td, err == nil, err
-	}
-	digest := sha256.Sum256([]byte("owner-promise-todo\n" + inboxID))
-	id := fmt.Sprintf("todo_%x", digest[:8])
+	fields db.PersonalTodoFieldsEdit, promise *connectorwire.OwnerPromise, message string) (Todo, bool, error) {
+	row := newPlannedTodo(title, notes, plan)
+	row.InboxItem, row.ItemType = inboxID, db.ItemTypePersonal
 	s.todos.writing.Lock()
-	if existing, ok := s.todoNow(id); ok && existing.InboxItem == inboxID {
-		s.todos.writing.Unlock()
-		return existing, false, nil
+	if promise != nil {
+		digest := sha256.Sum256([]byte("owner-promise-todo\n" + inboxID))
+		row.ID = fmt.Sprintf("todo_%x", digest[:8])
+		if existing, ok := s.todoNow(row.ID); ok && existing.InboxItem == inboxID {
+			s.todos.writing.Unlock()
+			return existing, false, nil
+		}
+		if s.ownerPromiseCovered(promise, message, inboxID) {
+			s.todos.writing.Unlock()
+			return Todo{}, false, i18n.Err("assistant-owner_promise.covered")
+		}
 	}
-	if s.ownerPromiseCovered(promise, message, inboxID) {
-		s.todos.writing.Unlock()
-		return Todo{}, false, i18n.Err("assistant-owner_promise.covered")
+	var td Todo
+	var err error
+	if store, ok := s.store().(personalTodoCreator); ok {
+		td, err = s.putPersonalTodo(ctx, store, row, fields)
+	} else {
+		td, err = s.putNewTodo(ctx, row)
 	}
-	now := time.Now().UTC()
-	row := db.TodoRow{ID: id, Title: title, Notes: notes, CreatedAt: now, UpdatedAt: now, InboxItem: inboxID}
-	plan.Title, plan.Notes, plan.Done = nil, nil, nil
-	plan.Apply(&row, now)
-	td, err := s.putNewTodo(ctx, row)
 	s.todos.writing.Unlock()
 	if err == nil {
 		s.categoryAfterTodoWrite(ctx, td.ID)
@@ -353,4 +358,15 @@ func (s *Service) createTodoForInbox(ctx context.Context, inboxID, title, notes 
 	return td, err == nil, err
 }
 
-var errTodoSuggestion = i18n.ErrEnglish("inbox-errors.todo_suggestion")
+var (
+	errTodoSuggestion   = i18n.ErrEnglish("inbox-errors.todo_suggestion")
+	errInboxTodoSection = i18n.ErrEnglish("inbox-errors.todo_section_invalid")
+)
+
+func inboxTodoFields(section *string) (db.PersonalTodoFieldsEdit, error) {
+	fields, err := personalTodoDetailsEdit(modapi.PersonalTodoPlan{Section: section})
+	if err != nil {
+		return fields, errInboxTodoSection
+	}
+	return fields, nil
+}
