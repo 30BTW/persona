@@ -895,6 +895,7 @@ class CompilerResourceTests(unittest.TestCase):
             CI_ROOT=''' + shlex.quote(str(ROOT)) + '''
             OUTPUT=''' + shlex.quote(str(fixture / "output")) + '''
             IOS_COMMON=(xcodebuild)
+            IOS_BUILD_SPEED=(GCC_GENERATE_DEBUGGING_SYMBOLS=NO)
             IOS_UNIT_SELECTION=(-only-testing:PersonaTests)
             BUILD_SECONDS=1800
             ''' + block
@@ -1031,6 +1032,8 @@ class CompilerResourceTests(unittest.TestCase):
                         "DEVELOPMENT_TEAM=", "PROVISIONING_PROFILE_SPECIFIER=",
                         "-destination", "generic/platform=iOS Simulator",
                         "ARCHS=" + os.uname().machine, "ONLY_ACTIVE_ARCH=YES",
+                        "GCC_GENERATE_DEBUGGING_SYMBOLS=NO", "COMPILER_INDEX_STORE_ENABLE=NO",
+                        "OTHER_SWIFT_FLAGS=$(inherited) -driver-batch-size-limit 150",
                         "-skip-testing:PersonaTests/OldHubCompatibilityIntegrationTests",
                         "-skip-testing:PersonaTests/NotificationServiceTests/opensWhatTheRelayDelivered()",
                         "-skip-testing:PersonaTests/VideoFileTests/nativeVideoPlaysSeeksAndCleansUp()",
@@ -1053,7 +1056,9 @@ class CompilerResourceTests(unittest.TestCase):
         self.assertIn('"${IOS_UNIT_SELECTION[@]}" build-for-testing', block)
         self.assertIn('wait "$watcher" || true', block)
         self.assertNotIn("xcodebuild -jobs", block)
-        self.assertNotIn("SWIFT_", block)
+        # The only compiler settings are #11828's CI-only build speed-ups; no SWIFT_* setting (compilation mode,
+        # explicit modules, optimization) changes the build.
+        self.assertNotIn("SWIFT_", block.replace("'OTHER_SWIFT_FLAGS=$(inherited) -driver-batch-size-limit 150'", ""))
 
 
 if __name__ == "__main__":
