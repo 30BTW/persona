@@ -350,6 +350,8 @@ function queuesWhileWorking(row?: Session): boolean {
 const ULTRACODE_SEND_TRIES = 4;
 /** How long after the hub took a stop the button stays blocked if the agent keeps working: it may have ignored it. */
 const STOP_SETTLE_MS = 15_000;
+/** Brief settle window after a working turn goes idle so a final assistant reply arriving shortly after the status push does not flash "No response returned". */
+const EMPTY_TURN_SETTLE_MS = 1000;
 
 /** "Start a new session" (#2137, #5314): the node copies the conversation up to this reply's turn into a new one, which opens here. */
 async function forkAt(mid: string, sid: string, itemId: string, assistant: boolean, space?: string, manager?: string) {
@@ -2340,7 +2342,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   );
   // Before declaring a settled trailing turn "No response returned", force one bounded, deduplicated full-page reread
   // so in-place completions written at an already-covered seq (such as Antigravity PLANNER_RESPONSE RUNNING -> DONE)
-  // are recovered instead of flashing an empty-response fallback.
+  // are recovered instead of flashing an empty-response fallback, and hold a brief post-working settle window so a
+  // final assistant text item arriving shortly after the idle status push does not flash empty.
   const chatScope = `${mid}/${sid}`;
   const pageEpoch = live.pageEpoch ?? 0;
   const emptyVerifyRef = useRef<{
@@ -2348,21 +2351,29 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     activeAtEpoch: number;
     wasWorking: boolean;
     wasActiveOrDegraded: boolean;
+    episodeWorked: boolean;
     episode: number;
     attempts: Map<string, number>;
     inFlightKey?: string;
-  }>({ chat: chatScope, activeAtEpoch: -1, wasWorking: false, wasActiveOrDegraded: false, episode: 0, attempts: new Map() });
+  }>({ chat: chatScope, activeAtEpoch: -1, wasWorking: false, wasActiveOrDegraded: false, episodeWorked: false, episode: 0, attempts: new Map() });
   const [emptyConfirmed, setEmptyConfirmed] = useState<{ chat: string; key: string; episode: number; epoch: number } | null>(null);
+  const [emptyGraceDone, setEmptyGraceDone] = useState<{ chat: string; key: string; episode: number } | null>(null);
   if (emptyVerifyRef.current.chat !== chatScope) {
-    emptyVerifyRef.current = { chat: chatScope, activeAtEpoch: -1, wasWorking: false, wasActiveOrDegraded: false, episode: 0, attempts: new Map() };
+    emptyVerifyRef.current = { chat: chatScope, activeAtEpoch: -1, wasWorking: false, wasActiveOrDegraded: false, episodeWorked: false, episode: 0, attempts: new Map() };
   }
-  const activeOrDegraded = !detached && !viewingHistory && (working || lastLive || waitingOnUser || stateUnknown || Boolean(live.partial) || Boolean(live.replacing));
+  const hasReplyPreview = !detached && !viewingHistory && !outgoing && Boolean(replyPreview) && streamEnded && canShowPreview;
+  const activeOrDegraded = !detached && !viewingHistory && (working || lastLive || hasReplyPreview || waitingOnUser || stateUnknown || Boolean(live.partial) || Boolean(live.replacing));
   if (working && !emptyVerifyRef.current.wasWorking) {
     emptyVerifyRef.current.attempts.clear();
   }
   emptyVerifyRef.current.wasWorking = working;
   if (activeOrDegraded) {
-    if (!emptyVerifyRef.current.wasActiveOrDegraded) emptyVerifyRef.current.episode += 1;
+    if (!emptyVerifyRef.current.wasActiveOrDegraded) {
+      emptyVerifyRef.current.episode += 1;
+      emptyVerifyRef.current.episodeWorked = working;
+    } else if (working) {
+      emptyVerifyRef.current.episodeWorked = true;
+    }
     if (pageEpoch > emptyVerifyRef.current.activeAtEpoch) emptyVerifyRef.current.activeAtEpoch = pageEpoch;
   } else if (emptyVerifyRef.current.wasActiveOrDegraded && !live.firstRead && pageEpoch === 0) {
     // Transitioned out of active/pending before the initial readPage settled; verify once it lands.
@@ -2370,7 +2381,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }
   emptyVerifyRef.current.wasActiveOrDegraded = activeOrDegraded;
   const rawLast = rawTimeline.at(-1);
-  const emptyCandidateKey = !detached && !viewingHistory && !working && !lastLive && !waitingOnUser && !stateUnknown && !stale &&
+  const emptyCandidateKey = !detached && !viewingHistory && !working && !lastLive && !hasReplyPreview && !waitingOnUser && !stateUnknown && !stale &&
     !reCtl?.items && rawLast?.kind === "segment" && rawLast.seg.emptyResponse && rawLast.seg.user
     ? `${rawLast.id}|${rawLast.seg.user.id}`
     : undefined;
@@ -2388,12 +2399,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     emptyConfirmed.epoch === pageEpoch,
   );
   const emptyAttempts = emptyCandidateKey ? (emptyVerifyRef.current.attempts.get(emptyCandidateKey) ?? 0) : 0;
-  const confirmingEmpty = Boolean(
+  const needsConfirmRead = Boolean(
     emptyCandidateKey &&
     needsPageConfirm &&
     !alreadyConfirmed &&
     (emptyAttempts < 2 || emptyVerifyRef.current.inFlightKey === emptyCandidateKey),
   );
+  const needsEmptyGrace = Boolean(
+    emptyCandidateKey &&
+    emptyVerifyRef.current.episodeWorked &&
+    Boolean(live.refresh) &&
+    !(emptyGraceDone && emptyGraceDone.chat === chatScope && emptyGraceDone.key === emptyCandidateKey && emptyGraceDone.episode === verifyEpisode),
+  );
+  const confirmingEmpty = needsConfirmRead || needsEmptyGrace;
   const lines = useMemo(
     () => (confirmingEmpty ? withoutTrailingEmptyResponse(rawTimeline) : rawTimeline),
     [confirmingEmpty, rawTimeline],
@@ -2403,7 +2421,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const latestPageEpochRef = useRef(pageEpoch);
   latestPageEpochRef.current = pageEpoch;
   useEffect(() => {
-    if (!confirmingEmpty || !emptyCandidateKey) return;
+    if (!needsConfirmRead || !emptyCandidateKey) return;
     const verify = emptyVerifyRef.current;
     if (verify.inFlightKey === emptyCandidateKey) return;
     const used = verify.attempts.get(emptyCandidateKey) ?? 0;
@@ -2423,7 +2441,18 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       cancelled = true;
       if (verify.inFlightKey === targetKey) verify.inFlightKey = undefined;
     };
-  }, [confirmingEmpty, emptyCandidateKey, chatScope, verifyEpisode, pageEpoch]);
+  }, [needsConfirmRead, emptyCandidateKey, chatScope, verifyEpisode, pageEpoch]);
+  useEffect(() => {
+    if (!needsEmptyGrace || !emptyCandidateKey) return;
+    const targetChat = chatScope;
+    const targetKey = emptyCandidateKey;
+    const targetEpisode = verifyEpisode;
+    const timer = window.setTimeout(() => {
+      if (emptyVerifyRef.current.chat !== targetChat) return;
+      setEmptyGraceDone({ chat: targetChat, key: targetKey, episode: targetEpisode });
+    }, EMPTY_TURN_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [needsEmptyGrace, emptyCandidateKey, chatScope, verifyEpisode]);
   // a DayLine over the first line of each new calendar day (#8160); day-only keys keep them stable as pages and
   // midnight arrivals land. Days the earlier stretches already open with a divider are not repeated here.
   const dayTaken = useMemo(() => new Set(earlier.stretchDays), [earlier.stretchDays]);

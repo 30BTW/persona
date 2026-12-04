@@ -4,6 +4,7 @@ import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setPairedToken } from "../../lib/api";
+import { clearConversationDeletions, rememberConversationDeleted } from "../../lib/conversation-deleted";
 import { applyAssistantDictationConfig } from "../../lib/dictation-config";
 import { loadPages } from "../../lib/lazy-page";
 import { addQuote, getQuotes, parseQuotes, sendDraft, setQuotes, splitQuotes, storedQuotes } from "../../lib/drafts";
@@ -74,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   setPairedToken("");
+  clearConversationDeletions();
   host.remove();
 });
 
@@ -514,25 +516,61 @@ describe("Composer image object URLs", () => {
     expect(trayImages()).toBe(1);
   });
 
-  it("are freed for a picked file whose read finishes after the switch", async () => {
+  it("are kept under their original conversation when a picked read finishes after switching chats", async () => {
     render("a");
     await pickFile(new File(["png"], "b.png", { type: "image/png" }));
     await until(() => expect(reads).toHaveLength(1));
     render("b");
     await settle(0);
     expect(create).toHaveBeenCalledTimes(1);
-    expect(revoke).toHaveBeenCalledWith("blob:test/1");
+    expect(revoke).not.toHaveBeenCalled();
     expect(trayImages()).toBe(0);
+    render("a");
+    expect(trayImages()).toBe(1);
+    expect(host.querySelector("img")?.getAttribute("src")).toBe("blob:test/1");
   });
 
-  it("are freed for a picked file whose read finishes after the box unmounted", async () => {
+  it("are kept under their original conversation when a picked read finishes after unmount", async () => {
     render("a");
     await pickFile(new File(["png"], "b.png", { type: "image/png" }));
     await until(() => expect(reads).toHaveLength(1));
     act(() => root.unmount());
     await settle(0);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(revoke).not.toHaveBeenCalled();
+    root = createRoot(host);
+    render("a");
+    expect(trayImages()).toBe(1);
+    expect(host.querySelector("img")?.getAttribute("src")).toBe("blob:test/1");
+  });
+
+  it("are freed for an in-flight picked read when the conversation is deleted before it settles", async () => {
+    render("m1/s1");
+    await pickFile(new File(["png"], "b.png", { type: "image/png" }));
+    await until(() => expect(reads).toHaveLength(1));
+    act(() => root.unmount());
+    rememberConversationDeleted("m1", "s1");
+    await settle(0);
+    expect(create).toHaveBeenCalledTimes(1);
     expect(revoke).toHaveBeenCalledWith("blob:test/1");
     root = createRoot(host);
+    render("m1/s1");
+    expect(trayImages()).toBe(0);
+  });
+
+  it("are freed for an in-flight picked read when credentials change before it settles", async () => {
+    setPairedToken("tok-a");
+    render("a");
+    await pickFile(new File(["png"], "b.png", { type: "image/png" }));
+    await until(() => expect(reads).toHaveLength(1));
+    act(() => root.unmount());
+    setPairedToken("tok-b");
+    await settle(0);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledWith("blob:test/1");
+    root = createRoot(host);
+    render("a");
+    expect(trayImages()).toBe(0);
   });
 });
 

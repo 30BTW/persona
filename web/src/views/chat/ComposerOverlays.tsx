@@ -126,6 +126,7 @@ export async function addPickedFiles(picked: File[], target: ImageTarget, {
       spill[room].push(file);
     }
   }
+  if (!current()) return;
   spillImageFiles(target, spill.count, "count");
   spillImageFiles(target, spill.bytes, "bytes");
   if (machineId && others.length) {

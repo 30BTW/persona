@@ -344,7 +344,7 @@ export const Composer = memo(function Composer({
 
   const quote = quotes.length > 0;
   // pictures being read for this box, counted against a message's pictures before they land (their size unknown yet)
-  const reading = useRef(0);
+  const reading = useMemo(() => ({ current: 0 }), [draftKey]);
   const commentReads = useMemo(() => new Set<object>(), [draftKey]);
   const limits = () => imageLimitsFor(agent);
   // whether a picture of `size` base64 characters fits beside those in the box and those being read (#12973)
@@ -357,8 +357,9 @@ export const Composer = memo(function Composer({
     void loadComposerOverlays().then((m) => m.showImageRoomError(why, limits()));
   const imageTarget = { draftKey, machineId, uploadDest, limits };
   const appendImage = (a: Attachment) => {
-    preloadComposerOverlay();
     setComposerImages(draftKey, [...getComposerImages(draftKey), a]);
+    if (!mounted.current || keyNow.current !== draftKey) return;
+    preloadComposerOverlay();
     setImagePreview((cur) => (cur && !cur.closing ? { ...cur, id: a.id } : cur));
   };
   const closeImagePreview = () => {
@@ -772,7 +773,7 @@ export const Composer = memo(function Composer({
     const files = Array.from(picked);
     const { addPickedFiles } = await loadComposerOverlays();
     await addPickedFiles(files, imageTarget, {
-      current: () => mounted.current && keyNow.current === draftKey && canWriteDraft(),
+      current: canWriteDraft,
       reading, roomForImage, attach: appendImage,
     });
   };

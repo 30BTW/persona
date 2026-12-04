@@ -660,12 +660,39 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
 
     // The live text against the newest items, after they changed (`batch`) or a delta came: the assistant's ends at
     // its reply's item; an agent's shows what of its message the latest one does not hold (lib/live-text.ts).
+    const isTurnWork = (i: Item) =>
+      i.role === "assistant" || i.kind === "tool_use" || i.kind === "tool_result" || i.kind === "thinking" || i.kind === "fold";
+    const isAssistantAnswer = (i: Item) =>
+      i.role === "assistant" && i.kind === "text" && Boolean(i.text?.trim());
     const endLive = () => {
       clearTimeout(handoffTimer);
       handoffTimer = undefined;
+      liveInput = undefined;
+      liveInputClientMsgId = undefined;
+      livePriorAnswerId = undefined;
       liveRaw.current = liveShown.current = "";
       deltas.current.flush("");
       setStreamEndedThrough(undefined);
+    };
+    // Preserve an active or ended live preview across a history rotation (such as tail graduation)
+    // when the replacement page still ends on the same unanswered turn.
+    const reconcileLiveOnReplace = (nextItems: Item[], pageToSeq: number, cleared: boolean) => {
+      if (cleared || !liveRaw.current || !nextItems.length || pendingDelta) return endLive();
+      const lastInputIdx = nextItems.findLastIndex((i) => !i.queued && isUserInput(i));
+      if (lastInputIdx < 0) return endLive();
+      const lastInput = nextItems[lastInputIdx];
+      const inputMessage = lastInput.id.split("#")[0];
+      const tail = nextItems.slice(lastInputIdx + 1);
+      const matchesInput = liveInput === undefined
+        ? (handoffTimer === undefined || tail.some(isTurnWork))
+        : (inputMessage === liveInput || (liveInputClientMsgId !== undefined && lastInput.client_msg_id === liveInputClientMsgId));
+      const answered = assistant ? tail.some(isAssistantAnswer) : !unlandedLive(liveRaw.current, nextItems);
+      if (!matchesInput || answered) return endLive();
+      liveInput = inputMessage;
+      liveInputClientMsgId = lastInput.client_msg_id;
+      livePriorAnswerId = undefined;
+      liveThrough = Math.max(pageToSeq, nextItems.at(-1)?.seq ?? lastInput.seq);
+      if (handoffTimer !== undefined) setStreamEndedThrough(liveThrough);
     };
     const showLive = (batch?: Item[]) => {
       // A preview without an input can claim a late echo. Once bound, the next input supersedes it,
@@ -673,13 +700,16 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       const input = liveRaw.current && batch?.findLast((i) => i.seq > liveThrough && !i.queued && isUserInput(i));
       if (input) {
         const message = input.id.split("#")[0];
-        if (message !== liveInput && (liveInput !== undefined || handoffTimer !== undefined)) return endLive();
+        const sameBatchWork = liveInput === undefined && Boolean(batch?.some((i) => i.seq >= input.seq && i.id !== input.id && isTurnWork(i)));
+        if (message !== liveInput && (liveInput !== undefined || (handoffTimer !== undefined && !sameBatchWork))) return endLive();
         liveInput = message;
+        liveInputClientMsgId = input.client_msg_id;
+        livePriorAnswerId = undefined;
         liveThrough = input.seq;
         if (handoffTimer !== undefined) setStreamEndedThrough(liveThrough);
       }
       if (assistant) {
-        if (batch?.some((i) => i.role === "assistant" && i.kind === "text" && i.seq >= liveThrough)) endLive();
+        if (batch?.some((i) => isAssistantAnswer(i) && i.seq >= liveThrough && i.id !== livePriorAnswerId)) endLive();
         return;
       }
       const want = liveRaw.current && unlandedLive(liveRaw.current, latest);
@@ -692,6 +722,8 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     };
     let liveThrough = 0;
     let liveInput: string | undefined;
+    let liveInputClientMsgId: string | undefined;
+    let livePriorAnswerId: string | undefined;
     const onDelta = (text: string) => {
       if (dead) return;
       if (replacing.current) {
@@ -715,8 +747,10 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       if (!liveRaw.current || handoffTimer !== undefined) {
         liveThrough = Math.max(covered.current, latest.at(-1)?.seq ?? 0);
         const boundary = latest.findLast((item) => !item.queued &&
-          (isUserInput(item) || (item.role === "assistant" && item.kind === "text")));
+          (isUserInput(item) || isAssistantAnswer(item)));
         liveInput = boundary && isUserInput(boundary) ? boundary.id.split("#")[0] : undefined;
+        liveInputClientMsgId = boundary && isUserInput(boundary) ? boundary.client_msg_id : undefined;
+        livePriorAnswerId = boundary && !isUserInput(boundary) ? boundary.id : undefined;
       }
       clearTimeout(handoffTimer);
       handoffTimer = undefined;
@@ -1290,7 +1324,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
           else if (!omitCommittedFallback) committedWatermark.current = reconciled.incomingCommitted;
           else if (rotated) committedWatermark.current = undefined;
           setReconcileEpoch((n) => n + 1);
-          endLive();
+          reconcileLiveOnReplace(latest, pageTo, false);
           setReplacing(false);
           partialPage = false;
           setPartial(false);
@@ -1322,6 +1356,8 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
           if (hadDelta) {
             onDelta(hadDelta);
             if (hadEnd) onDelta("");
+          } else if (hadEnd && liveRaw.current) {
+            onDelta("");
           }
           return;
         }
@@ -1345,7 +1381,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       history.current = nextHistory;
       if (incomingCommitted !== undefined) committedWatermark.current = incomingCommitted;
       else if ((replace || rotated) && !isFallback && (fromWs || p.history?.includes(":projected:"))) committedWatermark.current = undefined;
-      if (replacing.current || changed || clearChanged) endLive();
+      if (replacing.current || changed || clearChanged) reconcileLiveOnReplace(latest, pageTo, clearChanged);
       setReplacing(false);
       partialPage = isFallback;
       setPartial(isFallback);
@@ -1393,6 +1429,8 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       if (hadDelta) {
         onDelta(hadDelta);
         if (hadEnd) onDelta("");
+      } else if (hadEnd && liveRaw.current) {
+        onDelta("");
       }
     }
 

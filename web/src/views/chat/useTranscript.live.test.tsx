@@ -231,6 +231,110 @@ describe("the assistant's live text", () => {
     expect(tr.streaming).toBe("");
     expect(tr.streamEndedThrough).toBeUndefined();
   });
+
+  it("preserves an ended assistant preview across a history-rotating refresh until the persisted reply lands", async () => {
+    apiOverride = () => Promise.resolve({ items: [prompt, ...call(6)], to_seq: 7, has_more: false, history: "h1" } as ItemsPage);
+    act(() => root.unmount());
+    await mount();
+
+    await delta("Checks complete.");
+    await delta("");
+    expect(tr.streaming).toBe("Checks complete.");
+    expect(tr.streamEnded).toBe(true);
+
+    // History rotates on turn end before the final assistant text is persisted.
+    apiOverride = () => Promise.resolve({ items: [prompt, ...call(6)], to_seq: 7, has_more: false, history: "h2" } as ItemsPage);
+    await act(() => tr.refresh!());
+    expect(tr.streaming).toBe("Checks complete.");
+    expect(tr.streamEnded).toBe(true);
+    expect(tr.streamEndedThrough).toBe(7);
+
+    // Final persisted answer lands under the rotated history and takes over cleanly.
+    act(() => listener!.items!({ items: [said(8, "Checks complete.")], from_seq: 7, to_seq: 8, history: "h2" } as ItemsEvent));
+    expect(tr.streaming).toBe("");
+    expect(tr.streamEnded).toBe(false);
+    expect(tr.items.at(-1)?.text).toBe("Checks complete.");
+  });
+
+  it("drops a live preview across history rotation when the replacement page already has the answer or switches turns", async () => {
+    apiOverride = () => Promise.resolve({ items: [prompt, ...call(6)], to_seq: 7, has_more: false, history: "h1" } as ItemsPage);
+    act(() => root.unmount());
+    await mount();
+
+    await delta("First draft.");
+    await delta("");
+    apiOverride = () => Promise.resolve({ items: [prompt, ...call(6), said(8, "Persisted answer.")], to_seq: 8, has_more: false, history: "h2" } as ItemsPage);
+    await act(() => tr.refresh!());
+    expect(tr.streaming).toBe("");
+    expect(tr.streamEnded).toBe(false);
+
+    // A rewind to a different user message must also drop the old preview.
+    await delta("Rewound preview.");
+    await delta("");
+    apiOverride = () => Promise.resolve({ items: [{ ...prompt, id: "u1#0", seq: 1 }], to_seq: 1, has_more: false, history: "h3" } as ItemsPage);
+    await act(() => tr.refresh!());
+    expect(tr.streaming).toBe("");
+    expect(tr.streamEnded).toBe(false);
+  });
+
+  it("preserves an active streaming preview when delta('') arrives during a history rewrite", async () => {
+    apiOverride = () => Promise.resolve({ items: [prompt, ...call(6)], to_seq: 7, has_more: false, history: "h1" } as ItemsPage);
+    act(() => root.unmount());
+    await mount();
+
+    await delta("Streaming across rewrite.");
+    let resolvePage!: (p: ItemsPage) => void;
+    apiOverride = () => new Promise<ItemsPage>((r) => { resolvePage = r; });
+
+    // Trigger rewrite via rotated history push while streaming, then end delta before replacement arrives.
+    act(() => listener!.items!({ items: [...call(6)], from_seq: 5, to_seq: 7, history: "h2" } as ItemsEvent));
+    act(() => listener!.delta!(""));
+
+    await act(async () => {
+      resolvePage({ items: [prompt, ...call(6)], to_seq: 7, has_more: false, history: "h2" } as ItemsPage);
+    });
+    expect(tr.streaming).toBe("Streaming across rewrite.");
+    expect(tr.streamEnded).toBe(true);
+  });
+
+  it("keeps an unbound ended preview when its own [user, tools] echo arrives together, but drops it on a standalone new prompt", async () => {
+    items([said(6, "Prior answer.")], 5);
+    await delta("Fast streamed reply.");
+    await delta("");
+    expect(tr.streaming).toBe("Fast streamed reply.");
+    expect(tr.streamEnded).toBe(true);
+
+    // Late echo of the same turn carrying both user prompt and tool work binds instead of dropping.
+    items([{ ...prompt, id: "u7#0", seq: 7 }, ...call(8)], 6);
+    expect(tr.streaming).toBe("Fast streamed reply.");
+    expect(tr.streamEndedThrough).toBe(7);
+
+    // Persisted final answer hands off cleanly.
+    items([said(10, "Fast streamed reply.")], 9);
+    expect(tr.streaming).toBe("");
+    expect(tr.streamEnded).toBe(false);
+
+    // Contrast: an unbound ended preview followed by a standalone new user prompt (no work) must be dropped.
+    await delta("Stale unpersisted reply.");
+    await delta("");
+    items([{ ...prompt, id: "u11#0", seq: 11 }], 10);
+    expect(tr.streaming).toBe("");
+    expect(tr.streamEnded).toBe(false);
+  });
+
+  it("ignores whitespace assistant text and re-delivered prior answers at liveThrough", async () => {
+    items([said(6, "Prior turn reply.")], 5);
+    await delta("New turn reply.");
+    // Re-delivered prior answer at seq=6 must not clear the new turn's preview.
+    items([said(6, "Prior turn reply.")], 5);
+    expect(tr.streaming).toBe("New turn reply.");
+    // Whitespace-only assistant text must not clear the preview either.
+    items([said(7, "   \n  ")], 6);
+    expect(tr.streaming).toBe("New turn reply.");
+    // Actual non-empty reply clears it cleanly.
+    items([said(8, "New turn reply.")], 7);
+    expect(tr.streaming).toBe("");
+  });
 });
 
 describe("itemCoalescer coherency across page commits, replays, reads, rewrites, and live handoff", () => {
