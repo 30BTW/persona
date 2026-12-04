@@ -47,6 +47,9 @@ type Check struct {
 	// SocketHandover says this image also adopts node.sock's and runtime.sock's listeners from such an exec
 	// (PERSONA_NODE_HANDOVER_SOCKETS, node/sockkeep.go). An image without it is never handed them: it binds both anew.
 	SocketHandover bool `json:"socket_handover,omitempty"`
+	// PTYHandover says this image lists herdr panes in its handover snapshots and takes them over from one
+	// (node/sessionhost_herdr.go). A hot exit to an image without it writes no pane: that image has no host for one.
+	PTYHandover bool `json:"pty_handover,omitempty"`
 	// AdoptionMarker says startup understands a confirmation record for an executable installed externally.
 	AdoptionMarker bool `json:"adoption_marker,omitempty"`
 }

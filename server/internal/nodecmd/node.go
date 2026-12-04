@@ -385,6 +385,8 @@ func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string) 
 		abortKeepCurrent(err)
 		return nil, false, false, nil
 	}
+	// The exit's snapshot lists herdr panes only for a replacement that takes them over (node/sessionhost_herdr.go).
+	node.SetHandoverTargetPTY(check != nil && check.PTYHandover)
 	p.logger.Printf("restart asked for (%s): draining idle work while attach remains available", reason)
 	prepareFn := p.prepare
 	if prepareFn == nil {

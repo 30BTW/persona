@@ -348,6 +348,13 @@ Audience: maintainers of the node's handover (`server/internal/node/runner_hando
 - **Entries.** The stdio host reports each session from the runner's own files: its metadata (host and child identity,
   runtime) and, once the child exited, its `<id>.ended` evidence. The node adds the cursor it let go at (output
   sequence, last input sequence) and the runtime's state (`adapter_blob`; for Claude its handover record).
+- **Terminal Agents.** The herdr panes with a detected agent are entries of the pty host
+  (`server/internal/node/sessionhost_herdr.go`): `terminal:<agent>`, the pane's shell as the child (a herdr server that
+  restarted gave it a new one, and verification fails), the pane id and herdr session in `adapter_blob`. herdr keeps
+  the panes, so taking one over only checks it and never rebuilds or releases it. A hot exit lists panes only when the
+  replacement's `node-update-check` says `pty_handover`; a node includes the pty host in a take over only when the
+  generation lists panes, so a generation from an image without it is verified on its headless sessions alone. A take
+  back that fails drops the panes and retries the headless sessions alone.
 - **Input sequence.** The node numbers each input of a runner-hosted conversation one above the last the runner wrote
   (`runnerInputs`), and a node that takes a session over starts from the higher of the generation's and the runner's
   own (`in_seq`), so an input replayed after a handover or a rollback never reaches the CLI twice.

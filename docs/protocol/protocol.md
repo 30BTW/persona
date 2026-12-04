@@ -5622,6 +5622,9 @@ The manager ↔ node protocol (the `node.*`, `sessions.*`, `session.*`… RPC ov
   It may also add `socket_handover: true`: such an image also takes `node.sock`'s and `runtime.sock`'s listeners through the exec, so hooks,
   MCP calls and runtimes see no gap; an image without it is handed only the listener and run lock and binds both paths itself
   ([node-update.md](../operations/node-update.md) "Socket handover").
+  It may also add `pty_handover: true`: such an image lists herdr panes in its persona.handover/v2 snapshots and verifies them
+  when it takes a snapshot over. A hot exit writes panes only for a replacement that says so, and a node takes a snapshot's
+  panes over only when the snapshot lists some, so neither side meets an entry it has no host for.
   This resident reload path retains the existing five-second reconnect grace; it is separate from slot blue-green promotion.
 - **Node update preflight failures (#10919).** The optional node-to-manager `node.update.preflight_failed` event
   carries `{id, error}` after a committed upload fails the installed executable's resident reload check. The manager
