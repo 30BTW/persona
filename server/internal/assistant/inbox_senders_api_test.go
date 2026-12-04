@@ -1242,3 +1242,132 @@ func TestInboxSelectedSenderPrePrepareReceiptAuditSettlementAndCrossThreadGuard(
 		t.Fatalf("failed pre-transport audit left zombie claim %q", auditClaim)
 	}
 }
+
+func TestInboxSendersHintAndNumericMentionParity(t *testing.T) {
+	h, _, _, _ := outboundTestHub(t)
+	larkPlug, larkCLI, connState := makeLarkDualConnectors(t)
+	h.in.conns = []connector.Connector{larkPlug, larkCLI}
+	mux := h.routes()
+	now := time.Now().UTC()
+
+	h.inbox.mu.Lock()
+	h.inbox.items["lark:num_plug"] = &InboxItem{
+		ID: "lark:num_plug", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
+		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
+		Suggestion: &InboxSuggestion{
+			Version: 1, Kind: SuggestReply, Text: "请@Alice Chen今天看下，抄送@Bob",
+			Mentions: []InboxMention{
+				{ID: "7000000000000000001", Name: "Alice Chen"},
+				{ID: "ou_synthetic_bob", Name: "Bob"},
+			},
+		},
+	}
+	h.inbox.items["lark:num_cli"] = &InboxItem{
+		ID: "lark:num_cli", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
+		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
+		Suggestion: &InboxSuggestion{
+			Version: 1, Kind: SuggestReply, Text: "请@Alice Chen今天看下，抄送@Bob",
+			Mentions: []InboxMention{
+				{ID: "7000000000000000001", Name: "Alice Chen"},
+				{ID: "ou_synthetic_bob", Name: "Bob"},
+			},
+		},
+	}
+	h.inbox.items["lark:boundary_hint"] = &InboxItem{
+		ID: "lark:boundary_hint", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
+		Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
+		Suggestion: &InboxSuggestion{
+			Version: 1, Kind: SuggestReply, Text: "Hi @Alice, cc@Bob and https://u@Carol/p",
+			Mentions: []InboxMention{
+				{ID: "ou_synthetic_alice", Name: "Alice"},
+				{ID: "ou_synthetic_bob", Name: "Bob"},
+				{ID: "ou_synthetic_carol", Name: "Carol"},
+				{ID: "ou_synthetic_absent", Name: "AbsentPerson"},
+			},
+		},
+	}
+	h.inbox.mu.Unlock()
+
+	// Disable larkcli bot so we verify hints attach ONLY to enabled larkcli options (user), never disabled bot or lark plugin.
+	connState.mu.Lock()
+	connState.botDisabled = true
+	connState.mu.Unlock()
+
+	code, out := inboxCall(t, mux, "GET", "/api/v1/inbox/lark:num_plug/senders?version=1", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET senders = %d %v", code, out)
+	}
+	opts, _ := out["options"].([]any)
+	sawCLIUser, sawCLIBot, sawPlug := false, false, false
+	for _, raw := range opts {
+		m, _ := raw.(map[string]any)
+		key, _ := m["key"].(string)
+		hint, _ := m["hint"].(string)
+		disabled, _ := m["disabled"].(bool)
+		switch key {
+		case "larkcli:user":
+			sawCLIUser = true
+			if !strings.Contains(hint, "@Alice Chen") || strings.Contains(hint, "@Bob") {
+				t.Fatalf("larkcli:user hint = %q, want plain-text hint for @Alice Chen only", hint)
+			}
+		case "larkcli:bot":
+			sawCLIBot = true
+			if !disabled || hint != "" {
+				t.Fatalf("disabled larkcli:bot leaked hint: %v", m)
+			}
+		case "lark:acct:2:user":
+			sawPlug = true
+			if hint != "" {
+				t.Fatalf("lark plugin option should have no larkcli degradation hint, got %q", hint)
+			}
+		}
+	}
+	if !sawCLIUser || !sawCLIBot || !sawPlug {
+		t.Fatalf("missing expected sender options: cliUser=%v cliBot=%v plug=%v", sawCLIUser, sawCLIBot, sawPlug)
+	}
+
+	// Confirm via lark connector -> numeric Ref passes through intact with XML-free text.
+	if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:num_plug/suggestion", `{"version":1,"action":"confirm","selected_sender":"lark:acct:2:user"}`); code != http.StatusOK {
+		t.Fatalf("confirm plug = %d %v", code, out)
+	}
+	plugSent := larkPlug.sentList()[0]
+	if plugSent.Text != "请@Alice Chen今天看下，抄送@Bob" {
+		t.Fatalf("plug text = %q", plugSent.Text)
+	}
+	if len(plugSent.Mentions) != 2 || plugSent.Mentions[0].Ref != "7000000000000000001" || plugSent.Mentions[1].Ref != "ou_synthetic_bob" {
+		t.Fatalf("plug mentions = %+v, want numeric Alice Chen + ou Bob", plugSent.Mentions)
+	}
+
+	// Confirm via larkcli -> numeric Ref degrades honestly to plain text (zero numeric <at> XML), ou_ binds as <at>.
+	if code, out := inboxCall(t, mux, "POST", "/api/v1/inbox/lark:num_cli/suggestion", `{"version":1,"action":"confirm","selected_sender":"larkcli:user"}`); code != http.StatusOK {
+		t.Fatalf("confirm cli = %d %v", code, out)
+	}
+	cliSent := larkCLI.sentList()[0]
+	wantCLI := `请@Alice Chen今天看下，抄送<at user_id="ou_synthetic_bob">Bob</at>`
+	if cliSent.Text != wantCLI || strings.Contains(cliSent.Text, "7000000000000000001") {
+		t.Fatalf("cli text = %q, want %q", cliSent.Text, wantCLI)
+	}
+	if len(cliSent.Mentions) != 1 || cliSent.Mentions[0].Ref != "ou_synthetic_bob" {
+		t.Fatalf("cli mentions = %+v, want only ou_synthetic_bob", cliSent.Mentions)
+	}
+
+	// Legacy/unmatched boundary mentions in stored suggestion surface mentions_boundary_plain_text hint on enabled options.
+	code, out = inboxCall(t, mux, "GET", "/api/v1/inbox/lark:boundary_hint/senders?version=1", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET boundary_hint senders = %d %v", code, out)
+	}
+	for _, raw := range out["options"].([]any) {
+		m, _ := raw.(map[string]any)
+		hint, _ := m["hint"].(string)
+		disabled, _ := m["disabled"].(bool)
+		if disabled {
+			if hint != "" {
+				t.Fatalf("disabled option leaked boundary hint: %v", m)
+			}
+			continue
+		}
+		if !strings.Contains(hint, "@Bob") || !strings.Contains(hint, "@Carol") || strings.Contains(hint, "@Alice") || strings.Contains(hint, "@AbsentPerson") {
+			t.Fatalf("enabled option %v boundary hint = %q, want @Bob and @Carol only (never @Alice or absent @AbsentPerson)", m["key"], hint)
+		}
+	}
+}

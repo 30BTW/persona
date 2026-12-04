@@ -7,6 +7,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,8 +18,12 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/cliport"
+	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -1181,5 +1188,490 @@ func TestMessageSendForwardsPhase2DispatchTarget(t *testing.T) {
 	}
 	if ledgerTarget["chat"] != "oc_example_canonical_group" {
 		t.Fatalf("ledger target.chat = %q, want oc_example_canonical_group", ledgerTarget["chat"])
+	}
+}
+
+func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
+	newDualHub := func(t *testing.T, cliDisabled bool) (*inboxHub, *stubSenderConnector, *stubSenderConnector) {
+		t.Helper()
+		h, _, _, _ := outboundTestHub(t)
+		h.f.hello.Locale = string(i18n.En)
+		larkPlug := &stubSenderConnector{
+			id: "lark", name: "Feishu Connector",
+			prepareFn: func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
+				return connector.OutboundPrepareResult{
+					Supported:       true,
+					CanonicalTarget: "oc_synthetic_group",
+					Options: []connector.OutboundOption{{
+						OptionKey:      "acct:1:user",
+						Label:          "Me (Alice)",
+						Identity:       connector.OutboundIdentityUser,
+						ChatScope:      connector.OutboundChatScopeGroup,
+						Detail:         "Synthetic Release Group",
+						ResolvedTarget: "700123456",
+					}},
+				}, nil
+			},
+			sendFn: func(_ context.Context, _ connector.OutboundSend) (connector.OutboundSendResult, error) {
+				return connector.OutboundSendResult{Outcome: connector.OutboundOutcomeSent, MessageRef: "700999001"}, nil
+			},
+		}
+		larkCLI := &stubSenderConnector{
+			id: "larkcli", name: "Lark CLI",
+			prepareFn: func(_ context.Context, _ connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
+				opt := connector.OutboundOption{
+					OptionKey:      "bot",
+					Label:          "Bot (lark-cli)",
+					Identity:       connector.OutboundIdentityBot,
+					ChatScope:      connector.OutboundChatScopeGroup,
+					Detail:         "Synthetic Release Group",
+					ResolvedTarget: "oc_synthetic_group",
+					Disabled:       cliDisabled,
+				}
+				if cliDisabled {
+					opt.UnavailableReason = "Bot not in chat"
+				}
+				return connector.OutboundPrepareResult{
+					Supported: true,
+					Options:   []connector.OutboundOption{opt},
+				}, nil
+			},
+			sendFn: func(_ context.Context, _ connector.OutboundSend) (connector.OutboundSendResult, error) {
+				return connector.OutboundSendResult{Outcome: connector.OutboundOutcomeSent, MessageRef: "om_synthetic_1"}, nil
+			},
+		}
+		h.in.conns = []connector.Connector{larkPlug, larkCLI}
+		return h, larkPlug, larkCLI
+	}
+
+	rawArgs := func(key string) json.RawMessage {
+		b, _ := json.Marshal(map[string]any{
+			"channel": "lark",
+			"target":  "oc_synthetic_group",
+			"text":    "@Alice Chen @Bob please check",
+			"mentions": []map[string]string{
+				{"user_id": "7000000000000000001", "name": "Alice Chen"},
+				{"user_id": "ou_synthetic_bob", "name": "Bob"},
+			},
+			"idempotency_key": key,
+		})
+		return b
+	}
+
+	t.Run("lark connector receives numeric Ref directly while larkcli option surfaces plain-text hint", func(t *testing.T) {
+		h, larkPlug, larkCLI := newDualHub(t, false)
+		done := make(chan error, 1)
+		go func() {
+			_, err := h.runTool(context.Background(), "server", "s1", "message_send", rawArgs("dual-num-lark-1"))
+			done <- err
+		}()
+		card, ok := awaitCard(h.Service)
+		if !ok {
+			t.Fatal("missing card")
+		}
+		var cliOpt, plugOpt *proto.SenderOption
+		for i := range card.SenderOptions {
+			switch card.SenderOptions[i].Connector {
+			case "larkcli":
+				cliOpt = &card.SenderOptions[i]
+			case "lark":
+				plugOpt = &card.SenderOptions[i]
+			}
+		}
+		if cliOpt == nil || plugOpt == nil {
+			t.Fatalf("missing sender options: %+v", card.SenderOptions)
+		}
+		if !strings.Contains(cliOpt.Hint, "@Alice Chen") || strings.Contains(cliOpt.Hint, "@Bob") {
+			t.Fatalf("larkcli option hint = %q, want plain-text hint for @Alice Chen only", cliOpt.Hint)
+		}
+		if plugOpt.Hint != "" {
+			t.Fatalf("lark connector option should have empty hint, got %q", plugOpt.Hint)
+		}
+
+		// Owner edits into CJK prose and picks lark connector -> numeric Ref passes straight through, XML-free text.
+		yes := true
+		if err := h.resolve(card.ID, proto.Resolution{
+			Allow:          &yes,
+			SelectedSender: "lark:acct:1:user",
+			EditedText:     "请@Alice Chen今天看下，抄送 @Bob",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if len(larkCLI.sentList()) != 0 || len(larkPlug.sentList()) != 1 {
+			t.Fatalf("sent counts: plug=%d cli=%d", len(larkPlug.sentList()), len(larkCLI.sentList()))
+		}
+		sent := larkPlug.sentList()[0]
+		if sent.Text != "请@Alice Chen今天看下，抄送 @Bob" {
+			t.Fatalf("lark text = %q", sent.Text)
+		}
+		if len(sent.Mentions) != 2 || sent.Mentions[0].Ref != "7000000000000000001" || sent.Mentions[1].Ref != "ou_synthetic_bob" {
+			t.Fatalf("lark mentions = %+v, want numeric Alice Chen + ou Bob", sent.Mentions)
+		}
+	})
+
+	t.Run("choosing larkcli degrades numeric Ref to plain text with zero numeric <at> XML and survives durable replay", func(t *testing.T) {
+		prevWait := approvalInitialWait
+		approvalInitialWait = 15 * time.Millisecond
+		t.Cleanup(func() { approvalInitialWait = prevWait })
+
+		h, larkPlug, larkCLI := newDualHub(t, false)
+		done := make(chan struct {
+			out string
+			err error
+		}, 1)
+		go func() {
+			out, err := h.runTool(context.Background(), "server", "s1", "message_send", rawArgs("dual-num-cli-replay"))
+			done <- struct {
+				out string
+				err error
+			}{out, err}
+		}()
+		card, ok := awaitCard(h.Service)
+		if !ok {
+			t.Fatal("missing card")
+		}
+		// Let tool call detach so resolution runs through executeDurableMessageSend (durable replay path).
+		res := <-done
+		if res.err != nil || res.out != approvalops.WaitingText {
+			t.Fatalf("expected detached waiting, got out=%q err=%v", res.out, res.err)
+		}
+		h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusIdle})
+
+		yes := true
+		if err := h.resolve(card.ID, proto.Resolution{
+			Allow:          &yes,
+			SelectedSender: "larkcli:bot",
+			EditedText:     "请@Alice Chen今天看下，抄送 @Bob",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = waitFakeApprovalResult(t, h.f, card.ID)
+		if len(larkPlug.sentList()) != 0 || len(larkCLI.sentList()) != 1 {
+			t.Fatalf("sent counts: plug=%d cli=%d", len(larkPlug.sentList()), len(larkCLI.sentList()))
+		}
+		sent := larkCLI.sentList()[0]
+		want := `请@Alice Chen今天看下，抄送 <at user_id="ou_synthetic_bob">Bob</at>`
+		if sent.Text != want {
+			t.Fatalf("larkcli durable replay text = %q, want %q", sent.Text, want)
+		}
+		if strings.Contains(sent.Text, "7000000000000000001") {
+			t.Fatalf("larkcli emitted illegal numeric <at> XML: %q", sent.Text)
+		}
+		if len(sent.Mentions) != 1 || sent.Mentions[0].Ref != "ou_synthetic_bob" {
+			t.Fatalf("larkcli durable replay mentions = %+v, want only ou_synthetic_bob", sent.Mentions)
+		}
+	})
+
+	t.Run("disabled larkcli option never leaks degradation hint and composite preview separates bound vs plain-text", func(t *testing.T) {
+		h, _, _ := newDualHub(t, true)
+		done := make(chan error, 1)
+		go func() {
+			_, err := h.runTool(context.Background(), "server", "s1", "message_send", rawArgs("dual-num-disabled-cli"))
+			done <- err
+		}()
+		card, ok := awaitCard(h.Service)
+		if !ok {
+			t.Fatal("missing card")
+		}
+		for _, opt := range card.SenderOptions {
+			if opt.Connector == "larkcli" && (!opt.Disabled || opt.Hint != "") {
+				t.Fatalf("disabled larkcli option leaked hint: %+v", opt)
+			}
+		}
+		no := false
+		_ = h.resolve(card.ID, proto.Resolution{Allow: &no, Reason: "test cleanup"})
+		<-done
+
+		validated, err := validateCompositeBotMessage(&compositeBotMessage{
+			Channel:  "larkcli",
+			Identity: "bot",
+			Target:   "oc_synthetic_group",
+			Text:     `<at user_id="7000000000000000001">Alice Chen</at> <at user_id="ou_synthetic_bob">Bob</at> please check`,
+		})
+		if err != nil {
+			t.Fatalf("validateCompositeBotMessage: %v", err)
+		}
+		if strings.Contains(validated.Text, "7000000000000000001") {
+			t.Fatalf("validated composite text emitted illegal numeric <at> XML: %q", validated.Text)
+		}
+		if len(validated.PlainTextMentions) != 1 || validated.PlainTextMentions[0] != "@Alice Chen" {
+			t.Fatalf("validated PlainTextMentions = %v, want [@Alice Chen]", validated.PlainTextMentions)
+		}
+		cloned := cloneCompositeBotMessages([]*compositeBotMessage{validated})
+		validated.PlainTextMentions[0] = "@Mutated"
+		preview := formatCompositeFollowUpPreview(i18n.En, 0, "Confirm", cloned[0], "Synthetic Release Group (oc_synthetic_group)", false)
+		if !strings.Contains(preview, "Mentions: @Bob") || !strings.Contains(preview, "Plain-text @ (no real mention): @Alice Chen") {
+			t.Fatalf("composite preview after validateCompositeBotMessage = %q, want both bound @Bob and plain-text @Alice Chen", preview)
+		}
+	})
+
+	t.Run("true restart recovery via executeDurableMessageSend preserves lark numeric Ref and larkcli plain-text degradation", func(t *testing.T) {
+		for _, tc := range []struct {
+			name           string
+			selectedSender proto.SenderKey
+			wantText       string
+			wantRefs       []string
+		}{
+			{
+				name:           "lark connector replay",
+				selectedSender: "lark:acct:1:user",
+				wantText:       "请@Alice Chen今天看下，抄送 @Bob",
+				wantRefs:       []string{"7000000000000000001", "ou_synthetic_bob"},
+			},
+			{
+				name:           "larkcli connector replay",
+				selectedSender: "larkcli:bot",
+				wantText:       `请@Alice Chen今天看下，抄送 <at user_id="ou_synthetic_bob">Bob</at>`,
+				wantRefs:       []string{"ou_synthetic_bob"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				h, larkPlug, larkCLI := newDualHub(t, false)
+				in := messageSendInput{
+					Channel: "lark",
+					Target:  "oc_synthetic_group",
+					Text:    "@Alice Chen @Bob please check",
+					Key:     "durable-restart-" + string(tc.selectedSender),
+					Mentions: []outboundMention{
+						{UserID: "7000000000000000001", Name: "Alice Chen"},
+						{UserID: "ou_synthetic_bob", Name: "Bob"},
+					},
+				}
+				meta := messageSendDurableMeta{
+					SendID:   "send-" + string(tc.selectedSender),
+					Scenario: "assistant_message",
+					Identity: "bot",
+					PrepOptions: []assistantwire.InboxOutboundOption{
+						{
+							Key:            "lark:acct:1:user",
+							Connector:      "lark",
+							OptionKey:      "acct:1:user",
+							Label:          "Me (Alice)",
+							Identity:       connectorwire.OutboundIdentityUser,
+							ChatScope:      connectorwire.OutboundChatScopeGroup,
+							DispatchTarget: "oc_synthetic_group",
+							ResolvedTarget: "700123456",
+						},
+						{
+							Key:            "larkcli:bot",
+							Connector:      "larkcli",
+							OptionKey:      "bot",
+							Label:          "Bot (lark-cli)",
+							Identity:       connectorwire.OutboundIdentityBot,
+							ChatScope:      connectorwire.OutboundChatScopeGroup,
+							DispatchTarget: "oc_synthetic_group",
+							ResolvedTarget: "oc_synthetic_group",
+						},
+					},
+				}
+				now := time.Now().UTC()
+				ix := proto.Interaction{
+					ID:            "ix_restart_" + string(tc.selectedSender),
+					DecisionClass: proto.DecisionOutward,
+					CreatedAt:     now,
+					ExpiresAt:     now.Add(time.Hour),
+				}
+				durable := buildMessageSendDurable("server", "s1", in, meta, ix, "replaced", "denied", "unanswered")
+				if durable == nil {
+					t.Fatal("buildMessageSendDurable returned nil")
+				}
+				yes := true
+				if _, err := h.executeDurableMessageSend(context.Background(), *durable, proto.Resolution{
+					Allow:          &yes,
+					SelectedSender: tc.selectedSender,
+					EditedText:     "请@Alice Chen今天看下，抄送 @Bob",
+				}); err != nil {
+					t.Fatalf("executeDurableMessageSend: %v", err)
+				}
+				var sent connector.OutboundSend
+				if tc.selectedSender == "lark:acct:1:user" {
+					if len(larkPlug.sentList()) != 1 || len(larkCLI.sentList()) != 0 {
+						t.Fatalf("sent counts: plug=%d cli=%d", len(larkPlug.sentList()), len(larkCLI.sentList()))
+					}
+					sent = larkPlug.sentList()[0]
+				} else {
+					if len(larkCLI.sentList()) != 1 || len(larkPlug.sentList()) != 0 {
+						t.Fatalf("sent counts: plug=%d cli=%d", len(larkPlug.sentList()), len(larkCLI.sentList()))
+					}
+					sent = larkCLI.sentList()[0]
+					if strings.Contains(sent.Text, "7000000000000000001") {
+						t.Fatalf("larkcli emitted illegal numeric <at> XML: %q", sent.Text)
+					}
+				}
+				if sent.Text != tc.wantText {
+					t.Fatalf("replay text = %q, want %q", sent.Text, tc.wantText)
+				}
+				if len(sent.Mentions) != len(tc.wantRefs) {
+					t.Fatalf("replay mentions = %+v, want refs %v", sent.Mentions, tc.wantRefs)
+				}
+				for i, ref := range tc.wantRefs {
+					if sent.Mentions[i].Ref != ref {
+						t.Fatalf("replay mentions[%d].Ref = %q, want %q", i, sent.Mentions[i].Ref, ref)
+					}
+				}
+			})
+		}
+	})
+}
+
+type langCarrierRecorder struct {
+	*httptest.ResponseRecorder
+	lang i18n.Lang
+}
+
+func (r *langCarrierRecorder) Lang() i18n.Lang { return r.lang }
+
+func TestMessageSendAndInboxSendersRealLarkCLIConnectorHintParity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fake lark-cli script requires POSIX /bin/sh")
+	}
+	if !cliport.Available(moduleswitch.Set{}) {
+		t.Skip("lark module not registered in this build")
+	}
+	bin := filepath.Join(t.TempDir(), "fake-lark-real-hint.sh")
+	script := `#!/bin/sh
+set -eu
+if [ "${1:-}" = "--profile" ]; then
+  shift 2
+fi
+if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
+  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_synthetic_owner","userName":"Synthetic Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user"]}}}'
+  exit 0
+fi
+if [ "${1:-}" = "im" ] && [ "${2:-}" = "chats" ] && [ "${3:-}" = "get" ]; then
+  printf '%s\n' '{"ok":true,"data":{"chat_id":"oc_synthetic_group","name":"Synthetic Team","chat_mode":"group","chat_type":"group"}}'
+  exit 0
+fi
+printf '%s\n' '{}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realCLI := cliport.NewConnector(cliwire.Config{Bin: bin, Profile: "example", Timeout: 10 * time.Second})
+	larkPlug := &stubSenderConnector{
+		id: "lark", name: "Feishu Connector",
+		prepareFn: func(_ context.Context, _ connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
+			return connector.OutboundPrepareResult{
+				Supported:       true,
+				CanonicalTarget: "oc_synthetic_group",
+				Options: []connector.OutboundOption{{
+					OptionKey:      "acct:2:user",
+					Label:          "Me (Synthetic)",
+					Identity:       connector.OutboundIdentityUser,
+					ChatScope:      connector.OutboundChatScopeGroup,
+					Detail:         "Synthetic Team",
+					ResolvedTarget: "700123456",
+				}},
+			}, nil
+		},
+	}
+
+	// 1. toolMessageSend across en / zh-Hans / ja with >80-rune disambiguated mention names and
+	//    cross-channel reply_as_new (>200 runes total): single localized hint, zero bilingual/truncation duplicate.
+	longName := strings.Repeat("LongUser", 10) // 80 runes; disambiguated token exceeds 80 runes
+	for _, tc := range []struct {
+		lang       i18n.Lang
+		wantPrefix string
+	}{
+		{i18n.En, "Sent as plain text via lark-cli (no real mention):"},
+		{i18n.ZhHans, "通过 lark-cli 发送时，"},
+		{i18n.Ja, "lark-cli 経由で送信すると、"},
+	} {
+		t.Run("toolMessageSend_"+string(tc.lang), func(t *testing.T) {
+			h, _, _, _ := outboundTestHub(t)
+			h.f.hello.Locale = string(tc.lang)
+			h.in.conns = []connector.Connector{larkPlug, realCLI}
+
+			raw, _ := json.Marshal(map[string]any{
+				"channel": "lark",
+				"target":  "oc_synthetic_group",
+				"reply_to": "700999",
+				"text":    `<at user_id="7000000000000000001">` + longName + `</at> <at user_id="7000000000000000002">` + longName + `</at> check`,
+				"idempotency_key": "real-cli-hint-" + string(tc.lang),
+			})
+			done := make(chan error, 1)
+			go func() {
+				_, err := h.runTool(context.Background(), "server", "s1", "message_send", raw)
+				done <- err
+			}()
+			card, ok := awaitCard(h.Service)
+			if !ok {
+				t.Fatal("missing card")
+			}
+			sawCLI := false
+			for _, opt := range card.SenderOptions {
+				if opt.Connector != "larkcli" || opt.Disabled {
+					continue
+				}
+				sawCLI = true
+				if count := strings.Count(opt.Hint, tc.wantPrefix); count != 1 {
+					t.Fatalf("lang=%s option %s hint prefix count = %d, want 1; hint = %q", tc.lang, opt.Key, count, opt.Hint)
+				}
+				// Ensure no other locale leaked into the hint.
+				for _, other := range []string{"Sent as plain text via lark-cli", "通过 lark-cli 发送时，", "lark-cli 経由で送信すると、"} {
+					if !strings.HasPrefix(tc.wantPrefix, other) && !strings.HasPrefix(other, tc.wantPrefix) && strings.Contains(opt.Hint, other) {
+						t.Fatalf("lang=%s option %s bilingual duplicate leaked %q in hint %q", tc.lang, opt.Key, other, opt.Hint)
+					}
+				}
+			}
+			if !sawCLI {
+				t.Fatalf("missing enabled larkcli options: %+v", card.SenderOptions)
+			}
+			no := false
+			_ = h.resolve(card.ID, proto.Resolution{Allow: &no, Reason: "cleanup"})
+			<-done
+		})
+
+		t.Run("inbox_senders_"+string(tc.lang), func(t *testing.T) {
+			h, _, _, _ := outboundTestHub(t)
+			h.f.hello.Locale = string(i18n.ZhHans) // deliberate mismatch with HTTP Accept-Language
+			h.in.conns = []connector.Connector{larkPlug, realCLI}
+			h.inbox.mu.Lock()
+			h.inbox.items["lark:real_hint"] = &InboxItem{
+				ID: "lark:real_hint", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: time.Now().UTC(),
+				Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
+				Suggestion: &InboxSuggestion{
+					Version: 1, Kind: SuggestReply,
+					Text: "@" + longName + " please check",
+					Mentions: []InboxMention{
+						{ID: "7000000000000000001", Name: longName},
+					},
+				},
+			}
+			h.inbox.mu.Unlock()
+
+			mux := h.routes()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/inbox/lark:real_hint/senders?version=1", nil)
+			rec := &langCarrierRecorder{ResponseRecorder: httptest.NewRecorder(), lang: tc.lang}
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET senders lang=%s = %d %s", tc.lang, rec.Code, rec.Body.String())
+			}
+			var resp assistantwire.InboxSendersResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			sawCLI := false
+			for _, opt := range resp.Options {
+				if opt.Connector != "larkcli" || opt.Disabled {
+					continue
+				}
+				sawCLI = true
+				if count := strings.Count(opt.Hint, tc.wantPrefix); count != 1 {
+					t.Fatalf("lang=%s senders option %s hint prefix count = %d, want 1; hint = %q", tc.lang, opt.Key, count, opt.Hint)
+				}
+				for _, other := range []string{"Sent as plain text via lark-cli", "通过 lark-cli 发送时，", "lark-cli 経由で送信すると、"} {
+					if !strings.HasPrefix(tc.wantPrefix, other) && !strings.HasPrefix(other, tc.wantPrefix) && strings.Contains(opt.Hint, other) {
+						t.Fatalf("lang=%s senders option %s bilingual duplicate leaked %q in hint %q", tc.lang, opt.Key, other, opt.Hint)
+					}
+				}
+			}
+			if !sawCLI {
+				t.Fatalf("missing enabled larkcli options in /senders: %+v", resp.Options)
+			}
+		})
 	}
 }

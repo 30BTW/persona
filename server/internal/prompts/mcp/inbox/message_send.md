@@ -1,4 +1,4 @@
-Send IM text (group/DM/reply/thread), not via CLI/ask_user. Uses owner approval or plain oc_ bot-group grant; never auto-switches identity. Reuse idempotency_key on retries; verify uncertain delivery.{{template "shared/mcp_language" .}}
+Send IM text (not CLI/ask_user). Approval or oc_ bot-group grant; never switches identity. Reuse idempotency_key; verify uncertain.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -6,7 +6,8 @@ Send IM text (group/DM/reply/thread), not via CLI/ask_user. Uses owner approval 
   "properties": {
     "channel": { "type": "string" },
     "target": { "type": "string", "description": "oc_/ou_/feedId; resolve first." },
-    "text": { "type": "string", "minLength": 1, "description": "Max 16000 UTF-8 bytes." },
+    "text": { "type": "string", "minLength": 1 },
+    "mentions": { "type": "array", "items": { "type": "object" }, "description": "{user_id(ou_/numeric/all),name}" },
     "reply_to": { "type": "string" },
     "reply_in_thread": { "type": "boolean" },
     "source_account": { "type": "string" },

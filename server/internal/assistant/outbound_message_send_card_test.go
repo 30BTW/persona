@@ -1363,3 +1363,165 @@ func TestMessageSendEditedExecutionErrorPreservesEditedText(t *testing.T) {
 		}
 	})
 }
+
+func TestMessageSendNumericUserIDAndBoundaryParity(t *testing.T) {
+	t.Run("numeric user_id validation bounds", func(t *testing.T) {
+		for _, valid := range []string{
+			"1",
+			"7000000000000000001",
+			"12345678901234567890123456789012", // 32 digits (max)
+			"ou_synthetic_1",
+			"all",
+			"ALL",
+		} {
+			if _, _, ok := normalizeOutboundMentionUserID(valid); !ok {
+				t.Fatalf("normalizeOutboundMentionUserID(%q) = false, want true", valid)
+			}
+		}
+		for _, invalid := range []string{
+			"",
+			"   ",
+			"0",
+			"0000",
+			" 7000000000000000001 ",
+			" ou_synthetic_1 ",
+			" all ",
+			"123456789012345678901234567890123", // 33 digits
+			"+7000000000000000001",
+			"-1",
+			"700000000000000000a",
+			"ou_",
+			"on_synthetic_1",
+		} {
+			if _, _, ok := normalizeOutboundMentionUserID(invalid); ok {
+				t.Fatalf("normalizeOutboundMentionUserID(%q) = true, want false", invalid)
+			}
+		}
+		// lark-cli strict XML check rejects numeric user_id.
+		if _, _, ok := normalizeLarkCLIAtUserID("7000000000000000001"); ok {
+			t.Fatal("normalizeLarkCLIAtUserID must reject numeric user_id")
+		}
+		if _, err := formatOutboundAtTag("7000000000000000001", "Alice Chen"); err == nil {
+			t.Fatal("formatOutboundAtTag must refuse numeric user_id")
+		}
+	})
+
+	t.Run("larkcli degrades numeric user_id honestly without XML and separates preview labels", func(t *testing.T) {
+		h, _, c, _ := outboundTestHub(t)
+		h.f.hello.Locale = string(i18n.ZhHans)
+		ctx := context.Background()
+		raw := map[string]any{
+			"channel": "larkcli",
+			"target":  "oc_synthetic_group",
+			"text":    "@Alice Chen @Bob @all 请确认",
+			"mentions": []map[string]string{
+				{"user_id": "7000000000000000001", "name": "Alice Chen"},
+				{"user_id": "ou_synthetic_bob", "name": "Bob"},
+				{"user_id": "all", "name": "all"},
+			},
+			"idempotency_key": "mentions-numeric-larkcli-1",
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := h.toolMessageSend(ctx, "server", "s1", standingJSON(t, raw))
+			done <- err
+		}()
+		card, ok := awaitCard(h.Service)
+		if !ok {
+			t.Fatal("missing card")
+		}
+		if strings.Contains(card.Summary, "<at ") || strings.Contains(card.Summary, "7000000000000000001") || strings.Contains(card.Summary, "ou_synthetic_bob") {
+			t.Fatalf("Summary exposed raw tag or IDs: %q", card.Summary)
+		}
+		if !strings.Contains(card.Summary, "@提及：@Bob, @all") {
+			t.Fatalf("Summary missing bound mentions line: %q", card.Summary)
+		}
+		if !strings.Contains(card.Summary, "纯文本 @（不会触发真实提醒）：@Alice Chen") {
+			t.Fatalf("Summary missing plain-text degraded mention line: %q", card.Summary)
+		}
+		if card.EditableText != "@Alice Chen @Bob @all 请确认" {
+			t.Fatalf("EditableText = %q", card.EditableText)
+		}
+
+		yes := true
+		if _, err := h.Action(ctx, Action{
+			Op:            "answer",
+			InteractionID: card.ID,
+			Answer:        standingJSON(t, proto.Resolution{Allow: &yes}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("send did not finish")
+		}
+		wantWire := `@Alice Chen <at user_id="ou_synthetic_bob">Bob</at> <at user_id="all">all</at> 请确认`
+		if len(c.got) != 1 || c.got[0].Text != wantWire {
+			t.Fatalf("larkcli wire text = %q, want %q", c.got[0].Text, wantWire)
+		}
+		if strings.Contains(c.got[0].Text, "7000000000000000001") {
+			t.Fatalf("larkcli emitted illegal numeric <at> tag: %q", c.got[0].Text)
+		}
+	})
+
+	t.Run("unified leading boundary rejects cc@Name, emails, URLs, non-CJK prefixes and accepts CJK punctuation", func(t *testing.T) {
+		for _, badText := range []string{
+			"cc@Alice please check",
+			"user@Alice.example.com",
+			"1.@Alice check",
+			"café@Alice check",
+			"cafe\u0301@Alice check",
+			"https://u@Alice/path",
+			"https://example.com/@Alice",
+			"See `@Alice` in code",
+			"```@Alice```",
+			"```\n@Alice\n```",
+			"~~~\n@Alice\n~~~",
+			"[ping @Alice](https://example.com/a)",
+			"[见 [1] @Alice](https://example.com)",
+			"[ping @Alice](https://en.wikipedia.org/wiki/Foo_(bar))",
+		} {
+			prep, err := prepareOutboundMessage(badText, []outboundMention{{UserID: "ou_synthetic_1", Name: "Alice"}})
+			if err != nil {
+				t.Fatalf("prepareOutboundMessage(%q) err = %v", badText, err)
+			}
+			// Must NEVER rewrite the invalid token in place: badText stays verbatim after the clean prepend.
+			if prep.editableText != "@Alice "+badText {
+				t.Fatalf("prepareOutboundMessage(%q) editableText = %q, want clean prepend without rewriting invalid token", badText, prep.editableText)
+			}
+			if prep.wireText != `<at user_id="ou_synthetic_1">Alice</at> `+badText {
+				t.Fatalf("prepareOutboundMessage(%q) wireText = %q, want clean prepend without rewriting invalid token", badText, prep.wireText)
+			}
+			if got := survivingOutboundMentions(badText, prep.bindings); len(got) != 0 {
+				t.Fatalf("survivingOutboundMentions(%q) = %+v, want 0", badText, got)
+			}
+			if wire, _, err := applyEditedOutboundText(prep, badText); err != nil || wire != badText {
+				t.Fatalf("applyEditedOutboundText(%q) = (%q, %v), want verbatim %q", badText, wire, err, badText)
+			}
+		}
+
+		prepared, err := prepareOutboundMessage("请@Alice今天看下", []outboundMention{
+			{UserID: "ou_synthetic_1", Name: "Alice"},
+		})
+		if err != nil {
+			t.Fatalf("CJK prose prepare failed: %v", err)
+		}
+		if prepared.wireText != `请<at user_id="ou_synthetic_1">Alice</at>今天看下` {
+			t.Fatalf("CJK prose wire = %q", prepared.wireText)
+		}
+
+		edited := "cc@Alice café@Alice cafe\u0301@Alice user@Alice.example.com https://u@Alice/x [见 [1] @Alice](https://example.com) [ping @Alice](https://en.wikipedia.org/wiki/Foo_(bar)) （@Alice） ：@Alice 、@Alice ①@Alice 文档看 https://example.com/doc，@Alice看下 https://example.com/doc,@Alice <at-foo> @Alice </at-foo>\n```@Alice```\n@Alice"
+		wire, changed, err := applyEditedOutboundText(prepared, edited)
+		if err != nil || !changed {
+			t.Fatalf("applyEditedOutboundText = (%q, %v, %v)", wire, changed, err)
+		}
+		want := "cc@Alice café@Alice cafe\u0301@Alice user@Alice.example.com https://u@Alice/x [见 [1] @Alice](https://example.com) [ping @Alice](https://en.wikipedia.org/wiki/Foo_(bar)) （<at user_id=\"ou_synthetic_1\">Alice</at>） ：<at user_id=\"ou_synthetic_1\">Alice</at> 、<at user_id=\"ou_synthetic_1\">Alice</at> ①<at user_id=\"ou_synthetic_1\">Alice</at> 文档看 https://example.com/doc，<at user_id=\"ou_synthetic_1\">Alice</at>看下 https://example.com/doc,<at user_id=\"ou_synthetic_1\">Alice</at> <at-foo> <at user_id=\"ou_synthetic_1\">Alice</at> </at-foo>\n```@Alice```\n<at user_id=\"ou_synthetic_1\">Alice</at>"
+		if wire != want {
+			t.Fatalf("edited boundary wire = %q\nwant = %q", wire, want)
+		}
+	})
+}

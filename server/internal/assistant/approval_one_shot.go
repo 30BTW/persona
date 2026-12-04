@@ -30,10 +30,11 @@ const (
 // only when the owner manually chooses that option.
 // P0 invariant: strictly channel="larkcli", identity="bot", exact oc_ group target.
 type compositeBotMessage struct {
-	Channel  string `json:"channel"`
-	Identity string `json:"identity"`
-	Target   string `json:"target"`
-	Text     string `json:"text"`
+	Channel           string   `json:"channel"`
+	Identity          string   `json:"identity"`
+	Target            string   `json:"target"`
+	Text              string   `json:"text"`
+	PlainTextMentions []string `json:"plain_text_mentions,omitempty"`
 }
 
 type noCompositeOneShotKey struct{}
@@ -86,11 +87,13 @@ func validateCompositeBotMessage(m *compositeBotMessage) (*compositeBotMessage, 
 	if strings.TrimSpace(prepared.wireText) == "" || len(prepared.wireText) > maxOutboundMessageBytes {
 		return nil, errors.New("follow_up_message requires valid UTF-8 text (1–16000 bytes)")
 	}
+	_, plainLabels := outboundMentionPreviewLabels(prepared.bindings, true)
 	return &compositeBotMessage{
-		Channel:  "larkcli",
-		Identity: "bot",
-		Target:   target,
-		Text:     prepared.wireText,
+		Channel:           "larkcli",
+		Identity:          "bot",
+		Target:            target,
+		Text:              prepared.wireText,
+		PlainTextMentions: plainLabels,
 	}, nil
 }
 
@@ -103,6 +106,7 @@ func cloneCompositeBotMessages(in []*compositeBotMessage) []*compositeBotMessage
 	for i, m := range in {
 		if m != nil {
 			cp := *m
+			cp.PlainTextMentions = slices.Clone(m.PlainTextMentions)
 			out[i] = &cp
 			hasAny = true
 		}
@@ -132,14 +136,34 @@ func hasOptionFollowUps(a *acceptAsk) bool {
 	return false
 }
 
-func compositePreviewMessage(m *compositeBotMessage) (editable string, mentions []string) {
+func mergeUniqueMentionLabels(groups ...[]string) []string {
+	var out []string
+	seen := map[string]struct{}{}
+	for _, g := range groups {
+		for _, label := range g {
+			label = strings.TrimSpace(label)
+			if label == "" {
+				continue
+			}
+			if _, dup := seen[label]; dup {
+				continue
+			}
+			seen[label] = struct{}{}
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
+func compositePreviewMessage(m *compositeBotMessage) (editable string, boundMentions, plainMentions []string) {
 	if m == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	if prepared, err := prepareOutboundMessage(m.Text, nil); err == nil {
-		return prepared.editableText, prepared.mentionLabels
+		bound, plain := outboundMentionPreviewLabels(prepared.bindings, true)
+		return prepared.editableText, bound, mergeUniqueMentionLabels(m.PlainTextMentions, plain)
 	}
-	return m.Text, nil
+	return m.Text, nil, mergeUniqueMentionLabels(m.PlainTextMentions)
 }
 
 // formatCompositeFollowUpPreview renders the exact previewed downstream bot message
@@ -151,7 +175,7 @@ func formatCompositeFollowUpPreview(l i18n.Lang, idx int, label string, m *compo
 	if targetDisplay == "" {
 		targetDisplay = m.Target
 	}
-	editable, mentions := compositePreviewMessage(m)
+	editable, boundMentions, plainMentions := compositePreviewMessage(m)
 	header := i18n.T(l, "assistant-reports.decision_follow_up_item", i18n.Args{
 		"n":        idx + 1,
 		"label":    label,
@@ -168,14 +192,23 @@ func formatCompositeFollowUpPreview(l i18n.Lang, idx int, label string, m *compo
 	}
 	var lines []string
 	lines = append(lines, header)
-	if len(mentions) > 0 {
+	if len(boundMentions) > 0 {
 		mentionLine := i18n.T(l, "assistant-outbound.send_mentions", i18n.Args{
-			"mentions": strings.Join(mentions, ", "),
+			"mentions": strings.Join(boundMentions, ", "),
 		})
 		if markdown {
 			mentionLine = botcard.EscapeMarkdown(mentionLine)
 		}
 		lines = append(lines, mentionLine)
+	}
+	if len(plainMentions) > 0 {
+		plainLine := i18n.T(l, "assistant-outbound.send_mentions_plain_text", i18n.Args{
+			"mentions": strings.Join(plainMentions, ", "),
+		})
+		if markdown {
+			plainLine = botcard.EscapeMarkdown(plainLine)
+		}
+		lines = append(lines, plainLine)
 	}
 	lines = append(lines, body, scopeNote)
 	return strings.Join(lines, "\n")
@@ -213,7 +246,7 @@ func formatCompositeFollowUpPlainLine(l i18n.Lang, m *compositeBotMessage) strin
 	if m == nil {
 		return ""
 	}
-	editable, _ := compositePreviewMessage(m)
+	editable, _, _ := compositePreviewMessage(m)
 	return i18n.T(l, "assistant-reports.decision_follow_up_plain", i18n.Args{
 		"channel":  m.Channel,
 		"identity": i18n.T(l, "assistant-outbound."+m.Identity),

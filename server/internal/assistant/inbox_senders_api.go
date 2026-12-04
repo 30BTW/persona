@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -314,13 +313,15 @@ func (s *Service) inboxSendersRoutes() {
 				ownerIdentity = identity
 			}
 		}
-		wireMentions := inboxMentionsForPrepare(textHint, mentionsHint)
-		opts, err := s.prepareInboxOutboundOptions(ctx, spec, textHint, wireMentions, ownerIdentity)
+		lang := i18n.OfWriter(w).Or(s.lang(ctx))
+		wireMentions, unmatchedPlain := inboxMentionsForPrepareDetail(textHint, mentionsHint)
+		opts, err := s.prepareInboxOutboundOptions(i18n.With(ctx, lang), spec, textHint, wireMentions, ownerIdentity)
 		if err != nil || len(opts) == 0 {
 			apierr.WriteJSON(w, assistantwire.InboxSendersResponse{Options: []proto.SenderOption{}})
 			return
 		}
-		enforceCrossChannelThreadGuard(opts, spec.channel, spec.replyInThread, i18n.OfWriter(w))
+		enforceCrossChannelThreadGuard(opts, spec.channel, spec.replyInThread, lang)
+		annotateOutboundMentionHints(lang, opts, wireMentions, unmatchedPlain)
 		defaultSender := chooseInboxDefaultSender(opts, spec, ownerIdentity)
 		protoOpts := toProtoSenderOptions(opts)
 		if protoOpts == nil {
@@ -334,7 +335,8 @@ func (s *Service) inboxSendersRoutes() {
 }
 
 func (s *Service) prepareInboxOutboundOptions(ctx context.Context, spec inboxOutboundSpec, text string, mentions []connectorwire.OutboundMention, ownerIdentity string) ([]assistantwire.InboxOutboundOption, error) {
-	prepCtx, cancel := context.WithTimeout(ctx, outboundPrepareWait)
+	lang := i18n.From(ctx).Or(s.lang(ctx))
+	prepCtx, cancel := context.WithTimeout(i18n.With(ctx, lang), outboundPrepareWait)
 	defer cancel()
 	var res assistantwire.InboxOutboundPrepareResult
 	err := s.appCall(prepCtx, AppInbox, assistantwire.InboxOutboundPrepare, assistantwire.InboxOutboundPrepareParams{
@@ -438,7 +440,7 @@ func validateInboxMentions(mentions []InboxMention) ([]validatedInboxMention, er
 			strings.Contains(name, "@") || utf8.RuneCountInString(name) > maxOutboundMentionNameRunes {
 			return nil, errOutboundMentionBad
 		}
-		canon, _, isLark := normalizeOutboundMentionUserID(ref)
+		canon, _, isLark := normalizeLarkCLIAtUserID(ref)
 		dedupeKey := ref
 		if isLark {
 			dedupeKey = canon
@@ -463,22 +465,27 @@ func validateInboxMentions(mentions []InboxMention) ([]validatedInboxMention, er
 	return out, nil
 }
 
-// scanInboxProseMentions performs a single-pass prose scan over rawText,
-// skipping fenced code blocks, inline code spans, Markdown links, bare HTTP(S)
-// URLs, and email addresses. Only mentions matched in prose survive; unmatched
+// scanInboxProseMentions performs a single-pass prose scan over rawText using
+// the shared findProseMentionHits primitive (unified leading/trailing boundaries
+// and protected spans). Only mentions matched in prose survive; unmatched
 // mentions are never prepended. For larkcli, matched mentions with a valid
-// ou_/all ref are emitted as XML-escaped <at user_id="...">...</at> tags.
+// ou_/all ref are emitted as XML-escaped <at user_id="...">...</at> tags; pure
+// numeric user_id mentions stay plain text "@Name".
 func scanInboxProseMentions(rawText string, validated []validatedInboxMention, emitLarkXML bool) (string, []connectorwire.OutboundMention, error) {
 	if len(validated) == 0 || !strings.ContainsRune(rawText, '@') {
 		return rawText, nil, nil
 	}
-	candidates := slices.Clone(validated)
-	sort.SliceStable(candidates, func(i, j int) bool {
-		return len(candidates[i].name) > len(candidates[j].name)
-	})
-	tags := make(map[string]string, len(candidates))
+	candidates := make([]proseMentionCandidate, len(validated))
+	for i, c := range validated {
+		candidates[i] = proseMentionCandidate{name: c.name, order: i}
+	}
+	hits := findProseMentionHits(rawText, candidates)
+	if len(hits) == 0 {
+		return rawText, nil, nil
+	}
+	tags := make(map[string]string, len(validated))
 	if emitLarkXML {
-		for _, c := range candidates {
+		for _, c := range validated {
 			if c.larkCanon == "" {
 				continue
 			}
@@ -490,78 +497,76 @@ func scanInboxProseMentions(rawText string, validated []validatedInboxMention, e
 		}
 	}
 
-	spans := findProtectedOutboundSpans(rawText)
 	var (
 		b       strings.Builder
 		matched []connectorwire.OutboundMention
 		seen    = map[string]struct{}{}
 	)
 	b.Grow(len(rawText))
-
-	scanChunk := func(chunkStart, chunkEnd int) {
-		for i := chunkStart; i < chunkEnd; {
-			if rawText[i] == '@' && (i == 0 || !isEmailLocalChar(rawText[i-1])) {
-				rest := rawText[i+1 : chunkEnd]
-				hit := false
-				for _, c := range candidates {
-					if strings.HasPrefix(rest, c.name) && isOutboundMentionBoundary(rawText[i+1+len(c.name):]) {
-						if emitLarkXML {
-							if tag, ok := tags[c.ref]; ok {
-								b.WriteString(tag)
-								if _, dup := seen[c.larkCanon]; !dup {
-									seen[c.larkCanon] = struct{}{}
-									matched = append(matched, connectorwire.OutboundMention{Ref: c.larkCanon, Name: c.name})
-								}
-							} else {
-								b.WriteString(rawText[i : i+1+len(c.name)])
-							}
-						} else {
-							b.WriteString(rawText[i : i+1+len(c.name)])
-							if _, dup := seen[c.ref]; !dup {
-								seen[c.ref] = struct{}{}
-								matched = append(matched, connectorwire.OutboundMention{Ref: c.ref, Name: c.name})
-							}
-						}
-						i += 1 + len(c.name)
-						hit = true
-						break
-					}
-				}
-				if hit {
-					continue
-				}
-			}
-			b.WriteByte(rawText[i])
-			i++
-		}
-	}
-
 	pos := 0
-	for _, sp := range spans {
-		if sp.start > pos {
-			scanChunk(pos, sp.start)
+	for _, h := range hits {
+		b.WriteString(rawText[pos:h.start])
+		c := validated[h.order]
+		if emitLarkXML {
+			if tag, ok := tags[c.ref]; ok {
+				b.WriteString(tag)
+				if _, dup := seen[c.larkCanon]; !dup {
+					seen[c.larkCanon] = struct{}{}
+					matched = append(matched, connectorwire.OutboundMention{Ref: c.larkCanon, Name: c.name})
+				}
+			} else {
+				b.WriteString(rawText[h.start:h.end])
+			}
+		} else {
+			b.WriteString(rawText[h.start:h.end])
+			if _, dup := seen[c.ref]; !dup {
+				seen[c.ref] = struct{}{}
+				matched = append(matched, connectorwire.OutboundMention{Ref: c.ref, Name: c.name})
+			}
 		}
-		b.WriteString(rawText[sp.start:sp.end])
-		pos = sp.end
+		pos = h.end
 	}
-	if pos < len(rawText) {
-		scanChunk(pos, len(rawText))
-	}
+	b.WriteString(rawText[pos:])
 	return b.String(), matched, nil
 }
 
-func inboxMentionsForPrepare(text string, mentions []InboxMention) []connectorwire.OutboundMention {
+func inboxMentionsForPrepareDetail(text string, mentions []InboxMention) (surviving []connectorwire.OutboundMention, unmatchedPlain []string) {
 	if text == "" || len(mentions) == 0 || inboxRawAtTagRe.MatchString(text) {
-		return nil
+		return nil, nil
 	}
 	validated, err := validateInboxMentions(mentions)
 	if err != nil || len(validated) == 0 {
-		return nil
+		return nil, nil
 	}
-	_, surviving, err := scanInboxProseMentions(text, validated, false)
+	_, surviving, err = scanInboxProseMentions(text, validated, false)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
+	matchedRef := make(map[string]bool, len(surviving))
+	for _, m := range surviving {
+		matchedRef[m.Ref] = true
+	}
+	seenUnmatched := make(map[string]struct{}, len(validated))
+	for _, v := range validated {
+		if matchedRef[v.ref] || !strings.Contains(text, "@"+v.name) {
+			continue
+		}
+		name := sanitizeOutboundDisplay(v.name, maxOutboundMentionNameRunes)
+		if name == "" {
+			continue
+		}
+		label := "@" + strings.TrimPrefix(name, "@")
+		if _, dup := seenUnmatched[label]; dup {
+			continue
+		}
+		seenUnmatched[label] = struct{}{}
+		unmatchedPlain = append(unmatchedPlain, label)
+	}
+	return surviving, unmatchedPlain
+}
+
+func inboxMentionsForPrepare(text string, mentions []InboxMention) []connectorwire.OutboundMention {
+	surviving, _ := inboxMentionsForPrepareDetail(text, mentions)
 	return surviving
 }
 

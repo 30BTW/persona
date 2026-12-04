@@ -10,11 +10,9 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -687,117 +685,109 @@ func currentSuggestion(it *InboxItem) *InboxSuggestion {
 	return legacySuggestion(it)
 }
 
-var (
-	mentionFenceOpenRe  = lazyre.New("^```[a-zA-Z0-9_+#-]*\\s*$")
-	mentionFenceCloseRe = lazyre.New("^```\\s*$")
-	mentionCodeOrLinkRe = lazyre.New("`[^`\\n]+`|\\[[^\\]\\n]+\\]\\(https?://[^\\s<>()]+\\)")
-)
-
-func isMentionBoundary(rest string) bool {
-	if rest == "" {
-		return true
-	}
-	r, _ := utf8.DecodeRuneInString(rest)
-	return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-')
-}
-
-func mentionPresentInSegment(segment, needle string) bool {
-	for offset := 0; offset <= len(segment)-len(needle); {
-		idx := strings.Index(segment[offset:], needle)
-		if idx < 0 {
-			return false
-		}
-		end := offset + idx + len(needle)
-		if isMentionBoundary(segment[end:]) {
-			return true
-		}
-		offset += idx + 1
-	}
-	return false
-}
-
-// mentionPresentInText reports whether @name appears as a complete mention token in prose outside fenced code blocks,
-// inline code spans, and Markdown HTTP(S) links, matching the connector mention boundary rules.
+// mentionPresentInText reports whether @name appears as a complete mention token
+// in prose outside fenced code blocks, inline code spans, Markdown HTTP(S) links,
+// bare HTTP(S) URLs, and <at> tags, enforcing the unified leading and trailing
+// mention boundaries shared with inbox_senders_api and outbound_mentions.
 func mentionPresentInText(text, name string) bool {
 	if text == "" || name == "" {
 		return false
 	}
-	needle := "@" + name
-	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n")
-	for i := 0; i < len(lines); {
-		if mentionFenceOpenRe.MatchString(lines[i]) {
-			j := i + 1
-			for j < len(lines) && !mentionFenceCloseRe.MatchString(lines[j]) {
-				j++
-			}
-			if j < len(lines) {
-				i = j + 1
-				continue
-			}
-		}
-		line := lines[i]
-		pos := 0
-		for _, loc := range mentionCodeOrLinkRe.FindAllStringIndex(line, -1) {
-			if loc[0] > pos && mentionPresentInSegment(line[pos:loc[0]], needle) {
-				return true
-			}
-			pos = loc[1]
-		}
-		if pos < len(line) && mentionPresentInSegment(line[pos:], needle) {
-			return true
-		}
-		i++
-	}
-	return false
+	return len(findProseMentionHits(text, []proseMentionCandidate{{name: name, order: 0}})) > 0
 }
 
-// normalizeReplyMentions validates and deduplicates explicit mention bindings submitted with a reply suggestion.
+// normalizeReplyMentions validates and deduplicates explicit mention bindings
+// submitted with a reply suggestion, enforcing the exact same validation,
+// leading/trailing boundary, protected-span, and single-pass longest-first
+// rules as the outbound send path so any accepted mention is guaranteed bindable.
 func normalizeReplyMentions(text string, raw []InboxMention) ([]InboxMention, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	if len(raw) > 100 {
-		return nil, errSuggestion{"mentions must contain at most 100 entries"}
+	if len(raw) > maxOutboundMentions {
+		return nil, errSuggestion{fmt.Sprintf("mentions must contain at most %d entries", maxOutboundMentions)}
+	}
+	if inboxRawAtTagRe.MatchString(text) {
+		return nil, errSuggestion{"use plain @name in text with mentions instead of raw <at> tags"}
 	}
 	out := make([]InboxMention, 0, len(raw))
 	byID := make(map[string]string, len(raw))
 	byName := make(map[string]string, len(raw))
 	for _, m := range raw {
 		id := strings.TrimSpace(string(m.ID))
-		if id == "" || strings.ContainsAny(id, " \t\r\n") {
-			return nil, errSuggestion{"each mention requires a non-empty id without whitespace"}
+		if !validInboxMentionRef(id) {
+			return nil, errSuggestion{"each mention requires a valid non-empty id without whitespace or control characters"}
 		}
 		name := m.Name
-		if name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "@\r\n") {
-			return nil, errSuggestion{"each mention name must be one trimmed non-empty line without @"}
+		if name == "" || strings.TrimSpace(name) != name || !utf8.ValidString(name) ||
+			hasUnsafeOutboundDisplay(name, false) || hasInboxFormatControlRune(name) ||
+			strings.ContainsAny(name, "@\r\n") || utf8.RuneCountInString(name) > maxOutboundMentionNameRunes {
+			return nil, errSuggestion{fmt.Sprintf("each mention name must be one clean trimmed non-empty line without @ (at most %d characters)", maxOutboundMentionNameRunes)}
 		}
-		if prevName, exists := byID[id]; exists {
+		dedupeKey := id
+		if canon, _, isLark := normalizeLarkCLIAtUserID(id); isLark {
+			dedupeKey = canon
+		}
+		if prevName, exists := byID[dedupeKey]; exists {
 			if prevName != name {
 				return nil, errSuggestion{"duplicate mention id has conflicting names"}
 			}
 			continue
 		}
-		if prevID, exists := byName[name]; exists && prevID != id {
+		if prevID, exists := byName[name]; exists && prevID != dedupeKey {
 			return nil, errSuggestion{"two mentioned people cannot share the same name"}
 		}
-		if !mentionPresentInText(text, name) {
-			return nil, errSuggestion{fmt.Sprintf("mention %q must appear as @%s in text", name, name)}
-		}
-		byID[id] = name
-		byName[name] = id
+		byID[dedupeKey] = name
+		byName[name] = dedupeKey
 		out = append(out, InboxMention{ID: InboxMentionUserID(id), Name: name})
+	}
+	candidates := make([]proseMentionCandidate, len(out))
+	for i, m := range out {
+		candidates[i] = proseMentionCandidate{name: m.Name, order: i}
+	}
+	hits := findProseMentionHits(text, candidates)
+	matched := make(map[int]bool, len(hits))
+	for _, h := range hits {
+		matched[h.order] = true
+	}
+	for i, m := range out {
+		if !matched[i] {
+			if strings.Contains(text, "@"+m.Name) {
+				return nil, errSuggestion{fmt.Sprintf("mention %q must appear as a standalone @%s in prose (add a space before @ after letters, digits, or email characters, and keep it outside code, links, or URLs)", m.Name, m.Name)}
+			}
+			return nil, errSuggestion{fmt.Sprintf("mention %q must appear as @%s in text", m.Name, m.Name)}
+		}
 	}
 	return out, nil
 }
 
-// activeReplyMentions retains only bound mentions whose complete @name token still appears in prose after user edits.
+// activeReplyMentions retains only bound mentions whose complete @name token
+// still appears in prose after user edits, using the shared single-pass
+// longest-first scanner and unified leading/trailing boundaries.
 func activeReplyMentions(text string, mentions []InboxMention) []InboxMention {
 	if len(mentions) == 0 || text == "" {
 		return nil
 	}
-	var out []InboxMention
+	candidates := make([]proseMentionCandidate, 0, len(mentions))
+	for i, m := range mentions {
+		if m.ID != "" && m.Name != "" {
+			candidates = append(candidates, proseMentionCandidate{name: m.Name, order: i})
+		}
+	}
+	hits := findProseMentionHits(text, candidates)
+	if len(hits) == 0 {
+		return nil
+	}
+	// Track matched names (not just first candidate index) so duplicate-name
+	// conflicts remain visible to downstream fail-closed validation while
+	// longest-first matching still prevents "@Alice Smith" from activating "@Alice".
+	survivedNames := make(map[string]bool, len(hits))
+	for _, h := range hits {
+		survivedNames[mentions[h.order].Name] = true
+	}
+	out := make([]InboxMention, 0, len(mentions))
 	for _, m := range mentions {
-		if m.ID != "" && m.Name != "" && mentionPresentInText(text, m.Name) {
+		if m.ID != "" && survivedNames[m.Name] {
 			out = append(out, m)
 		}
 	}

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -267,6 +269,17 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		}
 		if !enabledRemaining {
 			replyPreview = ""
+		}
+	}
+
+	if degraded := larkCLIDegradedMentionLabels(req.Mentions); len(degraded) > 0 {
+		mentionHint := i18n.T(lang, "assistant-outbound.larkcli_mentions_plain_text", i18n.Args{
+			"mentions": formatLarkCLIMentionHintList(degraded),
+		})
+		for i := range options {
+			if !options[i].Disabled {
+				options[i].Hint = appendLarkCLIHint(options[i].Hint, mentionHint)
+			}
 		}
 	}
 
@@ -720,4 +733,93 @@ func mapOutboundSendError(lang i18n.Lang, err error) connectorwire.OutboundSendR
 			Reason:  i18n.T(lang, "assistant-outbound.larkcli_unavailable"),
 		}
 	}
+}
+
+// isLarkCLIAtTagRef reports whether ref can be rendered natively as a lark-cli
+// <at user_id="..."> XML tag ("all" or an Open Platform "ou_..." open_id).
+// Pure numeric user IDs, whitespace-padded refs, and other non-open_id refs
+// cannot be emitted as <at> tags and degrade to plain text on lark-cli.
+func isLarkCLIAtTagRef(ref string) bool {
+	if ref == "" || strings.TrimSpace(ref) != ref || len(ref) > 128 {
+		return false
+	}
+	if strings.EqualFold(ref, "all") {
+		return true
+	}
+	if !strings.HasPrefix(ref, "ou_") || len(ref) < 4 {
+		return false
+	}
+	for _, ch := range ref[3:] {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeLarkCLIMentionLabel(raw string) string {
+	var b strings.Builder
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Cf, r) {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	clean := strings.Join(strings.Fields(b.String()), " ")
+	runes := []rune(clean)
+	if len(runes) > 80 {
+		return string(runes[:80]) + "…"
+	}
+	return clean
+}
+
+func larkCLIDegradedMentionLabels(mentions []connectorwire.OutboundMention) []string {
+	if len(mentions) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(mentions))
+	var out []string
+	for _, m := range mentions {
+		if isLarkCLIAtTagRef(m.Ref) {
+			continue
+		}
+		name := sanitizeLarkCLIMentionLabel(m.Name)
+		if name == "" {
+			name = sanitizeLarkCLIMentionLabel(m.Ref)
+		}
+		if name == "" {
+			continue
+		}
+		label := "@" + strings.TrimPrefix(name, "@")
+		if _, dup := seen[label]; dup {
+			continue
+		}
+		seen[label] = struct{}{}
+		out = append(out, label)
+	}
+	return out
+}
+
+func formatLarkCLIMentionHintList(labels []string) string {
+	const maxListed = 4
+	if len(labels) <= maxListed {
+		return strings.Join(labels, ", ")
+	}
+	return strings.Join(labels[:3], ", ") + fmt.Sprintf(" +%d", len(labels)-3)
+}
+
+func appendLarkCLIHint(existing, addition string) string {
+	existing = strings.TrimSpace(existing)
+	addition = strings.TrimSpace(addition)
+	if addition == "" {
+		return existing
+	}
+	if existing == "" {
+		return addition
+	}
+	if strings.Contains(existing, addition) {
+		return existing
+	}
+	return existing + " " + addition
 }

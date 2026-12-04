@@ -11,7 +11,7 @@ import { initI18n } from "../i18n";
 import { toast } from "../ui/atoms";
 import { badgeCount, getInbox, handOffToMain, reloadInbox, replaceItem, resetInboxForTests, sections, suggestionAct, uncertainReplyKey, TIERS, type InboxItem } from "./inbox";
 import {
-  actedText, actOnSuggestion, canExpand, chainRows, chainTap, chainTime, firstLine, handlingWord, hasEvent, itemAtUid, preparing, statusOf, suggestionButtons, suggestionTitle,
+  actedText, activeMentions, actOnSuggestion, canExpand, chainRows, chainTap, chainTime, firstLine, handlingWord, hasEvent, itemAtUid, preparing, statusOf, suggestionButtons, suggestionTitle,
 } from "./inbox-events";
 
 const fixture = JSON.parse(readFileSync(join(__dirname, "../../../scripts/mock/inbox_events.json"), "utf8")) as { items: InboxItem[] };
@@ -449,5 +449,48 @@ describe("收件箱事件：确认 / 驳回 / 说一句话", () => {
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ version: 4, action: "instruct", text: "别这么回，先问时间", client_id: "cid-1" });
     expect(await suggestionAct(failed, "confirm")).toBe(false);
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("activeMentions：与后端统一前导/尾随边界与保护区间", () => {
+  const alice = { id: "7000000000000000001", name: "Alice" };
+  const aliceFull = { id: "ou_synthetic_2", name: "Alice Chen" };
+  const bob = { id: "ou_synthetic_3", name: "Bob" };
+
+  it("rejects cc@Name, emails, bare URLs, code, links, raw <at>, non-CJK/NFD prefixes, and word continuations", () => {
+    for (const text of [
+      "cc@Alice please check",
+      "user@Alice.example.com",
+      "1.@Alice check",
+      "café@Alice check",
+      "cafe\u0301@Alice check",
+      "https://example.com/@Alice",
+      "https://u@Alice/path",
+      "See `@Alice` in code",
+      "```@Alice```",
+      "```\n@Alice\n```",
+      "~~~\n@Alice\n~~~",
+      "[ping @Alice](https://example.com/a)",
+      "[见 [1] @Alice](https://example.com)",
+      "[ping @Alice](https://en.wikipedia.org/wiki/Foo_(bar))",
+      `<at user_id="ou_synthetic_1">Alice</at>`,
+      "@AliceSmith check",
+      "@Alice_2 check",
+    ]) {
+      expect(activeMentions(text, [alice]), text).toEqual([]);
+    }
+  });
+
+  it("accepts CJK prose/punctuation, circled digits, bare URL delimiters, single-line fences, numeric user_id, and longest-first", () => {
+    expect(activeMentions("请@Alice今天看下", [alice])).toEqual([alice]);
+    expect(activeMentions("（@Alice）请确认", [alice])).toEqual([alice]);
+    expect(activeMentions("：@Alice 请确认", [alice])).toEqual([alice]);
+    expect(activeMentions("①@Alice ②@Bob", [alice, bob])).toEqual([alice, bob]);
+    expect(activeMentions("文档看 https://example.com/doc，@Alice看下", [alice])).toEqual([alice]);
+    expect(activeMentions("https://example.com/doc,@Alice", [alice])).toEqual([alice]);
+    expect(activeMentions("```@Bob```\n@Alice", [alice, bob])).toEqual([alice]);
+    expect(activeMentions("<at-foo> @Alice </at-foo>", [alice])).toEqual([alice]);
+    expect(activeMentions("Hi @Alice Chen, please check", [alice, aliceFull])).toEqual([aliceFull]);
+    expect(activeMentions("Hi @Alice Chen and @Bob!", [alice, aliceFull, bob])).toEqual([aliceFull, bob]);
   });
 });

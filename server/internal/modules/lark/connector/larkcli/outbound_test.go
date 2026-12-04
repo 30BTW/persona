@@ -1012,3 +1012,114 @@ func TestLarkCLIMessageChatReaderStrictFailClosed(t *testing.T) {
 		t.Fatalf("bot missing_scope + user not_logged_in MessageChat MUST fail closed: (%q, %v, %v)", cid, found, err)
 	}
 }
+
+func TestLarkCLIOutboundPrepareMentionDegradationHints(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "mentions-hint.log")
+	bin := writeFakeOutboundCLI(t, logPath)
+	t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
+	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 10 * time.Second})
+	c := NewWithRunner(r)
+
+	// 1. Numeric user_id emits localized plain-text hint on enabled options across all locales,
+	//    while ou_ and all mentions produce NO degradation hint.
+	for _, tc := range []struct {
+		lang i18n.Lang
+		want string
+	}{
+		{i18n.En, "Sent as plain text via lark-cli (no real mention): @Alice Chen."},
+		{i18n.ZhHans, "通过 lark-cli 发送时，@Alice Chen 将作为纯文本发送（不会触发真实 @ 提醒）。"},
+		{i18n.Ja, "lark-cli 経由で送信すると、@Alice Chen は通常テキストになります（メンション通知なし）。"},
+	} {
+		ctx := i18n.With(context.Background(), tc.lang)
+		prep, err := c.PrepareOutbound(ctx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_group",
+			Text:    "@Alice Chen @Bob please check",
+			Mentions: []connectorwire.OutboundMention{
+				{Ref: "7000000000000000001", Name: "Alice Chen"},
+				{Ref: "ou_synthetic_bob", Name: "Bob"},
+				{Ref: "all", Name: "All"},
+			},
+		})
+		if err != nil || len(prep.Options) != 2 {
+			t.Fatalf("lang=%s prepare = %+v, err=%v", tc.lang, prep, err)
+		}
+		for _, opt := range prep.Options {
+			if opt.Disabled {
+				t.Fatalf("lang=%s option unexpectedly disabled: %+v", tc.lang, opt)
+			}
+			if opt.Hint != tc.want {
+				t.Fatalf("lang=%s option %s hint = %q, want %q", tc.lang, opt.OptionKey, opt.Hint, tc.want)
+			}
+		}
+
+		// Native ou_/all only -> no degradation hint.
+		cleanPrep, err := c.PrepareOutbound(ctx, connectorwire.OutboundPrepare{
+			Channel: "larkcli",
+			Target:  "oc_example_group",
+			Text:    "@Bob @All please check",
+			Mentions: []connectorwire.OutboundMention{
+				{Ref: "ou_synthetic_bob", Name: "Bob"},
+				{Ref: "all", Name: "All"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("lang=%s clean prepare err = %v", tc.lang, err)
+		}
+		for _, opt := range cleanPrep.Options {
+			if opt.Hint != "" {
+				t.Fatalf("lang=%s ou_/all option unexpectedly had hint %q", tc.lang, opt.Hint)
+			}
+		}
+	}
+
+	// 2. Combines cleanly with cross-channel reply_as_new hint without overwriting it, and NEVER
+	//    attaches a hint to disabled or excluded options.
+	enCtx := i18n.With(context.Background(), i18n.En)
+	combined, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+		Channel: "lark",
+		Target:  "oc_example_group",
+		Text:    "@Alice Chen check",
+		ReplyTo: "700999888",
+		Mentions: []connectorwire.OutboundMention{
+			{Ref: "7000000000000000001", Name: "Alice Chen"},
+		},
+	})
+	if err != nil || len(combined.Options) != 2 {
+		t.Fatalf("combined prepare = %+v, err=%v", combined, err)
+	}
+	for _, opt := range combined.Options {
+		if !strings.Contains(opt.Hint, "without quoting") || !strings.Contains(opt.Hint, "@Alice Chen") {
+			t.Fatalf("combined hint lost one part: %q", opt.Hint)
+		}
+	}
+
+	if err := c.SetManagedInboxVisibility([]string{"oc_example_excluded"}, false); err != nil {
+		t.Fatal(err)
+	}
+	excl, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
+		Channel: "larkcli",
+		Target:  "oc_example_excluded",
+		Text:    "@Alice Chen check",
+		Mentions: []connectorwire.OutboundMention{
+			{Ref: "7000000000000000001", Name: "Alice Chen"},
+		},
+	})
+	if err != nil || len(excl.Options) == 0 {
+		t.Fatalf("excluded prepare = %+v, err=%v", excl, err)
+	}
+	for _, opt := range excl.Options {
+		if !opt.Disabled || opt.Hint != "" {
+			t.Fatalf("excluded option must stay disabled with empty hint: %+v", opt)
+		}
+	}
+
+	// 3. Whitespace-padded open_id/all refs are NOT treated as native <at> refs, and >80-rune names truncate with "…".
+	if isLarkCLIAtTagRef(" ou_synthetic_1 ") || isLarkCLIAtTagRef(" all ") {
+		t.Fatal("isLarkCLIAtTagRef must reject whitespace-padded refs")
+	}
+	longLabel := sanitizeLarkCLIMentionLabel(strings.Repeat("A", 85))
+	if want := strings.Repeat("A", 80) + "…"; longLabel != want {
+		t.Fatalf("sanitizeLarkCLIMentionLabel(>80 runes) = %q, want %q", longLabel, want)
+	}
+}

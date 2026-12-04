@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -277,4 +278,112 @@ func TestInboxHandoffCardIncludesMentions(t *testing.T) {
 	if len(lark.got) != 1 || !slices.Equal(lark.got[0].Mentions, want) {
 		t.Fatalf("lark got = %+v, want mentions %+v", lark.got, want)
 	}
+}
+
+func TestInboxSuggestAndSendBoundaryParity(t *testing.T) {
+	t.Run("inbox_suggest rejects invalid leading boundaries, bare URLs, overlapping names, raw at tags, and Cf runes", func(t *testing.T) {
+		h, _, _ := handledHub(t)
+		for _, tc := range []struct {
+			name string
+			args string
+		}{
+			{"cc prefix", `{"kind":"reply","text":"cc@Alice please check","mentions":[{"id":"7000000000000000001","name":"Alice"}]}`},
+			{"email address", `{"kind":"reply","text":"mail user@Alice.example.com","mentions":[{"id":"7000000000000000001","name":"Alice"}]}`},
+			{"dot prefix", `{"kind":"reply","text":"1.@Alice please check","mentions":[{"id":"7000000000000000001","name":"Alice"}]}`},
+			{"non-CJK letter prefix", `{"kind":"reply","text":"café@Alice please check","mentions":[{"id":"7000000000000000001","name":"Alice"}]}`},
+			{"NFD combining mark prefix", "{\"kind\":\"reply\",\"text\":\"cafe\u0301@Alice please check\",\"mentions\":[{\"id\":\"7000000000000000001\",\"name\":\"Alice\"}]}"},
+			{"bare URL userinfo", `{"kind":"reply","text":"see https://u@Alice/path","mentions":[{"id":"7000000000000000001","name":"Alice"}]}`},
+			{"bare URL path", `{"kind":"reply","text":"see https://example.com/@Alice","mentions":[{"id":"7000000000000000001","name":"Alice"}]}`},
+			{"markdown link nested brackets", `{"kind":"reply","text":"[见 [1] @Alice](https://example.com)","mentions":[{"id":"7000000000000000001","name":"Alice"}]}`},
+			{"markdown link balanced URL parens", `{"kind":"reply","text":"[ping @Alice](https://en.wikipedia.org/wiki/Foo_(bar))","mentions":[{"id":"7000000000000000001","name":"Alice"}]}`},
+			{"tilde fenced code only", `{"kind":"reply","text":"~~~\n@Alice\n~~~","mentions":[{"id":"7000000000000000001","name":"Alice"}]}`},
+			{"single line triple backtick inline code", "{\"kind\":\"reply\",\"text\":\"```@Alice```\",\"mentions\":[{\"id\":\"7000000000000000001\",\"name\":\"Alice\"}]}"},
+			{"raw at tag alongside mentions", `{"kind":"reply","text":"<at user_id=\"ou_synthetic_1\">Alice</at> @Alice","mentions":[{"id":"ou_synthetic_1","name":"Alice"}]}`},
+			{"unicode Cf in name", `{"kind":"reply","text":"Hi @Ali\u200bce","mentions":[{"id":"ou_synthetic_1","name":"Ali\u200bce"}]}`},
+			{"all case-fold conflict", `{"kind":"reply","text":"@all @ALL hi","mentions":[{"id":"all","name":"all"},{"id":"ALL","name":"ALL"}]}`},
+			{"longer name consumes shorter prefix", `{"kind":"reply","text":"@Alice Chen please check","mentions":[{"id":"ou_synthetic_1","name":"Alice"},{"id":"ou_synthetic_2","name":"Alice Chen"}]}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := suggestTool(t, h, tc.args); err == nil {
+					t.Fatalf("%s: expected error, got nil", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("every mention accepted by inbox_suggest is guaranteed bindable on send path", func(t *testing.T) {
+		h, _, it := handledHub(t)
+		for _, tc := range []struct {
+			name     string
+			text     string
+			mentions []InboxMention
+		}{
+			{
+				name:     "CJK leading and trailing prose with numeric user_id",
+				text:     "请@Alice今天看下，抄送@Bob确认",
+				mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice"}, {ID: "ou_synthetic_2", Name: "Bob"}},
+			},
+			{
+				name:     "CJK punctuation leading boundaries",
+				text:     "（@Alice）确认下：@Bob、@all",
+				mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice"}, {ID: "ou_synthetic_2", Name: "Bob"}, {ID: "all", Name: "all"}},
+			},
+			{
+				name:     "ASCII parens and overlapping names both present",
+				text:     "(@Alice Chen) and @Alice please review",
+				mentions: []InboxMention{{ID: "ou_synthetic_1", Name: "Alice"}, {ID: "7000000000000000001", Name: "Alice Chen"}},
+			},
+			{
+				name:     "bare URL before Chinese punctuation and comma releases mention",
+				text:     "文档看 https://example.com/doc，@Alice看下；另见 https://example.com/doc,@Bob",
+				mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice"}, {ID: "ou_synthetic_2", Name: "Bob"}},
+			},
+			{
+				name:     "circled digits, single-line triple-backtick code, and non-at tag release prose mentions",
+				text:     "①@Alice ②@Bob\n```@Bob```\n<at-foo> @Carol </at-foo>",
+				mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice"}, {ID: "ou_synthetic_2", Name: "Bob"}, {ID: "ou_synthetic_3", Name: "Carol"}},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				raw, _ := json.Marshal(map[string]any{
+					"kind":     "reply",
+					"text":     tc.text,
+					"mentions": tc.mentions,
+				})
+				if _, err := suggestTool(t, h, string(raw)); err != nil {
+					t.Fatalf("suggestTool rejected valid draft %q: %v", tc.text, err)
+				}
+				h.inbox.mu.Lock()
+				stored := it.Suggestion
+				h.inbox.mu.Unlock()
+				validated, err := validateInboxMentions(stored.Mentions)
+				if err != nil {
+					t.Fatalf("validateInboxMentions failed after suggest accept: %v", err)
+				}
+				// External lark connector path: ALL accepted mentions MUST bind with zero silent drops.
+				plugText, plugMentions, plugErr := scanInboxProseMentions(stored.Text, validated, false)
+				if plugErr != nil || plugText != stored.Text || len(plugMentions) != len(stored.Mentions) {
+					t.Fatalf("send path dropped accepted mentions: got %+v err=%v (text=%q), want %d mentions", plugMentions, plugErr, plugText, len(stored.Mentions))
+				}
+				// larkcli path: numeric user_id MUST NEVER produce <at user_id="700..."> XML.
+				cliText, cliMentions, cliErr := scanInboxProseMentions(stored.Text, validated, true)
+				if cliErr != nil {
+					t.Fatalf("larkcli scanInboxProseMentions err=%v", cliErr)
+				}
+				for _, m := range stored.Mentions {
+					idStr := string(m.ID)
+					if isNumericMentionUserID(idStr) {
+						if gotTag := `<at user_id="` + idStr + `">`; strings.Contains(cliText, gotTag) {
+							t.Fatalf("larkcli emitted illegal numeric <at> XML %q in %q", gotTag, cliText)
+						}
+						for _, cm := range cliMentions {
+							if cm.Ref == idStr {
+								t.Fatalf("larkcli bound mentions unexpectedly retained numeric Ref %q", idStr)
+							}
+						}
+					}
+				}
+			})
+		}
+	})
 }

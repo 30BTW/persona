@@ -432,7 +432,7 @@ func (in *fakeInbox) answer(ctx context.Context, p AppCall) (json.RawMessage, bo
 					ResolvedName:      opt.ResolvedName,
 					Disabled:          opt.Disabled,
 					UnavailableReason: opt.UnavailableReason,
-					Hint:              opt.Hint,
+					Hint:              sanitizeOutboundDisplay(opt.Hint, 200),
 				})
 			}
 			entries = append(entries, phase1Entry{

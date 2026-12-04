@@ -512,13 +512,52 @@ func formatOutboundTarget(l i18n.Lang, target, title string) string {
 }
 
 type outboundSendCardContext struct {
-	channel       string
-	targetDisplay string
-	scopeDisplay  string
-	senderDisplay string
-	replyTo       string
-	replyInThread bool
-	replyPreview  string
+	channel           string
+	targetDisplay     string
+	scopeDisplay      string
+	senderDisplay     string
+	replyTo           string
+	replyInThread     bool
+	replyPreview      string
+	boundMentions     []string
+	plainTextMentions []string
+}
+
+func effectiveOutboundPreviewMentions(channel string, options []assistantwire.InboxOutboundOption, defaultSender proto.SenderKey, bindings []outboundMentionBinding) (boundLabels, plainLabels []string) {
+	if len(bindings) == 0 {
+		return nil, nil
+	}
+	larkCLIOnly := false
+	if len(options) == 0 {
+		larkCLIOnly = channel == "larkcli"
+	} else {
+		matchedDefault := false
+		if defaultSender != "" {
+			for _, opt := range options {
+				if opt.Key == defaultSender && !opt.Disabled {
+					larkCLIOnly = opt.Connector == "larkcli"
+					matchedDefault = true
+					break
+				}
+			}
+		}
+		if !matchedDefault {
+			hasEnabled := false
+			allLarkCLI := true
+			for _, opt := range options {
+				if opt.Disabled {
+					continue
+				}
+				hasEnabled = true
+				if opt.Connector != "larkcli" {
+					allLarkCLI = false
+					break
+				}
+			}
+			larkCLIOnly = hasEnabled && allLarkCLI
+		}
+	}
+	return outboundMentionPreviewLabels(bindings, larkCLIOnly)
 }
 
 func formatOutboundSendSummary(l i18n.Lang, cardCtx outboundSendCardContext, msg parsedOutboundMessage) string {
@@ -556,10 +595,23 @@ func formatOutboundSendSummary(l i18n.Lang, cardCtx outboundSendCardContext, msg
 			}))
 		}
 	}
-	if len(msg.mentionLabels) > 0 {
+	boundMentions := cardCtx.boundMentions
+	plainMentions := cardCtx.plainTextMentions
+	if boundMentions == nil && plainMentions == nil && len(msg.bindings) > 0 {
+		boundMentions, plainMentions = outboundMentionPreviewLabels(msg.bindings, cardCtx.channel == "larkcli")
+	} else if boundMentions == nil && plainMentions == nil && len(msg.mentionLabels) > 0 {
+		boundMentions = msg.mentionLabels
+	}
+	if len(boundMentions) > 0 {
 		b.WriteByte('\n')
 		b.WriteString(i18n.T(l, "assistant-outbound.send_mentions", i18n.Args{
-			"mentions": strings.Join(msg.mentionLabels, ", "),
+			"mentions": strings.Join(boundMentions, ", "),
+		}))
+	}
+	if len(plainMentions) > 0 {
+		b.WriteByte('\n')
+		b.WriteString(i18n.T(l, "assistant-outbound.send_mentions_plain_text", i18n.Args{
+			"mentions": strings.Join(plainMentions, ", "),
 		}))
 	}
 	b.WriteString("\n\n")
@@ -735,7 +787,7 @@ func isOutboundPreTransportError(err error) bool {
 }
 
 func (s *Service) prepareOutboundRequest(ctx context.Context, params assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
-	prepCtx, cancel := context.WithTimeout(ctx, outboundPrepareWait)
+	prepCtx, cancel := context.WithTimeout(i18n.With(ctx, s.lang(ctx)), outboundPrepareWait)
 	defer cancel()
 	var res assistantwire.InboxOutboundPrepareResult
 	err := s.appCall(prepCtx, AppInbox, assistantwire.InboxOutboundPrepare, params, &res)
@@ -1194,7 +1246,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 					if dispatchTarget == "" {
 						dispatchTarget = in.Target
 					}
-					already, sendErr := s.sendPreparedOutbound(ctx, chosenBot, in.Channel, dispatchTarget, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentions(prepared.bindings), in.ReplyTo, in.ReplyInThread, sendApproval)
+					already, sendErr := s.sendPreparedOutbound(ctx, chosenBot, in.Channel, dispatchTarget, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentionsForConnector(prepared.bindings, "larkcli"), in.ReplyTo, in.ReplyInThread, sendApproval)
 					s.standingMu.Unlock()
 					if sendErr != nil {
 						return "", sendErr
@@ -1287,7 +1339,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 						if dispatchTarget == "" {
 							dispatchTarget = in.Target
 						}
-						already, sendErr := s.sendPreparedOutbound(ctx, chosenBot, in.Channel, dispatchTarget, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentions(prepared.bindings), "", false, sendApproval)
+						already, sendErr := s.sendPreparedOutbound(ctx, chosenBot, in.Channel, dispatchTarget, prepared.wireText, prepared.wireText, sendID, preparedOutboundMentionsForConnector(prepared.bindings, "larkcli"), "", false, sendApproval)
 						if sendErr != nil {
 							return "", sendErr
 						}
@@ -1416,6 +1468,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		return "", i18n.Err("assistant-outbound.no_sender_available")
 	}
 
+	annotateOutboundMentionHints(lang, prepOptions, preparedOutboundMentions(prepared.bindings), nil)
 	defaultSender := chooseMessageSendDefaultSender(prepOptions, in.Channel, in.Target, in.ReplyTo, in.SourceAccount, identity)
 	chatTitle := preparedOutboundChatTitle(prepOptions, defaultSender)
 	if chatTitle == "" && validMessageChat(in.Target) {
@@ -1427,14 +1480,17 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	targetDisplay := formatOutboundTarget(lang, in.Target, chatTitle)
 	scopeDisplay := preparedOutboundScopeDisplay(lang, prepOptions, defaultSender, chatTitle)
 	senderDisplay := preparedOutboundSenderDisplay(lang, prepOptions, defaultSender, identity)
+	boundMentions, plainMentions := effectiveOutboundPreviewMentions(in.Channel, prepOptions, defaultSender, prepared.bindings)
 	summary := formatOutboundSendSummary(lang, outboundSendCardContext{
-		channel:       in.Channel,
-		targetDisplay: targetDisplay,
-		scopeDisplay:  scopeDisplay,
-		senderDisplay: senderDisplay,
-		replyTo:       in.ReplyTo,
-		replyInThread: in.ReplyInThread,
-		replyPreview:  replyPreview,
+		channel:           in.Channel,
+		targetDisplay:     targetDisplay,
+		scopeDisplay:      scopeDisplay,
+		senderDisplay:     senderDisplay,
+		replyTo:           in.ReplyTo,
+		replyInThread:     in.ReplyInThread,
+		replyPreview:      replyPreview,
+		boundMentions:     boundMentions,
+		plainTextMentions: plainMentions,
 	}, prepared)
 	if needsPrivacyReview {
 		summary = i18n.T(lang, "assistant-outbound.privacy_review") + "\n\n" + summary

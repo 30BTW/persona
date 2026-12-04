@@ -886,6 +886,57 @@ func TestMessagingOutboundMentionSmugglingProseOnlyAndCrossChannelThreadGuard(t 
 		}
 	})
 
+	t.Run("unified leading boundary rejects cc@Name and non-CJK prefixes while preserving CJK and numeric user_id parity", func(t *testing.T) {
+		cliBefore := len(larkCLI.sentCopy())
+		plugBefore := len(larkPlug.sentCopy())
+
+		boundaryMsg := "cc@Alice café@Alice cafe\u0301@Alice [见 [1] @Alice](https://example.com) [ping @Alice](https://en.wikipedia.org/wiki/Foo_(bar))\n~~~\n@Alice\n~~~\n```@Alice```\n（@Bob） ①@Carol 文档看 https://example.com/doc，@Carol看下 https://example.com/doc,@Carol"
+		mentions := []map[string]string{
+			{"ref": "ou_synthetic_1", "name": "Alice"},
+			{"ref": "7000000000000000001", "name": "Bob"},
+			{"ref": "ou_synthetic_3", "name": "Carol"},
+		}
+		// larkcli: Alice rejected (cc@/café@/NFD/links/fences/inline), Bob numeric degrades to plain text (NO <at>), Carol emits <at>.
+		cliBody, _ := json.Marshal(map[string]any{
+			"selected_sender": "larkcli:user",
+			"text":            boundaryMsg,
+			"client_id":       "c-boundary-cli",
+			"mentions":        mentions,
+		})
+		if code, out := call(t, mux, "POST", "/api/v1/messaging/lark/conversations/700123456/outbound", phone, string(cliBody)); code != http.StatusOK {
+			t.Fatalf("boundary larkcli send = %d %v", code, out)
+		}
+		gotCLI := larkCLI.sentCopy()[cliBefore]
+		wantCLI := strings.ReplaceAll(boundaryMsg, "@Carol", `<at user_id="ou_synthetic_3">Carol</at>`)
+		if gotCLI.Text != wantCLI {
+			t.Fatalf("larkcli boundary text = %q, want %q", gotCLI.Text, wantCLI)
+		}
+		if strings.Contains(gotCLI.Text, `7000000000000000001`) {
+			t.Fatalf("larkcli must NEVER emit numeric user_id in <at> tag: %q", gotCLI.Text)
+		}
+		if len(gotCLI.Mentions) != 1 || gotCLI.Mentions[0].Ref != "ou_synthetic_3" {
+			t.Fatalf("larkcli surviving mentions = %+v, want only Carol", gotCLI.Mentions)
+		}
+
+		// lark connector: Alice rejected (cc@/café@), Bob numeric AND Carol open_id both pass through with XML-free text.
+		plugBody, _ := json.Marshal(map[string]any{
+			"selected_sender": "lark:acct:2:user",
+			"text":            boundaryMsg,
+			"client_id":       "c-boundary-plug",
+			"mentions":        mentions,
+		})
+		if code, out := call(t, mux, "POST", "/api/v1/messaging/lark/conversations/700123456/outbound", phone, string(plugBody)); code != http.StatusOK {
+			t.Fatalf("boundary plugin send = %d %v", code, out)
+		}
+		gotPlug := larkPlug.sentCopy()[plugBefore]
+		if gotPlug.Text != boundaryMsg {
+			t.Fatalf("plugin boundary text = %q, want %q", gotPlug.Text, boundaryMsg)
+		}
+		if len(gotPlug.Mentions) != 2 || gotPlug.Mentions[0].Ref != "7000000000000000001" || gotPlug.Mentions[1].Ref != "ou_synthetic_3" {
+			t.Fatalf("plugin surviving mentions = %+v, want numeric Bob + ou Carol", gotPlug.Mentions)
+		}
+	})
+
 	t.Run("cross-connector thread=true is disabled on GET /senders and rejected 400 before SentAsUser insert", func(t *testing.T) {
 		beforeRows := len(st.all())
 		// Source is larkcli with thread=1: lark plugin did NOT self-disable, but guard must disable it.
