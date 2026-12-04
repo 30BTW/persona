@@ -496,7 +496,7 @@ func (h *Manager) requestHubCall(ctx context.Context, c extwire.HubCall) (extwir
 
 // Event takes the hub's extensions.* events (handled false: not one).
 func (h *Manager) Event(name string, params json.RawMessage) bool {
-	if name == extwire.EventWebBundleGrantRevoked {
+	if name == string(extwire.EventWebBundleGrantRevoked) {
 		var grant extwire.WebBundleGrantID
 		if json.Unmarshal(params, &grant) == nil && grant != "" {
 			h.webBundleUses.cancel(grant)

@@ -3567,12 +3567,15 @@ public nonisolated struct ExtensionWebBundle: Codable, Hashable, Sendable {
     public var files: [ExtensionWebBundleFile]
     /// Privileged only. Exact extension action names that the page may request.
     public var allowedActions: [String]?
+    /// Privileged only. Optional confirmation requirements keyed by allowed action name.
+    public var actionMetadata: [String: ExtensionWebBundleActionMetadata]?
 
-    public init(tier: ExtensionWebBundleTier = .unknown(""), entry: String = "", files: [ExtensionWebBundleFile] = [], allowedActions: [String]? = nil) {
+    public init(tier: ExtensionWebBundleTier = .unknown(""), entry: String = "", files: [ExtensionWebBundleFile] = [], allowedActions: [String]? = nil, actionMetadata: [String: ExtensionWebBundleActionMetadata]? = nil) {
         self.tier = tier
         self.entry = entry
         self.files = files
         self.allowedActions = allowedActions
+        self.actionMetadata = actionMetadata
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3580,6 +3583,7 @@ public nonisolated struct ExtensionWebBundle: Codable, Hashable, Sendable {
         case entry
         case files
         case allowedActions = "allowed_actions"
+        case actionMetadata = "action_metadata"
     }
 
     public init(from decoder: Decoder) throws {
@@ -3588,6 +3592,30 @@ public nonisolated struct ExtensionWebBundle: Codable, Hashable, Sendable {
         self.entry = (try? c.decodeIfPresent(String.self, forKey: .entry)) ?? ""
         self.files = (try? c.decodeIfPresent([ExtensionWebBundleFile].self, forKey: .files)) ?? []
         self.allowedActions = try? c.decodeIfPresent([String].self, forKey: .allowedActions)
+        self.actionMetadata = try? c.decodeIfPresent([String: ExtensionWebBundleActionMetadata].self, forKey: .actionMetadata)
+    }
+}
+
+public nonisolated struct ExtensionWebBundleActionMetadata: Codable, Hashable, Sendable {
+    /// Persona asks the user for confirmation before invoking the action.
+    public var confirm: Bool?
+    /// Persona asks for destructive confirmation before invoking the action.
+    public var destructive: Bool?
+
+    public init(confirm: Bool? = nil, destructive: Bool? = nil) {
+        self.confirm = confirm
+        self.destructive = destructive
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case confirm
+        case destructive
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.confirm = try? c.decodeIfPresent(Bool.self, forKey: .confirm)
+        self.destructive = try? c.decodeIfPresent(Bool.self, forKey: .destructive)
     }
 }
 

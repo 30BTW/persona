@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -73,8 +74,9 @@ var hubMessageTypes = map[string]bool{
 	"terminal": true, "terminal_control": true, "herdr_state": true, "herdr_focus": true, "herdr_end": true, "herdr_data": true,
 	"fleet": true, "liveactivity": true, "look": true, "personas": true, "managers": true, "hub_update": true,
 	"mutes": true, "pins": true,
-	"hub_restarting":      true,
-	"extension_ui_stream": true, // reserved targeted transport; never a manager broadcast
+	"hub_restarting":                           true,
+	"extension_ui_stream":                      true, // reserved targeted transport; never a manager broadcast
+	string(extwire.EventWebBundleGrantRevoked): true,
 }
 
 // checkedKeys are the keys the hub reads to place a message: a key that differs from one only by case is refused, at

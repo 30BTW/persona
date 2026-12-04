@@ -28,9 +28,10 @@ import { parse } from "../../lib/router";
 import * as stream from "../../lib/extension-ui-app-stream";
 import { switchAssistant } from "../AssistantSwitcher";
 import { ExtensionNavPage } from "./ExtensionSlots";
+import type { UIPlace } from "../../lib/extension-ui-slots";
 
 const slotState = vi.hoisted(() => ({
-  placesByManager: {} as Record<string, { extension: string; id: string; title?: string; extension_name?: string; icon?: string; nav_icon_url?: string }[]>,
+  placesByManager: {} as Record<string, Omit<UIPlace, "placement">[]>,
 }));
 
 vi.mock("../../lib/extension-slots", () => ({
@@ -101,6 +102,28 @@ afterEach(() => {
 });
 
 describe("ExtensionNavPage assistant-switch isolation", () => {
+  it("mounts the custom Web risk card from discovery and navigates to the standard page", async () => {
+    slotState.placesByManager.home = [
+      { extension: "example-app", id: "detail", title: "Custom page", web_bundle: { tier: "static", entry: "index.html" }, fallback_ui: "standard" },
+      { extension: "example-app", id: "standard", title: "Standard page" },
+    ];
+    handler = (path) => path.endsWith("/-/web-bundles/detail")
+      ? json({ identity: { extension_id: "example-app", page_id: "detail" }, extension_name: "Fixture extension",
+        page_title: "Custom page", activation_id: "current", digest: "a".repeat(64), page_revision: "first",
+        entry: "index.html", tier: "static", state: "unreviewed", files: [], action_contract: [] })
+      : json({ view: { sections: [{ items: [{ type: "text", text: "Standard declarative view" }] }] } });
+    await act(async () => root.render(<ExtensionNavPage extension="example-app" ui="detail" onToggleSidebar={() => {}} />));
+    await flush();
+    expect(host.querySelector("[data-extension-web-risk-card]")).toBeTruthy();
+    expect(calls.map((c) => c.path)).not.toContain("/api/v1/extensions/example-app/-/ui/detail");
+    act(() => (host.querySelector('[data-testid="ext-web-fallback-btn"]') as HTMLButtonElement).click());
+    expect(location.pathname).toBe("/extension/example-app/standard");
+    await act(async () => root.render(<ExtensionNavPage extension="example-app" ui="standard" onToggleSidebar={() => {}} />));
+    await flush();
+    expect(host.textContent).toContain("Standard declarative view");
+    expect(host.querySelector("[data-extension-web-risk-card]")).toBeNull();
+  });
+
   it("unmounts prior view/controls, drops stale ?state= (replacing URL), clears stale header/wide state, and draws target assistant", async () => {
     slotState.placesByManager = {
       home: [{ extension: "example-app", id: "detail", title: "Home App", extension_name: "Home Ext" }],

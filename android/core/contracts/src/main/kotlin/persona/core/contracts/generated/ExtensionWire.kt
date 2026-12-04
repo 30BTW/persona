@@ -2018,6 +2018,22 @@ data class ExtensionWebBundle(
      * Privileged only. Exact extension action names that the page may request.
      */
     @SerialName("allowed_actions") val allowedActions: List<String>? = null,
+    /**
+     * Privileged only. Optional confirmation requirements keyed by allowed action name.
+     */
+    @SerialName("action_metadata") val actionMetadata: Map<String, ExtensionWebBundleActionMetadata>? = null,
+)
+
+@Serializable
+data class ExtensionWebBundleActionMetadata(
+    /**
+     * Persona asks the user for confirmation before invoking the action.
+     */
+    val confirm: Boolean? = null,
+    /**
+     * Persona asks for destructive confirmation before invoking the action.
+     */
+    val destructive: Boolean? = null,
 )
 
 @Serializable

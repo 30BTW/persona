@@ -177,7 +177,9 @@
       ev.altKey = e.altKey;
       ev.metaKey = e.metaKey;
     }
-    post({ ev: ev });
+    // Only the fixed display script sees the browser's trusted event.
+    if (e.type === "click" && e.isTrusted && e.button === 0) post({ ev: ev, gesture: true });
+    else post({ ev: ev });
   }
   function ptrType(e) {
     return e.pointerType === "touch" || e.pointerType === "pen" ? e.pointerType : "mouse";

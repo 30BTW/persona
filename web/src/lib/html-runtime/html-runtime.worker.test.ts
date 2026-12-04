@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { FromWorker, ToWorker } from "./protocol";
+import type { BundleResources, CardInfo, FromWorker, ToWorker } from "./protocol";
 
 type Self = { postMessage: (m: FromWorker) => void; onmessage?: (e: { data: ToWorker }) => void } & Record<string, unknown>;
 
@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 /** A worker of its own (a fresh module), started on `html`; resolves once it is ready or stopped. */
-async function start(html: string, opts?: { profile?: "card" | "extension_web"; bridge?: "card" | "none" }) {
+async function start(html: string, opts?: { profile?: CardInfo["profile"]; bridge?: CardInfo["bridge"]; resources?: BundleResources }) {
   const got: FromWorker[] = [];
   const self: Self = { postMessage: (m) => got.push(m), fetch: () => "net", XMLHttpRequest: class {}, WebSocket: class {} };
   (globalThis as Record<string, unknown>).self = self;
@@ -29,6 +29,7 @@ async function start(html: string, opts?: { profile?: "card" | "extension_web"; 
     module: wasm,
     html,
     profile: opts?.profile,
+    resources: opts?.resources,
     info: {
       width: 300,
       height: 200,
@@ -45,6 +46,40 @@ async function start(html: string, opts?: { profile?: "card" | "extension_web"; 
 }
 
 describe("the card's code in QuickJS", () => {
+  it("runs linked sealed scripts and styles in QuickJS and permits one action during a trusted turn", async () => {
+    const w = await start(`<link rel="stylesheet" href="./local.css"><button id="b">Run</button><script src="local.js"></script>`, {
+      profile: "extension_web",
+      bridge: "extension_action",
+      resources: { styles: { "local.css": "button {font-weight: bold}" }, scripts: { "local.js": `
+        const button = document.getElementById("b");
+        button.onclick = () => {
+          persona.invokeAction("solve", {value: "test"}).then(result => {
+            button.textContent = result.state || "blocked";
+            return persona.invokeAction("after-result");
+          });
+          persona.invokeAction("second");
+          Promise.resolve().then(() => persona.invokeAction("microtask"));
+          setTimeout(() => persona.invokeAction("timer"), 25);
+          persona.reply("assistant bridge");
+        };
+        button.click();
+      ` } },
+    });
+    const drawing = JSON.stringify(w.ops());
+    expect(drawing).toContain("font-weight: bold");
+    const target = Number(drawing.match(/\[(\d+),"button"/)?.[1]);
+    expect(target).toBeGreaterThan(3);
+    w.send({ type: "event", event: { type: "click", target } });
+    expect(w.got.filter((m) => m.type === "action" || m.type === "bridge")).toEqual([]);
+    w.send({ type: "event", event: { type: "click", target }, gesture: 7 });
+    const action = w.got.find((m) => m.type === "action");
+    expect(action).toMatchObject({ type: "action", gesture: 7, action: "solve", payload: '{"value":"test"}' });
+    if (!action) throw new Error("missing action");
+    w.send({ type: "settle", id: action.id, ok: true, result: '{"state":"Complete"}' });
+    expect(JSON.stringify(w.ops())).toContain("Complete");
+    expect(w.got.filter((m) => m.type === "action" || m.type === "bridge")).toEqual([action]);
+  });
+
   it("parses the card, runs its scripts in order and sends what it drew", async () => {
     const w = await start(`<h2 id="t">a</h2><script>document.getElementById("t").textContent += "b";</script><script>document.body.append(Object.assign(document.createElement("p"), { className: "x", textContent: document.querySelectorAll("h2").length }))</script>`);
     expect(w.got.find((m) => m.type === "stop")).toBeUndefined();

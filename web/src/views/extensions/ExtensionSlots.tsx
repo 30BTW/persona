@@ -1,5 +1,5 @@
 // The extensions' places among the web's own pages (docs/extensions/extensions.md "UI slots"): a nav_page's full page (/extension/<id>/<ui>,
-// its entry is on the sidebar), drawn with the extension's declarative View by ExtensionUI; the list comes from
+// its entry is on the sidebar), rendered by ExtensionUI; the list comes from
 // lib/extension-slots.ts. The cards on "Overview" and the sections on a machine's page are ExtensionPlaces.tsx, which
 // loads with those pages.
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -99,7 +99,7 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   // scene, map) take the page's whole width; everything else stays a column
   const [wideAt, setWideAt] = useState<{ at: string; wide: boolean }>();
   const onWide = useCallback((next: boolean) => setWideAt({ at, wide: next }), [at]);
-  const wide = wideAt?.at === at && wideAt.wide;
+  const wide = !!place?.web_bundle || (wideAt?.at === at && wideAt.wide);
   const missingView = (
     <div role="status">
       <Empty
@@ -146,6 +146,7 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
               title={title}
               bare
               state={state}
+              webBundlePlace={place}
               missingView={missingView}
               onWide={onWide}
               remember

@@ -150,12 +150,13 @@ var extensionIDPattern = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // hubExtension is one plugin as the hub runs it now.
 type hubExtension struct {
-	recordUpdatedAt time.Time
-	settingsEpoch   *uint64
-	contributionsMu sync.Mutex
-	contributions   map[string][]extension.ExportedContribution
-	invalid         invalidations
-	modelChannel    modelChannelDebouncer
+	recordUpdatedAt  time.Time
+	settingsEpoch    *uint64
+	contributionsMu  sync.Mutex
+	contributions    map[string][]extension.ExportedContribution
+	invalid          invalidations
+	modelChannel     modelChannelDebouncer
+	webBundleActions checkLimiter
 
 	id     string
 	kind   string
@@ -981,6 +982,8 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		return nil, nil
 	}
 	hp := &hubExtension{id: id, kind: p.Manifest.Kind(), stats: ps.stats.of(id), recordUpdatedAt: p.Record.UpdatedAt, settingsEpoch: &epoch}
+	hp.webBundleActions.most = 8
+	hp.webBundleActions.window = webBundleActionWindow
 	if p.Manifest.Exports != nil {
 		hp.contributions = ps.reg.ContributionsToContext(ctx, id)
 	}

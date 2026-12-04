@@ -31,17 +31,10 @@ func (m *Manifest) SwitchedElsewhere(point, id string) bool {
 }
 
 // Without is the manifest with the contributions in disabled ("<point>/<id>") taken out: what takes effect. Keys it
-// does not have and the ones switched elsewhere (SwitchedElsewhere) are ignored. Web bundle pages are withheld from
-// active contributions until a host can serve an approved snapshot.
+// does not have and the ones switched elsewhere (SwitchedElsewhere) are ignored.
 func (m *Manifest) Without(disabled []string) *Manifest {
 	if m == nil {
 		return nil
-	}
-	if web := m.WebBundleItems(); len(web) > 0 {
-		disabled = slices.Clone(disabled)
-		for _, u := range web {
-			disabled = append(disabled, ContributionKey("ui", u.ID))
-		}
 	}
 	if len(disabled) == 0 {
 		return m

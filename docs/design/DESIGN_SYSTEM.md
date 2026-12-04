@@ -5392,6 +5392,12 @@ own model). The everyday answer is the first page; each later page is one step m
 
 ## Integrations & Extensions in web Settings
 
+People opening a custom extension page use Persona's risk card to review and authorize it. The sandbox keeps
+the extension identity and revoke control in Persona's own chrome. A standard-view control opens the supported
+declarative page. A request for a privileged action marked for confirmation uses Persona's shared dialog, including
+the destructive button style when applicable. Revoking access closes both the sandbox and any open confirmation
+on that grant, including when another device revoked it.
+
 An extension that declares supported client platforms shows them as a neutral metadata pill in the marketplace
 and extension detail. The detail adds a short note when those pages need another device. Installation and
 management controls remain in their usual positions. An unsupported deep link uses the extension page's existing

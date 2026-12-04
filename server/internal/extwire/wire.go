@@ -25,6 +25,8 @@ var Routes = []string{
 	"POST " + webBundlePath + "/review",
 	"POST " + webBundlePath + "/authorize",
 	"POST " + webBundlePath + "/revoke",
+	"GET " + webBundleRuntimePath + "/payload",
+	"POST " + webBundleRuntimePath + "/actions/{action}",
 	"/api/v1/extensions/-/web-shells",
 	"/api/v1/admin/extensions",
 	"/api/v1/admin/extensions/",

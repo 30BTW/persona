@@ -255,6 +255,9 @@ func managerSentTypes(t *testing.T) []string {
 // The managers' types are exactly the ones their code sends, and none is the hub's; the hub's are all listed (so an
 // extension declaring one cannot send it).
 func TestBroadcastTypes(t *testing.T) {
+	if !hubMessageTypes[string(extwire.EventWebBundleGrantRevoked)] {
+		t.Error("Web bundle revocation must be reserved to the hub")
+	}
 	sent := managerSentTypes(t)
 	for _, typ := range sent {
 		if !managerMessageTypes[typ] {

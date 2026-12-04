@@ -103,17 +103,23 @@ func (m *Manifest) checkUIClients(items []UIItem) error {
 	return nil
 }
 
-// UIFor selects the first supported page in the fallback chain. An empty platform
-// retains the legacy selection. Items come from the effective manifest, so a
-// fallback switched off by the owner is unavailable.
+// UIFor selects the first supported page in the effective manifest. Custom
+// pages require the Web host. An unspecified platform retains legacy selection
+// for declarative pages.
 func (m *Manifest) UIFor(items []UIItem, item UIItem, platform string) (UIItem, bool) {
-	if platform == "" {
-		return item, true
-	}
-	if m.Clients != nil && !slices.Contains(m.Clients, platform) {
+	return m.uiFor(items, item, platform, platform == "web")
+}
+
+// DeclarativeUIFor selects what the declarative UI and view-action routes can run.
+func (m *Manifest) DeclarativeUIFor(items []UIItem, item UIItem, platform string) (UIItem, bool) {
+	return m.uiFor(items, item, platform, false)
+}
+
+func (m *Manifest) uiFor(items []UIItem, item UIItem, platform string, webBundle bool) (UIItem, bool) {
+	if platform != "" && m.Clients != nil && !slices.Contains(m.Clients, platform) {
 		return UIItem{}, false
 	}
-	for item.Clients != nil && !slices.Contains(item.Clients, platform) {
+	for (item.WebBundle.Tier != "" && !webBundle) || (platform != "" && item.Clients != nil && !slices.Contains(item.Clients, platform)) {
 		target := item.FallbackUI.value
 		if target == "" {
 			return UIItem{}, false

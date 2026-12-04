@@ -11,7 +11,7 @@
   "use strict";
   const G = globalThis;
   const info = JSON.parse(H.info());
-  const bridgeEnabled = info.bridge !== "none";
+  const bridgeEnabled = info.bridge === undefined || info.bridge === "card";
   let W = info.width;
   let Hh = info.height;
   let hoveredNode = null;
@@ -1044,6 +1044,16 @@
       if (typeof url !== "string") return Promise.reject(new TypeError("persona.open: url must be a string"));
       return bridgeCall("open", url);
     },
+    ...(info.bridge === "extension_action" ? {
+      invokeAction(action, payload = {}) {
+        if (typeof action !== "string") return Promise.resolve(false);
+        const id = ++bridgeSeq;
+        try {
+          if (H.action(id, action, JSON.stringify(payload))) return new Promise((resolve) => pending.set(id, resolve));
+        } catch (_) { /* values must be serializable */ }
+        return Promise.resolve(false);
+      },
+    } : {}),
   });
 
   // ── errors and the console ──
@@ -1182,25 +1192,41 @@
 
   // ── what the worker calls ──
   const scripts = [];
+  function resource(files, name) {
+    if (!files || !name || name.startsWith("/")) return undefined;
+    const key = name.split("/").filter((part) => part && part !== ".").join("/");
+    return Object.hasOwn(files, key) ? files[key] : undefined;
+  }
   const api = {
     // Parses the card; its scripts are run one at a time by run(i), each its own turn.
-    load(html) {
+    load(html, local) {
       const f = new DocumentFragment();
       parseInto(f, String(html), "", true);
       bodyEl.appendChild(f);
+      const resources = local ? JSON.parse(local) : {};
+      if (resources.styles) {
+        for (const link of query(document, "link", false)) {
+          if ((link.getAttribute("rel") || "").toLowerCase() !== "stylesheet") continue;
+          const css = resource(resources.styles, link.getAttribute("href"));
+          if (css === undefined) continue;
+          const style = document.createElement("style");
+          style.textContent = css;
+          link.parentNode.insertBefore(style, link);
+        }
+      }
       for (const s of query(document, "script", false)) {
         const type = (s.getAttribute("type") || "").trim().toLowerCase();
         if (type && !/^(text\/javascript|application\/javascript|module|text\/ecmascript)$/.test(type)) continue;
-        if (s.hasAttribute("src")) continue; // nothing loads: the script never runs
-        scripts.push(s);
+        const text = s.hasAttribute("src") ? resource(resources.scripts, s.getAttribute("src")) : s.textContent;
+        if (text !== undefined) scripts.push([s, text]);
       }
       return scripts.length;
     },
     run(i) {
-      const s = scripts[i];
-      if (!s) return;
+      if (!scripts[i]) return;
+      const [s, text] = scripts[i];
       document.currentScript = s;
-      try { (0, eval)(s.textContent); } catch (e) { if (isFatal(e)) throw e; reportError(e); }
+      try { (0, eval)(text); } catch (e) { if (isFatal(e)) throw e; reportError(e); }
       document.currentScript = null;
     },
     loaded() {
@@ -1299,9 +1325,9 @@
       else timers.delete(id);
       try { t.fn.apply(G, t.frame ? [H.now()] : t.args); } catch (e) { if (isFatal(e)) throw e; reportError(e); }
     },
-    settle(id, ok) {
+    settle(id, ok, result) {
       const r = pending.get(id);
-      if (r) { pending.delete(id); r(!!ok); }
+      if (r) { pending.delete(id); r(result ? JSON.parse(result) : !!ok); }
     },
     resize(w, h) {
       W = w; Hh = h;

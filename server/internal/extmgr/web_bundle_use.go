@@ -8,7 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -28,8 +27,20 @@ type WebBundleLease struct {
 }
 
 func (h *Manager) OpenWebBundleUse(ctx context.Context, use extwire.WebBundleUse) (*WebBundleLease, error) {
+	l, _, err := h.openWebBundleUse(ctx, use)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.Check(); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+func (h *Manager) openWebBundleUse(ctx context.Context, use extwire.WebBundleUse) (*WebBundleLease, *extension.Extension, error) {
 	if h.opts.Hub == nil || h.extensions == nil || use.Identity.Manager != h.webBundleManagerID() {
-		return nil, errBusOffline
+		return nil, nil, errBusOffline
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	l := &WebBundleLease{manager: h, use: use, ctx: ctx, cancel: cancel}
@@ -47,18 +58,20 @@ func (h *Manager) OpenWebBundleUse(ctx context.Context, use extwire.WebBundleUse
 	}
 	// Register first so a concurrent revocation cancels this use or is seen
 	// by the authoritative check before anything starts.
+	var current *extension.Extension
 	err := h.extensions.reg.WithWebBundleExtension(string(use.Identity.ExtensionID), func(ext *extension.Extension) error {
 		if ext == nil {
-			return i18n.Err("web-bundle.not_found")
+			return webBundleStale()
 		}
 		l.use.SourceRevision = ext.Record.WebBundleLineage.Pages[string(use.Identity.PageID)].Revision
-		return l.check(ext)
+		current = ext
+		return l.matches(ext)
 	})
 	if err != nil {
 		l.Close()
-		return nil, err
+		return nil, nil, err
 	}
-	return l, nil
+	return l, current, nil
 }
 
 func (l *WebBundleLease) watchConnection(disconnected <-chan struct{}) {
@@ -76,16 +89,20 @@ func (l *WebBundleLease) Check() error {
 }
 
 func (l *WebBundleLease) check(ext *extension.Extension) error {
-	if err := l.ctx.Err(); err != nil {
+	if err := l.matches(ext); err != nil {
 		return err
-	}
-	if !ext.MatchesWebBundle(l.use.Identity, l.use.Digest, l.use.SourceRevision) {
-		return i18n.Err("web-bundle.stale")
 	}
 	if _, err := buswire.Call(l.ctx, l.manager.opts.Hub, extwire.WebBundleUseMethod, l.use); err != nil {
 		return err
 	}
 	return l.ctx.Err()
+}
+
+func (l *WebBundleLease) matches(ext *extension.Extension) error {
+	if l.ctx.Err() != nil || !ext.MatchesWebBundle(l.use.Identity, l.use.Digest, l.use.SourceRevision) {
+		return webBundleStale()
+	}
+	return nil
 }
 
 func (h *Manager) webBundleInstallationChanged(ctx context.Context, id string, prune bool) {

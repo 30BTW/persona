@@ -2,6 +2,7 @@
 import { api, CLIENT_PLATFORM } from "./api";
 import { extRoot } from "./extension-api";
 import { stampedHeaders } from "./manager-choice";
+import type { WebBundleTier } from "./extension-web-bundle";
 
 export type UITone = "neutral" | "positive" | "caution" | "danger";
 
@@ -29,6 +30,8 @@ export interface UIPlace {
   icon_color?: string;
   /** Optional versioned URL of the installed extension's monochrome template nav icon (`assets/nav-icon.png`), when present (#18267). */
   nav_icon_url?: string;
+  web_bundle?: { tier: WebBundleTier; entry: string };
+  fallback_ui?: string;
 }
 
 export interface UIBadge {

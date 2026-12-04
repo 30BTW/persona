@@ -171,7 +171,10 @@ func TestWebBundleReviewGrantIsBoundAndAtomic(t *testing.T) {
 		}
 		grant = id
 	}
-	use := extwire.WebBundleUse{Identity: s.Identity, WebBundleIntent: status.Status.WebBundleIntent, GrantID: grant}
+	use := extwire.WebBundleUse{Identity: s.Identity, WebBundleInstance: extwire.WebBundleInstance{
+		WebBundleIntent: status.Status.WebBundleIntent, ActivationID: status.Status.ActivationID,
+		GrantID: grant, BackendArtifactDigest: status.Status.BackendArtifactDigest,
+	}}
 	if err := d.CheckWebBundleUse(ctx, use); err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +264,7 @@ func TestWebBundleActivationFencesReviewRollbackAndReinstall(t *testing.T) {
 	if err != nil || o.Status.Grant == nil {
 		t.Fatalf("initial grant: %+v %v", o, err)
 	}
-	use := extwire.WebBundleUse{Identity: s.Identity, WebBundleIntent: o.Status.WebBundleIntent, GrantID: o.Status.Grant.ID}
+	use := extwire.WebBundleUse{Identity: s.Identity, WebBundleInstance: o.Status.Instance()}
 	other := s
 	other.Identity.Manager = "other-manager"
 	otherActivation := publishWebBundle(t, d, owner, other)

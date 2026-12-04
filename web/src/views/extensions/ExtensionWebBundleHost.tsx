@@ -1,4 +1,4 @@
-// Unforgeable native host chrome & Tier 1 QuickJS Web sandbox container for extension Web bundles (#22675):
+// Unforgeable native host chrome and QuickJS sandbox for extension Web bundles (#22675):
 //
 // - Renders an unforgeable Persona identity header strip OUTSIDE the sandbox display frame showing the extension's
 //   icon & name, verified market publisher badge (or prominent amber "Unsigned / Local" badge),
@@ -9,21 +9,29 @@
 //   worker and tears down the display frame before the network round-trip completes;
 // - Keeps the sandbox frame in its own isolated stacking context (`isolate overflow-hidden z-0`) so custom content
 //   can never overlap app navigation, header chrome, or native confirmation dialogs.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { currentLanguage, t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import {
+  actionBinding,
   canOwnerAuthorize,
   defaultWebBundleClient,
   deriveRiskGateState,
+  hasValidPassReceipt,
+  isWebBundleUseRejected,
+  WEB_BUNDLE_GRANT_REVOKED,
   type ExtensionWebBundleClient,
   type WebBundlePageStatus,
   type WebBundlePayload,
 } from "../../lib/extension-web-bundle";
 import { runCard } from "../../lib/html-runtime/host";
-import type { StopReason } from "../../lib/html-runtime/protocol";
+import type { ActionPayload, ActionResult, StopReason } from "../../lib/html-runtime/protocol";
 import { FRAME_SANDBOX } from "../../lib/html-runtime/sanitize";
-import { Button, cx, Loading, Pill, Spinner } from "../../ui/atoms";
+import { defaultManager, messageManager } from "../../lib/manager-choice";
+import { isResumed } from "../../lib/reconnect";
+import { onHubEvent } from "../../lib/store";
+import { Button, cx, Dialog, Loading, Pill, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { nameBesideTitle, navIcon } from "./ExtensionSlots";
 import { ExtensionWebRiskCard } from "./ExtensionWebRiskCard";
@@ -52,6 +60,8 @@ export interface ExtensionWebBundleHostProps {
   /** Called immediately after tearing down the sandbox worker and display frame. */
   onRevoke: () => void | Promise<void>;
   onSwitchToFallback?: () => void;
+  onUseRejected?: (grantId: string) => void;
+  client?: ExtensionWebBundleClient;
   /** Optional custom worker factory for tests. */
   worker?: () => Worker;
   /** Optional height class override for embedded layouts (defaults to full flexible container). */
@@ -65,6 +75,8 @@ export function ExtensionWebBundleHost({
   revoking = false,
   onRevoke,
   onSwitchToFallback,
+  onUseRejected,
+  client = defaultWebBundleClient,
   worker,
   className,
 }: ExtensionWebBundleHostProps) {
@@ -87,6 +99,40 @@ export function ExtensionWebBundleHost({
   });
   const [hasScriptError, setHasScriptError] = useState(false);
   const [runEpoch, setRunEpoch] = useState(0);
+  const [confirmation, setConfirmation] = useState<{ action: string; destructive: boolean; finish: (accepted: boolean) => void }>();
+  const confirmationDetails = useId();
+
+  const handleAction = useCallback(async (action: string, payload: ActionPayload, signal: AbortSignal): Promise<ActionResult | false> => {
+    const binding = actionBinding(status);
+    if (!binding || signal.aborted || !status.allowed_actions.includes(action)) return false;
+    const destructive = status.destructive_actions?.includes(action) ?? false;
+    const requiresConfirmation = destructive || status.confirm_actions?.includes(action) === true;
+    if (requiresConfirmation) {
+      const confirmed = await new Promise<boolean>((resolve) => {
+        const cancel = () => finish(false);
+        const finish = (accepted: boolean) => {
+          signal.removeEventListener("abort", cancel);
+          setConfirmation(undefined);
+          resolve(accepted);
+        };
+        signal.addEventListener("abort", cancel, { once: true });
+        setConfirmation({ action, destructive, finish });
+      });
+      if (!confirmed || signal.aborted) return false;
+    }
+    try {
+      return await client.invokeAction(status.extension_id, status.page_id, action, {
+        ...binding, payload, confirmed: requiresConfirmation, signal, manager,
+      });
+    } catch (error) {
+      if (!signal.aborted) {
+        if (isWebBundleUseRejected(error)) onUseRejected?.(binding.grant_id);
+        toast(errorText(error), "error");
+      }
+      return false;
+    }
+  }, [status, manager, client, onUseRejected]);
+  const bridgeAction = actionBinding(status) ? handleAction : undefined;
 
   useEffect(() => {
     mounted.current = true;
@@ -127,7 +173,7 @@ export function ExtensionWebBundleHost({
   }, [authorized, digestMatches, payload.html, payload.assets, payload.digest, payload.revision, runEpoch, worker, teardown]);
 
   // Mount & start the QuickJS Worker runtime only when authorized, digest-verified, and the iframe is mounted.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!live || !frameEl) return;
 
     let effectActive = true;
@@ -139,6 +185,8 @@ export function ExtensionWebBundleHost({
       html: payload.html,
       profile: "extension_web",
       bundleAssets: payload.assets,
+      bundleEntry: payload.entry,
+      bundleResources: payload.resources,
       info: {
         width: Math.round(frameEl.clientWidth) || 720,
         height: Math.round(frameEl.clientHeight) || 520,
@@ -146,10 +194,10 @@ export function ExtensionWebBundleHost({
         lang: currentLanguage(),
         dark: typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
         profile: "extension_web",
-        bridge: "none",
+        bridge: bridgeAction ? "extension_action" : "none",
       },
-      // Tier 1 extension Web bundles are strictly offline: never invoke assistant reply/open bridge.
       onBridge: async () => false,
+      onAction: bridgeAction,
       onState: (s) => {
         if (!effectActive) return;
         if (s.kind === "running") setPhase({ kind: "running" });
@@ -179,7 +227,7 @@ export function ExtensionWebBundleHost({
       stopOnce();
       frameEl.srcdoc = "";
     };
-  }, [live, frameEl, payload.html, payload.assets, payload.digest, payload.revision, runEpoch, worker]);
+  }, [live, frameEl, payload, runEpoch, worker, bridgeAction]);
 
   const handleRevoke = useCallback(() => {
     // Immediate local teardown before any network call: worker terminated and frame cleared at once.
@@ -244,7 +292,7 @@ export function ExtensionWebBundleHost({
         <Pill>
           <span className="inline-flex items-center gap-1" data-chrome-sandbox-badge="">
             <Icon name="lock" size={10.5} stroke={2.1} className="shrink-0" />
-            <span>{t("extensions-webbundle.sandbox_badge")}</span>
+            <span>{t(status.tier === "static" ? "extensions-webbundle.sandbox_badge" : "extensions-webbundle.sandbox_badge_privileged")}</span>
           </span>
         </Pill>
 
@@ -325,6 +373,23 @@ export function ExtensionWebBundleHost({
           {t("extensions-webbundle.runtime_error_line")}
         </p>
       )}
+      <Dialog
+        open={!!confirmation}
+        onClose={() => confirmation?.finish(false)}
+        title={t("extensions-webbundle.action_confirm_title")}
+        describedBy={confirmationDetails}
+        footer={<>
+          <Button tone="secondary" className="min-h-11" onClick={() => confirmation?.finish(false)}>{t("common.cancel")}</Button>
+          <Button tone={confirmation?.destructive ? "danger" : "primary"} className="min-h-11" onClick={() => confirmation?.finish(true)} testId="ext-web-confirm-action">
+            {t("extensions-webbundle.action_confirm_button")}
+          </Button>
+        </>}
+      >
+        <p id={confirmationDetails} className="wrap-anywhere text-meta text-ink">
+          {t("extensions-webbundle.action_confirm_body", { extension: status.extension_name, action: confirmation?.action ?? "" })}
+        </p>
+        {confirmation?.destructive && <p className="mt-2 text-meta text-ink-2">{t("extensions-webbundle.action_destructive")}</p>}
+      </Dialog>
     </div>
   );
 }
@@ -339,9 +404,17 @@ export interface ExtensionWebBundleViewProps {
   initialStatus?: WebBundlePageStatus;
   /** Mockable API client adapter matching PR 2/3 endpoints. */
   client?: ExtensionWebBundleClient;
+  fallbackUi?: string;
+  icon?: string;
+  navIconUrl?: string;
   onSwitchToFallback?: (fallbackUi: string) => void;
   onOpenReviewSession?: (sessionId: string, machineId?: string) => void;
   worker?: () => Worker;
+}
+
+function withoutGrant(status: WebBundlePageStatus): WebBundlePageStatus {
+  return { ...status, state: hasValidPassReceipt(status) ? "reviewed_pending_owner" : "unreviewed",
+    grant_id: undefined, authorized_at: undefined };
 }
 
 /**
@@ -355,33 +428,77 @@ export function ExtensionWebBundleView({
   manager,
   initialStatus,
   client = defaultWebBundleClient,
+  fallbackUi,
+  icon,
+  navIconUrl,
   onSwitchToFallback,
   onOpenReviewSession,
   worker,
 }: ExtensionWebBundleViewProps) {
-  const [status, setStatus] = useState<WebBundlePageStatus | null>(initialStatus ?? null);
+  const [snapshot, setStatus] = useState<WebBundlePageStatus | null>(initialStatus ?? null);
   const [payload, setPayload] = useState<WebBundlePayload | null>(null);
   const [loading, setLoading] = useState(!initialStatus);
   const [busyAction, setBusyAction] = useState<"review" | "authorize" | null>(null);
   const [revoking, setRevoking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [revoked, setRevoked] = useState<ReadonlySet<string>>(() => new Set());
+  const status = snapshot?.grant_id && revoked.has(snapshot.grant_id) ? withoutGrant(snapshot) : snapshot;
+  const current = useRef(status);
+  useLayoutEffect(() => { current.current = status; }, [status]);
+
+  const rememberRevocation = useCallback((grantId: string) => {
+    setRevoked((seen) => seen.has(grantId) ? seen : new Set(seen).add(grantId));
+  }, []);
+
+  const pause = useCallback((grantId: string) => {
+    const active = current.current;
+    // Layout cleanup terminates the worker, aborts any confirmation and clears
+    // the frame in the same delivery turn. A queued status also sees the revocation at render time.
+    flushSync(() => {
+      rememberRevocation(grantId);
+      if (active?.grant_id !== grantId) return;
+      setPayload(null);
+      setReload((n) => n + 1);
+    });
+  }, [rememberRevocation]);
+
+  useLayoutEffect(() => {
+    const offRevoke = onHubEvent(WEB_BUNDLE_GRANT_REVOKED, (msg) => {
+      if (messageManager(msg) === (manager ?? defaultManager()) && typeof msg.grant_id === "string") pause(msg.grant_id);
+    });
+    const offHello = onHubEvent("hello", (msg) => {
+      if (isResumed(msg)) return;
+      // The Hub may have missed sending a revocation while the socket was away.
+      flushSync(() => {
+        setPayload(null);
+        setLoading(true);
+        setReload((n) => n + 1);
+      });
+    });
+    return () => { offRevoke(); offHello(); };
+  }, [manager, pause]);
+
+  const retry = () => {
+    setLoading(true);
+    setError(null);
+    setReload((n) => n + 1);
+  };
 
   // Load status on mount or target change.
   useEffect(() => {
-    if (initialStatus) {
+    if (initialStatus && reload === 0) {
       setStatus(initialStatus);
       setLoading(false);
       return;
     }
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setPayload(null);
     client
       .getStatus(extensionId, pageId, manager)
       .then((next) => {
         if (!cancelled) {
           setStatus(next);
+          setError(null);
           setLoading(false);
         }
       })
@@ -394,7 +511,7 @@ export function ExtensionWebBundleView({
     return () => {
       cancelled = true;
     };
-  }, [extensionId, pageId, manager, initialStatus, client]);
+  }, [extensionId, pageId, manager, initialStatus, client, reload]);
 
   const gateState = status ? deriveRiskGateState(status) : null;
 
@@ -416,29 +533,27 @@ export function ExtensionWebBundleView({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [status, gateState, extensionId, pageId, manager, client]);
+  }, [gateState, extensionId, pageId, manager, client]);
 
   // Fetch the sealed bundle payload ONLY when server state is enabled with a matching PASS receipt.
   useEffect(() => {
-    if (revoking || !status || gateState !== "enabled") {
-      setPayload(null);
-      return;
-    }
-    if (payload && payload.digest === status.digest && payload.revision === status.revision) return;
-    let cancelled = false;
+    if (loading || revoking || !status || gateState !== "enabled") return;
+    const controller = new AbortController();
     setError(null);
     client
-      .loadBundle(extensionId, pageId, { digest: status.digest, manager })
+      .loadBundle(extensionId, pageId, { digest: status.digest, manager, signal: controller.signal })
       .then((next) => {
-        if (!cancelled) setPayload(next);
+        if (controller.signal.aborted) return;
+        if (next.digest === status.digest && next.revision === status.revision) setPayload(next);
+        else setError(t("extensions-webbundle.payload_digest_mismatch"));
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(errorText(e));
+        if (controller.signal.aborted) return;
+        if (status.grant_id && isWebBundleUseRejected(e)) pause(status.grant_id);
+        setError(errorText(e));
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [status, gateState, payload, extensionId, pageId, manager, client, revoking]);
+    return () => controller.abort();
+  }, [status, gateState, extensionId, pageId, manager, client, revoking, loading, pause]);
 
   const handleStartReview = useCallback(async () => {
     if (!status) return;
@@ -450,13 +565,13 @@ export function ExtensionWebBundleView({
         revision: status.revision,
         manager,
       });
-      setStatus((prev) => prev === status ? next : prev);
+      setStatus((prev) => prev === snapshot ? next : prev);
     } catch (e: unknown) {
       setError(errorText(e));
     } finally {
       setBusyAction(null);
     }
-  }, [status, client, extensionId, pageId, manager]);
+  }, [status, snapshot, client, extensionId, pageId, manager]);
 
   const handleAuthorize = useCallback(async () => {
     if (!status || !canOwnerAuthorize(status)) return;
@@ -468,35 +583,45 @@ export function ExtensionWebBundleView({
         revision: status.revision,
         manager,
       });
-      setStatus((prev) => prev === status ? next : prev);
+      setStatus((prev) => prev === snapshot ? next : prev);
     } catch (e: unknown) {
       setError(errorText(e));
     } finally {
       setBusyAction(null);
     }
-  }, [status, client, extensionId, pageId, manager]);
+  }, [status, snapshot, client, extensionId, pageId, manager]);
 
   const handleRevoke = useCallback(async () => {
     if (!status) return;
     setRevoking(true);
     setError(null);
-    // Drop payload immediately so the sandbox unmounts right away.
     setPayload(null);
+    setStatus(withoutGrant(status));
     try {
       const next = await client.revoke(extensionId, pageId, { digest: status.digest, revision: status.revision, manager });
-      setStatus((prev) => prev === status ? next : prev);
+      if (status.grant_id) rememberRevocation(status.grant_id);
+      setStatus((prev) =>
+        prev?.digest === status.digest && (!prev.grant_id || prev.grant_id === status.grant_id) ? next : prev,
+      );
     } catch (e: unknown) {
       setError(errorText(e));
-      // Fail closed locally even if network fails: drop enabled state so sandbox stays torn down.
-      setStatus((prev) => prev === status ? { ...status, state: "unreviewed", authorized_at: undefined } : prev);
     } finally {
       setRevoking(false);
     }
-  }, [status, client, extensionId, pageId, manager]);
+  }, [status, client, extensionId, pageId, manager, rememberRevocation]);
 
-  const switchToFallback = status?.fallback_ui && onSwitchToFallback
-    ? () => onSwitchToFallback(status.fallback_ui!)
-    : undefined;
+  const fallback = fallbackUi ?? status?.fallback_ui;
+  const switchToFallback = fallback && onSwitchToFallback ? () => onSwitchToFallback(fallback) : undefined;
+  const presentation = useMemo(() => status ? {
+    ...status, fallback_ui: fallback, icon: icon ?? status.icon, nav_icon_url: navIconUrl ?? status.nav_icon_url,
+  } : null, [status, fallback, icon, navIconUrl]);
+  const errorNotice = error && <>
+    <p className="text-meta text-red" role="alert">{error}</p>
+    <Button tone="secondary" size="sm" onClick={retry}>{t("extensions-webbundle.retry_status")}</Button>
+  </>;
+  const fallbackButton = switchToFallback && (
+    <Button tone="quiet" size="sm" onClick={switchToFallback}>{t("extensions-webbundle.standard_view")}</Button>
+  );
 
   if (loading) {
     return (
@@ -506,32 +631,32 @@ export function ExtensionWebBundleView({
     );
   }
 
-  if (!status) {
+  if (!presentation) {
     return (
-      <div className="mx-auto max-w-[600px] rounded-card bg-surface px-4 py-4 text-meta text-red shadow-card" role="alert">
-        {error || t("extensions-webbundle.runtime_crash")}
+      <div className="flex flex-col items-center justify-center gap-3 py-12">
+        {errorNotice}
+        {fallbackButton}
       </div>
     );
   }
 
-  if (gateState === "enabled") {
-    if (!payload) {
+  if (gateState === "enabled" && !revoking) {
+    if (!payload || payload.digest !== presentation.digest || payload.revision !== presentation.revision) {
       return (
         <div className="flex flex-col items-center justify-center gap-3 py-12">
-          {error ? (
-            <p className="text-meta text-red" role="alert">{error}</p>
-          ) : (
-            <Loading label={t("extensions-webbundle.runtime_loading")} />
-          )}
+          {errorNotice || <Loading label={t("extensions-webbundle.runtime_loading")} />}
+          {fallbackButton}
         </div>
       );
     }
     return (
       <ExtensionWebBundleHost
-        status={status}
+        key={presentation.grant_id}
+        status={presentation}
         payload={payload}
         manager={manager}
-        revoking={revoking}
+        client={client}
+        onUseRejected={pause}
         onRevoke={handleRevoke}
         onSwitchToFallback={switchToFallback}
         worker={worker}
@@ -540,15 +665,18 @@ export function ExtensionWebBundleView({
   }
 
   return (
-    <ExtensionWebRiskCard
-      status={status}
-      busyAction={busyAction}
-      error={error}
-      manager={manager}
-      onStartReview={handleStartReview}
-      onAuthorize={handleAuthorize}
-      onSwitchToFallback={switchToFallback}
-      onOpenReviewSession={onOpenReviewSession}
-    />
+    <>
+      <ExtensionWebRiskCard
+        status={presentation}
+        busyAction={revoking ? "authorize" : busyAction}
+        error={error}
+        manager={manager}
+        onStartReview={handleStartReview}
+        onAuthorize={handleAuthorize}
+        onSwitchToFallback={switchToFallback}
+        onOpenReviewSession={onOpenReviewSession}
+      />
+      {error && <Button tone="secondary" size="sm" onClick={retry}>{t("extensions-webbundle.retry_status")}</Button>}
+    </>
   );
 }

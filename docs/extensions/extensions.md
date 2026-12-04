@@ -3370,11 +3370,43 @@ and actions, with the link or page state as supplied.
 kept lists by platform. HTTP page requests accept `context.platform` between those hints. Stream opens use `context.platform`.
 The desktop Web shell (`desktop`) negotiates as `web`. The manager excludes unavailable entries during discovery and answers a
 direct HTTP request with `404` and code `unsupported_client` when no supported fallback exists. When no recognized platform
-is sent, the manager uses the original contribution. Component fitting still uses `ui_version` and `unsupported`.
+is sent, the manager keeps the original declarative contribution and negotiates the fallback of a custom Web page.
+Component fitting still uses `ui_version` and `unsupported`.
 The widget list and render routes use the same platform rules.
 
 Hubs that predate these manifest fields read manifests strictly. Set an appropriate minimum in `engines.persona` when
 publishing either field and offer older releases through the marketplace's signed `releases` when needed.
+
+### Custom Web pages
+
+An extension can declare `web_bundle` on a full page. Persona Web discovers its tier, entry and available
+`fallback_ui` through the ordinary UI list. Other clients open the negotiated declarative fallback through the
+original contribution ID. An extension with only static custom pages can declare them without a backend process.
+
+The installer verifies and seals the package's declared Web files. An enrolled owner starts a restricted Agent
+review before granting access to the current page. Both an exact passing receipt and an active grant are required.
+The review uses bounded evidence and refuses to authorize a review whose evidence could not be read in full.
+
+The trusted Web host gets the entry HTML and local resources from
+`GET /api/v1/extensions/{id}/web-bundles/{page}/payload?digest=…`. It passes the HTML, linked classic scripts, and
+linked styles from the seal to QuickJS as data. Relative PNG, JPEG and WebP assets are available to the display
+sanitizer. The worker and its display frame have no network access. The sandbox shows the extension's identity,
+publisher, standard view when available, and revoke control in Persona's own chrome. The WebSocket revocation event
+closes the affected sandbox and pending confirmation immediately.
+
+Static pages run offline. Privileged pages may call `persona.invokeAction(name, payload)` synchronously in a
+trusted click handler, including a button activated with the keyboard. The payload is an object of string values.
+One click authorizes at most one request. The extension declares named actions in `allowed_actions` and can mark
+an allowed action with `action_metadata`, keyed by name. `confirm: true` opens a Persona confirmation.
+`destructive: true` opens the destructive variant. The host displays confirmation outside the frame.
+
+The host posts to `/api/v1/extensions/{id}/web-bundles/{page}/actions/{action}` with the grant, activation, page
+revision, page digest and backend artifact digest from the running instance, plus `user_gesture`, `confirmed`
+and `payload`. The manager checks the sealed tier and action contract and the Hub checks the live authorization.
+The manager admits up to eight requests per page in ten seconds. Requests and replies are bounded to 16 KiB.
+`ui.action` receives the page ID, action and payload as `values`. The guest promise resolves with the optional
+`toast` and `state` strings from the result, or `false` on refusal. A change to the verified backend retires
+the dependent privileged grants. The new artifact needs its own review and authorization.
 
 ### Slot table
 

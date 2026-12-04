@@ -18,14 +18,25 @@ export interface CardInfo {
   dark: boolean;
   /** Optional runtime profile ("card" default; "extension_web" for Tier 1 extension Web bundles). */
   profile?: RuntimeProfile;
-  /** Optional bridge mode ("card" default for assistant cards; "none" for offline Tier 1 bundles). */
-  bridge?: "card" | "none";
+  /** Optional bridge mode ("card" is the default for Assistant cards). */
+  bridge?: "card" | "none" | "extension_action";
+}
+
+export interface BundleResources {
+  scripts?: Record<string, string>;
+  styles?: Record<string, string>;
+}
+
+export type ActionPayload = Record<string, string>;
+export interface ActionResult {
+  toast?: string;
+  state?: string;
 }
 
 export type ToWorker =
-  | { type: "start"; module: WebAssembly.Module; html: string; info: CardInfo; profile?: RuntimeProfile }
-  | { type: "event"; event: GuestEvent }
-  | { type: "settle"; id: number; ok: boolean }
+  | { type: "start"; module: WebAssembly.Module; html: string; info: CardInfo; profile?: RuntimeProfile; resources?: BundleResources }
+  | { type: "event"; event: GuestEvent; gesture?: number }
+  | { type: "settle"; id: number; ok: boolean; result?: string }
   | { type: "resize"; width: number; height: number }
   | { type: "ping"; n: number };
 
@@ -36,6 +47,7 @@ export type FromWorker =
   | { type: "ops"; ops: string }
   | { type: "bitmap"; id: number; bitmap: ImageBitmap }
   | { type: "bridge"; id: number; kind: "reply" | "open"; value: string }
+  | { type: "action"; id: number; gesture: number; action: string; payload: string }
   | { type: "error"; message: string }
   | { type: "ready" }
   | { type: "stop"; reason: StopReason; detail?: string }

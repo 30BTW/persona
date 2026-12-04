@@ -64,7 +64,9 @@ type UIPlace struct {
 	// IconColor: a nav_page's icon color (#10822), drawn only with Colored sidebar icons.
 	IconColor string `json:"icon_color,omitempty"`
 	// NavIconURL is a nav_page's versioned URL for the installed extension's alpha-mask PNG.
-	NavIconURL string `json:"nav_icon_url,omitempty"`
+	NavIconURL string                  `json:"nav_icon_url,omitempty"`
+	WebBundle  *extwire.WebBundlePlace `json:"web_bundle,omitempty"`
+	FallbackUI string                  `json:"fallback_ui,omitempty"`
 }
 
 // uiPlaces are the plugins' UI of placement (every slot's but launcher sections' when it is empty); for launcher
@@ -101,9 +103,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 			continue
 		}
 		hp := ps.get(p.Record.ID)
-		if hp == nil || hp.proc == nil {
-			continue
-		}
+		hasProcess := hp != nil && hp.proc != nil
 		items := p.Manifest.UIs()
 		var navIconURL string
 		if (placement == "" || placement == "nav_page") &&
@@ -112,6 +112,9 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 			navIconURL = installedNavIconURL(p.Record.ID, p.Record.Version)
 		}
 		for _, u := range items {
+			if !hasProcess && u.WebBundle.Tier == "" {
+				continue
+			}
 			slot, known := extension.Slot(u.Placement)
 			switch {
 			case !known:
@@ -125,12 +128,27 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 			case u.Placement == "inbox_item" && !ps.servesConnector(hp, u.Connector):
 				continue
 			}
-			if _, available := p.Manifest.UIFor(items, u, platform); !available {
+			selected, available := p.Manifest.UIFor(items, u, platform)
+			if !available {
+				continue
+			}
+			custom := selected.WebBundle.Tier != ""
+			if custom && p.ReviewableWebBundle(selected.ID) == nil {
+				selected, available = p.Manifest.DeclarativeUIFor(items, u, platform)
+				custom = false
+			}
+			if !available || (!hasProcess && !custom) {
 				continue
 			}
 			// The saved navigation entry and route keep the primary page's ID.
 			place := UIPlace{Extension: p.Record.ID, ExtensionName: p.Manifest.Name, ID: u.ID, Title: u.Title, Placement: u.Placement,
 				Size: slot.Size, Icon: u.Icon, Opens: u.Opens, Connector: u.Connector, Group: u.Group, IconColor: u.IconColor}
+			if custom {
+				place.WebBundle = &extwire.WebBundlePlace{Tier: extwire.WebBundleTier(selected.WebBundle.Tier), Entry: selected.WebBundle.Entry}
+				if fallback, ok := p.Manifest.DeclarativeUIFor(items, u, platform); ok && hasProcess {
+					place.FallbackUI = fallback.ID
+				}
+			}
 			if u.Placement == "nav_page" {
 				place.NavIconURL = navIconURL
 			}
@@ -312,7 +330,7 @@ func (h *Manager) withUI(ctx context.Context, id, uiID string, in uiRequest, cal
 		return res, i18n.Err("hub-extension_ui.no_ui", i18n.Args{"id": id, "ui": uiID})
 	}
 	platform := in.uiPlatform()
-	item, available := p.Manifest.UIFor(items, items[i], platform)
+	item, available := p.Manifest.DeclarativeUIFor(items, items[i], platform)
 	if !available {
 		return res, errUnsupportedClient
 	}

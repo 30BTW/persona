@@ -16,6 +16,7 @@ const (
 	MethodSecretsDescribe   = "secrets.describe"
 	MethodSecretsResolve    = "secrets.resolve"
 	MethodSecretsStore      = "secrets.store"
+	MethodUIAction          = "ui.action"
 	MethodUIImage           = "ui.image"
 	MethodSettingsCheck     = "settings.check"
 	MethodShortcutRun       = "shortcut.run"

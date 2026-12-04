@@ -186,13 +186,15 @@ function wireFallbackReset() {
 }
 // The native stream page and its schema validator are a chunk of their own: most pages are drawn over HTTP and never need it.
 const NativeExtensionUI = lazyPage(() => import("./NativeExtensionUI").then((m) => m.NativeExtensionUI));
+const ExtensionWebBundleView = lazyPage(() => import("../extensions/ExtensionWebBundleHost").then((m) => m.ExtensionWebBundleView), { listed: false });
 type ExtensionUIProps = Parameters<typeof LegacyExtensionUI>[0] & {
   /** A full page, or a card on Overview (`compact`, #11091): drawn at once from its last view while the extension draws
    *  it again (lib/extension-view-cache.ts). */
   remember?: boolean;
+  webBundlePlace?: Pick<UIPlace, "web_bundle" | "fallback_ui" | "icon" | "nav_icon_url">;
 };
 
-export function ExtensionUI({ client, manager, ...props }: ExtensionUIProps) {
+export function ExtensionUI({ client, manager, webBundlePlace, ...props }: ExtensionUIProps) {
   const defaultId = useKnownDefault();
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "offline");
   const explicit = client?.managerId ?? manager;
@@ -204,6 +206,25 @@ export function ExtensionUI({ client, manager, ...props }: ExtensionUIProps) {
   const hub = globalThis.location?.origin + BASE;
   const partition = JSON.stringify([hub, owner, target]);
   const key = JSON.stringify([hub, owner, mountManager, client?.key, props.extension, props.ui, props.state ?? ""]);
+  if (webBundlePlace?.web_bundle) {
+    return (
+      <PageBoundary page={`extension:${props.extension}/${props.ui}`}>
+        <Suspense fallback={<Loading />}>
+          <ExtensionWebBundleView
+            key={JSON.stringify([key, target])}
+            extensionId={props.extension}
+            pageId={props.ui}
+            manager={target}
+            fallbackUi={webBundlePlace.fallback_ui}
+            icon={webBundlePlace.icon}
+            navIconUrl={webBundlePlace.nav_icon_url}
+            onSwitchToFallback={(page) => navigate(pageHref(props.extension, page))}
+            onOpenReviewSession={(sid, mid) => { if (mid) navigate({ name: "session", mid, sid }); }}
+          />
+        </Suspense>
+      </PageBoundary>
+    );
+  }
   return (
     <ExtensionOwnerScope owner={props.extension} partition={partition}>
       <ExtensionView key={key} {...props} client={client} manager={explicit} target={target} partition={partition} />

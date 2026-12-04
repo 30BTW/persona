@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,6 +58,11 @@ func (b *WebBundleSpec) UnmarshalJSON(raw []byte) error {
 	}
 	if !entryListed {
 		return errors.New("web_bundle entry must appear in files")
+	}
+	for action := range spec.ActionMetadata {
+		if !slices.Contains(spec.AllowedActions, action) {
+			return fmt.Errorf("web_bundle action metadata for undeclared action %q", action)
+		}
 	}
 	*b = WebBundleSpec(spec)
 	return nil
@@ -152,12 +158,13 @@ func (s *WebBundleSnapshot) WithBackendArtifactDigest(digest string) (*WebBundle
 func digestWebBundle(contract wire.WebBundle, backend string) string {
 	// Keep the digest format independent of extension metadata and future manifest fields.
 	data, _ := json.Marshal(struct {
-		Tier    wire.WebBundleTier   `json:"tier"`
-		Entry   string               `json:"entry"`
-		Files   []wire.WebBundleFile `json:"files"`
-		Actions []string             `json:"allowed_actions,omitempty"`
-		Backend string               `json:"backend_artifact_digest,omitempty"`
-	}{contract.Tier, contract.Entry, contract.Files, contract.AllowedActions, backend})
+		Tier           wire.WebBundleTier                      `json:"tier"`
+		Entry          string                                  `json:"entry"`
+		Files          []wire.WebBundleFile                    `json:"files"`
+		Actions        []string                                `json:"allowed_actions,omitempty"`
+		Backend        string                                  `json:"backend_artifact_digest,omitempty"`
+		ActionMetadata map[string]wire.WebBundleActionMetadata `json:"action_metadata,omitempty"`
+	}{contract.Tier, contract.Entry, contract.Files, contract.AllowedActions, backend, contract.ActionMetadata})
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte("persona:web_bundle:v1\n"), data...)))
 }
 
@@ -328,6 +335,11 @@ func sealWebBundle(ctx context.Context, root string, item UIItem) (*WebBundleSna
 	contract := wire.WebBundle(item.WebBundle)
 	contract.Files = slices.Clone(contract.Files)
 	contract.AllowedActions = slices.Clone(contract.AllowedActions)
+	contract.ActionMetadata = maps.Clone(contract.ActionMetadata)
+	// Treat absent and false flags alike in both the digest and the reviewed action contract.
+	maps.DeleteFunc(contract.ActionMetadata, func(_ string, metadata wire.WebBundleActionMetadata) bool {
+		return !metadata.Confirm && !metadata.Destructive
+	})
 	slices.Sort(contract.AllowedActions)
 	s := &WebBundleSnapshot{contract: contract, data: make([]string, len(contract.Files))}
 	pos := make(map[string]int, len(contract.Files))

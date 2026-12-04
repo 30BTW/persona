@@ -55,6 +55,8 @@ export const BUNDLE_HTML_BYTES_MOST = 512 * 1024;
 export const BUNDLE_IMAGE_BYTES_MOST = 1024 * 1024;
 export const BUNDLE_ASSETS_BYTES_MOST = 8 * 1024 * 1024;
 export const BUNDLE_ASSETS_COUNT_MOST = 256;
+/** Shared with the Hub's WebBundleActionBytesMost. */
+export const ACTION_BYTES_MOST = 16 * 1024;
 
 export interface SanitizerLimits {
   nodesMost: number;

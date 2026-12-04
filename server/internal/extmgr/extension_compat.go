@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -175,8 +176,10 @@ type legacyUIPlace struct {
 	// Group as on the new path: an app old enough for these keys reads no group and ignores it
 	Group *extension.UIGroup `json:"group,omitempty"`
 	// IconColor as on the new path; such an app ignores it too
-	IconColor  string `json:"icon_color,omitempty"`
-	NavIconURL string `json:"nav_icon_url,omitempty"`
+	IconColor  string                  `json:"icon_color,omitempty"`
+	NavIconURL string                  `json:"nav_icon_url,omitempty"`
+	WebBundle  *extwire.WebBundlePlace `json:"-"`
+	FallbackUI string                  `json:"-"`
 }
 
 func legacyUIPlaces(us []UIPlace) []legacyUIPlace {

@@ -216,7 +216,25 @@ func (d *DB) WebBundleOwnerCommand(ctx context.Context, caller devicewire.Caller
 		if err := lockWebBundleOwner(ctx, tx, caller, ref.Owner); err != nil {
 			return err
 		}
-		p, err := lockWebBundlePage(ctx, tx, ref, true)
+		runtime := op == extwire.WebBundleServe || op == extwire.WebBundleInvoke
+		p, err := lockWebBundlePage(ctx, tx, ref, !runtime)
+		if runtime {
+			if err != nil {
+				return err
+			}
+			if op == extwire.WebBundleServe && p.snapshot.Digest != intent.Digest {
+				return ErrWebBundleStale
+			}
+			status, err := p.status(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if status.Grant == nil {
+				return ErrWebBundleNoPass
+			}
+			out.Use = &extwire.WebBundleUse{Identity: status.Identity, SourceRevision: p.snapshot.SourceRevision, WebBundleInstance: status.Instance()}
+			return nil
+		}
 		if err != nil && !errors.Is(err, ErrWebBundleNotFound) {
 			return err
 		}
@@ -307,7 +325,9 @@ func (d *DB) CheckWebBundleUse(ctx context.Context, use extwire.WebBundleUse) er
 		if err != nil {
 			return err
 		}
-		if p.snapshot.Identity != use.Identity || p.snapshot.SourceRevision != use.SourceRevision || p.PageRevision != use.PageRevision || p.snapshot.Digest != use.Digest {
+		if p.snapshot.Identity != use.Identity || p.snapshot.SourceRevision != use.SourceRevision ||
+			p.ActivationID != use.ActivationID || p.PageRevision != use.PageRevision || p.snapshot.Digest != use.Digest ||
+			p.snapshot.BackendArtifactDigest != use.BackendArtifactDigest {
 			return ErrWebBundleStale
 		}
 		status, err := p.status(ctx, tx)

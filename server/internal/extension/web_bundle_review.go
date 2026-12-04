@@ -96,7 +96,7 @@ func (r *Registry) WithWebBundleExtension(id string, use func(*Extension) error)
 // WebBundleReviewSnapshot projects the package verifier's sealed data for the
 // Hub to bind to its enrolled owner. It never reopens bundle files.
 func (p *Extension) WebBundleReviewSnapshot(manager, page string) *extwire.PageSnapshot {
-	s := p.reviewableWebBundle(page)
+	s := p.ReviewableWebBundle(page)
 	if s == nil {
 		return nil
 	}
@@ -108,7 +108,7 @@ func (p *Extension) WebBundleReviewSnapshot(manager, page string) *extwire.PageS
 		SourceRevision: lineage.Revision, Digest: extwire.PageDigest(s.Digest()), Tier: extwire.WebBundleTier(s.Tier()),
 		Entry: s.Entry(), BackendArtifactDigest: extwire.PageDigest(s.backend), UpgradeDiff: lineage.Diff, UpgradeActions: lineage.Actions,
 		Publisher: MarketKeyID(p.Record.MarketKey), Permissions: webBundleReviewPermissions(p.Record.Granted),
-		ActionContract: extwire.NewPageActionContract(s.contract.AllowedActions),
+		ActionContract: extwire.NewPageActionContract(s.contract.AllowedActions).WithMetadata(s.contract.ActionMetadata),
 	}
 	out.Files = make([]extwire.PageSnapshotFile, 0, len(s.contract.Files))
 	var bytes int64
@@ -148,7 +148,7 @@ func webBundleReviewPermissions(p Permissions) *wire.Permissions {
 	return out
 }
 
-func (p *Extension) reviewableWebBundle(page string) *WebBundleSnapshot {
+func (p *Extension) ReviewableWebBundle(page string) *WebBundleSnapshot {
 	if p == nil || !p.Record.Enabled || slices.Contains(p.Record.DisabledContributions, ContributionKey("ui", page)) {
 		return nil
 	}
@@ -190,7 +190,7 @@ func (p *Extension) WebBundleInstallation(id string) extwire.WebBundleInstallati
 // activation, including when rollback returns to the same bytes.
 func (p *Extension) MatchesWebBundle(id extwire.PageSnapshotIdentity, digest extwire.PageDigest, revision string) bool {
 	page := string(id.PageID)
-	s := p.reviewableWebBundle(page)
+	s := p.ReviewableWebBundle(page)
 	return s != nil && string(id.ExtensionID) == p.Record.ID && id.InstallID == p.webBundleInstallID() &&
 		p.Record.WebBundleLineage.Pages[page].Revision == revision && extwire.BoundWebBundleDigest(id, extwire.PageDigest(s.Digest())) == digest
 }

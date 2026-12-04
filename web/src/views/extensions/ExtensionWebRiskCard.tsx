@@ -166,7 +166,7 @@ export function ExtensionWebRiskCard({
             <Pill wrap>
               <span className="inline-flex items-center gap-1">
                 <Icon name="lock" size={10.5} stroke={2.1} className="shrink-0" />
-                <span>{t("extensions-webbundle.sandbox_badge")}</span>
+                <span>{t(status.tier === "static" ? "extensions-webbundle.sandbox_badge" : "extensions-webbundle.sandbox_badge_privileged")}</span>
               </span>
             </Pill>
           </div>

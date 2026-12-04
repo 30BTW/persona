@@ -49,7 +49,7 @@ func (h *Hub) relayWebBundleOwner(w http.ResponseWriter, r *http.Request, op ext
 	a := webBundleOwnerAdmission{caller: caller, op: op, ref: extwire.PageSnapshotRef{
 		Owner: caller.OwnerSubject, Manager: manager, ExtensionID: wireids.ExtensionID(r.PathValue("id")), PageID: extwire.WebBundlePageID(r.PathValue("page")),
 	}}
-	if !a.ref.Valid() || r.URL.Query().Has("reviewer_session_id") || op != extwire.WebBundleQuery && !readWebBundleIntent(w, r, &a.intent) {
+	if !a.ref.Valid() || r.URL.Query().Has("reviewer_session_id") || !admitWebBundleRequest(w, r, &a) {
 		writeErr(w, http.StatusBadRequest, i18n.Err("web-bundle.invalid_request"))
 		return
 	}
@@ -57,6 +57,18 @@ func (h *Hub) relayWebBundleOwner(w http.ResponseWriter, r *http.Request, op ext
 	h.ext.webBundleOwnerProofs.Store(proof, a)
 	defer h.ext.webBundleOwnerProofs.Delete(proof)
 	h.relayTo(w, r.WithContext(context.WithValue(ctx, webBundleOwnerProofKey{}, proof)), false, manager)
+}
+
+func admitWebBundleRequest(w http.ResponseWriter, r *http.Request, a *webBundleOwnerAdmission) bool {
+	switch a.op {
+	case extwire.WebBundleQuery, extwire.WebBundleInvoke:
+		return true
+	case extwire.WebBundleServe:
+		a.intent.Digest = extwire.PageDigest(r.URL.Query().Get("digest"))
+		return a.intent.Digest.Valid()
+	default:
+		return readWebBundleIntent(w, r, &a.intent)
+	}
 }
 
 func readWebBundleIntent(w http.ResponseWriter, r *http.Request, intent *extwire.WebBundleIntent) bool {
@@ -180,6 +192,10 @@ func (h *Hub) busWebBundleUse(ctx context.Context, c *busConn, p extwire.WebBund
 
 func (h *Hub) webBundleGrantRevoked(manager string, grant extwire.WebBundleGrantID) {
 	if grant != "" {
-		_ = h.notifyBus(manager, extwire.EventWebBundleGrantRevoked, grant)
+		event := extwire.WebBundleRevokedEvent{Type: extwire.EventWebBundleGrantRevoked, Manager: manager, GrantID: grant}
+		topic := string(event.Type)
+		_ = h.notifyBus(manager, topic, grant)
+		raw, _ := json.Marshal(event)
+		h.broadcastRaw(topic, raw)
 	}
 }

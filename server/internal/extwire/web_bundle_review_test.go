@@ -58,3 +58,23 @@ func TestWebBundleStatusReviewExpiryWireCompatibility(t *testing.T) {
 		})
 	}
 }
+
+func TestWebBundleRuntimeWireCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		value any
+		wire  string
+	}{
+		{WebBundleActionResponse{}, `{}`},
+		{WebBundleActionResponse{Toast: "Done", State: "extension state"}, `{"toast":"Done","state":"extension state"}`},
+		{WebBundleRevokedEvent{Type: EventWebBundleGrantRevoked, Manager: "example", GrantID: "grant-id"},
+			`{"type":"extensions.web_bundle_grant_revoked","manager":"example","grant_id":"grant-id"}`},
+	} {
+		encoded, err := json.Marshal(tc.value)
+		if err != nil || string(encoded) != tc.wire {
+			t.Errorf("encoded %T = %s (%v), want %s", tc.value, encoded, err, tc.wire)
+		}
+	}
+	if !EventWebBundleGrantRevoked.Valid() || WebBundleEventType("").Valid() || WebBundleEventType("unknown").Valid() {
+		t.Error("only the declared Web bundle event type should be valid")
+	}
+}

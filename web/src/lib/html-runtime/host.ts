@@ -8,10 +8,10 @@
 // included, so a script-less frame can't tell the page what the user did there.
 import wasmUrl from "@jitl/quickjs-wasmfile-release-sync/wasm?url";
 import { buildVerifiedBundleAssets } from "./bundle-assets";
-import { FRAME_MESSAGE_BYTES_MOST, PING_MS, RUNNING_NARROW, RUNNING_WIDE, runtimeLimits, STALL_MS, type RuntimeProfile } from "./limits";
+import { ACTION_BYTES_MOST, FRAME_MESSAGE_BYTES_MOST, PING_MS, RUNNING_NARROW, RUNNING_WIDE, runtimeLimits, STALL_MS, type RuntimeProfile } from "./limits";
 import FRAME_SCRIPT from "./frame.js?raw";
 import { CONTENT_MOST } from "./height";
-import type { CardInfo, FromWorker, GuestEvent, StopReason, ToWorker } from "./protocol";
+import type { ActionPayload, ActionResult, BundleResources, CardInfo, FromWorker, GuestEvent, StopReason, ToWorker } from "./protocol";
 import { FRAME_SANDBOX, frameNonce, frameShell, LimitError, Sanitizer, type Clean } from "./sanitize";
 
 let compiled: Promise<WebAssembly.Module> | null = null;
@@ -49,6 +49,10 @@ export interface RunOptions {
   profile?: RuntimeProfile;
   /** Host-verified local bundle image assets (relative path -> data:image/png|webp|jpeg;base64,...), only for extension_web. */
   bundleAssets?: Readonly<Record<string, string>>;
+  bundleEntry?: string;
+  bundleResources?: BundleResources;
+  /** A privileged bundle action from one live, trusted click. */
+  onAction?: (action: string, payload: ActionPayload, signal: AbortSignal) => Promise<ActionResult | false>;
   /** Made for tests: another worker (the same code, another URL). */
   worker?: () => Worker;
 }
@@ -66,12 +70,14 @@ export function runCard(o: RunOptions): RunningCard {
   let resizer: ResizeObserver | undefined;
   const cleanups: (() => void)[] = [];
   const batches: number[] = [];
+  const actionController = new AbortController();
 
   const finish = (reason: StopReason | "user") => {
     if (done) return;
     done = true;
     worker?.terminate();
     worker = null;
+    actionController.abort();
     if (watchdog) clearInterval(watchdog);
     resizer?.disconnect();
     for (const c of cleanups) c();
@@ -92,11 +98,13 @@ export function runCard(o: RunOptions): RunningCard {
     // the frame must be sandboxed exactly so before anything is drawn in it
     if (o.frame.getAttribute("sandbox") !== FRAME_SANDBOX) return finish("crash");
     const profile: RuntimeProfile = o.profile ?? "card";
+    const action = profile === "extension_web" ? o.onAction : undefined;
     const lim = runtimeLimits(profile);
     if (profile === "extension_web" && o.html.length > lim.htmlBytesMost) return finish("size");
     const allowHover = profile === "extension_web";
+    const base = o.bundleEntry?.slice(0, o.bundleEntry.lastIndexOf("/") + 1) ?? "";
     const bundleAssets = profile === "extension_web" && o.bundleAssets
-      ? buildVerifiedBundleAssets(o.bundleAssets, { maxImageBytes: lim.imageBytesMost })
+      ? buildVerifiedBundleAssets(relativeAssets(o.bundleAssets, base), { maxImageBytes: lim.imageBytesMost })
       : undefined;
     const nonce = frameNonce();
     const sanitizer = new Sanitizer({ limits: lim, ...(bundleAssets ? { bundleAssets } : {}) });
@@ -104,11 +112,14 @@ export function runCard(o: RunOptions): RunningCard {
     const pending: Clean[][] = [];
     const toFrame = (m: Record<string, unknown>, transfer: Transferable[] = []) => o.frame.contentWindow?.postMessage({ ...m, n: nonce }, "*", transfer);
     // The frame's messages: from this frame's window only (its origin is "null", so never judged by origin), carrying
-    // its nonce, in the shape frame.js sends, within a rate. They are what the user did in the card, never a gesture
-    // of their own: anything the card then asks for still goes through the native confirmation (ui/HtmlCard.tsx).
+    // its nonce, in the shape frame.js sends, within a rate. Only an actual
+    // click in this display can mint a one-use action permit.
     const events: number[] = [];
+    let gestureSeq = 0;
+    let permit: { id: number; until: number } | undefined;
+    let actionPending = false;
     const onFrame = (e: MessageEvent) => {
-      const m = e.data as { n?: unknown; ready?: unknown; ev?: unknown } | null;
+      const m = e.data as { n?: unknown; ready?: unknown; ev?: unknown; gesture?: unknown } | null;
       if (done || e.source !== o.frame.contentWindow || !m || typeof m !== "object" || m.n !== nonce) return;
       const now = performance.now();
       events.push(now);
@@ -127,7 +138,13 @@ export function runCard(o: RunOptions): RunningCard {
         return;
       }
       const event = guestEvent(m.ev, sanitizer, { allowHover });
-      if (event) post({ type: "event", event });
+      if (!event) return;
+      if (action && m.gesture === true && event.type === "click" && event.button === 0 && !actionPending) {
+        permit = { id: ++gestureSeq, until: now + 1000 };
+        post({ type: "event", event, gesture: permit.id });
+      } else {
+        post({ type: "event", event });
+      }
     };
     window.addEventListener("message", onFrame);
     cleanups.push(() => window.removeEventListener("message", onFrame));
@@ -173,6 +190,27 @@ export function runCard(o: RunOptions): RunningCard {
           );
           return;
         }
+        case "action": {
+          if (!action || !permit || permit.id !== m.gesture || performance.now() >= permit.until || actionPending) {
+            post({ type: "settle", id: m.id, ok: false });
+            return;
+          }
+          permit = undefined;
+          const payload = decodeActionPayload(m.action, m.payload);
+          if (!payload) {
+            post({ type: "settle", id: m.id, ok: false });
+            return;
+          }
+          actionPending = true;
+          void action(m.action, payload, actionController.signal).then(
+            (result) => {
+              if (!done) post({ type: "settle", id: m.id, ok: result !== false,
+                ...(result !== false ? { result: JSON.stringify(result) } : {}) });
+            },
+            () => { if (!done) post({ type: "settle", id: m.id, ok: false }); },
+          ).finally(() => { actionPending = false; });
+          return;
+        }
         case "error":
           o.onError?.(m.message);
           return;
@@ -202,9 +240,12 @@ export function runCard(o: RunOptions): RunningCard {
       resizer.observe(o.frame);
     }
     const startInfo: CardInfo = profile === "extension_web"
-      ? { ...o.info, profile, bridge: "none" }
+      ? { ...o.info, profile, bridge: action ? "extension_action" : "none" }
       : o.info;
-    post({ type: "start", module, html: o.html, info: startInfo, profile });
+    const resources = profile === "extension_web" && o.bundleResources
+      ? { scripts: relativeAssets(o.bundleResources.scripts, base), styles: relativeAssets(o.bundleResources.styles, base) }
+      : undefined;
+    post({ type: "start", module, html: o.html, info: startInfo, profile, resources });
   })().catch(() => finish("crash"));
 
   return { stop: () => finish("user") };
@@ -213,7 +254,7 @@ export function runCard(o: RunOptions): RunningCard {
 const EVENT_TYPES = new Set(["click", "input", "change", "keydown", "toggle", "focus"]);
 const HOVER_EVENT_TYPES = new Set(["pointerenter", "pointerleave", "mouseenter", "mouseleave", "blur"]);
 const POINTER_TYPES = new Set(["mouse", "pen", "touch"]);
-const MESSAGE_KEYS = new Set(["n", "ready", "ev", "h"]);
+const MESSAGE_KEYS = new Set(["n", "ready", "ev", "h", "gesture"]);
 const EVENT_KEYS = new Set([
   "type", "target", "relatedTarget", "pointerType", "value", "checked", "open", "selectedIndex",
   "key", "code", "repeat", "button", "shiftKey", "ctrlKey", "altKey", "metaKey",
@@ -222,6 +263,8 @@ const EVENT_KEYS = new Set([
 /** A frame message's shape and size: only the keys frame.js sends, within FRAME_MESSAGE_BYTES_MOST. */
 export function frameMessageFits(m: object): boolean {
   if (Object.keys(m).some((k) => !MESSAGE_KEYS.has(k))) return false;
+  const gesture = (m as { gesture?: unknown }).gesture;
+  if (gesture !== undefined && gesture !== true) return false;
   const h = (m as { h?: unknown }).h;
   if (h !== undefined && typeof h !== "number") return false;
   const ev = (m as { ev?: unknown }).ev;
@@ -230,6 +273,24 @@ export function frameMessageFits(m: object): boolean {
     return JSON.stringify(m).length <= FRAME_MESSAGE_BYTES_MOST;
   } catch {
     return false;
+  }
+}
+
+function relativeAssets(files: Readonly<Record<string, string>> | undefined, base: string): Record<string, string> {
+  if (!files) return {};
+  if (!base) return files;
+  return Object.fromEntries(Object.entries(files).filter(([name]) => name.startsWith(base)).map(([name, data]) => [name.slice(base.length), data]));
+}
+
+function decodeActionPayload(action: string, json: string): ActionPayload | null {
+  if (typeof action !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(action) ||
+      typeof json !== "string" || json.length > ACTION_BYTES_MOST || new TextEncoder().encode(json).length > ACTION_BYTES_MOST) return null;
+  try {
+    const data = JSON.parse(json) as ActionPayload;
+    return data && typeof data === "object" && !Array.isArray(data)
+      && Object.values(data).every((value) => typeof value === "string") ? data : null;
+  } catch {
+    return null;
   }
 }
 

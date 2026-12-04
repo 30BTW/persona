@@ -95,6 +95,7 @@ it("reconciles an identity-preserving owner replay after an empty main-chat supe
   const request = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/messages"));
   const id = JSON.parse(request![1]!.body as string).client_msg_id as string;
   const bubbles = () => [...host.querySelectorAll("[data-user-bubble]")].filter((el) => el.querySelector("[data-sent-comments-chip]"));
+  await act(async () => { await vi.dynamicImportSettled(); });
   expect(bubbles()).toHaveLength(1);
 
   captured.session = { ...captured.session, queued: [text] };
@@ -143,10 +144,10 @@ it("settles one main-chat owner record when its send identity is corrected", asy
   transcript.items = [owner, { id: "owner-work#0", seq: 2, role: "assistant", kind: "thinking", text: "Checking", ts: new Date(at + 13_000).toISOString() }];
   const bubbles = () => [...host.querySelectorAll("[data-user-bubble]")].filter((el) => el.querySelector("[data-sent-comments-chip]"));
   await act(async () => render());
+  await act(async () => { await vi.dynamicImportSettled(); });
   // A different authoritative send ID cannot settle this send by equal words.
   // One canonical record plus its unmatched optimistic copy reproduces two rows.
   expect(bubbles()).toHaveLength(2);
-  await act(async () => { await vi.dynamicImportSettled(); });
   expect(host.textContent).toContain("未返回正文");
   expect(host.textContent).toMatch(/已工作\s*13\s*秒/);
   expect(bubbles().filter((el) => el.getAttribute("data-items") === owner.id)).toHaveLength(1);

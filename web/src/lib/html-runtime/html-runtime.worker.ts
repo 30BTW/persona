@@ -8,7 +8,7 @@ import { QuickJSFFI } from "@jitl/quickjs-wasmfile-release-sync/ffi";
 import moduleLoader from "@jitl/quickjs-wasmfile-release-sync/emscripten-module";
 import { newQuickJSWASMModuleFromVariant, newVariant, type QuickJSContext, type QuickJSHandle, type QuickJSRuntime, type QuickJSSyncVariant } from "quickjs-emscripten-core";
 import GUEST from "./guest.js?raw";
-import { LIMITS_CARD, runtimeLimits, type RuntimeLimits } from "./limits";
+import { ACTION_BYTES_MOST, LIMITS_CARD, runtimeLimits, type RuntimeLimits } from "./limits";
 import { canvasFits } from "./sanitize";
 import type { CardInfo, FromWorker, StopReason, ToWorker } from "./protocol";
 
@@ -25,6 +25,7 @@ let info: CardInfo;
 let limits: Readonly<RuntimeLimits> = LIMITS_CARD;
 let deadline = Infinity;
 let stopped = false;
+let actionGesture: number | undefined;
 const spent: { at: number; ms: number }[] = [];
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 let errors = 0;
@@ -51,13 +52,16 @@ function failure(e: unknown): StopReason | null {
 }
 
 /** One turn of the card's code: a call into the guest, its pending jobs, then what it drew goes to the page. */
-function turn(method: string, args: QuickJSHandle[] = [], budget = limits.turnMs): unknown {
+function turn(method: string, args: QuickJSHandle[] = [], budget = limits.turnMs, gesture?: number): unknown {
   if (stopped || !vm || !rt) return undefined;
   const start = performance.now();
   deadline = start + budget;
   let value: unknown;
   try {
+    actionGesture = gesture;
     const res = vm.callFunction(api[method], vm.undefined, ...args);
+    // Queued promise jobs can predate the click. Only its synchronous handler can use the permit.
+    actionGesture = undefined;
     if (res.error) {
       const e = vm.dump(res.error);
       res.error.dispose();
@@ -81,6 +85,7 @@ function turn(method: string, args: QuickJSHandle[] = [], budget = limits.turnMs
     // QuickJS itself gave out (its memory, a trap): the runtime is done
     return stop(failure(e) ?? "crash", String(e).slice(0, 200));
   } finally {
+    actionGesture = undefined;
     for (const a of args) if (a !== vm?.true && a !== vm?.false && a !== vm?.undefined && a.alive) a.dispose();
     deadline = Infinity;
     account(performance.now() - start);
@@ -289,7 +294,19 @@ async function start(m: Extract<ToWorker, { type: "start" }>) {
   fn("clearTimer", (id) => cancel(num(id)));
   fn("bridge", (id, kind, value) => {
     const k = str(kind);
-    if (info.bridge !== "none" && (k === "reply" || k === "open")) post({ type: "bridge", id: num(id), kind: k, value: str(value) });
+    if ((info.bridge === undefined || info.bridge === "card") && (k === "reply" || k === "open")) {
+      post({ type: "bridge", id: num(id), kind: k, value: str(value) });
+    }
+  });
+  if (info.bridge === "extension_action") fn("action", (id, name, json) => {
+    if (actionGesture === undefined) return c.false;
+    const action = str(name);
+    const payload = str(json);
+    if (!action || action.length > 128 || !payload || payload.length > ACTION_BYTES_MOST ||
+        new TextEncoder().encode(payload).length > ACTION_BYTES_MOST) return c.false;
+    post({ type: "action", id: num(id), gesture: actionGesture, action, payload });
+    actionGesture = undefined;
+    return c.true;
   });
   fn("error", (msg) => report(str(msg)));
   fn("log", () => {});
@@ -325,7 +342,9 @@ async function start(m: Extract<ToWorker, { type: "start" }>) {
   for (const k of ["load", "run", "loaded", "event", "fire", "settle", "resize", "flush"]) api[k] = c.getProp(made.value, k);
   made.value.dispose();
 
-  const scripts = Number(turn("load", [c.newString(m.html)], 1000)) || 0;
+  const args = [c.newString(m.html)];
+  if (m.resources) args.push(c.newString(JSON.stringify(m.resources)));
+  const scripts = Number(turn("load", args, 1000)) || 0;
   for (let i = 0; i < scripts && !stopped; i++) turn("run", [c.newNumber(i)]);
   turn("loaded");
   if (!stopped) post({ type: "ready" });
@@ -356,10 +375,10 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       post({ type: "pong", n: m.n });
       return;
     case "event":
-      if (vm) turn("event", [vm.newString(JSON.stringify(m.event))]);
+      if (vm) turn("event", [vm.newString(JSON.stringify(m.event))], limits.turnMs, m.gesture);
       return;
     case "settle":
-      if (vm) turn("settle", [vm.newNumber(m.id), m.ok ? vm.true : vm.false]);
+      if (vm) turn("settle", [vm.newNumber(m.id), m.ok ? vm.true : vm.false, m.result ? vm.newString(m.result) : vm.undefined]);
       return;
     case "resize":
       if (vm) {

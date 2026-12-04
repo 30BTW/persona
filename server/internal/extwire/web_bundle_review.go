@@ -45,7 +45,6 @@ const (
 	WebBundleReviewTimeout       = 3 * time.Minute
 	webBundleReviewSessionPrefix = "77656272-6576-" // webrev, in the Agent's UUID format
 	DeviceWebBundleReview        = "assistant.web_bundle_review"
-	EventWebBundleGrantRevoked   = "extensions.web_bundle_grant_revoked"
 )
 
 func WebBundleReviewSessionID(id [10]byte) wireids.SessionID {
@@ -184,6 +183,8 @@ const (
 	WebBundleReview    WebBundleOperation = "review"
 	WebBundleAuthorize WebBundleOperation = "authorize"
 	WebBundleRevoke    WebBundleOperation = "revoke"
+	WebBundleServe     WebBundleOperation = "serve"
+	WebBundleInvoke    WebBundleOperation = "invoke"
 )
 
 const webBundlePath = "/api/v1/extensions/{id}/-/web-bundles/{page}"
@@ -198,6 +199,10 @@ func WebBundleRoute(pattern string) WebBundleOperation {
 		return WebBundleAuthorize
 	case "POST " + webBundlePath + "/revoke":
 		return WebBundleRevoke
+	case "GET " + webBundleRuntimePath + "/payload":
+		return WebBundleServe
+	case "POST " + webBundleRuntimePath + "/actions/{action}":
+		return WebBundleInvoke
 	default:
 		return ""
 	}
@@ -222,6 +227,7 @@ type WebBundleOwnerReply struct {
 	Status       WebBundleStatus     `json:"status"`
 	Run          *WebBundleReviewRun `json:"run,omitempty"`
 	RevokedGrant WebBundleGrantID    `json:"revoked_grant,omitempty"`
+	Use          *WebBundleUse       `json:"use,omitempty"`
 }
 
 // WebBundleUse binds active instances and pending confirmations to one grant.
@@ -229,8 +235,12 @@ type WebBundleOwnerReply struct {
 type WebBundleUse struct {
 	Identity       PageSnapshotIdentity `json:"identity"`
 	SourceRevision string               `json:"source_revision,omitempty"`
-	WebBundleIntent
-	GrantID WebBundleGrantID `json:"grant_id"`
+	WebBundleInstance
+}
+
+func (s WebBundleStatus) Instance() WebBundleInstance {
+	return WebBundleInstance{WebBundleIntent: s.WebBundleIntent, ActivationID: s.ActivationID,
+		GrantID: s.Grant.ID, BackendArtifactDigest: s.BackendArtifactDigest}
 }
 
 var (

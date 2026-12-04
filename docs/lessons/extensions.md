@@ -55,6 +55,9 @@
   carry a one-use proof bound to the exact page decision across the manager relay.
 - Send the Hub status's opaque revision and digest with every decision. The receipt stays bound to its page
   activation when owner revocation advances the revision. A client can still show the verified report after revoke.
+- Keep a custom page's declarative alias on the declarative renderer and action route. Dispatch its privileged
+  actions only with the running instance's exact grant. A frame's browser-trusted click can authorize one
+  synchronous worker callback. Startup, hover, timers and promise continuations cannot borrow it.
 
 ## Settings recovery and connector identity
 
