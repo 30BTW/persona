@@ -436,10 +436,11 @@ func (s *statusWriter) Lang() i18n.Lang { return s.lang }
 // Unwrap lets websocket.Accept reach the underlying Hijacker.
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// logRequests logs failed and slow requests (method, path, status, time; never the query, body or token) under
+// logRequests logs failed and slow requests (method, path, query shape, status, time) under
 // a request id: the app's X-Client-Request-Id when it sent one, which it shows next to a server error, else a new
-// one. Every response carries it as X-Request-Id. A server error's line also says the code and the error the hub
-// answered with (loggedError): without them a 502 left nothing to go on (#13468).
+// one. The query shape shows parameter names and small scalars for allowlisted paging and read options.
+// Every response carries X-Request-Id. A server error's line also says the code and the error the hub answered with
+// (loggedError): without them a 502 left nothing to go on (#13468).
 func logRequests(h *Hub, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -458,7 +459,10 @@ func logRequests(h *Hub, next http.Handler) http.Handler {
 		next.ServeHTTP(sw, r)
 		// Auth and ingress refusals are logged by securityError (masked, rate limited), WebSocket ones included.
 		if !sw.securityFailure && (sw.status >= 400 || (!longLived(r) && time.Since(start) > 2*time.Second)) {
-			path := loggedPath(r.URL.Path)
+			path, hideQuery := requestLogPath(r.URL.Path)
+			if !hideQuery {
+				path += loggedQueryShape(r.URL.RawQuery)
+			}
 			why := ""
 			if sw.status >= 500 {
 				why = sw.why
@@ -513,11 +517,17 @@ func loggedError(body map[string]any) string {
 	return b.String()
 }
 
-// loggedPath is a request's path as the log may show it: an install code in /i/<code> (a credential) is masked.
+// loggedPath is a request's path as the log may show it, with share capabilities and install codes masked.
 func loggedPath(p string) string {
+	path, _ := requestLogPath(p)
+	return path
+}
+
+// requestLogPath also tells the request logger when to omit the query on a credential-bearing route.
+func requestLogPath(p string) (path string, hideQuery bool) {
 	for _, prefix := range []string{"/share/", publicSharePrefix} {
 		if strings.HasPrefix(p, prefix) {
-			return prefix + "<capability>"
+			return prefix + "<capability>", true
 		}
 	}
 	if rest, ok := strings.CutPrefix(p, installScriptPath); ok {
@@ -526,10 +536,11 @@ func loggedPath(p string) string {
 			if tail != "" {
 				tail = "/" + tail
 			}
-			return installScriptPath + "<code>" + tail
+			return installScriptPath + "<code>" + tail, true
 		}
+		return p, true
 	}
-	return p
+	return p, false
 }
 
 // longLived requests (WebSockets, a plugin's sockets and streams, a meeting's audio socket, a forwarded port's
