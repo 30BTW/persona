@@ -5,10 +5,18 @@ package node
 // TestIMessagePackageAnswersLikeTheBuiltin is the Mac run (V2) harness for the #16271 iMessage provider hand-off
 // (slice T16271-9). It starts the REAL official imessage package's darwin node program through this node's own plugin
 // host — the same put/start path the manager uses, with extension.NodePackage repacking the registry tarball for this
-// Mac's platform — and calls every reader case of the T16271-2 parity list through plugin.node.call {id: imessage}.
-// It then stops the package with plugin.node.sync and calls the built-in reader (localConnector, which reaches the
-// imessage module linked into this test binary) on the SAME synthetic home, comparing the decoded JSON of each pair
-// and the code/message of each error pair.
+// Mac's platform — and calls the wire-reachable reader cases of the T16271-2 parity list through plugin.node.call
+// {id: imessage} with the exact golden parameters. It then stops the package with plugin.node.sync and calls the
+// built-in reader (localConnector, which reaches the imessage module linked into this test binary) on the SAME
+// synthetic home, comparing the decoded JSON of each pair and the code/message of each error pair.
+//
+// The two T16271-2 connector.list cases share the exact params {} and differ only in the mac dispatch argument the
+// parity writer used: list_mac (mac=true, one imessage row) and list_not_mac (mac=false, an empty connector list).
+// On a darwin run both live programs derive mac from runtime.GOOS, so this harness reproduces list_mac package-vs-
+// built-in over the wire with params {}. list_not_mac is the non-Mac deployment shape and is not wire-reachable from
+// the shipped darwin package; its parity is held by TestIMessageParityListCaseContract (this package, through the
+// node port on non-darwin hosts), the imessage module's TestLocalConnectorsOnlyOnAMac and the official package's
+// golden replay TestParityReaderGoldens/list_not_mac in nwverse/persona-extensions.
 //
 // The test is opt-in and skips unless both variables are set:
 //
@@ -27,9 +35,12 @@ package node
 //	  ./node-darwin-arm64.test -test.run TestIMessagePackageAnswersLikeTheBuiltin -test.v
 //
 // The optional real-home privacy verdict runs only when PERSONA_IMESSAGE_REAL_HOME_STATUS=1. It calls only
-// connector.list on the user's real home and logs only the two status words (never a guide line, name or number).
-// This harness never reads message content from a real home: every parity case runs against the synthetic fixture
-// home, and the optional step is status-only.
+// connector.list with params {} on the user's real home and logs only the closed-set status words (never a guide
+// line, the PERSONA_NODE_PRIVACY_PROGRAM path, a name or a number). The privacy-program value is asserted present in
+// the started process's host spec but its concrete value is never logged; the real-home decoder is redacting and
+// never formats raw list JSON; the re-executed built-in child writes only its status word and its output is not
+// relayed. This harness never reads message content from a real home: every parity case runs against the synthetic
+// fixture home, and the optional step is status-only.
 //
 // The binary must be the plain build: with -tags persona_without_imessage or persona_core_only the built-in reader is
 // not linked and the test skips (there is then no built-in answer to compare).
@@ -42,6 +53,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,15 +223,22 @@ func TestIMessagePackageAnswersLikeTheBuiltin(t *testing.T) {
 	if privacyProgram == "" {
 		t.Fatal("the started package's environment has no non-empty PERSONA_NODE_PRIVACY_PROGRAM")
 	}
-	t.Logf("the package process received PERSONA_NODE_PRIVACY_PROGRAM=%q", privacyProgram)
+	// Log presence only: the value is the concrete privacy-program path (the node executable or the LaunchAgent
+	// program TCC attributes the grant to), which is machine-specific and must not appear in test logs or PR evidence.
+	t.Log("the package process host spec contains a non-empty PERSONA_NODE_PRIVACY_PROGRAM")
 
 	h := &imessageParity{t: t, n: n, ph: ph, prog: prog, pkg: pkgBytes, start: start, results: map[string]imessageCaseResult{}}
 
-	// Package phase: every reader case while the real package runs under id imessage. The T16271-2 list's
-	// list_not_mac case is not exercised here: on a darwin node both the package and localConnector answer the Mac
-	// list (the mac flag is runtime.GOOS == "darwin"), and the not-a-Mac empty list is covered by the imessage
-	// module's own TestLocalConnectorsOnlyOnAMac.
-	h.recordPackage("list", "connector.list", map[string]any{"id": imessagewire.ID})
+	// Package phase: every wire-reachable T16271-2 reader case while the real package runs under id imessage.
+	// The two list cases share the exact golden params {}; on this darwin run only list_mac (mac=true) is
+	// wire-reachable, so register it under its canonical name with the exact params. list_not_mac (mac=false,
+	// empty list) cannot be produced by a darwin program over the wire; its parity is guarded by
+	// TestIMessageParityListCaseContract and the side-specific golden/unit tests named in the file comment.
+	for _, lc := range imessageParityListCases {
+		if lc.Mac {
+			h.recordPackage(lc.Name, imessagewire.MethodList, lc.Params)
+		}
+	}
 	h.recordPackage("chats_all", "connector.chats", map[string]any{"id": imessagewire.ID, "limit": 50})
 	var chatsAll struct {
 		Chats []struct {
@@ -460,24 +479,6 @@ func imessageRunPrivacyProgram(t *testing.T, ph *pluginHost) string {
 	return ""
 }
 
-// decodeIMessageList extracts the single connector row's status word and denial guide from a connector.list answer.
-func decodeIMessageList(t *testing.T, raw json.RawMessage) (status string, guide []string) {
-	t.Helper()
-	var list struct {
-		Connectors []struct {
-			Status string   `json:"status"`
-			Guide  []string `json:"guide"`
-		} `json:"connectors"`
-	}
-	if err := json.Unmarshal(raw, &list); err != nil {
-		t.Fatalf("decode connector.list %s: %v", raw, err)
-	}
-	if len(list.Connectors) != 1 {
-		t.Fatalf("connector.list returned %d connector rows: %s", len(list.Connectors), raw)
-	}
-	return list.Connectors[0].Status, list.Connectors[0].Guide
-}
-
 // runIMessageRealHomeStatus is the optional, approval-gated step: compare the macOS privacy verdict (status word
 // only) of the package and the built-in on the user's REAL home. The package is restarted with HOME pointed at the
 // real home; the built-in verdict is taken in a re-executed child test process because the imessage reader binds its
@@ -493,15 +494,21 @@ func runIMessageRealHomeStatus(t *testing.T, h *imessageParity, realHome, privac
 	if _, err := pluginCall(t, h.n, "plugin.node.start", h.start); err != nil {
 		t.Fatalf("real-home check: start the package: %v", err)
 	}
-	// Only connector.list: no content method is called on the real home.
-	raw, err := handoffCall(t, h.n, "connector.list", json.RawMessage(`{"id":"imessage"}`))
+	// Only connector.list, with the exact T16271-2 list params {}: no content method is called on the real home.
+	raw, err := handoffCall(t, h.n, imessagewire.MethodList, imessageParityListParams)
 	if err != nil {
-		t.Fatalf("real-home check: package connector.list: %v", err)
+		t.Fatalf("real-home check: package connector.list call failed: %v", err)
 	}
-	pkgStatus, pkgGuide := decodeIMessageList(t, raw)
+	// Redacting decode: failure messages never contain the raw real-home answer or its guide lines.
+	verdict, err := decodeIMessageListVerdict(raw)
+	if err != nil {
+		t.Fatalf("real-home check: decode the package connector.list verdict: %v", err)
+	}
+	pkgStatus, pkgGuide := verdict.Status, verdict.Guide
 	builtinStatus := imessageRealBuiltinStatusChild(t, realHome)
 
-	// Log only the status words: never a guide line, a contact name, a number or a path from the real home.
+	// Log only the closed-set status words: never a guide line, the privacy-program path, a contact name, a
+	// number or any path from the real home.
 	t.Logf("real-home connector.list status words: package=%s builtin=%s", pkgStatus, builtinStatus)
 	if pkgStatus != builtinStatus {
 		t.Fatalf("real-home privacy verdicts differ: package status %q, built-in status %q", pkgStatus, builtinStatus)
@@ -511,6 +518,7 @@ func runIMessageRealHomeStatus(t *testing.T, h *imessageParity, realHome, privac
 		if program == "" {
 			program = privacyProgram
 		}
+		// The guide is used only for this in-memory substring check; it is never logged.
 		if program == "" || !strings.Contains(strings.Join(pkgGuide, "\n"), program) {
 			t.Fatal("the package's no_permission guide does not name the PERSONA_NODE_PRIVACY_PROGRAM value")
 		}
@@ -519,7 +527,11 @@ func runIMessageRealHomeStatus(t *testing.T, h *imessageParity, realHome, privac
 }
 
 // imessageRealBuiltinStatusChild re-executes this test binary as TestIMessageRealHomeBuiltinChild with HOME set to the
-// real home and returns the built-in reader's connector.list status word. The child writes its verdict to a file.
+// real home and returns the built-in reader's connector.list status word. The child writes ONLY the status word to
+// its verdict file. The child's stdout/stderr are discarded and its failure output is never relayed: a child test
+// failure could print real-home guide lines or paths, and the parent reports only the exit error. To debug the child
+// directly, run the named test with PERSONA_IMESSAGE_REAL_CHILD=1, PERSONA_IMESSAGE_REAL_HOME and
+// PERSONA_IMESSAGE_REAL_CHILD_OUT set and -test.v.
 func imessageRealBuiltinStatusChild(t *testing.T, realHome string) string {
 	t.Helper()
 	outFile := filepath.Join(t.TempDir(), "real-builtin-status.json")
@@ -528,16 +540,18 @@ func imessageRealBuiltinStatusChild(t *testing.T, realHome string) string {
 		t.Fatalf("locate the running test binary: %v", err)
 	}
 	cmd := exec.Command(self, "-test.run=^TestIMessageRealHomeBuiltinChild$", "-test.v=false")
-	var output bytes.Buffer
-	cmd.Stdout = &output
-	cmd.Stderr = &output
+	// Discard the child's output explicitly: it must neither inherit the parent's test streams nor be captured and
+	// relayed, because a child failure could print real-home guide lines or user-specific paths.
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
 	cmd.Env = append(os.Environ(),
 		imessageRealChildEnv+"=1",
 		imessageRealHomeEnv+"="+realHome,
 		imessageRealChildOutEnv+"="+outFile,
 	)
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("built-in real-home child failed: %v\n%s", err, output.String())
+		t.Fatalf("built-in real-home status child failed: %v (child output is withheld because it may contain "+
+			"real-home guide lines or paths; run TestIMessageRealHomeBuiltinChild directly to debug)", err)
 	}
 	data, err := os.ReadFile(outFile)
 	if err != nil {
@@ -547,15 +561,15 @@ func imessageRealBuiltinStatusChild(t *testing.T, realHome string) string {
 		Status string `json:"status"`
 	}
 	if err := json.Unmarshal(data, &verdict); err != nil {
-		t.Fatalf("decode the built-in child verdict %q: %v", string(data), err)
+		t.Fatalf("decode the built-in child status verdict: %v", err)
 	}
 	return verdict.Status
 }
 
 // TestIMessageRealHomeBuiltinChild is the fresh-process half of the optional real-home check. It runs only when the
 // parent re-executes the binary with PERSONA_IMESSAGE_REAL_CHILD=1; a normal test run skips it. It calls only
-// connector.list through the built-in reader and writes the status word and guide to the file named by
-// PERSONA_IMESSAGE_REAL_CHILD_OUT.
+// connector.list with params {} through the built-in reader and writes ONLY the status word to the file named by
+// PERSONA_IMESSAGE_REAL_CHILD_OUT. The guide and any error detail are never written or logged.
 func TestIMessageRealHomeBuiltinChild(t *testing.T) {
 	if os.Getenv(imessageRealChildEnv) != "1" {
 		t.Skip("helper re-executed by TestIMessagePackageAnswersLikeTheBuiltin only")
@@ -567,24 +581,23 @@ func TestIMessageRealHomeBuiltinChild(t *testing.T) {
 	}
 	t.Setenv("HOME", realHome)
 
-	verdict := map[string]any{}
-	res, err := localConnector(context.Background(), "connector.list", json.RawMessage(`{"id":"imessage"}`))
-	if err != nil {
-		code, message := imessageErrorCodeMessage(err)
-		verdict = map[string]any{"status": "", "error_code": code, "error_message": message}
-	} else {
+	status := ""
+	res, err := localConnector(context.Background(), imessagewire.MethodList, imessageParityListParams)
+	if err == nil {
 		raw, marshalErr := json.Marshal(res)
 		if marshalErr != nil {
 			t.Fatal(marshalErr)
 		}
-		status, guide := decodeIMessageList(t, raw)
-		verdict = map[string]any{"status": status, "guide": guide}
+		verdict, decodeErr := decodeIMessageListVerdict(raw)
+		if decodeErr != nil {
+			// The redacting decoder's error never contains the raw real-home answer.
+			t.Fatalf("decode built-in real-home connector.list status: %v", decodeErr)
+		}
+		status = verdict.Status
 	}
-	data, err := json.Marshal(verdict)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(outFile, data, 0o600); err != nil {
-		t.Fatalf("write the child verdict: %v", err)
+	// On a call failure the child still writes the status-only document (empty status); the parent's status
+	// comparison fails with status words only. The error detail stays in the child process.
+	if err := os.WriteFile(outFile, imessageChildVerdictJSON(status), 0o600); err != nil {
+		t.Fatalf("write the child status verdict: %v", err)
 	}
 }
