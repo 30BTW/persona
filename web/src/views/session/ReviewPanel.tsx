@@ -69,8 +69,8 @@ function storedTarget(session: string, scope?: ReviewScope, base?: string, targe
   if (scope) return { scope, ...(base ? { base } : {}), ...(target ? { target } : {}), ...(live ? { live } : {}) };
   try {
     const v = JSON.parse(localStorage.getItem(targetKey(session)) ?? "null") as ReviewTarget | null;
-    if (v && (v.scope === "uncommitted" || v.scope === "branch" || v.scope === "turn" || (v.scope === "commit" && v.base))) {
-      return v.scope === "turn" ? { scope: "turn" } : v;
+    if (v && (v.scope === "uncommitted" || v.scope === "branch" || v.scope === "turn" || v.scope === "session" || (v.scope === "commit" && v.base))) {
+      return v.scope === "turn" || v.scope === "session" ? { scope: v.scope } : v;
     }
   } catch {
     // another build's value
@@ -148,7 +148,10 @@ export function ReviewPanel({ mid, sid, cwd, scope, base, target: targetHash, li
     if (target.scope === "commit" && !target.base) return;
     const ac = new AbortController();
     setLoading(true);
-    const request = target.scope === "turn" ? { ...target, session: sid, ...((target.live || liveTurn) && !target.target ? { live: true } : {}) } : target;
+    const request =
+      target.scope === "turn" || target.scope === "session"
+        ? { ...target, session: sid, ...((target.live || liveTurn) && !target.target ? { live: true } : {}) }
+        : target;
     loadReview(mid, cwd, request, ac.signal)
       .then((r) => {
         if (ac.signal.aborted || generation !== reviewGeneration.current) return;
@@ -707,12 +710,21 @@ function noteOf(f: GitReviewFile | undefined): string | undefined {
   return undefined;
 }
 
-/** The scopes, and what the files are compared with: HEAD, where the branch left the default branch, a commit
- *  (picked from the recent ones), or the latest turn checkpoint. */
+type GitBranchChoice = { name: string; current?: boolean; remote?: boolean; hash?: string; subject?: string };
+
+/** The scopes, and what the files are compared with: HEAD, a branch pair or default fork point, a commit
+ *  (picked from the recent ones), the latest turn checkpoint, or the whole session. */
 function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: string; target: ReviewTarget; res: GitReview | null; onChange: (t: ReviewTarget) => void }) {
   const menu = useMenu();
+  const baseBranchMenu = useMenu();
+  const targetBranchMenu = useMenu();
   const [commits, setCommits] = useState<GitCommit[] | null>(null);
+  const [branches, setBranches] = useState<GitBranchChoice[] | null>(null);
   const anchor = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    setCommits(null);
+    setBranches(null);
+  }, [mid, cwd]);
   const openCommits = async (el: HTMLElement | null) => {
     menu.openAt(el);
     if (commits) return;
@@ -724,6 +736,24 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
       toast(errorText(e), "error");
     }
   };
+  const loadBranches = async (closer: () => void) => {
+    if (branches) return;
+    try {
+      const r = await api<{ branches: GitBranchChoice[] }>(`/machines/${enc(mid)}/git/branches?cwd=${enc(cwd)}`);
+      setBranches(r.branches ?? []);
+    } catch (e) {
+      closer();
+      toast(errorText(e), "error");
+    }
+  };
+  const openBaseBranches = async (el: HTMLElement | null) => {
+    baseBranchMenu.openAt(el);
+    await loadBranches(baseBranchMenu.close);
+  };
+  const openTargetBranches = async (el: HTMLElement | null) => {
+    targetBranchMenu.openAt(el);
+    await loadBranches(targetBranchMenu.close);
+  };
   const base = res && res.scope === target.scope ? res.base : null;
   const against =
     target.scope === "uncommitted"
@@ -731,16 +761,24 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
         ? t("review.against_empty")
         : t("review.against_head", { sha: base?.short ?? "HEAD" })
       : target.scope === "branch"
-        ? base?.ref
-          ? t("review.against_branch", { ref: base.ref, sha: base.short ?? "" })
-          : ""
+        ? res?.scope === "branch" && res.target?.ref && base?.ref
+          ? t("review.against_branch_pair", { target: res.target.ref, ref: base.ref, sha: base.short ?? "" })
+          : base?.ref
+            ? t("review.against_branch", { ref: base.ref, sha: base.short ?? "" })
+            : ""
         : target.scope === "turn"
           ? res?.scope === "turn" && res.target?.working
             ? t("review.turn_live", { sha: base?.short ?? "HEAD" })
             : res?.scope === "turn" && res.target?.short
               ? t("review.turn_done", { sha: res.target.short })
               : t("review.reading")
-          : "";
+          : target.scope === "session"
+            ? res?.scope === "session" && res.target?.working
+              ? t("review.session_live", { sha: base?.short ?? "HEAD" })
+              : res?.scope === "session" && res.target?.short
+                ? t("review.session_done", { sha: res.target.short })
+                : t("review.reading")
+            : "";
   const items: MenuItem[] = commits
     ? commits.map((c, i) => ({
         key: c.hash,
@@ -753,6 +791,47 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
         onSelect: () => onChange({ scope: "commit", base: c.hash }),
       }))
     : [{ key: "loading", label: t("review.reading"), disabled: true, onSelect: () => {} }];
+  const branchHint = (b: GitBranchChoice) => (b.current ? t("review.branch_current") : b.remote ? t("review.branch_remote") : b.hash);
+  const baseBranchItems: MenuItem[] = branches
+    ? [
+        {
+          key: "__default__",
+          label: t("review.branch_default"),
+          radio: true,
+          checked: !target.base,
+          onSelect: () => onChange({ scope: "branch", ...(target.target ? { target: target.target } : {}) }),
+        },
+        ...branches.map((b) => ({
+          key: b.name,
+          label: b.name,
+          hint: branchHint(b),
+          radio: true,
+          checked: target.base === b.name,
+          onSelect: () => onChange({ scope: "branch", base: b.name, ...(target.target ? { target: target.target } : {}) }),
+        })),
+      ]
+    : [{ key: "loading", label: t("review.reading"), disabled: true, onSelect: () => {} }];
+  const targetBranchItems: MenuItem[] = branches
+    ? [
+        {
+          key: "__working__",
+          label: t("review.branch_working_tree"),
+          radio: true,
+          checked: !target.target,
+          onSelect: () => onChange({ scope: "branch", ...(target.base ? { base: target.base } : {}) }),
+        },
+        ...branches.map((b) => ({
+          key: b.name,
+          label: b.name,
+          hint: branchHint(b),
+          radio: true,
+          checked: target.target === b.name,
+          onSelect: () => onChange({ scope: "branch", ...(target.base ? { base: target.base } : {}), target: b.name }),
+        })),
+      ]
+    : [{ key: "loading", label: t("review.reading"), disabled: true, onSelect: () => {} }];
+  const baseBranchLabel = target.base || base?.ref || t("review.branch_default");
+  const targetBranchLabel = target.target || res?.target?.ref || t("review.branch_working_tree");
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line px-3 py-2">
       <Segmented<ReviewScope>
@@ -762,6 +841,7 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
           ["uncommitted", t("review.uncommitted")],
           ["branch", t("review.branch")],
           ["turn", t("review.this_turn")],
+          ["session", t("review.whole_session")],
           ["commit", t("review.since")],
         ]}
         onChange={(s) => {
@@ -783,6 +863,41 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
           <span className="min-w-0 flex-1 truncate">{base?.short ? t("review.since_commit", { sha: base.short, subject: base.subject ?? "" }) : t("review.pick_commit")}</span>
           <Icon name="chevron" size={11} stroke={2.2} className="shrink-0 text-ink-3" />
         </button>
+      ) : target.scope === "branch" ? (
+        <div
+          ref={(el) => {
+            anchor.current = el;
+          }}
+          className="flex w-full min-w-0 items-center gap-1.5 text-label text-ink-2"
+        >
+          <button
+            type="button"
+            onClick={(e) => void openBaseBranches(e.currentTarget)}
+            className="inline-flex h-7 max-w-[180px] items-center gap-1 rounded-[8px] border border-line bg-surface px-2 text-left text-label text-ink-2 transition-colors hover:bg-hover"
+            data-review-branch-base=""
+            title={t("review.branch_base_header")}
+          >
+            <Icon name="branch" size={12} className="shrink-0 text-ink-3" />
+            <span className="min-w-0 truncate">{baseBranchLabel}</span>
+            <Icon name="chevron" size={10} stroke={2.2} className="shrink-0 text-ink-3" />
+          </button>
+          <span className="text-submeta text-ink-3" aria-hidden="true">→</span>
+          <button
+            type="button"
+            onClick={(e) => void openTargetBranches(e.currentTarget)}
+            className="inline-flex h-7 max-w-[180px] items-center gap-1 rounded-[8px] border border-line bg-surface px-2 text-left text-label text-ink-2 transition-colors hover:bg-hover"
+            data-review-branch-target=""
+            title={t("review.branch_target_header")}
+          >
+            <span className="min-w-0 truncate">{targetBranchLabel}</span>
+            <Icon name="chevron" size={10} stroke={2.2} className="shrink-0 text-ink-3" />
+          </button>
+          {against && (
+            <span className="min-w-0 flex-1 truncate text-submeta text-ink-3" title={base?.subject}>
+              {against}
+            </span>
+          )}
+        </div>
       ) : (
         <span
           ref={(el) => {
@@ -793,6 +908,8 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
         </span>
       )}
       {menu.anchor && <Menu items={items} anchor={menu.anchor} onClose={menu.close} align="right" width={300} header={t("review.since_header")} />}
+      {baseBranchMenu.anchor && <Menu items={baseBranchItems} anchor={baseBranchMenu.anchor} onClose={baseBranchMenu.close} align="left" width={260} header={t("review.branch_base_header")} />}
+      {targetBranchMenu.anchor && <Menu items={targetBranchItems} anchor={targetBranchMenu.anchor} onClose={targetBranchMenu.close} align="left" width={260} header={t("review.branch_target_header")} />}
     </div>
   );
 }
@@ -805,7 +922,9 @@ function Clean({ res, onScope }: { res: GitReview; onScope: (s: ReviewScope) => 
         ? [t("review.clean_branch", { ref: res.base.ref ?? "" }), t("review.clean_branch_detail")]
         : res.scope === "turn"
           ? [t("review.clean_turn"), t("review.clean_turn_detail")]
-          : [t("review.clean_since", { sha: res.base.short ?? "" }), undefined];
+          : res.scope === "session"
+            ? [t("review.clean_session"), t("review.clean_session_detail")]
+            : [t("review.clean_since", { sha: res.base.short ?? "" }), undefined];
   return (
     <Empty
       icon="check"

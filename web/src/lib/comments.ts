@@ -22,7 +22,7 @@ export type DiffScope =
   | { kind: "review"; scope: "uncommitted" }
   | {
       kind: "review";
-      scope: "branch" | "commit" | "turn";
+      scope: "branch" | "commit" | "turn" | "session";
       base: string;
       /** The full base hash, when the card still has it (the display `base` is short). */
       baseHash?: string;
@@ -146,14 +146,14 @@ export function diffLabel(d: DiffScope): string {
   if (d.kind === "review") {
     if (d.scope === "uncommitted") return "uncommitted";
     if (d.scope === "branch") return `branch since ${d.base}`;
-    if (d.scope === "turn") {
+    if (d.scope === "turn" || d.scope === "session") {
       const base = d.baseHash ?? d.base;
       if (d.emptyBase) {
-        if (d.target) return `turn ..${d.target}`;
-        return d.live ? "turn ..live" : "turn";
+        if (d.target) return `${d.scope} ..${d.target}`;
+        return d.live ? `${d.scope} ..live` : d.scope;
       }
-      if (d.live && !d.target) return `turn ${base}..live`;
-      return d.target ? `turn ${base}..${d.target}` : `turn ${base}`;
+      if (d.live && !d.target) return `${d.scope} ${base}..live`;
+      return d.target ? `${d.scope} ${base}..${d.target}` : `${d.scope} ${base}`;
     }
     return `since ${d.baseHash ?? d.base}`;
   }
@@ -172,16 +172,21 @@ export function parseDiffLabel(v: string): DiffScope | null {
     const scope = since[1] === "since" ? "commit" : "branch";
     return { kind: "review", scope, base: since[2], ...(scope === "commit" ? { baseHash: since[2] } : {}) };
   }
-  const liveTurn = /^turn ([0-9a-f]+)\.\.live$/.exec(value);
-  if (liveTurn) return { kind: "review", scope: "turn", base: liveTurn[1], baseHash: liveTurn[1], live: true };
+  const liveCheckpoint = /^(turn|session) ([0-9a-f]+)\.\.live$/.exec(value);
+  if (liveCheckpoint) {
+    const scope = liveCheckpoint[1] as "turn" | "session";
+    return { kind: "review", scope, base: liveCheckpoint[2], baseHash: liveCheckpoint[2], live: true };
+  }
   if (value === "turn ..live") return { kind: "review", scope: "turn", base: "", emptyBase: true, live: true };
-  const turn = /^turn (?:([0-9a-f]*)\.\.)?([0-9a-f]+)$/.exec(value);
-  if (turn) {
-    if (turn[1] !== undefined) {
-      const base = turn[1];
-      return { kind: "review", scope: "turn", base: base || turn[2], ...(base ? { baseHash: base } : { emptyBase: true }), target: turn[2] };
+  if (value === "session ..live") return { kind: "review", scope: "session", base: "", emptyBase: true, live: true };
+  const checkpoint = /^(turn|session) (?:([0-9a-f]*)\.\.)?([0-9a-f]+)$/.exec(value);
+  if (checkpoint) {
+    const scope = checkpoint[1] as "turn" | "session";
+    if (checkpoint[2] !== undefined) {
+      const base = checkpoint[2];
+      return { kind: "review", scope, base: base || checkpoint[3], ...(base ? { baseHash: base } : { emptyBase: true }), target: checkpoint[3] };
     }
-    return { kind: "review", scope: "turn", base: turn[2], baseHash: turn[2] };
+    return { kind: "review", scope, base: checkpoint[3], baseHash: checkpoint[3] };
   }
   return null;
 }
