@@ -175,6 +175,9 @@ import { AssistantNotificationsStore, assistantNotificationsStore } from '../mod
 import { OwnerApprovalSheet } from '../components/OwnerApprovalSheet';
 import { StorageUsageSheet } from '../components/StorageUsageSheet';
 import { nativeLiveView } from '../platform/NativeLiveView';
+import { NativeDesktopStatusBar, nativeDesktopStatusBar } from '../platform/NativeDesktopStatusBar';
+import { NativeFloatWindow, nativeFloatWindow } from '../platform/NativeFloatWindow';
+import { canShowPopOutControls } from '../core/MultiWindowState';
 import { FloatingToastOverlay } from '../components/FloatingToastOverlay';
 import { ClipboardOfferBanner } from '../components/ClipboardOfferBanner';
 import { clipboardOfferWatcher, NativeClipboardOfferWatcher } from '../platform/NativeClipboardOffer';
@@ -464,6 +467,8 @@ struct Index {
   private launcherRevision: number = 0;
   @Local agentWorkspace: AgentWorkspace = new AgentWorkspace(undefined,'repo');
   @Local environment: NativeEnvironment = nativeEnvironment;
+  @Local floatWindow: NativeFloatWindow = nativeFloatWindow;
+  @Local desktopStatusBar: NativeDesktopStatusBar = nativeDesktopStatusBar;
   @Local spacesShown: boolean = false;
   @Local assistantMenuScope: string = '';
   private assistantMenuEpoch: number = 0;
@@ -1542,7 +1547,59 @@ struct Index {
     Motion.run(this.getUIContext(), Motion.layout(this.environment.reduceMotion), () => {
       this.workstationLayout = toggleCodeDetached(this.workstationLayout, this.canDetachCodeNow());
     });
+    this.desktopStatusBar.setCodeDetached(this.workstationLayout.codeDetached || this.floatWindow.codeSubWindowOpen);
     this.persistWorkstationLayout();
+  }
+  private canPopOutWindowNow(): boolean {
+    return !this.environment.isCompactSlab &&
+      canShowPopOutControls(this.wide(), this.floatWindow.isPCOrTablet(), this.effectiveWindowWidthVp()) &&
+      this.floatWindow.hasWindowStage();
+  }
+  private canFloatPulseNow(): boolean {
+    return !this.environment.isCompactSlab &&
+      canShowPopOutControls(this.wide(), this.floatWindow.isPCOrTablet(), this.effectiveWindowWidthVp()) &&
+      this.floatWindow.floatViewSupported;
+  }
+  private async togglePopOutWindow(kind: 'code' | 'terminal' | 'screen', explicitRow?: ResourceRow): Promise<void> {
+    const row = kind === 'screen'
+      ? (explicitRow || this.inChatScreenRow || this.selectedComputer())
+      : (explicitRow || (this.detailModel.selected?.kind === 'session' && this.detailModel.selected?.machine ? this.detailModel.selected : undefined));
+    if (!row) return;
+    const owner = this.model.directoryOwnerFor(row) || this.detailModel;
+    await this.floatWindow.toggleSubWindow({
+      kind: kind,
+      owner: owner,
+      row: row,
+      primaryScope: this.model.scope(),
+      primaryHubId: this.model.profile?.id || '',
+      windowWidthVp: this.effectiveWindowWidthVp()
+    });
+    if (kind === 'code') {
+      this.desktopStatusBar.setCodeDetached(this.floatWindow.codeSubWindowOpen || this.workstationLayout.codeDetached);
+    }
+  }
+  private async toggleFloatPulseWindow(): Promise<void> {
+    const opened = await this.floatWindow.toggleFloatPulse({
+      hubId: this.model.profile?.id || (this.model.demo ? 'demo' : ''),
+      scope: this.model.scope(),
+      connected: this.model.connected || this.model.demo,
+      needsYou: this.floatWindow.pulseNeedsYou,
+      working: this.floatWindow.pulseWorking,
+      unread: this.floatWindow.pulseUnread,
+      topPendingTitle: this.floatWindow.pulseTopTitle,
+      topPendingManager: this.floatWindow.pulseTopManager,
+      topPendingMachine: this.floatWindow.pulseTopMachine,
+      topPendingSession: this.floatWindow.pulseTopSession
+    });
+    if (!opened && this.floatWindow.lastErrorCode) {
+      if (this.floatWindow.lastErrorCode === 'float_unsupported') {
+        toastCenter.info(tr('workstation_float_unsupported'));
+      } else if (this.floatWindow.lastErrorCode === 'float_permission_denied') {
+        toastCenter.error(tr('workstation_float_permission_denied'));
+      } else {
+        toastCenter.error(tr('workstation_float_failed'));
+      }
+    }
   }
   private toggleShortcutHud(): void {
     if (!this.model.profile.id) return;
@@ -2917,14 +2974,40 @@ struct Index {
   @Monitor('model.todos', 'model.machines') notificationsDestinationChanged(): void {
     this.notificationsStore.refreshDestinations(this.model);
   }
-  @Monitor('model.profile') scopeChanged(): void { if (this.activeScope !== this.model.scope()) { this.closeInChatScreen(); this.tokenUsageOpen = false; this.quickPaletteOpen = false; this.shortcutHudOpen = false; this.hoverDecisions.clear(); this.pendingDropTargetKey = ''; this.pendingDropSnippet = ''; this.pendingDropNotice = ''; this.notificationsSheetShown = false; this.weeklyReviewSheetShown = false; this.weeklyReviewAutoWalk = false; if (this.urgentCalls.hasActiveCall()) this.urgentCalls.hangUp().catch(() => {}); this.pushInterceptsSheetShown = false; this.standingAuthSheetShown = false; this.fullSearchSheetShown = false; this.autoChatsSheetShown = false; this.chatForward.end(); this.chatForward.clearNew(); this.pendingSearchHit = ''; this.pendingSearchTarget = ''; this.chatSearchShown = false; this.drawerSearching = false; this.phoneSettingsMachine = undefined; this.phoneSettingsQuery = ''; this.phoneSettingsTrail = []; this.phoneSettingsShown = false; this.phoneSettingsDepth = -1; this.pendingInboxHandoff = ''; this.projectCatalog.clear(); this.agentWorktree = undefined; this.pickedAgentTree = ''; this.agentWorkspace.hide(); this.spacesShown = false; this.dismissChatActions(); this.showSheet = false; this.agentFormRevision++; this.creatingAgent = false; this.agentTodo = undefined; this.readerShown = false; this.readerAddress = ''; this.readerTitle = ''; this.detailModel.hideConversation(); this.detailModel = this.model; this.chatReady = false; this.detailRoute = ''; this.routeRevision++; this.bindDeviceOwner(this.model); } this.syncConversationRows(); this.restoreScope(); this.notificationsStore.configure(this.model); this.activeRecordings.configure(this.model); deviceFeatures.context(); }
+  @Monitor('model.profile') scopeChanged(): void { if (this.activeScope !== this.model.scope()) { this.closeInChatScreen(); this.floatWindow.reconcileScope(this.model.scope(), this.model.profile.id, this.model.connected || this.model.demo).catch(() => {}); this.tokenUsageOpen = false; this.quickPaletteOpen = false; this.shortcutHudOpen = false; this.hoverDecisions.clear(); this.pendingDropTargetKey = ''; this.pendingDropSnippet = ''; this.pendingDropNotice = ''; this.notificationsSheetShown = false; this.weeklyReviewSheetShown = false; this.weeklyReviewAutoWalk = false; if (this.urgentCalls.hasActiveCall()) this.urgentCalls.hangUp().catch(() => {}); this.pushInterceptsSheetShown = false; this.standingAuthSheetShown = false; this.fullSearchSheetShown = false; this.autoChatsSheetShown = false; this.chatForward.end(); this.chatForward.clearNew(); this.pendingSearchHit = ''; this.pendingSearchTarget = ''; this.chatSearchShown = false; this.drawerSearching = false; this.phoneSettingsMachine = undefined; this.phoneSettingsQuery = ''; this.phoneSettingsTrail = []; this.phoneSettingsShown = false; this.phoneSettingsDepth = -1; this.pendingInboxHandoff = ''; this.projectCatalog.clear(); this.agentWorktree = undefined; this.pickedAgentTree = ''; this.agentWorkspace.hide(); this.spacesShown = false; this.dismissChatActions(); this.showSheet = false; this.agentFormRevision++; this.creatingAgent = false; this.agentTodo = undefined; this.readerShown = false; this.readerAddress = ''; this.readerTitle = ''; this.detailModel.hideConversation(); this.detailModel = this.model; this.chatReady = false; this.detailRoute = ''; this.routeRevision++; this.bindDeviceOwner(this.model); } this.syncConversationRows(); this.restoreScope(); this.notificationsStore.configure(this.model); this.activeRecordings.configure(this.model); deviceFeatures.context(); }
+  @Monitor('desktopStatusBar.quickCommandSignal') desktopQuickCommandTriggered(): void {
+    if (!this.model.profile.id || !this.model.ready) return;
+    if (this.quickPaletteOpen) {
+      this.quickPaletteOpen = false;
+      return;
+    }
+    this.openQuickPalette();
+  }
+  @Monitor('desktopStatusBar.detachCodeSignal') desktopDetachCodeTriggered(): void {
+    if (!this.model.profile.id || !this.model.ready) return;
+    if (this.canPopOutWindowNow() && this.detailModel.selected?.kind === 'session' && this.detailModel.selected?.machine) {
+      void this.togglePopOutWindow('code');
+      return;
+    }
+    if (this.canDetachCodeNow()) {
+      this.handleCodeDetachToggle();
+    }
+  }
+  @Monitor('floatWindow.codeSubWindowOpen') floatCodeWindowChanged(): void {
+    this.desktopStatusBar.setCodeDetached(this.floatWindow.codeSubWindowOpen || this.workstationLayout.codeDetached);
+  }
   @Monitor('model.conversations', 'model.mainId', 'model.mainMachineId', 'model.sidebarConfig', 'model.connected', 'spacesShown', 'breakpoint', 'collapsed', 'sidebarTaskHistory.revision') conversationsChanged(): void { this.syncConversationRows(); }
   @Monitor('model.appearance') appearanceChanged(): void {
     this.getUIContext().getHostContext()?.getApplicationContext().setColorMode(this.model.appearance === 1 ? ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT : this.model.appearance === 2 ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     if (this.model.appearance === 1) this.environment.dark = false;
     else if (this.model.appearance === 2) this.environment.dark = true;
   }
-  @Monitor('detailModel.connected') chatMenuConnectionChanged(): void { if (!this.detailModel.connected && (this.chatTitleMenuVisible || this.chatBodyMenuVisible)) this.dismissChatActions(); }
+  @Monitor('detailModel.connected') chatMenuConnectionChanged(): void {
+    if (!this.detailModel.connected && (this.chatTitleMenuVisible || this.chatBodyMenuVisible)) this.dismissChatActions();
+    if (!this.detailModel.connected && !this.detailModel.demo) {
+      this.floatWindow.reconcileScope(this.detailModel.scope(), this.detailModel.profile.id, false).catch(() => {});
+    }
+  }
   @Monitor('detailModel', 'detailModel.selected', 'detailModel.connected', 'shownName') inChatScreenContextChanged(): void {
     if (!this.inChatScreenOpen) return;
     const onChatRoute = this.shownName === 'session' || this.shownName === 'conversation';
@@ -2937,7 +3020,7 @@ struct Index {
   @Monitor('model.directorySessions', 'model.directoryMachines') projectDirectoryChanged(): void {
     if (this.model.section === 4 || this.model.section === 1 && this.agentWorkspace.groupingMode === 'repo') this.projectCatalog.syncRows(this.model);
   }
-  @Monitor('model.connected') connectionChanged(): void { if (this.model.section === 4 || this.model.section === 1 && this.agentWorkspace.groupingMode === 'repo') this.projectCatalog.refresh(this.model); deviceFeatures.context(); this.notificationsStore.configure(this.model); this.activeRecordings.configure(this.model); if (this.model.connected) this.urgentCalls.refreshLiveCalls(this.model).catch(() => {}); if (this.model.connected && this.shownName && this.activeChild === this.childKey(this.shownName, this.shownParam)) this.restoreTarget(this.shownName, this.shownParam); }
+  @Monitor('model.connected') connectionChanged(): void { if (!this.model.connected && !this.model.demo) { this.floatWindow.reconcileScope(this.model.scope(), this.model.profile.id, false).catch(() => {}); } if (this.model.section === 4 || this.model.section === 1 && this.agentWorkspace.groupingMode === 'repo') this.projectCatalog.refresh(this.model); deviceFeatures.context(); this.notificationsStore.configure(this.model); this.activeRecordings.configure(this.model); if (this.model.connected) this.urgentCalls.refreshLiveCalls(this.model).catch(() => {}); if (this.model.connected && this.shownName && this.activeChild === this.childKey(this.shownName, this.shownParam)) this.restoreTarget(this.shownName, this.shownParam); }
   @Monitor('model.forgottenEpoch') forgetNavigation(): void {
     for (const key of this.paths.keys()) if (isHubStateKey('view:' + key, this.model.forgottenProfile)) this.paths.delete(key);
     this.rowVisibility.clear(); this.visibilityEpoch++;
@@ -7091,6 +7174,34 @@ struct Index {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
+          if (!isModal && this.canPopOutWindowNow() && this.inChatScreenRow) {
+            Button(tr('workstation_pop_out_window'), { type: ButtonType.Capsule })
+              .constraintSize({ minHeight: 30 })
+              .padding({ left: 10, right: 10 })
+              .responseRegion(ButtonStyles.barTouchRegion(30))
+              .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('label'))
+              .maxFontScale(Tokens.typeMaxScale('label'))
+              .fontColor(Colors.link)
+              .backgroundColor(Colors.needsWash)
+              .accessibilityText(tr('workstation_pop_out_screen_title'))
+              .onClick(() => {
+                const target = this.inChatScreenRow;
+                this.closeInChatScreen();
+                if (target) {
+                  const owner = this.model.directoryOwnerFor(target) || this.detailModel;
+                  void this.floatWindow.openSubWindow({
+                    kind: 'screen',
+                    owner: owner,
+                    row: target,
+                    primaryScope: this.model.scope(),
+                    primaryHubId: this.model.profile?.id || '',
+                    windowWidthVp: this.effectiveWindowWidthVp()
+                  });
+                }
+              })
+              .id('in_chat_screen.popout')
+          }
           if (this.inChatScreenSession) {
             Button(tr('in_chat_screen_back_to_chat'), { type: ButtonType.Capsule })
               .constraintSize({ minHeight: 30 })
@@ -7331,6 +7442,12 @@ struct Index {
         isMaximized: isInspectorMaximizedForPosture(this.workstationLayout, this.foldLayout.posture),
         canDetachCode: this.canDetachCodeNow(),
         codeDetached: this.workstationLayout.codeDetached,
+        canPopOutWindow: this.canPopOutWindowNow(),
+        canFloatPulse: this.canFloatPulseNow(),
+        floatPulseActive: this.floatWindow.floatPulseActive,
+        codeWindowPoppedOut: this.floatWindow.codeSubWindowOpen,
+        screenWindowPoppedOut: this.floatWindow.screenSubWindowOpen,
+        screenWindowMachineId: this.floatWindow.screenSubWindowMachineId,
         showShortcutHints: this.wide(),
         paneFocused: this.paneFocusRingVisible && this.focusedPane === 'workbench',
         isTriFold: this.isTriFoldPosture(),
@@ -7354,6 +7471,9 @@ struct Index {
         onResizeWidth: (width: number, commit: boolean) => this.handleInspectorResize(width, commit),
         onToggleMaximize: () => this.handleInspectorMaximizeToggle(),
         onToggleCodeDetach: () => this.handleCodeDetachToggle(),
+        onPopOutCodeWindow: () => { void this.togglePopOutWindow('code'); },
+        onPopOutScreenWindow: (machine?: ResourceRow) => { void this.togglePopOutWindow('screen', machine); },
+        onToggleFloatPulse: () => { void this.toggleFloatPulseWindow(); },
         onOpenShortcutsHud: () => this.toggleShortcutHud(),
         onFocusPane: () => { this.focusedPane = 'workbench'; }
       })

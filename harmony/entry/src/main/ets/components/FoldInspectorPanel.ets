@@ -62,6 +62,12 @@ export struct FoldInspectorPanel {
   @Param isMaximized: boolean = false;
   @Param canDetachCode: boolean = false;
   @Param codeDetached: boolean = false;
+  @Param canPopOutWindow: boolean = false;
+  @Param canFloatPulse: boolean = false;
+  @Param floatPulseActive: boolean = false;
+  @Param codeWindowPoppedOut: boolean = false;
+  @Param screenWindowPoppedOut: boolean = false;
+  @Param screenWindowMachineId: string = '';
   @Param showShortcutHints: boolean = false;
   @Param paneFocused: boolean = false;
   @Param isTriFold: boolean = false;
@@ -82,6 +88,9 @@ export struct FoldInspectorPanel {
   @Event onResizeWidth: (width: number, commit: boolean) => void = () => {};
   @Event onToggleMaximize: () => void = () => {};
   @Event onToggleCodeDetach: () => void = () => {};
+  @Event onPopOutCodeWindow: () => void = () => {};
+  @Event onPopOutScreenWindow: (machine?: ResourceRow) => void = (_machine?: ResourceRow) => {};
+  @Event onToggleFloatPulse: () => void = () => {};
   @Event onOpenShortcutsHud: () => void = () => {};
   @Event onFocusPane: () => void = () => {};
   @Local private env: NativeEnvironment = nativeEnvironment;
@@ -733,6 +742,34 @@ export struct FoldInspectorPanel {
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
+        if (this.canFloatPulse && !this.isCompactPane) {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: Tokens.spaceXs }) {
+              SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+                .fontSize('11vp')
+                .fontColor([this.floatPulseActive ? Colors.onAction : Colors.link])
+              Text(tr(this.floatPulseActive ? 'workstation_float_pulse_stop' : 'workstation_float_pulse'))
+                .fontSize(Tokens.typeSize('label', this.isCompactPane))
+                .minFontScale(Tokens.typeMinScale('label'))
+                .maxFontScale(Tokens.typeMaxScale('label'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.floatPulseActive ? Colors.onAction : Colors.link)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+          .constraintSize({ minHeight: 32 })
+          .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+          .responseRegion(ButtonStyles.barTouchRegion(32))
+          .backgroundColor(this.floatPulseActive ? Colors.action : Colors.needsWash)
+          .accessibilityText(tr(this.floatPulseActive ? 'workstation_float_pulse_stop' : 'workstation_float_pulse'))
+          .bindTips(tr(this.floatPulseActive ? 'workstation_float_pulse_stop' : 'workstation_float_pulse'))
+          .onClick(() => {
+            Haptics.selection();
+            this.onToggleFloatPulse();
+          })
+          .id('fold.inspector.float_pulse')
+        }
         if (this.fleetCounts().total > 0) {
           PersonaStatusPill({ tone: 'neutral', label: String(this.fleetCounts().total) })
         }
@@ -1067,6 +1104,34 @@ export struct FoldInspectorPanel {
               })
               .id('fold.workbench.code.detach')
             }
+            if (this.canPopOutWindow && !this.isCompactPane) {
+              Button({ type: ButtonType.Capsule }) {
+                Row({ space: Tokens.spaceXs }) {
+                  SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+                    .fontSize('11vp')
+                    .fontColor([this.codeWindowPoppedOut ? Colors.onAction : Colors.link])
+                  Text(tr(this.codeWindowPoppedOut ? 'workstation_dock_window' : 'workstation_pop_out_window'))
+                    .fontSize(Tokens.typeSize('label', this.isCompactPane))
+                    .minFontScale(Tokens.typeMinScale('label'))
+                    .maxFontScale(Tokens.typeMaxScale('label'))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.codeWindowPoppedOut ? Colors.onAction : Colors.link)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+              }
+              .constraintSize({ minHeight: 32 })
+              .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+              .responseRegion(ButtonStyles.barTouchRegion(32))
+              .backgroundColor(this.codeWindowPoppedOut ? Colors.action : Colors.needsWash)
+              .accessibilityText(tr(this.codeWindowPoppedOut ? 'workstation_dock_window' : 'workstation_pop_out_code_title'))
+              .bindTips(tr(this.codeWindowPoppedOut ? 'workstation_dock_window' : 'workstation_pop_out_code_title'))
+              .onClick(() => {
+                Haptics.selection();
+                this.onPopOutCodeWindow();
+              })
+              .id('fold.workbench.code.popout')
+            }
             Button({ type: ButtonType.Capsule }) {
               Row({ space: Tokens.spaceXs }) {
                 Text(tr('fold_workbench_expand_tools'))
@@ -1290,6 +1355,24 @@ export struct FoldInspectorPanel {
                         tone: 'working',
                         label: String(this.machineSummary(machine).working) + ' ' + tr('working')
                       })
+                    }
+                    if (this.canPopOutWindow && !this.isCompactPane && machineOnline(machine)) {
+                      Button({ type: ButtonType.Capsule }) {
+                        SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+                          .fontSize('11vp')
+                          .fontColor([this.screenWindowPoppedOut && this.screenWindowMachineId === machine.id ? Colors.onAction : Colors.link])
+                      }
+                      .constraintSize({ minWidth: 32, minHeight: 32 })
+                      .padding({ left: 8, right: 8 })
+                      .responseRegion(ButtonStyles.touchRegion(32))
+                      .backgroundColor(this.screenWindowPoppedOut && this.screenWindowMachineId === machine.id ? Colors.action : Colors.needsWash)
+                      .accessibilityText(tr(this.screenWindowPoppedOut && this.screenWindowMachineId === machine.id ? 'workstation_dock_window' : 'workstation_pop_out_screen_title'))
+                      .bindTips(tr(this.screenWindowPoppedOut && this.screenWindowMachineId === machine.id ? 'workstation_dock_window' : 'workstation_pop_out_screen_title'))
+                      .onClick(() => {
+                        Haptics.selection();
+                        this.onPopOutScreenWindow(machine);
+                      })
+                      .id('fold.workbench.machine.popout.' + machine.id)
                     }
                   }.width('100%').alignItems(VerticalAlign.Center)
 

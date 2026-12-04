@@ -61,6 +61,9 @@ import {
 import { cancelWorkSchedulerOnForget, nativeWorkScheduler } from '../platform/NativeWorkScheduler';
 import { clipboardOfferWatcher } from '../platform/NativeClipboardOffer';
 import { documentScanBridge } from '../platform/NativeVisionTools';
+import { nativeDesktopStatusBar } from '../platform/NativeDesktopStatusBar';
+import { nativeFloatWindow } from '../platform/NativeFloatWindow';
+import type { DesktopQuickMenuActionId } from '../core/MultiWindowState';
 
 class WidgetCallParcelable implements rpc.Parcelable {
   marshalling(_dataOut: rpc.MessageSequence): boolean { return true; }
@@ -137,9 +140,14 @@ export default class EntryAbility extends UIAbility {
       await clearHomeShortcutsOnForget(hubId, context, activeId);
       await prunePendingWidgetTogglesForHub(context, hubId);
       await cancelWorkSchedulerOnForget(hubId, context, shouldCancelWork);
+      await nativeDesktopStatusBar.forgetProfile(hubId, activeId);
+      await nativeFloatWindow.forgetProfile(hubId);
     });
     ClientModel.registerModelSyncHook((model: ClientModel, context: common.Context): void => {
       syncHomeShortcutsFromModel(model, context);
+      nativeDesktopStatusBar.syncFromModel(model, context).catch(() => {});
+      nativeFloatWindow.syncFromModel(model);
+      this.syncFloatWindowPulse(model);
       if (model.demo) {
         nativeWorkScheduler.cancelPeriodicRefresh(context);
       }
@@ -147,6 +155,17 @@ export default class EntryAbility extends UIAbility {
         this.reconcileBackgroundWorkOnResume();
       }
     });
+    nativeFloatWindow.bindAbilityContext(this.context);
+    nativeFloatWindow.setRestoreActionHandler((routePayload?: Record<string, Object>): void => {
+      if (routePayload && Wire.text(routePayload, 'machine') && Wire.text(routePayload, 'session')) {
+        this.pendingNotification = routePayload;
+        this.dispatchNotification();
+      }
+    });
+    nativeDesktopStatusBar.setActionHandler((action: DesktopQuickMenuActionId): void => {
+      this.handleDesktopStatusBarAction(action);
+    });
+    nativeDesktopStatusBar.initialize(this.context).catch(() => {});
     nativeHomeShortcuts.loadRecentChats(this.context).catch(() => {});
     phoneTextSize.attach(this.context);
     nativeHandPreference.attach(this.context).catch(() => {});
@@ -170,6 +189,9 @@ export default class EntryAbility extends UIAbility {
       }
       this.reconcileBackgroundWorkOnResume();
       syncHomeShortcutsFromModel(client, this.context);
+      nativeDesktopStatusBar.syncFromModel(client, this.context).catch(() => {});
+      nativeFloatWindow.syncFromModel(client);
+      this.syncFloatWindowPulse(client);
       if (!this.visible) return;
       this.context.getApplicationContext().setColorMode(client.appearance === 1 ? ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT :
         client.appearance === 2 ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
@@ -285,12 +307,14 @@ export default class EntryAbility extends UIAbility {
   }
   onWindowStageRestore(stage: window.WindowStage): void {
     nativeEnvironment.bindWindow(stage.getMainWindowSync());
+    nativeFloatWindow.bindWindowStage(stage, this.context);
     stage.loadContent('pages/Index', (error) => { if (error.code) client.error = 'failed'; });
   }
   onConfigurationUpdate(_configuration: Configuration): void {
     phoneTextSize.refresh(_configuration.fontSizeScale || 0);
     nativeEnvironment.update(_configuration);
     if (client.language === 'default') { Strings.refresh(); client.announceLanguage(); }
+    nativeDesktopStatusBar.refreshForLocaleOrLock().catch(() => {});
   }
   private dispatchNotification(): void {
     if (!this.visible || !client.ready || !this.pendingNotification) return;
@@ -304,7 +328,79 @@ export default class EntryAbility extends UIAbility {
   }
   onWindowStageCreate(stage: window.WindowStage): void {
     nativeEnvironment.bindWindow(stage.getMainWindowSync());
+    nativeFloatWindow.bindWindowStage(stage, this.context);
     stage.loadContent('pages/Index', (error) => { if (error.code) client.error = 'failed'; });
+  }
+  private syncFloatWindowPulse(model: ClientModel): void {
+    const dirRows = model.directoryReady && Array.isArray(model.directorySessions) ? model.directorySessions : [];
+    const baseRows = Array.isArray(model.sessions) ? model.sessions : [];
+    const rows = dirRows.length ? dirRows : baseRows;
+    let needsYou = 0;
+    let working = 0;
+    let unread = 0;
+    let topTitle = '';
+    let topManager = '';
+    let topMachine = '';
+    let topSession = '';
+    for (const row of rows) {
+      if (row.kind !== 'session') continue;
+      const data = row.data();
+      if (Wire.bool(data, 'archived') || Wire.bool(data, 'assistant') || Wire.bool(data, 'hidden_by_directory')) continue;
+      const rawState = row.state || Wire.text(data, 'status');
+      if (Wire.bool(data, 'needs_you') || rawState === 'needs_you' || rawState === 'blocked') {
+        needsYou++;
+        if (!topTitle) {
+          topTitle = row.title || Wire.text(data, 'title') || row.id;
+          topManager = row.manager || model.profile?.manager || '';
+          topMachine = row.machine;
+          topSession = row.session || row.id;
+        }
+      } else if (Wire.bool(data, 'working') || rawState === 'working' || rawState === 'running') {
+        working++;
+      } else if (rawState === 'done' || rawState === 'unread' || Wire.bool(data, 'unread')) {
+        unread++;
+      }
+    }
+    nativeFloatWindow.updatePulseSummary({
+      hubId: model.profile?.id || (model.demo ? 'demo' : ''),
+      scope: typeof model.scope === 'function' ? model.scope() : '',
+      connected: model.connected || model.demo,
+      needsYou: needsYou,
+      working: working,
+      unread: unread,
+      topPendingTitle: topTitle,
+      topPendingManager: topManager,
+      topPendingMachine: topMachine,
+      topPendingSession: topSession
+    });
+  }
+  private handleDesktopStatusBarAction(action: DesktopQuickMenuActionId): void {
+    nativeFloatWindow.focusMainWindow().catch(() => {});
+    if (!client.ready) return;
+    if (action === 'open_main_chat') {
+      client.openXiaoYiRoute(JSON.stringify(Wire.payload(['dest'], ['assistant'])));
+      return;
+    }
+    if (action === 'jump_needs_you') {
+      const rows = client.directoryReady && client.directorySessions.length ? client.directorySessions : client.sessions;
+      const urgent = rows.find((row) => {
+        if (row.kind !== 'session') return false;
+        const data = row.data();
+        if (Wire.bool(data, 'archived') || Wire.bool(data, 'assistant') || Wire.bool(data, 'hidden_by_directory')) return false;
+        const rawState = row.state || Wire.text(data, 'status');
+        return Wire.bool(data, 'needs_you') || rawState === 'needs_you' || rawState === 'blocked';
+      });
+      if (urgent && urgent.machine) {
+        const owner = client.directoryOwnerFor(urgent) || client;
+        this.pendingNotification = Wire.payload(
+          ['profile', 'manager', 'machine', 'session'],
+          [owner.profile.id || client.profile.id, owner.profile.manager || client.profile.manager, urgent.machine, urgent.session || urgent.id]
+        );
+        this.dispatchNotification();
+      } else {
+        client.openXiaoYiRoute(JSON.stringify(Wire.payload(['dest'], ['agents'])));
+      }
+    }
   }
   private bindContinuityHooks(): void {
     NativeRecording.onCaptureLifecycle = (active: boolean, id: string, _participant: boolean): void => {
@@ -393,7 +489,11 @@ export default class EntryAbility extends UIAbility {
         : undefined
     );
   }
-  onWindowStageDestroy(): void { nativeEnvironment.unbindWindow(); }
+  onWindowStageDestroy(): void {
+    nativeFloatWindow.closeAllSubWindows().catch(() => {});
+    nativeFloatWindow.unbindWindowStage();
+    nativeEnvironment.unbindWindow();
+  }
   onBackground(): void {
     clipboardOfferWatcher.onBackground();
     documentScanBridge.cancelActive();
@@ -436,6 +536,8 @@ export default class EntryAbility extends UIAbility {
         this.dispatchXiaoYiRoute();
         this.reconcileBackgroundWorkOnResume();
         clipboardOfferWatcher.onForeground(this.context, client).catch(() => {});
+        nativeDesktopStatusBar.syncFromModel(client, this.context).catch(() => {});
+        this.syncFloatWindowPulse(client);
       }
     }).catch(() => { if (this.visible && epoch === this.lifecycle) client.error = 'failed'; });
     deviceFeatures.foreground().catch(() => {});
@@ -469,6 +571,8 @@ export default class EntryAbility extends UIAbility {
     clipboardOfferWatcher.onBackground();
     documentScanBridge.cancelActive();
     nativeEnvironment.unbindWindow();
+    nativeDesktopStatusBar.shutdown().catch(() => {});
+    nativeFloatWindow.shutdown().catch(() => {});
     this.visible = false;
     this.lifecycle++;
     this.pendingNotification = undefined;

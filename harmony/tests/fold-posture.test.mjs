@@ -508,7 +508,7 @@ test('MatePad Pro 13 (1440x960vp, isFoldable: false) enables 3-pane wide workben
   assert.ok(tablet.masterWidth + tablet.detailMin + tablet.inspectorWidth <= 1440);
 
   const moduleJson = JSON.parse(readFileSync(new URL('../entry/src/main/module.json5', import.meta.url), 'utf8'));
-  assert.deepEqual(moduleJson.module.deviceTypes, ['phone', 'tablet']);
+  assert.deepEqual(moduleJson.module.deviceTypes, ['phone', 'tablet', '2in1']);
 
   const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
   assert.match(index, /fold_posture_wide_workbench/);
