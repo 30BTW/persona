@@ -177,6 +177,7 @@ export function injectedOf(it: Item): Injected | null {
     return n.state === "supervise" && n.level === undefined ? { ...n, level: parseInjected(it.text ?? "")?.level ?? "triage" } : n;
   }
   const raw = it.text ?? "";
+  if (it.source?.kind === "supervision") return parseInjected(raw);
   if (it.from || userSourceSentinel(raw) || it.client_msg_id && !LOGICAL_RELAY_ID.test(it.client_msg_id)) return null;
   const n = it.injected ?? parseInjected(raw);
   if (it.client_msg_id && !isApprovalResult(n)) return null;

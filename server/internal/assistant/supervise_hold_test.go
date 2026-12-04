@@ -94,6 +94,220 @@ func TestSupervisionHoldAcrossRestart(t *testing.T) {
 	}
 }
 
+// startHeldSupervision records the delivery just as the node would. A queued send
+// leaves this item at the head of the current runtime turn until its echo arrives.
+func startHeldSupervision(t *testing.T, s *Service, f *fakeHub, machine, session string) proto.Item {
+	t.Helper()
+	msg := relayMsg{Tool: superviseTool, Text: "Check the example task.", At: time.Now()}
+	if _, _, err := s.sendRelay(t.Context(), machine, session, msg); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	items := f.sentItems[session]
+	if len(items) == 0 {
+		t.Fatal("the fake node did not record the supervision delivery")
+	}
+	input := items[len(items)-1]
+	input.Seq = 1
+	// Keep one ordered transcript for the relay and subsequent owner inputs.
+	delete(f.sentItems, session)
+	f.items = []proto.Item{input}
+	return input
+}
+
+func TestQueuedOwnerInputPreservesSupervisionFinish(t *testing.T) {
+	const session = "conv1"
+	const machine = "server"
+	for _, boundary := range []string{"spoke", "send params", "both", "manager send"} {
+		t.Run(boundary, func(t *testing.T) {
+			ctx := t.Context()
+			s, f := newQuietServiceOn(t, &memStore{})
+			startHeldSupervision(t, s, f, machine, session)
+
+			ref := SessionRef{MachineID: machine, SessionID: session}
+			if boundary == "spoke" || boundary == "both" {
+				s.UserSpoke(ctx, ref)
+			}
+			if boundary == "send params" || boundary == "both" {
+				if _, err := s.SendParams(ctx, SendParams{MachineID: machine, SessionID: session,
+					Params: map[string]any{"text": "Next request."}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if boundary == "manager send" {
+				if err := s.call(ctx, machine, DeviceAssistantSend, map[string]any{"session_id": session, "text": "Next request."}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if s.supervising(session) {
+				t.Fatal("queued input did not release the conversation-wide push hold")
+			}
+			if receipt, err := s.toolSupervisionFinish(ctx, session, silentSupervisionFinish); err != nil || !strings.Contains(receipt, `"visibility":"silent"`) {
+				t.Fatalf("running supervision lost its silent finish: %q, %v", receipt, err)
+			}
+
+			// A newer owner turn can start and run before a stopped row reaches the manager.
+			f.mu.Lock()
+			f.items = append(f.items, proto.Item{Seq: 2, Role: "user", Kind: proto.KindText, Text: "Next request."})
+			f.mu.Unlock()
+			if receipt, err := s.toolSupervisionFinish(ctx, session, silentSupervisionFinish); err == nil {
+				t.Fatalf("normal user messages cannot be hidden: %s", receipt)
+			}
+		})
+	}
+}
+
+func TestQueuedOwnerInputSupervisionChecksRuntimeAfterRestart(t *testing.T) {
+	const machine, session = "server", "conv1"
+	ctx := t.Context()
+	store := &memStore{}
+	s, f := newQuietServiceOn(t, store)
+	input := startHeldSupervision(t, s, f, machine, session)
+	s.UserSpoke(ctx, SessionRef{MachineID: machine, SessionID: session})
+	restarted, node := newQuietServiceOn(t, store)
+	if restarted.supervising(session) {
+		t.Fatal("restart restored the released push hold")
+	}
+	for _, tc := range []struct {
+		name string
+		item proto.Item
+	}{
+		{name: "owner text", item: proto.Item{Role: "user", Kind: proto.KindText, Text: "My request."}},
+		{name: "owner image", item: proto.Item{Role: "user", Kind: proto.KindImage}},
+		{name: "absorbed interjection", item: proto.Item{Role: "user", Kind: proto.KindText, Text: "My request.", Queued: true}},
+		{name: "interrupt", item: proto.Item{Role: "system", Kind: proto.KindNotice, Text: userStoppedNotice}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.item.Seq = 2
+			node.mu.Lock()
+			node.items = []proto.Item{input, tc.item}
+			node.mu.Unlock()
+			if _, err := restarted.toolSupervisionFinish(t.Context(), session, silentSupervisionFinish); err == nil {
+				t.Fatal("a stale supervision delivery could hide this turn")
+			}
+		})
+	}
+	node.mu.Lock()
+	node.items = []proto.Item{input}
+	node.itemsFail = 1
+	node.mu.Unlock()
+	if _, err := restarted.toolSupervisionFinish(ctx, session, silentSupervisionFinish); err == nil {
+		t.Fatal("an unavailable transcript allowed the turn to be hidden")
+	}
+	if _, err := restarted.toolSupervisionFinish(ctx, session, silentSupervisionFinish); err != nil {
+		t.Fatalf("the identical running delivery should pass after a successful read: %v", err)
+	}
+}
+
+func TestQueuedOwnerInputSupervisionRechecksConcurrentChanges(t *testing.T) {
+	const machine, session = "server", "conv1"
+	for _, change := range []string{"ended", "replaced", "promoted"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			s, f := newQuietServiceOn(t, &memStore{})
+			startHeldSupervision(t, s, f, machine, session)
+			s.UserSpoke(ctx, SessionRef{MachineID: machine, SessionID: session})
+			f.mu.Lock()
+			f.readHooks.afterCall = func(call DeviceCall) {
+				var read struct {
+					Strict bool `json:"strict_read"`
+				}
+				if json.Unmarshal(call.Params, &read) != nil || !read.Strict {
+					return
+				}
+				switch change {
+				case "ended":
+					s.endSupervisionTurn(ctx, session, time.Now(), false)
+				case "replaced":
+					if err := s.holdPushes(ctx, session); err != nil {
+						t.Error(err)
+					}
+				case "promoted":
+					if err := s.promoteSupervision(session); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			f.mu.Unlock()
+			if _, err := s.toolSupervisionFinish(ctx, session, silentSupervisionFinish); err == nil {
+				t.Fatalf("the transcript check ignored a concurrent %s transition", change)
+			}
+		})
+	}
+}
+
+func TestQueuedOwnerInputSupervisionPromotion(t *testing.T) {
+	const machine, session = "server", "conv1"
+	for _, tc := range []struct{ tool, args string }{
+		{"supervision_finish", `{"visibility":"user","summary":"Owner input needed."}`},
+		{"notify_user", `{"title":"Example result","body":"Ready to inspect."}`},
+		{"ask_user", `{"why_owner":"priority","wait":false,"questions":[{"question":"Publish now?","options":[{"label":"Publish"},{"label":"Wait"}]}]}`},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			ctx := t.Context()
+			s, f := newQuietServiceOn(t, &memStore{})
+			startHeldSupervision(t, s, f, machine, session)
+			s.UserSpoke(ctx, SessionRef{MachineID: machine, SessionID: session})
+			if _, err := s.runTool(ctx, machine, session, tc.tool, json.RawMessage(tc.args)); err != nil {
+				t.Fatalf("user-facing %s: %v", tc.tool, err)
+			}
+			if _, err := s.toolSupervisionFinish(ctx, session, silentSupervisionFinish); err == nil {
+				t.Fatal("a user-facing action could be hidden")
+			}
+		})
+	}
+}
+
+func TestQueuedOwnerInputSupervisionPushFollowsTheEndingTurn(t *testing.T) {
+	for _, boundary := range []string{"separate turns", "continuous turns", "interrupted"} {
+		t.Run(boundary, func(t *testing.T) {
+			ft := newFleetTestOn(t, &memStore{})
+			fastDone(ft)
+			ctx := t.Context()
+			work := proto.Session{MachineID: "mac", SessionID: "conv1", Assistant: true, Agent: "codex", Status: proto.StatusWorking, UpdatedAt: time.Now()}
+			ft.f.mu.Lock()
+			ft.f.sessions[work.MachineID] = nil
+			ft.f.known[work.SessionID] = true
+			ft.f.mu.Unlock()
+			startHeldSupervision(t, ft.s, ft.f, work.MachineID, work.SessionID)
+			ft.sessions(work.MachineID, work)
+			ft.s.UserSpoke(ctx, SessionRef{MachineID: work.MachineID, SessionID: work.SessionID})
+			if _, err := ft.s.toolSupervisionFinish(ctx, work.SessionID, silentSupervisionFinish); err != nil {
+				t.Fatal(err)
+			}
+			done := work
+			done.Status, done.LastText = proto.StatusDone, "The routine check completed."
+			switch boundary {
+			case "separate turns":
+				ft.sessions(work.MachineID, done)
+				ft.s.fleet.completionRuns.Wait()
+				if got := ft.pushesOf(assistantwire.NotifyDone, 1, 0); len(got) != 0 {
+					t.Fatalf("supervision completion pushed: %v", got)
+				}
+				ft.sessions(work.MachineID, work)
+			case "interrupted":
+				stopped := work
+				stopped.Status = proto.StatusInterrupted
+				ft.sessions(work.MachineID, stopped)
+				if _, err := ft.s.toolSupervisionFinish(ctx, work.SessionID, silentSupervisionFinish); err == nil {
+					t.Fatal("interrupted supervision kept its silent-finish eligibility")
+				}
+				ft.sessions(work.MachineID, work)
+			}
+
+			ft.f.mu.Lock()
+			ft.f.items = append(ft.f.items, proto.Item{Seq: 2, Role: "user", Kind: proto.KindText, Text: "Show my result."})
+			ft.f.mu.Unlock()
+			done.LastText = "The requested result."
+			ft.sessions(work.MachineID, done)
+			if got := ft.pushesOf(assistantwire.NotifyDone, 1, 2*time.Second); len(got) != 1 || got[0].Body != done.LastText {
+				t.Fatalf("owner completion push = %v", got)
+			}
+		})
+	}
+}
+
 func TestSupervisionHoldExpiry(t *testing.T) {
 	ctx := t.Context()
 	st := &memStore{}

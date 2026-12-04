@@ -408,7 +408,7 @@ func (s *Service) tryDirectRelay(ctx context.Context, machine, to string, msg *r
 	}
 	msg.DoubtedAt = tried
 	s.noteDoubt(to, *msg, tried)
-	s.deferSupervisionHold(machine, to, relayMsgID(to, *msg), res.holdAt)
+	s.deferSupervisionHold(to, res.holdAt)
 	if err != nil {
 		return err
 	}
@@ -484,11 +484,11 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 		msg.ConfirmFails++
 	}
 	if !msg.DeliveryQueued && msg.ConfirmFails >= supervisionConfirmRetryLimit {
-		s.releasePushes(context.Background(), to)
+		s.discardSupervisionHold(context.Background(), to)
 		return msg, 0, errSupervisionConfirmExhausted
 	}
 	s.recordQueuedDoubt(to, &msg)
-	s.deferSupervisionHold(machine, to, relayMsgID(to, msg), res.holdAt)
+	s.deferSupervisionHold(to, res.holdAt)
 	return msg, wait, nil
 }
 

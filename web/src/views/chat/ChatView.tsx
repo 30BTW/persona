@@ -2330,17 +2330,16 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // While an Assistant transcript is still loading its first page, tr.items is empty and historyFrom is undefined:
   // hold unanchored timelineFeed cards until items arrive or the first read settles so they do not push the centered <Loading /> out of view.
   const holdUnanchoredFeed = Boolean(assistant && tr.loading && !tr.firstRead && !displayItems.length);
-  // A canonical, completed silent round leaves no empty row or feed card in the main timeline. Its full projection is
-  // retained for Background activity; running, legacy quiet and every promoted round keep their existing rendering.
+  // Unpromoted supervision goes straight to Background activity, including its feed cards and live trace.
   const quiet = useMemo(() => {
     const through = detached && Date.parse(displayItems.at(-1)?.ts ?? "");
     const scoped = holdUnanchoredFeed ? NO_FEED : through === false ? displayFeed : Number.isFinite(through) ? displayFeed.filter((item) => Date.parse(item.at) <= through) : NO_FEED;
     return splitBackgroundActivity(allLines, scoped, historyFrom);
   }, [allLines, displayFeed, historyFrom, detached, displayItems, holdUnanchoredFeed]);
-  const rawTimeline = useMemo(
-    () => withSessionTurnError(quiet.timeline, !detached && !viewingHistory && !working && !lastLive && !waitingOnUser && !stale ? session : undefined),
-    [quiet.timeline, detached, viewingHistory, working, lastLive, waitingOnUser, stale, session],
-  );
+  const backgroundTail = quiet.timeline.at(-1) !== allLines.at(-1);
+  const settledTranscript = !detached && !viewingHistory && !working && !lastLive && !waitingOnUser && !stale;
+  const errorSession = settledTranscript && !backgroundTail ? session : undefined;
+  const rawTimeline = useMemo(() => withSessionTurnError(quiet.timeline, errorSession), [quiet.timeline, errorSession]);
   // Before declaring a settled trailing turn "No response returned", force one bounded, deduplicated full-page reread
   // so in-place completions written at an already-covered seq (such as Antigravity PLANNER_RESPONSE RUNNING -> DONE)
   // are recovered instead of flashing an empty-response fallback, and hold a brief post-working settle window so a
@@ -2382,8 +2381,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }
   emptyVerifyRef.current.wasActiveOrDegraded = activeOrDegraded;
   const rawLast = rawTimeline.at(-1);
-  const emptyCandidateKey = !detached && !viewingHistory && !working && !lastLive && !hasReplyPreview && !waitingOnUser && !stateUnknown && !stale &&
-    !reCtl?.items && rawLast?.kind === "segment" && rawLast.seg.emptyResponse && rawLast.seg.user
+  const emptyCandidateKey = settledTranscript && !hasReplyPreview && !stateUnknown && !reCtl?.items &&
+    rawLast?.kind === "segment" && rawLast.seg.emptyResponse && rawLast.seg.user
     ? `${rawLast.id}|${rawLast.seg.user.id}`
     : undefined;
   const verifyEpisode = emptyVerifyRef.current.episode;
@@ -3082,9 +3081,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // After the end marker the last reply can still be waiting for its item. Its text stays visible
   // without keeping the exchange working, even if the host already reported completion.
   // Before the prompt's echo arrives, its reply follows the local bubble instead of replacing the last saved answer.
-  const pendingReply = !detached && !viewingHistory && outgoing > 0 && Boolean(replyPreview) && (streaming || (streamEnded && canShowPreview));
+  const timelinePreview = backgroundTail ? undefined : replyPreview || undefined;
+  const endedPreview = streamEnded && canShowPreview;
+  const pendingReply = !detached && !viewingHistory && outgoing > 0 && timelinePreview && (streaming || endedPreview);
   const wordsFor = (line: ChatLine) => !detached && !outgoing && (line.kind === "segment" || line.kind === "supervision") &&
-    ((line.live && streaming) || (line === lastLine && streamEnded && canShowPreview)) ? replyPreview || undefined : undefined;
+    (line.live && streaming || line === lastLine && endedPreview) ? timelinePreview : undefined;
   // "Retry" on the error banner and the failure note: sends "continue" alone, not what is in the box. Whether it went:
   // deliver can refuse without leaving a bubble (the setup gate, a row that cannot send, a refused launcher switch)
   const retry = useCallback(() => deliver({ text: t("chat-chatview.continue_text"), images: [] }, uuid()), [deliver]);
@@ -3857,7 +3858,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               ) }))]
               .sort((a, b) => a.at - b.at)
               .map((x) => x.el)}
-            {pendingReply && <Answer streaming={replyPreview} mid={mid} sid={sid} />}
+            {pendingReply && <Answer streaming={timelinePreview} mid={mid} sid={sid} />}
             {!detached && !viewingHistory && !loadingChat && !pendingReply && (hasFeedback || processing) && (
               <div className="flex items-center gap-2.5" data-message-feedback={sendFeedbackShown || (feedbackProcessing ? "processing" : "sending")}>
                 {sendFeedbackShown === "unknown" ? (
@@ -4345,7 +4346,7 @@ export const Header = memo(function Header({
   onSearch?: () => void;
   /** Opens the Important turns drawer when timeline_highlights Labs toggle is enabled (#18867). */
   onImportantTurns?: () => void;
-  /** Completed silent rounds, with their full transcript and feed records. */
+  /** Background supervision, with its full transcript and feed records. */
   onActivity?: () => void;
   topCenter?: React.ReactNode;
   /** On an agent's page with a terminal to show: the view in the middle, and how to change it (the terminal button). */

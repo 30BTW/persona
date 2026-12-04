@@ -577,7 +577,11 @@ func (s *Service) remedyGoesTo(to string, list []superviseSignal) {
 // again fails for good; a failure the turn did not tell the user about gets the hub's notice.
 func (s *Service) remedyTurnEnded(ctx context.Context, id string) supervisionEnd {
 	end := s.endSupervisionTurn(ctx, id, time.Now(), false)
-	s.remedyFinishedStarts(ctx, end)
+	if s.endedSupervisionMatches(ctx, id, end) {
+		s.remedyFinishedStarts(ctx, end)
+	} else {
+		end.hold = supervisionHold{}
+	}
 	return end
 }
 

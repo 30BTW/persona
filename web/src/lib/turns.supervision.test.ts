@@ -175,14 +175,15 @@ describe("supervision rounds", () => {
 
     const finish = call(2, "mcp_persona_supervision_finish", { visibility: "silent" });
     const silentLines = chatLines([user(1), finish, result(3, finish, headers + receipt("silent")), answer(4, "OK")], { main: true });
-    expect(silentLines[0]).toMatchObject({ kind: "supervision", completedSilent: true });
+    expect(silentLines[0]).toMatchObject({ kind: "supervision", activity: true });
 
     const userLines = chatLines([user(1), finish, result(3, finish, headers + receipt("user")), answer(4, "Needs decision.")], { main: true });
     expect(userLines[0].kind).toBe("segment");
 
-    // Plain text Created At: is never stripped, so a malformed receipt fails open for the reply.
-    const malformedLines = chatLines([user(1), finish, result(3, finish, "Created At: yesterday\n" + receipt("silent")), answer(4, "Real reply")], { main: true });
-    expect(malformedLines[0].kind).toBe("segment");
+    const malformed = "Created At: yesterday\n" + receipt("user");
+    expect(stripToolResultTimestampHeaders(malformed)).toBe(malformed);
+    const malformedLines = chatLines([user(1), finish, result(3, finish, malformed), answer(4)], { main: true });
+    expect(malformedLines[0]).toMatchObject({ kind: "supervision", activity: true });
   });
 
   it.each(["accepted", "needs_user", "rework", "cancelled"])("keeps successful task_review %s consistent with fold promotion", (verdict) => {

@@ -129,6 +129,12 @@ Use synthetic conversations for screenshots, not the user's real main conversati
 
 Dropping a quiet wrapper alone leaves two leaks: `task`, `routed` and `answered` feed cards merge back by timestamp, and a done session still reads unread. Split the main timeline from Background activity before work or supervision expansion, retain only those three feed kinds inside the round's half-open interval, and leave plans, messages, notices and decisions visible. Keep full transcript and feed APIs unchanged and use the full renderer for inspection. Unread needs its own rule: compare `seen_at` with the latest non-silent round's end, preserve earlier visible unread, and fail open when the history scan cannot prove it. Opening Background activity never calls `markSeen`.
 
+A queued send is intent to start an exchange. The running supervision delivery retains its exact relay identity
+after releasing the conversation-wide push hold. Once a competing input exists, check the latest live transcript
+before accepting a silent finish or suppressing a completion. A working session can run consecutive turns without
+a stopped row between them. A user item already absorbed mid-turn belongs to the user. Retrying the same relay ID
+keeps its push release and user-facing promotion through the next delivery attempt.
+
 ## Refusal fallback is session state, not a model setting (#2203)
 
 A `system/model_refusal_fallback` row with session scope can explain a model-route 404 several turns later. Preserve

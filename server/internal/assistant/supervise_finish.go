@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // promoteSupervision is monotone within a wake-up: a later silent finish cannot hide a user action.
@@ -39,8 +40,8 @@ func (s *Service) promoteSupervisionLocked(ctx context.Context, key string) erro
 		}
 		return s.markStalledHandledLocked(ctx, hold.Stalled, now)
 	}
-	if pending, ok := b.pendingHolds[key]; ok && pending.hold.active(now) {
-		pending.hold.Visible = true
+	if pending, ok := b.pendingHolds[key]; ok && pending.active(now) {
+		pending.Visible = true
 		b.pendingHolds[key] = pending
 	}
 	return s.saveSupervisionHoldsLocked(ctx)
@@ -48,7 +49,7 @@ func (s *Service) promoteSupervisionLocked(ctx context.Context, key string) erro
 
 // A missed transcript check can precede a delivered relay. Stop suppressing pushes,
 // but let the finishing tool verify this exact delivery before restoring its hold.
-func (s *Service) deferSupervisionHold(machine, id, onceID string, at time.Time) {
+func (s *Service) deferSupervisionHold(id string, at time.Time) {
 	b := &s.supervise
 	b.mu.Lock()
 	hold, ok := b.holds[id]
@@ -57,10 +58,10 @@ func (s *Service) deferSupervisionHold(machine, id, onceID string, at time.Time)
 		return
 	}
 	if b.pendingHolds == nil {
-		b.pendingHolds = make(map[string]pendingSupervisionHold)
+		b.pendingHolds = make(map[string]supervisionHold)
 	}
 	delete(b.holds, id)
-	b.pendingHolds[id] = pendingSupervisionHold{hold: hold, machine: machine, relayID: onceID}
+	b.pendingHolds[id] = hold
 	b.holdsDirty = true
 	ctx := context.Background()
 	_ = s.saveSupervisionHoldsLocked(ctx) // the hold sweep retries a failed write
@@ -68,20 +69,32 @@ func (s *Service) deferSupervisionHold(machine, id, onceID string, at time.Time)
 	s.publish(ctx)
 }
 
-func (s *Service) pendingSupervisionIsCurrent(ctx context.Context, id string, pending pendingSupervisionHold) bool {
-	ctx, cancel := context.WithTimeout(ctx, relayCheckWait)
+// supervisionTurnIsCurrent checks the actual input, which can change without a session-list edge.
+func (s *Service) supervisionTurnIsCurrent(ctx context.Context, id string, hold supervisionHold) bool {
+	if hold.RelayID == "" || hold.Machine == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(withLiveHistoryRead(ctx), relayCheckWait)
 	defer cancel()
-	var page struct{ Items []proto.Item }
-	if err := s.call(ctx, pending.machine, DeviceSessionItems, map[string]any{"session_id": id, "turns": 1, "lazy_images": true, "strict_read": true}, &page); err != nil {
+	var page struct {
+		Items   []proto.Item
+		Partial bool
+	}
+	if err := s.call(ctx, hold.Machine, DeviceSessionItems, map[string]any{"session_id": id, "turns": 1, "lazy_images": true, "strict_read": true}, &page); err != nil || page.Partial {
 		return false
 	}
 	for i := len(page.Items) - 1; i >= 0; i-- {
 		it := page.Items[i]
-		if it.Role != "user" || (it.Kind != proto.KindText && it.Kind != proto.KindImage) {
+		if it.Wake || it.Kind == proto.KindNotice && it.Text == userStoppedNotice {
+			return false
+		}
+		if !transcript.IsSupervisionRoundInput(page.Items, i) {
 			continue
 		}
+		// A send queued by the RPC has no transcript item yet. An item with
+		// Queued set was already absorbed mid-turn and may be the owner's words.
 		src := prompts.ItemSource(it)
-		return !it.Queued && prompts.RelayMessageID(it.Text) == pending.relayID && src != nil && src.Kind == proto.SourceSupervision
+		return !it.Queued && prompts.RelayMessageID(it.Text) == hold.RelayID && src != nil && src.Kind == proto.SourceSupervision
 	}
 	return false
 }
@@ -132,28 +145,35 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 		b.mu.Unlock()
 		return "", err
 	}
-	hold := b.holds[key]
-	pending, waiting := b.pendingHolds[key]
-	if !hold.active(time.Now()) && waiting && pending.hold.active(time.Now()) {
+	findHold := func() (supervisionHold, bool) {
+		if hold := b.holds[key]; hold.active(time.Now()) {
+			return hold, false
+		}
+		return b.pendingHolds[key], true
+	}
+	hold, pending := findHold()
+	if hold.active(time.Now()) && (pending || hold.PushReleased) {
 		b.mu.Unlock()
-		current := s.pendingSupervisionIsCurrent(ctx, key, pending)
+		current := s.supervisionTurnIsCurrent(ctx, self, hold)
 		b.mu.Lock()
-		// Take the latest visibility, but require the same attempt after the transcript read.
-		if latest := b.pendingHolds[key]; current && latest.hold.At == pending.hold.At && latest.hold.active(time.Now()) {
-			b.holds[key] = latest.hold
-			b.holdsDirty = true
-			if err := s.saveSupervisionHoldsLocked(ctx); err != nil {
-				delete(b.holds, key)
-				b.mu.Unlock()
-				return "", err
-			}
-			delete(b.pendingHolds, key)
-			defer s.publish(ctx)
-		}
-		hold = b.holds[key]
-		if hold.At != pending.hold.At {
+		// Promotion, end, or replacement may have happened during the read.
+		latest, stillPending := findHold()
+		if !current || latest.At != hold.At {
 			hold = supervisionHold{}
+		} else {
+			hold, pending = latest, stillPending
 		}
+	}
+	if pending && hold.active(time.Now()) {
+		b.holds[key] = hold
+		b.holdsDirty = true
+		if err := s.saveSupervisionHoldsLocked(ctx); err != nil {
+			delete(b.holds, key)
+			b.mu.Unlock()
+			return "", err
+		}
+		delete(b.pendingHolds, key)
+		defer s.publish(ctx)
 	}
 	if !hold.active(time.Now()) || a.Visibility == "silent" && hold.Visible {
 		b.mu.Unlock()

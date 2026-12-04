@@ -1551,12 +1551,12 @@ row; expanding that row reveals the original while the answer and interaction ca
 `lib/assistant-entries.ts`) when more than one has rows. `e2e/background-rounds.mjs` checks it in a real browser with
 synthetic data and takes the screenshots; with the switch off the chat is pixel-identical to a build without the feature.
 
-In the main conversation, a completed, non-live round with a successful silent finish and no promotion instead leaves
-no timeline row and adds no unread count or badge. Its inline tools and its `task`, `routed` and `answered` feed cards
-inside the same half-open round interval stay out too; plans, message cards, notices and other decisions always remain
-visible. **Background activity**, from both the conversation menu and Inbox, reuses `SupervisionLine` and the same
-paged transcript to retain the complete round and those feed cards without creating an InboxItem or marking anything
-seen. A successful `task_review accepted` receipt with hub-issued `background=true` follows the same split: the whole
+In the main conversation, an unpromoted supervision round goes to **Background activity** from its first item. A
+working round, a rejected finish and a tool-only round all stay there until a user-facing action promotes the round.
+The drawer retains the transcript and its `task`, `routed` and `answered` cards inside the same half-open interval.
+Plans, message cards, notices, decisions and the owner's own exchanges stay in the timeline. The drawer opens from
+the conversation menu or Inbox and marks nothing seen. The hub uses a successful silent receipt for quiet unread
+classification. A successful `task_review accepted` receipt carrying `background=true` keeps the whole
 review round and its original tool trace stay in Background activity. The hub derives that marker only from the current
 plan's `user_requested`, `parent` and the supervision ledger's current `auto_review` / `round`; unmarked, `user_check`
 and `needs_user` reviews remain visible. Full-history APIs are unchanged. `e2e/quiet-supervision.mjs` checks silent and promoted boundaries and captures

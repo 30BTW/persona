@@ -1746,7 +1746,7 @@ func (s *Service) shouldHoldSupervisionPushes(ctx context.Context, to string, ms
 // noteSideSupervisionPush records the task and conversation links to attach when a side conversation's user-level
 // supervision round finishes and pushes the owner.
 func (s *Service) noteSideSupervisionPush(ctx context.Context, to string, msg relayMsg) error {
-	if err := s.releasePushes(ctx, to); err != nil {
+	if err := s.discardSupervisionHold(ctx, to); err != nil {
 		return err
 	}
 	cfg := s.settings(ctx)
@@ -1787,5 +1787,5 @@ func (s *Service) consumeSideSupervisionLinks(id string) []string {
 }
 
 // holdPushesParam marks an assistant.send whose supervision turn holds the conversation's pushes (holdPushes).
-// Any other send releases them (call); scheduled inputs carry their own persisted push mode.
+// A competing send releases conversation-wide suppression (call); scheduled inputs carry their own push mode.
 const holdPushesParam = "hold_pushes"

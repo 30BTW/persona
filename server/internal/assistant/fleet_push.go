@@ -305,8 +305,10 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if end.retained {
 		end.hold, _ = s.clearSupervisionHold(context.Background(), end.key, end.hold.At)
 	}
-	if !end.hold.At.IsZero() {
+	if s.endedSupervisionMatches(context.Background(), id, end) {
 		go s.remedyFinishedStarts(context.Background(), end)
+	} else {
+		end.hold = supervisionHold{}
 	}
 	// "Only long-running turns" is for turns the user started: a quick answer is read where it was asked. A morning briefing or a task notice
 	// has nobody waiting for it; a quick one was never pushed and the user had to go and look (#3438). The mark is

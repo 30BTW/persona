@@ -3,6 +3,7 @@ import { buildTaskIndex } from "../../lib/tasks";
 import { chatLines } from "../../lib/turns";
 import { loadFeed, loadedFrom, useFeed, type FeedItem } from "../../lib/feed";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
+import { useStore } from "../../lib/store";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
 import { t } from "../../i18n";
 import { Button, Dialog, Loading } from "../../ui/atoms";
@@ -36,10 +37,11 @@ export default function BackgroundActivity({ open, onClose, mid, sid, updatedAt,
 function ActivityBody({ mid, sid, updatedAt, rev, live }: { mid: string; sid: string; updatedAt?: string; rev?: number; live: boolean }) {
   const tr = useTranscript(mid, sid, { assistant: true, updatedAt, rev, readOnly: true });
   const feed = useFeed((s) => s.feeds[sid] ?? NO_FEED);
+  const needsYou = useStore((s) => s.interactions.some((ix) => ix.machine_id === mid && ix.session_id === sid));
   useEffect(() => { void loadFeed(sid); }, [sid]);
   const activity = useMemo(
-    () => splitBackgroundActivity(chatLines(tr.items, { background: true, main: true, live }), feed, tr.hasMore ? loadedFrom(tr.items) : undefined).activity,
-    [tr.items, tr.hasMore, feed, live],
+    () => splitBackgroundActivity(chatLines(tr.items, { background: true, main: true, live, needsYou }), feed, tr.hasMore ? loadedFrom(tr.items) : undefined).activity,
+    [tr.items, tr.hasMore, feed, live, needsYou],
   );
   const tasks = useMemo(() => buildTaskIndex(tr.items), [tr.items]);
   const ctx = useMemo<ChatContextValue>(() => ({ tasks, subagents: NO_SUBAGENTS, scope: `${mid}/${sid}:background:`, workflowCalls: NO_WORKFLOW_CALLS }), [tasks, mid, sid]);

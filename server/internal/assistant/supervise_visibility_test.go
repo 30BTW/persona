@@ -320,7 +320,7 @@ func TestInternalAcceptedReviewDisposition(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			s, _, todo := newSupervisedService(t)
+			s, f, todo := newSupervisedService(t)
 			planID := "plan_" + todo.ID
 			s.todos.mu.Lock()
 			cur := s.todos.todos[todo.ID]
@@ -375,7 +375,8 @@ func TestInternalAcceptedReviewDisposition(t *testing.T) {
 					}
 				}
 			}
-			s.holdPushes(ctx, "conv1")
+			startHeldSupervision(t, s, f, "server", "conv1")
+			s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
 			args := map[string]any{"verdict": tc.verdict, "user_check": tc.userCheck}
 			if tc.verdict == reviewNeedsUser {
 				args["reason"] = "Choose whether the internal result should be published"

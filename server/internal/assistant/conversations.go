@@ -1281,7 +1281,9 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	if msg.Tool == superviseTool {
 		if hold {
 			// Register only after admission, but before dispatch: a fast MCP call may precede assistant.send's answer.
-			res.holdAt, err = s.holdPushesFor(ctx, to, msg)
+			res.holdAt, err = s.holdPushesFor(ctx, to, supervisionHold{
+				Machine: machine, RelayID: onceID, Stalled: stallRefsOf(msg),
+			})
 		} else {
 			err = s.noteSideSupervisionPush(ctx, to, msg)
 		}
@@ -1322,7 +1324,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 			rollbackFollowup()
 		}
 		if msg.Tool == superviseTool && !relayInDoubt(err) { // in doubt, drainRelays lets go once it knows it did not go in
-			s.releasePushes(ctx, to)
+			s.discardSupervisionHold(ctx, to)
 		}
 		handed(err)
 		return res, round, err
