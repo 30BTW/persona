@@ -272,6 +272,8 @@
   "change_max_rework_rounds": "最大やり直し回数：{before} -> {after}（全体の安全上限は {max} のままです）。以降のタスクレビューから適用されます。",
   "title_autopull_idle_directions": "待機方向の自動引き受け",
   "change_autopull_idle_directions": "待機方向の自動引き受け：{before} -> {after}。model_led でのみ有効になり、空き容量と無人実行可能な ready タスクがある待機中の方向責任者を静かに呼び起こします。P0 承認ゲートは一切緩和されません。",
+  "title_autopull_replenish_idle_directions": "待機方向の自動補填",
+  "change_autopull_replenish_idle_directions": "待機方向の自動補填：{before} -> {after}。model_led、auto_supervision_mode=all、autopull_idle_directions=true がすべて有効な場合のみ動作し、コードリポジトリに紐づく待機中の方向（稼働 0 かつ ready 0）を方向あたり 24 時間に最大 1 回（品質バックオフ付き）静かに呼び起こし、読み取り専用の調査で内部完結の ready エンジニアリング ToDo を 2〜3 件補充します。外部発信・本番リリース・課金・P0 承認バイパスは一切許可されません。",
   "card_context_setting": "設定：{title}（{key}）",
   "card_context_reason": "理由：{reason}",
   "card_context_quote": "アシスタントが引用したあなたの言葉：「{quote}」",

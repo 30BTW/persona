@@ -542,7 +542,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		}
 		return "Already there, not created again: " + todoLine(t, now, loc), nil
 	}
-	leader, piece := false, false
+	leader, piece, replenishTurn := false, false, false
 	if kind == db.KindConcern {
 		if s.todoDB() == nil {
 			return "", fmt.Errorf("the concern could not be saved, nothing changed: %w", errConcernNoStore)
@@ -556,6 +556,11 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		piece = !leader && row.PartOf != "" && self != "" && s.workerRefusal(ctx, machine, self) == nil
 		if leader || piece {
 			row.Origin, row.Quiet = self, s.quietTask(ctx, self)
+		}
+		sameDir := strings.TrimSpace(row.DirectionID) == "" || strings.TrimSpace(row.DirectionID) == self
+		if leader && sameDir && s.autopullReplenishTurnActive(machine, self) {
+			replenishTurn = true
+			row.Notes = appendAutopullReplenishMarker(row.Notes)
 		}
 	}
 	t, duplicate, err := s.insertToolTodo(ctx, row, plan, bindings, blockers)
@@ -571,6 +576,9 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		t, err = s.assignNewDirectionTodo(ctx, t)
 		if err != nil {
 			return "", fmt.Errorf("the to-do could not be saved, nothing changed: %w", err)
+		}
+		if replenishTurn {
+			s.recordAutopullReplenishTodoCreated(ctx, self, t.ID)
 		}
 		return "Created under your direction (you supervise it; to have an Agent do it, use task_plan with todo_id " + t.ID +
 			"): " + todoLine(t, now, loc) + reuseHintText("todo_create", s.activeReuseHints(ctx, self, 3)), nil

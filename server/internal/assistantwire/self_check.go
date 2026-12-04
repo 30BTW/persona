@@ -160,7 +160,8 @@ type SelfCheckEngineThroughput struct {
 	Turns7d   int64  `json:"turns_7d"`
 }
 
-// SelfCheckDayNightSplit compares daytime (09:00-22:59 local) vs nighttime (23:00-08:59 local) turns and tokens.
+// SelfCheckDayNightSplit compares daytime vs nighttime turns and tokens using the configured
+// todos_v2_quiet_hours night window (or the default 23:00-08:59 local fallback).
 type SelfCheckDayNightSplit struct {
 	DayTurns        int64   `json:"day_turns"`
 	NightTurns      int64   `json:"night_turns"`
@@ -174,6 +175,7 @@ type SelfCheckDayNightSplit struct {
 // It never affects SelfCheckReport.Actionable().
 type SelfCheckThroughput struct {
 	Timezone                   string                       `json:"timezone"`
+	NightWindow                string                       `json:"night_window"`
 	UsageUnknown               bool                         `json:"usage_unknown,omitempty"`
 	WorkersUnknown             bool                         `json:"workers_unknown,omitempty"`
 	InterventionsUnknown       bool                         `json:"interventions_unknown,omitempty"`
@@ -195,6 +197,84 @@ type SelfCheckThroughput struct {
 	InterventionsPer1kTurns7d  float64                      `json:"interventions_per_1k_turns_7d"`
 }
 
+// SelfCheckAutopullOutcome identifies the latest idle-direction autopull sweep outcome or skip reason.
+type SelfCheckAutopullOutcome string
+
+const (
+	SelfCheckAutopullWoken             SelfCheckAutopullOutcome = "woken"
+	SelfCheckAutopullReplenishWoken    SelfCheckAutopullOutcome = "replenish_woken"
+	SelfCheckAutopullNoReadyTodos      SelfCheckAutopullOutcome = "no_ready_todos"
+	SelfCheckAutopullAllRestOrExternal SelfCheckAutopullOutcome = "all_rest_or_external"
+	SelfCheckAutopullNoBoundRepo       SelfCheckAutopullOutcome = "no_bound_repo"
+	SelfCheckAutopullAtCap             SelfCheckAutopullOutcome = "at_cap"
+	SelfCheckAutopullCooldown          SelfCheckAutopullOutcome = "cooldown"
+	SelfCheckAutopullQualityBackoff    SelfCheckAutopullOutcome = "quality_backoff"
+	SelfCheckAutopullLeaderBusy        SelfCheckAutopullOutcome = "leader_busy"
+	SelfCheckAutopullPendingDecision   SelfCheckAutopullOutcome = "pending_decision"
+	SelfCheckAutopullQuotaLimit        SelfCheckAutopullOutcome = "quota_limit"
+	SelfCheckAutopullNoHeadroom        SelfCheckAutopullOutcome = "no_headroom"
+	SelfCheckAutopullLeaderOffline     SelfCheckAutopullOutcome = "leader_offline"
+	SelfCheckAutopullPolicyBlocked     SelfCheckAutopullOutcome = "policy_blocked"
+	SelfCheckAutopullTickCap           SelfCheckAutopullOutcome = "tick_cap"
+	SelfCheckAutopullDisabled          SelfCheckAutopullOutcome = "disabled"
+	SelfCheckAutopullNotYetSwept       SelfCheckAutopullOutcome = "not_yet_swept"
+)
+
+// Valid reports whether o is a supported self-check autopull outcome.
+func (o SelfCheckAutopullOutcome) Valid() bool {
+	switch o {
+	case SelfCheckAutopullWoken, SelfCheckAutopullReplenishWoken, SelfCheckAutopullNoReadyTodos,
+		SelfCheckAutopullAllRestOrExternal, SelfCheckAutopullNoBoundRepo, SelfCheckAutopullAtCap,
+		SelfCheckAutopullCooldown, SelfCheckAutopullQualityBackoff, SelfCheckAutopullLeaderBusy,
+		SelfCheckAutopullPendingDecision, SelfCheckAutopullQuotaLimit, SelfCheckAutopullNoHeadroom,
+		SelfCheckAutopullLeaderOffline, SelfCheckAutopullPolicyBlocked, SelfCheckAutopullTickCap,
+		SelfCheckAutopullDisabled, SelfCheckAutopullNotYetSwept:
+		return true
+	default:
+		return false
+	}
+}
+
+// SelfCheckAutopullDirection summarizes one active direction's live backlog watermark,
+// repository binding, replenishment cooldown/backoff state, and latest autopull sweep outcome.
+type SelfCheckAutopullDirection struct {
+	DirectionID             wireids.ConversationID   `json:"direction_id"`
+	Name                    string                   `json:"name"`
+	Active                  int                      `json:"active"`
+	Cap                     int                      `json:"cap"`
+	ReadyCount              int                      `json:"ready_count"`
+	OpenCount               int                      `json:"open_count"`
+	RestOrExternalCount     int                      `json:"rest_or_external_count"`
+	HasBoundRepo            bool                     `json:"has_bound_repo"`
+	BoundRepoCount          int                      `json:"bound_repo_count,omitempty"`
+	ReplenishCooldownActive bool                     `json:"replenish_cooldown_active,omitempty"`
+	ReplenishCooldownUntil  time.Time                `json:"replenish_cooldown_until,omitzero"`
+	ReplenishCooldownHours  int                      `json:"replenish_cooldown_hours,omitempty"`
+	QualityBackoffActive    bool                     `json:"quality_backoff_active,omitempty"`
+	QualityBackoffStreak    int                      `json:"quality_backoff_streak,omitempty"`
+	QualityBackoffReason    string                   `json:"quality_backoff_reason,omitempty"`
+	LastOutcome             SelfCheckAutopullOutcome `json:"last_outcome"`
+	LastSweepAt             time.Time                `json:"last_sweep_at,omitzero"`
+	LastWakeAt              time.Time                `json:"last_wake_at,omitzero"`
+	LastReplenishWakeAt     time.Time                `json:"last_replenish_wake_at,omitzero"`
+}
+
+// SelfCheckAutopullStatus is the read-only, fail-open idle-direction autopull and
+// replenishment observability summary attached to SelfCheckReport.
+// It never affects SelfCheckReport.Actionable().
+type SelfCheckAutopullStatus struct {
+	Enabled             bool                         `json:"enabled"`
+	ReplenishEnabled    bool                         `json:"replenish_enabled"`
+	OrchestrationPolicy string                       `json:"orchestration_policy"`
+	SupervisionMode     string                       `json:"supervision_mode"`
+	Active              bool                         `json:"active"`
+	ReplenishActive     bool                         `json:"replenish_active"`
+	Unknown             bool                         `json:"unknown,omitempty"`
+	LastSweepAt         time.Time                    `json:"last_sweep_at,omitzero"`
+	LastSweepOutcome    SelfCheckAutopullOutcome     `json:"last_sweep_outcome,omitempty"`
+	Directions          []SelfCheckAutopullDirection `json:"directions"`
+}
+
 // SelfCheckReport is the structured daily self-check payload and its localized summary lines.
 type SelfCheckReport struct {
 	WindowHours     int                       `json:"window_hours"`
@@ -206,6 +286,7 @@ type SelfCheckReport struct {
 	Recommendations []SelfCheckRecommendation `json:"recommendations"`
 	Lines           []string                  `json:"lines"`
 	Throughput      *SelfCheckThroughput      `json:"throughput,omitempty"`
+	AutopullStatus  *SelfCheckAutopullStatus  `json:"autopull_status,omitempty"`
 }
 
 // Actionable reports whether the self-check observed interventions, failing background purposes, stalled tasks,

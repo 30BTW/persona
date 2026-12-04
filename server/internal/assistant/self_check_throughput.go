@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -21,7 +22,8 @@ import (
 // SelfCheckReport.Actionable():
 //   1. Token & turn throughput (machine_usage via db.UsageSpans; turns are model requests), split
 //      deterministically by machine and engine.
-//   2. Daytime (09:00-22:59 local) vs nighttime (23:00-08:59 local) turn and token share in the owner's timezone.
+//   2. Daytime vs nighttime turn and token share in the owner's timezone, aligned with configured
+//      todos_v2_quiet_hours (falling back to 23:00-08:59 local when unset or invalid).
 //   3. Concurrent active worker watermark (O(N log N) sweep-line over bounded session_work_events intervals +
 //      5-minute worker state samples + decorated reachable live active workers when available).
 //   4. Human interventions per 1,000 turns (NorthStarCards / ConfirmationCounts over total turns, safe 0 on zero turns).
@@ -31,9 +33,13 @@ const (
 	selfCheckThroughputDays     = 7
 	selfCheckThroughputTimeout  = 8 * time.Second
 	selfCheckWorkerOpenCap      = 2 * time.Hour
-	selfCheckDayStartHour       = 9
-	selfCheckDayEndHour         = 22
+	selfCheckDefaultNightWindow = "23:00-08:59"
 )
+
+var selfCheckDefaultQuietWindow = todosV2QuietWindow{
+	startMin: 23 * 60, // 23:00 inclusive
+	endMin:   9 * 60,  // 09:00 exclusive (covers 23:00-08:59)
+}
 
 var selfCheckWorkerEventKinds = []string{
 	"sample",
@@ -84,13 +90,15 @@ func (s *Service) collectSelfCheckThroughput(
 	win24hStart := until.Add(-24 * time.Hour)
 	win7dStart := until.Add(-selfCheckThroughputDays * 24 * time.Hour)
 
+	nightWindowLabel, nightWin := resolveSelfCheckNightWindow(s.settings(tctx))
 	out := &assistantwire.SelfCheckThroughput{
-		Timezone:  loc.String(),
-		ByMachine: []assistantwire.SelfCheckMachineThroughput{},
-		ByEngine:  []assistantwire.SelfCheckEngineThroughput{},
+		Timezone:    loc.String(),
+		NightWindow: nightWindowLabel,
+		ByMachine:   []assistantwire.SelfCheckMachineThroughput{},
+		ByEngine:    []assistantwire.SelfCheckEngineThroughput{},
 	}
 
-	usageHasData, usageComplete := s.collectSelfCheckUsageThroughput(tctx, out, win7dStart, win24hStart, until, loc)
+	usageHasData, usageComplete := s.collectSelfCheckUsageThroughput(tctx, out, win7dStart, win24hStart, until, loc, nightWin)
 	workersHistoryOK := s.collectSelfCheckWorkerConcurrency(tctx, out, win7dStart, win24hStart, until)
 	interventionsOK := s.collectSelfCheckThroughputInterventions(tctx, out, win7dStart, win24hStart, until, prefetched7dCards, hasPrefetched7dCards)
 
@@ -117,6 +125,7 @@ func (s *Service) collectSelfCheckUsageThroughput(
 	out *assistantwire.SelfCheckThroughput,
 	win7dStart, win24hStart, until time.Time,
 	loc *time.Location,
+	nightWin todosV2QuietWindow,
 ) (hasData, complete bool) {
 	if ctx.Err() != nil {
 		return false, false
@@ -125,7 +134,7 @@ func (s *Service) collectSelfCheckUsageThroughput(
 	if !ok {
 		return false, false
 	}
-	bounds := buildThroughputUsageBounds(win7dStart, win24hStart, until, loc)
+	bounds := buildThroughputUsageBoundsForWindow(win7dStart, win24hStart, until, loc, nightWin)
 	if len(bounds) < 2 {
 		return false, false
 	}
@@ -152,7 +161,7 @@ func (s *Service) collectSelfCheckUsageThroughput(
 		}
 		spanStart := bounds[sp.Span]
 		in24h := !spanStart.Before(win24hStart)
-		day := isDaytimeHour(spanStart.In(loc).Hour())
+		day := !nightWin.contains(spanStart.In(loc))
 
 		out.TotalTokens7d += tok
 		out.TotalTurns7d += turns
@@ -547,77 +556,28 @@ func peakConcurrentIntervals(intervals []workerInterval, winStart, winEnd time.T
 	return peak
 }
 
+// resolveSelfCheckNightWindow resolves the local night-window specification for day/night throughput
+// classification from assistant.todos_v2_quiet_hours, falling back to 23:00-08:59 ([23:00, 09:00)) when unset or invalid.
+func resolveSelfCheckNightWindow(cfg Settings) (string, todosV2QuietWindow) {
+	if qh := cfg.todosV2QuietHours(); qh != "" {
+		if win, ok := parseTodosV2QuietHours(qh); ok {
+			return qh, win
+		}
+	}
+	return selfCheckDefaultNightWindow, selfCheckDefaultQuietWindow
+}
+
 // buildThroughputUsageBounds constructs strictly increasing microsecond-aligned span boundaries over
 // [win7dStart, until] aligned to local clock hours in loc and explicitly split at win24hStart so every span
 // belongs to exactly one local hour and either entirely inside or entirely outside the trailing 24h window.
 func buildThroughputUsageBounds(win7dStart, win24hStart, until time.Time, loc *time.Location) []time.Time {
-	if loc == nil {
-		loc = time.UTC
-	}
-	win7dStart = win7dStart.UTC().Truncate(time.Microsecond)
-	win24hStart = win24hStart.UTC().Truncate(time.Microsecond)
-	until = until.UTC().Truncate(time.Microsecond)
-	if !win7dStart.Before(until) {
-		return nil
-	}
-	bounds := make([]time.Time, 0, selfCheckThroughputDays*24+4)
-	bounds = append(bounds, win7dStart)
-	added24h := !win24hStart.After(win7dStart) || !win24hStart.Before(until)
-
-	cur := win7dStart
-	for cur.Before(until) {
-		next := nextLocalHourBoundary(cur, loc)
-		if !next.After(cur) {
-			next = cur.Add(time.Hour)
-		}
-		if !added24h && !win24hStart.After(next) {
-			if win24hStart.After(cur) && win24hStart.Before(until) {
-				bounds = append(bounds, win24hStart)
-			}
-			added24h = true
-			if win24hStart.Equal(next) {
-				cur = next
-				continue
-			}
-		}
-		if !next.Before(until) {
-			break
-		}
-		bounds = append(bounds, next)
-		cur = next
-	}
-	if !added24h && win24hStart.After(bounds[len(bounds)-1]) && win24hStart.Before(until) {
-		bounds = append(bounds, win24hStart)
-	}
-	bounds = append(bounds, until)
-	return bounds
+	return buildThroughputUsageBoundsForWindow(win7dStart, win24hStart, until, loc, selfCheckDefaultQuietWindow)
 }
 
-func nextLocalHourBoundary(cur time.Time, loc *time.Location) time.Time {
-	local := cur.In(loc)
-	rem := time.Hour -
-		time.Duration(local.Minute())*time.Minute -
-		time.Duration(local.Second())*time.Second -
-		time.Duration(local.Nanosecond())
-	if rem <= 0 {
-		rem = time.Hour
-	}
-	next := cur.Add(rem)
-	// Handle rare sub-hour DST transitions cleanly.
-	nl := next.In(loc)
-	if nl.Minute() != 0 || nl.Second() != 0 || nl.Nanosecond() != 0 {
-		back := time.Duration(nl.Minute())*time.Minute +
-			time.Duration(nl.Second())*time.Second +
-			time.Duration(nl.Nanosecond())
-		if cand := next.Add(-back); cand.After(cur) {
-			next = cand
-		}
-	}
-	return next
-}
-
-func isDaytimeHour(localHour int) bool {
-	return localHour >= selfCheckDayStartHour && localHour <= selfCheckDayEndHour
+// buildThroughputUsageBoundsForWindow delegates span boundary generation (aligned to local hours
+// and sub-hour night-window boundaries) to assistant/autopull.
+func buildThroughputUsageBoundsForWindow(win7dStart, win24hStart, until time.Time, loc *time.Location, nightWin todosV2QuietWindow) []time.Time {
+	return autopull.BuildThroughputUsageBounds(win7dStart, win24hStart, until, loc, nightWin.startMin, nightWin.endMin)
 }
 
 func finalizeDayNightSplit(s *assistantwire.SelfCheckDayNightSplit) {

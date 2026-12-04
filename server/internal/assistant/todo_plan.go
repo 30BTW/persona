@@ -304,7 +304,7 @@ func (s *Service) createDirectionTodo(ctx context.Context, leader, title, notes 
 
 func (s *Service) assignNewDirectionTodo(ctx context.Context, t Todo) (Todo, error) {
 	if err := s.superviseTodo(ctx, t.ID, t.Origin, nil, 0); err != nil {
-		if rerr := s.removeTodo(context.WithoutCancel(ctx), t.ID); rerr != nil {
+		if rerr := s.removeTodoRollback(context.WithoutCancel(ctx), t.ID); rerr != nil {
 			s.logf("todo %s: take back after supervision failure: %v", t.ID, rerr)
 		}
 		return Todo{}, err

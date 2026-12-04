@@ -127,6 +127,15 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.AutopullReplenishIdleDirections != nil || jsonHasKey(raw, "autopull_replenish_idle_directions") {
+		if in.AutopullReplenishIdleDirections == nil {
+			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.bad_autopull_replenish_idle_directions"))
+			return
+		}
+		if !s.explicitSettingsTarget(w, r) {
+			return
+		}
+	}
 	if in.TaskWorkspacePreference != "" && !validWorkspacePreference(in.TaskWorkspacePreference) {
 		apierr.Write(w, http.StatusBadRequest, errors.New("task_workspace_preference must be prefer-existing or prefer-new"))
 		return
@@ -511,6 +520,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.AutopullIdleDirections != nil {
 			b := *in.AutopullIdleDirections
 			v.AutopullIdleDirections = &b
+		}
+		if in.AutopullReplenishIdleDirections != nil {
+			b := *in.AutopullReplenishIdleDirections
+			v.AutopullReplenishIdleDirections = &b
 		}
 		if in.RecordingDays != nil { // the old name: a client from before #16412 sets the audio's days
 			v.RecordingAudioDays = in.RecordingDays

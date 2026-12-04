@@ -27,5 +27,6 @@
   "bad_cache_keepalive": "キャッシュ更新間隔は 1〜55 分、連続更新の上限は 1〜144 の整数を指定してください。",
   "bad_orchestration_policy": "タスク編成スタイルは guided または model_led を指定してください。",
   "bad_max_rework_rounds": "max_rework_rounds は 1〜{max} の整数で指定してください。",
-  "bad_autopull_idle_directions": "autopull_idle_directions は true または false を指定してください。"
+  "bad_autopull_idle_directions": "autopull_idle_directions は true または false を指定してください。",
+  "bad_autopull_replenish_idle_directions": "autopull_replenish_idle_directions は true または false を指定してください。"
 }

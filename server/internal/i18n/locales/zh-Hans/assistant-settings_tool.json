@@ -272,6 +272,8 @@
   "change_max_rework_rounds": "最大返工轮次：{before} -> {after}（总返工安全上限仍为 {max}）。对后续任务评审生效。",
   "title_autopull_idle_directions": "空闲方向自驱领活",
   "change_autopull_idle_directions": "空闲方向自驱领活：{before} -> {after}。仅在 model_led 编排模式下生效：按周期安静唤醒存在空闲容量且有可无人值守 ready 待办的方向负责人，不绕过任何 P0 人工审批门禁。",
+  "title_autopull_replenish_idle_directions": "空闲方向断粮自动补仓",
+  "change_autopull_replenish_idle_directions": "空闲方向断粮自动补仓：{before} -> {after}。仅在 model_led、auto_supervision_mode=all 且开启 autopull_idle_directions 时生效：对已绑定代码仓且当前活跃为 0、可用 ready 待办为 0 的方向，按每方向 24 小时最多 1 次（含质量熔断退避）安静唤醒方向负责人执行只读巡仓并自建 2–3 条纯内部工程 ready 待办；严禁创建对外发消息、发版上线、付费或绕过 P0 审批的任务。",
   "card_context_setting": "设置项：{title}（{key}）",
   "card_context_reason": "原因：{reason}",
   "card_context_quote": "依据你的原话（助手引用）：「{quote}」",

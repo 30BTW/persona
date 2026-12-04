@@ -272,6 +272,8 @@
   "change_max_rework_rounds": "Maximum rework rounds: {before} -> {after} (overall safety cap remains {max}). Applies to subsequent task reviews.",
   "title_autopull_idle_directions": "Idle direction autopull",
   "change_autopull_idle_directions": "Idle direction autopull: {before} -> {after}. Active only under model_led: periodically and quietly wakes idle direction leaders with open capacity and unattended-eligible ready to-dos, without bypassing any P0 approval gate.",
+  "title_autopull_replenish_idle_directions": "Idle direction autopull replenishment",
+  "change_autopull_replenish_idle_directions": "Idle direction autopull replenishment: {before} -> {after}. Active only when model_led, auto_supervision_mode=all, and autopull_idle_directions=true: quietly wakes idle repo-bound direction leaders with zero active and zero ready to-dos (at most once per 24h per direction, with quality backoff) to perform a read-only repo scan and create 2–3 strictly internal ready engineering to-dos, without permitting external messages, production releases, spending, or any P0 approval bypass.",
   "card_context_setting": "Setting: {title} ({key})",
   "card_context_reason": "Why: {reason}",
   "card_context_quote": "Your words, as the assistant quotes them: “{quote}”",

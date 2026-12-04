@@ -121,6 +121,7 @@ func (s *Service) selfCheckAtOpts(ctx context.Context, now time.Time, loc *time.
 	if includeThroughput {
 		reuse7d := nsLoaded && windowHours == selfCheckThroughputDays*24
 		rep.Throughput = s.collectSelfCheckThroughput(ctx, until, loc, nsCards, reuse7d)
+		rep.AutopullStatus = s.collectSelfCheckAutopullStatus(ctx, until)
 	}
 	return rep
 }

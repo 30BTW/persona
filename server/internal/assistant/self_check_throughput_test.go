@@ -384,6 +384,9 @@ func TestSelfCheckThroughputDayNightBoundariesAcrossTimezones(t *testing.T) {
 			if tp.Timezone != loc.String() {
 				t.Fatalf("timezone = %q, want %q", tp.Timezone, loc.String())
 			}
+			if tp.NightWindow != selfCheckDefaultNightWindow {
+				t.Fatalf("night_window = %q, want %q", tp.NightWindow, selfCheckDefaultNightWindow)
+			}
 			// 24h: day_tokens = 100+300 = 400, night_tokens = 200+400 = 600 -> night ratio = 0.6
 			//      day_turns  = 1+3 = 4,       night_turns  = 2+4 = 6       -> night ratio = 0.6
 			if tp.DayNight24h.DayTokens != 400 || tp.DayNight24h.NightTokens != 600 ||
@@ -405,45 +408,8 @@ func TestSelfCheckThroughputDayNightBoundariesAcrossTimezones(t *testing.T) {
 		})
 	}
 
-	// Verify buildThroughputUsageBounds stays strictly increasing at Postgres timestamptz microsecond
-	// precision across DST transitions and sub-microsecond non-zero nanoseconds near whole hours.
-	la, err := time.LoadLocation("America/Los_Angeles")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, until := range []time.Time{
-		time.Date(2026, 3, 10, 14, 25, 0, 0, la).UTC(),        // spans spring-forward (2026-03-08)
-		time.Date(2026, 11, 3, 14, 25, 0, 0, la).UTC(),        // spans fall-back (2026-11-01)
-		time.Date(2026, 12, 2, 14, 0, 0, 0, time.UTC),         // exact whole hour
-		time.Date(2026, 12, 2, 14, 0, 0, 500, time.UTC),       // 500ns past whole hour (must not duplicate on PG µs truncation)
-		time.Date(2026, 12, 2, 14, 0, 0, 123456789, time.UTC), // arbitrary nanoseconds
-	} {
-		wantUntil := until.UTC().Truncate(time.Microsecond)
-		win7d := until.Add(-7 * 24 * time.Hour)
-		win24h := until.Add(-24 * time.Hour)
-		bounds := buildThroughputUsageBounds(win7d, win24h, until, la)
-		if len(bounds) < 2 || !bounds[0].Equal(win7d.UTC().Truncate(time.Microsecond)) || !bounds[len(bounds)-1].Equal(wantUntil) {
-			t.Fatalf("invalid bounds endpoints for until=%s: len=%d", until, len(bounds))
-		}
-		want24h := win24h.UTC().Truncate(time.Microsecond)
-		found24h := false
-		for i := range bounds {
-			if bounds[i].Equal(want24h) {
-				found24h = true
-			}
-			if bounds[i].Nanosecond()%1000 != 0 {
-				t.Fatalf("bound[%d]=%s has sub-microsecond precision", i, bounds[i])
-			}
-			if i > 0 && bounds[i].Sub(bounds[i-1]) < time.Microsecond {
-				t.Fatalf("bounds not microsecond-distinct at %d: %s vs %s", i, bounds[i-1], bounds[i])
-			}
-		}
-		if !found24h {
-			t.Fatalf("bounds missing win24hStart=%s", want24h)
-		}
-	}
-
-	// End-to-end check with 500ns past whole hour verifies UsageSpans receives microsecond-unique bounds.
+	// End-to-end check with 500ns past whole hour verifies UsageSpans receives microsecond-unique bounds
+	// (exhaustive DST and sub-hour boundary monotonicity tests live in assistant/autopull/policy_test.go).
 	t.Run("sub-microsecond until normalizes cleanly end-to-end", func(t *testing.T) {
 		nowNano := time.Date(2026, 12, 2, 14, 0, 0, 500, time.UTC)
 		st := &selfCheckThroughputTestStore{
@@ -993,4 +959,76 @@ func TestSelfCheckThroughputFailOpenPrivacyAndHTTP200(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestSelfCheckThroughputQuietHoursAlignmentAndNightWindow(t *testing.T) {
+	ctx := context.Background()
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("load tz: %v", err)
+	}
+	now := time.Date(2026, 12, 4, 16, 37, 19, 0, loc)
+	cases := []struct {
+		name, qh, wantWin                string
+		rows                             []throughputUsageSample
+		day24, night24, dayT24, nightT24 int64
+		day7, night7, dayT7, nightT7     int64
+	}{
+		{
+			name: "cross_midnight_23_00_to_10_00", qh: "23:00-10:00", wantWin: "23:00-10:00",
+			rows: []throughputUsageSample{
+				{At: time.Date(2026, 12, 3, 22, 59, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 100, Requests: 1},
+				{At: time.Date(2026, 12, 3, 23, 0, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 200, Requests: 2},
+				{At: time.Date(2026, 12, 4, 9, 0, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 300, Requests: 3},
+				{At: time.Date(2026, 12, 4, 9, 59, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 400, Requests: 4},
+				{At: time.Date(2026, 12, 4, 10, 0, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 500, Requests: 5},
+				{At: time.Date(2026, 11, 30, 9, 30, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 1000, Requests: 10},
+				{At: time.Date(2026, 11, 30, 10, 30, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 500, Requests: 5},
+			},
+			day24: 600, night24: 900, dayT24: 6, nightT24: 9,
+			day7: 1100, night7: 1900, dayT7: 11, nightT7: 19,
+		},
+		{
+			name: "sub_hour_22_30_to_07_30", qh: "22:30-07:30", wantWin: "22:30-07:30",
+			rows: []throughputUsageSample{
+				{At: time.Date(2026, 12, 3, 22, 15, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 100, Requests: 1},
+				{At: time.Date(2026, 12, 3, 22, 30, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 200, Requests: 2},
+				{At: time.Date(2026, 12, 4, 7, 15, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 400, Requests: 4},
+				{At: time.Date(2026, 12, 4, 7, 30, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 500, Requests: 5},
+			},
+			day24: 600, night24: 600, dayT24: 6, nightT24: 6, day7: 600, night7: 600, dayT7: 6, nightT7: 6,
+		},
+		{
+			name: "same_hour_13_15_to_13_45", qh: "13:15-13:45", wantWin: "13:15-13:45",
+			rows: []throughputUsageSample{
+				{At: time.Date(2026, 12, 4, 13, 10, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 100, Requests: 1},
+				{At: time.Date(2026, 12, 4, 13, 20, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 250, Requests: 2},
+				{At: time.Date(2026, 12, 4, 13, 50, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 150, Requests: 3},
+			},
+			day24: 250, night24: 250, dayT24: 4, nightT24: 2, day7: 250, night7: 250, dayT7: 4, nightT7: 2,
+		},
+		{
+			name: "invalid_fallback_23_00_to_08_59", qh: "25:00-08:00", wantWin: "23:00-08:59",
+			rows: []throughputUsageSample{
+				{At: time.Date(2026, 12, 4, 8, 59, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 200, Requests: 2},
+				{At: time.Date(2026, 12, 4, 9, 0, 0, 0, loc), Machine: "m1", Agent: "claude", Input: 300, Requests: 3},
+			},
+			day24: 300, night24: 200, dayT24: 3, nightT24: 2, day7: 300, night7: 200, dayT7: 3, nightT7: 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &selfCheckThroughputTestStore{selfCheckTestStore: &selfCheckTestStore{memStore: &memStore{}}, usageRows: tc.rows}
+			s := newServiceOn(t, newFakeHub().withMachine(), st)
+			setSettings(t, s, func(v *Settings) { v.TodosV2QuietHours = tc.qh })
+			tp := s.selfCheckAt(ctx, now, loc, i18n.En, 24).Throughput
+			if tp == nil || tp.NightWindow != tc.wantWin ||
+				tp.DayNight24h.DayTokens != tc.day24 || tp.DayNight24h.NightTokens != tc.night24 ||
+				tp.DayNight24h.DayTurns != tc.dayT24 || tp.DayNight24h.NightTurns != tc.nightT24 ||
+				tp.DayNight7d.DayTokens != tc.day7 || tp.DayNight7d.NightTokens != tc.night7 ||
+				tp.DayNight7d.DayTurns != tc.dayT7 || tp.DayNight7d.NightTurns != tc.nightT7 {
+				t.Fatalf("case %s mismatch: %+v", tc.name, tp)
+			}
+		})
+	}
 }

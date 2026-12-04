@@ -131,6 +131,13 @@ type Settings struct {
 	// scans active directions with open capacity and quietly wakes idle direction
 	// leaders that have unattended-eligible ready to-dos.
 	AutopullIdleDirections *bool `json:"autopull_idle_directions,omitempty"`
+	// AutopullReplenishIdleDirections is opt-in (nil/false by default): only when
+	// orchestration_policy == "model_led", auto_supervision_mode == "all",
+	// autopull_idle_directions == true, and this flag is true, Persona quietly wakes
+	// idle repo-bound directions with zero active agents and zero unattended-eligible
+	// ready to-dos (at most once per 24h per direction, with quality backoff) to run
+	// a read-only repo scan and replenish 2-3 strictly internal ready engineering to-dos.
+	AutopullReplenishIdleDirections *bool `json:"autopull_replenish_idle_directions,omitempty"`
 	// RecordingDays is the old single retention of recordings (#3235): read as RecordingAudioDays while that is unset,
 	// and a write of it sets RecordingAudioDays (#16412).
 	RecordingDays *int `json:"recording_days,omitempty"`
@@ -1151,12 +1158,13 @@ type assistantView struct {
 	CacheKeepaliveMax          int                `json:"cache_keepalive_max"`
 	IdleReleaseMinutes         int                `json:"idle_release_minutes"`
 	// StartRequestedTasks is in effect, like MainTasksQuiet.
-	StartRequestedTasks     bool   `json:"start_requested_tasks"`
-	TaskWorkspacePreference string `json:"task_workspace_preference"`
-	ReadonlyMode            string `json:"readonly_mode"`
-	OrchestrationPolicy     string `json:"orchestration_policy"`
-	MaxReworkRounds         int    `json:"max_rework_rounds"`
-	AutopullIdleDirections  bool   `json:"autopull_idle_directions"`
+	StartRequestedTasks             bool   `json:"start_requested_tasks"`
+	TaskWorkspacePreference         string `json:"task_workspace_preference"`
+	ReadonlyMode                    string `json:"readonly_mode"`
+	OrchestrationPolicy             string `json:"orchestration_policy"`
+	MaxReworkRounds                 int    `json:"max_rework_rounds"`
+	AutopullIdleDirections          bool   `json:"autopull_idle_directions"`
+	AutopullReplenishIdleDirections bool   `json:"autopull_replenish_idle_directions"`
 	// RecordingDays, DeliveryGate and DoneNeedsDelivery are in effect, like MainTasksQuiet. RecordingDays is the old
 	// name of RecordingAudioDays, for clients from before #16412 (0: forever).
 	RecordingDays      int    `json:"recording_days"`
@@ -1299,30 +1307,31 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		MeetingTranscriptionExtension: meetingTranscriptionExtensionOf(v), MeetingTranscriptionReady: s.transcriptionReadyCached(),
 		MeetingQuietMinutes: meetingQuietMinutesOf(v), MeetingLimitMinutes: meetingLimitMinutesOf(v), MeetingQuietAutoEnd: meetingQuietAutoEndOf(v),
 		DictationTranscriptionMode: dictationModeOf(v), DictationTranscriptionExtension: dictationExtensionOf(v), DictationTranscriptionReady: dictationReady,
-		TaskWorkspacePreference:      s.taskWorkspacePreference(ctx),
-		ReadonlyMode:                 readonlyModeOf(v),
-		OrchestrationPolicy:          orchestrationPolicyOf(v),
-		MaxReworkRounds:              maxReworkRoundsOf(v),
-		AutopullIdleDirections:       autopullIdleDirectionsOf(v),
-		MainBackgroundFolded:         quietOn(v.MainBackgroundFolded),
-		FoldRoutineRelayReplies:      v.foldRoutineRelayReplies(),
-		WorkGuide:                    v.workGuideOn(),
-		TasksKernel:                  v.tasksKernelOn(),
-		TodosV2:                      v.todosV2On(),
-		TodosV2AutoSeen:              v.todosV2AutoSeenMode(),
-		TodosV2PendingReviewSLAHours: v.todosV2PendingReviewSLAHours(),
-		TodosV2CanWaitSLAHours:       v.todosV2CanWaitSLAHours(),
-		TodosV2FoldChildren:          v.todosV2FoldChildrenOn(),
-		TodosV2QuietHours:            v.todosV2QuietHours(),
-		TodosV2DigestWindowMinutes:   v.todosV2DigestWindowMinutes(),
-		IntegrationsV2:               integrationsV2CompatibilityValue,
-		AgentsHighlights:             v.agentsHighlightsOn(),
-		TimelineHighlights:           v.timelineHighlightsOn(),
-		MemoryExtensionStandingBytes: v.memoryExtensionStandingBytes(),
-		LabsSeen:                     append([]string{}, v.LabsSeen...),
-		RecentTaskChats:              v.RecentTaskChats != nil && *v.RecentTaskChats,
-		DeliveryGate:                 deliveryGateOf(v),
-		DoneNeedsDelivery:            deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(s.idleCloseAfter(ctx) / time.Hour),
+		TaskWorkspacePreference:         s.taskWorkspacePreference(ctx),
+		ReadonlyMode:                    readonlyModeOf(v),
+		OrchestrationPolicy:             orchestrationPolicyOf(v),
+		MaxReworkRounds:                 maxReworkRoundsOf(v),
+		AutopullIdleDirections:          autopullIdleDirectionsOf(v),
+		AutopullReplenishIdleDirections: autopullReplenishIdleDirectionsOf(v),
+		MainBackgroundFolded:            quietOn(v.MainBackgroundFolded),
+		FoldRoutineRelayReplies:         v.foldRoutineRelayReplies(),
+		WorkGuide:                       v.workGuideOn(),
+		TasksKernel:                     v.tasksKernelOn(),
+		TodosV2:                         v.todosV2On(),
+		TodosV2AutoSeen:                 v.todosV2AutoSeenMode(),
+		TodosV2PendingReviewSLAHours:    v.todosV2PendingReviewSLAHours(),
+		TodosV2CanWaitSLAHours:          v.todosV2CanWaitSLAHours(),
+		TodosV2FoldChildren:             v.todosV2FoldChildrenOn(),
+		TodosV2QuietHours:               v.todosV2QuietHours(),
+		TodosV2DigestWindowMinutes:      v.todosV2DigestWindowMinutes(),
+		IntegrationsV2:                  integrationsV2CompatibilityValue,
+		AgentsHighlights:                v.agentsHighlightsOn(),
+		TimelineHighlights:              v.timelineHighlightsOn(),
+		MemoryExtensionStandingBytes:    v.memoryExtensionStandingBytes(),
+		LabsSeen:                        append([]string{}, v.LabsSeen...),
+		RecentTaskChats:                 v.RecentTaskChats != nil && *v.RecentTaskChats,
+		DeliveryGate:                    deliveryGateOf(v),
+		DoneNeedsDelivery:               deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(s.idleCloseAfter(ctx) / time.Hour),
 		ArchiveClosedDays:            int(s.archiveClosedAfter(ctx) / (24 * time.Hour)),
 		ReviewSamplePercent:          s.reviewSamplePercent(ctx),
 		InterjectBackground:          v.InterjectBackground != nil && *v.InterjectBackground,

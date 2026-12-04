@@ -42,3 +42,35 @@ func TestUnknownNoticeKindIsADefect(t *testing.T) {
 		})
 	}
 }
+
+func TestSelfCheckAutopullOutcomeValid(t *testing.T) {
+	valid := []SelfCheckAutopullOutcome{
+		SelfCheckAutopullWoken,
+		SelfCheckAutopullReplenishWoken,
+		SelfCheckAutopullNoReadyTodos,
+		SelfCheckAutopullAllRestOrExternal,
+		SelfCheckAutopullNoBoundRepo,
+		SelfCheckAutopullAtCap,
+		SelfCheckAutopullCooldown,
+		SelfCheckAutopullQualityBackoff,
+		SelfCheckAutopullLeaderBusy,
+		SelfCheckAutopullPendingDecision,
+		SelfCheckAutopullQuotaLimit,
+		SelfCheckAutopullNoHeadroom,
+		SelfCheckAutopullLeaderOffline,
+		SelfCheckAutopullPolicyBlocked,
+		SelfCheckAutopullTickCap,
+		SelfCheckAutopullDisabled,
+		SelfCheckAutopullNotYetSwept,
+	}
+	for _, o := range valid {
+		if !o.Valid() {
+			t.Fatalf("outcome %q should be valid", o)
+		}
+	}
+	for _, bad := range []SelfCheckAutopullOutcome{"", "unknown_reason"} {
+		if bad.Valid() {
+			t.Fatalf("outcome %q should be invalid", bad)
+		}
+	}
+}
