@@ -880,17 +880,18 @@ func TestScheduledTodoDelayedHistoryReplayPreservesNewerAssessment(t *testing.T)
 	}
 }
 
-func TestScheduledTodoFailedAttemptsDoNotCountAsNoProgress(t *testing.T) {
-	s, f, todo := scheduledTodoFixture(t)
-	s.runRetry = time.Millisecond
-	f.mu.Lock()
-	reads := 0
+// replyAfterEachSend makes f (its mu held) answer each assistant send in a new idle session with reply. The scheduled
+// run's watcher starts after the send: it first reads the prompt it sent, then the reply, whose id stays put across reads.
+func replyAfterEachSend(f *fakeHub, reply string) {
+	sends, reads := 0, 0
 	f.page = func(int) []proto.Item {
-		reads++
-		return []proto.Item{{ID: strconv.Itoa(reads), Kind: proto.KindText, Role: "assistant",
-			Text: "API Error: 503 upstream attempt budget is exhausted"}}
+		if reads++; reads > 1 {
+			return []proto.Item{{ID: strconv.Itoa(sends), Kind: proto.KindText, Role: "assistant", Text: reply}}
+		}
+		return []proto.Item{{ID: "prompt" + strconv.Itoa(sends), Kind: proto.KindText, Role: "user"}}
 	}
 	f.onAssistantSend = func(f *fakeHub, args map[string]any) {
+		sends, reads = sends+1, 0
 		sid, _ := args["session_id"].(string)
 		if sid == "" {
 			sid, _ = args["new_session_id"].(string)
@@ -901,6 +902,13 @@ func TestScheduledTodoFailedAttemptsDoNotCountAsNoProgress(t *testing.T) {
 		f.sessions["server"] = append(f.sessions["server"], proto.Session{MachineID: "server",
 			SessionID: sid, Status: proto.StatusIdle, State: proto.StateIdle})
 	}
+}
+
+func TestScheduledTodoFailedAttemptsDoNotCountAsNoProgress(t *testing.T) {
+	s, f, todo := scheduledTodoFixture(t)
+	s.runRetry = time.Millisecond
+	f.mu.Lock()
+	replyAfterEachSend(f, "API Error: 503 upstream attempt budget is exhausted")
 	f.mu.Unlock()
 	if _, err := withConsentApproved(t, s, func() (string, error) {
 		return runJSON(t, s, "conv1", "schedule_followup", map[string]any{
@@ -1064,22 +1072,7 @@ func TestScheduledTodoQuietNoProgressRegression(t *testing.T) {
 	id := tasks[0].ID
 	reason := "All six execution slots are busy; no backfill work was started."
 	f.mu.Lock()
-	reads := 0
-	f.page = func(int) []proto.Item {
-		reads++
-		return []proto.Item{{ID: strconv.Itoa(reads), Kind: proto.KindText, Role: "assistant", Text: reason}}
-	}
-	f.onAssistantSend = func(f *fakeHub, args map[string]any) {
-		sid, _ := args["session_id"].(string)
-		if sid == "" {
-			sid, _ = args["new_session_id"].(string)
-		}
-		if sid == "" {
-			sid = "s" + strconv.Itoa(f.made+1)
-		}
-		f.sessions["server"] = append(f.sessions["server"], proto.Session{MachineID: "server",
-			SessionID: sid, Status: proto.StatusIdle, State: proto.StateIdle})
-	}
+	replyAfterEachSend(f, reason)
 	f.mu.Unlock()
 	// The first run sets the baseline; the two after it see no progress.
 	for n, want := range []struct {
