@@ -13,6 +13,7 @@ import (
 const (
 	defaultWriterLeaseTTL            = 15 * time.Second
 	defaultWriterLeaseRetry          = 250 * time.Millisecond
+	writerLeaseWriteReclaimTimeout   = 250 * time.Millisecond
 	defaultWriterLeaseReleaseTimeout = 3 * time.Second
 	defaultShutdownDrainTimeout      = 5 * time.Second
 )
@@ -22,8 +23,10 @@ type managerWriterLeaseStore interface {
 	AcquireManagerWriterLease(ctx context.Context, holder string, ttl time.Duration) (*db.ManagerWriterLease, error)
 	TakeoverManagerWriterLease(ctx context.Context, holder string, ttl time.Duration) (*db.ManagerWriterLease, error)
 	RenewManagerWriterLease(ctx context.Context, lease *db.ManagerWriterLease, ttl time.Duration) error
+	ReclaimManagerWriterLease(ctx context.Context, lease *db.ManagerWriterLease, ttl time.Duration) error
 	ReleaseManagerWriterLease(ctx context.Context, lease *db.ManagerWriterLease) error
 	SetWriterLease(lease *db.ManagerWriterLease)
+	WriterLease() *db.ManagerWriterLease
 }
 
 // settingRevisionCAS is the row-revision compare-and-set interface exposed by *db.DB and repositorystore.Store.
@@ -90,13 +93,14 @@ func acquireManagerWriterLease(ctx context.Context, store managerWriterLeaseStor
 	}
 }
 
-// startWriterLeaseRenewal keeps lease extended until stop is called or ctx ends. If the lease is lost
-// (superseded by a newer epoch or expired), onLost is invoked immediately so the stale manager stops.
+// startWriterLeaseRenewal keeps lease extended until stop is called or ctx ends. Expiry can be recovered
+// after a process pause. A superseded or released lease invokes onLost so the stale manager stops.
 func startWriterLeaseRenewal(ctx context.Context, store managerWriterLeaseStore, lease *db.ManagerWriterLease, ttl time.Duration, onLost func(), logf func(string, ...any)) func() {
 	if ttl <= 0 {
 		ttl = defaultWriterLeaseTTL
 	}
 	interval := max(ttl/3, 50*time.Millisecond)
+	timeout := min(interval, 5*time.Second)
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
@@ -112,20 +116,23 @@ func startWriterLeaseRenewal(ctx context.Context, store managerWriterLeaseStore,
 				return
 			case <-t.C:
 			}
-			callCtx, callCancel := context.WithTimeout(renewCtx, min(interval, 5*time.Second))
+			callCtx, callCancel := context.WithTimeout(renewCtx, timeout)
 			err := store.RenewManagerWriterLease(callCtx, lease, ttl)
 			callCancel()
+			if errors.Is(err, db.ErrWriterLeaseLost) && renewCtx.Err() == nil {
+				err = reclaimWriterLease(renewCtx, store, lease, ttl, timeout, logf)
+			}
 			if err == nil {
 				continue
 			}
+			if renewCtx.Err() != nil {
+				return
+			}
 			if errors.Is(err, db.ErrWriterLeaseLost) {
-				logf("writer lease lost (epoch %d superseded or expired): stopping manager", lease.Epoch)
+				logf("writer lease lost (epoch %d superseded or released): stopping manager", lease.Epoch)
 				if onLost != nil {
 					onLost()
 				}
-				return
-			}
-			if renewCtx.Err() != nil {
 				return
 			}
 			logf("writer lease renew failed (epoch %d): %v", lease.Epoch, err)
@@ -135,6 +142,16 @@ func startWriterLeaseRenewal(ctx context.Context, store managerWriterLeaseStore,
 		cancel()
 		<-done
 	}
+}
+
+func reclaimWriterLease(ctx context.Context, store managerWriterLeaseStore, lease *db.ManagerWriterLease, ttl, timeout time.Duration, logf func(string, ...any)) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	err := store.ReclaimManagerWriterLease(ctx, lease, ttl)
+	if err == nil {
+		logf("writer lease reclaimed (epoch %d)", lease.Epoch)
+	}
+	return err
 }
 
 // releaseManagerWriterLease marks lease as released in Postgres (preserving epoch monotonicity) and clears the pool fence.
@@ -162,12 +179,38 @@ func (s *Service) observeStoreWriteErr(err error) {
 	if !errors.Is(err, db.ErrWriterLeaseLost) {
 		return
 	}
-	s.writerLeaseLostOnce.Do(func() {
-		s.logf("writer lease lost during state write: stopping manager")
-		if fn := s.onWriterLeaseLost.Load(); fn != nil && *fn != nil {
-			(*fn)()
+	onLost := s.onWriterLeaseLost.Load()
+	store, ok := s.store().(managerWriterLeaseStore)
+	ctx := s.runCtx()
+	if onLost == nil || !ok || ctx.Err() != nil {
+		return
+	}
+	lease := store.WriterLease()
+	if lease == nil || !s.writerLeaseReclaiming.CompareAndSwap(false, true) {
+		return
+	}
+	// Schedule and relay writes can report the fence error under their locks. Coalesce concurrent
+	// reports and check the lease on a separate goroutine so those writes can return immediately.
+	go func() {
+		defer s.writerLeaseReclaiming.Store(false)
+		err := reclaimWriterLease(ctx, store, lease, defaultWriterLeaseTTL, writerLeaseWriteReclaimTimeout, s.logf)
+		if err == nil || ctx.Err() != nil {
+			return
 		}
-	})
+		if !errors.Is(err, db.ErrWriterLeaseLost) {
+			s.logf("writer lease reclaim after state write failed (epoch %d): %v", lease.Epoch, err)
+			return
+		}
+		// The result only applies to the binding this check used.
+		current := store.WriterLease()
+		if current == nil || current.Holder != lease.Holder || current.Token != lease.Token || current.Epoch != lease.Epoch {
+			return
+		}
+		s.writerLeaseLostOnce.Do(func() {
+			s.logf("writer lease lost during state write (epoch %d): stopping manager", lease.Epoch)
+			(*onLost)()
+		})
+	}()
 }
 
 func (s *Service) shutdownDrainBudget() time.Duration {

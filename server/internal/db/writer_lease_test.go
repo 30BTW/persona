@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -118,6 +119,9 @@ func TestManagerWriterLeaseEpochAndFencing(t *testing.T) {
 	if err := p1.ReleaseManagerWriterLease(ctx, l1); err != nil {
 		t.Fatalf("p1 release: %v", err)
 	}
+	if err := p1.ReclaimManagerWriterLease(ctx, l1, 5*time.Second); !errors.Is(err, ErrWriterLeaseLost) {
+		t.Fatalf("released p1 reclaim err = %v, want ErrWriterLeaseLost", err)
+	}
 	l2, err := p2.AcquireManagerWriterLease(ctx, "mgr-2", 5*time.Second)
 	if err != nil || l2 == nil || l2.Epoch != 2 {
 		t.Fatalf("p2 acquire after release: lease=%+v err=%v", l2, err)
@@ -179,6 +183,9 @@ func TestManagerWriterLeaseEpochAndFencing(t *testing.T) {
 	if err := p2.RenewManagerWriterLease(ctx, l2, 5*time.Second); !errors.Is(err, ErrWriterLeaseLost) {
 		t.Fatalf("fenced p2 Renew err = %v, want ErrWriterLeaseLost", err)
 	}
+	if err := p2.ReclaimManagerWriterLease(ctx, l2, 5*time.Second); !errors.Is(err, ErrWriterLeaseLost) {
+		t.Fatalf("p2 reclaim after takeover err = %v, want ErrWriterLeaseLost", err)
+	}
 
 	// Once l3 expires (80ms TTL), Pool 2 can acquire epoch 4 via normal non-preemptive Acquire.
 	ticker := time.NewTicker(15 * time.Millisecond)
@@ -204,7 +211,161 @@ func TestManagerWriterLeaseEpochAndFencing(t *testing.T) {
 	if l4.Epoch != 4 {
 		t.Fatalf("expected epoch 4 after expiry takeover, got %d", l4.Epoch)
 	}
+	if err := p1.ReclaimManagerWriterLease(ctx, l3, 5*time.Second); !errors.Is(err, ErrWriterLeaseLost) {
+		t.Fatalf("p1 reclaim after p2 acquired expired lease err = %v, want ErrWriterLeaseLost", err)
+	}
 	if err := p1.PutSetting(ctx, "assistant.tasks.lease", []string{"expired-p1"}); !errors.Is(err, ErrWriterLeaseLost) {
 		t.Fatalf("expired p1 PutSetting err = %v, want ErrWriterLeaseLost", err)
+	}
+}
+
+func TestManagerWriterLeaseReclaimsUnclaimedExpiry(t *testing.T) {
+	d := open(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	l, err := d.AcquireManagerWriterLease(ctx, "mgr-1", 200*time.Millisecond)
+	if err != nil || l == nil {
+		t.Fatalf("acquire: lease=%+v err=%v", l, err)
+	}
+	before := *l
+	d.SetWriterLease(l)
+	waitForWriterLeaseExpiry(t, ctx, d, before.ExpiresAt)
+
+	if err := d.RenewManagerWriterLease(ctx, l, 5*time.Second); !errors.Is(err, ErrWriterLeaseLost) {
+		t.Fatalf("renew after expiry err = %v, want ErrWriterLeaseLost", err)
+	}
+	const key = "assistant.tasks.lease"
+	if err := d.PutSetting(ctx, key, []string{"expired"}); !errors.Is(err, ErrWriterLeaseLost) {
+		t.Fatalf("write before reclaim err = %v, want ErrWriterLeaseLost", err)
+	}
+	if err := d.ReclaimManagerWriterLease(ctx, l, 5*time.Second); err != nil {
+		t.Fatalf("reclaim expired lease: %v", err)
+	}
+	if l.Epoch != before.Epoch || l.Token != before.Token || l.Holder != before.Holder || !l.ExpiresAt.After(before.ExpiresAt) {
+		t.Fatalf("reclaim should only extend expiry: before=%+v after=%+v", before, l)
+	}
+	if err := d.PutSetting(ctx, key, []string{"reclaimed"}); err != nil {
+		t.Fatalf("write after reclaim: %v", err)
+	}
+
+	reclaimedExpiry := l.ExpiresAt
+	if err := d.ReclaimManagerWriterLease(ctx, l, 200*time.Millisecond); err != nil {
+		t.Fatalf("reclaim already extended lease: %v", err)
+	}
+	if l.ExpiresAt.Before(reclaimedExpiry) {
+		t.Fatalf("delayed reclaim shortened expiry from %v to %v", reclaimedExpiry, l.ExpiresAt)
+	}
+}
+
+func TestManagerWriterLeaseReclaimRejectsStaleLeaseForSameHolder(t *testing.T) {
+	p1 := open(t)
+	p2 := connectTestDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	const holder = "mgr-1"
+	l1, err := p1.AcquireManagerWriterLease(ctx, holder, 200*time.Millisecond)
+	if err != nil || l1 == nil {
+		t.Fatalf("initial acquire: lease=%+v err=%v", l1, err)
+	}
+	p1.SetWriterLease(l1)
+	waitForWriterLeaseExpiry(t, ctx, p1, l1.ExpiresAt)
+
+	l2, err := p2.AcquireManagerWriterLease(ctx, holder, 5*time.Second)
+	if err != nil || l2 == nil {
+		t.Fatalf("same-holder acquire after expiry: lease=%+v err=%v", l2, err)
+	}
+	if l2.Epoch != l1.Epoch+1 {
+		t.Fatalf("new lease epoch = %d, want %d", l2.Epoch, l1.Epoch+1)
+	}
+	if l2.Token == l1.Token {
+		t.Fatal("same-holder acquire reused the old token")
+	}
+	p2.SetWriterLease(l2)
+
+	if err := p1.ReclaimManagerWriterLease(ctx, l1, 5*time.Second); !errors.Is(err, ErrWriterLeaseLost) {
+		t.Fatalf("stale reclaim after same-holder acquire err = %v, want ErrWriterLeaseLost", err)
+	}
+	const key = "assistant.tasks.lease"
+	if err := p1.PutSetting(ctx, key, "stale"); !errors.Is(err, ErrWriterLeaseLost) {
+		t.Fatalf("write under stale lease err = %v, want ErrWriterLeaseLost", err)
+	}
+	if err := p2.PutSetting(ctx, key, "current"); err != nil {
+		t.Fatalf("write under current lease: %v", err)
+	}
+	if err := p2.ReclaimManagerWriterLease(ctx, l2, 5*time.Second); err != nil {
+		t.Fatalf("reclaim current lease: %v", err)
+	}
+}
+
+func TestManagerWriterLeaseAcquireRacesReclaim(t *testing.T) {
+	owner := open(t)
+	contender := connectTestDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	lease, err := owner.AcquireManagerWriterLease(ctx, "mgr-1", 200*time.Millisecond)
+	if err != nil || lease == nil {
+		t.Fatalf("acquire: lease=%+v err=%v", lease, err)
+	}
+	owner.SetWriterLease(lease)
+	waitForWriterLeaseExpiry(t, ctx, owner, lease.ExpiresAt)
+
+	start := make(chan struct{})
+	var race sync.WaitGroup
+	var next *ManagerWriterLease
+	var acquireErr, reclaimErr error
+	race.Go(func() {
+		<-start
+		next, acquireErr = contender.AcquireManagerWriterLease(ctx, "mgr-2", 5*time.Second)
+	})
+	race.Go(func() {
+		<-start
+		reclaimErr = owner.ReclaimManagerWriterLease(ctx, lease, 5*time.Second)
+	})
+	close(start)
+	race.Wait()
+
+	if acquireErr != nil {
+		t.Fatalf("competing acquire: %v", acquireErr)
+	}
+	const key = "assistant.tasks.lease"
+	if next == nil {
+		if reclaimErr != nil {
+			t.Fatalf("acquire was blocked but reclaim failed: %v", reclaimErr)
+		}
+		if err := owner.PutSetting(ctx, key, "reclaimed"); err != nil {
+			t.Fatalf("reclaimed writer could not write: %v", err)
+		}
+		return
+	}
+	if !errors.Is(reclaimErr, ErrWriterLeaseLost) {
+		t.Fatalf("acquire won and reclaim returned %v, want ErrWriterLeaseLost", reclaimErr)
+	}
+	if err := owner.PutSetting(ctx, key, "expired"); !errors.Is(err, ErrWriterLeaseLost) {
+		t.Fatalf("write by old owner returned %v, want ErrWriterLeaseLost", err)
+	}
+	contender.SetWriterLease(next)
+	if err := contender.PutSetting(ctx, key, "acquired"); err != nil {
+		t.Fatalf("new owner could not write: %v", err)
+	}
+}
+
+func waitForWriterLeaseExpiry(t *testing.T, ctx context.Context, d *DB, expiry time.Time) {
+	t.Helper()
+	ticker := time.NewTicker(15 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var expired bool
+		if err := d.pool.QueryRow(ctx, `SELECT clock_timestamp() >= $1::timestamptz`, expiry).Scan(&expired); err != nil {
+			t.Fatalf("check lease expiry: %v", err)
+		}
+		if expired {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatal("lease did not expire")
+		}
 	}
 }

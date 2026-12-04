@@ -335,9 +335,10 @@ type Service struct {
 	stopping atomic.Bool
 	// shutdownDrain overrides defaultShutdownDrainTimeout in tests (0 uses the default).
 	shutdownDrain time.Duration
-	// onWriterLeaseLost is invoked at most once when a state write observes db.ErrWriterLeaseLost.
-	onWriterLeaseLost   atomic.Pointer[func()]
-	writerLeaseLostOnce sync.Once
+	// onWriterLeaseLost is invoked at most once when a state write's fence rejection confirms lease loss.
+	onWriterLeaseLost     atomic.Pointer[func()]
+	writerLeaseLostOnce   sync.Once
+	writerLeaseReclaiming atomic.Bool
 
 	// interrupts: the interrupted receipts re-sent when their tasks change (interruptions.go).
 	interrupts interruptBook

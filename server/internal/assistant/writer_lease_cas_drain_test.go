@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -77,11 +79,15 @@ func (s *casTestStore) checkLeaseLocked(l *db.ManagerWriterLease) error {
 	if l == nil {
 		return nil
 	}
-	if s.lease == nil || s.lease.released || !s.lease.expiresAt.After(s.currentTime()) ||
-		s.lease.holder != l.Holder || s.lease.token != l.Token || s.lease.epoch != l.Epoch {
+	if !s.ownsLeaseLocked(l) || !s.lease.expiresAt.After(s.currentTime()) {
 		return db.ErrWriterLeaseLost
 	}
 	return nil
+}
+
+func (s *casTestStore) ownsLeaseLocked(l *db.ManagerWriterLease) bool {
+	return l != nil && s.lease != nil && !s.lease.released &&
+		s.lease.holder == l.Holder && s.lease.token == l.Token && s.lease.epoch == l.Epoch
 }
 
 func (s *casTestStore) client() *casTestClient {
@@ -106,7 +112,7 @@ func (c *casTestClient) SetWriterLease(l *db.ManagerWriterLease) {
 	c.bound = &cp
 }
 
-func (c *casTestClient) boundLease() *db.ManagerWriterLease {
+func (c *casTestClient) WriterLease() *db.ManagerWriterLease {
 	c.leaseMu.Lock()
 	defer c.leaseMu.Unlock()
 	if c.bound == nil {
@@ -141,15 +147,38 @@ func (c *casTestClient) acquireLease(holder string, ttl time.Duration, force boo
 	return &db.ManagerWriterLease{Holder: holder, Token: tok, Epoch: nextEpoch, ExpiresAt: exp}, nil
 }
 
-func (c *casTestClient) RenewManagerWriterLease(_ context.Context, l *db.ManagerWriterLease, ttl time.Duration) error {
+func (c *casTestClient) RenewManagerWriterLease(ctx context.Context, l *db.ManagerWriterLease, ttl time.Duration) error {
+	return c.extendLease(ctx, l, ttl, true)
+}
+
+func (c *casTestClient) ReclaimManagerWriterLease(ctx context.Context, l *db.ManagerWriterLease, ttl time.Duration) error {
+	return c.extendLease(ctx, l, ttl, false)
+}
+
+func (c *casTestClient) extendLease(ctx context.Context, l *db.ManagerWriterLease, ttl time.Duration, requireLive bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.checkLeaseLocked(l); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	exp := c.currentTime().Add(ttl)
+	now := c.currentTime()
+	if !c.ownsLeaseLocked(l) || (requireLive && !c.lease.expiresAt.After(now)) {
+		return db.ErrWriterLeaseLost
+	}
+	if ttl <= 0 {
+		ttl = defaultWriterLeaseTTL
+	}
+	exp := now.Add(min(max(ttl, 50*time.Millisecond), 10*time.Minute))
+	if !requireLive && c.lease.expiresAt.After(exp) {
+		exp = c.lease.expiresAt
+	}
 	c.lease.expiresAt = exp
 	l.ExpiresAt = exp
+	c.leaseMu.Lock()
+	defer c.leaseMu.Unlock()
+	if c.bound != nil && c.bound.Holder == l.Holder && c.bound.Token == l.Token && c.bound.Epoch == l.Epoch {
+		c.bound.ExpiresAt = exp
+	}
 	return nil
 }
 
@@ -163,19 +192,19 @@ func (c *casTestClient) ReleaseManagerWriterLease(_ context.Context, l *db.Manag
 }
 
 func (c *casTestClient) PutSetting(_ context.Context, key string, v any) error {
-	return c.putSettingWithLease(c.boundLease(), key, v)
+	return c.putSettingWithLease(c.WriterLease(), key, v)
 }
 
 func (c *casTestClient) PutSettings(ctx context.Context, values map[string]any) error {
-	return c.putSettingsWithLease(ctx, c.boundLease(), values)
+	return c.putSettingsWithLease(ctx, c.WriterLease(), values)
 }
 
 func (c *casTestClient) CompareSettingRevision(_ context.Context, key string, expectedRev int64, v any) (int64, bool, error) {
-	return c.compareSettingRevisionWithLease(c.boundLease(), key, expectedRev, v)
+	return c.compareSettingRevisionWithLease(c.WriterLease(), key, expectedRev, v)
 }
 
 func (c *casTestClient) CompareSettingsRevisions(ctx context.Context, expected map[string]int64, values map[string]any) (map[string]int64, bool, error) {
-	return c.compareSettingsRevisionsWithLease(ctx, c.boundLease(), expected, values)
+	return c.compareSettingsRevisionsWithLease(ctx, c.WriterLease(), expected, values)
 }
 
 func (s *casTestStore) PutSetting(_ context.Context, key string, v any) error {
@@ -504,6 +533,194 @@ func TestConcurrentRelayWritersSameConversationPreserveBothMessages(t *testing.T
 	if !hasFirst || !hasSecond {
 		t.Fatalf("missing message after same-conversation relay CAS replay: %+v", q)
 	}
+}
+
+type writerLeaseReclaimTestClient struct {
+	*casTestClient
+	beforeReclaim func(context.Context) error
+}
+
+func (c *writerLeaseReclaimTestClient) ReclaimManagerWriterLease(ctx context.Context, lease *db.ManagerWriterLease, ttl time.Duration) error {
+	if err := c.beforeReclaim(ctx); err != nil {
+		return err
+	}
+	return c.casTestClient.ReclaimManagerWriterLease(ctx, lease, ttl)
+}
+
+func TestWriterLeaseRenewalAfterExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		acquired bool
+		timeout  bool
+	}{
+		{name: "reclaim"},
+		{name: "acquired by another manager", acquired: true},
+		{name: "retry after timeout", timeout: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const ttl = 150 * time.Millisecond
+				base := newCASTestStore()
+				var attempts atomic.Int32
+				client := &writerLeaseReclaimTestClient{casTestClient: base.client(), beforeReclaim: func(context.Context) error {
+					if attempt := attempts.Add(1); tc.timeout && attempt == 1 {
+						return context.DeadlineExceeded
+					}
+					return nil
+				}}
+				lease, err := acquireManagerWriterLease(t.Context(), client, "mgr-1", ttl, 0, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The database clock advanced while the manager's renewal loop was paused.
+				base.now = func() time.Time { return time.Now().Add(ttl) }
+				if tc.acquired {
+					if next, err := base.client().AcquireManagerWriterLease(t.Context(), "mgr-2", ttl); err != nil || next == nil {
+						t.Fatalf("acquire after expiry: lease=%+v err=%v", next, err)
+					}
+				}
+				var lost atomic.Int32
+				stop := startWriterLeaseRenewal(t.Context(), client, lease, ttl, func() { lost.Add(1) }, testLogf(t))
+				defer stop()
+				synctest.Wait()
+				tick := func() {
+					<-time.After(ttl / 3)
+					synctest.Wait()
+				}
+				tick()
+				if got := attempts.Load(); got != 1 {
+					t.Fatalf("reclaim attempts = %d after first tick, want 1", got)
+				}
+				if tc.acquired {
+					if got := lost.Load(); got != 1 {
+						t.Fatalf("onLost calls after another manager acquired = %d, want 1", got)
+					}
+					return
+				}
+				if tc.timeout {
+					if lost.Load() != 0 || client.WriterLease().ExpiresAt.After(base.currentTime()) {
+						t.Fatal("a timed-out reclaim must leave the lease expired and allow another attempt")
+					}
+					tick()
+				}
+				reclaimed := client.WriterLease()
+				if got := lost.Load(); got != 0 || !reclaimed.ExpiresAt.After(base.currentTime()) {
+					t.Fatalf("lease should be live after reclaim: expires=%v onLost calls=%d", reclaimed.ExpiresAt, got)
+				}
+				reclaims := attempts.Load()
+				tick()
+				attemptCount, lostCount := attempts.Load(), lost.Load()
+				if lostCount != 0 || attemptCount != reclaims || !client.WriterLease().ExpiresAt.After(reclaimed.ExpiresAt) {
+					t.Fatalf("next tick should renew normally: reclaim attempts=%d onLost calls=%d", attemptCount, lostCount)
+				}
+			})
+		})
+	}
+}
+
+func TestWriterLeaseWriteErrorReclaimsBeforeStopping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base := newCASTestStore()
+		var attempts atomic.Int32
+		client := &writerLeaseReclaimTestClient{casTestClient: base.client(), beforeReclaim: func(ctx context.Context) error {
+			if attempts.Add(1) == 1 {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return nil
+		}}
+		lease, err := acquireManagerWriterLease(t.Context(), client, "mgr-1", defaultWriterLeaseTTL, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := New(Options{Hub: readyHub(), Store: func() Store { return client }, Logf: testLogf(t)})
+		var lost atomic.Int32
+		s.setWriterLeaseLostHandler(func() { lost.Add(1) })
+		base.now = func() time.Time { return time.Now().Add(defaultWriterLeaseTTL) }
+
+		write := func() error {
+			_, err := s.queueRelayDurable("conv", relayMsg{From: "src", Tool: "conversation_send", Text: "message"})
+			return err
+		}
+		rejectedWrite := func() {
+			t.Helper()
+			if err := write(); !errors.Is(err, db.ErrWriterLeaseLost) {
+				t.Fatalf("fenced write error = %v, want ErrWriterLeaseLost", err)
+			}
+			synctest.Wait()
+		}
+		startedAt := time.Now()
+		rejectedWrite()
+		rejectedWrite()
+		if got := attempts.Load(); got != 1 || !time.Now().Equal(startedAt) {
+			t.Fatalf("writes should return while one reclaim is in flight, got %d attempts", got)
+		}
+		<-time.After(writerLeaseWriteReclaimTimeout)
+		synctest.Wait()
+		if got := lost.Load(); got != 0 {
+			t.Fatalf("onLost calls after reclaim timed out = %d, want 0", got)
+		}
+		rejectedWrite()
+		if got := lost.Load(); got != 0 {
+			t.Fatalf("onLost calls after reclaim succeeded = %d, want 0", got)
+		}
+		if err := write(); err != nil {
+			t.Fatalf("write after reclaim: %v", err)
+		}
+		if err := client.ReleaseManagerWriterLease(t.Context(), lease); err != nil {
+			t.Fatal(err)
+		}
+		rejectedWrite()
+		rejectedWrite()
+		if got := lost.Load(); got != 1 {
+			t.Fatalf("onLost calls after release = %d, want 1", got)
+		}
+	})
+}
+
+func TestWriterLeaseWriteErrorIgnoresReplacedBinding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resume := make(chan struct{})
+		var attempted atomic.Bool
+		client := &writerLeaseReclaimTestClient{casTestClient: newCASTestStore().client(), beforeReclaim: func(ctx context.Context) error {
+			attempted.Store(true)
+			select {
+			case <-resume:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}}
+		lease, err := acquireManagerWriterLease(t.Context(), client, "mgr-1", defaultWriterLeaseTTL, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.ReleaseManagerWriterLease(t.Context(), lease); err != nil {
+			t.Fatal(err)
+		}
+		s := &Service{logf: testLogf(t)}
+		s.setStore(func() Store { return client })
+		var lost atomic.Int32
+		s.setWriterLeaseLostHandler(func() { lost.Add(1) })
+		writeErr := client.PutSetting(t.Context(), "test", "released")
+		if !errors.Is(writeErr, db.ErrWriterLeaseLost) {
+			t.Fatalf("released writer returned %v, want ErrWriterLeaseLost", writeErr)
+		}
+		s.observeStoreWriteErr(writeErr)
+		synctest.Wait()
+		if !attempted.Load() {
+			t.Fatal("reclaim did not start")
+		}
+
+		if _, err := acquireManagerWriterLease(t.Context(), client, "mgr-2", defaultWriterLeaseTTL, 0, nil); err != nil {
+			t.Fatal(err)
+		}
+		close(resume)
+		synctest.Wait()
+		if got := lost.Load(); got != 0 {
+			t.Fatalf("onLost calls for a replaced binding = %d, want 0", got)
+		}
+	})
 }
 
 func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
