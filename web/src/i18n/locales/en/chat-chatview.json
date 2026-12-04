@@ -123,5 +123,6 @@
   "items_load_failed": "Couldn't load chat history. Your messages aren't lost.",
   "items_load_unavailable": "Couldn't load chat history.",
   "items_auto_retrying": "Retrying automatically…",
-  "items_retrying": "Retrying…"
+  "items_retrying": "Retrying…",
+  "screen": "Screen"
 }

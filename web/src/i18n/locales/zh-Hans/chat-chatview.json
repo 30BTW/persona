@@ -123,5 +123,6 @@
   "items_load_failed": "历史消息加载失败，聊天记录未丢失。",
   "items_load_unavailable": "无法加载历史消息。",
   "items_auto_retrying": "稍后将自动重试…",
-  "items_retrying": "重试中…"
+  "items_retrying": "重试中…",
+  "screen": "屏幕"
 }

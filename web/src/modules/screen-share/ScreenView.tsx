@@ -487,14 +487,16 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
     <div className={cx("flex h-dvh flex-col text-ink", target.embedded ? "bg-transparent" : "bg-canvas")}>
       {!target.embedded && (
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
-        {!target.embedded && (
+        {/* in a chat's side panel the panel's header names the computer and closes it: the state alone here */}
+        {!target.embedded && !target.panel && (
           <a href={`${BASE}/machines/${encodeURIComponent(target.mid)}`} className="whitespace-nowrap rounded-control px-2 py-1 text-[12.5px] text-ink-2 hover:bg-hover hover:text-ink">
             {t("screen-share-screenview.back")}
           </a>
         )}
         <p className="min-w-0 flex-1 truncate text-[13px] font-medium">
-          {t("screen-share-screenview.title", { name })}
-          <span className="ml-2 text-[11.5px] font-normal text-ink-3">{live ? (control ? t("screen-share-screenview.in_control") : t("screen-share-screenview.view_only")) : phaseLabel(phase)}</span>
+          {!target.panel && t("screen-share-screenview.title", { name })}
+          {/* live in a panel, the View only / Take control switch beside says the mode: no word for it twice */}
+          {!(target.panel && live) && <span className={cx("text-[11.5px] font-normal text-ink-3", !target.panel && "ml-2")}>{live ? (control ? t("screen-share-screenview.in_control") : t("screen-share-screenview.view_only")) : phaseLabel(phase)}</span>}
         </p>
         {offering && DisplayMenu && <DisplayMenu offered={offered} shown={shown?.id ?? null} onChoose={choose} onOpen={reask} />}
         {live && !target.embedded && playable && ScreenMenu && (

@@ -123,5 +123,6 @@
   "items_load_failed": "履歴を読み込めませんでした。メッセージは失われていません。",
   "items_load_unavailable": "履歴を読み込めませんでした。",
   "items_auto_retrying": "自動で再試行します…",
-  "items_retrying": "再試行中…"
+  "items_retrying": "再試行中…",
+  "screen": "画面"
 }

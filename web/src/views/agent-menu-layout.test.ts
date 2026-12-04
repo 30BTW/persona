@@ -35,6 +35,15 @@ it("keeps a panel's own Delete separate from deleting the Agent chat", () => {
   expect(children[0].onSelect).toBe(removeTask.onSelect);
 });
 
+// #22670: the computer's live screen sits in the session's section after Hand to Persona, as the phone's menu has it,
+// and heads a Persona conversation's places
+it("puts the live screen where the phone does", () => {
+  const agent = groupAgentMenu(["screen", "persona", "mute", "rename", "files", "pin"].map(action));
+  expect(keys(agent)).toEqual(["rename", "pin", "more"]);
+  expect(keys(agent.find((it) => it.key === "more")!.children as MenuItem[])).toEqual(["files", "mute", "persona", "screen"]);
+  expect(keys(groupAssistantMenu(["kb", "info", "screen", "profile"].map(action)))).toEqual(["screen", "kb", "profile", "info"]);
+});
+
 it("lays a Persona conversation's menu out in the phone's sections and order, every item once", () => {
   // the order the chat builds them in (ChatView `own`, AssistantChat useAssistantMenu)
   const built = ["profile", "kb", "main", "archive", "compact", "copyinfo", "stop", "search", "export", "info", "rename", "sid", "cwd", "resume", "extension-thing"];

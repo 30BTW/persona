@@ -17,5 +17,10 @@
   "agent": "エージェント",
   "sides": "子セッション",
   "subagent": "サブエージェント",
-  "usage": "サブスクリプションの利用上限"
+  "usage": "サブスクリプションの利用上限",
+  "screen": "ライブ画面",
+  "screen_named": "{name} の画面",
+  "screen_enlarge": "拡大",
+  "screen_restore": "全画面を終了",
+  "screen_window": "新しいウインドウで開く"
 }

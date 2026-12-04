@@ -17,5 +17,10 @@
   "agent": "Agent",
   "sides": "分支会话",
   "subagent": "子 Agent",
-  "usage": "订阅额度"
+  "usage": "订阅额度",
+  "screen": "实时屏幕",
+  "screen_named": "{name} 的屏幕",
+  "screen_enlarge": "放大",
+  "screen_restore": "退出全屏",
+  "screen_window": "在新窗口打开"
 }

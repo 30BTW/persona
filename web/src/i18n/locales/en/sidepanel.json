@@ -17,5 +17,10 @@
   "agent": "Agent",
   "sides": "Side sessions",
   "subagent": "Subagent",
-  "usage": "Subscription limits"
+  "usage": "Subscription limits",
+  "screen": "Live screen",
+  "screen_named": "{name}'s screen",
+  "screen_enlarge": "Enlarge",
+  "screen_restore": "Exit full screen",
+  "screen_window": "Open in a new window"
 }

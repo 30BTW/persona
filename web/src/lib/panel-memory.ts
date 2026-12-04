@@ -110,14 +110,14 @@ export function useSessionPanels(at: string, pane: { mid: string; sid: string } 
       // Drop any back-stack entries from the previous route, even when routes share a panel-memory key or have none.
       clearPanelHistory();
       if (left.key && left.key !== key) {
-        own = left.pane ? (belongsTo(p, left.pane) ? p : null) : p && p.kind !== "link" && p.kind !== "usage" && p.kind !== "inbox-chat" ? p : null;
+        own = left.pane ? (belongsTo(p, left.pane) ? p : null) : p && p.kind !== "link" && p.kind !== "usage" && p.kind !== "inbox-chat" && p.kind !== "screen" ? p : null;
         memory = leaving(memory, left.key, own, own?.kind === "files" ? places.get(directoryPanelKey(own)) : undefined);
       }
     }
     // a session's terminal / files / Git belong to that conversation: moving to another page closes them (a link, a
-    // task and an agent stay, unless a Persona chat being left owns them). An Inbox chat is its item page's, which
-    // closes it on the way out and opens the next item's (views/inbox/chat-panel.ts)
-    if (p && p.kind !== "inbox-chat" && (own || (p.kind !== "link" && p.kind !== "usage" && p.kind !== "task" && p.kind !== "agent" && !(p.kind !== "file" && pane && p.mid === pane.mid && p.sid === pane.sid)))) closePanel();
+    // task and an agent stay, unless a Persona chat being left owns them; a computer's screen stays too). An Inbox chat
+    // is its item page's, which closes it on the way out and opens the next item's (views/inbox/chat-panel.ts)
+    if (p && p.kind !== "inbox-chat" && (own || (p.kind !== "link" && p.kind !== "usage" && p.kind !== "task" && p.kind !== "agent" && p.kind !== "screen" && !(p.kind !== "file" && pane && p.mid === pane.mid && p.sid === pane.sid)))) closePanel();
     if (key) {
       const r = arriving(memory, key, getPanel());
       memory = r.memory;

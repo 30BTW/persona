@@ -66,3 +66,23 @@ describe("ScreenView sign-in", () => {
     expect(alert?.textContent).toBe(t("screen-share-screenview.sign_in_failed", { reason: "nope" }));
   });
 });
+
+// #22670: in a chat's side panel the panel's header names the computer and closes it, so the page draws no Back (which
+// would take the frame to the machine's page) and no name of its own; its state stays until the switch beside says it
+describe("ScreenView in the side panel", () => {
+  const back = () => [...host.querySelectorAll("a")].find((a) => a.textContent === t("screen-share-screenview.back"));
+  const title = t("screen-share-screenview.title", { name: "Mac" });
+  it("keeps Back and its name on a page of its own", async () => {
+    act(() => root.render(<ScreenView target={{ mid: "mac", token: "tok", embedded: false, name: "Mac", keep: "", unlock: false }} />));
+    await flush();
+    expect(back()).toBeDefined();
+    expect(host.querySelector("header")?.textContent).toContain(title);
+  });
+  it("leaves them to the panel", async () => {
+    act(() => root.render(<ScreenView target={{ mid: "mac", token: "tok", embedded: false, name: "Mac", keep: "", unlock: false, panel: true }} />));
+    await flush();
+    expect(back()).toBeUndefined();
+    expect(host.querySelector("header")?.textContent).not.toContain(title);
+    expect(host.querySelector("header")?.textContent).not.toBe("");
+  });
+});

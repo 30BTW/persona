@@ -25,6 +25,7 @@ const PreviewPanel = lazy(() => import("./session/PreviewPanel").then((m) => ({ 
 const ReviewPanel = lazy(() => import("./session/ReviewPanel").then((m) => ({ default: m.ReviewPanel })));
 const ChangesPanel = lazy(() => import("./session/ChangesPanel").then((m) => ({ default: m.ChangesPanel })));
 const LinkPanel = lazy(() => import("./link/LinkPanel").then((m) => ({ default: m.LinkPanel })));
+const ScreenPanel = lazy(() => import("./machines/ScreenPanel").then((m) => ({ default: m.ScreenPanel })));
 const ConversationTasksPanel = lazy(() => import("./chat/ConversationTasksPanel").then((m) => ({ default: m.ConversationTasksPanel })));
 const TaskPanel = lazy(() => import("./assistant/TaskPanel").then((m) => ({ default: m.TaskPanel })));
 const AgentPanel = lazy(() => import("./assistant/TaskPanel").then((m) => ({ default: m.AgentPanel })));
@@ -739,6 +740,7 @@ function panelLabel(p: Panel) {
   if (p.kind === "subagent") return t("sidepanel.subagent");
   if (p.kind === "usage") return t("sidepanel.usage");
   if (p.kind === "inbox-chat") return t("sidepanel.inbox_chat");
+  if (p.kind === "screen") return t("sidepanel.screen");
   return p.kind === "files" ? t("sidepanel.files") : p.kind === "git" ? "Git" : p.kind === "review" ? t("sidepanel.review") : p.kind === "changes" ? t("sidepanel.changes") : p.kind === "file" ? t("sidepanel.files") : p.kind === "preview" ? t("sidepanel.preview") : p.kind === "team" ? t("sidepanel.team") : p.kind === "sides" ? t("sidepanel.sides") : p.kind === "background" ? t("sidepanel.background") : p.kind === "task" ? t("sidepanel.task") : p.kind === "agent" ? t("sidepanel.agent") : t("sidepanel.link");
 }
 
@@ -779,5 +781,7 @@ function body(p: Panel, onClose: () => void) {
       return <PreviewPanel key={`${p.mid}/${p.sid}/${p.port ?? ""}${p.path ?? ""}`} mid={p.mid} sid={p.sid} cwd={p.cwd} port={p.port} path={p.path} onClose={onClose} />;
     case "usage":
       return <UsagePanel key="usage" onClose={onClose} />;
+    case "screen":
+      return <ScreenPanel key={p.mid} mid={p.mid} onClose={onClose} />;
   }
 }

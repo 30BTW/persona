@@ -9,10 +9,11 @@ import { getToken } from "../../lib/api";
 import { t } from "../../i18n";
 
 /** `name`: the machine as the app calls it (Mac Studio), shown until the hub says; else its id. `keep`: the app that
- * opened it remembers the Mac's sign-in (#1322: "phone" | "mac"), "" in a browser. */
-export type ScreenTarget = { mid: string; token: string; embedded: boolean; name: string; keep: "" | "phone" | "mac"; unlock: boolean };
+ * opened it remembers the Mac's sign-in (#1322: "phone" | "mac"), "" in a browser. `panel`: drawn in the web app's side
+ * panel beside a chat (#panel=1), whose header names the computer and closes it: no Back, no name of its own. */
+export type ScreenTarget = { mid: string; token: string; embedded: boolean; name: string; keep: "" | "phone" | "mac"; unlock: boolean; panel?: boolean };
 
-const SCREEN_HASH_KEYS = new Set(["token", "embed", "name", "keep", "unlock"]);
+const SCREEN_HASH_KEYS = new Set(["token", "embed", "name", "keep", "unlock", "panel"]);
 
 /** /screen/<mid> → mid; anything else is not the live screen. */
 export function screenMachine(pathname: string): string | null {
@@ -34,6 +35,7 @@ export function screenTarget(href: string, stored: () => string = getToken): { t
   const kept = hash.get("keep");
   const keep = embedded && (kept === "phone" || kept === "mac") ? kept : "";
   const unlock = keep !== "" && hash.get("unlock") === "1"; // one-tap unlock (#1507 a-2): only where the app keeps the sign-in
+  const panel = !embedded && hash.get("panel") === "1";
   const restParts = rawHash
     ? rawHash.split("&").filter((part) => {
         const eq = part.indexOf("=");
@@ -44,7 +46,7 @@ export function screenTarget(href: string, stored: () => string = getToken): { t
   const restHash = restParts.join("&");
   const rest = u.pathname + u.search + (restHash ? "#" + restHash : "");
   if (!mid) return { target: null, rest };
-  return { target: { mid, token: token || stored(), embedded, name: name || mid, keep, unlock }, rest };
+  return { target: { mid, token: token || stored(), embedded, name: name || mid, keep, unlock, ...(panel ? { panel } : {}) }, rest };
 }
 
 /** The WebSocket that carries the Mac's VNC (its port 5900) through the hub's port relay (docs/operations/ports.md). */

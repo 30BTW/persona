@@ -101,6 +101,10 @@ export type Panel =
   | { kind: "preview"; mid: string; sid: string; cwd: string; port?: number; path?: string }
   /** Subscription quota limits and unconnected providers (#19348): stays open across navigation like a link panel. */
   | { kind: "usage" }
+  /** A computer's live screen beside a chat (the owner, 2026-12-04: as the phone opens it from a chat, without leaving
+   *  it): the screen-share module's page in a frame (views/machines/ScreenPanel.tsx). It is the computer's, not the
+   *  conversation's, so it stays open across navigation like a link panel. */
+  | { kind: "screen"; mid: string }
   /** An Inbox chat item's conversation (views/inbox/chat-panel.ts): the item page hands the chat over by its item key
    *  (lib/inbox.ts itemKey) and the panel draws it, beside the item instead of under it (the owner, 2026-12-01). */
   | { kind: "inbox-chat"; key: string };
@@ -176,6 +180,8 @@ function panelTargetKey(p: Panel): string {
       return "usage";
     case "inbox-chat":
       return `inbox-chat:${p.key}`;
+    case "screen":
+      return `screen:${p.mid}`;
   }
 }
 

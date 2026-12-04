@@ -42,6 +42,15 @@ describe("the live screen's page", () => {
     expect(odd?.token).toBe("a+b/c=&d");
   });
 
+  // #22670: a chat's side panel frames the page with #panel=1 (views/machines/ScreenPanel.tsx); an app's web view never is one.
+  it("knows when it is drawn in the web app's side panel", () => {
+    const { target, rest } = screenTarget("http://hub.example/screen/macbook#panel=1&name=Mac%20Studio", () => "stored");
+    expect(target).toEqual({ mid: "macbook", token: "stored", embedded: false, name: "Mac Studio", keep: "", unlock: false, panel: true });
+    expect(rest).toBe("/screen/macbook");
+    expect(screenTarget("http://hub.example/screen/macbook#panel=1&embed=1&token=t", () => "stored").target?.panel).toBeUndefined();
+    expect(screenTarget("http://hub.example/screen/macbook", () => "stored").target?.panel).toBeUndefined();
+  });
+
   // #1322: the app that remembers the Mac's sign-in says so; a browser never does.
   it("knows when the app keeps the sign-in", () => {
     expect(screenTarget("http://h/screen/m#token=t&keep=phone&embed=1").target?.keep).toBe("phone");

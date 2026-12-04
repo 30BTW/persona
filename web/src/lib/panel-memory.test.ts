@@ -350,4 +350,16 @@ describe("moving between Persona chats", () => {
     show();
     expect(getPanel()).toEqual(usage);
   });
+
+  it("keeps a computer's live screen open across conversation and route switches, as a link (#22670)", () => {
+    const screen: Panel = { kind: "screen", mid: "m1" };
+    show("A");
+    act(() => openPanel(screen));
+    show("B");
+    expect(getPanel()).toEqual(screen);
+    show();
+    expect(getPanel()).toEqual(screen);
+    show("A");
+    expect(getPanel()).toEqual(screen);
+  });
 });
