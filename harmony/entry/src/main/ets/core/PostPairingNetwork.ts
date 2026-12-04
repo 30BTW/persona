@@ -8,7 +8,7 @@
  *   - Apple `CloudflareAccessView.swift`, `HubAddressesView.swift`, `ConnectDeviceView.swift`
  */
 
-export type HubAddressRouteKind = 'direct' | 'lan' | 'relay' | 'cloudflare';
+export type HubAddressRouteKind = 'direct' | 'lan' | 'relay' | 'cloudflare' | 'via';
 
 export type HubAddressInputStatus =
   | 'empty'
@@ -39,6 +39,7 @@ export interface HubAddressEntry {
   readonly isInUse: boolean;
   readonly routeKind: HubAddressRouteKind;
   readonly hasAccessToken: boolean;
+  readonly isVia?: boolean;
 }
 
 export interface HubReachabilityStatus {
@@ -321,6 +322,69 @@ export function buildHubAddressEntries(
   return out;
 }
 
+/** Builds normalized, deduplicated `Mesh Member (via)` entries (`https://`-only, never inheriting primary CF Access/pin). */
+export function buildMeshViaAddressEntries(
+  viaUrls: readonly string[],
+  activeUrl: string
+): HubAddressEntry[] {
+  const out: HubAddressEntry[] = [];
+  const seen = new Set<string>();
+  const activeKey = activeUrl ? canonicalHubAddressKey(activeUrl) : '';
+  for (const raw of viaUrls) {
+    if (out.length >= MAX_CANDIDATE_HUB_ADDRESSES) break;
+    const trimmed = (raw || '').trim();
+    if (!trimmed) continue;
+    const parsed = parseHubUrlParts(trimmed);
+    if (!parsed || parsed.scheme !== 'https') continue;
+    const portSuffix = parsed.hasExplicitNonDefaultPort ? ':' + String(parsed.port) : '';
+    const clean = 'https://' + parsed.host + portSuffix + parsed.path;
+    const key = canonicalHubAddressKey(clean);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      url: clean,
+      isPrimary: false,
+      isInUse: !!activeKey && activeKey === key,
+      routeKind: 'via',
+      hasAccessToken: false,
+      isVia: true
+    });
+  }
+  return out;
+}
+
+/** Merges direct/alt Hub address entries with `via` member routes, preserving active `isInUse` accuracy. */
+export function mergeHubAddressEntries(
+  directEntries: readonly HubAddressEntry[],
+  viaEntries: readonly HubAddressEntry[],
+  activeUrl: string = ''
+): HubAddressEntry[] {
+  const activeKey = activeUrl ? canonicalHubAddressKey(activeUrl) : '';
+  const seen = new Set<string>();
+  const out: HubAddressEntry[] = [];
+  const pushWithActive = (entry: HubAddressEntry): void => {
+    const key = canonicalHubAddressKey(entry.url);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const inUse = activeKey ? key === activeKey : entry.isInUse;
+    if (inUse === entry.isInUse) {
+      out.push(entry);
+    } else {
+      out.push({
+        url: entry.url,
+        isPrimary: entry.isPrimary,
+        isInUse: inUse,
+        routeKind: entry.routeKind,
+        hasAccessToken: entry.hasAccessToken,
+        isVia: entry.isVia
+      });
+    }
+  };
+  for (const entry of directEntries) pushWithActive(entry);
+  for (const entry of viaEntries) pushWithActive(entry);
+  return out;
+}
+
 /** Extracts canonical credential origin (`scheme://host:port`, including default `:443`/`:80`). */
 export function extractSafeOrigin(rawUrl: string): string {
   return formatHubCredentialOrigin(rawUrl);
@@ -357,8 +421,18 @@ export function parsePairCodeResponse(raw: Record<string, Object> | null | undef
   const expiresAtMs = Number.isFinite(parsedExp) ? parsedExp : nowMs + 10 * 60 * 1000;
   const viaRaw = Array.isArray(raw['via']) ? (raw['via'] as Object[]) : [];
   const via: string[] = [];
+  const viaSeen = new Set<string>();
   for (const item of viaRaw) {
-    if (typeof item === 'string' && item.trim()) via.push(item.trim());
+    if (via.length >= MAX_CANDIDATE_HUB_ADDRESSES) break;
+    if (typeof item !== 'string') continue;
+    const parsed = parseHubUrlParts(item);
+    if (!parsed || parsed.scheme !== 'https') continue;
+    const portSuffix = parsed.hasExplicitNonDefaultPort ? ':' + String(parsed.port) : '';
+    const clean = 'https://' + parsed.host + portSuffix + parsed.path;
+    const key = canonicalHubAddressKey(clean);
+    if (viaSeen.has(key)) continue;
+    viaSeen.add(key);
+    via.push(clean);
   }
   return { token, pairUrl, webUrl, expiresAtMs, via };
 }

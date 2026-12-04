@@ -33,6 +33,7 @@ import { loadAgentSetups, RecentAgentSetup } from '../models/AgentLaunchChoices'
 import { intakeAmount, intakeRoute } from '../models/HealthIntake';
 import { HubProfile, Wire } from '../models/Wire';
 import { CredentialVault } from '../platform/CredentialVault';
+import { Pairing } from '../platform/Pairing';
 import { EndpointConfig, HttpFailure, HubTransport } from '../platform/HubTransport';
 import { LocalStore } from '../platform/LocalStore';
 
@@ -340,6 +341,7 @@ export class HeadlessHubService {
     const profiles = Wire.rows(saved, 'profiles').map((item: Record<string, Object>): HubProfile => {
       const profile = new HubProfile(Wire.text(item, 'id'), Wire.text(item, 'name'), Wire.text(item, 'baseUrl'));
       profile.addresses = Wire.strings(item, 'addresses');
+      profile.viaAddresses = Wire.strings(item, 'viaAddresses');
       profile.hubId = Wire.text(item, 'hubId');
       profile.pin = Wire.text(item, 'pin');
       profile.manager = Wire.text(item, 'manager');
@@ -477,15 +479,41 @@ export class HeadlessHubService {
       throw new HeadlessHubFailure('xiaoyi_auth_expired', host);
     }
     const manager = managerOverride !== undefined ? managerOverride : profile.manager;
+    const viaList = profile.viaAddresses || [];
+    let activeUrl = profile.baseUrl;
+    let activePin = profile.pin;
+    let activeIsVia = false;
+    if (viaList.length > 0 && typeof Pairing.reachableRoute === 'function') {
+      try {
+        const route = await Pairing.reachableRoute(
+          profile.baseUrl,
+          profile.addresses,
+          viaList,
+          profile.hubId || profile.id,
+          profile.pin,
+          (): boolean => true,
+          access,
+          true
+        );
+        activeUrl = route.url;
+        activePin = route.pin;
+        activeIsVia = route.isVia;
+      } catch (_) {
+        // Keep primary endpoint so requestJson maps offline / SSH fallback cleanly.
+      }
+    }
     const config = new EndpointConfig(
-      profile.baseUrl,
+      activeUrl,
       profile.hubId || profile.id,
       token,
-      profile.pin,
+      activePin,
       manager,
       profile.addresses,
       undefined,
-      access
+      access,
+      viaList,
+      activeUrl,
+      activeIsVia
     );
     return {
       profile: profile,

@@ -16,11 +16,13 @@ import { Wire } from '../models/Wire';
 import {
   AUTH_PAIR_CODES_PATH,
   buildHubAddressEntries,
+  buildMeshViaAddressEntries,
   buildPairCodeRequestBody,
   findAddressIndex,
   formatHubCredentialOrigin,
   formatPairCodeCountdown,
   isLoopbackHubUrl,
+  mergeHubAddressEntries,
   pairCodeSecondsLeft,
   parsePairCodeResponse,
   removeAddressMatching,
@@ -150,9 +152,21 @@ export struct PostPairingNetworkSheet {
     return this.model.profile.addresses.slice();
   }
 
+  private viaCandidateUrls(): string[] {
+    return (this.model.profile.viaAddresses || []).slice();
+  }
+
+  private activeRouteUrl(): string {
+    if (!this.model.connected) return '';
+    return (typeof this.model.activeRouteUrl === 'function' ? this.model.activeRouteUrl() : '') || this.primaryHubUrl();
+  }
+
   private addressEntries(): HubAddressEntry[] {
     const primary = this.primaryHubUrl();
-    return buildHubAddressEntries(primary, this.candidateUrls(), this.model.connected ? primary : '', this.cfConfigured ? this.cfOrigin : '');
+    const directEntries = buildHubAddressEntries(primary, this.candidateUrls(), this.model.connected ? primary : '', this.cfConfigured ? this.cfOrigin : '');
+    const activeUrl = this.activeRouteUrl();
+    const viaEntries = buildMeshViaAddressEntries(this.viaCandidateUrls(), activeUrl);
+    return mergeHubAddressEntries(directEntries, viaEntries, activeUrl);
   }
 
   private async loadAccessSummary(): Promise<void> {
@@ -171,6 +185,7 @@ export struct PostPairingNetworkSheet {
   }
 
   private routeKindLabelKey(kind: HubAddressRouteKind): string {
+    if (kind === 'via') return 'mesh_via_badge_member';
     if (kind === 'lan') return 'net_pair_badge_lan';
     if (kind === 'relay') return 'net_pair_badge_relay';
     if (kind === 'cloudflare') return 'net_pair_badge_cloudflare';
@@ -421,7 +436,10 @@ export struct PostPairingNetworkSheet {
               if (entry.isInUse) {
                 PersonaStatusPill({ tone: 'unread', label: tr('net_pair_badge_in_use') })
               }
-              PersonaStatusPill({ tone: 'neutral', label: tr(this.routeKindLabelKey(entry.routeKind)) })
+              PersonaStatusPill({
+                tone: entry.isVia ? 'working' : 'neutral',
+                label: tr(this.routeKindLabelKey(entry.routeKind))
+              })
               if (entry.hasAccessToken) {
                 PersonaStatusPill({ tone: 'teal', label: tr('net_pair_badge_cloudflare') })
               }
@@ -473,7 +491,7 @@ export struct PostPairingNetworkSheet {
               }
               .alignItems(VerticalAlign.Center)
 
-              if (!entry.isPrimary) {
+              if (!entry.isPrimary && !entry.isVia) {
                 Row({ space: Tokens.spaceXs }) {
                   Button({ type: ButtonType.Circle }) {
                     SymbolGlyph(Symbols.up).fontSize('14vp').fontColor([Colors.ink])
@@ -525,7 +543,7 @@ export struct PostPairingNetworkSheet {
           })
           .id('net.pair.address.' + String(idx))
         }, (entry: HubAddressEntry, idx: number) =>
-          String(idx) + ':' + entry.url + ':' + (entry.isPrimary ? 'p' : 'c') + ':' +
+          String(idx) + ':' + entry.url + ':' + (entry.isPrimary ? 'p' : entry.isVia ? 'v' : 'c') + ':' +
           (entry.isInUse ? 'u' : 'n') + ':' + (entry.hasAccessToken ? 'cf' : 'nc') + ':' +
           (this.reachabilityMap[entry.url]?.state || 'idle')
         )
@@ -592,6 +610,15 @@ export struct PostPairingNetworkSheet {
           .maxFontScale(Tokens.typeMaxScale('label'))
           .fontColor(Colors.secondary)
           .width('100%')
+
+        if (this.viaCandidateUrls().length > 0) {
+          Text(tr('mesh_via_route_note'))
+            .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('label'))
+            .maxFontScale(Tokens.typeMaxScale('label'))
+            .fontColor(Colors.secondary)
+            .width('100%')
+        }
       }
       .width('100%')
       .padding(Tokens.spaceM)
@@ -787,6 +814,18 @@ export struct PostPairingNetworkSheet {
               .fontColor(Colors.secondary)
               .textAlign(TextAlign.Center)
               .width('100%')
+
+            if (this.qrTarget === 'app' && this.pairCode.via.length > 0) {
+              Row() {
+                PersonaStatusPill({
+                  tone: 'working',
+                  label: tr('mesh_via_qr_included').replace('{count}', String(this.pairCode.via.length))
+                })
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+              .id('net.pair.qr.via_badge')
+            }
 
             if (isLoopbackHubUrl(this.primaryHubUrl())) {
               Text(tr('net_pair_qr_loopback_warn'))

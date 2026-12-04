@@ -417,6 +417,7 @@ export class HubProfile {
   name: string = '';
   baseUrl: string = '';
   addresses: string[] = [];
+  viaAddresses: string[] = [];
   hubId: string = '';
   pin: string = '';
   manager: string = '';
