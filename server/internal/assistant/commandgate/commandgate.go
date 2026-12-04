@@ -1,0 +1,207 @@
+// Package commandgate keeps the file-only assistant.command_gate policy (#22620) current: it reads it from the
+// manager's config file, keeps the last valid policy when the file is broken, and tells the nodes to drop their cached
+// gate when the policy changes, polling the file every few seconds and on SIGHUP (on Unix). The assistant's root
+// package implements its Host (docs/server/architecture.md "The assistant root package").
+//
+//persona:layer application
+package commandgate
+
+import (
+	"context"
+	"os"
+	"os/signal"
+	"sync"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+const defaultReloadInterval = 5 * time.Second
+
+// Host is what the component needs from the rest of the assistant.
+type Host interface {
+	// ConfigFile is the manager's config file ("": none, and no policy).
+	ConfigFile() string
+	// ReadPolicy reads the policy from file: the zero policy when the file has none.
+	ReadPolicy(file string) (proto.CommandGatePolicy, error)
+	// InvalidateLark tells the connected nodes to drop their cached Lark gate.
+	InvalidateLark(ctx context.Context) error
+	Logf(format string, args ...any)
+}
+
+// Component holds the policy cache and runs the reload loop.
+type Component struct {
+	host  Host
+	cache policyCache
+	wake  chan struct{}
+
+	mu       sync.Mutex
+	interval time.Duration // 0: defaultReloadInterval
+}
+
+// New is the component for host, with the policy read once if there is a config file.
+func New(host Host) *Component {
+	c := &Component{host: host, wake: make(chan struct{}, 1)}
+	if file := host.ConfigFile(); file != "" {
+		c.cache.read(file, false, host.ReadPolicy, host.Logf)
+	}
+	return c
+}
+
+// UseInterval makes d the reload loop's poll interval (tests); it applies to a loop started after.
+func (c *Component) UseInterval(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.interval = d
+}
+
+func (c *Component) reloadInterval() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.interval > 0 {
+		return c.interval
+	}
+	return defaultReloadInterval
+}
+
+// Policy is the current policy. A change it notices wakes the reload loop, which tells the nodes. A nil component (a
+// Service built without New, with no config file) has the zero policy, as the cache's zero value had.
+func (c *Component) Policy() proto.CommandGatePolicy {
+	if c == nil {
+		return proto.CommandGatePolicy{}
+	}
+	policy, dirty := c.cache.read(c.host.ConfigFile(), false, c.host.ReadPolicy, c.host.Logf)
+	if dirty {
+		select {
+		case c.wake <- struct{}{}:
+		default:
+		}
+	}
+	return policy
+}
+
+// Sync reads the policy again (force: even when the file looks unchanged, as on SIGHUP) and, when it changed since the
+// nodes were last told, tells them; it reports whether it did.
+func (c *Component) Sync(ctx context.Context, force bool) bool {
+	c.cache.read(c.host.ConfigFile(), force, c.host.ReadPolicy, c.host.Logf)
+	if !c.cache.takePendingBroadcast() {
+		return false
+	}
+	if err := c.host.InvalidateLark(ctx); err != nil {
+		c.host.Logf("assistant: invalidate command gate policy: %v", err)
+	}
+	return true
+}
+
+// Run watches the config file with a lightweight stat poll and SIGHUP (on Unix) until ctx ends. Whenever
+// assistant.command_gate changes, it tells the connected nodes so toggling a policy flag takes effect without restarting
+// the manager.
+func (c *Component) Run(ctx context.Context) {
+	file := c.host.ConfigFile()
+	if file == "" {
+		return
+	}
+	c.cache.read(file, false, c.host.ReadPolicy, c.host.Logf)
+	ticker := time.NewTicker(c.reloadInterval())
+	defer ticker.Stop()
+
+	sigs := make(chan os.Signal, 1)
+	notifyReloadSignals(sigs)
+	defer signal.Stop(sigs)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			c.Sync(ctx, false)
+		case <-sigs:
+			c.Sync(ctx, true)
+		case <-c.wake:
+			c.Sync(ctx, false)
+		}
+	}
+}
+
+// policyCache caches the policy read from the config file using os.Stat (mtime, size, and inode identity). On read or
+// parse failure it fails closed by preserving the last valid policy (or the all-false zero policy before any valid
+// read).
+type policyCache struct {
+	mu             sync.Mutex
+	loaded         bool
+	missing        bool
+	info           os.FileInfo
+	modTime        time.Time
+	size           int64
+	policy         proto.CommandGatePolicy
+	errSeen        bool
+	errInfo        os.FileInfo
+	errModTime     time.Time
+	errSize        int64
+	broadcasted    proto.CommandGatePolicy
+	broadcastedSet bool
+}
+
+func (c *policyCache) read(file string, force bool, readPolicy func(string) (proto.CommandGatePolicy, error), logf func(string, ...any)) (proto.CommandGatePolicy, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if file == "" {
+		return proto.CommandGatePolicy{}, false
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		if os.IsNotExist(err) {
+			c.loaded, c.missing, c.info, c.modTime, c.size = true, true, nil, time.Time{}, 0
+			c.errSeen, c.errInfo = false, nil
+			c.policy = proto.CommandGatePolicy{}
+			if !c.broadcastedSet {
+				c.broadcasted, c.broadcastedSet = c.policy, true
+			}
+			return c.policy, c.policy != c.broadcasted
+		}
+		if !c.errSeen {
+			c.errSeen = true
+			if logf != nil {
+				logf("assistant: %s: command_gate stat failed (%v); keeping previous policy", file, err)
+			}
+		}
+		return c.policy, false
+	}
+	if !force && c.loaded && !c.missing && c.info != nil &&
+		os.SameFile(c.info, info) && c.modTime.Equal(info.ModTime()) && c.size == info.Size() {
+		return c.policy, c.broadcastedSet && c.policy != c.broadcasted
+	}
+	if !force && c.errSeen && c.errInfo != nil &&
+		os.SameFile(c.errInfo, info) && c.errModTime.Equal(info.ModTime()) && c.errSize == info.Size() {
+		return c.policy, false
+	}
+	policy, err := readPolicy(file)
+	if err != nil {
+		c.errSeen, c.errInfo, c.errModTime, c.errSize = true, info, info.ModTime(), info.Size()
+		if logf != nil {
+			logf("assistant: %s: command_gate reload failed (%v); keeping previous policy", file, err)
+		}
+		return c.policy, false
+	}
+	c.loaded, c.missing, c.info, c.modTime, c.size = true, false, info, info.ModTime(), info.Size()
+	c.errSeen, c.errInfo = false, nil
+	c.policy = policy
+	if !c.broadcastedSet {
+		c.broadcasted, c.broadcastedSet = policy, true
+	}
+	return c.policy, c.policy != c.broadcasted
+}
+
+func (c *policyCache) takePendingBroadcast() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.broadcastedSet {
+		c.broadcasted, c.broadcastedSet = c.policy, true
+		return false
+	}
+	if c.policy == c.broadcasted {
+		return false
+	}
+	c.broadcasted = c.policy
+	return true
+}

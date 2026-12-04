@@ -1,6 +1,6 @@
 //go:build !windows
 
-package assistant
+package commandgate
 
 import (
 	"os"
@@ -8,6 +8,6 @@ import (
 	"syscall"
 )
 
-func notifyCommandGateReloadSignals(ch chan<- os.Signal) {
+func notifyReloadSignals(ch chan<- os.Signal) {
 	signal.Notify(ch, syscall.SIGHUP)
 }

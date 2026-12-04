@@ -7,9 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"golang.org/x/sync/errgroup"
 )
@@ -52,3 +54,19 @@ func isUnknownAssistantGateMethod(err error) bool {
 	}
 	return unknownText(err.Error())
 }
+
+// commandGateHost is the command gate component's Host (assistant/commandgate): the policy lives in manager.json
+// (readCommandGatePolicy, ownconfig.go), and a change reaches the nodes as invalidateAssistantLark above.
+type commandGateHost struct{ s *Service }
+
+var _ commandgate.Host = commandGateHost{}
+
+func (h commandGateHost) ConfigFile() string { return h.s.repositoryConfig }
+func (h commandGateHost) ReadPolicy(file string) (proto.CommandGatePolicy, error) {
+	return readCommandGatePolicy(file)
+}
+func (h commandGateHost) InvalidateLark(ctx context.Context) error {
+	_, err := h.s.invalidateAssistantLark(ctx)
+	return err
+}
+func (h commandGateHost) Logf(format string, args ...any) { h.s.logf(format, args...) }

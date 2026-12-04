@@ -532,7 +532,7 @@ func (s *Service) isOwnTool(ctx context.Context, name string) bool {
 // full configuration; another machine gets otherMachineLark, which withholds credential-bearing configuration and
 // keeps only credential-free relay metadata.
 func (s *Service) assistantLark(ctx context.Context, machine string) (proto.AssistantLark, error) {
-	policy := s.commandGatePolicy()
+	policy := s.commandGate.Policy()
 	if s.ext == nil {
 		return proto.AssistantLark{Policy: policy}, nil
 	}
