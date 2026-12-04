@@ -6,6 +6,14 @@ import { clientLocale } from '../core/ClientLocale';
 import { scopeKey } from '../core/Domain';
 import type { HubAccess } from '../core/HubAccess';
 import {
+  assistantWatchPausePath,
+  assistantWatchResumePath,
+  assistantWatchesPath,
+  parseAssistantWatchMutationResponse,
+  parseAssistantWatchesListResponse
+} from '../core/AssistantWatches';
+import type { HarmonyAssistantWatch } from '../core/AssistantWatches';
+import {
   XiaoYiInteraction,
   XiaoYiMachine,
   XiaoYiMuteRules,
@@ -13,18 +21,22 @@ import {
   XiaoYiSession,
   XiaoYiStatusSummary,
   XiaoYiTranscriptEntry,
+  XiaoYiWatchRule,
+  XiaoYiWatchesSummary,
   buildApprovalPayload,
   buildPushItem,
   enqueueOutboxItem,
   extractLatestAssistantAnswer,
   extractPublishedModules,
   formatStatusSummary,
+  formatWatchesSummary,
   isRecordingModuleAllowed,
   parseStoredHubModules,
   pruneOutboxItems,
   selectLiveSession,
   selectMachine,
   selectPendingApprovals,
+  selectWatchRule,
   serializeStoredHubModules,
   takeOutboxBatch
 } from '../core/XiaoYiActions';
@@ -141,6 +153,24 @@ export interface HeadlessDiagnosticReport {
   onlineMachines: number;
   totalMachines: number;
   errorCode: string;
+}
+
+export interface HeadlessWatchesResult {
+  watches: XiaoYiWatchRule[];
+  summary: XiaoYiWatchesSummary;
+  profileId: string;
+  managerId: string;
+  deepLinkUri: string;
+}
+
+export interface HeadlessWatchToggleResult {
+  watchId: string;
+  title: string;
+  status: 'watching' | 'paused';
+  action: 'pause' | 'resume';
+  profileId: string;
+  managerId: string;
+  deepLinkUri: string;
 }
 
 type SshRouteMode = 'none' | 'fallback' | 'required';
@@ -1223,6 +1253,105 @@ export class HeadlessHubService {
       const mapped = mapHttpError(error as Error, report.hubHost);
       report.errorCode = mapped.code;
       return report;
+    }
+  }
+
+  /** Query autonomous "Watching for you" monitors cleanly from the Hub. */
+  async queryWatches(
+    statusFilter: string = '',
+    requestedProfileId: string = '',
+    managerOverride?: string
+  ): Promise<HeadlessWatchesResult> {
+    const conn = await this.openConnection(requestedProfileId, managerOverride);
+    try {
+      const cleanFilter = statusFilter.trim().toLowerCase();
+      const path = cleanFilter ? assistantWatchesPath({ status: cleanFilter }) : assistantWatchesPath();
+      const raw = await this.requestJson(conn, path);
+      const snapshot = parseAssistantWatchesListResponse(raw);
+      const rules: XiaoYiWatchRule[] = snapshot.watches.map((w: HarmonyAssistantWatch): XiaoYiWatchRule => {
+        return {
+          id: w.id,
+          title: w.title || w.id,
+          status: w.status || 'active',
+          triggerCount: w.trigger_count,
+          sourceLabel: w.source_label || w.source
+        };
+      });
+      const summary = formatWatchesSummary(rules, this.effectiveLocale());
+      const route = createXiaoYiRoute('watches');
+      route.profile = conn.profile.id;
+      route.manager = conn.profile.manager;
+      return {
+        watches: rules,
+        summary: summary,
+        profileId: conn.profile.id,
+        managerId: conn.profile.manager,
+        deepLinkUri: buildXiaoYiRouteUri(route)
+      };
+    } finally {
+      conn.transport.close();
+    }
+  }
+
+  /** Pause or resume an explicit non-destructive watch rule with fail-closed lock-screen gating. */
+  async toggleWatch(
+    watchIdOrName: string,
+    action: string = 'toggle',
+    overrideLocked?: boolean,
+    requestedProfileId: string = '',
+    managerOverride?: string
+  ): Promise<HeadlessWatchToggleResult> {
+    const locked = overrideLocked !== undefined ? overrideLocked : await this.isDeviceLocked();
+    if (locked) {
+      throw new HeadlessHubFailure('xiaoyi_unlock_required');
+    }
+    const cleanTarget = (watchIdOrName || '').trim();
+    const cleanAction = (action || 'toggle').trim().toLowerCase();
+    if (cleanAction !== 'pause' && cleanAction !== 'resume' && cleanAction !== 'toggle') {
+      throw new HeadlessHubFailure('xy2_watch_invalid_action', '', cleanAction);
+    }
+    if (!cleanTarget) {
+      throw new HeadlessHubFailure('xy2_watch_not_found');
+    }
+    const conn = await this.openConnection(requestedProfileId, managerOverride);
+    try {
+      const rawList = await this.requestJson(conn, assistantWatchesPath());
+      const snapshot = parseAssistantWatchesListResponse(rawList);
+      const rules: XiaoYiWatchRule[] = snapshot.watches.map((w: HarmonyAssistantWatch): XiaoYiWatchRule => {
+        return {
+          id: w.id,
+          title: w.title || w.id,
+          status: w.status || 'active',
+          triggerCount: w.trigger_count,
+          sourceLabel: w.source_label || w.source
+        };
+      });
+      const picked = selectWatchRule(rules, cleanTarget, cleanAction);
+      if (!picked.ok || !picked.watch || !picked.targetAction) {
+        throw new HeadlessHubFailure(picked.errorCode || 'xy2_watch_not_found', conn.host, picked.target);
+      }
+      const opId = util.generateRandomUUID().toLowerCase();
+      const endpoint = picked.targetAction === 'pause'
+        ? assistantWatchPausePath(picked.watch.id)
+        : assistantWatchResumePath(picked.watch.id);
+      const mutatedRaw = await this.requestJson(conn, endpoint, 'POST', {}, opId);
+      const mutated = parseAssistantWatchMutationResponse(mutatedRaw);
+      const nextRawStatus = mutated ? mutated.status : (picked.targetAction === 'pause' ? 'paused' : 'active');
+      const nextStatus: 'watching' | 'paused' = nextRawStatus === 'paused' ? 'paused' : 'watching';
+      const route = createXiaoYiRoute('watches');
+      route.profile = conn.profile.id;
+      route.manager = conn.profile.manager;
+      return {
+        watchId: picked.watch.id,
+        title: (mutated && mutated.title) ? mutated.title : picked.watch.title,
+        status: nextStatus,
+        action: picked.targetAction,
+        profileId: conn.profile.id,
+        managerId: conn.profile.manager,
+        deepLinkUri: buildXiaoYiRouteUri(route)
+      };
+    } finally {
+      conn.transport.close();
     }
   }
 }

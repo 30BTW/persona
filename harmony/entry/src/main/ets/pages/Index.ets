@@ -3058,6 +3058,17 @@ struct Index {
       }
       return;
     }
+    if (dest === 'watches') {
+      if (!this.wide() || !this.model.profile.id) {
+        this.phoneSettingsQuery = '';
+        this.phoneSettingsTrail = pushPhoneSetting([], 'assistant_watches');
+        if (this.model.profile.id && !this.wide()) this.spacesShown = true;
+        this.phoneSettingsShown = true;
+      } else {
+        this.openSettings('assistant_watches');
+      }
+      return;
+    }
     if (dest === 'share') {
       const sharedText = formatSharedDraftText(Wire.text(parsed, 'title'), Wire.text(parsed, 'text'), Wire.text(parsed, 'url'));
       this.openSpace('persona');

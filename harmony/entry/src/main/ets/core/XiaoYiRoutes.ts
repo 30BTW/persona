@@ -12,6 +12,7 @@ export type XiaoYiDestination =
   | 'dictate'
   | 'search'
   | 'settings_xiaoyi'
+  | 'watches'
   | 'share';
 
 export interface XiaoYiRoute {
@@ -44,6 +45,7 @@ const ALLOWED_DESTINATIONS: readonly XiaoYiDestination[] = [
   'dictate',
   'search',
   'settings_xiaoyi',
+  'watches',
   'share'
 ];
 
@@ -60,6 +62,7 @@ function normalizeDestination(raw: string): XiaoYiDestination | undefined {
   if (lowered === 'todo') return 'todos';
   if (lowered === 'recordings' || lowered === 'meeting') return 'recording';
   if (lowered === 'xiaoyi' || lowered === 'phone_xiaoyi') return 'settings_xiaoyi';
+  if (lowered === 'assistant_watches' || lowered === 'watch') return 'watches';
   for (let i = 0; i < ALLOWED_DESTINATIONS.length; i++) {
     if (ALLOWED_DESTINATIONS[i] === lowered) return ALLOWED_DESTINATIONS[i];
   }

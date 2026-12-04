@@ -641,7 +641,10 @@ test('4. 4-Morph typography scaling (0.85x..3.2x), wrapping rows, WCAG AA Light/
     'components/TokenCalendarCard.ets',
     'components/PostPairingNetworkSheet.ets',
     'components/FoldInspectorPanel.ets',
-    'components/OfflineQueueBanner.ets'
+    'components/OfflineQueueBanner.ets',
+    'pages/AgentCardPage.ets',
+    'pages/LiveViewLockScreenPage.ets',
+    'pages/LiveFormCardPage.ets'
   ]) {
     assert.match(readEts(rel), /Flex\(\{\s*wrap:\s*FlexWrap\.Wrap/, `${rel} must use wrapping Flex for scaled action rows`);
   }
@@ -719,7 +722,10 @@ test('4. 4-Morph typography scaling (0.85x..3.2x), wrapping rows, WCAG AA Light/
 
   const guardedImportFiles = [
     ...walkFiles(resolve(etsRoot, 'core'), ['.ts']),
-    ...WAVE_26_29_FILES.map((rel) => resolve(etsRoot, rel))
+    ...WAVE_26_29_FILES.map((rel) => resolve(etsRoot, rel)),
+    resolve(etsRoot, 'pages/AgentCardPage.ets'),
+    resolve(etsRoot, 'pages/LiveViewLockScreenPage.ets'),
+    resolve(etsRoot, 'pages/LiveFormCardPage.ets')
   ];
   const typeImportViolations = [];
   for (const full of guardedImportFiles) {

@@ -146,7 +146,12 @@ test('normalized surfaces and PhoneStyle contain zero hardcoded hex color litera
     'platform/NativeReadAloud.ets',
     'platform/NativeHarmonyShare.ets',
     'platform/NativeVisionTools.ets',
-    'platform/NativeHandPreference.ets'
+    'platform/NativeHandPreference.ets',
+    'pages/AgentCardPage.ets',
+    'pages/LiveViewLockScreenPage.ets',
+    'pages/LiveFormCardPage.ets',
+    'liveview/PersonaLiveViewLockScreenAbility.ets',
+    'formability/PersonaLiveFormExtensionAbility.ets'
   ];
 
   for (const file of guardedFiles) {

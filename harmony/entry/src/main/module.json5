@@ -135,6 +135,20 @@
         "exported": false
       },
       {
+        "name": "PersonaLiveViewLockScreenAbility",
+        "srcEntry": "./ets/liveview/PersonaLiveViewLockScreenAbility.ets",
+        "type": "liveViewLockScreen",
+        "description": "$string:xy2_lockscreen_ability_desc",
+        "exported": false
+      },
+      {
+        "name": "PersonaLiveFormExtensionAbility",
+        "srcEntry": "./ets/formability/PersonaLiveFormExtensionAbility.ets",
+        "type": "liveForm",
+        "description": "$string:xy2_liveform_ability_desc",
+        "exported": false
+      },
+      {
         "name": "PersonaRemoteNotificationAbility",
         "srcEntry": "./ets/push/PersonaRemoteNotificationAbility.ets",
         "type": "remoteNotification",

@@ -14,7 +14,7 @@ const MAIN_DIR = resolve(new URL('../entry/src/main', import.meta.url).pathname)
 
 test('all catalog intents match API 26 InsightIntent naming, versioning, and file-export contracts', () => {
   const seenNames = new Set();
-  assert.equal(XIAOYI_INTENT_CATALOG.length, 10);
+  assert.equal(XIAOYI_INTENT_CATALOG.length, 12);
 
   for (const desc of XIAOYI_INTENT_CATALOG) {
     assert.match(desc.intentName, INTENT_NAME_PATTERN, desc.intentName);
@@ -111,4 +111,25 @@ test('buildSafeSuggestionSeeds stays privacy-safe and bounded, and handles grace
   assert.equal(isGracefulSuggestionError(1000101101), true);
   assert.equal(isGracefulSuggestionError(1000101201), true);
   assert.equal(isGracefulSuggestionError(401), false);
+});
+
+test('QueryPersonaWatches and TogglePersonaWatch intents conform to background/unlock contracts', () => {
+  const byName = new Map(XIAOYI_INTENT_CATALOG.map((d) => [d.intentName, d]));
+  const queryDesc = byName.get('QueryPersonaWatches');
+  assert.ok(queryDesc);
+  assert.equal(queryDesc.domain, 'ProductivityDomain');
+  assert.deepEqual(queryDesc.executeModes, ['background']);
+  assert.equal(queryDesc.requiresUnlock, false);
+
+  const toggleDesc = byName.get('TogglePersonaWatch');
+  assert.ok(toggleDesc);
+  assert.equal(toggleDesc.domain, 'ProductivityDomain');
+  assert.deepEqual(toggleDesc.executeModes, ['background']);
+  assert.equal(toggleDesc.requiresUnlock, true);
+
+  const toggleSrc = readFileSync(resolve(MAIN_DIR, 'ets/xiaoyi/intents/TogglePersonaWatchIntent.ets'), 'utf8');
+  assert.ok(toggleSrc.includes('hub.toggleWatch('));
+  const hubSrc = readFileSync(resolve(MAIN_DIR, 'ets/xiaoyi/HeadlessHubService.ets'), 'utf8');
+  assert.ok(hubSrc.includes('async toggleWatch('));
+  assert.ok(hubSrc.includes('async queryWatches('));
 });

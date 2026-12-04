@@ -109,6 +109,31 @@ export interface XiaoYiErrorDescriptor {
   target: string;
 }
 
+export interface XiaoYiWatchRule {
+  id: string;
+  title: string;
+  status: string;
+  triggerCount: number;
+  sourceLabel: string;
+}
+
+export interface XiaoYiWatchSelection {
+  ok: boolean;
+  watch?: XiaoYiWatchRule;
+  targetAction?: 'pause' | 'resume';
+  errorCode: string;
+  target: string;
+}
+
+export interface XiaoYiWatchesSummary {
+  totalCount: number;
+  activeCount: number;
+  pausedCount: number;
+  matchTotal: number;
+  headline: string;
+  spokenText: string;
+}
+
 export const XIAOYI_OUTBOX_MAX_ITEMS: number = 200;
 export const XIAOYI_OUTBOX_TTL_MS: number = 7 * 24 * 3600 * 1000;
 export const XIAOYI_OUTBOX_BATCH_SIZE: number = 20;
@@ -666,7 +691,10 @@ export function formatXiaoYiError(code: string, host: string = '', target: strin
     'xiaoyi_water_not_enabled',
     'xiaoyi_recording_module_off',
     'xiaoyi_timeout',
-    'xiaoyi_rate_limited'
+    'xiaoyi_rate_limited',
+    'xy2_watch_not_found',
+    'xy2_watch_not_toggleable',
+    'xy2_watch_invalid_action'
   ];
   for (let i = 0; i < known.length; i++) {
     if (known[i] === normalized) {
@@ -680,4 +708,103 @@ export function formatXiaoYiError(code: string, host: string = '', target: strin
     return { key: 'xiaoyi_timeout', host: host, target: target };
   }
   return { key: 'xiaoyi_failed', host: host, target: target };
+}
+
+/** Select an explicit non-destructive watch rule by ID or title with fail-closed validation. */
+export function selectWatchRule(
+  watches: readonly XiaoYiWatchRule[],
+  query: string,
+  requestedAction: string = 'toggle'
+): XiaoYiWatchSelection {
+  const cleanQuery = (query || '').trim();
+  const cleanAction = (requestedAction || 'toggle').trim().toLowerCase();
+  if (cleanAction !== 'pause' && cleanAction !== 'resume' && cleanAction !== 'toggle') {
+    return { ok: false, errorCode: 'xy2_watch_invalid_action', target: cleanQuery };
+  }
+  if (!cleanQuery) {
+    return { ok: false, errorCode: 'xy2_watch_not_found', target: '' };
+  }
+  const lowered = cleanQuery.toLowerCase();
+  let matched = watches.find((w: XiaoYiWatchRule): boolean => w.id === cleanQuery);
+  if (!matched) matched = watches.find((w: XiaoYiWatchRule): boolean => w.title.toLowerCase() === lowered);
+  if (!matched) {
+    const partial = watches.filter((w: XiaoYiWatchRule): boolean =>
+      w.title.toLowerCase().includes(lowered) || w.id.toLowerCase().includes(lowered)
+    );
+    if (partial.length === 1) matched = partial[0];
+  }
+  if (!matched) {
+    return { ok: false, errorCode: 'xy2_watch_not_found', target: cleanQuery };
+  }
+  const st = (matched.status || 'active').trim().toLowerCase();
+  if (st === 'completed') {
+    return { ok: false, errorCode: 'xy2_watch_not_toggleable', target: matched.title || matched.id };
+  }
+  const targetAction: 'pause' | 'resume' = cleanAction === 'pause'
+    ? 'pause'
+    : cleanAction === 'resume'
+      ? 'resume'
+      : st === 'paused'
+        ? 'resume'
+        : 'pause';
+  return {
+    ok: true,
+    watch: matched,
+    targetAction: targetAction,
+    errorCode: '',
+    target: matched.title || matched.id
+  };
+}
+
+/** Build a localized, privacy-safe summary of autonomous "Watching for you" rules. */
+export function formatWatchesSummary(
+  watches: readonly XiaoYiWatchRule[],
+  locale: string = 'en'
+): XiaoYiWatchesSummary {
+  const lang = normalizeLocale(locale);
+  let activeCount = 0;
+  let pausedCount = 0;
+  let matchTotal = 0;
+  for (let i = 0; i < watches.length; i++) {
+    const w = watches[i];
+    const st = (w.status || 'active').toLowerCase();
+    if (st === 'paused') pausedCount++;
+    else if (st !== 'completed') activeCount++;
+    if (w.triggerCount > 0) matchTotal += w.triggerCount;
+  }
+  const names = watches
+    .filter((w: XiaoYiWatchRule): boolean => (w.status || 'active').toLowerCase() !== 'completed')
+    .slice(0, 3)
+    .map((w: XiaoYiWatchRule): string => truncateClip(w.title || w.id, 48))
+    .filter((name: string): boolean => name.length > 0);
+
+  let headline: string;
+  if (lang === 'zh-Hans') {
+    if (watches.length === 0) {
+      headline = '当前没有设置监控规则。';
+    } else {
+      headline = `${activeCount} 条监控进行中，${pausedCount} 条已暂停。`;
+    }
+  } else if (lang === 'ja') {
+    if (watches.length === 0) {
+      headline = '現在設定されているウォッチはありません。';
+    } else {
+      headline = `監視中 ${activeCount} 件、一時停止 ${pausedCount} 件。`;
+    }
+  } else {
+    if (watches.length === 0) {
+      headline = 'No watch rules configured right now.';
+    } else {
+      headline = `${activeCount} watching, ${pausedCount} paused.`;
+    }
+  }
+  const spokenText = names.length > 0 ? headline + ' ' + names.join(', ') + '.' : headline;
+  return {
+    totalCount: watches.length,
+    activeCount: activeCount,
+    pausedCount: pausedCount,
+    matchTotal: matchTotal,
+    headline: headline,
+    spokenText: spokenText
+  };
 }
