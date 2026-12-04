@@ -158,6 +158,9 @@ func (s *Service) logicalFullItem(ctx context.Context, c *db.LogicalConversation
 	if !ok {
 		return nil, logicalRefusal(ctx, "unavailable")
 	}
+	if seg.State == "retired" && seg.FrozenEnd != nil {
+		ctx = withFrozenSegmentRead(ctx, seg.SourceHistory, *seg.FrozenEnd)
+	}
 	check := func() error {
 		var tail historyPage
 		if err := s.physicalHistoryCall(ctx, seg.MachineID, DeviceSessionItems, map[string]any{"session_id": seg.SessionID, "limit": 1, "lazy_images": true, "strict_read": p.Strict}, &tail); err != nil {

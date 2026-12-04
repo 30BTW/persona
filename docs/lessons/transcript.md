@@ -449,3 +449,12 @@ step's creation time for completion. Cron iterations and heartbeat messages leav
 - Logical conversations read folded steps from the runtime when durable history is stale. Return `history`, `from_seq`,
   and `to_seq` on fold range reads, including reads served from a cached tail. When there is another page, keep all items
   from the same source record together and report the covered sequence so the next page can resume without skipping steps.
+
+## Archived Antigravity replies can outlive the compact export (#23011)
+
+A conversation can leave the recent-session list before Antigravity writes its full transcript.
+Its durable history then has no listed revision to compare and no periodic sweep. On a read from a
+reachable machine, an empty page before sequence one identifies the source generation. If it changed,
+serve the requested item or page from the runtime and refill durable history from sequence zero.
+Check the generation on each source page before recording coverage. Frozen segments keep their
+pinned history. Text that quotes a truncation marker is valid message content.
