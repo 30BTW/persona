@@ -1208,7 +1208,7 @@ cases in `spec/fixtures/inbox/bar.json`, `bar_landing.json` and `bar_search.json
 ## History tab (2026-12-05, #22964)
 
 The Notifications page (web `/notifications`, the iPhone sidebar's Notifications row) is a tab of the Inbox now: **Inbox | History**
-(zh-Hans 收件箱 | 记录, ja 受信トレイ | 履歴), a segmented switch where the Inbox's title was (web: the header, as the Scope menu's
+(in the app's language), a segmented switch where the Inbox's title was (web: the header, as the Scope menu's
 neighbour; iPhone: the title spot). History is what Persona told you, newest first: `notify_user` alerts, scheduled-task results
 (`GET /api/v1/assistant/notifications`, the hub's own handled / unhandled state, #22089), pushes push grading held back today (iPhone),
 and, on the web, the cards and to-do decisions you already answered. It serves everyone using the Inbox; the sidebar keeps only places
@@ -1222,7 +1222,7 @@ where something needs you.
 - **Filters**: Unhandled · Handled · All, All first (the web adds the kind chips). A held push cannot be marked handled, so it is in All
   only. Marking a record handled or reopening it stays.
 - **Ways in**: the switch; web `/inbox?view=history` (`&focus=<id>` lands on a record), `/notifications` and `/notifications/<id>`, the
-  Overview's and Scheduled Tasks' "Notification history" links, and ⌘K "Notifications" / 「通知」 (**Inbox › History**); iPhone a link
+  Overview's and Scheduled Tasks' "Notification history" links, and ⌘K "Notifications", in the app's language (**Inbox › History**); iPhone a link
   to any of those addresses (`HubPage.inboxHistory`, not yet in `spec/fixtures/deep-links`: Android follows in its own issue). A push
   still opens its conversation, as before. Entering the Inbox again shows its list.
 - **Not chosen**: History as a seventh choice of the section bar (it filters the Inbox's items and already runs past a phone's width;
