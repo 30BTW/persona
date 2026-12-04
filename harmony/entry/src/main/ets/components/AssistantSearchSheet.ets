@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { IconActions } from '../design/IconActions';
@@ -34,6 +35,7 @@ import {
 import type { SearchTextPart } from '../core/PhoneSearchExcerpt';
 import { phoneSearchExcerpt, searchHitRanges } from '../core/PhoneSearchExcerpt';
 import type { ArchiveSearchHit } from '../core/OfflineArchiveSearch';
+import type { LocalRagAnswer, LocalRagCitation, LocalRagEngineKind, VisualSearchHit } from '../core/LocalRagEngine';
 import { herdrTabName } from '../core/SessionNaming';
 import { ClientModel } from '../models/ClientModel';
 import { sidebarConversationTitle } from '../models/AssistantRecentChats';
@@ -61,6 +63,10 @@ export struct AssistantSearchSheet {
   @Local private searchingRemote: boolean = false;
   @Local private remoteFailed: boolean = false;
   @Local private localArchiveHits: ArchiveSearchHit[] = [];
+  @Local private ragAnswer: LocalRagAnswer | undefined = undefined;
+  @Local private ragLoading: boolean = false;
+  @Local private visualHits: VisualSearchHit[] = [];
+  @Local private searchingVisual: boolean = false;
   @Local private pressedRowKey: string = '';
 
   private debouncer: AssistantSearchDebouncer = new AssistantSearchDebouncer();
@@ -69,12 +75,15 @@ export struct AssistantSearchSheet {
   private mounted: boolean = false;
   private scheduleSeq: number = 0;
   private localSearchSeq: number = 0;
+  private ragSeq: number = 0;
+  private visualSeq: number = 0;
 
   aboutToAppear(): void {
     this.mounted = true;
     this.scope = this.initialScope;
     this.query = this.initialQuery;
     this.scheduleLocalArchiveSearch();
+    this.scheduleVisualSearch();
     this.scheduleRemoteSearch();
   }
 
@@ -82,6 +91,8 @@ export struct AssistantSearchSheet {
     this.mounted = false;
     this.scheduleSeq++;
     this.localSearchSeq++;
+    this.ragSeq++;
+    this.visualSeq++;
     this.debouncer.cancel();
     if (this.runtimeSearchTimer >= 0) {
       clearTimeout(this.runtimeSearchTimer);
@@ -101,7 +112,14 @@ export struct AssistantSearchSheet {
     this.searchingRemote = false;
     this.remoteFailed = false;
     this.localArchiveHits = [];
+    this.ragAnswer = undefined;
+    this.ragLoading = false;
+    this.visualHits = [];
+    this.searchingVisual = false;
+    this.ragSeq++;
+    this.visualSeq++;
     this.scheduleLocalArchiveSearch();
+    this.scheduleVisualSearch();
     this.scheduleRemoteSearch();
   }
 
@@ -111,7 +129,7 @@ export struct AssistantSearchSheet {
     const modelScope = owner.scope();
     const seq = ++this.localSearchSeq;
     const q = this.query.trim();
-    if (!q || typeof owner.searchLocalArchive !== 'function') {
+    if (!q || this.scope === 'visual' || typeof owner.searchLocalArchive !== 'function') {
       this.localArchiveHits = [];
       return;
     }
@@ -127,6 +145,66 @@ export struct AssistantSearchSheet {
     });
   }
 
+  private scheduleVisualSearch(): void {
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const modelScope = owner.scope();
+    const seq = ++this.visualSeq;
+    const q = this.query.trim();
+    if (this.scope !== 'visual' || !q || typeof owner.searchVisualArchive !== 'function') {
+      this.visualHits = [];
+      this.searchingVisual = false;
+      return;
+    }
+    this.searchingVisual = true;
+    owner.searchVisualArchive(q, 30).then((hits: VisualSearchHit[]) => {
+      if (!this.mounted || seq !== this.visualSeq || owner !== this.model || !owner.owns(generation, modelScope) || this.scope !== 'visual') {
+        return;
+      }
+      this.searchingVisual = false;
+      this.visualHits = hits;
+    }).catch(() => {
+      if (!this.mounted || seq !== this.visualSeq) return;
+      this.searchingVisual = false;
+      this.visualHits = [];
+    });
+  }
+
+  private askArchive(): void {
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const modelScope = owner.scope();
+    const seq = ++this.ragSeq;
+    const q = this.query.trim();
+    const targetScope = this.scope;
+    if (!q || targetScope === 'visual' || typeof owner.askLocalArchive !== 'function') {
+      this.ragAnswer = undefined;
+      this.ragLoading = false;
+      return;
+    }
+    Haptics.tap();
+    this.ragLoading = true;
+    this.ragAnswer = undefined;
+    owner.askLocalArchive(q, targetScope === 'agents' ? 'agents' : 'chats').then((answer: LocalRagAnswer) => {
+      if (
+        !this.mounted ||
+        seq !== this.ragSeq ||
+        owner !== this.model ||
+        !owner.owns(generation, modelScope) ||
+        this.scope !== targetScope ||
+        this.query.trim() !== q
+      ) {
+        return;
+      }
+      this.ragLoading = false;
+      this.ragAnswer = answer;
+    }).catch(() => {
+      if (!this.mounted || seq !== this.ragSeq) return;
+      this.ragLoading = false;
+      this.ragAnswer = undefined;
+    });
+  }
+
   private scheduleRemoteSearch(): void {
     const owner = this.model;
     const generation = owner.connectionGeneration();
@@ -139,7 +217,7 @@ export struct AssistantSearchSheet {
       clearTimeout(this.runtimeSearchTimer);
       this.runtimeSearchTimer = -1;
     }
-    if (!q || !owner.connected) {
+    if (!q || !owner.connected || this.scope === 'visual') {
       this.debouncer.cancel();
       this.remoteAnswer = undefined;
       this.remoteAgentsAnswer = undefined;
@@ -373,7 +451,14 @@ export struct AssistantSearchSheet {
     Haptics.selection();
     this.scope = next;
     this.localArchiveHits = [];
+    this.visualHits = [];
+    this.ragAnswer = undefined;
+    this.ragLoading = false;
+    this.searchingVisual = false;
+    this.ragSeq++;
+    this.visualSeq++;
     this.scheduleLocalArchiveSearch();
+    this.scheduleVisualSearch();
     this.scheduleRemoteSearch();
   }
 
@@ -404,12 +489,243 @@ export struct AssistantSearchSheet {
     return phoneSearchExcerpt(hit.snippet, hit.ranges, this.env.fontScale);
   }
 
+  private clearSearchQuery(): void {
+    this.query = '';
+    this.ragAnswer = undefined;
+    this.ragLoading = false;
+    this.ragSeq++;
+    this.visualSeq++;
+    this.scheduleLocalArchiveSearch();
+    this.scheduleVisualSearch();
+    this.scheduleRemoteSearch();
+  }
+
   private openArchiveHit(hit: ArchiveSearchHit): void {
     const row = this.model.rowFromArchiveHit(hit);
     if (!row) return;
     Haptics.tap();
     this.onClose();
     this.onOpen(row, hit.kind === 'message' ? hit.refId : '');
+  }
+
+  private openRagCitation(citation: LocalRagCitation): void {
+    const row = this.model.rowFromRagCitation(citation);
+    if (!row) return;
+    Haptics.tap();
+    this.onClose();
+    this.onOpen(row, citation.kind === 'message' ? citation.itemId : '');
+  }
+
+  private openVisualHit(hit: VisualSearchHit): void {
+    const row = this.model.rowFromVisualHit(hit);
+    if (!row) return;
+    Haptics.tap();
+    this.onClose();
+    this.onOpen(row, hit.itemId);
+  }
+
+  private ragEngineLabel(engine: LocalRagEngineKind): string {
+    if (engine === 'rag_kit') return tr('local_rag_engine_rag_kit');
+    if (engine === 'local_chat_model') return tr('local_rag_engine_local_model');
+    return tr('local_rag_engine_extractive');
+  }
+
+  private ragEngineTone(engine: LocalRagEngineKind): PersonaStatusTone {
+    if (engine === 'rag_kit' || engine === 'local_chat_model') return 'ai';
+    return 'teal';
+  }
+
+  private currentRagEngine(): LocalRagEngineKind {
+    if (this.ragAnswer) return this.ragAnswer.engine;
+    if (typeof this.model.getLocalAiDiagnostics === 'function') {
+      return this.model.getLocalAiDiagnostics().ai.activeRagEngine;
+    }
+    return 'extractive_fallback';
+  }
+
+  @Builder ragAnswerCard() {
+    Column({ space: Tokens.spaceS }) {
+      Row({ space: Tokens.spaceS }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.wand_and_stars'))
+            .fontSize(Tokens.cappedFontVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
+            .fontColor([Colors.ai])
+        }
+        .width(Tokens.controlCompact)
+        .height(Tokens.controlCompact)
+        .borderRadius(Tokens.radiusControl)
+        .backgroundColor(Colors.aiWash)
+        .flexShrink(0)
+
+        Column({ space: Tokens.spaceXxs }) {
+          Text(tr('local_rag_ask_title'))
+            .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('cardTitle'))
+            .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Colors.ink)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          PersonaStatusPill({
+            tone: this.ragEngineTone(this.currentRagEngine()),
+            label: this.ragEngineLabel(this.currentRagEngine())
+          })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Button(tr('local_rag_ask_button'), { type: ButtonType.Capsule })
+          .constraintSize({ minHeight: Tokens.controlBar })
+          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+          .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+          .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+          .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Colors.onAction)
+          .backgroundColor(Colors.action)
+          .enabled(!this.ragLoading)
+          .onClick(() => this.askArchive())
+          .id('assistant.search.rag.ask')
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      if (this.ragLoading) {
+        Row({ space: Tokens.spaceS }) {
+          LoadingProgress().width(16).height(16).color(Colors.ai)
+          Text(tr('local_rag_thinking'))
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor(Colors.secondary)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      } else if (this.ragAnswer) {
+        if (this.ragAnswer.redactionCount > 0) {
+          PersonaStatusPill({
+            tone: 'teal',
+            label: tr('local_rag_redacted_badge').replace('{count}', String(this.ragAnswer.redactionCount))
+          })
+        }
+
+        Text(this.ragAnswer.answer || tr('local_rag_empty_answer'))
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(this.ragAnswer.answer ? Colors.ink : Colors.secondary)
+          .width('100%')
+          .id('assistant.search.rag.answer')
+
+        if (this.ragAnswer.citations.length > 0) {
+          PersonaSectionLabel({ text: tr('local_rag_sources_label') })
+          Flex({
+            wrap: FlexWrap.Wrap,
+            space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) }
+          }) {
+            ForEach(
+              this.ragAnswer.citations,
+              (cit: LocalRagCitation) => {
+                Button({ type: ButtonType.Capsule }) {
+                  Text(`[${cit.index}] ${cit.title}`)
+                    .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .fontColor(Colors.link)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .constraintSize({ minHeight: Tokens.controlCompact })
+                .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+                .backgroundColor(Colors.needsWash)
+                .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
+                .onClick(() => this.openRagCitation(cit))
+                .id('assistant.search.rag.cite.' + String(cit.index))
+              },
+              (cit: LocalRagCitation) => cit.scope + ':' + String(cit.index) + ':' + cit.targetKey + ':' + cit.itemId
+            )
+          }
+          .width('100%')
+        }
+      }
+    }
+    .width('100%')
+    .padding(Tokens.spaceM)
+    .backgroundColor(Colors.sheetCard)
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({
+      width: PhoneStyle.surfaceEdgeWidth(0.5),
+      color: PhoneStyle.cardBorder(this.env.dark),
+      radius: PhoneStyle.cardRadius
+    })
+    .alignItems(HorizontalAlign.Start)
+    .id('assistant.search.rag.card')
+  }
+
+  @Builder visualHitRow(hit: VisualSearchHit) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Tokens.spaceM }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.picture_on_square'))
+            .fontSize(Tokens.cappedFontVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
+            .fontColor([Colors.teal])
+        }
+        .width(Tokens.controlCompact)
+        .height(Tokens.controlCompact)
+        .borderRadius(Tokens.radiusControl)
+        .backgroundColor(Colors.tealWash)
+        .flexShrink(0)
+
+        Column({ space: Tokens.spaceXxs }) {
+          Row({ space: Tokens.spaceXs }) {
+            Text(hit.title || hit.imagePath)
+              .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('bodyUi'))
+              .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.ink)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            PersonaStatusPill({
+              tone: hit.source === 'vision_kit' ? 'ai' : 'neutral',
+              label: tr(hit.source === 'vision_kit' ? 'local_vision_source_kit' : 'local_vision_source_fallback')
+            })
+          }.width('100%')
+
+          Text(hit.snippet || hit.imagePath)
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor(Colors.secondary)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        SymbolGlyph(Symbols.expand)
+          .fontSize('12vp')
+          .fontColor([Colors.tertiary])
+          .flexShrink(0)
+      }
+      .width('100%')
+      .constraintSize({ minHeight: Tokens.controlTouch })
+      .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding(0)
+    .backgroundColor(Colors.sheetCard)
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({
+      width: PhoneStyle.surfaceEdgeWidth(0.5),
+      color: PhoneStyle.cardBorder(this.env.dark),
+      radius: PhoneStyle.cardRadius
+    })
+    .onClick(() => this.openVisualHit(hit))
+    .id('assistant.search.visual.' + (hit.itemId || hit.imagePath))
   }
 
   @Builder localArchiveRow(hit: ArchiveSearchHit) {
@@ -514,6 +830,20 @@ export struct AssistantSearchSheet {
         .accessibilitySelected(this.scope === 'agents')
         .onClick(() => this.selectScope('agents'))
         .id('assistant.search.scope.agents')
+
+      Button(tr('local_vision_scope_photos'), { type: ButtonType.Capsule })
+        .layoutWeight(1)
+        .constraintSize({ minHeight: Tokens.controlBar })
+        .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+        .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+        .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
+        .fontWeight(this.scope === 'visual' ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.scope === 'visual' ? Colors.ink : Colors.secondary)
+        .backgroundColor(this.scope === 'visual' ? Colors.sheetCard : Color.Transparent)
+        .accessibilitySelected(this.scope === 'visual')
+        .onClick(() => this.selectScope('visual'))
+        .id('assistant.search.scope.visual')
     }
     .width('100%')
     .padding(Tokens.spaceXs)
@@ -529,7 +859,13 @@ export struct AssistantSearchSheet {
       TextInput({
         text: this.query,
         controller: this.searchFieldController,
-        placeholder: tr(this.scope === 'chats' ? 'flow_search_chats' : 'search_sessions')
+        placeholder: tr(
+          this.scope === 'chats'
+            ? 'flow_search_chats'
+            : this.scope === 'visual'
+              ? 'local_vision_search_placeholder'
+              : 'search_sessions'
+        )
       })
         .layoutWeight(1)
         .constraintSize({ minHeight: Tokens.controlBar - Tokens.spaceXs })
@@ -544,7 +880,11 @@ export struct AssistantSearchSheet {
         .defaultFocus(true)
         .onChange((value: string) => {
           this.query = value;
+          this.ragAnswer = undefined;
+          this.ragLoading = false;
+          this.ragSeq++;
           this.scheduleLocalArchiveSearch();
+          this.scheduleVisualSearch();
           this.scheduleRemoteSearch();
         })
         .id('assistant.search.field')
@@ -563,9 +903,7 @@ export struct AssistantSearchSheet {
         .accessibilityText(tr('clear'))
         .onClick(() => {
           Haptics.tap();
-          this.query = '';
-          this.scheduleLocalArchiveSearch();
-          this.scheduleRemoteSearch();
+          this.clearSearchQuery();
         })
         .id('assistant.search.clear')
       }
@@ -752,7 +1090,54 @@ export struct AssistantSearchSheet {
         this.scopeSwitch()
         this.searchField()
 
-        if (this.scope === 'chats') {
+        if (this.scope === 'visual') {
+          Row({ space: Tokens.spaceS }) {
+            PersonaSectionLabel({
+              text: this.query.trim()
+                ? tr('local_vision_count').replace('{count}', String(this.visualHits.length))
+                : tr('local_vision_section_title')
+            })
+            if (this.searchingVisual) {
+              LoadingProgress().width(16).height(16).color(Colors.teal)
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          if (this.visualHits.length === 0) {
+            Column() {
+              PersonaEmptyState({
+                symbol: $r('sys.symbol.picture_on_square'),
+                title: this.query.trim() ? tr('local_vision_empty_title') : tr('local_vision_empty_prompt_title'),
+                message: this.query.trim() ? tr('local_vision_empty_hint') : tr('local_vision_empty_prompt_hint'),
+                actionLabel: this.query.trim() ? tr('craft_empty_clear_search') : '',
+                identity: 'assistant.search.visual.empty',
+                onAction: () => {
+                  this.clearSearchQuery();
+                }
+              })
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+          } else {
+            List({ space: Tokens.spaceS }) {
+              ForEach(this.visualHits, (hit: VisualSearchHit) => {
+                ListItem() {
+                  this.visualHitRow(hit)
+                }
+              }, (hit: VisualSearchHit) => hit.scope + ':' + hit.imagePath + ':' + hit.itemId)
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .scrollBar(BarState.Auto)
+            .onScrollStart(() => this.searchFieldController.stopEditing())
+          }
+        } else if (this.scope === 'chats') {
+          if (this.query.trim()) {
+            this.ragAnswerCard()
+          }
           Row({ space: Tokens.spaceS }) {
             PersonaSectionLabel({
               text: this.query.trim()
@@ -775,9 +1160,7 @@ export struct AssistantSearchSheet {
                 actionLabel: this.query.trim() ? tr('craft_empty_clear_search') : '',
                 identity: 'assistant.search.empty',
                 onAction: () => {
-                  this.query = '';
-                  this.scheduleLocalArchiveSearch();
-                  this.scheduleRemoteSearch();
+                  this.clearSearchQuery();
                 }
               })
             }
@@ -824,6 +1207,9 @@ export struct AssistantSearchSheet {
             .onScrollStart(() => this.searchFieldController.stopEditing())
           }
         } else {
+          if (this.query.trim()) {
+            this.ragAnswerCard()
+          }
           Row({ space: Tokens.spaceS }) {
             PersonaSectionLabel({
               text: this.query.trim()
@@ -846,9 +1232,7 @@ export struct AssistantSearchSheet {
                 actionLabel: this.query.trim() ? tr('craft_empty_clear_search') : '',
                 identity: 'assistant.search.empty',
                 onAction: () => {
-                  this.query = '';
-                  this.scheduleLocalArchiveSearch();
-                  this.scheduleRemoteSearch();
+                  this.clearSearchQuery();
                 }
               })
             }

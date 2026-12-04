@@ -169,6 +169,16 @@ import {
   canManualSendOfflineItem
 } from '../core/OfflineOutboxQueue';
 import type { OfflineOutboxItem } from '../core/OfflineOutboxQueue';
+import { LocalAiBridge } from '../platform/LocalAiBridge';
+import type { LocalAiDiagnostics } from '../platform/LocalAiBridge';
+import { ConfidentialVault } from '../platform/ConfidentialVault';
+import type { ConfidentialVaultStatus } from '../platform/ConfidentialVault';
+import type { LocalRagAnswer, LocalRagCitation, VisualSearchHit } from '../core/LocalRagEngine';
+
+export interface LocalAiDiagnosticsSnapshot {
+  readonly ai: LocalAiDiagnostics;
+  readonly vault: ConfidentialVaultStatus;
+}
 
 const CLIENT_CLOSEOUT_MARKDOWN_FEATURE: string = 'closeout.markdown.v1';
 
@@ -827,6 +837,8 @@ export class ClientModel {
   readonly questionReadsBook: QuestionReadsBook = new QuestionReadsBook();
   @Trace questionReadsRevision: number = 0;
   readonly archiveStore: IndexedArchiveStore = new IndexedArchiveStore();
+  readonly localAiBridge: LocalAiBridge = new LocalAiBridge();
+  confidentialVault: ConfidentialVault | undefined;
   @Trace offlineQueueItems: OfflineOutboxItem[] = [];
   @Trace offlineQueueOptIn: boolean = false;
   @Trace offlineQueueBusy: boolean = false;
@@ -1747,6 +1759,7 @@ export class ClientModel {
     dictationPreference.load(context);
     this.ssh.initialize(context);
     this.vault = new CredentialVault(context);
+    this.confidentialVault = new ConfidentialVault(context);
     const phase = await executeColdStartStages({
       openStore: (): Promise<void> => this.local.open(context),
       readQuestionCardHeight: (): Promise<string> => this.local.get('ui.questionCardHeight'),
@@ -1759,6 +1772,7 @@ export class ClientModel {
         if (!this.detached) {
           nativeLiveView.initialize(context, new LocalLiveViewPrefsStorage(this.local)).catch(() => {});
           replyTranslationStore.loadLocalPrefs(this.local).catch(() => {});
+          this.localAiBridge.initialize(context).catch(() => {});
         }
       }
     });
@@ -2057,6 +2071,8 @@ export class ClientModel {
     }
     this.local.allowHub(profile.id); ChatAttachments.allowHub(profile.hubId || profile.id);
     this.archiveStore.allowHub(profile.id);
+    this.localAiBridge.allowHub(profile.id);
+    if (profile.hubId && profile.hubId !== profile.id) this.localAiBridge.allowHub(profile.hubId);
     this.offlineOutbox.allowScope(scopeKey({ groupId: profile.id, managerId: profile.manager }));
     this.ssh.stop(); this.stopReconnect(); this.cancelDraftTimer(); this.clearPendingSeen(); const keep = preserve && profile.id === this.profile.id && profile.manager === this.profile.manager;
     this.reconnectPaused = false; this.pairingRequired = false;
@@ -2379,13 +2395,35 @@ export class ClientModel {
     const purgingDistinctHubArchive = profile.hubId && profile.hubId !== id && !sharedHubElsewhere
       ? this.archiveStore.purgeHub(profile.hubId)
       : Promise.resolve();
+    const purgingLocalAi = this.localAiBridge.purgeHub(id);
+    const purgingDistinctLocalAi = profile.hubId && profile.hubId !== id && !sharedHubElsewhere
+      ? this.localAiBridge.purgeHub(profile.hubId)
+      : Promise.resolve();
+    const purgingConfidentialVault = this.confidentialVault
+      ? this.confidentialVault.remove(id)
+      : Promise.resolve();
+    const purgingDistinctConfidentialVault = this.confidentialVault && profile.hubId && profile.hubId !== id && !sharedHubElsewhere
+      ? this.confidentialVault.remove(profile.hubId)
+      : Promise.resolve();
     const purgingCounts = profile.hubId && profile.hubId !== id && !sharedHubElsewhere
       ? this.local.remove(this.countsViewsKey(profile.hubId))
       : Promise.resolve();
     this.forgottenProfile = id; this.forgottenEpoch++;
     MutationStore.forgetHub(this.local, id);
     this.offlineOutbox.forgetHub(id);
-    const cleanup = await Promise.allSettled([forgettingSsh, forgettingRecordings, forgettingLook, purging, purgingArchive, purgingDistinctHubArchive, purgingCounts]);
+    const cleanup = await Promise.allSettled([
+      forgettingSsh,
+      forgettingRecordings,
+      forgettingLook,
+      purging,
+      purgingArchive,
+      purgingDistinctHubArchive,
+      purgingLocalAi,
+      purgingDistinctLocalAi,
+      purgingConfidentialVault,
+      purgingDistinctConfidentialVault,
+      purgingCounts
+    ]);
     let cleanupFailed = cleanup.some((result: PromiseSettledResult<void>): boolean => result.status === 'rejected');
     if (this.context) { try { await ChatAttachments.forgetHub(this.context, profile.hubId || id); } catch (_) { cleanupFailed = true; } }
     if (this.context) { try { clearImagePreviews(this.context, profile.hubId || id); } catch (_) { cleanupFailed = true; } }
@@ -5824,7 +5862,7 @@ export class ClientModel {
   }
   activateForeground(): void { this.foreground = true; if (!this.detached) { nativeLiveView.setForeground(true); replyTranslationStore.resumeAll(); } this.feedbackChanged(); for (const view of this.views.values()) view.activateForeground(); }
   async foregrounded(): Promise<void> { if (this.retired) return; this.activateForeground(); await this.retryCleanup(); if (this.retired || !this.foreground) return; if (this.profile.id && !this.demo) await this.selectProfile(this.profile, true); await this.flushNotification(); }
-  async shutdown(): Promise<void> { await this.background(); this.retireViews(); if (!this.detached) { await this.local.close(); await this.archiveStore.close(); } }
+  async shutdown(): Promise<void> { await this.background(); this.retireViews(); if (!this.detached) { await this.local.close(); await this.archiveStore.close(); await this.localAiBridge.release(); } }
 
   /** Normalizes a candidate Hub alternate URL matching `HubTransport.normalizeBaseUrl()` and `EndpointConfig` (`https://`-only). */
   private normalizeCandidateHubUrl(raw: string): string {
@@ -6050,6 +6088,8 @@ export class ClientModel {
 
   async clearOnDemo(reopenForDemo: boolean = false): Promise<void> {
     await this.archiveStore.clearOnDemo().catch(() => {});
+    await this.localAiBridge.purgeHub('demo').catch(() => {});
+    await this.confidentialVault?.remove('demo').catch(() => {});
     this.offlineOutbox.forgetHub('demo');
     await this.local.purgeHub('demo').catch(() => {});
     if (this.demo || this.profile.id === 'demo') {
@@ -6059,6 +6099,7 @@ export class ClientModel {
     }
     if (reopenForDemo && this.demo) {
       this.archiveStore.allowHub('demo');
+      this.localAiBridge.allowHub('demo');
       this.local.allowHub('demo');
       this.offlineOutbox.allowScope(scopeKey({ groupId: 'demo', managerId: 'demo' }));
       this.indexDemoArchive();
@@ -6203,6 +6244,170 @@ export class ClientModel {
     row.group = this.profile.id;
     row.manager = this.profile.manager;
     return row;
+  }
+
+  private effectiveArchiveHubId(): string {
+    return this.demo ? 'demo' : this.profile.id;
+  }
+
+  private effectiveArchiveManagerId(): string {
+    return this.demo ? 'demo' : this.profile.manager;
+  }
+
+  async askLocalArchive(query: string, scopeKind: 'chats' | 'agents' | 'all' = 'all'): Promise<LocalRagAnswer> {
+    const generation = this.connectionGeneration();
+    const modelScope = this.scope();
+    const hubId = this.effectiveArchiveHubId();
+    const managerId = this.effectiveArchiveManagerId();
+    const cleanQuery = (query || '').trim();
+    if (!hubId || !cleanQuery) {
+      return {
+        query: cleanQuery,
+        answer: '',
+        engine: 'extractive_fallback',
+        citations: [],
+        promptBytes: 0,
+        redactionCount: 0,
+        rejectedCrossScopeCount: 0,
+        truncated: false
+      };
+    }
+
+    const hits = await this.searchLocalArchive(cleanQuery, scopeKind);
+    if (!this.owns(generation, modelScope)) {
+      return {
+        query: cleanQuery,
+        answer: '',
+        engine: 'extractive_fallback',
+        citations: [],
+        promptBytes: 0,
+        redactionCount: 0,
+        rejectedCrossScopeCount: 0,
+        truncated: false
+      };
+    }
+
+    const vault = this.confidentialVault;
+    const answer = await this.localAiBridge.answerFromArchive({
+      query: cleanQuery,
+      hits: hits.slice(0, 8),
+      hubId,
+      managerId,
+      expectedEpoch: this.archiveStore.hubEpoch(hubId),
+      redactPrompt: vault
+        ? async (prompt: string): Promise<string> => (await vault.redactForLocalInference(hubId, prompt)).redactedText
+        : undefined
+    });
+
+    if (!this.owns(generation, modelScope)) {
+      return {
+        query: cleanQuery,
+        answer: '',
+        engine: 'extractive_fallback',
+        citations: [],
+        promptBytes: 0,
+        redactionCount: 0,
+        rejectedCrossScopeCount: 0,
+        truncated: false
+      };
+    }
+    return answer;
+  }
+
+  async searchVisualArchive(query: string, limit: number = 30): Promise<VisualSearchHit[]> {
+    const generation = this.connectionGeneration();
+    const modelScope = this.scope();
+    const hubId = this.effectiveArchiveHubId();
+    const managerId = this.effectiveArchiveManagerId();
+    if (!hubId || !(query || '').trim()) return [];
+    const results = await this.localAiBridge.searchImages(hubId, managerId, query, limit);
+    if (!this.owns(generation, modelScope)) return [];
+    return results;
+  }
+
+  async indexVisualArchiveImage(
+    imagePath: string,
+    row?: ResourceRow,
+    itemId: string = '',
+    caption: string = ''
+  ): Promise<boolean> {
+    const hubId = this.effectiveArchiveHubId();
+    const managerId = this.effectiveArchiveManagerId();
+    const scope = this.archiveScope();
+    if (!hubId || !scope || !this.archiveStore.isScopeCurrent(scope) || !imagePath) return false;
+    this.localAiBridge.allowHub(hubId);
+    const targetRow = row || this.selected;
+    const sessionId = targetRow ? (targetRow.session || targetRow.id) : '';
+    const machineId = targetRow ? targetRow.machine : '';
+    const title = targetRow ? (targetRow.title || sessionId) : '';
+    return await this.localAiBridge.indexImage(hubId, managerId, {
+      imagePath,
+      sessionId,
+      machineId,
+      itemId,
+      title,
+      caption
+    });
+  }
+
+  rowFromRagCitation(citation: LocalRagCitation): ResourceRow | undefined {
+    const syntheticHit: ArchiveSearchHit = {
+      scope: citation.scope,
+      kind: citation.kind,
+      refId: citation.itemId,
+      chatKey: citation.targetKey,
+      title: citation.title,
+      body: citation.excerpt,
+      timestamp: 0,
+      score: 1,
+      snippet: citation.excerpt,
+      ranges: []
+    };
+    return this.rowFromArchiveHit(syntheticHit);
+  }
+
+  rowFromVisualHit(hit: VisualSearchHit): ResourceRow | undefined {
+    if (!hit.sessionId) return undefined;
+    const pool = this.conversations.concat(this.sessions).concat(this.archives.rows);
+    const existing = pool.find((r: ResourceRow) =>
+      (!hit.machineId || r.machine === hit.machineId) && (r.session || r.id) === hit.sessionId
+    );
+    if (existing) return existing;
+    const data = Wire.payload(
+      ['id', 'session_id', 'machine_id', 'title', 'last_text'],
+      [hit.sessionId, hit.sessionId, hit.machineId, hit.title || hit.sessionId, hit.snippet]
+    );
+    const row = ResourceRow.from(data, 'conversation');
+    row.group = this.profile.id;
+    row.manager = this.profile.manager;
+    return row;
+  }
+
+  getLocalAiDiagnostics(): LocalAiDiagnosticsSnapshot {
+    const ai = this.localAiBridge.getDiagnostics();
+    const vault = this.confidentialVault
+      ? this.confidentialVault.probeCapability()
+      : new ConfidentialVault(this.context).probeCapability();
+    return { ai, vault };
+  }
+
+  localAiDiagnosticsSummary(): string {
+    const snap = this.getLocalAiDiagnostics();
+    const ragLabel = snap.ai.activeRagEngine === 'rag_kit'
+      ? tr('local_rag_engine_rag_kit')
+      : snap.ai.activeRagEngine === 'local_chat_model'
+        ? tr('local_rag_engine_local_model')
+        : tr('local_rag_engine_extractive');
+    const visionLabel = snap.ai.visionSearchSupported
+      ? tr('local_vision_source_kit')
+      : tr('local_vision_source_fallback');
+    const vaultLabel = snap.vault.mode === 'confidential_enclave'
+      ? tr('local_ai_vault_enclave')
+      : tr('local_ai_vault_asset_fallback');
+    return tr('local_ai_diagnostics_summary')
+      .replace('{rag}', ragLabel)
+      .replace('{vision}', visionLabel)
+      .replace('{vault}', vaultLabel);
   }
 
   private async loadOfflineQueueForCurrentChat(generation: number, scope: string, target: string): Promise<void> {

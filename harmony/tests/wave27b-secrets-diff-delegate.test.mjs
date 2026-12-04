@@ -21,7 +21,7 @@ registerHooks({
       if (specifier === '../platform/Haptics') return { url: 'w27b-stub:haptics', shortCircuit: true };
       if (specifier === '../platform/HubTransport') return { url: 'w27b-stub:transport', shortCircuit: true };
       if (specifier === './MutationStore') return { url: 'w27b-stub:mutation-store', shortCircuit: true };
-      if (['../platform/LocalStore', '../platform/CredentialVault', '../platform/Pairing',
+      if (['../platform/LocalStore', '../platform/CredentialVault', '../platform/ConfidentialVault', '../platform/LocalAiBridge', '../platform/Pairing',
         '../platform/NativeNotifications', '../platform/NativeLiveView', '../platform/DictationPreference',
         '../platform/NativePreview', '../platform/NativeFormSync', './ToastCenter', './SshTunnel',
         './KnowledgeRecording', './DeviceLook', './ConversationTopicsStore', './ChatAttachments',
@@ -144,6 +144,8 @@ registerHooks({
             async purgeHub() {}
           }
           export class CredentialVault { async get() { return null; } async put() {} async remove() {} }
+          export class LocalAiBridge { allowHub(){} async initialize(){} async release(){} async purgeHub(){} async indexImage(){return false;} async searchImages(){return [];} async answerFromArchive(){return {query:'',answer:'',engine:'extractive_fallback',citations:[],promptBytes:0,redactionCount:0,rejectedCrossScopeCount:0,truncated:false};} getDiagnostics(){return {localChatModelSupported:false,ragSupported:false,retrievalSupported:false,visionSearchSupported:false,activeRagEngine:'extractive_fallback',indexedImageCount:0,lastError:''};} }
+          export class ConfidentialVault { probeCapability(){return {capability:'SystemCapability.Security.ConfidentialSpace',capabilitySupported:false,enclaveAppConfigured:false,assetStoreReady:false,mode:'asset_store_fallback',lastProbeError:''};} async remove(){} async redactForLocalInference(_h,t){return {redactedText:t,redactionCount:0,categories:[],mode:'asset_store_fallback',enclaveUsed:false,fallbackReason:''};} }
           export class SshTunnel { initialize(){} stop(){} async bind(){} async acquire(){return undefined;} async forget(){} }
           export class KnowledgeRecording { static async forgetProfile(){} }
           export const deviceLook = { current: { accentId: 'blue' }, async forgetHub(){} };

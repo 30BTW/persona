@@ -18,7 +18,7 @@ export const RUNTIME_SEARCH_PAGE_SIZE = 40;
 export const ARCHIVE_EXACT_LOOKUP_LIMIT = 50;
 export const SHORT_SESSION_PREFIX_MIN = 8;
 
-export type AssistantSearchScope = 'chats' | 'agents';
+export type AssistantSearchScope = 'chats' | 'agents' | 'visual';
 
 export interface ArchiveSourceMeta {
   readonly kind: string;

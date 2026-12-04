@@ -75,7 +75,7 @@ registerHooks({
       if (
         [
           '../platform/NativeNotifications', '../platform/NativeLiveView', '../platform/DictationPreference',
-          '../platform/NativePreview', '../platform/NativeFormSync', './ToastCenter', './SshTunnel',
+          '../platform/NativePreview', '../platform/NativeFormSync', '../platform/LocalAiBridge', '../platform/ConfidentialVault', './ToastCenter', './SshTunnel',
           './KnowledgeRecording', './DeviceLook', './ConversationTopicsStore', './ChatAttachments',
           './SessionWorkspace', './TranscriptModel', './MutationStore', './ReplyTranslationStore',
           '../core/ContinuationState', '../formability/PersonaFormAbility'
@@ -275,6 +275,8 @@ registerHooks({
         '../platform/NativeLiveView': `export const nativeLiveView = { async initialize() {}, async receiveFleetEvent() {}, async syncFromModel() {}, async stopNow() {}, setForeground() {} };`,
         '../platform/DictationPreference': `export const dictationPreference = { choice: 'auto', last: '', load() {}, remember() {} };`,
         '../platform/NativePreview': `export function clearImagePreviews() {}`,
+        '../platform/LocalAiBridge': `export class LocalAiBridge { allowHub(){} async initialize(){} async release(){} async purgeHub(){} async indexImage(){return false;} async searchImages(){return [];} async answerFromArchive(){return {query:'',answer:'',engine:'extractive_fallback',citations:[],promptBytes:0,redactionCount:0,rejectedCrossScopeCount:0,truncated:false};} getDiagnostics(){return {localChatModelSupported:false,ragSupported:false,retrievalSupported:false,visionSearchSupported:false,activeRagEngine:'extractive_fallback',indexedImageCount:0,lastError:''};} }`,
+        '../platform/ConfidentialVault': `export class ConfidentialVault { probeCapability(){return {capability:'SystemCapability.Security.ConfidentialSpace',capabilitySupported:false,enclaveAppConfigured:false,assetStoreReady:false,mode:'asset_store_fallback',lastProbeError:''};} async remove(){} async redactForLocalInference(_h,t){return {redactedText:t,redactionCount:0,categories:[],mode:'asset_store_fallback',enclaveUsed:false,fallbackReason:''};} }`,
         '../platform/NativeFormSync': `export async function clearWidgetSnapshot() {} export function scheduleWidgetSnapshotSync() {}`,
         './ToastCenter': `export const toastCenter = { success() {}, error() {} };`,
         './SshTunnel': `export class SshTunnel { initialize() {} stop() {} async bind() {} async acquire() { return undefined; } async forget() {} }`,

@@ -189,6 +189,9 @@ export struct TranscriptImage {
             if (valid()) await writeThumbnail(cache, small, valid);
           } finally { await packer.release(); }
         }
+        if (valid() && typeof model.indexVisualArchiveImage === 'function') {
+          void model.indexVisualArchiveImage(cache, model.selected, this.itemId, this.remotePath || this.itemId).catch(() => {});
+        }
       }
     } catch (_) {
       if (valid()) this.failed = true;
