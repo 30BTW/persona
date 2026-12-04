@@ -256,6 +256,9 @@ type Manager struct {
 
 	started chan struct{} // closed once Run started everything
 
+	// schedules is the extension job arm/pause loop (#13402, schedules.go); created in New and started from Run.
+	schedules *scheduler
+
 	reportMu            sync.Mutex
 	reportSent          []byte
 	reportBotIdentities []extwire.BotIdentity
@@ -307,6 +310,7 @@ func New(opts Options) *Manager {
 	h.ruleStore = &settingRuleStore{h: h}
 	h.byID = map[string]*Machine{}
 	h.started = make(chan struct{})
+	h.schedules = newScheduler(h)
 	h.extTokens.dropped = h.tellHubDropped
 	h.droppedWait = time.Second
 	h.avatars = newAvatars(cfg.dir, h.avatarDoH, opts.Logf)

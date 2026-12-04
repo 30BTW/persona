@@ -67,6 +67,7 @@ func (h *Manager) Run(ctx context.Context) error {
 	h.startSubscriptions(ctx)   // after the connectors it pulls from
 	go h.extensionUpgradeLoop(ctx)
 	go h.extensionMetricsLoop(ctx)
+	go h.scheduleLoop(ctx) // arm/pause extension jobs with the registry (#13402); waits for h.started itself
 	go h.pageLoop(ctx)
 	go h.sentLedgerLoop(ctx)
 	go h.larkSyncLoop(ctx) // the Lark user sync's daily runs (larksync_host.go)

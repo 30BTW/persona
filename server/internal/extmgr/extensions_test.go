@@ -109,6 +109,10 @@ func TestMain(m *testing.M) {
 		serveRoutineForTest()
 		return
 	}
+	if os.Getenv("PERSONA_TEST_PLUGIN") == "schedules" { // schedules_test.go: the arm/pause reconcile fixture
+		serveSchedulesForTest()
+		return
+	}
 	if os.Getenv("PERSONA_TEST_PLUGIN") == "inbox_scopes" {
 		serveInboxScopesForTest()
 		return

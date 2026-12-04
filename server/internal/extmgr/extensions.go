@@ -851,6 +851,19 @@ func (ps *extensions) changed(c extension.Change) {
 			}
 		}()
 	}
+	if ps.h != nil {
+		// The scheduler reconciles the declared jobs with the registry after every change; the kick makes its loop
+		// wake at once instead of waiting for the 30 s tick (#13402).
+		ps.h.schedulesChanged()
+		// An uninstall (the id is gone from the registry) deletes the host bookkeeping rows; a rename moves the
+		// public id, so the old id's rows go with it. Pause-on-disable and drop-by-upgrade are reconcile's job.
+		if c.Kind == "removed" && ps.reg.Get(c.ID) == nil {
+			ps.h.deleteExtensionSchedules(ctx, c.ID)
+		}
+		if c.Old != nil && c.Old.Record.ID != c.ID {
+			ps.h.deleteExtensionSchedules(ctx, c.Old.Record.ID)
+		}
+	}
 }
 
 // watchUpgrade rolls an upgraded plugin back when it does not come up (only one that runs by itself or for a
