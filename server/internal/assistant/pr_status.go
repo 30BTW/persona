@@ -504,7 +504,7 @@ func polledPRsExcept(t Todo, excluded map[string]bool) []string {
 	limit := len(out) + prsPolled
 	for i := len(t.PRs) - 1; i >= 0 && len(out) < limit; i-- {
 		u := t.PRs[i]
-		if u == t.PRURL || excluded[normalizePRKey(u)] || !ciPRURL.MatchString(u) && !otherReviewLink(u) {
+		if u == t.PRURL || excluded[normalizePRKey(u)] || !ciPRURL.MatchString(u) && !otherReviewCandidate(u) {
 			continue
 		}
 		if f, ok := known[u]; ok && (f.State == "merged" || f.State == "closed") {
@@ -579,8 +579,7 @@ func prFacts(t Todo, url string) *TodoPRStatus {
 
 // The existing minute deploy pass owns polling. Reads never block a task list or
 // snapshot, and failures leave the last observation to expire rather than invent success.
-// A review request on another host is polled the same way through its code host (code_host.go), which says its state
-// only: no review, checks or head.
+// A review request on another host is polled through its code host (code_host.go) for any facts the host supplies.
 func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 	f, github := s.forge().(prStatusForge)
 	if s.ensureTodosLoaded(ctx) != nil {
@@ -606,18 +605,11 @@ func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 		}
 		held := todoParking(t)
 		source := externalParkPRURL(held)
+		prCtx := s.withTaskRepoMachine(ctx, t.ID)
 		for _, url := range observedPRsExcept(t, excluded) {
 			m := ciPRURL.FindStringSubmatch(url)
-			var other codeHost
-			switch {
-			case m != nil && !github:
+			if m != nil && !github {
 				continue
-			case m == nil && !otherReviewLink(url):
-				continue
-			case m == nil:
-				if other, _ = s.codeHostFor(url); other == nil {
-					continue
-				}
 			}
 			var checkedAt time.Time
 			bound := source != "" && source == triageNormalizePRURL(url)
@@ -633,6 +625,15 @@ func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 			}
 			if ctx.Err() != nil {
 				return
+			}
+			var other codeHost
+			if m == nil {
+				if !otherReviewCandidate(url) {
+					continue
+				}
+				if other, _ = s.codeHostFor(prCtx, url); other == nil {
+					continue
+				}
 			}
 			key := t.ID
 			if url != t.PRURL {
@@ -656,7 +657,7 @@ func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 			g, canReadFeedback := f.(githubForge)
 			var err error
 			if other != nil {
-				status, err = otherPRStatus(ctx, other, url)
+				status, err = otherPRStatus(prCtx, other, url)
 			} else {
 				number, _ := strconv.Atoi(m[2])
 				if canReadFeedback && url == t.PRURL && !excluded[normalizePRKey(url)] && s.prEventsRouteToAgentOn(ctx) {
@@ -1178,13 +1179,13 @@ func parkWaitsOnPR(r *TaskReview, urls ...string) bool {
 	return false
 }
 
-// otherPRStatus is url's state as code host h reads it, with the labels GitHub's read keeps when it knows no more.
 // reviewFactsHost optionally supplies full observations, including verified ownership,
 // head, base and conflicts. State-only hosts never invent these facts.
 type reviewFactsHost interface {
 	ReviewFacts(context.Context, string) (TodoPRStatus, error)
 }
 
+// otherPRStatus projects the provider's observation with the same review and checks defaults as the GitHub reader.
 func otherPRStatus(ctx context.Context, h codeHost, url string) (TodoPRStatus, error) {
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -1198,5 +1199,9 @@ func otherPRStatus(ctx context.Context, h codeHost, url string) (TodoPRStatus, e
 	if err != nil {
 		return TodoPRStatus{}, fmt.Errorf("%s: %w", h.Name(), err)
 	}
-	return TodoPRStatus{State: st.State, Review: "pending", Checks: "none", terminalAt: st.TerminalAt}, nil
+	return TodoPRStatus{
+		State: st.State, Title: st.Title, HeadOID: st.HeadSHA, Draft: st.Draft,
+		Own: st.ViewerIsAuthor != nil && *st.ViewerIsAuthor, Conflicts: strings.EqualFold(st.Mergeable, "conflicting"),
+		Review: cmp.Or(string(st.ReviewState), "pending"), Checks: cmp.Or(string(st.CIState), "none"), terminalAt: st.TerminalAt,
+	}, nil
 }

@@ -151,8 +151,8 @@ func (s *Service) acceptedDeliveryError(ctx context.Context, t Todo, link, outco
 	for _, link := range repoPRs {
 		addPR(link.CanonicalURL)
 	}
-	if explicitLinkPR && !referencePRs[normalizePRKey(pr)] {
-		addPR(pr)
+	if (explicitLinkPR || otherReviewCandidate(link)) && !referencePRs[normalizePRKey(link)] {
+		addPR(link)
 	}
 
 	var notes []string
@@ -452,15 +452,22 @@ func otherReviewLink(link string) bool {
 // host of its host; a host none reads, or one that cannot answer now, only gets the reply's note. A pr that is no
 // review request at all (none recorded) holds nothing, as before.
 func (s *Service) otherHostDelivery(ctx context.Context, t Todo, pr, gate string) (string, error) {
-	if !otherReviewLink(pr) {
+	if !otherReviewCandidate(pr) {
 		return "", nil
 	}
-	wait, cancel := providerCall(withProviderBudget(ctx))
-	s.awaitProviders(wait)
-	cancel()
-	h, host := s.codeHostFor(pr)
+	ctx = s.withTaskRepoMachine(ctx, t.ID)
+	known := otherReviewLink(pr)
+	if known {
+		wait, cancel := providerCall(withProviderBudget(ctx))
+		s.awaitProviders(wait)
+		cancel()
+	}
+	h, host := s.codeHostFor(ctx, pr)
 	lang := s.lang(ctx)
 	if h == nil {
+		if !known {
+			return "", nil
+		}
 		s.logf("task %s: delivery %s not checked: no code host reads %s", t.ID, pr, host)
 		if s.repoExt == nil || s.providersListed() {
 			recordFollowupWatchHint(ctx, pr, repository.PRFollowupWatchHostNotConnected, repository.PRFollowupReasonUnsupportedHost)
@@ -471,6 +478,8 @@ func (s *Service) otherHostDelivery(ctx context.Context, t Todo, pr, gate string
 	status, err := h.ReviewStatus(cctx, pr)
 	cancel()
 	switch {
+	case !known && errors.Is(err, errNotReviewRequest):
+		return "", nil
 	case errors.Is(err, errReviewUnsupported):
 		s.logf("task %s: delivery %s not checked: %s cannot read its state", t.ID, pr, h.Name())
 		recordFollowupWatchHint(ctx, pr, repository.PRFollowupWatchHostNotConnected, repository.PRFollowupReasonUnsupportedHost)

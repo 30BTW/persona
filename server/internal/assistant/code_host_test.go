@@ -2,12 +2,15 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
 // mergeRequestProvider is Acme Code with merge requests under /merge_requests/N, whose describe says state (""
@@ -135,7 +138,7 @@ func TestCodeHostRouting(t *testing.T) {
 		"https://github.com/o/r/issues/9":                   "",
 		"https://elsewhere.example.test/g/r/merge_requests": "",
 	} {
-		h, _ := s.codeHostFor(url)
+		h, _ := s.codeHostFor(t.Context(), url)
 		name := ""
 		if h != nil {
 			name = h.Name()
@@ -184,4 +187,96 @@ func TestAcceptedReadsProviderPRStatus(t *testing.T) {
 			t.Fatalf("asked %v", asked)
 		}
 	}
+}
+
+func TestAcceptedReadsNodeAdapterDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		link, detail repositorywire.AdapterLinkState
+		blocked      bool
+		note         bool
+	}{
+		{name: "current detail is open", link: repositorywire.AdapterLinkMerged, detail: repositorywire.AdapterLinkOpen, blocked: true},
+		{name: "current detail is merged", link: repositorywire.AdapterLinkOpen, detail: repositorywire.AdapterLinkMerged},
+		{name: "fallback is open", link: repositorywire.AdapterLinkOpen, blocked: true},
+		{name: "fallback is merged", link: repositorywire.AdapterLinkMerged},
+		{name: "state is unavailable", note: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _, todo := newLinkedDeliveryTask(t, repository.TaskLink{
+				Kind: "pull_request", CanonicalURL: adapterTaskLink, Role: repository.LinkRoleDelivery, Provenance: repository.LinkProvenanceExplicit,
+			})
+			deliveryOn(t, s)
+			s.deploy.forge = &fakeForge{}
+			d := reviewAdapterDevices(s, tc.link, tc.detail)
+
+			reply, err := acceptReview(s, todo.ID, map[string]any{
+				"note":   "Review the delivery.",
+				"checks": []ReviewCheck{{Criterion: "The fix is merged and running.", Met: true, Evidence: "Checked the review."}},
+			})
+			if tc.blocked {
+				if err == nil || !strings.Contains(err.Error(), "not merged") || !strings.Contains(err.Error(), adapterTaskLink) {
+					t.Fatalf("accept = %q, %v", reply, err)
+				}
+			} else if err != nil || todoNow(s, todo.ID).DoneAt == nil || strings.Contains(reply, adapterTaskLink) != tc.note {
+				t.Fatalf("accept = %q, %v (want unchecked note: %v)", reply, err, tc.note)
+			}
+			wantOps := []repositorywire.AdapterOp{repositorywire.AdapterOpRepoGet, repositorywire.AdapterOpLinkResolve}
+			if tc.detail != "" {
+				wantOps = append(wantOps, repositorywire.AdapterOpPRGet)
+			}
+			checkReviewAdapterCalls(t, d.takeCalls(), wantOps...)
+		})
+	}
+}
+
+func TestCodeHostReadsNodeReviewFromCapableComputer(t *testing.T) {
+	s := &Service{}
+	d := reviewAdapterDevices(s, repositorywire.AdapterLinkOpen, repositorywire.AdapterLinkMerged)
+	d.set("computer-b", d.nodes["computer-a"])
+	primary := exampleAdapterNode(adapterHost)
+	primary.reply = func(req repositorywire.AdapterCallRequest) (repositorywire.AdapterCallResponse, error) {
+		if req.Op == repositorywire.AdapterOpLinkResolve {
+			return repositorywire.AdapterCallResponse{}, apierr.ErrOffline
+		}
+		return exampleAdapterReply(req)
+	}
+	d.set("computer-a", primary)
+
+	h, host := s.codeHostFor(t.Context(), adapterTaskLink)
+	if h == nil || host != adapterHost {
+		t.Fatalf("review host = %v (%q)", h, host)
+	}
+	status, err := h.ReviewStatus(t.Context(), adapterTaskLink)
+	if err != nil || !status.Merged() || status.MergeCommit != "fedcba9876543210fedcba9876543210fedcba98" ||
+		status.UpdatedAt.Format("15:04:05Z07:00") != "06:30:00Z" || status.TerminalAt.Format("15:04:05Z07:00") != "06:29:00Z" {
+		t.Fatalf("review status = %+v, %v", status, err)
+	}
+	calls := d.takeCalls()
+	checkReviewAdapterCalls(t, calls, repositorywire.AdapterOpRepoGet, repositorywire.AdapterOpLinkResolve, repositorywire.AdapterOpLinkResolve, repositorywire.AdapterOpPRGet)
+	if last := calls[len(calls)-1]; last.machine != "computer-b" {
+		t.Fatalf("pr.get was sent to %s", last.machine)
+	}
+}
+
+func TestCodeHostNodeAdapterRejectsIssueAsReview(t *testing.T) {
+	s := &Service{}
+	const issueURL = adapterRepo + "/issues/7"
+	d := reviewAdapterDevices(s, repositorywire.AdapterLinkOpen, repositorywire.AdapterLinkMerged)
+	node := d.nodes["computer-a"]
+	node.reply = func(req repositorywire.AdapterCallRequest) (repositorywire.AdapterCallResponse, error) {
+		if req.Op == repositorywire.AdapterOpLinkResolve {
+			return adapterSuccess(repositorywire.AdapterLinkResolveResult{Kind: repositorywire.AdapterLinkIssue, Number: "7", CanonicalURL: issueURL, State: repositorywire.AdapterLinkOpen})
+		}
+		return exampleAdapterReply(req)
+	}
+	d.set("computer-a", node)
+	h, _ := s.codeHostFor(t.Context(), issueURL)
+	if h == nil {
+		t.Fatal("Node adapter was not selected")
+	}
+	if _, err := h.ReviewStatus(t.Context(), issueURL); !errors.Is(err, errNotReviewRequest) {
+		t.Fatalf("review read of an issue = %v", err)
+	}
+	checkReviewAdapterCalls(t, d.takeCalls(), repositorywire.AdapterOpRepoGet, repositorywire.AdapterOpLinkResolve)
 }

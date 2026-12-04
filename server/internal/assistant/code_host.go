@@ -2,17 +2,17 @@ package assistant
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strconv"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
 // Code hosts (#11584) are where a task's review requests live. The link's host picks one (codeHostFor): built-in
-// GitHub for github.com pull requests, otherwise the repository provider that claims the host
-// (docs/extensions/repository-providers.md), then built-in GitLab (code_host_gitlab.go). A code host has three
+// GitHub for github.com pull requests, otherwise the Node adapter or extension that claims the host, then
+// built-in GitLab (code_host_gitlab.go). A code host has three
 // layers, kept apart:
 //
 //   - read: ReviewStatus, what the delivery gate asks (supervise_review_delivery.go). GitHub's deploy check
@@ -27,19 +27,18 @@ import (
 type codeHost interface {
 	// Name is the host's name for the supervisor (GitHub, a provider's name).
 	Name() string
-	// ReviewStatus is url's review request as the host says. errReviewUnsupported: the host cannot tell;
-	// errNotReviewRequest: url is not a review request there.
+	// ReviewStatus is url's review request as the host says. errReviewUnsupported means the host cannot tell.
+	// errNotReviewRequest means url is not a review request there.
 	ReviewStatus(ctx context.Context, url string) (repository.ReviewStatus, error)
 }
 
 var (
-	errReviewUnsupported = errors.New("it cannot read review requests")
-	errNotReviewRequest  = errors.New("not a review request")
+	errReviewUnsupported = repository.ErrReviewUnsupported
+	errNotReviewRequest  = repository.ErrNotReviewRequest
 )
 
-// codeHostFor is the code host that reads url and url's host; nil when none can (an unknown host, a GitHub address
-// that is not a pull request, a host neither an installed provider claims nor built-in GitLab reads).
-func (s *Service) codeHostFor(url string) (codeHost, string) {
+// codeHostFor finds the review reader for a URL. Node adapters can identify review links with host-specific paths.
+func (s *Service) codeHostFor(ctx context.Context, url string) (codeHost, string) {
 	if ciPRURL.MatchString(url) {
 		return githubHost{forge: s.forge()}, "github.com"
 	}
@@ -47,15 +46,21 @@ func (s *Service) codeHostFor(url string) (codeHost, string) {
 	if !ok {
 		return nil, ""
 	}
-	if s.repoExt != nil && !slices.Contains(repository.BuiltinHosts, host) {
-		if info, ok := s.repoExt.RepositoryProviderForHost(host); ok {
-			return providerHost{s: s, info: info}, host
-		}
+	registry := s.repositoryRegistry()
+	call, cancel := providerCall(ctx)
+	defer cancel()
+	if info, ok, _ := registry.Provider(call, url, ""); ok {
+		return providerHost{registry: registry, info: info}, host
 	}
 	if h, ok := s.gitlabHostFor(host); ok {
 		return h, host
 	}
 	return nil, host
+}
+
+// otherReviewCandidate also admits plain web links so a Node adapter can confirm their kind.
+func otherReviewCandidate(url string) bool {
+	return otherReviewLink(url) || repository.CheckLinkInput(repository.LinkInput{URL: url}) == nil
 }
 
 // githubHost is built-in GitHub: the deploy check's forge, read the way it always was (one merge read per check).
@@ -79,37 +84,35 @@ func (g githubHost) ReviewStatus(ctx context.Context, url string) (repository.Re
 	return repository.ReviewStatus{State: repository.ReviewMerged, MergeCommit: sha}, nil
 }
 
-// providerHost is the repository provider claiming a host: which repository and link url is (repo.parse,
-// repo.link), then the link's state, within one provider budget: repo.pr_status when its contribution declares
-// pr_status, else repo.describe's state.
+// providerHost finds the repository and the review link, then reads its state within one provider budget.
 type providerHost struct {
-	s    *Service
-	info repository.ProviderInfo
+	registry repository.Registry
+	info     repository.ProviderInfo
 }
 
 func (p providerHost) Name() string { return p.info.Name }
 
 func (p providerHost) ReviewStatus(ctx context.Context, url string) (repository.ReviewStatus, error) {
-	if p.info.State != repository.ProviderAvailable {
-		return repository.ReviewStatus{}, &repository.ProviderError{Code: "provider_off", Provider: p.info.Name}
-	}
 	call, cancel := providerCall(withProviderBudget(ctx))
 	defer cancel()
-	parsed, err := p.s.repositoryRegistry().Parse(call, url, p.info.ID)
+	parsed, err := p.registry.ParseProvider(call, p.info, url, false)
 	if err != nil {
 		return repository.ReviewStatus{}, err
 	}
-	link, err := p.s.repoExt.RepositoryLink(call, parsed.Identity, repository.LinkInput{URL: url})
+	if repositorywire.IsNodeAdapterProvider(p.info.ID) {
+		return p.registry.NodeReviewStatus(call, parsed.Identity, url)
+	}
+	link, err := p.registry.Link(call, parsed.Identity, repository.LinkInput{URL: url})
 	if err != nil {
 		return repository.ReviewStatus{}, err
 	}
 	if link.Kind != "pull_request" {
 		return repository.ReviewStatus{}, errNotReviewRequest
 	}
-	if r, ok := p.s.repoExt.(repository.ReviewReader); ok && slices.Contains(p.info.Capabilities, wire.RepositoryCapabilityPrStatus) {
+	if r, ok := p.registry.Extensions.(repository.ReviewReader); ok && slices.Contains(p.info.Capabilities, wire.RepositoryCapabilityPrStatus) {
 		return r.RepositoryPRStatus(call, p.info.ID, link.CanonicalURL)
 	}
-	d, err := p.s.repoExt.RepositoryDescribe(call, p.info.ID, link.CanonicalURL)
+	d, err := p.registry.Describe(call, parsed.Identity, link.CanonicalURL)
 	if err != nil {
 		return repository.ReviewStatus{}, err
 	}

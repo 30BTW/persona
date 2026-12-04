@@ -278,7 +278,7 @@ func (r Registry) Check(ctx context.Context, id Identity) error {
 // Link normalizes one link of repo, offline for the built-ins and through a custom provider otherwise.
 func (r Registry) Link(ctx context.Context, repo Identity, in LinkInput) (TaskLink, error) {
 	if repositorywire.IsNodeAdapterProvider(repo.Provider) {
-		out, err := r.nodeLinkResolve(ctx, repo, in)
+		out, _, err := r.nodeLinkResolve(ctx, repo, in)
 		return TaskLink{Kind: string(out.Kind), Number: out.Number, CanonicalURL: out.CanonicalURL, Title: out.Title}, err
 	}
 	if !IsCustomProvider(repo.Provider) {
@@ -293,7 +293,7 @@ func (r Registry) Link(ctx context.Context, repo Identity, in LinkInput) (TaskLi
 // Describe reads a canonical link's title and state through its custom provider.
 func (r Registry) Describe(ctx context.Context, repo Identity, canonicalURL string) (Description, error) {
 	if repositorywire.IsNodeAdapterProvider(repo.Provider) {
-		out, err := r.nodeLinkResolve(ctx, repo, LinkInput{URL: canonicalURL})
+		out, _, err := r.nodeLinkResolve(ctx, repo, LinkInput{URL: canonicalURL})
 		return Description{Title: out.Title, State: string(out.State)}, err
 	}
 	if r.Extensions == nil {

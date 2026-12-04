@@ -46,7 +46,7 @@ func (s *Service) followLinkedDeliveryPRs(ctx context.Context, now time.Time) {
 		}
 		var add []string
 		for _, u := range delivery {
-			if k := normalizePRKey(u); k != "" && !followed[k] && (ciPRURL.MatchString(u) || otherReviewLink(u)) {
+			if k := normalizePRKey(u); k != "" && !followed[k] {
 				followed[k] = true
 				add = append(add, u)
 			}

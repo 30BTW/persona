@@ -219,7 +219,7 @@ func (n nodeRepositoryAdapters) CallAdapter(ctx context.Context, hosts []string,
 			continue
 		}
 		info = reg.info
-		if !reg.online || slices.ContainsFunc(hosts, func(host string) bool { return !slices.Contains(reg.info.Hosts, host) }) {
+		if !reg.online || !reg.info.Allows(req.Op) || slices.ContainsFunc(hosts, func(host string) bool { return !slices.Contains(reg.info.Hosts, host) }) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

@@ -2,24 +2,37 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
 // ReviewStatus is what a code host says about one review request (a GitHub pull request, a GitLab merge request, a
-// provider's pull_request link). State is open, closed or merged; "" when the host said only that it is not merged
-// (GitHub's merge read does not tell open from closed). MergeCommit is set only when merged. The rest is what a
-// provider's repo.pr_status says, when it does: empty, and ViewerIsAuthor nil, when unknown.
+// provider's pull_request link). State is open, closed or merged. GitHub's merge-only read can report an empty
+// state. MergeCommit is set only when merged. Detail is populated when supplied, with ViewerIsAuthor nil when unknown.
 type ReviewStatus struct {
 	State          string
+	Title          string
+	Draft          bool
 	MergeCommit    string
 	TerminalAt     time.Time // when it merged or closed, if the host supplies a timestamp
+	UpdatedAt      time.Time
 	HeadSHA        string
 	HeadRef        string
 	BaseRef        string
 	Author         string
 	ViewerIsAuthor *bool
+	Mergeable      string
+	ReviewState    repositorywire.AdapterReviewState
+	CIState        repositorywire.AdapterCIState
 }
+
+var (
+	ErrReviewUnsupported = errors.New("it cannot read review requests")
+	ErrNotReviewRequest  = errors.New("not a review request")
+)
 
 // Review states.
 const (

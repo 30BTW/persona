@@ -146,6 +146,57 @@ func exampleAdapterReply(req repositorywire.AdapterCallRequest) (repositorywire.
 	}
 }
 
+func reviewAdapterDevices(s *Service, link, detail repositorywire.AdapterLinkState) *repositoryAdapterDevices {
+	node := exampleAdapterNode(adapterHost)
+	if detail != "" {
+		node.inventory[0].Capabilities = []repositorywire.AdapterCapability{repositorywire.AdapterCapabilityPRStatus}
+	}
+	node.reply = func(req repositorywire.AdapterCallRequest) (repositorywire.AdapterCallResponse, error) {
+		switch req.Op {
+		case repositorywire.AdapterOpLinkResolve:
+			return adapterSuccess(repositorywire.AdapterLinkResolveResult{
+				Kind: repositorywire.AdapterLinkPullRequest, Number: "12", CanonicalURL: adapterTaskLink, State: link,
+			})
+		case repositorywire.AdapterOpPRGet:
+			var p repositorywire.AdapterPRGetParams
+			if err := json.Unmarshal(req.Params, &p); err != nil || p.Repo.Provider != adapterProvider ||
+				p.Repo.Path != "team/app" || p.URL != adapterTaskLink || p.Number != "12" {
+				return repositorywire.AdapterCallResponse{}, fmt.Errorf("invalid pr.get selector: %+v", p)
+			}
+			out := repositorywire.AdapterPRGetResult{
+				Number: "12", CanonicalURL: adapterTaskLink, State: detail, Title: "Check the app",
+				Draft: true, Author: "alice", ViewerIsAuthor: true, HeadRef: "fix/check-app", BaseRef: "main",
+				HeadSHA: "0123456789abcdef0123456789abcdef01234567", Mergeable: "conflicting",
+				ReviewState: repositorywire.AdapterReviewChangesRequested, CIState: repositorywire.AdapterCIFailure,
+				UpdatedAt: "2026-12-04T14:30:00+08:00",
+			}
+			if detail == repositorywire.AdapterLinkMerged {
+				out.MergeCommit = "fedcba9876543210fedcba9876543210fedcba98"
+				out.MergedAt = "2026-12-04T06:29:00Z"
+			}
+			return adapterSuccess(out)
+		default:
+			return exampleAdapterReply(req)
+		}
+	}
+	d := &repositoryAdapterDevices{nodes: map[string]repositoryAdapterNode{"computer-a": node}}
+	s.devs = d
+	return d
+}
+
+func checkReviewAdapterCalls(t *testing.T, calls []repositoryAdapterRPC, want ...repositorywire.AdapterOp) {
+	t.Helper()
+	var got []repositorywire.AdapterOp
+	for _, c := range calls {
+		if c.method == repositorywire.MethodRepoAdapterCall {
+			got = append(got, c.request.Op)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("adapter calls = %v, want %v", got, want)
+	}
+}
+
 func listNodeAdapter(t *testing.T, s *Service) (repository.ProviderInfo, bool) {
 	t.Helper()
 	w := placeDo(s, "read", "GET", repoBase+"/providers", "")
