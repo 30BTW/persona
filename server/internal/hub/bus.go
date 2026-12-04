@@ -522,9 +522,10 @@ func (h *Hub) managerHello(ctx context.Context, c *busConn, params json.RawMessa
 }
 
 // maxManagerCapabilities bounds how many capabilities the hub keeps from a manager's hello. A capability past it is
-// dropped, so the feature it gates never starts (managerHello logs which); the built-in manager alone says 33
-// (2026-11-24), and TestManagerHelloCapabilitiesFit keeps room above that.
-const maxManagerCapabilities = 64
+// dropped, so the feature it gates never starts (managerHello logs which). It is a capacity bound (names of at most 64
+// bytes), not a ratchet: the built-in manager alone said 33 on 2026-11-24 and 57 on 2026-12-05, and
+// TestManagerHelloCapabilitiesFit keeps 8 spare; raise it again when that test says so.
+const maxManagerCapabilities = 96
 
 // capabilityList is a hello's capabilities, bounded: at most maxManagerCapabilities names of at most 64 bytes. cut is
 // the well-formed names past the limit, in the hello's order: what the hub drops that the manager means.

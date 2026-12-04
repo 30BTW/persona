@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -92,9 +91,7 @@ func TestExternalRuntimeSessionControl(t *testing.T) {
 }
 
 func TestExternalRuntimeSessionControlFailsClosedOnTodoReadError(t *testing.T) {
-	st := &failTodoLoadStore{profileTaskStore: &profileTaskStore{
-		memStore: &memStore{vals: map[string][]byte{}}, plans: map[string]db.TaskPlanRow{},
-	}}
+	st := newFailTodoLoadStore()
 	s, f := newQuietServiceOn(t, st)
 	c := externalRuntimeAgent()
 	f.setSessions("box", c)
