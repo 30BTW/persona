@@ -50,6 +50,9 @@ import (
 //
 //   - It reads what a live thread waits on, so a thread that asks shows as Needs you, and raises its questions as cards
 //     where T3 Code takes the bridge's answer (t3codebridge_questions.go).
+//   - A thread on a Claude provider runs Claude Code through its SDK, so its conversation is a Claude transcript on this
+//     machine: its row names that transcript, read from the server's state database beside its state, so the thread is
+//     listed once and a message to the transcript goes to the thread (t3codebridge_transcripts.go).
 //
 // What T3 Code does not let the bridge do stays in T3 Code: approvals (its MCP tools cannot answer one), answers in a
 // thread above the bridge's mode ceiling, rewinds, worktree management and changing a running thread's mode or effort.
@@ -80,6 +83,7 @@ type t3codeServerState struct {
 
 	mcpEndpoint string // the MCP endpoint built from the parsed, checked origin; set by t3codeServerOf
 	settings    string // the server's settings file, beside its state (t3codeAllProjectsDefault); set by t3codeServerOf
+	stateDB     string // the server's state database, beside its state (t3codeClaudeSessions); set by t3codeServerOf
 }
 
 // t3codeHome is the T3 home: $T3CODE_HOME, else ~/.t3 (T3 Code's resolveBaseDir).
@@ -114,6 +118,7 @@ func t3codeServerOf(home string) (t3codeServerState, bool) {
 		}
 		st.mcpEndpoint = endpoint
 		st.settings = filepath.Join(home, dir, "settings.json")
+		st.stateDB = filepath.Join(home, dir, t3codeStateDB)
 		if !t3codeAlive(st.PID) {
 			continue
 		}
@@ -300,6 +305,7 @@ func (rh *RuntimeHost) runT3CodeBridge(ctx context.Context, st t3codeServerState
 	}()
 	b := newT3CodeBridge(newT3CodeMCP(st.mcpEndpoint, sess.Token), bridgeEnd, rh.logger.Printf)
 	b.settings = st.settings
+	b.stateDB = st.stateDB
 	rh.setT3CodeStatus("")
 	ver := firstOf(st.ServerVersion, rh.version)
 	return b.run(ctx, ver)
@@ -372,6 +378,10 @@ type t3codeBridge struct {
 	// settings is the server's settings file, where T3 Code keeps its default model for all projects
 	// (t3codeAllProjectsDefault); "" when not known.
 	settings string
+	// stateDB is the server's state database, where T3 Code keeps the Claude session each thread runs
+	// (t3codeClaudeSessions); "" when not known. claude is what was read from it, used by refresh only.
+	stateDB string
+	claude  t3codeClaudeRead
 
 	mu       sync.Mutex
 	threadOf map[string]string             // Persona session_id -> T3 thread id
@@ -407,6 +417,7 @@ type t3codeThreadListed struct {
 	RuntimeMode        string `json:"runtimeMode"`
 	InteractionMode    string `json:"interactionMode"`
 	ParentThreadID     string `json:"parentThreadId"`
+	LatestRunID        string `json:"latestRunId"`
 	ItemCount          int    `json:"itemCount"`
 	Settled            bool   `json:"settled"`
 	UpdatedAt          string `json:"updatedAt"`
@@ -490,6 +501,7 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 		return err
 	}
 	b.readPending(ctx, threads)
+	claude := b.claudeSessions(ctx, threads)
 	defer b.syncQuestions(ctx, threads)
 	threadOf := map[string]string{}
 	byID := map[string]t3codeThreadListed{}
@@ -503,6 +515,9 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 		row, sid := mapT3CodeThread(th, projects[th.ProjectID])
 		if sid == "" {
 			continue
+		}
+		if t := claude[th.ThreadID]; t != "" { // its conversation is that Claude transcript (t3codebridge_transcripts.go)
+			row["transcript"] = t
 		}
 		if own := opened[th.ThreadID]; own != "" { // its first message went to a waiting session: it goes on under that id
 			row["session_id"], sid = own, own

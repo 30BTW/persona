@@ -42,7 +42,8 @@ that the other engines are turned off by a pick outside the set (Android `Engine
   operations (reading the screen, sending, keys, closing) still go to the host the pane belongs to. Changing only the default resets nothing; changing
   the set itself works like switching engines did (live terminal views end, the session list is rebuilt). A session without a remembered terminal host
   continues in the default engine: Orca continues Claude Code, Codex, TRAE CLI and pi sessions as herdr does and refuses an omp one
-  (`orca_resume`, "Resuming in Orca" below); Paseo takes over sessions it can resume.
+  (`orca_resume`, "Resuming in Orca" below); Paseo takes over sessions it can resume; T3 Code continues only the sessions its threads
+  run (their rows name their transcripts, "T3 Code" below) and refuses the rest.
   Retirement checks the session's own host under any default: it stops the agent and keeps its terminal,
   unless the user requests closing it. Runtime-owned sessions remain protected.
 - **The empty set**: no terminal host. Agents shows transcripts, runtimes (DSH, pi, opencode) and botmux sessions only; starting or continuing a
@@ -547,6 +548,18 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   digits of the id's SHA-256 follow (`t3code-mcp_<uuid>-<hash>`), so two thread ids never share a session id. Messages, reasoning and tool calls are shown;
   checkpoints and other bookkeeping items are not. A call T3 Code records as a dynamic tool shows under its own tool's name with its input (an
   AskUserQuestion as the questions it asked), and a question as its text, options and, once answered, its answer, not as raw JSON.
+- **A thread's Claude conversation** (`node/t3codebridge_transcripts.go`): a thread on a Claude provider runs Claude Code through its SDK,
+  so its conversation is also a Claude transcript on this computer, which the node used to list a second time as a session not running;
+  a message to that row asked T3 Code to take a session over, which the bridge cannot, and was refused. T3 Code's MCP tools and command
+  line do not say which Claude session a thread runs; its state database does (`statev2.sqlite` beside `server-runtime.json`: the
+  latest provider thread of each thread, its driver and native session). The bridge reads it read-only with the system `sqlite3`, again
+  only when a Claude thread's latest run or status changes, and the thread's row names that transcript (`transcript`, as Paseo's rows
+  do, [runtimes.md](runtimes.md)): the thread is listed once, its content (messages, tools, pictures, sub-Agents) is read from the
+  transcript as for an agent in a terminal, and a message or a Resume addressed to the transcript goes to the thread
+  (`takeOverInRuntime`). A thread whose latest provider thread is not Claude's names none, and a database the bridge cannot read (no
+  `sqlite3`, another schema) names none: those threads are listed and read through `/mcp` as before. A Claude session no thread runs
+  is still refused, nothing sent. Only the latest Claude session of a thread is named: an earlier one (a thread whose provider thread
+  T3 Code replaced) stays listed as a session not running.
 - **Waiting on the user**: a run that asks a question or wants an approval keeps running in T3 Code, and its thread's status says only
   `running`; T3 Code's `waiting` means background work the run still holds. So for each live thread the bridge reads `pendingRequestCount`
   (`t3_thread_read`, as T3 Code's own command line does), and a thread with one or more is Needs you; `waiting` with none is working. A server
@@ -627,8 +640,8 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   message is sent (`t3 auth session revoke`, found by its name in `t3 auth session list`). Uploads a refused send leaves are discarded. T3
   Code takes PNG, JPEG, GIF and WebP pictures, at most 10 MB each and 8 in a message; a message with any other is refused whole
   (`image_input_unsupported`), never sent without them. A start through the node still carries its pictures as saved files named in its
-  prompt, as for every runtime but Antigravity's. T3 Code's MCP timeline leaves a message's attachments out, so the session's history in
-  Persona shows the message's text and T3 Code shows its pictures.
+  prompt, as for every runtime but Antigravity's. T3 Code's MCP timeline leaves a message's attachments out, so a thread read through it
+  (one whose row names no Claude transcript, above) shows the message's text in Persona and its pictures in T3 Code.
 - **Interrupting and closing**: Stop is `t3_thread_interrupt`, which the session's ceiling allows only for threads at approval-required; a
   thread above it is refused with a line saying to stop it in T3 Code. Closing archives the thread.
 - **Not supported**: answering approvals (T3 Code's MCP tools cannot) and questions in threads above approval-required (both show as Needs

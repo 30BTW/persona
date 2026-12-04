@@ -1,0 +1,218 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// t3codeProviderThreadsTable is the table of T3 Code 0.1.11's state database the bridge reads.
+const t3codeProviderThreadsTable = `CREATE TABLE orchestration_v2_projection_provider_threads (
+  provider_thread_id TEXT PRIMARY KEY, thread_id TEXT, owner_node_id TEXT, provider TEXT NOT NULL,
+  provider_session_id TEXT, status TEXT NOT NULL, first_run_ordinal INTEGER, last_run_ordinal INTEGER,
+  updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, driver TEXT, provider_instance_id TEXT);`
+
+// t3codeStateDBIn writes an empty T3 Code state database in dir and returns its path.
+func t3codeStateDBIn(t *testing.T, dir string) string {
+	t.Helper()
+	db := filepath.Join(dir, t3codeStateDB)
+	sqliteWrite(t, db, t3codeProviderThreadsTable)
+	return db
+}
+
+// t3codeProviderThread adds a provider thread of app thread thread to db: run by driver (instance), running native
+// session native ("" while T3 Code does not know it yet), over runs first to last.
+func t3codeProviderThread(t *testing.T, db, thread, driver, instance, native string, first, last int) {
+	t.Helper()
+	ref := map[string]any{"driver": driver, "nativeId": nil, "strength": nil}
+	if native != "" {
+		ref["nativeId"], ref["strength"] = native, "strong"
+	}
+	payload, _ := json.Marshal(map[string]any{"driver": driver, "providerInstanceId": instance, "appThreadId": thread,
+		"nativeThreadRef": ref, "status": "idle", "firstRunOrdinal": first, "lastRunOrdinal": last})
+	id := fmt.Sprintf("provider-thread:%s:%s:%d", driver, thread, first)
+	sqliteWrite(t, db, fmt.Sprintf(`INSERT INTO orchestration_v2_projection_provider_threads
+  (provider_thread_id, thread_id, provider, status, first_run_ordinal, last_run_ordinal, updated_at, payload_json, driver, provider_instance_id)
+  VALUES ('%s', '%s', '%s', 'idle', %d, %d, '2026-12-04T10:00:00.000Z', '%s', '%s', '%s');`,
+		id, thread, driver, first, last, payload, driver, instance))
+}
+
+// t3codeTranscript writes the Claude transcript T3 Code's Claude Code writes for a thread in /code/demo (entrypoint
+// t3-code): a prompt and answer, padded past the size under which a transcript is not listed as not running.
+func t3codeTranscript(t *testing.T, n *Node, id, answer string) {
+	t.Helper()
+	t.Cleanup(freshOffline)
+	line := func(kind, uuid, msg string) string {
+		return `{"type":"` + kind + `","uuid":"` + uuid + `","sessionId":"` + id + `","entrypoint":"t3-code","cwd":"/code/demo",` +
+			`"timestamp":"2026-12-04T10:00:00Z","message":` + msg + `}`
+	}
+	writeTranscript(t, n.home, "/code/demo", id, time.Now().Add(-time.Minute),
+		line("user", "u1", `{"role":"user","content":"Tidy the build please"}`),
+		line("assistant", "a1", `{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"`+answer+`"}]}`),
+		strings.Repeat(" ", 4096))
+}
+
+// A T3 thread on Claude is listed once: its Claude transcript is not listed again beside it as a session not running,
+// its content is read from that transcript, and a message or a Resume addressed to the transcript (a page opened on it
+// before, the assistant's record of it) goes to the thread instead of being refused. A Claude session no thread runs is
+// still not T3 Code's to continue: refused, nothing sent.
+func TestT3CodeClaudeThreadIsListedOnceAndTakesWhatIsSentToItsTranscript(t *testing.T) {
+	const (
+		earlier = "dddddddd-0000-4000-8000-0000000000e1" // the thread's Claude session before its latest one
+		outside = "dddddddd-0000-4000-8000-0000000000e2" // a Claude session run in a terminal, no thread's
+		answer  = "The build is tidy, from the transcript."
+	)
+	sqlite3WithJSON(t)
+	f := newFakeT3Code(t)
+	f.threads = []map[string]any{
+		{"threadId": "thr-1", "projectId": "proj-1", "title": "Tidy the build", "status": "completed",
+			"providerInstanceId": "claudeAgent", "model": "claude-opus-5-5", "runtimeMode": "full-access",
+			"interactionMode": "default", "latestRunId": "run:thread:thr-1:ordinal:3", "itemCount": 5,
+			"updatedAt": "2026-12-04T10:00:00.000Z"},
+		{"threadId": "thr-2", "projectId": "proj-2", "title": "Docs", "status": "completed",
+			"providerInstanceId": "codex", "model": "gpt-5", "runtimeMode": "approval-required",
+			"interactionMode": "default", "latestRunId": "run:thread:thr-2:ordinal:1", "itemCount": 2,
+			"updatedAt": "2026-12-04T09:00:00.000Z"},
+	}
+	useFakeT3Code(t, f)
+	db := t3codeStateDBIn(t, filepath.Join(os.Getenv("T3CODE_HOME"), "userdata"))
+	t3codeProviderThread(t, db, "thr-1", "claudeAgent", "claudeAgent", earlier, 1, 2)
+	t3codeProviderThread(t, db, "thr-1", "claudeAgent", "claudeAgent", sdkSession, 3, 3)
+	t3codeProviderThread(t, db, "thr-2", "codex", "codex", "019ae000-0000-7000-8000-000000000001", 1, 1)
+	n, _ := runtimeNode(t)
+	t3codeTranscript(t, n, sdkSession, answer)
+	t3codeTranscript(t, n, outside, "Run in a terminal.")
+	if _, err := nodeCall(t, n, "engine.use", map[string]any{"engine": proto.EngineT3Code}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.runtimeHost.setT3CodeBridge(false) })
+
+	waitFor(t, "thr-1 listed with its transcript", func() bool { return listed(t, n)["t3code-thr-1"].LastText == answer })
+	freshOffline()
+	got := listed(t, n)
+	if s := got["t3code-thr-1"]; s.Title != "Tidy the build" || s.Host != proto.EngineT3Code || s.Agent != "claude" {
+		t.Fatalf("thr-1 = %+v", s)
+	}
+	if _, twice := got[sdkSession]; twice {
+		t.Fatal("the thread's Claude transcript is listed beside it as a session not running")
+	}
+	if _, ok := got[outside]; !ok {
+		t.Fatalf("a Claude session no thread runs is not listed: %v", got)
+	}
+	if _, ok := got["t3code-thr-2"]; !ok {
+		t.Fatal("the Codex thread is not listed")
+	}
+	raw, err := nodeCall(t, n, "session.items", map[string]any{"session_id": "t3code-thr-1", "limit": 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), answer) {
+		t.Fatalf("thr-1's content is not its transcript's: %s", raw)
+	}
+
+	if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": sdkSession, "text": "carry on", "client_msg_id": "m-1"}); err != nil {
+		t.Fatalf("a message to the thread's transcript: %v", err)
+	}
+	raw, err = nodeCall(t, n, "session.start", map[string]any{"resume_session_id": sdkSession})
+	if err != nil {
+		t.Fatalf("a Resume of the thread's transcript: %v", err)
+	}
+	var res struct {
+		Session proto.Session `json:"session"`
+	}
+	_ = json.Unmarshal(raw, &res)
+	if res.Session.SessionID != "t3code-thr-1" {
+		t.Fatalf("a Resume of the thread's transcript answered %s", raw)
+	}
+	_, err = nodeCall(t, n, "session.send", map[string]any{"session_id": outside, "text": "and you", "client_msg_id": "m-2"})
+	if rpcCode(err) != notRunning {
+		t.Fatalf("a message to a Claude session no thread runs: %v, want %s", err, notRunning)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.sends) != 1 || f.sends[0] != "thr-1 carry on" || len(f.starts) != 0 {
+		t.Fatalf("sends = %q starts = %q", f.sends, f.starts)
+	}
+}
+
+// The bridge reads which Claude session each thread runs from T3 Code's state database: the latest provider thread of
+// each, when it is Claude's (a Claude instance of any name) and knows its session. It reads the database again only when
+// a thread's latest run or status changes; one it cannot read names none, said once in the log.
+func TestT3CodeClaudeSessionsFromTheStateDatabase(t *testing.T) {
+	const a, b, d, e, s = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002",
+		"dddddddd-0000-4000-8000-000000000004", "eeeeeeee-0000-4000-8000-000000000005", "ffffffff-0000-4000-8000-000000000006"
+	sqlite3WithJSON(t)
+	dir := t.TempDir()
+	db := t3codeStateDBIn(t, dir)
+	t3codeProviderThread(t, db, "thr-1", "claudeAgent", "claudeAgent", a, 1, 2)
+	t3codeProviderThread(t, db, "thr-2", "codex", "codex", "019ae000-0000-7000-8000-000000000002", 1, 1)
+	t3codeProviderThread(t, db, "thr-3", "claudeAgent", "claudeAgent", s, 1, 1) // then moved to Codex: none
+	t3codeProviderThread(t, db, "thr-3", "codex", "codex", "019ae000-0000-7000-8000-000000000003", 2, 4)
+	t3codeProviderThread(t, db, "thr-4", "claudeAgent", "claudeAgent", "", 1, 1) // its first run: no session yet
+	t3codeProviderThread(t, db, "thr-5", "claudeAgent", "work", e, 1, 1)         // a Claude instance of the user's own
+	t3codeProviderThread(t, db, "thr-6", "claudeAgent", "claudeAgent", "not a session id", 1, 1)
+
+	var logs []string
+	br := &t3codeBridge{stateDB: db, logf: func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }}
+	threads := []t3codeThreadListed{
+		{ThreadID: "thr-1", ProviderInstanceID: "claudeAgent", LatestRunID: "r2", Status: "completed"},
+		{ThreadID: "thr-2", ProviderInstanceID: "codex", LatestRunID: "r1", Status: "completed"},
+		{ThreadID: "thr-3", ProviderInstanceID: "codex", LatestRunID: "r4", Status: "completed"},
+		{ThreadID: "thr-4", ProviderInstanceID: "claudeAgent", LatestRunID: "r1", Status: "starting"},
+		{ThreadID: "thr-5", ProviderInstanceID: "work", LatestRunID: "r1", Status: "completed"},
+		{ThreadID: "thr-6", ProviderInstanceID: "claudeAgent", LatestRunID: "r1", Status: "completed"},
+	}
+	ctx := context.Background()
+	want := func(step string, got map[string]string, w map[string]string) {
+		t.Helper()
+		if len(got) != len(w) {
+			t.Fatalf("%s: %v, want %v", step, got, w)
+		}
+		for k, v := range w {
+			if got[k] != v {
+				t.Fatalf("%s: %v, want %v", step, got, w)
+			}
+		}
+	}
+	want("first read", br.claudeSessions(ctx, threads), map[string]string{"thr-1": a, "thr-5": e})
+
+	// A new run of thr-1 on a new Claude session, and thr-4's session known: not read again while the list is the same…
+	t3codeProviderThread(t, db, "thr-1", "claudeAgent", "claudeAgent", b, 3, 3)
+	sqliteWrite(t, db, `UPDATE orchestration_v2_projection_provider_threads SET payload_json =
+  json_set(payload_json, '$.nativeThreadRef.nativeId', '`+d+`') WHERE thread_id = 'thr-4';`)
+	want("the same list", br.claudeSessions(ctx, threads), map[string]string{"thr-1": a, "thr-5": e})
+	// …and read again once it says so: thr-1's latest run, thr-4's status.
+	threads[0].LatestRunID, threads[0].Status = "r3", "running"
+	threads[3].Status = "running"
+	want("a new run", br.claudeSessions(ctx, threads), map[string]string{"thr-1": b, "thr-4": d, "thr-5": e})
+
+	// No thread listed: nothing read, none named.
+	if got := br.claudeSessions(ctx, nil); got != nil {
+		t.Fatalf("no thread: %v", got)
+	}
+
+	// A database it cannot read (gone, another schema): none named, and said once until a read works again.
+	gone := &t3codeBridge{stateDB: filepath.Join(dir, "missing", t3codeStateDB), logf: br.logf}
+	if got := gone.claudeSessions(ctx, threads); got != nil {
+		t.Fatalf("no database: %v", got)
+	}
+	threads[0].Status = "completed"
+	if got := gone.claudeSessions(ctx, threads); got != nil || len(logs) != 1 {
+		t.Fatalf("no database, again: %v, logs %q", got, logs)
+	}
+	other := filepath.Join(t.TempDir(), t3codeStateDB)
+	sqliteWrite(t, other, `CREATE TABLE something_else (a TEXT);`)
+	if got := (&t3codeBridge{stateDB: other, logf: br.logf}).claudeSessions(ctx, threads); got != nil || len(logs) != 2 {
+		t.Fatalf("another schema: %v, logs %q", got, logs)
+	}
+	if got := (&t3codeBridge{logf: br.logf}).claudeSessions(ctx, threads); got != nil {
+		t.Fatalf("no database known: %v", got)
+	}
+}
