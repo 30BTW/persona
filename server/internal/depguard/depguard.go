@@ -48,12 +48,14 @@ var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hubcli", "int
 // to hold the manifest's mcp_tools declarations to what the stricter model APIs accept.
 // cronrule is the shared 5-field cron rule (parse, match and owner-facing words): pure functions with no store,
 // route, process or model call; the hub links internal/extension, which validates the manifest's schedules with it.
+// sessionhost is the stdlib-only, IO-free persona.handover/v2 contract package linked by internal/proto for
+// NodeInfo.Handover; it pulls in no manager business package.
 var Shared = []string{"internal/acceptloop", "internal/agentviewwire", "internal/aiwire", "internal/apierr", "internal/approval", "internal/assistantwire",
 	"internal/bus", "internal/buswire", "internal/channel", "internal/clitext", "internal/compat", "internal/connectorwire", "internal/conversationlog", "internal/cronrule", "internal/db",
 	"internal/devicewire", "internal/dialogwire", "internal/errreport", "internal/extwire", "internal/i18n",
 	"internal/identity", "internal/kbwire", "internal/larksyncwire", "internal/lazyre", "internal/link", "internal/linkwire", "internal/mailwire", "internal/managerconf", "internal/memtrim", "internal/modapi", "internal/modelretry", "internal/netaddr",
 	"internal/netproxy", "internal/nodeproto", "internal/operations/backup", "internal/osproc", "internal/pgdocker", "internal/preview", "internal/procinfo", "internal/procs", "internal/prompts",
-	"internal/proto", "internal/recordingwire", "internal/repositorywire", "internal/rpc", "internal/screen", "internal/secretkey", "internal/sessionhistory", "internal/sessionlist", "internal/sessionorigin", "internal/sessionsearch", "internal/streams",
+	"internal/proto", "internal/recordingwire", "internal/repositorywire", "internal/rpc", "internal/screen", "internal/secretkey", "internal/sessionhistory", "internal/sessionhost", "internal/sessionlist", "internal/sessionorigin", "internal/sessionsearch", "internal/streams",
 	"internal/textfmt", "internal/tokenuse", "internal/toolschema", "internal/transcript", "internal/update", "internal/upgrade", "internal/wireids", "internal/workspaceboard"}
 
 // HubExceptions are manager-side packages the hub still links, and may only shrink: internal/extension (and what it

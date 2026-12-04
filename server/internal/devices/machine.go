@@ -137,7 +137,8 @@ type Machine struct {
 	deployVersion        string
 	deployRun            *deployRun
 	deployWatch          *nodeDeployWatch
-	updateHandoff        bool // grace expired while waiting for idle: no new headless turns until the update settles
+	switching            switchingQueue // bounded session.send queue during switching handover window (deploy_rpc.go)
+	updateHandoff        bool           // grace expired while waiting for idle: no new headless turns until the update settles
 	// via is how the connection runs (local | ssh | tailcat | link | service | hub), path how tailcat's packets go.
 	via, path                  string
 	directFailed, switchedBack time.Time

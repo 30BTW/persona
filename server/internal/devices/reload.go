@@ -111,9 +111,15 @@ func (m *Machine) callWithSnapshot(ctx context.Context, method string, params an
 	start, tries := time.Now(), 0
 	defer func() { m.logCall(method, err, time.Since(start), tries) }()
 	var deadline time.Time
+	var switchingDeadline time.Time
 	wait := reloadRetryEvery
 	maxWait := max(reloadRetryMax, reloadRetryEvery)
 	for {
+		if isSwitchingQueuedMethod(method) {
+			if err := m.waitSwitchingSend(ctx, &switchingDeadline); err != nil {
+				return err
+			}
+		}
 		tries++
 		err := m.callOnce(ctx, method, params, out, snapshot)
 		m.mu.Lock()
@@ -127,6 +133,9 @@ func (m *Machine) callWithSnapshot(ctx context.Context, method string, params an
 		}
 		notSent := !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) &&
 			(errors.Is(err, errOffline) || errors.Is(err, rpc.ErrSuspended) || errors.Is(err, rpc.ErrClosed) && !errors.Is(err, rpc.ErrDropped))
+		if isSwitchingQueuedMethod(method) && (restartingError(err) || notSent) && m.isSwitching() {
+			continue
+		}
 		if !restartingError(err) && !(notSent && m.expectedReload()) {
 			return err
 		}

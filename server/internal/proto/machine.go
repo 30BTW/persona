@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/sessionhost"
 )
 
 type Machine struct {
@@ -303,6 +304,10 @@ type NodeInfo struct {
 	Runners           []NodeRunner `json:"runners,omitempty"`
 	RunnersBefore     *int         `json:"runners_before,omitempty"`
 	RunnersReattached *int         `json:"runners_reattached,omitempty"`
+	// Handover is the latest SessionHost hot-handover report (capability session_host_v1,
+	// server/internal/sessionhost): generation, session counts, manifest digests and any
+	// verification failure details. Older nodes leave it out.
+	Handover *sessionhost.Report `json:"handover,omitempty"`
 	// Signing is the Mac code-signing state of this node's executable (#21415): nil off macOS and when the
 	// probe is unavailable. It is informational for the signing-setup offer; no capability gates it.
 	Signing *NodeSigning `json:"signing,omitempty"`

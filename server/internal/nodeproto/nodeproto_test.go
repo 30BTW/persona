@@ -143,3 +143,17 @@ func TestReservedHotUpdateCapabilitiesAreNotAnnounced(t *testing.T) {
 		}
 	}
 }
+
+// session_host_v1 is optional for rolling upgrades and stays out of Announced until
+// node-side handover reporting is wired, so pre-cutover nodes never advertise it early.
+func TestSessionHostCapabilityOptionalAndDeferred(t *testing.T) {
+	if SessionHost != "session_host_v1" {
+		t.Fatalf("SessionHost = %q, want session_host_v1", SessionHost)
+	}
+	if slices.Contains(Required, SessionHost) {
+		t.Fatalf("%q is required: managers must keep driving older nodes without it", SessionHost)
+	}
+	if slices.Contains(Announced, SessionHost) {
+		t.Fatalf("%q must not be in Announced before node-side handover lands", SessionHost)
+	}
+}
