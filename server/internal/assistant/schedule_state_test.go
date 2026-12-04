@@ -534,3 +534,215 @@ func TestRunBackground(t *testing.T) {
 		}
 	}
 }
+
+func TestRunPromptAnswered(t *testing.T) {
+	prompt := func(key string) proto.Item {
+		return proto.Item{ID: "p-" + key, Role: "user", Kind: proto.KindText, Text: hubRunPrompt(key, "")}
+	}
+	toolUse := func(id string) proto.Item {
+		return proto.Item{ID: "tu-" + id, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: id}
+	}
+	toolRes := func(id string) proto.Item {
+		return proto.Item{ID: "tr-" + id, Role: "user", Kind: proto.KindToolResult, ToolUseID: id, Text: "ok"}
+	}
+	thinking := proto.Item{ID: "th", Role: "assistant", Kind: proto.KindThinking, Text: "planning"}
+	reply := proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Done."}
+	turnDone := proto.Item{ID: "td", Role: "system", Kind: turnDurationKind}
+
+	for name, tc := range map[string]struct {
+		items []proto.Item
+		want  bool
+	}{
+		"unanswered prompt":           {[]proto.Item{prompt("k")}, false},
+		"pending tool use":            {[]proto.Item{prompt("k"), toolUse("t1")}, false},
+		"trailing thinking":           {[]proto.Item{prompt("k"), thinking}, false},
+		"narration then pending tool": {[]proto.Item{prompt("k"), reply, toolUse("t1")}, false},
+		"tool result then thinking":   {[]proto.Item{prompt("k"), toolUse("t1"), toolRes("t1"), thinking}, false},
+		"one of two tools pending":    {[]proto.Item{prompt("k"), toolUse("t1"), toolUse("t2"), toolRes("t1")}, false},
+		"unkeyed tool use pending":    {[]proto.Item{prompt("k"), toolUse("")}, false},
+		"unkeyed tool use resolved":   {[]proto.Item{prompt("k"), toolUse(""), toolRes("")}, true},
+		"completed tool only turn":    {[]proto.Item{prompt("k"), toolUse("t1"), toolRes("t1")}, true},
+		"completed text reply":        {[]proto.Item{prompt("k"), toolUse("t1"), toolRes("t1"), reply}, true},
+		"turn duration closes turn":   {[]proto.Item{prompt("k"), toolUse("t1"), turnDone}, true},
+		"different run key":           {[]proto.Item{prompt("other"), reply}, false},
+	} {
+		if got := runPromptAnswered(tc.items, "k"); got != tc.want {
+			t.Errorf("%s: runPromptAnswered = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// Regression test: when cached session status lags at idle/done while a scheduled turn is already emitting
+// mid-turn items (startup system notices, thinking, tool_use, tool_result, or brief pre-tool narration),
+// waitTurnEndTracked and finishTaskStateRun must keep the watcher and state draft open until the turn finishes.
+func TestScheduledWatchStaysOpenDuringMidTurnItems(t *testing.T) {
+	t.Run("mid-turn tool_use thinking and system items with stale done status", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			node := newFakeHub().withMachine()
+			s := New(Options{Hub: node, Logf: testLogf(t)})
+			s.turnPoll, s.runRetry = time.Second, time.Minute
+			setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "main-1", "server" })
+			node.known["reused"] = true
+			node.setSessions("server", proto.Session{
+				SessionID: "reused", MachineID: "server", Assistant: true,
+				Status: proto.StatusDone, State: proto.StateIdle, Cwd: "/tmp/work",
+			})
+			node.setItems(proto.Item{ID: "prev", Role: "assistant", Kind: proto.KindText, Text: "prior run"})
+
+			task := Task{
+				ID: "evening", Title: "Evening review", Prompt: "Collect updates.",
+				Repeat: repeatDaily, Time: "20:00", Enabled: true,
+				MachineID: "server", SessionID: "reused",
+			}
+			setTasks(s, task)
+			sess, err := runNow(t, s, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := node.lastSend(t)["text"].(string)
+			key := extractRunKey(t, prompt)
+			pItem := proto.Item{ID: "u-run", Role: "user", Kind: proto.KindText, Text: prompt, Source: taskMessageSource(task)}
+
+			// Cached status remains StatusDone while startup system item, thinking, and tool_use land.
+			node.setItems(pItem, proto.Item{ID: "sys-1", Role: "system", Kind: "system", Text: "session ready"})
+			synctest.Wait()
+			<-time.After(3 * s.turnPoll)
+			synctest.Wait()
+
+			node.setItems(pItem, proto.Item{ID: "th-1", Role: "assistant", Kind: proto.KindThinking, Text: "checking"})
+			<-time.After(3 * s.turnPoll)
+			synctest.Wait()
+
+			node.setItems(pItem, proto.Item{ID: "tu-1", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "c1"})
+			<-time.After(4 * s.turnPoll)
+			synctest.Wait()
+
+			// The state draft must still be open so schedule_state_set succeeds.
+			if _, err := s.runTool(t.Context(), "server", sess.SessionID, "schedule_state_set", mergedRunArgs(key, "cursor-v2")); err != nil {
+				t.Fatalf("schedule_state_set rejected while turn was running tools: %v", err)
+			}
+
+			// Final assistant reply lands and remains stable across two polls.
+			node.setItems(
+				pItem,
+				proto.Item{ID: "tu-1", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "c1"},
+				proto.Item{ID: "tr-1", Role: "user", Kind: proto.KindToolResult, ToolUseID: "c1", Text: "ok"},
+				proto.Item{ID: "a-final", Role: "assistant", Kind: proto.KindText, Text: "Summary ready."},
+			)
+			<-time.After(4 * s.turnPoll)
+			synctest.Wait()
+
+			got, _ := taskByID(s, task.ID)
+			if got.StateNote == nil || got.StateNote.Text != "cursor-v2" || got.StateNote.Revision != 1 {
+				t.Fatalf("state note not committed after stale-status turn finished: %+v", got.StateNote)
+			}
+		})
+	})
+
+	t.Run("mid-turn narration text before tool_use does not end watch on first poll", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			node := newFakeHub().withMachine()
+			s := New(Options{Hub: node, Logf: testLogf(t)})
+			s.turnPoll, s.runRetry = time.Second, time.Minute
+			setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "main-1", "server" })
+			node.setSessions("server", proto.Session{
+				SessionID: "s1", MachineID: "server", Assistant: true,
+				Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/tmp/work",
+			})
+			task := Task{ID: "digest", Title: "Digest", Prompt: "Build digest.", Repeat: repeatInterval, EveryMinutes: 60, Enabled: true}
+			setTasks(s, task)
+			sess, err := runNow(t, s, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := node.lastSend(t)["text"].(string)
+			key := extractRunKey(t, prompt)
+			pItem := proto.Item{ID: "u-run", Role: "user", Kind: proto.KindText, Text: prompt, Source: taskMessageSource(task)}
+
+			// Brief narration text appears on poll 1, then immediately moves to tool_use before poll 2.
+			node.setItems(pItem, proto.Item{ID: "narr-1", Role: "assistant", Kind: proto.KindText, Text: "Checking now."})
+			synctest.Wait()
+			<-time.After(s.turnPoll)
+			synctest.Wait()
+
+			node.setItems(pItem,
+				proto.Item{ID: "narr-1", Role: "assistant", Kind: proto.KindText, Text: "Checking now."},
+				proto.Item{ID: "tu-2", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "c2"},
+			)
+			<-time.After(3 * s.turnPoll)
+			synctest.Wait()
+
+			if _, err := s.runTool(t.Context(), "server", sess.SessionID, "schedule_state_set", mergedRunArgs(key, "digest-2")); err != nil {
+				t.Fatalf("schedule_state_set rejected after narration+tool_use: %v", err)
+			}
+
+			node.setItems(pItem,
+				proto.Item{ID: "narr-1", Role: "assistant", Kind: proto.KindText, Text: "Checking now."},
+				proto.Item{ID: "tu-2", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "c2"},
+				proto.Item{ID: "tr-2", Role: "user", Kind: proto.KindToolResult, ToolUseID: "c2", Text: "done"},
+				proto.Item{ID: "final", Role: "assistant", Kind: proto.KindText, Text: "Digest sent."},
+			)
+			<-time.After(4 * s.turnPoll)
+			synctest.Wait()
+
+			got, _ := taskByID(s, task.ID)
+			if got.StateNote == nil || got.StateNote.Text != "digest-2" {
+				t.Fatalf("state note not committed: %+v", got.StateNote)
+			}
+		})
+	})
+
+	t.Run("working status flap back to done while tool_use is unanswered keeps draft open", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			node := newFakeHub().withMachine()
+			s := New(Options{Hub: node, Logf: testLogf(t)})
+			s.turnPoll, s.runRetry = time.Second, time.Minute
+			setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "main-1", "server" })
+			task := Task{ID: "flap", Title: "Flap check", Prompt: "Run tool.", Repeat: repeatInterval, EveryMinutes: 60, Enabled: true}
+			setTasks(s, task)
+			sess, err := runNow(t, s, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := node.lastSend(t)["text"].(string)
+			key := extractRunKey(t, prompt)
+			pItem := proto.Item{ID: "u-run", Role: "user", Kind: proto.KindText, Text: prompt, Source: taskMessageSource(task)}
+			pendingTool := proto.Item{ID: "tu-3", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolUseID: "c3"}
+
+			node.setItems(pItem, pendingTool)
+			node.setSessions("server", proto.Session{
+				SessionID: sess.SessionID, MachineID: "server", Assistant: true,
+				Status: proto.StatusWorking, State: proto.StateWorking,
+			})
+			synctest.Wait()
+			<-time.After(2 * s.turnPoll)
+			synctest.Wait()
+
+			// Status flaps to StatusDone for several polls while tool_use c3 has no result yet.
+			node.setSessions("server", proto.Session{
+				SessionID: sess.SessionID, MachineID: "server", Assistant: true,
+				Status: proto.StatusDone, State: proto.StateIdle,
+			})
+			<-time.After(5 * s.turnPoll)
+			synctest.Wait()
+
+			if _, err := s.runTool(t.Context(), "server", sess.SessionID, "schedule_state_set", mergedRunArgs(key, "after-flap")); err != nil {
+				t.Fatalf("schedule_state_set rejected during mid-tool status flap: %v", err)
+			}
+
+			node.setItems(
+				pItem,
+				pendingTool,
+				proto.Item{ID: "tr-3", Role: "user", Kind: proto.KindToolResult, ToolUseID: "c3", Text: "ok"},
+				proto.Item{ID: "a-done", Role: "assistant", Kind: proto.KindText, Text: "All done."},
+			)
+			<-time.After(4 * s.turnPoll)
+			synctest.Wait()
+
+			got, _ := taskByID(s, task.ID)
+			if got.StateNote == nil || got.StateNote.Text != "after-flap" {
+				t.Fatalf("state note not committed after flap recovery: %+v", got.StateNote)
+			}
+		})
+	})
+}

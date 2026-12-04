@@ -41,9 +41,11 @@ type scheduledRunDispatch struct {
 	RunConversation string    `json:"run_conversation,omitempty"`
 	PromptRunID     string    `json:"prompt_run_id,omitempty"`
 	QuietOK         bool      `json:"quiet_ok,omitempty"`
+	StateRunKey     string    `json:"state_run_key,omitempty"`
+	StateRevision   uint64    `json:"state_revision,omitempty"`
 }
 
-func (d *scheduledRunDispatch) setWatching(run ScheduleRun, machineName, promptRunID string, quietOK bool) {
+func (d *scheduledRunDispatch) setWatching(run ScheduleRun, machineName, promptRunID string, quietOK bool, stateRunKey string, stateRevision uint64) {
 	d.RunID = run.ID
 	d.RunAt = run.At.UTC()
 	d.RunOf = run.of.UTC()
@@ -53,6 +55,8 @@ func (d *scheduledRunDispatch) setWatching(run ScheduleRun, machineName, promptR
 	d.RunConversation = run.Conversation
 	d.PromptRunID = promptRunID
 	d.QuietOK = quietOK
+	d.StateRunKey = stateRunKey
+	d.StateRevision = stateRevision
 }
 
 // scheduledRunWatch carries in-memory tracking options for an active or rebuilt watchScheduledRun goroutine.
@@ -643,6 +647,14 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 	dev := Device{ID: run.MachineID, Name: d.RunMachineName}
 	if m, ok := s.device(ctx, run.MachineID); ok {
 		dev = m
+	}
+	if d.StateRunKey != "" && task.Repeat != repeatOnce && task.StateNote.revision() == d.StateRevision {
+		openedAt := run.At
+		if openedAt.IsZero() {
+			openedAt = s.scheduleNow()
+		}
+		s.restoreTaskStateDraft(d.StateRunKey, openedAt)
+		task.stateRunKey = d.StateRunKey
 	}
 	go s.watchScheduledRun(run, task, dev, scheduledRunWatch{
 		waitID:  w.ID,

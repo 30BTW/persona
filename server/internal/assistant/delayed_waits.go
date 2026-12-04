@@ -353,12 +353,12 @@ func (s *Service) finishUnknownScheduledDispatch(ctx context.Context, id, token 
 
 // markScheduledDispatchWatching records the delivered run identity on the claimed dispatch wait so a restart
 // rebuilds its watcher instead of treating the claim as delivery_unknown or sending again.
-func (s *Service) markScheduledDispatchWatching(ctx context.Context, id, token string, run ScheduleRun, machineName, promptRunID string, quietOK bool) error {
+func (s *Service) markScheduledDispatchWatching(ctx context.Context, id, token string, run ScheduleRun, machineName, promptRunID string, quietOK bool, stateRunKey string, stateRevision uint64) error {
 	return s.updateDelayedWaits(ctx, func(doc *delayedWaitDoc) (bool, error) {
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
 			if w.Kind == delayedScheduledDispatch && w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil {
-				w.Dispatch.setWatching(run, machineName, promptRunID, quietOK)
+				w.Dispatch.setWatching(run, machineName, promptRunID, quietOK, stateRunKey, stateRevision)
 				return true, nil
 			}
 		}
@@ -374,7 +374,7 @@ func (s *Service) upgradeClaimedScheduledDispatchToWatching(ctx context.Context,
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
 			if w.Kind == delayedScheduledDispatch && w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil {
-				w.Dispatch.setWatching(run, machineName, w.Dispatch.PromptRunID, w.Dispatch.QuietOK)
+				w.Dispatch.setWatching(run, machineName, w.Dispatch.PromptRunID, w.Dispatch.QuietOK, w.Dispatch.StateRunKey, w.Dispatch.StateRevision)
 				updated, ok = *w, true
 				return true, nil
 			}

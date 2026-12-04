@@ -136,8 +136,24 @@ func (s *Service) openTaskStateDraft() string {
 	if s.sched.stateDrafts == nil {
 		s.sched.stateDrafts = make(map[string]taskStateDraft)
 	}
-	s.sched.stateDrafts[key] = taskStateDraft{openedAt: time.Now()}
+	s.sched.stateDrafts[key] = taskStateDraft{openedAt: s.scheduleNow()}
 	return key
+}
+
+// restoreTaskStateDraft reopens an active scheduled run's state draft after a manager restart,
+// preserving the original run start time so the runWatchTimeout deadline is not extended.
+func (s *Service) restoreTaskStateDraft(key string, openedAt time.Time) {
+	if key == "" {
+		return
+	}
+	s.sched.mu.Lock()
+	defer s.sched.mu.Unlock()
+	if s.sched.stateDrafts == nil {
+		s.sched.stateDrafts = make(map[string]taskStateDraft)
+	}
+	if _, exists := s.sched.stateDrafts[key]; !exists {
+		s.sched.stateDrafts[key] = taskStateDraft{openedAt: openedAt}
+	}
 }
 
 func (s *Service) takeTaskStateDraft(key string) taskStateDraft {
@@ -172,7 +188,7 @@ func (s *Service) toolScheduleStateSet(ctx context.Context, machine, session str
 	s.sched.mu.Lock()
 	defer s.sched.mu.Unlock()
 	draft, ok := s.sched.stateDrafts[input.RunKey]
-	if !ok || (!draft.openedAt.IsZero() && time.Since(draft.openedAt) > runWatchTimeout) {
+	if !ok || (!draft.openedAt.IsZero() && s.scheduleNow().Sub(draft.openedAt) > runWatchTimeout) {
 		delete(s.sched.stateDrafts, input.RunKey)
 		return "", fmt.Errorf("this scheduled run is no longer accepting state")
 	}
@@ -306,18 +322,48 @@ func (s *Service) shouldWaitTaskStateRun(ctx context.Context, machine, sid, key 
 	return false
 }
 
-// runPromptAnswered reports whether the latest scheduled prompt for key already has an assistant item or turn end after it.
+// runPromptAnswered reports whether the latest scheduled prompt for key already has a completed assistant answer
+// after it. An in-progress tool call (tool_use without a matching tool_result) or trailing thinking block means the
+// turn is still executing rather than answered.
 func runPromptAnswered(items []proto.Item, key string) bool {
 	start, current := latestRunPrompt(items)
 	if start < 0 || current != key {
 		return false
 	}
+	var hasAnswer, unkeyedPendingTool, trailingWork bool
+	pendingTools := map[string]bool{}
 	for _, it := range items[start+1:] {
-		if it.Role == "assistant" || it.TurnDuration != nil || it.Kind == turnDurationKind {
-			return true
+		if it.TurnDuration != nil || it.Kind == turnDurationKind {
+			clear(pendingTools)
+			unkeyedPendingTool = false
+			trailingWork = false
+			hasAnswer = true
+			continue
+		}
+		switch {
+		case it.Kind == proto.KindToolResult:
+			if it.ToolUseID != "" {
+				delete(pendingTools, it.ToolUseID)
+			} else {
+				unkeyedPendingTool = false
+			}
+			trailingWork = false
+			hasAnswer = true
+		case it.Role == "assistant" && it.Kind == proto.KindToolUse:
+			if it.ToolUseID != "" {
+				pendingTools[it.ToolUseID] = true
+			} else {
+				unkeyedPendingTool = true
+			}
+			trailingWork = true
+		case it.Role == "assistant" && it.Kind == proto.KindThinking:
+			trailingWork = true
+		case it.Role == "assistant":
+			trailingWork = false
+			hasAnswer = true
 		}
 	}
-	return false
+	return hasAnswer && !trailingWork && !unkeyedPendingTool && len(pendingTools) == 0
 }
 
 // waitRunBackground waits, after the run's first stop, until the conversation is idle (read so twice in a row, as

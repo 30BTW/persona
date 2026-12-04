@@ -3554,7 +3554,7 @@ func (s *Service) startScheduledRunTracked(run ScheduleRun, t Task, m *Device, d
 		dispatch.watching = true
 		watch = []scheduledRunWatch{{waitID: dispatch.waitID, token: dispatch.token}}
 		wctx, cancel := context.WithTimeout(db.Background(context.Background()), 5*time.Second)
-		if err := s.markScheduledDispatchWatching(wctx, dispatch.waitID, dispatch.token, run, m.Name, t.promptRunID, t.quietOK); err != nil {
+		if err := s.markScheduledDispatchWatching(wctx, dispatch.waitID, dispatch.token, run, m.Name, t.promptRunID, t.quietOK, t.stateRunKey, t.StateNote.revision()); err != nil {
 			s.logf("mark scheduled dispatch %s watching: %v", dispatch.waitID, err)
 		}
 		cancel()
@@ -3965,6 +3965,21 @@ func (s *Service) waitTurnEndOnReady(ctx context.Context, machine, sid string, o
 	return s.waitTurnEndTracked(ctx, machine, sid, onReady, false)
 }
 
+// itemShowsTurnEnded reports whether it is a terminal turn item (turn_duration or assistant text reply),
+// as opposed to an in-progress step such as tool_use, thinking, tool_result, user prompt, or startup system notice.
+func itemShowsTurnEnded(it proto.Item) bool {
+	if it.TurnDuration != nil || it.Kind == turnDurationKind {
+		return true
+	}
+	return it.Role == "assistant" && (it.Kind == "" || it.Kind == proto.KindText)
+}
+
+// itemShowsMidTurnWork reports whether it proves the turn is still mid-execution (a tool call or thinking step)
+// even when cached session status has not caught up to working yet.
+func itemShowsMidTurnWork(it proto.Item) bool {
+	return it.Role == "assistant" && (it.Kind == proto.KindToolUse || it.Kind == proto.KindThinking)
+}
+
 func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, onReady func(), rebuilt bool) (ended, ran bool) {
 	poll := turnPollInterval
 	if s.turnPoll > 0 {
@@ -3975,6 +3990,7 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 		onReady()
 	}
 	idle := 0
+	preIdleID := ""
 	for {
 		select {
 		case <-ctx.Done():
@@ -3989,31 +4005,55 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 			if e, exists := s.workEntry([2]string{machine, sid}); !exists || e.WakeAt != nil && e.Work.On == proto.WaitTransient && e.Work.RetiredAt.IsZero() {
 				// Recovery continues this conversation. Never let the schedule
 				// watcher replay the task prompt while a model retry is pending.
-				ran, idle = true, 0
+				ran, idle, preIdleID = true, 0, ""
 				continue
 			}
 		}
 		if c.Status == proto.StatusWorking || c.State == proto.StateWorking || c.State == proto.StateNeedsYou {
-			ran, idle = true, 0
+			ran, idle, preIdleID = true, 0, ""
 			if c.State == proto.StateNeedsYou {
 				return true, ran // waiting on the user counts as ended
 			}
 			continue
 		}
 		if c.Starting {
-			idle = 0
+			idle, preIdleID = 0, ""
 			continue
 		}
 		if !ran {
-			// A newly landed user item (the scheduled prompt itself or an absorbed message) means the turn is starting,
-			// not finished; only an assistant/system item or a TurnError proves it ended before the first working poll.
-			if it, ok := s.lastItem(ctx, machine, sid); ok && beforeOK && it.ID != before && (c.TurnError != "" || it.Role != "user") {
-				return true, false
+			// A newly landed user prompt, startup system item, or mid-turn tool_use/thinking/tool_result means
+			// the turn is starting or still executing, not finished. Only a TurnError, a turn_duration item, or
+			// an assistant text reply that remains the last item across two idle polls proves it ended before
+			// the first working poll.
+			it, hasLast := s.lastItem(ctx, machine, sid)
+			if hasLast && beforeOK && it.ID != before {
+				if c.TurnError != "" || it.TurnDuration != nil || it.Kind == turnDurationKind {
+					return true, false
+				}
+				if itemShowsTurnEnded(it) {
+					if it.ID == preIdleID {
+						if idle++; idle >= 2 {
+							return true, false
+						}
+					} else {
+						preIdleID, idle = it.ID, 1
+					}
+					continue
+				}
+				preIdleID, idle = "", 0
+				continue
 			}
+			preIdleID = ""
 			if rebuilt {
+				if hasLast && itemShowsMidTurnWork(it) {
+					idle = 0
+					continue
+				}
 				if idle++; idle >= 2 {
 					return true, false
 				}
+			} else {
+				idle = 0
 			}
 			continue
 		}
