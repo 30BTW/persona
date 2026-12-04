@@ -131,7 +131,8 @@ Other points:
 Why not two hubs serving at once (that gateway's parallel switch): the hub has many things that can only exist once at a time: machine connections, assistant processes, bots, connectors, extensions, and database migrations.
 Old and new coexist only during the standby self-check, with a 1–2 second hold at handover. Measured (NAS, 2026-11-06): one switch took 0.68 seconds, with 607 requests across 4 concurrent streams during it and 0 failures.
 
-Cases that bypass the edge: Windows, Docker (image updates), `PERSONA_HUB_EDGE=0`, a data directory path that is too long (Unix socket address limit). In these the hub listens itself as before.
+Cases that bypass the edge: Windows, `PERSONA_HUB_EDGE=0`, and a data directory path that is too long (Unix socket address limit). In these the hub listens itself as before.
+In Docker deployments (`deploy/docker/compose.yaml`, [docker.md](docker.md)), `edge` runs in external-slots mode (`hub edge --external-slots`) holding the published ports while `hub-blue` and `hub-green` register over the shared `run/hub-edge.sock` control socket (`hub slot --register`). Host-side `deploy/docker/switch.sh` orchestrates `standby self-check → hold → SIGTERM old slot → activate standby` without mounting `docker.sock` in any container, and CI plus preflight (`scripts/ci/migration_contract_check.py`, `db.CheckEmbeddedMigrations`) enforce expand-only SQL migrations so N-1 stays compatible with the new schema during cutover.
 The in-place exec problem on this path is fixed too: the fds from systemd are kept (close-on-exec), the flag is cleared before exec, and `LISTEN_FDS` / `LISTEN_PID` are passed along (`execKeepingListeners` in `listen.go`: it holds `syscall.ForkLock` for reading from clearing the flag to the exec, so no process started meanwhile inherits the sockets, and sets the flag again when the exec fails).
 
 ### Planned shutdown (`hub/restart.go`)

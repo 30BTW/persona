@@ -22,5 +22,6 @@
   "check_predecessor": "データベースがこの更新に必要な世代に達していません。",
   "check_write_window": "このビルドは第 {generation} 世代の {track} データベースの読み書きに対応していません。",
   "check_controlled": "このビルドではデータベースの切り替えが必要です。Hub の制御された更新からインストールしてください。",
+  "check_contract_ddl": "埋め込みマイグレーション {migration} に N-1 互換性を損なう非 expand-only DDL（{rule}）が含まれています。",
   "check_candidate": "更新候補が起動可否を報告できませんでした。upgrade check に対応するビルドで確認してください。"
 }

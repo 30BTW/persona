@@ -290,7 +290,7 @@ TABLE = (
           "server/internal/archguard/wirecount/*"), ("scripts/ci/test_wire_types_ratchet.py",)),
         (("scripts/ci/merge_assistant_root.py",), ("scripts/ci/test_merge_assistant_root.py",)),
         (("scripts/ci/migration_enum_baseline.json", "server/internal/db/migrations/*"),
-         ("scripts/ci/test_migration_enum_check.py",)),
+         ("scripts/ci/test_migration_enum_check.py", "scripts/ci/test_migration_contract_check.py")),
         (("scripts/test/go_trimpath.sh",), ("scripts/ci/test_ci.py", "scripts/test/test_check_fast_inputs.py")),
         (("scripts/heavy_slot.py",), ("scripts/test/test_check_fast_inputs.py", "scripts/test/test_android_sh.py")),
         (("scripts/check-fast.sh", "scripts/test/check-fast.sh", "scripts/test/test_check_fast.py",

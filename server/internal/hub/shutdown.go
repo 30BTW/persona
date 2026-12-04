@@ -16,6 +16,9 @@ const (
 	// supervisor, internal/supervise, waits that long and a little more before it kills the hub).
 	DefaultShutdownTimeout = 8 * time.Second
 	shutdownStepTimeout    = 2 * time.Second
+	// shutdownWorkersTimeout gives finite node workers and the built-in child manager enough room inside the total
+	// shutdown budget to finish in-flight draining and release the Postgres single-writer lease before exit.
+	shutdownWorkersTimeout = 6 * time.Second
 	websocketCloseGrace    = 500 * time.Millisecond
 )
 
@@ -74,7 +77,11 @@ func (b *shutdownBudget) run(ctx context.Context, run func() error) error {
 }
 
 func (b *shutdownBudget) step(h *Hub, name string, stop func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(b.start(), shutdownStepTimeout)
+	return b.stepWithin(h, name, shutdownStepTimeout, stop)
+}
+
+func (b *shutdownBudget) stepWithin(h *Hub, name string, limit time.Duration, stop func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(b.start(), limit)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- stop(ctx) }()

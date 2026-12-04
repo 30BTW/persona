@@ -8,6 +8,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -109,6 +110,16 @@ func ServeHubPreflight(ctx context.Context, in io.Reader, out io.Writer, binaryB
 // ServeHubPreflightWithRegistry runs the read-only contract for the units wired into this candidate.
 func ServeHubPreflightWithRegistry(ctx context.Context, in io.Reader, out io.Writer, binaryBuild int64, registry Registry,
 	compatibility func(db.MigrationTrack) db.CompatibilityPolicy) error {
+	return ServeHubPreflightWithChecks(ctx, in, out, binaryBuild, registry, compatibility, db.CheckTrackMigrations)
+}
+
+// ServeHubPreflightWithChecks runs the read-only contract including expand-only SQL migration verification.
+func ServeHubPreflightWithChecks(ctx context.Context, in io.Reader, out io.Writer, binaryBuild int64, registry Registry,
+	compatibility func(db.MigrationTrack) db.CompatibilityPolicy,
+	contractCheck func(db.MigrationTrack) ([]db.MigrationContractViolation, error)) error {
+	if contractCheck == nil {
+		contractCheck = db.CheckTrackMigrations
+	}
 	payload, err := io.ReadAll(io.LimitReader(in, preflightLimit+1))
 	if err != nil {
 		return err
@@ -151,6 +162,28 @@ func ServeHubPreflightWithRegistry(ctx context.Context, in io.Reader, out io.Wri
 		result, err := ledger.ClassifyAt(p, generation)
 		return err == nil && result.Writable
 	})...)
+	for _, spec := range []struct {
+		track    db.MigrationTrack
+		affected proto.HubUpgradeAffected
+	}{
+		{db.HubMigrationTrack(), proto.HubUpgradeAffectedHubDatabase},
+		{db.ManagerMigrationTrack(), proto.HubUpgradeAffectedManagerDatabase},
+	} {
+		violations, err := contractCheck(spec.track)
+		if err != nil {
+			return err
+		}
+		if len(violations) == 0 {
+			continue
+		}
+		already := slices.ContainsFunc(checks, func(c proto.HubUpgradeCheck) bool {
+			return c.Code == proto.HubUpgradeCodeDatabaseIncompatible && slices.Contains(c.Affected, spec.affected)
+		})
+		if !already {
+			checks = append(checks, finding(DBCategory(), false, proto.HubUpgradeCodeDatabaseIncompatible,
+				spec.affected, proto.HubUpgradeNextStepReviewUpdate))
+		}
+	}
 	if checks == nil {
 		checks = []proto.HubUpgradeCheck{}
 	}

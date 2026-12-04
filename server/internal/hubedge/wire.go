@@ -38,6 +38,7 @@ var ErrUpdateCommitted = errors.New("the controlled update has committed")
 // between `personad hub switch` and the edge (over the control socket).
 const (
 	// slot -> edge
+	MsgRegister  = "register"  // external slot registers over the control socket (Slot, Standby, Version, Build, PID)
 	MsgHello     = "hello"     // first thing: Proto, Version, Build, PID
 	MsgStandby   = "standby"   // a standby slot checked itself (config, database) and waits for activate
 	MsgReady     = "ready"     // listening on its sockets: the route may move to it
@@ -46,12 +47,15 @@ const (
 	MsgConfirmed = "confirmed" // the update this slot is the result of is confirmed (selfupdate.go confirm)
 
 	// edge -> slot
+	MsgRegistered   = "registered"    // reply to register: Proto, Slot, Standby, Sockets, OK, Reason
 	MsgActivate     = "activate"      // a standby slot starts serving (its database migrations, the machines…)
 	MsgRelease      = "release"       // stop now, the way a planned stop does; the process exits
 	MsgSwitchFailed = "switch_failed" // the binary asked for did not come up (Reason): this slot stays active
 
 	// hub switch <-> edge
 	MsgStatus   = "status"   // request; the reply carries Proto, Version, Build, Binary, PID, Slot
+	MsgHold     = "hold"     // hold new connections and mark the active slot released before stopping it externally
+	MsgUnhold   = "unhold"   // resume routing to the active slot if an external switch aborts before stop
 	MsgProgress = "progress" // a switch's phase (Phase), while it runs
 	MsgDone     = "done"     // a switch's end: OK, or Reason
 )
@@ -65,23 +69,29 @@ const (
 
 // Msg is every message; T says which, the rest is what that one carries.
 type Msg struct {
-	T            string `json:"t"`
-	Proto        int    `json:"proto,omitempty"`
-	Version      string `json:"version,omitempty"`
-	Build        int64  `json:"build,omitempty"`
-	PID          int    `json:"pid,omitempty"`
-	Slot         string `json:"slot,omitempty"`
-	Binary       string `json:"binary,omitempty"`
-	Prev         string `json:"prev,omitempty"` // the binary to go back to when Binary fails while taking over
-	Kind         string `json:"kind,omitempty"`
-	Expect       int64  `json:"expect,omitempty"` // the build Binary must say it is (0: any)
-	Phase        string `json:"phase,omitempty"`
-	Edge         string `json:"edge,omitempty"`          // status: the edge's own version (Version and Build are the serving slot's)
-	RecoveryGate bool   `json:"recovery_gate,omitempty"` // status: the resident Edge enforces the install journal
-	Controlled   bool   `json:"controlled,omitempty"`    // activation includes a stopped database backup
-	CutoverProto int    `json:"cutover_proto,omitempty"` // status: controlled activation contract, zero for older Edges
-	OK           bool   `json:"ok,omitempty"`
-	Reason       string `json:"reason,omitempty"`
+	T             string            `json:"t"`
+	Proto         int               `json:"proto,omitempty"`
+	Version       string            `json:"version,omitempty"`
+	Build         int64             `json:"build,omitempty"`
+	PID           int               `json:"pid,omitempty"`
+	Slot          string            `json:"slot,omitempty"`
+	TargetSlot    string            `json:"target_slot,omitempty"`
+	Standby       bool              `json:"standby,omitempty"`
+	Sockets       map[string]string `json:"sockets,omitempty"`
+	StandbySlots  map[string]string `json:"standby_slots,omitempty"`
+	ExternalSlots bool              `json:"external_slots,omitempty"`
+	Held          bool              `json:"held,omitempty"`
+	Binary        string            `json:"binary,omitempty"`
+	Prev          string            `json:"prev,omitempty"` // the binary to go back to when Binary fails while taking over
+	Kind          string            `json:"kind,omitempty"`
+	Expect        int64             `json:"expect,omitempty"` // the build Binary must say it is (0: any)
+	Phase         string            `json:"phase,omitempty"`
+	Edge          string            `json:"edge,omitempty"`          // status: the edge's own version (Version and Build are the serving slot's)
+	RecoveryGate  bool              `json:"recovery_gate,omitempty"` // status: the resident Edge enforces the install journal
+	Controlled    bool              `json:"controlled,omitempty"`    // activation includes a stopped database backup
+	CutoverProto  int               `json:"cutover_proto,omitempty"` // status: controlled activation contract, zero for older Edges
+	OK            bool              `json:"ok,omitempty"`
+	Reason        string            `json:"reason,omitempty"`
 }
 
 // lineWriter writes messages whole, one per line, from any goroutine.

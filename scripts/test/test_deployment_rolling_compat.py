@@ -299,14 +299,17 @@ remote_state() { eval "$2"; }
                 self.assertEqual(result.returncode, 0, result.stderr)
                 config = json.loads(result.stdout)
                 self.assertEqual(config['name'], FORMER)
-                hub = config['services']['hub']
+                edge = config['services']['edge']
+                hub = config['services']['hub-blue']
                 selected = hub['environment']
                 self.assertEqual(selected['PERSONA_DATABASE_URL'], selected[PREFIX + 'DATABASE_URL'])
                 self.assertEqual(selected['PERSONA_PUBLIC_URL'], selected[PREFIX + 'PUBLIC_URL'])
                 self.assertIn('postgres://' + FORMER + ':' + ('new456' if canonical else 'old123'), selected['PERSONA_DATABASE_URL'])
                 self.assertEqual(config['services']['postgres']['environment']['POSTGRES_USER'], FORMER)
                 self.assertEqual(config['services']['postgres']['environment']['POSTGRES_DB'], FORMER)
-                self.assertEqual(hub['image'], 'example.invalid/fixture-new:2' if canonical else 'example.invalid/fixture-old:1')
+                want_img = 'example.invalid/fixture-new:2' if canonical else 'example.invalid/fixture-old:1'
+                self.assertEqual(edge['image'], want_img)
+                self.assertEqual(hub['image'], want_img)
 
     def test_compose_config_needs_one_image_spelling(self):
         for image in ('example.invalid/fixture-new:2', None):
@@ -323,11 +326,12 @@ remote_state() { eval "$2"; }
                 if image:
                     # The former spelling unset: Compose before 5.0.2 still evaluated a required check inside the default.
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    hub = json.loads(result.stdout)['services']['hub']
-                    self.assertEqual((hub['image'], hub['environment']['PERSONA_IMAGE']), (image, image))
+                    services = json.loads(result.stdout)['services']
+                    edge, hub = services['edge'], services['hub-blue']
+                    self.assertEqual((edge['image'], hub['image'], hub['environment']['PERSONA_IMAGE']), (image, image, image))
                 else:
                     self.assertNotEqual(result.returncode, 0, result.stdout)
-                    self.assertIn('"hub"', result.stderr)
+                    self.assertTrue('"edge"' in result.stderr or '"hub-blue"' in result.stderr, result.stderr)
                     self.assertIn('image', result.stderr)
 
 

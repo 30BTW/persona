@@ -441,23 +441,22 @@ func TestConcurrentScheduleSameTaskFieldMergeAndFallbackReceiptIdempotency(t *te
 	}
 }
 
+func mustLoadRelay(t *testing.T, svcs ...*Service) {
+	t.Helper()
+	for _, s := range svcs {
+		s.relays.mu.Lock()
+		ok := s.relayLocked(t.Context())
+		s.relays.mu.Unlock()
+		if !ok {
+			t.Fatal("failed to load relay")
+		}
+	}
+}
+
 func TestConcurrentRelayWritersPreserveIndependentQueues(t *testing.T) {
 	st := newCASTestStore()
-	s1 := newServiceOn(t, readyHub(), st)
-	s2 := newServiceOn(t, readyHub(), st)
-
-	s1.relays.mu.Lock()
-	if !s1.relayLocked(t.Context()) {
-		s1.relays.mu.Unlock()
-		t.Fatal("s1 failed to load relay")
-	}
-	s1.relays.mu.Unlock()
-	s2.relays.mu.Lock()
-	if !s2.relayLocked(t.Context()) {
-		s2.relays.mu.Unlock()
-		t.Fatal("s2 failed to load relay")
-	}
-	s2.relays.mu.Unlock()
+	s1, s2 := newServiceOn(t, readyHub(), st), newServiceOn(t, readyHub(), st)
+	mustLoadRelay(t, s1, s2)
 
 	now := time.Now().UTC()
 	if _, err := s1.queueRelayDurable("conv-1", relayMsg{From: "src-1", Tool: "conversation_send", Text: "msg-1", At: now}); err != nil {
@@ -481,21 +480,8 @@ func TestConcurrentRelayWritersPreserveIndependentQueues(t *testing.T) {
 
 func TestConcurrentRelayWritersSameConversationPreserveBothMessages(t *testing.T) {
 	st := newCASTestStore()
-	s1 := newServiceOn(t, readyHub(), st)
-	s2 := newServiceOn(t, readyHub(), st)
-
-	s1.relays.mu.Lock()
-	if !s1.relayLocked(t.Context()) {
-		s1.relays.mu.Unlock()
-		t.Fatal("s1 failed to load relay")
-	}
-	s1.relays.mu.Unlock()
-	s2.relays.mu.Lock()
-	if !s2.relayLocked(t.Context()) {
-		s2.relays.mu.Unlock()
-		t.Fatal("s2 failed to load relay")
-	}
-	s2.relays.mu.Unlock()
+	s1, s2 := newServiceOn(t, readyHub(), st), newServiceOn(t, readyHub(), st)
+	mustLoadRelay(t, s1, s2)
 
 	now := time.Now().UTC()
 	if _, err := s1.queueRelayDurable("conv-shared", relayMsg{OnceID: "once-1", From: "src-1", Tool: "conversation_send", Text: "first", At: now}); err != nil {
@@ -632,78 +618,73 @@ func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
 	}
 }
 
-func TestShutdownDrainsInflightScheduledAndRelayWork(t *testing.T) {
+type drainTestHarness struct {
+	st           *casTestStore
+	s            *Service
+	logs         *logBuffer
+	schedEntered chan struct{}
+	relayEntered chan struct{}
+	releaseAll   func()
+}
+
+func newDrainTestHarness(t *testing.T, taskID, taskTitle, relayText string) *drainTestHarness {
+	t.Helper()
 	st := newCASTestStore()
 	baseHub := readyHub()
 	baseHub.setSessions("server",
 		proto.Session{SessionID: "conv-sched", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
 		proto.Session{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
 	)
-	baseHub.known["conv-sched"] = true
-	baseHub.known["conv-relay"] = true
-
+	baseHub.known["conv-sched"], baseHub.known["conv-relay"] = true, true
 	schedEntered, releaseSched := make(chan struct{}), make(chan struct{})
 	relayEntered, releaseRelay := make(chan struct{}), make(chan struct{})
-	var schedOnce, relayOnce sync.Once
-	var releaseSchedOnce, releaseRelayOnce sync.Once
-	t.Cleanup(func() {
-		releaseSchedOnce.Do(func() { close(releaseSched) })
-		releaseRelayOnce.Do(func() { close(releaseRelay) })
-	})
-
-	hub := &blockingSendHub{
-		Hub: baseHub,
-		onSend: func(_ context.Context, sid string) {
-			switch sid {
-			case "conv-sched":
-				schedOnce.Do(func() { close(schedEntered) })
-				<-releaseSched
-			case "conv-relay":
-				relayOnce.Do(func() { close(relayEntered) })
-				<-releaseRelay
-			}
-		},
-	}
-
+	var schedOnce, relayOnce, relOnce sync.Once
+	releaseAll := func() { relOnce.Do(func() { close(releaseSched); close(releaseRelay) }) }
+	t.Cleanup(releaseAll)
+	hub := &blockingSendHub{Hub: baseHub, onSend: func(_ context.Context, sid string) {
+		switch sid {
+		case "conv-sched":
+			schedOnce.Do(func() { close(schedEntered) })
+			<-releaseSched
+		case "conv-relay":
+			relayOnce.Do(func() { close(relayEntered) })
+			<-releaseRelay
+		}
+	}}
 	past := time.Now().Add(-time.Minute).UTC()
 	if err := st.PutSetting(t.Context(), tasksKey, []Task{{
-		ID: "due-1", Title: "Due task", Prompt: "Check status", Repeat: repeatOnce, At: past, Enabled: true,
+		ID: taskID, Title: taskTitle, Prompt: "Check status", Repeat: repeatOnce, At: past, Enabled: true,
 		MachineID: "server", SessionID: "conv-sched",
 	}}); err != nil {
 		t.Fatal(err)
 	}
-
-	s := newServiceOnOpts(t, baseHub, st, Options{Hub: hub})
+	logs := &logBuffer{}
+	s := newServiceOnOpts(t, baseHub, st, Options{Hub: hub, Logf: logs.logf})
 	if _, err := s.queueRelayDurable("conv-relay", relayMsg{
-		From: "sender", FromTitle: "Sender", Tool: "conversation_send", Text: "relay hello", At: past,
+		From: "sender", FromTitle: "Sender", Tool: "conversation_send", Text: relayText, At: past,
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return &drainTestHarness{st: st, s: s, logs: logs, schedEntered: schedEntered, relayEntered: relayEntered, releaseAll: releaseAll}
+}
 
+func TestShutdownDrainsInflightScheduledAndRelayWork(t *testing.T) {
+	h := newDrainTestHarness(t, "due-1", "Due task", "relay hello")
 	runCtx, cancelRun := context.WithCancel(t.Context())
 	runDone := make(chan struct{})
-	go func() {
-		defer close(runDone)
-		s.Run(runCtx)
-	}()
-
-	s.drainRelays("server", []proto.Session{{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle}})
-
-	select {
-	case <-schedEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("scheduled task did not enter assistant.send")
+	go func() { defer close(runDone); h.s.Run(runCtx) }()
+	h.s.drainRelays("server", []proto.Session{{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle}})
+	for _, ch := range []struct {
+		c    <-chan struct{}
+		what string
+	}{{h.schedEntered, "scheduled task"}, {h.relayEntered, "relay drain"}} {
+		select {
+		case <-ch.c:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not enter assistant.send", ch.what)
+		}
 	}
-	select {
-	case <-relayEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("relay drain did not enter assistant.send")
-	}
-
-	// Simulate SIGTERM by cancelling runCtx.
 	cancelRun()
-
-	// Service.Run must wait for both in-flight workers instead of returning immediately.
 	timer := time.NewTimer(150 * time.Millisecond)
 	select {
 	case <-runDone:
@@ -711,111 +692,121 @@ func TestShutdownDrainsInflightScheduledAndRelayWork(t *testing.T) {
 		t.Fatal("Service.Run returned immediately on cancellation while scheduled task and relay handler were still in flight")
 	case <-timer.C:
 	}
-
-	releaseSchedOnce.Do(func() { close(releaseSched) })
-	releaseRelayOnce.Do(func() { close(releaseRelay) })
-
+	h.releaseAll()
 	select {
 	case <-runDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Service.Run did not finish after in-flight scheduled task and relay handler completed")
 	}
-
 	var storedRuns []ScheduleRun
-	if ok, err := st.Setting(t.Context(), runsKey, &storedRuns); err != nil || !ok || len(storedRuns) == 0 {
+	if ok, err := h.st.Setting(t.Context(), runsKey, &storedRuns); err != nil || !ok || len(storedRuns) == 0 {
 		t.Fatalf("expected scheduled run outcome persisted before shutdown returned: ok=%v err=%v runs=%+v", ok, err, storedRuns)
 	}
 	var storedRelay relayState
-	if ok, err := st.Setting(t.Context(), relayKey, &storedRelay); err != nil || !ok || len(storedRelay.Queue["conv-relay"]) != 0 {
+	if ok, err := h.st.Setting(t.Context(), relayKey, &storedRelay); err != nil || !ok || len(storedRelay.Queue["conv-relay"]) != 0 {
 		t.Fatalf("expected relay queue drained and persisted before shutdown returned: ok=%v err=%v queue=%+v", ok, err, storedRelay.Queue)
 	}
 }
 
 func TestShutdownDrainLogsHonestlyOnTimeout(t *testing.T) {
-	st := newCASTestStore()
-	baseHub := readyHub()
-	baseHub.setSessions("server",
-		proto.Session{SessionID: "conv-sched", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
-		proto.Session{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
-	)
-	baseHub.known["conv-sched"] = true
-	baseHub.known["conv-relay"] = true
-
-	schedEntered, releaseSched := make(chan struct{}), make(chan struct{})
-	relayEntered, releaseRelay := make(chan struct{}), make(chan struct{})
-	var schedOnce, relayOnce sync.Once
-	var releaseSchedOnce, releaseRelayOnce sync.Once
-	t.Cleanup(func() {
-		releaseSchedOnce.Do(func() { close(releaseSched) })
-		releaseRelayOnce.Do(func() { close(releaseRelay) })
-	})
-
-	hub := &blockingSendHub{
-		Hub: baseHub,
-		onSend: func(_ context.Context, sid string) {
-			switch sid {
-			case "conv-sched":
-				schedOnce.Do(func() { close(schedEntered) })
-				<-releaseSched
-			case "conv-relay":
-				relayOnce.Do(func() { close(relayEntered) })
-				<-releaseRelay
-			}
-		},
-	}
-
-	past := time.Now().Add(-time.Minute).UTC()
-	if err := st.PutSetting(t.Context(), tasksKey, []Task{{
-		ID: "stuck-1", Title: "Stuck task", Prompt: "Wait forever", Repeat: repeatOnce, At: past, Enabled: true,
-		MachineID: "server", SessionID: "conv-sched",
-	}}); err != nil {
-		t.Fatal(err)
-	}
-
-	logs := &logBuffer{}
-	s := newServiceOnOpts(t, baseHub, st, Options{Hub: hub, Logf: logs.logf})
-	s.shutdownDrain = 80 * time.Millisecond
-	if _, err := s.queueRelayDurable("conv-relay", relayMsg{
-		From: "sender", FromTitle: "Sender", Tool: "conversation_send", Text: "stuck relay", At: past,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
+	h := newDrainTestHarness(t, "stuck-1", "Stuck task", "stuck relay")
+	h.s.shutdownDrain = 80 * time.Millisecond
 	runCtx, cancelRun := context.WithCancel(t.Context())
 	runDone := make(chan struct{})
-	go func() {
-		defer close(runDone)
-		s.Run(runCtx)
-	}()
-
-	s.drainRelays("server", []proto.Session{{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle}})
-
-	select {
-	case <-schedEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("scheduled task did not start")
+	go func() { defer close(runDone); h.s.Run(runCtx) }()
+	h.s.drainRelays("server", []proto.Session{{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle}})
+	for _, ch := range []struct {
+		c    <-chan struct{}
+		what string
+	}{{h.schedEntered, "scheduled task"}, {h.relayEntered, "relay handler"}} {
+		select {
+		case <-ch.c:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not start", ch.what)
+		}
 	}
-	select {
-	case <-relayEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("relay handler did not start")
-	}
-
 	cancelRun()
-
 	select {
 	case <-runDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Service.Run did not respect bounded shutdown drain deadline")
 	}
-
-	got := logs.String()
+	got := h.logs.String()
 	if !strings.Contains(got, "shutdown: timed out") || !strings.Contains(got, "1 scheduled task(s), 1 relay handler(s) still running") {
 		t.Fatalf("expected honest shutdown timeout log with remaining counts, got:\n%s", got)
 	}
-	// Cleanly release blocked goroutines before test ends so -race sees zero leaks.
-	releaseSchedOnce.Do(func() { close(releaseSched) })
-	releaseRelayOnce.Do(func() { close(releaseRelay) })
-	s.sched.inflight.Wait()
-	s.relays.inflight.Wait()
+	h.releaseAll()
+	h.s.sched.inflight.Wait()
+	h.s.relays.inflight.Wait()
+}
+
+func TestShutdownDrainWaitsForSuperviseParkWatchAndNotifications(t *testing.T) {
+	s := newServiceOn(t, readyHub(), newCASTestStore())
+	timerFired := false
+	s.supervise.mu.Lock()
+	s.supervise.timer = time.AfterFunc(time.Hour, func() { timerFired = true })
+	s.supervise.mu.Unlock()
+	s.supervise.digestMu.Lock()
+	s.parkWatchSweep.Lock()
+	s.notifs.deliveryWG.Add(1)
+
+	drained := make(chan bool, 1)
+	go func() { drained <- s.drainInflight(2 * time.Second) }()
+	select {
+	case ok := <-drained:
+		t.Fatalf("drainInflight returned early (%v) while supervise digest, parkWatchSweep, and deliveryWG were active", ok)
+	case <-time.After(60 * time.Millisecond):
+	}
+	// Stopping must block any new parked watch sweep from starting.
+	s.startParkWatchSweep(t.Context(), time.Now())
+
+	s.supervise.digestMu.Unlock()
+	s.parkWatchSweep.Unlock()
+	s.notifs.deliveryWG.Done()
+	select {
+	case ok := <-drained:
+		if !ok {
+			t.Fatal("drainInflight timed out after tracked work released")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("drainInflight did not finish after tracked work released")
+	}
+	if timerFired || !s.supervise.stopped || s.supervise.timer != nil {
+		t.Fatalf("supervise timer not disarmed cleanly: fired=%v stopped=%v timer=%v", timerFired, s.supervise.stopped, s.supervise.timer)
+	}
+}
+
+func TestStartupSweepDrainsRelaysImmediatelyWithoutTickDelay(t *testing.T) {
+	st := newCASTestStore()
+	baseHub := readyHub()
+	baseHub.setSessions("server", proto.Session{SessionID: "conv-startup", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+	baseHub.known["conv-startup"] = true
+	sent := make(chan struct{})
+	var sentOnce sync.Once
+	hub := &blockingSendHub{Hub: baseHub, onSend: func(_ context.Context, sid string) {
+		if sid == "conv-startup" {
+			sentOnce.Do(func() { close(sent) })
+		}
+	}}
+	s := newServiceOnOpts(t, baseHub, st, Options{Hub: hub})
+	if _, err := s.queueRelayDurable("conv-startup", relayMsg{
+		From: "sender", FromTitle: "Sender", Tool: "conversation_send", Text: "startup catchup", At: time.Now().Add(-time.Minute).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); s.Run(runCtx) }()
+	select {
+	case <-sent:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("startup sweep did not drain queued relay immediately (waited on 30s superviseTick)")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Service.Run did not stop cleanly after startup sweep")
+	}
 }

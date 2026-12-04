@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -150,5 +151,28 @@ func TestRestoreUpdateRunsTheHubsProgram(t *testing.T) {
 		if b, _ := os.ReadFile(path); string(b) != want {
 			t.Fatalf("%s is %q after going back", filepath.Base(path), b)
 		}
+	}
+}
+
+func TestEdgeOffAllowsDockerAndKeepsWindowsAndEnvOptOut(t *testing.T) {
+	home, err := os.MkdirTemp("", "pedge") // short path under maxSocketPath
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv("PERSONA_HOME", home)
+	t.Setenv(EnvEdge, "")
+
+	why := edgeOff(update.Build{Version: "test", Channel: update.Docker})
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		if why != "" {
+			t.Fatalf("edgeOff(Docker) on %s = %q, want empty (Docker edge enabled)", runtime.GOOS, why)
+		}
+		t.Setenv(EnvEdge, "0")
+		if off := edgeOff(update.Build{Version: "test", Channel: update.Docker}); off != EnvEdge+"=0" {
+			t.Fatalf("edgeOff with %s=0 = %q, want %s=0", EnvEdge, off, EnvEdge)
+		}
+	} else if why == "" {
+		t.Fatalf("edgeOff on %s returned empty, want Windows/non-Unix disabled reason", runtime.GOOS)
 	}
 }

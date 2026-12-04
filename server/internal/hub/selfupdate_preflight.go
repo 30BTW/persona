@@ -24,6 +24,42 @@ import (
 
 var errUpgradePreflight = i18n.Err("hub-selfupdate.upgrade_checks_blocked")
 
+// hubMigrationContractCheck inspects embedded SQL migrations for destructive contract DDL (overridable in tests).
+var hubMigrationContractCheck = db.CheckEmbeddedMigrations
+
+func migrationContractFindings(check func(db.Sets) ([]db.MigrationContractViolation, error)) ([]proto.HubUpgradeCheck, error) {
+	if check == nil {
+		check = db.CheckEmbeddedMigrations
+	}
+	violations, err := check(db.AllSets)
+	if err != nil {
+		return nil, err
+	}
+	if len(violations) == 0 {
+		return nil, nil
+	}
+	var checks []proto.HubUpgradeCheck
+	seen := map[proto.HubUpgradeAffected]bool{}
+	for _, v := range violations {
+		affected := proto.HubUpgradeAffectedHubDatabase
+		if v.Part == "manager" {
+			affected = proto.HubUpgradeAffectedManagerDatabase
+		}
+		if seen[affected] {
+			continue
+		}
+		seen[affected] = true
+		checks = append(checks, proto.HubUpgradeCheck{
+			Category: proto.HubUpgradeCategoryDb,
+			Severity: proto.HubUpgradeSeverityBlocking,
+			Code:     proto.HubUpgradeCodeDatabaseIncompatible,
+			Affected: []proto.HubUpgradeAffected{affected},
+			NextStep: proto.HubUpgradeNextStepReviewUpdate,
+		})
+	}
+	return checks, nil
+}
+
 func preflightBlocked(checks []proto.HubUpgradeCheck) bool {
 	return slices.ContainsFunc(checks, func(c proto.HubUpgradeCheck) bool { return c.Severity == proto.HubUpgradeSeverityBlocking })
 }
@@ -141,6 +177,13 @@ func (u *updater) preflightCandidate(ctx context.Context, r *update.Published, b
 		if !policy.Declared() {
 			if checks := snapshot.BaselineDatabaseWriteChecks(); len(checks) != 0 {
 				return checks, "upgrade_database", plan
+			}
+			contractChecks, err := migrationContractFindings(hubMigrationContractCheck)
+			if err != nil {
+				return unavailable(err)
+			}
+			if len(contractChecks) != 0 {
+				return contractChecks, "upgrade_database", plan
 			}
 		} else {
 			candidateCommand = true

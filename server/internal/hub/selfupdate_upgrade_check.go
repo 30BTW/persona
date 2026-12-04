@@ -44,8 +44,27 @@ func UpgradeCheck(ctx context.Context, out io.Writer) (bool, error) {
 
 func inspectUpgrade(ctx context.Context, home string, declaration func() (json.RawMessage, error),
 	compatibility func(db.MigrationTrack) db.CompatibilityPolicy) (upgradeVerdict, error) {
+	return inspectUpgradeWithContract(ctx, home, declaration, compatibility, db.CheckEmbeddedMigrations)
+}
+
+func inspectUpgradeWithContract(ctx context.Context, home string, declaration func() (json.RawMessage, error),
+	compatibility func(db.MigrationTrack) db.CompatibilityPolicy,
+	contractCheck func(db.Sets) ([]db.MigrationContractViolation, error)) (upgradeVerdict, error) {
 	if path := unfinishedInstall(filepath.Join(home, "update")); path != "" {
 		return blockedRecovery, i18n.Err("upgrade-recovery.check_journal", i18n.Args{"path": path})
+	}
+	if contractCheck == nil {
+		contractCheck = db.CheckEmbeddedMigrations
+	}
+	violations, err := contractCheck(db.AllSets)
+	if err != nil {
+		return unknownStart, i18n.Err("upgrade-recovery.check_declaration")
+	}
+	if len(violations) != 0 {
+		v := violations[0]
+		return incompatibleStart, i18n.Err("upgrade-recovery.check_contract_ddl", i18n.Args{
+			"migration": v.Part + "/" + v.Migration, "rule": v.Rule,
+		})
 	}
 	var cfg Config
 	raw, err := managerconf.ReadFile(filepath.Join(home, "hub.json"))

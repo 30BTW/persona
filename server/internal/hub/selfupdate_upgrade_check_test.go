@@ -221,3 +221,20 @@ printf '%s\n' '{"format":1,"checks":[]}'
 		t.Fatalf("candidate proof at generation one: %v, %q", findings, reason)
 	}
 }
+
+func TestUpgradeCheckBlocksContractMigrationDDL(t *testing.T) {
+	declaration := func() (json.RawMessage, error) { return json.RawMessage(`{}`), nil }
+	contractCheck := func(db.Sets) ([]db.MigrationContractViolation, error) {
+		return []db.MigrationContractViolation{{
+			Part:      "manager",
+			Migration: "20261204120000_drop_col.sql",
+			Rule:      "drop_column",
+			Detail:    "ALTER TABLE todos DROP COLUMN old breaks N-1 queries",
+		}}, nil
+	}
+	verdict, err := inspectUpgradeWithContract(t.Context(), t.TempDir(), declaration, db.CurrentCompatibility, contractCheck)
+	var msg *i18n.Message
+	if verdict != incompatibleStart || !errors.As(err, &msg) || msg.Key != "upgrade-recovery.check_contract_ddl" {
+		t.Fatalf("contract DDL verdict = %s (%v), want incompatible with upgrade-recovery.check_contract_ddl", verdict.code, err)
+	}
+}

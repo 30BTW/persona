@@ -396,7 +396,11 @@ func (s *Service) wakeParkWatch(ctx context.Context, row db.ParkWatchRow, o park
 
 // startParkWatchSweep never holds up supervision while a node is offline.
 func (s *Service) startParkWatchSweep(ctx context.Context, now time.Time) {
-	if !s.parkWatchSweep.TryLock() {
+	if s.stopping.Load() || ctx.Err() != nil || !s.parkWatchSweep.TryLock() {
+		return
+	}
+	if s.stopping.Load() || ctx.Err() != nil {
+		s.parkWatchSweep.Unlock()
 		return
 	}
 	go func() {

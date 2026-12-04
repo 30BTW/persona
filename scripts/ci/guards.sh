@@ -9,6 +9,8 @@ fi
 # cannot be edited, deleted or renamed (comment- and whitespace-only edits pass), and a new one is named by the UTC
 # second it was written (YYYYMMDDHHMMSS_<name>.sql), not a hand-picked number.
 ci_run 'Frozen migrations' 60 python3 scripts/ci/migration_freeze.py
+# Every SQL migration must stay expand-only so N-1 can keep running on the new schema during blue-green cutover.
+ci_run 'Migration expand-only contract DDL' 60 python3 scripts/ci/migration_contract_check.py
 # Fixed time.Sleep calls in Go tests may stay or fall, never rise. A // sleep-ok: <reason> line does not count.
 ci_run 'Fixed sleeps' 60 python3 scripts/ci/sleep_ratchet.py
 # Hard-coded px font sizes in web/src may stay or fall, never rise (docs/design/task-cards.md 4.1).

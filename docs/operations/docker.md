@@ -7,7 +7,7 @@ There are two ways to deploy the hub, with the same features. Pick one based on 
 | Method | Suits | Install and upgrade |
 | --- | --- | --- |
 | **Native binary** (`docs/server/server.md` ("Deployment")) | A Linux server; the hub machine also runs Agents itself (`kind: local`) | `./scripts/deploy/deploy.sh` from a dev machine (`systemd --user` service + Postgres container); or install the binary with `install.sh` and set up the service yourself. To upgrade, run `deploy.sh` again |
-| **Docker** (this doc) | A NAS (Synology, QNAP, Unraid…) or any machine that is only a hub | `docker compose up -d` (two containers: hub + Postgres). To upgrade, `docker compose pull && docker compose up -d` |
+| **Docker** (this doc) | A NAS (Synology, QNAP, Unraid…) or any machine that is only a hub | `docker compose up -d` (resident `edge` + `hub-blue` + `manager` + Postgres). For zero-downtime blue-green upgrades, run `deploy/docker/switch.sh <new-image>` |
 
 Both run the same `personad` hub; `hub.json`, the database, the protocol, and the App are identical. Switching from one to the other only means moving `~/.persona` and the database.
 
@@ -276,6 +276,26 @@ Fetched builds are checked before they are used (the release manifest's sha256 o
 An image built with `UPDATE_URL` also uses that address for the install commands it hands out: "Add a computer" shows the one-line Linux install (`install.sh --node`), and the manager install command (`docs/assistant/managers.md`) downloads the published personad, which the script says when it is not the hub's own version.
 
 Builds you put in `data/bin/nodes/` win over the image's and the release's, also after you upgrade the image: replace or remove them when you upgrade. A stale one with a `.version` keeps computers on that build and shows them up to date; one without makes every deploy wait for a version the build does not report.
+
+### Blue-green hot switching with resident edge (`deploy/docker/switch.sh`)
+
+`deploy/docker/compose.yaml` places a thin resident `edge` container (`personad hub edge --external-slots`) in front of two sibling hub slots (`hub-blue` and `hub-green`, each running `personad hub slot --register --slot <blue|green>`) plus the `manager` and `postgres` services. Only `edge` binds the published TCP ports (`18660` / `18662`); slots listen on Unix sockets inside the shared `./data/run/` directory and never mount `docker.sock`.
+
+To switch to a new image without refusing client connections:
+
+```sh
+./switch.sh ghcr.io/<owner>/persona:<new-tag>
+```
+
+`switch.sh` runs on the Docker host and follows five steps:
+
+1. Starts the idle slot (`hub-green` via `--profile green`, or `hub-blue`) and waits for its standby self-check (config, database reachability/compatibility, and expand-only SQL migration verification). A failed self-check stops the standby and leaves the active slot untouched.
+2. Tells `edge` to hold new connections (`personad hub switch --hold`) so incoming HTTP and WebSocket connections queue cleanly instead of receiving connection refused.
+3. Stops the old slot container with `SIGTERM` (`docker compose stop -t 15`) so it drains in-flight work and releases the Postgres single-writer lease immediately instead of waiting out the 15 s lease TTL.
+4. Activates the standby slot (`personad hub switch --to <idle> --hub-only`); `edge` unholds queued connections as soon as the new slot reports ready.
+5. Automatically unholds or restarts the previous slot if stopping or activation fails.
+
+Add `--with-manager` to also roll the `manager` container gracefully after the hub cutover succeeds.
 
 ## Upgrading
 

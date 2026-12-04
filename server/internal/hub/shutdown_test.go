@@ -188,3 +188,43 @@ func TestShutdownTotalBudget(t *testing.T) {
 		t.Fatalf("unbounded cleanup was not reported: %v", err)
 	}
 }
+
+func TestShutdownStepWithinAndAssistantHubURL(t *testing.T) {
+	h := newTestHub(t)
+	h.shutdown = newShutdownBudget(h.cfg)
+	h.shutdown.timeout = 250 * time.Millisecond
+	defer h.shutdown.close()
+
+	if err := h.shutdown.stepWithin(h, "workers", 150*time.Millisecond, func(ctx context.Context) error {
+		select {
+		case <-time.After(30 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}); err != nil {
+		t.Fatalf("stepWithin within worker budget failed: %v", err)
+	}
+
+	hCap := newTestHub(t)
+	hCap.shutdown = newShutdownBudget(hCap.cfg)
+	hCap.shutdown.timeout = 40 * time.Millisecond
+	defer hCap.shutdown.close()
+	err := hCap.shutdown.stepWithin(hCap, "workers-capped", shutdownWorkersTimeout, func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if err == nil {
+		t.Fatal("stepWithin ignored total shutdown budget cap")
+	}
+
+	h.cfg.Listen = ":18660"
+	t.Setenv("PERSONA_ASSISTANT_HUB", "")
+	if got := h.assistantHubURL(); got != "http://127.0.0.1:18660" {
+		t.Fatalf("default assistantHubURL = %q, want http://127.0.0.1:18660", got)
+	}
+	t.Setenv("PERSONA_ASSISTANT_HUB", "http://edge:18660")
+	if got := h.assistantHubURL(); got != "http://edge:18660" {
+		t.Fatalf("overridden assistantHubURL = %q, want http://edge:18660", got)
+	}
+}

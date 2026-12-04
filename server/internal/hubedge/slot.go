@@ -1,7 +1,9 @@
 package hubedge
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // What the edge tells a slot it starts, in its environment (cleared once read, so nothing the slot starts sees it).
@@ -42,6 +45,7 @@ type Slot struct {
 	sockets map[string]string // port -> socket path
 
 	out      *lineWriter
+	closeFn  func() error
 	activate chan struct{}
 	released chan struct{}
 	failed   chan string // switch_failed reasons
@@ -79,6 +83,76 @@ func FromEnv() (*Slot, error) {
 	go readMsgs(in, msgs)
 	go s.dispatch(msgs)
 	return s, nil
+}
+
+// Register connects an externally managed slot (such as a sibling container) to a running ExternalSlots edge over
+// its control socket, receives its assigned role and socket paths, and keeps the connection open as its control channel.
+func Register(ctx context.Context, control, name string, standby bool, version string, build int64) (*Slot, error) {
+	if name == "" {
+		return nil, errors.New("hubedge: slot name is required")
+	}
+	for {
+		c, err := net.DialTimeout("unix", control, 2*time.Second)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("hubedge: register slot %s on %s: %w", name, control, ctx.Err())
+			case <-time.After(200 * time.Millisecond):
+				continue
+			}
+		}
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		w := &lineWriter{w: c}
+		if err := w.send(Msg{
+			T: MsgRegister, Proto: Proto, Slot: name, Standby: standby,
+			Version: version, Build: build, PID: os.Getpid(),
+		}); err != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("hubedge: send register: %w", err)
+		}
+		br := bufio.NewReader(c)
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("hubedge: read registered reply: %w", err)
+		}
+		var reply Msg
+		if err := json.Unmarshal(line, &reply); err != nil || reply.T != MsgRegistered {
+			_ = c.Close()
+			return nil, errors.New("hubedge: unexpected register response from edge")
+		}
+		if !reply.OK {
+			_ = c.Close()
+			return nil, fmt.Errorf("hubedge: register slot %s refused: %s", name, reply.Reason)
+		}
+		_ = c.SetDeadline(time.Time{})
+		sockets := map[string]string{}
+		for port, path := range reply.Sockets {
+			sockets[port] = path
+		}
+		s := &Slot{
+			Name:     reply.Slot,
+			Standby:  reply.Standby,
+			sockets:  sockets,
+			out:      w,
+			closeFn:  c.Close,
+			activate: make(chan struct{}),
+			released: make(chan struct{}),
+			failed:   make(chan string, 1),
+		}
+		msgs := make(chan Msg, 8)
+		go readMsgs(br, msgs)
+		go s.dispatch(msgs)
+		return s, nil
+	}
+}
+
+// Close closes an externally registered slot's control connection. Pipe-based subprocess slots are closed on exit.
+func (s *Slot) Close() error {
+	if s == nil || s.closeFn == nil {
+		return nil
+	}
+	return s.closeFn()
 }
 
 func (s *Slot) dispatch(msgs <-chan Msg) {

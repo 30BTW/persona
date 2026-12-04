@@ -22,5 +22,6 @@
   "check_predecessor": "有数据库尚未达到此更新要求的代次。",
   "check_write_window": "此版本无法读写第 {generation} 代的 {track} 数据库。",
   "check_controlled": "此版本需要切换数据库。请通过 Hub 的受控更新安装。",
+  "check_contract_ddl": "内嵌迁移 {migration} 包含破坏 N-1 兼容性的非 expand-only DDL（{rule}）。",
   "check_candidate": "候选版本无法报告启动兼容性。请使用支持 upgrade check 的版本执行检查。"
 }

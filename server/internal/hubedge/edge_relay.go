@@ -427,3 +427,35 @@ func (e *edge) current() *proc {
 	defer e.mu.Unlock()
 	return e.active
 }
+
+func (e *edge) isHeld() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.held
+}
+
+func (e *edge) standbySnapshot() map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.standbys) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(e.standbys))
+	for name, sp := range e.standbys {
+		if !sp.alive() {
+			continue
+		}
+		switch {
+		case sp.standbyReady.Load():
+			out[name] = "standby"
+		case sp.failReason != "":
+			out[name] = "failed: " + sp.failReason
+		default:
+			out[name] = "starting"
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}

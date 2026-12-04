@@ -200,3 +200,80 @@ func TestSwitchStatusTakesNoOtherFlags(t *testing.T) {
 	default:
 	}
 }
+
+func TestSwitchExternalSlotsHoldUnholdAndTarget(t *testing.T) {
+	root, err := os.MkdirTemp("", "pswe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Setenv("PERSONA_HOME", root)
+	if err := os.MkdirAll(filepath.Dir(hub.ControlPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", hub.ControlPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	gotMsgs := make(chan hubedge.Msg, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var m hubedge.Msg
+			if json.NewDecoder(c).Decode(&m) == nil {
+				if m.T != hubedge.MsgStatus {
+					gotMsgs <- m
+				}
+				var r hubedge.Msg
+				switch m.T {
+				case hubedge.MsgStatus:
+					r = hubedge.Msg{
+						T: hubedge.MsgStatus, Proto: hubedge.Proto, Version: "v1", Build: 1, Slot: "blue",
+						ExternalSlots: true, StandbySlots: map[string]string{"green": "standby"},
+					}
+				case hubedge.MsgHold, hubedge.MsgUnhold:
+					r = hubedge.Msg{T: hubedge.MsgDone, OK: true, Slot: "blue", Version: "v1", Build: 1}
+				case hubedge.MsgSwitch:
+					r = hubedge.Msg{T: hubedge.MsgDone, OK: true, Slot: m.TargetSlot, Version: "v2", Build: 2}
+				}
+				_ = json.NewEncoder(c).Encode(r)
+			}
+			_ = c.Close()
+		}
+	}()
+
+	for _, bad := range [][]string{
+		{"--hold", "--unhold"},
+		{"--hold", "--to", "green"},
+		{"--to", "green", "--binary", "/bin/personad"},
+	} {
+		if err := runHubSwitch(bad); err == nil {
+			t.Errorf("args %q: expected error", bad)
+		}
+	}
+	if err := runHubSwitch([]string{"--hold"}); err != nil {
+		t.Fatalf("--hold: %v", err)
+	}
+	if m := <-gotMsgs; m.T != hubedge.MsgHold {
+		t.Fatalf("got %+v, want MsgHold", m)
+	}
+	if err := runHubSwitch([]string{"--unhold"}); err != nil {
+		t.Fatalf("--unhold: %v", err)
+	}
+	if m := <-gotMsgs; m.T != hubedge.MsgUnhold {
+		t.Fatalf("got %+v, want MsgUnhold", m)
+	}
+	if err := runHubSwitchWith([]string{"--to", "green", "--hub-only"}, func(context.Context, string, int64) error {
+		t.Error("unexpected syncNode with --hub-only")
+		return nil
+	}); err != nil {
+		t.Fatalf("--to green: %v", err)
+	}
+	if m := <-gotMsgs; m.T != hubedge.MsgSwitch || m.TargetSlot != "green" {
+		t.Fatalf("got %+v, want MsgSwitch TargetSlot=green", m)
+	}
+}

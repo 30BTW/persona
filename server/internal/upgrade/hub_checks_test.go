@@ -308,3 +308,38 @@ func TestCandidatePreflightChecksActiveDatabaseWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestCandidatePreflightBlocksContractMigrationDDL(t *testing.T) {
+	const payload = `{"format":1,"policy":{"format":1},"snapshot":{"build":10,"protocol":1,
+		"database_generations":{"hub":1,"manager":1}}}`
+	contractCheck := func(track db.MigrationTrack) ([]db.MigrationContractViolation, error) {
+		if track == db.ManagerMigrationTrack() {
+			return []db.MigrationContractViolation{{
+				Part:      "manager",
+				Migration: "20261204120000_drop_col.sql",
+				Rule:      "drop_column",
+				Detail:    "ALTER TABLE todos DROP COLUMN legacy breaks N-1 queries",
+			}}, nil
+		}
+		return nil, nil
+	}
+	var out bytes.Buffer
+	if err := upgrade.ServeHubPreflightWithChecks(
+		t.Context(), strings.NewReader(payload), &out, 10, upgrade.Registry{}, db.CurrentCompatibility, contractCheck,
+	); err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Checked bool                    `json:"checked_database_writes"`
+		Checks  []proto.HubUpgradeCheck `json:"checks"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Checked || len(response.Checks) != 1 ||
+		response.Checks[0].Code != proto.HubUpgradeCodeDatabaseIncompatible ||
+		response.Checks[0].Severity != proto.HubUpgradeSeverityBlocking ||
+		len(response.Checks[0].Affected) != 1 || response.Checks[0].Affected[0] != proto.HubUpgradeAffectedManagerDatabase {
+		t.Fatalf("contract DDL violation not blocked: %s", &out)
+	}
+}

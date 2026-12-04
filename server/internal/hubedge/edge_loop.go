@@ -54,6 +54,14 @@ func (e *edge) supervise() error {
 		case <-exited:
 			e.setActive(nil)
 			e.hold()
+			if p.external || e.o.ExternalSlots {
+				e.clearConfirm()
+				if e.ctx.Err() != nil {
+					return nil
+				}
+				e.logf("hub edge: external slot %s disconnected; holding connections until next slot activates", p.name)
+				continue
+			}
 			if p.exitCode == RespawnCode {
 				e.clearConfirm()
 			}
@@ -114,10 +122,35 @@ func (e *edge) supervise() error {
 				continue
 			}
 			e.setActive(np)
+		case reg := <-e.regs:
+			if e.ctx.Err() != nil {
+				reg.done <- e.ctx.Err()
+				return nil
+			}
+			reg.done <- e.handleRegister(reg)
+		case h := <-e.holds:
+			if e.ctx.Err() != nil {
+				h.done <- e.ctx.Err()
+				return nil
+			}
+			h.done <- e.handleHold(h)
+		case ev := <-e.extEvents:
+			if e.ctx.Err() != nil {
+				return nil
+			}
+			e.handleExtEvent(ev)
 		case r := <-e.reqs:
 			if e.ctx.Err() != nil {
 				r.done <- e.ctx.Err()
 				return nil
+			}
+			if r.m.TargetSlot != "" || e.o.ExternalSlots {
+				err := e.switchExternal(r)
+				r.done <- err
+				if errors.Is(err, errUpdateRecovery) {
+					return err
+				}
+				continue
 			}
 			if p == nil {
 				r.done <- errors.New("no hub is serving right now (it is being started again)")
@@ -202,11 +235,13 @@ func (e *edge) switchTo(r switchReq) error {
 		return fmt.Errorf("start %s: %w", m.Binary, err)
 	}
 	err = e.await(green, MsgHello, e.o.StandbyWait)
-	if err == nil && green.hello.Proto < 1 {
-		err = errors.New("it does not speak the edge's protocol")
-	}
-	if err == nil && m.Expect != 0 && green.hello.Build != m.Expect {
-		err = fmt.Errorf("it is build %d, not %d", green.hello.Build, m.Expect)
+	if err == nil {
+		h := green.helloMsg()
+		if h.Proto < 1 {
+			err = errors.New("it does not speak the edge's protocol")
+		} else if m.Expect != 0 && h.Build != m.Expect {
+			err = fmt.Errorf("it is build %d, not %d", h.Build, m.Expect)
+		}
 	}
 	if err == nil {
 		err = e.await(green, MsgStandby, e.o.StandbyWait)
@@ -277,7 +312,8 @@ func (e *edge) switchTo(r switchReq) error {
 		return fmt.Errorf("the new hub did not take over: %w; back on the one before", err)
 	}
 	e.setActive(green)
-	e.logf("hub edge: slot %s serving (%s, build %d)", green.name, green.hello.Version, green.hello.Build)
+	h := green.helloMsg()
+	e.logf("hub edge: slot %s serving (%s, build %d)", green.name, h.Version, h.Build)
 	if m.Kind == KindUpdate {
 		e.confirmBuild = m.Expect
 		e.confirmBy = time.NewTimer(e.o.ConfirmWait)
@@ -303,7 +339,7 @@ func (e *edge) unconfirmed() error {
 	}
 	binary, ok, err := e.o.RestoreUpdate(build, nil)
 	if err != nil {
-		if p := e.current(); errors.Is(err, ErrUpdateCommitted) && build != 0 && p != nil && p.hello.Build == build && p.alive() {
+		if p := e.current(); errors.Is(err, ErrUpdateCommitted) && build != 0 && p != nil && p.helloMsg().Build == build && p.alive() {
 			e.logf("hub edge: build %d committed; keeping slot %s serving while it confirms", build, p.name)
 			return nil
 		}
@@ -344,18 +380,256 @@ func (e *edge) unconfirmed() error {
 }
 
 // stop ends the edge: the listeners first (with socket activation, new connections wait in the socket for the next
-// edge), then the serving slot the way a planned stop does.
+// edge), then the serving slot and any registered external standbys.
 func (e *edge) stop() {
 	e.clearConfirm()
 	for _, ln := range e.o.Listeners {
 		_ = ln.Close()
 	}
-	p := e.current()
-	e.hold()
+	e.mu.Lock()
+	p := e.active
+	starting := e.startingActive
+	e.startingActive = nil
+	var standbys []*proc
+	for k, sp := range e.standbys {
+		standbys = append(standbys, sp)
+		delete(e.standbys, k)
+	}
+	e.holdLocked()
+	e.mu.Unlock()
 	if p != nil {
 		e.logf("hub edge: stopping slot %s", p.name)
 		e.release(p)
 	}
+	if starting != nil {
+		e.release(starting)
+	}
+	for _, sp := range standbys {
+		e.release(sp)
+	}
+}
+
+func (e *edge) handleRegister(req regReq) error {
+	name := req.m.Slot
+	e.mu.Lock()
+	for k, sp := range e.standbys {
+		if !sp.alive() {
+			delete(e.standbys, k)
+		}
+	}
+	if e.startingActive != nil && !e.startingActive.alive() {
+		e.startingActive = nil
+	}
+	if (e.active != nil && e.active.name == name && e.active.alive()) ||
+		(e.startingActive != nil && e.startingActive.name == name) ||
+		e.standbys[name] != nil {
+		e.mu.Unlock()
+		return fmt.Errorf("slot %s is already registered", name)
+	}
+	standby := req.m.Standby || e.active != nil || e.startingActive != nil
+	p := e.newExternalProc(name, req.m, req.conn, req.br)
+	if err := p.Send(Msg{T: MsgRegistered, Proto: Proto, Slot: name, Standby: standby, Sockets: p.sockets, OK: true}); err != nil {
+		e.mu.Unlock()
+		e.kill(p)
+		return fmt.Errorf("write registered reply: %w", err)
+	}
+	if !standby {
+		e.startingActive = p
+		e.mu.Unlock()
+		e.logf("hub edge: external slot %s registered as active (pid %d)", name, p.PID())
+		go e.watchExternalStarting(p)
+		return nil
+	}
+	if e.standbys == nil {
+		e.standbys = map[string]*proc{}
+	}
+	e.standbys[name] = p
+	e.mu.Unlock()
+	e.logf("hub edge: external slot %s registered as standby (pid %d)", name, p.PID())
+	go e.watchExternalStandby(p)
+	return nil
+}
+
+func (e *edge) watchExternalStarting(p *proc) {
+	send := func(ev extEvent) {
+		select {
+		case e.extEvents <- ev:
+		case <-e.ctx.Done():
+		}
+	}
+	for {
+		select {
+		case m, ok := <-p.msgs:
+			if !ok {
+				<-p.exited
+				send(extEvent{slot: p, err: errors.New("disconnected before ready")})
+				return
+			}
+			switch m.T {
+			case MsgHello:
+				p.setHello(m)
+			case MsgFailed:
+				send(extEvent{slot: p, err: errors.New(m.Reason)})
+				return
+			case MsgReady:
+				send(extEvent{slot: p, ready: true})
+				return
+			}
+		case <-e.ctx.Done():
+			return
+		}
+	}
+}
+
+func (e *edge) watchExternalStandby(p *proc) {
+	defer close(p.standbyCh)
+	for {
+		select {
+		case m, ok := <-p.msgs:
+			if !ok {
+				<-p.exited
+				e.removeStandby(p.name, p)
+				return
+			}
+			switch m.T {
+			case MsgHello:
+				p.setHello(m)
+			case MsgStandby:
+				p.standbyReady.Store(true)
+				h := p.helloMsg()
+				e.logf("hub edge: external slot %s standby ready (%s, build %d)", p.name, h.Version, h.Build)
+				return
+			case MsgFailed:
+				e.mu.Lock()
+				p.failReason = m.Reason
+				e.mu.Unlock()
+				e.logf("hub edge: external slot %s self-check failed: %s", p.name, m.Reason)
+				return
+			}
+		case <-e.ctx.Done():
+			return
+		}
+	}
+}
+
+func (e *edge) handleExtEvent(ev extEvent) {
+	e.mu.Lock()
+	if e.startingActive == ev.slot {
+		e.startingActive = nil
+	}
+	e.mu.Unlock()
+	if ev.ready {
+		if e.current() == nil && ev.slot.alive() {
+			e.setActive(ev.slot)
+			h := ev.slot.helloMsg()
+			e.logf("hub edge: external slot %s serving (%s, build %d)", ev.slot.name, h.Version, h.Build)
+		} else {
+			e.kill(ev.slot)
+		}
+		return
+	}
+	e.logf("hub edge: external slot %s failed to start: %v", ev.slot.name, ev.err)
+	e.kill(ev.slot)
+}
+
+func (e *edge) handleHold(h holdReq) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if h.hold {
+		e.holdLocked()
+		if e.active != nil {
+			e.active.MarkReleased()
+		}
+		return nil
+	}
+	if e.active == nil {
+		return errors.New("cannot unhold: no active slot is serving")
+	}
+	e.active.released.Store(false)
+	e.unholdLocked()
+	return nil
+}
+
+func (e *edge) removeStandby(name string, target *proc) {
+	e.mu.Lock()
+	if e.standbys[name] == target {
+		delete(e.standbys, name)
+	}
+	e.mu.Unlock()
+}
+
+func (e *edge) switchExternal(r switchReq) error {
+	target := r.m.TargetSlot
+	if target == "" {
+		return errors.New("target slot name is required in external-slots mode")
+	}
+	progress := r.progress
+	if progress == nil {
+		progress = func(string) {}
+	}
+	e.mu.Lock()
+	green := e.standbys[target]
+	if green != nil && !green.alive() {
+		delete(e.standbys, target)
+		green = nil
+	}
+	e.mu.Unlock()
+	if green == nil {
+		return fmt.Errorf("standby slot %q is not registered", target)
+	}
+	progress("waiting standby")
+	waitTimer := time.NewTimer(e.o.StandbyWait)
+	select {
+	case <-green.standbyCh:
+		waitTimer.Stop()
+	case <-waitTimer.C:
+		e.removeStandby(target, green)
+		e.kill(green)
+		return fmt.Errorf("standby slot %s did not complete self-check within %s", target, e.o.StandbyWait)
+	case <-e.ctx.Done():
+		waitTimer.Stop()
+		return e.ctx.Err()
+	}
+	if !green.standbyReady.Load() || !green.alive() {
+		e.mu.Lock()
+		reason := green.failReason
+		if e.standbys[target] == green {
+			delete(e.standbys, target)
+		}
+		e.mu.Unlock()
+		e.kill(green)
+		if reason == "" {
+			reason = "slot exited before becoming ready"
+		}
+		return fmt.Errorf("standby slot %s failed self-check: %s", target, reason)
+	}
+	e.removeStandby(target, green)
+	progress("handing over")
+	e.hold()
+	e.clearConfirm()
+	if old := e.current(); old != nil {
+		e.release(old)
+		e.setActive(nil)
+	}
+	if e.ctx.Err() != nil {
+		e.kill(green)
+		return e.ctx.Err()
+	}
+	if err := green.Send(Msg{T: MsgActivate}); err != nil {
+		e.kill(green)
+		return fmt.Errorf("send activate to slot %s: %w", green.name, err)
+	}
+	if err := e.awaitActivation(green, r.m.Controlled); err != nil {
+		if !errors.Is(err, errUpdateRecovery) {
+			e.kill(green)
+		}
+		return fmt.Errorf("slot %s did not take over: %w", green.name, err)
+	}
+	e.setActive(green)
+	h := green.helloMsg()
+	e.logf("hub edge: external slot %s serving (%s, build %d)", green.name, h.Version, h.Build)
+	progress("serving")
+	return nil
 }
 
 func validBinary(path string) error {

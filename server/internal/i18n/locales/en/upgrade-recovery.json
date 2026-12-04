@@ -22,5 +22,6 @@
   "check_predecessor": "A database has not reached the generation this update requires.",
   "check_write_window": "This build does not support reading and writing the {track} database at generation {generation}.",
   "check_controlled": "This build requires a database cutover. Install it through the Hub's controlled update.",
+  "check_contract_ddl": "Embedded migration {migration} contains non-expand-only DDL ({rule}) that breaks N-1 compatibility.",
   "check_candidate": "The candidate could not report a startup verdict. Run upgrade check using a build that supports it."
 }

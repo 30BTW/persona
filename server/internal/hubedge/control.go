@@ -47,6 +47,46 @@ func Status(control string) (Msg, error) {
 	return call(control, Msg{T: MsgStatus}, 10*time.Second, nil)
 }
 
+// Hold asks the edge on control to queue new connections and mark the active slot released ahead of stopping it.
+func Hold(control string) (Msg, error) {
+	r, err := call(control, Msg{T: MsgHold}, 10*time.Second, nil)
+	if err != nil {
+		return r, err
+	}
+	if !r.OK {
+		return r, errors.New(r.Reason)
+	}
+	return r, nil
+}
+
+// Unhold resumes routing to the active slot after Hold if an external switch aborts before the old slot stops.
+func Unhold(control string) (Msg, error) {
+	r, err := call(control, Msg{T: MsgUnhold}, 10*time.Second, nil)
+	if err != nil {
+		return r, err
+	}
+	if !r.OK {
+		return r, errors.New(r.Reason)
+	}
+	return r, nil
+}
+
+// SwitchSlot asks an ExternalSlots edge to activate a registered standby slot by name.
+func SwitchSlot(control, targetSlot string, within time.Duration, progress func(phase string)) (Msg, error) {
+	r, err := call(control, Msg{T: MsgSwitch, TargetSlot: targetSlot, Kind: KindDeploy}, within, func(m Msg) {
+		if progress != nil {
+			progress(m.Phase)
+		}
+	})
+	if err != nil {
+		return r, err
+	}
+	if !r.OK {
+		return r, errors.New(r.Reason)
+	}
+	return r, nil
+}
+
 // Switch asks the edge on control to switch to binary (prev: what to go back to if it fails while taking over),
 // calling progress with each phase; it returns once the switch is over, with the slot serving then, or after within
 // (the switch goes on in the edge).

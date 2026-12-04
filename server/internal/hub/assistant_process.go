@@ -153,6 +153,15 @@ func (h *Hub) superviseAssistant(ctx context.Context) {
 	}
 }
 
+// assistantHubURL is the hub URL the built-in child assistant dials. When the hub runs behind an external edge
+// container (blue-green slots), PERSONA_ASSISTANT_HUB points to the edge's stable address instead of loopback.
+func (h *Hub) assistantHubURL() string {
+	if env := strings.TrimSpace(identity.Getenv("PERSONA_ASSISTANT_HUB")); env != "" {
+		return env
+	}
+	return managerconf.LocalHubURL(h.cfg.Listen)
+}
+
 // runAssistant runs the assistant's process once, until it exits or ctx ends (then it is asked to stop: SIGTERM,
 // killed 10 s later). Its stdin stays open while this process lives: it stops when it closes, so a hub that died
 // leaves no assistant behind.
@@ -167,7 +176,7 @@ func (h *Hub) runAssistant(ctx context.Context, token string) error {
 	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	cmd.Env = procs.ChildEnv(identity.Environment(os.Environ(),
-		"PERSONA_ASSISTANT_HUB="+managerconf.LocalHubURL(h.cfg.Listen), "PERSONA_ASSISTANT_DEPLOY=child"))
+		"PERSONA_ASSISTANT_HUB="+h.assistantHubURL(), "PERSONA_ASSISTANT_DEPLOY=child"))
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
 	if err := cmd.Start(); err != nil {

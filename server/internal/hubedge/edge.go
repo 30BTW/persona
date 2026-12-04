@@ -3,6 +3,7 @@
 package hubedge
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"net"
@@ -25,13 +26,14 @@ const (
 
 // Options is how Run runs the edge.
 type Options struct {
-	Listeners []net.Listener // the hub's ports, held for as long as the edge runs
-	Binary    string         // the hub binary the first slot runs
-	Args      []string       // a slot's arguments ("hub", "slot")
-	RunDir    string         // where the slots' sockets go
-	Control   string         // the control socket (`personad hub switch`)
-	Version   string         // the edge's own build, for status
-	Logf      func(format string, args ...any)
+	Listeners     []net.Listener // the hub's ports, held for as long as the edge runs
+	Binary        string         // the hub binary the first slot runs
+	Args          []string       // a slot's arguments ("hub", "slot")
+	RunDir        string         // where the slots' sockets go
+	Control       string         // the control socket (`personad hub switch`)
+	Version       string         // the edge's own build, for status
+	ExternalSlots bool           // slots run outside the edge (e.g. sibling containers) and register over Control
+	Logf          func(format string, args ...any)
 	// RestoreUpdate puts back what ran before the update to build (the pending marker's binaries, selfupdate.go): its
 	// new slot could not take over (cause), or did not confirm it in time (cause nil). It says which binary to run
 	// now; ok false when no such update is under way (confirmed, or rolled back meanwhile).
@@ -55,18 +57,41 @@ type switchReq struct {
 	done     chan error
 }
 
+type regReq struct {
+	m    Msg
+	conn net.Conn
+	br   *bufio.Reader
+	done chan error
+}
+
+type holdReq struct {
+	hold bool
+	done chan error
+}
+
+type extEvent struct {
+	slot  *proc
+	ready bool
+	err   error
+}
+
 type edge struct {
 	o   Options
 	ctx context.Context
 
-	mu     sync.Mutex
-	active *proc
-	gate   chan struct{} // closed while connections may go to active
-	held   bool
-	served string // the name of the slot that served last: a new slot takes the other one
+	mu             sync.Mutex
+	active         *proc
+	startingActive *proc            // external slot starting as active on cold start / reboot
+	standbys       map[string]*proc // registered external standby slots by name
+	gate           chan struct{}    // closed while connections may go to active
+	held           bool
+	served         string // the name of the slot that served last: a new slot takes the other one
 
-	waiting atomic.Int32
-	reqs    chan switchReq
+	waiting   atomic.Int32
+	reqs      chan switchReq
+	regs      chan regReq
+	holds     chan holdReq
+	extEvents chan extEvent
 
 	// The update the active slot is the result of, until it confirms it.
 	confirmBuild int64
@@ -98,7 +123,31 @@ func Run(ctx context.Context, o Options) error {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	e := &edge{o: o, ctx: runCtx, gate: make(chan struct{}), held: true, reqs: make(chan switchReq)}
+	e := &edge{
+		o:         o,
+		ctx:       runCtx,
+		standbys:  map[string]*proc{},
+		gate:      make(chan struct{}),
+		held:      true,
+		reqs:      make(chan switchReq),
+		regs:      make(chan regReq),
+		holds:     make(chan holdReq),
+		extEvents: make(chan extEvent, 8),
+	}
+	if o.ExternalSlots {
+		ctl, err := e.listenControl()
+		if err != nil {
+			return fmt.Errorf("hub edge: control socket: %w", err)
+		}
+		defer ctl.Close()
+		for _, ln := range o.Listeners {
+			go e.accept(ln)
+		}
+		e.logf("hub edge %s: holding %d port(s), waiting for external slots (%s)", o.Version, len(o.Listeners), o.Control)
+		err = e.supervise()
+		cancel()
+		return err
+	}
 	e.logf("hub edge %s: holding %d port(s), starting the hub (%s)", o.Version, len(o.Listeners), o.Binary)
 	p, err := e.startActive(o.Binary)
 	if err != nil {
