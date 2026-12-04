@@ -62,6 +62,7 @@ type linuxCollector struct {
 	nicsAt time.Time
 	lookup func(name string) bool // physical, or a stand-in in tests; nil is physical
 	mounts mountCache
+	gpus   *nvidiaCollector
 
 	// Termux battery fallback cache (when /sys/class/power_supply is blocked by SELinux).
 	termuxBattAt       time.Time
@@ -69,10 +70,20 @@ type linuxCollector struct {
 	termuxBattCharging *bool
 }
 
-// NewCollector starts sampling (nothing runs between samples on Linux).
-func NewCollector(ctx context.Context) Collector { return &linuxCollector{} }
+// NewCollector starts sampling. NVIDIA readings, when available, come from a resident process.
+func NewCollector(ctx context.Context) Collector {
+	collector := &linuxCollector{}
+	if smi, err := exec.LookPath("nvidia-smi"); err == nil {
+		collector.gpus = newNvidiaCollector(ctx, smi)
+	}
+	return collector
+}
 
-func (c *linuxCollector) Close() {}
+func (c *linuxCollector) Close() {
+	if c.gpus != nil {
+		c.gpus.cancel()
+	}
+}
 
 func (c *linuxCollector) Sample(now time.Time) proto.MetricSample {
 	s := proto.MetricSample{T: now.Unix()}
@@ -110,6 +121,9 @@ func (c *linuxCollector) Sample(now time.Time) proto.MetricSample {
 	}
 	s.BatteryPercent, s.BatteryCharging = c.readBattery(now)
 	s.TempC = readLinuxTemp()
+	if c.gpus != nil {
+		s.GPUs = c.gpus.latest(now)
+	}
 	return s
 }
 

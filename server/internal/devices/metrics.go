@@ -184,7 +184,9 @@ func (d *Devices) onMetrics(machine string, params json.RawMessage) {
 		return
 	}
 	s := db.MachineSample{Machine: machine, Sample: p.Sample}
-	s.Sample.Cores = nil // the latest sample's only, not stored
+	// Per-core and per-GPU readings are available in the latest sample only.
+	s.Sample.Cores = nil
+	s.Sample.GPUs = nil
 	select {
 	case d.metricWrites <- s: // written by writeMetrics, not on the node's read loop
 	default: // Postgres is far behind

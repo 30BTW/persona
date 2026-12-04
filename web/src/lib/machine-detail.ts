@@ -25,6 +25,14 @@ export interface DetailPoint {
   gap?: boolean;
 }
 
+export interface GPUMetric {
+  index: number;
+  name: string;
+  utilization_percent?: number;
+  memory_used_bytes?: number;
+  memory_total_bytes?: number;
+}
+
 /** The latest reading (every 10 s); a field the node could not measure is missing, not 0. */
 export interface DetailSample {
   t: number;
@@ -42,6 +50,7 @@ export interface DetailSample {
   battery_percent?: number;
   battery_charging?: boolean;
   temp_c?: number;
+  gpus?: GPUMetric[];
 }
 
 /** Machine.system (docs/server/machines.md "System information"). */

@@ -27,6 +27,16 @@ type MetricSample struct {
 	// Problems is what keeps the computer from running Agents now (sysmon.Health, docs/server/machines.md "Health
 	// problems"): empty when nothing does, and from nodes older than #20496, which do not read them.
 	Problems []MachineProblem `json:"problems,omitempty"`
+	GPUs     []GPUMetric      `json:"gpus,omitempty"` // the latest sample only, not kept
+}
+
+// GPUMetric is a reading from one GPU. A nil value means the driver did not report the metric.
+type GPUMetric struct {
+	Index              int      `json:"index"`
+	Name               string   `json:"name"`
+	UtilizationPercent *float64 `json:"utilization_percent,omitempty"`
+	MemoryUsedBytes    *int64   `json:"memory_used_bytes,omitempty"`
+	MemoryTotalBytes   *int64   `json:"memory_total_bytes,omitempty"`
 }
 
 // MachineProblem is one thing that keeps a computer from running Agents: a disk nearly full, the user's processes or

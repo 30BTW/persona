@@ -7,7 +7,7 @@
 // module's page of its own (core/module-host.ts `standalonePages`): while that module is off there is no button.
 import { MoveToManager } from "../ManagerParts";
 import { hostedManagersForMachine, offlineManagerOf, useRoster } from "../../lib/managers";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
 import { api, ApiError, enc, errorText, isAbort } from "../../lib/api";
 import { ago, byAttention, stateOf } from "../../lib/format";
 import { openUsageMap } from "../../lib/usage-map-link";
@@ -34,6 +34,7 @@ import {
   usedOfTotal,
   type DetailMachine,
   type DetailMetrics,
+  type GPUMetric,
   type Level,
   type MetricRange,
 } from "../../lib/machine-detail";
@@ -726,13 +727,19 @@ function Monitor({
   const { metrics } = data;
   const live = online ? (metrics.latest ?? undefined) : undefined;
   const perCore = coresNow(metrics.latest, online);
+  const current = live && (
+    <>
+      <NowTiles s={live} cores={system?.cores} machine={machine} />
+      {live.gpus && live.gpus.length > 0 && <GPUReadings gpus={live.gpus} />}
+    </>
+  );
 
   // Nothing in the whole range (offline all along, or just started): one line instead of three empty charts.
   if (isEmpty(metrics.points))
     return (
       <>
-        {live && <NowTiles s={live} cores={system?.cores} machine={machine} />}
-        {coresNow(metrics.latest, online) && <CoreBars cores={coresNow(metrics.latest, online)!} />}
+        {current}
+        {perCore && <CoreBars cores={perCore} />}
         <div className={cx("flex flex-col items-center gap-2.5 rounded-card bg-surface px-4 py-7 text-center shadow-card transition-opacity duration-200", data.range !== range && "opacity-60")}>
           <p className="text-[12.5px] text-ink-2">
             {online ? t("machines-machinedetail.just_started") : t("machines-machinedetail.offline_range", { range: RANGES[data.range].label })}
@@ -748,10 +755,45 @@ function Monitor({
 
   return (
     <>
-      {live && <NowTiles s={live} cores={system?.cores} machine={machine} />}
+      {current}
       <Charts data={data} range={range} live={live} system={system} />
       {perCore && <CoreBars cores={perCore} />}
     </>
+  );
+}
+
+function GPUReadings({ gpus }: { gpus: GPUMetric[] }) {
+  const heading = useId();
+  return (
+    <section aria-labelledby={heading} className="mb-3">
+      <h3 id={heading} className="mb-2 text-meta font-medium text-ink">
+        {t("machines-machinedetail.gpu")}
+      </h3>
+      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {gpus.map((gpu) => (
+          <li key={gpu.index} className="min-w-0 rounded-card bg-surface p-3 shadow-card">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="text-label text-ink-2">{t("machines-machinedetail.gpu_index", { index: gpu.index })}</span>
+              <span className="min-w-0 break-words text-card-title font-medium text-ink">{gpu.name}</span>
+            </div>
+            <dl className="mt-2 grid grid-cols-2 gap-2">
+              <div>
+                <dt className="text-label text-ink-2">{t("machines-machinedetail.gpu_utilization")}</dt>
+                <dd className="text-meta font-medium tabular-nums text-ink">{percent(gpu.utilization_percent)}</dd>
+              </div>
+              <div>
+                <dt className="text-label text-ink-2">{t("machines-machinedetail.gpu_memory")}</dt>
+                <dd className="text-meta font-medium tabular-nums text-ink">
+                  {gpu.memory_used_bytes === undefined && gpu.memory_total_bytes === undefined
+                    ? bytesBin(undefined)
+                    : usedOfTotal(gpu.memory_used_bytes, gpu.memory_total_bytes)}
+                </dd>
+              </div>
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
