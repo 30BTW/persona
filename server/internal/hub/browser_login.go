@@ -3,10 +3,12 @@ package hub
 import (
 	"crypto/rand"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -185,6 +187,45 @@ func (h *Hub) browserIssue(w http.ResponseWriter, r *http.Request, f *browserLog
 		resp["replaced"] = f.Replaced
 	}
 	writeJSON(w, resp)
+}
+
+// isBrowserExtensionOrigin reports whether origin is a strict browser extension origin
+// (chrome-extension://<id>, moz-extension://<id>, or safari-web-extension://<id>).
+// Web pages cannot forge these schemes in the browser-controlled Origin header.
+func isBrowserExtensionOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "chrome-extension", "moz-extension", "safari-web-extension":
+	default:
+		return false
+	}
+	for _, r := range u.Host {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// browserLoginWriteCheck keeps adminWriteCheck for web origins while allowing verified
+// browser-extension origins on the QR handshake routes (start, poll, confirm) so the
+// Persona browser extension can pair via Browser QR Sign-in (#19490).
+func browserLoginWriteCheck(r *http.Request) (string, error) {
+	p := path.Clean(r.URL.Path)
+	isHandshake := p == "/api/v1/auth/browser-login/start" ||
+		p == "/api/v1/auth/browser-login/poll" ||
+		p == "/api/v1/auth/browser-login/confirm"
+	if isHandshake && isBrowserExtensionOrigin(r.Header.Get("Origin")) {
+		ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+		if !strings.HasPrefix(ct, "application/json") {
+			return "csrf", errors.New("writes must be application/json")
+		}
+		return "", nil
+	}
+	return adminWriteCheck(r)
 }
 
 func (h *Hub) browserLoginRoutes(mux *http.ServeMux) {
@@ -371,7 +412,7 @@ func (h *Hub) browserLoginRoutes(mux *http.ServeMux) {
 		if h.memberRefuses(w) {
 			return
 		}
-		if code, err := adminWriteCheck(r); err != nil {
+		if code, err := browserLoginWriteCheck(r); err != nil {
 			writeErrCode(w, http.StatusForbidden, code, err)
 			return
 		}

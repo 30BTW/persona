@@ -79,6 +79,8 @@ export type Route =
   // where Feishu / Lark sends the owner back after allowing a bot's app to read as them (`?code=&state=`, the daily sync's
   // authorization, views/settings/LarkOAuthReturn.tsx); the page reads its query itself
   | { name: "lark-oauth" }
+  // where the browser extension sends a signed-in user to approve Browser QR Sign-in without a phone (#19490)
+  | { name: "authorize-browser"; request?: string }
   // an address that is no page of the app (mistyped, or left from an older version): said so, with the way to Overview,
   // instead of Overview drawn under the wrong address (web usability audit item 42); `path` is the address as it came
   | { name: "not-found"; path: string };
@@ -98,7 +100,19 @@ export function parseView(search: string): SessionView | undefined {
   return v === "term" || v === "chat" ? v : undefined;
 }
 
-export function parse(path: string, search = ""): Route {
+function authorizeBrowserRoute(search: string): Route {
+  const request = new URLSearchParams(search).get("request")?.trim() || undefined;
+  return request ? { name: "authorize-browser", request } : { name: "authorize-browser" };
+}
+
+function parseAuthorizeHash(hash: string): Route | null {
+  const raw = hash.replace(/^#\/?/, "");
+  if (raw !== "authorize-browser" && !raw.startsWith("authorize-browser?")) return null;
+  const q = raw.indexOf("?");
+  return authorizeBrowserRoute(q >= 0 ? raw.slice(q + 1) : "");
+}
+
+export function parse(path: string, search = "", hash = ""): Route {
   // a malformed escape must still route: parse runs outside every error boundary
   const p = path.split("/").filter(Boolean).map(decodeURIComponentSafe);
   const view = parseView(search);
@@ -114,12 +128,16 @@ export function parse(path: string, search = ""): Route {
   };
   if (p[0] === "s" && p[1] && p[2]) return { name: "session", mid: p[1], sid: p[2], ...detail() };
   if (p[0] === "t" && p[1] && p[2] && p[3]) return { name: "tab", mid: p[1], space: p[2], slot: p[3], sid: p[4] || undefined, ...detail() };
-  if (!p.length) return { name: "persona" };
+  if (!p.length) {
+    const hashed = hash ? parseAuthorizeHash(hash) : null;
+    return hashed ?? { name: "persona" };
+  }
   if (assistantPath(p[0])) return p[1] === "new" && !p[2] ? { name: "persona-new" } : p[1] ? { name: "persona", sid: p[1], ...conversationQuery(search) } : { name: "persona" };
   if (p[0] === "workspace-board") return { name: "workspace-board" };
   if (p[0] === "requests" && p[1]) return { name: "request", id: p[1] };
   if (p[0] === "overview") return { name: "home" };
   if (p[0] === "lark-oauth" && !p[1]) return { name: "lark-oauth" };
+  if (p[0] === "authorize-browser" && !p[1]) return authorizeBrowserRoute(search);
   if (p[0] === "history") return p[1] ? { name: "history", origin: p[1] } : { name: "history" };
   const trackAt = new URLSearchParams(search).get("at") ?? undefined;
   const module = moduleRouteAt(p);
@@ -313,6 +331,8 @@ export function routePath(r: Route): string {
       return "/subscriptions";
     case "lark-oauth":
       return "/lark-oauth";
+    case "authorize-browser":
+      return r.request ? `/authorize-browser?request=${encodeURIComponent(r.request)}` : "/authorize-browser";
     case "not-found":
       return r.path;
     default:
@@ -368,6 +388,7 @@ if (typeof addEventListener !== "undefined") {
     returnedTo = location.pathname + location.search;
     routeChanged();
   });
+  addEventListener("hashchange", routeChanged);
 }
 
 /** Redirect the entry just reached by Back or Forward, keeping scroll restoration on its final URL. */
@@ -445,7 +466,7 @@ export function useRoute(): Route {
   );
   const at = location.pathname + location.search;
   const [path, ...query] = at.split("?");
-  return parse(stripBase(path!), query.join("?"));
+  return parse(stripBase(path!), query.join("?"), location.hash);
 }
 
 // <a> that navigates in-app on a plain click and still opens a new tab with ⌘ / middle click.

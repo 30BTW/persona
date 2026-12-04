@@ -20,6 +20,7 @@ trap 'rm -f "$others"' EXIT
   ci_run 'Site language check shell syntax' 30 bash -n scripts/release/site_language_check.sh || rc=1
   ci_run 'Publish script shell syntax' 30 bash -n scripts/release/publish.sh || rc=1
   ci_run 'Website worker, release and bilingual page tests' 180 node --test site/worker.test.mjs site/releases.test.mjs site/i18n.test.mjs site/home-layout.test.mjs || rc=1
+  ci_run 'Browser extension unit tests' 60 node --test browser-extension/test/*.test.mjs || rc=1
   exit "$rc"
 ) > "$others" 2>&1 &
 others_pid=$!
