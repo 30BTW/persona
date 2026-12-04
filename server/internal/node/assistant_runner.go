@@ -17,10 +17,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
+	"github.com/nwverse/persona/server/internal/sessionhost"
+	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
 
 // ownedRunners holds the conversations whose runner this node process launched or adopted and has not finished with: from
-// prepareRunnerProcess (or adoptRunner) until the runner's cleanup (its gate socket closed, or handed to the next
+// prepareRunnerProcess (or a runtime's restore after a handover) until the runner's cleanup (its gate socket closed, or handed to the next
 // process). Reclaim never touches one of these.
 var ownedRunners sync.Map // conversation id -> struct{}
 
@@ -44,11 +46,20 @@ type assistantCacheProxy interface {
 	Tick(context.Context, time.Time, *assistantwire.CacheKeepalive, bool)
 }
 
+// runnerInputs is the last input sequence each runner-hosted conversation's runner wrote to its CLI, as far as this
+// process knows: runnerProcess.Write numbers each input one above it, and the runner writes a sequence at most once,
+// so an input a handover or a rollback replays never reaches the CLI twice. A node that takes a session over restores
+// it from the handover's cursor and the runner's own watermark (runnerRuntime.restore).
+var runnerInputs = handover.NewInSeqTracker()
+
 // runnerProcess is the common stdio/wait/signal adapter for hosted runtimes. It has one event reader. A node process
-// that ends for a hot update hands it over (handOff) instead of stopping it, and the next one adopts it from its
-// handover record, re-dialing with the applied cursor (runner_handover.go).
+// that ends for a hot update hands it over (handOff) instead of stopping it, and the next one takes it over through
+// the handover state machine, re-dialing with the applied cursor (runner_handover.go).
 type runnerProcess struct {
-	prepared       *noderunner.Prepared // nil for an adopted runner
+	conv           string               // the conversation it hosts ("" numbers no input)
+	runtime        string               // what its child is (runnerRuntimes), recorded in the runner's metadata
+	inputMu        sync.Mutex           // one input numbered and written at a time
+	prepared       *noderunner.Prepared // nil for a runner taken over
 	client         *noderunner.Client
 	meta           runnerproto.Metadata
 	ends           runnerproto.Endpoints
@@ -73,9 +84,20 @@ type runnerProcess struct {
 }
 
 func (r *runnerProcess) Write(b []byte) (int, error) {
-	if err := r.client.Send(runnerproto.Request{Type: runnerproto.RequestInput, Data: b}); err != nil {
+	r.inputMu.Lock()
+	defer r.inputMu.Unlock()
+	if r.conv == "" {
+		if err := r.client.Send(runnerproto.Request{Type: runnerproto.RequestInput, Data: b}); err != nil {
+			return 0, err
+		}
+		return len(b), nil
+	}
+	conv := sessionhost.ConvID(r.conv)
+	seq := runnerInputs.Written(conv) + 1
+	if err := r.client.Send(runnerproto.Request{Type: runnerproto.RequestInput, Seq: seq, Data: b}); err != nil {
 		return 0, err
 	}
+	runnerInputs.Restore(conv, seq)
 	return len(b), nil
 }
 func (r *runnerProcess) Close() error { return r.signal(false) }
@@ -88,6 +110,9 @@ func (r *runnerProcess) signal(force bool) error {
 }
 func (r *runnerProcess) wait() error { <-r.childDone; r.mu.Lock(); defer r.mu.Unlock(); return r.err }
 func (r *runnerProcess) start(ctx context.Context, child runnerproto.Child) error {
+	if child.Runtime == "" {
+		child.Runtime = r.runtime
+	}
 	c, meta, err := r.prepared.Launch(ctx, child)
 	if err != nil {
 		return err
@@ -115,6 +140,10 @@ func (r *runnerProcess) attach(c *noderunner.Client, meta runnerproto.Metadata, 
 				r.cleanup()
 				close(r.done)
 				return
+			}
+			if r.conv != "" {
+				// Before the cleanup frees the conversation for a new runner, whose inputs start again from 1.
+				runnerInputs.Forget(sessionhost.ConvID(r.conv))
 			}
 			r.cleanup()
 			r.streams.closeWrite()
@@ -363,7 +392,7 @@ func (n *Node) prepareRunnerProcess(parent context.Context, id string, resources
 		return nil, err
 	}
 	dataDir := n.dir
-	return &runnerProcess{prepared: prepared, cleanup: cleanup, ends: prepared.Endpoints(), retire: func() { retireRunnerRecord(dataDir, id) }}, nil
+	return &runnerProcess{conv: id, prepared: prepared, cleanup: cleanup, ends: prepared.Endpoints(), retire: func() { retireRunnerRecord(dataDir, id) }}, nil
 }
 
 // endpoints returns the local cache/gate addresses announced during bootstrap.
@@ -396,6 +425,7 @@ func (n *Node) prepareClaudeRunner(parent context.Context, id, launcher, cwd, se
 	if err != nil {
 		return nil, nil, "", "", err
 	}
+	process.runtime = runnerRuntimeClaude
 	if !cacheOK || process.endpoints().CacheBase == "" {
 		return process, nil, "", "", nil
 	}

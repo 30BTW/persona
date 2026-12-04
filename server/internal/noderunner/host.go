@@ -12,10 +12,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/cachewarm"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/procinfo"
@@ -29,9 +29,24 @@ type Options struct {
 	environment                  []string
 	cwd                          string
 	commandLine                  string
+	runtime                      string
 	ready                        func(runnerproto.Metadata) error
-	cache                        *cachewarm.Proxy
+	cache                        cacheCapability // nil: the hosted runtime keeps no cache
 	cachePolicy                  *assistantwire.CacheKeepalive
+}
+
+// cacheCapability is a conversation's prompt-cache proxy, an optional capability of a hosted runtime: the host keeps
+// it alive between the CLI's turns and after the CLI is released. A runtime launched without one (anything but a
+// cached Claude conversation) leaves it nil, and the host is then a plain stdio host. cachewarm.Proxy implements it.
+type cacheCapability interface {
+	SetTripHandler(func())
+	Input()
+	Confirm(string)
+	Forget()
+	CloseListener()
+	Discarded() bool
+	Tripped() bool
+	Tick(context.Context, time.Time, *assistantwire.CacheKeepalive, bool)
 }
 
 func NewOptions(dataDir, conv, version string, command []string) Options {
@@ -47,13 +62,14 @@ type host struct {
 	child        *exec.Cmd
 	stdin        io.WriteCloser
 	inputMu      sync.Mutex
+	inSeq        atomic.Uint64 // the last numbered input written to the child (runnerproto.Request.Seq)
 	mu           sync.Mutex
 	control      net.Conn
 	idle         bool
 	detached     time.Time
 	stop         chan struct{}
 	stopOnce     sync.Once
-	cache        *cachewarm.Proxy
+	cache        cacheCapability
 	cachePolicy  *assistantwire.CacheKeepalive
 	cacheTripped chan struct{}
 	tripOnce     sync.Once
@@ -101,12 +117,15 @@ func Run(ctx context.Context, o Options) error {
 	if err = os.Chmod(socket, 0600); err != nil {
 		return err
 	}
+	// The socket name is this runner's now: exit evidence an earlier runner of the conversation left is stale.
+	endedPath := filepath.Join(root, o.conv+".ended")
+	_ = os.Remove(endedPath)
 	j, err := newJournal(filepath.Join(root, o.conv+".events"), MaxLogBytes)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(j.dir)
-	h := &host{meta: runnerproto.Metadata{Conv: o.conv, PID: os.Getpid(), StartTime: id.Start, RunnerProtocol: runnerproto.Protocol, BinaryVersion: o.binaryVersion, Socket: socket}, journal: j, cache: o.cache, cachePolicy: o.cachePolicy, cacheTripped: make(chan struct{}), stop: make(chan struct{}), firstControl: make(chan struct{}), detached: time.Now()}
+	h := &host{meta: runnerproto.Metadata{Conv: o.conv, PID: os.Getpid(), StartTime: id.Start, RunnerProtocol: runnerproto.Protocol, BinaryVersion: o.binaryVersion, Socket: socket, Runtime: o.runtime}, journal: j, cache: o.cache, cachePolicy: o.cachePolicy, cacheTripped: make(chan struct{}), stop: make(chan struct{}), firstControl: make(chan struct{}), detached: time.Now()}
 	if h.cache != nil {
 		h.cache.SetTripHandler(func() {
 			h.tripOnce.Do(func() { close(h.cacheTripped) })
@@ -167,7 +186,8 @@ func Run(ctx context.Context, o Options) error {
 	go readPipe("stdout", stdout)
 	go readPipe("stderr", stderr)
 	exited := make(chan error, 1)
-	go func() { readers.Wait(); err := h.child.Wait(); j.finish(err); exited <- err }()
+	// The exit evidence is written before anything learns of the exit, and outlives this runner (recordEnded).
+	go func() { readers.Wait(); err := h.child.Wait(); j.finish(err); h.recordEnded(endedPath); exited <- err }()
 	defer func() {
 		// A retained cache can outlive its CLI by an hour. Never signal a reused pid.
 		if (osproc.ProcIdentity{Start: h.meta.ChildStartTime}).StillIs(h.child.Process.Pid) {
@@ -350,7 +370,7 @@ func (h *host) serve(c net.Conn) {
 		h.mu.Unlock()
 	}()
 	_ = c.SetReadDeadline(time.Now().Add(90 * time.Second))
-	if send(runnerproto.Event{Type: runnerproto.EventReady}) != nil {
+	if send(runnerproto.Event{Type: runnerproto.EventReady, Seq: h.journal.last(), InSeq: h.inSeq.Load()}) != nil {
 		return
 	}
 	h.attachOnce.Do(func() { close(h.firstControl) })
@@ -405,11 +425,18 @@ func (h *host) serve(c net.Conn) {
 					}
 				}
 			case runnerproto.RequestInput:
-				h.mu.Lock()
-				h.idle = false
-				h.mu.Unlock()
+				// A numbered input at or below the last one written already reached the child: a controller replaying
+				// its queue after a handover or a rollback (sessionhost.Input). An unnumbered one is always written.
 				h.inputMu.Lock()
-				_, err = h.stdin.Write(r.Data)
+				if r.Seq == 0 || r.Seq > h.inSeq.Load() {
+					h.mu.Lock()
+					h.idle = false
+					h.mu.Unlock()
+					_, err = h.stdin.Write(r.Data)
+					if err == nil && r.Seq > 0 {
+						h.inSeq.Store(r.Seq)
+					}
+				}
 				h.inputMu.Unlock()
 			case runnerproto.RequestHeartbeat:
 				err = send(runnerproto.Event{Type: runnerproto.EventHeartbeat})
@@ -538,6 +565,26 @@ func ReadMetadata(path string) (runnerproto.Metadata, error) {
 		}
 	}
 	return m, e
+}
+
+// recordEnded writes the child's exit evidence (runnerproto.Ended) to path, readable by this account only. Run never
+// removes it: a node process that did not watch the child end counts the session finished by it, and the names'
+// owner removes it with the others (Settle, Prepared.Wait, Reclaim). A failure only loses the evidence: a session
+// without it is not counted finished, and a handover that needed it rolls back instead of losing track of it.
+func (h *host) recordEnded(path string) {
+	code := -1
+	if h.child.ProcessState != nil {
+		code = h.child.ProcessState.ExitCode()
+	}
+	data, err := json.Marshal(runnerproto.Ended{
+		Conv: h.meta.Conv, PID: h.meta.PID, StartTime: h.meta.StartTime,
+		ChildPID: h.meta.ChildPID, ChildStartTime: h.meta.ChildStartTime, Runtime: h.meta.Runtime,
+		ExitCode: code, OutSeq: h.journal.last(), InSeq: h.inSeq.Load(),
+	})
+	if err != nil {
+		return
+	}
+	_ = writePrivate(path, data)
 }
 
 func (h *host) retireEmptyCache() {

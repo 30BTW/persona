@@ -15,9 +15,10 @@ import (
 // Client serializes writes. The owner reads Events and persists its last applied
 // sequence, then uses that cursor when dialing a replacement control connection.
 type Client struct {
-	conn net.Conn
-	scan *bufio.Scanner
-	mu   sync.Mutex
+	conn  net.Conn
+	scan  *bufio.Scanner
+	mu    sync.Mutex
+	ready runnerproto.Event // the host's ready answer: its output and input watermarks
 }
 
 func Dial(ctx context.Context, m runnerproto.Metadata, last uint64) (*Client, error) {
@@ -34,6 +35,7 @@ func Dial(ctx context.Context, m runnerproto.Metadata, last uint64) (*Client, er
 		if err == nil && e.Type != runnerproto.EventReady {
 			err = errors.New(e.Message)
 		}
+		client.ready = e
 	}
 	if err != nil {
 		c.Close()
@@ -60,3 +62,7 @@ func (c *Client) Next() (runnerproto.Event, error) {
 	return e, err
 }
 func (c *Client) Close() error { return c.conn.Close() }
+
+// InSeq is the last numbered input the host had written to the child when this client attached (0 from a host that
+// predates input sequences): a controller numbers its next input above it.
+func (c *Client) InSeq() uint64 { return c.ready.InSeq }

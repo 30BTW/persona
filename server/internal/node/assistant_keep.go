@@ -152,8 +152,8 @@ var (
 
 // stopAll ends what is kept: the resident node itself is ending (stopAndWait).
 //
-// At a hot exit (ArmRunnerHandover) the runner-hosted conversations go to the next node process instead
-// (handOffRunners), before the cache pool closes: closing a runner's cache would stop its runner.
+// At a hot exit (ArmRunnerHandover) the runner-hosted conversations go to the next node process instead, through the
+// handover state machine (handOffRunners), before the cache pool closes: closing a runner's cache would stop its runner.
 func (k *assistantKeeper) stopAll() {
 	k.mu.Lock()
 	kept := k.procs

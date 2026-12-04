@@ -25,15 +25,18 @@ import (
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/sessionhost"
+	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
 
 // resetRunnerHandover leaves this process's handover state as a freshly started node has it, now and after the test.
 func resetRunnerHandover(t *testing.T) {
 	t.Helper()
 	reset := func() {
+		stopRunnerExit() // a hot exit's state machine of this test process ends with the test
 		runnerHandover.Lock()
-		runnerHandover.dataDir, runnerHandover.armed, runnerHandover.armedID = "", false, ""
-		runnerHandover.tx, runnerHandover.adoptions, runnerHandover.adopting = nil, nil, false
+		runnerHandover.dataDir, runnerHandover.armed, runnerHandover.armedID, runnerHandover.frozen = "", false, "", false
+		runnerHandover.tx, runnerHandover.pending, runnerHandover.adopting, runnerHandover.report = nil, nil, false, nil
 		runnerHandover.Unlock()
 		runnerRecords.Lock()
 		clear(runnerRecords.written)
@@ -81,12 +84,12 @@ func deltaHellos(f *cliFixture) int {
 }
 
 // The whole hot update, with a real runner process: node A runs a conversation in a runner, commits an update and
-// exits hot; the runner keeps running and its CLI answers a turn while no node reads it. Node B (the new image, same
-// data directory, nothing shared in memory but this package's globals reset as a new process has them) adopts it from
-// the handover record: the gate socket answers again at the same path, the turn answered in the gap is replayed from
-// the applied sequence, a new turn goes through B, confirmation is refused until the takeover and the counts match.
-// Then B dies without handing over (the watchdog's rollback) and the restored image C takes the runner over again
-// from B's periodic record.
+// exits hot through the handover state machine, which writes generation 1; the runner keeps running and its CLI
+// answers a turn while no node reads it. Node B (the new image, same data directory, nothing shared in memory but this
+// package's globals reset as a new process has them) resumes generation 1: the gate socket answers again at the same
+// path, the turn answered in the gap is replayed from the applied sequence, a new turn goes through B, confirmation is
+// refused until the takeover and the counts match. Then B dies without handing over (the watchdog's rollback) and the
+// restored image C takes the runner back from B's periodic record (importLegacyRunnerRecords, generation 2).
 func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
 	resetRunnerHandover(t)
@@ -171,6 +174,18 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	if _, owned := ownedRunners.Load(id); owned {
 		t.Fatal("the exited image still owns the runner")
 	}
+	store := handover.NewStore(runnerHandoverStoreDir(dir))
+	snap, err := store.Current()
+	if err != nil || snap.Generation != 1 || snap.Update != "u1" || len(snap.Entries) != 1 {
+		t.Fatalf("generation written at the exit %+v (%v)", snap, err)
+	}
+	if e := snap.Entries[0]; string(e.Conv) != id || e.Runtime != runnerRuntimeClaude || e.HostPID != meta.PID || e.ChildPID != meta.ChildPID ||
+		e.OutSeq != rec.LastSeq || e.InSeq == 0 || e.InSeq != runnerInputs.Written(e.Conv) || len(e.AdapterBlob) == 0 {
+		t.Fatalf("snapshot entry %+v, record %+v", e, rec)
+	}
+	if committed, _ := store.Committed(); committed != 0 {
+		t.Fatalf("generation committed before a node took it over: %d", committed)
+	}
 
 	// Nobody reads the runner: a turn answered now lands in its journal only.
 	gap, err := noderunner.Dial(ctx, meta, rec.LastSeq)
@@ -215,6 +230,12 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	} else {
 		c.Close()
 	}
+	if r := bf.n.handoverReport(); r == nil || !r.Committed() || r.Generation != 1 || r.Before != 1 || r.Reattached != 1 || r.DigestBefore != snap.Digest {
+		t.Fatalf("B's handover report %+v", r)
+	}
+	if committed, _ := store.Committed(); committed != 1 {
+		t.Fatalf("generation 1 not committed by B: %d", committed)
+	}
 	binfo := bf.n.info(ctx)
 	if binfo.RunnersBefore == nil || binfo.RunnersReattached == nil || *binfo.RunnersBefore != 1 || *binfo.RunnersReattached != 1 {
 		t.Fatalf("counts %v %v", binfo.RunnersBefore, binfo.RunnersReattached)
@@ -222,9 +243,12 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	if binfo.Instance == nil || len(binfo.Runners) != 1 {
 		t.Fatalf("B inventory %+v", binfo.Runners)
 	}
-	// A new turn goes through B to the same CLI.
+	// A new turn goes through B to the same CLI, numbered after the inputs A wrote.
 	if _, err := q.stdin.Write([]byte("{\"type\":\"user\"}\n")); err != nil {
 		t.Fatal(err)
+	}
+	if got := runnerInputs.Written(sessionhost.ConvID(id)); got <= snap.Entries[0].InSeq {
+		t.Fatalf("B's input numbered %d, not after the %d A handed over", got, snap.Entries[0].InSeq)
 	}
 	waitWithin(t, 10*time.Second, "turn through B", func() bool {
 		return strings.Count(fileText(t, filepath.Join(cliDir, "stdin.jsonl")), `"type":"user"`) >= 3
@@ -256,6 +280,9 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	}
 	if err := runnerHandoverConfirmable("v1"); err != nil {
 		t.Fatalf("no transaction for the restored version, yet: %v", err)
+	}
+	if r := cf.n.handoverReport(); r == nil || r.Outcome != sessionhost.OutcomeRolledBack || r.Generation != 2 || r.Before != 1 || r.Reattached != 1 {
+		t.Fatalf("C's take back report %+v", r)
 	}
 	r := again[0]
 	time.Sleep(300 * time.Millisecond) // sleep-ok: settle the rolled-back image's replay stream before asserting no prior answers replay
@@ -389,6 +416,62 @@ func TestRunnerHandoverConfirmGate(t *testing.T) {
 	b, r := (&runnerTx{Runners: []string{"a", "b", "c"}, Outcomes: map[string]string{"a": "handed_over", "b": "finished", "c": "stopped"}, adopted: map[string]bool{"a": true}}).counts()
 	if b != 3 || r != 2 {
 		t.Fatalf("counts %d %d", b, r)
+	}
+}
+
+// A generation whose session is gone without exit evidence: the update's target refuses to resume it, leaves it for
+// the image the watchdog restores and refuses confirmation, with the loss in its report; the restored image takes it
+// back as far as it can (the lost session released, the rest written again and taken back) and closes it.
+func TestRunnerHandoverResumeFailureLeavesGeneration(t *testing.T) {
+	t.Setenv("PERSONA_NODE_RUNNER_HOST", "1")
+	resetRunnerHandover(t)
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ghost := sessionhost.ConvID(newUUID())
+	store := handover.NewStore(runnerHandoverStoreDir(dir))
+	if _, err := store.Write(sessionhost.Snapshot{Update: "u1", Generation: 1, FromInstance: "v1", CreatedAt: time.Now(), Entries: []sessionhost.Hosted{{
+		Conv: ghost, Runtime: runnerRuntimeClaude, HostImpl: sessionhost.ImplNodeRunner, HostPID: 1 << 22, HostStart: "gone",
+		ChildPID: 1<<22 + 1, ChildStart: "gone", OutSeq: 3, InSeq: 2, Phase: sessionhost.PhaseRunning,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRunnerTx(dir, &runnerTx{ID: "u1", Target: "v2", From: "v1", Runners: []string{string(ghost)}, Outcomes: map[string]string{string(ghost): "handed_over"}, Exited: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	b := residentFixture(t, dir, "v2")
+	adoptOrReclaimRunnersIn(ctx, dir, "v2", func(string, ...any) {})
+	b.n.installRunnerAdoptions()
+	r := b.n.handoverReport()
+	if r == nil || r.Committed() || r.FailedStage != sessionhost.StageVerify || !slices.Equal(r.Missing, []sessionhost.ConvID{ghost}) || r.Before != 1 || r.Reattached != 0 {
+		t.Fatalf("report of a failed resume %+v", r)
+	}
+	if current, _ := store.CurrentGeneration(); current != 1 {
+		t.Fatalf("current generation %d", current)
+	}
+	if committed, _ := store.Committed(); committed != 0 {
+		t.Fatalf("a failed resume committed generation %d", committed)
+	}
+	if err := runnerHandoverConfirmable("v2"); !errors.Is(err, errRunnerHandoverIncomplete) {
+		t.Fatalf("confirmable after a failed resume: %v", err)
+	}
+
+	c := residentFixture(t, dir, "v1")
+	adoptOrReclaimRunnersIn(ctx, dir, "v1", func(string, ...any) {})
+	if _, err := os.Stat(runnerTxPath(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the restored image kept the update's transaction")
+	}
+	c.n.installRunnerAdoptions()
+	r = c.n.handoverReport()
+	if r == nil || r.Outcome != sessionhost.OutcomeRolledBack || r.Before != 1 || !slices.Equal(r.Missing, []sessionhost.ConvID{ghost}) || r.Cause == "" {
+		t.Fatalf("report of the take back %+v", r)
+	}
+	if committed, _ := store.Committed(); committed != 1 {
+		t.Fatalf("the take back left generation 1 open: committed %d", committed)
+	}
+	if got := c.n.keeper.adopt(c.n); len(got) != 0 {
+		t.Fatalf("took over %d sessions of nothing", len(got))
 	}
 }
 

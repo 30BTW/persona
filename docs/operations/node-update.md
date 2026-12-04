@@ -238,8 +238,11 @@ owns the child's stdin, stdout and stderr. `internal/noderunner` provides the ho
 local AF_UNIX endpoint `<DataDir>/run/runners/<id>.sock`. IDs contain only ASCII letters, digits, underscores and hyphens
 (up to 64 characters). The directory is private (0700); sockets, metadata and output files use 0600. Windows explicitly protects the runtime directory DACL and diagnostic files, granting full access only to the
 current account and SYSTEM; descendants inherit that private ACL.
-Metadata `<id>.json` contains only `conv`, `pid`, `start_time`, `runner_protocol`, `binary_version` and `socket`, never
-conversation business state. An existing socket or metadata is not removed to make a duplicate runner start.
+Metadata `<id>.json` contains only `conv`, `pid`, `start_time`, `runner_protocol`, `binary_version`, `socket`, the
+child's identity and, when the launcher names it, `runtime` (what the child is: `claude`, ...), never conversation
+business state. When the child exits the host also writes its exit evidence `<id>.ended` (0600): its own and the
+child's identity, the exit code and the last output and input sequences. The host never removes it; the launching
+node's teardown, `Settle` and `Reclaim` do. An existing socket or metadata is not removed to make a duplicate runner start.
 
 Each connection sends a newline-delimited JSON handshake with `conv`, `pid`, `start_time`, `protocol` and `last_seq`.
 The host checks its own exact `osproc.ProcIdentity` (the same identity primitive used by the update watchdog) and replies
@@ -254,8 +257,11 @@ A cursor older than retention, or ahead of the host, returns an explicit replay-
 promise lossless replay for an indefinitely absent controller. CLI lines above 1 MiB fail closed by stopping the child.
 Disk errors also stop the child instead of continuing with unrecorded output. Spill files are removed when the host exits.
 
-Control requests are `input` (base64 `data`), `signal` (`term` or `kill`), `heartbeat`, `idle` (boolean `idle`) and `exit_idle`.
-The controller sends heartbeats within 90 seconds; the host answers `heartbeat`. `exit_idle` rejects busy children.
+Control requests are `input` (base64 `data`, optional `seq`), `signal` (`term` or `kill`), `heartbeat`, `idle` (boolean `idle`) and `exit_idle`.
+A numbered input (`seq` above zero) is written to the child at most once: one at or below the last numbered input
+written is dropped, so a controller may replay its queue after a handover or a rollback; an unnumbered one is always
+written. The `ready` answer carries the last numbered input written (`in_seq`) beside the last output sequence, for a
+controller that attaches later to number its inputs above it. The controller sends heartbeats within 90 seconds; the host answers `heartbeat`. `exit_idle` rejects busy children.
 An orphan timeout hook (24 hours by default) stops only an explicitly idle child. The initial state is busy. Shutdown
 closes stdin, requests group termination, then forces termination after five seconds. A connected client receives final
 output followed by `exit`; process exit status is also the runner command's status. Version retirement policy, proxies,
@@ -278,8 +284,8 @@ A pid reused by another process is never signalled, and a listener that still an
 `ErrEndpointInUse`. The node calls it for one conversation before each runner launch, unless this process still owns
 that conversation's runner, and the resident node runs `noderunner.ReclaimAllExcept` once at startup, before it serves,
 bounded to 15 seconds and whether or not `PERSONA_NODE_RUNNER_HOST` is on now, so turning the switch off and
-restarting also clears what it left. With the switch on, the runners named by a valid handover record are left out of
-the sweep and adopted instead ("Runner adoption").
+restarting also clears what it left. With the switch on, the sessions of the generation the node is about to take over
+are left out of the sweep and taken over instead ("Runner adoption").
 
 ### Runner adoption
 
@@ -289,26 +295,38 @@ Audience: maintainers operating nodes with `PERSONA_NODE_RUNNER_HOST=1`; nothing
 - **Applied cursor.** The node reads a runner's output through `runnerStreams`: each event is handed whole to its line
   reader, and it counts as applied only once that reader comes back for more, so the cursor never passes a line that has
   not been acted on (both streams share one lock).
+- **One state machine.** A hot exit and the takeover after it both go through `sessionhost/handover`'s
+  `Coordinator` (Freeze, Snapshot, Spawn, Reattach & Verify, then Commit or Rollback) over the stdio session host
+  (`runnerSessionHost`, built on `noderunner.List`, `Probe`, `Attach` and `Reclaim`); what a runtime adds (its
+  protocol state, rebuilding its conversation) is its runtime adapter (`runnerRuntime`; Claude only for now). There is
+  no per-platform or per-runtime branch in the handover itself; "Session host handover" has the details.
 - **Handover records.** Each runner-hosted conversation the node owns has a record,
   `<DataDir>/run/runner-handover/<conv>.json` (directory 0700, file 0600, written atomically), refreshed at most once a
   second while it changes: the runner's exact pid and start time, the applied cursor, the conversation's process state
   (launcher, directory, mode, effort, model fingerprint, busy flag, background tasks, context size, the answer being
   generated) and its gate addresses (keys of local proxy addresses the CLI already holds; no credentials). It is removed
   when the runner ends in this process. A node killed outright (a crash, the watchdog rolling back an image that never
-  confirmed) therefore leaves records a restarted image adopts, re-reading at most about a second of output.
+  confirmed) leaves no generation; the restarted image makes one of the records whose runner still runs
+  (`importLegacyRunnerRecords`, the only transitional entry), re-reading at most about a second of output. A hot exit
+  still writes the final record, for that path and for an image that predates generations.
 - **Hot exit.** `Prepare` and the commit check count a handover-capable runner-hosted Claude conversation (CLI running,
   runner read by this process, registered, not a warm spare) neither as busy nor as something to stop. When the
-  handover is acknowledged the resident arms it (`ArmRunnerHandover`), and the keeper's `stopAll` hands those runners
-  over before anything else: it closes the control connection, lets the line readers finish what they hold (3 s bound),
-  writes the final record, and stops nothing; the gate socket's listener goes with the process. Codex, external
+  handover is acknowledged the resident arms it (`ArmRunnerHandover`), and the keeper's `stopAll` runs the state
+  machine before anything else: its snapshot stage closes each control connection, lets the line readers finish what
+  they hold (3 s bound), takes the runtime's state at that exact cursor and writes generation N+1; its spawn stage is the
+  exit itself, so `stopAll` goes on once it is there, and stops nothing of what was handed over; the gate socket's
+  listener goes with the process. Codex, external
   adapters, direct spawning and every other process keep the existing `node_update_busy` / stop behavior, as does any
   exit that is not armed.
-- **Startup.** `AdoptOrReclaimRunners` keeps each record whose runner still runs and answers (`noderunner.Locate`),
-  drops the others, and reclaims every other runner name. The first connection's Node then re-dials each kept runner with
-  its cursor (`noderunner.Adopt`; the runner replays strictly later events, including those produced while no node read),
-  removes the dead gate socket name and listens on it again at the same path (the runner's forwarder retries dialing for
-  15 s), restores the gate addresses under the same keys, rebuilds the conversation's process and puts it in the keeper
-  before `keeper.adopt`. A runner that cannot be re-dialed (replay gap, identity mismatch) is reclaimed.
+- **Startup.** `AdoptOrReclaimRunners` keeps the sessions of the generation no node took over yet (or of the one made
+  from the records), drops every other record, and reclaims every other runner name. The first connection's Node then
+  takes the generation over: `Resume` when this image is the update's target, `TakeBack` otherwise. Each session is
+  probed and re-dialed with its cursor (the runner replays strictly later events, including those produced while no node
+  read); its runtime removes the dead gate socket name and listens on it again at the same path (the runner's forwarder
+  retries dialing for 15 s), restores the gate addresses under the same keys, rebuilds the conversation's process and
+  puts it in the keeper before `keeper.adopt`. A session whose CLI exited with evidence is rebuilt too while its runner
+  still answers, so the end of its answer is replayed, and released otherwise; one its runtime cannot rebuild is
+  released.
 - **Transaction binding.** With `node_hot_update_v1`, `node.update.commit` first waits up to 30 s for launches still
   starting and up to 10 s for other admitted RPCs, refusing with `node_update_busy` past either, then records the
   committed update's runner inventory in `<DataDir>/run/runner-handover/update.json`. The hot exit adds what became of
@@ -316,6 +334,35 @@ Audience: maintainers operating nodes with `PERSONA_NODE_RUNNER_HOST=1`; nothing
   `runners_before` (every runner counted) and `runners_reattached` (taken over by it, or finished before the exit) in
   `node.info` and refuses `node.update.confirm` until the takeover ran and both are equal; a successful confirm drops the
   file. Another version (a rollback, a later update) discards it at startup.
+
+### Session host handover
+
+Audience: maintainers of the node's handover (`server/internal/node/runner_handover.go`,
+`server/internal/sessionhost/handover`, `server/internal/noderunner/sessionhost.go`).
+
+- **Generations.** Each hot exit writes the next generation (`<DataDir>/run/handover/gen-<N>.json`,
+  `persona.handover/v2`, one above the last committed, sealed by its digest); `current` names the last one written,
+  `committed` the last one a node took its sessions over from. A generation is taken over only when it is exactly one
+  above `committed`, its digest matches, every entry was reattached with its process identity unchanged or finished
+  with exit evidence (`before == reattached + finished`), and the host holds nothing the generation does not list.
+- **Entries.** The stdio host reports each session from the runner's own files: its metadata (host and child identity,
+  runtime) and, once the child exited, its `<id>.ended` evidence. The node adds the cursor it let go at (output
+  sequence, last input sequence) and the runtime's state (`adapter_blob`; for Claude its handover record).
+- **Input sequence.** The node numbers each input of a runner-hosted conversation one above the last the runner wrote
+  (`runnerInputs`), and a node that takes a session over starts from the higher of the generation's and the runner's
+  own (`in_seq`), so an input replayed after a handover or a rollback never reaches the CLI twice.
+- **Failure.** A `Resume` that fails leaves the generation pending and refuses `node.update.confirm`; the update
+  watchdog restores the previous image, which takes the same generation back. A `TakeBack` that fails is final: the
+  sessions it could not account for are released, the rest written as the same generation again and taken back once
+  more (only when it named such sessions: a digest or generation mismatch would fail the same way), and, should that
+  fail too, every session of the generation is released and the generation closed. With the switch off a starting
+  node closes any pending generation and reclaims its sessions.
+- **Hot exit.** The exit's state machine waits in its spawn stage under a cancellable context; the process is replaced
+  there. A node started again in the same process (tests) cancels it first, and its hooks then change nothing.
+- **Report.** The takeover's `sessionhost.Report` (counts, digests, missing and unexpected sessions, outcome, failed
+  stage and cause) is kept by the node (`handoverReport`) for `node.info.handover`. A session the state machine
+  reattached but no runtime could rebuild makes it `rollback_failed` at verify (at rollback for a take back), never
+  committed with a missing session.
 
 ### Capability-gated Runner handover
 

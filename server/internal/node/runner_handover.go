@@ -7,36 +7,46 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionhost"
+	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
 
 // Runner handover across node processes (docs/operations/node-update.md "Runner adoption"). With
 // PERSONA_NODE_RUNNER_HOST=1 a headless Claude conversation runs in a detached runner process. A resident node that
-// execs into an update hands those runners to the next image instead of stopping them, and the next image adopts them:
+// execs into an update hands those runners to the next image instead of stopping them, and the next image takes them
+// over, both through the one handover state machine (sessionhost/handover: Freeze, Snapshot, Spawn, Reattach & Verify,
+// then Commit or Rollback) over the stdio session host (runnerSessionHost), with a runtime adapter per runtime
+// (runnerRuntime) for what the host does not know:
 //
-//   - Every runner-hosted conversation this process owns has a handover record, refreshed at most once a second while it
-//     changes (recordRunners): the runner's exact identity, the sequence this process applied, and the conversation's
-//     process state. A node killed outright (a crash, the update watchdog rolling back an image that never confirmed)
-//     therefore leaves records that a restarted image adopts, re-reading at most about a second of output.
-//   - A hot update's exit (ArmRunnerHandover, then assistantKeeper.stopAll) stops reading each runner at an exact
-//     applied cursor (runnerProcess.handOff) and writes the final record; nothing is stopped.
-//   - A starting resident (AdoptOrReclaimRunners) keeps the runners whose record names a live runner, reclaims every
-//     other name (noderunner.ReclaimAllExcept), and the first connection's Node re-dials each kept runner with its cursor,
-//     listens on its gate socket again at the same path, restores its gate addresses and takes the conversation over
-//     (installRunnerAdoptions) before it adopts the keeper's conversations.
+//   - A hot update's exit (ArmRunnerHandover, then assistantKeeper.stopAll) runs Coordinator.Run: the snapshot stage
+//     stops reading each runner at an exact applied cursor (runnerProcess.handOff) and writes generation N+1
+//     (persona.handover/v2, run/handover); the spawn stage is the exit itself. Nothing is stopped.
+//   - A starting resident (AdoptOrReclaimRunners) keeps the sessions of the generation no node took over yet,
+//     reclaims every other name (noderunner.ReclaimAllExcept), and the first connection's Node takes the generation
+//     over (installRunnerAdoptions): Resume when this image is the update's target, TakeBack otherwise. Each attached
+//     session is rebuilt by its runtime: the gate socket answers again at the same path, its addresses are restored,
+//     output resumes after the cursor and input goes on numbered above what the runner already wrote.
+//   - Every runner-hosted conversation this process owns also has a v1 handover record, refreshed at most once a second
+//     while it changes (recordRunners). A node killed outright (a crash, the update watchdog rolling back an image that
+//     never confirmed) leaves no generation; the restarted image makes one of the records whose runner still runs
+//     (importLegacyRunnerRecords, the one transitional entry), re-reading at most about a second of output.
 //   - A hot update's transaction is bound to its runner inventory (update.json): runners_before, runners_reattached, and
-//     node.update.confirm refused until the handover is complete (runnerHandoverConfirmable).
+//     node.update.confirm refused until the handover is complete (runnerHandoverConfirmable). The handover's own
+//     report is handoverReport.
 //
 // With the switch off nothing here runs except the startup sweep, which reclaims every runner as before.
 
@@ -164,12 +174,12 @@ func writePrivateFile(path string, data []byte) error {
 	return err
 }
 
-// handoverCapable: a runner-hosted Claude conversation whose CLI still runs and whose runner this process still reads.
-// Only these are handed over; every other process (Codex, external adapters, direct spawning, a CLI that ended) keeps
-// the existing behavior.
+// handoverCapable: a runner-hosted conversation of a runtime with a handover adapter (runnerRuntimes), whose CLI still
+// runs and whose runner this process still reads. Only these are handed over; every other process (direct spawning, a
+// CLI that ended) keeps the existing behavior.
 func (p *assistantProc) handoverCapable() bool {
 	r := p.runner
-	if r == nil || p.agent != "claude" || r.client == nil || r.handedOff.Load() || r.childFinished() || p.stopped.Load() || !p.attributable() {
+	if r == nil || runnerRuntimes[r.runtime] == nil || r.client == nil || r.handedOff.Load() || r.childFinished() || p.stopped.Load() || !p.attributable() {
 		return false
 	}
 	select {
@@ -237,7 +247,10 @@ func recordRunners(ctx context.Context, keeper *assistantKeeper) {
 			return
 		case <-tick.C:
 		}
-		if runnerHandoverPossible() {
+		runnerHandover.Lock()
+		frozen := runnerHandover.frozen
+		runnerHandover.Unlock()
+		if runnerHandoverPossible() && !frozen {
 			recordRunnersOnce(keeper)
 		}
 	}
@@ -266,22 +279,51 @@ func recordRunnersOnce(keeper *assistantKeeper) {
 }
 
 // The resident's handover state for this process: armed by the nodecmd worker right before a hot exit, the data
-// directory set at startup, the update transaction a starting image adopted under, and what is waiting for the first
-// connection's Node.
+// directory set at startup, the update transaction a starting image runs under, the generation waiting for the first
+// connection's Node and the report of the handover it took its sessions over from.
 var runnerHandover = struct {
 	sync.Mutex
-	dataDir   string
-	armed     bool
-	armedID   string
-	tx        *runnerTx // the committed update this image reports handover counts for (nil: none)
-	adoptions []runnerAdoption
-	adopting  bool // records were found and the first Node has not taken them over yet
+	dataDir  string
+	armed    bool
+	armedID  string
+	frozen   bool           // a hot exit's handover holds admission (runnerHooks.Freeze): no periodic record is written
+	tx       *runnerTx      // the committed update this image reports handover counts for (nil: none)
+	pending  *runnerPending // the generation the first Node takes over (nil: none)
+	adopting bool           // a generation was found and the first Node has not taken it over yet
+	report   *sessionhost.Report
+	exitStop func() // ends the hot exit's state machine still waiting in its spawn stage (nil: none)
 }{}
+
+// stopRunnerExit ends the hot exit's handover state machine this process left waiting in its spawn stage, and waits
+// until it returned. A real exit never gets here (the process is replaced); a process that goes on as another node,
+// as one test process does, must not have it roll back what the next node took over, or thaw its admission later.
+func stopRunnerExit() {
+	runnerHandover.Lock()
+	stop := runnerHandover.exitStop
+	runnerHandover.exitStop = nil
+	runnerHandover.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+// runnerPending is the generation a starting image found for the first Node: resume when this image is the target of
+// the update that wrote it (a failure then leaves it for the image the update watchdog restores), take back otherwise.
+type runnerPending struct {
+	snap   sessionhost.Snapshot
+	resume bool
+}
+
+// runnerHandoverStoreDir is the handover store (persona.handover/v2 generations) under dataDir.
+func runnerHandoverStoreDir(dataDir string) string {
+	return filepath.Join(dataDir, "run", "handover")
+}
 
 // runnerTx is a hot update's transaction bound to its runner inventory (update.json). Runners holds every conversation
 // the old image counted (at commit, and any it handed over later); Outcomes says what became of each at its exit:
 // "handed_over", "finished" (its CLI ended before the exit: accounted for) or "stopped" (it was cut). Adopted is
-// filled in by the new image.
+// filled in by the new image from its handover report: the conversations it took over or that finished with evidence.
+// It is node.info's runners_before and runners_reattached until the hub reads the handover report itself.
 type runnerTx struct {
 	ID       string            `json:"id"`
 	Target   string            `json:"target"`
@@ -356,245 +398,451 @@ func runnerHandoverArmed() (bool, string, string) {
 	return runnerHandover.armed, runnerHandover.armedID, runnerHandover.dataDir
 }
 
-// handOffRunners hands every handover-capable conversation of procs to the next node process and returns the others,
-// for the caller to stop as before. It runs at a hot exit only (stopAll), after the last connection ended.
+// runnerExitWait bounds how long a hot exit's handover waits in its spawn stage. The process is replaced (exec) or
+// ends right after the keeper returns, so the wait normally never ends; it ends only for a process that went on,
+// which then takes its sessions back from the same snapshot (handover.Coordinator's rollback).
+var runnerExitWait = 10 * time.Minute
+
+// handOffRunners hands every handover-capable conversation of procs to the next node process through the handover
+// state machine (handover.Coordinator.Run) and returns the others, for the caller to stop as before. It runs at a hot
+// exit only (stopAll), after the last connection ended. The snapshot stage lets go of each runner at its exact applied
+// cursor and writes generation N+1; the spawn stage is the exit itself: the keeper returns once the state machine is
+// there, and the process is replaced. Whatever the outcome, the update transaction records what became of each
+// conversation.
 func (k *assistantKeeper) handOffRunners(procs []*assistantProc) []*assistantProc {
 	armed, updateID, dataDir := runnerHandoverArmed()
 	if !armed {
 		return procs
 	}
-	var gp *gateProxy
-	k.mu.Lock()
-	gp = k.gp
-	k.mu.Unlock()
-	var rest []*assistantProc
-	outcomes := map[string]string{}
-	type handed struct {
-		p      *assistantProc
-		cursor uint64
-	}
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var list []handed
 	for _, p := range procs {
-		if !p.handoverCapable() {
-			if p.runner != nil {
-				if p.runner.childFinished() {
-					outcomes[p.id] = "finished"
-				} else {
-					outcomes[p.id] = "stopped"
-				}
-			}
-			rest = append(rest, p)
-			continue
+		if o := p.owner.Load(); o != nil && o.dir != "" {
+			dataDir = o.dir
+			break
 		}
-		wg.Add(1)
-		go func(p *assistantProc) {
-			defer wg.Done()
-			cursor, ok := p.runner.handOff(runnerHandoverWithin)
-			mu.Lock()
-			defer mu.Unlock()
-			if !ok {
+	}
+	if dataDir == "" {
+		return procs
+	}
+	k.mu.Lock()
+	gp := k.gp
+	k.mu.Unlock()
+	host := &runnerExitHost{runnerSessionHost: runnerSessionHost{dataDir: dataDir}, procs: procs, gp: gp}
+	hooks := &runnerHooks{spawned: make(chan struct{})}
+	version, _ := residentVersion.Load().(string)
+	c, err := handover.New(handover.NewStore(runnerHandoverStoreDir(dataDir)), []sessionhost.Host{host}, hooks, hooks,
+		handover.WithInstance(version),
+		handover.WithLimit(sessionhost.StageSnapshot, runnerHandoverWithin+5*time.Second),
+		handover.WithLimit(sessionhost.StageSpawn, runnerExitWait))
+	if err != nil {
+		log.Printf("node: runner handover: %v (conversations stopped)", err)
+		return procs
+	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		report, attached, err := c.Run(runCtx, sessionhost.UpdateID(updateID))
+		for _, a := range attached {
+			_ = a.Stream.Close() // this process ends: the sessions it took back keep running for the next one
+		}
+		if err != nil && !hooks.replaced.Load() {
+			log.Printf("node: runner handover generation %d: %s at %s: %v", report.Generation, report.Outcome, report.FailedStage, err)
+		}
+	}()
+	stopRunnerExit() // a previous exit of this process, if any, is over
+	runnerHandover.Lock()
+	runnerHandover.exitStop = func() {
+		hooks.replaced.Store(true)
+		cancel()
+		<-ended
+	}
+	runnerHandover.Unlock()
+	select {
+	case <-hooks.spawned:
+	case <-ended:
+	}
+	handed, outcomes, released := host.result()
+	if outcomes == nil { // the state machine never reached the snapshot: nothing was handed over
+		outcomes = map[string]string{}
+		for _, p := range procs {
+			if p.runner != nil && p.runner.childFinished() {
+				outcomes[p.id] = "finished"
+			} else if p.runner != nil {
 				outcomes[p.id] = "stopped"
-				rest = append(rest, p)
-				return
 			}
-			list = append(list, handed{p, cursor})
-		}(p)
+		}
 	}
-	wg.Wait()
-	for _, h := range list {
-		dir := dataDir
-		if o := h.p.owner.Load(); o != nil && o.dir != "" {
-			dir = o.dir
+	for _, conv := range released {
+		rctx, cancel := context.WithTimeout(context.Background(), runnerHandoverWithin+reclaimRunnersWait)
+		if r, err := noderunner.Reclaim(rctx, dataDir, conv); err != nil {
+			log.Printf("node: runner conv=%s: reclaim after a failed handover: %v (%s)", short(conv), err, r)
 		}
-		dataDir = dir
-		rec := h.p.snapshot(h.cursor, gp)
-		runnerRecords.Lock()
-		delete(runnerRecords.written, rec.Conv) // the final word, written whatever was written before
-		runnerRecords.Unlock()
-		if err := writeRunnerRecord(dir, rec, nil); err != nil {
-			log.Printf("node: runner conv=%s: handover record: %v (it will be reclaimed)", short(h.p.id), err)
-			outcomes[h.p.id] = "stopped"
-			continue
-		}
-		outcomes[h.p.id] = "handed_over"
-		liveAssistants.Delete(h.p) // nothing of this process speaks for it any more
-		log.Printf("node: runner conv=%s: handed over at seq %d", short(h.p.id), h.cursor)
+		cancel()
+		retireRunnerRecord(dataDir, conv)
 	}
-	if updateID != "" && dataDir != "" {
-		tx, err := readRunnerTx(dataDir)
-		if err != nil || tx.ID != updateID {
-			tx = &runnerTx{ID: updateID}
-		}
-		if tx.Outcomes == nil {
-			tx.Outcomes = map[string]string{}
-		}
-		for conv, outcome := range outcomes {
-			if !slices.Contains(tx.Runners, conv) {
-				if outcome != "handed_over" {
-					continue // never counted: a conversation that ended after commit without being handed over
-				}
-				tx.Runners = append(tx.Runners, conv)
-			}
-			tx.Outcomes[conv] = outcome
-		}
-		for _, conv := range tx.Runners {
-			if _, ok := tx.Outcomes[conv]; !ok {
-				tx.Outcomes[conv] = "finished" // counted at commit, ended before the exit
-			}
-		}
-		slices.Sort(tx.Runners)
-		tx.Exited = true
-		if err := writeRunnerTx(dataDir, tx); err != nil {
-			log.Printf("node: runner handover transaction: %v", err)
+	recordExitOutcomes(dataDir, updateID, outcomes)
+	var rest []*assistantProc
+	for _, p := range procs {
+		if !handed[p] {
+			rest = append(rest, p)
 		}
 	}
 	return rest
 }
 
-// runnerAdoption is one record a starting image found with its runner still live, waiting for the first Node.
-type runnerAdoption struct {
-	rec  runnerRecord
-	meta runnerproto.Metadata
-}
-
-// AdoptOrReclaimRunners runs once when a resident node starts, before it serves anything and while it owns no runner
-// (nodecmd runResident). With runner hosting on and resident handover supported, every handover record whose runner
-// still runs is kept for the first connection's Node to adopt; everything else under the runner directory is reclaimed
-// as before (#19899), records naming dead runners are removed. With the switch off or without resident handover
-// support, every runner is reclaimed and every record dropped. version is this image's: a hot update's transaction is
-// reported only by the image it targeted.
-func AdoptOrReclaimRunners(ctx context.Context, version string, logf func(string, ...any)) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+// recordExitOutcomes adds what became of each conversation at the exit to the update transaction.
+func recordExitOutcomes(dataDir, updateID string, outcomes map[string]string) {
+	if updateID == "" {
 		return
 	}
-	adoptOrReclaimRunnersIn(ctx, identity.DataDir(home), version, logf)
+	tx, err := readRunnerTx(dataDir)
+	if err != nil || tx.ID != updateID {
+		tx = &runnerTx{ID: updateID}
+	}
+	if tx.Outcomes == nil {
+		tx.Outcomes = map[string]string{}
+	}
+	for conv, outcome := range outcomes {
+		if !slices.Contains(tx.Runners, conv) {
+			if outcome != "handed_over" {
+				continue // never counted: a conversation that ended after commit without being handed over
+			}
+			tx.Runners = append(tx.Runners, conv)
+		}
+		tx.Outcomes[conv] = outcome
+	}
+	for _, conv := range tx.Runners {
+		if _, ok := tx.Outcomes[conv]; !ok {
+			tx.Outcomes[conv] = "finished" // counted at commit, ended before the exit
+		}
+	}
+	slices.Sort(tx.Runners)
+	tx.Exited = true
+	if err := writeRunnerTx(dataDir, tx); err != nil {
+		log.Printf("node: runner handover transaction: %v", err)
+	}
 }
 
-func adoptOrReclaimRunnersIn(ctx context.Context, dataDir, version string, logf func(string, ...any)) {
-	ctx, cancel := context.WithTimeout(ctx, reclaimRunnersWait)
-	defer cancel()
-	runnerHandover.Lock()
-	runnerHandover.dataDir = dataDir
-	runnerHandover.armed, runnerHandover.armedID = false, ""
-	runnerHandover.adoptions, runnerHandover.adopting, runnerHandover.tx = nil, false, nil
-	runnerHandover.Unlock()
-	keep := map[string]bool{}
-	var adoptions []runnerAdoption
-	entries, _ := os.ReadDir(runnerHandoverDir(dataDir))
-	for _, e := range entries {
-		conv, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || e.Name() == "update.json" || strings.HasPrefix(e.Name(), ".") {
-			if strings.HasPrefix(e.Name(), ".tmp-") {
-				_ = os.Remove(filepath.Join(runnerHandoverDir(dataDir), e.Name()))
-			}
-			continue
-		}
-		path := runnerRecordPath(dataDir, conv)
-		var rec runnerRecord
-		b, err := os.ReadFile(path)
-		if err == nil {
-			err = json.Unmarshal(b, &rec)
-		}
-		if err == nil && rec.Conv != conv {
-			err = errors.New("record names another conversation")
-		}
-		if err != nil {
-			logf("runner conv=%s: unreadable handover record dropped: %v", short(conv), err)
-			_ = os.Remove(path)
-			continue
-		}
-		if !runnerHandoverPossible() {
-			_ = os.Remove(path)
-			continue
-		}
-		meta, err := noderunner.Locate(ctx, dataDir, conv, rec.RunnerPID, rec.RunnerStart)
-		if err != nil {
-			logf("runner conv=%s: handover record names no live runner (%v): reclaimed", short(conv), err)
-			_ = os.Remove(path)
-			continue
-		}
-		keep[conv] = true
-		adoptions = append(adoptions, runnerAdoption{rec: rec, meta: meta})
+// runnerHooks are a node process's handover.Spawner and handover.Locker. At a hot exit (handOffRunners) the freeze
+// stops the periodic records, Spawn reports that the state machine reached the exit and waits for the process to be
+// replaced, and Rollback only logs: the process that went on takes its sessions back itself. Once another node took
+// over in this same process (stopRunnerExit), the exit's state machine is cancelled and its hooks touch nothing: no
+// log, no thaw of an admission that is no longer theirs. A starting node (installRunnerAdoptions) spawns nothing and
+// freezes nothing, since nothing else runs yet; its Rollback leaves the generation for the image the update watchdog
+// restores, while this one refuses node.update.confirm.
+type runnerHooks struct {
+	once     sync.Once
+	spawned  chan struct{} // nil: a starting node
+	replaced atomic.Bool   // the exit's state machine was cancelled because another node took over
+}
+
+func (h *runnerHooks) Spawn(ctx context.Context, _ sessionhost.Snapshot) error {
+	if h.spawned == nil {
+		return errors.New("a starting node spawns no other")
 	}
-	found, err := noderunner.ReclaimAllExcept(ctx, dataDir, keep)
-	for conv, r := range found {
-		logf("runner conv=%s: reclaimed at startup (%s)", short(conv), r)
+	h.once.Do(func() { close(h.spawned) })
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (h *runnerHooks) Rollback(_ context.Context, snap sessionhost.Snapshot, report sessionhost.Report) error {
+	if h.replaced.Load() {
+		return nil
 	}
+	log.Printf("node: runner handover generation %d rolled back at %s: %s", snap.Generation, report.FailedStage, report.Cause)
+	return nil
+}
+
+func (h *runnerHooks) Freeze(context.Context) error {
+	if h.spawned != nil {
+		runnerHandover.Lock()
+		runnerHandover.frozen = true
+		runnerHandover.Unlock()
+	}
+	return nil
+}
+
+func (h *runnerHooks) Thaw() {
+	if h.spawned != nil && !h.replaced.Load() {
+		runnerHandover.Lock()
+		runnerHandover.frozen = false
+		runnerHandover.Unlock()
+	}
+}
+
+// runnerSessionHost is the stdio session host (sessionhost.KindStdio) over the runners under a data directory: every
+// fact it reports comes from the runners' own records (noderunner.List, Probe), never from this process's memory, so a
+// node that just started sees what the one before it left.
+type runnerSessionHost struct {
+	dataDir string
+}
+
+var (
+	_ sessionhost.Host   = runnerSessionHost{}
+	_ sessionhost.Host   = (*runnerExitHost)(nil)
+	_ sessionhost.Stream = (*runnerHostStream)(nil)
+)
+
+func (h runnerSessionHost) Kind() sessionhost.Kind { return sessionhost.KindStdio }
+
+// Launch starts spec's command in a runner of its own and leaves it running without a controller. The conversations
+// this node runs are launched by their runtime (prepareRunnerProcess), which keeps the controller.
+func (h runnerSessionHost) Launch(ctx context.Context, spec sessionhost.LaunchSpec) (sessionhost.Ref, error) {
+	binary, err := os.Executable()
 	if err != nil {
-		logf("runner reclaim at startup: %v", err)
+		return sessionhost.Ref{}, err
 	}
-	var tx *runnerTx
-	if t, err := readRunnerTx(dataDir); err == nil {
-		if runnerHandoverPossible() && t.Target == version && version != "" {
-			tx = t
-			tx.adopted = map[string]bool{}
+	prepared, err := noderunner.Prepare(ctx, binary, h.dataDir, filepath.Join(h.dataDir, "logs"), string(spec.Conv), runnerproto.Resources{})
+	if err != nil {
+		return sessionhost.Ref{}, err
+	}
+	c, _, err := prepared.Launch(ctx, runnerproto.Child{Argv: spec.Argv, Env: spec.Env, Cwd: spec.Dir, Runtime: spec.Runtime})
+	if err != nil {
+		return sessionhost.Ref{}, err
+	}
+	_ = c.Close()
+	return sessionhost.Ref{Conv: spec.Conv, Impl: sessionhost.ImplNodeRunner}, nil
+}
+
+func (h runnerSessionHost) List(ctx context.Context) ([]sessionhost.Hosted, error) {
+	return noderunner.List(ctx, h.dataDir)
+}
+
+func (h runnerSessionHost) Attach(ctx context.Context, ref sessionhost.Ref, cursor sessionhost.Cursor) (sessionhost.Stream, error) {
+	c, meta, err := noderunner.Attach(ctx, h.dataDir, string(ref.Conv), cursor.OutSeq)
+	if err != nil {
+		return nil, err
+	}
+	return &runnerHostStream{client: c, meta: meta}, nil
+}
+
+// Detach has nothing to let go of: a stream this host attached ends with its Close, and the runner goes on.
+func (h runnerSessionHost) Detach(sessionhost.Ref) (sessionhost.Cursor, error) {
+	return sessionhost.Cursor{}, nil
+}
+
+func (h runnerSessionHost) Probe(ctx context.Context, ref sessionhost.Ref) (sessionhost.Health, error) {
+	return noderunner.Probe(ctx, h.dataDir, string(ref.Conv))
+}
+
+func (h runnerSessionHost) Release(ctx context.Context, ref sessionhost.Ref, _ string) error {
+	_, err := noderunner.Reclaim(ctx, h.dataDir, string(ref.Conv))
+	return err
+}
+
+// runnerHostStream is one attached runner as a sessionhost.Stream; a node that takes the session over reads its client
+// directly (runnerRuntime.restore).
+type runnerHostStream struct {
+	client *noderunner.Client
+	meta   runnerproto.Metadata
+}
+
+func (s *runnerHostStream) Next(ctx context.Context) (sessionhost.Frame, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return sessionhost.Frame{}, err
+		}
+		e, err := s.client.Next()
+		if err != nil {
+			return sessionhost.Frame{}, err
+		}
+		switch e.Type {
+		case runnerproto.EventOutput:
+			return sessionhost.Frame{Seq: e.Seq, Data: e.Data}, nil
+		case runnerproto.EventExit:
+			return sessionhost.Frame{Seq: e.Seq, Ended: true}, nil
+		case runnerproto.EventError:
+			return sessionhost.Frame{}, errors.New("runner protocol failed")
+		}
+	}
+}
+
+func (s *runnerHostStream) Write(_ context.Context, in sessionhost.Input) error {
+	return s.client.Send(runnerproto.Request{Type: runnerproto.RequestInput, Seq: in.Seq, Data: in.Data})
+}
+
+func (s *runnerHostStream) Close() error { return s.client.Close() }
+
+// runnerExitHost is the stdio host as a hot exit sees it: its sessions are the handover-capable conversations this
+// process runs. Its first List lets go of each one at its exact applied cursor (runnerProcess.handOff) and asks its
+// runtime for the entry's adapter state; Detach returns that cursor. Later calls (a rollback's take back) read the
+// runners as the base host does.
+type runnerExitHost struct {
+	runnerSessionHost
+	procs []*assistantProc
+	gp    *gateProxy
+
+	mu       sync.Mutex
+	listed   bool
+	cursors  map[sessionhost.ConvID]sessionhost.Cursor
+	handed   map[*assistantProc]bool
+	outcomes map[string]string
+	released []string // handed off but not in the snapshot: reclaimed once the exit is under way
+}
+
+func (h *runnerExitHost) List(ctx context.Context) ([]sessionhost.Hosted, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err // the exit's state machine was cancelled: no rollback attaches anything
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.listed {
+		return h.runnerSessionHost.List(ctx)
+	}
+	h.listed = true
+	h.cursors = map[sessionhost.ConvID]sessionhost.Cursor{}
+	h.handed = map[*assistantProc]bool{}
+	h.outcomes = map[string]string{}
+	type handedOff struct {
+		p      *assistantProc
+		cursor uint64
+		ok     bool
+	}
+	var candidates []*assistantProc
+	for _, p := range h.procs {
+		switch {
+		case p.runner == nil:
+		case p.handoverCapable():
+			candidates = append(candidates, p)
+		case p.runner.childFinished():
+			h.outcomes[p.id] = "finished"
+		default:
+			h.outcomes[p.id] = "stopped"
+		}
+	}
+	// In parallel: each runner may take runnerHandoverWithin for its line readers to finish.
+	results := make([]handedOff, len(candidates))
+	var wg sync.WaitGroup
+	for i, p := range candidates {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cursor, ok := p.runner.handOff(runnerHandoverWithin)
+			results[i] = handedOff{p, cursor, ok}
+		}()
+	}
+	wg.Wait()
+	var list []handedOff
+	for _, r := range results {
+		if r.ok {
+			list = append(list, r)
 		} else {
-			_ = os.Remove(runnerTxPath(dataDir)) // rolled back, or an update for another version: nothing to report
+			h.outcomes[r.p.id] = "stopped"
 		}
 	}
-	runnerHandover.Lock()
-	runnerHandover.adoptions = adoptions
-	runnerHandover.adopting = len(adoptions) > 0
-	runnerHandover.tx = tx
-	if tx != nil && len(adoptions) == 0 {
-		tx.done = true
+	onDisk, err := h.runnerSessionHost.List(ctx)
+	if err != nil {
+		log.Printf("node: runner handover: list the runners: %v", err)
 	}
-	runnerHandover.Unlock()
-	if len(adoptions) > 0 {
-		logf("runner handover: %d conversation(s) to take over", len(adoptions))
+	byConv := map[sessionhost.ConvID]sessionhost.Hosted{}
+	for _, e := range onDisk {
+		byConv[e.Conv] = e
 	}
-}
-
-// installRunnerAdoptions takes over, for n, the runners the starting image kept, once: each is re-dialed at its
-// recorded cursor, its gate socket listened on again and its addresses restored, and its conversation put in the
-// keeper for keeper.adopt. A runner that cannot be re-dialed is reclaimed. Only a resident Node calls it, at the start
-// of Serve.
-func (n *Node) installRunnerAdoptions() {
-	runnerHandover.Lock()
-	list := runnerHandover.adoptions
-	runnerHandover.adoptions = nil
-	pending := runnerHandover.adopting
-	runnerHandover.Unlock()
-	if !pending {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), runnerAdoptWithin)
-	defer cancel()
-	adopted := map[string]bool{}
-	for _, a := range list {
-		p, err := n.adoptRunner(ctx, a)
+	var out []sessionhost.Hosted
+	for _, x := range list {
+		p := x.p
+		h.handed[p] = true       // its reader stopped: this process never stops it
+		liveAssistants.Delete(p) // nothing of this process speaks for it any more
+		e, ok := byConv[sessionhost.ConvID(p.id)]
+		var blob []byte
+		err := fmt.Errorf("runner of %s not found", short(p.id))
+		if ok {
+			blob, err = runnerRuntimes[p.runner.runtime].handOff(h.dataDir, p, x.cursor, h.gp)
+		}
 		if err != nil {
-			n.logf("runner conv=%s: take over failed (%v): reclaimed", short(a.rec.Conv), err)
-			retireRunnerRecord(n.dir, a.rec.Conv)
-			if r, rerr := noderunner.Reclaim(ctx, n.dir, a.rec.Conv); rerr != nil {
-				n.logf("runner conv=%s: reclaim after a failed take over: %v (%s)", short(a.rec.Conv), rerr, r)
-			}
+			log.Printf("node: runner conv=%s: not handed over: %v (it will be reclaimed)", short(p.id), err)
+			h.outcomes[p.id] = "stopped"
+			h.released = append(h.released, p.id)
 			continue
 		}
-		adopted[a.rec.Conv] = true
-		n.keeper.mu.Lock()
-		n.keeper.procs[p.id] = p
-		n.keeper.mu.Unlock()
-		n.logf("runner conv=%s: taken over at seq %d", short(p.id), a.rec.LastSeq)
+		cursor := sessionhost.Cursor{OutSeq: x.cursor, InSeq: runnerInputs.Written(e.Conv)}
+		e.Runtime, e.AdapterBlob = p.runner.runtime, blob
+		e.OutSeq, e.InSeq = cursor.OutSeq, cursor.InSeq
+		h.cursors[e.Conv] = cursor
+		h.outcomes[p.id] = "handed_over"
+		out = append(out, e)
+		log.Printf("node: runner conv=%s: handed over at seq %d", short(p.id), x.cursor)
 	}
-	runnerHandover.Lock()
-	if tx := runnerHandover.tx; tx != nil {
-		for conv := range adopted {
-			tx.adopted[conv] = true
-		}
-		tx.done = true
-	}
-	runnerHandover.adopting = false
-	runnerHandover.Unlock()
+	return out, nil
 }
 
-// adoptRunner re-dials one kept runner and rebuilds its conversation's process in n.
-func (n *Node) adoptRunner(ctx context.Context, a runnerAdoption) (*assistantProc, error) {
-	rec := a.rec
-	id := rec.Conv
+func (h *runnerExitHost) Probe(ctx context.Context, ref sessionhost.Ref) (sessionhost.Health, error) {
+	if err := ctx.Err(); err != nil {
+		return sessionhost.Health{}, err
+	}
+	return h.runnerSessionHost.Probe(ctx, ref)
+}
+
+func (h *runnerExitHost) Attach(ctx context.Context, ref sessionhost.Ref, cursor sessionhost.Cursor) (sessionhost.Stream, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return h.runnerSessionHost.Attach(ctx, ref, cursor)
+}
+
+func (h *runnerExitHost) Detach(ref sessionhost.Ref) (sessionhost.Cursor, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c, ok := h.cursors[ref.Conv]
+	if !ok {
+		return sessionhost.Cursor{}, fmt.Errorf("runner %s was not handed off", ref.Conv)
+	}
+	return c, nil
+}
+
+// result is what the exit did: the conversations it handed off, what became of each, and the ones to reclaim.
+func (h *runnerExitHost) result() (map[*assistantProc]bool, map[string]string, []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return maps.Clone(h.handed), maps.Clone(h.outcomes), slices.Clone(h.released)
+}
+
+// runnerRuntime is what a runtime adds to the stdio host's handover: its protocol state at the handed-off cursor
+// (the snapshot entry's adapter blob) and rebuilding its conversation in the node that takes the session over. A
+// conversation is handed over only when its runtime has one (handoverCapable).
+type runnerRuntime interface {
+	// handOff is p's adapter state at cursor, for the snapshot of a hot exit writing to dataDir.
+	handOff(dataDir string, p *assistantProc, cursor uint64, gp *gateProxy) ([]byte, error)
+	// restore rebuilds entry's conversation in n around the stream the handover attached it through.
+	restore(ctx context.Context, n *Node, entry sessionhost.Hosted, s *runnerHostStream) (*assistantProc, error)
+}
+
+// runnerRuntimeClaude names a headless Claude conversation hosted in a runner (runnerProcess.runtime).
+const runnerRuntimeClaude = "claude"
+
+// runnerRuntimes are the runtimes whose runner-hosted conversations are handed over, by runnerProcess.runtime.
+var runnerRuntimes = map[string]runnerRuntime{runnerRuntimeClaude: claudeRunner{}}
+
+// claudeRunner hands a headless Claude conversation over. Its adapter state is its handover record (runnerRecord),
+// which a hot exit also leaves as the record file the crash path and an image that predates v2 snapshots read.
+type claudeRunner struct{}
+
+func (claudeRunner) handOff(dataDir string, p *assistantProc, cursor uint64, gp *gateProxy) ([]byte, error) {
+	rec := p.snapshot(cursor, gp)
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return nil, err
+	}
+	runnerRecords.Lock()
+	delete(runnerRecords.written, rec.Conv) // the final word, written whatever was written before
+	runnerRecords.Unlock()
+	if err := writeRunnerRecord(dataDir, rec, nil); err != nil {
+		log.Printf("node: runner conv=%s: handover record: %v", short(p.id), err)
+	}
+	return data, nil
+}
+
+// restore listens on the conversation's gate socket again at the same path, restores its gate addresses, and
+// rebuilds its process around the attached runner from the record.
+func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hosted, s *runnerHostStream) (*assistantProc, error) {
+	var rec runnerRecord
+	if err := json.Unmarshal(entry.AdapterBlob, &rec); err != nil {
+		return nil, fmt.Errorf("adapter state: %w", err)
+	}
+	id := string(entry.Conv)
+	if rec.Conv != id {
+		return nil, errors.New("adapter state names another conversation")
+	}
 	if _, taken := ownedRunners.LoadOrStore(id, struct{}{}); taken {
 		return nil, errors.New("runner conversation already owned")
 	}
@@ -619,18 +867,16 @@ func (n *Node) adoptRunner(ctx context.Context, a runnerAdoption) (*assistantPro
 			}
 		}
 	}
-	client, meta, err := noderunner.Adopt(ctx, n.dir, id, rec.RunnerPID, rec.RunnerStart, rec.LastSeq)
-	if err != nil {
-		releaseGates()
-		cleanup()
-		return nil, err
-	}
+	client, meta := s.client, s.meta
+	// Inputs go on numbered above what the runner already wrote to the CLI, whichever node wrote them.
+	runnerInputs.Restore(entry.Conv, max(entry.InSeq, client.InSeq()))
 	dataDir := n.dir
-	runner := &runnerProcess{cleanup: cleanup, ends: runnerproto.Endpoints{CacheBase: rec.CacheBase}, retire: func() { retireRunnerRecord(dataDir, id) }}
+	runner := &runnerProcess{conv: id, runtime: entry.Runtime, cleanup: cleanup, ends: runnerproto.Endpoints{CacheBase: rec.CacheBase},
+		retire: func() { retireRunnerRecord(dataDir, id) }}
 	if rec.Gate {
 		runner.ends.GateBase = "adopted" // the forwarder lives in the runner; only "has a gate" matters here
 	}
-	runner.attach(client, meta, rec.LastSeq)
+	runner.attach(client, meta, entry.OutSeq)
 	cmd := &exec.Cmd{Dir: rec.Cwd}
 	if meta.ChildPID > 1 && (meta.ChildStartTime != "" || procStartMark(os.Getpid()) == "") {
 		cmd.Process, _ = os.FindProcess(meta.ChildPID)
@@ -661,6 +907,364 @@ func (n *Node) adoptRunner(ctx context.Context, a runnerAdoption) (*assistantPro
 	go n.readAssistant(p, runner.stdout)
 	go n.watchClaudeExit(p, cmd, cacheProxy, func() {}, func() {}, releaseGates)
 	return p, nil
+}
+
+// legacyRunnerRecord is one v1 handover record a starting image found, as read and as decoded.
+type legacyRunnerRecord struct {
+	rec runnerRecord
+	raw []byte
+}
+
+// readRunnerRecords reads every v1 handover record under dataDir, removing the unreadable ones and temporary files.
+func readRunnerRecords(dataDir string, logf func(string, ...any)) map[string]legacyRunnerRecord {
+	out := map[string]legacyRunnerRecord{}
+	entries, _ := os.ReadDir(runnerHandoverDir(dataDir))
+	for _, e := range entries {
+		conv, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || e.Name() == "update.json" || strings.HasPrefix(e.Name(), ".") {
+			if strings.HasPrefix(e.Name(), ".tmp-") {
+				_ = os.Remove(filepath.Join(runnerHandoverDir(dataDir), e.Name()))
+			}
+			continue
+		}
+		path := runnerRecordPath(dataDir, conv)
+		var rec runnerRecord
+		b, err := os.ReadFile(path)
+		if err == nil {
+			err = json.Unmarshal(b, &rec)
+		}
+		if err == nil && rec.Conv != conv {
+			err = errors.New("record names another conversation")
+		}
+		if err != nil {
+			logf("runner conv=%s: unreadable handover record dropped: %v", short(conv), err)
+			_ = os.Remove(path)
+			continue
+		}
+		out[conv] = legacyRunnerRecord{rec: rec, raw: b}
+	}
+	return out
+}
+
+// AdoptOrReclaimRunners runs once when a resident node starts, before it serves anything and while it owns no runner
+// (nodecmd runResident). With runner hosting on and resident handover supported, the generation an earlier node
+// process handed over (or, without one, the generation importLegacyRunnerRecords makes of its records) is kept for
+// the first connection's Node to take over; everything else under the runner directory is reclaimed as before
+// (#19899). With the switch off or without resident handover support, every runner is reclaimed, every record dropped
+// and any generation left closed. version is this image's: a hot update's transaction is resumed and reported only by
+// the image it targeted.
+func AdoptOrReclaimRunners(ctx context.Context, version string, logf func(string, ...any)) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	adoptOrReclaimRunnersIn(ctx, identity.DataDir(home), version, logf)
+}
+
+func adoptOrReclaimRunnersIn(ctx context.Context, dataDir, version string, logf func(string, ...any)) {
+	ctx, cancel := context.WithTimeout(ctx, reclaimRunnersWait)
+	defer cancel()
+	stopRunnerExit()
+	runnerHandover.Lock()
+	runnerHandover.dataDir = dataDir
+	runnerHandover.armed, runnerHandover.armedID, runnerHandover.frozen = false, "", false
+	runnerHandover.tx, runnerHandover.pending, runnerHandover.adopting, runnerHandover.report = nil, nil, false, nil
+	runnerHandover.Unlock()
+	possible := runnerHandoverPossible()
+	var tx *runnerTx
+	if t, err := readRunnerTx(dataDir); err == nil {
+		if possible && t.Target == version && version != "" {
+			tx = t
+			tx.adopted = map[string]bool{}
+		} else {
+			_ = os.Remove(runnerTxPath(dataDir)) // rolled back, or an update for another version: nothing to report
+		}
+	}
+	store := handover.NewStore(runnerHandoverStoreDir(dataDir))
+	records := readRunnerRecords(dataDir, logf)
+	var pending *runnerPending
+	if possible {
+		pending = pendingRunnerHandover(ctx, store, dataDir, version, tx, records, logf)
+	} else {
+		closeRunnerHandover(store, logf)
+	}
+	keep := map[string]bool{}
+	if pending != nil {
+		for _, e := range append(slices.Clone(pending.snap.Entries), pending.snap.Companions...) {
+			keep[string(e.Conv)] = true
+		}
+	}
+	for conv := range records {
+		if !keep[conv] {
+			_ = os.Remove(runnerRecordPath(dataDir, conv))
+		}
+	}
+	found, err := noderunner.ReclaimAllExcept(ctx, dataDir, keep)
+	for conv, r := range found {
+		logf("runner conv=%s: reclaimed at startup (%s)", short(conv), r)
+	}
+	if err != nil {
+		logf("runner reclaim at startup: %v", err)
+	}
+	runnerHandover.Lock()
+	runnerHandover.tx = tx
+	runnerHandover.pending = pending
+	runnerHandover.adopting = pending != nil
+	if tx != nil && pending == nil {
+		tx.done = true
+	}
+	runnerHandover.Unlock()
+	if pending != nil {
+		logf("runner handover: generation %d, %d conversation(s) to take over", pending.snap.Generation, len(keep))
+	}
+}
+
+// pendingRunnerHandover is the generation the first Node takes over: the one an earlier process wrote and no node
+// took over yet (current is one above committed), or else the one importLegacyRunnerRecords makes of the records.
+func pendingRunnerHandover(ctx context.Context, store handover.Store, dataDir, version string, tx *runnerTx, records map[string]legacyRunnerRecord, logf func(string, ...any)) *runnerPending {
+	committed, err := store.Committed()
+	if err != nil {
+		logf("runner handover: %v (every runner reclaimed)", err)
+		return nil
+	}
+	if current, err := store.CurrentGeneration(); err == nil && current == committed+1 {
+		snap, err := store.Current()
+		if err == nil {
+			return &runnerPending{snap: snap, resume: tx != nil}
+		}
+		logf("runner handover: generation %d unreadable (%v); the handover records are used instead", current, err)
+	}
+	return importLegacyRunnerRecords(ctx, store, committed, dataDir, version, tx, records, logf)
+}
+
+// importLegacyRunnerRecords is the one transitional entry from v1 handover records into the state machine: a node
+// that crashed or was killed (no hot exit wrote a generation), or an image that predates v2 snapshots, left only its
+// records. Each record whose exact runner still runs becomes an entry of the next generation, its record as the
+// Claude runtime's adapter state; the others are dropped. It goes once every image writes generations at its exit
+// and the crash path has its own.
+func importLegacyRunnerRecords(ctx context.Context, store handover.Store, committed uint64, dataDir, version string, tx *runnerTx, records map[string]legacyRunnerRecord, logf func(string, ...any)) *runnerPending {
+	var entries []sessionhost.Hosted
+	for _, conv := range slices.Sorted(maps.Keys(records)) {
+		r := records[conv]
+		meta, err := noderunner.Locate(ctx, dataDir, conv, r.rec.RunnerPID, r.rec.RunnerStart)
+		if err != nil {
+			logf("runner conv=%s: handover record names no live runner (%v): reclaimed", short(conv), err)
+			continue
+		}
+		entries = append(entries, sessionhost.Hosted{
+			Conv: sessionhost.ConvID(conv), Runtime: runnerRuntimeClaude, HostImpl: sessionhost.ImplNodeRunner,
+			HostPID: meta.PID, HostStart: meta.StartTime, ChildPID: meta.ChildPID, ChildStart: meta.ChildStartTime,
+			OutSeq: r.rec.LastSeq, Phase: sessionhost.PhaseRunning, AdapterBlob: r.raw,
+		})
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	snap := sessionhost.Snapshot{Generation: committed + 1, FromInstance: version, CreatedAt: time.Now(), Entries: entries}
+	if tx != nil {
+		snap.Update = sessionhost.UpdateID(tx.ID)
+	}
+	snap, err := store.Write(snap)
+	if err != nil {
+		logf("runner handover: write generation %d from the handover records: %v (every runner reclaimed)", committed+1, err)
+		return nil
+	}
+	return &runnerPending{snap: snap, resume: tx != nil}
+}
+
+// closeRunnerHandover records a generation nobody will take over as done with: its sessions are reclaimed.
+func closeRunnerHandover(store handover.Store, logf func(string, ...any)) {
+	committed, err := store.Committed()
+	if err != nil {
+		return
+	}
+	if current, err := store.CurrentGeneration(); err == nil && current > committed {
+		if err := store.Commit(current); err != nil {
+			logf("runner handover: close generation %d: %v", current, err)
+		}
+	}
+}
+
+// installRunnerAdoptions takes over, for n, the generation the starting image kept, once, through the handover state
+// machine: Resume when this image is the update's target, TakeBack otherwise. Every session it attached is rebuilt by
+// its runtime (runnerRuntime.restore) and put in the keeper for keeper.adopt; one that finished with evidence is
+// rebuilt too when its runner still answers, so the end of its answer is replayed, and released otherwise. A failed
+// Resume leaves the generation for the image the update watchdog restores (confirmation is refused meanwhile); a
+// failed TakeBack is final (salvageRunnerHandover). Only a resident Node calls it, at the start of Serve.
+func (n *Node) installRunnerAdoptions() {
+	runnerHandover.Lock()
+	pending := runnerHandover.pending
+	runnerHandover.pending = nil
+	runnerHandover.Unlock()
+	if pending == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), runnerAdoptWithin)
+	defer cancel()
+	host := runnerSessionHost{dataDir: n.dir}
+	store := handover.NewStore(runnerHandoverStoreDir(n.dir))
+	hooks := &runnerHooks{}
+	snap := pending.snap
+	report := sessionhost.Report{Update: snap.Update, Generation: snap.Generation, Outcome: sessionhost.OutcomeRefused}
+	var attached []sessionhost.Attached
+	c, err := handover.New(store, []sessionhost.Host{host}, hooks, hooks, handover.WithInstance(n.Version))
+	if err == nil {
+		if pending.resume {
+			report, attached, err = c.Resume(ctx, snap.Generation)
+		} else {
+			report, attached, err = c.TakeBack(ctx, snap.Generation)
+			if err != nil {
+				report, attached, snap, err = n.salvageRunnerHandover(ctx, c, store, host, snap, report, err)
+			}
+		}
+	}
+	accounted := map[string]bool{}
+	if err != nil {
+		n.logf("runner handover: generation %d not taken over (%s at %s): %v", snap.Generation, report.Outcome, report.FailedStage, err)
+	} else {
+		held := map[sessionhost.ConvID]bool{}
+		var lost []string
+		for _, a := range attached {
+			held[a.Entry.Conv] = true
+			if n.restoreRunner(ctx, host, a.Entry, a.Stream) {
+				accounted[string(a.Entry.Conv)] = true
+			} else {
+				report.Reattached--
+				report.Missing = append(report.Missing, a.Entry.Conv)
+				lost = append(lost, short(string(a.Entry.Conv)))
+			}
+		}
+		if len(lost) > 0 {
+			// The state machine reattached them, but this node could not rebuild them: the handover did not keep every
+			// session, so the report must not say it did (Committed with Missing). Their conversations stay unadopted,
+			// and node.update.confirm stays refused.
+			report.Outcome = sessionhost.OutcomeRollbackFailed
+			report.FailedStage = sessionhost.StageVerify
+			if !pending.resume {
+				report.FailedStage = sessionhost.StageRollback // where a take back fails (handover.Coordinator.TakeBack)
+			}
+			cause := fmt.Sprintf("restore failed for %s", strings.Join(lost, ", "))
+			if report.Cause != "" {
+				cause = report.Cause + "; " + cause
+			}
+			report.Cause = cause
+		}
+		for _, e := range append(slices.Clone(snap.Entries), snap.Companions...) {
+			if held[e.Conv] || slices.Contains(report.Missing, e.Conv) {
+				continue
+			}
+			accounted[string(e.Conv)] = true // finished with evidence
+			if s, err := host.Attach(ctx, e.Ref(), e.Cursor()); err == nil {
+				n.restoreRunner(ctx, host, e, s)
+				continue
+			}
+			retireRunnerRecord(n.dir, string(e.Conv))
+			if err := host.Release(ctx, e.Ref(), "finished"); err != nil {
+				n.logf("runner conv=%s: release a finished session: %v", short(string(e.Conv)), err)
+			}
+		}
+	}
+	runnerHandover.Lock()
+	if tx := runnerHandover.tx; tx != nil {
+		for conv := range accounted {
+			tx.adopted[conv] = true
+		}
+		tx.done = true
+	}
+	runnerHandover.adopting = false
+	runnerHandover.report = &report
+	runnerHandover.Unlock()
+}
+
+// salvageRunnerHandover finishes a take back that failed: it is final, so the sessions it could not account for are
+// released, the others are written as the same generation again and taken back once more. When it named none, or the
+// second take back fails too, every session of the generation is released and the generation closed.
+func (n *Node) salvageRunnerHandover(ctx context.Context, c *handover.Coordinator, store handover.Store, host runnerSessionHost, snap sessionhost.Snapshot, report sessionhost.Report, cause error) (sessionhost.Report, []sessionhost.Attached, sessionhost.Snapshot, error) {
+	n.logf("runner handover: take back of generation %d failed: %v; keeping what can be kept", snap.Generation, cause)
+	lost := map[sessionhost.ConvID]bool{}
+	for _, conv := range append(slices.Clone(report.Missing), report.Unexpected...) {
+		lost[conv] = true
+		retireRunnerRecord(n.dir, string(conv))
+		if err := host.Release(ctx, sessionhost.Ref{Conv: conv, Impl: sessionhost.ImplNodeRunner}, "not accounted for"); err != nil {
+			n.logf("runner conv=%s: release: %v", short(string(conv)), err)
+		}
+	}
+	// Only a take back that named what it could not account for is worth another try without those sessions; one that
+	// failed otherwise (a digest or generation mismatch, a host that could not be listed) would fail the same way again.
+	err := errors.New("nothing to leave out, so not tried again")
+	if len(lost) > 0 {
+		again := snap
+		again.Entries = slices.DeleteFunc(slices.Clone(snap.Entries), func(e sessionhost.Hosted) bool { return lost[e.Conv] })
+		again.Companions = slices.DeleteFunc(slices.Clone(snap.Companions), func(e sessionhost.Hosted) bool { return lost[e.Conv] })
+		var written sessionhost.Snapshot
+		written, err = store.Write(again)
+		if err == nil {
+			var retried sessionhost.Report
+			var attached []sessionhost.Attached
+			retried, attached, err = c.TakeBack(ctx, written.Generation)
+			if err == nil {
+				retried.Missing = append(retried.Missing, report.Missing...)
+				retried.Unexpected = append(retried.Unexpected, report.Unexpected...)
+				retried.Before = report.Before
+				retried.Cause = cause.Error()
+				return retried, attached, written, nil
+			}
+		}
+	}
+	for _, e := range append(slices.Clone(snap.Entries), snap.Companions...) {
+		retireRunnerRecord(n.dir, string(e.Conv))
+		if rerr := host.Release(ctx, e.Ref(), "take back failed"); rerr != nil {
+			n.logf("runner conv=%s: release: %v", short(string(e.Conv)), rerr)
+		}
+	}
+	if cerr := store.Commit(snap.Generation); cerr != nil {
+		n.logf("runner handover: close generation %d: %v", snap.Generation, cerr)
+	}
+	return report, nil, snap, fmt.Errorf("%w; taking back the rest: %w", cause, err)
+}
+
+// restoreRunner rebuilds one attached session through its runtime and puts it in the keeper. A session no runtime
+// can rebuild is released: nothing else would ever read it.
+func (n *Node) restoreRunner(ctx context.Context, host sessionhost.Host, e sessionhost.Hosted, s sessionhost.Stream) bool {
+	conv := string(e.Conv)
+	var p *assistantProc
+	err := fmt.Errorf("no runtime %q", e.Runtime)
+	rs, ok := s.(*runnerHostStream)
+	if !ok {
+		err = errors.New("not a runner stream")
+	} else if rt := runnerRuntimes[e.Runtime]; rt != nil {
+		p, err = rt.restore(ctx, n, e, rs)
+	}
+	if err != nil {
+		_ = s.Close()
+		n.logf("runner conv=%s: take over failed (%v): released", short(conv), err)
+		retireRunnerRecord(n.dir, conv)
+		if rerr := host.Release(ctx, e.Ref(), "take over failed"); rerr != nil {
+			n.logf("runner conv=%s: release after a failed take over: %v", short(conv), rerr)
+		}
+		return false
+	}
+	n.keeper.mu.Lock()
+	n.keeper.procs[p.id] = p
+	n.keeper.mu.Unlock()
+	n.logf("runner conv=%s: taken over at seq %d", short(p.id), e.OutSeq)
+	return true
+}
+
+// handoverReport is the report of the handover this image took its sessions over from (nil: none, or a node that
+// announces no runners). It is node.info's handover once proto.NodeInfo carries it.
+func (n *Node) handoverReport() *sessionhost.Report {
+	if !n.announcesRunners() {
+		return nil
+	}
+	runnerHandover.Lock()
+	defer runnerHandover.Unlock()
+	if r := runnerHandover.report; r != nil {
+		c := *r
+		c.Missing, c.Unexpected = slices.Clone(r.Missing), slices.Clone(r.Unexpected)
+		return &c
+	}
+	return nil
 }
 
 // runnerInventory is node.info's runners: every runner-hosted conversation this process reads, for a node that
@@ -697,8 +1301,8 @@ func (n *Node) runnerCounts() (before, reattached *int) {
 	return &b, &r
 }
 
-// counts: every runner the transaction counted, and the ones accounted for: taken over by this image, or finished
-// before the exit.
+// counts: every runner the transaction counted, and the ones accounted for: taken over by this image (or finished
+// with evidence after the exit), or finished before the exit.
 func (tx *runnerTx) counts() (before, reattached int) {
 	for _, conv := range tx.Runners {
 		before++

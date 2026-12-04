@@ -37,7 +37,7 @@ const (
 var ErrEndpointInUse = errors.New("runner endpoint still in use")
 
 // Reclaim stops the runner left for conv under dataDir, if any, and removes the names it leaves: socket, metadata,
-// spill directory, bootstrap rendezvous and gate socket. The caller must not own a runner for conv itself. Nothing is
+// spill directory, exit evidence, bootstrap rendezvous and gate socket. The caller must not own a runner for conv itself. Nothing is
 // removed while a listener still answers on it, so the name of a live owner is never unlinked: a runner is stopped
 // first (through runner_v1, then by its exact process identity), and a name is removed only once nobody accepts on it.
 func Reclaim(ctx context.Context, dataDir, conv string) (string, error) {
@@ -47,7 +47,8 @@ func Reclaim(ctx context.Context, dataDir, conv string) (string, error) {
 	}
 	root := filepath.Dir(socket)
 	events := filepath.Join(root, conv+".events")
-	names := []string{metaPath, events, socket + ".boot", filepath.Join(root, conv+".gate"), socket}
+	ended := filepath.Join(root, conv+".ended")
+	names := []string{metaPath, events, ended, socket + ".boot", filepath.Join(root, conv+".gate"), socket}
 	found := false
 	for _, name := range names {
 		if _, err := os.Lstat(name); err == nil {
@@ -85,6 +86,9 @@ func Reclaim(ctx context.Context, dataDir, conv string) (string, error) {
 	if err := os.RemoveAll(events); err != nil {
 		return result, err
 	}
+	if err := os.Remove(ended); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return result, err
+	}
 	if err := removeUnanswered(ctx, socket); err != nil {
 		return result, err
 	}
@@ -111,7 +115,7 @@ func ReclaimAllExcept(ctx context.Context, dataDir string, keep map[string]bool)
 	convs := map[string]bool{}
 	for _, e := range entries {
 		name := e.Name()
-		for _, suffix := range []string{".sock.boot", ".sock", ".json", ".events", ".gate"} {
+		for _, suffix := range []string{".sock.boot", ".sock", ".json", ".events", ".ended", ".gate"} {
 			if conv, ok := strings.CutSuffix(name, suffix); ok {
 				if validID.MatchString(conv) && !keep[conv] {
 					convs[conv] = true

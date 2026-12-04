@@ -202,8 +202,11 @@ func runBootstrap(ctx context.Context, socket, dir, conv, version string) error 
 		return errors.New("invalid runner child")
 	}
 	o := NewOptions(dir, conv, version, child.Argv)
-	o.environment, o.cwd, o.cache = child.Env, child.Cwd, cache
-	o.cachePolicy = resources.CachePolicy
+	o.environment, o.cwd, o.runtime = child.Env, child.Cwd, child.Runtime
+	if cache != nil { // a nil *cachewarm.Proxy must stay a nil capability
+		o.cache = cache
+		o.cachePolicy = resources.CachePolicy
+	}
 	o.commandLine = child.CommandLine
 	o.ready = func(m runnerproto.Metadata) error {
 		if err := json.NewEncoder(c).Encode(m); err != nil {
@@ -250,7 +253,11 @@ func resourceProxy(env map[string]string) func(*http.Request) (*url.URL, error) 
 		return nil, nil
 	}
 }
-func applyCache(p *cachewarm.Proxy, data []byte) error {
+
+// A conversation's cache proxy is the host's optional cache capability.
+var _ cacheCapability = (*cachewarm.Proxy)(nil)
+
+func applyCache(p cacheCapability, data []byte) error {
 	var control runnerproto.CacheControl
 	if json.Unmarshal(data, &control) != nil {
 		return errors.New("invalid cache control")
@@ -300,4 +307,5 @@ func (p *Prepared) Wait() {
 	_ = os.Remove(socket)
 	_ = os.Remove(meta)
 	_ = os.RemoveAll(filepath.Join(filepath.Dir(socket), m.Conv+".events"))
+	_ = os.Remove(filepath.Join(filepath.Dir(socket), m.Conv+".ended"))
 }

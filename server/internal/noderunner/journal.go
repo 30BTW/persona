@@ -164,4 +164,7 @@ func (j *journal) finish(err error) {
 	j.notify()
 }
 
+// last is the sequence of the last output appended.
+func (j *journal) last() uint64 { j.mu.Lock(); defer j.mu.Unlock(); return j.seq }
+
 func (j *journal) exitStatus() string { j.mu.Lock(); defer j.mu.Unlock(); return j.exitError }

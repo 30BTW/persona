@@ -95,4 +95,5 @@ func Settle(m runnerproto.Metadata) {
 	_ = os.Remove(socket)
 	_ = os.Remove(meta)
 	_ = os.RemoveAll(filepath.Join(filepath.Dir(socket), m.Conv+".events"))
+	_ = os.Remove(filepath.Join(filepath.Dir(socket), m.Conv+".ended"))
 }
