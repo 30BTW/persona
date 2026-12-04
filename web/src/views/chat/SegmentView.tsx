@@ -265,8 +265,8 @@ export function UserBubble({ msg, mid, sid, pending, sendState, dimmed, gutterSt
   ) : render();
 }
 
-/** The bubble's words, folded to ten lines past fourteen; the fold scrolls (the wheel, a trackpad, a finger), with a
- *  fade at its bottom while there is more (fold-scroll.ts). `dimmed` (offline waiting or failed/in-doubt): 0.6 opacity,
+/** The bubble's words, folded to ten lines past fourteen; the fold scrolls (the wheel, a trackpad, a finger), fading
+ *  each edge that has more past it (fold-scroll.tsx). `dimmed` (offline waiting or failed/in-doubt): 0.6 opacity,
  *  the same fold. A leading `> ` block ("Quote") is a folded quote card at its top instead of `>` lines (Quote.tsx). */
 function BubbleText({ text, quotes, forwards, blocks, fromCard, ts, mid, sid, own, dimmed, gutterState, gutterProcessing, inline }: {
   text: string; quotes?: string[]; forwards: Context[]; blocks: Context[]; fromCard?: string;
@@ -296,7 +296,7 @@ function BubbleText({ text, quotes, forwards, blocks, fromCard, ts, mid, sid, ow
     <div
       ref={ref}
       {...fold}
-      className={`text-[length:var(--chat-body)] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] ${folded ? `${FOLDED} user-bubble-fade` : ""}`}
+      className={`text-[length:var(--chat-body)] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] ${folded ? FOLDED : ""}`}
       data-folded={folded || undefined}
       data-bubble-text
     >

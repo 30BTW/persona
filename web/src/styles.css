@@ -662,11 +662,6 @@ body {
     animation: shimmer-text 2.2s linear infinite;
   }
 }
-/* Smooth bottom fade on folded long user prompts. */
-.user-bubble-fade {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.75rem), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.75rem), transparent);
-}
 html, body, #root { height: 100%; }
 /* Pulling down at the top of a scroller must not reload the app. Vertical only: the drawer's sideways drags are unaffected. */
 html, body { overscroll-behavior-y: none; }
