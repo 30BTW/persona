@@ -66,7 +66,7 @@ globalThis.LocalStorage = class MockLocalStorage {
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === 'libpersona_core_ohos.so') return { url: 'w28c:core-so', shortCircuit: true };
-    if (specifier === 'libpersona_ssh.so') return { url: 'w28c:ssh-so', shortCircuit: true };
+    if (specifier === 'libpersona_ssh.so' || specifier === 'libpersona_screen_video.so') return { url: 'w28c:ssh-so', shortCircuit: true };
     if (specifier.startsWith('@kit.') || specifier.startsWith('@ohos.')) {
       return { url: 'w28c-kit:' + specifier, shortCircuit: true };
     }

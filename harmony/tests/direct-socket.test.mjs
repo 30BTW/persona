@@ -11,12 +11,18 @@ const kits = {
 };
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === 'libpersona_screen_video.so') return { url: 'socket-kit:empty-so', shortCircuit: true };
     if (Object.hasOwn(kits, specifier)) return { url: 'socket-kit:' + specifier, shortCircuit: true };
     if (context.parentURL?.endsWith('/HubTransport.ets') && specifier.startsWith('../core/'))
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+    if (context.parentURL?.endsWith('/HubTransport.ets') && specifier === './NativeScreenVideo')
+      return { url: new URL('./NativeScreenVideo.ets', context.parentURL).href, shortCircuit: true };
+    if (context.parentURL?.endsWith('/NativeScreenVideo.ets') && specifier === '../core/ScreenVideoNativeContract')
+      return { url: new URL('../core/ScreenVideoNativeContract.ts', context.parentURL).href, shortCircuit: true };
     return next(specifier, context);
   },
   load(url, context, next) {
+    if (url === 'socket-kit:empty-so') return { format: 'module', shortCircuit: true, source: 'export default undefined;' };
     if (url.startsWith('socket-kit:')) return { format: 'module', shortCircuit: true,
       source: kits[url.slice(11)].map(name => `export const ${name} = globalThis.socketTestKit.${name};`).join('\n') };
     if (url.endsWith('.ets')) return { format: 'module', shortCircuit: true,

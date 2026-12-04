@@ -5,6 +5,7 @@ import { registerHooks, stripTypeScriptTypes } from 'node:module';
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier.endsWith('.so')) return { url: 'items-rec-so:' + specifier, shortCircuit: true };
     if (specifier.startsWith('@kit.')) return { url: 'items-rec:' + specifier, shortCircuit: true };
     if (context.parentURL?.includes('/entry/src/main/ets/') && specifier.startsWith('.')) {
       const base = new URL(specifier + (specifier.endsWith('.ts') || specifier.endsWith('.ets') ? '' : '.ets'), context.parentURL);
@@ -14,6 +15,7 @@ registerHooks({
     return next(specifier, context);
   },
   load(url, context, next) {
+    if (url.startsWith('items-rec-so:')) return { format: 'module', shortCircuit: true, source: 'export default undefined;' };
     if (url.startsWith('items-rec:')) {
       return {
         format: 'module',

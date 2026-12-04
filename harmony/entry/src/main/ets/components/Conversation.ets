@@ -33,6 +33,7 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import { nativeMessageTheme } from '../design/LookTheme';
 import { AssistantMessage } from './AssistantMessage';
+import { OfflineQueueBanner } from './OfflineQueueBanner';
 import { AgentEventLine } from './AgentEventLine';
 import { agentEventDisplay, AgentEventDisplay, eventClock, recordedDuration, sessionIssueDisplay } from '../core/AgentEvents';
 import { transcriptRecord } from '../core/Domain';
@@ -2182,15 +2183,29 @@ export struct Conversation {
   draftEditorContextChanged(): void {
     if (this.draftEditorOpen && !this.draftEditorCurrent()) { this.refocusInline = false; this.draftEditorOpen = false; }
   }
+  private canOfflineStageTextDraft(): boolean {
+    return !this.model.connected && !this.model.demo && this.model.isChat() && this.model.canCompose() &&
+      !this.model.decisionBlocksMessage() && !this.attachments.busy && !this.model.draftLoading &&
+      !this.attachments.attachments.length && !this.model.sourceContext && this.model.draft.trim().length > 0 &&
+      this.model.operationState !== 'pending' && this.model.operationState !== 'unknown';
+  }
   private primaryEnabled(): boolean {
-    return this.sendCurrent() && (this.primaryStop() || this.model.canSend() && !this.model.stopPending() && !this.sending &&
-      !this.attachments.busy && !this.model.draftLoading && (this.model.draft.trim().length > 0 || this.attachments.attachments.length > 0 || this.model.hasSendableContext()) &&
-      this.model.operationState !== 'pending' && this.model.operationState !== 'unknown');
+    const onlineReady = this.model.canSend() && !this.model.stopPending() && !this.sending &&
+      !this.attachments.busy && !this.model.draftLoading &&
+      (this.model.draft.trim().length > 0 || this.attachments.attachments.length > 0 || this.model.hasSendableContext()) &&
+      this.model.operationState !== 'pending' && this.model.operationState !== 'unknown';
+    const offlineOptInReady = this.model.offlineQueueOptIn && !this.sending && this.canOfflineStageTextDraft();
+    return this.sendCurrent() && (this.primaryStop() || onlineReady || offlineOptInReady);
   }
   private dictationOwner(): string { return JSON.stringify([this.model.connectionGeneration(), this.model.scope(), this.model.target()]); }
   private sendCurrent(): boolean { return this.mounted && this.active && this.admission(); }
   private async sendDraft(): Promise<void> {
-    if (!this.sendCurrent() || this.sending || this.attachments.busy || !this.model.canSend()) return;
+    if (!this.sendCurrent() || this.sending || this.attachments.busy) return;
+    if (!this.model.connected && this.model.offlineQueueOptIn && this.canOfflineStageTextDraft()) {
+      await this.model.queueOfflineMessage(this.model.draft, false);
+      return;
+    }
+    if (!this.model.canSend()) return;
     if (!this.attachments.attachments.length && !this.model.sourceContext && this.tryHandleSlashSubmit(this.model.draft)) {
       return;
     }
@@ -6865,6 +6880,22 @@ export struct Conversation {
         } else if (this.model.canCompose() && !this.model.decision) {
           if (this.attachments.busy && !this.sending && (this.attachments.errorKey === 'chat_attachment_storage_unavailable' || this.model.error === 'cache_unavailable')) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick(() => { this.attachmentKey = ''; this.syncAttachments(); })
           this.suggestionChipsBar()
+          if (!this.model.demo && (this.model.offlineQueueItems.length > 0 || !this.model.connected)) {
+            OfflineQueueBanner({
+              items: this.model.offlineQueueItems,
+              connected: this.model.connected,
+              canSendOnline: this.model.canSendOfflineQueuedNow() && !this.sending,
+              optIn: this.model.offlineQueueOptIn,
+              canStageDraft: this.canOfflineStageTextDraft(),
+              busy: this.model.offlineQueueBusy || this.sending,
+              onToggleOptIn: (enabled: boolean) => { void this.model.setOfflineQueueOptIn(enabled); },
+              onStageDraft: () => { void this.model.queueOfflineMessage(this.model.draft, false); },
+              onEditItem: (id: string) => { void this.model.editOfflineQueueItem(id); },
+              onRemoveItem: (id: string) => { void this.model.removeOfflineQueueItem(id); },
+              onSendNow: (id: string) => { void this.model.sendOfflineQueueItemNow(id); },
+              onToggleAutoSend: (id: string, enabled: boolean) => { void this.model.toggleOfflineItemAutoSend(id, enabled); }
+            })
+          }
           this.composer()
         } else if (!this.model.canSend() && !this.model.decision) {
           if (this.model.takeoverOffered()) Row({space:Tokens.gap}) {

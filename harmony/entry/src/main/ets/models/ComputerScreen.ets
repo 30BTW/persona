@@ -82,7 +82,9 @@ class ScreenVideoHubRelay implements ScreenVideoTransport {
   ): Promise<void> {
     return this.stream.connect(onMessage, onState, onBinary);
   }
-  sendBinary(bytes: ArrayBuffer): boolean { return this.stream.sendBinary(bytes); }
+  sendBinary(bytes: ArrayBuffer, replaceQueuedMotion: boolean = false, category?: 'video_report'): boolean {
+    return this.stream.sendBinary(bytes, replaceQueuedMotion, category);
+  }
   close(): void { this.stream.close(); }
   getCloseCode(): number { return typeof this.stream.getCloseCode === 'function' ? this.stream.getCloseCode() : 0; }
   getCloseReason(): string { return typeof this.stream.getCloseReason === 'function' ? this.stream.getCloseReason() : ''; }

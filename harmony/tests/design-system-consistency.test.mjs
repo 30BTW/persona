@@ -141,6 +141,7 @@ test('normalized surfaces and PhoneStyle contain zero hardcoded hex color litera
     'platform/NativeFormSync.ets',
     'platform/NativeHealthSync.ets',
     'components/NativeImageInspectorSheet.ets',
+    'components/OfflineQueueBanner.ets',
     'platform/NativeShortcutsSync.ets',
     'platform/NativeReadAloud.ets',
     'platform/NativeHarmonyShare.ets',

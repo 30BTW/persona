@@ -5,18 +5,24 @@ import { readFileSync } from 'node:fs';
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === 'libpersona_screen_video.so') return { url: 'hub-socket-test:empty-so', shortCircuit: true };
     if (specifier.startsWith('@kit.')) return { url: 'hub-socket-test:platform', shortCircuit: true };
     if (context.parentURL?.endsWith('/HubTransport.ets') && specifier.startsWith('../core/'))
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+    if (context.parentURL?.endsWith('/HubTransport.ets') && specifier === './NativeScreenVideo')
+      return { url: new URL('./NativeScreenVideo.ets', context.parentURL).href, shortCircuit: true };
+    if (context.parentURL?.endsWith('/NativeScreenVideo.ets') && specifier === '../core/ScreenVideoNativeContract')
+      return { url: new URL('../core/ScreenVideoNativeContract.ts', context.parentURL).href, shortCircuit: true };
     return next(specifier, context);
   },
   load(url, context, next) {
+    if (url === 'hub-socket-test:empty-so') return { format:'module', shortCircuit:true, source:'export default undefined;' };
     if (url === 'hub-socket-test:platform') return { format:'module', shortCircuit:true, source:`
       export const bundleManager={}, deviceInfo={}, i18n={}, hilog={error(){}}, cryptoFramework={}, cert={}, connection={}, socket={}, rcp={};
       export const url={URL:{parseURL:s=>new URL(s)}};
       export const util={TextDecoder:{create:(_name,options)=>{const d=new TextDecoder('utf-8',options);return {decodeToString:b=>d.decode(b)}}}};
     ` };
-    if (url.endsWith('/HubTransport.ets')) return { format:'module', shortCircuit:true,
+    if (url.endsWith('.ets')) return { format:'module', shortCircuit:true,
       source:stripTypeScriptTypes(readFileSync(new URL(url),'utf8')) };
     return next(url, context);
   }

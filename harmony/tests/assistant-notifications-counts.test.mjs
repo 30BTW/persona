@@ -9,6 +9,9 @@ const toastErrors = [];
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier.endsWith('.so')) {
+      return { url: 'anc-stub:so', shortCircuit: true };
+    }
     if (specifier.startsWith('@kit.') || specifier.startsWith('@ohos.')) {
       return { url: 'anc-stub:kit:' + specifier, shortCircuit: true };
     }
@@ -26,7 +29,8 @@ registerHooks({
         '../core/SessionSnapshot', '../core/HubCompat', '../core/CountsView', '../core/NotificationSettings',
         '../core/TokenUsage', '../core/QuestionReads', '../core/AssistantSearch', '../core/SidebarNavigation',
         '../core/IntegrationsV2', '../core/MultiComputerLaunch', '../core/ClaudeTakeover',
-        '../core/MeshPairing', '../core/AssistantWatches', '../core/SupervisionFleet'
+        '../core/MeshPairing', '../core/AssistantWatches', '../core/SupervisionFleet',
+        '../core/OfflineArchiveSearch', '../core/OfflineOutboxQueue'
       ].includes(specifier)) {
         const base = new URL(specifier, context.parentURL);
         return { url: base.href + (existsSync(new URL(base.href + '.ts')) ? '.ts' : '.ets'), shortCircuit: true };
@@ -70,6 +74,9 @@ registerHooks({
     return next(specifier, context);
   },
   load(url, context, next) {
+    if (url === 'anc-stub:so') {
+      return { format: 'module', shortCircuit: true, source: 'export default undefined;' };
+    }
     if (url === 'anc-stub:kit:@kit.ArkTS') {
       return {
         format: 'module',
@@ -166,6 +173,7 @@ registerHooks({
           export const dictationPreference = { choice: 'auto', last: '', load() {}, remember() {} };
           export const deviceLook = { async forgetHub() {} };
           export class ChatAttachments { static allowHub() {} static async forgetHub() {} }
+          export class IndexedArchiveStore { allowHub(){} hubEpoch(){return 0;} scopeFor(h,m,e=0){return JSON.stringify([h,m,e]);} isOpen(){return false;} isScopeCurrent(){return true;} async open(){} async close(){} async purgeHub(){} async clearOnDemo(){} async search(){return [];} async indexConversations(){} async indexMessages(){} async indexKnowledge(){} }
           export function clearImagePreviews() {}
           export const tr = k => k;
           export const trError = k => k;

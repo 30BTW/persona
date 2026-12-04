@@ -5,6 +5,7 @@ import { readFileSync, existsSync } from 'node:fs';
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier.endsWith('.so')) return {url:'client-boundary-so:'+specifier,shortCircuit:true};
     if (specifier.startsWith('@kit.')) return {url:'client-boundary:'+specifier,shortCircuit:true};
     if (context.parentURL?.includes('/entry/src/main/ets/') && specifier.startsWith('.')) {
       const base = new URL(specifier + (specifier.endsWith('.ts') || specifier.endsWith('.ets') ? '' : '.ets'), context.parentURL);
@@ -14,6 +15,7 @@ registerHooks({
     return next(specifier, context);
   },
   load(url, context, next) {
+    if (url.startsWith('client-boundary-so:')) return {format:'module',shortCircuit:true,source:'export default undefined;'};
     if (url.startsWith('client-boundary:')) return {format:'module',shortCircuit:true,source:`
       export const common = {};
       export const bundleManager = {getBundleInfoForSelf(){return {name:'com.example.persona'};}};

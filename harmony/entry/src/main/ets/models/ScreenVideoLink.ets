@@ -36,7 +36,7 @@ export interface ScreenVideoTransport {
     onState: (state: string, cause?: Error) => void,
     onBinary: (bytes: ArrayBuffer) => void
   ): Promise<void>;
-  sendBinary(bytes: ArrayBuffer): boolean;
+  sendBinary(bytes: ArrayBuffer, replaceQueuedMotion?: boolean, category?: 'video_report'): boolean;
   close(): void;
   getCloseCode?(): number;
   getCloseReason?(): string;
@@ -544,14 +544,14 @@ export class ScreenVideoLink {
       arrivalMicros,
       bytesSinceLast,
       flags
-    }));
+    }), true);
   }
 
-  private sendWire(bytes: Uint8Array): boolean {
+  private sendWire(bytes: Uint8Array, replaceableReport: boolean = false): boolean {
     if (!this.transport) return false;
     const buf = new ArrayBuffer(bytes.length);
     new Uint8Array(buf).set(bytes);
-    return this.transport.sendBinary(buf);
+    return replaceableReport ? this.transport.sendBinary(buf, true, 'video_report') : this.transport.sendBinary(buf);
   }
 
   private markHeard(paused: boolean): void {

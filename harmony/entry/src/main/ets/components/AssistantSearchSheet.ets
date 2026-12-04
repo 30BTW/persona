@@ -33,6 +33,7 @@ import {
 } from '../core/AssistantSearch';
 import type { SearchTextPart } from '../core/PhoneSearchExcerpt';
 import { phoneSearchExcerpt, searchHitRanges } from '../core/PhoneSearchExcerpt';
+import type { ArchiveSearchHit } from '../core/OfflineArchiveSearch';
 import { herdrTabName } from '../core/SessionNaming';
 import { ClientModel } from '../models/ClientModel';
 import { sidebarConversationTitle } from '../models/AssistantRecentChats';
@@ -59,6 +60,7 @@ export struct AssistantSearchSheet {
   @Local private remoteAgentsAnswer: RuntimeSessionSearchAnswer | undefined = undefined;
   @Local private searchingRemote: boolean = false;
   @Local private remoteFailed: boolean = false;
+  @Local private localArchiveHits: ArchiveSearchHit[] = [];
   @Local private pressedRowKey: string = '';
 
   private debouncer: AssistantSearchDebouncer = new AssistantSearchDebouncer();
@@ -66,17 +68,20 @@ export struct AssistantSearchSheet {
   private searchFieldController: TextInputController = new TextInputController();
   private mounted: boolean = false;
   private scheduleSeq: number = 0;
+  private localSearchSeq: number = 0;
 
   aboutToAppear(): void {
     this.mounted = true;
     this.scope = this.initialScope;
     this.query = this.initialQuery;
+    this.scheduleLocalArchiveSearch();
     this.scheduleRemoteSearch();
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
     this.scheduleSeq++;
+    this.localSearchSeq++;
     this.debouncer.cancel();
     if (this.runtimeSearchTimer >= 0) {
       clearTimeout(this.runtimeSearchTimer);
@@ -95,7 +100,31 @@ export struct AssistantSearchSheet {
     this.remoteAgentsAnswer = undefined;
     this.searchingRemote = false;
     this.remoteFailed = false;
+    this.localArchiveHits = [];
+    this.scheduleLocalArchiveSearch();
     this.scheduleRemoteSearch();
+  }
+
+  private scheduleLocalArchiveSearch(): void {
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const modelScope = owner.scope();
+    const seq = ++this.localSearchSeq;
+    const q = this.query.trim();
+    if (!q || typeof owner.searchLocalArchive !== 'function') {
+      this.localArchiveHits = [];
+      return;
+    }
+    const targetScope = this.scope;
+    owner.searchLocalArchive(q, targetScope).then((hits: ArchiveSearchHit[]) => {
+      if (!this.mounted || seq !== this.localSearchSeq || owner !== this.model || !owner.owns(generation, modelScope)) {
+        return;
+      }
+      this.localArchiveHits = hits;
+    }).catch(() => {
+      if (!this.mounted || seq !== this.localSearchSeq) return;
+      this.localArchiveHits = [];
+    });
   }
 
   private scheduleRemoteSearch(): void {
@@ -343,6 +372,8 @@ export struct AssistantSearchSheet {
     if (this.scope === next) return;
     Haptics.selection();
     this.scope = next;
+    this.localArchiveHits = [];
+    this.scheduleLocalArchiveSearch();
     this.scheduleRemoteSearch();
   }
 
@@ -361,6 +392,97 @@ export struct AssistantSearchSheet {
   private hitSnippetParts(hit: AssistantSearchHit): SearchTextPart[] {
     const formatted = formatSearchSnippet(hit.snippet, hit.ranges);
     return phoneSearchExcerpt(formatted.text, searchHitRanges(formatted.ranges), this.env.fontScale);
+  }
+
+  private archiveKindLabel(hit: ArchiveSearchHit): string {
+    if (hit.kind === 'knowledge') return tr('offline_archive_kind_knowledge');
+    if (hit.kind === 'message') return tr('offline_archive_kind_message');
+    return tr('offline_archive_kind_chat');
+  }
+
+  private archiveSnippetParts(hit: ArchiveSearchHit): SearchTextPart[] {
+    return phoneSearchExcerpt(hit.snippet, hit.ranges, this.env.fontScale);
+  }
+
+  private openArchiveHit(hit: ArchiveSearchHit): void {
+    const row = this.model.rowFromArchiveHit(hit);
+    if (!row) return;
+    Haptics.tap();
+    this.onClose();
+    this.onOpen(row, hit.kind === 'message' ? hit.refId : '');
+  }
+
+  @Builder localArchiveRow(hit: ArchiveSearchHit) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Tokens.spaceM }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph(hit.kind === 'knowledge' ? $r('sys.symbol.doc_text') : Symbols.persona)
+            .fontSize(Tokens.cappedFontVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
+            .fontColor([Colors.link])
+        }
+        .width(Tokens.controlCompact)
+        .height(Tokens.controlCompact)
+        .borderRadius(Tokens.radiusControl)
+        .backgroundColor(Colors.needsWash)
+        .flexShrink(0)
+
+        Column({ space: Tokens.spaceXxs }) {
+          Row({ space: Tokens.spaceXs }) {
+            Text(hit.title || hit.refId)
+              .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('bodyUi'))
+              .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.ink)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            PersonaStatusPill({ tone: 'neutral', label: this.archiveKindLabel(hit) })
+          }.width('100%')
+
+          if (hit.snippet) {
+            Text() {
+              ForEach(
+                this.archiveSnippetParts(hit),
+                (part: SearchTextPart) => {
+                  Span(part.text)
+                    .fontWeight(part.matched ? FontWeight.Bold : FontWeight.Normal)
+                    .fontColor(part.matched ? Colors.link : Colors.secondary)
+                },
+                (part: SearchTextPart, idx: number) => `${idx}:${part.matched ? 1 : 0}:${part.text}`
+              )
+            }
+            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        SymbolGlyph(Symbols.expand)
+          .fontSize('12vp')
+          .fontColor([Colors.tertiary])
+          .flexShrink(0)
+      }
+      .width('100%')
+      .constraintSize({ minHeight: Tokens.controlTouch })
+      .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding(0)
+    .backgroundColor(Colors.sheetCard)
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({
+      width: PhoneStyle.surfaceEdgeWidth(0.5),
+      color: PhoneStyle.cardBorder(this.env.dark),
+      radius: PhoneStyle.cardRadius
+    })
+    .onClick(() => this.openArchiveHit(hit))
+    .id('assistant.search.archive.' + hit.kind + '.' + hit.refId)
   }
 
   @Builder scopeSwitch() {
@@ -422,6 +544,7 @@ export struct AssistantSearchSheet {
         .defaultFocus(true)
         .onChange((value: string) => {
           this.query = value;
+          this.scheduleLocalArchiveSearch();
           this.scheduleRemoteSearch();
         })
         .id('assistant.search.field')
@@ -441,6 +564,7 @@ export struct AssistantSearchSheet {
         .onClick(() => {
           Haptics.tap();
           this.query = '';
+          this.scheduleLocalArchiveSearch();
           this.scheduleRemoteSearch();
         })
         .id('assistant.search.clear')
@@ -498,7 +622,7 @@ export struct AssistantSearchSheet {
                     .fontWeight(part.matched ? FontWeight.Bold : FontWeight.Normal)
                     .fontColor(part.matched ? Colors.link : Colors.secondary)
                 },
-                (part: SearchTextPart, idx: number) => JSON.stringify([idx, part.matched, part.text])
+                (part: SearchTextPart, idx: number) => `${idx}:${part.matched ? 1 : 0}:${part.text}`
               )
             }
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
@@ -642,7 +766,7 @@ export struct AssistantSearchSheet {
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          if (this.chatResults.length === 0) {
+          if (this.chatResults.length === 0 && (!this.query.trim() || this.localArchiveHits.length === 0)) {
             Column() {
               PersonaEmptyState({
                 symbol: Symbols.search,
@@ -652,6 +776,7 @@ export struct AssistantSearchSheet {
                 identity: 'assistant.search.empty',
                 onAction: () => {
                   this.query = '';
+                  this.scheduleLocalArchiveSearch();
                   this.scheduleRemoteSearch();
                 }
               })
@@ -662,6 +787,19 @@ export struct AssistantSearchSheet {
             .alignItems(HorizontalAlign.Center)
           } else {
             List({ space: Tokens.spaceS }) {
+              if (this.query.trim() && this.localArchiveHits.length > 0) {
+                ListItem() {
+                  PersonaSectionLabel({ text: tr('offline_archive_section_title') })
+                    .padding({ top: Tokens.spaceXxs, bottom: Tokens.spaceXxs })
+                }
+                .id('assistant.search.archive.header')
+                ForEach(this.localArchiveHits, (hit: ArchiveSearchHit) => {
+                  ListItem() {
+                    this.localArchiveRow(hit)
+                  }
+                }, (hit: ArchiveSearchHit) => hit.scope + ':' + hit.kind + ':' + hit.chatKey + ':' + hit.refId)
+              }
+
               ForEach(this.chatResults, (entry: AssistantSearchMergedRow<BoundSearchInput>) => {
                 ListItem() {
                   this.chatRow(entry)
@@ -699,7 +837,7 @@ export struct AssistantSearchSheet {
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          if (this.agentResults.length === 0) {
+          if (this.agentResults.length === 0 && (!this.query.trim() || this.localArchiveHits.length === 0)) {
             Column() {
               PersonaEmptyState({
                 symbol: Symbols.search,
@@ -709,6 +847,7 @@ export struct AssistantSearchSheet {
                 identity: 'assistant.search.empty',
                 onAction: () => {
                   this.query = '';
+                  this.scheduleLocalArchiveSearch();
                   this.scheduleRemoteSearch();
                 }
               })
@@ -719,6 +858,19 @@ export struct AssistantSearchSheet {
             .alignItems(HorizontalAlign.Center)
           } else {
             List({ space: Tokens.spaceS }) {
+              if (this.query.trim() && this.localArchiveHits.length > 0) {
+                ListItem() {
+                  PersonaSectionLabel({ text: tr('offline_archive_section_title') })
+                    .padding({ top: Tokens.spaceXxs, bottom: Tokens.spaceXxs })
+                }
+                .id('assistant.search.archive.header')
+                ForEach(this.localArchiveHits, (hit: ArchiveSearchHit) => {
+                  ListItem() {
+                    this.localArchiveRow(hit)
+                  }
+                }, (hit: ArchiveSearchHit) => hit.scope + ':' + hit.kind + ':' + hit.chatKey + ':' + hit.refId)
+              }
+
               ForEach(this.agentResults, (item: BoundSearchInput) => {
                 ListItem() {
                   this.agentRow(item)

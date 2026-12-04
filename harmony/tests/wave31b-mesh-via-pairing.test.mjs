@@ -296,11 +296,13 @@ registerHooks({
         format: 'module',
         shortCircuit: true,
         source: `
-          export const hilog = { info() {}, error() {} };
-          export const bundleManager = { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 }, getBundleInfoForSelfSync: () => ({ versionCode: 1000000 }) };
+          export const relationalStore = { SecurityLevel: { S2: 2, S3: 3 } };
+          export const hilog = { info() {}, warn() {}, error() {} };
+          export const bundleManager = { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 }, getBundleInfoForSelfSync: () => ({ name: 'com.nwverse.persona', versionCode: 1000000 }) };
           export const common = {};
           export const preferences = { async getPreferences() { return { getSync: () => '', putSync() {}, async flush() {} }; } };
           export const i18n = { getSystemLanguage() { return 'en-US'; }, System: { setAppPreferredLanguage() {} } };
+          export default {};
         `
       };
     }

@@ -59,6 +59,7 @@ registerHooks({
           export const i18n = { getSystemLanguage: () => 'en-US', System: { setAppPreferredLanguage() {} } };
           export const bundleManager = { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 }, getBundleInfoForSelfSync: () => ({ name: 'com.nwverse.persona', versionCode: 1000000 }) };
           export const preferences = { getPreferencesSync: () => ({ getSync: (_k, d) => d, putSync() {}, flush() {} }) };
+          export const relationalStore = { SecurityLevel: { S2: 2, S3: 3 } };
           export const deviceInfo = { marketName: 'StudioPhone' };
         `
       };

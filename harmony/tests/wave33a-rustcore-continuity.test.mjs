@@ -7,7 +7,7 @@ import { createHostReplayContinuityFactory, createHostReplayTracker } from './co
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier.startsWith('@kit.')) return { url: 'w33a-kit:' + specifier, shortCircuit: true };
+    if (specifier.startsWith('@kit.') || specifier === 'libpersona_screen_video.so') return { url: 'w33a-kit:' + specifier, shortCircuit: true };
     if (context.parentURL?.includes('/entry/src/main/ets/') && specifier.startsWith('.')) {
       const base = new URL(specifier, context.parentURL);
       if (existsSync(base)) return { url: base.href, shortCircuit: true };
@@ -37,6 +37,7 @@ registerHooks({
           export const relationalStore = {};
           export const util = { generateRandomUUID: () => 'w33a-uuid' };
           export const url = { URL: { parseURL: (value) => new URL(value) } };
+          export default {};
         `
       };
     }

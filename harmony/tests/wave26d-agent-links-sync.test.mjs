@@ -37,6 +37,7 @@ registerHooks({
         '../core/SidebarNavigation', '../core/LabsSettings', '../core/TodoSubtasks',
         '../core/IntegrationsV2', '../core/MultiComputerLaunch', '../core/ClaudeTakeover',
         '../core/MeshPairing', '../core/AssistantWatches', '../core/SupervisionFleet',
+        '../core/OfflineArchiveSearch', '../core/OfflineOutboxQueue',
         '../platform/NativeFormSync'
       ].includes(specifier)) {
         const base = new URL(specifier, context.parentURL);
@@ -117,6 +118,7 @@ registerHooks({
         format: 'module',
         shortCircuit: true,
         source: `
+          export class IndexedArchiveStore { allowHub(){} hubEpoch(){return 0;} scopeFor(h,m,e=0){return JSON.stringify([h,m,e]);} isOpen(){return false;} isScopeCurrent(){return true;} async open(){} async close(){} async purgeHub(){} async clearOnDemo(){} async search(){return [];} async indexConversations(){} async indexMessages(){} async indexKnowledge(){} }
           export const hilog = { info() {}, error() {} };
           export class HttpFailure extends Error {
             constructor(status = 0, code = 'request_failed', resultUnknown = false, resultPending = false, userMessage = '') {

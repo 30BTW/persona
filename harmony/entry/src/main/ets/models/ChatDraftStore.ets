@@ -224,7 +224,15 @@ export class ChatDraftStore {
     return this.transaction(key, async (epoch: number): Promise<void> => {
       let entries = await this.entries(key);
       const existing = entries.find((old: ChatOutboxEntry) => old.id === captured.id);
-      if (existing) { if (existing.target !== captured.target || existing.revision !== captured.revision || existing.text !== captured.text || existing.context !== captured.context || existing.imageCount !== captured.imageCount || existing.attachmentSnapshot !== captured.attachmentSnapshot) throw new Error('request_updated'); return; }
+      if (existing) {
+        if (existing.target !== captured.target || existing.revision !== captured.revision || existing.text !== captured.text || existing.context !== captured.context || existing.imageCount !== captured.imageCount || existing.attachmentSnapshot !== captured.attachmentSnapshot) throw new Error('request_updated');
+        if (existing.state === 'failed') {
+          existing.state = captured.state; existing.confirmedPending = false;
+          existing.at = captured.at; existing.afterSequence = captured.afterSequence;
+          await this.local.put(key + ':' + existing.id, JSON.stringify(existing), epoch);
+        }
+        return;
+      }
       if (entries.some((old: ChatOutboxEntry) => old.target === captured.target && ['pending', 'unknown'].includes(old.state))) throw new Error('pending_action');
       const active = entries.filter((old: ChatOutboxEntry) => ['pending', 'unknown'].includes(old.state));
       if (active.length >= 128) throw new Error('pending_action');
