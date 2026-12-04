@@ -209,6 +209,7 @@ func TestGoldenRoutedCardRelay(t *testing.T) {
 			routedCardRelay(outbound, cardConfirmOutbound, time.Time{}, outboundData).Text,
 			routedCardRelay(permission, cardExtensionApproval, time.Time{}, data).Text,
 			routedCardRelay(question, cardAskUser, time.Time{}, data).Text,
+			routedCardRelay(permission, cardAgentPermission, time.Time{}, prompts.RoutedCard{Language: language, A2A: true}).Text,
 		}, "\n\n---\n\n"))
 	}
 }

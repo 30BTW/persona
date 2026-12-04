@@ -486,6 +486,13 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 	if time.Now().After(ix.ExpiresAt) {
 		return "", fmt.Errorf("interaction %s expired", ix.ID)
 	}
+	if !approval && a.Allow != nil && !*a.Allow && s.chainDeclines(ctx, ix, self) { // M1: withdrawn by a rung, never answered
+		if err := s.resolveRemembered(ix.ID, proto.Resolution{Cancel: true, AnsweredBy: proto.AnsweredByAssistant, Reason: clip(oneLine(a.Reason), 120)}, false); err != nil {
+			return "", err
+		}
+		s.workEvent(ix.MachineID, ix.SessionID, "ask_owner_card_withdrawn", map[string]any{"by": self, "card": ix.ID, "kind": ix.Kind})
+		return "Withdrawn: the agent's question is closed unanswered, recorded as yours, not the user's.", nil
+	}
 	if approval {
 		out, err := s.answerApprovalCard(ctx, self, ix, a.Allow, a.Reason)
 		if err == nil && self != "" {
@@ -625,6 +632,9 @@ func interactionAnswerRaw(ix proto.Interaction, legacy, structured json.RawMessa
 // that is the user's alone (userApproval) is refused for ask_escalate.
 func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.Interaction, allow *bool, reason string) (string, error) {
 	todo, routed := s.routedTo(ix.ID, self, s.isMain(ctx, self))
+	if !routed && allow != nil && !*allow && s.chainDeclines(ctx, ix, self) {
+		routed = true // M1: any rung of its chain may deny the owner's own card; only the owner allows it
+	}
 	if !routed {
 		return "", fmt.Errorf("interaction %s is a %s (approval) that was not handed to you as its task's supervisor: only the user can answer it in the app", ix.ID, ix.Kind)
 	}
@@ -638,7 +648,12 @@ func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.
 		if _, ok := parkWatchReviewInput(ix); ok {
 			checked.Summary = ""
 		}
-		if why := userApproval(checked); why != "" && !(s.internalCard(ix) && s.inputCardSource(ix, false) == cardConfirmOutbound) {
+		why := userApproval(checked)
+		if why == "" && s.ownersOwnCard(ctx, checked) {
+			why = "is the owner's own decision"
+		}
+		// An owner proposal is never allowed by a conversation, an outbound confirmation included (M1).
+		if why != "" && !(s.internalCard(ix) && s.inputCardSource(ix, false) == cardConfirmOutbound && !ix.OwnerProposal) {
 			if todo == "" {
 				return "", fmt.Errorf("interaction %s %s: only the user decides it; hand it to them with ask_escalate (interaction_id %s), with your recommendation", ix.ID, why, ix.ID)
 			}

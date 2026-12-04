@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -53,6 +55,9 @@ func TestChainCardClimbsToMainAndNeverReachesTheOwner(t *testing.T) {
 		t.Fatalf("chain rungs %v, want %v", ladder, want)
 	}
 	now := time.Now()
+	if s.askTick(now.Add(askHoldFor + time.Minute)); chainCardAt(s, p) != "research" {
+		t.Fatal("a card not shown to its rung yet climbed: the rung's hold starts when it is shown (G3)")
+	}
 	var seen []string
 	for i := range 3 * (askRemindMax + 3) {
 		at, onChain, _, told, _ := chainState(s, p)
@@ -62,6 +67,10 @@ func TestChainCardClimbsToMainAndNeverReachesTheOwner(t *testing.T) {
 		if len(seen) == 0 || seen[len(seen)-1] != at {
 			seen = append(seen, at)
 		}
+		s.fleet.mu.Lock()
+		held := p.route.held
+		s.fleet.mu.Unlock()
+		s.chainCardDelivered(at, ix.ID, held) // shown to its rung
 		now = now.Add(askHoldFor + time.Minute)
 		s.askTick(now)
 	}
@@ -93,6 +102,197 @@ func TestChainCardClimbsToMainAndNeverReachesTheOwner(t *testing.T) {
 		t.Fatalf("ask_escalate at main with why_owner: handled=%v err=%v, want left to the owner's path", handled, err)
 	}
 	s.fleet.mu.Unlock()
+}
+
+// chainCardAt is where chain card p waits.
+func chainCardAt(s *Service, p *pending) string {
+	at, _, _, _, _ := chainState(s, p)
+	return at
+}
+
+// G3 and M3: chain cards reach a rung on a turn at its next tool call, as one block, shown once; a rung's hold starts
+// when it is shown there, not when the card was queued.
+func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
+	s := custodyWorld(t)
+	held := time.Now().Add(-10 * time.Minute)
+	var cards []*pending
+	var queue []relayMsg
+	for _, id := range []string{"ix_a", "ix_b"} {
+		ix := chainPermission(id, "by-research")
+		p := pendingCard(s, ix)
+		p.route = &askRoute{ladder: []string{"research", "lead", "main"}, onChain: true, routedAt: held, since: held, held: held}
+		msg := routedCardRelay(ix, cardAgentPermission, held, prompts.RoutedCard{})
+		msg.CardRouted = true
+		cards, queue = append(cards, p), append(queue, msg)
+		s.a2aInTurn.Hold("research", "card:"+id, time.Now(), inTurnNote{card: id, at: msg.At, text: "card " + id, relayed: true})
+	}
+	s.relays.mu.Lock()
+	s.relayLocked(context.Background())
+	s.relays.st.Queue = map[string][]relayMsg{"research": queue}
+	s.relays.mu.Unlock()
+	if s.askTick(time.Now()); chainCardAt(s, cards[0]) != "research" {
+		t.Fatal("a card not shown yet climbed")
+	}
+	out := s.a2aAttachInTurn(context.Background(), "research", proto.TextResult("ok", false))
+	if len(out.Content) != 2 || !strings.Contains(out.Content[1].Text, "2 updates") || !strings.Contains(out.Content[1].Text, "card ix_b") {
+		t.Fatalf("the tool call did not carry both cards as one block: %+v", out.Content)
+	}
+	if again := s.a2aAttachInTurn(context.Background(), "research", proto.TextResult("ok", false)); len(again.Content) != 1 {
+		t.Fatalf("the cards were shown twice: %+v", again.Content)
+	}
+	s.relays.mu.Lock()
+	left := len(s.relays.st.Queue["research"])
+	s.relays.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d card relays still queued after the tool call showed them", left)
+	}
+	if s.askTick(time.Now().Add(askHoldFor + time.Minute)); chainCardAt(s, cards[0]) != "lead" {
+		t.Fatalf("the hold that started when it was shown ran out, and the card waits at %q, want lead", chainCardAt(s, cards[0]))
+	}
+}
+
+// 1c leftover: an agent that started the asker is a rung of its own. The card goes to it on the A2A task it started
+// the asker by (input_required), and its reply on that task answers the card.
+func TestIntermediateAgentAnswersOnItsA2ATask(t *testing.T) {
+	s, h, st, _, _, main := a2aAssistantWakeFixture(t)
+	ctx := t.Context()
+	a, b := a2aRef{"box", "agent-a"}, a2aRef{"box", "agent-b"}
+	h.mu.Lock()
+	h.sessions["box"] = []proto.Session{{SessionID: a.Session, Status: proto.StatusWorking, Agent: "codex"},
+		{SessionID: b.Session, Status: proto.StatusWorking, Agent: "codex"}}
+	h.mu.Unlock()
+	s.recordSubagentLink(a.Machine, a.Session, main.Machine, main.Session, proto.SubagentOriginA2A)
+	s.recordSubagentLink(b.Machine, b.Session, a.Machine, a.Session, proto.SubagentOriginA2A)
+	row, err := st.A2ACreate(ctx, db.A2ARow{ID: "a2a_launch_b", Owner: a2aSessionCaller(a).Owner, Request: "launch-b",
+		TargetMachine: b.Machine, TargetSession: b.Session, SourceMachine: a.Machine, SourceSession: a.Session, State: a2aWorking,
+		Body: json.RawMessage(`{"wake":true,"events":[],"launch":{"cwd":"/work"}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix := chainPermission("ix_nested", b.Session)
+	p := pendingCard(s, ix)
+	if !s.routeOnChain(ix) {
+		t.Fatal("the nested agent's card did not go on its chain")
+	}
+	s.fleet.mu.Lock()
+	ladder := slices.Clone(p.route.ladder)
+	s.fleet.mu.Unlock()
+	if want := []string{a.Session, main.Session}; !slices.Equal(ladder, want) {
+		t.Fatalf("rungs %v, want %v", ladder, want)
+	}
+	task, _ := decodeA2A(st.A2AGet(ctx, row.ID))
+	if task == nil || task.State != a2aInput || !strings.Contains(task.Events[len(task.Events)-1].Text, "a2a_send") {
+		t.Fatalf("the card did not reach agent-a on its task: %+v", task)
+	}
+	raw, _ := json.Marshal(map[string]any{"task_id": row.ID, "message_id": "deny-1", "text": "deny not needed for this run"})
+	if res := s.a2aTool(ctx, a, "a2a_send", raw); res.IsError {
+		t.Fatalf("agent-a's reply: %s", resultText(res))
+	}
+	if got := answerOf(t, p.done); got.Allow == nil || *got.Allow {
+		t.Fatalf("agent-a denied the card, the agent got %+v", got)
+	}
+}
+
+// M1: the owner's own card is any rung's to deny, never to allow; one off its chain can do neither.
+func TestChainRungDeniesButNeverAllowsTheOwnersOwnCard(t *testing.T) {
+	s := custodyWorld(t)
+	ix := chainPermission("ix_owner", "by-research")
+	ix.OwnerProposal = true
+	p := pendingCard(s, ix)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		self  string
+		allow bool
+	}{{"research", true}, {"main", true}, {"loner", false}} {
+		if _, err := s.answerApprovalCard(ctx, tc.self, ix, &tc.allow, "no"); err == nil {
+			t.Fatalf("%s answered allow=%v on the owner's own card", tc.self, tc.allow)
+		}
+	}
+	deny := false
+	if _, err := s.answerApprovalCard(ctx, "research", ix, &deny, "not now"); err != nil {
+		t.Fatalf("the dispatching conversation could not deny the owner's own card: %v", err)
+	}
+	if got := answerOf(t, p.done); got.Allow == nil || *got.Allow {
+		t.Fatalf("the agent got %+v, want a denial", got)
+	}
+}
+
+// M4: a space's conversation that hands its task's card on without why_owner hands it to its space's supervisor, not
+// the owner, and may tell main how it ends.
+func TestSpaceConversationHandsItsCardUpItsChain(t *testing.T) {
+	s := custodyWorld(t)
+	ix := chainPermission("ix_todo", "by-writing")
+	p := pendingCard(s, ix)
+	now := time.Now()
+	p.route = &askRoute{todo: "todo_w", ladder: []string{"writing", "main"}, routedAt: now, since: now, held: now}
+	raw, _ := json.Marshal(map[string]any{"todo_id": "todo_w", "reason": "the lead knows the budget"})
+	if out, err := s.toolAskEscalate(context.Background(), "writing", raw); err != nil || !strings.Contains(out, "lead") {
+		t.Fatalf("ask_escalate: %q %v", out, err)
+	}
+	if at, _, _, told, _ := chainState(s, p); at != "lead" || told {
+		t.Fatalf("the card is at %q (told=%v), want with the space's supervisor and the owner not told", at, told)
+	}
+	s.fleet.mu.Lock()
+	ladder := slices.Clone(p.route.ladder)
+	s.fleet.mu.Unlock()
+	if want := []string{"writing", "lead", "main"}; !slices.Equal(ladder, want) {
+		t.Fatalf("ladder %v, want %v: past the space's supervisor the card still reaches main", ladder, want)
+	}
+	if got := s.spaceLeadAbove(context.Background(), "writing"); got != "lead" {
+		t.Fatalf("the rung above writing is %q, want lead: its conversation_send may reach it and main", got)
+	}
+}
+
+// A task_plan agent's card (its to-do's supervisor is the space conversation that planned it) reaches that
+// conversation in its turn, as a chain card does: at its next tool call, once, out of the supervision entry, and its
+// hold starts when it was shown, though the conversation is still working.
+func TestTaskPlanCardReachesItsBusySpaceSupervisorInItsTurn(t *testing.T) {
+	s := custodyWorld(t)
+	ix := chainPermission("ix_plan", "by-writing")
+	p := pendingCard(s, ix)
+	if !s.routeAsk(ix) {
+		t.Fatal("the to-do's card was not routed to its supervisor")
+	}
+	s.fleet.mu.Lock()
+	r := p.route
+	at, todo, machine, onChain := r.at(), r.todo, r.machineAt(), r.onChain
+	if s.fleet.stateSince == nil {
+		s.fleet.stateSince = map[[2]string]stateMark{}
+	}
+	s.fleet.stateSince[[2]string{machine, "writing"}] = stateMark{state: proto.StateWorking, at: time.Now()} // on a turn
+	s.fleet.mu.Unlock()
+	if at != "writing" || todo != "todo_w" || onChain || machine == "" {
+		t.Fatalf("routed to %q on %q for %q (onChain=%v), want writing for todo_w", at, machine, todo, onChain)
+	}
+	if s.askTick(time.Now().Add(askHoldFor + time.Minute)); chainCardAt(s, p) != "writing" {
+		t.Fatal("a card not shown yet climbed while its supervisor worked")
+	}
+	before := time.Now()
+	out := s.a2aAttachInTurn(context.Background(), "writing", proto.TextResult("ok", false))
+	if len(out.Content) != 2 || !strings.Contains(out.Content[1].Text, "ix_plan") {
+		t.Fatalf("the busy supervisor's next tool call did not carry the card: %+v", out.Content)
+	}
+	if again := s.a2aAttachInTurn(context.Background(), "writing", proto.TextResult("ok", false)); len(again.Content) != 1 {
+		t.Fatalf("the card was shown twice: %+v", again.Content)
+	}
+	if asks := s.heldAsks("todo_w", "writing"); len(asks) != 0 {
+		t.Fatalf("the supervision entry lists the card shown in the turn again: %+v", asks)
+	}
+	s.fleet.mu.Lock()
+	since, delivered := p.route.since, p.route.delivered
+	s.fleet.mu.Unlock()
+	if !delivered || since.Before(before) {
+		t.Fatalf("its hold did not start when it was shown: delivered=%v since=%v", delivered, since)
+	}
+	s.askTick(since.Add(askHoldFor - time.Minute))
+	if at, _, parked, _, _ := chainState(s, p); at != "writing" || parked {
+		t.Fatalf("the card moved (at %q, parked=%v) before its hold from when it was shown ran out", at, parked)
+	}
+	// Its hold ran out though its supervisor still works: it goes up, or past its last rung back to the supervisor.
+	s.askTick(since.Add(askHoldFor + time.Minute))
+	if at, _, parked, told, _ := chainState(s, p); at == "writing" && !parked || told {
+		t.Fatalf("the hold from when it was shown did not run out: at %q, parked=%v, told=%v", at, parked, told)
+	}
 }
 
 // routedTo answers by custody: the dispatcher covers its agents, a lead its space's, main every agent; no one else. A

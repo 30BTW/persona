@@ -1,6 +1,6 @@
 {
   "assistant": {
-    "count": 55,
+    "count": 54,
     "files": [
       "assistant/acceptance.md",
       "assistant/acceptance_input.md",
@@ -48,7 +48,6 @@
       "assistant/task_attachments.md",
       "assistant/task_done_input.md",
       "assistant/task_done_when.md",
-      "assistant/task_ended.md",
       "assistant/task_goal.md",
       "assistant/task_notice.md",
       "assistant/task_run.md",

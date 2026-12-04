@@ -206,19 +206,22 @@ func (s *Service) relayOrQueueOn(ctx context.Context, machine, to string, msg re
 	}
 }
 
-// taskEndedNotice tells the conversation that planned task t, when the main conversation supervised it for that
-// conversation (a side conversation's task_plan, #4669), that t ended: accepted or cancelled, with its link. The main
-// conversation reviewed it; this is the planning conversation's record, so it is no hop and is not pushed.
+// taskEndedNotice tells the conversation that planned task t, when another conversation supervised it (#4669; a
+// conversation that supervises its own work gets none), that t ended: accepted or cancelled, with its link and who
+// reviewed it. This is the planning conversation's record, so it is no hop and is not pushed.
 func (s *Service) taskEndedNotice(ctx context.Context, t Todo, accepted bool, note string) {
 	v := t.Supervision
 	if t.Origin == "" || v == nil || v.Supervisor == "" || v.Supervisor == t.Origin || s.isMain(ctx, t.Origin) {
 		return
 	}
-	verdict := reviewCancelled
+	verdict, by := reviewCancelled, ""
 	if accepted {
 		verdict = reviewAccepted
 	}
+	if !s.isMain(ctx, v.Supervisor) {
+		by = cmp.Or(s.conversationTitle(ctx, s.directionMachine(ctx, s.settings(ctx), v.Supervisor), v.Supervisor), short(v.Supervisor))
+	}
 	text := prompts.RenderTaskEnded(prompts.TaskEnded{ID: t.ID, Title: t.Title, Link: todoLink(s.webBase(ctx), t.ID), Verdict: verdict,
-		Note: clip(oneLine(note), 200)})
+		Note: clip(oneLine(note), 200), Supervisor: by, Language: answerLanguage(s.hello(ctx).Locale)})
 	s.relayOrQueue(ctx, t.Origin, relayMsg{From: t.ID, FromTitle: "任务「" + t.Title + "」", Tool: taskEndTool, Text: text, At: time.Now().UTC()}) // i18n-ignore: the queue's label, as the task notices'
 }

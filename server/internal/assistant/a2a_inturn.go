@@ -3,10 +3,9 @@ package assistant
 import (
 	"context"
 	"errors"
-	"slices"
-	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -19,25 +18,20 @@ import (
 // delivered (a2aClaimInTurn) before it is shown, so it is shown once: by the tool call, or by the later delivery,
 // never both.
 
-// a2aInTurnMax bounds how long a kept report waits for the parent's next tool call; a2aInTurnPer how many wait per
-// conversation (the oldest go first): the delivery after the turn still has every report.
-var (
-	a2aInTurnMax = time.Hour
-	a2aInTurnPer = 20
-)
+// The same book carries every card on its way up to a rung, a chain card (relayChainCard) and a to-do's card
+// (signalAsk) alike: the card also waits as a relay or a supervision entry for that conversation, and whichever comes
+// first shows it. A tool call that shows it takes a chain card's relay off the queue and a to-do's card out of the
+// entry (heldAsks), so it is shown once, and the rung's hold starts then (cardShownInTurn). Several
+// entries for one conversation go into its next tool call together, as one block (inturn.Merge, M3).
 
-// a2aInTurnBook is the reports kept for conversations' next tool calls, by the conversation's session id.
-type a2aInTurnBook struct {
-	mu    sync.Mutex
-	notes map[string][]a2aInTurnNote
-}
-
-// a2aInTurnNote is one report: task's event seq, delivered as text, kept at at.
-type a2aInTurnNote struct {
-	delivery, task string
-	seq            int
-	text           string
-	at             time.Time
+// inTurnNote is one entry: a child's report (event seq of A2A task task) or a card (card, held at its rung since at), with
+// the text its delivery would have sent.
+type inTurnNote struct {
+	task, card string
+	seq        int
+	at         time.Time
+	text       string
+	relayed    bool // a chain card whose relay is queued too (relayChainCard)
 }
 
 // a2aHoldInTurn keeps event i of task t, a child's report to assistant conversation to that cannot be delivered now,
@@ -53,59 +47,45 @@ func (s *Service) a2aHoldInTurn(ctx context.Context, t *a2aTask, i int, to, from
 	}
 	event := e
 	event.Text = body
-	note := a2aInTurnNote{delivery: a2aDeliveryID(t.ID, e.Seq), task: t.ID, seq: e.Seq,
-		text: a2aPrompt(t, &event, from, string(s.lang(ctx)), ""), at: time.Now()}
-	b := &s.a2aInTurn
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.notes == nil {
-		b.notes = make(map[string][]a2aInTurnNote)
-	}
-	list := slices.DeleteFunc(b.notes[to.Session], func(n a2aInTurnNote) bool {
-		return n.delivery == note.delivery || note.at.Sub(n.at) > a2aInTurnMax
-	})
-	list = append(list, note)
-	if len(list) > a2aInTurnPer {
-		list = list[len(list)-a2aInTurnPer:]
-	}
-	b.notes[to.Session] = list
+	s.a2aInTurn.Hold(to.Session, a2aDeliveryID(t.ID, e.Seq), time.Now(), inTurnNote{task: t.ID, seq: e.Seq,
+		text: a2aPrompt(t, &event, from, string(s.lang(ctx)), "")})
 }
 
-// a2aTakeInTurn returns the reports kept for conversation session, oldest first, and forgets them.
-func (s *Service) a2aTakeInTurn(session string, now time.Time) []a2aInTurnNote {
-	b := &s.a2aInTurn
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	list := b.notes[session]
-	delete(b.notes, session)
-	return slices.DeleteFunc(list, func(n a2aInTurnNote) bool { return now.Sub(n.at) > a2aInTurnMax })
-}
-
-// a2aAttachInTurn adds to res, the result of a tool call by assistant conversation session, the reports kept for it
-// that it has not received yet.
+// a2aAttachInTurn adds to res, the result of a tool call by assistant conversation session, what is kept for it that it
+// has not received yet, as one block.
 func (s *Service) a2aAttachInTurn(ctx context.Context, session string, res proto.ToolResult) proto.ToolResult {
-	if session == "" {
-		return res
-	}
-	notes := s.a2aTakeInTurn(session, time.Now())
-	if len(notes) == 0 {
-		return res
-	}
-	st, err := s.a2aStore()
-	if err != nil {
-		return res
-	}
-	for _, n := range notes {
-		claimed, err := s.a2aClaimInTurn(ctx, st, n.task, n.seq)
-		if err != nil {
-			s.logf("A2A %s: keep the report for its delivery: %v", n.delivery, err)
-			continue
-		}
-		if claimed {
-			res.Content = append(res.Content, proto.Content{Type: "text", Text: n.text})
-		}
+	if merged := s.inTurnBlock(ctx, session); merged != "" {
+		res.Content = append(res.Content, proto.Content{Type: "text", Text: merged})
 	}
 	return res
+}
+
+// inTurnBlock takes what is kept for conversation session that it has not received yet, claimed as delivered, as one
+// block of text ("" for none): for its next tool call, or for the wake that delivers another report to it (M3).
+func (s *Service) inTurnBlock(ctx context.Context, session string) string {
+	if session == "" {
+		return ""
+	}
+	var texts []string
+	for _, n := range s.a2aInTurn.Take(session, time.Now()) {
+		if n.card != "" {
+			// A card still waiting at this rung, not shown there yet; a chain card's relay goes with it, and one going in
+			// right now is not shown again. A to-do's card then leaves the supervision entry (heldAsks).
+			queued := !n.relayed || s.dropQueued(session, func(m relayMsg) bool { return m.CardRouted && m.Card == n.card && m.At.Equal(n.at) }) > 0
+			if queued && s.cardShownInTurn(session, n.card, n.at) {
+				texts = append(texts, n.text)
+			}
+			continue
+		}
+		if st, err := s.a2aStore(); err == nil {
+			if claimed, err := s.a2aClaimInTurn(ctx, st, n.task, n.seq); err != nil {
+				s.logf("A2A %s: keep the report for its delivery: %v", a2aDeliveryID(n.task, n.seq), err)
+			} else if claimed {
+				texts = append(texts, n.text)
+			}
+		}
+	}
+	return inturn.Merge(texts)
 }
 
 // a2aClaimInTurn marks event seq of task id delivered when it still waits for its delivery (queued), and says whether

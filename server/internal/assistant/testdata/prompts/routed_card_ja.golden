@@ -24,3 +24,11 @@ interaction_id=ix_question kind=question machine=server session_id=worker tool=a
 
 以下のカード発信元の machine と session_id で interaction_answer を呼び出し、reason に理由を簡潔に記入してください。answers には選択肢、選択肢のない質問には自由文を指定してください。テキストだけの返信ではカードは保留のままです。
 {"interaction_id":"ix_question","machine":"server","session_id":"worker","answers":{"<question>":"<option>"},"reason":"<reason>"}
+
+---
+
+この内部カード（agent_permission）を審査してください。
+interaction_id=ix_permission kind=permission machine=server tool=enkeep_rerun
+Rerun extraction
+
+あなたが起動したAgentのカードが、あなたの判断を待っています。このタスク（task_id）に a2a_send で返信してください。最初の語を allow（許可）か deny（拒否）にし、続けて理由を書きます。返信がなければ数分後に上の段へ回ります。

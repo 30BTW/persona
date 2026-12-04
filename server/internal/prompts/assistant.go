@@ -684,12 +684,15 @@ type SpawnNotice struct {
 
 func RenderSpawnNotice(n SpawnNotice) string { return render("assistant/spawn_notice", n) }
 
-// TaskEnded tells a conversation that is not the main one that a task it handed out with task_plan, supervised by the
-// main conversation, ended (#4669): accepted or cancelled, with the task's link (or its id without one).
+// TaskEnded tells a conversation that a task it handed out with task_plan, supervised by another conversation, ended
+// (#4669): accepted or cancelled, with the task's link (or its id without one). Supervisor is that conversation's name
+// ("" for the main conversation, which the text names itself); Language is the owner's.
 type TaskEnded struct {
 	ID, Title, Link string
 	Verdict         string // accepted | cancelled
 	Note            string
+	Supervisor      string
+	Language        string
 }
 
 func RenderTaskEnded(n TaskEnded) string { return render("assistant/task_ended", n) }

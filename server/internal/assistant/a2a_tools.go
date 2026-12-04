@@ -172,6 +172,9 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 			t, err = s.a2aStart(ctx, st, cfg, c, a.a2aRef, a.ID, a.Context, a.Text, a.Wake == nil || *a.Wake, launch)
 			break
 		}
+		if v, card, err := s.answerChainCardOnA2A(ctx, st, cfg, c, a.Task, a.ID, a.Text); card {
+			return v, err // its answer to a card of the agent it started (card_route.go)
+		}
 		if t, err := s.a2aGet(ctx, st, cfg, c, a.Task); err == nil && t.Owner == c.Owner && t.State == a2aInput &&
 			a2aValidID(a.ID) && a2aValidText(a.Text) && !slices.ContainsFunc(t.Events, func(e a2aEvent) bool { return e.ID == a.ID }) {
 			// An answer that would be sent, not a retry of one already sent (a2aContinue).

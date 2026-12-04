@@ -2,11 +2,13 @@ package assistant
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/db"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome" // the package's tests declare an outcome
 )
@@ -16,8 +18,8 @@ import (
 // records it already kept: the in-memory subagent index (A2A, dispatch and task_spawn links, subagent_index.go) and a
 // to-do's supervision. Reads go through custodyRows, which takes the stored record first and the older records after
 // it, so agents started before the table existed resolve the same way. The chain an agent's cards climb is
-// custodyChain: the agents that started it, the conversation that dispatched it, the lead of that conversation's
-// space, and main. The owner is never on it.
+// custodyChain: the agents that started it, the conversation that dispatched it, the supervisor its space's
+// configuration names (spaceSupervisor), and main. The owner is never on it.
 //
 // A to-do's agents answer to the to-do's current supervisor while supervision still keeps its own record (a
 // supervisor moves without touching custody): the read takes the to-do's supervisor for an agent the to-do holds, and
@@ -217,29 +219,49 @@ func (s *Service) custodyFacts(ctx context.Context, machine, session string) (st
 	return main, facts
 }
 
-// custodyPlaces adds to facts the spaces of conversations and of every leader: a leader in a space is that space's
-// lead, which answers for every conversation's agents there. Leads go first (custody.NewLedger keeps the first lead).
+// custodyPlaces adds to facts the spaces of conversations and each space's supervisor: the one its configuration names
+// (SpaceProfile's supervision, spaceSupervisor), which answers for every conversation's agents there. A space that names
+// none has no such level: its chain goes from the conversation to main. Leads go first (custody.NewLedger keeps the
+// first lead).
 func (s *Service) custodyPlaces(ctx context.Context, conversations map[string]bool, facts *custodyadapt.Facts) {
-	cfg := s.settings(ctx)
-	ids := make([]string, 0, len(conversations)+len(cfg.Leaders))
-	for c := range conversations {
-		ids = append(ids, c)
-	}
-	ids = append(ids, cfg.Leaders...)
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	ids = slices.DeleteFunc(ids, func(id string) bool { return id == "" || id == cfg.Main })
+	main := s.settings(ctx).Main
+	ids := slices.DeleteFunc(slices.Sorted(maps.Keys(conversations)), func(id string) bool { return id == "" || id == main })
 	if len(ids) == 0 {
 		return
 	}
 	told := s.conversationSpaces(ctx, ids)
-	for _, lead := range []bool{true, false} {
-		for _, id := range ids {
-			if t := told[id]; t.known && t.space != "" && s.isLeader(ctx, id) == lead {
-				facts.Place(id, t.space, lead)
-			}
+	for _, id := range ids {
+		if t := told[id]; !t.known || t.space == "" {
+			continue
+		}
+		space := told[id].space
+		lead := s.spaceSupervisor(ctx, space)
+		if lead != "" && lead != main {
+			facts.Place(lead, space, true)
+		}
+		if lead != id {
+			facts.Place(id, space, false)
 		}
 	}
+}
+
+// spaceLeadAbove is the supervisor of conversation self's space when that is another conversation than self and main:
+// the rung above a space's conversation on its chain; "" otherwise.
+func (s *Service) spaceLeadAbove(ctx context.Context, self string) string {
+	space := s.conversationSpaces(ctx, []string{self})[self].space
+	if lead := s.spaceSupervisor(ctx, space); space != "" && lead != self && lead != s.settings(ctx).Main {
+		return lead
+	}
+	return ""
+}
+
+// spaceSupervisor is the conversation space's configuration names as its supervisor (spaceprofile), "" for none.
+func (s *Service) spaceSupervisor(ctx context.Context, space string) string {
+	e, ok := s.trackEntryOf(ctx, space)
+	if !ok {
+		return ""
+	}
+	return spaceprofile.Supervisor(e.Config.Supervision, e.Override)
 }
 
 // custodyLevels is the chain of the agent machine/session as rows, nearest first; nil when no record names it.

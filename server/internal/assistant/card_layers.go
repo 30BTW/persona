@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -402,7 +403,7 @@ func secretOrForm(ix proto.Interaction) bool {
 
 // outboundVerbs are the write verbs (connector.WriteVerb) of a connector's tool that put words out under the owner's
 // name: such a write left to the owner is kind 3.
-var outboundVerbs = []string{"send", "reply", "forward", "comment", "publish", "share", "invite", "react"}
+var outboundVerbs = ownercard.OutboundVerbs
 
 // hubCardSource is the source of a permission card one of the manager's own tools or extensions made outside ask
 // (askHub, waitPreparedCard: SessionTitle "Persona"), by its tool; "" for a card that is not one.

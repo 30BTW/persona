@@ -24,3 +24,11 @@ interaction_id=ix_question kind=question machine=server session_id=worker tool=a
 
 调用 interaction_answer，使用下方卡片发起方的 machine 和 session_id，并在 reason 中简要说明理由。在 answers 中填每个问题的选项；无选项时填自由文本。仅用文字回复会让卡片继续等待。
 {"interaction_id":"ix_question","machine":"server","session_id":"worker","answers":{"<question>":"<option>"},"reason":"<reason>"}
+
+---
+
+请审核这张内部卡片（agent_permission）。
+interaction_id=ix_permission kind=permission machine=server tool=enkeep_rerun
+Rerun extraction
+
+这是你派出的 Agent 的卡，等你决定：用 a2a_send 在这个任务（task_id）上回复，第一个词写 allow（允许）或 deny（拒绝），后面写理由。不回复，它会在几分钟后交到上一级。

@@ -115,3 +115,17 @@ func TestFactsAuthorize(t *testing.T) {
 		t.Error("sibling member read should defer to space default")
 	}
 }
+
+// A card climbs every agent between the asker and its conversation as a rung of its own, then the conversations
+// (the design's section 3.3.2, intermediate agents).
+func TestRungsKeepIntermediateAgents(t *testing.T) {
+	chain := domaintest.Ok(t, world().Resolve("main", agent("helper")))
+	want := []custodyadapt.Record{agent("researcher"), {Kind: "session", Session: "research"}, {Kind: "lead", Session: "lead"},
+		{Kind: "main", Session: "main"}}
+	if got := custodyadapt.Rungs(chain, "box", "helper"); !slices.Equal(got, want) {
+		t.Fatalf("Rungs = %+v, want %+v", got, want)
+	}
+	if got := custodyadapt.Rungs(chain, "box", "researcher"); len(got) != 3 || got[0].Session != "research" {
+		t.Fatalf("the asker is a rung of its own card: %+v", got)
+	}
+}

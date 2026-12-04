@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -314,7 +315,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	}
 	s.logf("dispatch %s/%s -> %s/%s in %s", machine, short(session), am.ID, short(res.Session.SessionID), a.Cwd)
 	child := res.Session
-	if id := s.superviseDispatched(ctx, am, child, a.Prompt, cmp.Or(from.From, short(session)), cmp.Or(from.FromMachine, machine)); id != "" {
+	if id := s.superviseDispatched(ctx, am, child, a.Prompt, cmp.Or(from.From, short(session)), cmp.Or(from.FromMachine, machine), machine, session); id != "" {
 		decision.TaskID = id
 		s.savePlacement(ctx, decision)
 	}
@@ -500,13 +501,25 @@ func (s *Service) dispatchOverview(ctx context.Context, machine string, mine []d
 	return b.String()
 }
 
-// superviseDispatched makes dispatched session c on am a supervised task of the main conversation, as agent_supervise
-// makes one (adoptAgent): a todo whose notes say which agent handed it out, its card in the main conversation's feed,
-// and the supervision messages and task_review of any task the main conversation hands out. The calling agent still
-// reads the result with dispatch_read. Without a main conversation, or when the todo cannot be made, the task runs
-// untracked as before; the start itself has succeeded either way.
-func (s *Service) superviseDispatched(ctx context.Context, am Device, c proto.Session, prompt, from, fromMachine string) string {
+// superviseDispatched makes dispatched session c on am a supervised task, as agent_supervise makes one (adoptAgent): a
+// todo whose notes say which agent handed it out, its card in its supervisor's feed, and the supervision messages and
+// task_review of any task that conversation hands out. The supervisor is the conversation the calling agent
+// (callerMachine/callerSession) answers to on its custody chain when that conversation supervises its own work (a
+// space's or side conversation, a lead), else the main conversation. The calling agent still reads the result with
+// dispatch_read. Without a supervisor, or when the todo cannot be made, the task runs untracked as before; the start
+// itself has succeeded either way.
+func (s *Service) superviseDispatched(ctx context.Context, am Device, c proto.Session, prompt, from, fromMachine, callerMachine, callerSession string) string {
 	main := s.settings(ctx).Main
+	if chain, ok := s.custodyChain(ctx, callerMachine, callerSession); ok {
+		for _, l := range custodyadapt.Levels(chain) { // the nearest conversation, past the agents that started the caller
+			if l.Machine == "" && l.Session != "" {
+				if l.Session != main && (s.isLeader(ctx, l.Session) || s.liveSideSupervisor(ctx, l.Session)) {
+					main = l.Session
+				}
+				break
+			}
+		}
+	}
 	if main == "" || c.SessionID == "" {
 		return ""
 	}

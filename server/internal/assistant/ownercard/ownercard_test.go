@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_conversation
-
-package assistant
+package ownercard
 
 import (
 	"encoding/json"
@@ -13,7 +11,7 @@ import (
 // Owner-risk text matching must classify the action, not an identifier that happens to contain a risk
 // word. A permission to inspect sender, commentary or deletegate is ordinary work a supervisor decides;
 // before identifier boundaries, substring matching mis-stamped those cards as trusted outward or
-// irreversible owner decisions (permissionDecisionClass), sending them to the owner instead.
+// irreversible owner decisions (PermissionClass), sending them to the owner instead.
 //
 // Underscore- and camelCase-joined identifiers such as comment_id, send_to, sending_status, delete_after,
 // sendMessage and deleteMany stay quiet in explicit read-only file tools (Read, Grep, Glob, LS), whereas
@@ -51,8 +49,8 @@ func TestOwnerRiskWordsRespectIdentifierBoundaries(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := userApproval(tc.ix) != ""; got != tc.isOwner {
-				t.Fatalf("owner-only = %v, want %v (%q)", got, tc.isOwner, userApproval(tc.ix))
+			if got := Approval(tc.ix) != ""; got != tc.isOwner {
+				t.Fatalf("owner-only = %v, want %v (%q)", got, tc.isOwner, Approval(tc.ix))
 			}
 		})
 	}
@@ -97,11 +95,11 @@ func TestOwnerRiskToolNameSegmentsAndReadOnlyBoundaries(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := userApproval(tc.ix) != ""; got != tc.isOwner {
-				t.Fatalf("userApproval owner-only = %v, want %v (%q)", got, tc.isOwner, userApproval(tc.ix))
+			if got := Approval(tc.ix) != ""; got != tc.isOwner {
+				t.Fatalf("Approval owner-only = %v, want %v (%q)", got, tc.isOwner, Approval(tc.ix))
 			}
-			if got := permissionDecisionClass(tc.ix); got != tc.class {
-				t.Fatalf("permissionDecisionClass = %q, want %q", got, tc.class)
+			if got := PermissionClass(tc.ix); got != tc.class {
+				t.Fatalf("PermissionClass = %q, want %q", got, tc.class)
 			}
 		})
 	}
@@ -137,11 +135,11 @@ func TestOwnerRiskCommandCompoundActionIdentifiers(t *testing.T) {
 				ToolName:  "Bash",
 				ToolInput: []byte(`{"command":` + quoteJSONString(tc.command) + `}`),
 			}
-			if got := userApproval(bashIx) != ""; got != tc.isOwner {
-				t.Fatalf("Bash userApproval owner-only = %v, want %v (%q)", got, tc.isOwner, userApproval(bashIx))
+			if got := Approval(bashIx) != ""; got != tc.isOwner {
+				t.Fatalf("Bash Approval owner-only = %v, want %v (%q)", got, tc.isOwner, Approval(bashIx))
 			}
-			if got := permissionDecisionClass(bashIx); got != tc.class {
-				t.Fatalf("Bash permissionDecisionClass = %q, want %q", got, tc.class)
+			if got := PermissionClass(bashIx); got != tc.class {
+				t.Fatalf("Bash PermissionClass = %q, want %q", got, tc.class)
 			}
 
 			unknownIx := proto.Interaction{
@@ -149,11 +147,11 @@ func TestOwnerRiskCommandCompoundActionIdentifiers(t *testing.T) {
 				ToolName: "CustomRunner",
 				Summary:  tc.command,
 			}
-			if got := userApproval(unknownIx) != ""; got != tc.isOwner {
-				t.Fatalf("unknown tool userApproval owner-only = %v, want %v (%q)", got, tc.isOwner, userApproval(unknownIx))
+			if got := Approval(unknownIx) != ""; got != tc.isOwner {
+				t.Fatalf("unknown tool Approval owner-only = %v, want %v (%q)", got, tc.isOwner, Approval(unknownIx))
 			}
-			if got := permissionDecisionClass(unknownIx); got != tc.class {
-				t.Fatalf("unknown tool permissionDecisionClass = %q, want %q", got, tc.class)
+			if got := PermissionClass(unknownIx); got != tc.class {
+				t.Fatalf("unknown tool PermissionClass = %q, want %q", got, tc.class)
 			}
 
 			screenIx := proto.Interaction{
@@ -164,11 +162,11 @@ func TestOwnerRiskCommandCompoundActionIdentifiers(t *testing.T) {
 					Options:  []screen.Option{{Key: "1", Label: "Yes"}, {Key: "2", Label: "No"}},
 				},
 			}
-			if got := userScreen(screenIx) != ""; got != tc.isOwner {
-				t.Fatalf("screen userScreen owner-only = %v, want %v (%q)", got, tc.isOwner, userScreen(screenIx))
+			if got := Screen(screenIx) != ""; got != tc.isOwner {
+				t.Fatalf("screen Screen owner-only = %v, want %v (%q)", got, tc.isOwner, Screen(screenIx))
 			}
-			if got := screenDecisionClass(screenIx); got != tc.class {
-				t.Fatalf("screen screenDecisionClass = %q, want %q", got, tc.class)
+			if got := ScreenClass(screenIx); got != tc.class {
+				t.Fatalf("screen ScreenClass = %q, want %q", got, tc.class)
 			}
 		})
 	}
@@ -198,11 +196,11 @@ func TestOwnerRiskCommandFilenamesAndResendVerbsStayOwnerOnly(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if why := userApproval(tc.ix); why == "" {
-				t.Fatalf("userApproval did not reserve the card for the owner: %q", why)
+			if why := Approval(tc.ix); why == "" {
+				t.Fatalf("Approval did not reserve the card for the owner: %q", why)
 			}
-			if got := permissionDecisionClass(tc.ix); got != tc.class {
-				t.Fatalf("permissionDecisionClass = %q, want %q", got, tc.class)
+			if got := PermissionClass(tc.ix); got != tc.class {
+				t.Fatalf("PermissionClass = %q, want %q", got, tc.class)
 			}
 		})
 	}
@@ -229,7 +227,7 @@ func TestOwnerRiskWordsKeepInflectedFormsAndChineseMatches(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.summary, func(t *testing.T) {
 			ix := proto.Interaction{Kind: proto.IxPermission, ToolName: "Bash", Summary: tc.summary}
-			if why := userApproval(ix); why == "" {
+			if why := Approval(ix); why == "" {
 				t.Fatalf("%q was not kept owner-only: %q", tc.summary, why)
 			}
 		})
@@ -258,8 +256,8 @@ func TestOwnerRiskDecisionClassSkipsIdentifiers(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := permissionDecisionClass(tc.ix); got != tc.class {
-				t.Fatalf("permissionDecisionClass = %q, want %q", got, tc.class)
+			if got := PermissionClass(tc.ix); got != tc.class {
+				t.Fatalf("PermissionClass = %q, want %q", got, tc.class)
 			}
 		})
 	}
@@ -287,11 +285,11 @@ func TestOwnerRiskScreenDialogRespectsIdentifierBoundaries(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ix := proto.Interaction{Kind: proto.IxScreen, Dialog: tc.dialog}
-			if got := userScreen(ix) != ""; got != tc.isOwner {
-				t.Fatalf("userScreen owner-only = %v, want %v (%q)", got, tc.isOwner, userScreen(ix))
+			if got := Screen(ix) != ""; got != tc.isOwner {
+				t.Fatalf("Screen owner-only = %v, want %v (%q)", got, tc.isOwner, Screen(ix))
 			}
-			if got := screenDecisionClass(ix); got != tc.class {
-				t.Fatalf("screenDecisionClass = %q, want %q", got, tc.class)
+			if got := ScreenClass(ix); got != tc.class {
+				t.Fatalf("ScreenClass = %q, want %q", got, tc.class)
 			}
 		})
 	}

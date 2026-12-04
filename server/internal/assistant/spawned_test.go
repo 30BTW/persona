@@ -152,7 +152,9 @@ func TestGoldenSpawnAndTaskEndNotices(t *testing.T) {
 		Link: "https://hub.example.com/persona/conv-2", Failed: true, Error: "Invalid API key · Fix external API key"}))
 	golden(t, "spawn_notice.silent", prompts.RenderSpawnNotice(prompts.SpawnNotice{ID: "conv-2", Title: "1110 | 研究 | 竞品定价",
 		Last: "查完了：三家都按席位收费。"}))
-	golden(t, "task_ended.accepted", prompts.RenderTaskEnded(prompts.TaskEnded{ID: "todo_1", Title: "修登录崩溃",
-		Link: "https://hub.example.com/todos?id=todo_1", Verdict: reviewAccepted, Note: "PR 已合并"}))
-	golden(t, "task_ended.cancelled", prompts.RenderTaskEnded(prompts.TaskEnded{ID: "todo_1", Title: "修登录崩溃", Verdict: reviewCancelled}))
+	for _, l := range []string{"en", "zh-Hans", "ja"} { // the main conversation supervised one, a named conversation the other
+		golden(t, "task_ended.accepted."+l, prompts.RenderTaskEnded(prompts.TaskEnded{ID: "todo_1", Title: "修登录崩溃",
+			Link: "https://hub.example.com/todos?id=todo_1", Verdict: reviewAccepted, Note: "PR 已合并", Language: l}))
+		golden(t, "task_ended.cancelled."+l, prompts.RenderTaskEnded(prompts.TaskEnded{ID: "todo_1", Title: "修登录崩溃", Verdict: reviewCancelled, Supervisor: "Research", Language: l}))
+	}
 }

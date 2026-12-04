@@ -169,15 +169,6 @@ func (s *Service) approveStandingInteraction(ix proto.Interaction) bool {
 	if err != nil || guest {
 		return false
 	}
-	task, ok := s.taskOf(ctx, ix.MachineID, ix.SessionID)
-	if !ok {
-		return false
-	}
-	taskRow, err := store.GetTodo(ctx, task.ID)
-	if err != nil || taskRow.DoneAt != nil {
-		return false
-	}
-	task.Title, task.Notes, task.PlanID = taskRow.Title, taskRow.Notes, taskRow.PlanID
 	session, ok := s.session(ctx, ix.MachineID, ix.SessionID)
 	if !ok || session.Assistant {
 		return false
@@ -186,13 +177,24 @@ func (s *Service) approveStandingInteraction(ix proto.Interaction) bool {
 	if session.WorkspaceCwd != "" {
 		cwd = session.WorkspaceCwd
 	}
+	// A to-do-less Agent a party dispatched (an A2A sub-agent) is read through its custody: its title and directory are the task's.
+	task, hasTask := s.taskOf(ctx, ix.MachineID, ix.SessionID)
+	taskRow, taskCwd := &db.TodoRow{Title: session.Title}, cwd
+	if hasTask {
+		if taskRow, err = store.GetTodo(ctx, task.ID); err != nil || taskRow.DoneAt != nil {
+			return false
+		}
+		taskCwd = ""
+	} else if !s.dispatchedAgent(ctx, ix.MachineID, ix.SessionID) {
+		return false
+	}
+	task.Title, task.Notes, task.PlanID = taskRow.Title, taskRow.Notes, taskRow.PlanID
 	// The interaction's cwd is supplied by the agent; the node's current session directory is authoritative.
 	grants, err := s.standingForDirectory(ctx, ix.MachineID, cwd)
 	if err != nil {
 		s.logf("standing authorization lookup: %v", err)
 		return false
 	}
-	taskCwd := ""
 	for _, binding := range task.Agents {
 		if binding.MachineID == ix.MachineID && binding.SessionID == ix.SessionID && binding.ReleasedAt == nil && binding.DismissedAt == nil {
 			taskCwd = binding.Cwd
@@ -213,17 +215,14 @@ func (s *Service) approveStandingInteraction(ix proto.Interaction) bool {
 		}
 		return false
 	}
-	if !assessment.WithinTask || !assessment.Complete || !assessment.Proceed {
+	target, targetsOK := standingCardTarget(ix)
+	if !targetsOK || !assessment.WithinTask || !assessment.Complete || !assessment.Proceed {
 		return false
 	}
 	for _, action := range assessment.Actions {
 		if !s.standingTaskAllows(ctx, task, action) {
 			return false
 		}
-	}
-	target, targetsOK := standingCardTarget(ix)
-	if !targetsOK {
-		return false
 	}
 	question := ix.Plan
 	if ix.Kind == proto.IxQuestion {
@@ -262,8 +261,7 @@ func (s *Service) approveStandingInteraction(ix proto.Interaction) bool {
 				r.Answers[q] = picked
 			}
 		} else {
-			yes := true
-			r.Approve = &yes
+			r.Approve = new(true)
 			r.Mode = "default"
 			r.Feedback = answer + "\n" + reason
 		}
@@ -277,7 +275,9 @@ func (s *Service) approveStandingInteraction(ix proto.Interaction) bool {
 			s.logf("standing authorization %s, interaction %s: %v", grant.ID, ix.ID, err)
 			return false
 		}
-		s.decisionsChanged(ctx, task.ID, at)
+		if task.ID != "" {
+			s.decisionsChanged(ctx, task.ID, at)
+		}
 		s.workEvent(ix.MachineID, ix.SessionID, "standing_authorized", map[string]any{"todo": task.ID, "authorization": grant.ID, "actions": assessment.Actions, "interaction": ix.ID})
 		return true
 	}
@@ -505,8 +505,8 @@ func (s *Service) standingTaskAllows(ctx context.Context, task Todo, action stri
 		return false
 	}
 	st := s.todoDB()
-	if st == nil {
-		return false
+	if task.ID == "" || st == nil { // a dispatched Agent without a to-do has no decisions or plan to narrow it
+		return task.ID == ""
 	}
 	decisions, err := st.ListTodoDecisions(ctx, task.ID, false)
 	if err != nil {

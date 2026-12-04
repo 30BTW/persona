@@ -463,6 +463,12 @@ func (s *Service) dropQueuedSupervision(conversation string) int {
 
 // dropQueuedTool takes queued messages of one tool off conversation's relay queue (one going in right now stays).
 func (s *Service) dropQueuedTool(conversation, tool string) int {
+	return s.dropQueued(conversation, func(m relayMsg) bool { return m.Tool == tool })
+}
+
+// dropQueued takes the queued messages drop picks off conversation's relay queue (one going in right now stays) and
+// says how many went.
+func (s *Service) dropQueued(conversation string, drop func(relayMsg) bool) int {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -472,7 +478,7 @@ func (s *Service) dropQueuedTool(conversation, tool string) int {
 	q := b.st.Queue[conversation]
 	kept := make([]relayMsg, 0, len(q))
 	for i, m := range q {
-		if m.Tool != tool || i == 0 && b.draining[conversation] {
+		if !drop(m) || i == 0 && b.draining[conversation] {
 			kept = append(kept, m)
 		}
 	}

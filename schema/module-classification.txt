@@ -111,6 +111,7 @@ go server/internal/assistant/handoffstats core
 go server/internal/assistant/inboxoffer core
 go server/internal/assistant/inboxoffer/inboxofferadapt core
 go server/internal/assistant/inboxoffer/inboxoffertest core
+go server/internal/assistant/inturn core
 go server/internal/assistant/kblark core
 go server/internal/assistant/kbsent core
 go server/internal/assistant/keptwatch core
@@ -121,6 +122,7 @@ go server/internal/assistant/launch core
 go server/internal/assistant/launcherlist core
 go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
+go server/internal/assistant/ownercard core
 go server/internal/assistant/ownerwords core
 go server/internal/assistant/ownerwords/ownerwordstest core
 go server/internal/assistant/ownerwords/source core
@@ -135,6 +137,7 @@ go server/internal/assistant/repositorystore core
 go server/internal/assistant/saved core
 go server/internal/assistant/spaceorder core
 go server/internal/assistant/spaceorder/spaceorderadapt core
+go server/internal/assistant/spaceprofile core
 go server/internal/assistant/supervisionrole core
 go server/internal/assistant/supervisionrole/supervisionroleadapt core
 go server/internal/assistant/task core

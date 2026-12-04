@@ -6,8 +6,10 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -19,7 +21,8 @@ func custodyWorld(t *testing.T) *Service {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	s := newStorelessService(t, f)
-	setSettings(t, s, func(v *Settings) { v.Main, v.Leaders = "main", []string{"lead"} })
+	setSettings(t, s, func(v *Settings) { v.Main, v.Leaders = "main", []string{"writing"} }) // a direction lead is no space's
+	spaceSupervised(s, "trip", "lead")
 	var rows []proto.Session
 	for _, id := range []string{"main", "research", "writing", "lead", "loner"} {
 		rows = append(rows, proto.Session{MachineID: "server", SessionID: id, Assistant: true})
@@ -45,6 +48,14 @@ func custodyWorld(t *testing.T) *Service {
 	s.todos.activeBySession[[2]string{"box", "by-writing"}] = "todo_w"
 	s.todos.mu.Unlock()
 	return s
+}
+
+// spaceSupervised makes lead the conversation space's configuration names as its supervisor (spaceprofile).
+func spaceSupervised(s *Service, space, lead string) {
+	s.trackReg.mu.Lock()
+	defer s.trackReg.mu.Unlock()
+	s.trackReg.list, s.trackReg.at = append(s.builtinTracks(), trackEntry{Slug: space, Config: assistantwire.TrackKindConfig{
+		Supervision: "leaders"}, Override: []byte(`{"supervisor":"` + lead + `"}`)}), time.Now()
 }
 
 func custodyNames(levels []custodyadapt.Record) []string {
@@ -130,7 +141,7 @@ func TestCustodyIsRecordedBesideEveryLaunchRecord(t *testing.T) {
 	database := todoTestDB(t)
 	f := newFakeHub().withMachine()
 	s := newServiceOn(t, f, database)
-	setSettings(t, s, func(v *Settings) { v.Main, v.Leaders = "main", []string{"lead"} })
+	setSettings(t, s, func(v *Settings) { v.Main = "main" })
 	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "research", Assistant: true})
 	ctx := context.Background()
 	s.recordSubagentLink("box", "by-research", "server", "research", proto.SubagentOriginDispatch)

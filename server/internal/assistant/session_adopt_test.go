@@ -203,6 +203,11 @@ func (st *failTodoLoadStore) ListTodos(ctx context.Context) ([]db.TodoRow, error
 	return nil, errors.New("the todo book is unavailable")
 }
 
+// ListAllTodoAgents fails as the book does: the custody read (subagent index) must not reach the nil todoStore.
+func (st *failTodoLoadStore) ListAllTodoAgents(context.Context) ([]db.TodoAgentRow, error) {
+	return nil, errors.New("the todo book is unavailable")
+}
+
 // When the open-todo book cannot be read the heuristic adopts nothing rather than guess: the exclusion that keeps a
 // task from stealing another task's agent cannot be evaluated. Both the upfront read (no exact id) and the lazy read
 // after a missing exact id fail closed.

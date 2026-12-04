@@ -1404,25 +1404,45 @@ every way the Agent was started (the unified dispatch and supervision design, se
    name, spending, what cannot be undone, the owner's own action, and an owner proposal. Stopping or closing an agent
    within the asker's own custody (`agent_archive`, `agent_interrupt` on an agent it answers for) is not "cannot be
    undone".
-3. **Every other card of a dispatched Agent climbs its custody chain**: the conversation that dispatched it, its space's
-   lead, then main. Each rung gets the card as a relay and answers it with `interaction_answer`; a rung that lets its hold
-   run out, ends its turn without acting, or hands it up (`ask_escalate`) passes it one rung up. **The chain stops at
-   main**: there the card waits, reminded at most `askRemindMax` times, and no timeout hands it to the owner; only main's
-   explicit `ask_escalate` with `why_owner` does. Who may answer is custody (`custody.Chain.Covers`): the dispatching
-   conversation covers its own agents, a lead every agent in its space, main every agent. An open supervised to-do keeps
-   its own routes, ahead of step 2: its ladder (whose first rung is the dispatching conversation) delivers its cards, the
-   owner's own included, which its supervisor may refuse but only the owner allows (#3589); a card the ladder declines
-   (the task waits for the owner) keeps its earlier route. Conversations in a space supervise their own tasks like any
-   other.
+3. **Every other card of a dispatched Agent climbs its custody chain**: any Agent between the asker and its
+   conversation (an Agent that started a helper), the conversation that dispatched it, its space's supervisor, then main.
+   A conversation rung gets the card as a relay and answers it with `interaction_answer`; an Agent rung gets it as
+   `input_required` on the A2A task by which it started the Agent below it, and answers by replying on that task
+   (`allow` or `deny` and the reason, or a one-question card's answer); an Agent with no such task is passed over. A rung
+   that lets its hold run out, ends its turn without acting, or hands it up (`ask_escalate`) passes it one rung up. Each
+   rung's hold starts when the card is shown there, not when it was queued. **The chain stops at main**: there the card
+   waits, reminded at most `askRemindMax` times, and no timeout hands it to the owner; only main's explicit
+   `ask_escalate` with `why_owner` does. Who may answer is custody (`custody.Chain.Covers`): the dispatching
+   conversation covers its own agents, a space's supervisor every agent in its space, main every agent. An open
+   supervised to-do keeps its own routes, ahead of step 2: its ladder (whose first rung is the dispatching conversation,
+   then its space's supervisor and main) delivers its cards, the owner's own included; a card the ladder declines (the
+   task waits for the owner) keeps its earlier route. Conversations in a space supervise what they dispatch, a to-do
+   included (`task_plan`, `agent_start`): main still sees and may take it over.
+
+**The owner's own card: any rung may deny, only the owner allows.** A rung of the asker's chain (or main) may deny the
+owner's own permission or plan, or withdraw the owner's own question (`interaction_answer` with `allow: false`); the
+answer is recorded as that rung's (`ask_supervisor_answered`, `ask_owner_card_withdrawn`). Allowing one, on a to-do's
+ladder too, stays the owner's (`server/internal/assistant/ownercard`).
+
+**A space's supervisor** is the conversation its configuration names (`supervisor` in the space's override, under
+`Supervision`; `server/internal/assistant/spaceprofile`), never a direction lead; with none, a space's conversation's
+rung above is main. A space's conversation that hands its to-do's cards on with `ask_escalate` and no `why_owner` hands
+them one rung up, to its space's supervisor or main, never to the owner (the ladder keeps main after the space's
+supervisor, and a chain card goes on as a relay to its chain), and may report how it ends to either with
+`conversation_send`.
 
 The owner's switch "Agents' cards to me" (`agent_card_supervision` `off`, below) still hands every card to the owner; the
-other scopes now govern only open to-dos' Agents and Agents no party started. Not yet: an Agent between the asker and its conversation
-(an Agent that started a helper) is skipped as a rung, and standing authorizations still need a to-do.
+other scopes now govern only open to-dos' Agents and Agents no party started. Standing authorizations answer for an
+Agent a party dispatched without a to-do too: its session's title is the task, and no to-do decision is kept.
 
-**A child's report in the parent's turn.** An A2A child's report (a question, completion, progress) waits while its
-parent's owner is on a turn (up to `ownerTurnMax`) or the parent is busy. It is also kept for the parent's next Persona
-tool call in that turn, which carries it after the tool's result (its body budgeted as an `expand_event`), and is marked
-delivered then, so it is shown once (`server/internal/assistant/a2a_inturn.go`).
+**What reaches a conversation in its turn.** An A2A child's report (a question, completion, progress) waits while its
+parent's owner is on a turn (up to `ownerTurnMax`) or the parent is busy, and a card on its way up (a chain card's
+relay, a to-do card's supervision entry) waits for its rung's turn to end. All are also kept for the conversation's next Persona tool call in that turn, which carries them after the tool's
+result (a report's body budgeted as an `expand_event`), and are marked delivered then, so each is shown once: a card
+shown there leaves its relay or supervision entry, and its rung's hold starts then, though the turn goes on. Several
+kept for one conversation come together as one block, and a wake that delivers one report to an idle conversation
+carries the others kept for it (`server/internal/assistant/a2a_inturn.go`, `server/internal/assistant/inturn`). A
+dispatched task's end notice names the conversation supervising it.
 
 #### Agents' cards to the owner (#20354, #22285)
 

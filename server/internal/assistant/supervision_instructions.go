@@ -62,7 +62,7 @@ func (s *Service) supervisionInstructions(ctx context.Context, machine, id strin
 	if !main && !background && !leader {
 		// Side chats genuinely supervise their own open tasks (#4669). Sharing the
 		// directory, a scheduled purpose, or the ability to plan is not a role.
-		if known && (!c.Assistant || c.Space != "") {
+		if known && !c.Assistant {
 			return "", nil
 		}
 		if err := s.ensureTodosLoaded(ctx); err != nil {

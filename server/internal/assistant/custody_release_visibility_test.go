@@ -244,8 +244,8 @@ func TestCustodyVisibilityAgentsListA2AReadAndOverlapG12(t *testing.T) {
 		s, f := newQuietService(t)
 		setSettings(t, s, func(v *Settings) {
 			v.MachineID, v.Main = "server", "conv1"
-			v.Leaders = []string{"space-lead"}
 		})
+		spaceSupervised(s, "qa-notes", "space-lead")
 		f.setSessions("server",
 			proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusIdle},
 			proto.Session{MachineID: "server", SessionID: "space-conv", Assistant: true, Space: "qa-notes", Status: proto.StatusIdle},
@@ -327,8 +327,8 @@ func TestCustodyVisibilityAgentsListA2AReadAndOverlapG12(t *testing.T) {
 		s, h, _, space, _, _, _ := spaceA2AFixture(t)
 		setSettings(t, s, func(v *Settings) {
 			v.MachineID, v.Main = "mac", "main-0001"
-			v.Leaders = []string{"space-lead-0001"}
 		})
+		spaceSupervised(s, "qa-notes", "space-lead-0001")
 		h.mu.Lock()
 		h.sessions["mac"] = append(h.sessions["mac"], proto.Session{
 			MachineID: "mac", SessionID: "space-lead-0001", Assistant: true, Space: "qa-notes", Status: proto.StatusIdle, Agent: "claude",

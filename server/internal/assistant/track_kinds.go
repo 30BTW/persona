@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -267,7 +268,7 @@ func kindWarnings(c assistantwire.TrackKindConfig) []string {
 
 // The fields a track may set apart from its kind (config_override). Template and default categories are the track's
 // own columns, not part of its override.
-var trackOverridable = []string{"tag_focus", "rhythms", "attention", "usage", "capture_target", "sidebar"}
+var trackOverridable = []string{"tag_focus", "rhythms", "attention", "usage", "capture_target", "sidebar", spaceprofile.Key}
 
 // applyTrackOverride is kind config c with what a track sets apart (override, a JSON object of trackOverridable
 // fields; the sidebar's icon only). The track's usage rules come on top of its kind's, so a track can only tighten.
@@ -303,6 +304,8 @@ func applyTrackOverride(c assistantwire.TrackKindConfig, override []byte) (assis
 			}
 		case "capture_target":
 			err = strict(raw, &out.CaptureTarget)
+		case spaceprofile.Key: // the space's supervisor conversation, read by custodyPlaces (spaceprofile)
+			err = spaceprofile.CheckSupervisor(raw)
 		case "sidebar":
 			var sb struct {
 				Icon *string `json:"icon"`
