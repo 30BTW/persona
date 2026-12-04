@@ -439,6 +439,7 @@
         "agent_filters": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/AgentFilterItem"}},
         "tunnels": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/TunnelItem"}},
         "routine_facts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/RoutineFactsItem"}},
+        "schedules": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/ScheduleItem"}},
         "inbox_scopes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/InboxScopeItem"}},
         "error_reports": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ErrorReportsItem"}},
         "auth_relay": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/AuthRelayItem"}},
@@ -861,6 +862,25 @@
       "properties": {
         "id": {"$ref": "#/$defs/RoutineContributionID"},
         "title": {"type": "string", "minLength": 1, "maxLength": 80}
+      },
+      "required": ["id", "title"]
+    },
+    "ScheduleContributionID": {
+      "type": "string",
+      "x-id": "ScheduleContributionID",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+      "description": "Identifies one scheduled job within its extension."
+    },
+    "ScheduleItem": {
+      "description": "A job the extension host runs on a schedule through schedule.run (#13402). Exactly one of every_minutes and cron must be given: every_minutes is 5 to 10080 minutes; cron is a standard 5-field rule (or an alias) read in the owner's time zone with runs at least 5 minutes apart. Requires an RPC runtime. At most 8 jobs per manifest.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/ScheduleContributionID"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 80, "description": "Shown to the owner and translated with l10n/<lang>.json schedules.<id>."},
+        "every_minutes": {"type": "integer", "minimum": 5, "maximum": 10080, "description": "Run every N minutes, 5 to 10080 (at most once a week)."},
+        "cron": {"type": "string", "minLength": 1, "maxLength": 120, "description": "A 5-field cron rule or an alias (@hourly, @daily, @midnight, @weekly, @monthly, @yearly, @annually), in the owner's time zone; runs at least 5 minutes apart. @every, a seconds field and TZ= are refused."},
+        "durable": {"type": "boolean", "description": "When true, an occurrence that ended interrupted or unavailable is retried (same run id, at most 3 attempts). Defaults to false."}
       },
       "required": ["id", "title"]
     },

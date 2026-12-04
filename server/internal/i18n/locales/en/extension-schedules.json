@@ -1,0 +1,8 @@
+{
+  "every_minutes": "Every {n} minutes",
+  "every_hour": "Every hour",
+  "every_hours": "Every {n} hours",
+  "every_day": "Every day",
+  "every_days": "Every {n} days",
+  "cron_custom": "On a custom schedule"
+}

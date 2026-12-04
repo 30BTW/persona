@@ -42,6 +42,8 @@ type Translation struct {
 	Groups map[string]string `json:"groups,omitempty"`
 	// MCPTools: the descriptions of its mcp_tools, by tool name.
 	MCPTools map[string]*mcpToolText `json:"mcp_tools,omitempty"`
+	// Schedules: the titles of its schedules jobs, by contribution id (schedules.<id>).
+	Schedules map[string]string `json:"schedules,omitempty"`
 }
 
 // FieldText is a configuration property's text: its title, description and confirmation (x-confirm), its choices'
@@ -95,6 +97,11 @@ func ParseTranslation(raw []byte) (*Translation, error) {
 	for _, id := range sortedKeys(t.Groups) {
 		if n := utf8.RuneCountInString(strings.TrimSpace(t.Groups[id])); n > 40 {
 			return nil, fmt.Errorf("groups.%s: at most 40 characters", id)
+		}
+	}
+	for _, id := range sortedKeys(t.Schedules) {
+		if n := utf8.RuneCountInString(strings.TrimSpace(t.Schedules[id])); n > 80 {
+			return nil, fmt.Errorf("schedules.%s: at most 80 characters", id)
 		}
 	}
 	for _, name := range sortedKeys(t.MCPTools) {
@@ -268,6 +275,15 @@ func (ts Translations) UITitle(l i18n.Lang, id, own string) string {
 	var texts []string
 	for _, t := range ts.chain(l) {
 		texts = append(texts, t.UI[id])
+	}
+	return firstText(own, texts...)
+}
+
+// ScheduleTitle is the title of schedules job id (own) in l, translated from l10n/<lang>.json schedules.<id>.
+func (ts Translations) ScheduleTitle(l i18n.Lang, id, own string) string {
+	var texts []string
+	for _, t := range ts.chain(l) {
+		texts = append(texts, t.Schedules[id])
 	}
 	return firstText(own, texts...)
 }

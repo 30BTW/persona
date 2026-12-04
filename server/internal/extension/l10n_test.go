@@ -244,3 +244,36 @@ func TestTranslationsGroupTitle(t *testing.T) {
 		t.Fatalf("a group no translation names keeps its title: %q", got)
 	}
 }
+
+// l10n/<lang>.json may translate schedules.<id> job titles; the bound is 80 runes, the manifest title's maximum.
+func TestTranslationSchedules(t *testing.T) {
+	tr, err := ParseTranslation([]byte(`{"schedules": {"water": "Watering", "digest": "Morning check"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := Translations{i18n.En: tr}
+	if got := ts.ScheduleTitle(i18n.En, "water", "Water reminders"); got != "Watering" {
+		t.Fatalf("ScheduleTitle = %q", got)
+	}
+	if got := ts.ScheduleTitle(i18n.En, "missing", "Own title"); got != "Own title" {
+		t.Fatalf("a job without a translation keeps its manifest title: %q", got)
+	}
+
+	if _, err := ParseTranslation([]byte(`{"schedules": {"water": "` + strings.Repeat("水", 80) + `"}}`)); err != nil {
+		t.Fatalf("80 runes is the bound: %v", err)
+	}
+	_, err = ParseTranslation([]byte(`{"schedules": {"water": "` + strings.Repeat("水", 81) + `"}}`))
+	if err == nil || !strings.Contains(err.Error(), "schedules.water: at most 80 characters") {
+		t.Fatalf("81 runes must be refused with the schedules bound, got %v", err)
+	}
+
+	dir := t.TempDir()
+	writeL10n(t, dir, "en.json", `{"schedules": {"water": "`+strings.Repeat("a", 81)+`"}}`)
+	ts, warnings := ReadTranslations(dir)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "schedules.water: at most 80 characters") {
+		t.Fatalf("the over-long schedules translation is skipped with a warning: %v", warnings)
+	}
+	if ts != nil {
+		t.Fatal("the only language file failed its check: no translations loaded")
+	}
+}

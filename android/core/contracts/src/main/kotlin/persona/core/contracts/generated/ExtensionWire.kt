@@ -532,6 +532,7 @@ data class ExtensionContributes(
     @SerialName("agent_filters") val agentFilters: List<ExtensionAgentFilterItem>? = null,
     val tunnels: List<ExtensionTunnelItem>? = null,
     @SerialName("routine_facts") val routineFacts: List<ExtensionRoutineFactsItem>? = null,
+    val schedules: List<ExtensionScheduleItem>? = null,
     @SerialName("inbox_scopes") val inboxScopes: List<ExtensionInboxScopeItem>? = null,
     @SerialName("error_reports") val errorReports: List<ExtensionErrorReportsItem>? = null,
     @SerialName("auth_relay") val authRelay: List<ExtensionAuthRelayItem>? = null,
@@ -579,6 +580,7 @@ private data class ExtensionContributesKnown(
     @SerialName("agent_filters") val agentFilters: List<ExtensionAgentFilterItem>? = null,
     val tunnels: List<ExtensionTunnelItem>? = null,
     @SerialName("routine_facts") val routineFacts: List<ExtensionRoutineFactsItem>? = null,
+    val schedules: List<ExtensionScheduleItem>? = null,
     @SerialName("inbox_scopes") val inboxScopes: List<ExtensionInboxScopeItem>? = null,
     @SerialName("error_reports") val errorReports: List<ExtensionErrorReportsItem>? = null,
     @SerialName("auth_relay") val authRelay: List<ExtensionAuthRelayItem>? = null,
@@ -595,7 +597,7 @@ private data class ExtensionContributesKnown(
 
 object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
     private val known = ExtensionContributesKnown.serializer()
-    private val keys = setOf<String>("connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging")
+    private val keys = setOf<String>("connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging")
     override val descriptor: SerialDescriptor = known.descriptor
 
     override fun deserialize(decoder: Decoder): ExtensionContributes {
@@ -633,6 +635,7 @@ object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
             agentFilters = fields.agentFilters,
             tunnels = fields.tunnels,
             routineFacts = fields.routineFacts,
+            schedules = fields.schedules,
             inboxScopes = fields.inboxScopes,
             errorReports = fields.errorReports,
             authRelay = fields.authRelay,
@@ -681,6 +684,7 @@ object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
             agentFilters = value.agentFilters,
             tunnels = value.tunnels,
             routineFacts = value.routineFacts,
+            schedules = value.schedules,
             inboxScopes = value.inboxScopes,
             errorReports = value.errorReports,
             authRelay = value.authRelay,
@@ -1367,6 +1371,43 @@ value class ExtensionRoutineContributionID(val raw: String) {
 data class ExtensionRoutineFactsItem(
     val id: ExtensionRoutineContributionID = ExtensionRoutineContributionID(""),
     val title: String = "",
+)
+
+/**
+ * Identifies one scheduled job within its extension. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionScheduleContributionID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * A job the extension host runs on a schedule through schedule.run (#13402). Exactly one of every_minutes and cron
+ * must be given: every_minutes is 5 to 10080 minutes; cron is a standard 5-field rule (or an alias) read in the
+ * owner's time zone with runs at least 5 minutes apart. Requires an RPC runtime. At most 8 jobs per manifest.
+ */
+@Serializable
+data class ExtensionScheduleItem(
+    val id: ExtensionScheduleContributionID = ExtensionScheduleContributionID(""),
+    /**
+     * Shown to the owner and translated with l10n/<lang>.json schedules.<id>.
+     */
+    val title: String = "",
+    /**
+     * Run every N minutes, 5 to 10080 (at most once a week).
+     */
+    @SerialName("every_minutes") val everyMinutes: Int? = null,
+    /**
+     * A 5-field cron rule or an alias (@hourly, @daily, @midnight, @weekly, @monthly, @yearly, @annually), in the
+     * owner's time zone; runs at least 5 minutes apart. @every, a seconds field and TZ= are refused.
+     */
+    val cron: String? = null,
+    /**
+     * When true, an occurrence that ended interrupted or unavailable is retried (same run id, at most 3 attempts).
+     * Defaults to false.
+     */
+    val durable: Boolean? = null,
 )
 
 /**

@@ -170,5 +170,8 @@
   "mcp_tools_write_detail": "{tools}。其中会代你执行操作的，每次使用前都会先问你：{writes}",
   "mcp_tools_agents_title": "让你电脑上的 Agent 也能用工具",
   "mcp_tools_agents_more_title": "让你电脑上的 Agent 用更多工具",
-  "mcp_tools_agents_detail": "{tools}。只有官方市场的扩展包会把工具交给 Agent"
+  "mcp_tools_agents_detail": "{tools}。只有官方市场的扩展包会把工具交给 Agent",
+  "schedules_title": "按计划自动运行",
+  "schedules_more_title": "新增按计划自动运行",
+  "schedule_item": "{title}（{rule}）"
 }

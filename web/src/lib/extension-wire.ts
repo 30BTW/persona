@@ -426,6 +426,7 @@ export interface Contributes {
   agent_filters?: AgentFilterItem[];
   tunnels?: TunnelItem[];
   routine_facts?: RoutineFactsItem[];
+  schedules?: ScheduleItem[];
   inbox_scopes?: InboxScopeItem[];
   error_reports?: ErrorReportsItem[];
   auth_relay?: AuthRelayItem[];
@@ -924,6 +925,38 @@ export function routineContributionID(raw: string): RoutineContributionID {
 export interface RoutineFactsItem {
   id: RoutineContributionID;
   title: string;
+}
+
+/**
+ * Identifies one scheduled job within its extension.
+ */
+export type ScheduleContributionID = string & { readonly __brand: "ScheduleContributionID" };
+/** A ScheduleContributionID from its raw string. */
+export function scheduleContributionID(raw: string): ScheduleContributionID {
+  return raw as ScheduleContributionID;
+}
+
+/**
+ * A job the extension host runs on a schedule through schedule.run (#13402). Exactly one of every_minutes and cron
+ * must be given: every_minutes is 5 to 10080 minutes; cron is a standard 5-field rule (or an alias) read in the
+ * owner's time zone with runs at least 5 minutes apart. Requires an RPC runtime. At most 8 jobs per manifest.
+ */
+export interface ScheduleItem {
+  id: ScheduleContributionID;
+  /** Shown to the owner and translated with l10n/<lang>.json schedules.<id>. */
+  title: string;
+  /** Run every N minutes, 5 to 10080 (at most once a week). */
+  every_minutes?: number;
+  /**
+   * A 5-field cron rule or an alias (@hourly, @daily, @midnight, @weekly, @monthly, @yearly, @annually), in the
+   * owner's time zone; runs at least 5 minutes apart. @every, a seconds field and TZ= are refused.
+   */
+  cron?: string;
+  /**
+   * When true, an occurrence that ended interrupted or unavailable is retried (same run id, at most 3 attempts).
+   * Defaults to false.
+   */
+  durable?: boolean;
 }
 
 /**

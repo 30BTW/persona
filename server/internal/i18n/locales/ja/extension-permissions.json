@@ -170,5 +170,8 @@
   "mcp_tools_write_detail": "{tools}。このうち、あなたの代わりに操作するもの（使うたびに事前に確認します）：{writes}",
   "mcp_tools_agents_title": "コンピュータの Agent にもツールを使わせる",
   "mcp_tools_agents_more_title": "コンピュータの Agent が使えるツールを追加",
-  "mcp_tools_agents_detail": "{tools}。Agent にツールを渡すのは公式マーケットのパッケージだけです"
+  "mcp_tools_agents_detail": "{tools}。Agent にツールを渡すのは公式マーケットのパッケージだけです",
+  "schedules_title": "スケジュールに沿って自動実行",
+  "schedules_more_title": "新しいスケジュールで自動実行",
+  "schedule_item": "{title}（{rule}）"
 }

@@ -993,6 +993,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
     public var agentFilters: [ExtensionAgentFilterItem]?
     public var tunnels: [ExtensionTunnelItem]?
     public var routineFacts: [ExtensionRoutineFactsItem]?
+    public var schedules: [ExtensionScheduleItem]?
     public var inboxScopes: [ExtensionInboxScopeItem]?
     public var errorReports: [ExtensionErrorReportsItem]?
     public var authRelay: [ExtensionAuthRelayItem]?
@@ -1008,7 +1009,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
     /// Extra keys stay at this object's level on the wire; declared fields always win.
     public var additionalProperties: [String: JSONValue]
 
-    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, mcpTools: [ExtensionMCPToolItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, inboxScopes: [ExtensionInboxScopeItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, codeIntelligence: [ExtensionCodeIntelligenceItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
+    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, mcpTools: [ExtensionMCPToolItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, schedules: [ExtensionScheduleItem]? = nil, inboxScopes: [ExtensionInboxScopeItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, codeIntelligence: [ExtensionCodeIntelligenceItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
         self.connectors = connectors
         self.voice = voice
         self.transcription = transcription
@@ -1038,6 +1039,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.agentFilters = agentFilters
         self.tunnels = tunnels
         self.routineFacts = routineFacts
+        self.schedules = schedules
         self.inboxScopes = inboxScopes
         self.errorReports = errorReports
         self.authRelay = authRelay
@@ -1083,6 +1085,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         case agentFilters = "agent_filters"
         case tunnels
         case routineFacts = "routine_facts"
+        case schedules
         case inboxScopes = "inbox_scopes"
         case errorReports = "error_reports"
         case authRelay = "auth_relay"
@@ -1128,6 +1131,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.agentFilters = ExtensionWireJSON.decode([ExtensionAgentFilterItem].self, from: raw["agent_filters"])
         self.tunnels = ExtensionWireJSON.decode([ExtensionTunnelItem].self, from: raw["tunnels"])
         self.routineFacts = ExtensionWireJSON.decode([ExtensionRoutineFactsItem].self, from: raw["routine_facts"])
+        self.schedules = ExtensionWireJSON.decode([ExtensionScheduleItem].self, from: raw["schedules"])
         self.inboxScopes = ExtensionWireJSON.decode([ExtensionInboxScopeItem].self, from: raw["inbox_scopes"])
         self.errorReports = ExtensionWireJSON.decode([ExtensionErrorReportsItem].self, from: raw["error_reports"])
         self.authRelay = ExtensionWireJSON.decode([ExtensionAuthRelayItem].self, from: raw["auth_relay"])
@@ -1140,12 +1144,12 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.cloudHosts = ExtensionWireJSON.decode([ExtensionCloudHostItem].self, from: raw["cloud_hosts"])
         self.codeIntelligence = ExtensionWireJSON.decode([ExtensionCodeIntelligenceItem].self, from: raw["code_intelligence"])
         self.messaging = ExtensionWireJSON.decode([ExtensionMessagingItem].self, from: raw["messaging"])
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
         additionalProperties = raw.filter { !known.contains($0.key) }
     }
 
     public func encode(to encoder: Encoder) throws {
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
         var fields = additionalProperties.filter { !known.contains($0.key) }
         if let value = connectors { fields["connectors"] = try ExtensionWireJSON.encode(value) }
         if let value = voice { fields["voice"] = try ExtensionWireJSON.encode(value) }
@@ -1176,6 +1180,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         if let value = agentFilters { fields["agent_filters"] = try ExtensionWireJSON.encode(value) }
         if let value = tunnels { fields["tunnels"] = try ExtensionWireJSON.encode(value) }
         if let value = routineFacts { fields["routine_facts"] = try ExtensionWireJSON.encode(value) }
+        if let value = schedules { fields["schedules"] = try ExtensionWireJSON.encode(value) }
         if let value = inboxScopes { fields["inbox_scopes"] = try ExtensionWireJSON.encode(value) }
         if let value = errorReports { fields["error_reports"] = try ExtensionWireJSON.encode(value) }
         if let value = authRelay { fields["auth_relay"] = try ExtensionWireJSON.encode(value) }
@@ -2286,6 +2291,73 @@ public nonisolated struct ExtensionRoutineFactsItem: Codable, Hashable, Sendable
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = (try? c.decodeIfPresent(ExtensionRoutineContributionID.self, forKey: .id)) ?? ExtensionRoutineContributionID("")
         self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+    }
+}
+
+/// Identifies one scheduled job within its extension.
+/// It encodes as the bare string.
+public nonisolated struct ExtensionScheduleContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A job the extension host runs on a schedule through schedule.run (#13402). Exactly one of every_minutes and cron
+/// must be given: every_minutes is 5 to 10080 minutes; cron is a standard 5-field rule (or an alias) read in the
+/// owner's time zone with runs at least 5 minutes apart. Requires an RPC runtime. At most 8 jobs per manifest.
+public nonisolated struct ExtensionScheduleItem: Codable, Hashable, Sendable {
+    public var id: ExtensionScheduleContributionID
+    /// Shown to the owner and translated with l10n/<lang>.json schedules.<id>.
+    public var title: String
+    /// Run every N minutes, 5 to 10080 (at most once a week).
+    public var everyMinutes: Int?
+    /// A 5-field cron rule or an alias (@hourly, @daily, @midnight, @weekly, @monthly, @yearly, @annually), in the
+    /// owner's time zone; runs at least 5 minutes apart. @every, a seconds field and TZ= are refused.
+    public var cron: String?
+    /// When true, an occurrence that ended interrupted or unavailable is retried (same run id, at most 3 attempts).
+    /// Defaults to false.
+    public var durable: Bool?
+
+    public init(id: ExtensionScheduleContributionID = ExtensionScheduleContributionID(""), title: String = "", everyMinutes: Int? = nil, cron: String? = nil, durable: Bool? = nil) {
+        self.id = id
+        self.title = title
+        self.everyMinutes = everyMinutes
+        self.cron = cron
+        self.durable = durable
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case everyMinutes = "every_minutes"
+        case cron
+        case durable
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(ExtensionScheduleContributionID.self, forKey: .id)) ?? ExtensionScheduleContributionID("")
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self.everyMinutes = try? c.decodeIfPresent(Int.self, forKey: .everyMinutes)
+        self.cron = try? c.decodeIfPresent(String.self, forKey: .cron)
+        self.durable = try? c.decodeIfPresent(Bool.self, forKey: .durable)
     }
 }
 

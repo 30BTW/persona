@@ -1,0 +1,8 @@
+{
+  "every_minutes": "{n} 分ごと",
+  "every_hour": "1 時間ごと",
+  "every_hours": "{n} 時間ごと",
+  "every_day": "毎日",
+  "every_days": "{n} 日ごと",
+  "cron_custom": "カスタムスケジュール"
+}

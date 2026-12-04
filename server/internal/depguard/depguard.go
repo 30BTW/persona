@@ -46,8 +46,10 @@ var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hubcli", "int
 // no manager business package. Upgrade owns install admission, rollback and candidate checks for both programs.
 // toolschema is the stdlib-only check of MCP tool input schemas: the hub links internal/extension, which now uses it
 // to hold the manifest's mcp_tools declarations to what the stricter model APIs accept.
+// cronrule is the shared 5-field cron rule (parse, match and owner-facing words): pure functions with no store,
+// route, process or model call; the hub links internal/extension, which validates the manifest's schedules with it.
 var Shared = []string{"internal/acceptloop", "internal/agentviewwire", "internal/aiwire", "internal/apierr", "internal/approval", "internal/assistantwire",
-	"internal/bus", "internal/buswire", "internal/channel", "internal/clitext", "internal/compat", "internal/connectorwire", "internal/conversationlog", "internal/db",
+	"internal/bus", "internal/buswire", "internal/channel", "internal/clitext", "internal/compat", "internal/connectorwire", "internal/conversationlog", "internal/cronrule", "internal/db",
 	"internal/devicewire", "internal/dialogwire", "internal/errreport", "internal/extwire", "internal/i18n",
 	"internal/identity", "internal/kbwire", "internal/larksyncwire", "internal/lazyre", "internal/link", "internal/linkwire", "internal/mailwire", "internal/managerconf", "internal/memtrim", "internal/modapi", "internal/modelretry", "internal/netaddr",
 	"internal/netproxy", "internal/nodeproto", "internal/operations/backup", "internal/osproc", "internal/pgdocker", "internal/preview", "internal/procinfo", "internal/procs", "internal/prompts",

@@ -101,6 +101,11 @@ func (m *Manifest) Validate() error {
 		if len(items) == 0 {
 			bad("contributes.%s: empty", name)
 		}
+		// The schema caps the schedules array at ScheduleItemsMost; the per-item validator checks each job but not
+		// the list length, so enforce the same admission limit here (a nine-job manifest must not parse/preview).
+		if name == "schedules" && len(items) > ScheduleItemsMost {
+			bad("contributes.%s: at most %d jobs", name, ScheduleItemsMost)
+		}
 		seen := map[string]bool{}
 		for _, raw := range items {
 			id, err := p.Item(raw)

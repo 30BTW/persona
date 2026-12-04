@@ -1,0 +1,8 @@
+{
+  "every_minutes": "每 {n} 分钟",
+  "every_hour": "每小时",
+  "every_hours": "每 {n} 小时",
+  "every_day": "每天",
+  "every_days": "每 {n} 天",
+  "cron_custom": "按自定义时间"
+}
