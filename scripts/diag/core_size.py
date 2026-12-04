@@ -76,7 +76,7 @@ def sizes(ref):
         src = Path(tmp) / "src"
         src.mkdir()
         with subprocess.Popen(
-            ["git", "-C", str(ROOT), "archive", "--format=tar", ref, "--", "server", "sdk/go"],
+            ["git", "-C", str(ROOT), "archive", "--format=tar", ref, "--", "server", "sdk/go", "third_party/go-colorful"],
             stdout=subprocess.PIPE,
         ) as archive:
             try:

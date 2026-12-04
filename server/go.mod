@@ -104,3 +104,7 @@ require (
 )
 
 replace github.com/nwverse/persona/sdk/go => ../sdk/go
+
+// go-colorful v1.4.0 without hexcolor.go, which imports database/sql/driver: the node links the terminal emulator that
+// uses it, and the device program links no database code (third_party/go-colorful/README.md).
+replace github.com/lucasb-eyer/go-colorful => ../third_party/go-colorful

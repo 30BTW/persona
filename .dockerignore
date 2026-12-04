@@ -14,6 +14,8 @@
 !integrations/runtime-sdk/
 # the extension SDK's wire types: server/go.mod replaces its module with ../sdk/go (Dockerfile)
 !sdk/go/
+# go-colorful without its database/sql/driver file: server/go.mod replaces it with ../third_party/go-colorful (Dockerfile)
+!third_party/go-colorful/
 # the shared cases the web app's tests import: the web build's tsc checks the tests too (Dockerfile)
 !spec/fixtures/
 # the desktop bridge's types, which the web app's desktop-types.d.ts re-exports (Dockerfile)
