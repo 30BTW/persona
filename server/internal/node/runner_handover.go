@@ -743,7 +743,8 @@ func (h *runnerExitHost) List(ctx context.Context) ([]sessionhost.Hosted, error)
 		p := x.p
 		h.handed[p] = true       // its reader stopped: this process never stops it
 		liveAssistants.Delete(p) // nothing of this process speaks for it any more
-		e, ok := byConv[sessionhost.ConvID(p.id)]
+		// By the runner's name: the session id, or an app-server conversation's process key (sessionhost_codex.go).
+		e, ok := byConv[sessionhost.ConvID(p.runner.conv)]
 		var blob []byte
 		err := fmt.Errorf("runner of %s not found", short(p.id))
 		if ok {
@@ -752,7 +753,7 @@ func (h *runnerExitHost) List(ctx context.Context) ([]sessionhost.Hosted, error)
 		if err != nil {
 			log.Printf("node: runner conv=%s: not handed over: %v (it will be reclaimed)", short(p.id), err)
 			h.outcomes[p.id] = "stopped"
-			h.released = append(h.released, p.id)
+			h.released = append(h.released, p.runner.conv)
 			continue
 		}
 		cursor := sessionhost.Cursor{OutSeq: x.cursor, InSeq: runnerInputs.Written(e.Conv)}
@@ -1133,7 +1134,7 @@ func (n *Node) installRunnerAdoptions() {
 				continue
 			}
 			if n.restoreRunner(ctx, host, a.Entry, a.Stream) {
-				accounted[string(a.Entry.Conv)] = true
+				accounted[runnerEntrySession(a.Entry)] = true
 			} else {
 				report.Reattached--
 				report.Missing = append(report.Missing, a.Entry.Conv)
@@ -1159,7 +1160,7 @@ func (n *Node) installRunnerAdoptions() {
 			if held[e.Conv] || slices.Contains(report.Missing, e.Conv) || isPTYEntry(e) {
 				continue
 			}
-			accounted[string(e.Conv)] = true // finished with evidence
+			accounted[runnerEntrySession(e)] = true // finished with evidence
 			if s, err := host.Attach(ctx, e.Ref(), e.Cursor()); err == nil {
 				n.restoreRunner(ctx, host, e, s)
 				continue

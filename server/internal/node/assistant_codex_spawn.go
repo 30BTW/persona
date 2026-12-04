@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -207,91 +210,69 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 			releaseGates()
 		}
 	}()
+	// With runner hosting on, the app-server runs in a runner named by its process key (sessionhost_codex.go): it
+	// outlives this node process, and a hot update hands it to the next one instead of stopping it.
+	var runner *runnerProcess
+	var proc atomic.Pointer[assistantProc]
+	if runnerHostingEnabled() {
+		if runner, err = n.prepareCodexRunner(key, agent); err != nil {
+			return nil, err
+		}
+		defer runner.abort()
+		runner.retire = codexRunnerRetire(n.dir, &proc)
+		gateEnv = runnerGateEnv(gateEnv, runner.endpoints().GateBase, n.gateProxyAddr())
+	}
 	cmd.Env = identity.Environment(cmd.Env, gateEnv...)
 	cmd.Env = identity.Environment(cmd.Env, modelSourceEnvironment(sourceSession(assistantModelSource(execution), id), n.bin)...)
 	cmd.SysProcAttr = osproc.SessionGroupAttr()
 	msysCmdLine(cmd)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
 	instructions := instructionsDigest(cwd)
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s: %w", launcher, err)
+	var stdin io.WriteCloser
+	var stdout, stderr io.ReadCloser
+	wait := cmd.Wait
+	if runner != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = runner.start(ctx, noderunner.CommandSpec(cmd))
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("start %s: %w", launcher, err)
+		}
+		stdin, stdout, stderr = runner, runner.stdout, runner.stderr
+		cmd.Process, _ = os.FindProcess(runner.childPID)
+		wait = runner.wait
+	} else {
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			return nil, err
+		}
+		if stdout, err = cmd.StdoutPipe(); err != nil {
+			return nil, err
+		}
+		if stderr, err = cmd.StderrPipe(); err != nil {
+			return nil, err
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, fmt.Errorf("start %s: %w", launcher, err)
+		}
 	}
 	started = true
-	p := &assistantProc{id: id, agent: agent, launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}),
+	p := &assistantProc{runner: runner, id: id, agent: agent, launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}),
 		stderrDone: make(chan struct{}),
 		born:       time.Now(), lastActive: time.Now(), model: execution, fingerprint: n.executionFingerprint(launcher, execution), procKey: n.processKey(launcher, execution),
 		instructions: instructions, personaMCPOnly: personaMCPOnly, categories: categories, origin: procOrigin,
 		pidStart: assistantPIDStart(cmd)}
+	proc.Store(p)
 	c := &codexConn{n: n, p: p, key: key, memDir: memDir, pending: map[int64]chan codexReply{}, asks: map[string]context.CancelFunc{}, files: map[string][]string{},
 		nameGates: nameGates, resumeSource: source}
 	p.cx = c
+	trackCodexProtocol(c)
 	n.mu.Lock()
 	n.akeys[key] = p
 	n.mu.Unlock()
-	go func() {
-		defer close(p.stderrDone)
-		var tail []string
-		logLines(stderr, func(l string) {
-			if strings.Contains(l, "ERROR") && !strings.Contains(l, "unrecognized configuration") {
-				n.logger.Printf("assistant %s %s: %s", agent, key, l)
-			}
-			if clean := strings.TrimSpace(ansiRe.ReplaceAllString(l, "")); clean != "" {
-				if tail = append(tail, clean); len(tail) > assistantStderrTail {
-					tail = tail[1:]
-				}
-				p.mu.Lock()
-				p.stderrTail = append([]string(nil), tail...)
-				p.mu.Unlock()
-			}
-		})
-	}()
+	go n.watchCodexStderr(p, agent, key, stderr)
 	p.owner.Store(n)
 	liveAssistants.Store(p, struct{}{})
 	go c.read(stdout)
-	go func() {
-		defer close(p.exitDone)
-		waitErr := cmd.Wait()
-		// Out of the tables before anything slower: the pid is free for the system to reuse from here on.
-		// A replaced process's late exit is not confused with the current one (detachReaped checks the table).
-		owner, wasSpare, recovery := n.detachReaped(p, p.id, key, nil)
-		if p.stopped.Load() {
-			osproc.SweepGroup(cmd.Process.Pid, assistantGroupSweep)
-		}
-		releaseGates()
-		c.mu.Lock()
-		c.closed = true
-		for _, cancel := range c.asks {
-			cancel()
-		}
-		c.mu.Unlock()
-		liveAssistants.Delete(p)
-		close(p.exited)
-		if n.keeper != nil {
-			n.keeper.forget(p) // kept by a handover while its group was being swept
-		}
-		if wasSpare || p.id == "" {
-			return
-		}
-		if recovery != nil {
-			owner.finishAssistantRecoveryOnExit(p, recovery)
-			return
-		}
-		n := p.ownerOr(owner)
-		n.recordAssistantExitError(p.id, p, waitErr)
-		n.emitDelta(p.id, "")
-		n.notifySessions()
-	}()
+	go n.watchCodexExit(p, c, key, wait, releaseGates)
 
 	ctx, cancel := context.WithTimeout(context.Background(), codexStartTimeout)
 	defer cancel()
@@ -305,6 +286,64 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 		n.mu.Unlock()
 	}
 	return p, nil
+}
+
+// watchCodexStderr keeps the last lines an app-server printed on stderr (what a failed start said) and logs its errors,
+// until its stderr ends.
+func (n *Node) watchCodexStderr(p *assistantProc, agent, key string, stderr io.Reader) {
+	defer close(p.stderrDone)
+	var tail []string
+	logLines(stderr, func(l string) {
+		if strings.Contains(l, "ERROR") && !strings.Contains(l, "unrecognized configuration") {
+			n.logger.Printf("assistant %s %s: %s", agent, key, l)
+		}
+		if clean := strings.TrimSpace(ansiRe.ReplaceAllString(l, "")); clean != "" {
+			if tail = append(tail, clean); len(tail) > assistantStderrTail {
+				tail = tail[1:]
+			}
+			p.mu.Lock()
+			p.stderrTail = append([]string(nil), tail...)
+			p.mu.Unlock()
+		}
+	})
+}
+
+// watchCodexExit waits for an app-server conversation's process (its own child, or the app-server in a runner,
+// started here or taken over from an earlier node process) to end, takes it out of the node's tables and releases
+// what its start held. A runner handed over to the next node process never ends here: its wait never returns.
+func (n *Node) watchCodexExit(p *assistantProc, c *codexConn, key string, wait func() error, releaseGates func()) {
+	defer close(p.exitDone)
+	waitErr := wait()
+	// Out of the tables before anything slower: the pid is free for the system to reuse from here on.
+	// A replaced process's late exit is not confused with the current one (detachReaped checks the table).
+	owner, wasSpare, recovery := n.detachReaped(p, p.id, key, nil)
+	if p.runner == nil && p.stopped.Load() {
+		osproc.SweepGroup(p.cmd.Process.Pid, assistantGroupSweep)
+	}
+	releaseGates()
+	c.mu.Lock()
+	c.closed = true
+	for _, cancel := range c.asks {
+		cancel()
+	}
+	c.mu.Unlock()
+	forgetCodexLedger(c)
+	liveAssistants.Delete(p)
+	close(p.exited)
+	if n.keeper != nil {
+		n.keeper.forget(p) // kept by a handover while its group was being swept
+	}
+	if wasSpare || p.id == "" {
+		return
+	}
+	if recovery != nil {
+		owner.finishAssistantRecoveryOnExit(p, recovery)
+		return
+	}
+	o := p.ownerOr(owner)
+	o.recordAssistantExitError(p.id, p, waitErr)
+	o.emitDelta(p.id, "")
+	o.notifySessions()
 }
 
 // codexDirs is the workspace and the memory directory (made if missing) as Codex gets them, symlinks resolved: both

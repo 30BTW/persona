@@ -221,8 +221,10 @@ func (n *Node) spawnAssistantWith(id, cwd, launcher string, resume, spare bool, 
 		// this; a compaction (assistant_compact.go) resumes a process that is not running through here alone.
 		return nil, errGuestAgent
 	}
-	if agent == "codex" || agent == traexAgent {
-		return n.spawnAssistantAppServer(agent, id, cwd, launcher, resume, spare, "", options...)
+	if rt, ok := runnerRuntimes[agent].(codexRunner); ok {
+		// Codex and the TRAE CLI run their app-server through their runtime adapter, hosted in a runner with runner
+		// hosting on (sessionhost_codex.go).
+		return rt.spawn(n, id, cwd, launcher, resume, spare, "", options...)
 	}
 	if id == "" {
 		id = newUUID()
@@ -319,6 +321,12 @@ func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, arg
 	return cmd
 }
 
+// externalRunnerRuntime is the runtime name of an external adapter's runner-hosted conversation (the runner's
+// metadata, the handover entry): external:<adapter id>.
+func externalRunnerRuntime(launcher string) string {
+	return "external:" + strings.TrimPrefix(launcher, proto.ExternalLauncherPrefix)
+}
+
 func (n *Node) spawnClaude(id, cwd, launcher string, resume, spare bool, options ...modelExecution) (*assistantProc, error) {
 	return n.spawnClaudeWith(id, cwd, launcher, resume, spare, spawnRound{}, options...)
 }
@@ -392,10 +400,15 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	var runner *runnerProcess
 	var cacheProxy assistantCacheProxy
 	var cacheNoProxyUpper, cacheNoProxyLower string
-	if runnerHostingEnabled() && !proto.IsExternalLauncher(launcher) {
+	if runnerHostingEnabled() {
 		runner, cacheProxy, cacheNoProxyUpper, cacheNoProxyLower, err = n.prepareClaudeRunner(startCtx, id, launcher, cwd, settings, configPath, compaction, execution, spare || guest || round.anchor != "")
 		if err != nil {
 			return nil, err
+		}
+		if proto.IsExternalLauncher(launcher) {
+			// An external adapter speaks Claude's stream-json but is its own runtime: it is handed over only once its
+			// runtime adapter is registered (runnerRuntimes), and stopped at a hot exit until then.
+			runner.runtime = externalRunnerRuntime(launcher)
 		}
 		defer func() {
 			runner.abort()
@@ -523,14 +536,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		}
 	}()
 	if runner != nil {
-		gp := n.gates()
-		gp.mu.Lock()
-		local := ""
-		if gp.ln != nil {
-			local = gp.ln.Addr().String()
-		}
-		gp.mu.Unlock()
-		gateEnv = runnerGateEnv(gateEnv, runner.endpoints().GateBase, local)
+		gateEnv = runnerGateEnv(gateEnv, runner.endpoints().GateBase, n.gateProxyAddr())
 	}
 	env = identity.Environment(env, gateEnv...)
 	if guest {
@@ -582,6 +588,9 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		err = runner.start(ctx, noderunner.CommandSpec(cmd))
 		cancel()
 		if err != nil {
+			if proto.IsExternalLauncher(launcher) {
+				return nil, externalAdapterError(startCtx, err)
+			}
 			return nil, err
 		}
 		stdin, stdout, stderr = runner, runner.stdout, runner.stderr
