@@ -143,7 +143,7 @@ describe("the settings search's index", () => {
     finds(t("settings-hubsettings.auto_update"), "hub", "hub-auto-update");
     finds(t("settings-hubsettings.channel"), "hub", "hub-channel");
     finds(t("settings-knowledge.topics_switch"), "knowledge", "knowledge-topics-switch");
-    finds(t("settings-extensions.secrets_title"), "extensions", "extensions");
+    finds(t("settings-extensions.secrets_title"), "integrations", "extensions");
     finds(t("settings.revoke"), "devices", "devices");
     finds(t("lib-shortcuts.cmd_jump"), "shortcuts", "shortcut-jump");
     finds(t("settings.device_tokens"), "devices", "devices");
@@ -179,8 +179,8 @@ describe("the settings search's index", () => {
     expect(found("时区")).toContain("persona/runs-on/时区");
     // Revoke is named Revoke, not Connect a new device; the API key is found as a key and a secret
     expect(found("撤销")).toEqual(["devices/devices/撤销"]);
-    expect(found("密钥")).toEqual(expect.arrayContaining(["extensions/extensions/密钥", "models/settings-providers/新增供应商"]));
-    expect(found("token")).toEqual(expect.arrayContaining(["devices/devices/设备 token", "extensions/market/管理市场"]));
+    expect(found("密钥")).toEqual(expect.arrayContaining(["integrations/extensions/密钥", "models/settings-providers/新增供应商"]));
+    expect(found("token")).toEqual(expect.arrayContaining(["devices/devices/设备 token", "integrations/market/管理市场"]));
   });
 
   it("finds a label typed without its spaces, or with other case", () => {
@@ -190,35 +190,30 @@ describe("the settings search's index", () => {
     expect(searchSettings("effort").groups.map((g) => g.anchor)).toEqual(expect.arrayContaining(["settings-claude", "settings-codex", "settings-model-config"]));
   });
 
-  it.each(languages)("remaps Inbox Sources search entries to integrations -sources when integrations_v2 is on in $lang", ({ t, searchSettings }) => {
+  it.each(languages)("finds Inbox Sources in Integrations in $lang", ({ t, searchSettings }) => {
     const label = t("settings-nav.tab_sources");
-    const off = searchSettings(label, false);
-    expect(off.tabs).toContain("sources");
-    expect(off.tabs).not.toContain("integrations");
-    expect(off.groups).toContainEqual(expect.objectContaining({ tab: "sources", anchor: "inbox-sources" }));
-
-    const on = searchSettings(label, true, true);
+    const on = searchSettings(label, true);
     expect(on.tabs).toContain("integrations");
     expect(on.tabs).not.toContain("sources");
     expect(on.groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "inbox-sources", sub: "-sources" }));
 
-    const flow = searchSettings(t("settings-integrations.view_sources"), true, true);
+    const flow = searchSettings(t("settings-integrations.view_sources"), true);
     expect(flow.groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "inbox-sources", sub: "-sources" }));
 
     const fwdLabel = t("settings-assistantsettings.inbox_todo_forward");
-    expect(searchSettings(fwdLabel, false).groups).toContainEqual(expect.objectContaining({ tab: "sources", anchor: "inbox-todo-forward" }));
-    expect(searchSettings(fwdLabel, true, true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "inbox-todo-forward", sub: "-sources:rules" }));
+    expect(searchSettings(fwdLabel, false).groups).toContainEqual(expect.objectContaining({ tab: "persona", anchor: "inbox-todo-forward" }));
+    expect(searchSettings(fwdLabel, true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "inbox-todo-forward", sub: "-sources:rules" }));
   });
 
   it.each(languages)("uses the available Data flow destination once in $lang", ({ t, searchSettings }) => {
     const forward = t("settings-assistantsettings.inbox_todo_forward");
     const flow = t("settings-integrations.view_sources");
-    expect(searchSettings(forward, true, true).groups).toEqual([
+    expect(searchSettings(forward, true).groups).toEqual([
       expect.objectContaining({ tab: "integrations", group: `${flow} › ${forward}`, sub: "-sources:rules" }),
     ]);
-    expect(searchSettings(forward, true, false).groups).toEqual([expect.objectContaining({ tab: "persona" })]);
+    expect(searchSettings(forward, false).groups).toEqual([expect.objectContaining({ tab: "persona" })]);
     for (const key of ["settings-nav.tab_sources", "settings-integrations.view_sources", "external-sources.flows"]) {
-      expect(searchSettings(t(key), true, false).groups.filter((g) => g.sub === "-sources" || g.sub?.startsWith("-sources:"))).toEqual([]);
+      expect(searchSettings(t(key), false).groups.filter((g) => g.sub === "-sources" || g.sub?.startsWith("-sources:"))).toEqual([]);
     }
   });
 
@@ -230,14 +225,14 @@ describe("the settings search's index", () => {
       ["settings-larkdisplay.edit_history", "builtin:lark"], ["external-sources.flows", "-sources:rules"],
       ["settings-integrations.thread_mode_title", "builtin:feishu-bot"], ["settings-integrations.thread_idle_hours_title", "builtin:feishu-bot"],
     ]) {
-      expect(searchSettings(t(key), true, true).groups, key).toContainEqual(expect.objectContaining({ tab: "integrations", sub }));
+      expect(searchSettings(t(key), true).groups, key).toContainEqual(expect.objectContaining({ tab: "integrations", sub }));
     }
     for (const field of ["thread_mode", "thread_idle_hours"]) {
-      expect(searchSettings(field, true, true).groups).toEqual([
+      expect(searchSettings(field, true).groups).toEqual([
         expect.objectContaining({ sub: "builtin:feishu-bot", anchor: `configuration-channel-routing-feishu-${field}` }),
       ]);
     }
-    expect(searchSettings(t("settings-extensions.title"), true, true).groups).toContainEqual(expect.objectContaining({
+    expect(searchSettings(t("settings-extensions.title"), true).groups).toContainEqual(expect.objectContaining({
       tab: "integrations", anchor: "extensions", group: t("settings-integrations.group_extensions"),
     }));
   });
@@ -245,9 +240,9 @@ describe("the settings search's index", () => {
   it("hides the Web Shell search entry until at least one web_shells extension is installed", () => {
     const { t, searchSettings } = english;
     const label = t("settings-webshell.label");
-    expect(searchSettings(label, false, undefined, false).groups.some((g) => g.anchor === "web-shell")).toBe(false);
-    expect(searchSettings(label, false, undefined, true).groups).toContainEqual(expect.objectContaining({ tab: "appearance", anchor: "web-shell" }));
-    expect(searchSettings(label, true, false, true).groups).toContainEqual(expect.objectContaining({ tab: "appearance", anchor: "web-shell" }));
+    expect(searchSettings(label, undefined, false).groups.some((g) => g.anchor === "web-shell")).toBe(false);
+    expect(searchSettings(label, undefined, true).groups).toContainEqual(expect.objectContaining({ tab: "appearance", anchor: "web-shell" }));
+    expect(searchSettings(label, false, true).groups).toContainEqual(expect.objectContaining({ tab: "appearance", anchor: "web-shell" }));
   });
 
   it.each(languages)("finds the Agents Highlights tab switch in Labs in $lang", ({ t, searchSettings }) => {
@@ -287,7 +282,7 @@ describe("the settings search's index", () => {
       [/^shortcut-(.+)$/, "anchor={`shortcut-${s.id}`}", (id) => [...SHORTCUTS, ...LOCAL_SHORTCUTS].some((s) => s.id === id)],
       [/^knowledge-(.+)$/, "anchor={`knowledge-${kind}`}", (kind) => kind === "messages" || kind === "docs"],
       [/^settings-(.+)$/, "id={`settings-${id}`}", (id) => ["claude", "codex", "agy", "omp", "grok"].includes(id)],
-      [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || id === "assistant-todos-v2-todos_v2" || id === "assistant-tasks-kernel-tasks_kernel" || id === "assistant-integrations-v2-integrations_v2" || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-agents-highlights-agents_highlights"],
+      [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || id === "assistant-todos-v2-todos_v2" || id === "assistant-tasks-kernel-tasks_kernel" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-agents-highlights-agents_highlights"],
     ];
     const drawn = (anchor: string) =>
       new RegExp(`\\b(anchor|data-settings-row|data-settings-group|id)="${anchor}"`).test(sources) ||

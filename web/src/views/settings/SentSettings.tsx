@@ -1,21 +1,25 @@
-// Settings › Connectors › Records sent as you (#2412, docs/extensions/connectors.md "Sent as the user", docs/web/web.md "Settings"): what Persona wrote in the
+// Settings › Integrations › Records sent as you (#2412, docs/extensions/connectors.md "Sent as the user"): what Persona wrote in the
 // user's name through the connectors, newest first, from GET /api/v1/connectors/sent. A row: the connector, where it went,
 // how long ago, the first lines of what it said and how the gate let it through (a rule, "always allow" in the chat, the
 // card on the phone, the assistant answering that card, or the extension sending on its own) with the chat that asked,
 // which opens. A row opens its full text and fields, and Recall when the hub can take the message back. Older rows load a
 // page at a time; the connector chips filter (Lark and the connectors the loaded rows show).
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { sentOwner, subscribeSentOwner } from "../../lib/sent-chat-rules";
 import { SentChatRules } from "./SentChatRules";
 import { formatNumber, t } from "../../i18n";
 import { ago } from "../../lib/format";
 import { conversationRoute } from "../../lib/inbox";
+import { BUILTIN_MANAGER, shownManager } from "../../lib/manager-choice";
+import { managerOf } from "../../lib/managers";
 import { href, onLinkClick } from "../../lib/router";
+import { currentAssistant, ownedAssistant, type ScopedAssistantClient } from "../../lib/scoped-assistant-api";
 import {
   allowedBy, connectorChoices, connectorName, listSent, mergeSent, originInfo, previewLines, recallProblem, recallSent, refreshed, seenConnectors,
   SENT_TEXT_MOST, sentProblem, targetFields, targetText, textCut, whenText, type SentItem,
 } from "../../lib/sent";
 import { useStore } from "../../lib/store";
+import { useScopedAssistant } from "../../lib/useScopedAssistant";
 import { documentPage, visiblePoll } from "../../lib/visible-poll";
 import { Button, copyText, cx, Dialog, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -38,14 +42,19 @@ interface Reading {
   controllers: Set<AbortController>;
 }
 
-export function SentSettings() {
-  const owner = useSyncExternalStore(subscribeSentOwner, sentOwner, sentOwner);
-  return <OwnedSentSettings key={owner} />;
+export function SentSettings({ manager }: { manager?: string } = {}) {
+  const ownerKey = () => sentOwner(manager ?? shownManager());
+  const owner = useSyncExternalStore(subscribeSentOwner, ownerKey, ownerKey);
+  // The previous visit's write can finish after a switch away and back to the same assistant.
+  const { client, roster } = useScopedAssistant(manager ? ownedAssistant(manager) : currentAssistant, "sent", owner);
+  const name = managerOf(roster, client.managerId)?.name ?? (client.managerId === BUILTIN_MANAGER ? "Persona" : undefined);
+  return <OwnedSentSettings key={owner} owner={owner} client={client} name={name} />;
 }
 
-function OwnedSentSettings() {
-  const owner = useRef(sentOwner()).current;
-  const current = () => owner === sentOwner();
+function OwnedSentSettings({ owner, client, name }: { owner: string; client: ScopedAssistantClient; name?: string }) {
+  const live = useRef(false);
+  useLayoutEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const current = () => live.current && owner === sentOwner(client.managerId);
   const [filter, setFilter] = useState<string | null>(null);
   const [items, setItems] = useState<SentItem[] | null>(null);
   // what the list holds now, for the reads that come in later to merge with
@@ -81,7 +90,7 @@ function OwnedSentSettings() {
       if (!r.live || !current() || r.blocked) return;
       const mine = ++r.seq;
       const controller = new AbortController(); r.controllers.add(controller);
-      return listSent({ connector: filter, signal: controller.signal })
+      return listSent(client, { connector: filter, signal: controller.signal })
         .then((page) => {
           if (!r.live || !current() || r.blocked || mine !== r.seq) return;
           r.has = true;
@@ -120,7 +129,7 @@ function OwnedSentSettings() {
     setLoadingMore(true);
     setMoreError("");
     const controller = new AbortController(); r.controllers.add(controller);
-    listSent({ before: asked, connector: r.filter, signal: controller.signal })
+    listSent(client, { before: asked, connector: r.filter, signal: controller.signal })
       .then((page) => {
         if (!r.live || !current() || r.blocked || seq !== r.seq || cursor.current !== asked) return;
         r.older = true;
@@ -136,15 +145,16 @@ function OwnedSentSettings() {
   // Recall the row `id` (the user confirmed in the details): reads of the list that started before it are dropped, the
   // row the hub answers with is shown at once, then the first page is read again whether it worked or not (a `too_old`
   // or `already_recalled` row changes too). The failure in plain words, "" when it worked.
-  const recall = async (id: number): Promise<string> => {
+  const recall = async (id: number): Promise<string | null> => {
     const r = reading.current;
-    if (!r || !current()) return "";
+    if (!r || !current()) return null;
     r.blocked = true;
     r.seq++;
     let fresh: SentItem | null = null;
     let error = "";
-    try { fresh = await recallSent(id); } catch (e) { error = recallProblem(e); }
-    if (r.live && current() && r === reading.current) {
+    try { fresh = await recallSent(client, id); } catch (e) { error = recallProblem(e); }
+    if (!current()) return null;
+    if (r.live && r === reading.current) {
       if (fresh) {
         const it = fresh;
         held.current = mergeSent(held.current ?? [], [it]);
@@ -223,6 +233,7 @@ function OwnedSentSettings() {
 
   return (
     <>
+      {name && <p className="mb-3 px-1 text-meta text-ink-2">{t("settings-sent.owner", { name })}</p>}
       {chips && (
         <div role="group" aria-label={t("settings-sent.filter_label")} className="mb-4 flex flex-wrap gap-1.5">
           <Chip on={filter === null} onClick={() => setFilter(null)}>
@@ -236,7 +247,7 @@ function OwnedSentSettings() {
         </div>
       )}
       {body}
-      <SentChatRules item={open} onChanging={() => {
+      <SentChatRules client={client} ownerCurrent={current} item={open} onChanging={() => {
         const r = reading.current;
         if (r) { r.blocked = true; r.seq++; r.older = false; r.controllers.forEach(c => c.abort()); }
       }} onChanged={async () => {
@@ -336,7 +347,7 @@ function Field({ label, children, mono }: { label: string; children: React.React
 
 /** Recall in the details: shown only when the hub says the message can be taken back (or a recall of it just failed, to
  *  keep its reason), asked once inline, then `confirm: true` goes to the hub. A recalled row says when. */
-function SentRecall({ item, recall }: { item: SentItem; recall: (id: number) => Promise<string> }) {
+function SentRecall({ item, recall }: { item: SentItem; recall: (id: number) => Promise<string | null> }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -346,6 +357,7 @@ function SentRecall({ item, recall }: { item: SentItem; recall: (id: number) => 
     setBusy(true);
     setError("");
     const failed = await recall(item.id);
+    if (failed === null) return;
     setBusy(false);
     setError(failed);
     if (!failed) setAsking(false);

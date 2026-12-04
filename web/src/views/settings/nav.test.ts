@@ -32,7 +32,7 @@ describe("settings location", () => {
   });
   it("lists each category once across Settings home and Advanced", () => {
     const listed = NAV_GROUPS.flatMap((g) => g.tabs);
-    expect([...listed, ...ADVANCED_HUB_TABS].sort()).toEqual([...TABS].sort());
+    expect([...listed, ...ADVANCED_HUB_TABS].sort()).toEqual(TABS.filter((t) => !["extensions", "channels", "connectors", "sources"].includes(t)).sort());
   });
   it("knows a category was opened from the list (Back goes to it)", () => {
     expect(openedFromList({ [FROM_LIST]: true, personaOverlay: "o1" })).toBe(true);
@@ -56,11 +56,11 @@ describe("settings location", () => {
     expect(TABS).not.toContain("sent");
     expect(settingsAt("?tab=sent")).toEqual({ tab: "connectors", sub: "-sent", section: null });
     expect(settingsHref("connectors", "-sent", false)).toBe("/settings?tab=connectors&connector=-sent");
-    expect(redirectLegacySettings("?tab=sent&manager=work", "")).toBe("/settings?tab=connectors&manager=work&connector=-sent");
+    expect(redirectLegacySettings("?tab=sent&manager=work", "")).toBe("/settings?tab=integrations&manager=work&integration=-sent%40work");
     for (const path of ["/settings/sent", "/settings/sent/"]) {
-      expect(redirectLegacySettings("", "", path)).toBe("/settings?tab=connectors&connector=-sent");
+      expect(redirectLegacySettings("", "", path)).toBe("/settings?tab=integrations&integration=-sent");
     }
-    expect(redirectLegacySettings("?tab=connectors&connector=-sent", "")).toBeNull();
+    expect(redirectLegacySettings("?tab=connectors&connector=-sent", "")).toBe("/settings?tab=integrations&integration=-sent");
   });
   it("keeps the legacy purpose in the canonical model URL", () => {
     expect(settingsAt("?tab=model-config&purpose=agent.triage&manager=work")).toEqual({ tab: "models", sub: "agent.triage", section: "model-config" });
@@ -75,11 +75,6 @@ describe("settings location", () => {
     expect(settingsAt("?tab=extensions&extension=-channels")).toEqual({ tab: "channels", sub: null, section: null });
     expect(settingsAt("?tab=channels&channel=wechat")).toEqual({ tab: "channels", sub: "wechat", section: null });
   });
-  it("puts channels immediately before connectors in both layouts", () => {
-    expect(TABS[TABS.indexOf("connectors") - 1]).toBe("channels");
-    const listed = NAV_GROUPS.flatMap((g) => g.tabs);
-    expect(listed[listed.indexOf("connectors") - 1]).toBe("channels");
-  });
   it("gives every category a one-line hint, and no group shares a name with one of its rows (#3636)", () => {
     for (const k of TABS) expect(TAB_INFO[k].hint.trim()).not.toBe("");
     const titles = [t("settings-nav.group_assistant", { name: "助手" }), t("settings-nav.group_device"), t("settings-nav.group_hub")];
@@ -91,27 +86,21 @@ describe("settings sidebar groups", () => {
   it("has the current assistant's, this device's, the hub's and Labs on its own, in that order", () => {
     expect(NAV_GROUPS.map((g) => g.key)).toEqual(["assistant", "device", "hub", "labs"]);
     expect(NAV_GROUPS.map((g) => g.tabs)).toEqual([
-      ["models", "persona", "prompts", "integrations", "channels", "connectors", "sources", "extensions", "knowledge", "agents"],
+      ["models", "persona", "prompts", "integrations", "knowledge", "agents"],
       ["general", "appearance", "messaging", "notifications", "shortcuts", "advanced"],
       ["hub", "avatar"],
       ["labs"],
     ]);
     expect(ADVANCED_HUB_TABS).toEqual(["managers", "devices"]);
     expect([...ASSISTANT_TABS]).toEqual(NAV_GROUPS[0].tabs);
-    // An explicit opt-out restores the legacy tabs and hides Integrations.
-    expect(navGroups(false)[0]!.tabs).toEqual([
-      "models", "persona", "prompts", "channels", "connectors", "sources", "extensions", "knowledge", "agents",
-    ]);
-    // When integrations_v2 is on, channels/connectors/sources/extensions collapse 4-in-1 into integrations.
-    expect(navGroups(true)[0]!.tabs).toEqual([
+    expect(navGroups()[0]!.tabs).toEqual([
       "models", "persona", "prompts", "integrations", "knowledge", "agents",
     ]);
   });
 
   it("consolidates appearance controls under the dedicated Appearance tab and redirects legacy links (#18226)", () => {
     expect(NAV_GROUPS.find((g) => g.key === "device")!.tabs).toEqual(["general", "appearance", "messaging", "notifications", "shortcuts", "advanced"]);
-    expect(navGroups(true).find((g) => g.key === "device")!.tabs).toContain("appearance");
-    expect(navGroups(false).find((g) => g.key === "device")!.tabs).toContain("appearance");
+    expect(navGroups().find((g) => g.key === "device")!.tabs).toContain("appearance");
     expect(settingsHref("appearance", null, false)).toBe("/settings?tab=appearance");
     expect(redirectLegacySettings("?tab=advanced", "#theme-color")).toBe("/settings?tab=appearance#theme-color");
     expect(redirectLegacySettings("?tab=general", "#text-size")).toBe("/settings?tab=appearance#text-size");
@@ -133,116 +122,66 @@ describe("settings sidebar groups", () => {
       expect(groups.some((g) => (g.tab === "general" || g.tab === "advanced") && g.anchor === anchor)).toBe(false);
     }
     const wsLabel = t("settings-webshell.label");
-    expect(searchSettings(wsLabel, false, undefined, false).groups.some((g) => g.anchor === "web-shell")).toBe(false);
-    expect(searchSettings(wsLabel, false, undefined, true).groups).toContainEqual(expect.objectContaining({ tab: "appearance", group: wsLabel, anchor: "web-shell" }));
+    expect(searchSettings(wsLabel, undefined, false).groups.some((g) => g.anchor === "web-shell")).toBe(false);
+    expect(searchSettings(wsLabel, undefined, true).groups).toContainEqual(expect.objectContaining({ tab: "appearance", group: wsLabel, anchor: "web-shell" }));
   });
 
-  it("redirects legacy connectors/channels/extensions/sources routes into integrations when integrations_v2 is on", () => {
+  it("redirects legacy connectors/channels/extensions/sources routes into integrations", () => {
     const sampleState = JSON.stringify({ p: "source", id: "sub_push_1" });
     const encodedState = encodeURIComponent(sampleState);
-    expect(redirectLegacySettings("?tab=connectors", "", "/settings", true)).toBe("/settings?tab=integrations&filter=data");
-    expect(redirectLegacySettings("?tab=channels", "", "/settings", true)).toBe("/settings?tab=integrations&filter=channels");
-    expect(redirectLegacySettings("?tab=extensions", "", "/settings", true)).toBe("/settings?tab=integrations");
-    expect(redirectLegacySettings("?tab=sources", "", "/settings", true)).toBe("/settings?tab=integrations&integration=-sources");
-    expect(redirectLegacySettings("?tab=sources&manager=work", "", "/settings", true))
+    expect(redirectLegacySettings("?tab=connectors", "", "/settings")).toBe("/settings?tab=integrations&filter=data");
+    expect(redirectLegacySettings("?tab=channels", "", "/settings")).toBe("/settings?tab=integrations&filter=channels");
+    expect(redirectLegacySettings("?tab=extensions", "", "/settings")).toBe("/settings?tab=integrations");
+    expect(redirectLegacySettings("?tab=sources", "", "/settings")).toBe("/settings?tab=integrations&integration=-sources");
+    expect(redirectLegacySettings("?tab=sources&manager=work", "", "/settings"))
       .toBe("/settings?tab=integrations&manager=work&integration=-sources%40work");
-    expect(redirectLegacySettings(`?tab=sources&state=${encodedState}`, "", "/settings", true))
+    expect(redirectLegacySettings(`?tab=sources&state=${encodedState}`, "", "/settings"))
       .toBe(`/settings?tab=integrations&integration=${encodeURIComponent(`-sources/${encodedState}`)}`);
-    expect(redirectLegacySettings(`?tab=sources&state=${encodedState}&manager=work`, "", "/settings", true))
+    expect(redirectLegacySettings(`?tab=sources&state=${encodedState}&manager=work`, "", "/settings"))
       .toBe(`/settings?tab=integrations&manager=work&integration=${encodeURIComponent(`-sources@work/${encodedState}`)}`);
-    expect(redirectLegacySettings("", "", "/settings/sources", true))
+    expect(redirectLegacySettings("", "", "/settings/sources"))
       .toBe("/settings?tab=integrations&integration=-sources");
-    expect(redirectLegacySettings("", "", `/settings/sources/${encodedState}`, true))
+    expect(redirectLegacySettings("", "", `/settings/sources/${encodedState}`))
       .toBe(`/settings?tab=integrations&integration=${encodeURIComponent(`-sources/${encodedState}`)}`);
-    expect(redirectLegacySettings("", "", `/settings/sources@work/${encodedState}`, true))
+    expect(redirectLegacySettings("", "", `/settings/sources@work/${encodedState}`))
       .toBe(`/settings?tab=integrations&manager=work&integration=${encodeURIComponent(`-sources@work/${encodedState}`)}`);
-    expect(redirectLegacySettings("?tab=connectors&connector=github%40work&manager=work", "", "/settings", true))
+    expect(redirectLegacySettings("?tab=connectors&connector=github%40work&manager=work", "", "/settings"))
       .toBe("/settings?tab=integrations&manager=work&integration=connector%3Agithub%40work");
-    expect(redirectLegacySettings("?tab=connectors&connector=feishu-bot", "", "/settings", true))
+    expect(redirectLegacySettings("?tab=connectors&connector=feishu-bot", "", "/settings"))
       .toBe("/settings?tab=integrations&integration=builtin%3Afeishu-bot");
-    expect(redirectLegacySettings("?tab=channels&channel=feishu", "", "/settings", true))
+    expect(redirectLegacySettings("?tab=channels&channel=feishu", "", "/settings"))
       .toBe("/settings?tab=integrations&integration=builtin%3Afeishu-bot");
-    expect(redirectLegacySettings("?tab=channels&channel=wechat%40work", "", "/settings", true))
+    expect(redirectLegacySettings("?tab=channels&channel=wechat%40work", "", "/settings"))
       .toBe("/settings?tab=integrations&manager=work&integration=channel%3Awechat%40work");
-    expect(redirectLegacySettings("?tab=extensions&extension=larkx%40work", "", "/settings", true))
+    expect(redirectLegacySettings("?tab=extensions&extension=larkx%40work", "", "/settings"))
       .toBe("/settings?tab=integrations&manager=work&integration=ext%3Alarkx%40work");
-    expect(redirectLegacySettings("?tab=extensions&extension=larkx%40work%2Fui%2Fboard", "", "/settings", true))
+    expect(redirectLegacySettings("?tab=extensions&extension=larkx%40work%2Fui%2Fboard", "", "/settings"))
       .toBe("/settings?tab=integrations&manager=work&integration=ext%3Alarkx%40work%2Fui%2Fboard");
-    expect(redirectLegacySettings("?tab=extensions&extension=-market%2Fofficial%2Flarkx", "", "/settings", true))
+    expect(redirectLegacySettings("?tab=extensions&extension=-market%2Fofficial%2Flarkx", "", "/settings"))
       .toBe("/settings?tab=integrations&integration=-market%2Fofficial%2Flarkx");
-    expect(redirectLegacySettings("", "", "/settings/connectors/github@work", true))
+    expect(redirectLegacySettings("", "", "/settings/connectors/github@work"))
       .toBe("/settings?tab=integrations&manager=work&integration=connector%3Agithub%40work");
-    expect(redirectLegacySettings("", "", "/settings/channels/wechat@work", true))
+    expect(redirectLegacySettings("", "", "/settings/channels/wechat@work"))
       .toBe("/settings?tab=integrations&manager=work&integration=channel%3Awechat%40work");
-    expect(redirectLegacySettings("", "", "/settings/extensions/larkx@work", true))
+    expect(redirectLegacySettings("", "", "/settings/extensions/larkx@work"))
       .toBe("/settings?tab=integrations&manager=work&integration=ext%3Alarkx%40work");
-    expect(redirectLegacySettings("", "", "/settings/sent", true))
+    expect(redirectLegacySettings("", "", "/settings/sent"))
       .toBe("/settings?tab=integrations&integration=-sent");
-    expect(redirectLegacySettings("?tab=integrations&integration=ext%3Alarkx", "", "/settings", true)).toBeNull();
-    expect(redirectLegacySettings("?tab=integrations&integration=-sources", "", "/settings", true)).toBeNull();
+    expect(redirectLegacySettings("?tab=integrations&integration=ext%3Alarkx", "", "/settings")).toBeNull();
+    expect(redirectLegacySettings("?tab=integrations&integration=-sources", "", "/settings")).toBeNull();
   });
 
-  it("redirects integrations routes back to legacy connectors/channels/extensions/sources when integrations_v2 is off", () => {
-    const sampleState = JSON.stringify({ p: "source", id: "sub_push_1" });
-    const encodedState = encodeURIComponent(sampleState);
-    expect(redirectLegacySettings("?tab=integrations", "", "/settings", false)).toBe("/settings?tab=extensions");
-    expect(redirectLegacySettings("?tab=integrations&filter=channels", "", "/settings", false)).toBe("/settings?tab=channels");
-    expect(redirectLegacySettings("?tab=integrations&filter=data", "", "/settings", false)).toBe("/settings?tab=connectors");
-    expect(redirectLegacySettings("?tab=integrations&integration=-sources", "", "/settings", false)).toBe("/settings?tab=sources");
-    expect(redirectLegacySettings("?tab=integrations&integration=-sources%40work", "", "/settings", false))
-      .toBe("/settings?tab=sources&manager=work");
-    expect(redirectLegacySettings(`?tab=integrations&integration=${encodeURIComponent(`-sources/${encodedState}`)}`, "", "/settings", false))
-      .toBe(`/settings?tab=sources&state=${encodedState}`);
-    expect(redirectLegacySettings(`?tab=integrations&integration=${encodeURIComponent(`-sources@work/${encodedState}`)}`, "", "/settings", false))
-      .toBe(`/settings?tab=sources&manager=work&state=${encodedState}`);
-    expect(redirectLegacySettings("", "", "/settings/integrations/-sources", false)).toBe("/settings?tab=sources");
-    expect(redirectLegacySettings("", "", "/settings/integrations/-sources@work", false)).toBe("/settings?tab=sources&manager=work");
-    expect(redirectLegacySettings("", "", `/settings/integrations/-sources/${encodedState}`, false))
-      .toBe(`/settings?tab=sources&state=${encodedState}`);
-    expect(redirectLegacySettings("", "", `/settings/integrations/-sources@work/${encodedState}`, false))
-      .toBe(`/settings?tab=sources&manager=work&state=${encodedState}`);
-    expect(redirectLegacySettings("", "", "/settings/sources", false)).toBe("/settings?tab=sources");
-    expect(redirectLegacySettings("", "", `/settings/sources/${encodedState}`, false))
-      .toBe(`/settings?tab=sources&state=${encodedState}`);
-    expect(redirectLegacySettings("?tab=sources", "", "/settings", false)).toBeNull();
-    expect(redirectLegacySettings("", "", "/settings/integrations", false)).toBe("/settings?tab=extensions");
-    expect(redirectLegacySettings("", "", "/settings/integrations/builtin:mail", false)).toBe("/settings?tab=connectors&connector=mail");
-    expect(redirectLegacySettings("", "", "/settings/integrations/builtin:feishu-bot@work", false))
-      .toBe("/settings?tab=connectors&manager=work&connector=feishu-bot%40work");
-    expect(redirectLegacySettings("", "", "/settings/integrations/connector:github@work", false))
-      .toBe("/settings?tab=connectors&manager=work&connector=github%40work");
-    expect(redirectLegacySettings("", "", "/settings/integrations/channel:wechat@work", false))
-      .toBe("/settings?tab=channels&manager=work&channel=wechat%40work");
-    expect(redirectLegacySettings("", "", "/settings/integrations/ext:larkx@work", false))
-      .toBe("/settings?tab=extensions&manager=work&extension=larkx%40work");
-    expect(redirectLegacySettings("", "", "/settings/integrations/ext:larkx@work/ui/board", false))
-      .toBe("/settings?tab=extensions&manager=work&extension=larkx%40work%2Fui%2Fboard");
-    expect(redirectLegacySettings("", "", "/settings/integrations/-market", false))
-      .toBe("/settings?tab=extensions&extension=-market");
-    expect(redirectLegacySettings("", "", "/settings/integrations/-sent", false))
-      .toBe("/settings?tab=connectors&connector=-sent");
-    // While assistant state is still loading ("loading"), do not redirect away from integrations or sources yet.
-    expect(redirectLegacySettings("?tab=integrations&integration=builtin%3Amail", "", "/settings", "loading")).toBeNull();
-    expect(redirectLegacySettings("?tab=sources", "", "/settings", "loading")).toBeNull();
-
-  });
-
-  it("remaps Settings search to integrations when integrations_v2 is on and hides integrations when off", () => {
-    expect(searchSettings("集成与扩展", false).tabs).not.toContain("integrations");
-    expect(searchSettings("渠道", true).tabs).toContain("integrations");
-    expect(searchSettings("渠道", true).tabs).not.toContain("channels");
-    expect(searchSettings("收件箱来源", false).tabs).toContain("sources");
-    expect(searchSettings("收件箱来源", false).tabs).not.toContain("integrations");
-    expect(searchSettings("收件箱来源", true, true).tabs).toContain("integrations");
-    expect(searchSettings("收件箱来源", true, true).tabs).not.toContain("sources");
-    expect(searchSettings("收件箱来源", true, true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "inbox-sources", sub: "-sources" }));
-    expect(searchSettings("数据流向", true, true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "inbox-sources", sub: "-sources" }));
-    expect(searchSettings("邮箱", true).groups.some((g) => g.sub === "builtin:mail")).toBe(false);
+  it("finds the integrations category by old labels and lands on current detail pages", () => {
+    for (const query of ["集成与扩展", "渠道", "收件箱来源"]) {
+      expect(searchSettings(query).tabs).toContain("integrations");
+    }
+    for (const [query, sub] of [["收件箱来源", "-sources"], ["数据流向", "-sources"], ["扩展市场", "-market"], ["以你的名义发出", "-sent"]]) {
+      expect(searchSettings(query, true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", sub }));
+    }
+    expect(searchSettings("邮箱").groups.some((g) => g.sub === "builtin:mail")).toBe(false);
     registerTestMailbox();
-    expect(searchSettings("邮箱", true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "mail", sub: "builtin:mail" }));
-    expect(searchSettings("扩展市场", true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "market", sub: "-market" }));
-    expect(searchSettings("以你的名义发出", true).groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "sent", sub: "-sent" }));
-    expect(searchSettings(t("settings-labs.integrations_v2_title"), true).groups.some((g) => g.tab === "labs")).toBe(false);
+    expect(searchSettings("邮箱").groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "mail", sub: "builtin:mail" }));
+    expect(searchSettings("统一集成与扩展").groups.some((g) => g.tab === "labs")).toBe(false);
   });
 
   // audit item 66: the hub's own page was a hard-coded lowercase "hub", and Models and Knowledge selection shared a mark
@@ -279,7 +218,7 @@ describe("settings search", () => {
     expect(searchSettings("Agent").tabs).toContain("agents");
   });
   it("matches a category by hint", () => {
-    expect(searchSettings("邮箱").tabs).toContain("connectors");
+    expect(searchSettings("邮箱").tabs).toContain("integrations");
   });
   it("matches a page group by its heading", () => {
     const r = searchSettings("外观");
@@ -288,11 +227,11 @@ describe("settings search", () => {
   it("matches a models/agents section", () => {
     expect(searchSettings("Codex").groups.some((g) => g.tab === "agents" && g.anchor === "settings-codex")).toBe(true);
   });
-  it("finds the Sent entry under Connectors by its label and existing hint", () => {
+  it("finds the Sent entry under Integrations by its label and existing hint", () => {
     for (const q of ["以你的名义发出", "放行原因"]) {
       const result = searchSettings(q);
       expect(result.tabs).not.toContain("sent");
-      expect(result.groups).toContainEqual(expect.objectContaining({ tab: "connectors", anchor: "sent" }));
+      expect(result.groups).toContainEqual(expect.objectContaining({ tab: "integrations", anchor: "sent", sub: "-sent" }));
     }
   });
   // audit item 18: only the categories and group headings were found, none of the settings on the pages

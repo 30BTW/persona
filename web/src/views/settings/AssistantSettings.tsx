@@ -126,7 +126,6 @@ interface AssistantState extends AgentAutoNamingState {
    *  default; unset from a hub before it. */
   inbox_todo_forward?: boolean;
   /** Unified Integrations & Extensions Labs trial (#14802): off by default; unset from a hub before it. */
-  integrations_v2?: boolean;
   /** Modular Task Kernel Labs trial (#19908): off by default; unset from a hub before it. */
   tasks_kernel?: boolean;
   /** "The main chat supervises its own tasks" (#4927, #5082, docs/assistant/unified-entry.md "Background supervisor"):
@@ -788,7 +787,6 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
   const entries = useMemo(() => memoryEntries(files ?? []), [files]);
   const on = tasks?.filter((task) => task.enabled).length ?? 0;
   const next = tasks ? upcoming(tasks, 1)[0] : undefined;
-  const deduplicateInboxForward = info?.integrations_v2 === true && hasInboxSources;
   const inboxForwardSourcesHref = `${integrationHref({ kind: "data-flow", tab: "rules" }, manager)}#inbox-todo-forward`;
 
   const hasMeetingsOrRecordings =
@@ -1001,7 +999,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
             </Row>
           )}
           {typeof info.inbox_todo_forward === "boolean" && (
-            deduplicateInboxForward ? (
+            hasInboxSources ? (
               <a
                 data-settings-row="inbox-todo-forward"
                 href={BASE + inboxForwardSourcesHref}

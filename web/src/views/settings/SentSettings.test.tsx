@@ -11,7 +11,11 @@ type Call = { path: string; resolve: (v: unknown) => void; reject: (e: unknown) 
 const calls: Call[] = [];
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
-  api: (path: string) => path === "/connectors/sent/chat-rules" ? Promise.resolve({ rules: [], most: 500 }) : new Promise((resolve, reject) => calls.push({ path, resolve, reject })),
+  api: (path: string) => {
+    if (path === "/managers") return Promise.resolve({ default: "assistant", managers: [{ id: "assistant", name: "Persona", online: true }] });
+    if (path === "/connectors/sent/chat-rules") return Promise.resolve({ rules: [], most: 500 });
+    return new Promise((resolve, reject) => calls.push({ path, resolve, reject }));
+  },
 }));
 const copied: string[] = [];
 vi.mock("../../ui/atoms", async (orig) => ({

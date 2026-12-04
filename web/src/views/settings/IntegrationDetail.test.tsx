@@ -20,7 +20,7 @@ import { applyCompleteSessions, getState, subscribe } from "../../lib/store";
 import type { ExtensionTrust } from "../../lib/tracks";
 import { FEATURES } from "./FeishuBot";
 import { Extensions } from "./Extensions";
-import { IntegrationDetail as DetailView, isIntegrationsV2Active, partitionExtensionFields } from "./IntegrationDetail";
+import { IntegrationDetail as DetailView, partitionExtensionFields } from "./IntegrationDetail";
 import { IntegrationDetail } from "../../test/legacy-integration-detail";
 import { projectedDetailModel } from "./integrations/projectedDetail";
 import { Integrations } from "./Integrations";
@@ -215,6 +215,7 @@ function setStoreAssistant(integrations_v2: boolean | undefined, manager = "assi
   applyCompleteSessions([SEED_SESSION]);
   applyCompleteSessions([SEED_SESSION], [], {
     features: ["channels", "connectors", "extensions"],
+    assistantError: null,
     assistant: {
       machine_id: "hub",
       session_id: "main-1",
@@ -292,6 +293,7 @@ beforeEach(() => {
       return result instanceof Response ? result : ok(result);
     }
     if (url.endsWith("/managers")) return ok(servedRoster);
+    if (url.endsWith("/assistant")) return ok({ manager: manager ?? "assistant", integrations_v2: true });
     if (url.endsWith("/auth/tokens")) return ok({ current: "", tokens: [] });
     if (url.endsWith("/assistant/extension-trust")) {
       const grant = grants[manager ?? "assistant"];
@@ -422,43 +424,13 @@ describe("IntegrationDetail pure helpers & lazy import", () => {
     expect(parts.advanced.map((x) => x.name)).toEqual(["e"]);
   });
 
-  it("gates integrations_v2 fail-closed and respects assistant manager scope", () => {
-    expect(isIntegrationsV2Active(null)).toBe(false);
-    expect(isIntegrationsV2Active({ manager: "assistant", integrations_v2: false })).toBe(false);
-    expect(isIntegrationsV2Active({ manager: "assistant" })).toBe(false);
-    expect(isIntegrationsV2Active({ manager: "assistant", integrations_v2: true }, "assistant")).toBe(true);
-    expect(isIntegrationsV2Active({ manager: "assistant", integrations_v2: true }, "other")).toBe(false);
-  });
 });
 
-describe("integrations_v2 gating & legacy isolation", () => {
-  it("renders fallback and issues zero API requests when integrations_v2 is false", async () => {
-    setStoreAssistant(false);
-    act(() => {
-      root.render(
-        <IntegrationDetail
-          target={{ kind: "extension", id: "larkx", manager: "assistant" }}
-          fallback={<div data-legacy-fallback>Legacy view</div>}
-        />,
-      );
-    });
-    await flush();
-
-    expect(host.querySelector("[data-legacy-fallback]")?.textContent).toBe("Legacy view");
-    expect(host.querySelector("[data-integration-detail]")).toBeNull();
-    expect(requests).toHaveLength(0);
-  });
-
-  it("renders nothing by default when integrations_v2 is omitted (older hub)", async () => {
-    setStoreAssistant(undefined);
-    act(() => {
-      root.render(<IntegrationDetail target={{ kind: "builtin", id: "mail", manager: "assistant" }} />);
-    });
-    await flush();
-
-    expect(host.innerHTML).toBe("");
-    expect(requests).toHaveLength(0);
-  });
+it.each([false, undefined])("opens the integration detail when the profile routing flag is %s", async (value) => {
+  setStoreAssistant(value);
+  await act(async () => root.render(<IntegrationDetail target={{ kind: "extension", id: "larkx", manager: "assistant" }} />));
+  await flush();
+  expect(host.querySelector('[data-integration-detail="larkx"]')).not.toBeNull();
 });
 
 describe("Integrations server detail", () => {
@@ -758,7 +730,7 @@ describe("Built-in services", () => {
   ])("shows a quiet closed state and a way back on a direct link to %s", async (id, message) => {
     applyCompleteSessions([SEED_SESSION], [], { features: ["modules", "lark"] });
     const onBack = vi.fn();
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind: "builtin", id, manager: "assistant" }} onBack={onBack} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id, manager: "assistant" }} onBack={onBack} />));
 
     expect(host.textContent).toContain(t(`settings-integrations.${message}`));
     expect(host.querySelector('[role="alert"], [role="switch"]')).toBeNull();
@@ -769,7 +741,7 @@ describe("Built-in services", () => {
 
   it("keeps the Lark extension gateway usable while the Feishu bot module is off", async () => {
     applyCompleteSessions([SEED_SESSION], [], { features: ["modules", "lark"] });
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind: "builtin", id: "lark", manager: "assistant" }} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id: "lark", manager: "assistant" }} />));
     expect(section("connection")?.textContent).toContain("Team Lark");
     expect(requests.some((r) => r.url.endsWith("/lark/status"))).toBe(true);
     expect(requests.some((r) => r.url.includes("/bots/") || r.url.includes("/channels/feishu"))).toBe(false);
@@ -1191,6 +1163,35 @@ describe("Composite extension (connector + channel + sectioned config + lifecycl
     expect(requests.some((r) => r.method === "POST" && r.url.includes("/channels/larkx_chat/test"))).toBe(true);
     expect(hero.querySelector('[role="status"]')?.textContent).toBe("Test delivered");
   });
+
+  it.each([
+    ["assistant", true, "routing_unconfirmed"],
+    ["work", false, "routing_hub_unsupported"],
+    ["work", true, null],
+  ] as const)("uses the profile confirmed for the channel owner (%s, enabled=%s)", async (manager, enabled, reason) => {
+    currentChannels.larkx_chat.thread_mode = "per_group_and_topic";
+    const fetchNow = fetch;
+    let respond!: (value: Response) => void;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/assistant")) return fetchNow(input, init);
+      expect(new Headers(init?.headers).get("X-Persona-Manager")).toBe("work");
+      return new Promise<Response>(resolve => { respond = resolve; });
+    });
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "extension", id: "larkx", manager: "work" }} />));
+    await flush();
+    const routing = host.querySelector("[data-channel-routing]")!;
+    const mode = routing.querySelector<HTMLButtonElement>('[role="radio"]')!;
+    const idle = routing.querySelector<HTMLInputElement>("input")!;
+    expect([mode.matches(":disabled"), idle.disabled]).toEqual([true, true]);
+    expect(routing.textContent).toContain(t("settings-integrations.routing_unconfirmed"));
+    await act(async () => respond(Response.json({ manager, integrations_v2: enabled })));
+    expect([mode.matches(":disabled"), idle.disabled]).toEqual([!!reason, !!reason]);
+    if (reason) {
+      expect(routing.textContent).toContain(t(`settings-integrations.${reason}`));
+      await act(async () => mode.click());
+      expect(requests.some(r => r.url.endsWith("/channels/larkx_chat") && r.method === "PUT")).toBe(false);
+    }
+  });
 });
 
 describe("Older Hub and legacy extension graceful degradation", () => {
@@ -1339,7 +1340,7 @@ describe("manager-owned integration links", () => {
         step: "register", fields: [{ name: "code", label: "Registration code", required: true }],
       });
     }));
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind: "builtin", id: "feishu-bot", manager: "work" }} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id: "feishu-bot", manager: "work" }} />));
     const create = [...host.querySelectorAll("button")].find((b) => b.textContent === t("settings-feishubot.create_start"))!;
     await act(async () => create.click());
     await flush();
@@ -1365,7 +1366,7 @@ describe("manager-owned integration links", () => {
       },
       refresh: vi.fn(), loading: false,
     } as const;
-    await act(async () => root.render(<DetailView integrationsV2
+    await act(async () => root.render(<DetailView
       target={{ kind: "builtin", id: "feishu-bot", manager: "work" }} model={projectedDetailModel(projection.detail as never, projection.refresh, projection.loading)} />));
     const button = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")]
       .find((b) => b.textContent?.trim() === t(label))!;
@@ -1413,7 +1414,7 @@ describe("manager-owned integration links", () => {
       },
       refresh: vi.fn(), loading: false,
     };
-    await act(async () => root.render(<DetailView integrationsV2
+    await act(async () => root.render(<DetailView
       target={{ kind: "builtin", id: "feishu-bot", manager: "work" }} model={projectedDetailModel(projection.detail as never, projection.refresh, projection.loading)} />));
     expect(host.querySelector("[data-integration-readonly-banner]")?.textContent).toContain(t("settings-integrations.projection_read_only"));
     expect(section("connection")).toBeNull();
@@ -1423,7 +1424,7 @@ describe("manager-owned integration links", () => {
 
   it("keeps file-managed credentials read-only on a hub without a projection", async () => {
     currentFeishuBot = { ...currentFeishuBot, from_config: true };
-    await act(async () => root.render(<IntegrationDetail integrationsV2
+    await act(async () => root.render(<IntegrationDetail
       target={{ kind: "builtin", id: "feishu-bot", manager: "work" }} />));
     const credToggle = host.querySelector<HTMLButtonElement>('[data-disclosure-row="feishu-credentials"] > button')!;
     await act(async () => credToggle.click());
@@ -1444,7 +1445,7 @@ describe("manager-owned integration links", () => {
       work: { extension: currentExt.id, trust: "third_party", categories: ["finance"] },
     };
 
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind: "extension", id: currentExt.id, manager }} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "extension", id: currentExt.id, manager }} />));
     const owner = host.querySelector<HTMLButtonElement>("[data-extension-info-access] [role=switch]")!;
     expect(owner?.getAttribute("aria-checked")).toBe(String(manager === "assistant"));
     await act(async () => owner.click());
@@ -1461,7 +1462,7 @@ describe("manager-owned integration links", () => {
     currentExt = { ...currentExt, read_only: true };
     grants.work = { extension: currentExt.id, trust: "owner", categories: [] };
 
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind: "extension", id: currentExt.id, manager: "work" }} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "extension", id: currentExt.id, manager: "work" }} />));
     const owner = host.querySelector<HTMLButtonElement>("[data-extension-info-access] [role=switch]")!;
     expect(owner?.getAttribute("aria-checked")).toBe("true");
     expect(owner.disabled).toBe(true);
@@ -1479,7 +1480,7 @@ describe("manager-owned integration links", () => {
     chooseManager("work");
     function SecondarySettings() {
       useLayoutEffect(() => pinManagerAt(["/bots", "/lark", "/mail", "/channels"], "work"), []);
-      return <IntegrationDetail integrationsV2 target={{ kind: "builtin", id, manager: "assistant" }} />;
+      return <IntegrationDetail target={{ kind: "builtin", id, manager: "assistant" }} />;
     }
     await act(async () => root.render(<SecondarySettings />));
     expect(requests).toContainEqual(expect.objectContaining({ url: `/api/v1${path}`, method: "GET", manager: "assistant" }));
@@ -1495,7 +1496,7 @@ describe("manager-owned integration links", () => {
   it("scopes contributed and target connectors to the extension owner for the lifetime of the detail", async () => {
     currentConnectors.push({ ...COMPOSITE_CONNECTOR, manager: "work" }, { id: "imessage", name: "Messages", status: "ok", manager: "work" });
     await act(async () => root.render(
-      <IntegrationDetail integrationsV2 target={{ kind: "extension", id: "larkx", connectorId: "imessage", manager: "work" }} />,
+      <IntegrationDetail target={{ kind: "extension", id: "larkx", connectorId: "imessage", manager: "work" }} />,
     ));
     await flush();
     const toggle = section("inbox")!.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t("settings-hubconnector.to_inbox")}"]`)!;
@@ -1521,7 +1522,7 @@ describe("manager-owned integration links", () => {
     ...(installedMailbox ? [["mail", "knowledge-scope-shortcut", "settings/knowledge#knowledge-items"]] : []),
   ])("carries the owner to %s settings while keeping the sidebar selection", async (id, row, destination) => {
     const onSettings = vi.fn(() => chosenManager());
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind: "builtin", id, manager: "work" }} onSettings={onSettings} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id, manager: "work" }} onSettings={onSettings} />));
     await flush();
     expect(chosenManager()).toBeNull();
     if (id === "github") {
@@ -1537,7 +1538,7 @@ describe("manager-owned integration links", () => {
       { id: "repo_1", provider: "github" },
       { id: "repo_2", provider: "gitlab" },
     ];
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind: "builtin", id: "github", manager: "assistant" }} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "builtin", id: "github", manager: "assistant" }} />));
     await flush();
     const row = host.querySelector<HTMLElement>('[data-settings-row="saved-repositories-shortcut"]')!;
     expect(row).not.toBeNull();
@@ -1721,7 +1722,7 @@ describe("integration detail parity", () => {
       currentExt = { ...currentExt, config: JSON.parse(String(init?.body)).config };
       return Promise.reject(new TypeError("Failed to fetch"));
     });
-    await act(async () => root.render(<IntegrationDetail target={{ ...extension, manager: "assistant" }} integrationsV2 />));
+    await act(async () => root.render(<IntegrationDetail target={{ ...extension, manager: "assistant" }} />));
     await act(async () => setInputValue(input("endpoint"), "https://saved.example.com"));
     const save = [...host.querySelectorAll<HTMLButtonElement>('[data-settings-group="integration-save-bar"] button')]
       .find((b) => b.textContent === t("common.save"))!;
@@ -1772,7 +1773,7 @@ describe("integration detail parity", () => {
       });
     });
     const draw = (manager: string) =>
-      act(async () => root.render(<IntegrationDetail target={{ ...extension, manager }} integrationsV2 />));
+      act(async () => root.render(<IntegrationDetail target={{ ...extension, manager }} />));
     await act(async () => chooseManager("work"));
     await draw("assistant");
     await act(async () => setInputValue(input("endpoint"), "https://home-edit.example.com"));
@@ -1948,7 +1949,7 @@ describe("integration detail parity", () => {
       ? Promise.resolve(ok({ connectors: [{ connector: "plain", extension: "plain", on: 1, failing: 0 }] }) as Response)
       : fallback(url, init));
     const onOpen = vi.fn();
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind, id: "plain", manager: "assistant" }} onOpenSources={onOpen} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind, id: "plain", manager: "assistant" }} onOpenSources={onOpen} />));
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/subscriptions/summary"))).toHaveLength(1);
     const button = section("inbox")!.querySelector("button")!;
     expect(button.textContent).toContain(t("subscriptions.row"));
@@ -1968,7 +1969,7 @@ describe("integration detail parity", () => {
       return Promise.resolve(ok({ connectors: owner === "work" ? [{ connector: "plain", extension: "plain", on: 3, failing: 1 }] : [] }) as Response);
     });
     const onOpen = vi.fn();
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind, id: "plain", manager: "work" }} onOpenSources={onOpen} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind, id: "plain", manager: "work" }} onOpenSources={onOpen} />));
     const button = section("inbox")?.querySelector("button");
     expect(button?.textContent ?? "").toContain(t("subscriptions.counts_failing", { on: 3, failing: 1 }));
     act(() => button!.click());
@@ -2133,7 +2134,7 @@ describe("extension auth-to-connector sync and host-auth contract (#17803)", () 
       return fallback(input, init);
     });
 
-    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind: "extension", id: "storefront", manager: "work" }} />));
+    await act(async () => root.render(<IntegrationDetail target={{ kind: "extension", id: "storefront", manager: "work" }} />));
     await flush();
 
     const connSection = () => section("connection");
@@ -2603,7 +2604,6 @@ describe("unified capability detail shell (#17762)", () => {
     const onSwitchAssistant = vi.fn();
     await act(async () => root.render(
       <IntegrationDetail
-        integrationsV2
         target={{ kind: "extension", id: "larkx", manager: "work" }}
         onSwitchAssistant={onSwitchAssistant}
       />,
@@ -2769,7 +2769,6 @@ describe("L1-L4 declarative detail shell (Phase 3 PR 1, #18077)", () => {
 
     await act(async () => root.render(
       <IntegrationDetail
-        integrationsV2
         target={{ kind: "extension", id: "managed-ext", manager: "work" }}
         onSwitchAssistant={onSwitchAssistant}
       />,

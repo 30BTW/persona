@@ -210,7 +210,7 @@ describe("extension configuration enum controls in classic Extensions", () => {
 describe("extension configuration enum controls in unified IntegrationDetail", () => {
   it("shares the threshold upgrade, search/select, and dirty/save flow", async () => {
     hub.detail = makeDetail({});
-    act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: "store-ext", manager: "assistant" }} integrationsV2 />));
+    act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: "store-ext", manager: "assistant" }} />));
     await flush();
 
     // <= 8 stays native <select>; > 8 upgrades to SearchableSelect

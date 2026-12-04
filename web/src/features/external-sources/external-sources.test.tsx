@@ -373,7 +373,7 @@ describe("external sources in work and Inbox", () => {
 describe("external sources in Settings", () => {
   it.each([
     ["legacy Channels", () => <ChannelPage id="feishu" onBack={() => {}} onSettings={() => {}} />],
-    ["unified Integration detail", () => <IntegrationDetail integrationsV2 target={{ kind: "builtin", id: "chat-fixture", channelId: "feishu", connectorId: null, manager: "assistant" }} />],
+    ["unified Integration detail", () => <IntegrationDetail target={{ kind: "builtin", id: "chat-fixture", channelId: "feishu", connectorId: null, manager: "assistant" }} />],
     ["legacy Sources", () => <SourcesUI title="Sources" />],
     ["unified Data Flow", () => <SourcesUI title="Data Flow" initialView="graph" />],
   ] as const)("edits only channel defaults and links to work in %s", async (_name, view) => {

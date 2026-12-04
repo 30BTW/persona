@@ -97,6 +97,7 @@
   "thread_idle_examples_label": "目安",
   "thread_idle_examples_value": "24 = 1 日 · 72 = 3 日 · 168 = 7 日",
   "routing_hub_unsupported": "グループ・トピックのルーティングや無操作タイムアウトを設定するには、このアシスタントを更新してください。",
+  "routing_unconfirmed": "このアシスタントの会話ルーティングの対応状況を確認できません。ページを再読み込みして確認してください。",
   "routing_saved": "保存しました。新しく届くメッセージからすぐに適用されます。",
   "connector_status_title": "接続状態",
   "link_conflict": "このリンクには別々のアシスタントが指定されています。戻って連携を選び直してください。",

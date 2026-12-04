@@ -61,7 +61,6 @@ import { DesktopSettings } from "./settings/DesktopSettings";
 import { DevModeRows } from "./settings/DevModeSettings";
 import { ConnectDevice } from "./settings/ConnectDevice";
 import { settingsTarget } from "../lib/channels";
-import { routeSub } from "../lib/extension-market";
 import { otherManager, pinManagerAt, sameManager, useChosenManager, useShownManager } from "../lib/manager-choice";
 import { HubSettings } from "./settings/HubSettings";
 import { RecoverySettings } from "./settings/RecoverySettings";
@@ -80,11 +79,9 @@ import { ProviderLinkCopy } from "./settings/ProviderLinkCopy";
 import { builtinRows, loadLaunchers, rcFilesOf, rcGroups, syncStateText, type LauncherSync } from "../lib/launcher-list";
 import { TerminalModeRow } from "./settings/TerminalModeSetting";
 import { AgentOpenRow } from "./settings/AgentOpenSetting";
-import { ADVANCED_HUB_TABS, AGENT_KINDS, categoryState, FROM_LIST, INTEGRATIONS_SETTINGS_REGISTRATION, integrationChildState, integrationParent, isAdvancedHubTab, isAssistantGroupTab, isAssistantModuleTab, isCoreTab, isModuleTab, itemIsPage, itemState, navGroups, openedFromSub, redirectLegacySettings, settingsAt, settingsHref, SENT_SUB, stepsToList, tabInfo, TAB_INFO, type AgentTab, type SettingsSection, type Tab } from "./settings/nav";
-import { integrationManager, integrationScope, isIntegrationDetailRoute, type IntegrationsRoute, type IntegrationView } from "../lib/settings-href";
-import { isLegacyIntegrationTab } from "../lib/deep-links";
-import { decodeIntegrationsRoute, integrationDisplayQuery, isIntegrationTab, legacyIntegrationTarget, readIntegrationsAddress, readIntegrationsLink } from "./settings/integrations/compat/legacy-routes";
-import { useOtherIntegrationsMode } from "./settings/integrations-mode";
+import { ADVANCED_HUB_TABS, AGENT_KINDS, categoryState, FROM_LIST, integrationChildState, integrationParent, isAdvancedHubTab, isAssistantGroupTab, isAssistantModuleTab, isCoreTab, isModuleTab, itemIsPage, itemState, navGroups, openedFromSub, redirectLegacySettings, settingsAt, settingsHref, stepsToList, tabInfo, TAB_INFO, type AgentTab, type SettingsSection, type Tab } from "./settings/nav";
+import { integrationHref, integrationManager, integrationScope, isIntegrationDetailRoute, type IntegrationsRoute, type IntegrationView } from "../lib/settings-href";
+import { decodeIntegrationsRoute, readIntegrationsAddress, readIntegrationsLink } from "./settings/integrations/compat/legacy-routes";
 import { useOtherManagerTasksKernel } from "./settings/use-manager-tasks-kernel";
 import { clearLastSettingsPage, lastSettingsHref, readLastSettingsPage, writeLastSettingsPage } from "./settings/last-page";
 import { moduleFeaturesSource } from "../core/module-features";
@@ -167,21 +164,13 @@ const enLauncher = (n: string) => `/launchers/${enc(n)}`;
 
 // ── page ────────────────────────────────────────────────
 
-// The Extensions and Connectors pages, with what only they draw (the market, an extension's own settings and sign-in, the
-// hub's connectors, the Lark bot, the sent-message rules), are about 44% of what the Settings chunk renders (#8897):
-// chunks of their own, loaded when one of them is opened, or ahead of it when the pointer or the focus reaches its row in
-// the sidebar (NavRow). Every other category draws with the Settings chunk as before.
-const Extensions = lazyPage(() => import("./settings/Extensions").then((m) => m.Extensions));
-const Connectors = lazyPage(() => import("./settings/Connectors").then((m) => m.Connectors));
-const ChannelList = lazyPage(() => import("./settings/Channels").then((m) => m.ChannelList));
-const ChannelPage = lazyPage(() => import("./settings/Channels").then((m) => m.ChannelPage));
+// Integrations and its detail editors load on demand, or ahead of navigation on hover or focus.
 const Integrations = lazyPage(() => import("./settings/Integrations").then((m) => m.Integrations));
-const SourcesUI = lazyPage(() => import("./subscriptions/SourcesUI").then((m) => m.SourcesUI));
 // Labs and the shared configuration form load on first use.
 const LabsSettings = lazyPage(() => import("./settings/Labs").then((m) => m.LabsSettings));
 const MessagesSettings = lazyPage(() => import("./settings/MessagesSettings").then((m) => m.MessagesSettings));
 const ModuleFeaturesForm = lazyPage(() => import("./settings/configuration/ConfigurationForm").then((m) => m.ConfigurationForm));
-const TAB_PAGES: Partial<Record<Tab, { preload: () => Promise<unknown> }>> = { extensions: Extensions, connectors: Connectors, channels: ChannelList, integrations: Integrations, sources: SourcesUI, messaging: MessagesSettings };
+const TAB_PAGES: Partial<Record<Tab, { preload: () => Promise<unknown> }>> = { integrations: Integrations, messaging: MessagesSettings };
 // a failed load is not kept (lazyPage): opening the page asks again, and PageBoundary shows the failure then
 const preloadTab = (k: Tab) => void TAB_PAGES[k]?.preload().catch(() => {});
 
@@ -204,17 +193,11 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   // a module switched on or off adds or takes away its categories (core/module-host.ts settingsTabs)
   useModuleStates();
   const phone = useMedia(SHEET_QUERY);
-  // list pages (channels / connectors / extensions / integrations) keep their list beside the open item from this width
-  const twoCol = useMedia("(min-width: 900px)");
   // The current assistant's group (docs/assistant/managers.md "The current assistant"): its pages read and write that
   // assistant only. Their merged lists are filtered by it, its configuration editors name it, and what else they ask of
   // its manager (ASSISTANT_PREFIXES) names it while the page is open.
   const picked = useChosenManager();
   const targetManager = useShownManager();
-  const integrationsMode = useStore((s) =>
-    s.assistant && sameManager(s.assistant.manager, targetManager) ? s.assistant.integrations_v2 === true : "loading",
-  );
-  const integrationsV2 = integrationsMode === true;
   const [address, setAddress] = useState(() => readSettingsLocation(true));
   const restoreHref = address.lastPage ? lastSettingsHref(address.lastPage, picked) : null;
   const restored = restoreHref ? new URL(restoreHref, location.origin) : null;
@@ -224,38 +207,23 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const integration = integrationAddress?.route;
   const namedManager = integration && integrationManager(integration.scope);
   const other = namedManager && namedManager !== targetManager ? namedManager : undefined;
-  const { mode: otherMode, retry: retryOtherMode } = useOtherIntegrationsMode(other);
-  const mode = other ? otherMode : integrationsMode;
-  const unavailable = integration?.view.kind === "unavailable" || mode === "unavailable";
-  const redirect = redirectLegacySettings(searchAt, address.hash, path, mode === "unavailable" ? "loading" : mode, integrationAddress);
+  const unavailable = integration?.view.kind === "unavailable";
+  const redirect = redirectLegacySettings(searchAt, address.hash, path, integrationAddress);
   const canonical = redirect ? new URL(redirect, location.origin) : { search: searchAt, hash: address.hash };
   const at = unavailable ? { tab: "integrations" as const, sub: null, section: null } : settingsAt(canonical.search, canonical.hash);
   const listed = phone && !at.tab;
   const tab: Tab = at.tab ?? "general";
-  // A legacy tab may stay visible while viewing an explicit bookmark, even if the hub doesn't offer that category.
-  const hasExtensions = useStore((s) => hubHasExt(s.features, "manager"));
-  const hasChannels = useStore((s) => s.features.includes("channels"));
-  const hasSources = useInboxSourcesShown();
-  const tabIsVisible = (k: Tab, activeTab: Tab | null, unified: boolean) => {
-    const visibility = { integrationsV2: unified, activeTab, hasChannels, hasExtensions, hasSources };
-    if (k === INTEGRATIONS_SETTINGS_REGISTRATION.id) return INTEGRATIONS_SETTINGS_REGISTRATION.isVisible(visibility);
-    if (isLegacyIntegrationTab(k)) return INTEGRATIONS_SETTINGS_REGISTRATION.isLegacyTabVisible(k, visibility);
-    return isCoreTab(k) || isModuleTab(k);
-  };
-  const shown = (k: Tab) => tabIsVisible(k, tab, integrationsV2);
-  const modePending = !!integrationAddress && mode === "loading";
-  const offered = !unavailable && tabIsVisible(tab, null, mode === true);
-  const legacyTab = integration && integration.view.kind !== "list" ? legacyIntegrationTarget(integration).tab : integrationAddress?.tab;
-  const legacyAvailable = !isLegacyIntegrationTab(legacyTab) || tabIsVisible(legacyTab, null, false);
-  const replacement = restoreHref ? (at.tab && offered && legacyAvailable ? redirect ?? restoreHref : null) : redirect;
+  const shown = (k: Tab) => isCoreTab(k) || isModuleTab(k);
+  const offered = !unavailable && shown(tab);
+  const replacement = restoreHref ? (at.tab && offered ? redirect ?? restoreHref : null) : redirect;
   useLayoutEffect(() => {
     // Resolve the remembered entry in place. Any subsequent Settings navigation discards the mount's candidate.
-    if (restoreHref ? modePending : !redirect) return;
+    if (!restoreHref && !redirect) return;
     if (replacement && (!restoreHref || isBareSettingsLocation(readSettingsLocation()))) {
       history.replaceState(history.state, "", BASE + replacement);
     }
     setAddress(readSettingsLocation());
-  }, [restoreHref, modePending, redirect, replacement]);
+  }, [restoreHref, redirect, replacement]);
   const advancedReturn = useRef<"parent" | "child" | null>(null);
   // External in-app navigation to /settings (e.g. "Change in Settings" from the sidebar while Settings is already open).
   useEffect(() => subscribeRoute(() => {
@@ -302,8 +270,6 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     setAddress(readSettingsLocation());
   }, [repoRedirect]);
   const manager = namedManager ?? linkedManager ?? otherManager(picked ?? undefined);
-  const loadingIntegration = mode === "loading" && (tab === "integrations" || Boolean(namedManager));
-  const canShowIntegration = !unavailable && !loadingIntegration;
   const parent = integration ? integrationParent(address.state) : null;
   // one scroller shows the list and every page: each keeps its own spot, and Back to the list lands where it was (#5133).
   // An item that opens in a dialog over its category's page (a model purpose) is not a page: the key leaves it out, so
@@ -316,12 +282,12 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   // Settings as one long page on a desktop (SettingsOverview.tsx, the owner 2026-12-02): every category the sidebar lists,
   // in its groups; an item's page (a channel, an extension, an integration's page, the hub's recovery), the Advanced
   // pages and the phone keep the page of their own.
-  const overviewGroups = navGroups(integrationsV2)
+  const overviewGroups = navGroups()
     .map((g) => ({ key: g.key, title: <span className="flex items-center gap-2"><GroupTitle group={g.key} compact /><GroupAction group={g.key} /></span>, tabs: g.tabs.filter(shown) }))
     .filter((g) => g.tabs.length > 0);
   const overviewTabs = overviewGroups.flatMap((g) => g.tabs);
   const itemPageOpen = (Boolean(sub) && tab !== "models") || Boolean(integration && integration.view.kind !== "list" && integration.view.kind !== "data-flow");
-  const overview = !phone && !listed && !restoreHref && !repoPending && !repoRedirect && !unavailable && !loadingIntegration && !itemPageOpen && overviewTabs.includes(tab);
+  const overview = !phone && !listed && !restoreHref && !repoPending && !repoRedirect && !unavailable && !itemPageOpen && overviewTabs.includes(tab);
   // the page of Models on show, kept while the address names another section of the long page
   const lastModelsPage = useRef<ModelsPage | null>(null);
   // Settings as one long page is one page whichever section is being read: Back to it lands where it was
@@ -331,9 +297,6 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     { visitAtTop: !overview },
   );
   const view = integration?.view;
-  const legacyChannel = view?.kind === "channel" || view?.kind === "builtin"
-    ? view.id === "feishu-bot" ? "feishu" : view.id
-    : undefined;
   // The host excludes both the Settings navigation and the app sidebar (including a resized sidebar).
   const [wideIntegrations, setWideIntegrations] = useState(false);
   useLayoutEffect(() => {
@@ -347,11 +310,11 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     observer.observe(host);
     return () => observer.disconnect();
   }, [tab, phone, restoreHref]);
-  const extensionPrefill = tab === "extensions" || tab === "integrations" ? settingsPrefill(canonical.search) : undefined;
+  const extensionPrefill = tab === "integrations" ? settingsPrefill(canonical.search) : undefined;
   const assistantTab = isAssistantGroupTab(tab);
   useLayoutEffect(() => (
-    !restoreHref && assistantTab && canShowIntegration ? pinManagerAt(ASSISTANT_PREFIXES, manager) : undefined
-  ), [assistantTab, manager, canShowIntegration, restoreHref]);
+    !restoreHref && assistantTab && !unavailable ? pinManagerAt(ASSISTANT_PREFIXES, manager) : undefined
+  ), [assistantTab, manager, unavailable, restoreHref]);
   // A new assistant starts at the current category's top level, even when the previous page named an owner.
   const pickSeen = useRef(picked);
   useLayoutEffect(() => {
@@ -361,7 +324,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     history.replaceState(categoryState(history.state), "", BASE + settingsHref(tab, null, phone));
     setAddress(readSettingsLocation());
   }, [tab, assistantTab, phone, picked]);
-  const settled = !restoreHref && !redirect && !repoRedirect && !repoPending && !modePending && offered;
+  const settled = !restoreHref && !redirect && !repoRedirect && !repoPending && offered;
   useEffect(() => {
     if (!settled) return;
     const current = readSettingsLocation();
@@ -396,14 +359,10 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const openIntegration = (
     next: IntegrationsRoute,
     action: "push" | "replace" | "root" = "push",
-    legacyHref?: string,
+    conflictingHref?: string,
     anchor?: string,
   ) => {
-    const owner = integrationManager(next.scope);
-    const nextMode = !owner || owner === targetManager ? integrationsMode : owner === namedManager ? mode : "loading";
-    const useUnified = typeof nextMode === "boolean" ? nextMode : tab === "integrations" || !legacyHref;
-    let to = legacyHref && (!useUnified || next.view.kind === "unavailable")
-      ? legacyHref : `/settings?${integrationDisplayQuery(next, useUnified)}`;
+    let to = conflictingHref ?? integrationHref(next.view, integrationManager(next.scope), next.filter);
     if (anchor) to += `#${anchor}`;
     const state: unknown = history.state;
     if (action !== "root" && to === stripBase(location.pathname) + location.search + location.hash) return;
@@ -419,9 +378,9 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   };
   const pick = (k: Tab, id: string | null = null, section?: SettingsSection, options?: { anchor?: string; manager?: string; view?: ModelsPage }) => {
     configurationOwner.current = new URLSearchParams(location.search).get("manager") ?? configurationOwner.current;
-    if (isIntegrationTab(k)) {
+    if (k === "integrations") {
       if (k === tab && !id && parent?.view.kind === "list" && parent.scope.kind === "current") return popSettingsItem();
-      return openIntegration(decodeIntegrationsRoute(k, id), id ? "push" : "root", isLegacyIntegrationTab(k) ? settingsHref(k, id, phone) : undefined, options?.anchor);
+      return openIntegration(decodeIntegrationsRoute("integrations", id), id ? "push" : "root", undefined, options?.anchor);
     }
     const state: unknown = history.state;
     // on one long page the category is the section being read
@@ -452,22 +411,6 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     }
     setAddress(readSettingsLocation());
   };
-  const openLegacyIntegration = (k: "extensions" | "channels" | "connectors", id: string, fromList = false) => {
-    const next = decodeIntegrationsRoute(k, id);
-    if (next.scope.kind === "current" && other) next.scope = integrationScope(other);
-    if (integration && new URLSearchParams(address.search).has("filter")) next.filter = integration.filter;
-    // The old pages own their item spellings, including the legacy Feishu channel.
-    let to = settingsHref(k, id, phone, integrationManager(next.scope));
-    if (next.filter !== "all") to += `&filter=${next.filter}`;
-    const sibling = fromList && sub && isIntegrationDetailRoute(next.view);
-    return openIntegration(next, sibling ? "replace" : "push", to);
-  };
-  const openLegacyItem = (k: "extensions" | "channels" | "connectors", id: string | null) => {
-    if (!id) return backIntegration();
-    openLegacyIntegration(k, id, true);
-  };
-  const openLegacyChannel = (id: string) => openLegacyIntegration("channels", id);
-  const openLegacyConnector = (id: string) => openLegacyIntegration("connectors", id);
   const toList = () => {
     configurationOwner.current = new URLSearchParams(location.search).get("manager") ?? configurationOwner.current;
     const steps = stepsToList(history.state);
@@ -475,26 +418,15 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     history.replaceState(null, "", href({ name: "settings" }));
     setAddress(readSettingsLocation());
   };
-  // On a phone the top bar's Back steps out of an item's page (a connector, a channel, an extension) to where the page's
-  // own Back went, so that page draws none (audit item 64): its category's page, or, from a page inside an extension's
-  // or the market's, that page; from a category it goes to the list. The Lark bot's settings are a dialog over the
-  // Connectors list, not a page, so its address leaves the top bar going to the list.
-  const itemOpen = phone && !!sub && itemIsPage(tab) && !(tab === "connectors" && sub === "feishu-bot");
-  const integrationUp = integration && (parent || integration.view.kind !== "list" || (tab === "integrations" && Boolean(other)))
-    && !(tab === "sources" && !sub && !parent)
-    && !(tab === "connectors" && sub === "feishu-bot" && !parent);
-  const up = integrationUp ? { label: integrationBackLabel(tab, parent?.view) }
+  const itemOpen = phone && !!sub && itemIsPage(tab);
+  const integrationUp = integration && (parent || integration.view.kind !== "list" || other);
+  const up = integrationUp ? { label: integrationBackLabel(parent?.view) }
     : itemOpen ? { label: t("settings.back_to", { name: tabInfo(tab).label }) } : null;
   const backLabel = advancedChild ? t("settings.back_to", { name: TAB_INFO.advanced.label }) : up?.label ?? t("settings.back");
   const backIntegration = () => {
     if (!integration) return;
-    if (parent && !(tab === "integrations" && other && parent.view.kind === "list")) return popSettingsItem();
-    const returnToCurrent = unavailable || (tab === "integrations" && Boolean(other));
-    const scope = integrationScope(returnToCurrent ? undefined : other);
-    const filter = returnToCurrent ? "all"
-      : integration.filter === "all" && tab === "channels" ? "channels"
-        : integration.filter === "all" && tab === "connectors" ? "data" : integration.filter;
-    openIntegration({ scope, view: { kind: tab === "sources" ? "data-flow" : "list" }, filter }, "root");
+    if (parent && !(other && parent.view.kind === "list")) return popSettingsItem();
+    openIntegration({ scope: integrationScope(), view: { kind: "list" }, filter: unavailable || other ? "all" : integration.filter }, "root");
   };
   const goBack = () => {
     if (advancedChild) pick("advanced");
@@ -506,8 +438,6 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   // brief highlight).
   const [query, setQuery] = useState("");
   const Navigation = unavailable ? SettingsNav : SettingsNavWithWebShells;
-  // Inbox Sources' relationship view (#5741) takes the wide page while it is shown; the list keeps its width.
-  const [sourcesGraph, setSourcesGraph] = useState(false);
   // Wide extension plugin_page views (code/diff/split/columns/graph/scene/map) expand to the full extension page width.
   const [extensionPageWide, setExtensionPageWide] = useState(false);
   const [scrollAnchor, setScrollAnchor] = useState<string | null>(null);
@@ -602,33 +532,26 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     !phone &&
     wideIntegrations &&
     tab === "integrations" &&
-    canShowIntegration &&
+    !unavailable &&
     !other &&
     Boolean(integration && isIntegrationDetailRoute(integration.view));
   // the current assistant's pages are drawn again for another assistant made current
-  const pageKeyOf = (k: Tab) => isAssistantGroupTab(k) ? `${k}@${namedManager ?? linkedManager ?? targetManager}` : k;
+  const pageKeyOf = (k: Tab) => isAssistantGroupTab(k)
+    ? `${k}@${(k === tab ? namedManager ?? linkedManager : undefined) ?? targetManager}`
+    : k;
   const pageKey = pageKeyOf(tab);
-  const widePage =
-    (onExtensionPage && extensionPageWide) ||
-    tab === "integrations" ||
-    tab === "channels" ||
-    tab === "connectors" ||
-    tab === "extensions" ||
-    (tab === "sources" && sourcesGraph);
-  const useTocLayout = !listed && !integrationsSplit && !widePage && tab !== "sources";
+  const widePage = tab === "integrations";
+  const useTocLayout = !listed && !widePage;
   const pageAnimation = { animation: `fade-up 320ms ${EASE} both` };
   // One category's content: the page the address names (`focused`: its item, section and sub-page), or a section of
   // Settings as one long page, at its list level (SettingsOverview.tsx).
-  const routed = { sub, integration, legacyChannel, unavailable, loadingIntegration, integrationsSplit, advancedChild, modelsPage, parent, extensionPrefill };
+  const routed = { sub, integration, unavailable, integrationsSplit, advancedChild, modelsPage, parent, extensionPrefill };
   if (tab === "models") lastModelsPage.current = modelsPage;
   const bodyFor = (k: Tab, focused: boolean) => {
     const sub = focused ? routed.sub : null;
     const section = focused ? at.section : null;
     const integration = focused ? routed.integration : k === "integrations" ? decodeIntegrationsRoute("integrations", null) : undefined;
-    const view = integration?.view;
-    const legacyChannel = focused ? routed.legacyChannel : undefined;
     const unavailable = focused && routed.unavailable;
-    const loadingIntegration = focused && routed.loadingIntegration;
     const integrationsSplit = focused && routed.integrationsSplit;
     const advancedChild = focused && routed.advancedChild;
     const modelsPage = focused ? routed.modelsPage : lastModelsPage.current;
@@ -652,17 +575,6 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               {k === "notifications" && <NotificationSettings />}
               {k === "knowledge" && <KnowledgeSelection manager={linkedManager} />}
               {k === "prompts" && <SavedPrompts />}
-              {k === "sources" && canShowIntegration && (
-                <Suspense fallback={<Loading />}>
-                  {sub && !phone && (
-                    <Button tone="quiet" icon="chevronLeft" onClick={backIntegration} className="-ml-2 mb-3">
-                      {integrationBackLabel(k, parent?.view)}
-                    </Button>
-                  )}
-                  <SourcesUI key={manager} manager={manager} title={TAB_INFO.sources.label}
-                    state={integration?.view.kind === "source" ? integration.view.state : undefined} onGraph={setSourcesGraph} />
-                </Suspense>
-              )}
               {k === "models" && <>
                 {!overview && <h2 className="mb-2 px-1 text-[15px] font-semibold text-ink">{TAB_INFO.models.label}</h2>}
                 {/* one page per layer of execution (#18378); a use that closes stays on its page */}
@@ -692,32 +604,15 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                 </SettingsChapter>
                 <AgentSections section={section} />
               </>}
-              {unavailable && (
+              {k === "integrations" && unavailable && (
                 <Group>
                   <div className="px-4 py-3" data-integrations-unavailable>
-                    {!phone && <Button tone="quiet" icon="chevronLeft" onClick={backIntegration} className="-ml-2">{integrationBackLabel(k, parent?.view)}</Button>}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <SettingsHint>{t(integration?.view.kind === "unavailable" ? "settings-integrations.link_conflict" : "settings.start_page_unavailable")}</SettingsHint>
-                      </div>
-                      {other && mode === "unavailable" && integration?.view.kind !== "unavailable" && (
-                        <Button
-                          size="sm"
-                          tone="secondary"
-                          icon="retry"
-                          className="whitespace-nowrap"
-                          data-retry-integrations-mode
-                          onClick={retryOtherMode}
-                        >
-                          {t("settings-channels.retry")}
-                        </Button>
-                      )}
-                    </div>
+                    {!phone && <Button tone="quiet" icon="chevronLeft" onClick={backIntegration} className="-ml-2">{integrationBackLabel(parent?.view)}</Button>}
+                    <SettingsHint>{t("settings-integrations.link_conflict")}</SettingsHint>
                   </div>
                 </Group>
               )}
-              {loadingIntegration && !unavailable && <Loading />}
-              {k === "integrations" && integration && canShowIntegration && (
+              {k === "integrations" && integration && !unavailable && (
                 <Suspense fallback={integrationsSplit ? <div className="p-6"><Loading /></div> : <Loading />}>
                   <Integrations
                     route={integration}
@@ -732,32 +627,6 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                   />
                 </Suspense>
               )}
-              {k === "channels" && canShowIntegration && <Suspense fallback={<Loading />}>{legacyChannel ? (twoCol ? (
-                <div className="flex gap-6">
-                  <div className="w-[300px] shrink-0"><ChannelList manager={namedManager} openBeside={sub} onOpen={(id) => openLegacyItem("channels", id)} onMarketItem={(market, id) => openLegacyIntegration("extensions", routeSub({ kind: "item", market, id })!)} /></div>
-                  <div className="min-w-0 flex-1"><ChannelPage key={sub} id={legacyChannel} manager={manager} onBack={backIntegration} onSettings={openSettingsUrl} /></div>
-                </div>
-              ) : (
-                <ChannelPage key={sub} id={legacyChannel} manager={manager} onBack={backIntegration} headerBack={phone} onSettings={openSettingsUrl} />
-              )) : (
-                <ChannelList manager={namedManager} onOpen={(id) => openLegacyItem("channels", id)} onMarketItem={(market, id) => openLegacyIntegration("extensions", routeSub({ kind: "item", market, id })!)} />
-              )}</Suspense>}
-              {k === "connectors" && canShowIntegration && <Suspense fallback={<Loading />}>{sub && sub !== SENT_SUB && sub !== "feishu-bot" && twoCol ? (
-                <div className="flex gap-6">
-                  <div className="w-[300px] shrink-0"><Connectors manager={namedManager} open={null} openBeside={sub} onOpen={(id) => openLegacyItem("connectors", id)} onChannel={openLegacyChannel} /></div>
-                  <div className="min-w-0 flex-1"><Connectors manager={namedManager} open={sub} onOpen={(id) => openLegacyItem("connectors", id)} onChannel={openLegacyChannel} /></div>
-                </div>
-              ) : (
-                <Connectors manager={namedManager} open={sub} headerBack={phone} onOpen={(id) => openLegacyItem("connectors", id)} onChannel={openLegacyChannel} />
-              )}</Suspense>}
-              {k === "extensions" && canShowIntegration && <Suspense fallback={<Loading />}>{view?.kind === "extension" && twoCol ? (
-                <div className="flex gap-6">
-                  <div className="w-[300px] shrink-0"><Extensions manager={namedManager} open={null} openBeside={sub} onOpen={(id) => openLegacyItem("extensions", id)} onBack={backIntegration} onChannel={openLegacyChannel} onConnector={openLegacyConnector} prefill={extensionPrefill} /></div>
-                  <div className="min-w-0 flex-1"><Extensions manager={namedManager} open={sub} onOpen={(id) => openLegacyItem("extensions", id)} onBack={backIntegration} onChannel={openLegacyChannel} onConnector={openLegacyConnector} prefill={extensionPrefill} /></div>
-                </div>
-              ) : (
-                <Extensions manager={namedManager} open={sub} headerBack={phone} onOpen={(id) => openLegacyItem("extensions", id)} onBack={backIntegration} onChannel={openLegacyChannel} onConnector={openLegacyConnector} onPageWide={setExtensionPageWide} prefill={extensionPrefill} />
-              )}</Suspense>}
               {k === "shortcuts" && <ShortcutSettings />}
               {k === "labs" && <Suspense fallback={<Loading />}><LabsSettings /></Suspense>}
               {k === "devices" && <Devices />}
@@ -819,7 +688,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
       </header>
       <div className="flex min-h-0 min-w-0 flex-1">
         {!phone && !restoreHref && (
-          <Navigation tab={tab} overview={overview} query={query} onQuery={setQuery} shown={shown} integrationsV2={integrationsV2} onPick={goSection} onGroup={goGroupHere} onChapter={(id) => overviewApi.current?.chapter(id)} contentId={contentId} />
+          <Navigation tab={tab} overview={overview} query={query} onQuery={setQuery} shown={shown} onPick={goSection} onGroup={goGroupHere} onChapter={(id) => overviewApi.current?.chapter(id)} contentId={contentId} />
         )}
         <div
           ref={scroller}
@@ -836,7 +705,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
         >
           {listed ? (
             <div className="px-4 py-5" style={pageAnimation}>
-              <SettingsList shown={shown} integrationsV2={integrationsV2} onPick={pick} />
+              <SettingsList shown={shown} onPick={pick} />
             </div>
           ) : overview ? (
             <SettingsOverview api={overviewApi} scrollerRef={scroller} groups={overviewGroups} target={tab} render={(k) => <Fragment key={pageKeyOf(k)}>{bodyFor(k, k === tab)}</Fragment>} onSpy={onSpy} />
@@ -870,11 +739,11 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   );
 }
 
-function integrationBackLabel(tab: Tab, parent?: IntegrationView): string {
+function integrationBackLabel(parent?: IntegrationView): string {
   if (parent?.kind === "data-flow") return t("settings.back_to", { name: t("subscriptions.view_graph") });
   if (parent?.kind === "catalog") return t("settings.back_to", { name: t("settings-extensionmarket.market_title") });
   if (parent && parent.kind !== "list") return t("settings-extensionview.back");
-  return t("settings.back_to", { name: tabInfo(tab).label });
+  return t("settings.back_to", { name: TAB_INFO.integrations.label });
 }
 
 const AGENT_LABEL: Record<AgentTab, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", omp: "omp", grok: "Grok" };
@@ -938,7 +807,7 @@ function SettingsNavWithWebShells(props: Parameters<typeof SettingsNav>[0]) {
 }
 
 /** The desktop left sidebar: a sticky "Settings" title and search box, then the grouped categories. */
-function SettingsNav({ tab, overview, query, onQuery, hasWebShells, shown, integrationsV2, onPick, onGroup, onChapter, contentId }: {
+function SettingsNav({ tab, overview, query, onQuery, hasWebShells, shown, onPick, onGroup, onChapter, contentId }: {
   tab: Tab;
   /** Settings is one long page: the section being read is the current category. */
   overview: boolean;
@@ -946,7 +815,6 @@ function SettingsNav({ tab, overview, query, onQuery, hasWebShells, shown, integ
   onQuery: (q: string) => void;
   hasWebShells?: boolean;
   shown: (k: Tab) => boolean;
-  integrationsV2: boolean;
   onPick: (k: Tab) => void;
   onGroup: (g: SearchGroup) => void;
   onChapter: (id: string) => void;
@@ -962,7 +830,7 @@ function SettingsNav({ tab, overview, query, onQuery, hasWebShells, shown, integ
   useEffect(() => {
     nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
   }, [tab, query]);
-  const search = searchSettings(query, integrationsV2, undefined, hasWebShells);
+  const search = searchSettings(query, useInboxSourcesShown(), hasWebShells);
   const tabs = search.tabs.filter(shown);
   const selected = isAdvancedHubTab(tab) && (!query || !tabs.includes(tab)) ? "advanced" : tab;
   const groups = search.groups.filter((g) => shown(g.tab));
@@ -1005,7 +873,7 @@ function SettingsNav({ tab, overview, query, onQuery, hasWebShells, shown, integ
             {none && <p className="px-3 py-3 text-[12.5px] leading-relaxed text-ink-3">{t("settings.search_no_results")}</p>}
           </>
         ) : (
-          navGroups(integrationsV2).map((g) => {
+          navGroups().map((g) => {
             const its = g.tabs.filter(shown);
             if (!its.length) return null;
             return (
@@ -1089,11 +957,11 @@ function GroupResult({ g, onGroup }: { g: SearchGroup; onGroup: (g: SearchGroup)
 }
 
 /** The phone's first page of Settings: the categories in grouped cards, each opening its page (as on iOS). */
-function SettingsList({ shown, integrationsV2, onPick }: { shown: (k: Tab) => boolean; integrationsV2: boolean; onPick: (k: Tab) => void }) {
+function SettingsList({ shown, onPick }: { shown: (k: Tab) => boolean; onPick: (k: Tab) => void }) {
   const labsUnseen = useHasUnseenLabs();
   return (
     <nav aria-label={t("settings.categories")}>
-      {navGroups(integrationsV2).map((g) => {
+      {navGroups().map((g) => {
         const tabs = g.tabs.filter(shown);
         if (!tabs.length) return null;
         return (

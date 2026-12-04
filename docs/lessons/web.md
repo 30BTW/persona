@@ -1915,3 +1915,11 @@ as background activity. Reuse its supervision source and `backgroundSource` for 
 when presenting Send/Stop, including streamed background output. A new owner input must restore foreground controls. Test both empty and
 typed drafts, sending, and the transition back to an interruptible owner turn. Include generic session routes:
 the session's Assistant identity is authoritative even when the page does not pass the `assistant` prop.
+
+
+## A sent record's row number belongs to one assistant (#22476)
+
+Bind the ledger, pagination, recall and chat rules to the same assistant as the page title. A linked Settings page
+can name another assistant while the sidebar still shows the current one. Key the dialog and scoped requests by
+the visit as well as the assistant. After a switch away and back, an earlier write can finish and otherwise cancel
+the new visit's reads for the same resource.

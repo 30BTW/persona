@@ -36,7 +36,6 @@
   "open_to_enter_code": "打开 {name} 输入验证码",
   "qr_label": "登录二维码",
   "scan_to_authorize": "请使用手机扫码并确认，页面会自动继续；也可以直接在这台电脑上打开链接。",
-  "bind_in_channels": "你也可以前往「设置 › 渠道 › {name}」进行绑定。",
   "verifying": "正在验证…",
   "next": "下一步",
   "source_title": "选择登录来源",

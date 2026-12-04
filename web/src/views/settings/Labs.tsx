@@ -8,17 +8,16 @@ import { t } from "../../i18n";
 import { BASE } from "../../lib/base";
 import type { ConfigurationSource } from "../../lib/configuration/contract";
 import type { ConfigurationGuidance } from "../../lib/configuration/guidance";
-import { ASSISTANT_LABS, TERMINAL_LABS_ID, type LabId } from "../../lib/labs-catalog";
-import { useLabsState } from "../../lib/labs-seen";
+import { ASSISTANT_LABS, TERMINAL_LABS_ID, unseenLabs, visibleLabs, type LabId } from "../../lib/labs-catalog";
+import { labsProfileMatches, useLabsInputs } from "../../lib/labs-seen";
 import { markLabsSeen } from "../../lib/labs-seen-write";
 import { agentsHighlightsLabsSource } from "../../lib/labs-agents-highlights";
-import { integrationsV2LabsSource } from "../../lib/labs-integrations-v2";
 import { getTasksKernelState, subscribeTasksKernelState, tasksKernelLabsSource } from "../../lib/labs-tasks-kernel";
 import { SIDEBAR_KEEP_PLACE_ID, sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { SIDEBAR_MAIN_TASKS_ID, sidebarMainTasksLabsSource } from "../../lib/labs-sidebar-main-tasks";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
 import { getTodosV2State, subscribeTodosV2State, todosV2LabsSource } from "../../lib/labs-todos-v2";
-import { sameManager, shownManager, useChosenManager, useKnownDefault } from "../../lib/manager-choice";
+import { sameManager, shownManager, useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";
 import { useStore } from "../../lib/store";
@@ -42,7 +41,6 @@ const mainTasks = sidebarMainTasksLabsSource();
 const assistantSources = {
   todos_v2: todosV2LabsSource,
   tasks_kernel: tasksKernelLabsSource,
-  integrations_v2: integrationsV2LabsSource,
   timeline_highlights: timelineHighlightsLabsSource,
   agents_highlights: agentsHighlightsLabsSource,
 };
@@ -120,15 +118,23 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
   );
 }
 
+const NO_LABS: readonly LabId[] = [];
+
 function LabsVisit({ manager }: { manager: string }) {
-  const { ready, unseen, visible, seen, waiting, synced } = useLabsState();
+  const shown = useShownManager();
+  const confirmed = useStore(({ assistant, labsSeen }) => labsProfileMatches(assistant, shown) ? labsSeen : undefined);
+  const { fallback, waiting, webgl } = useLabsInputs(shown, confirmed === null);
+  const visible = useStore(({ assistant }) => labsProfileMatches(assistant, shown) ? visibleLabs(assistant) : NO_LABS);
+  const unseen = useStore(({ assistant, labsSeen }) => labsSeen !== undefined && labsProfileMatches(assistant, shown)
+    ? unseenLabs(assistant, webgl, labsSeen ?? fallback, waiting) : NO_LABS);
+  const seen = confirmed ?? fallback;
   // A visit is the page's time on screen; on Settings as one long page, the time its section is the one being read (it
   // is drawn before the reader gets there, and stays after they leave).
   const spied = useSpiedSection();
   const here = spied === null || spied === "labs";
   const [entry, setEntry] = useState<{ unseen: readonly LabId[]; remaining: LabId[]; synced: boolean } | null>(null);
-  if (here && entry === null && manager && ready) {
-    setEntry({ unseen, remaining: visible.filter((id) => !seen.includes(id) && !waiting.includes(id)), synced });
+  if (here && entry === null && manager && confirmed !== undefined) {
+    setEntry({ unseen, remaining: visible.filter((id) => !seen.includes(id) && !waiting.includes(id)), synced: Array.isArray(confirmed) });
   } else if (!here && entry !== null) setEntry(null);
   useLayoutEffect(() => {
     if (entry) void markLabsSeen(manager, entry.remaining, entry.synced);

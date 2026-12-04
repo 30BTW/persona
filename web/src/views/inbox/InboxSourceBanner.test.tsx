@@ -107,10 +107,7 @@ describe("Inbox source recovery", () => {
     expect(readIntegrationsAddress(query)).toMatchObject({
       tab: "integrations", route: { scope: { kind: "owned", manager: "assistant" }, view: { kind: "extension", id: "feishu-connector" } },
     });
-    const legacy = redirectLegacySettings(query, "", "/settings", false)!;
-    expect(readIntegrationsAddress(new URL(legacy, location.origin).search)).toMatchObject({
-      tab: "extensions", route: { scope: { manager: "assistant" }, view: { kind: "extension", id: "feishu-connector" } },
-    });
+    expect(redirectLegacySettings(query, "")).toBeNull();
   });
 
   it("holds a dismissal while the outage persists and shows the source again after recovery and a new outage", async () => {

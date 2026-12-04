@@ -97,6 +97,7 @@
   "thread_idle_examples_label": "常用参考",
   "thread_idle_examples_value": "24 = 1 天 · 72 = 3 天 · 168 = 7 天",
   "routing_hub_unsupported": "请更新当前助手，以配置群聊/话题路由与静默超时。",
+  "routing_unconfirmed": "尚未确认此助手支持会话路由。请重新加载此页面后再试。",
   "routing_saved": "已保存，后续新收到的消息将立即按此规则路由。",
   "connector_status_title": "连接状态",
   "link_conflict": "此链接指定了两个不同的助手。请返回并重新选择集成。",

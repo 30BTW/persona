@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Unit & integration tests for the lazy-loaded unified Integrations & Extensions list view,
 // object deduplication, capability filter chips, Extension Market entry, IntegrationDetail mounting,
-// bidirectional legacy route redirects, and Settings navigation collapse under integrations_v2 (#14874).
+// legacy bookmark redirects and the Integrations Settings entry (#14874).
 import { registerTestMailbox } from "../../test/mailbox-fixture";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -214,18 +214,6 @@ vi.mock("./AssistantSettings", () => ({ AssistantSettings: () => <div data-page=
 vi.mock("./SidebarPages", () => ({ SidebarPagesGroup: () => <div data-page="sidebar-pages" /> }));
 vi.mock("./StartPage", () => ({ StartPageGroup: () => <div data-page="start-page" /> }));
 vi.mock("./AgentSettings", () => ({ AgentSettings: () => <div data-page="agent" /> }));
-vi.mock("./Extensions", () => ({
-  Extensions: ({ open }: { open: string | null }) => <div data-page="legacy-extensions" data-open={open ?? ""} />,
-}));
-vi.mock("./Connectors", () => ({
-  Connectors: ({ open }: { open: string | null }) => <div data-page="legacy-connectors" data-open={open ?? ""} />,
-}));
-vi.mock("./Channels", () => ({
-  ChannelList: () => <div data-page="legacy-channels-list" />,
-  ChannelPage: ({ id, manager }: { id: string; manager?: string }) => (
-    <div data-page="legacy-channel-detail" data-id={id} data-manager={manager ?? ""} />
-  ),
-}));
 vi.mock("./HubSettings", () => ({ HubSettings: () => <div data-page="hub" /> }));
 vi.mock("./AgentGroup", () => ({ AgentGroup: () => <div data-page="agent-group" /> }));
 vi.mock("../../lib/pwa", async (original) => ({ ...(await original<typeof import("../../lib/pwa")>()), useInstall: () => "installed" }));
@@ -1462,7 +1450,7 @@ describe("Integrations unified list view", () => {
   });
 });
 
-describe("Settings navigation collapse and bidirectional redirects under integrations_v2", () => {
+describe("Settings navigation and historical bookmarks", () => {
   it("retains the second channel's bookmark and selects its single extension row", async () => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(960);
     const second = { ...SAMPLE_CHANNELS.find((c) => c.id === "larkx-bot")!, id: "larkx-alerts", name: "Lark alerts" };
@@ -1492,29 +1480,8 @@ describe("Settings navigation collapse and bidirectional redirects under integra
     expect(host.querySelector('[data-mock-integration-detail][data-id="larkx"]')?.getAttribute("data-prefill")).toBe(proposal);
   });
 
-  it("keeps legacy Channels/Connectors/Extensions tabs untouched when integrations_v2 is off and redirects /settings/integrations/*", async () => {
+  it("opens a legacy connector bookmark for its owner when that assistant has routing disabled", async () => {
     state.integrationsV2 = false;
-    stubFullHubFetch();
-    history.replaceState(null, "", "/settings/integrations/ext:larkx@work");
-    await act(async () => {
-      root.render(<Settings onToggleSidebar={() => {}} />);
-    });
-    await flush();
-
-    // Redirected cleanly back to legacy Extensions with @work preserved, zero 404/white screen.
-    expect(location.pathname + location.search).toBe("/settings?tab=extensions&manager=work&extension=larkx%40work");
-    const opens = [...host.querySelectorAll('[data-page="legacy-extensions"]')].map((el) => el.getAttribute("data-open"));
-    expect(opens).toContain("larkx@work");
-
-    const navText = host.querySelector("nav")?.textContent ?? "";
-    expect(navText).toContain(t("settings-nav.tab_channels"));
-    expect(navText).toContain(t("settings-nav.tab_connectors"));
-    expect(navText).toContain(t("settings-nav.tab_extensions"));
-    expect(navText).not.toContain(t("settings-nav.tab_integrations"));
-  });
-
-  it("collapses Channels/Connectors/Extensions into one Integrations entry when integrations_v2 is on and redirects legacy deep links", async () => {
-    state.integrationsV2 = true;
     stubFullHubFetch();
     history.replaceState(null, "", "/settings/connectors/github@work");
     await act(async () => {
@@ -1531,31 +1498,6 @@ describe("Settings navigation collapse and bidirectional redirects under integra
     expect(navButtons).not.toContain(t("settings-nav.tab_channels"));
     expect(navButtons).not.toContain(t("settings-nav.tab_connectors"));
     expect(navButtons).not.toContain(t("settings-nav.tab_extensions"));
-  });
-
-  it("reconciles seamlessly when integrations_v2 toggles off while viewing an integration detail", async () => {
-    state.integrationsV2 = true;
-    stubFullHubFetch();
-    history.replaceState(null, "", "/settings?tab=integrations&integration=ext%3Alarkx");
-    await act(async () => {
-      root.render(<Settings onToggleSidebar={() => {}} />);
-    });
-    await flush();
-    expect(host.querySelector("[data-mock-integration-detail]")?.getAttribute("data-id")).toBe("larkx");
-
-    // Flip integrations_v2 off and re-render: smoothly redirects to legacy Extensions without white screen.
-    state.integrationsV2 = false;
-    await act(async () => {
-      root.render(<Settings onToggleSidebar={() => {}} />);
-    });
-    await flush();
-    expect(location.pathname + location.search).toBe("/settings?tab=extensions&extension=larkx");
-    const opens = [...host.querySelectorAll('[data-page="legacy-extensions"]')].map((el) => el.getAttribute("data-open"));
-    expect(opens).toContain("larkx");
-    // Legacy Extensions stays on the original single outer scroller (zero split-host change).
-    const region = host.querySelector<HTMLElement>('[role="region"]')!;
-    expect(region.hasAttribute("data-integrations-split-host")).toBe(false);
-    expect(region.classList.contains("overflow-y-auto")).toBe(true);
   });
 
   it("keeps chip selection, reloads and legacy in-app navigation in sync with the URL", async () => {
@@ -1853,7 +1795,7 @@ describe("Settings navigation collapse and bidirectional redirects under integra
     }
   });
 
-  it("hides the Data Flow view switcher when hub lacks inbox_sources and redirects -sources to legacy sources when integrations_v2 is off", async () => {
+  it("hides Data flow without Inbox Sources and resolves old source bookmarks when the feature is offered", async () => {
     state.integrationsV2 = true;
     state.features = ["channels", "extension_manager", "connectors", "lark"];
     stubFullHubFetch();
@@ -1864,22 +1806,6 @@ describe("Settings navigation collapse and bidirectional redirects under integra
     await flush();
     expect(host.querySelector("[data-integrations-view-switch]")).toBeNull();
 
-    // Flip integrations_v2 off while at -sources: redirects cleanly to legacy ?tab=sources and restores standalone nav.
-    state.integrationsV2 = false;
-    state.features = ["channels", "extension_manager", "connectors", "lark", "inbox_sources"];
-    history.replaceState(null, "", "/settings?tab=integrations&integration=-sources");
-    await act(async () => root.render(null));
-    await act(async () => {
-      root.render(<Settings onToggleSidebar={() => {}} />);
-    });
-    await flush();
-    expect(location.pathname + location.search).toBe("/settings?tab=sources");
-    const restoredNav = [...host.querySelectorAll<HTMLButtonElement>("nav button")].map((b) => b.textContent ?? "");
-    expect(restoredNav).toContain(t("settings-nav.tab_sources"));
-    expect(restoredNav).not.toContain(t("settings-nav.tab_integrations"));
-
-    // Flip back to integrations_v2=true from /settings?tab=sources: redirects straight into Data Flow view.
-    state.integrationsV2 = true;
     state.features = ["channels", "extension_manager", "connectors", "lark", "source_subscriptions", "inbox_sources", "inbox_sources_graph"];
     stubFullHubFetch({ subscriptions: SAMPLE_SUBSCRIPTIONS, inboxTodoForward: false });
     history.replaceState(null, "", "/settings?tab=sources");
@@ -2244,28 +2170,23 @@ describe("assistant isolation across integration routes", () => {
     }, "replace");
   });
 
-  it.each([true, false])("reads and saves forwarding for the linked assistant with Labs enabled=%s", async (v2) => {
+  it.each([true, false])("reads and saves forwarding for the linked assistant with a legacy routing flag of %s", async (v2) => {
     state.integrationsV2 = v2;
     history.replaceState(null, "", v2 ? "/settings?tab=integrations&integration=-sources%40work" : "/settings?tab=sources&manager=work");
     await act(async () => root.render(<Settings onToggleSidebar={() => {}} />));
     await flush();
-    if (v2) {
-      await act(async () => host.querySelector<HTMLButtonElement>('[data-flow-tab="rules"]')!.click());
-      await flush();
-    }
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-flow-tab="rules"]')!.click());
+    await flush();
     expect(headersFor("/assistant", "GET").length).toBeGreaterThan(0);
     expect(new Set(headersFor("/assistant", "GET"))).toEqual(new Set(["work"]));
     const toggle = host.querySelector<HTMLButtonElement>('[data-settings-group="inbox-todo-forward"] [role="switch"]')!;
     await act(async () => toggle.click());
     expect(headersFor("/assistant", "PUT")).toEqual(["work"]);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-    if (v2) {
-      await act(async () => host.querySelector<HTMLButtonElement>('[data-flow-tab="sources"]')!.click());
-      await flush();
-    }
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-flow-tab="sources"]')!.click());
+    await flush();
     expect(headersFor("/subscriptions/-/ui", "POST")).toEqual(["work"]);
     expect(host.textContent).toContain("Sources for work");
-    if (!v2) await clickOption('[data-settings-group="inbox-sources"]', t("subscriptions.view_graph"));
     await act(async () => vi.dynamicImportSettled());
     await flush();
     expect(headersFor("/subscriptions/-/graph", "GET")).toEqual(["work"]);

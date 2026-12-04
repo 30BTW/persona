@@ -290,7 +290,6 @@ describe("implied_events Stop action in Settings > Extensions", () => {
 
     act(() => root.render(
       <IntegrationDetail
-        integrationsV2
         target={{ kind: "extension", id: current.id, manager: "work" }}
       />,
     ));
@@ -431,7 +430,6 @@ describe("implied_events Stop action in Settings > Extensions", () => {
 
     act(() => root.render(
       <IntegrationDetail
-        integrationsV2
         target={{ kind: "extension", id: detail.id, manager: "work" }}
       />,
     ));

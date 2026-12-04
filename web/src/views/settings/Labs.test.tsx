@@ -228,52 +228,25 @@ describe("Settings › Labs", () => {
     }
   });
 
-  it("shows Unified Integrations & Extensions on by default and saves an opt-out for the chosen manager", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  it.each([false, true])("omits the graduated Integrations card when the old routing flag is %s", async (enabled) => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
       if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
-      if (url.endsWith("/api/v1/assistant")) {
-        if (init?.method === "PUT") {
-          const body = JSON.parse(String(init.body ?? "{}")) as { integrations_v2?: boolean };
-          return new Response(JSON.stringify({ manager: "example", todos_v2: false, integrations_v2: body.integrations_v2 === true }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        }
-        return new Response(JSON.stringify({ manager: "example", todos_v2: false, integrations_v2: true }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
+      if (url.endsWith("/api/v1/assistant")) return Response.json({ manager: "example", integrations_v2: enabled, todos_v2: false });
       return new Response("{}", { status: 404 });
     });
     chooseManager("example");
     try {
       await render();
-      const integrationsForm = host.querySelector<HTMLElement>('[data-configuration="assistant-integrations-v2"]');
-      expect(integrationsForm).not.toBeNull();
-      const row = integrationsForm!.querySelector<HTMLElement>('[data-configuration-field="integrations_v2"]')!;
-      expect(row.textContent).toContain(t("settings-labs.integrations_v2_title"));
-      expect(row.textContent).toContain(t("settings-labs.integrations_v2_hint"));
-      expect([...row.querySelectorAll("dt")].map((d) => d.textContent)).toEqual([
-        t("settings-labs.scope"),
-        t("settings-labs.activation"),
-        t("settings-labs.rollback"),
-      ]);
-      const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
-      expect(toggle.getAttribute("aria-checked")).toBe("true");
-      await click(toggle);
-      expect(toggle.getAttribute("aria-checked")).toBe("false");
-      const putCall = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
-      expect(putCall).toBeDefined();
-      expect(new Headers(putCall?.[1]?.headers).get(MANAGER_HEADER)).toBe("example");
-      expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({ integrations_v2: false, expected_integrations_v2: true });
+      expect(host.querySelector('[data-configuration-field="todos_v2"]')).not.toBeNull();
+      expect(host.querySelector('[data-configuration-field="integrations_v2"]')).toBeNull();
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
     } finally {
       act(() => chooseManager(null));
     }
   });
 
-  it("keeps unified integrations and other assistant trials read-only when an older manager omits their flags", async () => {
+  it("keeps assistant trials read-only when an older manager omits their flags", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
@@ -291,7 +264,6 @@ describe("Settings › Labs", () => {
       for (const [field, hint] of [
         ["todos_v2", t("settings-labs.todos_v2_unsupported")],
         ["tasks_kernel", t("settings-labs.tasks_kernel_unsupported")],
-        ["integrations_v2", t("settings-labs.integrations_v2_unsupported")],
         ["timeline_highlights", t("settings-labs.timeline_highlights_unsupported")],
         ["agents_highlights", t("settings-labs.agents_highlights_unsupported")],
       ]) {

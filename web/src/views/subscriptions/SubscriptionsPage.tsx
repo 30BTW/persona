@@ -7,7 +7,7 @@ import { t } from "../../i18n";
 import { useInboxSourcesShown } from "../../lib/subscriptions";
 import { cx, IconButton, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { SourcesUI } from "./SourcesUI";
+import { LazySourcesUI } from "./lazy-sources";
 
 export function SubscriptionsPage({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const [n, setN] = useState(0);
@@ -30,7 +30,7 @@ export function SubscriptionsPage({ onToggleSidebar }: { onToggleSidebar: () => 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className={cx("mx-auto flex flex-col px-4 py-6 sm:px-8", graph ? "max-w-[1120px]" : "max-w-[880px]")}>
           <Suspense fallback={<Loading />}>
-            <SourcesUI key={n} title={title} state={state} onGraph={setGraph} />
+            <LazySourcesUI key={n} title={title} state={state} onGraph={setGraph} />
           </Suspense>
         </div>
       </div>

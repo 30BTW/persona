@@ -2,6 +2,7 @@
 // ledger's paging and refreshing, the connector chips, and the hub's refusals in plain words. The UI runs in zh-Hans here.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, errorText } from "./api";
+import { bindScopedAssistant, ownedAssistant } from "./scoped-assistant-api";
 import {
   allowedBy, connectorChoices, connectorName, fieldText, mergeSent, originInfo, previewLines, recallProblem, recallSent, refreshed, ruleText,
   seenConnectors, SENT_TEXT_MOST, sentPage, sentPath, sentProblem, targetFields, targetText, textCut, type SentItem,
@@ -283,14 +284,18 @@ describe("the hub's refusals", () => {
 describe("recall", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("posts confirm: true to the row's route and takes the row the hub answers with", async () => {
-    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, item: { id: 9, connector: "github", recalled_at: "2026-11-05T12:01:00Z", can_recall: false } })));
+  it("posts confirm: true to the owner's row and takes the row the hub answers with", async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ default: "assistant", managers: [{ id: "work", name: "Work", online: true }] }))
+      .mockResolvedValueOnce(Response.json({ ok: true, item: { id: 9, connector: "github", recalled_at: "2026-11-05T12:01:00Z", can_recall: false } }));
     vi.stubGlobal("fetch", fetcher);
     vi.stubGlobal("localStorage", { getItem: () => "t", setItem: () => {}, removeItem: () => {} });
-    const it = await recallSent(9);
-    const [url, init] = fetcher.mock.calls[0] as [string, RequestInit];
+    const client = bindScopedAssistant(ownedAssistant("work"), { kind: "sent", id: "test" });
+    const it = await recallSent(client, 9);
+    const [url, init] = fetcher.mock.calls[1] as [string, RequestInit];
     expect(url).toMatch(/\/api\/v1\/connectors\/sent\/9\/recall$/);
     expect(init.method).toBe("POST");
+    expect(new Headers(init.headers).get("X-Persona-Manager")).toBe("work");
     expect(JSON.parse(String(init.body))).toEqual({ confirm: true });
     expect(it).toMatchObject({ id: 9, recalled_at: "2026-11-05T12:01:00Z", can_recall: false });
   });

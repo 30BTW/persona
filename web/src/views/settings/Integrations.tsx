@@ -19,6 +19,7 @@ import { ExtensionLogo } from "../../ui/ExtensionLogo";
 import { Icon } from "../../ui/icons";
 import { Segmented } from "../assistant/parts";
 import { OfflineState, useShownOffline } from "../ManagerParts";
+import { LazySourcesUI } from "../subscriptions/lazy-sources";
 import { SentSettings } from "./SentSettings";
 import { Group, Row, SettingsHint } from "./SettingsParts";
 import {
@@ -57,8 +58,6 @@ const MarketItem = lazyPage(() => import("./ExtensionMarket").then((m) => m.Mark
 const Markets = lazyPage(() => import("./ExtensionMarket").then((m) => m.Markets));
 const ExtensionUI = lazyPage(() => import("./ExtensionView").then((m) => m.ExtensionUI));
 
-// Lazily load SourcesUI (for single push-source details) and IntegrationsFlow (dedicated v2 Data Flow view).
-const LazySourcesUI = lazyPage(() => import("../subscriptions/SourcesUI").then((m) => m.SourcesUI));
 const LazyIntegrationsFlow = lazyPage(() => import("./integrations/IntegrationsFlow").then((m) => m.IntegrationsFlow));
 
 export interface IntegrationsProps {
@@ -566,7 +565,7 @@ function IntegrationsForManager({
           </Button>
         )}
         <h2 id="sent" className="mb-2 px-1 text-card-title font-semibold text-ink">{t("settings-sent.entry_label")}</h2>
-        <SentSettings />
+        <SentSettings manager={named} />
       </>
     );
   }
@@ -1099,7 +1098,6 @@ function IntegrationsForManager({
         target={target}
         model={model}
         prefill={prefill}
-        integrationsV2={true}
         onBack={detailBack}
         onClose={detailClose}
         onUnavailableBack={headerBack ? undefined : detailBackAction}

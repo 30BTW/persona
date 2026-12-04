@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isLegacyIntegrationTab } from "../../lib/deep-links";
-import { integrationHref, integrationManager, isIntegrationDetailRoute, type IntegrationView } from "../../lib/settings-href";
-import { integrationDisplayQuery, readIntegrationsAddress } from "./integrations/compat/legacy-routes";
+import { integrationHref, integrationManager, integrationQuery, isIntegrationDetailRoute, type IntegrationView } from "../../lib/settings-href";
+import { readIntegrationsAddress } from "./integrations/compat/legacy-routes";
 
 const state = ' {"p":"source","id":"a%20b/%2F@x"} ';
 const prefill = ' {"setting":"100% + a/b"} ';
@@ -125,9 +125,9 @@ describe("the Integrations address", () => {
     { kind: "data-flow" }, { kind: "data-flow", tab: "overview" }, { kind: "data-flow", tab: "rules" }, { kind: "data-flow", tab: "sources" },
     { kind: "source", state }, { kind: "sent" },
   ];
-  it.each(views)("round-trips $kind through both Labs modes with its filter and prefill", (view) => {
+  it.each(views)("round-trips $kind through the unified Settings address with its filter and prefill", (view) => {
     const route = { scope: { kind: "owned", manager: "work" } as const, view: { ...view, prefill }, filter: "tools" as const };
-    for (const unified of [true, false]) expect(read(`/settings?${integrationDisplayQuery(route, unified)}`)).toEqual(route);
+    expect(read(`/settings?${integrationQuery(route)}`)).toEqual(route);
   });
 
   it("writes shareable object addresses that both versions can read", () => {

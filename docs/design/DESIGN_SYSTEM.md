@@ -5389,15 +5389,14 @@ own model). The everyday answer is the first page; each later page is one step m
 ## Integrations & Extensions in web Settings
 
 People connecting a service can find its account, delivery and sync settings under one name. The selected
-assistant shows each service once by default. Turning off **Unified Integrations & Extensions** in
-**Settings › Labs** brings back the separate Connectors, Channels, Inbox Sources and Extensions pages
-and the previous channel routing. Saved data and preferences carry over. The capability chips
+assistant shows each service once by default. Bookmarks for the former Settings categories open the same
+catalog or detail. The capability chips
 (All, Chat channels, Data sources, Tools & appearance) filter those rows. A service can match more
 than one chip. Each chip exposes its selection with `aria-pressed` and shows its matching count.
 When the assistant supplies the Integrations projection, the chips show its counts. A failed
 catalog or section read uses a `SettingsHint` alert and Retry in a `Group`. Sections that loaded remain usable.
 
-Opening a detail uses a single column on phones and narrow Settings hosts. On desktop the split
+Opening a detail uses a single column on phones, narrow Settings hosts and links to another assistant. On desktop the split
 starts at **740 CSS pixels of Settings content width**, measured after both sidebars. The
 `data-integrations-split` container reserves 300 px for the list and at least 440 px for the detail.
 Its list header stays visible, the chips can scroll horizontally within it, and the list and detail
@@ -5407,7 +5406,7 @@ When Inbox Sources is available, the **Integrations | Data flow** segmented swit
 catalog or a full-width view of where data goes. A `SubscriptionAlertBadge` belongs to the row that
 owns the subscription. A single alert names its state, multiple alerts show their count. The most
 severe state supplies the detail and tone (failure red, missing recipe, rate limit or disconnected
-source orange). Standalone push sources have their own rows. See [web Settings](../web/web.md#labs).
+source orange). Standalone push sources have their own rows. See [web Settings](../web/web.md#integrations--extensions).
 
 Settings keeps the visited parent route, including its assistant and filter, for the phone header,
 narrow desktop Back, and split-pane drill-downs. Back from an upgrade returns to its extension.
@@ -5443,8 +5442,7 @@ first-screen bundle growth:
   Isolation, Updates, Contributions, Dependencies, Pack members, and About & permissions) with live status summaries
   inside one grouped card, auto-expanding with semantic badges on sandbox blocks, available updates, or revision
   conflicts. Built-in extensions omit disabled Update and Uninstall controls and note Persona updates inside About &
-  permissions. Destructive uninstall actions live at the bottom inside `DangerZone`. The four legacy Settings pages
-  stay unchanged when `integrations_v2` is turned off.
+  permissions. Destructive uninstall actions live at the bottom inside `DangerZone`.
 
 ## Searchable single-select for long extension enums (web, #17982)
 

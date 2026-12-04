@@ -256,12 +256,9 @@ The browser check opens Overview, permission/plan cards, green/orange/AI workflo
   It checks cold loading, missing/disabled/no-account setup, empty sessions and live appearance without a reload in light and dark using synthetic responses; the shared browser and pages stay open.
   End-to-end check of a waiting card taller than its box (#3112: a Feishu permission card with a very long command, an ask_user card with eight options; it keeps its full height, its Allow / Send stays on screen and can be hit, the wheel or a finger scrolls it to its last line, which can be picked; 1440×900, 1280×720, 390×844): the main chat's tray, where #2026 squeezed the card, with the mock hub's `MOCK_ASK_LONG=perm` or `=1` (default `--path /persona`); an agent's chat on a phone, where a clipping fold left the buttons out of sight, with `MOCK_ASK_LONG=agent` (two long cards, the second behind "1 more") and `--path /s/<machine>/<session>`. Start `npx vite` against it, install Playwright's browsers (`python3 -m playwright install chromium webkit`), then run `python3 scripts/test/web_card_scroll_e2e.py <web URL> [--path …] [--browser chromium|webkit|all] [--theme light|dark|both] [--shots <dir>]` (defaults: Chromium, light).
   End-to-end check of draft marks on sidebar rows (#5568: an Agent, a Persona chat and the main row show "Draft: <words>" once you leave them, not while you type, after a reload, not for whitespace, gone after clearing or sending; wide / phone width × light / dark): start the mock hub and `npx vite`, then run `python3 scripts/test/web_draft_rows_e2e.py <web URL> [--shots <dir>]`.
-  End-to-end check of the settings entries (#2196: channels before connectors, old extension links still work, channels and connectors link to each other, narrow screen goes back to Settings): start the mock hub with `MOCK_CHANNELS=1 MOCK_EXTENSIONS=1`,
-  run `python3 scripts/test/web_settings_entries_e2e.py <web URL> [--shots <dir>] [--cdp <Chrome CDP address>]`; it checks wide / narrow × light / dark, including 640 px and 320 px widths, sidebar geometry, independent scrolling in short windows, Tab/Enter activation, and category restoration after refresh (#2197). With `--cdp`, it leaves the shared browser and other tabs open.
-  End-to-end check of Settings › Connectors › Records sent as you (#2412: the bottom-of-page entry, legacy link redirects and phone back navigation, the rows and their badges, a chat link, Load earlier, the connector chips and the empty state under one,
-  the details with a text of exactly 4000 characters, and the empty / no database / no full access / older hub states; wide and phone width): start the mock hub with `MOCK_SENT=1` and `npx vite --host 127.0.0.1`, then run
-  `python3 scripts/test/web_sent_e2e.py <web URL> --hub <mock hub URL> [--shots <dir>] [--inter <dir>] [--channel chrome]`; it switches the other states on the running mock with `GET /mock/sent?mode=empty|nodb|forbidden|old`.
-  `--shots` takes the screenshots below in English, wide and phone width, light and dark; without `--channel` it drives Playwright's own Chromium (a Linux machine), and `--inter` points at the Inter font files a machine without Inter needs for the shots to look like the app.
+  Integrations browser check (#22476): run `node web/e2e/integrations-v2.mjs <preview URL> [screenshot directory]`
+  with the mock settings listed in the script. It covers the four combinations of Integrations projection and
+  conversation-routing support, old bookmarks, a linked assistant's sent records, and light and dark desktop and phone layouts.
   Engine host sets (#2576: the machine page's checklist, Make default, none enabled, Revert, Save sending `{hosts, default}`, New Agent's "Open in",
   "Also open in …"): start the mock hub with `MOCK_ENGINE_SETS=1`, then run
   `python3 scripts/test/web_engine_hosts_e2e.py <web URL> --hub <mock hub URL> [--shots <dir>] [--part new-agent]` (wide / narrow × light / dark; `--part new-agent` checks New Agent's Open in alone: Paseo's own launchers for `?host=paseo`, the note when a pick goes back to its default, the pick back with Orca, #19313; `--channel chromium` drives Playwright's own browser).
@@ -2405,6 +2402,57 @@ only the module they happen in. The page is never built.
 
 The server contract, legacy preservation, egress/consent and fixed-slot migration are in `docs/extensions/extensions.md` ("Entry lists and per-entry secrets") and `docs/protocol/protocol.md` ("Extension entry-list settings"). The interaction rules and accessibility acceptance are in `docs/design/DESIGN_SYSTEM.md` ("Extension entry lists").
 
+## Integrations & Extensions
+
+People managing their assistant use **Settings › Integrations & Extensions** (#22476) for channels, connectors,
+Inbox Sources and extensions. The catalog groups built-in services and extensions, filters them by capability and
+opens **Data flow** when Inbox Sources is available. Assistant settings links to the same assistant's
+**Data flow › Rules** for Inbox forwarding, with the inline switch available on hubs without Inbox Sources.
+
+Historical Settings links, bookmarks and app links open this catalog or the matching detail through
+`web/src/views/settings/integrations/compat/legacy-routes.ts`. A link can name an assistant in `manager` or
+the item suffix. Conflicting owners keep their address and show Back. Reopening a remembered category
+follows the current assistant. A bookmarked detail for another assistant opens in one column.
+
+In **Chat & delivery**, editing conversation routing and idle timeout requires the channel owner's confirmed
+`integrations_v2: true` from `GET /api/v1/assistant` and the channel's `thread_mode` field. An older assistant can
+return saved values while still delivering to the default conversation. Web shows the routing fields as read-only
+when support is absent or unconfirmed. The default destination and the rest of the channel settings stay usable.
+**Records sent as you** uses one assistant for the display name, list, pagination, recall and chat approval rules.
+
+An assistant that advertises `integrations_projection_v1` in the hub roster supplies the rows, filter counts and
+detail sections through its read-only Integrations projection (#17762). The Web view loads these reads only inside
+Settings and keeps them scoped to the named assistant and hub credential. A failed read can be retried on that
+assistant while readable sections remain usable. Older hubs or assistants that lack the announcement use the legacy
+catalog, and existing settings endpoints still handle edits.
+
+Resources opened from Settings use their owning assistant for reads, writes and links derived from the detail. A
+hub with a roster receives the assistant header even for its default assistant. A declarative workbench can ask to open
+its own settings and propose field values. The host builds the settings address from the workbench's binding and keeps
+the proposal as an unsaved draft. The same binding names the assistant in Admin links. Ordinary reads share a pending
+request for the same resource. A refresh after a write or a sign-in change starts a new read and moves pending readers to it.
+
+Built-in services, standalone channels and connectors, installed or built-in extensions, and standalone push or
+subscription sources all compose through one capability-section detail shell (`web/src/views/settings/integrations/DetailShell.tsx`),
+mounted stably by `(manager, kind, id)` across the 740 px split breakpoint so drafts and open disclosures stay intact.
+Sections appear in canonical capability order (`connection`, `conversation_and_push`, `inbox_and_sync`, `external_sources`,
+`extension_configuration`, `information_access`, and `lifecycle`), placing Feishu Bot's `ConnectorExternalSourceSettings`
+after **Inbox & sync** to match extensions. Single-pane standalone source details include a same-assistant **Data flow**
+entry when Inbox Sources is available while preserving single-source scope.
+
+Mail's projection includes external-source rules even when an account needs attention. A registered Lark Gateway
+supplies its own status and accepts the old connector address. The Mac Messages adapter can appear under its built-in
+extension, where **Hand to Persona** and deletion use the same controls as the Messages connector. An independent
+channel contribution can be paused and resumed in **Chat & delivery** while its extension and connector stay enabled.
+
+Channel and extension editors keep their configuration in tab memory under the bound hub credential, assistant, resource
+kind, and ID (#17762). The split breakpoint and a bookmarked detail read the same drafts. Saves run in order for a
+resource, and a refresh requested during a write reads again after it. The channel form checks the document revision
+and sends only the named fields. Extension saves first load a fresh baseline for their full-config PUT, apply the
+edited fields, and keep the entry-preserving mode for immediate machine switches. Overlapping changes and the hub's
+`settings_moved` refusal keep the draft for review. If the save response is lost, the editor reads the same resource and
+compares the submitted fields with the confirmed values before showing a receipt. Pairing again clears these drafts.
+
 ## Labs
 
 Settings › Labs (#9877, #14468, `web/src/views/settings/Labs.tsx`) holds temporary experiments. It has its own untitled
@@ -2476,76 +2524,6 @@ newly opened chats and broadcast `assistant_settings` to keep other open tabs in
 uniform timeline rail immediately and stops all background model calls with zero effect on messages, stars, or history.
 Older hubs that omit boolean `timeline_highlights` degrade to a read-only row with an update hint. Graduation or
 removal is tracked in #18813.
-
-**Unified Integrations & Extensions** (#14802, #14805, #14868, #14874, #15423, #15424, `web/src/lib/labs-integrations-v2.ts`,
-`web/src/views/settings/Integrations.tsx`, `web/src/views/settings/IntegrationDetail.tsx`). This single assistant-scoped
-switch applies to the selected Assistant across devices and defaults to on (`integrations_v2` on `GET`/`PUT /api/v1/assistant`,
-guarded by `expected_integrations_v2` optimistic locking and explicit manager targeting). When enabled, Settings combines the
-four legacy tabs (`Channels`, `Connectors`, `Inbox Sources`, and `Extensions`) into one lazy-loaded **Integrations & Extensions**
-entry that deduplicates built-in services, standalone push sources, and multi-capability extensions, surfaces subscription health
-alerts, provides capability filter chips (`All`, `Chat channels`, `Data sources`, `Tools & appearance`), preserves Extension Market
-access, offers a lazy-loaded Data Flow view (`SourcesGraph` + `InboxForwardSetting`), and mounts `IntegrationDetail` in desktop
-split-pane or mobile drill-down layouts. Legacy deep links (`/settings/connectors/...`, `/settings/channels/...`,
-`/settings/sources/...`, `/settings/extensions/...`, `/settings?tab=sources`, including `@manager` and `state` targets) and
-Settings search entries for Inbox Sources redirect cleanly into the unified view (`-sources` / `-sources@<manager>/<state>`)
-when enabled. Turning the switch off restores the four separate Settings pages and legacy channel routing immediately.
-Channels without a saved routing mode keep their existing opaque group and thread routes when the unified page is enabled. Links
-under `/settings/integrations/...` (including `-sources...`) return to the corresponding page, preserving the `manager` and
-`state` targets. The assistant keeps all saved data and channel preferences. An explicit opt-out survives partial assistant
-updates. Older hubs that omit `integrations_v2` show the separate pages and a read-only Labs row with an update hint.
-Integration addresses accept an independent `manager` parameter. An address without one or a legacy owner follows the
-sidebar's current assistant. The linked assistant's Labs setting selects the unified or legacy page, keeping the object,
-filter, push-source state, and proposed `set` values. Shareable object URLs carry the legacy owner suffix during the trial.
-When the two owner spellings disagree, Settings shows Back and leaves the integration unopened.
-An extension with several channels still has one catalog row. Its channel links keep the selected channel in the address,
-including when a legacy Channels bookmark opens the unified detail. The channel controls edit the channel named in that address.
-Integration requests name their assistant even on a hub with a single roster entry. The compatibility path for a hub without
-a roster can only reach its built-in assistant. Data flow's setup action goes to the assistant that owns the source.
-The extension's network-management link carries the same owner into Admin. An ordinary Admin Extensions visit uses the hub's default.
-For the Feishu bot, file-managed credentials lock App ID, App Secret and platform. The service can be enabled, paired and unpaired.
-Under the trial, Assistant settings shows the state of `inbox_todo_forward` and links to its single editable switch in
-**Data flow** (#16190), preserving the assistant named in the link. GitHub detail opens saved Repositories in Assistant
-settings. Mail, Feishu and sources with history link to the sync scope in Knowledge. Turning off the trial restores the
-original forwarding switch. See the [split layout](../design/DESIGN_SYSTEM.md#integrations--extensions-in-web-settings),
-[channel settings](../extensions/channels.md#7-ui) and [connector overview](../extensions/connectors.md).
-
-An assistant that advertises `integrations_projection_v1` in the hub roster supplies the rows, filter counts and
-detail sections through its read-only Integrations projection (#17762). The Web view loads these reads only inside
-Settings and keeps them scoped to the named assistant and hub credential. A failed read can be retried on that
-assistant while readable sections remain usable. Older hubs or assistants that lack the announcement use the legacy
-catalog, and existing settings endpoints still handle edits.
-
-Resources opened from Settings use their owning assistant for reads, writes and links derived from the detail. A
-hub with a roster receives the assistant header even for its default assistant. A declarative workbench can ask to open
-its own settings and propose field values. The host builds the settings address from the workbench's binding and keeps
-the proposal as an unsaved draft. The same binding names the assistant in Admin links. Ordinary reads share a pending
-request for the same resource. A refresh after a write or a sign-in change starts a new read and moves pending readers to it.
-
-Built-in services, standalone channels and connectors, installed or built-in extensions, and standalone push or
-subscription sources all compose through one capability-section detail shell (`web/src/views/settings/integrations/DetailShell.tsx`),
-mounted stably by `(manager, kind, id)` across the 740 px split breakpoint so drafts and open disclosures stay intact.
-Sections appear in canonical capability order (`connection`, `conversation_and_push`, `inbox_and_sync`, `external_sources`,
-`extension_configuration`, `information_access`, and `lifecycle`), placing Feishu Bot's `ConnectorExternalSourceSettings`
-after **Inbox & sync** to match extensions. Single-pane standalone source details include a same-assistant **Data flow**
-entry when Inbox Sources is available while preserving single-source scope. Settings host navigation metadata for the
-Integrations entry (`web/src/views/settings/integrations-registration.ts`) keeps its label, search keywords, visibility,
-route resolution, legacy 4-tab compatibility mapping, and lazy boundary self-contained for future registry adoption.
-
-Mail's projection includes external-source rules even when an account needs attention. A registered Lark Gateway
-supplies its own status and accepts the old connector address. The Mac Messages adapter can appear under its built-in
-extension, where **Hand to Persona** and deletion use the same controls as the Messages connector. An independent
-channel contribution can be paused and resumed in **Chat & delivery** while its extension and connector stay enabled.
-
-Channel and extension editors keep their configuration in tab memory under the bound hub credential, assistant, resource
-kind, and ID (#17762). The split breakpoint and legacy Extensions entry read the same drafts. Saves run in order for a
-resource, and a refresh requested during a write reads again after it. The channel form checks the document revision
-and sends only the named fields. Extension saves first load a fresh baseline for their full-config PUT, apply the
-edited fields, and keep the entry-preserving mode for immediate machine switches. Overlapping changes and the hub's
-`settings_moved` refusal keep the draft for review. If the save response is lost, the editor reads the same resource and
-compares the submitted fields with the confirmed values before showing a receipt. Pairing again clears these drafts.
-
-The default changes as part of graduation. The Labs opt-out stays available for at least one release, with feedback and
-eventual removal tracked in #14802.
 
 **Terminal renderer** (`web/src/lib/labs-terminal.ts` over `web/src/lib/labs.ts`). Single pane terminals
 (`views/session/terminal/feed.ts`) draw with xterm's DOM renderer (Standard, the default) or WebGL (`@xterm/addon-webgl`,
@@ -4235,7 +4213,7 @@ Compared item by item with iOS as the reference and Android for comparison. #297
 | Connectors: GitHub (sign-in source, device code sign-in, permissions, Inbox options) | Yes | #1324 | |
 | Connectors: Telegram, connectors provided by extensions (toggle, step-by-step sign-in, into knowledge base / into Inbox, sign out, delete) | Yes | #1324, #1425 | Brand, footer, and "Reply in X" are looked up by connector id in a table in `lib/connectors.ts`; extension connectors not in the table use a generic icon and generic copy (with their own name); WeChat's brand image is not decided yet, so it uses the generic icon for now |
 | Connectors: Messages (iMessage) | Yes | #1324, #2898 | Status, the "Hand to Persona" toggle, deleting messages already stored on the hub; browsing that Mac's chats is phone-only |
-| Sent as you: what Persona sent in your name through the connectors, how the gate let it through, the chat that asked, the full text | Yes | #5278, #2412 | Settings › Connectors › Records sent as you (`GET /api/v1/connectors/sent`, full-access devices only); filter by connector only. iOS and the Mac have the same page, **Settings › Sent as You** (`SentView`, `docs/extensions/connectors.md` "Sent as the user"); Android has it too, **Settings › Sent as you** (`SentScreen.kt`, `docs/android/android.md`); web and Android can recall a message the hub says can be taken back (#3100), iOS and the Mac too (#3219); web per-chat rules are available on eligible records |
+| Sent as you: what Persona sent in your name through the connectors, how the gate let it through, the chat that asked, the full text | Yes | #5278, #2412 | Settings › Integrations & Extensions › Records sent as you (`GET /api/v1/connectors/sent`, full-access devices only); filter by connector only. iOS and the Mac have the same page, **Settings › Sent as You** (`SentView`, `docs/extensions/connectors.md` "Sent as the user"); Android has it too, **Settings › Sent as you** (`SentScreen.kt`, `docs/android/android.md`); web and Android can recall a message the hub says can be taken back (#3100), iOS and the Mac too (#3219); web per-chat rules are available on eligible records |
 | Extensions (list, toggles, schema-driven forms, write-only secrets) | Yes | #1207, #17699 | Install, upgrade, and uninstall happen on the hub machine. Web information-access settings follow the owning assistant when it advertises scoped access. Older peers keep the default-assistant entry. |
 | "Run isolation" in extension details, entry from channel extensions to the Channels page | Yes | #2968 | After Android; iOS doesn't have it yet (#2919) |
 | Keyboard shortcuts, command palette | Yes | #2330 | See "Shortcuts and command palette"; the phones have no physical keyboard |

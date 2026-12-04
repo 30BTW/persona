@@ -6,7 +6,7 @@ import { ExtensionConnectorGroup, IMessageGroups, SignInStep } from "./HubConnec
 
 // Settings › Connectors' login card (#1693): a QR code step is drawn and a step the page can't draw says so, never an empty
 // form whose "Next" stays grey forever.
-const draw = (prompt: ConnectorPrompt, isChannel = false, integrationsV2 = false) =>
+const draw = (prompt: ConnectorPrompt, isChannel = false) =>
   renderToStaticMarkup(
     <SignInStep
       name="微信"
@@ -14,7 +14,6 @@ const draw = (prompt: ConnectorPrompt, isChannel = false, integrationsV2 = false
       values={{}}
       busy={false}
       isChannel={isChannel}
-      integrationsV2={integrationsV2}
       onChange={() => {}}
       onSubmit={() => {}}
       onRestart={() => {}}
@@ -38,15 +37,9 @@ describe("a sign-in step", () => {
     const html = draw({ step: "qr", kind: "qr", hint: "用微信扫一扫" }, true);
     expect(html).not.toContain('role="img"'); // no QR code
     expect(html).toContain("当前页面无法显示此步骤");
-    expect(html).toContain("设置 › 渠道 › 微信");
+    expect(html).toContain("设置 › 集成与扩展 › 微信");
     expect(html).toContain("重新开始");
     expect(html).not.toContain("下一步");
-  });
-
-  it("points to Integrations & Extensions when the unified list is enabled", () => {
-    const html = draw({ step: "qr", kind: "qr" }, true, true);
-    expect(html).toContain("设置 › 集成与扩展 › 微信");
-    expect(html).not.toContain("设置 › 渠道");
   });
 
   it("offers the link a QR step encodes when only its modules are missing", () => {

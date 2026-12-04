@@ -97,9 +97,9 @@ it("has no row on a hub before it", async () => {
   expect(host.textContent).toContain("Agent follow-up"); // the group's other rows stay
 });
 
-it("deduplicates inbox_todo_forward into a status link to Integrations Data flow under integrations_v2 + inbox_sources", async () => {
+it("links to Data flow rules when the source feature is available on an older hub", async () => {
   mockStore.features = ["inbox_sources"];
-  stored = { ...stored, integrations_v2: true, inbox_todo_forward: true };
+  stored = { ...stored, integrations_v2: false, inbox_todo_forward: true };
   await render();
 
   const row = host.querySelector<HTMLAnchorElement>('a[data-settings-row="inbox-todo-forward"]');
@@ -133,25 +133,12 @@ it("carries the manager parameter and legacy owner on a non-default assistant's 
   expect(location.pathname + location.search + location.hash).toBe("/settings?tab=integrations&manager=work&integration=-sources%40work&flow=rules#inbox-todo-forward");
 });
 
-it("keeps the original inbox_todo_forward switch when integrations_v2 is off or hub lacks inbox_sources", async () => {
-  // 1. integrations_v2 is false even when hub supports inbox_sources.
-  mockStore.features = ["inbox_sources"];
-  stored = { ...stored, integrations_v2: false, inbox_todo_forward: false };
+it("keeps the inline forwarding switch when the hub has no sources entry", async () => {
+  stored = { ...stored, inbox_todo_forward: false };
   await render();
   expect(host.querySelector('a[data-settings-row="inbox-todo-forward"]')).toBeNull();
-  const sw1 = host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t("settings-assistantsettings.inbox_todo_forward")}"]`);
-  expect(sw1).not.toBeNull();
-  expect(sw1!.getAttribute("aria-checked")).toBe("false");
-  await click(sw1!);
+  const toggle = host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t("settings-assistantsettings.inbox_todo_forward")}"]`)!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await click(toggle);
   expect(writes).toEqual([{ inbox_todo_forward: true }]);
-
-  // 2. integrations_v2 is true, but hub does not expose inbox_sources.
-  mockStore.features = [];
-  stored = { ...stored, integrations_v2: true, inbox_todo_forward: true };
-  act(() => root.render(null));
-  await render();
-  expect(host.querySelector('a[data-settings-row="inbox-todo-forward"]')).toBeNull();
-  const sw2 = host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${t("settings-assistantsettings.inbox_todo_forward")}"]`);
-  expect(sw2).not.toBeNull();
-  expect(sw2!.getAttribute("aria-checked")).toBe("true");
 });

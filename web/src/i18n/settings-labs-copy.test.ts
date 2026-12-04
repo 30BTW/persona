@@ -7,11 +7,6 @@ import jaTodos from "./locales/ja/todos.json";
 import zhTodos from "./locales/zh-Hans/todos.json";
 
 const locales = { en, ja, "zh-Hans": zhHans };
-const webOnlyScope = {
-  en: /\bWeb app only\b/i,
-  ja: /ウェブ版.*のみ/,
-  "zh-Hans": /仅适用于.*网页版/,
-};
 
 describe("Settings › Labs copy", () => {
   it.each(Object.entries(locales))("%s keeps tracking IDs and priority jargon out of user-facing copy", (_language, copy) => {
@@ -19,9 +14,8 @@ describe("Settings › Labs copy", () => {
     expect(text).not.toMatch(/#\d{2,}|\bP0\b|tracked in|跟踪议题|追跡イシュー/);
   });
 
-  it.each(Object.entries(locales))("%s scopes integrations_v2 to Web only", (language, copy) => {
-    expect(copy.integrations_v2_scope).toMatch(webOnlyScope[language as keyof typeof webOnlyScope]);
-    expect(copy.integrations_v2_scope).not.toMatch(/\bdevices\b|所有设备|デバイス/);
+  it.each(Object.entries(locales))("%s drops the graduated Integrations card copy", (_language, copy) => {
+    expect(Object.keys(copy).some(key => key.startsWith("integrations_v2_"))).toBe(false);
   });
 
   it("unifies Todos v2 glossary across en, zh-Hans, and ja (#18345)", () => {
