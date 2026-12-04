@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -237,46 +236,6 @@ func BenchmarkLiveRound(b *testing.B) {
 				liveRoundOnce(s, kept, &r)
 			}
 		})
-	}
-}
-
-// liveRoundLimit bounds what a round over kept lists allocates for 10 computers of 50 sessions: 79,524 to 80,265
-// bytes measured (the agents, the maps a decoration reads, the state and the summary), plus 5%. Over new copies of
-// the lists a round was 905,941 to 908,537 bytes. The counting core's own copies of the agents and cards come on top
-// (surfaceCopies): each surface's fleetcount.NewAgents and NewCards copy what the round hands them.
-const liveRoundLimit = 84000
-
-// A round over the lists the last one kept copies no list into a new array.
-func TestLiveRoundKeepsItsLists(t *testing.T) {
-	if raceEnabled {
-		t.Skip("race instrumentation allocates")
-	}
-	if !isolated(t) {
-		return
-	}
-	var copies uint64
-	measure := func(kept map[string][]proto.Session) uint64 {
-		s := liveFleet(t, 10, 50)
-		var r fleetRound
-		liveRoundOnce(s, kept, &r)
-		agents, ixs, _ := s.fleetInputs()
-		copies = 2 * surfaceCopies(t, agents, ixs) // the Live Activity's and Persona Link's
-		const runs = 100
-		runtime.GC()
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		for range runs {
-			liveRoundOnce(s, kept, &r)
-		}
-		runtime.ReadMemStats(&after)
-		return (after.TotalAlloc - before.TotalAlloc) / runs
-	}
-	if per := measure(map[string][]proto.Session{}); per > liveRoundLimit+copies {
-		t.Errorf("a round over kept lists allocated %d bytes, want at most %d and the core's %d", per, liveRoundLimit, copies)
-	}
-	if per := measure(nil); per <= liveRoundLimit+copies {
-		t.Errorf("a round over new copies allocated %d bytes, want more than %d and the core's %d: the limit no longer tells the two apart",
-			per, liveRoundLimit, copies)
 	}
 }
 

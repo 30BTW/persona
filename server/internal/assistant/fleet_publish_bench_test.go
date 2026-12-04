@@ -3,7 +3,6 @@
 package assistant
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -25,7 +24,6 @@ type lineHub struct {
 	events []string
 	values []any
 	keep   bool // keep the values (a benchmark only counts them)
-	raw    bool // write rpc.Marshaled params as json.RawMessage, as the fleet's events were told before
 }
 
 func newLineHub(w io.Writer, keep bool) *lineHub {
@@ -39,9 +37,6 @@ func (h *lineHub) Tell(event string, params any) error {
 		h.values = append(h.values, params)
 	}
 	h.mu.Unlock()
-	if m, ok := params.(rpc.Marshaled); ok && h.raw {
-		params = json.RawMessage(m)
-	}
 	return h.peer.Notify(event, params)
 }
 

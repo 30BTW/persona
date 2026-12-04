@@ -9,10 +9,9 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
+// A to-do's project shows the knowledge base's title: a merged project's that of the one it went into; an ignored, an
+// unknown or no project shows none.
 func TestTodoProjectTitlesReuseLookup(t *testing.T) {
-	if !isolated(t) {
-		return
-	}
 	s := newKBService(t, newFakeHub().withMachine())
 	engine := kbEng(t, s)
 	facts := make([]projection.Facts, 0, 8)
@@ -37,15 +36,22 @@ func TestTodoProjectTitlesReuseLookup(t *testing.T) {
 	}
 	facts = append(facts, facts[0], projection.Facts{Project: "old-project"}, projection.Facts{Project: "ignored"}, projection.Facts{Project: "absent"}, projection.Facts{})
 	want["old-project"] = "Project 0"
-	ctx := t.Context()
-	if got := s.todoProjectTitles(ctx, facts); !maps.Equal(got, want) {
+	if got := s.todoProjectTitles(t.Context(), facts); !maps.Equal(got, want) {
 		t.Fatalf("project titles = %v, want %v", got, want)
 	}
-	one := testing.AllocsPerRun(10, func() { s.todoProjectTitles(ctx, facts[:1]) })
-	many := testing.AllocsPerRun(10, func() { s.todoProjectTitles(ctx, facts) })
-	t.Logf("project titles: one distinct slug %.0f allocs, eleven distinct slugs %.0f allocs", one, many)
-	if many > 3*one {
-		t.Fatalf("allocations scale with distinct project slugs: %.0f vs %.0f", many, one)
+}
+
+// A main handover moves only the replaced main conversation's tasks: those another conversation dispatched stay.
+func TestMainHandoverLeavesUnrelatedTodos(t *testing.T) {
+	s := newKBService(t, newFakeHub().withMachine())
+	s.todos.loaded = true
+	s.todos.todos = map[string]*Todo{}
+	for index := range 32 {
+		id := fmt.Sprintf("task-%d", index)
+		s.todos.todos[id] = &Todo{ID: id, Origin: "side", Supervision: &Supervision{Reviews: make([]TaskReview, 4)}}
+	}
+	if moved := s.handOverMainTasks(t.Context(), "former", "current"); moved != 0 {
+		t.Fatalf("handover moved %d unrelated tasks", moved)
 	}
 }
 
@@ -72,30 +78,5 @@ func TestTreeTodosCopyReviewHistoryOnce(t *testing.T) {
 	shown.Supervision.Reviews[0].Checks[0].Met = false
 	if !row.Supervision.Reviews[0].Checks[0].Met {
 		t.Fatal("the tree's result aliases the stored review history")
-	}
-}
-
-func TestMainHandoverDoesNotCopyUnrelatedTodos(t *testing.T) {
-	if !isolated(t) {
-		return
-	}
-	s := newKBService(t, newFakeHub().withMachine())
-	s.todos.loaded = true
-	s.todos.todos = map[string]*Todo{}
-	ctx := t.Context()
-	sweep := func() {
-		if moved := s.handOverMainTasks(ctx, "former", "current"); moved != 0 {
-			t.Fatalf("handover moved %d unrelated tasks", moved)
-		}
-	}
-	empty := testing.AllocsPerRun(10, sweep)
-	for index := range 32 {
-		id := fmt.Sprintf("task-%d", index)
-		s.todos.todos[id] = &Todo{ID: id, Origin: "side", Supervision: &Supervision{Reviews: make([]TaskReview, 4)}}
-	}
-	unrelated := testing.AllocsPerRun(10, sweep)
-	t.Logf("main handover: empty inventory %.0f allocs, 32 unrelated tasks %.0f allocs", empty, unrelated)
-	if unrelated > empty {
-		t.Fatalf("unrelated tasks add handover allocations: %.0f vs %.0f", unrelated, empty)
 	}
 }

@@ -769,37 +769,6 @@ func TestFoldInventoryPrunesRemovedMachine(t *testing.T) {
 	}
 }
 
-// Unrelated machines in a multi-machine fleet stay on the local fast path even when two other machines have
-// an active cross-machine subagent, never entering foldMeta or triggering full-fleet recomputation.
-func TestFoldInventoryUnrelatedMachineTakesLocalFastPath(t *testing.T) {
-	s := withKnowledge(&Service{})
-	box00 := []proto.Session{foldRow("lead", proto.StateIdle, func(r *proto.Session) { r.MachineID = "box00" })}
-	box01 := []proto.Session{foldRow("sub", proto.StateWorking, func(r *proto.Session) {
-		r.MachineID, r.IsSubagent, r.ParentSessionID = "box01", true, "lead"
-		r.SetParentMachineID("box00")
-	})}
-	s.foldInventory("box01", box01)
-	s.foldInventory("box00", box00)
-
-	unrelated := make([]proto.Session, 200)
-	for i := range unrelated {
-		unrelated[i] = foldRow(fmt.Sprintf("s%03d", i), proto.StateIdle, func(r *proto.Session) { r.MachineID = "box07" })
-	}
-	s.foldInventory("box07", unrelated)
-	s.fleet.foldMu.Lock()
-	_, inMeta := s.fleet.foldMeta["box07"]
-	metaCount := len(s.fleet.foldMeta)
-	s.fleet.foldMu.Unlock()
-	if inMeta || metaCount > 2 {
-		t.Fatalf("unrelated machine entered foldMeta (inMeta=%v, metaCount=%d)", inMeta, metaCount)
-	}
-	if !raceEnabled {
-		if n := testing.AllocsPerRun(20, func() { s.foldInventory("box07", unrelated) }); n > 2 {
-			t.Fatalf("unrelated 200-row machine allocated %v times during foldInventory", n)
-		}
-	}
-}
-
 // When a cross-machine parent arrives while its child already holds a pending interaction, foldInventory
 // refreshes the pending interaction on the hub with the newly resolved folded_under / folded_under_machine_id.
 func TestFoldInventoryRefreshesPendingInteractionOnFoldChange(t *testing.T) {

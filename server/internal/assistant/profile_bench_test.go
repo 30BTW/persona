@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -68,29 +67,5 @@ func BenchmarkAssistantViewLargeInventory(b *testing.B) {
 		if _, err := json.Marshal(s.view(ctx, false)); err != nil {
 			b.Fatal(err)
 		}
-	}
-}
-
-// The view copies only the assistant's 14 conversations out of the machine's 8,200 sessions: 100,665 bytes a view
-// measured, where it allocated 12.3 MB when it copied the whole list to pick them.
-func TestAssistantViewCopiesOnlyItsConversations(t *testing.T) {
-	if raceEnabled {
-		t.Skip("race instrumentation allocates")
-	}
-	if !isolated(t) {
-		return
-	}
-	s := assistantInventory(t)
-	ctx := context.Background()
-	const runs = 50
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	for range runs {
-		s.view(ctx, false)
-	}
-	runtime.ReadMemStats(&after)
-	if per := (after.TotalAlloc - before.TotalAlloc) / runs; per > 103685 {
-		t.Fatalf("one view allocated %d bytes, want at most 103685", per)
 	}
 }

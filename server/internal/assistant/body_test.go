@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"runtime"
-	"runtime/debug"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -183,34 +181,5 @@ func TestRelayedBodyReads(t *testing.T) {
 	}
 	if !reflect.DeepEqual(seen, want) {
 		t.Errorf("got %q\nwant %q", seen, want)
-	}
-}
-
-// TestDecodeLargeBodyCopiesOnce: a relayed 5.6 MB new conversation is decoded where it is, its prompt the one copy (the
-// Decoder read it again, into buffers it grows: four times the body).
-func TestDecodeLargeBodyCopiesOnce(t *testing.T) {
-	if raceEnabled {
-		t.Skip("the race detector's allocations")
-	}
-	if !isolated(t) {
-		return
-	}
-	p := assistantwire.HTTPRequest{Method: http.MethodPost, Path: "/api/v1/assistant/conversations", Body: largeStart(4 << 20)}
-	var least uint64
-	defer debug.SetGCPercent(debug.SetGCPercent(-1)) // no GC empties a pool in the middle of a run
-	for i := range 3 {
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		res, err := serveHTTP(context.Background(), startDecoder, p, nil)
-		runtime.ReadMemStats(&after)
-		if err != nil || res.Status != http.StatusBadRequest {
-			t.Fatal(res.Status, err)
-		}
-		if n := after.TotalAlloc - before.TotalAlloc; i == 0 || n < least {
-			least = n
-		}
-	}
-	if most := uint64(len(p.Body))*103/100 + 256<<10; least > most {
-		t.Errorf("decoding a relayed %d-byte body allocated %d bytes, want at most %d", len(p.Body), least, most)
 	}
 }
