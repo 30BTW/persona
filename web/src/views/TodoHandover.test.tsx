@@ -41,8 +41,18 @@ vi.mock("../lib/handoff", async (orig) => ({
   ...(await orig<typeof import("../lib/handoff")>()),
   openFromPage: (...a: unknown[]) => openFromPageMock(...a),
 }));
+const queueToSessionMock = vi.hoisted(() => vi.fn((..._a: unknown[]) => ({ id: "out-1", sent: Promise.resolve(true) })));
+const adoptConversationMock = vi.hoisted(() => vi.fn());
+const askPersonaOfMock = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ({ sent: Promise.resolve(true) })));
+vi.mock("../lib/outbox", async (orig) => ({
+  ...(await orig<typeof import("../lib/outbox")>()),
+  queueToSession: (...a: unknown[]) => queueToSessionMock(...a),
+  adoptConversation: (...a: unknown[]) => adoptConversationMock(...a),
+  askPersonaOf: (...a: unknown[]) => askPersonaOfMock(...a),
+}));
 
 const { getState, upsertSession, dropSession } = await import("../lib/store");
+const { applyLeadersEvent, resetDirectionNames } = await import("../lib/direction-names");
 const { TodosView } = await import("./Todos");
 const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
 await HandoverDialog.preload();
@@ -86,6 +96,12 @@ beforeEach(() => {
   toastMock.mockReset();
   launchedMock.mockReset();
   openFromPageMock.mockReset();
+  queueToSessionMock.mockReset();
+  queueToSessionMock.mockImplementation(() => ({ id: "out-1", sent: Promise.resolve(true) }));
+  adoptConversationMock.mockReset();
+  askPersonaOfMock.mockReset();
+  askPersonaOfMock.mockImplementation(async () => ({ sent: Promise.resolve(true) }));
+  resetDirectionNames();
   api.mockImplementation(async (path: string) => (path.endsWith("/launchers") ? { launchers: [] } : {}));
   seed({
     todos: [todo],
@@ -351,5 +367,113 @@ describe("交给 Agent 对话框开着时", () => {
     });
     await flush();
     expect(launchedMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands a task to Main chat by default when assistant is configured, including active decisions and note", async () => {
+    const richTodo: Todo = {
+      ...todo,
+      notes: "Need to verify iOS and Web release artifacts",
+      project: "persona-release",
+      effective_direction_name: "Release Train",
+    };
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith("/decisions?all=1")) {
+        return {
+          decisions: [
+            { id: "d1", todo_id: "t1", question: "Ship order", choice: "Server first", reason: "Rolling upgrade", source: "manual", source_machine: "", source_session: "", source_message: "", supersedes_id: "", superseded_by: "", created_at: iso(1000) },
+            { id: "d0", todo_id: "t1", question: "Old call", choice: "Ignored", reason: "", source: "manual", source_machine: "", source_session: "", source_message: "", supersedes_id: "", superseded_by: "d1", created_at: iso(2000) },
+          ],
+        };
+      }
+      if (path.endsWith("/launchers")) return { launchers: [] };
+      return {};
+    });
+    seed({
+      todos: [richTodo],
+      assistant: {
+        machine_id: "hub-1",
+        main: "main-chat",
+        leaders: ["dir-release"],
+        conversations: [
+          session("main-chat", "Main", { machine_id: "hub-1", assistant: true }),
+          session("dir-release", "0501 | direction | Release", { machine_id: "hub-1", assistant: true }),
+        ],
+      },
+    });
+    applyLeadersEvent([{ id: "dir-release", name: "Release Train" }]);
+
+    await act(async () => root.render(<TodosView selectedId="t1" />));
+    await flush();
+    await click(button("交给 Agent"));
+
+    expect(picked()).toContain("主对话");
+    expect(agentRow("Release Train")).toBeTruthy();
+
+    await typeInto(box(), "Prioritize before noon");
+    await click(button("交给 Persona"));
+
+    expect(adoptConversationMock).toHaveBeenCalledWith(undefined, "main-chat", "hub-1");
+    expect(queueToSessionMock).toHaveBeenCalledWith("hub-1", "main-chat", {
+      text: expect.stringContaining("todo_id: t1"),
+    });
+    const sentText = (queueToSessionMock.mock.calls[0]?.[2] as { text: string }).text;
+    expect(sentText).toContain("Need to verify iOS and Web release artifacts");
+    expect(sentText).toContain("Ship order → Server first (Rolling upgrade)");
+    expect(sentText).not.toContain("Old call");
+    expect(sentText).toContain("project: persona-release");
+    expect(sentText).toContain("Prioritize before noon");
+    expect(toastMock).toHaveBeenCalledWith("已交给「主对话」", "ok");
+    expect(openFromPageMock).toHaveBeenCalledWith({ name: "persona", sid: "main-chat" });
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("hands a task to a pinned Direction leader conversation and opens that direction", async () => {
+    seed({
+      assistant: {
+        machine_id: "hub-1",
+        main: "main-chat",
+        leaders: ["dir-release", "dir-archived"],
+        conversations: [
+          session("main-chat", "Main", { machine_id: "hub-1", assistant: true }),
+          session("dir-release", "Release Leader", { machine_id: "hub-1", assistant: true, status: "working" }),
+          session("dir-archived", "Archived Leader", { machine_id: "hub-1", assistant: true, archived: true }),
+        ],
+      },
+    });
+    applyLeadersEvent([{ id: "dir-release", name: "Release Train" }]);
+
+    await act(async () => root.render(<TodosView selectedId="t1" />));
+    await flush();
+    await click(button("交给 Agent"));
+
+    expect(agentRow("Archived Leader")).toBeUndefined();
+    await click(agentRow("Release Train"));
+    expect(picked()).toContain("Release Train");
+    await click(button("交给 Persona"));
+
+    expect(adoptConversationMock).toHaveBeenCalledWith(undefined, "dir-release", "hub-1");
+    expect(queueToSessionMock).toHaveBeenCalledWith("hub-1", "dir-release", {
+      text: expect.stringContaining("todo_id: t1"),
+    });
+    expect(toastMock).toHaveBeenCalledWith("已交给「Release Train」", "ok");
+    expect(openFromPageMock).toHaveBeenCalledWith({ name: "persona", sid: "dir-release" });
+  });
+
+  it("falls back to askPersonaOf when handing to Main chat before a main conversation exists", async () => {
+    seed({
+      assistant: {
+        machine_id: "hub-1",
+        conversations: [],
+      },
+    });
+
+    await act(async () => root.render(<TodosView selectedId="t1" />));
+    await flush();
+    await click(button("交给 Agent"));
+    await click(button("交给 Persona"));
+
+    expect(askPersonaOfMock).toHaveBeenCalledWith(undefined, expect.stringContaining("todo_id: t1"));
+    expect(toastMock).toHaveBeenCalledWith("已交给「主对话」", "ok");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
   });
 });
