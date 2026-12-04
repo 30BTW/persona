@@ -2939,10 +2939,14 @@ final class AppModel {
         forgetAgentLive(key) // a delta that crossed the last unsubscribe
         Task { await refreshSessionDetail(key) }
         socket(key.group)?.send(subscribeMessage(key))
-        if socket(key.group)?.state != .connected && (!store.loadedOnce || !store.anchored) {
-            Task { await loadInitial(key) }
-        } else if !store.anchored, store.pageErrorKind != nil {
-            Task { await loadInitial(key) }
+        if (socket(key.group)?.state != .connected && (!store.loadedOnce || !store.anchored))
+            || (!store.anchored && store.pageErrorKind != nil) {
+            let generation = itemsLoadGenerations[key, default: 0]
+            Task {
+                // Unsubscribe invalidates this queued load before it can start a fresh retry cycle.
+                guard itemsLoadGenerations[key, default: 0] == generation else { return }
+                await loadInitial(key)
+            }
         }
     }
 

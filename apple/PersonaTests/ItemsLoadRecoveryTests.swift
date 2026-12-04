@@ -180,16 +180,29 @@ struct ItemsLoadRecoveryTests {
         model.itemsRetryDelaysForTests = [0.2, 0.2, 0.2]
 
         let owner = UUID()
+        defer { model.unsubscribe(key, by: owner) }
+        // With no socket, subscribing starts the one initial GET. Wait for its timeout to queue a retry.
         model.subscribe(key, by: owner)
-        await model.loadInitial(key)
-        #expect(model.chat(key).autoRetryPending)
+        for _ in 0..<80 where !model.chat(key).autoRetryPending {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        try #require(model.chat(key).autoRetryPending)
+        #expect(hub.sent("GET", path).count == 1)
 
         // Unsubscribing (session switch) cancels the pending retry timer immediately.
         model.unsubscribe(key, by: owner)
         #expect(!model.chat(key).autoRetryPending)
-        let countAfterUnsubscribe = hub.sent("GET", path).count
-        try? await Task.sleep(for: .milliseconds(300))
-        #expect(hub.sent("GET", path).count == countAfterUnsubscribe)
+
+        // Leaving another session before its subscription task runs cancels even the initial GET.
+        let unopenedKey = SessionKey(machineID: "box", sessionID: "unopened-" + UUID().uuidString)
+        let unopenedPath = "/api/v1/sessions/box/\(unopenedKey.sessionID)/items"
+        hub.on("GET", unopenedPath) { _ in throw URLError(.timedOut) }
+        model.subscribe(unopenedKey, by: owner)
+        model.unsubscribe(unopenedKey, by: owner)
+
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(hub.sent("GET", path).count == 1)
+        #expect(hub.sent("GET", unopenedPath).isEmpty)
 
         // A WS timeout error on an unanchored session must surface the timeout banner instead of being dropped.
         let wsKey = SessionKey(machineID: "box", sessionID: "ws-timeout-" + UUID().uuidString)
@@ -218,27 +231,29 @@ struct ItemsLoadRecoveryTests {
         model.itemsRetryDelaysForTests = [0.01, 0.01, 0.01]
 
         let owner = UUID()
+        defer { model.unsubscribe(key, by: owner) }
+        // Subscribing without a socket already starts the initial GET.
         model.subscribe(key, by: owner)
-        await model.loadInitial(key)
-        for _ in 0..<80 where model.chat(key).autoRetryPending {
-            try? await Task.sleep(for: .milliseconds(15))
+        let store = model.chat(key)
+        for _ in 0..<80 where !store.partial || store.autoRetryPending {
+            try await Task.sleep(for: .milliseconds(15))
         }
-        try? await Task.sleep(for: .milliseconds(40))
-        // Initial timeout + 3 bounded fallback retries -> settles cleanly with autoRetryPending == false.
+        try await Task.sleep(for: .milliseconds(40))
+        // One initial timeout from subscribe plus three fallback retries exhausts the budget.
         #expect(calls == 4)
-        #expect(!model.chat(key).autoRetryPending)
-        #expect(!model.chat(key).anchored)
-        #expect(model.chat(key).partial)
-        #expect(model.chat(key).shouldShowItemsLoadError)
+        #expect(!store.autoRetryPending)
+        #expect(!store.anchored)
+        #expect(store.partial)
+        #expect(store.shouldShowItemsLoadError)
 
         // Task handle was cleaned up after budget exhaustion, so a subsequent WS error can trigger a fresh recovery cycle.
         hub.on("GET", path, json: #"{"items":[{"id":"1#0","seq":1,"role":"assistant","kind":"text","text":"Authoritative"}],"has_more":false,"history":"h1","to_seq":1}"#)
         model.handle(.error(key, "context deadline exceeded"), group: "")
-        for _ in 0..<80 where !model.chat(key).anchored {
-            try? await Task.sleep(for: .milliseconds(15))
+        for _ in 0..<80 where !store.anchored {
+            try await Task.sleep(for: .milliseconds(15))
         }
-        #expect(model.chat(key).anchored)
-        #expect(!model.chat(key).shouldShowItemsLoadError)
-        model.unsubscribe(key, by: owner)
+        #expect(hub.sent("GET", path).count == 5)
+        #expect(store.anchored)
+        #expect(!store.shouldShowItemsLoadError)
     }
 }

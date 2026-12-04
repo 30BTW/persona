@@ -5,38 +5,50 @@ import Testing
 
 @MainActor
 struct OutboundSendersClientTests {
-    private func makeLarkItem(id: String = "lark:item_1", done: Bool = false) -> InboxItem {
+    private func makeLarkItem(id: String = "lark:item_1", done: Bool = false) throws -> InboxItem {
         let json = """
         {
           "id": "\(id)",
           "source": "lark",
+          "kind": "group",
+          "account": "sample",
+          "account_name": "Sample Account",
           "title": "Sample Group",
           "preview": "Hello",
+          "count": 1,
           "done_at": \(done ? "\"2026-12-01T00:00:00Z\"" : "null"),
           "lark": { "feed_id": "oc_sample_feed", "is_group": true }
         }
         """
-        return try! JSON.decoder.decode(InboxItem.self, from: Data(json.utf8))
+        return try JSON.decoder.decode(InboxItem.self, from: Data(json.utf8))
     }
 
-    private func makeLarkCLIItem(id: String = "larkcli:item_2", canReply: Bool = true) -> InboxItem {
+    private func makeLarkCLIItem(id: String = "larkcli:item_2", canReply: Bool = true) throws -> InboxItem {
         let json = """
         {
           "id": "\(id)",
           "source": "larkcli",
+          "kind": "group",
+          "account": "sample",
+          "account_name": "Sample Account",
           "title": "Sample CLI Chat",
           "preview": "Ping",
+          "count": 1,
           "connector": { "thread": "oc_sample_cli", "can_reply": \(canReply ? "true" : "false") }
         }
         """
-        return try! JSON.decoder.decode(InboxItem.self, from: Data(json.utf8))
+        return try JSON.decoder.decode(InboxItem.self, from: Data(json.utf8))
     }
 
-    @Test func inboxEligibilityAndAlternateMessagingSenderRulesMatchWeb() {
-        #expect(OutboundSenderRules.isEligibleInboxItem(makeLarkItem()))
-        #expect(!OutboundSenderRules.isEligibleInboxItem(makeLarkItem(done: true)))
-        #expect(OutboundSenderRules.isEligibleInboxItem(makeLarkCLIItem(canReply: true)))
-        #expect(!OutboundSenderRules.isEligibleInboxItem(makeLarkCLIItem(canReply: false)))
+    @Test func inboxEligibilityAndAlternateMessagingSenderRulesMatchWeb() throws {
+        let open = try makeLarkItem()
+        let done = try makeLarkItem(done: true)
+        let replyable = try makeLarkCLIItem(canReply: true)
+        let readOnly = try makeLarkCLIItem(canReply: false)
+        #expect(OutboundSenderRules.isEligibleInboxItem(open))
+        #expect(!OutboundSenderRules.isEligibleInboxItem(done))
+        #expect(OutboundSenderRules.isEligibleInboxItem(replyable))
+        #expect(!OutboundSenderRules.isEligibleInboxItem(readOnly))
 
         let bot = SenderOption(key: "larkcli:bot", label: "Alpha Bot", connector: "larkcli", identity: "bot")
         let cliUser = SenderOption(key: "larkcli:user", label: "CLI User", connector: "larkcli", identity: "user")
