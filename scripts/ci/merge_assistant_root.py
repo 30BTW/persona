@@ -8,9 +8,9 @@ This merges the head onto the base in a throwaway worktree and runs the ratchet 
 so it names what the PR adds and holds the lists to the base's.
 
 A PR that changes no root .go file and none of the ratchet's files is not counted. When the base already fails and the
-PR adds nothing (the failure names no gained file or field and no list change), the failure is the base's and is left
-to its own fix. The ratchet needs Go: without it the merge is refused, never waved through. Exit codes: 0 pass,
-1 refused, 2 could not check.
+PR adds nothing (the failure names no gained file or field, no list change, and no count above the merge base's), the
+failure is the base's and is left to its own fix. The ratchet needs Go: without it the merge is refused, never waved
+through. Exit codes: 0 pass, 1 refused, 2 could not check.
 """
 import argparse
 import os
@@ -29,6 +29,8 @@ RATCHET_FILES = ("server/internal/archguard/assistant_root_test.go", "server/int
 TEST = "^TestAssistantRootOnlyShrinks$"
 # What only a change can cause, as the ratchet words it with a merge base: new names, or edited lists.
 CHANGE_MARKERS = (" gained ", " raises ", " adds the allowance ", " moves its cutoff ")
+# A count over its limit names the merge base's count too: above it, the PR raised it (a line count names no file).
+ROSE = re.compile(r" has (\d+) .*?; (\d+) at the merge base")
 
 
 class CheckError(Exception):
@@ -51,6 +53,12 @@ def rule_lines(output):
     return [line.strip() for line in output.splitlines() if "RULE " in line and "notice:" not in line]
 
 
+def rose(line):
+    """Whether a RULE line says the count is above the merge base's."""
+    match = ROSE.search(line)
+    return match is not None and int(match.group(1)) > int(match.group(2))
+
+
 def verdict(returncode, output):
     """(refusal lines, note) for the ratchet's run on the merge: refused only for what the PR itself adds."""
     if returncode == 0:
@@ -58,7 +66,7 @@ def verdict(returncode, output):
     rules = rule_lines(output)
     if not rules:
         return ["merge assistant root: the ratchet failed without a RULE line:\n" + output.strip()[-2000:]], ""
-    caused = [line for line in rules if any(m in line for m in CHANGE_MARKERS)]
+    caused = [line for line in rules if any(m in line for m in CHANGE_MARKERS) or rose(line)]
     if caused:
         return caused + ["merge assistant root: give the new code a component package, or ask for an allowance in "
                          "#7891 (docs/server/architecture.md \"The assistant root package\")"], ""

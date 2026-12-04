@@ -30,6 +30,15 @@ class VerdictTests(unittest.TestCase):
         lines, _ = m.verdict(1, "    RULE assistant-root-files testdata/assistant_root.txt raises src_files from 2 to 3\n")
         self.assertTrue(lines)
 
+    def test_refuses_a_count_the_pr_raised(self):
+        lines, _ = m.verdict(1, "    RULE assistant-root-src-lines internal/assistant has 409750 source lines, above its "
+                                "limit 409702: baseline 409702 + 0 allowances in the tree; 409702 at the merge base. WHY ...\n")
+        self.assertIn("409750 source lines", lines[0])
+        lines, note = m.verdict(1, "    RULE assistant-root-src-lines internal/assistant has 409750 source lines, above "
+                                   "its limit 409702: baseline 409702 + 0 allowances in the tree; 409760 at the merge base. WHY ...\n")
+        self.assertEqual(lines, [])
+        self.assertIn("left to its own fix", note)
+
     def test_leaves_the_bases_own_failure(self):
         lines, note = m.verdict(1, NOTICE + OVER)
         self.assertEqual(lines, [])
