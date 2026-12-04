@@ -195,7 +195,41 @@ func (s *Service) putTodoExternalRun(ctx context.Context, id string, run assista
 	if st == nil || normalized.Status == assistantwire.TodoExternalRunStatusDone {
 		s.externalRunTerminalNotice(ctx, out, before, normalized)
 	}
+	s.externalRunWaitingNotice(ctx, out.ID, before, normalized)
 	return out, true, nil
+}
+
+// externalRunWaitingNotice wakes the supervisor once when a run starts waiting on a confirmation: the run moved into
+// waiting with this update, the to-do still carries exactly it, and the stretch's key (its timestamp) was not told.
+func (s *Service) externalRunWaitingNotice(ctx context.Context, id string, before *assistantwire.TodoExternalRun, after assistantwire.TodoExternalRun) {
+	if after.Status != assistantwire.TodoExternalRunStatusWaiting || before != nil && sameExternalRun(before, &after) &&
+		before.Status == assistantwire.TodoExternalRunStatusWaiting || !s.externalRunSupervisionEnabled(ctx) {
+		return
+	}
+	current, ok := s.todoNow(id)
+	if !ok || current.ExternalRun == nil || *current.ExternalRun != after {
+		return
+	}
+	if g, ok := externalRunWaitingSignal(current, after); ok {
+		s.signal(g)
+	}
+}
+
+// externalRunWaitingSignal is the wake for a run that waits on a confirmation; false when nobody supervises the to-do
+// or its review is already decided or pending.
+func externalRunWaitingSignal(t Todo, run assistantwire.TodoExternalRun) (superviseSignal, bool) {
+	if run.Status != assistantwire.TodoExternalRunStatusWaiting || t.DoneAt != nil || t.Supervision == nil || t.Supervision.Supervisor == "" {
+		return superviseSignal{}, false
+	}
+	switch t.Supervision.state(t) {
+	case reviewAccepted, reviewCancelled, reviewNeedsUser, reviewUserCheck, reviewPending:
+		return superviseSignal{}, false
+	}
+	return superviseSignal{
+		Todo: t.ID, Kind: sigIdle,
+		Key:    fmt.Sprintf("external-run:%s/%s@%s:%s", run.Source, run.RunID, run.Status, run.UpdatedAt.UTC().Format(time.RFC3339Nano)),
+		Detail: externalRunNotice(run),
+	}, true
 }
 
 // prepareExternalRunFollowUp builds the delivery edit before the external binding is committed.
@@ -368,6 +402,9 @@ func externalRunNotice(run assistantwire.TodoExternalRun) string {
 	}
 	if run.Status == assistantwire.TodoExternalRunStatusDone {
 		return text + ". Review its result before accepting the to-do."
+	}
+	if run.Status == assistantwire.TodoExternalRunStatusWaiting {
+		return text + ". It waits for a confirmation: check what it asks, then approve it or ask the owner."
 	}
 	return text + ". Follow up on why it stopped."
 }

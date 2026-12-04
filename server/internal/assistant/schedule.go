@@ -2379,6 +2379,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.runSuperviseLoop(ctx)             // immediate startup sweep, then periodic superviseLoop (supervise_signals.go)
 	go s.autopullIdleDirectionsLoop(ctx)   // opt-in model_led idle direction autopull (orchestration_autopull.go)
 	go s.runWorkLoop(ctx)                  // immediate startup sweep, then periodic workLoop (agents_work_tick.go)
+	go s.clubAgentRunLoop(ctx)             // personal Agent runs followed on to-dos (club_agent_runs.go)
 	go s.replyLoop(ctx)                    // questions the user looked at and left unanswered (agents_reply.go)
 	go s.nudgeLoop(ctx)                    // the Lark bot's cards left unanswered (the lark module's nudge.go)
 	go s.sourceReportLoop(ctx)             // the reports back to where a todo was asked (todo_source.go)

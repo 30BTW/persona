@@ -49,6 +49,9 @@ func (s *Service) mcpTools(ctx context.Context, assistant bool) []proto.Tool {
 	if assistant {
 		tools = append(tools, s.Tools(ctx)...)
 		tools = append(tools, assistantOnly...)
+		if s.externalRunSupervisionEnabled(ctx) {
+			tools = withClubAgentTodoArgs(tools) // todo_id / todo_title on club_agent_start and club_agent_send (club_agent_runs.go)
+		}
 	}
 	tools = append(tools, s.fileTransferTools(ctx)...) // file_transfer, unless agents.file_transfer is off (file_transfer.go)
 	return localizedMCPTools(tools, s.toolLanguage(ctx))
@@ -327,8 +330,13 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 				callerMachine = caller.PhysicalMachine
 			}
 		}
-		if res, ok := s.ext.CallTool(ctx, callerMachine, session, name, args, assistant); ok {
-			return s.inboxVisibilityToolResult(ctx, machine, session, origin, name, args, res)
+		binding, extArgs := takeClubAgentBinding(name, args) // Persona's to-do arguments never reach the connector
+		if res, ok := s.ext.CallTool(ctx, callerMachine, session, name, extArgs, assistant); ok {
+			res = s.inboxVisibilityToolResult(ctx, machine, session, origin, name, extArgs, res)
+			if assistant && isClubAgentWrite(name) && s.ext.ConnectorTool(name) {
+				return s.clubAgentTracked(context.WithoutCancel(ctx), session, name, extArgs, binding, res)
+			}
+			return res
 		}
 	}
 	if !assistant && isAgentTool(name) {
