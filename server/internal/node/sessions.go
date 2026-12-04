@@ -668,6 +668,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	if j == 0 {
 		// No row kept is nil, as the list always was: sessions.changed and sessions.list say null, not [], and the manager
 		// takes [] from a sessions.list as a list emptied (devices.go), null as none given.
+		n.foregroundStall.observe(nil, now, nil)
 		return nil
 	}
 	out = out[:j]
@@ -677,6 +678,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	// The desktop app's sessions once each: a transcript one went on from folds into its current row (#14394).
 	if folds := n.offlineFolds(); len(folds.earlier) > 0 {
 		if out = foldDesktopEarlier(out, folds, n.alwaysListed()); len(out) == 0 {
+			n.foregroundStall.observe(nil, now, nil)
 			return nil // as above
 		}
 	}
@@ -691,6 +693,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		n.noteCheckpointEnds(out)
 	}
 	n.attachSessionRoutes(out, agents)
+	if probe := n.foregroundStall.observe(out, now, func(s *proto.Session) bool {
+		return pass != nil && pass.unavailable[s.SessionID] || n.foregroundStallWaitsForInput(s.SessionID)
+	}); probe != nil {
+		go n.captureForegroundStall(probe)
+	}
 	sortNewestFirst(out)
 	return out
 }

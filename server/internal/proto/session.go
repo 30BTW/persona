@@ -285,6 +285,11 @@ type Session struct {
 	// seconds in a uint32, in the padding before Ultracode: a Session stays in its allocation size class
 	// (TestSessionFitsItsSizeClass).
 	BackgroundStalledSince UnixTime32 `json:"background_stalled_since,omitempty"`
+	// ForegroundStalledSince is the start of a stretch without visible pane or transcript progress. The node only
+	// sets it once an eligible working pane has been quiet for its full grace period. Zero otherwise. This is
+	// supervision evidence for an alert, with no effect on session state or timeout policy.
+	// It fills the remaining four bytes before Ultracode, keeping the same Session allocation size.
+	ForegroundStalledSince UnixTime32 `json:"foreground_stalled_since,omitempty"`
 	// Ultracode is Claude Code's independent session-only workflow switch: nil means unknown.
 	// UltracodePending (beside AsksRead) means a requested change waits for an idle input box; LostAt asks the client
 	// to offer reopening after a resumed process reset an enabled switch. Reopening or dismissing the notice clears

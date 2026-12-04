@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -684,7 +685,7 @@ func (s *Service) sessionReadyForFastDoneSettle(c proto.Session, reportAt, now t
 		((w.On == proto.WaitUser && !w.Deferred) || (w.On == proto.WaitTransient && !w.WakeAt.IsZero())) {
 		return false
 	}
-	if aliveBackgroundWork(c, now) {
+	if taskprojection.AliveBackgroundWork(c, now) {
 		return false
 	}
 	return taskAgentSettledReported(c, true, reportAt, false)

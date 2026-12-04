@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -676,7 +677,7 @@ func TestNoProgressTracksBackgroundWorkflowAndSubagentProgress(t *testing.T) {
 			Phase: "Scan", AgentsStarted: 1, StartedAt: base, UpdatedAt: base,
 		}}
 		s.observeProgress(stalled, base.Add(31*time.Minute))
-		if aliveBackgroundWork(stalled, base.Add(31*time.Minute)) {
+		if taskprojection.AliveBackgroundWork(stalled, base.Add(31*time.Minute)) {
 			t.Fatal("WorkflowStalled counted as alive background work")
 		}
 		if got := s.lastProgressAt("box", "s1"); !got.IsZero() {
@@ -700,28 +701,4 @@ func TestNoProgressTracksBackgroundWorkflowAndSubagentProgress(t *testing.T) {
 		}
 	})
 
-	t.Run("waiting or stalled background shell is not alive work", func(t *testing.T) {
-		waiting := proto.Session{
-			State: proto.StateWorking, BackgroundWorking: true, BackgroundWaiting: true,
-			Background: []proto.BackgroundTask{{ID: "b1", Kind: "shell", StartedAt: base}},
-		}
-		if aliveBackgroundWork(waiting, base.Add(time.Hour)) {
-			t.Fatal("waiting background shell counted as alive work")
-		}
-		hung := proto.Session{
-			State: proto.StateWorking, BackgroundWorking: true,
-			BackgroundStalledSince: proto.UnixTime32Of(base),
-			Background:             []proto.BackgroundTask{{ID: "b1", Kind: "shell", StartedAt: base}},
-		}
-		if aliveBackgroundWork(hung, base.Add(time.Hour)) {
-			t.Fatal("stalled background shell counted as alive work")
-		}
-		active := proto.Session{
-			State: proto.StateWorking, BackgroundWorking: true,
-			Background: []proto.BackgroundTask{{ID: "b1", Kind: "shell", StartedAt: base}},
-		}
-		if !aliveBackgroundWork(active, base.Add(time.Hour)) {
-			t.Fatal("active non-waiting background shell did not count as alive work")
-		}
-	})
 }

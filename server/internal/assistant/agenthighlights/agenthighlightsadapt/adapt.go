@@ -349,6 +349,7 @@ func sessionSummary(s *proto.Session) *proto.Session {
 		BackgroundWorking:      s.BackgroundWorking,
 		BackgroundWaiting:      s.BackgroundWaiting,
 		BackgroundStalledSince: s.BackgroundStalledSince,
+		ForegroundStalledSince: s.ForegroundStalledSince,
 		WokeByTask:             s.WokeByTask,
 		Starting:               s.Starting,
 		Quiet:                  s.Quiet,

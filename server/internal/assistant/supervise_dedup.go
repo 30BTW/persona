@@ -47,8 +47,8 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 		sum := sha256.Sum256(key)
 		return string(key), hex.EncodeToString(sum[:])
 	}
-	if g.todoV2Wake() {
-		// Keep the latest round in each to-do, repository, or peer slot. Rendered wording can change on retries.
+	if g.todoV2Wake() || g.Kind == sigForegroundStalled {
+		// Keep the latest episode in each slot. Rendered wording can change on retries.
 		key, _ := json.Marshal(g.id())
 		sum := sha256.Sum256([]byte(g.Key))
 		return string(key), hex.EncodeToString(sum[:])
@@ -147,7 +147,7 @@ func keptUntilChange(g superviseSignal) bool {
 	switch g.Kind {
 	case sigReport:
 		return strings.HasPrefix(g.Key, "missing-delivery-pr:") || g.Report != upReportQuestion && g.Report != upReportBlocked
-	case sigIdle, sigUnjudged, sigStalled, sigNoProgress, sigLoopNoop, sigReview, sigOrphaned, sigInterrupted, sigOverdue, sigTimedOut:
+	case sigIdle, sigUnjudged, sigStalled, sigForegroundStalled, sigNoProgress, sigLoopNoop, sigReview, sigOrphaned, sigInterrupted, sigOverdue, sigTimedOut:
 		return true
 	}
 	return false

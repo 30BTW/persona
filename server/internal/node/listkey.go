@@ -158,6 +158,10 @@ func listKeySized(list []proto.Session, size int) string {
 		}
 		w.str(strconv.FormatBool(s.BackgroundWaiting), ',')
 		w.str(strconv.FormatUint(uint64(s.BackgroundStalledSince), 10), '\n') // a stall that begins or ends changes the row; its time is fixed while it lasts
+		if s.ForegroundStalledSince != 0 {
+			w.b.WriteString("foreground-stalled:")
+			w.int(int64(s.ForegroundStalledSince), '\n')
+		}
 		for _, t := range s.BackgroundEnded() {
 			w.b.WriteString("ended:")
 			w.str(string(t.ID), '/')

@@ -1084,6 +1084,20 @@ func TestRuntimeSummaryKeepsBypassPending(t *testing.T) {
 	}
 }
 
+func TestRuntimeSummaryKeepsForegroundStall(t *testing.T) {
+	stamp := proto.UnixTime32Of(time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
+	for _, since := range []proto.UnixTime32{0, stamp} {
+		body, err := json.Marshal(runtimeSummary(proto.Session{Status: proto.StatusWorking, ForegroundStalledSince: since}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got proto.Session
+		if err := json.Unmarshal(body, &got); err != nil || got.ForegroundStalledSince != since {
+			t.Fatalf("summary foreground stall = %v, want %v: %v", got.ForegroundStalledSince, since, err)
+		}
+	}
+}
+
 func TestRuntimeSummaryKeepsAutoDegraded(t *testing.T) {
 	body, err := json.Marshal(runtimeSummary(proto.Session{AutoDegraded: true}))
 	if err != nil {

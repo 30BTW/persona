@@ -57,6 +57,9 @@ func listKeyFmt(list []proto.Session) string {
 		}
 		b.WriteString(fmt.Sprint(s.BackgroundWaiting) + ",")
 		b.WriteString(fmt.Sprint(uint32(s.BackgroundStalledSince)) + "\n")
+		if s.ForegroundStalledSince != 0 {
+			fmt.Fprintf(&b, "foreground-stalled:%d\n", s.ForegroundStalledSince)
+		}
 		for _, t := range s.BackgroundEnded() {
 			fmt.Fprintf(&b, "ended:%s/%s/%d\n", t.ID, t.Status, unixOf(t.EndedAt))
 		}
@@ -308,6 +311,7 @@ func listKeyVariants() (proto.Session, map[string]proto.Session) {
 		"subagent_new":       func(s *proto.Session) { s.Subagents = append(s.Subagents, proto.Subagent{ID: "a2"}) },
 		"background_waiting": func(s *proto.Session) { s.BackgroundWaiting = !s.BackgroundWaiting },        // #6045
 		"background_stalled": func(s *proto.Session) { s.BackgroundStalledSince = proto.UnixTime32Of(at) }, // #13744
+		"foreground_stalled": func(s *proto.Session) { s.ForegroundStalledSince = proto.UnixTime32Of(at) },
 		// a new call shows at once (#5602), not with the next 10 s of updated_at
 		"subagent_step": func(s *proto.Session) {
 			s.Subagents = []proto.Subagent{{ID: "a1", Running: true, UpdatedAt: at, Steps: 1, LastTool: &proto.WorkflowTool{ID: "toolu_1", Name: "Read"}}}

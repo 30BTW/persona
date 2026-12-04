@@ -39,7 +39,7 @@ func routineSupervisionSuppressed(t Todo, g superviseSignal, now time.Time) bool
 		if g.Handoff || ownerWaitSignal(t, g) {
 			return false // deliver the decision or handoff itself
 		}
-	case sigOrphaned, sigEstimateDue, sigOverdue, sigStalled, sigNoProgress, sigUnjudged, sigInterrupted, sigOutageRecovery:
+	case sigOrphaned, sigEstimateDue, sigOverdue, sigStalled, sigForegroundStalled, sigNoProgress, sigUnjudged, sigInterrupted, sigOutageRecovery:
 	default:
 		return false
 	}

@@ -331,6 +331,38 @@ func TestBackgroundStalledSinceWire(t *testing.T) {
 	}
 }
 
+func TestForegroundStalledSinceWire(t *testing.T) {
+	const stamp = "2026-11-23T01:02:03Z"
+	at := UnixTime32Of(time.Date(2026, 11, 23, 1, 2, 3, 0, time.UTC))
+	s := Session{SessionID: "s1", Status: StatusWorking, ForegroundStalledSince: at}
+	b, err := json.Marshal(&s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(`"foreground_stalled_since":"`+stamp+`"`)) {
+		t.Fatalf("wrong timestamp on the wire: %s", b)
+	}
+	var old struct {
+		SessionID string `json:"session_id"`
+		Status    string `json:"status"`
+	}
+	if err := json.Unmarshal(b, &old); err != nil || old.SessionID != s.SessionID || old.Status != s.Status {
+		t.Fatalf("an older reader lost session fields: %+v, %v", old, err)
+	}
+	var decoded Session
+	if err := json.Unmarshal(b, &decoded); err != nil || decoded.ForegroundStalledSince != at {
+		t.Fatalf("round trip: %v, %v", decoded.ForegroundStalledSince, err)
+	}
+	var legacy Session
+	if err := json.Unmarshal([]byte(`{"session_id":"s1","status":"working"}`), &legacy); err != nil || legacy.ForegroundStalledSince != 0 {
+		t.Fatalf("new reader lost an older row: %v, %v", legacy.ForegroundStalledSince, err)
+	}
+	b, err = json.Marshal(&Session{SessionID: "s1", Status: StatusWorking})
+	if err != nil || bytes.Contains(b, []byte("foreground_stalled_since")) {
+		t.Fatalf("unset timestamp must be omitted: %s, %v", b, err)
+	}
+}
+
 func TestSessionAgentIntroducedRoundTrip(t *testing.T) {
 	base := Session{SessionID: "s1"}
 	copyRow := base

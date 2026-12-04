@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -67,6 +68,8 @@ const (
 	// outage-caused interrupted and unjudged signals (supervise_outage.go, #13158).
 	sigOutageRecovery = "outage_recovery"
 )
+
+const sigForegroundStalled = "foreground_stalled" // alert from independent pane and transcript observations
 
 // sigCheck's kinds of news (superviseSignal.Report).
 const (
@@ -288,6 +291,9 @@ func (g superviseSignal) prConflictURL() string {
 // id names what a newer signal replaces while it waits: the task's signal of that kind (a report: of that kind of
 // report, so a progress report does not push out a question).
 func (g superviseSignal) id() string {
+	if g.Kind == sigForegroundStalled {
+		return g.Todo + "|" + g.Kind + "@" + g.Machine + "/" + g.Session
+	}
 	if g.Kind == sigReport && strings.HasPrefix(g.Key, "promise:") {
 		return g.Todo + "|" + g.Key
 	}
@@ -1454,10 +1460,10 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 		case c.Assistant && c.State != proto.StateWorking:
 			// An assistant conversation (a task leader) waits on its workers, each told of on its own; a message always reaches it.
 		default:
-			if cleanlyStoppedAgent(c) || aliveBackgroundWork(c, now) {
+			if cleanlyStoppedAgent(c) || taskprojection.AliveBackgroundWork(c, now) {
 				continue
 			}
-			moved := stalledSessionMoved(c)
+			moved := taskprojection.LastSessionProgress(c)
 			// Unresolved waits and unreachable agents still use the silentAfter fallback (#5124).
 			after := silentAfter(v.ExpectMinutes)
 			if c.State == proto.StateWorking {
@@ -1467,6 +1473,12 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 				g := base
 				g.Kind, g.Key, g.Minutes = sigStalled, stalledSignalKey(c.SessionID, moved), int(still.Minutes())
 				g.Detail = strings.TrimSpace(c.Activity)
+				out = append(out, g)
+			} else if since := taskprojection.ForegroundStallSince(&c, now); !since.IsZero() &&
+				(v.state(t) == "" || v.state(t) == reviewRework) {
+				g := base
+				g.Kind, g.Key, g.Minutes = sigForegroundStalled, stalledSignalKey(c.SessionID, since), int(now.Sub(since).Minutes())
+				g.Detail = "The Agent may be stuck. Its terminal and work history have stopped changing. Let the owner know and leave the Agent running."
 				out = append(out, g)
 			}
 		}
