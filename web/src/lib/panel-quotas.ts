@@ -1,12 +1,12 @@
 // Quota answers for the unified model panel's rail (SessionModelPanel, AssistantModelPanel): each provider's gateway
 // quota from GET /api/v1/launchers/{name}/quota, falling back to the live local subscription window (useUsageWindows)
-// for plain local `codex` / `claude` launchers so the rail matches the sidebar's subscription bars.
+// for plain local `codex` / `claude` / `agy` launchers so the rail matches the sidebar's subscription bars.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, enc, pastHub } from "./api";
 import { isExecutionProviderId } from "./execution-id";
 import type { LauncherQuotaAnswer } from "./quota";
 import { useStore } from "./store";
-import { liveAccounts, useUsageWindows, type UsageAccount } from "./usage-windows";
+import { canonicalUsageProvider, liveAccounts, tightestRemaining, useUsageWindows, type UsageAccount, type UsageWindow } from "./usage-windows";
 
 export interface QuotaLauncher {
   name: string;
@@ -28,7 +28,7 @@ export interface QuotaLauncher {
  * launcher list is available, plain `claude` is the common built-in default, so the speculative poll is skipped.
  * A launcher that advertises a base_url is always queried: it has a gateway the node can read.
  */
-const GATEWAYLESS_QUOTA_SOURCES = new Set(["orca", "builtin", "external", "claude_desktop", "codex_app"]);
+const GATEWAYLESS_QUOTA_SOURCES = new Set(["orca", "builtin", "external", "claude_desktop", "codex_app", "agy", "agy-remote", "antigravity-desktop"]);
 
 /** True when the panel should not poll GET /launchers/{name}/quota for this provider's known gatewayless state. */
 export function quotaFetchSkipped(name: string, launcher?: QuotaLauncher | null): boolean {
@@ -39,27 +39,66 @@ export function quotaFetchSkipped(name: string, launcher?: QuotaLauncher | null)
   return false;
 }
 
-/** Provider name for matching a local subscription account ("codex" | "claude"), matching unconnectedUsageProviders. */
+/** Provider name for matching a local subscription account ("codex" | "claude" | "agy" | "antigravity"), matching unconnectedUsageProviders. */
 export function localLauncherProvider(id: string, launcher?: QuotaLauncher): string {
   return (launcher?.agent_type || launcher?.agent || id).toLowerCase();
 }
 
-/** Converts an unambiguous live local subscription account for `provider` ("codex" | "claude") on `machineName` into a
- *  `LauncherQuotaAnswer` for the model panel rail. Never guesses when multiple local accounts match. */
+const WEEKLY_LABEL_RE = /^(?:7d|1w)$|week|周|週/i;
+
+function canonicalLocalProvider(provider: string): string {
+  const canonical = canonicalUsageProvider(provider);
+  return canonical === "antigravity-desktop" ? "antigravity" : canonical;
+}
+
+function selectLocalWindows(windows: readonly UsageWindow[]): readonly UsageWindow[] {
+  const plan = windows.filter((w) => !w.model?.trim());
+  if (plan.length) return plan;
+  const byModel = new Map<string, UsageWindow[]>();
+  for (const w of windows) {
+    const key = w.model!.trim().toLowerCase();
+    const list = byModel.get(key);
+    if (list) list.push(w);
+    else byModel.set(key, [w]);
+  }
+  let bestPool: UsageWindow[] | undefined;
+  let bestTight: ReturnType<typeof tightestRemaining> | undefined;
+  let bestWeekly = false;
+  for (const pool of byModel.values()) {
+    const tight = tightestRemaining({ windows: pool });
+    const hasWeekly = pool.some((w) => WEEKLY_LABEL_RE.test(w.label.trim()));
+    if (
+      !bestPool ||
+      tight.headroom > bestTight!.headroom ||
+      (tight.headroom === bestTight!.headroom &&
+        (tight.remaining > bestTight!.remaining ||
+          (tight.remaining === bestTight!.remaining &&
+            ((!tight.paused && bestTight!.paused) ||
+              (tight.paused === bestTight!.paused && hasWeekly && !bestWeekly)))))
+    ) {
+      bestPool = pool;
+      bestTight = tight;
+      bestWeekly = hasWeekly;
+    }
+  }
+  return bestPool ?? [];
+}
+
+/** Converts an unambiguous live local subscription account for `provider` ("codex" | "claude" | "antigravity") on
+ *  `machineName` into a `LauncherQuotaAnswer` for the model panel rail. Never guesses when multiple local accounts match. */
 export function localSubscriptionQuota(accounts: readonly UsageAccount[], provider: string, machineName?: string): LauncherQuotaAnswer | undefined {
-  if (provider !== "codex" && provider !== "claude") return undefined;
+  const canonical = canonicalLocalProvider(provider);
+  if (canonical !== "codex" && canonical !== "claude" && canonical !== "antigravity") return undefined;
   const matched = accounts.filter(
-    (a) => a.local && !a.stale && a.provider === provider && (!machineName || !a.machines?.length || a.machines.includes(machineName)),
+    (a) => a.local && !a.stale && canonicalUsageProvider(a.provider) === canonical && (!machineName || !a.machines?.length || a.machines.includes(machineName)),
   );
   if (matched.length !== 1) return undefined;
   const acct = matched[0];
-  const budget = acct.windows
-    .filter((w) => !w.model)
-    .map((w) => ({
-      label: w.label,
-      used_ratio: Math.min(Math.max(w.used_percent, 0), 100) / 100,
-      resets_at: w.resets_at,
-    }));
+  const budget = selectLocalWindows(acct.windows).map((w) => ({
+    label: w.label,
+    used_ratio: Math.min(Math.max(w.used_percent, 0), 100) / 100,
+    resets_at: w.resets_at,
+  }));
   if (!budget.length) return undefined;
   return {
     checked_at: acct.sampled_at,

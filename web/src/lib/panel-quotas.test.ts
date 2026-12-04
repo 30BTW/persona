@@ -38,6 +38,55 @@ describe("localSubscriptionQuota", () => {
     expect(localSubscriptionQuota([sample, { ...sample, id: "codex-2" }], "codex", "MacBook")).toBeUndefined();
     expect(localSubscriptionQuota([{ ...sample, stale: true }], "codex", "MacBook")).toBeUndefined();
   });
+
+  it("matches Antigravity accounts across agy/antigravity aliases and selects the healthiest per-model pool", () => {
+    const agyGroupsOnly: UsageAccount = {
+      ...sample,
+      id: "agy-1",
+      provider: "agy",
+      name: "Antigravity Pro",
+      windows: [
+        { label: "5h", window_minutes: 300, used_percent: 100, resets_at: future, model: "Gemini Models" },
+        { label: "7d", window_minutes: 10080, used_percent: 100, resets_at: future, model: "Gemini Models" },
+        { label: "5h", window_minutes: 300, used_percent: 20, resets_at: future, model: "Claude and GPT models" },
+        { label: "7d", window_minutes: 10080, used_percent: 35, resets_at: future, model: "Claude and GPT models" },
+      ],
+    };
+    for (const provider of ["agy", "antigravity", "antigravity-desktop"]) {
+      const q = localSubscriptionQuota([agyGroupsOnly], provider, "MacBook");
+      expect(q?.quota?.gateway_name).toBe("Antigravity Pro");
+      expect(weeklyQuota(q)).toMatchObject({ remaining: 65, tone: "accent", window: { label: "7d" } });
+    }
+    const legacyAntigravity: UsageAccount = {
+      ...sample,
+      id: "antigravity-1",
+      provider: "antigravity",
+      name: "Antigravity Plan",
+      windows: [
+        { label: "5h", window_minutes: 300, used_percent: 95, resets_at: future, model: "Third party" },
+        { label: "7d", window_minutes: 10080, used_percent: 30, resets_at: future },
+      ],
+    };
+    expect(weeklyQuota(localSubscriptionQuota([legacyAntigravity], "agy", "MacBook"))).toMatchObject({ remaining: 70, tone: "accent" });
+    // Refuses to guess when both agy and antigravity local accounts exist on the same machine.
+    expect(localSubscriptionQuota([agyGroupsOnly, legacyAntigravity], "agy", "MacBook")).toBeUndefined();
+  });
+
+  it("prefers the pool with higher headroom when another pool is blocked on a shorter window", () => {
+    const blockedShort: UsageAccount = {
+      ...sample,
+      id: "agy-2",
+      provider: "agy",
+      name: "Antigravity",
+      windows: [
+        { label: "5h", window_minutes: 300, used_percent: 100, resets_at: future, model: "Gemini Models" },
+        { label: "7d", window_minutes: 10080, used_percent: 10, resets_at: future, model: "Gemini Models" },
+        { label: "5h", window_minutes: 300, used_percent: 15, resets_at: future, model: "Claude and GPT models" },
+        { label: "7d", window_minutes: 10080, used_percent: 40, resets_at: future, model: "Claude and GPT models" },
+      ],
+    };
+    expect(weeklyQuota(localSubscriptionQuota([blockedShort], "agy", "MacBook"))).toMatchObject({ remaining: 60, tone: "accent" });
+  });
 });
 
 describe("quotaFetchSkipped", () => {
@@ -62,13 +111,14 @@ describe("quotaFetchSkipped", () => {
   });
 
   it("skips other gatewayless runtime/desktop/external sources", () => {
-    for (const source of ["builtin", "external", "claude_desktop", "codex_app"]) {
+    for (const source of ["builtin", "external", "claude_desktop", "codex_app", "agy", "agy-remote", "antigravity-desktop"]) {
       expect(quotaFetchSkipped(`launcher-${source}`, { name: `launcher-${source}`, source })).toBe(true);
     }
   });
 
   it("still queries launchers that advertise a gateway, even on a gatewayless-looking source", () => {
     expect(quotaFetchSkipped("orca-claude", { name: "orca-claude", source: "orca", base_url: "http://127.0.0.1:8321" })).toBe(false);
+    expect(quotaFetchSkipped("agy", { name: "agy", source: "agy", base_url: "https://gw.example.com" })).toBe(false);
     expect(quotaFetchSkipped("claude", { name: "claude", source: "zshrc", base_url: "https://gw.example.com" })).toBe(false);
     expect(quotaFetchSkipped("work-gw", { name: "work-gw", source: "zshrc", base_url: "https://gw.example.com" })).toBe(false);
     expect(quotaFetchSkipped("managed-api", { name: "managed-api", source: "persona", kind: "api", base_url: "https://api.example.com" })).toBe(false);

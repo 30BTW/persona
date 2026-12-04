@@ -208,6 +208,11 @@ describe("what a pick sends", () => {
       efforts: ["low", "medium", "high"],
     });
     expect(sessionModelHost(agyTerm)).toBeUndefined();
+    expect(sessionModelHost(session({ agent: "agy", source_kind: "runtime", source_instance_id: "agy" }))).toBe("agy");
+    expect(sessionModelHost(session({ agent: "agy", source_kind: "runtime", source_instance_id: "agy-work" }))).toBe("agy");
+    expect(sessionModelHost(session({ agent: "agy", source_kind: "runtime", source_instance_id: "agy-remote" }))).toBe("agy");
+    expect(sessionModelHost(session({ agent: "agy", source_kind: "runtime", source_instance_id: "orca", host: "orca" }))).toBeUndefined();
+    expect(sessionModelHost(session({ agent: "antigravity-desktop", source_kind: "runtime", source_instance_id: "antigravity-desktop" }))).toBeUndefined();
     expect(sessionSwitches(agyTerm)).toEqual({ model: true, effort: true });
     expect(pickPlan(agyTerm, { provider: "agy", model: "future-high" }, () => list)).toEqual([{ model: "future-high" }]);
     expect(pickPlan(agyTerm, { provider: "agy", model: "future-high", effort: "low" }, () => list)).toEqual([{ model: "future-high" }, { effort: "low" }]);
