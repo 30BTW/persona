@@ -10380,6 +10380,26 @@ INTERACTION_HISTORY = [  # GET /api/v1/interactions/history: requests already an
      "cwd": "/Users/me/code/blog", "kind": "permission", "created_at": ago(hours=6), "tool_name": "Bash",
      "tool_input": {"command": "npm run build", "description": "构建站点"}, "resolution": "allow", "resolved_at": ago(hours=6)},
 ]
+# MOCK_ANSWERED_VIA=1 (#22663): answered cards in the history's record shape, each saying where it was answered (a device,
+# a chat channel, an extension, no device), for the web's Notifications card history.
+ANSWERED_VIA_HISTORY = [
+    {"interaction": {"id": "ix_via_web", "machine_id": "studio", "session_id": BLOG, "kind": "permission", "created_at": ago(minutes=40),
+                     "tool_name": "Bash", "tool_input": {"command": "ol POST /calendar/events '{\"summary\":\"周会\"}'"}},
+     "status": "resolved", "resolved_at": ago(minutes=39), "resolution": {"allow": True}, "ended_by": "device",
+     "answered_via": {"kind": "device", "device_id": "dev_web", "device": "工作电脑上的浏览器", "platform": "web", "role": "full", "owner": True}},
+    {"interaction": {"id": "ix_via_watch", "machine_id": "studio", "session_id": BLOG, "kind": "permission", "created_at": ago(minutes=55),
+                     "tool_name": "Bash", "tool_input": {"command": "ol POST /conversations/oc_example/messages '{\"text\":\"今晚发版\"}'"}},
+     "status": "resolved", "resolved_at": ago(minutes=54), "resolution": {"allow": False}, "ended_by": "device",
+     "answered_via": {"kind": "device", "device_id": "dev_watch", "device": "Apple Watch", "platform": "watchos", "role": "answer", "owner": True}},
+    {"interaction": {"id": "ix_via_lark", "machine_id": "studio", "session_id": BLOG, "kind": "permission", "created_at": ago(hours=2),
+                     "tool_name": "Bash", "tool_input": {"command": "ol PATCH /todos/example '{\"done\":true}'"}},
+     "status": "resolved", "resolved_at": ago(hours=2), "resolution": {"allow": True},
+     "answered_via": {"kind": "channel", "channel": "lark"}},
+    {"interaction": {"id": "ix_via_ext", "machine_id": "studio", "session_id": BLOG, "kind": "permission", "created_at": ago(hours=3),
+                     "tool_name": "Bash", "tool_input": {"command": "npm run deploy"}},
+     "status": "resolved", "resolved_at": ago(hours=3), "resolution": {"allow": False}, "ended_by": "extension",
+     "answered_via": {"kind": "extension", "extension": "example-reviewer", "role": "extension"}},
+] if os.environ.get("MOCK_ANSWERED_VIA") == "1" else []
 INTERACTIONS = [
     {"id": "ix_tests", "machine_id": "macbook", "session_id": TESTS, "session_title": "补齐网络层的单元测试",
      "cwd": "/Users/me/code/weather", "kind": "question", "created_at": ago(minutes=2), "expires_at": later(minutes=28),
@@ -27472,7 +27492,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/v1/fleet":
             return self.send_json({"fleet": mock_fleet() if MOCK_FLEET else {"phase": "", "needsYou": 0, "working": 0, "unread": 0, "items": []}})
         if p == "/api/v1/interactions/history":
-            return self.send_json({"interactions": out_by_machine(INTERACTION_HISTORY) + delegate_history(q)})
+            return self.send_json({"interactions": out_by_machine(INTERACTION_HISTORY) + delegate_history(q) + ANSWERED_VIA_HISTORY})
         if p == "/mock/delegate": return self.send_json(*mock_delegate(q))
         if p == "/mock/reanswered": return self.send_json({"reanswered": REANSWERED})
         if p == "/mock/resolved": return self.send_json({"resolved": RESOLVED})

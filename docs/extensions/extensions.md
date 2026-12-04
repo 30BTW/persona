@@ -1382,16 +1382,17 @@ always did. With any of them it pages back through the whole history by time:
 | `kind` | One kind: `question`, `plan`, `permission`, `screen`… |
 | `machine_id`, `session_id`, `limit` | As before; `limit` is 100 by default, at most 500 |
 
-The answer is `{"interactions": [{interaction, status, resolution?, resolved_at?, reanswerable?}], next_before?, next_before_id?}`,
+The answer is `{"interactions": [{interaction, status, resolution?, resolved_at?, reanswerable?, ended_by?, answered_via?}], next_before?, next_before_id?}`,
 newest first; the cursor is there while a page came back full. `interaction` carries the questions, their options and descriptions,
 and the plan or the permission asked for; `resolution` the answers (`answers`, keyed by question), who answered when it was not the
 user in an app (`answered_by`, with `reason`), and how a permission or plan ended. `reanswerable` marks an answer the assistant gave
-on the user's behalf that the user may still change ("Change answer"). A daily reader passes `since`; a first read walks back with the
-cursor.
+on the user's behalf that the user may still change ("Change answer"). `ended_by` and `answered_via` say who or what ended the card and
+how it was answered: on a device, by an extension, with a credential that names no device, or in a chat channel
+(`docs/protocol/protocol.md` "Who answered a card"). A daily reader passes `since`; a first read walks back with the cursor.
 
 An extension's token is never shown a private card, one of the health space, or one whose space cannot be told, and a card's
-`resolution.values` (what was filled into its fields on the phone, such as a password) is left out (see "Never shown to
-extensions"). A page may then hold fewer cards than `limit` while the cursor still says there is more.
+`resolution.values` (what was filled into its fields on the phone, such as a password) and the answering device's id and name in
+`answered_via` are left out (see "Never shown to extensions"). A page may then hold fewer cards than `limit` while the cursor still says there is more.
 
 #### Recommendations and who decided
 

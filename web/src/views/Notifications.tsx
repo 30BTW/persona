@@ -84,12 +84,35 @@ function itemTypeBadge(item: UnifiedNotificationItem): { label: string; icon: Ic
   }
 }
 
+// Where a card was answered (answered_via, #22663): which device, extension or chat channel.
+function itemAnsweredViaText(item: UnifiedNotificationItem): string | undefined {
+  const via = item.answeredVia;
+  switch (via?.kind) {
+    case "device":
+      return via.device?.trim() ? t("notifications.answered_on_device", { device: via.device.trim() }) : t("notifications.answered_on_unnamed_device");
+    case "extension":
+      return t("notifications.answered_by_extension", { extension: via.extension?.trim() || "?" });
+    case "channel": {
+      const channel = via.channel === "lark" || via.channel === "feishu" ? t("notifications.channel_lark") : via.channel?.trim() || "?";
+      return t("notifications.answered_in_channel", { channel });
+    }
+    case "token":
+      return t("notifications.answered_without_device");
+    default:
+      return undefined;
+  }
+}
+
 function itemOutcomeText(item: UnifiedNotificationItem): string | undefined {
   switch (item.outcomeKind) {
     case "answered":
       return item.outcomeText ? t("notifications.outcome_answered", { answer: item.outcomeText }) : t("notifications.outcome_resolved");
     case "answered_by_assistant":
       return item.outcomeText ? t("notifications.outcome_answered_by_assistant", { answer: item.outcomeText }) : t("notifications.outcome_resolved");
+    case "allowed":
+      return t("notifications.outcome_allowed");
+    case "declined":
+      return t("notifications.outcome_declined");
     case "resolved":
       return t("notifications.outcome_resolved");
     case "expired":
@@ -138,6 +161,7 @@ function NotificationRow({
   const summary = routineSummaryFallback(item);
   const heldReasonKey = notificationHeldReasonKey(item.held, item.heldReason);
   const outcome = item.status === "replied" ? itemOutcomeText(item) : undefined;
+  const answeredVia = item.status === "replied" ? itemAnsweredViaText(item) : undefined;
   const parsedAt = item.at ? Date.parse(item.at) : NaN;
   const timeText = Number.isNaN(parsedAt) ? "" : ago(item.at, nowMs);
   const fullTime = Number.isNaN(parsedAt) ? "" : formatDate(new Date(parsedAt), { dateStyle: "medium", timeStyle: "short" });
@@ -197,7 +221,22 @@ function NotificationRow({
 
           <h2 className="mt-1 break-words text-meta font-medium text-ink">{title}</h2>
           {summary && <p className="mt-0.5 line-clamp-3 break-words text-label text-ink-2">{summary}</p>}
-          {outcome && <p data-notification-outcome className="mt-1 text-submeta font-medium text-green">{outcome}</p>}
+          {outcome && (
+            // The outcome and where it was answered share a line; a decline is not a success, so it is not green.
+            <p data-notification-outcome className="mt-1 text-submeta">
+              <span className={`font-medium ${item.outcomeKind === "declined" ? "text-ink-2" : "text-green"}`}>{outcome}</span>
+              {answeredVia && (
+                <>
+                  <span className="text-ink-2" aria-hidden="true">
+                    {" · "}
+                  </span>
+                  <span data-notification-answered-via className="text-ink-2">
+                    {answeredVia}
+                  </span>
+                </>
+              )}
+            </p>
+          )}
         </div>
       </div>
 

@@ -42,10 +42,25 @@ export interface AssistantNotification {
 
 export interface InteractionHistoryResolution {
   answered_by?: string;
+  allow?: boolean;
   option?: string;
   answers?: Record<string, string>;
   reason?: string;
   dismiss?: boolean;
+}
+
+/** Who answered a card, as the manager recorded it when it took the answer (interactions.answered_via, #22663). */
+export interface InteractionAnsweredVia {
+  /** device | extension | token (the hub token or a pairing code: no device) | channel (a chat channel's button). */
+  kind: string;
+  device_id?: string;
+  /** The device's name when it answered. */
+  device?: string;
+  platform?: string;
+  role?: string;
+  extension?: string;
+  channel?: string;
+  owner?: boolean;
 }
 
 export interface InteractionHistoryRecord {
@@ -54,6 +69,8 @@ export interface InteractionHistoryRecord {
   resolution?: InteractionHistoryResolution;
   resolved_at?: string;
   reanswerable?: boolean;
+  ended_by?: string;
+  answered_via?: InteractionAnsweredVia;
 }
 
 export type UnifiedNotificationKind = "notify_user" | "needs_user" | "interaction" | "routine_push";
@@ -71,6 +88,8 @@ export interface UnifiedNotificationLink {
 export type UnifiedNotificationOutcomeKind =
   | "answered"
   | "answered_by_assistant"
+  | "allowed"
+  | "declined"
   | "resolved"
   | "expired"
   | "cancelled"
@@ -95,6 +114,8 @@ export interface UnifiedNotificationItem {
   heldReason?: string;
   outcomeKind?: UnifiedNotificationOutcomeKind;
   outcomeText?: string;
+  /** Where a card was answered (a device, an extension, a chat channel); absent for older cards and answers given for the user. */
+  answeredVia?: InteractionAnsweredVia;
   primaryLink?: UnifiedNotificationLink;
   secondaryLink?: UnifiedNotificationLink;
   ackId?: string;
@@ -278,6 +299,9 @@ function interactionOutcome(rec: InteractionHistoryRecord): { kind: UnifiedNotif
       text: answer,
     };
   }
+  if (typeof rec.resolution?.allow === "boolean" && !rec.resolution.answered_by) {
+    return { kind: rec.resolution.allow ? "allowed" : "declined" };
+  }
   return { kind: "resolved" };
 }
 
@@ -414,6 +438,7 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
       interactionKind: ix.kind === "question" ? "question" : "permission",
       outcomeKind: outcome.kind,
       outcomeText: outcome.text,
+      answeredVia: rec.answered_via,
       primaryLink: interactionLink(ix, false, conversations, agentSessions, assistantMainId, assistantMachineId, manager),
     });
   }

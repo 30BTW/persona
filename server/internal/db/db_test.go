@@ -1664,6 +1664,79 @@ func TestInteractionLaterOccurrenceReplacesTerminalRow(t *testing.T) {
 	}
 }
 
+// Who answered a card (#22663): kept once, on the occurrence named, whether the finishing write came first or not;
+// never on a card something else ended; cleared when a later occurrence takes the id; read back by every history reader.
+func TestInteractionAnswerer(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	at := time.Unix(2000, 0).UTC()
+	web := CardAnswerer{Kind: AnsweredOnDevice, DeviceID: "dev_web", Device: "Work browser", Platform: "web", Role: "full", Owner: true}
+	for _, id := range []string{"ix_answered", "ix_finished_first", "ix_expired"} {
+		if err := d.InsertInteraction(ctx, proto.Interaction{ID: id, MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission, CreatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := at.Add(time.Second)
+	if err := d.RecordInteractionAnswerer(ctx, "ix_answered", &other, web); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := d.InteractionRecord(ctx, "ix_answered"); rec == nil || rec.AnsweredVia != nil {
+		t.Fatalf("kept on another occurrence: %+v", rec)
+	}
+	if err := d.RecordInteractionAnswerer(ctx, "ix_answered", &at, web); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RecordInteractionAnswerer(ctx, "ix_answered", &at, CardAnswerer{Kind: AnsweredWithToken}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.FinishInteraction(WithEndedBy(ctx, EndedByDevice), "ix_answered", "resolved", &proto.Resolution{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.FinishInteraction(WithEndedBy(ctx, EndedByDevice), "ix_finished_first", "resolved", &proto.Resolution{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RecordInteractionAnswerer(ctx, "ix_finished_first", nil, CardAnswerer{Kind: AnsweredInChannel, Channel: "lark"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.FinishInteraction(WithEndedBy(ctx, EndedByExpired), "ix_expired", "expired", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RecordInteractionAnswerer(ctx, "ix_expired", nil, web); err != nil {
+		t.Fatal(err)
+	}
+
+	recs, err := d.Interactions(ctx, "m1", "s1", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := d.InteractionsPage(ctx, InteractionQuery{Machine: "m1", Session: "s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, rows := range map[string][]InteractionRecord{"Interactions": recs, "InteractionsPage": page.Records} {
+		got := map[string]InteractionRecord{}
+		for _, r := range rows {
+			got[r.Interaction.ID] = r
+		}
+		if r := got["ix_answered"]; r.EndedBy != EndedByDevice || r.AnsweredVia == nil || *r.AnsweredVia != web {
+			t.Fatalf("%s: answered: %q %+v", name, r.EndedBy, r.AnsweredVia)
+		}
+		if r := got["ix_finished_first"]; r.AnsweredVia == nil || r.AnsweredVia.Channel != "lark" {
+			t.Fatalf("%s: finished before its answerer was kept: %+v", name, r.AnsweredVia)
+		}
+		if r := got["ix_expired"]; r.EndedBy != EndedByExpired || r.AnsweredVia != nil {
+			t.Fatalf("%s: expired: %q %+v", name, r.EndedBy, r.AnsweredVia)
+		}
+	}
+
+	later := proto.Interaction{ID: "ix_answered", MachineID: "m1", SessionID: "s1", Kind: proto.IxPermission, CreatedAt: at.Add(time.Minute)}
+	if err := d.InsertInteraction(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := d.InteractionRecord(ctx, "ix_answered"); rec == nil || rec.Status != "pending" || rec.EndedBy != "" || rec.AnsweredVia != nil {
+		t.Fatalf("a later occurrence kept the earlier answerer: %+v", rec)
+	}
+}
+
 // Each combination of filters returns the same rows the single OR statement did: newest first, limited, and a
 // session alone matches that session id on every machine.
 // LateAnswer records answers given after a card expired: one question at a time, added up, the status kept; a card

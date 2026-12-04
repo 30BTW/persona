@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // ---- interactions ----
@@ -61,6 +62,7 @@ func (d *DB) insertInteraction(ctx context.Context, ix proto.Interaction, replac
 			status = 'pending',
 			resolution = NULL,
 			ended_by = '',
+			answered_via = NULL,
 			created_at = EXCLUDED.created_at,
 			resolved_at = NULL,
 			user_notified_at = NULL,
@@ -200,6 +202,43 @@ func WithEndedBy(ctx context.Context, by string) context.Context {
 func EndedBy(ctx context.Context) string {
 	by, _ := ctx.Value(endedByKey{}).(string)
 	return by
+}
+
+// How a card was answered (CardAnswerer.Kind).
+const (
+	AnsweredOnDevice    = "device"    // one of the user's devices (or one an answer-only token belongs to)
+	AnsweredByExtension = "extension" // an extension's token
+	AnsweredWithToken   = "token"     // the hub token or a pairing code: no device to name
+	AnsweredInChannel   = "channel"   // a chat channel's button (Lark, Telegram)
+)
+
+// CardAnswerer is who answered a card (interactions.answered_via, #22663), as the manager learned it when it accepted the
+// answer: never what a client said. DeviceID and Device are the device the hub authenticated and its name then; Platform
+// is the platform the app declares; Owner says one of the owner's own devices answered (not an extension's token or a
+// scoped credential).
+type CardAnswerer struct {
+	Kind      string              `json:"kind"`
+	DeviceID  wireids.DeviceID    `json:"device_id,omitzero"`
+	Device    string              `json:"device,omitzero"`
+	Platform  string              `json:"platform,omitzero"`
+	Role      string              `json:"role,omitzero"`
+	Extension wireids.ExtensionID `json:"extension,omitzero"`
+	Channel   string              `json:"channel,omitzero"`
+	Owner     bool                `json:"owner,omitzero"`
+}
+
+// RecordInteractionAnswerer keeps who answered card id once the manager accepted the answer: the first answerer only,
+// on the occurrence answered (any when occurrence is nil), and never on a card something else ended (the assistant, a
+// kept Always, its time running out). The card's finishing write (ended_by) may come before or after this one.
+func (d *DB) RecordInteractionAnswerer(ctx context.Context, id string, occurrence *time.Time, a CardAnswerer) error {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	_, err = d.pool.Exec(ctx, `UPDATE interactions SET answered_via = $2
+		WHERE id = $1 AND answered_via IS NULL AND ended_by IN ('', 'device', 'extension')
+		AND ($3::timestamptz IS NULL OR created_at = $3)`, id, raw, occurrence)
+	return err
 }
 
 // FinishInteraction records how an interaction ended, and who or what ended it when ctx says (WithEndedBy); only the
@@ -383,12 +422,35 @@ func (d *DB) LateAnswer(ctx context.Context, id string, answers map[string]strin
 	return tag.RowsAffected() == 1, nil
 }
 
-// InteractionRecord is a past interaction with its outcome.
+// InteractionRecord is a past interaction with its outcome: EndedBy is who or what ended it (EndedBy*), AnsweredVia
+// who answered it when someone did through the apps or a chat channel (RecordInteractionAnswerer).
 type InteractionRecord struct {
 	Interaction proto.Interaction `json:"interaction"`
 	Status      string            `json:"status"`
 	Resolution  *proto.Resolution `json:"resolution,omitempty"`
 	ResolvedAt  *time.Time        `json:"resolved_at,omitempty"`
+	EndedBy     string            `json:"ended_by,omitzero"`
+	AnsweredVia *CardAnswerer     `json:"answered_via,omitempty"`
+}
+
+// decodeInteractionRecord fills rec from the payload, resolution and answered_via columns of its row.
+func decodeInteractionRecord(rec *InteractionRecord, payload, res, via []byte) error {
+	if err := json.Unmarshal(payload, &rec.Interaction); err != nil {
+		return err
+	}
+	if len(res) > 0 {
+		rec.Resolution = &proto.Resolution{}
+		if err := json.Unmarshal(res, rec.Resolution); err != nil {
+			return err
+		}
+	}
+	if len(via) > 0 {
+		rec.AnsweredVia = &CardAnswerer{}
+		if err := json.Unmarshal(via, rec.AnsweredVia); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // The statements of Interactions, one per combination of filters. The single statement they replace matched an
@@ -396,12 +458,12 @@ type InteractionRecord struct {
 // plan (after five runs) it could not fold the empty test away, so it walked interactions_created over every row ever
 // kept. TestInteractionsHistoryIndexed checks the plans of the cached ones.
 const (
-	interactionsSQL        = `SELECT payload, status, resolution, resolved_at FROM interactions ORDER BY created_at DESC LIMIT $1`
-	interactionsMachineSQL = `SELECT payload, status, resolution, resolved_at FROM interactions
+	interactionsSQL        = `SELECT payload, status, resolution, resolved_at, ended_by, answered_via FROM interactions ORDER BY created_at DESC LIMIT $1`
+	interactionsMachineSQL = `SELECT payload, status, resolution, resolved_at, ended_by, answered_via FROM interactions
 		WHERE machine_id = $1 ORDER BY created_at DESC LIMIT $2`
-	interactionsSessionSQL = `SELECT payload, status, resolution, resolved_at FROM interactions
+	interactionsSessionSQL = `SELECT payload, status, resolution, resolved_at, ended_by, answered_via FROM interactions
 		WHERE session_id = $1 ORDER BY created_at DESC LIMIT $2`
-	interactionsMachineSessionSQL = `SELECT payload, status, resolution, resolved_at FROM interactions
+	interactionsMachineSessionSQL = `SELECT payload, status, resolution, resolved_at, ended_by, answered_via FROM interactions
 		WHERE machine_id = $1 AND session_id = $2 ORDER BY created_at DESC LIMIT $3`
 )
 
@@ -432,20 +494,11 @@ func (d *DB) Interactions(ctx context.Context, machine, session string, limit in
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (InteractionRecord, error) {
 		var rec InteractionRecord
-		var payload, res []byte
-		if err := r.Scan(&payload, &rec.Status, &res, &rec.ResolvedAt); err != nil {
+		var payload, res, via []byte
+		if err := r.Scan(&payload, &rec.Status, &res, &rec.ResolvedAt, &rec.EndedBy, &via); err != nil {
 			return rec, err
 		}
-		if err := json.Unmarshal(payload, &rec.Interaction); err != nil {
-			return rec, err
-		}
-		if len(res) > 0 {
-			rec.Resolution = &proto.Resolution{}
-			if err := json.Unmarshal(res, rec.Resolution); err != nil {
-				return rec, err
-			}
-		}
-		return rec, nil
+		return rec, decodeInteractionRecord(&rec, payload, res, via)
 	})
 }
 
@@ -501,7 +554,7 @@ func (d *DB) InteractionsPage(ctx context.Context, q InteractionQuery) (Interact
 			where = append(where, "created_at <= "+b, "(created_at, id) < ("+b+", "+arg(q.BeforeID)+")")
 		}
 	}
-	sql := `SELECT payload, status, resolution, resolved_at, created_at, id FROM interactions`
+	sql := `SELECT payload, status, resolution, resolved_at, ended_by, answered_via, created_at, id FROM interactions`
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -515,20 +568,11 @@ func (d *DB) InteractionsPage(ctx context.Context, q InteractionQuery) (Interact
 	var lastID string
 	page.Records, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (InteractionRecord, error) {
 		var rec InteractionRecord
-		var payload, res []byte
-		if err := r.Scan(&payload, &rec.Status, &res, &rec.ResolvedAt, &lastAt, &lastID); err != nil {
+		var payload, res, via []byte
+		if err := r.Scan(&payload, &rec.Status, &res, &rec.ResolvedAt, &rec.EndedBy, &via, &lastAt, &lastID); err != nil {
 			return rec, err
 		}
-		if err := json.Unmarshal(payload, &rec.Interaction); err != nil {
-			return rec, err
-		}
-		if len(res) > 0 {
-			rec.Resolution = &proto.Resolution{}
-			if err := json.Unmarshal(res, rec.Resolution); err != nil {
-				return rec, err
-			}
-		}
-		return rec, nil
+		return rec, decodeInteractionRecord(&rec, payload, res, via)
 	})
 	if err != nil {
 		return InteractionPage{}, err
@@ -542,23 +586,17 @@ func (d *DB) InteractionsPage(ctx context.Context, q InteractionQuery) (Interact
 // InteractionRecord is one interaction with its outcome; nil when there is no such row.
 func (d *DB) InteractionRecord(ctx context.Context, id string) (*InteractionRecord, error) {
 	var rec InteractionRecord
-	var payload, res []byte
-	err := d.pool.QueryRow(ctx, `SELECT payload, status, resolution, resolved_at FROM interactions WHERE id = $1`, id).
-		Scan(&payload, &rec.Status, &res, &rec.ResolvedAt)
+	var payload, res, via []byte
+	err := d.pool.QueryRow(ctx, `SELECT payload, status, resolution, resolved_at, ended_by, answered_via FROM interactions WHERE id = $1`, id).
+		Scan(&payload, &rec.Status, &res, &rec.ResolvedAt, &rec.EndedBy, &via)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(payload, &rec.Interaction); err != nil {
+	if err := decodeInteractionRecord(&rec, payload, res, via); err != nil {
 		return nil, err
-	}
-	if len(res) > 0 {
-		rec.Resolution = &proto.Resolution{}
-		if err := json.Unmarshal(res, rec.Resolution); err != nil {
-			return nil, err
-		}
 	}
 	return &rec, nil
 }

@@ -124,6 +124,8 @@ describe("Notifications unified inbox timeline view", () => {
         status: "resolved",
         resolved_at: "2026-12-01T09:05:00Z",
         resolution: { option: "Yes", answered_by: "user" },
+        ended_by: "device",
+        answered_via: { kind: "device", device_id: "dev_web", device: "Work browser", platform: "web", role: "full", owner: true },
       },
     ];
     fakeStore.interactions = [
@@ -215,6 +217,10 @@ describe("Notifications unified inbox timeline view", () => {
       "ix:ix_replied",
       "ntf:run:r_done",
     ]);
+    // Where the card was answered (#22663).
+    const repliedRow = host.querySelector<HTMLElement>('[data-notification-row="ix:ix_replied"]')!;
+    expect(repliedRow.querySelector("[data-notification-answered-via]")?.textContent).toBe("在「Work browser」上");
+    expect(host.querySelector('[data-notification-row="ntf:run:r_done"] [data-notification-answered-via]')).toBeNull();
 
     // Switch to All filter -> shows all 5 items in reverse chronological order.
     const allTab = host.querySelector<HTMLButtonElement>('[data-filter-status="all"]')!;

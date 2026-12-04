@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -34,18 +35,6 @@ var FleetRoutes = []string{
 	"POST /api/v1/sessions/{mid}/{sid}/seen",
 }
 
-func requestedInteractionOccurrence(r *http.Request) (*time.Time, error) {
-	raw := r.Header.Get(assistantwire.InteractionCreatedAtHeader)
-	if raw == "" {
-		return nil, nil
-	}
-	at, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return nil, errors.New("invalid interaction occurrence")
-	}
-	return &at, nil
-}
-
 // fleetHandler serves FleetRoutes, the rest going to next.
 func (s *Service) fleetHandler(next http.Handler) http.Handler {
 	mux := http.NewServeMux()
@@ -60,7 +49,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 		res.Late = false                                            // only the history's record of an answer after expiry says so
 		res.Pending, res.ApprovalID, res.EditedFrom = false, "", "" // only internal detachable-hook release/grant sets pending/approval_id/edited_from
 		id := r.PathValue("id")
-		expected, err := requestedInteractionOccurrence(r)
+		expected, err := cardanswer.Occurrence(r.Header)
 		if err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
@@ -76,7 +65,11 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 		if r.Header.Get(RoleHeader) == roleExtension {
 			by = db.EndedByExtension
 		}
-		if notOwnerAnswer(r) {
+		answerer, occurrence := cardanswer.Of(r.Header), expected // kept once taken, on the occurrence answered (#22663)
+		if ix, open := s.openForAnswer(id); open && occurrence == nil {
+			occurrence = &ix.CreatedAt
+		}
+		if cardanswer.NotOwner(r.Header) {
 			// An extension's token or a scoped credential makes no standing grant: its "Always" allows this card once
 			// (a kept grant would allow later owner-only cards unseen). It may only decline or dismiss a card the owner
 			// alone decides (owner_only_cards.go); /choose comes here as a resolve too. Refused before anything is
@@ -92,6 +85,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 		if err := s.resolveApprovedAt(db.WithEndedBy(r.Context(), by), id, res, approver, expected); err != nil {
 			switch {
 			case errors.Is(err, errCodexAnswerQueued):
+				cardanswer.Record(s.store(), id, occurrence, answerer, s.logf) // taken: its delivery to Codex is on its way
 				if r.Header.Get("Prefer") == "respond-async" {
 					w.Header().Set("Content-Type", "application/json; charset=utf-8")
 					w.WriteHeader(http.StatusAccepted)
@@ -133,6 +127,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 			}
 			return
 		}
+		cardanswer.Record(s.store(), id, occurrence, answerer, s.logf)
 		apierr.WriteJSON(w, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("POST /api/v1/interactions/{id}/clarify", func(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +141,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 		}
 		// This endpoint has no resolution or field-value envelope: clarification
 		// cannot allow, deny, dismiss or attribute the card.
-		expected, err := requestedInteractionOccurrence(r)
+		expected, err := cardanswer.Occurrence(r.Header)
 		if err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
@@ -453,6 +448,7 @@ func (s *Service) channelResolveAt(ctx context.Context, ch, id string, r proto.R
 			}
 			return nil, err
 		}
+		cardanswer.Record(s.store(), id, &ix.CreatedAt, cardanswer.InChannel(ch), s.logf)
 		return map[string]any{"ok": true}, nil
 	}
 	var err error
@@ -462,6 +458,7 @@ func (s *Service) channelResolveAt(ctx context.Context, ch, id string, r proto.R
 		err = s.resolveAnswerAt(ctx, id, r, true, nil, nil, &interactionExpectation{occurrence: &ix})
 	}
 	if errors.Is(err, errCodexAnswerQueued) {
+		cardanswer.Record(s.store(), id, &ix.CreatedAt, cardanswer.InChannel(ch), s.logf)
 		return map[string]any{"ok": true, "status": proto.AnswerQueued}, nil
 	}
 	if err != nil {
@@ -470,6 +467,7 @@ func (s *Service) channelResolveAt(ctx context.Context, ch, id string, r proto.R
 		}
 		return nil, err
 	}
+	cardanswer.Record(s.store(), id, &ix.CreatedAt, cardanswer.InChannel(ch), s.logf)
 	return map[string]any{"ok": true}, nil
 }
 

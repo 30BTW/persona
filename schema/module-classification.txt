@@ -91,6 +91,7 @@ go server/internal/assistant/agentlistview core
 go server/internal/assistant/agentlistview/agentlistviewadapt core
 go server/internal/assistant/agentview core
 go server/internal/assistant/archiverecovery core
+go server/internal/assistant/cardanswer core
 go server/internal/assistant/chatsearch core
 go server/internal/assistant/commandgate core
 go server/internal/assistant/conversationtopics core

@@ -22,6 +22,60 @@ const agentSessions: Session[] = [
 ];
 
 describe("buildUnifiedNotifications", () => {
+  it("keeps a permission card's allow or decline and where it was answered (#22663)", () => {
+    const card = (id: string): Interaction => ({
+      id,
+      kind: "permission",
+      machine_id: "mac-1",
+      session_id: "agent-1",
+      tool_name: "Bash",
+      tool_input: { command: "ol POST /calendar/events" },
+      created_at: "2026-12-01T09:00:00Z",
+    });
+    const result = buildUnifiedNotifications({
+      notifications: [],
+      pendingInteractions: [],
+      interactionHistory: [
+        {
+          interaction: card("ix_allowed"),
+          status: "resolved",
+          resolved_at: "2026-12-01T09:01:00Z",
+          resolution: { allow: true },
+          ended_by: "device",
+          answered_via: { kind: "device", device_id: "dev_web", device: "Work browser", platform: "web", role: "full", owner: true },
+        },
+        { interaction: card("ix_declined"), status: "resolved", resolved_at: "2026-12-01T09:02:00Z", resolution: { allow: false } },
+        {
+          interaction: card("ix_for_user"),
+          status: "resolved",
+          resolved_at: "2026-12-01T09:03:00Z",
+          resolution: { allow: true, answered_by: "remembered" },
+          ended_by: "remembered",
+        },
+      ],
+      todos: [],
+      conversations,
+      agentSessions,
+      machines,
+      assistantMachineId: "mac-1",
+      assistantMainId: "chat-main",
+    });
+    const byId = (id: string) => result.items.find((x) => x.id === `ix:${id}`)!;
+    expect(byId("ix_allowed").outcomeKind).toBe("allowed");
+    expect(byId("ix_allowed").answeredVia).toEqual({
+      kind: "device",
+      device_id: "dev_web",
+      device: "Work browser",
+      platform: "web",
+      role: "full",
+      owner: true,
+    });
+    expect(byId("ix_declined").outcomeKind).toBe("declined");
+    expect(byId("ix_declined").answeredVia).toBeUndefined();
+    // An answer given for the user is not the user's allow.
+    expect(byId("ix_for_user").outcomeKind).toBe("resolved");
+  });
+
   it("merges notify_user, needs_user, interactions, and routine_push in reverse chronological order with direct links", () => {
     const notifications: AssistantNotification[] = [
       {

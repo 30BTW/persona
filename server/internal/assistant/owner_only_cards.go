@@ -82,16 +82,6 @@ func ownerOnlyCardOf(ix proto.Interaction) ownerOnlyCard {
 	return ownerOnlyCard{}
 }
 
-// notOwnerAnswer reports whether request r answers for someone other than the owner: an extension's token, or a scoped
-// device credential (an Agent integration's, #9063). Both reach the apps' answer routes with agents.control.
-func notOwnerAnswer(r *http.Request) bool {
-	switch r.Header.Get(RoleHeader) {
-	case roleExtension, roleScoped:
-		return true
-	}
-	return false
-}
-
 // openForAnswer is card id while it waits for its first answer: false when it is not pending, or when an answer was
 // already taken for it (claimed, being recorded, or a Codex answer on its way), which the resolve answers as it always
 // has (already answered, queued) rather than as a refusal.
