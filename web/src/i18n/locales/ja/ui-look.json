@@ -117,5 +117,9 @@
   "turn_loading_preview_assistant_action": "Web 外観調整 Agent と連携中",
   "turn_loading_preview_agent_action": "WorkGroup.tsx を編集中",
   "conversation_topics_bar": "会話上部のトピックバー",
-  "conversation_topics_bar_hint": "会話の上部に折りたたみ可能なトピック振り返りバーを表示します。このブラウザにのみ保存されます。"
+  "conversation_topics_bar_hint": "会話の上部に折りたたみ可能なトピック振り返りバーを表示します。このブラウザにのみ保存されます。",
+  "nav_rail_side": "メッセージナビゲーションの位置",
+  "nav_rail_side_hint": "会話内で自分のメッセージへすばやく移動できる目盛りバーの表示位置を選びます。デフォルトは右側（自分のメッセージの横）で、左側にも切り替えられます。このブラウザにのみ保存されます。",
+  "nav_rail_side_right": "右側",
+  "nav_rail_side_left": "左側"
 }

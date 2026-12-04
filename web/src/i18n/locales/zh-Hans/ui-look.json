@@ -117,5 +117,9 @@
   "turn_loading_preview_assistant_action": "正在协调「Web 外观改造」Agent",
   "turn_loading_preview_agent_action": "正在编辑 WorkGroup.tsx",
   "conversation_topics_bar": "对话顶部话题栏",
-  "conversation_topics_bar_hint": "在对话顶部显示可折叠的话题回顾横幅。仅保存在当前浏览器中。"
+  "conversation_topics_bar_hint": "在对话顶部显示可折叠的话题回顾横幅。仅保存在当前浏览器中。",
+  "nav_rail_side": "对话消息导航条位置",
+  "nav_rail_side_hint": "选择对话中快速定位自己消息的刻度导航条放在哪一侧。默认在右侧（贴近自己发出的消息），也可切回左侧。仅保存在当前浏览器。",
+  "nav_rail_side_right": "右侧",
+  "nav_rail_side_left": "左侧"
 }

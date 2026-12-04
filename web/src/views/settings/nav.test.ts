@@ -103,6 +103,7 @@ describe("settings sidebar groups", () => {
     expect(navGroups().find((g) => g.key === "device")!.tabs).toContain("appearance");
     expect(settingsHref("appearance", null, false)).toBe("/settings?tab=appearance");
     expect(redirectLegacySettings("?tab=advanced", "#theme-color")).toBe("/settings?tab=appearance#theme-color");
+    expect(redirectLegacySettings("?tab=advanced", "#nav-rail-side")).toBe("/settings?tab=appearance#nav-rail-side");
     expect(redirectLegacySettings("?tab=general", "#text-size")).toBe("/settings?tab=appearance#text-size");
 
     for (const [query, anchor] of [
@@ -114,6 +115,7 @@ describe("settings sidebar groups", () => {
       [t("ui-look.agent_icon_backdrop"), "agent-icon-backdrop"],
       [t("ui-look.agent_engine_badge"), "agent-engine-badge"],
       [t("ui-look.sidebar_icons"), "sidebar-icons"],
+      [t("ui-look.nav_rail_side"), "nav-rail-side"],
       [t("ui-look.turn_loading_icon"), "turn-loading-icon"],
       [t("ui-look.turn_loading_surface"), "turn-loading-surface"],
     ]) {
@@ -248,6 +250,7 @@ describe("settings search", () => {
     finds(t("ui-look.agent_icon_backdrop"), "appearance", "agent-icon-backdrop");
     finds(t("ui-look.agent_engine_badge"), "appearance", "agent-engine-badge");
     finds(t("ui-look.sidebar_icons"), "appearance", "sidebar-icons");
+    finds(t("ui-look.nav_rail_side"), "appearance", "nav-rail-side");
     finds(t("ui-look.turn_loading_icon"), "appearance", "turn-loading-icon");
     finds(t("ui-look.turn_loading_surface"), "appearance", "turn-loading-surface");
     finds(t("settings.theme_dark"), "appearance", "theme");

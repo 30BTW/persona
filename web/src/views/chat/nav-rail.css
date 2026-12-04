@@ -5,9 +5,13 @@
   scrollbar-width: none;
 }
 
-/* A phone-width pane's rail takes its own room at the right edge of the transcript. */
-[data-chat-scroll][data-nav-compact] > [data-chat-content] {
+/* A phone-width pane's rail takes its own room at the right (default) or left edge of the transcript. */
+[data-chat-scroll][data-nav-compact]:not([data-nav-compact="left"]) > [data-chat-content] {
   padding-inline-end: var(--nav-compact-inset);
+}
+
+[data-chat-scroll][data-nav-compact="left"] > [data-chat-content] {
+  padding-inline-start: var(--nav-compact-inset);
 }
 
 /* Comment preview block inside the NavRail hover card (#20075). */
@@ -125,8 +129,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Experimental timeline highlights (#18813, #18867) — loaded lazily with NavRail only. The rail sits in the right
-   gutter, so marks grow leftward toward the transcript and popovers open to the left. */
+/* Experimental timeline highlights (#18813, #18867) — loaded lazily with NavRail only. By default the rail sits in
+   the right gutter (marks grow leftward, popovers open to the left); [data-nav-side="left"] mirrors every directional
+   anchor to the left gutter (#22806). */
 .nav-hl-active-bar {
   position: absolute;
   right: 0;
@@ -418,6 +423,46 @@
 .nav-hl-lod:hover {
   background: var(--hover);
   color: var(--ink);
+}
+
+/* Left-gutter mirror (#22806): marks grow rightward toward the transcript and popovers open to the right. */
+[data-nav-side="left"] .nav-hl-active-bar {
+  right: auto;
+  left: 0;
+}
+
+[data-nav-side="left"] .nav-hl-shape {
+  right: auto;
+  left: 3px;
+}
+
+[data-nav-side="left"] .nav-hl-star-dot {
+  margin-right: 0;
+  margin-left: 2px;
+}
+
+[data-nav-side="left"] .nav-hl-controls {
+  align-items: flex-start;
+  padding-right: 0;
+  padding-left: 2px;
+}
+
+[data-nav-side="left"] .nav-hl-popover,
+[data-nav-side="left"] .nav-hl-filter-chip {
+  right: auto;
+  left: calc(100% + 6px);
+}
+
+[data-nav-side="left"] .nav-hl-bucket-dot,
+[data-nav-side="left"] .nav-hl-overflow {
+  margin-right: 0;
+  margin-left: 2px;
+}
+
+[data-nav-side="left"] .nav-hl-lod {
+  align-self: flex-start;
+  margin-right: 0;
+  margin-left: 2px;
 }
 
 /* Preview card semantic pills & origin tag */

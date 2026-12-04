@@ -50,7 +50,7 @@ describe("startupMatcher", () => {
 
   it("ships all Tone labels with Appearance in every locale", () => {
     const configured = startupMatcher(startup);
-    for (const key of ["tone", "tone_hint", "tone_light", "tone_dark", "tone_light_label", "tone_dark_label", "tone_in_use", "tone_option", "tone_default", "tone_graphite", "tone_dimmed", "tone_warm", "tone_midnight"] as const) {
+    for (const key of ["tone", "tone_hint", "tone_light", "tone_dark", "tone_light_label", "tone_dark_label", "tone_in_use", "tone_option", "tone_default", "tone_graphite", "tone_dimmed", "tone_warm", "tone_midnight", "nav_rail_side", "nav_rail_side_hint", "nav_rail_side_right", "nav_rail_side_left"] as const) {
       expect(configured(`ui-look.${key}`), key).toBe(false);
       for (const messages of [toneLabelsEn, toneLabelsJa, toneLabelsZh]) {
         expect(messages[key], key).toMatch(/\S/);

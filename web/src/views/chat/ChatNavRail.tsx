@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { indexedNavTicks, navRailTicks } from "../../lib/nav-rail";
 import { overlayLocalHighlights } from "../../lib/nav-rail-highlights";
+import { useNavRailSide } from "../../lib/nav-rail-side";
 import type { QuestionMark } from "../../lib/question-states";
 import { useStarredHubWritable, useStarredRowsSnapshot } from "../../lib/starred-rows";
 import { useStore } from "../../lib/store";
@@ -35,6 +36,7 @@ export const ChatNavRail = memo(function ChatNavRail({ mid, sid, lines, items, r
   questionsOn: boolean; loading: boolean; busy?: string; retainedBusy?: boolean;
   highlightsOn?: boolean; drawerOpen?: boolean; onCloseDrawer?: () => void;
 }) {
+  const navRailSide = useNavRailSide();
   const hasItems = (retained ?? items).length > 0;
   const revision = useMemo(() => userInputRevision(retained ?? items), [retained, items]);
   const { scope, index, invalidated, historyChanged, refresh } = useUserInputs(mid, sid, history, revision, !loading && (hasItems || includeBeforeClear === true), reload, replaceEpoch, highlightsOn, includeBeforeClear);
@@ -113,7 +115,7 @@ export const ChatNavRail = memo(function ChatNavRail({ mid, sid, lines, items, r
         </Suspense>
       )}
       {Math.max(ticks.length, inputIndex?.total ?? 0) >= NAV_RAIL_MIN_INPUTS && <NavRail ticks={ticks} total={inputIndex?.total} scroller={scroller} onJump={openQuestion} reset={`${mid}/${sid}/${replaceEpoch ?? 0}`} marks={marks}
-        highlights={highlightsOn} onPreview={loadPreview} previewAt={previewAt} turnStar={turnStar} />}
+        highlights={highlightsOn} onPreview={loadPreview} previewAt={previewAt} turnStar={turnStar} side={navRailSide} />}
       {highlightsOn && drawerOpen && onCloseDrawer && (
         <Suspense fallback={null}>
           <TimelineHighlightsDrawer open={drawerOpen} onClose={onCloseDrawer} ticks={ticks} onJump={openQuestion}

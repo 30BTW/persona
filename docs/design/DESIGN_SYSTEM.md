@@ -2336,10 +2336,12 @@ still opens it directly (principle 2).
 
 Every gesture-only action needs a plain alternative for VoiceOver and Switch Control (see the audit).
 
-The web user-input navigator (#4836, #15336) uses the chat pane's existing right gutter, beside the user's own
-right-aligned messages, and keeps 16 px clear of the native scrollbar so the two hit areas stay separate. It stays
-visible when the gutter fits and hides when the transcript needs the space. A mark expands to the left, toward the
-transcript, and opens a query-and-reply preview there on hover or keyboard focus. The rail initially
+The web user-input navigator (#4836, #15336, #22806) uses the chat pane's existing right gutter by default, beside the
+user's own right-aligned messages, keeping 16 px clear of the native scrollbar so the two hit areas stay separate. A
+browser-local preference in Settings › Appearance (**Message navigation bar**: Right / Left) lets people mirror the
+rail, its marks, previews, and compact inset back to the left gutter. It stays visible when the gutter fits and hides
+when the transcript needs the space. A mark expands toward the transcript (leftward from the right gutter, rightward
+from the left) and opens a query-and-reply preview there on hover or keyboard focus. The rail initially
 exposes the latest 50 genuine inputs, or all inputs in a shorter conversation, with at most 28 marks rendered at once.
 Wheel and keyboard navigation move within that range. Upward transcript loading extends it, and global ordinal labels
 count from the full history. Android has no corresponding navigator and must not use its two-turn body window as a global count.

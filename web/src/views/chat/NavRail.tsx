@@ -1,7 +1,9 @@
-// The chat's right-gutter user-input navigator, beside the user's own (right-aligned) messages. Only this small component updates while scrolling.
-// cached content offsets are rebuilt on transcript/layout changes, never once per tick on a scroll frame.
+// The chat's gutter user-input navigator (right gutter by default, beside the user's messages, or mirrored to the left).
+// Only this small component updates while scrolling; cached content offsets are rebuilt on transcript/layout changes,
+// never once per tick on a scroll frame.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activeNavRailOffset, navRailMark, NAV_RAIL_MIN_HEIGHT, planNavRailTicks, withInputPreview, type NavRailTick } from "../../lib/nav-rail";
+import type { NavRailSide } from "../../lib/nav-rail-side";
 import {
   buildNavRailSlots,
   computeSlotOverflow,
@@ -146,7 +148,7 @@ function isTailOnlyMutation(
   return true;
 }
 
-export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, reset, marks, highlights = false, turnStar }: {
+export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, reset, marks, highlights = false, turnStar, side = "right" }: {
   ticks: NavRailTick[];
   total?: number;
   scroller: HTMLDivElement | null;
@@ -161,7 +163,10 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
   highlights?: boolean;
   /** Optional one-click Star / Unstar resolver for the preview card when timeline_highlights is enabled (#19893). */
   turnStar?: (tick: NavRailTick, nextTickSeq?: number) => TurnStarControl | undefined;
+  /** Which gutter holds the rail (#22806). Defaults to "right", preserving PR #21154. */
+  side?: NavRailSide;
 }) {
+  const isLeft = side === "left";
   const finePointer = useFinePointer();
   /** A touch screen's rail: with question states or when timeline highlights is enabled. */
   const touch = !finePointer && (Boolean(marks) || highlights);
@@ -447,9 +452,12 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
   const railHeight = height + M.padding * 2;
   const trackY = (railHeight - plan.viewport) / 2;
   const scrollbar = layout?.scrollbar ?? 0;
-  // A compact rail hugs the pane's right edge, except where a pointer's overlay scrollbar (no layout width) shows over
-  // it; a classic scrollbar's width is added on top, and a touch screen's indicator takes no input.
-  const edge = compact && (touch || scrollbar > 0) ? M.compactEdge : M.edgeGap;
+  // Right edge: a compact rail hugs the right edge unless a pointer's overlay scrollbar (no layout width) shows over it;
+  // a classic scrollbar's width is added on top, and a touch screen's indicator takes no input.
+  // Left edge: no native scrollbar sits there, so compact rails always hug M.compactEdge.
+  const edge = isLeft
+    ? (compact ? M.compactEdge : M.edgeGap)
+    : (compact && (touch || scrollbar > 0) ? M.compactEdge : M.edgeGap);
   const previewWidth = Math.min(M.previewWidth + M.previewGap, (layout?.width ?? 0) - edge - M.width - M.previewGap);
   const previewIndex = indexOf(preview?.id);
   const previewY = (previewIndex + 0.5) * plan.pitch - trackTop;
@@ -521,13 +529,13 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
 
   useLayoutEffect(() => {
     if (!compact || !scroller) return;
-    scroller.setAttribute("data-nav-compact", "");
+    scroller.setAttribute("data-nav-compact", side);
     scroller.style.setProperty("--nav-compact-inset", `${edge + M.width + M.previewGap}px`);
     return () => {
       scroller.removeAttribute("data-nav-compact");
       scroller.style.removeProperty("--nav-compact-inset");
     };
-  }, [compact, scroller, edge]);
+  }, [compact, scroller, edge, side]);
 
   const requestPreview = useRef(onPreview);
   requestPreview.current = onPreview;
@@ -610,6 +618,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
       aria-description={t(highlights ? "chat-navrail.keys_highlights" : "chat-navrail.keys")}
       aria-describedby={previewSlot ? previewId : undefined}
       data-nav-rail
+      data-nav-side={side}
       data-nav-highlights={highlights ? "true" : undefined}
       data-nav-total={total ?? ticks.length}
       data-nav-source={total === undefined ? "loaded" : "server"}
@@ -617,7 +626,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
       data-nav-touch={touch || undefined}
       data-nav-compact={compact || undefined}
       className="group/nav pointer-events-none absolute inset-y-0 z-10 flex flex-col justify-center focus-visible:outline-none"
-      style={{ right: edge + scrollbar, width: M.width }}
+      style={isLeft ? { left: edge, width: M.width } : { right: edge + scrollbar, width: M.width }}
       onMouseEnter={() => { if (!touch) hovered.current = true; }}
       onMouseLeave={() => {
         hovered.current = false;
@@ -686,7 +695,11 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
       }}
     >
       {pending && (
-        <span role="status" data-nav-loading className="pointer-events-none absolute right-full top-0 whitespace-nowrap rounded-nav-preview border border-line bg-surface px-2 py-1 text-sm text-ink shadow-nav-preview">
+        <span
+          role="status"
+          data-nav-loading
+          className={cx("pointer-events-none absolute top-0 whitespace-nowrap rounded-nav-preview border border-line bg-surface px-2 py-1 text-sm text-ink shadow-nav-preview", isLeft ? "left-full" : "right-full")}
+        >
           {t("chat-navrail.loading_target")}
         </span>
       )}
@@ -858,7 +871,10 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
           onPointerMove={(e) => {
             if (drag.current?.pointer !== e.pointerId) return;
             drag.current.y = e.clientY;
-            if (highlights && touch && (e.clientX < drag.current.left - 72 || e.clientX > drag.current.right + 36)) {
+            const outsideTrack = isLeft
+              ? e.clientX < drag.current.left - 36 || e.clientX > drag.current.right + 72
+              : e.clientX < drag.current.left - 72 || e.clientX > drag.current.right + 36;
+            if (highlights && touch && outsideTrack) {
               if (!drag.current.cancelled) {
                 drag.current.cancelled = true;
                 dismissPreview();
@@ -900,8 +916,8 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
                     tabIndex={-1}
                     aria-label={t("chat-navrail.bucket_range", { start: slot.startOrdinal, end: slot.endOrdinal, count: slot.count })}
                     aria-describedby={slot.id === previewSlot?.id ? previewId : undefined}
-                    className={cx("nav-hl-bucket-btn relative flex w-full flex-row-reverse items-center", slot.id === focusTarget && "rounded-control group-focus-visible/nav:outline group-focus-visible/nav:-outline-offset-1 group-focus-visible/nav:outline-accent")}
-                    style={{ height: plan.pitch, paddingRight: M.tickInset + 3 }}
+                    className={cx("nav-hl-bucket-btn relative flex w-full items-center", !isLeft && "flex-row-reverse", slot.id === focusTarget && "rounded-control group-focus-visible/nav:outline group-focus-visible/nav:-outline-offset-1 group-focus-visible/nav:outline-accent")}
+                    style={isLeft ? { height: plan.pitch, paddingLeft: M.tickInset + 3 } : { height: plan.pitch, paddingRight: M.tickInset + 3 }}
                     onMouseEnter={() => { if (!touch && !drag.current) pick(slot.id); }}
                     onClick={(e) => {
                       if (suppressClick.current && e.detail > 0) { suppressClick.current = false; return; }
@@ -936,8 +952,8 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
                     data-question-follow={q?.follows ? "" : undefined}
                     aria-current={isCurrent ? "true" : undefined}
                     aria-describedby={tick.id === previewTick?.id ? previewId : undefined}
-                    className={cx("relative flex w-full flex-row-reverse items-center", tick.id === focusTarget && "rounded-control group-focus-visible/nav:outline group-focus-visible/nav:-outline-offset-1 group-focus-visible/nav:outline-accent")}
-                    style={{ height: plan.pitch, paddingRight: M.tickInset }}
+                    className={cx("relative flex w-full items-center", !isLeft && "flex-row-reverse", tick.id === focusTarget && "rounded-control group-focus-visible/nav:outline group-focus-visible/nav:-outline-offset-1 group-focus-visible/nav:outline-accent")}
+                    style={isLeft ? { height: plan.pitch, paddingLeft: M.tickInset } : { height: plan.pitch, paddingRight: M.tickInset }}
                     onMouseEnter={() => { if (!touch && !drag.current) pick(tick.id); }}
                     onClick={(e) => {
                       if (suppressClick.current && e.detail > 0) { suppressClick.current = false; return; }
@@ -955,7 +971,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
                         opacity: emphasized || isPreview ? 1 : q?.state === "pending" ? mark.opacity * M.pendingOpacity : q?.state === "running" || q?.state === "unread" ? Math.max(mark.opacity, M.stateOpacity) : mark.opacity,
                       }}
                     />
-                    {q?.state === "unread" && <span aria-hidden data-question-dot className="absolute right-0 top-1/2 -translate-y-1/2 rounded-full bg-red" style={{ width: M.dotSize, height: M.dotSize }} />}
+                    {q?.state === "unread" && <span aria-hidden data-question-dot className={cx("absolute top-1/2 -translate-y-1/2 rounded-full bg-red", isLeft ? "left-0" : "right-0")} style={{ width: M.dotSize, height: M.dotSize }} />}
                   </button>
                 );
               }
@@ -984,8 +1000,8 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
                   data-highlight-origin={tick.origin ?? undefined}
                   aria-current={isCurrent ? "true" : undefined}
                   aria-describedby={tick.id === previewTick?.id ? previewId : undefined}
-                  className={cx("relative flex w-full flex-row-reverse items-center", tick.id === focusTarget && "rounded-control group-focus-visible/nav:outline group-focus-visible/nav:-outline-offset-1 group-focus-visible/nav:outline-accent")}
-                  style={{ height: plan.pitch, paddingRight: M.tickInset + 3 }}
+                  className={cx("relative flex w-full items-center", !isLeft && "flex-row-reverse", tick.id === focusTarget && "rounded-control group-focus-visible/nav:outline group-focus-visible/nav:-outline-offset-1 group-focus-visible/nav:outline-accent")}
+                  style={isLeft ? { height: plan.pitch, paddingLeft: M.tickInset + 3 } : { height: plan.pitch, paddingRight: M.tickInset + 3 }}
                   onMouseEnter={() => { if (!touch && !drag.current) pick(tick.id); }}
                   onClick={(e) => {
                     if (suppressClick.current && e.detail > 0) { suppressClick.current = false; return; }
@@ -1014,7 +1030,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
                     }}
                   />
                   {geom.starOverlay && <span aria-hidden data-nav-star-overlay className="nav-hl-star-dot" />}
-                  {!spec && q?.state === "unread" && <span aria-hidden data-question-dot className="absolute right-0 top-1/2 -translate-y-1/2 rounded-full bg-red" style={{ width: M.dotSize, height: M.dotSize }} />}
+                  {!spec && q?.state === "unread" && <span aria-hidden data-question-dot className={cx("absolute top-1/2 -translate-y-1/2 rounded-full bg-red", isLeft ? "left-0" : "right-0")} style={{ width: M.dotSize, height: M.dotSize }} />}
                 </button>
               );
             })}
@@ -1067,7 +1083,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
           className="pointer-events-auto absolute z-20"
           // The card opens toward the transcript; padding connects its hit box to the rail without a timer or an
           // unhoverable gap.
-          style={{ right: M.width, width: previewWidth, paddingRight: M.previewGap }}
+          style={isLeft ? { left: M.width, width: previewWidth, paddingLeft: M.previewGap } : { right: M.width, width: previewWidth, paddingRight: M.previewGap }}
         >
           <div data-nav-preview-surface className="overflow-hidden rounded-nav-preview border border-line bg-surface shadow-nav-preview" style={{ maxHeight: railHeight, padding: M.previewPadding }}>
             {highlights && previewTick.origin && (
@@ -1188,7 +1204,7 @@ export function NavRail({ ticks, total, scroller, onJump, onPreview, previewAt, 
           data-nav-rail-preview
           data-nav-bucket-preview
           className="pointer-events-auto absolute z-20"
-          style={{ right: M.width, width: previewWidth, paddingRight: M.previewGap }}
+          style={isLeft ? { left: M.width, width: previewWidth, paddingLeft: M.previewGap } : { right: M.width, width: previewWidth, paddingRight: M.previewGap }}
         >
           <div data-nav-preview-surface className="overflow-hidden rounded-nav-preview border border-line bg-surface shadow-nav-preview" style={{ maxHeight: railHeight, padding: M.previewPadding }}>
             <p data-nav-preview-title className="text-sm font-semibold text-ink">

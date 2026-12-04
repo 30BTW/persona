@@ -20,10 +20,11 @@ import { applyFonts, fontPreference } from "../../ui/font-preference";
 import { BUILTIN_PERSONA, type PersonaInfo } from "../../lib/persona";
 import { ACCENT_PRESETS, applyLook, savedPersonaAccent, setAccentChoice, setGlassTranslucency, setPersonaAccent, setSurfaceStyle } from "../../ui/look";
 import { choosePersona, refreshPersonas } from "../assistant/Persona";
-import { AgentIconStyleRows, ConversationTopicsBarRow, FontRows, SurfaceStyleRow, ThemeColorPicker, ToneRow, TurnLoadingStyleRows } from "./LookSettings";
+import { AgentIconStyleRows, ConversationTopicsBarRow, FontRows, NavRailSideRow, SurfaceStyleRow, ThemeColorPicker, ToneRow, TurnLoadingStyleRows } from "./LookSettings";
 import { setAgentEngineBadgeShown, setAgentIconBackdrop } from "../../lib/agent-avatar-style";
 import { setTurnLoadingIcon, setTurnLoadingSurface } from "../../lib/turn-loading-style";
 import { conversationTopicsBarShown, setConversationTopicsBarShown } from "../../lib/conversation-topics-bar";
+import { NAV_RAIL_SIDE_KEY, navRailSide, setNavRailSide } from "../../lib/nav-rail-side";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // preload() waits on <img> loads, which jsdom never fires
@@ -462,5 +463,57 @@ describe("Top conversation topics bar setting", () => {
       dispatchEvent(new StorageEvent("storage", { key: "persona.conversation-topics-bar" }));
     });
     expect(sw.getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("Message navigation bar position setting", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(async () => {
+    localStorage.clear();
+    setNavRailSide("right");
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root.render(<NavRailSideRow />));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    localStorage.clear();
+    setNavRailSide("right");
+  });
+
+  it("defaults to right, switches to left, clears storage on right, and syncs across tabs", async () => {
+    const radios = () => [...host.querySelectorAll<HTMLButtonElement>('[data-settings-row="nav-rail-side"] [role="radio"]')];
+    expect(radios().map((r) => r.textContent)).toEqual([t("ui-look.nav_rail_side_right"), t("ui-look.nav_rail_side_left")]);
+    expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(navRailSide()).toBe("right");
+    expect(localStorage.getItem(NAV_RAIL_SIDE_KEY)).toBeNull();
+
+    await act(async () => radios()[1].click());
+    expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+    expect(navRailSide()).toBe("left");
+    expect(localStorage.getItem(NAV_RAIL_SIDE_KEY)).toBe("left");
+
+    await act(async () => radios()[0].click());
+    expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(navRailSide()).toBe("right");
+    expect(localStorage.getItem(NAV_RAIL_SIDE_KEY)).toBeNull();
+
+    // Cross-tab storage sync
+    localStorage.setItem(NAV_RAIL_SIDE_KEY, "left");
+    await act(async () => {
+      dispatchEvent(new StorageEvent("storage", { key: NAV_RAIL_SIDE_KEY }));
+    });
+    expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+
+    localStorage.clear();
+    await act(async () => {
+      dispatchEvent(new StorageEvent("storage", { key: null }));
+    });
+    expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false"]);
   });
 });

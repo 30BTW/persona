@@ -278,4 +278,51 @@ describe("NavRail timeline highlights", () => {
     expect(host.querySelector("[data-nav-filter-chip]")).not.toBeNull();
     expect(host.querySelectorAll("button[data-tick]")).toHaveLength(3);
   });
+
+  it("mirrors highlights ticks, bucket previews, and CSS selectors when side is left", async () => {
+    const sc = scrollerWith(1000, 600);
+    const many: NavRailTick[] = Array.from({ length: 130 }, (_, i) => ({
+      id: `seg:${i + 1}`,
+      ordinal: i + 1,
+      preview: `Turn ${i + 1}`,
+      answerExcerpt: `Reply ${i + 1}`,
+      marks: i === 0 ? ["needs_you"] : i === 129 ? ["decision"] : undefined,
+    }));
+    act(() => root.render(<NavRail ticks={many} total={130} scroller={sc} onJump={() => {}} reset="hl-left" highlights side="left" />));
+    await settle();
+
+    const rail = host.querySelector<HTMLElement>("[data-nav-rail]")!;
+    expect(rail.dataset.navSide).toBe("left");
+    expect(rail.style.left).toBe("16px");
+    expect(rail.style.right).toBe("");
+
+    const tickBtn = host.querySelector<HTMLButtonElement>('button[data-highlight-primary="needs_you"]')!;
+    expect(tickBtn.className).not.toContain("flex-row-reverse");
+    expect(tickBtn.style.paddingLeft).toBe("11px");
+    expect(tickBtn.style.paddingRight).toBe("");
+
+    const buckets = [...host.querySelectorAll<HTMLButtonElement>("button[data-bucket]")];
+    const bucketBtn = buckets.at(-1)!;
+    expect(bucketBtn.className).not.toContain("flex-row-reverse");
+    expect(bucketBtn.style.paddingLeft).toBe("11px");
+    act(() => bucketBtn.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+    const bucketPreview = host.querySelector<HTMLElement>("[data-nav-bucket-preview]")!;
+    expect(bucketPreview.style.left).toBe("44px");
+    expect(bucketPreview.style.paddingLeft).toBe("12px");
+    expect(bucketPreview.style.right).toBe("");
+
+    const css = readFileSync(resolve(import.meta.dirname, "./nav-rail.css"), "utf8");
+    for (const selector of [
+      '[data-nav-compact="left"]',
+      '[data-nav-side="left"] .nav-hl-active-bar',
+      '[data-nav-side="left"] .nav-hl-shape',
+      '[data-nav-side="left"] .nav-hl-star-dot',
+      '[data-nav-side="left"] .nav-hl-controls',
+      '[data-nav-side="left"] .nav-hl-popover',
+      '[data-nav-side="left"] .nav-hl-filter-chip',
+      '[data-nav-side="left"] .nav-hl-lod',
+    ]) {
+      expect(css, selector).toContain(selector);
+    }
+  });
 });

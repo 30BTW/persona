@@ -26,6 +26,7 @@ import {
   type AgentIconBackdrop,
 } from "../../lib/agent-avatar-style";
 import { PHONE_NAV_MODES, setPhoneNavMode, usePhoneNavMode, type PhoneNavMode } from "../../lib/phone-nav";
+import { NAV_RAIL_SIDES, setNavRailSide, useNavRailSide, type NavRailSide } from "../../lib/nav-rail-side";
 import {
   setTurnLoadingIcon,
   setTurnLoadingSurface,
@@ -630,6 +631,21 @@ export function ConversationTopicsBarRow() {
       anchor="conversation-topics-bar"
     >
       <Switch on={shown} onChange={setConversationTopicsBarShown} label={t("ui-look.conversation_topics_bar")} />
+    </Row>
+  );
+}
+
+/** "Message navigation bar" (lib/nav-rail-side.ts): right edge by default, or mirrored to the left edge. */
+export function NavRailSideRow() {
+  const side = useNavRailSide();
+  return (
+    <Row label={t("ui-look.nav_rail_side")} hint={t("ui-look.nav_rail_side_hint")} wrapHint stackOnNarrow anchor="nav-rail-side">
+      <Segmented<NavRailSide>
+        label={t("ui-look.nav_rail_side")}
+        value={side}
+        options={NAV_RAIL_SIDES.map((v) => ({ v, label: t(`ui-look.nav_rail_side_${v}`) }))}
+        onChange={setNavRailSide}
+      />
     </Row>
   );
 }
