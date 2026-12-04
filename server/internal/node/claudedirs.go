@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -1037,7 +1038,7 @@ func claudeSettingsFlag(argv []string) string {
 	return out
 }
 
-var psEnvAssignRe = regexp.MustCompile(`\s[A-Za-z_][A-Za-z0-9_]*=`)
+var psEnvAssignRe = lazyre.New(`\s[A-Za-z_][A-Za-z0-9_]*=`)
 
 // psSettingsFlag extracts the last file-path --settings value from a `ps -E -o pid=,command=` line.
 func psSettingsFlag(line string) string {
