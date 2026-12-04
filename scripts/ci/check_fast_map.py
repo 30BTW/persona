@@ -260,8 +260,11 @@ TABLE = (
     # which names a failure's rerun and compares it with the merge base (#12733), into their temp repositories too,
     # and go_test_partitioned.py with the go_partitions.py it imports, which every Go group runs through (#12765).
     (
-        (("scripts/hooks/*",), ("scripts/test/test_privacy_check.py", "scripts/test/test_check_deno_adapter_sh.py")),
+        (("scripts/hooks/*",),
+         ("scripts/test/test_privacy_check.py", "scripts/test/test_check_deno_adapter_sh.py",
+          "scripts/test/test_check_antigravity_build_sh.py")),
         (("scripts/gen/deno_adapter.sh",), ("scripts/test/test_check_deno_adapter_sh.py",)),
+        (("integrations/antigravity/scripts/build.mjs",), ("scripts/test/test_check_antigravity_build_sh.py",)),
         (("scripts/privacy_check.py",),
          ("scripts/release/test_check_bundle_privacy.py", "scripts/test/test_merge_pr_sh.py")),
         (("scripts/operations/pr_watch_merge.py", "scripts/ci/changed_ratchets.py"),

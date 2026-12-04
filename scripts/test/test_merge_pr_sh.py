@@ -514,6 +514,59 @@ class MergePrTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(calls, [])
 
+    def test_antigravity_ts_manifest_gate_refuses_stale_and_merges_synced(self):
+        import hashlib
+        def h(text):
+            return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+        ts = "export const v = 1;\n"
+        js = "export const v=1;\n"
+        tsconfig = '{"compilerOptions":{"strict":true}}\n'
+        build_js = "console.log('build');\n"
+        manifest = json.dumps({
+            "version": 1,
+            "esbuildVersion": "0.28.2",
+            "tsconfigSha256": h(tsconfig),
+            "buildScriptSha256": h(build_js),
+            "typeDeclarations": {},
+            "files": {
+                "src/mod.ts": {
+                    "srcSha256": h(ts),
+                    "out": "lib/mod.js",
+                    "outSha256": h(js),
+                },
+            },
+        }, indent=2) + "\n"
+
+        # Stale lib/mod.js (without Node on PATH): refused before gh merge runs.
+        stale_files = {
+            "integrations/antigravity/tsconfig.json": tsconfig,
+            "integrations/antigravity/scripts/build.mjs": build_js,
+            "integrations/antigravity/src/mod.ts": ts,
+            "integrations/antigravity/lib/mod.js": "export const v=999;\n",
+            "integrations/antigravity/.build-manifest.json": manifest,
+        }
+        stale_head = self.open_pr(files=stale_files)
+        no_node_env = dict(self.env, PATH=os.pathsep.join([str(Path(self.env["PATH"].split(os.pathsep)[0])),
+                                                           str(Path(sys.executable).parent), "/usr/bin", "/bin"]))
+        self.state.write_text(json.dumps({"pr": self.view(stale_head), "at_merge": None}))
+        stale_res = subprocess.run(["bash", str(self.repo / "scripts/hooks/merge-pr.sh"), "7"],
+                                   cwd=self.repo, env=no_node_env, capture_output=True, text=True, timeout=60)
+        stale_calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        self.assertNotEqual(stale_res.returncode, 0)
+        self.assertEqual(self.merges(stale_calls), [])
+        self.assertIn("antigravity build manifest:", stale_res.stderr)
+
+        # Synced build outputs (without Node on PATH): merges cleanly.
+        self.log.unlink(missing_ok=True)
+        synced_head = self.open_pr(files={**stale_files, "integrations/antigravity/lib/mod.js": js})
+        self.state.write_text(json.dumps({"pr": self.view(synced_head), "at_merge": None}))
+        ok_res = subprocess.run(["bash", str(self.repo / "scripts/hooks/merge-pr.sh"), "7"],
+                                cwd=self.repo, env=no_node_env, capture_output=True, text=True, timeout=60)
+        ok_calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
+        self.assertEqual(len(self.merges(ok_calls)), 1)
+
 
 
 

@@ -126,6 +126,10 @@ python3 "$root/scripts/ci/changed_ratchets.py" --root "$root" --base "$base_sha"
 # Module-only, docs-only and tests-only PRs pass untouched.
 git -C "$root" diff --no-renames --name-only -z "$base_sha...$head" > "$tmp/changed-files" \
   || { echo "merge-pr: could not list the files #$pr changes" >&2; exit 1; }
+if python3 -c 'import sys; sys.exit(0 if any(p.startswith(b"integrations/antigravity/") for p in open(sys.argv[1], "rb").read().split(b"\0")) else 1)' "$tmp/changed-files"; then
+  python3 -B "$root/scripts/hooks/check_antigravity_manifest.py" --root "$root" --commit "$head" \
+    || { echo "merge-pr: #$pr not merged: rebuild integrations/antigravity TypeScript outputs first" >&2; exit 1; }
+fi
 # A web PR's final build line is part of its evidence (docs/web/web.md "Running it"). Re-surface it when the room it
 # reports is below FIRST_SCREEN_LOW_ROOM at this head. This is deliberately advisory: no second build, no new failure,
 # and non-web PRs return before reading either the source or the body. The last such line is the final build's.

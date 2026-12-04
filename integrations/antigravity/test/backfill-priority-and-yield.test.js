@@ -480,6 +480,17 @@ test('coldTailPage serves turns, before_seq=1 probe, and after_seq tail identica
   assert.ok(shiftedPartial.minSeq > 2)
   assert.deepEqual(coldTailPage(shiftedPartial, { before_seq: 1, limit: 1 }), { items: [], has_more: false, history: 'h2', to_seq: 0 })
   assert.equal(coldTailPage(shiftedPartial, { before_seq: 2, limit: 10 }), undefined, 'partial tail with minSeq > 2 must still fail closed for before_seq === 2')
+
+  // Partial entries lacking prefixMaxSeq/minSeq metadata must fail closed rather than defaulting bounds to 0.
+  const sparsePartial = {
+    complete: false,
+    tail: shiftedItems,
+    history: 'h3',
+    toSeq: 604,
+  }
+  assert.equal(coldTailPage(sparsePartial, { through_seq: 10, from_seq: 1 }), undefined, 'missing prefixMaxSeq must fail closed for through_seq')
+  assert.equal(coldTailPage(sparsePartial, { after_seq: 5, limit: 10 }), undefined, 'missing prefixMaxSeq must fail closed for after_seq')
+  assert.equal(coldTailPage(sparsePartial, { before_seq: 1, limit: 1 }), undefined, 'missing minSeq must fail closed for before_seq')
 })
 
 test('ephemeral single-slot paging lease avoids repeated full disk reads across >64MiB multi-page backfill and releases on rotation', async (t) => {

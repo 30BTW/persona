@@ -48,6 +48,20 @@ apple/Packages/PersonaCore/Sources/Serde/** linguist-generated=true
 harmony/entry/src/main/ets/core/rustcore/Wire.ts linguist-generated=true
 # scripts/gen/deno_adapter.sh
 server/internal/extension/denohost/adapter.mjs linguist-generated=true
+# integrations/antigravity/scripts/build.mjs (cd integrations/antigravity && npm run build)
+integrations/antigravity/lib/cold-history.js linguist-generated=true
+integrations/antigravity/lib/errors.js linguist-generated=true
+integrations/antigravity/lib/file-links.js linguist-generated=true
+integrations/antigravity/lib/live-tps.js linguist-generated=true
+integrations/antigravity/lib/media.js linguist-generated=true
+integrations/antigravity/lib/models.js linguist-generated=true
+integrations/antigravity/lib/remote-agent.js linguist-generated=true
+integrations/antigravity/lib/required-proxy.js linguist-generated=true
+integrations/antigravity/lib/session-state.js linguist-generated=true
+integrations/antigravity/lib/sign-in.js linguist-generated=true
+integrations/antigravity/lib/start-gate.js linguist-generated=true
+integrations/antigravity/lib/summary-db.js linguist-generated=true
+integrations/antigravity/lib/usage.js linguist-generated=true
 # scripts/assets/gen_tokens.py --kotlin <this path>, from the repository root (as scripts/ci/android.sh checks it)
 android/core/designsystem/src/main/kotlin/persona/core/designsystem/Tokens.kt linguist-generated=true
 # scripts/assets/gen_icon_meanings.py (PhIcons.kt stays unmarked: its generator needs a Phosphor Icons checkout)
