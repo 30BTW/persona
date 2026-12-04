@@ -371,11 +371,11 @@ final class TodoStore {
         (injected ?? AppModel.shared.api)?.manager(named(id))
     }
 
-    /// An answer about one to-do comes from its manager without a stamp: it keeps the one the list gave it.
+    /// A write reply can omit the manager stamp and classification carried by the list.
     private func stamped(_ answer: TodoItem, as manager: String?) -> TodoItem {
-        guard answer.manager == nil, let manager else { return answer }
         var answer = answer
-        answer.manager = manager
+        answer.manager = answer.manager ?? manager
+        if let previous = byID[answer.id] { answer.keepListClassification(from: previous) }
         return answer
     }
 

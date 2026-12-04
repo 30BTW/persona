@@ -727,6 +727,12 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// `concern` for something the owner raised in the main conversation; nil for an ordinary to-do or an older hub.
     /// Kept as a string so a kind this build does not know remains an ordinary to-do (#3582).
     var kind: String?
+    /// The effective item type sent on list reads by hubs with To-dos v2 enabled.
+    var itemType: TodoBoardItemType?
+    private var audience: String?
+    /// Older list responses use the presence of a brief to identify work. Keep just that marker in the cache.
+    private nonisolated struct BriefMarker: Codable, Hashable, Sendable {}
+    private var brief: BriefMarker?
     var planID: String?
     /// The task's agent did not start, and why: the hub ended the todo there (it is done, #1077).
     var startError: String?
@@ -804,7 +810,8 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, title, notes, origin, kind, agents, spaces, quiet, stage, supervision, priority, ask, delivery, lineage, manager, orphaned, project, check, after, wait
-        case decisionReview = "decision_review"
+        case audience, brief
+        case decisionReview = "decision_review", itemType = "item_type"
         case doneAt = "done_at", createdAt = "created_at", updatedAt = "updated_at", reopenedAt = "reopened_at", seenAt = "seen_at", planID = "plan_id", startError = "start_error",
              doneBy = "done_by", doneReason = "done_reason", cancelledAt = "cancelled_at", cancelledReason = "cancelled_reason", prURL = "pr_url", dueAt = "due_at", dueDate = "due_date",
              prStatus = "pr_status", otherPRs = "other_prs", remindAt = "remind_at", remindedAt = "reminded_at", partOf = "part_of", restoredAt = "restored_at",
@@ -877,6 +884,9 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
         origin = try c.decodeIfPresent(String.self, forKey: .origin)
+        itemType = try c.decodeIfPresent(TodoBoardItemType.self, forKey: .itemType)
+        audience = try c.decodeIfPresent(String.self, forKey: .audience)
+        brief = try c.decodeIfPresent(BriefMarker.self, forKey: .brief)
         planID = try c.decodeIfPresent(String.self, forKey: .planID)
         startError = try c.decodeIfPresent(String.self, forKey: .startError)
         doneBy = try c.decodeIfPresent(String.self, forKey: .doneBy)
@@ -936,6 +946,27 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// for every other.
     var orphanedLine: String? { doneAt == nil ? orphaned?.line : nil }
     var activeAgents: [Agent] { agents.filter(\.isActive) }
+    /// Write replies can omit the effective type and the brief included with a list row.
+    mutating func keepListClassification(from previous: TodoItem) {
+        itemType = itemType ?? previous.itemType
+        brief = brief ?? previous.brief
+    }
+
+    /// Mirrors Web's `isAgentTask`: use the hub's type first, then its audience and legacy task fields.
+    var isAgentTask: Bool {
+        switch itemType {
+        case .personal, .quick, .concern: return false
+        case .task, .goal: return true
+        case .unknown, nil: break
+        }
+        switch audience {
+        case "autonomous": return true
+        case "human": return false
+        default:
+            return !agents.isEmpty || supervision != nil || brief != nil
+                || origin?.isEmpty == false || planID?.isEmpty == false || failedToStart
+        }
+    }
     /// The hub ended it because its agent did not start.
     var failedToStart: Bool { !(startError ?? "").isEmpty }
     /// Only the exact kind is a concern; missing and future kinds stay ordinary to-dos.

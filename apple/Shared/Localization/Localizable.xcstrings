@@ -149574,6 +149574,29 @@
         }
       }
     },
+    "Personal [To-dos Scope]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個人"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个人"
+          }
+        }
+      }
+    },
     "Personal information here": {
       "extractionState": "manual",
       "localizations": {
@@ -216874,6 +216897,29 @@
       },
       "extractionState": "manual"
     },
+    "To-do type [To-dos Scope]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To-do type"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ToDoの種類"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待办类型"
+          }
+        }
+      }
+    },
     "To-dos": {
       "localizations": {
         "en": {
@@ -236909,6 +236955,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "仕事用コンピューター"
+          }
+        }
+      }
+    },
+    "Work [To-dos Scope]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仕事"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作"
           }
         }
       }

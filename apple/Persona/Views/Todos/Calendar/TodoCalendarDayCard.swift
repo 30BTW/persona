@@ -25,6 +25,7 @@ struct TodoCalendarDayCard: View {
     @Binding var detent: PresentationDetent
     /// The page's "+" while the card is up: New To-Do due on its day, over it.
     @Binding var adding: TodoCalendarSlot?
+    var onCreated: ((TodoItem) -> Void)?
     /// The card's top in the window, measured once it is up (the months keep the picked week above it).
     var top: (CGFloat) -> Void
 
@@ -77,7 +78,7 @@ struct TodoCalendarDayCard: View {
             TodoRescheduleSheet(todo: todo)
         }
         .sheet(item: $adding) { slot in
-            TodoQuickAddSheet(slot: slot)
+            TodoQuickAddSheet(slot: slot, onCreated: onCreated)
         }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top($0) } // perf-ok: only y, taken once per card (TodoCalendarView.cardTop)
         .accessibilityIdentifier("todo.calendar.dayCard")

@@ -31,6 +31,7 @@ struct TodosView: View {
     /// List or calendar, and the calendar's day / week / month (#2029): each device keeps its own.
     @StoredValue("todos.view") private var viewMode = TodosViewMode.list
     @StoredValue("todos.calendar.mode") private var calendarMode = TodoCalendarMode.day
+    @StoredValue("todos.scope") private var scope = TodoScope.all
     /// The list's filter by due date and its order inside each section (#3740): each device keeps its own, like the
     /// view above. DEBUG screenshots set them with `-todos.filter week` / `-todos.sort due`.
     @StoredValue("todos.filter") private var listFilter = TodoListFilter.all
@@ -47,8 +48,8 @@ struct TodosView: View {
 
     /// What the list draws: the to-dos by status section (#3206, docs/assistant/todo-status-sop.md), related ones merged
     /// into one row. A search and the filter (#3740) narrow the to-dos first, then the sections place what is left.
-    private func listState() -> TodoFilteredList {
-        TodoListLogic.list(store.scopedTodos, searched: store.scopedTodos.filter(matchesQuery), filter: listFilter,
+    private func listState(all: [TodoItem], searched: [TodoItem]) -> TodoFilteredList {
+        TodoListLogic.list(all, searched: searched, filter: listFilter,
                            lookup: TodosLogic.makeSessionLookup(AppModel.shared.allSessions(inFront: inFront)),
                            now: clock, restored: restored, calendar: TodoCalendar.userCalendar, views: store.views)
     }
@@ -62,23 +63,29 @@ struct TodosView: View {
     }
 
     var body: some View {
+        let all = store.scopedTodos
+        let scoped = viewMode == .list && scope != .all ? all.filter(scope.matches) : all
+        let searched = viewMode == .list ? scoped.filter(matchesQuery) : []
         VStack(spacing: Theme.Space.flush) {
             TodosModeBar(view: $viewMode, mode: $calendarMode, grouping: $grouping,
                          groupings: TodosGrouping.offered(hasTree: model.directionTree != nil)) {
-                listControls
+                if viewMode == .list { listControls(searched) }
             }
             if viewMode == .calendar {
-                TodoCalendarView(todos: store.scopedTodos, mode: $calendarMode, anchor: $calendarAnchor,
+                TodoCalendarView(todos: all, mode: $calendarMode, anchor: $calendarAnchor,
                                  open: { openDetail(TodoDetailRoute(id: $0)) }, showList: { viewMode = .list },
-                                 newToDo: calendarAdds)
+                                 newToDo: calendarAdds, scope: scope, onCreated: showCreatedOutsideScope)
             } else {
-                list
+                list(all: all, searched: searched, scopeIsEmpty: scope != .all && scoped.isEmpty)
             }
         }
         .themedGroupedPage()
         .detailTitle(String(localized: "To-dos"))
         .navigationBarTitleDisplayMode(.inline)
         .pageToolbar {
+            #if os(iOS)
+            ToolbarItem(placement: .primaryAction) { scopeMenu }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     if viewMode == .calendar {
@@ -117,10 +124,15 @@ struct TodosView: View {
         .task(id: model.assistantSwitches) { await projects.load(model.api?.currentAssistantSettings()) }
     }
 
-    private var list: some View {
-        let state = listState()
+    private func list(all: [TodoItem], searched: [TodoItem], scopeIsEmpty: Bool) -> some View {
+        let state = listState(all: all, searched: searched)
         let result = state.result
         let calendar = TodoCalendar.userCalendar
+        let shown = TodosGrouping.resolved(grouping, hasTree: model.directionTree != nil)
+        let directions = shown == .direction
+            ? model.directionTree.map { visibleDirections($0, searched: searched, calendar: calendar) }
+            : nil
+        let emptyDirections = directions?.isEmpty == true && result.groups(.done).isEmpty && result.groups(.cancelled).isEmpty
         return List {
             // The search field, and what the filter leaves out of Needs you, right under the bar: no band of section
             // spacing between them and the first section (#3712).
@@ -142,12 +154,11 @@ struct TodosView: View {
             .listRowSeparator(.hidden)
             .listSectionSpacing(.custom(Theme.Space.s))
 
-            if result.isEmpty {
-                emptySection
+            if result.isEmpty || (scope != .all && emptyDirections) {
+                emptySection(resetScope: scopeIsEmpty || (scope != .all && emptyDirections))
             } else {
-                let shown = TodosGrouping.resolved(grouping, hasTree: model.directionTree != nil)
-                if shown == .direction, let tree = model.directionTree {
-                    directionSections(tree, result: result, activeSubtasks: state.activeSubtasks)
+                if let directions {
+                    directionSections(directions, result: result, activeSubtasks: state.activeSubtasks, calendar: calendar)
                 } else if shown == .project {
                     projectSections(result, activeSubtasks: state.activeSubtasks)
                 } else {
@@ -189,9 +200,9 @@ struct TodosView: View {
 
     /// Beside List | Calendar in the list view (#3740): the filter shown as a chip that clears it, and one button whose
     /// menu picks the filter and the order. Both start as All and Recent Activity, the list as it always was.
-    @ViewBuilder private var listControls: some View {
+    @ViewBuilder private func listControls(_ searched: [TodoItem]) -> some View {
         // To-dos the search leaves, per filter: what the menu says under each (no sections worked out for it)
-        let counts = TodoListLogic.counts(store.todos.filter(matchesQuery), now: clock, calendar: TodoCalendar.userCalendar)
+        let counts = TodoListLogic.counts(searched, now: clock, calendar: TodoCalendar.userCalendar)
         if listFilter != .all {
             FilterChip(title: listFilter.title, symbol: Theme.Icon.close, on: true) { listFilter = .all }
                 .accessibilityLabel(String(localized: "Clear the \(listFilter.title) filter"))
@@ -225,26 +236,45 @@ struct TodosView: View {
         .accessibilityIdentifier("todos.filter")
     }
 
+    private var scopeMenu: some View {
+        Menu {
+            Picker(String(localized: "To-do type [To-dos Scope]"), selection: $scope) {
+                ForEach(TodoScope.allCases, id: \.self) { option in
+                    Text(verbatim: option.title).tag(option)
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Space.xs) {
+                Text(verbatim: scope.title).lineLimit(1)
+                ThemedIcon(Theme.Icon.choices).font(Theme.Font.label)
+            }
+            .tapTargetHeight()
+        }
+        .accessibilityLabel(Text("To-do type [To-dos Scope]"))
+        .accessibilityValue(Text(verbatim: scope.title))
+        .accessibilityIdentifier("todos.scope")
+    }
+
     /// A menu toggle that picks one choice: on while chosen; a tap chooses it (tapping the chosen one keeps it).
     private func choice(_ on: Bool, pick: @escaping () -> Void) -> Binding<Bool> {
         Binding(get: { on }, set: { _ in withAnimation(Theme.Motion.state) { pick() } })
     }
 
-    /// By Pinned direction (#4352): a section per direction of the hub's tree with a to-do, in its order (the secretary's
-    /// last), headed by its name and 「在做 N · 等你 N」, its to-dos in the tree's order; then Done, folded, as by status.
-    @ViewBuilder private func directionSections(_ tree: DirectionTree, result: TodoTriageResult,
-                                                activeSubtasks: [String: TaskState]) -> some View {
+    private func visibleDirections(_ tree: DirectionTree, searched: [TodoItem],
+                                   calendar: Calendar) -> [DirectionTodoSections.Section] {
+        let ids = Set(searched.map(\.id))
+        return DirectionTodoSections.build(tree, todos: store.byID) { todo in
+            ids.contains(todo.id) && TodoListLogic.matches(todo, listFilter, now: clock, calendar: calendar)
+        }
+    }
+
+    /// By Pinned direction (#4352), in the hub's order; then Done and Cancelled as by status.
+    @ViewBuilder private func directionSections(_ directions: [DirectionTodoSections.Section], result: TodoTriageResult,
+                                                activeSubtasks: [String: TaskState], calendar: Calendar) -> some View {
         let triage = result.sections.values.joined().reduce(into: [String: TodoTriage]()) { all, g in
             all.merge(g.triage) { first, _ in first }
         }
-        // the search and the filter (#3740) narrow them as they narrow the sections; the tree's order is kept
-        let calendar = TodoCalendar.userCalendar
-        let filter = listFilter
-        let now = clock
-        let keep: (TodoItem) -> Bool = { todo in
-            matchesQuery(todo) && TodoListLogic.matches(todo, filter, now: now, calendar: calendar)
-        }
-        ForEach(DirectionTodoSections.build(tree, todos: store.byID, keep: keep)) { d in
+        ForEach(directions) { d in
             Section {
                 ForEach(d.todos) { todo in todoRow(todo, triage: triage[todo.id], activeSubtaskState: activeSubtasks[todo.id]) }
             } header: {
@@ -508,7 +538,7 @@ struct TodosView: View {
         .padding(.vertical, Theme.Space.xs)
     }
 
-    @ViewBuilder private var emptySection: some View {
+    @ViewBuilder private func emptySection(resetScope: Bool) -> some View {
         Section {
             // The hub's merged list has nothing of an assistant that is offline: said so, not offered as a first to-do.
             if let offline = model.assistantManagerOffline {
@@ -516,6 +546,10 @@ struct TodosView: View {
             } else if !query.isEmpty {
                 EmptyStateView(symbol: Theme.Icon.todo, title: String(localized: "No matching to-dos"),
                                message: String(localized: "Try a different search"))
+            } else if resetScope {
+                EmptyStateView(symbol: Theme.Icon.todo, title: String(localized: "No matching to-dos"),
+                               message: String(localized: "Try another filter."),
+                               action: (String(localized: "Show All"), { scope = .all }))
             } else if listFilter != .all {
                 // the filter left nothing (#3740): say which, and the way back to every to-do
                 EmptyStateView(symbol: Theme.Icon.dueDate, title: listFilter.emptyTitle, message: String(localized: "Try another filter."),
@@ -570,12 +604,19 @@ struct TodosView: View {
         // The sheet closes only once the todo is saved: a failed save keeps the typed title and notes.
         Task {
             do {
-                _ = try await store.create(title: t, notes: n.isEmpty ? nil : n)
+                let todo = try await store.create(title: t, notes: n.isEmpty ? nil : n)
                 showCreate = false
+                showCreatedOutsideScope(todo)
             } catch {
                 AppModel.shared.show(error)
             }
         }
+    }
+
+    private func showCreatedOutsideScope(_ todo: TodoItem) {
+        guard !scope.matches(todo) else { return }
+        model.toast = Toast(String(localized: "Added to to-dos"), style: .success,
+                            action: Toast.Action(title: String(localized: "Show All")) { scope = .all })
     }
 
     /// Ends dictation, and a start still asking for permission with it (#3407).

@@ -241,6 +241,10 @@ struct TodoCalendarView: View {
     /// The page's "+" taps: New To-Do due on the day shown, or over a day's card on its day (#21698; the page can't show
     /// a sheet while the card is up).
     var newToDo = 0
+    var scope = TodoScope.all
+    var onCreated: ((TodoItem) -> Void)? = nil
+
+    private var visibleTodos: [TodoItem] { scope == .all ? todos : todos.filter(scope.matches) }
 
     @StoredValue("todos.calendar.showDone") private var showDone = true
     @StoredValue("todos.calendar.monthStyle") private var monthStyle = TodoCalendarMonthStyle.stacked
@@ -327,7 +331,7 @@ struct TodoCalendarView: View {
         }
         #endif
         .sheet(item: $adding) { slot in
-            TodoQuickAddSheet(slot: slot)
+            TodoQuickAddSheet(slot: slot, onCreated: onCreated)
         }
         .sheet(isPresented: $cardShown, onDismiss: cardGone) {
             dayCard
@@ -393,7 +397,7 @@ struct TodoCalendarView: View {
     /// The entries of what is shown and of the pages either side: for a day or a few days the weeks around (the strip
     /// turns a week), for a month the months around, for a year the years around.
     private var entries: [CalendarEntry] {
-        let source = TodoEntrySource(todos: todos, state: state ?? sessionState, showDone: showDone)
+        let source = TodoEntrySource(todos: visibleTodos, state: state ?? sessionState, showDone: showDone)
         let range = shownRange
         let todos = source.entries(in: range, calendar: calendar, now: .now)
         // the phone's events (#18857), read for this range in `.task` (a mode or day changed meanwhile: the ones in it)
@@ -508,7 +512,7 @@ struct TodoCalendarView: View {
                 cardAgent = key
                 cardShown = false
             },
-            detent: $cardDetent, adding: $cardAdding,
+            detent: $cardDetent, adding: $cardAdding, onCreated: onCreated,
             top: { y in if cardTop == nil, cardDetent == .medium { cardTop = y } })
         .presentationDetents([.medium, .large], selection: $cardDetent)
         .presentationDragIndicator(.visible)
@@ -693,7 +697,7 @@ struct TodoCalendarView: View {
     // MARK: Without a due date
 
     @ViewBuilder private var undatedBar: some View {
-        let count = TodoCalendar.undatedCount(todos, calendar: calendar)
+        let count = TodoCalendar.undatedCount(visibleTodos, calendar: calendar)
         if count > 0 {
             Button(action: showList) {
                 HStack(spacing: Theme.Space.sm) {
@@ -726,6 +730,7 @@ struct TodoCalendarView: View {
 /// A new to-do made on the calendar: due where it was tapped (a moment, or the day), a title to type; the rest is set
 /// on its page.
 struct TodoQuickAddSheet: View {
+    var onCreated: ((TodoItem) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var store = TodoStore.shared
     var slot: TodoCalendarSlot
@@ -736,8 +741,9 @@ struct TodoQuickAddSheet: View {
     @State private var saving = false
     @FocusState private var typing: Bool
 
-    init(slot: TodoCalendarSlot) {
+    init(slot: TodoCalendarSlot, onCreated: ((TodoItem) -> Void)? = nil) {
         self.slot = slot
+        self.onCreated = onCreated
         _allDay = State(initialValue: slot.time == nil)
         _due = State(initialValue: slot.time ?? Calendar.current.date(bySettingHour: TodoCalendar.morning + 1, minute: 0, second: 0, of: slot.day) ?? slot.day)
     }
@@ -785,8 +791,9 @@ struct TodoQuickAddSheet: View {
         // The sheet closes only once the to-do is saved: a failed save keeps what was typed.
         Task {
             do {
-                _ = try await store.create(title: trimmed, due: when)
+                let todo = try await store.create(title: trimmed, due: when)
                 dismiss()
+                onCreated?(todo)
             } catch {
                 saving = false
                 AppModel.shared.show(error)
