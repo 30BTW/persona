@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -325,7 +326,7 @@ type modelsState struct {
 	ownMu sync.Mutex
 	own   map[string]ownSeen // machine + "/" + agent → its own service as the node said (models_launchers_scope.go)
 
-	launcherLists launcherListCache // per-(machine, host) short-TTL launchers.list cache with singleflight (launcher_list_cache.go)
+	launcherLists launcherlist.Cache // per-(machine, host) launchers.list cache (assistant/launcherlist; its Host: models_launchers_list.go)
 }
 
 func (s *Service) modelRecord(ctx context.Context, id string) (modelRecord, error) {

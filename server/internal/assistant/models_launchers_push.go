@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -297,7 +298,7 @@ func (s *Service) zshrcLaunchers(ctx context.Context, refresh bool, only ...stri
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				res, err := s.listLaunchersWith(ctx, d, launcherListReadOpts{bypassRead: refresh})
+				res, err := s.listLaunchersWith(ctx, d, launcherlist.ReadIn("").WithBypass(refresh))
 				mu.Lock()
 				defer mu.Unlock()
 				state := LauncherSync{Machine: d.ID, Name: d.Name, State: "ok"}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -17,7 +18,7 @@ type taskViewMemoKey struct{}
 type taskViewMemo struct {
 	deviceOnce sync.Once
 	devices    []Device
-	catalogs   taskViewReads[launcherListCacheKey, *machineLauncherListing]
+	catalogs   taskViewReads[launcherlist.Key, *machineLauncherListing]
 	here       taskViewReads[taskViewCatalogKey, []proto.Launcher]
 	pickers    taskViewReads[taskViewCatalogKey, *taskViewPicker]
 	agents     taskViewReads[taskViewLauncherKey, string]
@@ -79,12 +80,12 @@ type taskViewPicker struct {
 var errTaskViewCatalogUnavailable = errors.New("task view launcher catalog unavailable")
 
 // Share the node's answer even when different saved launcher names must be unhidden for each row.
-func (s *Service) readMachineLauncherListing(ctx context.Context, machine string, opts launcherListReadOpts, out *machineLauncherListing) error {
+func (s *Service) readMachineLauncherListing(ctx context.Context, machine string, opts launcherlist.ReadOpts, out *machineLauncherListing) error {
 	memo := taskViewMemoFrom(ctx)
-	if memo == nil || opts.refresh || opts.bypassRead {
+	if memo == nil || opts.Refresh() || opts.BypassRead() {
 		return s.cachedLauncherList(ctx, machine, opts, out)
 	}
-	key := launcherListCacheKey{machine: cmp.Or(s.canonical(machine), machine), host: opts.host}
+	key := launcherlist.KeyOf(cmp.Or(s.canonical(machine), machine), opts.Host())
 	listing := memo.catalogs.read(key, func() *machineLauncherListing {
 		var res machineLauncherListing
 		if err := s.cachedLauncherList(ctx, machine, opts, &res); err != nil {

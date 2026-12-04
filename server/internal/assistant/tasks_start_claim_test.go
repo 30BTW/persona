@@ -32,7 +32,7 @@ func waitingTodoIDPlan(t *testing.T, s *Service, id string) string {
 }
 
 // holdLaunchers makes every launchers.list wait until release (or the test's end), so a start that fits its launcher
-// (work) stays on its way meanwhile. It also drops the lists the manager keeps for a minute (launcher_list_cache.go,
+// (work) stays on its way meanwhile. It also drops the lists the manager keeps for a minute (assistant/launcherlist,
 // #13939): the failed start's list would otherwise answer the next start, which then never waits on the gate.
 func holdLaunchers(t *testing.T, s *Service, f *fakeHub) (release func()) {
 	t.Helper()
@@ -40,7 +40,7 @@ func holdLaunchers(t *testing.T, s *Service, f *fakeHub) (release func()) {
 	f.mu.Lock()
 	f.launcherGate = gate
 	f.mu.Unlock()
-	s.models.launcherLists.invalidate("")
+	s.models.launcherLists.Invalidate("")
 	var once sync.Once
 	release = func() { once.Do(func() { close(gate) }) }
 	t.Cleanup(release)

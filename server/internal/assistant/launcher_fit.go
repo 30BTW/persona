@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -432,7 +433,7 @@ func (s *Service) launchersHere(ctx context.Context, machine string) (list []pro
 }
 
 func (s *Service) readLaunchersHere(ctx context.Context, machine string) (list []proto.Launcher, known bool) {
-	cctx, cancel := withLauncherListBudget(ctx, 10*time.Second)
+	cctx, cancel := launcherlist.WithBudget(ctx, 10*time.Second, launcherSyncTimeout)
 	defer cancel()
 	list, err := s.machineLaunchers(cctx, machine)
 	if err != nil || !slices.ContainsFunc(list, func(l proto.Launcher) bool {

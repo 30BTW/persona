@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -331,11 +332,8 @@ func TestDiscoveredPrunesLegacyHealthRecordsAndRoutes(t *testing.T) {
 		t.Fatalf("expected opted-in box-b/pi health record to exist")
 	}
 	// Populate launcher list cache to verify PUT invalidates it.
-	s.models.launcherLists.mu.Lock()
-	s.models.launcherLists.entries = map[launcherListCacheKey]launcherListEntry{
-		{machine: "box-b"}: {raw: json.RawMessage(`{"launchers":[]}`), at: time.Now()},
-	}
-	s.models.launcherLists.mu.Unlock()
+	s.models.launcherLists.Invalidate("")
+	s.models.launcherLists.Seed(launcherlist.KeyOf("box-b", ""), json.RawMessage(`{"launchers":[]}`), time.Now(), time.Time{})
 
 	rec = request(s, http.MethodPut, "/api/v1/execution/discovered", `{"machine":"box-b","source":"zshrc","launcher":"pi","enabled":false}`)
 	if rec.Code != http.StatusOK {
@@ -344,9 +342,7 @@ func TestDiscoveredPrunesLegacyHealthRecordsAndRoutes(t *testing.T) {
 	if _, ok := s.launcherHealth(ctx, "box-b", "pi"); ok {
 		t.Fatalf("disabling box-b/pi must prune its health record immediately")
 	}
-	s.models.launcherLists.mu.Lock()
-	cacheLen := len(s.models.launcherLists.entries)
-	s.models.launcherLists.mu.Unlock()
+	cacheLen := s.models.launcherLists.Len()
 	if cacheLen != 0 {
 		t.Errorf("PUT /api/v1/execution/discovered did not invalidate launcher cache (entries=%d)", cacheLen)
 	}
