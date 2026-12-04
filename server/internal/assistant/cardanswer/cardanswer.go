@@ -99,18 +99,7 @@ func Record(store any, id string, occurrence *time.Time, a db.CardAnswerer, logf
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
-	if err := record(ctx, st, id, occurrence, a); err != nil && logf != nil {
+	if err := st.RecordInteractionAnswerer(ctx, id, occurrence, a); err != nil && logf != nil {
 		logf("record interaction answerer: %v", err)
 	}
-}
-
-// record is the store's write; a test's store that embeds the interface and keeps only some tables panics, which
-// keeps nothing.
-func record(ctx context.Context, st Store, id string, occurrence *time.Time, a db.CardAnswerer) (err error) {
-	defer func() {
-		if recover() != nil {
-			err = nil
-		}
-	}()
-	return st.RecordInteractionAnswerer(ctx, id, occurrence, a)
 }
