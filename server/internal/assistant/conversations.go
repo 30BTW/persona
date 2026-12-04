@@ -1421,7 +1421,34 @@ func sameRelayHeadContent(a, b relayMsg) bool {
 	a.DoubtedAt, b.DoubtedAt = time.Time{}, time.Time{}
 	a.ConfirmFails, b.ConfirmFails = 0, 0
 	a.DeliveryQueued, b.DeliveryQueued = false, false
-	return a == b
+	return sameRelayValue(a, b)
+}
+
+// sameRelayValue compares persisted values, independent of JSON-cloned pointers and time locations or monotonic clocks.
+// Keep attempt fields here: callers that own attempt progress explicitly use sameRelayHeadContent instead.
+func sameRelayValue(a, b relayMsg) bool {
+	normalize := func(m relayMsg) relayMsg {
+		m.At = m.At.Round(0).UTC()
+		m.QueuedAt = m.QueuedAt.Round(0).UTC()
+		m.DecisionAt = m.DecisionAt.Round(0).UTC()
+		m.Due = m.Due.Round(0).UTC()
+		m.LookBy = m.LookBy.Round(0).UTC()
+		m.TriedAt = m.TriedAt.Round(0).UTC()
+		m.LookAfter = m.LookAfter.Round(0).UTC()
+		m.DoubtedAt = m.DoubtedAt.Round(0).UTC()
+		if m.Quote != nil {
+			q := *m.Quote
+			q.At = q.At.Round(0).UTC()
+			m.Quote = &q
+		}
+		if m.Chat != nil {
+			c := *m.Chat
+			c.Sent = c.Sent.Round(0).UTC()
+			m.Chat = &c
+		}
+		return m
+	}
+	return settingJSONEqual(normalize(a), normalize(b))
 }
 
 // relayDeliveryCoversHead reports a narrowly narrowed in-flight supervision head: the original send is still live, the
@@ -1878,18 +1905,33 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			taken := false
 			var replay []superviseSignal
 			if leaves {
+				beforeRetirement := cloneRelayState(b.st)
 				queuedBefore := len(b.st.Queue[id])
 				replay = s.takeRelayHeadLocked(id, msg, !landed && !refused && !suppressed && !confirmExhausted)
 				taken = len(b.st.Queue[id]) < queuedBefore
 				if taken {
-					s.saveRelayBestEffortLocked()
+					if saveErr := s.saveRelayLocked(); saveErr != nil {
+						// A lost commit reply is ambiguous. Reload before selecting again; never announce a durable removal.
+						b.st = beforeRetirement
+						b.loaded = false
+						taken, replay = false, nil
+						s.drainAfterLocked(machine, id, relayWriteBackoff)
+					} else if slices.ContainsFunc(b.st.Queue[id], func(m relayMsg) bool { return relayMsgID(id, m) == relayMsgID(id, msg) }) {
+						// CAS replay preserved a concurrently changed content generation under the same delivery identity.
+						taken, replay = false, nil
+						s.logf("relay to %s: head changed during retirement save; reselecting after %s", short(id), relayWriteBackoff)
+						s.drainAfterLocked(machine, id, relayWriteBackoff)
+					} else {
+						s.logf("relay to %s: queue head retired and saved", short(id))
+					}
 				} else if len(b.st.Queue[id]) > 0 {
 					// Another writer replaced the head while this send was outside the lock. The current head still needs
 					// its own delivery decision; this copy neither acknowledges it nor records a delivered receipt.
-					s.drainAfterLocked(machine, id, 0)
+					s.logf("relay to %s: head changed before retirement; reselecting after %s", short(id), relayWriteBackoff)
+					s.drainAfterLocked(machine, id, relayWriteBackoff)
 				}
 			} else {
-				if q := b.st.Queue[id]; len(q) > 0 && q[0] == original && q[0] != msg {
+				if q := b.st.Queue[id]; len(q) > 0 && sameRelayValue(q[0], original) && !sameRelayValue(q[0], msg) {
 					q[0] = msg
 					s.saveRelayBestEffortLocked()
 				}

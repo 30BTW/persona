@@ -277,8 +277,8 @@ func mergeRelayQueueSlice(conv string, base, target, fresh []relayMsg) []relayMs
 		k := keyOf(fm)
 		bm, hadBase := baseIdx[k]
 		tm, hasTarget := targetIdx[k]
-		if hadBase && !hasTarget {
-			continue // removed by our mutation
+		if hadBase && !hasTarget && sameRelayHeadContent(bm, fm) {
+			continue // remove only the content generation our mutation selected
 		}
 		seen[k] = true
 		if hadBase && hasTarget && !settingJSONEqual(bm, tm) {

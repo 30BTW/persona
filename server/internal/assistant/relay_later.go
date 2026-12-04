@@ -364,7 +364,7 @@ func (s *Service) settleRelayLaterLocked(to, dropKey string, items []relayMsg) (
 			}
 			now := time.Now().UTC()
 			for _, m := range q {
-				if m.Tool == externalQuietTool && m.OnceID != "" && slices.Contains(items, m) {
+				if m.Tool == externalQuietTool && m.OnceID != "" && slices.ContainsFunc(items, func(item relayMsg) bool { return sameKept(item, m) }) {
 					s.markQuietConsumedLocked(to, m.OnceID, now)
 				}
 			}
@@ -738,7 +738,7 @@ func (m relayMsg) conversationSend() bool { return m.Tool == "conversation_send"
 // sameKept: a and b are the same kept message, whatever its look-by notice did meanwhile.
 func sameKept(a, b relayMsg) bool {
 	a.LookByTold = b.LookByTold
-	return a == b
+	return sameRelayValue(a, b)
 }
 
 // noteKeptLocked saves for the next sweep that m, kept for to, is to be told (why); b.mu is held and the caller saves.

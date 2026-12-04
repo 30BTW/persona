@@ -244,7 +244,7 @@ func relayDeliveryQueuedGap(elapsed time.Duration) time.Duration {
 func (s *Service) lookForRelay(machine, to string, msg *relayMsg) (bool, time.Duration) {
 	landed, err := s.relayArrived(machine, to, *msg)
 	if landed && s.confirmTodoRelay(context.Background(), *msg) {
-		s.logf("relay to %s: a try in doubt is in the conversation, taken as delivered", short(to))
+		s.logf("relay to %s: transcript confirmed a try in doubt; queue retirement pending", short(to))
 		s.relayDelivered(context.Background(), to, *msg)
 		return true, 0
 	}
@@ -302,7 +302,7 @@ func (s *Service) confirmSupervisionRelay(ctx context.Context, machine, to strin
 	}
 	if landed && s.confirmTodoRelay(ctx, *msg) {
 		if inDoubt {
-			s.logf("relay to %s: a try in doubt is in the conversation, taken as delivered", short(to))
+			s.logf("relay to %s: transcript confirmed a try in doubt; queue retirement pending", short(to))
 		}
 		if !inDoubt && round {
 			s.superviseRoundAnswered(to, res)
@@ -443,7 +443,7 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 	b := &s.relays
 	b.mu.Lock()
 	q := b.st.Queue[to]
-	if !b.loaded || len(q) == 0 || q[0] != queued {
+	if !b.loaded || len(q) == 0 || !sameRelayValue(q[0], queued) {
 		// A reload can invalidate the selection before the attempt is saved. Let the next drain pick again.
 		b.mu.Unlock()
 		return queued, relayRetryGap, nil
@@ -516,7 +516,7 @@ func (s *Service) relayLanded(machine, to string, msg relayMsg) bool {
 	if err != nil || !landed || !s.confirmTodoRelay(context.Background(), msg) {
 		return false
 	}
-	s.logf("relay to %s: an earlier try in doubt is in the conversation, taken as delivered", short(to))
+	s.logf("relay to %s: transcript confirmed an earlier try in doubt; queue retirement pending", short(to))
 	s.relayDelivered(context.Background(), to, msg)
 	s.forgetDoubt(to, msg)
 	return true

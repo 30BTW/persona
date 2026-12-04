@@ -424,12 +424,12 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 	q := b.st.Queue[to]
 	index := 0
 	if anywhere {
-		index = slices.Index(q, msg)
+		index = slices.IndexFunc(q, func(m relayMsg) bool { return sameRelayValue(m, msg) })
 		if index < 0 || b.draining[to] || b.replacing[to] {
 			b.mu.Unlock()
 			return msg, false, true, false
 		}
-	} else if len(q) == 0 || q[0] != msg {
+	} else if len(q) == 0 || !sameRelayValue(q[0], msg) {
 		b.mu.Unlock()
 		return msg, false, true, false
 	}

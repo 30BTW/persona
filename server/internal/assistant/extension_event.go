@@ -280,7 +280,7 @@ func (s *Service) queueExtensionEvent(machine, to string, targeted bool, msg rel
 
 	if directFailed {
 		q := b.st.Queue[to]
-		if !b.draining[to] && len(q) > 0 && q[0] == queuedCopy {
+		if !b.draining[to] && len(q) > 0 && sameRelayValue(q[0], queuedCopy) {
 			wait := relayRetryGap
 			if relayInDoubt(directErr) {
 				wait = relayLookGap
