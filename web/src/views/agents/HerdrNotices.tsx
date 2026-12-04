@@ -1,6 +1,7 @@
 // Recovery rows for the agent service and the agent app on an online computer. Persona can restart only the service.
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { afterFirstMessages } from "../../lib/first-screen-gate";
 import { HERDR_POLL_MS, HerdrWatch, herdrWatched, type HerdrFailure } from "../../lib/herdr-notice";
 import { orcaStopped } from "../../lib/engines";
 import { useStore } from "../../lib/store";
@@ -22,16 +23,22 @@ export function HerdrNotices({ watch: given }: { watch?: HerdrWatch } = {}) {
   const snap = useSyncExternalStore(watch.subscribe, watch.snapshot, watch.snapshot);
   const key = watchKey(machines);
   const watched = useMemo(() => machines.filter(herdrWatched), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ready = useRef(false);
 
   useEffect(() => {
     let dead = false;
     let busy = false;
     const read = () => {
-      if (dead || busy || document.visibilityState !== "visible") return;
+      if (dead || !ready.current || busy || document.visibilityState !== "visible") return;
       busy = true;
       void watch.refresh(watched).finally(() => (busy = false));
     };
-    read();
+    if (ready.current) read();
+    else void afterFirstMessages().then(() => {
+      if (dead) return;
+      ready.current = true;
+      read();
+    });
     const timer = setInterval(read, HERDR_POLL_MS);
     document.addEventListener("visibilitychange", read);
     return () => {

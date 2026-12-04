@@ -77,10 +77,11 @@ let visibility: DocumentVisibilityState = "visible";
 let hiddenFlag = false;
 let onlineFlag = true;
 
-function Probe({ mid = "m1", sid = "s1", cacheScope }: { mid?: string; sid?: string; cacheScope?: string }) {
+function Probe({ mid = "m1", sid = "s1", cacheScope, onFirstItemsRead }: { mid?: string; sid?: string; cacheScope?: string; onFirstItemsRead?: () => void }) {
   tr = useTranscript(mid, sid, {
     assistant: true,
     cache: cacheScope ? { scope: cacheScope } : undefined,
+    onFirstItemsRead,
   });
   return null;
 }
@@ -117,6 +118,33 @@ afterEach(() => {
   resetStalePullsForTests();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it.each(["messages", "empty", "failure"])("signals the first items read once with %s", async (result) => {
+  const onFirstItemsRead = vi.fn();
+  act(() => root.render(<Probe onFirstItemsRead={onFirstItemsRead} />));
+  expect(onFirstItemsRead).not.toHaveBeenCalled();
+
+  await act(async () => {
+    if (result === "failure") calls[0].reject(new ApiError(409, "not loaded", { code: "not_loaded" }));
+    else calls[0].resolve({ items: result === "empty" ? [] : [item("one", 1)], has_more: false });
+  });
+  expect(onFirstItemsRead).toHaveBeenCalledOnce();
+
+  act(() => tr.reload());
+  await act(async () => calls[1].resolve({ items: [], has_more: false }));
+  expect(onFirstItemsRead).toHaveBeenCalledOnce();
+});
+
+it("waits for a current items read when the initial request is superseded", async () => {
+  const onFirstItemsRead = vi.fn();
+  act(() => root.render(<Probe onFirstItemsRead={onFirstItemsRead} />));
+  await act(async () => { void tr.reload(); });
+  expect(calls[0].signal?.aborted).toBe(true);
+  expect(onFirstItemsRead).not.toHaveBeenCalled();
+
+  await act(async () => calls[1].resolve({ items: [], has_more: false }));
+  expect(onFirstItemsRead).toHaveBeenCalledOnce();
 });
 
 describe("classifyItemsError", () => {

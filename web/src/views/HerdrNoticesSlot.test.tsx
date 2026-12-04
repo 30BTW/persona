@@ -12,6 +12,7 @@ vi.hoisted(() => {
 });
 import startup from "../i18n/startup-namespaces.json";
 import { startupMatcher } from "../i18n/startup-keys";
+import { openFirstScreenGate } from "../lib/first-screen-gate";
 import { refresh, reset } from "../lib/store";
 import { HerdrNotices } from "./Sidebar";
 
@@ -61,6 +62,7 @@ describe("the sidebar's herdr notice slot", () => {
   });
 
   it("asks the computer's herdr once its chunk is in and shows the row with its Start button", async () => {
+    openFirstScreenGate();
     await act(async () => root.render(<HerdrNotices />));
     await settle(() => host.querySelector('[data-testid="herdr-notice"]') !== null);
     const row = host.querySelector('[data-testid="herdr-notice"]')!;

@@ -257,7 +257,7 @@ function cachedPage(mid: string, sid: string, cache?: TranscriptCache): FeedCach
  *  ends it); otherwise it is an agent's message as Claude shows it, which the transcript replaces by its start. */
 const NO_TAIL_BRANCHES: BranchSummary[] = [];
 
-export function useTranscript(mid: string, sid: string, opts: { starting?: boolean; updatedAt?: string; rev?: number; cache?: TranscriptCache; assistant?: boolean; readOnly?: boolean } = {}): Transcript {
+export function useTranscript(mid: string, sid: string, opts: { starting?: boolean; updatedAt?: string; rev?: number; cache?: TranscriptCache; assistant?: boolean; readOnly?: boolean; onFirstItemsRead?: () => void } = {}): Transcript {
   const [initial] = useState(() => cachedPage(mid, sid, opts.cache));
   const [items, setItems] = useState<Item[]>(initial?.items ?? []);
   const [loading, setLoading] = useState(!initial);
@@ -375,6 +375,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
   useLayoutEffect(() => {
     let dead = false;
     let pageRequest = 0;
+    let onFirstItemsRead = opts.onFirstItemsRead;
     let subscribed = false;
     let pendingResubscribe = false;
     let refused: number | undefined;
@@ -1560,6 +1561,11 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         if (activePageCtl === pageCtl) activePageCtl = undefined;
         if (autoRetryCtl === pageCtl) autoRetryCtl = undefined;
         if (!dead && version === pageRequest) {
+          // Even a refused first page can release the sidebar while the transcript recovers.
+          if (onFirstItemsRead && !pageCtl.signal.aborted) {
+            onFirstItemsRead();
+            onFirstItemsRead = undefined;
+          }
           if (!refused) { setLoading(false); setFirstRead(true); }
           lastArrival = Date.now();
           ready = true;

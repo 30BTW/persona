@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setToken } from "../lib/api";
 import { feedCacheScope, writeFeedCache } from "../lib/feed-cache";
+import { openFirstScreenGate } from "../lib/first-screen-gate";
 import { chooseManager, resetManagerChoice } from "../lib/manager-choice";
 import { getState, reset } from "../lib/store";
 import { PersonaAssistant } from "./PersonaAssistant";
@@ -17,8 +18,9 @@ vi.hoisted(() => {
   });
 });
 vi.mock("./chat/ChatView", () => ({
-  ChatView: (p: { mid: string; sid: string; mainCache?: unknown; refreshError?: string; onRefresh?: () => void }) => <div data-chat={`${p.mid}/${p.sid}`} data-cache={Boolean(p.mainCache)}>{p.refreshError}<button onClick={p.onRefresh}>Reload</button></div>,
+  ChatView: (p: { mid: string; sid: string; mainCache?: unknown; onFirstItemsRead?: () => void; refreshError?: string; onRefresh?: () => void }) => <div data-chat={`${p.mid}/${p.sid}`} data-cache={Boolean(p.mainCache)} data-first-read={Boolean(p.onFirstItemsRead)}>{p.refreshError}<button onClick={p.onRefresh}>Reload</button></div>,
 }));
+vi.mock("../lib/first-screen-gate", { spy: true });
 vi.mock("./assistant/Readiness", () => ({
   useReadinessGate: () => ({ readiness: null }), ReadinessCard: () => null, ChatOnlyNote: () => null, FailureCard: () => null,
 }));
@@ -29,6 +31,7 @@ beforeEach(() => {
   localStorage.clear();
   resetManagerChoice();
   reset();
+  vi.mocked(openFirstScreenGate).mockClear();
   setToken("test-credential");
   writeFeedCache(feedCacheScope()!, { machineID: "hub", sessionID: "cached-main", items: [{ id: "one", seq: 1, role: "user", kind: "text", text: "Last visit" }], hasMore: true });
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
@@ -38,7 +41,10 @@ afterEach(() => { act(() => root.unmount()); host.remove(); reset(); resetManage
 
 it("renders the cached main conversation before any hub response", () => {
   render();
-  expect(host.querySelector('[data-chat="hub/cached-main"]')?.getAttribute("data-cache")).toBe("true");
+  const chat = host.querySelector('[data-chat="hub/cached-main"]');
+  expect(chat?.getAttribute("data-cache")).toBe("true");
+  expect(chat?.getAttribute("data-first-read")).toBe("true");
+  expect(openFirstScreenGate).not.toHaveBeenCalled();
   expect(getState().assistant).toBeNull();
 });
 
@@ -59,6 +65,13 @@ it("uses the hub's main reference even while the other startup reads are pending
   Object.assign(getState(), { assistant: { machine_id: "hub", main: "", conversations: [] } });
   render();
   expect(host.querySelector('[data-chat]')).toBeNull();
+  expect(openFirstScreenGate).toHaveBeenCalledOnce();
+});
+
+it("does not attach the first-screen signal when the main conversation is opened by its explicit link", () => {
+  Object.assign(getState(), { assistant: { machine_id: "hub", main: "main-chat", conversations: [] } });
+  render({ sid: "main-chat" });
+  expect(host.querySelector('[data-chat="hub/main-chat"]')?.getAttribute("data-first-read")).toBe("false");
 });
 
 it("loads an explicit conversation over HTTP before the socket reconnects", async () => {
