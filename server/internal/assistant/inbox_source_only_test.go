@@ -27,6 +27,7 @@ func assertKnowledgeContextSkipped(t *testing.T, freshProfile, queuedProfile str
 	t.Helper()
 	ctx := context.Background()
 	h, e := newInboxHubKB(t)
+	h.enableTwin()
 	if err := h.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}

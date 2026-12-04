@@ -68,6 +68,8 @@ const (
 	// round older than one it applied is dropped; while it could not read what it keeps it refuses the round
 	// (CodeInboxUnavailable) and the extension manager hands it again.
 	MethodInboxCollected = "inbox.collected"
+	// MethodInboxTwinChanged: a saved AI twin switch invalidates the configuration cache and wakes the assistant.
+	MethodInboxTwinChanged = "inbox.twin_changed"
 	// MethodInboxItem: {id} → {item, ok}: one item as it is stored (JSON), for an extension's inbox_item slot.
 	MethodInboxItem = "inbox.item"
 	// MethodInboxForget: {source} → {deleted}: the user deleted a source's data; its items go too.

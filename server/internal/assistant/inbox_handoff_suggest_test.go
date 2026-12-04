@@ -396,6 +396,7 @@ func TestInboxProcessingConversationCannotDelegateDirectly(t *testing.T) {
 
 func TestInboxProcessingPromptListsEligibleHandoffTargets(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	h.f.hello.Locale = "en"
 	h.f.hello.Owner = "Example owner"
 	setSettings(t, h.Service, func(v *Settings) {

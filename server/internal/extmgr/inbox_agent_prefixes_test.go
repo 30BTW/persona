@@ -126,7 +126,7 @@ func TestInboxAgentPrefixesReportAndConfigViewLifecycle(t *testing.T) {
 	if r := h.report(); !r.InboxAgentPrefixesDeclared || r.InboxAgentPrefixesUnreadable || len(r.InboxAgentPrefixes) != 0 {
 		t.Fatalf("disabled agent report = %+v, want declared=true empty readable", r)
 	}
-	if cfg := h.inboxConfigView(context.Background()); cfg.AgentPrefixesUnreadable || len(cfg.AgentPrefixes) != 0 {
+	if cfg, err := h.inboxConfigView(context.Background()); err != nil || cfg.AgentPrefixesUnreadable || len(cfg.AgentPrefixes) != 0 {
 		t.Fatalf("disabled agent config view = %+v, want empty readable", cfg)
 	}
 
@@ -144,7 +144,7 @@ func TestInboxAgentPrefixesReportAndConfigViewLifecycle(t *testing.T) {
 	if r := h.report(); !r.InboxAgentPrefixesDeclared || r.InboxAgentPrefixesUnreadable || !slices.Equal(r.InboxAgentPrefixes, want) {
 		t.Fatalf("active report = declared:%v unreadable:%v prefixes:%v, want %v", r.InboxAgentPrefixesDeclared, r.InboxAgentPrefixesUnreadable, r.InboxAgentPrefixes, want)
 	}
-	if cfg := h.inboxConfigView(ctx); cfg.AgentPrefixesUnreadable || !slices.Equal(cfg.AgentPrefixes, want) {
+	if cfg, err := h.inboxConfigView(ctx); err != nil || cfg.AgentPrefixesUnreadable || !slices.Equal(cfg.AgentPrefixes, want) {
 		t.Fatalf("active config view = unreadable:%v prefixes:%v, want %v", cfg.AgentPrefixesUnreadable, cfg.AgentPrefixes, want)
 	}
 	if n, r := lastReport(); n == 0 || !slices.Equal(r.InboxAgentPrefixes, want) {
@@ -185,7 +185,7 @@ func TestInboxAgentPrefixesFailClosedOnLoadFailureAndCorruptConfig(t *testing.T)
 		if r := h.report(); !r.InboxAgentPrefixesDeclared || !r.InboxAgentPrefixesUnreadable {
 			t.Fatalf("report under load error = declared:%v unreadable:%v, want true/true", r.InboxAgentPrefixesDeclared, r.InboxAgentPrefixesUnreadable)
 		}
-		if cfg := h.inboxConfigView(context.Background()); !cfg.AgentPrefixesUnreadable {
+		if cfg, err := h.inboxConfigView(context.Background()); err != nil || !cfg.AgentPrefixesUnreadable {
 			t.Fatalf("config view under load error = %+v, want AgentPrefixesUnreadable=true", cfg)
 		}
 	})
@@ -206,7 +206,7 @@ func TestInboxAgentPrefixesFailClosedOnLoadFailureAndCorruptConfig(t *testing.T)
 		if r := h.report(); !r.InboxAgentPrefixesDeclared || !r.InboxAgentPrefixesUnreadable {
 			t.Fatalf("report under corrupt config = declared:%v unreadable:%v, want true/true", r.InboxAgentPrefixesDeclared, r.InboxAgentPrefixesUnreadable)
 		}
-		if cfg := h.inboxConfigView(context.Background()); !cfg.AgentPrefixesUnreadable {
+		if cfg, err := h.inboxConfigView(context.Background()); err != nil || !cfg.AgentPrefixesUnreadable {
 			t.Fatalf("config view under corrupt config = %+v, want AgentPrefixesUnreadable=true", cfg)
 		}
 	})

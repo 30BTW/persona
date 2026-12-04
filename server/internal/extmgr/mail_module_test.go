@@ -80,7 +80,7 @@ func TestManagerWithoutMail(t *testing.T) {
 	if h.connectors.Get("mail") != nil {
 		t.Error("the mail connector is registered without mail")
 	}
-	for _, s := range h.selfSettings() {
+	for _, s := range h.selfSettings(context.Background()) {
 		if strings.HasPrefix(s.key, "mail.") {
 			t.Errorf("persona_settings lists %s without mail", s.key)
 		}

@@ -36,6 +36,7 @@ let lark: ModelPurpose;
 let inbox: ModelPurpose;
 let triage: ModelPurpose;
 let extraPurposes: ModelPurpose[] = [];
+let twinEnabled: boolean;
 let writes: { path: string; body: Record<string, unknown> }[] = [];
 let host: HTMLDivElement;
 let root: Root;
@@ -80,6 +81,7 @@ function makeTriage(): ModelPurpose {
 
 async function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const path = String(input).split("?")[0];
+  if (path === "/api/v1/settings/inbox-twin") return json({ enabled: twinEnabled, writable: true });
   if (path === "/api/v1/model-profiles") return json({ error: "not found" }, 404);
   if (path === "/api/v1/execution/catalog") return json({ runtimes: [], channels: [], machines: [] });
   if (path === "/api/v1/model-config") return json({ purposes: [agents, lark, inbox, triage, ...extraPurposes], providers: PROVIDERS });
@@ -184,12 +186,31 @@ beforeEach(async () => {
   inbox = makeInbox();
   triage = makeTriage();
   extraPurposes = [];
+  twinEnabled = true;
   writes = [];
   vi.mocked(toast).mockClear();
   vi.stubGlobal("fetch", vi.fn(hub));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+});
+
+it.each([false, true])("shows the switch link in the AI twin model and permission editors when enabled=%s", async (enabled) => {
+  twinEnabled = enabled;
+  await render("inbox.agent");
+  await act(async () => vi.dynamicImportSettled());
+  await flush();
+  const link = () => dialog().querySelector<HTMLAnchorElement>('a[href$="#inbox-twin"]');
+  const check = () => {
+    if (enabled) expect(link()).toBeNull();
+    else expect(link()?.getAttribute("href")).toContain("?tab=persona&manager=assistant#inbox-twin");
+  };
+  check();
+  expect(providerSelect().disabled).toBe(false);
+  await act(async () => button("Cancel", dialog()).click());
+  await openSafety("inbox.agent");
+  check();
+  expect(permSelect()?.disabled).toBe(false);
 });
 
 afterEach(async () => {

@@ -221,6 +221,7 @@ func TestInboxReplyPolicyOnDemandDraftInheritsHandoffUncertaintyLegacySchema(t *
 
 func TestInboxReplyPolicyQueueRechecksLaterJobAuthorizationLegacySchema(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
 	now := time.Now()
 	first := actionItem("lark:queue:first", now)
@@ -433,6 +434,7 @@ func TestInboxReplyPolicyOnDemandDraftInheritsHandoffUncertainty(t *testing.T) {
 
 func TestInboxReplyPolicyQueueRechecksLaterJobAuthorization(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 	now := time.Now()
 	first := actionItem("lark:queue:first", now)

@@ -17,6 +17,7 @@ func TestGoldenSharedKBAtInboxStart(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, e := newInboxHubKB(t)
+			h.enableTwin()
 			if err := h.inboxReady(t.Context()); err != nil {
 				t.Fatal(err)
 			}

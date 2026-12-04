@@ -35,6 +35,8 @@ var Routes = []string{
 	"/api/v1/bots/",
 	"/api/v1/channels/{id}/bind",
 	"/api/v1/mail/",
+	"GET /api/v1/settings/inbox-twin",
+	"PUT /api/v1/settings/inbox-twin",
 	"/api/v1/imessage",
 	"/api/v1/imessage/",
 	"/api/v1/agents",

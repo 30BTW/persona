@@ -10,6 +10,7 @@ import (
 // Typed descriptors for the Inbox bus methods answered by the assistant's kernel.
 var (
 	InboxCollectedMethod     = buswire.Method[InboxRound, InboxAck]{Name: MethodInboxCollected}
+	InboxTwinChangedMethod   = buswire.Method[InboxTwinChanged, InboxAck]{Name: MethodInboxTwinChanged}
 	InboxItemMethod          = buswire.Method[InboxItemParams, InboxItemResult]{Name: MethodInboxItem}
 	InboxForgetMethod        = buswire.Method[InboxForgetParams, InboxForgetResult]{Name: MethodInboxForget}
 	InboxRepoMutesMethod     = buswire.Method[InboxRepoMutes, InboxRepoMutesResult]{Name: MethodInboxRepoMutes}
@@ -21,7 +22,7 @@ var (
 
 // The Inbox's bus methods are its kernel module's (module_methods.go), in the order its own switch had them.
 func init() {
-	addModuleMethods(MethodInboxCollected, MethodInboxItem, MethodInboxForget, MethodInboxRepoMutes, MethodInboxMutes,
+	addModuleMethods(MethodInboxCollected, MethodInboxTwinChanged, MethodInboxItem, MethodInboxForget, MethodInboxRepoMutes, MethodInboxMutes,
 		MethodInboxPost, MethodInboxTriagePreview, MethodInboxUnmute)
 }
 
@@ -32,8 +33,13 @@ func init() {
 // InboxMuteID is a mute's id as the bus carries it (InboxUnmuteParams; InboxMute.ID lists the same).
 type InboxMuteID string
 
-// InboxAck is the answer {} of MethodInboxCollected and MethodInboxUnmute.
+// InboxAck is an empty answer to an Inbox method.
 type InboxAck struct{}
+
+// InboxTwinChanged carries the committed switch value from the extension manager in this process.
+type InboxTwinChanged struct {
+	Enabled bool `json:"enabled"`
+}
 
 // InboxItemParams are MethodInboxItem's params: the item's id.
 type InboxItemParams struct {

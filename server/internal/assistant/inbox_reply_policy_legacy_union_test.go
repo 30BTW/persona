@@ -88,6 +88,7 @@ func TestInboxReplyPolicyRoutes(t *testing.T) {
 
 func TestInboxReplyPolicyOverridesTwinFirst(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 	it := actionItem("lark:queued:twin-first", time.Now())
 	it.Source = "lark"
@@ -109,6 +110,7 @@ func TestInboxReplyPolicyOverridesTwinFirst(t *testing.T) {
 func TestInboxReplyPolicyFreshAdmissionAndHandback(t *testing.T) {
 	t.Run("queue admission observes a newly enabled policy", func(t *testing.T) {
 		h := agentHub(t)
+		h.enableTwin()
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 		h.inbox.cfgMu.Lock()
 		h.inbox.cfg = assistantwire.InboxConfig{}
@@ -605,6 +607,7 @@ func TestInboxReplyPolicyClassificationFailClosed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := agentHub(t)
+			h.enableTwin()
 			cfg := replyPolicyTestConfig()
 			cfg.RequireIndependentReview = tc.requireReview
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
@@ -677,6 +680,7 @@ func TestInboxReplyPolicyReviewRequirementChangeReclassifies(t *testing.T) {
 
 func TestInboxReplyPolicyIndependentReviewDisagreementFailsClosed(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		category := "ordinary_coordination"

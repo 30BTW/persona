@@ -209,6 +209,7 @@ func TestInboxMigrationStartsWithOwnerLanguage(t *testing.T) {
 	for _, locale := range []string{"en", "ja"} {
 		t.Run(locale, func(t *testing.T) {
 			h := agentHub(t)
+			h.enableTwin()
 			h.f.hello.Locale = locale
 			it := actionItem("x", time.Now())
 			it.Agent = &InboxAgent{State: AgentQueued, Task: "Original task #42"}

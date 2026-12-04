@@ -38,6 +38,7 @@ func (m inboxModule) Register(k seam.Kernel) {
 	s.routesThrough(k, s.inboxRoutes) // its route functions as they are (inbox_api.go)
 	// The extension manager's calls about the Inbox (assistantwire.MethodInbox*).
 	k.Bus(seam.NewTypedBusMethod(assistantwire.InboxCollectedMethod, s.inboxCollectedCall))
+	k.Bus(seam.NewTypedBusMethod(assistantwire.InboxTwinChangedMethod, s.inboxTwinChangedCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.InboxItemMethod, s.inboxItemCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.InboxForgetMethod, s.inboxForgetCall))
 	k.Bus(seam.NewTypedBusMethod(assistantwire.InboxRepoMutesMethod, s.inboxRepoMutesCall))

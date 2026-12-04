@@ -281,7 +281,7 @@ func (h *Manager) executeDurableSetting(ctx context.Context, d approval.Durable,
 		return "", fmt.Errorf("%w: invalid durable setting metadata", approval.ErrNotApplied)
 	}
 	var current *selfSetting
-	for _, candidate := range h.selfSettings() {
+	for _, candidate := range h.selfSettings(ctx) {
 		if candidate.key == a.Key {
 			candidate := candidate
 			current = &candidate

@@ -41,6 +41,7 @@ import { PageBoundary } from "../PageBoundary";
 
 const StandingAuthorizations = lazyPage(() => import("./StandingAuthorizations").then((m) => m.StandingAuthorizations));
 const OutboundMessages = lazyPage(() => import("./OutboundMessages").then((m) => m.OutboundMessages));
+const InboxTwinSettings = lazyPage(() => import("./InboxTwinSettings").then((m) => m.InboxTwinSettings));
 const Repositories = lazyPage(() => import("./Repositories").then((m) => m.Repositories));
 const WorkspaceNaming = lazyPage(() => import("../../ui/WorkspaceNaming").then((m) => m.WorkspaceNamingSettingsGroup));
 
@@ -926,6 +927,14 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
           </Row>
         </Group>
       )}
+      </SettingsChapter>
+
+      <SettingsChapter id="inbox-twin" title={t("settings-inbox-twin.chapter")}>
+        <PageBoundary page="inbox-twin">
+          <Suspense fallback={<Loading />}>
+            <InboxTwinSettings manager={manager} />
+          </Suspense>
+        </PageBoundary>
       </SettingsChapter>
 
       <SettingsChapter id="tasks-agents" title={t("settings-toc.assistant_tasks_agents")}>

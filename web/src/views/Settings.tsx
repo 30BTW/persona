@@ -249,7 +249,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const linkedManager =
     at.section === "repositories"
     || at.section === "knowledge-items"
-    || (tab === "persona" && rawHashAnchor === "default-permissions")
+    || (tab === "persona" && (rawHashAnchor === "default-permissions" || rawHashAnchor === "inbox-twin"))
     || isAssistantModuleTab(tab)
       ? new URLSearchParams(canonical.search).get("manager") ?? undefined : undefined;
   const taskWorkspaceOn = moduleOn("task-workspace");

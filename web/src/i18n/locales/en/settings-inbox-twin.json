@@ -1,0 +1,13 @@
+{
+  "chapter": "Inbox handling",
+  "title": "AI twin",
+  "description": "Controls drafting in this assistant’s Inbox. Changes take effect immediately. Turning it off returns unfinished draft work to Needs you for you to handle.",
+  "search": "Inbox handling, draft replies, AI twin switch",
+  "read_only": "This hub can only show the current setting.",
+  "legacy": "Update your hub to see and change this setting.",
+  "load_failed": "Couldn’t load the AI twin setting.",
+  "save_failed": "Couldn’t save the AI twin setting. Try again.",
+  "off": "The AI twin is off.",
+  "enable": "Go to Settings to turn it on",
+  "open_settings": "Open AI twin settings"
+}

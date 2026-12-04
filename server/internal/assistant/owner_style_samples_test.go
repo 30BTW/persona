@@ -522,6 +522,7 @@ func TestDraftReplyInjectsAndOmitsOwnerStyleSamples(t *testing.T) {
 func TestInboxAgentInjectsAndOmitsOwnerStyleSamples(t *testing.T) {
 	ctx := context.Background()
 	h, e, ledger := newOwnerStyleHub(t)
+	h.enableTwin()
 	if err := h.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1128,6 +1129,7 @@ func TestOwnerStyleColdStartFallbackThresholds(t *testing.T) {
 func TestOwnerStyleColdStartEndToEndDraftReplyAndInboxAgent(t *testing.T) {
 	ctx := context.Background()
 	h, e, _ := newOwnerStyleHub(t)
+	h.enableTwin()
 	if err := h.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -186,6 +186,7 @@ func TestInboxReplyPolicyPublicationCommitCannotReturnReplacedDraftLegacySchema(
 
 func TestInboxReplyPolicyUnexpectedClassifierKeyFailsClosedLegacySchema(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	cfg := legacyReplyPolicyTestConfig()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
 	it := actionItem("lark:review10-unexpected-classifier-key", time.Now())
@@ -275,6 +276,7 @@ func TestInboxReplyPolicyFollowMergedOlderMemberPreservesSurvivorDisplay(t *test
 func review10BlockingKBStartLegacy(t *testing.T, mutate func(*inboxHub, *InboxItem)) {
 	t.Helper()
 	h, _ := newInboxHubKB(t)
+	h.enableTwin()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
 	it := actionItem("lark:review10-kb-authorization", time.Now())
 	it.Source = "lark"
@@ -668,6 +670,7 @@ func TestInboxReplyPolicyFollowMergedLaterRoundIncludesOlderMemberEvidence(t *te
 func review10BlockingKBStart(t *testing.T, mutate func(*inboxHub, *InboxItem)) {
 	t.Helper()
 	h, _ := newInboxHubKB(t)
+	h.enableTwin()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 	it := actionItem("lark:review10-kb-authorization", time.Now())
 	it.Source = "lark"

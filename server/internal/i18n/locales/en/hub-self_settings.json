@@ -1,6 +1,12 @@
 {
   "title_inbox_rules": "Inbox sorting rules",
   "title_agent_rules": "Inbox task-linking rules",
+  "title_inbox_twin": "AI twin",
+  "inbox_twin_read_only": "The AI twin setting is read-only on this hub.",
+  "inbox_twin_value": "Choose whether the AI twin is on or off.",
+  "inbox_twin_full_access": "The AI twin setting requires full access.",
+  "inbox_twin_unavailable": "The AI twin setting is temporarily unavailable. Try again shortly.",
+  "inbox_twin_saved": "AI twin setting saved. It takes effect immediately.",
   "title_mail": "Mail",
   "title_lark": "Lark",
   "none": "(none)",

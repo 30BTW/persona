@@ -105,6 +105,7 @@ func TestInboxAgentTreatsLegacyWorkAsPersonal(t *testing.T) {
 		for _, explicit := range []bool{false, true} {
 			t.Run("trust="+trust+"/explicit="+map[bool]string{true: "true", false: "false"}[explicit], func(t *testing.T) {
 				h := agentHub(t)
+				h.enableTwin()
 				machine := "server"
 				cfg := InboxAgentConfig{Enabled: true}
 				if explicit {

@@ -214,6 +214,22 @@ func (s *Service) handInbox(ctx context.Context) {
 	}()
 }
 
+// inboxTwinChangedCall applies a committed switch without waiting for a source collection or a full handling pass.
+func (s *Service) inboxTwinChangedCall(ctx context.Context, change assistantwire.InboxTwinChanged) (assistantwire.InboxAck, error) {
+	b := &s.inbox
+	b.cfgMu.Lock()
+	b.cfg.Agent.Enabled, b.cfgAt = change.Enabled, time.Time{}
+	b.cfgMu.Unlock()
+	if err := s.inboxReady(ctx); err != nil {
+		return assistantwire.InboxAck{}, err
+	}
+	if !change.Enabled {
+		s.releaseInboxAgents(ctx)
+	}
+	s.handInbox(ctx)
+	return assistantwire.InboxAck{}, nil
+}
+
 // handPass is one pass of handInbox, with b.handing held.
 func (s *Service) handPass(ctx context.Context) {
 	fullCfg, err := s.inboxConfigFresh(ctx)
@@ -361,6 +377,9 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 	if err != nil {
 		// Queue admission is an authorization boundary too: an unknown current policy leaves work queued for the next pass.
 		s.logf("inbox: fresh settings before queue admission: %v", err)
+		return
+	}
+	if !fullCfg.Agent.Enabled {
 		return
 	}
 	replyPolicy := fullCfg.ReplyPolicy
@@ -678,7 +697,7 @@ func (s *Service) startInboxAgentAuthorized(ctx context.Context, cfg InboxAgentC
 	// Device/KB preparation may block. Reauthorize the live row after it and before Start creates an outward session:
 	// content, processing turn and policy revision must still be exactly those used to build the prompt.
 	freshCfg, configErr := s.inboxConfigFresh(ctx)
-	if configErr != nil {
+	if configErr != nil || !freshCfg.Agent.Enabled {
 		return "", "", errInboxStartAuthorization
 	}
 	policy := compileReplyPolicy(freshCfg.ReplyPolicy)

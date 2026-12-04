@@ -74,6 +74,7 @@ func TestAssistantStartAuthorizesRuntimeDiscovery(t *testing.T) {
 			var err error
 			if origin == OriginInbox {
 				f.inbox = newFakeInbox()
+				f.inbox.cfg.Agent.Enabled = true
 				it := &InboxItem{ID: "event", Title: "Message", Agent: &InboxAgent{State: AgentRunning, ProcessingTurn: "runtime-discovery"}}
 				s.inbox.items = map[string]*InboxItem{it.ID: it}
 				session.MachineID, session.SessionID, err = s.startInboxAgent(context.Background(),

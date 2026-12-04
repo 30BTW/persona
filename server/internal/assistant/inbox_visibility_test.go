@@ -166,6 +166,7 @@ func TestInboxVisibilityQuarantineReleasesQueuedAndHandling(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h := agentHub(t)
+			h.enableTwin()
 			it := actionItem("lark:synthetic-private:1", time.Now())
 			it.Source = "lark"
 			it.Lark.FeedID = "synthetic-private"
@@ -197,6 +198,7 @@ func TestInboxVisibilityQuarantineReleasesQueuedAndHandling(t *testing.T) {
 
 func TestInboxVisibilityQueuePassQuarantinesWithoutHandPass(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
 	h.inbox.cfgMu.Lock()
 	h.inbox.cfg = assistantwire.InboxConfig{}
@@ -864,6 +866,7 @@ func TestInboxVisibilityRechecksEachQueuedAgentStart(t *testing.T) {
 	for _, excludeSecond := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unchanged policy allows both", true: "changed policy vetoes the later job"}[excludeSecond], func(t *testing.T) {
 			h := agentHub(t)
+			h.enableTwin()
 			now := time.Now()
 			first := actionItem("lark:synthetic-group:first", now)
 			first.Source = "lark"

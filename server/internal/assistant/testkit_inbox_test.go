@@ -925,6 +925,11 @@ func (h *inboxHub) setConfig(fn func(*assistantwire.InboxConfig)) {
 	h.inbox.cfgMu.Unlock()
 }
 
+// enableTwin gives direct queue and start tests the live setting they would have in an enabled handling pass.
+func (h *inboxHub) enableTwin() {
+	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
+}
+
 // The hub's rounds, by the names its tests used.
 const (
 	roundChats = assistantwire.RoundChats

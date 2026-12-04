@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, credentialOwner, errorText, invalidateInFlightGets, subscribeCredentialOwner } from "../../lib/api";
-import { MANAGER_HEADER, onDefaultManager, onManagerChoice } from "../../lib/manager-choice";
+import { MANAGER_HEADER, onDefaultManager, onManagerChoice, useShownManager } from "../../lib/manager-choice";
 import { modelPurpose, providerAgent, type ModelConfigurationBody, type ModelProvider, type ModelPurpose } from "../../lib/model-config";
 import { modelConfiguration, permissionModesForLauncher, permissionModesForProvider, saveModelPurpose, supportsField } from "../../lib/model-config-execution";
 import { BYPASS_MODE, BYPASS_WARNING, listedModeOption, modeTitle, PERMISSION_MODES } from "../../lib/session-actions";
 import { Button, Dialog, Loading, toast } from "../../ui/atoms";
+import { onDemand } from "../../lib/on-demand";
 import { Group, Row } from "./SettingsParts";
 
 let managerGeneration = 0;
+const twinNotice = onDemand(() => import("../inbox/InboxTwinNotice"));
 onManagerChoice(() => { managerGeneration++; });
 onDefaultManager(() => { managerGeneration++; });
 const profileContext = () => JSON.stringify([credentialOwner(), managerGeneration]);
@@ -222,6 +224,8 @@ function SafetyPurposeEditor({ manager, purpose: p, purposes, providers, default
   isCurrent: () => boolean;
   onClose: () => void;
 }) {
+  const shown = useShownManager();
+  const Notice = twinNotice.useModule(p.id === "inbox.agent")?.InboxTwinNotice;
   const [draft, setDraft] = useState(() => {
     const saved = p.override?.permission_mode ?? "";
     return p.id === "inbox.agent" && saved === "plan" ? "" : saved;
@@ -287,6 +291,7 @@ function SafetyPurposeEditor({ manager, purpose: p, purposes, providers, default
       <span className="flex-1" />
       <Button tone="primary" busy={busy} disabled={!canSave} onClick={() => void save()}>{t("common.save")}</Button>
     </>}>
+      {p.id === "inbox.agent" && Notice && <Notice manager={manager ?? shown} onNavigate={onClose} className="mb-3" />}
       <label className="block">
         <span className="mb-1 block text-label font-medium text-ink-2">{t("settings-modelconfiguration.permission_mode")}</span>
         <select

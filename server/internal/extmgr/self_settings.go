@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,7 +28,7 @@ import (
 // the phone is the hub's (waitInteraction). The registry is the hub's, moved as it was.
 
 // selfSettings are the manager's settings (mail only with mail set up).
-func (h *Manager) selfSettings() []selfSetting {
+func (h *Manager) selfSettings(ctx context.Context) []selfSetting {
 	l := h.userLang()
 	rulesTitle, agentRulesTitle := ss(l, "title_inbox_rules"), ss(l, "title_agent_rules")
 	out := append(h.sourceRulesSettings(),
@@ -41,10 +42,10 @@ func (h *Manager) selfSettings() []selfSetting {
 			}},
 		selfSetting{key: "inbox.agent_rules", title: agentRulesTitle,
 			about: "the user's guidance for linking a needs-you inbox item to one of their running tasks; which items the AI twin takes on " +
-				"is set by inbox policies (POST /api/v1/inbox/policies), not here; " + h.twinState(),
+				"is set by inbox policies (POST /api/v1/inbox/policies), not here; " + h.twinState(ctx),
 			value: `a string ("" clears it)`,
 			get: func(ctx context.Context) (string, error) {
-				return h.withTwinOff(orNone(h.inboxAgentRules(ctx))), nil
+				return h.withTwinOff(ctx, orNone(h.inboxAgentRules(ctx))), nil
 			},
 			set: func(ctx context.Context, v json.RawMessage) (*selfChange, error) {
 				c, err := h.textSetting(ctx, v, agentRulesTitle, h.inboxAgentRules, "inbox.agent_rules")
@@ -57,10 +58,18 @@ func (h *Manager) selfSettings() []selfSetting {
 					if err != nil {
 						return out, err
 					}
-					return h.withTwinOff(out), nil
+					return h.withTwinOff(ctx, out), nil
 				}
 				return c, nil
-			}})
+			}},
+		selfSetting{key: inboxTwinKey, title: ss(l, "title_inbox_twin"),
+			about: "whether the AI twin works on inbox items on this assistant; changes take effect immediately and turning it off returns unfinished work to the user",
+			value: "a boolean (true turns it on, false turns it off)",
+			get: func(ctx context.Context) (string, error) {
+				state, err := h.inboxTwin(ctx)
+				return strconv.FormatBool(state.Enabled), err
+			},
+			set: h.setInboxTwinSetting})
 	if h.mail != nil {
 		out = append(out, selfSetting{key: "mail.accounts", title: ss(l, "title_mail"),
 			about: "the user's mail accounts: Persona reads them in the inbox and mail_* use them. add connects (IMAP and SMTP) before saving; " +
@@ -75,9 +84,9 @@ func (h *Manager) selfSettings() []selfSetting {
 }
 
 // settingsList is extwire.HubSettingsList's answer.
-func (h *Manager) settingsList() []extwire.Setting {
+func (h *Manager) settingsList(ctx context.Context) []extwire.Setting {
 	out := []extwire.Setting{}
-	for _, s := range h.selfSettings() {
+	for _, s := range h.selfSettings(ctx) {
 		out = append(out, extwire.Setting{Key: s.key, Title: s.title, About: s.about, Value: s.value, Actions: s.actions()})
 	}
 	return out
@@ -284,28 +293,43 @@ func (h *Manager) settingText(ctx context.Context, key, fallback string) string 
 }
 
 func (h *Manager) inboxRules(ctx context.Context) string {
-	return h.settingText(ctx, "inbox.rules", h.cfg.Inbox.Rules)
+	var fallback string
+	if h.cfg != nil {
+		fallback = h.cfg.Inbox.Rules
+	}
+	return h.settingText(ctx, "inbox.rules", fallback)
 }
 func (h *Manager) inboxAgentRules(ctx context.Context) string {
-	return h.settingText(ctx, "inbox.agent_rules", h.cfg.Inbox.Agent.Rules)
+	var fallback string
+	if h.cfg != nil {
+		fallback = h.cfg.Inbox.Agent.Rules
+	}
+	return h.settingText(ctx, "inbox.agent_rules", fallback)
 }
+
+const twinOnState = "the AI twin is on"
 
 // twinState tells the assistant, next to inbox.agent_rules, whether the AI twin runs at all: with it off, a rule
 // written there drafts nothing, yet the assistant told the user drafts would come (#5865).
-func (h *Manager) twinState() string {
-	if h.cfg.Inbox.Agent.Enabled {
-		return "the AI twin is on"
+func (h *Manager) twinState(ctx context.Context) string {
+	state, err := h.inboxTwin(ctx)
+	if err != nil {
+		return "the AI twin's setting is temporarily unavailable"
+	}
+	if state.Enabled {
+		return twinOnState
 	}
 	return "the AI twin is off on this hub (inbox.agent.enabled is false): it drafts nothing for any item, whatever this setting " +
 		"or the inbox policies say, until the user turns it on"
 }
 
 // withTwinOff adds to what reading or changing inbox.agent_rules returns that the AI twin is off, when it is.
-func (h *Manager) withTwinOff(s string) string {
-	if h.cfg.Inbox.Agent.Enabled {
+func (h *Manager) withTwinOff(ctx context.Context, s string) string {
+	state := h.twinState(ctx)
+	if state == twinOnState {
 		return s
 	}
-	return s + "\nNote: " + h.twinState() + "."
+	return s + "\nNote: " + state + "."
 }
 
 // textSetting changes a text setting kept in the manager's settings under key ("" deletes the override).
@@ -476,7 +500,7 @@ func (h *Manager) personaSettings(ctx context.Context, machineID, sessionID stri
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("invalid arguments: %w", err)
 	}
-	all := h.selfSettings()
+	all := h.selfSettings(ctx)
 	var s *selfSetting
 	for i := range all {
 		if all[i].key == a.Key {
@@ -534,7 +558,7 @@ func (h *Manager) personaSettings(ctx context.Context, machineID, sessionID stri
 			// Rebuild the operation from the registry and current state. Only the
 			// exact visible proposal on the card may execute.
 			var current *selfSetting
-			for _, candidate := range h.selfSettings() {
+			for _, candidate := range h.selfSettings(ctx) {
 				if candidate.key == a.Key {
 					candidate := candidate
 					current = &candidate

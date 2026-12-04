@@ -375,6 +375,7 @@ func TestInboxReplyPolicyOmittedSourcesCoverAllStagesLegacySchema(t *testing.T) 
 	}
 	t.Run("queue", func(t *testing.T) {
 		h := agentHub(t)
+		h.enableTwin()
 		cfg := policy()
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
 		it := actionItem("lark:omitted-sources-queue", time.Now())
@@ -750,6 +751,7 @@ func TestInboxReplyPolicyOmittedSourcesCoverAllStages(t *testing.T) {
 	}
 	t.Run("queue", func(t *testing.T) {
 		h := agentHub(t)
+		h.enableTwin()
 		cfg := policy()
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
 		it := actionItem("lark:omitted-sources-queue", time.Now())

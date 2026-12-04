@@ -53,6 +53,7 @@ func TestInboxPolicyNeverReleasesQueue(t *testing.T) {
 		} {
 			t.Run(string(lang)+"/"+tc.tag, func(t *testing.T) {
 				h := agentHub(t)
+				h.enableTwin()
 				h.f.hello.Locale = string(lang)
 				it := queuePolicyItem(t, h, "queued")
 				it.Tier = tc.tier
@@ -103,6 +104,7 @@ func TestInboxPolicyNeverBeforeQueueAdmission(t *testing.T) {
 	for _, scenario := range []string{"backoff", "full", "adoption", "legacy"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := agentHub(t)
+			h.enableTwin()
 			it := queuePolicyItem(t, h, "queued")
 			now := time.Now().UTC()
 			it.Agent.Back = HandlingWaiting
@@ -130,6 +132,7 @@ func TestInboxPolicyNeverBeforeQueueAdmission(t *testing.T) {
 
 func TestInboxPolicyNeverKeepsStartedAndSettledItems(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	before := map[string]string{}
 	for _, tc := range []struct{ id, agent, handling, session string }{
 		{"running", AgentRunning, HandlingLooking, "running-session"},
@@ -185,6 +188,7 @@ func TestInboxPolicyNeverUsesEffectivePolicy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := agentHub(t)
+			h.enableTwin()
 			it := queuePolicyItem(t, h, "queued")
 			it.Connector.Tags = []connector.Tag{{Key: connector.TagRepo, Value: "repo"}, {Key: connector.TagChat, Value: "chat"},
 				{Key: connector.TagSender, Value: "sender"}}
@@ -203,6 +207,7 @@ func TestInboxPolicyNeverUsesEffectivePolicy(t *testing.T) {
 // A failed item write leaves the stored queue recoverable, but cannot admit the item in this or the next pass.
 func TestInboxPolicyNeverReleaseRollback(t *testing.T) {
 	h, st := newBulkFailHub(t)
+	h.enableTwin()
 	it := queuePolicyItem(t, h, "queued")
 	setPolicyFor(t, h, InboxPolicy{Source: "example", Tag: connector.TagChat, Value: "chat", Twin: TwinNever})
 	before := stateOf(h, it)
@@ -224,6 +229,7 @@ func TestInboxPolicyNeverReleaseRollback(t *testing.T) {
 // A queue persisted before a new rule is reconciled on restart without relying on the policy-saving request.
 func TestInboxPolicyNeverQueueReload(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	it := queuePolicyItem(t, h, "queued")
 	ctx := context.Background()
 	h.saveInbox(ctx, []*InboxItem{it})

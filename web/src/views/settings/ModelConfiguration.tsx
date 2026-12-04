@@ -20,6 +20,7 @@ import { ALL_EFFORTS } from "../../lib/launcher-models";
 import { useStore } from "../../lib/store";
 import { formatTokens } from "../../lib/tokens";
 import { FAILURE_TONE_CLASS, failureRateText, failureTone, hidesUnverified, liveHealth, suggestsLowerEffort } from "../../lib/model-purpose-health";
+import { onDemand } from "../../lib/on-demand";
 import { formatNumber, t } from "../../i18n";
 import { Button, Dialog, IconButton, Loading, toast } from "../../ui/atoms";
 import { Segmented } from "../assistant/parts";
@@ -63,6 +64,8 @@ function jumpActionLabel(target?: string): string {
   const names: Record<string, string> = { codex: "Codex", claude: "Claude Code", agy: "Antigravity", omp: "omp" };
   return t("settings-modelconfiguration.jump_agent", { agent: names[parsed.tab] ?? parsed.tab });
 }
+
+const twinNotice = onDemand(() => import("../inbox/InboxTwinNotice"));
 
 export function ModelConfiguration({ open, onOpen, onProviders, onJump }: { open: string | null; onOpen: (id: string | null) => void; onProviders: () => void; onJump?: (target: string) => void }) {
   return <ConfigurationManager>{(manager) => <ModelConfigurationForManager manager={manager} open={open} onOpen={onOpen} onProviders={onProviders} onJump={onJump} />}</ConfigurationManager>;
@@ -482,6 +485,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
   }, [id]);
 
   const p = data?.purpose;
+  const Notice = twinNotice.useModule(p?.id === "inbox.agent")?.InboxTwinNotice;
   const candidates = p ? providersFor(p, data.providers) : [];
   const directCandidates = p && candidateEdits ? candidateProviders(p, data.providers) : [];
   const candidateChange = p?.candidates && candidateEdits && candidateUpdate(p.candidates, candidateEdits);
@@ -704,6 +708,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
       {p && <div className="flex flex-col gap-4">
         {followsAgents && <p className="text-[12px] text-ink-3">{agentsOverrideStatus(p.override)}</p>}
         {category && <p className="text-label text-ink-3">{categoryStatus(p.override, category)}</p>}
+        {p.id === "inbox.agent" && Notice && <Notice manager={manager} />}
         {p.candidates && candidateEdits && <ExtensionCandidates setting={p.candidates} draft={candidateEdits} providers={directCandidates}
           busy={busy} problem={candidateError} onChange={setCandidateEdits} />}
         <Group title={t("settings-modelconfiguration.effective")} footer={p.inherited_from ? t("settings-modelconfiguration.inherited_from", { name: sourceName(p.inherited_from) ?? "" }) : t("settings-modelconfiguration.effective_footer")}>

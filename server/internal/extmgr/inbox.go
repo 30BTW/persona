@@ -70,6 +70,7 @@ type InboxReplyPolicyConfig = assistantwire.InboxReplyPolicyConfig
 // inboxSources is this code's part of the inbox: the wake-ups, one collection at a time, and what the manager
 // reported.
 type inboxSources struct {
+	twinMu  sync.Mutex
 	once    sync.Once
 	kick    chan struct{}
 	wide    atomic.Bool   // a kick asked for more than the Feishu chats (kickInbox)

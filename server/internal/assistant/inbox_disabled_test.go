@@ -57,6 +57,42 @@ func checkNoTwinWork(t *testing.T, h *inboxHub) {
 	}
 }
 
+func TestInboxTwinSwitchInvalidatesCacheAndReleasesWhilePassIsBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := agentHub(t)
+		ctx := t.Context()
+		h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
+		if !h.inboxConfig(ctx).Agent.Enabled {
+			t.Fatal("test did not cache an enabled switch")
+		}
+		it := disabledTwinItem(h, "working", HandlingLooking, AgentRunning, "running-session")
+		// Persist the change without invalidating the service cache. The manager's notification does that.
+		h.in.mu.Lock()
+		h.in.cfg.Agent.Enabled = false
+		h.in.mu.Unlock()
+		h.inbox.handing.Lock()
+		defer h.inbox.handing.Unlock()
+		if _, err := h.inboxTwinChangedCall(ctx, assistantwire.InboxTwinChanged{Enabled: false}); err != nil {
+			t.Fatal(err)
+		}
+		checkTwinReleased(t, it, i18n.Default)
+		if got := h.inboxConfig(ctx); got.Agent.Enabled || !h.st.saved(it.ID) || !h.inbox.handAgain.Load() {
+			t.Fatalf("did not refresh, persist and schedule a handling pass: enabled=%v saved=%v scheduled=%v",
+				got.Agent.Enabled, h.st.saved(it.ID), h.inbox.handAgain.Load())
+		}
+		synctest.Wait()
+		if !changedTo(h, it.ID) {
+			t.Fatalf("the release of %s was not announced", it.ID)
+		}
+		// This row still holds an old start reservation. The final configuration read must refuse the start.
+		pending := disabledTwinItem(h, "pending", HandlingLooking, AgentRunning, "")
+		if _, _, err := h.startInboxAgent(ctx, InboxAgentConfig{Enabled: true, Machine: "server"}, pending, "Inspect this request"); !errors.Is(err, errInboxStartAuthorization) {
+			t.Fatalf("an old start crossed the switch: %v", err)
+		}
+		checkNoTwinWork(t, h)
+	})
+}
+
 // The normal background entry point must settle existing work even with the switch off.
 func TestInboxDisabledReleasesAgents(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {

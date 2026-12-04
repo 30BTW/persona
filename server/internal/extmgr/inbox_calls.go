@@ -113,7 +113,7 @@ func (h *Manager) inboxAppCall(ctx context.Context, p assistantwire.AppCall) (js
 		h.kickInbox()
 		out = map[string]any{}
 	case assistantwire.AppInbox + " " + assistantwire.InboxConfigMethod:
-		out = h.inboxConfigView(ctx)
+		out, err = h.inboxConfigView(ctx)
 	case assistantwire.AppInbox + " " + assistantwire.InboxMailBody:
 		var ref assistantwire.InboxMailRef
 		if err = json.Unmarshal(p.Params, &ref); err == nil {
@@ -367,9 +367,13 @@ func (h *Manager) inboxThreadPage(ctx context.Context, a assistantwire.InboxThre
 }
 
 // inboxConfigView is what the inbox goes by of this code's: the triage rules and the AI twin's (settings over
-// manager.json), manager.json's inbox.agent, the default Feishu account (the Feishu extension's, inboxLarkAccount), the
+// manager.json), the default Feishu account (the Feishu extension's, inboxLarkAccount), the
 // plugins' connectors, and the languages the devices want mail translated into.
-func (h *Manager) inboxConfigView(ctx context.Context) assistantwire.InboxConfig {
+func (h *Manager) inboxConfigView(ctx context.Context) (assistantwire.InboxConfig, error) {
+	twin, err := h.inboxTwin(ctx)
+	if err != nil {
+		return assistantwire.InboxConfig{}, err
+	}
 	out := assistantwire.InboxConfig{Rules: h.inboxRules(ctx), AgentRules: h.inboxAgentRules(ctx)}
 	extensionConnectors.Range(func(id, _ any) bool { // the plugins' connectors, before a round lists them
 		out.Extensions = append(out.Extensions, id.(string))
@@ -381,12 +385,13 @@ func (h *Manager) inboxConfigView(ctx context.Context) assistantwire.InboxConfig
 		out.ReplyPolicy = cloneReplyPolicyConfig(h.cfg.Inbox.ReplyPolicy)
 		out.Visibility = h.cfg.Inbox.Visibility
 	}
+	out.Agent.Enabled = twin.Enabled
 	out.LarkAccount = h.inboxLarkAccount(ctx)
 	out.AgentPrefixes, out.AgentPrefixesUnreadable = h.inboxAgentPrefixes()
 	if h.mail != nil {
 		out.Translate = h.mailTargets(ctx)
 	}
-	return out
+	return out, nil
 }
 
 func cloneReplyPolicyConfig(in *assistantwire.InboxReplyPolicyConfig) *assistantwire.InboxReplyPolicyConfig {

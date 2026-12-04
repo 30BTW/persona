@@ -144,6 +144,7 @@ func TestOriginOfARequest(t *testing.T) {
 // prompt's first line (the sidebar's "This is an item from the inbox; as…").
 func TestInboxAgentOriginAndTitle(t *testing.T) {
 	h := agentHub(t)
+	h.enableTwin()
 	it := actionItem("lark:f1:11", time.Now())
 	it.Title = "张三问 1013 合了吗"
 	it.Agent = &InboxAgent{State: AgentQueued, Task: "查 1013 是否合入"}
