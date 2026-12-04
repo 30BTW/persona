@@ -311,13 +311,17 @@ public nonisolated struct ExtensionScheduleRun: Codable, Hashable, Sendable {
     /// Why the occurrence was skipped when `status` is `skipped`; absent otherwise.
     public var skipReason: ExtensionScheduleSkipReason?
     /// Start delay in milliseconds: `started - due`, the queueing and scheduling latency separate from execution
-    /// time; absent when the run never started.
-    public var startDelayMs: Int?
+    /// time; absent when the run never started. An explicit 0 is a real measured delay and stays on the wire (the Go
+    /// field is a pointer so zero is not omitted). Every client reads it as a 64-bit integer: a late interval
+    /// occurrence is dispatched with its original due time however late, so this value can exceed the 32-bit
+    /// millisecond range (2,147,483,647 ms, about 24.9 days).
+    public var startDelayMs: Int64?
     /// Execution duration in milliseconds: `finished - started`; absent while the run is still running or never
-    /// started.
+    /// started. An explicit 0 is a valid instant finish and stays on the wire (the Go field is a pointer so zero is
+    /// not omitted).
     public var durationMs: Int?
 
-    public init(run: ExtensionScheduleRunID = ExtensionScheduleRunID(""), due: String = "", started: String? = nil, finished: String? = nil, status: ExtensionScheduleRunStatus = .unknown(""), statusText: String? = nil, attempt: Int = 0, errorCode: ExtensionScheduleErrorCode? = nil, skipReason: ExtensionScheduleSkipReason? = nil, startDelayMs: Int? = nil, durationMs: Int? = nil) {
+    public init(run: ExtensionScheduleRunID = ExtensionScheduleRunID(""), due: String = "", started: String? = nil, finished: String? = nil, status: ExtensionScheduleRunStatus = .unknown(""), statusText: String? = nil, attempt: Int = 0, errorCode: ExtensionScheduleErrorCode? = nil, skipReason: ExtensionScheduleSkipReason? = nil, startDelayMs: Int64? = nil, durationMs: Int? = nil) {
         self.run = run
         self.due = due
         self.started = started
@@ -356,7 +360,7 @@ public nonisolated struct ExtensionScheduleRun: Codable, Hashable, Sendable {
         self.attempt = (try? c.decodeIfPresent(Int.self, forKey: .attempt)) ?? 0
         self.errorCode = try? c.decodeIfPresent(ExtensionScheduleErrorCode.self, forKey: .errorCode)
         self.skipReason = try? c.decodeIfPresent(ExtensionScheduleSkipReason.self, forKey: .skipReason)
-        self.startDelayMs = try? c.decodeIfPresent(Int.self, forKey: .startDelayMs)
+        self.startDelayMs = try? c.decodeIfPresent(Int64.self, forKey: .startDelayMs)
         self.durationMs = try? c.decodeIfPresent(Int.self, forKey: .durationMs)
     }
 }

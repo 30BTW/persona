@@ -167,10 +167,14 @@ type ExtensionScheduleRun struct {
 	// Why the occurrence was skipped when `status` is `skipped`; absent otherwise.
 	SkipReason ExtensionScheduleSkipReason `json:"skip_reason,omitempty"`
 	// Start delay in milliseconds: `started - due`, the queueing and scheduling latency separate from execution time;
-	// absent when the run never started.
-	StartDelayMs int `json:"start_delay_ms,omitempty"`
+	// absent when the run never started. An explicit 0 is a real measured delay and stays on the wire (the Go field is a
+	// pointer so zero is not omitted). Every client reads it as a 64-bit integer: a late interval occurrence is
+	// dispatched with its original due time however late, so this value can exceed the 32-bit millisecond range
+	// (2,147,483,647 ms, about 24.9 days).
+	StartDelayMs *int64 `json:"start_delay_ms,omitempty"`
 	// Execution duration in milliseconds: `finished - started`; absent while the run is still running or never started.
-	DurationMs int `json:"duration_ms,omitempty"`
+	// An explicit 0 is a valid instant finish and stays on the wire (the Go field is a pointer so zero is not omitted).
+	DurationMs *int `json:"duration_ms,omitempty"`
 }
 
 // ExtensionScheduleView: one row of the owner-facing Automatic runs section on an extension's page (#13402, design

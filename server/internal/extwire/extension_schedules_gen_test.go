@@ -3,10 +3,13 @@ package extwire
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/jsonsubset"
 )
@@ -14,9 +17,9 @@ import (
 // TestExtensionScheduleViewsRoundTrip reads every case of spec/fixtures/extension-schedules/views.json (#13402):
 // each expected.view decodes into the generated ExtensionScheduleView with unknown fields refused, marshals back as
 // the same JSON values (no field lost, renamed or added, and every time written the way Go writes it), and holds to
-// schema/wire/extension-schedules.schema.json. The six cases pin the on/off/held states, both rule kinds, the
-// ok/failed/running/skipped outcomes and both skip reasons; the generated closed enum also declares
-// "interrupted", which no fixture case uses.
+// schema/wire/extension-schedules.schema.json. The eight cases pin the on/off/held states, both rule kinds, the
+// ok/failed/running/skipped outcomes and both skip reasons, plus the explicit-zero timing and the above-Int32 delay
+// boundaries; the generated closed enum also declares "interrupted", which no fixture case uses.
 func TestExtensionScheduleViewsRoundTrip(t *testing.T) {
 	root := extensionSchedulesSchema(t)
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "fixtures", "extension-schedules", "views.json"))
@@ -34,8 +37,8 @@ func TestExtensionScheduleViewsRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Cases) != 6 {
-		t.Fatalf("extension-schedules/views.json has %d cases, want 6", len(doc.Cases))
+	if len(doc.Cases) != 8 {
+		t.Fatalf("extension-schedules/views.json has %d cases, want 8", len(doc.Cases))
 	}
 
 	seenState := map[ExtensionScheduleState]bool{}
@@ -124,6 +127,97 @@ func TestExtensionScheduleViewsRoundTrip(t *testing.T) {
 		if !v.Valid() {
 			t.Errorf("generated run status %q is not Valid", v)
 		}
+	}
+}
+
+// TestExtensionScheduleTimingPresenceAndWidth pins the two wire-contract boundaries the follow-up to #22640 fixes:
+// an explicit 0 ms is a measured value and must serialize as 0 (the optional timing fields are pointers with
+// omitempty, so a non-nil zero is not dropped), and start_delay_ms is a 64-bit integer because a late interval run
+// keeps its original due time and its delay can exceed the 32-bit millisecond range.
+func TestExtensionScheduleTimingPresenceAndWidth(t *testing.T) {
+	due := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+
+	// A run with both timings explicitly zero marshals the zero values on the wire.
+	zeroDelay, zeroDuration := int64(0), 0
+	zeroRun := ExtensionScheduleRun{
+		Run:          ExtensionScheduleRunID("zero-timing"),
+		Due:          due,
+		Status:       ExtensionScheduleRunStatusOk,
+		Attempt:      1,
+		StartDelayMs: &zeroDelay,
+		DurationMs:   &zeroDuration,
+	}
+	raw, err := json.Marshal(zeroRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var zeroObj map[string]any
+	if err := json.Unmarshal(raw, &zeroObj); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"start_delay_ms", "duration_ms"} {
+		value, ok := zeroObj[key]
+		if !ok {
+			t.Errorf("zero %s was omitted from %s", key, raw)
+		}
+		if value != float64(0) {
+			t.Errorf("zero %s marshaled as %v, want 0", key, value)
+		}
+	}
+
+	// Absent timings stay nil pointers and are omitted: absence still means the run never started/finished.
+	absentRun := ExtensionScheduleRun{
+		Run:     ExtensionScheduleRunID("absent-timing"),
+		Due:     due,
+		Status:  ExtensionScheduleRunStatusRunning,
+		Attempt: 1,
+	}
+	absentRaw, err := json.Marshal(absentRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"start_delay_ms", "duration_ms"} {
+		if strings.Contains(string(absentRaw), `"`+key+`"`) {
+			t.Errorf("absent %s was serialized in %s", key, absentRaw)
+		}
+	}
+
+	// Decoding explicit zero yields non-nil pointers to zero, not the absent state.
+	var decodedZero ExtensionScheduleRun
+	if err := json.Unmarshal([]byte(`{"run":"zero-decode","due":"2026-12-04T09:00:00Z","status":"ok","attempt":1,`+
+		`"start_delay_ms":0,"duration_ms":0}`), &decodedZero); err != nil {
+		t.Fatal(err)
+	}
+	if decodedZero.StartDelayMs == nil || *decodedZero.StartDelayMs != 0 {
+		t.Errorf("start_delay_ms 0 decoded as %v, want non-nil *int64(0)", decodedZero.StartDelayMs)
+	}
+	if decodedZero.DurationMs == nil || *decodedZero.DurationMs != 0 {
+		t.Errorf("duration_ms 0 decoded as %v, want non-nil *int(0)", decodedZero.DurationMs)
+	}
+
+	// 40 days in milliseconds is above math.MaxInt32 (about 24.9 days); the Go field is int64 and keeps it.
+	const wideDelay int64 = 3_456_000_000
+	if wideDelay <= math.MaxInt32 {
+		t.Fatalf("test value %d is not above Int32 max %d", wideDelay, math.MaxInt32)
+	}
+	var wideRun ExtensionScheduleRun
+	wideJSON := []byte(`{"run":"wide-delay","due":"2026-10-25T08:00:00Z","status":"ok","attempt":1,` +
+		`"start_delay_ms":3456000000,"duration_ms":5000}`)
+	if err := json.Unmarshal(wideJSON, &wideRun); err != nil {
+		t.Fatalf("decode wide start_delay_ms: %v", err)
+	}
+	if wideRun.StartDelayMs == nil {
+		t.Fatal("start_delay_ms above Int32 decoded as absent")
+	}
+	if *wideRun.StartDelayMs != wideDelay {
+		t.Errorf("start_delay_ms = %d, want %d", *wideRun.StartDelayMs, wideDelay)
+	}
+	wideOut, err := json.Marshal(wideRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(wideOut), "3456000000") {
+		t.Errorf("wide start_delay_ms lost on marshal: %s", wideOut)
 	}
 }
 

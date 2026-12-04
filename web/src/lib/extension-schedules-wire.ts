@@ -177,11 +177,15 @@ export interface ExtensionScheduleRun {
   skip_reason?: ExtensionScheduleSkipReason;
   /**
    * Start delay in milliseconds: `started - due`, the queueing and scheduling latency separate from execution time;
-   * absent when the run never started.
+   * absent when the run never started. An explicit 0 is a real measured delay and stays on the wire (the Go field is
+   * a pointer so zero is not omitted). Every client reads it as a 64-bit integer: a late interval occurrence is
+   * dispatched with its original due time however late, so this value can exceed the 32-bit millisecond range
+   * (2,147,483,647 ms, about 24.9 days).
    */
   start_delay_ms?: number;
   /**
    * Execution duration in milliseconds: `finished - started`; absent while the run is still running or never started.
+   * An explicit 0 is a valid instant finish and stays on the wire (the Go field is a pointer so zero is not omitted).
    */
   duration_ms?: number;
 }

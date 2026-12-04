@@ -5,7 +5,8 @@ These samples pin the owner-facing schedule view shapes in `schema/wire/extensio
 TypeScript, Swift and Kotlin types are produced from that schema by `scripts/gen/extension_schema.py`.
 
 `views.json` is `{"version": 1, "cases": [...]}`; each case holds `expected.view`, one `ExtensionScheduleView` as
-`GET /api/v1/extensions/{id}/-` returns it for an extension's job. The six cases pin the state and run vocabulary:
+`GET /api/v1/extensions/{id}/-` returns it for an extension's job. The eight cases pin the state and run vocabulary
+and the timing-field presence and width boundaries:
 
 | Case | Pins |
 | --- | --- |
@@ -15,6 +16,8 @@ TypeScript, Swift and Kotlin types are produced from that schema by `scripts/gen
 | `off_after_failure` | State `off` (no `next_run`) after a `failed` run carrying the kept `error_code`. |
 | `held_cron_missed` | State `held` with a `skipped` run and `skip_reason` `missed` for a late cron occurrence. |
 | `interval_unavailable_skip` | A `skipped` run with `skip_reason` `unavailable` when the extension program was not running. |
+| `interval_zero_timing` | A finished run whose measured `start_delay_ms` and `duration_ms` are both explicit `0`: zero is a real value and must stay on the wire instead of being omitted. |
+| `late_interval_beyond_int32` | A late interval occurrence dispatched at its original due time with `start_delay_ms` `3456000000` (40 days), above the 32-bit signed millisecond range; the field is a 64-bit integer in every generated language. |
 
 All titles and ids are synthetic placeholders; times are RFC 3339 in UTC, the way Go marshals `time.Time`.
 `python3 scripts/test/test_wire_schema.py` checks every sample against the schema and that every definition is
