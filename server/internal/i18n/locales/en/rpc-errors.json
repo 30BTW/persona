@@ -23,6 +23,7 @@
   "prompt_changed": "The terminal prompt has changed. Refresh before answering.",
   "attach_busy": "This session is busy in another client. Wait until it is available.",
   "terminal_not_ready": "The computer’s terminal wasn’t ready to start the agent. Nothing was sent; try again.",
+  "fork_resume_failed": "Couldn’t resume this branch on the computer, so the message wasn’t sent: {detail}",
   "agy_companion_offline": "Antigravity isn’t connected to Persona on this computer, so nothing was started. Reconnect it, or start agy in a terminal instead.",
   "agy_pool_full": "Antigravity on this computer has reached its concurrent workspace limit, so nothing was started. Wait for an active task to finish, or raise the limit and try again.",
   "agy_upgrading": "Antigravity on this computer is finishing an update and restarting, so nothing was started. Try again in a moment.",

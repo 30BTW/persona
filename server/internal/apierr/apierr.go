@@ -587,6 +587,7 @@ var rpcFailureKeys = map[string]string{
 	"prompt_changed":                  "rpc-errors.prompt_changed",
 	"attach_busy":                     "rpc-errors.attach_busy",
 	proto.CodeTerminalNotReady:        "rpc-errors.terminal_not_ready",
+	proto.CodeForkResumeFailed:        "rpc-errors.fork_resume_failed",         // a branch's first message that could not start it (node/fork.go, #22976)
 	proto.CodeCodexNotLoggedIn:        "rpc-errors.codex_not_logged_in",        // a start that met Codex's sign-in screen (node/codex_start.go)
 	proto.CodeCodexInvalidConfigModel: "rpc-errors.codex_invalid_config_model", // invalid model in ~/.codex/config.toml (node/codex_models_cache.go)
 	// a start that named the Antigravity companion while it is not connected (node/starthost.go, #13447)

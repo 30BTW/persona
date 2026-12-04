@@ -296,8 +296,12 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 			return n.stoppedRefusal(id)
 		}
 		r := n.resumeWith(id, opts)
+		fresh := n.freshFork(id)
 		s, err := n.start(ctx, r.cwd, r.launcher, "", id, r.workspaceID, r.mode, r.effort, r.tab, "", "", r.execution)
 		if err != nil {
+			if fresh {
+				return forkResumeFailed(ctx, id, err) // the branch's chat says why its first message did not go (#22976)
+			}
 			return err
 		}
 		n.forkStarted(id)

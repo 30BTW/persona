@@ -23,6 +23,7 @@
   "prompt_changed": "终端提示已变化，请刷新后再回答。",
   "attach_busy": "另一客户端正在使用这段会话，请等待它可用。",
   "terminal_not_ready": "电脑上的终端还没准备好启动 Agent，这次什么都没发出去，请再试一次。",
+  "fork_resume_failed": "续跑失败：这个分支没能在电脑上接着跑起来，消息没有发出去。原因：{detail}",
   "agy_companion_offline": "这台电脑上的 Antigravity 没有连上 Persona，所以没有启动。请先让它重新连上，或改为在终端里启动 agy。",
   "agy_pool_full": "这台电脑上的 Antigravity 同时运行的工作区数量已达上限，这次没有启动。请等其他任务结束，或调高并发上限后再试。",
   "agy_upgrading": "这台电脑上的 Antigravity 正在完成更新并重启，这次没有启动。请稍等片刻再试。",

@@ -712,6 +712,11 @@ const CodeTurnOverBackground = "turn_over_background"
 // #4754): nothing was typed, and it takes no message until it is resumed (the user's Resume on its terminal page).
 const CodeAgentStopped = "agent_stopped"
 
+// CodeForkResumeFailed is what session.send refuses a branch's first message with when the branch could not be
+// started (node/fork.go, #22976): nothing was typed, and data.detail says why (Claude Code exited at once, no
+// conversation under that id in the profile it ran in…), so the branch's chat says so instead of a generic failure.
+const CodeForkResumeFailed = "fork_resume_failed"
+
 // CodeResumeUnknown is what session.start refuses a resume with when the computer has nothing of the conversation to
 // resume (no transcript, start or record of the id), and, for a resume carrying resume_outside_health, also when what
 // it has started or was recorded in a health space or an Agent folder kept out of Persona (#10941): a new
