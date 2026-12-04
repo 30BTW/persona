@@ -10630,7 +10630,7 @@
     },
     {
       "name": "push_ln_mode_off_note",
-      "value": "Low-Distraction Mode is off. Notifications are delivered normally without holding."
+      "value": "Low-Distraction Mode is off. Non-decision pushes go out without grading; notification and phone-ring requests still follow the server-side decision-rights gate."
     },
     {
       "name": "push_intercepts_failed",

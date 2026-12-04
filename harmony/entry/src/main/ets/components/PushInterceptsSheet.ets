@@ -39,6 +39,7 @@ export struct PushInterceptsSheet {
 
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private supported: boolean = true;
+  @Local private lnModeLoaded: boolean = false;
   @Local private lnModeEnabled: boolean = false;
   @Local private togglingMode: boolean = false;
   @Local private loading: boolean = false;
@@ -58,6 +59,7 @@ export struct PushInterceptsSheet {
   aboutToAppear(): void {
     this.mounted = true;
     this.togglingMode = false;
+    this.lnModeLoaded = false;
     this.lastScope = this.model.scope();
     void this.refreshAll();
     this.scheduleAutoRefresh();
@@ -77,6 +79,7 @@ export struct PushInterceptsSheet {
     this.togglingMode = false;
     if (scope !== this.lastScope) {
       this.lastScope = scope;
+      this.lnModeLoaded = false;
       this.groups = { p1: [], p2: [], total: 0 };
       this.failed = false;
       this.failureMessage = '';
@@ -106,6 +109,7 @@ export struct PushInterceptsSheet {
     if (!owner.connected && !owner.demo) {
       this.loading = false;
       this.refreshing = false;
+      this.lnModeLoaded = false;
       this.failed = true;
       this.failureMessage = tr('offline');
       return;
@@ -116,12 +120,15 @@ export struct PushInterceptsSheet {
     this.loading = true;
     this.failed = false;
     this.failureMessage = '';
+    let modeRead = false;
     try {
       const modeRes = await owner.repo().call(pushLnModePath());
       if (!current()) return;
       this.supported = true;
       const enabled = parseLnModeResponse(modeRes);
       this.lnModeEnabled = enabled;
+      this.lnModeLoaded = true;
+      modeRead = true;
       if (!enabled) {
         this.groups = { p1: [], p2: [], total: 0 };
         return;
@@ -132,8 +139,11 @@ export struct PushInterceptsSheet {
       this.groups = groupPushIntercepts(parsed, Date.now());
     } catch (err) {
       if (!current()) return;
+      if (!modeRead) {
+        this.lnModeLoaded = false;
+      }
       const status = err instanceof HttpFailure ? err.status : 0;
-      if (status === 404 || status === 405) {
+      if (!modeRead && (status === 404 || status === 405)) {
         this.supported = false;
         this.lnModeEnabled = false;
         this.groups = { p1: [], p2: [], total: 0 };
@@ -151,7 +161,7 @@ export struct PushInterceptsSheet {
 
   private async toggleLnMode(nextEnabled: boolean): Promise<void> {
     const owner = this.model;
-    if (this.togglingMode || nextEnabled === this.lnModeEnabled) return;
+    if (!this.lnModeLoaded || this.togglingMode || nextEnabled === this.lnModeEnabled) return;
     if (!owner.connected && !owner.demo) {
       toastCenter.error(tr('offline'));
       return;
@@ -394,12 +404,14 @@ export struct PushInterceptsSheet {
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
 
-                  Toggle({ type: ToggleType.Switch, isOn: this.lnModeEnabled })
-                    .selectedColor(Colors.action)
-                    .enabled(!this.togglingMode)
-                    .accessibilityText(tr('push_ln_mode_title'))
-                    .onChange((val: boolean) => { Haptics.selection(); void this.toggleLnMode(val); })
-                    .id('push.ln_mode.toggle')
+                  if (this.lnModeLoaded) {
+                    Toggle({ type: ToggleType.Switch, isOn: this.lnModeEnabled })
+                      .selectedColor(Colors.action)
+                      .enabled(!this.togglingMode)
+                      .accessibilityText(tr('push_ln_mode_title'))
+                      .onChange((val: boolean) => { Haptics.selection(); void this.toggleLnMode(val); })
+                      .id('push.ln_mode.toggle')
+                  }
                 }
                 .width('100%')
                 .constraintSize({ minHeight: Tokens.controlTouch })
@@ -449,7 +461,7 @@ export struct PushInterceptsSheet {
                 .id('push.intercepts.error')
               }
 
-              if (!this.lnModeEnabled) {
+              if (this.lnModeLoaded && !this.lnModeEnabled) {
                 Row({ space: Tokens.spaceM }) {
                   SymbolGlyph($r('sys.symbol.bell'))
                     .fontSize('18vp')

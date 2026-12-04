@@ -75,7 +75,7 @@
     { "name": "notif_prefs_mute_desktop_hint", "value": "桌面应用连接 Hub 期间，跳过本设备的提醒推送" },
     { "name": "notif_prefs_muted_managers_title", "value": "助手推送权限" },
     { "name": "notif_prefs_muted_managers_hint", "value": "选择允许向此设备发送提醒推送的助手" },
-    { "name": "notif_prefs_ln_mode_footer", "value": "对所有设备生效。仅需要你答复/审批的事项、主动提醒及主对话通知即时推送；其余记录在通知中心和简报中查看。" },
+    { "name": "notif_prefs_ln_mode_footer", "value": "对所有设备生效（默认开启）。开启时，需你回复、批准或决策的事项、你订阅或要求的提醒和紧急告警会推送；常规进度、任务结论和「请验收」请求归入简报与「被拦推送」，Agent 完成不再单独提醒。" },
     { "name": "notif_prefs_load_failed", "value": "无法加载设备通知设置。" },
     { "name": "notif_prefs_save_failed", "value": "保存通知设置失败。" },
     { "name": "notif_prefs_offline_note", "value": "连接 Hub 后可配置每台设备的推送偏好。" },

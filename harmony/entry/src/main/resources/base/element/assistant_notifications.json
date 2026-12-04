@@ -75,7 +75,7 @@
     { "name": "notif_prefs_mute_desktop_hint", "value": "Skip alert pushes on this device while a desktop app is connected" },
     { "name": "notif_prefs_muted_managers_title", "value": "Assistant Notifications" },
     { "name": "notif_prefs_muted_managers_hint", "value": "Choose which assistants can send alert pushes to this device" },
-    { "name": "notif_prefs_ln_mode_footer", "value": "For all your devices. Only questions, approvals, reminders, and main conversation notices notify immediately; others wait in Notifications and briefings." },
+    { "name": "notif_prefs_ln_mode_footer", "value": "For all your devices (on by default). Questions, approvals, decisions only you can make, reminders you asked for and urgent alerts notify you; routine progress, task results and “Please verify” requests wait for the briefing and Held pushes, and finished agents stay silent." },
     { "name": "notif_prefs_load_failed", "value": "Couldn't load device notification preferences." },
     { "name": "notif_prefs_save_failed", "value": "Couldn't save notification preference." },
     { "name": "notif_prefs_offline_note", "value": "Connect to your hub to manage per-device notification settings." },

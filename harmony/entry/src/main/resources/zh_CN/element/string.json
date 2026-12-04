@@ -10630,7 +10630,7 @@
     },
     {
       "name": "push_ln_mode_off_note",
-      "value": "低打扰模式已关闭，所有通知将正常推送。"
+      "value": "低打扰模式已关闭。非决策类推送不再分级；通知与响铃请求仍受服务端决策权限门禁限制。"
     },
     {
       "name": "push_intercepts_failed",
