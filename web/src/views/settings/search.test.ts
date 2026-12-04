@@ -151,6 +151,19 @@ describe("the settings search's index", () => {
     if (lang !== "ja") finds("token", "devices", "devices");
   });
 
+  it.each(languages)("finds the assistant compaction chapter and its four groups in $lang", ({ t, searchSettings }) => {
+    for (const [key, anchor] of [
+      ["title", "main-compact-window"],
+      ["main_title", "main-compact-window"],
+      ["idle_title", "idle-auto-compact"],
+      ["agy_title", "agy-idle-auto-compact"],
+      ["release_title", "idle-release"],
+    ]) {
+      const label = t(`settings-autocompact.${key}`);
+      expect(searchSettings(label).groups, label).toContainEqual(expect.objectContaining({ tab: "persona", anchor }));
+    }
+  });
+
   it.each(languages)("finds registered feature switches and their group in General in $lang", ({ t, searchSettings, registerModule, resetModulesForTest }) => {
     const group = t("settings-features.features_group");
     const features = t("settings-features.area_features");

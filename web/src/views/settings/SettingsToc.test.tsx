@@ -475,7 +475,7 @@ describe("SettingsToc and SettingsChapter", () => {
 describe("SettingsToc integration with real Settings pages", () => {
   const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
 
-  it("renders all 6 chapters in AssistantSettings while preserving existing data-settings-group anchors", async () => {
+  it("renders the Assistant settings chapters and preserves existing group anchors", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://hub.example.com").pathname;
       if (path === "/api/v1/assistant") {
@@ -541,6 +541,7 @@ describe("SettingsToc integration with real Settings pages", () => {
       "proactive",
       "tasks-agents",
       "models-permissions",
+      "auto-compaction",
       "outbound-auth",
       "meetings-recordings",
       "memory-repos",
@@ -551,6 +552,7 @@ describe("SettingsToc integration with real Settings pages", () => {
       t("settings-toc.assistant_proactive"),
       t("settings-toc.assistant_tasks_agents"),
       t("settings-toc.assistant_models_permissions"),
+      t("settings-autocompact.title"),
       t("settings-toc.assistant_outbound_auth"),
       t("settings-toc.assistant_meetings_recordings"),
       t("settings-toc.assistant_memory_repos"),
