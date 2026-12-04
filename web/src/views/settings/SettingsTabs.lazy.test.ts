@@ -1,24 +1,22 @@
 /// <reference types="node" />
-// Settings draws the Extensions and Connectors pages from chunks of their own, loaded when one is opened or its sidebar
-// row is pointed at or focused (Settings.tsx, lazyPage). What only those pages draw (the market, an extension's sign-in
-// and settings, the hub's connectors, the Lark bot, the sent-message rules) stays with them: a static import of any of
-// it from another module would put it back into the Settings chunk, which every Settings page loads.
+// Settings loads Integrations on demand. Its detail and market routes have their own loading boundaries.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const root = new URL("../../", import.meta.url);
 // each module, and the modules allowed to import it statically (admin/ is an entry of its own)
 const pages: Record<string, string[]> = {
-  Extensions: ["views/settings/IntegrationDetail.tsx"],
   Connectors: ["views/settings/IntegrationDetail.tsx", "views/settings/integrations/BuiltinDetails.tsx"],
   IntegrationDetail: [],
   Integrations: [],
-  ExtensionMarket: ["views/settings/Extensions.tsx", "views/settings/IntegrationDetail.tsx", "admin/pages/Extensions.tsx"],
-  ExtensionAuth: ["views/settings/Extensions.tsx", "views/settings/IntegrationDetail.tsx"],
-  ExtensionSettingsPage: ["views/settings/Extensions.tsx", "views/settings/IntegrationDetail.tsx"],
+  ExtensionMarket: ["admin/pages/Extensions.tsx"],
+  ExtensionAuth: ["views/settings/IntegrationDetail.tsx"],
+  ExtensionSettingsPage: ["views/settings/IntegrationDetail.tsx"],
+  ExtensionAccess: ["views/settings/IntegrationDetail.tsx"],
+  ExtensionConfiguration: ["views/settings/IntegrationDetail.tsx"],
+  ExtensionPack: ["views/settings/IntegrationDetail.tsx", "views/settings/ExtensionMarket.tsx"],
   ExtensionOperation: ["views/settings/ExtensionMarket.tsx"],
   HubConnector: [
-    "views/settings/Extensions.tsx",
     "views/settings/Connectors.tsx",
     "views/settings/FeishuBot.tsx",
     "views/settings/IntegrationDetail.tsx",
@@ -39,7 +37,7 @@ function sources(dir: URL): string[] {
   });
 }
 
-describe("the Extensions and Connectors pages boundary", () => {
+describe("Settings loading boundaries", () => {
   it("imports what only those pages draw from those pages alone", () => {
     const base = new URL(root).pathname;
     for (const file of sources(root)) {
@@ -47,7 +45,7 @@ describe("the Extensions and Connectors pages boundary", () => {
       const text = readFileSync(file, "utf8");
       for (const [name, allowed] of Object.entries(pages)) {
         if (allowed.includes(rel)) continue;
-        const staticImport = new RegExp(`^import\\s+(?!type\\b)[^;]*from\\s+["'](?:\\.{1,2}/)+(?:views/)?(?:settings/)?${name}["']`, "m");
+        const staticImport = new RegExp(`^(?:import|export)\\s+(?!type\\b)[^;]*from\\s+["'](?:\\.{1,2}/)+(?:views/)?(?:settings/)?(?:integrations/)?${name}["']`, "m");
         expect(text, `${rel} imports ${name}`).not.toMatch(staticImport);
       }
     }
@@ -57,6 +55,19 @@ describe("the Extensions and Connectors pages boundary", () => {
     const settings = readFileSync(new URL("../Settings.tsx", import.meta.url), "utf8");
     expect(settings).not.toMatch(/"\.\/settings\/(?:Extensions|Connectors|Channels)"/);
     expect(settings).toMatch(/const Integrations = lazyPage\(\(\) => import\("\.\/settings\/Integrations"\)\.then\(\(m\) => m\.Integrations\)\)/);
+  });
+
+  it("loads extension UI when a launcher's extension sections mount", () => {
+    const settings = readFileSync(new URL("../Settings.tsx", import.meta.url), "utf8");
+    expect(settings).not.toMatch(/^import\s+[^;]*from\s+["']\.\/settings\/ExtensionView["']/m);
+    expect(settings).toContain('lazyPage(() => import("./settings/ExtensionView").then((m) => m.LauncherExtensionSections))');
+  });
+
+  it("loads the catalog, market item, and market management only through lazy routes", () => {
+    const integrations = readFileSync(new URL("./Integrations.tsx", import.meta.url), "utf8");
+    for (const name of ["MarketCatalog", "MarketItem", "Markets"]) {
+      expect(integrations).toContain(`const ${name} = lazyPage(() => import("./ExtensionMarket").then((m) => m.${name}));`);
+    }
   });
 
   it("keeps the Sources renderer and graph on demand in every host", () => {

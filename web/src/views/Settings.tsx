@@ -66,7 +66,6 @@ import { HubSettings } from "./settings/HubSettings";
 import { RecoverySettings } from "./settings/RecoverySettings";
 import { ManagersSettings } from "./settings/ManagersSettings";
 import { LauncherQuota } from "./settings/LauncherQuota";
-import { LauncherExtensionSections } from "./settings/ExtensionView";
 import { hubHasExt } from "../lib/extension-api";
 import { hostOf, type ProviderView } from "../lib/providers";
 import { referenceState } from "../lib/secret-reference";
@@ -166,6 +165,7 @@ const enLauncher = (n: string) => `/launchers/${enc(n)}`;
 
 // Integrations and its detail editors load on demand, or ahead of navigation on hover or focus.
 const Integrations = lazyPage(() => import("./settings/Integrations").then((m) => m.Integrations));
+const LauncherExtensionSections = lazyPage(() => import("./settings/ExtensionView").then((m) => m.LauncherExtensionSections));
 // Labs and the shared configuration form load on first use.
 const LabsSettings = lazyPage(() => import("./settings/Labs").then((m) => m.LabsSettings));
 const MessagesSettings = lazyPage(() => import("./settings/MessagesSettings").then((m) => m.MessagesSettings));
@@ -1693,7 +1693,11 @@ export function LauncherDetailDialog({ name, onClose, onChanged, onEdit, onCopyL
             </KV>
           )}
 
-          {hasExtensions && <LauncherExtensionSections launcher={l.name} machine={managedProvider(l.source) ? undefined : testOn[0] || undefined} />}
+          {hasExtensions && (
+            <Suspense fallback={null}>
+              <LauncherExtensionSections launcher={l.name} machine={managedProvider(l.source) ? undefined : testOn[0] || undefined} />
+            </Suspense>
+          )}
 
           {groups.map((g) => (
             <DetailBlock key={g.ids.join()} d={g.d} place={groups.length > 1 ? formatList(g.ids.map(mname), { type: "conjunction", style: "narrow" }) : undefined} />

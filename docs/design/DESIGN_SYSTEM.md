@@ -5444,8 +5444,8 @@ first-screen bundle growth:
 
 ## Searchable single-select for long extension enums (web, #17982)
 
-In Web Settings (`web/src/views/settings/Extensions.tsx`, shared by classic Extensions and unified
-`IntegrationDetail`), extension configuration fields with `enum` / `oneOf` keep the lightweight native `<select>`
+In Web Settings (`web/src/views/settings/integrations/ExtensionConfiguration.tsx`), extension configuration fields
+with `enum` / `oneOf` keep the lightweight native `<select>`
 when there are **8 or fewer** options so short choices add zero friction. When a field has **more than 8** options,
 it automatically upgrades to the reusable `SearchableSelect` (`web/src/ui/SearchableSelect.tsx`):
 

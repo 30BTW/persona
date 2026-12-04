@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n";
 import { errorText, isAbort } from "../../../lib/api";
 import { ConfigurationError } from "../../../lib/configuration/contract";
@@ -7,9 +7,9 @@ import {
   changed, checkError, clearedSecrets, compact, configError, draftEdits, extensionConfigConflictCurrent,
   extensionDetail, isDirty, isEntryList, isExtensionConfigConflict,
   fieldPath, numberProblems, prefillDraft, readNumber, rebaseDraft, same, setAt, setExtensionConfig,
-  setExtensionConfigPreservingEntries, valueAt, type HubExtension, type HubExtensionDetail, type Json, type JsonObject,
+  setExtensionConfigPreservingEntries, valueAt, type HubExtensionDetail, type Json, type JsonObject,
 } from "../../../lib/extensions";
-import { defaultManager, pinManagerAt } from "../../../lib/manager-choice";
+import { pinManagerAt } from "../../../lib/manager-choice";
 import type { AssistantScope, ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
 import { toast } from "../../../ui/atoms";
 import { abortedConfiguration, ResourceConfiguration, resourceConfigurations } from "./resourceConfiguration";
@@ -46,16 +46,8 @@ function reconcile(draft: Draft, remote: HubExtensionDetail) {
   };
 }
 
-// The list's unsaved badges and the browser's leave prompt follow the same drafts as both editors.
-const unsaved = new Map<string, ExtensionResource>();
-const listeners = new Set<() => void>();
-let revision = 0;
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-};
-const getRevision = () => revision;
-export const extensionDraftKey = (id: string, manager = defaultManager()) => JSON.stringify([manager, id]);
+// The browser's leave prompt follows unsaved drafts even after their details close.
+const unsaved = new Set<ExtensionResource>();
 
 function warn(event: BeforeUnloadEvent) {
   event.preventDefault();
@@ -63,38 +55,19 @@ function warn(event: BeforeUnloadEvent) {
 }
 
 const resources = resourceConfigurations((id, client) => {
-  const key = extensionDraftKey(id, client.managerId);
   const resource: ExtensionResource = new ResourceConfiguration(id, client, {
     read: () => extensionDetail(id, undefined, client),
     rebase: reconcile,
     isDirty: (draft) => draft.dirty,
     draftChanged: (dirty) => {
-      if (dirty) unsaved.set(key, resource);
-      else unsaved.delete(key);
+      if (dirty) unsaved.add(resource);
+      else unsaved.delete(resource);
       if (unsaved.size) window.addEventListener("beforeunload", warn);
       else window.removeEventListener("beforeunload", warn);
-      revision++;
-      listeners.forEach((listener) => listener());
     },
   });
   return resource;
 });
-
-export function useUnsavedExtensions(): ReadonlyMap<string, ExtensionResource> {
-  useSyncExternalStore(subscribe, getRevision);
-  return unsaved;
-}
-
-/** A merged list can omit an offline owner. Only discard drafts for owners whose list answered. */
-export function dropGoneExtensionDrafts(list: HubExtension[]) {
-  const owners = new Set(list.map((extension) => extension.manager ?? defaultManager()));
-  const present = new Set(list.map((extension) => extensionDraftKey(extension.id, extension.manager)));
-  for (const [key, resource] of unsaved) {
-    if (owners.has(resource.client.managerId) && !present.has(key) && !resource.snapshot().saving) {
-      resource.edit(() => undefined);
-    }
-  }
-}
 
 export function useExtensionBinding(id: string, scope: AssistantScope) {
   return useScopedAssistant(scope, "extension", id);
@@ -147,7 +120,7 @@ function prepareWrite(resource: ExtensionResource, remote: HubExtensionDetail, s
   };
 }
 
-/** Shared configuration state for the legacy Extensions page and the unified integration detail. */
+/** Keeps a resource's configuration draft while its detail is closed. */
 export function useExtensionConfiguration(id: string, binding: ExtensionBinding, prefill: JsonObject | undefined, onRemoved?: () => void) {
   const { client, routing } = binding;
   const resource = useMemo(() => resources.get(id, client), [id, client]);

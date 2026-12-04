@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings › Extensions / Connectors / Channels keep their list beside the open item from 900 px (Settings.tsx, audit
+// Settings › Connectors / Channels keep their list beside the open item from 900 px (Settings.tsx, audit
 // item 68): the list marks the open item's row as current, and in that narrow column each row puts its state under its
 // name, so the name has the row's width. A list on its own keeps its state at the row's end and marks nothing.
 import { act } from "react";
@@ -7,18 +7,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setToken } from "../../lib/api";
-import { extensionState, type HubExtension } from "../../lib/extensions";
 import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
 import { ChannelList } from "./Channels";
-import { Extensions } from "./Extensions";
 import { ConnectorList } from "./HubConnector";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const EXTENSIONS = [
-  { id: "example-gateway", name: "Example gateway panel with a long name", kind: "ui", status: "running", source: "installed", enabled: true, description: "Shows the gateway's balance" },
-  { id: "example-notes", name: "Example notes", kind: "process", status: "running", source: "installed", enabled: true },
-];
 const CONNECTORS = [
   { id: "github", name: "GitHub", status: "ok", account: "example-user" },
   { id: "telegram", name: "Telegram", status: "not_signed_in" },
@@ -36,7 +30,6 @@ const hubWith = (manager?: string) => {
   const own = <T,>(items: T[]) => (manager ? items.map((x) => ({ ...x, manager })) : items);
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://hub.test").pathname.replace(/^\/api\/v1/, "");
-    if (path === "/extensions" || path === "/plugins") return Promise.resolve(json({ extensions: own(EXTENSIONS), plugins: own(EXTENSIONS), markets: false }));
     if (path === "/connectors") return Promise.resolve(json({ connectors: own(CONNECTORS) }));
     if (path === "/channels") return Promise.resolve(json({ channels: CHANNELS }));
     return Promise.resolve(json({}));
@@ -71,25 +64,6 @@ const stateUnderName = (r: HTMLElement, name: string, state: string) => {
 };
 
 describe("a settings list beside the open item", () => {
-  it("marks the open extension and puts each extension's state under its name", async () => {
-    await draw(<Extensions open={null} openBeside="example-gateway" onOpen={() => {}} />);
-    const open = row("Example gateway panel");
-    expect(open.getAttribute("aria-current")).toBe("true");
-    expect(row("Example notes").hasAttribute("aria-current")).toBe(false);
-    expect(host.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
-    expect(stateUnderName(open, EXTENSIONS[0].name, extensionState(EXTENSIONS[0] as HubExtension))).toBe(true);
-    // the description gives way in the narrow column
-    expect(open.textContent).not.toContain("Shows the gateway's balance");
-  });
-
-  it("keeps an extension list on its own as it was", async () => {
-    await draw(<Extensions open={null} onOpen={() => {}} />);
-    expect(host.querySelectorAll("[aria-current]")).toHaveLength(0);
-    const r = row("Example gateway panel");
-    expect(stateUnderName(r, EXTENSIONS[0].name, extensionState(EXTENSIONS[0] as HubExtension))).toBe(false);
-    expect(r.textContent).toContain("Shows the gateway's balance");
-  });
-
   it("marks the open connector and puts each connector's state under its name", async () => {
     await draw(<ConnectorList openBeside="github" onOpen={() => {}} />);
     const open = host.querySelector<HTMLButtonElement>('[data-connector-row="github"]')!;
@@ -122,10 +96,6 @@ describe("a settings list beside the open item", () => {
     hubWith("work");
     chooseManager("work");
     const onOpen = vi.fn();
-    await draw(<Extensions open={null} openBeside="example-gateway" onOpen={onOpen} />);
-    const extension = row("Example gateway panel");
-    expect(extension.getAttribute("aria-current")).toBe("true");
-    await act(async () => extension.click());
     await draw(<ConnectorList openBeside="github" onOpen={onOpen} />);
     const connector = row("GitHub");
     expect(connector.getAttribute("aria-current")).toBe("true");
@@ -134,7 +104,7 @@ describe("a settings list beside the open item", () => {
     const channel = row("WeChat with a long name");
     expect(channel.getAttribute("aria-current")).toBe("true");
     await act(async () => channel.click());
-    expect(onOpen.mock.calls).toEqual([["example-gateway"], ["github"], ["wechat"]]);
+    expect(onOpen.mock.calls).toEqual([["github"], ["wechat"]]);
     // the same id of another assistant, named in the address, is not this one's
     await draw(<ConnectorList openBeside="github@home" onOpen={() => {}} />);
     expect(host.querySelectorAll("[aria-current]")).toHaveLength(0);

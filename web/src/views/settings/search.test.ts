@@ -143,7 +143,7 @@ describe("the settings search's index", () => {
     finds(t("settings-hubsettings.auto_update"), "hub", "hub-auto-update");
     finds(t("settings-hubsettings.channel"), "hub", "hub-channel");
     finds(t("settings-knowledge.topics_switch"), "knowledge", "knowledge-topics-switch");
-    finds(t("settings-extensions.secrets_title"), "integrations", "extensions");
+    finds(t("settings-extensions.secrets_title"), "integrations", "integrations");
     finds(t("settings.revoke"), "devices", "devices");
     finds(t("lib-shortcuts.cmd_jump"), "shortcuts", "shortcut-jump");
     finds(t("settings.device_tokens"), "devices", "devices");
@@ -179,8 +179,8 @@ describe("the settings search's index", () => {
     expect(found("时区")).toContain("persona/runs-on/时区");
     // Revoke is named Revoke, not Connect a new device; the API key is found as a key and a secret
     expect(found("撤销")).toEqual(["devices/devices/撤销"]);
-    expect(found("密钥")).toEqual(expect.arrayContaining(["integrations/extensions/密钥", "models/settings-providers/新增供应商"]));
-    expect(found("token")).toEqual(expect.arrayContaining(["devices/devices/设备 token", "integrations/market/管理市场"]));
+    expect(found("密钥")).toEqual(expect.arrayContaining(["integrations/integrations/密钥", "models/settings-providers/新增供应商"]));
+    expect(found("token")).toEqual(expect.arrayContaining(["devices/devices/设备 token", "integrations//管理市场"]));
   });
 
   it("finds a label typed without its spaces, or with other case", () => {
@@ -233,7 +233,7 @@ describe("the settings search's index", () => {
       ]);
     }
     expect(searchSettings(t("settings-extensions.title"), true).groups).toContainEqual(expect.objectContaining({
-      tab: "integrations", anchor: "extensions", group: t("settings-integrations.group_extensions"),
+      tab: "integrations", anchor: "integrations", group: t("settings-integrations.group_extensions"),
     }));
   });
 

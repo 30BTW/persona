@@ -138,17 +138,15 @@ vi.mock("./ExtensionMarket", () => ({
     onBack,
     backLabel,
     onOpen,
-    onMarkets,
     onManageMarkets,
   }: {
     manager?: string;
     onBack?: () => void;
     backLabel?: string;
     onOpen: (it: { market: string; id: string }) => void;
-    onMarkets?: () => void;
     onManageMarkets?: () => void;
   }) => {
-    const manage = onManageMarkets ?? onMarkets;
+    const manage = onManageMarkets;
     return (
       <div data-mock-market-catalog data-back-label={backLabel ?? ""} data-manager={manager}>
         {onBack && <button type="button" data-mock-market-back onClick={onBack}>Back</button>}

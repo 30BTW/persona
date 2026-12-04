@@ -19,7 +19,6 @@ import { setRoster, type ManagerList } from "../../lib/managers";
 import { applyCompleteSessions, getState, subscribe } from "../../lib/store";
 import type { ExtensionTrust } from "../../lib/tracks";
 import { FEATURES } from "./FeishuBot";
-import { Extensions } from "./Extensions";
 import { IntegrationDetail as DetailView, partitionExtensionFields } from "./IntegrationDetail";
 import { IntegrationDetail } from "../../test/legacy-integration-detail";
 import { projectedDetailModel } from "./integrations/projectedDetail";
@@ -1567,15 +1566,13 @@ describe("integration detail parity", () => {
     expect(section("management")?.textContent).toContain(t("settings-extensions.uninstall"));
   });
 
-  it.each(["classic", "unified"])("counts fields that need Save in the %s editor", async (editor) => {
+  it("counts fields that need Save in the integration editor", async () => {
     currentExt.form!.fields!.push(
       { name: "computers", type: "array", items: { name: "", type: "string", format: "machine" } },
       { name: "minutes", type: "integer" },
     );
     currentExt.config = { ...currentExt.config, computers: ["demo"], minutes: 5 };
-    await act(async () => root.render(editor === "classic"
-      ? <Extensions open={extension.id} onOpen={() => {}} />
-      : <IntegrationDetail target={extension} />));
+    await act(async () => root.render(<IntegrationDetail target={extension} />));
     const save = () => [...host.querySelectorAll("button")].find((b) => b.textContent === t("common.save")
       && b.parentElement?.textContent?.includes(t("settings-extensions.revert")));
     const editField = (name: string, value: string) => act(() => setInputValue(input(name), value));
@@ -1587,9 +1584,9 @@ describe("integration detail parity", () => {
     editField("display_alias", "First edit");
     editField("display_alias", "Second edit");
     editField("minutes", "10");
-    expect(host.textContent).toContain(editor === "classic" ? "还有 2 项待保存" : t("settings-integrations.extension_config_unsaved", { count: 2 }));
+    expect(host.textContent).toContain(t("settings-integrations.extension_config_unsaved", { count: 2 }));
     editField("minutes", "5");
-    expect(host.textContent).toContain(editor === "classic" ? "还有 1 项待保存" : t("settings-integrations.extension_config_unsaved", { count: 1 }));
+    expect(host.textContent).toContain(t("settings-integrations.extension_config_unsaved", { count: 1 }));
 
     editField("minutes", "invalid");
     expect(host.textContent).toContain(t("settings-extensions.not_a_number"));
@@ -1710,10 +1707,11 @@ describe("integration detail parity", () => {
     }
   }, 30000);
 
-  it("shares an extension draft with the legacy page and clears it on re-pairing", async () => {
+  it("restores an extension draft on reopening and clears it on re-pairing", async () => {
     await act(async () => root.render(<IntegrationDetail target={extension} />));
     await act(async () => setInputValue(input("endpoint"), "https://edited.example.com"));
-    await act(async () => root.render(<Extensions open="larkx" onOpen={() => {}} />));
+    await act(async () => root.render(null));
+    await act(async () => root.render(<IntegrationDetail target={extension} />));
     expect(input("endpoint").value).toBe("https://edited.example.com");
     expect(unloadWarns()).toBe(true);
     await act(async () => {

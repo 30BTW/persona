@@ -13,7 +13,8 @@ vi.mock("../../lib/channels", async (original) => ({
   channelDetail: () => Promise.resolve({ id: "demo", name: "Demo", kind: "im", source: "builtin", installed: true, enabled: true, state: "connected", capabilities: {}, bind: "none", features: [], waiting: { answers: 0, asks: 0 } }),
 }));
 import { ChannelPage } from "./Channels";
-import { Extensions } from "./Extensions";
+import { decodeIntegrationsRoute } from "./integrations/compat/legacy-routes";
+import { Integrations } from "./Integrations";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -58,14 +59,15 @@ describe("an item's page under a phone's top bar", () => {
   });
 
   it.each([
-    { open: "-market", label: () => t("settings-extensionmarket.extensions") },
+    { open: "-market", label: () => t("settings-integrations.back") },
     { open: "-market/example-market/example", label: () => t("settings-extensionmarket.market_title") },
     { open: "-markets", label: () => t("settings-extensionmarket.market_title") },
     { open: "example/ui/main", label: () => "Example calendar" },
   ])("extension page $open draws its own Back only without the top bar's", async ({ open, label }) => {
-    await draw(<Extensions open={open} headerBack onOpen={() => {}} />);
+    const route = decodeIntegrationsRoute("extensions", open);
+    await draw(<Integrations route={route} headerBack onOpen={() => {}} onBack={() => {}} />);
     expect(ownBack(label())).toHaveLength(0);
-    await draw(<Extensions key="wide" open={open} onOpen={() => {}} />);
+    await draw(<Integrations key="wide" route={route} onOpen={() => {}} onBack={() => {}} />);
     expect(ownBack(label())).toHaveLength(1);
   });
 });

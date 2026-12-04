@@ -8,7 +8,7 @@ import type { HubExtensionDetail } from "../../lib/extensions";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import { setRoster } from "../../lib/managers";
 import { toast } from "../../ui/atoms";
-import { Extensions } from "./Extensions";
+
 import { IntegrationDetail } from "../../test/legacy-integration-detail";
 
 vi.mock("../../lib/store", async (original) => {
@@ -121,7 +121,7 @@ afterEach(() => {
   resetManagerChoice();
 });
 
-describe("implied_events Stop action in Settings > Extensions", () => {
+describe("implied_events Stop action in Integrations", () => {
   it("shows Stop only on the implied_events row and cancels cleanly without calling DELETE", async () => {
     const detail = uniqueDetail();
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -130,7 +130,7 @@ describe("implied_events Stop action in Settings > Extensions", () => {
       return ok(detail);
     }));
 
-    act(() => root.render(<Extensions open={detail.id} onOpen={() => {}} />));
+    act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: detail.id, manager: "assistant" }} />));
     await flush();
 
     const networkRow = host.querySelector('[data-permission-key="network"]')!;
@@ -172,7 +172,7 @@ describe("implied_events Stop action in Settings > Extensions", () => {
       return ok(current);
     }));
 
-    act(() => root.render(<Extensions open={current.id} onOpen={() => {}} />));
+    act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: current.id, manager: "assistant" }} />));
     await flush();
 
     const input = host.querySelector<HTMLInputElement>("input")!;
@@ -214,7 +214,7 @@ describe("implied_events Stop action in Settings > Extensions", () => {
       return ok(detail);
     }));
 
-    act(() => root.render(<Extensions open={detail.id} onOpen={() => {}} />));
+    act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: detail.id, manager: "assistant" }} />));
     await flush();
 
     const stopBtn = stopButtonIn(host.querySelector('[data-permission-key="implied_events"]')!)!;
@@ -243,7 +243,7 @@ describe("implied_events Stop action in Settings > Extensions", () => {
       return ok(readOnlyDetail);
     }));
 
-    act(() => root.render(<Extensions open={readOnlyDetail.id} onOpen={() => {}} />));
+    act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: readOnlyDetail.id, manager: "assistant" }} />));
     await flush();
 
     const readOnlyRow = host.querySelector('[data-permission-key="implied_events"]')!;
@@ -263,7 +263,7 @@ describe("implied_events Stop action in Settings > Extensions", () => {
       return ok(offlineDetail);
     }));
 
-    act(() => root.render(<Extensions open={offlineDetail.id} onOpen={() => {}} />));
+    act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: offlineDetail.id, manager: "assistant" }} />));
     await flush();
 
     const offlineStop = stopButtonIn(host.querySelector('[data-permission-key="implied_events"]')!)!;
@@ -337,7 +337,7 @@ describe("implied_events Stop action in Settings > Extensions", () => {
       return ok(detail);
     }));
 
-    act(() => root.render(<Extensions open={detail.id} onOpen={() => {}} />));
+    act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: detail.id, manager: "assistant" }} />));
     await flush();
 
     const stopBtn = stopButtonIn(host.querySelector('[data-permission-key="implied_events"]')!)!;
@@ -380,7 +380,7 @@ describe("implied_events Stop action in Settings > Extensions", () => {
       return ok(current);
     }));
 
-    act(() => root.render(<Extensions open={current.id} onOpen={() => {}} />));
+    act(() => root.render(<IntegrationDetail target={{ kind: "extension", id: current.id, manager: "assistant" }} />));
     await flush();
 
     const stopBtn = stopButtonIn(host.querySelector('[data-permission-key="implied_events"]')!)!;

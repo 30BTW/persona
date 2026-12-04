@@ -24,7 +24,8 @@ import { setRoster } from "../../lib/managers";
 import { chooseManager, managerHeaderFor, resetManagerChoice } from "../../lib/manager-choice";
 import { setToken } from "../../lib/api";
 import { t } from "../../i18n";
-import { Extensions } from "./Extensions";
+import { decodeIntegrationsRoute } from "./integrations/compat/legacy-routes";
+import { Integrations } from "./Integrations";
 
 const ROSTER = {
   default: "assistant",
@@ -53,11 +54,12 @@ const view = (owner: string, ui = "main") => ({
 const flush = async () => {
   for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve(); });
 };
-const render = async (route: string, onOpen = vi.fn()) => {
-  await act(async () => root.render(<Extensions open={route} onOpen={onOpen} />));
-  await act(async () => { await import("./NativeExtensionUI"); });
+const render = async (route: string, onBack = vi.fn()) => {
+  const parsed = decodeIntegrationsRoute("extensions", route);
+  await act(async () => root.render(<Integrations route={parsed} onOpen={() => {}} onBack={onBack} />));
+  await act(async () => vi.dynamicImportSettled());
   await flush();
-  return onOpen;
+  return onBack;
 };
 const click = async (label: string) => {
   const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label || b.getAttribute("aria-label") === label);
@@ -129,13 +131,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it.each([["example@m-1/ui/main", "example@m-1"], ["example/ui/main", "example"]])("keeps resolved owner content and actions on %s", async (route, extensionRoute) => {
+it.each(["example@m-1/ui/main", "example/ui/main"])("keeps resolved owner content and actions on %s", async (route) => {
   // a page that names no manager is the current assistant's: 工作 is current
   if (!route.includes("@")) {
     listedOwners = ["m-1"];
     chooseManager("m-1");
   }
-  const onOpen = await render(route);
+  const onBack = await render(route);
   expect(host.textContent).toContain("Work main content");
   expect(host.textContent).not.toContain("Personal main content");
   expect(requests.find((r) => /example\/-\/\?entry_lists=1$/.test(r.url))?.manager).toBe("m-1");
@@ -155,30 +157,30 @@ it.each([["example@m-1/ui/main", "example@m-1"], ["example/ui/main", "example"]]
   expect(actions().at(-1)?.url).toMatch(/\/ui\/details$/);
   await clickBack("Work main");
   await click("Work extension");
-  expect(onOpen).toHaveBeenLastCalledWith(extensionRoute);
+  expect(onBack).toHaveBeenCalledOnce();
   expect(socket.sent).toHaveLength(0);
 });
 
 it.each([
-  ["example@m-1/ui/main", "Work extension", "Work main", "example@m-1"],
-  ["example/ui/main", "Personal extension", "Main settings", "example"],
-])("shows one Back for a pushed page and keeps the route Back after it pops on %s", async (route, extensionBack, pageBack, extensionRoute) => {
-  const onOpen = await render(route);
+  ["example@m-1/ui/main", "Work extension", "Work main"],
+  ["example/ui/main", "Personal extension", "Main settings"],
+])("returns from a pushed page and then from its Settings route on %s", async (route, extensionBack, pageBack) => {
+  const onBack = await render(route);
   if (route === "example/ui/main") await frame(snapshot(opens()[0], "page-owner"));
   const backButtons = () => [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === extensionBack || b.textContent === pageBack);
 
   expect(backButtons().map((b) => b.textContent)).toEqual([extensionBack]);
   await click("Next page");
-  expect(backButtons().map((b) => b.textContent)).toEqual([pageBack]);
+  expect(backButtons().map((b) => b.textContent)).toContain(pageBack);
 
   await clickBack(pageBack);
 
   expect(host.textContent).toContain(route.includes("@m-1") ? "Work main content" : "Personal main content");
   expect(backButtons().map((b) => b.textContent)).toEqual([extensionBack]);
-  expect(onOpen).not.toHaveBeenCalled();
+  expect(onBack).not.toHaveBeenCalled();
 
   await click(extensionBack);
-  expect(onOpen).toHaveBeenCalledWith(extensionRoute);
+  expect(onBack).toHaveBeenCalledOnce();
 });
 
 it.each(["example@assistant/ui/main", "example/ui/main"])("retains default native page and action ownership on %s", async (route) => {

@@ -59,7 +59,7 @@ it("requires scoped transport and admin navigation in integration and external s
   const paths = directories.flatMap((dir) => readdirSync(dir, { withFileTypes: true, recursive: true })
     .filter((entry) => entry.isFile() && /(?<!\.test)\.tsx?$/.test(entry.name))
     .map((entry) => join(entry.parentPath, entry.name)));
-  paths.push(...["Integrations", "IntegrationDetail", "ExtensionView"].map((name) => fileURLToPath(new URL(`../${name}.tsx`, import.meta.url))));
+  paths.push(...["Integrations", "IntegrationDetail", "ExtensionMarket", "ExtensionView"].map((name) => fileURLToPath(new URL(`../${name}.tsx`, import.meta.url))));
   paths.push(fileURLToPath(new URL("../../subscriptions/SourcesUI.tsx", import.meta.url)));
   expect(paths.flatMap((path) => violations(path, readFileSync(path, "utf8")))).toEqual([]);
 });

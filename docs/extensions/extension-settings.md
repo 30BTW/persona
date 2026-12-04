@@ -93,7 +93,12 @@ Keep the host's existing contribution switches, isolation status, declared permi
 
 ## Web implementation and API boundary
 
-`web/src/views/settings/ExtensionSettingsPage.tsx` owns the five standard sections and lifecycle controls. Every extension-detail route in `web/src/views/settings/Extensions.tsx` renders it; authentication, schema fields, secrets and custom-page links are passed only into its configuration area. Host-rendered contribution, isolation and permission details follow the identity summary. The Web page maps the hub's contribution-category `kind` to **Extension type** and shows **Runtime** as **Not provided**, rather than presenting an internal category key as a runtime. Network permissions lead with plain words and say that the listed hosts are the services the extension declared; the personal agent-runtime permission explains what it reaches without exposing `runtime.sock`. The market's package-preview page is an installation/consent workflow, not another extension settings page; connector and channel settings retain their separate business switches.
+In **Settings › Integrations & Extensions**, `web/src/views/settings/IntegrationDetail.tsx` places configuration,
+connection and maintenance in the shared detail sections. `web/src/views/settings/ExtensionSettingsPage.tsx` supplies
+About, Updates and lifecycle copy. `web/src/views/settings/integrations/ExtensionConfiguration.tsx` renders fields and
+write-only secret dialogs. The exposure summary calls the hub's contribution category **Extension type**. Permission
+descriptions explain the declared hosts and the agent-runtime connection in user terms. The market's package preview
+is opened separately for installation consent.
 
 No new server fields are needed for this web implementation: the established `source`, `origin`, `read_only`, `attached`, `auto_upgrade`, `auto_upgrade_paused`, `upgrade` and `previous_version` responses already distinguish the supported full-rights market operations. `origin` is manager-owned installation metadata, not a manifest setting. Web does not offer owner-only local/attached management actions or infer privileges from an arbitrary source URL. Global automatic-upgrade state and manual catalog refresh explicitly target the same manager as the extension. Actual authorization remains enforced by the existing manager endpoints.
 
