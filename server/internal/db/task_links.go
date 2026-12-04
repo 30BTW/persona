@@ -72,16 +72,36 @@ func (d *DB) TaskLinks() TaskLinkStore { return TaskLinkStore{queries: d.pool} }
 // TaskLinksTx uses the caller's transaction for all operations on the returned store.
 func TaskLinksTx(tx pgx.Tx) TaskLinkStore { return TaskLinkStore{queries: tx} }
 
+const (
+	TaskLinkInboxItemKind       = "inbox_item"
+	TaskLinkExternalBindingKind = "external_binding"
+	TaskLinkInboxRefPrefix      = "inbox:"
+	TaskLinkBindingRefPrefix    = "binding:"
+)
+
 const taskLinkColumns = `id, task_id, kind, external_ref, source_extension, role, delivery_state,
 	label, url, meta_json, created_at, updated_at`
 
 // CreateLink inserts a link with an explicit role and returns the stored row.
 func (s TaskLinkStore) CreateLink(ctx context.Context, link TaskLinkRow) (TaskLinkRow, error) {
+	return s.insertLink(ctx, link, "")
+}
+
+// SaveInboxTaskLink keeps the same identity when a manual association is retried.
+func (s TaskLinkStore) SaveInboxTaskLink(ctx context.Context, link TaskLinkRow) (TaskLinkRow, error) {
+	return s.insertLink(ctx, link, `ON CONFLICT (id) DO UPDATE SET
+		kind = EXCLUDED.kind, label = EXCLUDED.label, url = EXCLUDED.url, meta_json = EXCLUDED.meta_json,
+		updated_at = CASE WHEN (task_links.kind, task_links.label, task_links.url, task_links.meta_json)
+			IS DISTINCT FROM (EXCLUDED.kind, EXCLUDED.label, EXCLUDED.url, EXCLUDED.meta_json)
+			THEN EXCLUDED.updated_at ELSE task_links.updated_at END`)
+}
+
+func (s TaskLinkStore) insertLink(ctx context.Context, link TaskLinkRow, conflict string) (TaskLinkRow, error) {
 	if err := link.Role.validate(); err != nil {
 		return TaskLinkRow{}, err
 	}
 	return scanTaskLink(s.queries.QueryRow(ctx, `INSERT INTO task_links (`+taskLinkColumns+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, '{}'::jsonb), $11, $12)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, '{}'::jsonb), $11, $12) `+conflict+`
 		RETURNING `+taskLinkColumns, link.ID, link.TaskID, link.Kind, link.ExternalRef, link.SourceExtension,
 		link.Role.name, link.DeliveryState, link.Label, link.URL, link.MetaJSON, link.CreatedAt, link.UpdatedAt))
 }

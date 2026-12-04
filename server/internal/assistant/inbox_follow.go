@@ -77,7 +77,7 @@ func (it *InboxItem) nowKey() string {
 			return NowDoneReplied
 		case doneByManager:
 			return NowDoneManager
-		case "user":
+		case "user", bulkTask:
 			return NowDoneUser
 		case "read":
 			return NowDoneRead

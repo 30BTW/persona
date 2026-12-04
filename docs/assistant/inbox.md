@@ -81,12 +81,25 @@ or the manager restarts and retries). A previous interrupted send (hub stopped o
 ### Route external updates to work
 
 Inbox source routing is for people who want specific chats, repositories, mail or subscriptions to update their work.
+Persona filters each incoming update before following up. Muted and folded updates stop in Inbox. FYI entries
+appear quietly in the task's activity. An actionable update from a linked pull request or issue can go directly
+to its available Agent while the task is active. Conversations and email go to the task's supervisor, as do
+updates for work that is parked or has no available Agent. Persona uses the direction's conversation when present
+and otherwise the main conversation. A forwarded update asks the recipient to verify the facts, the value of the
+request, and the current task scope before taking action. The supervisor brings a proposed scope change to the owner.
+
 Forwarding starts after the owner configures a source mode. Persona uses the closest applicable binding and sends
-actionable updates to one owner. FYI updates are kept in the target's activity. When a source serves several topics,
-Persona can sort short summaries against the bound work. New work appears as a to-do confirmation unless the owner
-has enabled automatic to-do creation for its owning direction. An update to work already in progress goes to the
-existing owner. The Inbox can receive the update before it is routed. Digest sources wait for their configured window.
+actionable updates to one owner. New work appears as a to-do confirmation unless the owner has enabled automatic
+to-do creation for its owning direction. Digest sources wait for their configured window.
 See [External source bindings](../protocol/protocol.md#external-source-bindings) for configuration and source identities.
+
+### Link Inbox items to tasks
+
+With the Task Kernel enabled, an owner can attach the selected Inbox items to an existing task or give the items
+a new task of their own. Select a source to follow its future updates. A one-time notification delivers the selected
+version to the appropriate recipient through the same delivery journal. Marking the items done is optional. Undo
+restores just the items filed by the action. The task and its links stay available. Use Unlink to remove an item's
+association and the external binding's controls to pause or remove ongoing follow-up.
 
 ### Move existing forwarding rules
 

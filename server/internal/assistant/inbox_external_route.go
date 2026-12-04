@@ -4,16 +4,13 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 )
-
-const externalDigestDefault = 60 * time.Minute
 
 type externalTarget = w.ExternalInboxTarget
 type externalDelivery = w.ExternalInboxDelivery
@@ -65,7 +62,7 @@ func selectExternalCandidates(work w.ExternalInboxWork, config w.ExternalRouting
 	if len(work.Path) == 0 {
 		return result, errors.New("external Inbox event has no reference path")
 	}
-	result.watches = selectExternalWatches(work.ExternalInboxEvent, config.Watches)
+	result.watches = taskapp.SelectExternalWatches(work.ExternalInboxEvent, config.Watches)
 	if work.WatchOnly {
 		return result, nil
 	}
@@ -102,12 +99,12 @@ func selectExternalCandidates(work w.ExternalInboxWork, config w.ExternalRouting
 				return result, err
 			}
 			policy := effective.Policy
-			at, enabled := externalPolicyTime(work.ReceivedAt, policy)
+			at, enabled := taskapp.ExternalPolicyTime(work.ReceivedAt, policy)
 			if !enabled && effective.Provenance.Mode.Source == w.ExternalPolicyDefault {
 				continue // a default-off projection is not an opt-in
 			}
 			seen[target] = true
-			if !enabled || !externalFilterMatches(policy.PreFilter, work.ExternalInboxEvent) {
+			if !enabled || !taskapp.ExternalFilterMatches(policy.PreFilter, work.ExternalInboxEvent) {
 				continue
 			}
 			owner := *policy.ActionRole == "owner" && links[target] != "reference"
@@ -131,87 +128,29 @@ func selectExternalCandidates(work w.ExternalInboxWork, config w.ExternalRouting
 	if err != nil {
 		return result, err
 	}
-	at, enabled := externalPolicyTime(work.ReceivedAt, effective.Policy)
-	if enabled && externalFilterMatches(effective.Policy.PreFilter, work.ExternalInboxEvent) {
+	at, enabled := taskapp.ExternalPolicyTime(work.ReceivedAt, effective.Policy)
+	if enabled && taskapp.ExternalFilterMatches(effective.Policy.PreFilter, work.ExternalInboxEvent) {
 		result.readyAt, result.unmatched = at, true
 	}
 	return result, nil
-}
-
-// selectExternalWatches deterministically matches active watch rules along the event path
-// using ExternalPreFilter without invoking any model.
-func selectExternalWatches(ev w.ExternalInboxEvent, watches []w.ExternalWatch) []w.ExternalWatch {
-	if len(watches) == 0 || len(ev.Path) == 0 {
-		return nil
-	}
-	var matched []w.ExternalWatch
-	seen := map[w.ExternalWatchID]bool{}
-	for _, rule := range watches {
-		if rule.Status != w.ExternalWatchActive || seen[rule.ID] {
-			continue
-		}
-		if !slices.Contains(ev.Path, rule.ExternalRef) {
-			continue
-		}
-		if !externalFilterMatches(&rule.PreFilter, ev) {
-			continue
-		}
-		seen[rule.ID] = true
-		matched = append(matched, rule)
-	}
-	return matched
-}
-
-func externalPolicyTime(at time.Time, policy w.ExternalPolicy) (time.Time, bool) {
-	switch *policy.Mode {
-	case "realtime":
-		return at, true
-	case "digest":
-		interval := externalDigestDefault
-		if policy.DigestIntervalMinutes != nil {
-			interval = time.Duration(*policy.DigestIntervalMinutes) * time.Minute
-		}
-		return at.Truncate(interval).Add(interval), true
-	default:
-		return time.Time{}, false
-	}
-}
-
-func externalFilterMatches(filter *w.ExternalPreFilter, ev w.ExternalInboxEvent) bool {
-	if filter == nil {
-		return true
-	}
-	text := strings.ToLower(ev.Title + "\n" + ev.Summary)
-	if len(filter.Keywords) > 0 && !slices.ContainsFunc(filter.Keywords, func(keyword string) bool {
-		return strings.Contains(text, strings.ToLower(keyword))
-	}) {
-		return false
-	}
-	if len(filter.Senders) > 0 && !slices.ContainsFunc(filter.Senders, func(term string) bool {
-		return slices.ContainsFunc(ev.Senders, func(sender string) bool { return strings.EqualFold(sender, term) })
-	}) {
-		return false
-	}
-	if len(filter.Mentions) == 0 {
-		return true
-	}
-	mentions := strings.FieldsFunc(text, func(r rune) bool {
-		return r != '@' && r != '_' && r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	return slices.ContainsFunc(filter.Mentions, func(term string) bool {
-		term = strings.TrimPrefix(strings.ToLower(term), "@")
-		return slices.Contains(mentions, "@"+term) || slices.Contains(ev.Mentions, term)
-	})
 }
 
 func (c externalCandidate) recipient() externalDelivery {
 	return externalDelivery{Target: c.externalTarget, Scope: c.externalTarget}
 }
 
-// deterministicExternalPlan handles exact matches and PR role disambiguation
-// without invoking a model. The former applies to both work and FYI delivery.
-func deterministicExternalPlan(work w.ExternalInboxWork, sel externalSelection) (externalPlan, bool) {
+// deterministicExternalPlan requires an admitted tier before assigning any owner.
+func deterministicExternalPlan(work w.ExternalInboxWork, sel externalSelection, tier string) (externalPlan, bool) {
 	var plan externalPlan
+	if tier == TierFYI {
+		for _, c := range sel.candidates {
+			plan.FYI = append(plan.FYI, c.recipient())
+		}
+		return plan, true
+	}
+	if tier == "" && (len(sel.candidates) > 0 || sel.unmatched) {
+		return plan, false
+	}
 	if sel.unmatched {
 		plan.Ask = true
 		return plan, true
@@ -228,7 +167,7 @@ func deterministicExternalPlan(work w.ExternalInboxWork, sel externalSelection) 
 		}
 		return plan, true
 	}
-	if work.Path[0].Provider != "github" || work.Path[0].Item == (w.ExternalRefNode{}) {
+	if !taskapp.CodeDeliveryRef(work.Ref) {
 		return plan, false
 	}
 	for _, preferDelivery := range []bool{true, false} {
@@ -287,8 +226,8 @@ func externalPlanFromVerdict(work w.ExternalInboxWork, sel externalSelection, v 
 		} else {
 			plan.Ask = true
 		}
-	case "assign":
-		if v.Owner == nil && len(v.FYI) == 0 {
+	case "fyi", "assign":
+		if v.Disposition == "fyi" && v.Owner != nil || v.Owner == nil && len(v.FYI) == 0 {
 			return plan, errExternalVerdict
 		}
 		find := func(target externalTarget) (externalCandidate, bool) {

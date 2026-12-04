@@ -55,6 +55,7 @@ var TaskWriteRoutes = []string{
 }
 
 func init() {
+	TaskWriteRoutes = append(TaskWriteRoutes, TaskInboxRoutes...)
 	Routes = append(Routes, TaskWriteRoutes...)
 }
 

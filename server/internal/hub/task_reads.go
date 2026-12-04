@@ -21,6 +21,7 @@ type taskConnectionKey struct{}
 type taskConnection struct {
 	conn       *busConn
 	bodyStream bool
+	inbox      bool
 }
 
 // taskConnections pins each eligible connection so a replacement must advertise its own support.
@@ -45,7 +46,7 @@ func (h *Hub) taskConnections(ids []string, writes bool) ([]taskConnection, int)
 			emptyStatus = http.StatusConflict
 			continue
 		}
-		targets = append(targets, taskConnection{conn: c, bodyStream: writes && slices.Contains(c.presence.Capabilities, assistantwire.CapabilityHTTPBodyStream)})
+		targets = append(targets, taskConnection{conn: c, bodyStream: writes && slices.Contains(c.presence.Capabilities, assistantwire.CapabilityHTTPBodyStream), inbox: writes && c.presence.offersTaskInbox()})
 	}
 	if len(targets) == 0 {
 		return nil, emptyStatus

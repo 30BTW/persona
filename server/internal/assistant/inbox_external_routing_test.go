@@ -29,8 +29,6 @@ func externalPush(thread, cursor, summary string) connector.InboxThing {
 
 func TestExternalInboxLegacyForwardCutoverAndRollback(t *testing.T) {
 	f := newExternalRoutingFixture(t)
-	// The regular Inbox handling pass also calls legacy forwarding. Exercise
-	// the collection-triggered pass on its own so its lock fences delivery.
 	f.inbox.handing.Lock()
 	defer f.inbox.handing.Unlock()
 	target := f.todo(t, "todo_legacy_forward", "legacy_agent")
@@ -41,7 +39,7 @@ func TestExternalInboxLegacyForwardCutoverAndRollback(t *testing.T) {
 	}
 	turnInboxTodoForwardOn(t, f.Service)
 	thing := connector.InboxThing{
-		Thread: "example/repo#83", Last: "comment:1", URL: link, Title: "Review", Sender: "Reviewer", Preview: "Review feedback",
+		Thread: "example/repo#83", Kind: "review_requested", Last: "comment:1", URL: link, Title: "Review", Sender: "Reviewer", Preview: "Review feedback",
 	}
 	path, err := externalbindingadapt.Path(githubExternalRef(thing))
 	if err != nil {
@@ -51,7 +49,6 @@ func TestExternalInboxLegacyForwardCutoverAndRollback(t *testing.T) {
 		t.Helper()
 		thing.Last, thing.At = id, time.Now()
 		now := f.collect(t, w.InboxSource{ID: source, Via: "github", Things: []connector.InboxThing{thing}})
-		// The collector starts a legacy pass after it commits the batch.
 		f.inbox.forwarding.Lock()
 		f.inbox.forwarding.Unlock()
 		f.sweep(t, now)
@@ -89,21 +86,25 @@ func TestExternalInboxLarkTopicKeepsNativeOwnerMessageAndRoutesNewUpdatesOnce(t 
 	f.hub.mu.Lock()
 	f.hub.hello.Owner = "ou_owner"
 	f.hub.mu.Unlock()
-	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
-		t.Fatal("the legacy projection and explicit binding duplicated the same candidate")
-		return nil, nil
+	f.inbox.externalTriage = func(_ context.Context, in externalTriageInput) ([]externalVerdict, error) {
+		if len(in.Candidates) != 1 {
+			t.Fatalf("a single topic binding must go through one candidate: %+v", in)
+		}
+		if strings.Contains(in.Summaries[0], "chatter") {
+			return []externalVerdict{{Disposition: "ignore"}}, nil
+		}
+		return []externalVerdict{{Disposition: "fyi", FYI: []externalTarget{target}}}, nil
 	}
 	f.policy(t, ref, externalRealtime())
 	f.bind(t, ref, target, w.ExternalPolicy{})
 	collect := func(id, sender string) time.Time {
 		return f.collect(t, w.InboxSource{ID: "larkcli", Things: []connector.InboxThing{{
 			Thread: "larkcli:chat:" + testChat + ":thread:" + testThread, Last: id,
-			Title: "Topic update", Preview: "Update from the topic", At: time.Now(),
+			Title: "Topic update", Preview: id, At: time.Now(),
 			Tags: []connector.Tag{{Key: connector.TagSender, Value: sender}},
 		}}})
 	}
-	now := collect("om_owner", "ou_owner")
-	f.sweep(t, now)
+	f.sweep(t, collect("om_owner", "ou_owner"))
 	if len(f.sent()) != 0 || len(f.feed(t, target)) != 0 {
 		t.Fatal("the owner's message reached the scoped Inbox delivery path")
 	}
@@ -113,10 +114,12 @@ func TestExternalInboxLarkTopicKeepsNativeOwnerMessageAndRoutesNewUpdatesOnce(t 
 	if err != nil || len(decisions) != 1 || decisions[0].SourceMessage != "feishu-om_owner" {
 		t.Fatalf("native topic decision: %+v, %v", decisions, err)
 	}
-	now = collect("om_update", "ou_other")
-	f.sweep(t, now)
-	if got := f.feed(t, target); len(got) != 1 {
-		t.Fatalf("incoming updates should have one scoped delivery to the native to-do: %+v", got)
+	for _, id := range []string{"om_chatter", "om_update"} {
+		f.sweep(t, collect(id, "ou_other"))
+	}
+	queued, _ := f.queuedRelays()
+	if got := f.feed(t, target); len(got) != 1 || len(f.sent()) != 0 || len(queued) != 0 {
+		t.Fatalf("topic chatter was not filtered or FYI was not passive: %+v, %+v", got, queued)
 	}
 }
 
@@ -127,38 +130,35 @@ func TestExternalInboxMostSpecificAndConservativeDefaults(t *testing.T) {
 	container := externalPushRef()
 	item := container
 	item.Item = externalNode("item", "alert")
-	// The binding without a forwarding mode is inert.
 	f.bind(t, item, b, w.ExternalPolicy{})
-	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
-		t.Fatal("a default-off or deterministic route called triage")
-		return nil, nil
+	f.inbox.externalTriage = func(_ context.Context, in externalTriageInput) ([]externalVerdict, error) {
+		if len(in.Candidates) != 1 || in.Candidates[0].externalTarget != b || !strings.Contains(in.Summaries[0], "Warning for @me") {
+			t.Fatalf("prefilter admitted the wrong event: %+v", in)
+		}
+		return []externalVerdict{{Disposition: "assign", Owner: &b}}, nil
 	}
 	const source = "push"
-	now := f.collect(t, w.InboxSource{ID: source, Things: []connector.InboxThing{externalPush("alert", "one", "New warning")}})
-	f.sweep(t, now)
-	if got := f.sent(); len(got) != 0 || len(f.feed(t, b)) != 0 {
-		t.Fatalf("default-off forwarded: %v", got)
+	f.sweep(t, f.collect(t, w.InboxSource{ID: source, Things: []connector.InboxThing{externalPush("alert", "one", "New warning")}}))
+	if len(f.feed(t, b)) != 0 {
+		t.Fatal("default-off forwarded")
 	}
 
 	f.bind(t, container, a, w.ExternalPolicy{})
 	f.policy(t, w.ExternalRef{Provider: "push"}, externalRealtime())
 	f.policy(t, container, w.ExternalPolicy{PreFilter: &w.ExternalPreFilter{Keywords: []string{"warning"},
 		Mentions: []string{"me"}, Senders: []string{"Reviewer"}}})
-	now = f.collect(t, w.InboxSource{ID: source, Things: []connector.InboxThing{externalPush("alert", "two", "Warning for @megan")}})
-	f.sweep(t, now)
-	if len(f.sent()) != 0 {
+	f.sweep(t, f.collect(t, w.InboxSource{ID: source, Things: []connector.InboxThing{externalPush("alert", "two", "Warning for @megan")}}))
+	if len(f.feed(t, a)) != 0 || len(f.feed(t, b)) != 0 {
 		t.Fatal("mention filter matched a partial mention")
 	}
-	now = f.collect(t, w.InboxSource{ID: source, Extension: true, Things: []connector.InboxThing{externalPush("alert", "three", "Warning for @me")}})
-	f.sweep(t, now)
-	if got := f.sent(); !slices.Equal(got, []string{"item_agent"}) || len(f.feed(t, a)) != 0 || len(f.feed(t, b)) != 1 {
-		t.Fatalf("most-specific route sent to %v", got)
+	f.sweep(t, f.collect(t, w.InboxSource{ID: source, Extension: true, Things: []connector.InboxThing{externalPush("alert", "three", "Warning for @me")}}))
+	if len(f.sent()) != 0 || len(f.feed(t, a)) != 0 || len(f.feed(t, b)) != 1 {
+		t.Fatal("most-specific route must only record the accepted update")
 	}
 	for i, mode := range []w.ExternalForwardMode{"on_demand", "off"} {
 		f.policy(t, item, w.ExternalPolicy{Mode: &mode})
-		now = f.collect(t, w.InboxSource{ID: source, Things: []connector.InboxThing{externalPush("alert", string(mode), "Warning for @me")}})
-		f.sweep(t, now)
-		if len(f.sent()) != 1 || len(f.feed(t, a)) != 0 {
+		f.sweep(t, f.collect(t, w.InboxSource{ID: source, Things: []connector.InboxThing{externalPush("alert", string(mode), "Warning for @me")}}))
+		if len(f.feed(t, b)) != 1 || len(f.feed(t, a)) != 0 {
 			t.Fatalf("case %d: item %s fell through to a parent", i, mode)
 		}
 	}
@@ -188,7 +188,7 @@ func TestExternalInboxGitHubRolesDedupAndRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		thing := connector.InboxThing{Thread: "example/repo#17" + suffix, Last: "comment:1", URL: link, Title: "Review", Preview: "Review feedback", At: time.Now()}
+		thing := connector.InboxThing{Thread: "example/repo#17" + suffix, Last: "comment:1", URL: link, Title: "Review", Preview: "Review feedback", At: time.Now(), Tier: connector.TierAction}
 		path, err := externalbindingadapt.Path(githubExternalRef(thing))
 		if err != nil {
 			t.Fatal(err)
@@ -200,12 +200,9 @@ func TestExternalInboxGitHubRolesDedupAndRestart(t *testing.T) {
 		if suffix == "/pull/17" {
 			f.bind(t, w.ExternalRef{Provider: "github", Container: ref.Container}, delivery, externalRealtime())
 		}
-		now := f.collect(t, w.InboxSource{ID: "github", Things: []connector.InboxThing{thing}},
-			w.InboxSource{ID: "mirror", Via: "github", Things: []connector.InboxThing{thing}})
-		f.sweep(t, now)
+		f.sweep(t, f.collect(t, w.InboxSource{ID: "github", Things: []connector.InboxThing{thing}},
+			w.InboxSource{ID: "mirror", Via: "github", Things: []connector.InboxThing{thing}}))
 	}
-
-	// A fresh manager reads the same rows and receives the same provider event through a third Inbox source.
 	next := New(Options{Hub: f.hub, Store: func() Store { return f.store }, Logf: testLogf(t)})
 	f.Service = next
 	now := f.collect(t, w.InboxSource{ID: "third", Via: "github", Things: []connector.InboxThing{{
@@ -227,7 +224,12 @@ func TestExternalInboxTriageCoalescesWithLiveOwner(t *testing.T) {
 	a := f.todo(t, "todo_first", "first_agent")
 	b := f.todo(t, "todo_second", "second_agent")
 	fyi := f.todo(t, "todo_fyi", "fyi_agent")
-	scope := externalPushRef()
+	post := func(thread, cursor string) time.Time {
+		thing := externalPush(thread, cursor, "Build failed")
+		thing.URL = "https://github.com/example/project/pull/17"
+		return f.collect(t, w.InboxSource{ID: "github", Things: []connector.InboxThing{thing}})
+	}
+	scope := w.ExternalRef{Provider: "github", Container: externalNode("repository", "example/project"), Item: externalNode("pull_request", "17")}
 	f.bind(t, scope, a, externalRealtime())
 	f.bind(t, scope, b, externalRealtime())
 	f.bind(t, scope, fyi, w.ExternalPolicy{Mode: new(w.ExternalForwardMode("realtime"))})
@@ -252,8 +254,7 @@ func TestExternalInboxTriageCoalescesWithLiveOwner(t *testing.T) {
 		return []externalVerdict{{Disposition: "assign", Owner: &target, FYI: []externalTarget{fyi, fyi}}}, nil
 	}
 	for _, cursor := range []string{"first", "second"} {
-		now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{externalPush("alerts", cursor, "Build failed")}})
-		f.sweep(t, now)
+		f.sweep(t, post("alerts", cursor))
 	}
 	if got := f.sent(); calls != 2 || !slices.Equal(got, []string{"first_agent", "first_agent"}) {
 		t.Fatalf("calls = %d; two different events must use the same live owner, got %v", calls, got)
@@ -261,12 +262,10 @@ func TestExternalInboxTriageCoalescesWithLiveOwner(t *testing.T) {
 	if len(f.feed(t, b)) != 0 || len(f.feed(t, fyi)) != 2 {
 		t.Fatal("second owner received a dispatch, or the read-only FYI was duplicated or lost")
 	}
-
-	// A model attempting to make an FYI-only target the owner cannot authorize an action.
 	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
 		return []externalVerdict{{Disposition: "assign", Owner: &fyi}}, nil
 	}
-	now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{externalPush("different", "third", "Build failed")}})
+	now := post("different", "third")
 	if err := f.sweepExternalInbox(t.Context(), now); err == nil || len(f.sent()) != 2 {
 		t.Fatalf("invalid triage verdict reached an Agent: %v, %v", err, f.sent())
 	}
@@ -347,16 +346,24 @@ func TestExternalInboxDigestNewWorkAndChatter(t *testing.T) {
 	}
 }
 
+func externalCodeSignal(f externalRoutingFixture, t *testing.T, kind string) time.Time {
+	t.Helper()
+	return f.collect(t, w.InboxSource{ID: "github", Things: []connector.InboxThing{{
+		Thread: "example/project#17", Last: kind + ":1", Kind: kind, At: time.Now(),
+		URL: "https://github.com/example/project/pull/17", Title: "Code delivery update",
+	}}})
+}
+
 func TestExternalInboxWorkerFindsAnItemCommittedByAnotherManager(t *testing.T) {
 	f := newExternalRoutingFixture(t)
 	target := f.todo(t, "todo_delivery", "delivery_agent")
-	f.bind(t, externalPushRef(), target, externalRealtime())
+	ref := w.ExternalRef{Provider: "github", Container: externalNode("repository", "example/project"), Item: externalNode("pull_request", "17")}
+	f.bind(t, ref, target, externalRealtime())
 	next := New(Options{Hub: f.hub, Store: func() Store { return f.store }, Logf: testLogf(t)})
 	if err := next.inboxReady(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	thing := externalPush("alert", "one", "A source update")
-	now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{thing}})
+	now := externalCodeSignal(f, t, "ci_failed")
 	if err := next.sweepExternalInbox(t.Context(), now); err != nil {
 		t.Fatal(err)
 	}
@@ -369,14 +376,12 @@ func TestExternalInboxWorkerFindsAnItemCommittedByAnotherManager(t *testing.T) {
 func TestExternalInboxDirectionReusesTheSupervisorConversation(t *testing.T) {
 	f := newExternalRoutingFixture(t)
 	target := externalTarget{Kind: "direction", ID: "dir_source"}
-	f.bind(t, externalPushRef(), target, externalRealtime())
+	ref := w.ExternalRef{Provider: "github", Container: externalNode("repository", "example/project"), Item: externalNode("pull_request", "17")}
+	f.bind(t, ref, target, externalRealtime())
 	f.hub.mu.Lock()
 	f.hub.sessions["server"] = []proto.Session{{SessionID: "dir_source", Assistant: true, Status: proto.StatusWorking}}
 	f.hub.mu.Unlock()
-	now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{
-		externalPush("alert", "one", "This goes to the direction"),
-	}})
-	f.sweep(t, now)
+	f.sweep(t, externalCodeSignal(f, t, "merge_conflict"))
 	queued, ok := f.queuedRelays()
 	if !ok || len(queued["dir_source"]) != 1 || len(f.sent()) != 0 || len(f.feed(t, target)) != 1 {
 		t.Fatalf("direction update did not append once to its supervisor: %+v", queued)
@@ -387,6 +392,9 @@ func TestExternalInboxGroupedEventsWithASharedCursor(t *testing.T) {
 	f := newExternalRoutingFixture(t)
 	todo := f.todo(t, "todo_delivery", "delivery_agent")
 	f.bind(t, externalPushRef(), todo, externalRealtime())
+	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
+		return []externalVerdict{{Disposition: "assign", Owner: &todo}}, nil
+	}
 	f.collect(t)
 	source := w.InboxSource{ID: "push", Group: true}
 	batch := externalPush("group", "shared_cursor", "A grouped message")
@@ -396,7 +404,7 @@ func TestExternalInboxGroupedEventsWithASharedCursor(t *testing.T) {
 		{messages: []string{"two"}, title: "Second request"},
 	}})
 	f.sweep(t, time.Now())
-	if got := f.sent(); !slices.Equal(got, []string{"delivery_agent", "delivery_agent"}) {
-		t.Fatalf("two source events with a shared Inbox cursor went to %v", got)
+	if got := f.feed(t, todo); len(got) != 2 || len(f.sent()) != 0 {
+		t.Fatalf("expected two distinct feed entries for the shared cursor: %+v", got)
 	}
 }

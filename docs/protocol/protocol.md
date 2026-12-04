@@ -3122,6 +3122,7 @@ and then the container to reach the channel. Each request stays within that chan
 | --- | --- | --- | --- |
 | `lark` (also accepts `feishu`) | Optional account or connection | `chat` with the chat's ID | `thread` with the topic's ID |
 | `github` | Omit for public GitHub. For a self-hosted instance use its HTTP or HTTPS origin | `repository` with `owner/repo` | `issue` or `pull_request` with the positive decimal number as a string |
+| `gitlab` | The GitLab instance origin | `repository` with the project path | `pull_request` for a merge request, or `issue`, with the project-local number |
 | `mail` (also accepts `email`) | Required account ID | Optional `mailbox` or `label` with its ID | `thread` with the thread ID. An account-wide thread can omit the container |
 | Subscriptions and future providers | Optional account or connection | A provider-defined kind and ID, such as `source` with a feed ID | A provider-defined kind and ID, such as `item` with a feed entry ID |
 
@@ -3135,6 +3136,24 @@ Omit an unused node entirely. Empty and null nodes are invalid.
 For a GitHub pull request, a reference is
 `{"provider":"github","container":{"kind":"repository","id":"example/web"},"item":{"kind":"pull_request","id":"17"}}`.
 The `external_ref` query parameter is this JSON object percent-encoded as one query value.
+
+### Inbox task commands
+
+The selected manager advertises `tasks_inbox_v1` on the manager roster when its Task Kernel can serve these full-access commands.
+An Inbox selection is `{id,version?}`. A link or create request checks all selected versions before creating records.
+If an item receives a new message after selection, any pending filing for that version is skipped.
+
+| Method | Route | Contract |
+| --- | --- | --- |
+| POST | `/api/v1/tasks/{id}/inbox-items` | Takes `{items,mark_done?,forward_once?}`. Returns `links` and optional `forward_scheduled` item IDs. Repeating the request keeps one link per item and admits at most one manual notification per task and Inbox item version. |
+| DELETE | `/api/v1/tasks/{id}/inbox-items/{inbox_id}` | Removes that manual link and returns 204. |
+| POST | `/api/v1/tasks/from-inbox` | Takes `{items,title?,notes?,direction_id?,part_of?,mark_done?,bind_entity?}`. Returns 201 with `task`, `links` and the optional `binding`. The task is explicit and defaults to the first selected title and Markdown notes from the selection. |
+| POST | `/api/v1/tasks/{id}/inbox-entity-binding` | Takes `{external_ref,policy?}`. Returns 201 with `binding` and `link`, including `meta.binding_id` and `meta.external_ref` on the link. The default mode is `realtime`. Pause with the binding's `off` mode and unbind through the existing bindings API. |
+| POST | `/api/v1/tasks/{id}/inbox-items/undo` | Takes the `undo` returned by an archive. Reopens matching Inbox items and returns the IDs changed, skipped or failed. |
+
+An archive result includes the Inbox IDs it changed, skipped or failed and an `undo` credential for the archive.
+The task and its links commit before filing. A client can retry a failed filing by linking the same item and version.
+Repeating Undo can only affect the exact archive named in its credential.
 
 ### Bindings and policies API
 
@@ -3165,6 +3184,7 @@ inherited filter.
 | `mode` | `off` (default), `realtime`, `digest` or `on_demand` |
 | `digest_interval_minutes` | Optional integer from 1 to 525,600 minutes. Set it with `digest` or on its own to override an inherited interval. It appears in the effective result only when the effective mode is `digest` and an interval was supplied. |
 | `action_role` | `owner` or `fyi` (default) |
+| `delivery_route` | `auto` (default) permits direct delivery for code entities with a live Agent on an active task. `supervisor_first` sends actionable updates to supervision. `agent_if_live` explicitly permits direct delivery within the same code and liveness limits. |
 | `new_item_policy` | `ask_owner` (default) or `auto_todo` |
 | `pre_filter` | Optional `keywords`, `mentions` and `senders` lists with at most 32 entries each. Entries are trimmed, deduplicated and ordered, with a 256-byte UTF-8 limit per entry. Keywords are lowercased. The default is an empty filter. |
 

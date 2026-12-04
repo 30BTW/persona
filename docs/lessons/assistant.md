@@ -1269,6 +1269,10 @@ the same comment, and the row can collect a later comment while the first is wai
 source receipt with the Inbox write. Reserve only one action owner and pin the delivery before contacting the
 Agent. Record uncertain delivery against that recipient so a restarted worker does not try another one.
 
+Record routing ownership when journaling the receipt. Record triage after an Inbox rule or the routing model has
+classified the update. When a cursor carries several source events, keep each event's routing decision in its own
+receipt. A single event's chatter verdict cannot fold the rest of that batch.
+
 ## Recovery attempts follow the checkpointed session (#18343)
 
 A to-do can have several live Agents. An automatic resume records its delivery intent against the exact checkpoint

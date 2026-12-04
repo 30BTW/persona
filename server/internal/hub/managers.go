@@ -108,6 +108,7 @@ type managerInfo struct {
 	TasksContractsV1 bool `json:"tasks_contracts_v1,omitempty"`
 	// TasksWriteRoutesV1 is this manager's active Core Task command surface.
 	TasksWriteRoutesV1 bool `json:"tasks_write_routes_v1,omitempty"`
+	TasksInboxV1       bool `json:"tasks_inbox_v1,omitempty"`
 	// ExtensionInfoAccessScoped signals support for per-Assistant extension trust on the live connection.
 	ExtensionInfoAccessScoped bool `json:"extension_info_access_scoped,omitempty"`
 	// ModuleFeatures lists the connected assistant's "modules" marker and active "module.<id>" flags.
@@ -180,6 +181,7 @@ func (h *Hub) managerList(ctx context.Context) ([]managerInfo, error) {
 			m.IntegrationsProjectionV1 = slices.Contains(p.Capabilities, assistantwire.CapabilityIntegrationsProjection)
 			m.TasksContractsV1 = p.offersTaskContracts()
 			m.TasksWriteRoutesV1 = p.offersTaskWrites()
+			m.TasksInboxV1 = p.offersTaskInbox()
 			m.ExtensionInfoAccessScoped = slices.Contains(p.Capabilities, assistantwire.CapabilityExtensionInfoAccessScoped)
 			m.ModuleFeatures = h.managerModuleFeatures(p)
 		}

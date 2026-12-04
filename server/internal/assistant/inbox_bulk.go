@@ -13,6 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // Filing many items (or bringing them back) in one request: Clean up all over what the list shows, Mark all as seen / Clear all on
@@ -67,6 +69,7 @@ const (
 	bulkReopen  = "reopen" // Move back / Undo
 	// bulkTodo files as turned into a to-do (done_by=todo): the item's to-do exists already (inbox_todo.go).
 	bulkTodo = "todo"
+	bulkTask = "task"
 )
 
 // doneByOf is done_by for the user filing an item: "Done" or "Ignore".
@@ -79,8 +82,11 @@ func doneByOf(dismiss bool) string {
 
 // doneByAction is done_by for a bulk action that files.
 func doneByAction(action string) string {
-	if action == bulkTodo {
+	switch action {
+	case bulkTodo:
 		return doneByTodo
+	case bulkTask:
+		return bulkTask
 	}
 	return doneByOf(action == bulkDismiss)
 }
@@ -160,7 +166,7 @@ func (s *Service) setInboxBulk(ctx context.Context, action string, targets []inb
 
 // setInboxBulkTodos is setInboxBulk; for bulkTodo, todoOf maps each item to the to-do made from it (the chain links it).
 func (s *Service) setInboxBulkTodos(ctx context.Context, action string, targets []inboxBulkTarget, filter *inboxBulkFilter,
-	asOf, now time.Time, todoOf map[string]string) inboxBulkResult {
+	asOf, now time.Time, todoOf map[string]string, undoArchive ...map[string]string) inboxBulkResult {
 	done := action != bulkReopen
 	res := inboxBulkResult{Changed: []InboxItem{}, Unchanged: []string{}, Skipped: []inboxBulkSkip{}, Failed: []string{}}
 	var writes []*inboxFiling
@@ -201,6 +207,8 @@ func (s *Service) setInboxBulkTodos(ctx context.Context, action string, targets 
 		case pending != nil && b.holdsFiling(pending):
 			// Its optimistic marker may still roll back. Only a committed state can be acknowledged unchanged.
 			res.Failed = append(res.Failed, t.ID)
+		case len(undoArchive) > 0 && (t.Version != inboxVersion(it) || undoArchive[0][t.ID] != taskInboxArchive(it, todoOf[t.ID])):
+			res.Skipped = append(res.Skipped, inboxBulkSkip{t.ID, bulkSkipChanged})
 		case done && !it.open(), !done && it.open():
 			res.Unchanged = append(res.Unchanged, t.ID)
 		case done && t.Version != "" && t.Version != inboxVersion(it):
@@ -208,9 +216,15 @@ func (s *Service) setInboxBulkTodos(ctx context.Context, action string, targets 
 		default:
 			w := b.beginFiling(it, now, doneByAction(action))
 			if done {
-				if action == bulkTodo {
+				switch action {
+				case bulkTodo:
 					b.fileTodo(it, now, todoOf[it.ID])
-				} else {
+				case bulkTask:
+					it.done(now, bulkTask)
+					b.chainAdd(it, InboxChainEntry{Kind: ChainDone, At: now.UTC(), By: bulkTask,
+						Text: i18n.T(b.userLang(), "assistant-inbox_chain.linked_task_done"),
+						Link: &InboxChainLink{Type: LinkTodo, ID: todoOf[it.ID]}})
+				default:
 					b.file(it, now, w.why)
 				}
 				w.close = true
@@ -316,4 +330,103 @@ func (s *Service) inboxBulkRoutes() {
 		}
 		apierr.WriteJSON(w, out)
 	})
+}
+
+// InboxTaskSources is the Inbox book side of the Task Kernel's manual commands.
+func (s *Service) InboxTaskSources(ctx context.Context, ids []assistantwire.ExternalInboxItemID) ([]taskapp.InboxSource, error) {
+	if err := s.inboxReady(ctx); err != nil {
+		return nil, taskapp.ErrInboxUnavailable
+	}
+	s.restoreInbox(ctx, inboxTaskIDs(ids))
+	b := &s.inbox
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	items := make([]taskapp.InboxSource, 0, len(ids))
+	for _, id := range ids {
+		if it := b.items[string(id)]; it != nil && !it.VisibilityExcluded {
+			snap := *it
+			b.backfillExternalPath(&snap)
+			event := inboxExternalUpdate(&snap)
+			event.Title = clipRunesTo(strings.TrimSpace(it.Title), 200)
+			event.Summary = strings.TrimSpace(firstNonEmpty(it.Summary, it.Preview))
+			event.Path = slices.Clone(event.Path)
+			items = append(items, taskapp.NewInboxSource(event, assistantwire.TaskInboxVersion(inboxVersion(it)), it.Source))
+		}
+	}
+	return items, nil
+}
+
+func inboxTaskIDs(ids []assistantwire.ExternalInboxItemID) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, string(id))
+	}
+	return out
+}
+
+// FileTaskInbox uses Inbox's regular filing and rollback path, with an exact archive credential for Undo.
+func (s *Service) FileTaskInbox(ctx context.Context, task assistantwire.TaskID, items []assistantwire.TaskInboxArchive, undo bool) assistantwire.TaskInboxFiling {
+	targets := make([]inboxBulkTarget, 0, len(items))
+	related, archives := map[string]string{}, map[string]string{}
+	for _, item := range items {
+		id := string(item.ID)
+		targets = append(targets, inboxBulkTarget{ID: id, Version: string(item.Version)})
+		related[id], archives[id] = string(task), string(item.ArchiveID)
+	}
+	now := time.Now()
+	action, stamps := bulkTask, []map[string]string(nil)
+	if undo {
+		action, stamps = bulkReopen, []map[string]string{archives}
+		if s.inboxReady(ctx) != nil {
+			out := assistantwire.TaskInboxFiling{}
+			for _, item := range items {
+				out.Failed = append(out.Failed, item.ID)
+			}
+			return out
+		}
+	}
+	res := s.setInboxBulkTodos(ctx, action, targets, nil, time.Time{}, now, related, stamps...)
+	var out assistantwire.TaskInboxFiling
+	for _, id := range res.Failed {
+		out.Failed = append(out.Failed, assistantwire.ExternalInboxItemID(id))
+	}
+	for _, e := range res.Skipped {
+		out.Skipped = append(out.Skipped, assistantwire.ExternalInboxItemID(e.ID))
+	}
+	for _, it := range res.Changed {
+		out.Changed = append(out.Changed, assistantwire.ExternalInboxItemID(it.ID))
+	}
+	if !undo {
+		u := assistantwire.TaskInboxUndo{}
+		b := &s.inbox
+		b.mu.Lock()
+		for _, t := range targets {
+			if it := b.items[t.ID]; it != nil && t.Version == inboxVersion(it) && !slices.Contains(res.Failed, t.ID) {
+				if id := taskInboxArchive(it, string(task)); id != "" && b.filing[t.ID] == nil {
+					u.Items = append(u.Items, assistantwire.TaskInboxArchive{
+						TaskInboxSelection: assistantwire.TaskInboxSelection{ID: assistantwire.ExternalInboxItemID(t.ID), Version: assistantwire.TaskInboxVersion(t.Version)},
+						ArchiveID:          assistantwire.TaskInboxArchiveID(id)})
+				}
+			}
+		}
+		b.mu.Unlock()
+		if len(u.Items) > 0 {
+			out.Undo = &u
+		}
+	}
+	return out
+}
+
+func taskInboxArchive(it *InboxItem, task string) string {
+	if it.DoneAt != nil && it.DoneBy == bulkTask {
+		for _, e := range slices.Backward(it.Chain) {
+			if e.Kind == ChainDone {
+				if e.By == bulkTask && e.At.Equal(*it.DoneAt) && e.Link != nil && e.Link.ID == task {
+					return e.ID
+				}
+				break
+			}
+		}
+	}
+	return ""
 }

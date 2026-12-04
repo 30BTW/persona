@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/routes"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -122,4 +124,53 @@ func (s *Service) ownerTaskID(w http.ResponseWriter, r *http.Request) (string, b
 		return "", false
 	}
 	return id, true
+}
+
+// CommitInboxTask uses the same request topology lock and book publication as other task creation.
+func (s *Service) CommitInboxTask(ctx context.Context, row db.TodoRow, commit func(context.Context, db.TodoRow) error) (assistantwire.TaskWritten, error) {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return assistantwire.TaskWritten{}, taskapp.ErrInboxUnavailable
+	}
+	if row.DirectionID != "" {
+		exists, err := s.externalDirectionExists(ctx, assistantwire.ExternalTargetID(row.DirectionID))
+		if err != nil {
+			return assistantwire.TaskWritten{}, taskapp.ErrInboxUnavailable
+		}
+		if !exists {
+			return assistantwire.TaskWritten{}, taskapp.ErrInvalidPlacement
+		}
+	}
+	s.todos.writing.Lock()
+	defer func() {
+		s.todos.writing.Unlock()
+		if _, ok := s.todoNow(row.ID); ok {
+			s.categoryAfterTodoWrite(ctx, row.ID)
+		}
+	}()
+	if row.PartOf != "" {
+		if _, err := s.checkPieces("", pieceEdit{PartOf: &row.PartOf}); err != nil {
+			return assistantwire.TaskWritten{}, errors.Join(taskapp.ErrInvalidPlacement, err)
+		}
+	}
+	s.setCreatedDirection(ctx, &row)
+	if err := commit(ctx, row); err != nil {
+		return assistantwire.TaskWritten{}, err
+	}
+	s.todos.mu.Lock()
+	out := s.addTodoRowLocked(row)
+	s.todos.mu.Unlock()
+	return s.taskWritten(out), nil
+}
+
+// TaskInboxChanged invalidates the Task views and gives the durable delivery worker a turn.
+func (s *Service) TaskInboxChanged(ctx context.Context, forward bool) {
+	s.todosChanged(ctx)
+	if forward {
+		s.wakeExternalInbox()
+	}
+}
+
+func taskCapabilities() []string {
+	return []string{assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskReadRoutes,
+		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskInbox}
 }

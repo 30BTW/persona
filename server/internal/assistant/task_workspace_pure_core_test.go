@@ -264,55 +264,54 @@ func testPureCoreWorkspace(t *testing.T) {
 }
 
 func testPureCoreLarkInbox(t *testing.T) {
-	ctx := t.Context()
+	const targetID, chat, thread = "todo_topic", "oc_release", "omt_release"
 	st := pureCoreStore(t)
 	e := pureCoreEnv(t, st, nil)
 	in := newFakeInbox()
 	in.svc = e.s
+	in.model = fakeModel(t, fmt.Sprintf(`{"results":[{"disposition":"assign","action_owner":{"kind":"todo","id":%q}}]}`, targetID))
 	e.f.mu.Lock()
 	e.f.inbox = in
 	e.f.mu.Unlock()
 	f := externalRoutingFixture{Service: e.s, store: st, hub: e.f}
-	target := f.todo(t, "todo_topic", "topic_agent")
+	target := f.todo(t, targetID, "topic_agent")
 	other := e.create("Other work")
 	peer := pureCoreEnv(t, st, e.f)
 	// Cache the rows before the first binding, so PostgreSQL must reject the duplicate.
 	peer.must(http.MethodGet, "/api/v1/todos/"+other.ID, "")
-	const chat, thread = "oc_release", "omt_release"
 	body := fmt.Sprintf(`{"channel":"feishu","chat_id":%q,"thread_id":%q}`, chat, thread)
 	e.must(http.MethodPut, "/api/v1/todos/"+string(target.ID)+"/thread", body)
 	if w := peer.do(http.MethodPut, "/api/v1/todos/"+other.ID+"/thread", body); w.Code != http.StatusConflict {
 		t.Fatalf("duplicate Lark topic = %d %s, want 409", w.Code, w.Body)
 	}
-	found, err := st.TodoOfThread(ctx, "feishu", chat, thread)
-	mustDo(t, err)
-	if found != string(target.ID) {
-		t.Fatalf("Lark topic maps to %q, want %s", found, target.ID)
+	if found, err := st.TodoOfThread(t.Context(), "feishu", chat, thread); err != nil || found != string(target.ID) {
+		t.Fatalf("Lark topic maps to %q (%v), want %s", found, err, target.ID)
 	}
 	ref := assistantwire.ExternalRef{Provider: "lark", Container: externalNode("chat", chat), Item: externalNode("thread", thread)}
-	f.policy(t, ref, externalRealtime())
-	f.bind(t, ref, target, assistantwire.ExternalPolicy{})
+	f.bind(t, ref, target, externalRealtime())
 	source := assistantwire.InboxSource{ID: "larkcli", Things: []connector.InboxThing{{
 		Thread: "larkcli:chat:" + chat + ":thread:" + thread, Last: "om_release_update",
-		Title: "Release update", Preview: "Tests passed", At: time.Now(),
+		Title: "Release update", Preview: "The release needs a decision", At: time.Now(),
 		Tags: []connector.Tag{{Key: connector.TagSender, Value: "ou_reviewer"}},
 	}}}
 	f.sweep(t, f.collect(t, source))
-	owners, err := st.RecentExternalInboxOwners(ctx, ref, "")
+	owners, err := st.RecentExternalInboxOwners(t.Context(), ref, "")
 	mustDo(t, err)
-	if len(owners) != 1 || !owners[0].Delivered || owners[0].Target.ID != target.ID {
+	if len(owners) != 1 || !owners[0].Delivered || owners[0].Target.ID != target.ID || owners[0].Session != "conv1" {
 		t.Fatalf("Inbox delivery receipt = %+v", owners)
 	}
+	waitFor(t, "the Inbox supervisor relay to drain", func() bool { return len(queuedRelays(e.s, "conv1")) == 0 })
 	e = pureCoreEnv(t, st, e.f)
 	lark := larkHost{s: e.s}
-	mustDo(t, lark.EnsureTodosLoaded(ctx))
+	mustDo(t, lark.EnsureTodosLoaded(t.Context()))
 	if got, ok := lark.TodoOfThread(chat, thread); !ok || got.ID != string(target.ID) {
 		t.Fatalf("Lark route after Manager restart = %+v, %t", got, ok)
 	}
 	f.Service = e.s
 	f.sweep(t, f.collect(t, source))
-	if sent := f.sent(); !slices.Equal(sent, []string{"topic_agent"}) || len(f.feed(t, target)) != 1 {
-		t.Fatalf("replayed Inbox event did not keep one delivery and one receipt: sends %v, feed %+v", sent, f.feed(t, target))
+	if notices := e.f.notices(); len(notices) != 1 || !strings.Contains(notices[0], "<persona_inbox_event>") ||
+		len(f.sent()) != 0 || len(f.feed(t, target)) != 1 {
+		t.Fatalf("replayed Inbox event did not keep one supervisor delivery and receipt: notices %v, agent sends %v, feed %+v", notices, f.sent(), f.feed(t, target))
 	}
 }
 

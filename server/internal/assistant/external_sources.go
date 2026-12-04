@@ -173,6 +173,7 @@ func (x externalSourceRoutes) deleteBinding(w http.ResponseWriter, r *http.Reque
 		x.storeError(w, err)
 		return
 	}
+	x.service.todosChanged(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -439,6 +440,8 @@ func (x externalSourceRoutes) storeError(w http.ResponseWriter, err error) {
 		writeExternalSourceError(w, http.StatusNotFound, "external_binding_not_found")
 	case errors.Is(err, db.ErrTodoNotFound), errors.Is(err, externalsourcestore.ErrWatchNotFound):
 		writeExternalSourceError(w, http.StatusNotFound, "external_target_not_found")
+	case errors.Is(err, externalsourcestore.ErrBindingManaged):
+		writeExternalSourceError(w, http.StatusConflict, "external_binding_managed")
 	case errors.Is(err, externalsourcestore.ErrBindingExists):
 		writeExternalSourceError(w, http.StatusConflict, "external_binding_exists")
 	default:

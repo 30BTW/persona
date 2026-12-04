@@ -93,14 +93,41 @@ func ParseDigestInterval(minutes int) (out outcome.Of[DigestInterval, Fail]) {
 // Wire is the interval in minutes. Adapters only.
 func (i DigestInterval) Wire() int { return i.digestInterval }
 
-// Forwarding sets a mode and digest interval independently. The zero Forwarding is an override that inherits both.
+// DeliveryRoute chooses where an eligible action update goes. The zero DeliveryRoute is no override.
+type DeliveryRoute struct{ deliveryRoute string }
+
+func DeliveryRouteAuto() DeliveryRoute { return DeliveryRoute{deliveryRoute: "auto"} }
+func DeliveryRouteSupervisorFirst() DeliveryRoute {
+	return DeliveryRoute{deliveryRoute: "supervisor_first"}
+}
+func DeliveryRouteAgentIfLive() DeliveryRoute { return DeliveryRoute{deliveryRoute: "agent_if_live"} }
+
+// ParseDeliveryRoute recognizes a delivery override.
+func ParseDeliveryRoute(raw string) (out outcome.Of[DeliveryRoute, Fail]) {
+	switch raw {
+	case "auto":
+		return out.Ok(DeliveryRouteAuto())
+	case "supervisor_first":
+		return out.Ok(DeliveryRouteSupervisorFirst())
+	case "agent_if_live":
+		return out.Ok(DeliveryRouteAgentIfLive())
+	default:
+		return out.Err(wrong("delivery_route.invalid", "deliveryRoute"))
+	}
+}
+
+// Wire is the delivery route as the wire carries it. Adapters only.
+func (r DeliveryRoute) Wire() string { return r.deliveryRoute }
+
+// Forwarding sets a mode, digest interval and delivery route. The zero Forwarding is an override that inherits all three.
 type Forwarding struct {
 	mode           opt.Option[Mode]
 	digestInterval opt.Option[DigestInterval]
+	deliveryRoute  opt.Option[DeliveryRoute]
 }
 
-// NewForwarding sets the mode, interval or both. An interval may accompany digest mode or an inherited mode.
-func NewForwarding(mode opt.Option[Mode], interval opt.Option[DigestInterval]) (out outcome.Of[Forwarding, Fail]) {
+// NewForwarding sets sparse overrides. An interval may accompany digest mode or an inherited mode.
+func NewForwarding(mode opt.Option[Mode], interval opt.Option[DigestInterval], route opt.Option[DeliveryRoute]) (out outcome.Of[Forwarding, Fail]) {
 	if opt.Fold(mode, func(m Mode) bool { return m == (Mode{}) }, func() bool { return false }) {
 		return out.Err(wrong("mode.invalid", "mode"))
 	}
@@ -110,7 +137,10 @@ func NewForwarding(mode opt.Option[Mode], interval opt.Option[DigestInterval]) (
 	if !interval.IsNone() && !opt.Fold(mode, func(m Mode) bool { return m == ModeDigest() }, func() bool { return true }) {
 		return out.Err(wrong("digest_interval.requires_digest", "digestInterval"))
 	}
-	return out.Ok(Forwarding{mode: mode, digestInterval: interval})
+	if opt.Fold(route, func(r DeliveryRoute) bool { return r == (DeliveryRoute{}) }, func() bool { return false }) {
+		return out.Err(wrong("delivery_route.invalid", "deliveryRoute"))
+	}
+	return out.Ok(Forwarding{mode: mode, digestInterval: interval, deliveryRoute: route})
 }
 
 // FilterTerm is a keyword, mention or sender. The zero FilterTerm is empty and cannot match.
@@ -201,13 +231,13 @@ func NewPolicy(forwarding Forwarding, role opt.Option[ActionRole], handling opt.
 
 // PolicyVisitor is told the fields supplied by one sparse policy.
 type PolicyVisitor interface {
-	VisitForwarding(opt.Option[Mode], opt.Option[DigestInterval])
+	VisitForwarding(opt.Option[Mode], opt.Option[DigestInterval], opt.Option[DeliveryRoute])
 	VisitHandling(opt.Option[ActionRole], opt.Option[NewItemPolicy], opt.Option[PreFilter])
 }
 
 // Accept tells v the fields supplied by this policy.
 func (p Policy) Accept(v PolicyVisitor) {
-	v.VisitForwarding(p.forwarding.mode, p.forwarding.digestInterval)
+	v.VisitForwarding(p.forwarding.mode, p.forwarding.digestInterval, p.forwarding.deliveryRoute)
 	v.VisitHandling(p.actionRole, p.newItemPolicy, p.preFilter)
 }
 
@@ -245,6 +275,7 @@ func NewBindingPolicy(scope Scope, policy Policy) BindingPolicy {
 type provenance struct {
 	mode           Scope
 	digestInterval opt.Option[Scope]
+	deliveryRoute  Scope
 	actionRole     Scope
 	newItemPolicy  Scope
 	preFilter      Scope
@@ -259,7 +290,7 @@ type Resolution struct {
 // ResolutionVisitor is told the resolved policy and the sources of its fields.
 type ResolutionVisitor interface {
 	VisitResolvedPolicy(Policy)
-	VisitForwardingSources(mode Scope, interval opt.Option[Scope])
+	VisitForwardingSources(mode Scope, interval opt.Option[Scope], route Scope)
 	VisitHandlingSources(role, newItem, filter Scope)
 }
 
@@ -270,7 +301,7 @@ func (r Resolution) Accept(v ResolutionVisitor) {
 	}
 	v.VisitResolvedPolicy(r.policy)
 	s := r.provenance
-	v.VisitForwardingSources(s.mode, s.digestInterval)
+	v.VisitForwardingSources(s.mode, s.digestInterval, s.deliveryRoute)
 	v.VisitHandlingSources(s.actionRole, s.newItemPolicy, s.preFilter)
 }
 
@@ -280,12 +311,12 @@ func Resolve(channel, container, item Policy, binding opt.Option[BindingPolicy])
 	def := defaultScope()
 	result := Resolution{
 		policy: Policy{
-			forwarding:    Forwarding{mode: opt.Some(ModeOff())},
+			forwarding:    Forwarding{mode: opt.Some(ModeOff()), deliveryRoute: opt.Some(DeliveryRouteAuto())},
 			actionRole:    opt.Some(ActionRoleFYI()),
 			newItemPolicy: opt.Some(NewItemPolicyAskOwner()),
 			preFilter:     opt.Some(PreFilter{}),
 		},
-		provenance: provenance{mode: def, actionRole: def, newItemPolicy: def, preFilter: def},
+		provenance: provenance{mode: def, deliveryRoute: def, actionRole: def, newItemPolicy: def, preFilter: def},
 	}
 	b := opt.Fold(binding, func(b BindingPolicy) BindingPolicy {
 		if b.scope == (Scope{}) {
@@ -319,6 +350,10 @@ func (r Resolution) overlay(p Policy, scope Scope) Resolution {
 	if !p.forwarding.digestInterval.IsNone() {
 		r.policy.forwarding.digestInterval = p.forwarding.digestInterval
 		r.provenance.digestInterval = opt.Some(scope)
+	}
+	if !p.forwarding.deliveryRoute.IsNone() {
+		r.policy.forwarding.deliveryRoute = p.forwarding.deliveryRoute
+		r.provenance.deliveryRoute = scope
 	}
 	if !p.actionRole.IsNone() {
 		r.policy.actionRole = p.actionRole

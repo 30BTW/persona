@@ -7,6 +7,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -100,12 +103,12 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 			}
 		}
 		ready := externalInboxReady{work: ev}
-		visible, err := s.externalInboxVisible(ctx, store, ev, cfg.Visibility)
+		tier, err := s.externalInboxGate(ctx, store, ev, cfg.Visibility)
 		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
-		if !visible {
+		if tier == TierNoise {
 			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.Key, now, nil, true))
 			continue
 		}
@@ -115,7 +118,7 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 			continue
 		}
 		ready.selection = selection
-		if len(selection.watches) > 0 {
+		if len(selection.watches) > 0 && (ev.WatchOnly || tier == TierAction) {
 			if err := s.deliverExternalWatches(ctx, store, now, ev, selection.watches); err != nil {
 				failures = append(failures, err, store.SaveExternalInboxProgress(ctx, ev.Key, now.Add(externalInboxRetry), ev.Plan, false))
 				continue
@@ -125,8 +128,11 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.Key, now, nil, true))
 			continue
 		}
-		if ev.Plan != nil {
+		if taskapp.ResumeExternalPlan(ev.Plan) {
 			ready.plan = *ev.Plan
+			if tier == TierFYI {
+				ready.plan = taskapp.PassiveExternalPlan(ready.plan)
+			}
 			failures = append(failures, s.deliverExternalPlan(ctx, store, now, ready))
 			continue
 		}
@@ -134,7 +140,7 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.Key, selection.readyAt, nil, false))
 			continue
 		}
-		if plan, ok := deterministicExternalPlan(ev, selection); ok {
+		if plan, ok := deterministicExternalPlan(ev, selection, tier); ok {
 			ready.plan = plan
 			failures = append(failures, s.admitExternalPlan(ctx, store, now, ready))
 			continue
@@ -173,6 +179,34 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 }
 
 func (s *Service) externalSelection(ctx context.Context, store externalInboxStore, work w.ExternalInboxWork) (externalSelection, error) {
+	if work.ManualTask != "" {
+		links, ok := taskapp.TaskLinkStore(s.store())
+		if !ok {
+			return externalSelection{}, taskapp.ErrInboxUnavailable
+		}
+		_, err := links.GetLink(ctx, taskapp.InboxLinkID(work.ManualTask, work.InboxID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return externalSelection{}, nil
+		}
+		target := externalTarget{ID: w.ExternalTargetID(work.ManualTask), Kind: w.ExternalTargetTodo}
+		if err != nil {
+			return externalSelection{}, err
+		}
+		selection := externalCandidate{externalCandidateBrief: externalCandidateBrief{externalTarget: target}, owner: true, at: work.ReceivedAt}
+		if len(work.Path) > 0 {
+			config, err := store.ExternalRoutingConfiguration(ctx, work.Path)
+			if err != nil {
+				return externalSelection{}, err
+			}
+			binding := taskapp.InboxTaskBinding(work.Path, config.Bindings, work.ManualTask)
+			effective, err := externalbindingadapt.Resolve(work.Path[0], config.Policies, binding)
+			if err != nil {
+				return externalSelection{}, err
+			}
+			selection.policy = effective.Policy
+		}
+		return externalSelection{candidates: []externalCandidate{selection}, readyAt: work.ReceivedAt}, nil
+	}
 	config, err := store.ExternalRoutingConfiguration(ctx, work.Path)
 	if err != nil {
 		return externalSelection{}, err
@@ -234,7 +268,7 @@ func (s *Service) externalTargetBriefs(ctx context.Context, config w.ExternalRou
 	return out, nil
 }
 
-func (s *Service) externalInboxVisible(ctx context.Context, store externalInboxStore, work w.ExternalInboxWork, cfg *w.InboxVisibilityConfig) (bool, error) {
+func (s *Service) externalInboxGate(ctx context.Context, store externalInboxStore, work w.ExternalInboxWork, cfg *w.InboxVisibilityConfig) (string, error) {
 	b := &s.inbox
 	id := string(work.InboxID)
 	b.mu.Lock()
@@ -243,11 +277,11 @@ func (s *Service) externalInboxVisible(ctx context.Context, store externalInboxS
 		b.mu.Unlock()
 		raw, err := store.LoadExternalInboxItem(ctx, work.InboxID)
 		if err != nil || len(raw) == 0 {
-			return false, err
+			return TierNoise, err
 		}
 		var row InboxItem
 		if err := json.Unmarshal(raw, &row); err != nil {
-			return false, err
+			return TierNoise, err
 		}
 		b.mu.Lock()
 		it = b.items[id]
@@ -258,8 +292,38 @@ func (s *Service) externalInboxVisible(ctx context.Context, store externalInboxS
 		}
 	}
 	defer b.mu.Unlock()
-	return it.open() && !it.VisibilityExcluded && slices.Equal(it.ExternalPath, work.Path) &&
-		s.inboxVisibilityProviderAllowed(cfg, it.Source) && !inboxVisibilityWithMembersExcludedLocked(b, it, cfg), nil
+	manual := work.ManualTask != ""
+	if it.VisibilityExcluded ||
+		!s.inboxVisibilityProviderAllowed(cfg, it.Source) || inboxVisibilityWithMembersExcludedLocked(b, it, cfg) {
+		return TierNoise, nil
+	}
+	if manual { // The owner explicitly asked to forward the selected snapshot.
+		return TierAction, nil
+	}
+	if !it.open() || !slices.Equal(it.ExternalPath, work.Path) || mutedBy(b.mutes, it) != nil {
+		return TierNoise, nil
+	}
+	if work.WatchOnly { // Standalone watches apply the owner's own filter, with no task follow-up.
+		return "", nil
+	}
+	// A configured noise/FYI policy holds even before the worker's model pass.
+	if p := b.policyOf(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
+		return p.Tier, nil
+	}
+	if it.Last == work.Cursor && it.TriagedAt == work.Cursor && it.Tier == TierNoise {
+		return TierNoise, nil
+	}
+	// The legacy reservation stamped the cursor with no triage revision. Grouping fallbacks
+	// also stamp it, but their structural tier does not authorize a human update.
+	if it.Last == work.Cursor && it.TriagedAt == work.Cursor && it.TriageRev > 0 && (it.Group == nil || it.TriagedBy == "model") {
+		if it.Tier == TierFYI || it.Tier == TierAction && !taskapp.HumanConversationRef(work.Ref, it.Kind) {
+			return it.Tier, nil
+		}
+	}
+	if work.Signal == w.ExternalInboxSignalAction {
+		return TierAction, nil
+	}
+	return "", nil
 }
 
 func externalBriefs(selection externalSelection) []externalCandidateBrief {
@@ -305,12 +369,12 @@ func (s *Service) triageExternalInboxBatch(ctx context.Context, store externalIn
 	}
 	var failures []error
 	for i, ev := range group {
-		visible, err := s.externalInboxVisible(ctx, store, ev.work, cfg.Visibility)
+		tier, err := s.externalInboxGate(ctx, store, ev.work, cfg.Visibility)
 		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
-		if !visible {
+		if tier == TierNoise {
 			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.work.Key, now, nil, true))
 			continue
 		}
@@ -325,9 +389,23 @@ func (s *Service) triageExternalInboxBatch(ctx context.Context, store externalIn
 			failures = append(failures, err)
 			continue
 		}
-		if verdicts[i].Disposition == "ignore" {
-			if err := s.foldExternalChatter(ctx, ev.work); err != nil {
-				failures = append(failures, err)
+		switch {
+		case tier == TierFYI:
+			plan = taskapp.PassiveExternalPlan(plan)
+		case verdicts[i].Disposition == "ignore":
+			tier = TierNoise
+		case verdicts[i].Disposition == "new", plan.Owner != nil:
+			tier = TierAction
+		default:
+			tier = TierFYI
+		}
+		if err := s.classifyExternalInbox(ctx, ev.work, tier); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if tier == TierAction && len(ev.selection.watches) > 0 {
+			if err := s.deliverExternalWatches(ctx, store, now, ev.work, ev.selection.watches); err != nil {
+				failures = append(failures, err, store.SaveExternalInboxProgress(ctx, ev.work.Key, now.Add(externalInboxRetry), nil, false))
 				continue
 			}
 		}

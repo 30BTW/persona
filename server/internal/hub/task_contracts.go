@@ -18,6 +18,10 @@ func (p busPresence) offersTaskWrites() bool {
 	return p.offersTaskContracts() && slices.Contains(p.Capabilities, assistantwire.CapabilityTaskWriteRoutes)
 }
 
+func (p busPresence) offersTaskInbox() bool {
+	return p.offersTaskWrites() && slices.Contains(p.Capabilities, assistantwire.CapabilityTaskInbox)
+}
+
 // updateManagerTasksKernel runs while the accepted snapshot's ordering lock is held. Only the current connection
 // can change the roster, and it changes only when the manager's advertised support changes.
 func (h *Hub) updateManagerTasksKernel(c *busConn, enabled bool) bool {

@@ -122,12 +122,20 @@ type ExternalWatch struct {
 type ExternalForwardMode string
 type ExternalActionRole string
 type ExternalNewItemPolicy string
+type ExternalDeliveryRoute string
+
+const (
+	ExternalDeliveryAuto            ExternalDeliveryRoute = "auto"
+	ExternalDeliverySupervisorFirst ExternalDeliveryRoute = "supervisor_first"
+	ExternalDeliveryAgentIfLive     ExternalDeliveryRoute = "agent_if_live"
+)
 
 // ExternalPolicy is a sparse override. A nil field inherits, and an empty PreFilter
 // explicitly clears the inherited filter.
 type ExternalPolicy struct {
 	Mode                  *ExternalForwardMode   `json:"mode,omitempty"`
 	DigestIntervalMinutes *int                   `json:"digest_interval_minutes,omitempty"`
+	DeliveryRoute         *ExternalDeliveryRoute `json:"delivery_route,omitempty"`
 	ActionRole            *ExternalActionRole    `json:"action_role,omitempty"`
 	NewItemPolicy         *ExternalNewItemPolicy `json:"new_item_policy,omitempty"`
 	PreFilter             *ExternalPreFilter     `json:"pre_filter,omitempty"`
@@ -173,6 +181,7 @@ type ExternalPolicyOrigin struct {
 type ExternalPolicyProvenance struct {
 	Mode                  ExternalPolicyOrigin  `json:"mode"`
 	DigestIntervalMinutes *ExternalPolicyOrigin `json:"digest_interval_minutes,omitempty"`
+	DeliveryRoute         *ExternalPolicyOrigin `json:"delivery_route,omitempty"`
 	ActionRole            ExternalPolicyOrigin  `json:"action_role"`
 	NewItemPolicy         ExternalPolicyOrigin  `json:"new_item_policy"`
 	PreFilter             ExternalPolicyOrigin  `json:"pre_filter"`
@@ -269,20 +278,27 @@ const (
 type ExternalEventID string
 type ExternalInboxItemID string
 
+type ExternalInboxSignal string
+
+const ExternalInboxSignalAction ExternalInboxSignal = "code_action"
+
 // ExternalInboxEvent is the durable routing input for one observed source event.
 type ExternalInboxEvent struct {
-	Key       string              `json:"key"`
-	Ref       ExternalRef         `json:"ref"`
-	EventID   ExternalEventID     `json:"event_id"`
-	Path      []ExternalRef       `json:"path"`
-	InboxID   ExternalInboxItemID `json:"inbox_id"`
-	Cursor    string              `json:"cursor"`
-	Title     string              `json:"title"`
-	Summary   string              `json:"summary"`
-	Senders   []string            `json:"senders,omitempty"`
-	Mentions  []string            `json:"mentions,omitempty"`
-	URL       string              `json:"url,omitempty"`
-	WatchOnly bool                `json:"watch_only,omitempty"`
+	Key          string              `json:"key"`
+	Ref          ExternalRef         `json:"ref"`
+	EventID      ExternalEventID     `json:"event_id"`
+	Path         []ExternalRef       `json:"path"`
+	InboxID      ExternalInboxItemID `json:"inbox_id"`
+	Cursor       string              `json:"cursor"`
+	Title        string              `json:"title"`
+	Summary      string              `json:"summary"`
+	Senders      []string            `json:"senders,omitempty"`
+	Mentions     []string            `json:"mentions,omitempty"`
+	URL          string              `json:"url,omitempty"`
+	Signal       ExternalInboxSignal `json:"signal,omitempty"`
+	ManualTask   TaskID              `json:"manual_task,omitempty"`
+	WatchOnly    bool                `json:"watch_only,omitempty"`
+	SharedCursor bool                `json:"shared_cursor,omitempty"`
 	// Payload is the source snapshot for delivery. The Inbox worker discards
 	// the pending input after it records delivery.
 	Payload string `json:"payload,omitempty"`
@@ -308,9 +324,10 @@ type ExternalInboxDelivery struct {
 
 // ExternalInboxPlan is the resumable routing decision kept in Postgres.
 type ExternalInboxPlan struct {
-	Owner *ExternalInboxDelivery  `json:"owner,omitempty"`
-	FYI   []ExternalInboxDelivery `json:"fyi,omitempty"`
-	Ask   bool                    `json:"ask,omitempty"`
+	Owner    *ExternalInboxDelivery  `json:"owner,omitempty"`
+	FYI      []ExternalInboxDelivery `json:"fyi,omitempty"`
+	Ask      bool                    `json:"ask,omitempty"`
+	Admitted bool                    `json:"admitted,omitempty"`
 }
 
 // ExternalInboxWork pairs an event with the outbox's clock and resumable decision.

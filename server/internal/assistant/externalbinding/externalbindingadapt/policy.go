@@ -29,7 +29,11 @@ func policyFromWire(in assistantwire.ExternalPolicy) (externalbinding.Policy, er
 	if err != nil {
 		return zero, err
 	}
-	forwarding, err := unpack(externalbinding.NewForwarding(mode, interval))
+	route, err := optionalText(in.DeliveryRoute, externalbinding.ParseDeliveryRoute)
+	if err != nil {
+		return zero, err
+	}
+	forwarding, err := unpack(externalbinding.NewForwarding(mode, interval, route))
 	if err != nil {
 		return zero, err
 	}
@@ -103,11 +107,14 @@ func filterTerms(raw []string, lower bool) (externalbinding.FilterTerms, error) 
 
 type policyReader struct{ policy assistantwire.ExternalPolicy }
 
-func (r *policyReader) VisitForwarding(mode opt.Option[externalbinding.Mode], interval opt.Option[externalbinding.DigestInterval]) {
+func (r *policyReader) VisitForwarding(mode opt.Option[externalbinding.Mode], interval opt.Option[externalbinding.DigestInterval], route opt.Option[externalbinding.DeliveryRoute]) {
 	r.policy.Mode = wireOption(mode, func(m externalbinding.Mode) assistantwire.ExternalForwardMode {
 		return assistantwire.ExternalForwardMode(m.Wire())
 	})
 	r.policy.DigestIntervalMinutes = wireOption(interval, externalbinding.DigestInterval.Wire)
+	r.policy.DeliveryRoute = wireOption(route, func(v externalbinding.DeliveryRoute) assistantwire.ExternalDeliveryRoute {
+		return assistantwire.ExternalDeliveryRoute(v.Wire())
+	})
 }
 
 func (r *policyReader) VisitHandling(role opt.Option[externalbinding.ActionRole], newItem opt.Option[externalbinding.NewItemPolicy], filter opt.Option[externalbinding.PreFilter]) {
@@ -203,8 +210,9 @@ func (r *resolutionReader) VisitResolvedPolicy(policy externalbinding.Policy) {
 	r.result.Policy = policyWire(policy)
 }
 
-func (r *resolutionReader) VisitForwardingSources(mode externalbinding.Scope, interval opt.Option[externalbinding.Scope]) {
+func (r *resolutionReader) VisitForwardingSources(mode externalbinding.Scope, interval opt.Option[externalbinding.Scope], route externalbinding.Scope) {
 	r.result.Provenance.Mode = r.origin(mode)
+	r.result.Provenance.DeliveryRoute = new(r.origin(route))
 	r.result.Provenance.DigestIntervalMinutes = wireOption(interval, r.origin)
 }
 

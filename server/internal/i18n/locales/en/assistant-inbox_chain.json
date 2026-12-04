@@ -42,6 +42,7 @@
   "done_muted": "Muted, done",
   "done_manager": "Assistant checked: nothing to do",
   "done_over": "Looks settled in the conversation, marked done",
+  "linked_task_done": "Linked to a task and marked done",
   "done_task": "Its task is done, marked done",
   "failed_timeout": "Handling timed out",
   "failed_stopped": "The handling conversation stopped without a suggestion",

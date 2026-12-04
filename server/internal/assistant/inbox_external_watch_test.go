@@ -466,9 +466,9 @@ func TestExternalWatchCoexistsWithDirectionRoutingWithoutCallingTriage(t *testin
 		return nil, nil
 	}
 
-	now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{
-		externalPush("alerts", "c1", "Critical database alert"),
-	}})
+	alert := externalPush("alerts", "c1", "Critical database alert")
+	alert.Tier = connector.TierAction
+	now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{alert}})
 	// Watch fires immediately even while direction digest waits 60m.
 	f.sweep(t, now)
 	f.hub.mu.Lock()

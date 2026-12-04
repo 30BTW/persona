@@ -97,16 +97,21 @@ func (s *Store) SaveExternalInboxItems(ctx context.Context, rows []db.InboxRow, 
 		if err := db.WriteInboxItems(ctx, tx, rows); err != nil {
 			return err
 		}
-		var batch pgx.Batch
-		for _, event := range events {
-			// The ID derives from (ref, event_id), so either conflict is a duplicate. The composite target can miss concurrent primary-key conflicts.
-			batch.Queue(`
-				INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at, watch_only)
-				VALUES ($1, $2, $3, $4, $5, $5, $6)
-				ON CONFLICT DO NOTHING`, event.Key, event.Ref, event.EventID, event, now, event.WatchOnly)
-		}
-		return tx.SendBatch(ctx, &batch).Close()
+		return WriteExternalInboxEvents(ctx, tx, events, now)
 	})
+}
+
+// WriteExternalInboxEvents admits receipts in the caller's transaction.
+func WriteExternalInboxEvents(ctx context.Context, tx pgx.Tx, events []assistantwire.ExternalInboxEvent, now time.Time) error {
+	var batch pgx.Batch
+	for _, event := range events {
+		// The ID derives from (ref, event_id), so either conflict is a duplicate.
+		batch.Queue(`
+			INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at, watch_only)
+			VALUES ($1, $2, $3, $4, $5, $5, $6)
+			ON CONFLICT DO NOTHING`, event.Key, event.Ref, event.EventID, event, now, event.WatchOnly)
+	}
+	return tx.SendBatch(ctx, &batch).Close()
 }
 
 var errReceiptTaken = errors.New("another route owns the Inbox event")
@@ -211,7 +216,7 @@ func (s *Store) RecentExternalInboxOwners(ctx context.Context, ref assistantwire
 	err := db.ReadSnapshot(ctx, s.database, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT plan->'owner' FROM assistant_external_inbox_events
-			WHERE external_ref = $1 AND plan ? 'owner' AND id <> $2
+			WHERE external_ref = $1 AND plan ? 'owner' AND id <> $2 AND event_id NOT LIKE 'manual:%'
 			ORDER BY received_at DESC LIMIT 32`, ref, except)
 		if err != nil {
 			return err

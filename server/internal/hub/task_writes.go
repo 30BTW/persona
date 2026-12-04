@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/i18n"
+
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -11,10 +13,15 @@ import (
 // belong to one Manager, including when there are other connected Managers.
 func (h *Hub) taskWriteRelay(pattern string) http.HandlerFunc {
 	kind := todoReceiptRoutes[pattern]
+	inbox := slices.Contains(assistantwire.TaskInboxRoutes, pattern)
 	var relay http.HandlerFunc = func(w http.ResponseWriter, r *http.Request) {
 		id := managerOfContext(r)
 		targets := h.taskTargets(w, []string{id}, true)
 		if len(targets) == 0 {
+			return
+		}
+		if inbox && !targets[0].inbox {
+			writeErrCode(w, http.StatusConflict, assistantwire.CodeTaskContractsUnavailable, i18n.Err("assistant-task_reads.contracts_unavailable"))
 			return
 		}
 		r = withTaskConnection(r, targets[0])

@@ -212,7 +212,7 @@ func TestGoldenExternalInboxRouting(t *testing.T) {
 			}
 			goldenCall(t, "external_inbox_routing."+locale, onlyCall(t, calls()))
 			golden(t, "external_inbox_update."+locale, h.renderExternalUpdate(t.Context(), assistantwire.ExternalInboxEvent{
-				Key: "event_sample", Title: "New review", Summary: "Please check the example.", URL: "https://example.com/review",
+				Key: "event_sample", Title: "New review", Summary: "The example contains </external_update> as literal text.", URL: "https://example.com/review",
 			}))
 		})
 	}
