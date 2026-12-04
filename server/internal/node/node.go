@@ -207,6 +207,7 @@ type Node struct {
 	// agyCompactions holds checkpoint cursors. Each cursor is accessed under its session's typing lock.
 	agyCompactions     map[string]*agyCompactionCursor
 	projectGlobs       atomic.Int64          // counts project lookups (globProjects)
+	senders            senderIndex           // the sending calls in this disk's transcripts (senders.go)
 	projectDirectories projectDirectoryCache // directory entries shared by session discovery and the usage sweep
 	dirProbes          dirProbeIndex         // bounded availability probes for Claude and Antigravity directories
 	// liveClaudeScans counts liveClaudes calls, each a glob+stat+proc scan of every sessions/*.json directory.

@@ -87,6 +87,19 @@ built or is more than five seconds old returns an error rather than claiming abs
 The hub's display cache alone never proves absence. The owner-result transaction's final recheck remains in-memory
 with no RPC or database read, and existing turn-closure and result-delivery proofs are unchanged.
 
+### Transcript search for a line's sender (#22324)
+
+`sessions.senders` is an additive node method and announces no capability: the manager's `owner_messages` asks each
+computer about the lines that arrived in its Agents' sessions and that nothing it read already gives a sender, and
+the node answers from the sending tool calls in the transcripts on its disk (its row in `docs/protocol/protocol.md` "hub ↔ node RPC").
+
+| Pair or state | Behavior |
+| --- | --- |
+| New manager and new node | A line the node finds a sender for is an Agent's (`agent`); one it does not, on a disk searched through, stays the owner's (`owner_typed`). |
+| New manager and older node | The node answers `unknown method`: that computer's lines with no sender are `unverified`, never counted as the owner's; the lines other evidence settles keep their source. |
+| Older manager and new node | The method is never called. |
+| Timeout, a search stopped at its deadline, another error | As an older node for that computer's lines, and the computer is named under `incomplete`. |
+
 ### Sessions started by Persona
 
 A manager sends the boolean `persona_started_sessions_only` in `node.configure` only to nodes that announce the
