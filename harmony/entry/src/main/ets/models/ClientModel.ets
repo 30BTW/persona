@@ -174,6 +174,8 @@ import type { LocalAiDiagnostics } from '../platform/LocalAiBridge';
 import { ConfidentialVault } from '../platform/ConfidentialVault';
 import type { ConfidentialVaultStatus } from '../platform/ConfidentialVault';
 import type { LocalRagAnswer, LocalRagCitation, VisualSearchHit } from '../core/LocalRagEngine';
+import { nativePushKit } from '../platform/NativePushKit';
+import type { PushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
 
 export interface LocalAiDiagnosticsSnapshot {
   readonly ai: LocalAiDiagnostics;
@@ -736,6 +738,15 @@ export class ClientModel {
   }
   hasPushRoute(): boolean {
     return this.demo || hasRegisteredPushRoute(this.pushRegistered);
+  }
+  pushKitDiagnosticsSnapshot(): PushKitDiagnosticsSnapshot {
+    return nativePushKit.diagnosticsSnapshot();
+  }
+  async inspectPushKitToken(): Promise<PushKitDiagnosticsSnapshot> {
+    return await nativePushKit.inspectToken();
+  }
+  getPushKitTokenForCopy(): string {
+    return nativePushKit.getTokenForCopy();
   }
   @Trace forgottenProfile: string = '';
   @Trace forgottenEpoch: number = 0;

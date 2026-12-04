@@ -399,7 +399,9 @@ test("the visitor's system is read from the browser", () => {
   for (const ua of [
     "Mozilla/5.0 (Phone; HarmonyOS 7.0; API 26)",
     "Mozilla/5.0 (Linux; HarmonyOS NEXT; ALN-AL00)",
+    "Mozilla/5.0 (Linux; Android 12; HarmonyOS; ALN-AL00) AppleWebKit/537.36 ArkWeb/4.1.6.1",
     "Mozilla/5.0 (OpenHarmony 7.0)",
+    "Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 Chrome/114.0.0.0 Safari/537.36 ArkWeb/4.1.6.1 Mobile",
   ]) assert.equal(detectPlatform({ userAgent: ua }).platform, "harmony", ua);
   assert.equal(detectPlatform({ userAgentData: { platform: "HarmonyOS" } }).platform, "harmony");
   assert.deepEqual(detectPlatform({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }), { platform: "windows", arch: "amd64" });
@@ -529,4 +531,11 @@ test("the home page offers every device's download, through the same model and n
   const webTile = /<div class="dl-tile" data-id="web">[\s\S]*?<\/div><\/div>\s*$/m.exec(section)[0];
   assert.doesNotMatch(webTile, /网页包|去下载|download/);
   assert.match(webTile, /扫码登录/);
+
+  // HarmonyOS tile in both zh and en home pages highlights HarmonyOS 7 / API 26 / .hap / AppGallery
+  assert.match(section, /data-id="harmony"[\s\S]*HarmonyOS 7 \/ API 26[\s\S]*\.hap[\s\S]*AppGallery/);
+  const enHome = await readFile(new URL("./public/en/index.html", import.meta.url), "utf8");
+  const enSection = /<section class="block" id="download"[\s\S]*?<\/section>/.exec(enHome)[0];
+  for (const id of ["ios", "android", "harmony", "macos", "windows", "linux", "web"]) assert.match(enSection, new RegExp(`data-id="${id}"`));
+  assert.match(enSection, /data-id="harmony"[\s\S]*HarmonyOS 7 \/ API 26[\s\S]*\.hap[\s\S]*AppGallery/);
 });

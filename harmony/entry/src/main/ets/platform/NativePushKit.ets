@@ -1,6 +1,8 @@
 import { pushService } from '@kit.PushKit';
 import type { pushCommon } from '@kit.PushKit';
 import type { UIAbility } from '@kit.AbilityKit';
+import { buildPushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
+import type { PushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
 
 export type PushChannelType = 'DEFAULT' | 'IM' | 'VoIP' | 'BACKGROUND';
 
@@ -76,6 +78,7 @@ export class NativePushKit {
   @Trace registered: boolean = false;
   @Trace status: string = 'idle';
   @Trace messageCount: number = 0;
+  @Trace lastCheckedAtMs: number = 0;
 
   private callbacks: PushKitCallbacks | undefined;
   private tokenListener: ((token: string) => void) | undefined;
@@ -92,6 +95,7 @@ export class NativePushKit {
   }
 
   async refreshToken(): Promise<boolean> {
+    this.lastCheckedAtMs = Date.now();
     try {
       const raw = await pushService.getToken();
       const token = typeof raw === 'string' ? raw.trim() : '';
@@ -104,6 +108,64 @@ export class NativePushKit {
       this.setUnavailable();
       return false;
     }
+  }
+
+  /**
+   * On-demand local PushKit token inspection for Diagnostics UI.
+   * Calls `pushService.getToken()` locally and updates local diagnostics state only:
+   * never forwards the raw token to Hub and never logs it.
+   */
+  async inspectToken(): Promise<PushKitDiagnosticsSnapshot> {
+    this.lastCheckedAtMs = Date.now();
+    try {
+      const raw = await pushService.getToken();
+      const next = typeof raw === 'string' ? raw.trim() : '';
+      if (!next) {
+        if (!this.token && !this.registered) {
+          this.token = '';
+          this.registered = false;
+          this.status = 'unavailable';
+        } else {
+          this.status = this.registered ? 'registered' : 'token_ready';
+        }
+      } else if (next !== this.token) {
+        const wasRegistered = this.registered;
+        this.token = next;
+        this.registered = false;
+        this.status = 'token_ready';
+        if (wasRegistered) {
+          try {
+            this.callbacks?.onRegistrationChange?.(false, next);
+          } catch (_) {}
+        }
+      } else {
+        this.status = this.registered ? 'registered' : 'token_ready';
+      }
+    } catch (_) {
+      if (!this.token && !this.registered) {
+        this.token = '';
+        this.registered = false;
+        this.status = 'unavailable';
+      } else {
+        this.status = this.registered ? 'registered' : 'token_ready';
+      }
+    }
+    return this.diagnosticsSnapshot();
+  }
+
+  diagnosticsSnapshot(): PushKitDiagnosticsSnapshot {
+    return buildPushKitDiagnosticsSnapshot({
+      status: this.status,
+      registered: this.registered,
+      token: this.token,
+      lastCheckedAtMs: this.lastCheckedAtMs,
+      messageCount: this.messageCount
+    });
+  }
+
+  /** Returns the local PushKit token ONLY for explicit user-initiated clipboard copy. */
+  getTokenForCopy(): string {
+    return typeof this.token === 'string' ? this.token.trim() : '';
   }
 
   /**

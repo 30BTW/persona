@@ -13,8 +13,8 @@ export const DEVICES = [
     what: "主力 App：和助手聊天，看每个 Agent 做到哪了，替它们拿主意。手表版随 iPhone 版一起提供。", store: true },
   { id: "android", short: "Android", name: "Android", sub: "APK 安装包 · Android 11 及以上",
     what: "和 iPhone 版一样：聊天、看进度、回答 Agent 的问题，通知也能直接处理。", arches: [""] },
-  { id: "harmony", short: "鸿蒙", name: "鸿蒙", sub: "原生手机与折叠屏 · HarmonyOS 7",
-    what: "原生 ArkUI：聊天、Agents、收件箱和文件。正式安装包发布后可直接下载，现在也可从源码构建。", arches: [""] },
+  { id: "harmony", short: "鸿蒙", name: "鸿蒙", sub: "原生手机与折叠屏 · HarmonyOS 7 / API 26",
+    what: "原生 ArkUI：聊天、Agents、收件箱和文件。提供 .hap 安装包（即将上架华为应用市场 AppGallery），现在也可从源码构建。", arches: [""] },
   { id: "macos", short: "Mac", name: "Mac", sub: "Apple 芯片和 Intel 芯片",
     what: "装在电脑上：可以当 hub，替你保管所有数据；也可以连上 hub，让这台电脑跑 Agent。",
     caveat: "还没有经过苹果公证。打开时如果被拦下，到「系统设置 › 隐私与安全性」里点「仍要打开」。", arches: ["arm64", "amd64"] },
@@ -79,7 +79,7 @@ export function detectPlatform(nav) {
   const hint = String((nav && nav.userAgentData && nav.userAgentData.platform) || "");
   const touch = nav && nav.maxTouchPoints > 1;
   if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touch)) return { platform: "ios", arch: "" };
-  if (/HarmonyOS|OpenHarmony|OHOS/i.test(ua) || /HarmonyOS|OpenHarmony|OHOS/i.test(hint)) return { platform: "harmony", arch: "" };
+  if (/HarmonyOS|OpenHarmony|OHOS|ArkWeb/i.test(ua) || /HarmonyOS|OpenHarmony|OHOS/i.test(hint)) return { platform: "harmony", arch: "" };
   if (/Android/i.test(ua) || /Android/i.test(hint)) return { platform: "android", arch: "" };
   if (/Mac/.test(hint) || /Macintosh|Mac OS X/.test(ua)) return { platform: "macos", arch: "arm64" };
   if (/Windows/.test(hint) || /Windows/.test(ua)) return { platform: "windows", arch: /ARM64|aarch64/i.test(ua) ? "arm64" : "amd64" };

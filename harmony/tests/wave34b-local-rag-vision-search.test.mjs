@@ -386,6 +386,7 @@ registerHooks({
           export class ReplyTranslationOwner {}
           export class SessionWorkspace {}
           export class TranscriptModel { async open() {} close() {} }
+          export const nativePushKit = { diagnosticsSnapshot(){return {status:'idle',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, async inspectToken(){return {status:'unavailable',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, getTokenForCopy(){return '';} };
         `
       };
     }
