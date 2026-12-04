@@ -80,6 +80,8 @@ import { SegmentedTrack } from "../ui/Segmented";
 import { FoldScope, useFolded } from "../lib/use-folded";
 import { clipsOverflow, glideBox, glideStyle, sameBox, type GlideBox, type Span } from "../lib/glide";
 import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY, sidebarScrollHeld } from "../lib/sidebar-api";
+import { CODE_PROJECTS_GROUPING, setCodeProjectsView, useCodeProjectsEnabled, useCodeProjectsView } from "../lib/code-projects-preferences";
+import { projectConversations } from "../lib/sidebar-code-projects";
 import { jumpHint, useBindings } from "../lib/shortcuts";
 import { markAllSeenLabel, stateCount } from "../lib/state-labels";
 import { PagedSessionList, type PagedQuickFilters } from "./agents/PagedSessionList";
@@ -96,10 +98,10 @@ import { heldSidesOf, useHeldVersion } from "../lib/use-child-sessions";
 import { NoComputers, useAddComputer } from "./machines/AddComputerEntry";
 import { BADGE_CLASS, DOT_CLASS, type GoFn, GroupCount, HISTORY_ICON, holdsRow, morePagesLabel, morePagesMenu, type NavPage, type NodeMenuFn, pageIconStyle, pageLabel, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup, useActiveKey, useGo, useGroupFoldItem, useNavPages } from "./SidebarParts";
 import { NavPageIcon } from "./extensions/NavPageIcon";
-import { InGroupFill, InSidebarRoot, NavRow, PersonalAgents, PersonaRow, SessionRow, SubHeading, unreadShown } from "./SidebarRows";
+import { InGroupFill, InSidebarRoot, NavRow, PersonalAgents, PersonaRow, SessionRow, SubHeading, unreadShown, unreadShown as conversationUnread } from "./SidebarRows";
 import { SnapshotMenu, SnapshotNote } from "./SidebarSnapshot";
 import { GROUP_FILL, groupFill } from "./SidebarTree";
-import { GroupBranch, LooseSection, MachineSection, RepoMachineSection, SessionTally, ShellSpaceSection, type SpaceMenuFn, type WorkspaceTreeActions, SpaceSection, TodoTreeView } from "./SidebarTree";
+import { GroupBranch, LooseSection, MachineSection, OtherConversationsSection, RepoMachineSection, SessionTally, ShellSpaceSection, type SpaceMenuFn, type WorkspaceTreeActions, SpaceSection, TodoTreeView } from "./SidebarTree";
 import { CollapseButton, PagesTally } from "./SidebarRail";
 import type { PageSection } from "../lib/sidebar-pages";
 import { WindowedRows } from "./WindowedRows";
@@ -389,6 +391,18 @@ function GlideHighlight({ box }: { box: ReturnType<typeof glideStore> }) {
 
 
 const NO_CONVERSATIONS: Session[] = [];
+type SidebarGrouping = AgentGrouping | typeof CODE_PROJECTS_GROUPING | "pending";
+type ChooseSidebarGrouping = (g: SidebarGrouping) => void;
+const CODE_PROJECTS_GROUPING_ITEM = {
+  key: CODE_PROJECTS_GROUPING,
+  label: t("lib-agent-groups.by_code_projects"),
+  short: t("lib-agent-groups.seg_code_projects"),
+};
+const PENDING_GROUPING_ITEM = {
+  key: "pending" as const,
+  label: t("work-entry.pending"),
+  short: t("work-entry.pending"),
+};
 
 /** A folded Persona chats or Recent heading's count of the chats it hides that are Unread (#13425): the Agents list's
  *  folded tally (StateTally), so the mark and its number read as they do there, spoken as chats. Nothing at 0. */
@@ -481,6 +495,21 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   );
   const hasPinnedTags = pinnedTagGroups.length > 0;
   const recent = useMemo(() => ungroupedChats.slice(0, recentCount), [ungroupedChats, recentCount]);
+  const codeProjectsLabs = useCodeProjectsEnabled();
+  const codeProjectsView = useCodeProjectsView();
+  // The separate chat-list view temporarily overrides the lens without losing the chosen local view. The same hook is
+  // read by AgentsBlock, so Persona's Recent rows move back exactly when the flat list replaces repository groups.
+  const chatList = useChatList();
+  // On the narrow Agents page the main pane is the full list; the drawer keeps Pending and must not switch to an
+  // Agents browser that this route would suppress entirely.
+  const agentsPageInDrawer = narrow && route.name === "agent-list";
+  const lensInSidebar = !agentsPageInDrawer;
+  const codeProjectsSelected = codeProjectsLabs && codeProjectsView && lensInSidebar;
+  const codeProjects = codeProjectsSelected && !chatList;
+  const [agentBrowser, setAgentBrowser] = useState(false);
+  const showPending = workBrowserReady && (!agentBrowser || !codeProjectsLabs || agentsPageInDrawer) && !codeProjectsSelected;
+  const showPendingBrowser = useCallback(() => setAgentBrowser(false), []);
+  const showAgentBrowser = useCallback(() => setAgentBrowser(true), []);
   const { isFolded: isTagGroupFolded, toggle: toggleTagGroup } = useTagGroupFolds(pinnedTagGroups, activeKey);
   const plans = useFeed((s) => s.plans);
   useEffect(() => { if (active && assistant?.main) void loadFeed(assistant.main); }, [active, assistant?.main, manager]);
@@ -502,22 +531,22 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
       || activeKey === "j:new"
       || directions.some((d) => activeKey === `j:${d.id}`)
       || pinnedTagGroups.some((g) => g.items.some((c) => activeKey === `j:${c.session_id}`))
-      || recent.some((c) => activeKey === `j:${c.session_id}`),
+      || (!codeProjects && recent.some((c) => activeKey === `j:${c.session_id}`)),
   });
   // 最近 folds on its own too (#6228): the choice is kept in this browser, and it opens by itself while it holds the
   // open conversation, so folding never hides where a message lands. The Agents block's Recent uses another key.
-  const [recentFolded, toggleRecent] = useFolded("recent-chats", false, { holds: recent.some((c) => activeKey === `j:${c.session_id}`) });
+  const [recentFolded, toggleRecent] = useFolded("recent-chats", false, { holds: !codeProjects && recent.some((c) => activeKey === `j:${c.session_id}`) });
   // Folded, the Persona chats heading and Recent's still say how many of the chats they hide are Unread (#13425), with
   // the folded tally the Agents list's groups use (StateTally); open, each row marks its own. The rows are the store's,
   // which the seen outbox already holds seen (lib/store.ts holdSeen), so a chat just opened is not counted
   // A pinned direction counts through its conversation; an external one (#12557) has no chat row, so no Unread mark.
   const unreadPinned = directions.filter((d) => d.conversation !== undefined && unreadShown(d.conversation)).length;
   const unreadPinnedTags = pinnedTagGroups.reduce((n, g) => n + g.items.filter(unreadShown).length, 0);
-  const unreadRecent = recent.filter(unreadShown).length;
+  const unreadRecent = codeProjects ? 0 : recent.filter(unreadShown).length;
   const unreadDrawn = unreadPinned + unreadPinnedTags + unreadRecent;
   const visibleChatIds = [
     ...pinnedTagGroups.flatMap((g) => (isTagGroupFolded(g.tag) ? [] : g.items.map((c) => c.session_id))),
-    ...(recentFolded ? [] : recent.map((c) => c.session_id)),
+    ...(codeProjects || recentFolded ? [] : recent.map((c) => c.session_id)),
   ];
   const leaderTotal = visibleSectionCounts(counts, directions.map((d) => d.id), visibleChatIds);
   const hasSubgroups = directions.length > 0 || hasPinnedTags;
@@ -668,7 +697,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                 <Suspense fallback={null}>
                   <SidebarTagGroups
                     groups={pinnedTagGroups}
-                    recent={recent}
+                    recent={codeProjects ? NO_CONVERSATIONS : recent}
                     isGroupFolded={isTagGroupFolded}
                     onToggleGroup={toggleTagGroup}
                     recentFolded={recentFolded}
@@ -678,7 +707,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                     allChatsRow={allChatsRow}
                   />
                 </Suspense>
-              ) : (
+              ) : !codeProjects ? (
                 <>
                   {recent.length > 0 && (directions.length === 0 ? (
                     // with no 常驻 chats there is one list, on a group's fill as the Agents' groups are; All Persona chats is its
@@ -701,7 +730,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                   ))}
                   {(directions.length > 0 || recent.length === 0) && allChatsRow}
                 </>
-              )}
+              ) : codeProjects && !hasPinnedTags ? allChatsRow : null}
             </div>
           </Section>
           </div>
@@ -711,8 +740,8 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
 
         <PersonalAgents reg={reg} hover={hover} activeKey={activeKey} go={go} />
 
-        {active && (workBrowserReady ? <PendingAgents route={route} reg={reg} hover={hover} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} />
-          : !(narrow && route.name === "agent-list") && <div className="mt-4 border-t border-line pt-2"><AgentsBlock reg={reg} hover={hover} activeKey={activeKey} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} workspaceActions={workspaceActions} foldable /></div>)}
+        {active && (showPending ? <PendingAgents route={route} reg={reg} hover={hover} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} onShowAgents={workBrowserReady && codeProjectsLabs && !agentsPageInDrawer ? showAgentBrowser : undefined} onCodeProjects={codeProjectsLabs && chats && !agentsPageInDrawer ? () => { setChatList(false); setCodeProjectsView(true); setAgentBrowser(true); } : undefined} />
+          : !agentsPageInDrawer && <div className="mt-4 border-t border-line pt-2"><AgentsBlock reg={reg} hover={hover} activeKey={activeKey} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} workspaceActions={workspaceActions} foldable showPendingChoice={workBrowserReady && codeProjectsLabs} onShowPending={showPendingBrowser} conversations={chats ? (codeProjects ? ungroupedChats : NO_CONVERSATIONS) : undefined} renderConversation={recentRow} arrangeConversationDown={arrangeDown} preloadConversationArrange={preloadHoldArrange} /></div>)}
         {!workBrowserReady && <NavRow k="terminal" reg={reg} hover={hover} active={activeKey === "terminal"} to={{ name: "terminal" }} go={go} label={t("work-entry.title")} icon={HISTORY_ICON} />}
         </div>
       </div>
@@ -745,8 +774,8 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   );
 }
 
-function PendingAgents({ route, reg, hover, go, onNewAgent, onNavigate }: {
-  route: Route; reg: RegFn; hover: (key: string | null) => void; go: GoFn; onNewAgent: () => void; onNavigate?: () => void;
+function PendingAgents({ route, reg, hover, go, onNewAgent, onNavigate, onShowAgents, onCodeProjects }: {
+  route: Route; reg: RegFn; hover: (key: string | null) => void; go: GoFn; onNewAgent: () => void; onNavigate?: () => void; onShowAgents?: () => void; onCodeProjects?: () => void;
 }) {
   const scope = useScope();
   const { sessions, loaded } = usePendingWorkSessions(scope.several ? scope.id : undefined);
@@ -756,7 +785,7 @@ function PendingAgents({ route, reg, hover, go, onNewAgent, onNavigate }: {
   const rows = useMemo(() => sidebarPending(sessions, interactions, answered), [sessions, interactions, answered]);
   const [folded, toggle] = useFolded("work-pending", false, { all: false });
   return (
-    <Section top title={t("work-entry.pending")} folded={folded} onToggle={toggle} right={<AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} />}>
+    <Section top title={t("work-entry.pending")} folded={folded} onToggle={toggle} right={<>{onCodeProjects && <SectionAdd icon="folder" label={t("lib-agent-groups.by_code_projects")} onClick={onCodeProjects} />}{onShowAgents && <SectionAdd icon="agent" label={t("work-entry.all")} onClick={onShowAgents} />}<AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} /></>}>
       {loaded && !rows.length && <p className="px-2 py-1.5 text-[12px] text-ink-3">{t("work-entry.pending_empty")}</p>}
       {rows.map((row) => {
         const card = row.cards[0];
@@ -883,7 +912,8 @@ export function NavGrid({ showHubNotice, pages, more = [], activeKey, go, onNavi
  *  states or todos) and "Recent". The drawer and the phone's Agents page both show it. `add`: the title row's "+". */
 /** What Settings › Agents turned on and what the Filter holds, read once by AgentsBlock for whichever list it draws. */
 type AgentsDisplayProps = { dimFilters: AgentDimensionFilters; chatList: boolean; /** the hub's display settings, for the ⋯ menu's switches (null: an older hub, or not read yet) */ displayValue: AgentsDisplay | null };
-type AgentsBlockProps = { workspaceActions?: WorkspaceTreeActions; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn; onNewAgent: () => void; onNavigate?: () => void; add?: boolean; foldable?: boolean; chooseGrouping?: (g: AgentGrouping) => void };
+type GroupingItem = { key: SidebarGrouping; label: string; short: string };
+type AgentsBlockProps = { workspaceActions?: WorkspaceTreeActions; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn; onNewAgent: () => void; onNavigate?: () => void; add?: boolean; foldable?: boolean; chooseGrouping?: ChooseSidebarGrouping; codeProjectsActive?: boolean; showPendingChoice?: boolean; onShowPending?: () => void; conversations?: readonly Session[]; renderConversation?: (s: Session) => React.ReactElement; arrangeConversationDown?: (e: React.PointerEvent<HTMLElement>) => void; preloadConversationArrange?: () => void; /** Resolved by AgentsBlock and passed to the selected list renderer. */ availableGroupings?: readonly GroupingItem[] };
 
 /** The to-dos could not be read and none are known (audit item 27): By to-do has nothing to group by, so it shows By
  *  status for now, saying why with Retry (TodosUnread); a later read that answers brings it back. */
@@ -971,14 +1001,31 @@ function AgentsBlock(props: AgentsBlockProps) {
   const chatList = useChatList();
   const displayValue = useAgentsDisplay().value;
   const [local, setGrouping] = useState(() => storedValue("persona.agentGrouping"));
-  useEffect(() => onGrouping(setGrouping), []);
+  const codeProjectsEnabled = useCodeProjectsEnabled();
+  const storedCodeProjectsView = useCodeProjectsView();
+  useEffect(() => onGrouping((g) => {
+    setCodeProjectsView(false);
+    setGrouping(g);
+  }), []);
   // the hub's grouping, one arrangement on every device (#18750); one this browser does not offer keeps its own
   const hubGrouping = useHubGrouping();
   const stored = hubGrouping && AGENT_GROUPINGS.some((x) => x.key === hubGrouping) ? hubGrouping : local;
   const fallbackGrouping = agentGrouping(storedValue(PREVIOUS_GROUPING_KEY));
   const grouping: AgentGrouping = stored === "highlights" ? (highlightsEnabled ? "highlights" : fallbackGrouping) : agentGrouping(stored);
   const display: AgentsDisplayProps = { dimFilters, chatList, displayValue };
-  const chooseGrouping = useCallback((g: AgentGrouping) => {
+  const chooseGrouping = useCallback<ChooseSidebarGrouping>((g) => {
+    if (g === CODE_PROJECTS_GROUPING) {
+      setCodeProjectsView(true);
+      props.hover(null);
+      return;
+    }
+    if (g === "pending") {
+      setCodeProjectsView(false);
+      props.onShowPending?.();
+      props.hover(null);
+      return;
+    }
+    setCodeProjectsView(false);
     if (g !== "highlights") storeValue(PREVIOUS_GROUPING_KEY, g);
     storeValue("persona.agentGrouping", g);
     setGrouping(g);
@@ -987,7 +1034,12 @@ function AgentsBlock(props: AgentsBlockProps) {
     const { todosError, todos } = getState();
     if (g === "todo" && todosError !== null && todos.length === 0) void refreshTodos();
     props.hover(null);
-  }, [props.hover]);
+  }, [props.hover, props.onShowPending]);
+  // undefined: a standalone Agent list with no Assistant row renderer. An empty array is still a valid sidebar scope.
+  const canPlaceConversations = props.conversations !== undefined && Boolean(props.renderConversation);
+  const availableGroupings = useGroupings(codeProjectsEnabled && canPlaceConversations, props.showPendingChoice);
+  const codeProjectsActive = codeProjectsEnabled && storedCodeProjectsView && canPlaceConversations;
+  const effectiveGrouping: SidebarGrouping = codeProjectsActive ? CODE_PROJECTS_GROUPING : grouping;
   // several assistants: the list is the current one's (docs/assistant/managers.md "Clients"), which the hub's paged list
   // cannot ask for, so the complete list is read and filtered here
   const several = useScope().several;
@@ -995,10 +1047,10 @@ function AgentsBlock(props: AgentsBlockProps) {
   // Highlights need what the hub sends with it, so the snapshot is drawn by machine
   const snapshot = useAgentsSnapshot();
   if (snapshot) {
-    const kept: OrdinaryAgentGrouping = grouping === "highlights" || grouping === "todo" ? "machine" : grouping;
-    return <LegacyAgentsBlock {...props} {...display} grouping={kept} hubUnreachable={hubUnreachable} chooseGrouping={chooseGrouping} snapshot={snapshot} />;
+    const kept: OrdinaryAgentGrouping = effectiveGrouping === CODE_PROJECTS_GROUPING ? "repo" : effectiveGrouping === "highlights" || effectiveGrouping === "todo" ? "machine" : effectiveGrouping;
+    return <LegacyAgentsBlock {...props} {...display} codeProjectsActive={effectiveGrouping === CODE_PROJECTS_GROUPING} grouping={kept} hubUnreachable={hubUnreachable} chooseGrouping={chooseGrouping} availableGroupings={availableGroupings} snapshot={snapshot} />;
   }
-  if (grouping === "highlights") {
+  if (effectiveGrouping === "highlights") {
     return (
       <HighlightsAgentsBlock
         {...props}
@@ -1006,33 +1058,38 @@ function AgentsBlock(props: AgentsBlockProps) {
         hubUnreachable={hubUnreachable}
         chooseGrouping={chooseGrouping}
         fallbackGrouping={fallbackGrouping}
+        availableGroupings={availableGroupings}
       />
     );
   }
+  // Code projects always uses the complete repository tree, including on a hub whose ordinary grouping would be paged.
   // a hub without todos shows by machine, a by-todo choice kept for when it has them; to-dos that cannot be read, by
   // status until they can
-  const shown: OrdinaryAgentGrouping = todosSupported === false && grouping === "todo" ? "machine" : todosUnread && grouping === "todo" ? "state" : grouping;
+  const ordinaryShown: OrdinaryAgentGrouping = todosSupported === false && grouping === "todo" ? "machine" : todosUnread && grouping === "todo" ? "state" : grouping === "highlights" ? fallbackGrouping : grouping;
+  const shown: OrdinaryAgentGrouping = codeProjectsActive ? "repo" : ordinaryShown;
+  const legacyGrouping: OrdinaryAgentGrouping = codeProjectsActive ? "repo" : grouping === "highlights" ? fallbackGrouping : grouping;
   // One set of groupings either way (#6662): the paged list draws them all but By repository, whose worktree level needs
   // every session, and By to-do only on a hub that lists sessions by to-do; pins need the complete list too.
   // A filter or view the hub's paged list cannot ask for (model, pinned, search scope, several computers, the chat list…)
   // is answered by the complete list, which has every one of them: never a filter that half works
   const paged = shown !== "state" && pagedAgentList({ bounded, byTodo, todosSupported, pins, stored, several }) && !chatList && pagedFilterOf(dimFilters) !== null;
   // `shown !== "repo"` only tells TypeScript what pagedAgentList already rules out
-  return paged && shown !== "repo" && !hubUnreachable ? <BoundedAgentsBlock {...props} {...display} grouping={shown} todosUnread={todosUnread && grouping === "todo"} chooseGrouping={chooseGrouping} />
-    : <LegacyAgentsBlock {...props} {...display} grouping={grouping} hubUnreachable={hubUnreachable} chooseGrouping={chooseGrouping} />;
+  return paged && shown !== "repo" && !hubUnreachable ? <BoundedAgentsBlock {...props} {...display} grouping={shown} todosUnread={todosUnread && grouping === "todo"} chooseGrouping={chooseGrouping} availableGroupings={availableGroupings} />
+    : <LegacyAgentsBlock {...props} {...display} codeProjectsActive={codeProjectsActive} grouping={legacyGrouping} hubUnreachable={hubUnreachable} chooseGrouping={chooseGrouping} availableGroupings={availableGroupings} />;
 }
 
 function HighlightsAgentsBlock({
   reg, hover, activeKey, go, onNewAgent, onNavigate, add = true, foldable = false,
-  hubUnreachable, chooseGrouping, fallbackGrouping, dimFilters, displayValue,
+  hubUnreachable, chooseGrouping, fallbackGrouping, dimFilters, displayValue, availableGroupings,
 }: AgentsBlockProps & AgentsDisplayProps & {
   hubUnreachable: boolean;
-  chooseGrouping: (g: AgentGrouping) => void;
+  chooseGrouping: ChooseSidebarGrouping;
   fallbackGrouping: OrdinaryAgentGrouping;
 }) {
   const [blockFolded, toggleBlock] = useFolded("agents", false, { all: false, holds: dimFilters.query.trim() !== "" });
   const folded = foldable && blockFolded;
-  const groupings = useGroupings();
+  const ordinaryGroupings = useGroupings();
+  const groupings = availableGroupings ?? ordinaryGroupings;
   const groupsRef = useRef<HTMLDivElement>(null);
   const listMenu = useMenu();
   const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
@@ -1176,19 +1233,21 @@ function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces,
 }
 
 /** The ⋯'s grouping choices: what this hub offers, the one shown, and the choice. */
-type GroupingChoice = { groupings: readonly { key: AgentGrouping; label: string }[]; selection: AgentGrouping; onChoose: (g: AgentGrouping) => void };
-const GROUPING_ICONS: Record<AgentGrouping, IconName> = { highlights: "sparkles", todo: "todo", machine: "machine", repo: "branch", space: "folder", state: "activity" };
+type GroupingChoice = { groupings: readonly GroupingItem[]; selection: SidebarGrouping; onChoose: ChooseSidebarGrouping };
+const GROUPING_ICONS: Record<SidebarGrouping, IconName> = { pending: "inbox", "code-projects": "folder", highlights: "sparkles", todo: "todo", machine: "machine", repo: "branch", space: "folder", state: "activity" };
 
 /** The groupings this hub offers: Highlights first when enabled in Labs, and By to-do only where the hub has to-dos. */
-function useGroupings() {
+function useGroupings(codeProjects = false, pending = false) {
   const todosSupported = useStore((s) => s.todosSupported);
   const highlightsEnabled = useHighlightsEnabled();
   return useMemo(
     () => [
+      ...(pending ? [PENDING_GROUPING_ITEM] : []),
       ...(highlightsEnabled ? [HIGHLIGHTS_GROUPING] : []),
       ...AGENT_GROUPINGS.filter((g) => g.key !== "todo" || todosSupported !== false),
+      ...(codeProjects ? [CODE_PROJECTS_GROUPING_ITEM] : []),
     ],
-    [highlightsEnabled, todosSupported],
+    [codeProjects, highlightsEnabled, pending, todosSupported],
   );
 }
 
@@ -1247,7 +1306,7 @@ function ShownPagedFilterChips({ filters, machines }: { filters: AgentDimensionF
   return parts && facets ? <parts.AgentFilterChips filters={filters} onChange={setAgentListFilters} facets={facets} /> : null;
 }
 
-function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, add = true, foldable = false, grouping, todosUnread = false, chooseGrouping, dimFilters, chatList, displayValue }: AgentsBlockProps & AgentsDisplayProps & { grouping: Exclude<OrdinaryAgentGrouping, "repo">; /** By to-do shown by status: its to-dos cannot be read */ todosUnread?: boolean; chooseGrouping: (g: AgentGrouping) => void }) {
+function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, add = true, foldable = false, grouping, todosUnread = false, chooseGrouping, dimFilters, chatList, displayValue, availableGroupings }: AgentsBlockProps & AgentsDisplayProps & { grouping: Exclude<OrdinaryAgentGrouping, "repo">; /** By to-do shown by status: its to-dos cannot be read */ todosUnread?: boolean; chooseGrouping: ChooseSidebarGrouping }) {
   const [blockFolded, toggleBlock] = useFolded("agents", false, { all: false, holds: dimFilters.query.trim() !== "" });
   const folded = foldable && blockFolded;
   const machines = useStore(selectSidebarMachines);
@@ -1293,7 +1352,8 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   const onRowMenu = useCallback<RowMenuFn>((s, anchor, at, readSource) => setRowMenu((m) => (!at && m?.anchor === anchor ? null : { s, anchor, at, readSource })), []);
   // The complete list's grouping bar (#6662): the same segments, so a pin or an unpin changes nothing above the list.
   // By repository takes the complete list (AgentsBlock).
-  const groupings = useGroupings();
+  const ordinaryGroupings = useGroupings();
+  const groupings = availableGroupings ?? ordinaryGroupings;
   // by to-do: the open to-dos' titles and the To-dos page's order; the hub counts their sessions by id
   const todos = useScopedTodos();
   const todoNames = useMemo((): TodoNames => {
@@ -1573,7 +1633,7 @@ function retainedActiveSpaces(): ReadonlySet<string> | undefined {
   }
 }
 
-function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, workspaceActions, add = true, foldable = false, grouping, hubUnreachable, chooseGrouping, dimFilters, chatList, displayValue, snapshot }: AgentsBlockProps & AgentsDisplayProps & { grouping: OrdinaryAgentGrouping; /** useHubUnreachable */ hubUnreachable: boolean; chooseGrouping: (g: AgentGrouping) => void; /** The last list, drawn until the hub answers: read only. */ snapshot?: AgentsSnapshot }) {
+function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, workspaceActions, add = true, foldable = false, grouping, hubUnreachable, chooseGrouping, dimFilters, chatList, displayValue, snapshot, codeProjectsActive = false, conversations = NO_CONVERSATIONS, renderConversation, arrangeConversationDown, preloadConversationArrange, availableGroupings }: AgentsBlockProps & AgentsDisplayProps & { grouping: OrdinaryAgentGrouping; /** useHubUnreachable */ hubUnreachable: boolean; chooseGrouping: ChooseSidebarGrouping; /** The last list, drawn until the hub answers: read only. */ snapshot?: AgentsSnapshot }) {
   // the current assistant's computers, agents and to-dos (all of them with one assistant)
   const scope = useScope();
   const sidebarMachines = useStore(selectSidebarMachines);
@@ -1622,6 +1682,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const todos = useScopedTodos();
   const todosSupported = useStore((s) => s.todosSupported);
   const todosLoaded = useStore((s) => s.todosLoaded);
+  const todosError = useStore((s) => s.todosError);
   const todosUnread = useTodosUnread();
   // The Filter menu's choices and the words ⌘K's "Filter Agents list" put on it (#6589): the list has no field of its own.
   // Both read the same always-available filter state from AgentsBlock.
@@ -1631,8 +1692,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     setChatList(!chatList);
     hover(null);
   };
-  // Stable, so the memoized grouping bar skips store pushes that leave its props equal.
-  const chooseGroupingOutOfChatList = useCallback((g: AgentGrouping) => {
+  // Stable, so the Agents list menu does not rebuild its items on unrelated store pushes.
+  const chooseGroupingOutOfChatList = useCallback((g: SidebarGrouping) => {
     setChatList(false);
     chooseGrouping(g);
   }, [chooseGrouping]);
@@ -1660,7 +1721,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   }, [wantsV2Tree, v2Sidebar]);
   const todoTreePending = byTodo && (layout === null || (wantsV2Tree && serverBoard !== null && !v2Sidebar));
   const olderClosed = useStore((s) => wantsV2Tree ? s.olderClosedTodos : undefined);
-  const availableGroupings = useGroupings();
+  const ordinaryGroupings = useGroupings();
   // the title row's ⋯ (#2812): the archived Agents
 
   const listMenu = useMenu();
@@ -1814,6 +1875,18 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     const built = agentRepos.mod.buildRepoMachineTree(unpinned, machines, { ...catalog, hiddenSources: botmuxHidden ? ["botmux"] : undefined, navigationSessions: [...shown, ...pinnedAgents.filter((p) => !shown.includes(p))], hideEmpty: filtered, showEmptyWorkspaces, compareSessions: rowOrder });
     return byUpdate ? activity.repoMachinesByUpdate(built) : priority ? priority.repoMachines(built) : built;
   }, [unpinned, machines, shownGrouping, agentRepos.mod, catalog, shown, pinnedAgents, filtered, showEmptyWorkspaces, botmuxHidden, rowOrder, byUpdate, activity, priority]);
+  const codeProjectsReady = !listNote && todosLoaded;
+  // A failed refresh may leave older cached task links. They are not evidence of a current relation, so fail closed
+  // into Other and expose the same read error/retry as By to-do instead of claiming project placement from stale data.
+  const codeProjectsCurrent = codeProjectsReady && todosError === null;
+  const codeProjects = useMemo(() => codeProjectsActive && !chatList && renderConversation
+    ? projectConversations({
+        conversations,
+        todos: !snapshot && codeProjectsCurrent ? todos : [],
+        machines: !snapshot && codeProjectsCurrent ? repoMachines : [],
+        manager: scope.id,
+      })
+    : undefined, [codeProjectsActive, chatList, renderConversation, snapshot, codeProjectsCurrent, conversations, todos, repoMachines, scope.id]);
   const machineTree = useMemo(() => {
     if (shownGrouping !== "machine") return [];
     const built = buildMachineTree(machines, unpinned, {
@@ -1936,7 +2009,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       archives, hover, onNavigate,
       display: { value: displayValue, sort, rowStyle },
       emptyWorkspaces: shownGrouping === "repo" && !chatList ? { show: showEmptyWorkspaces, onToggle: toggleShowEmptyWorkspacesPref } : undefined,
-      grouping: { groupings: availableGroupings, selection: shownGrouping, onChoose: chooseGroupingOutOfChatList },
+      grouping: { groupings: availableGroupings ?? ordinaryGroupings, selection: codeProjectsActive ? CODE_PROJECTS_GROUPING : shownGrouping, onChoose: chooseGroupingOutOfChatList },
     }),
   ];
 
@@ -1954,7 +2027,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         ) : (
           <span className={AGENTS_TITLE}>Agents</span>
         )}
-        {folded && <SessionTally sessions={live} folded />}
+        {folded && <span className="flex items-center gap-1"><SessionTally sessions={live} folded /><UnreadTally n={codeProjects ? codeProjects.other.filter(conversationUnread).length + [...codeProjects.byRepo.values()].flat().filter(conversationUnread).length : 0} /></span>}
         {!folded && <PinnedAgentsButton onNavigate={onNavigate} sessions={all} />}
         {/* Filter and fold all are rows of the ⋯ (2026-12-02), which carries the filters' count (#6589) */}
         <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={{ filters: dimFilters, chatList }} />
@@ -1988,6 +2061,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       )}
 
       {todosFailed && <TodosUnread />}
+      {codeProjects && todosError !== null && <TodosUnread />}
 
       {!listNote && filtered && shown.length === 0 && pinnedAgents.length === 0 && !visibleShellTrees && (
         <div className="mt-2 flex items-center gap-2 px-2 py-1.5 text-[12px] text-ink-3">
@@ -2070,9 +2144,11 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       </> : shownGrouping === "machine" ? (tabMachine ? [tabMachine] : machineTree).map((m) => (
         <MachineSection key={m.key} m={m} shells={visibleShellTrees?.[m.machine.id]} bare={Boolean(tabMachine)} {...tree} />
       )) : shownGrouping === "repo" ? (
-        repoMachines.map((m) => (
-          <RepoMachineSection key={m.key} m={m} flat={repoMachines.length <= 1} machines={machines} reg={reg} hover={hover} activeKey={activeKey} go={go} onRowMenu={onRowMenu} {...workspaceActions} />
-        ))
+        <>
+          {repoMachines.map((m) => (
+            <RepoMachineSection key={m.key} m={m} flat={repoMachines.length <= 1} machines={machines} reg={reg} hover={hover} activeKey={activeKey} go={go} onRowMenu={onRowMenu} conversations={codeProjects?.byRepo} renderConversation={renderConversation} arrangeConversationDown={arrangeConversationDown} preloadConversationArrange={preloadConversationArrange} {...workspaceActions} />
+          ))}
+        </>
       ) : todoTreePending ? null : todoTree ? (
         <TodoTreeView tree={todoTree} showHost={mixedHosts} reg={reg} hover={hover} activeKey={activeKey} go={go} onRowMenu={onRowMenu} onNavigate={onNavigate} after={recent.length > 0 && (
           // "By to-do" draws "Recent (not running)" as a row like its to-dos' and groups' (#6458); its name says what it
@@ -2084,6 +2160,10 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       ) : groups.map((group) => (
         <AgentSection key={group.key} group={group} byTodo={shownGrouping === "todo"} showHost={mixedHosts} reg={reg} hover={hover} activeKey={activeKey} go={go} onRowMenu={onRowMenu} onNavigate={onNavigate} onClearSeen={clearSectionSeen} />
       )))}
+
+      {codeProjects && renderConversation && (
+        <OtherConversationsSection conversations={codeProjects.other} renderConversation={renderConversation} activeKey={activeKey} arrangeConversationDown={arrangeConversationDown} preloadConversationArrange={preloadConversationArrange} />
+      )}
 
       {recent.length > 0 && !todoTree && (
         <Section title={t("sidebar.recent")} folded={recentFolded} onToggle={toggleRecent} right={<GroupCount n={recent.length} label={t("sidebar.agent_count", { count: recent.length })} />}>

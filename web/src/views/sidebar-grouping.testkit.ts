@@ -5,7 +5,10 @@ import { act } from "react";
 import { t } from "../i18n";
 
 /** The groupings' names as the menu draws them, in the language the test runs in now. */
-const groupingNames = () => new Set(["by_highlights", "by_todo", "by_machine", "by_repo", "by_project", "by_state"].map((k) => t(`lib-agent-groups.${k}`)));
+const groupingNames = () => new Set([
+  ...["by_highlights", "by_todo", "by_machine", "by_repo", "by_project", "by_state", "by_code_projects"].map((k) => t(`lib-agent-groups.${k}`)),
+  t("work-entry.pending"),
+]);
 
 /** The Agents title row's ⋯ (data-testid agents-list-menu) inside `root`. */
 export const listMenuButton = (root: ParentNode = document) => root.querySelector<HTMLButtonElement>('[data-testid="agents-list-menu"]');
