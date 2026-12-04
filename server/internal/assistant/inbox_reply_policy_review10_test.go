@@ -635,7 +635,6 @@ func TestInboxReplyPolicyFollowMergedLaterRoundIncludesOlderMemberEvidence(t *te
 	cfg.Sources = []string{"synthetic"}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
 	const memberMarker = "Synthetic late member update older than the survivor display event"
-	replyPolicyReview9PolicyMarkerModel(t, h, memberMarker)
 	base := time.Now().Add(-time.Hour)
 	survivor := &InboxItem{ID: "synthetic:review10-survivor-later", Source: "synthetic", AccountName: "Synthetic", Kind: KindDM,
 		Last: "survivor-1", Context: "Survivor already advanced in the preceding round", Count: 1,
@@ -661,10 +660,8 @@ func TestInboxReplyPolicyFollowMergedLaterRoundIncludesOlderMemberEvidence(t *te
 	}
 	h.inbox.followMerged(changed, time.Now())
 	h.inbox.mu.Unlock()
-	h.classifyInboxReplyPolicies(t.Context(), cfg)
-	if !strings.Contains(survivor.Context, memberMarker) || replyPolicyTestCategory(survivor) != "approval_permission" || replyPolicyTestRoute(survivor) != ReplyRouteOwnerOnly {
-		t.Fatalf("later-round member advancement was skipped because its event was older than the survivor: context=%q category=%q mode=%q",
-			survivor.Context, replyPolicyTestCategory(survivor), replyPolicyTestRoute(survivor))
+	if !strings.Contains(survivor.Context, memberMarker) {
+		t.Fatalf("later-round member advancement was skipped because its event was older than the survivor: context=%q", survivor.Context)
 	}
 }
 

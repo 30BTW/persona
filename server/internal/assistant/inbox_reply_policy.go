@@ -259,22 +259,12 @@ func replyPolicyContentVersion(it *InboxItem) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// replyPolicyClassificationCurrent is the legacy schema's "classify again?" check. The compiled schema never asks it:
+// its gates authorize through replyPolicySpec.allowsOwnerDraft, so a compiled configuration is never current here.
 func replyPolicyClassificationCurrent(it *InboxItem, input any) bool {
 	cfg := replyPolicyConfigOf(input)
 	if cfg != nil && !legacyReplyPolicyConfig(cfg) {
-		policy := compileReplyPolicy(cfg)
-		if !policy.appliesToItem(it) {
-			return true
-		}
-		snap := it.ReplyPolicy
-		if snap == nil || snap.ContentVersion == "" || snap.ContentVersion != replyPolicyContentVersion(it) || snap.PolicyRevision != policy.revision {
-			return false
-		}
-		category, route, err := policy.resolve(snap.Category)
-		if err != nil || snap.Category != category || snap.Route != route {
-			return false
-		}
-		return route != assistantwire.ReplyRouteOwnerDraft || !policy.requireIndependentReview || snap.Reviewed
+		return false
 	}
 	if it == nil {
 		return false
@@ -300,9 +290,6 @@ func replyPolicySnapshotCurrent(it *InboxItem, input any) bool {
 	}
 	if !replyPolicyClassificationCurrent(it, cfg) {
 		return false
-	}
-	if cfg != nil && !legacyReplyPolicyConfig(cfg) {
-		return it.ReplyPolicy != nil && it.ReplyPolicy.Route == ReplyRouteOwnerDraft
 	}
 	route := replyRoute(it.ReplyCategory, cfg)
 	return route == ReplyRouteOwnerDraft && it.ReplyMode == route
@@ -554,38 +541,12 @@ func (s *Service) classifyReplyPolicyText(ctx context.Context, cfg *assistantwir
 	return s.classifyReplyPolicyInput(ctx, cfg, prompts.InboxReplyPolicyInput{Text: text})
 }
 
-// classifyInboxReplyPolicies classifies actionable items before their queue pass. Failures are persisted as unknown /
-// owner_only for this exact content and policy revision, so a model outage cannot turn into a draft on a later gate.
+// classifyInboxReplyPolicies classifies actionable items before their queue pass under the legacy schema (the compiled
+// schema classifies in gateReplyPolicyQueue). Failures are persisted as unknown / owner_only for this exact content and
+// policy revision, so a model outage cannot turn into a draft on a later gate.
 func (s *Service) classifyInboxReplyPolicies(ctx context.Context, input any) {
 	cfg := replyPolicyConfigOf(input)
-	if cfg != nil && !legacyReplyPolicyConfig(cfg) {
-		policy := compileReplyPolicy(cfg)
-		if !policy.enabled {
-			return
-		}
-		b := &s.inbox
-		b.mu.Lock()
-		var todo []*InboxItem
-		for _, it := range b.items {
-			if it.VisibilityExcluded || !it.open() || !policy.appliesToItem(it) {
-				continue
-			}
-			if it.Tier != TierAction && b.policyTwin(it) != TwinFirst && !it.handled() {
-				continue
-			}
-			if !replyPolicyClassificationCurrent(it, cfg) {
-				todo = append(todo, it)
-			}
-		}
-		b.mu.Unlock()
-		for _, it := range todo {
-			if err := s.classifyInboxReplyPolicyItem(ctx, cfg, it); err != nil {
-				s.logf("inbox: reply policy classification for %s: %v", it.ID, err)
-			}
-		}
-		return
-	}
-	if cfg == nil || !cfg.Enabled || !validReplyPolicyConfig(cfg) {
+	if !legacyReplyPolicyConfig(cfg) || !cfg.Enabled || !validReplyPolicyConfig(cfg) {
 		return
 	}
 	b := &s.inbox
@@ -629,54 +590,11 @@ func (s *Service) classifyInboxReplyPolicyForDraft(ctx context.Context, id strin
 	return s.classifyInboxReplyPolicyItem(ctx, cfg, it)
 }
 
-// classifyInboxReplyPolicyItem classifies one current item and persists the exact content/policy snapshot. Model
-// failures become the durable unknown/owner_only result; only a failed persistence write is returned to the caller.
+// classifyInboxReplyPolicyItem classifies one current item under the legacy schema and persists the exact content/policy
+// snapshot. Model failures become the durable unknown/owner_only result; only a failed persistence write is returned.
 func (s *Service) classifyInboxReplyPolicyItem(ctx context.Context, input any, it *InboxItem) error {
 	cfg := replyPolicyConfigOf(input)
-	if cfg != nil && !legacyReplyPolicyConfig(cfg) {
-		policy := compileReplyPolicy(cfg)
-		if !policy.enabled {
-			return nil
-		}
-		b := &s.inbox
-		b.mu.Lock()
-		if it.VisibilityExcluded || !it.open() || !policy.appliesToItem(it) || replyPolicyClassificationCurrent(it, cfg) {
-			b.mu.Unlock()
-			return nil
-		}
-		data := snapshotItemForReplyPolicyLocked(it)
-		it.replyClassifySerial++
-		serial := it.replyClassifySerial
-		b.mu.Unlock()
-
-		allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, it)
-		if visibilityErr == nil && !allowed {
-			return nil
-		}
-		var snap *InboxReplyPolicySnapshot
-		if visibilityErr != nil {
-			snap = replyPolicyVisibilityFailSnapshot(policy, data.contentVersion, visibilityErr)
-		} else {
-			snap, _ = s.classifyReplyPolicy(ctx, policy, data, "")
-		}
-		if ctx.Err() != nil {
-			return nil
-		}
-		b.mu.Lock()
-		if it.VisibilityExcluded || !it.open() || replyPolicyContentVersion(it) != data.contentVersion || it.replyClassifySerial != serial {
-			b.mu.Unlock()
-			return nil
-		}
-		w := beginWrite(it)
-		it.ReplyPolicy = snap
-		b.settle(w)
-		b.mu.Unlock()
-		if failed := s.saveWrites(ctx, []*inboxWrite{w}, "its reply policy classification"); failed[data.id] {
-			return errInboxNotPersisted
-		}
-		return nil
-	}
-	if cfg == nil || !cfg.Enabled || !validReplyPolicyConfig(cfg) {
+	if !legacyReplyPolicyConfig(cfg) || !cfg.Enabled || !validReplyPolicyConfig(cfg) {
 		return nil
 	}
 	b := &s.inbox

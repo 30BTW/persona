@@ -500,11 +500,11 @@ func TestInboxReplyPolicyFollowMergedTruncationInvalidatesDraft(t *testing.T) {
 	}
 	model, calls := captureModel(t, `{"category":"ordinary_coordination"}`)
 	h.in.model = model
-	h.classifyInboxReplyPolicies(t.Context(), replyPolicyTestConfig())
+	h.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(replyPolicyTestConfig()), time.Time{})
 	if got := len(calls()); got != 0 {
 		t.Fatalf("truncated followMerged context made %d model calls, want fail-closed classification without one", got)
 	}
-	if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != "owner_only" || !replyPolicyClassificationCurrent(it, replyPolicyTestConfig()) {
+	if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != "owner_only" || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) {
 		t.Fatalf("truncated followMerged context was not classified owner-only: %+v", it)
 	}
 	restarted := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})

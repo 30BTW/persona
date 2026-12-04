@@ -46,7 +46,7 @@ func TestInboxReplyPolicyClassifiesTwinFirstFYIBeforeQueue(t *testing.T) {
 	t.Cleanup(h.inbox.handing.Unlock)
 	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "chat", Value: "synthetic-fyi-chat", Twin: TwinFirst})
 	h.handPass(context.Background())
-	if replyPolicyTestCategory(it) != "no_reply" || replyPolicyTestRoute(it) != "no_reply" || !replyPolicyClassificationCurrent(it, replyPolicyTestConfig()) {
+	if replyPolicyTestCategory(it) != "no_reply" || replyPolicyTestRoute(it) != "no_reply" || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) {
 		t.Fatalf("TwinFirst FYI remained unclassifiable: %+v", it)
 	}
 	h.inbox.escalate(time.Now().Add(-time.Hour), time.Now())
@@ -470,7 +470,7 @@ func TestInboxReplyPolicyOnDemandDraftGate(t *testing.T) {
 				t.Fatalf("ordinary on-demand draft failed: %v", err)
 			}
 			g := mirroredLegacyReply(it)
-			if g == nil || g.Text != text || !replyPolicySnapshotCurrent(it, replyPolicyTestConfig()) {
+			if g == nil || g.Text != text || compileReplyPolicy(replyPolicyTestConfig()).allowsOwnerDraft(it.ReplyPolicy, replyPolicyContentVersion(it)) != nil {
 				t.Fatalf("on-demand draft has no current policy-bound mirror: agent=%+v suggestion=%+v", it.Agent, currentSuggestion(it))
 			}
 			h.in.model = fakeModel(t, `{"category":"approval_permission"}`)
@@ -865,7 +865,7 @@ func TestInboxReplyPolicyMergedContextInvalidatesDraft(t *testing.T) {
 	cfg := replyPolicyTestConfig()
 	for _, revision := range []string{"test-v1", "test-v2"} {
 		cfg.Revision = revision
-		h.classifyInboxReplyPolicies(t.Context(), cfg)
+		h.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(cfg), time.Time{})
 		if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != "owner_only" {
 			t.Fatalf("clipped merge was reauthorized under %s: category=%q mode=%q", revision, replyPolicyTestCategory(it), replyPolicyTestRoute(it))
 		}
@@ -892,7 +892,7 @@ func TestInboxReplyPolicyMergePropagatesTruncation(t *testing.T) {
 		}
 		model, calls := captureModel(t, `{"category":"ordinary_coordination"}`)
 		h.in.model = model
-		h.classifyInboxReplyPolicies(t.Context(), replyPolicyTestConfig())
+		h.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(replyPolicyTestConfig()), time.Time{})
 		if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != "owner_only" || len(calls()) != 0 {
 			t.Fatalf("incomplete member text regained owner-draft authorization: category=%q mode=%q calls=%d", replyPolicyTestCategory(it), replyPolicyTestRoute(it), len(calls()))
 		}
@@ -911,7 +911,7 @@ func TestInboxReplyPolicyMergePropagatesTruncation(t *testing.T) {
 		h.inbox.mu.Unlock()
 		model, calls := captureModel(t, `{"category":"ordinary_coordination"}`)
 		h.in.model = model
-		h.classifyInboxReplyPolicies(t.Context(), replyPolicyTestConfig())
+		h.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(replyPolicyTestConfig()), time.Time{})
 		if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != "owner_only" || len(calls()) != 0 {
 			t.Fatalf("pre-upgrade clipped row was authorized from its retained prefix: category=%q mode=%q calls=%d", replyPolicyTestCategory(it), replyPolicyTestRoute(it), len(calls()))
 		}

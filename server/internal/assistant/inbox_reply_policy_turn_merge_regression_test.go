@@ -182,8 +182,8 @@ func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassification(t *te
 	var suggestErr error
 	h.inbox.passHook = func() {
 		h.inbox.passHook = nil
-		h.classifyInboxReplyPolicies(context.Background(), replyPolicyTestConfig())
-		if !replyPolicyClassificationCurrent(it, replyPolicyTestConfig()) {
+		h.gateReplyPolicyQueue(context.Background(), compileReplyPolicy(replyPolicyTestConfig()), time.Time{})
+		if replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) {
 			t.Errorf("test did not reach the post-classification / pre-delivery window: %+v", it)
 			return
 		}

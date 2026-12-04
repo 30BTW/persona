@@ -347,7 +347,7 @@ func TestInboxReplyPolicyOnDemandDraftClassifiesReplyableFYI(t *testing.T) {
 	if replyPolicyTestCategory(it) != "ordinary_coordination" || replyPolicyTestRoute(it) != "owner_draft" || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) || replyPolicyTestPolicyRevision(it) != "test-v1" {
 		t.Errorf("FYI on-demand classification was not published as current: %+v", it)
 	}
-	if !replyPolicySnapshotCurrent(it, cfg) {
+	if compileReplyPolicy(cfg).allowsOwnerDraft(it.ReplyPolicy, replyPolicyContentVersion(it)) != nil {
 		t.Error("FYI on-demand draft has no current reply-policy snapshot")
 	}
 	mirror := mirroredLegacyReply(it)

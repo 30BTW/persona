@@ -544,23 +544,20 @@ func TestInboxReplyPolicyIdenticalReplacementRequiresFreshIndependentReview(t *t
 	}
 	toldConv(t, h, instruction)
 	calls := replyPolicyDraftSequenceModel(t, h, nil,
-		`{"category":"ordinary_coordination"}`,
-		`{"category":"ordinary_coordination"}`, `{"category":"ordinary_coordination"}`,
-		`{"category":"ordinary_coordination"}`, `{"category":"ordinary_coordination"}`)
+		`{"category":"ordinary_coordination"}`, `{"category":"ordinary_coordination"}`, `{"category":"ordinary_coordination"}`)
 	const replacement = "Identical instructed replacement under a newly strengthened review policy"
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"`+replacement+`"}`); err != nil {
 		t.Fatal(err)
 	}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy.RequireIndependentReview = true })
-	h.classifyInboxReplyPolicies(t.Context(), h.in.cfg.ReplyPolicy)
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"`+replacement+`"}`); err != nil {
 		t.Fatalf("identical replacement was rejected after its fresh independent review: %v", err)
 	}
-	if got := len(calls()); got != 5 {
-		t.Fatalf("identical replacement skipped newly required independent review: model calls=%d want=5", got)
+	if got := len(calls()); got != 3 {
+		t.Fatalf("identical replacement skipped newly required independent review: model calls=%d want=3", got)
 	}
 	if !replyPolicyTestReviewed(it) {
-		t.Fatal("test setup did not reclassify the original item with independent review")
+		t.Fatal("the reviewed replacement did not reclassify the item with independent review")
 	}
 	if g := currentSuggestion(it); g == nil || !replyPolicyTestReviewed(g) || g.Text != replacement {
 		t.Fatalf("reviewed identical replacement was not published: %+v", g)
