@@ -581,7 +581,7 @@ describe("AssistantModelPanel default fallback compatibility", () => {
     await flush();
     expect(mocks.api).toHaveBeenCalledWith("/execution/catalog", { query: { machine: "example-machine", purpose: "assistant" } });
 
-    expect(mocks.panelProps?.initialView).toBe("models");
+    expect(mocks.panelProps?.initialView).toBe("routes");
 
     expect(mocks.useStore).toHaveBeenCalled();
     expect(mocks.useChosenManager).toHaveBeenCalled();

@@ -185,7 +185,7 @@ describe("New agent's model panel (#5104)", () => {
     wideScreen = wide;
     await open();
     await openPanel();
-    if (wide) act(() => q<HTMLButtonElement>('[data-panel-axis="runtime"] [data-panel-axis-option="agy"]')!.click());
+    if (wide) act(() => q<HTMLButtonElement>('[data-panel-launchers] [data-panel-side="agy"]')!.click());
     const providerName = "Antigravity CLI";
     const group = q(`[data-panel-section="provider"][aria-label="${providerName}"]`)!;
     expect(group).not.toBeNull();
@@ -624,7 +624,7 @@ describe("Codex reasoning effort in New Agent (#13764)", () => {
     wideScreen = true;
     await open();
     await openPanel();
-    act(() => document.body.querySelector<HTMLButtonElement>('[data-panel-axis="runtime"] [data-panel-axis-option="codex"]')!.click());
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-panel-launchers] [data-panel-side="codex"]')!.click());
     await flush();
     act(() => row("model:codex\ngpt-5.5").click());
     await flush();
@@ -683,7 +683,7 @@ describe("Codex start speed", () => {
         await customize("model:codex\ngpt-5.5");
       } else {
         await openPanel();
-        act(() => q<HTMLButtonElement>('[data-panel-axis="runtime"] [data-panel-axis-option="codex"]')!.click());
+        act(() => q<HTMLButtonElement>('[data-panel-launchers] [data-panel-side="codex"]')!.click());
         await flush();
         act(() => row("model:codex\ngpt-5.5").click());
       }

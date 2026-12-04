@@ -82,10 +82,8 @@ async function open(o: { state?: PanelState; onPick?: (c: unknown) => Promise<bo
 
 const stored = (kind: "recent" | "overrides") => JSON.parse(localStorage.getItem(panelStoreKey("assistant", kind)) ?? "null");
 
-// four-dimension picker: the launchers of these fixtures are each a runtime's native sign-in, so the engine column's
-// option of that runtime stands for the launcher
-const sides = () => [...document.body.querySelectorAll<HTMLButtonElement>('[data-panel-axis="runtime"] [data-panel-axis-option]')];
-const side = (id: string) => document.body.querySelector<HTMLButtonElement>(`[data-panel-axis="runtime"] [data-panel-axis-option="${id}"]`)!;
+const sides = () => [...document.body.querySelectorAll<HTMLButtonElement>("[data-panel-launchers] [data-panel-side]")];
+const side = (id: string) => document.body.querySelector<HTMLButtonElement>(`[data-panel-launchers] [data-panel-side="${id}"]`)!;
 const label = (b: Element) => b.querySelector(".truncate")?.textContent;
 const rows = () => [...document.body.querySelectorAll<HTMLElement>("[data-panel-row]")];
 const levels = () => [...document.body.querySelectorAll<HTMLButtonElement>("[data-panel-level]")];
@@ -93,17 +91,17 @@ const pressed = () => levels().find((b) => b.getAttribute("aria-pressed") === "t
 const hover = (el: Element) => act(() => el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true })));
 
 describe("the model panel's columns", () => {
-  it("lists engines and channels as their own columns and opens on the route that runs, its models in the middle", async () => {
+  it("opens in clean 3-column launcher-first mode with the running launcher's models in the middle", async () => {
     await open();
-    expect(sides().map(label)).toEqual(["Antigravity", "Claude Code", "Codex"]);
+    expect(document.body.querySelector("[data-panel-launchers]")).not.toBeNull();
+    expect(document.body.querySelectorAll("[data-panel-axis]")).toHaveLength(0);
+    expect(sides().map(label)).toEqual(["agy", "claude", "codex"]);
     expect(side("agy").getAttribute("aria-pressed")).toBe("true");
-    const channels = [...document.body.querySelectorAll<HTMLButtonElement>('[data-panel-axis="channel"] [data-panel-axis-option]')];
-    expect(channels.map(label)).toEqual(["原生登录"]);
     expect(rows().map((r) => r.dataset.panelRow)).toEqual(["model:agy\ngemini-4-neon"]);
-    // no launcher summary rows; an engine that can't take a pick is greyed with its reason on its own line
+    // no launcher summary rows; an unavailable launcher keeps its reason in aria-description / title without multi-line clutter
     expect(document.body.querySelector("[data-panel-launcher]")).toBeNull();
     expect(side("claude").getAttribute("aria-description")).toContain("needs a new conversation");
-    expect(side("claude").querySelector("[data-panel-axis-reason]")?.textContent).toContain("needs a new conversation");
+    expect(side("claude").querySelector("[data-panel-axis-reason]")).toBeNull();
   });
 
   it("says what the model picked costs under its levels, in figures, and an unknown price as unknown", async () => {
@@ -173,7 +171,7 @@ describe("the model panel's columns", () => {
     expect(levels().find((b) => b.dataset.panelLevel === "medium")!.textContent).toContain("推荐");
     // Codex's speed is in the footer while its model is the one picked, wherever the pointer goes
     expect(document.body.querySelector('[data-panel-speed="fast"]')).not.toBeNull();
-    hover(document.body.querySelector('[data-panel-axis="runtime"]')!);
+    hover(document.body.querySelector("[data-panel-launchers]")!);
     expect(document.body.querySelector('[data-panel-speed="fast"]')).not.toBeNull();
     act(() => levels().find((b) => b.dataset.panelLevel === "high")!.click());
     await flush();
@@ -459,39 +457,50 @@ describe("four independent dimensions (engine, channel, model, effort)", () => {
     return onPick;
   };
 
-  it("draws four columns: engines are real runtimes only, gateways are channels", async () => {
+  it("opens in 3-column launcher-first view grouped by engine, and toggles to clutter-free 4-column Engine × Channel routing", async () => {
     await show();
+    expect(document.body.querySelector("[data-panel-launchers]")).not.toBeNull();
+    expect(document.body.querySelectorAll("[data-panel-axis]")).toHaveLength(0);
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-panel-launcher-group]")].map((g) => g.dataset.panelLauncherGroup)).toEqual(["claude", "codex", "agy"]);
+    expect(document.body.querySelectorAll("[data-panel-axis-reason]")).toHaveLength(0);
+
+    // Toggle into advanced Engine × Channel routing
+    const toggle = document.body.querySelector<HTMLButtonElement>("[data-panel-routing-toggle]")!;
+    expect(toggle).not.toBeNull();
+    act(() => toggle.click());
+    await flush();
+
     expect(document.body.querySelectorAll("[data-panel-axis]")).toHaveLength(2);
     expect(document.body.querySelector("[data-panel-levels]")).not.toBeNull();
     const engines = option("runtime").map(name);
     expect(engines).toEqual(["Claude Code", "Codex", "Antigravity"]);
     for (const gateway of ["relaygate", "relaygate_api", "RelayGate Codex", "Antigravity (RelayGate)"]) expect(engines).not.toContain(gateway);
-    // the direct API launcher is its own channel and says so, never a second "relaygate"
-    expect(option("channel").map(name)).toEqual(["原生登录", "RelayGate", "RelayGate（直接 API）"]);
+    // Codex only shows compatible channels (native + RelayGate), never greyed-out Claude-only RelayGate (Direct API)
+    expect(option("channel").map(name)).toEqual(["原生登录", "RelayGate"]);
+    expect(document.body.querySelectorAll("[data-panel-axis-reason]")).toHaveLength(0);
   });
 
-  it("filters the others live and greys what doesn't fit with a reason, never hiding it", async () => {
+  it("filters compatible channels live in 4D routing without incompatible-channel or incompatible-effort clutter", async () => {
     const onPick = await show();
-    // Codex: relaygate_api serves only Claude Code, so it is greyed with why and can't be chosen
-    const api = option("channel").find((b) => name(b) === "RelayGate（直接 API）")!;
-    expect(api.getAttribute("aria-disabled")).toBe("true");
-    expect(api.querySelector("[data-panel-axis-reason]")?.textContent).toContain("当前引擎不支持此渠道");
-    act(() => api.click());
-    expect(option("runtime", "codex")[0].getAttribute("aria-pressed")).toBe("true");
+    act(() => document.body.querySelector<HTMLButtonElement>("[data-panel-routing-toggle]")!.click());
+    await flush();
+
+    // Codex: relaygate_api serves only Claude Code, so it is omitted rather than dumped greyed-out
+    expect(option("channel").map(name)).toEqual(["原生登录", "RelayGate"]);
+    expect(option("channel").some((b) => b.getAttribute("aria-disabled") === "true")).toBe(false);
     // channel RelayGate on Codex: its own models in the middle
     act(() => option("channel").find((b) => name(b) === "RelayGate")!.click());
     expect(rows().map((r) => r.dataset.panelRow)).toEqual(["model:relaygate-codex\ngpt-5.5", "model:relaygate-codex\ngpt-5.5-mini"]);
-    // the mini model takes only "low": the channel's other levels are greyed with why
+    // the mini model takes only "low": only supported efforts are shown (no greyed-out incompatible efforts)
     act(() => rows()[1].click());
     await flush();
     expect(onPick).toHaveBeenLastCalledWith({ provider: "relaygate-codex", model: "gpt-5.5-mini" });
-    const high = levels().find((b) => b.dataset.panelLevel === "high")!;
-    expect(high.getAttribute("aria-disabled")).toBe("true");
-    expect(high.textContent).toContain("此模型不支持该强度");
-    // engine Claude Code keeps the RelayGate channel (its route there), and relaygate_api becomes choosable
+    expect(levels().map((b) => b.dataset.panelLevel)).toEqual(["low"]);
+    // engine Claude Code keeps the RelayGate channel and reveals RelayGate (Direct API) as compatible
     act(() => option("runtime", "claude")[0].click());
     expect(rows().map((r) => r.dataset.panelRow)).toEqual(["model:relaygate\nopus"]);
-    expect(option("channel").find((b) => name(b) === "RelayGate（直接 API）")!.hasAttribute("aria-disabled")).toBe(false);
+    expect(option("channel").map(name)).toEqual(["原生登录", "RelayGate", "RelayGate（直接 API）"]);
+    expect(option("runtime").every((b) => !b.querySelector("[data-panel-axis-reason]"))).toBe(true);
   });
 });
 
@@ -507,17 +516,16 @@ describe("the columns after a switch (live defects)", () => {
     expect(levels().some((b) => b.disabled)).toBe(false);
   });
 
-  it("never lets a greyed option's multi-line reason be squeezed: every column entry keeps its own height", async () => {
+  it("keeps every column entry at its own height (shrink-0)", async () => {
     await open();
-    const entries = [...document.body.querySelectorAll<HTMLButtonElement>("[data-panel-axis-option], [data-panel-level]")];
+    const entries = [...document.body.querySelectorAll<HTMLButtonElement>("[data-panel-side], [data-panel-level]")];
     expect(entries.length).toBeGreaterThan(0);
     for (const b of entries) expect(b.classList.contains("shrink-0")).toBe(true);
     for (const r of rows()) expect(r.classList.contains("shrink-0")).toBe(true);
-    // the engine column is wide enough for "Claude Code" with its check
-    expect(document.body.querySelector('[data-panel-axis="runtime"]')!.classList.contains("w-[160px]")).toBe(true);
+    expect(document.body.querySelector("[data-panel-launchers]")!.classList.contains("w-[160px]")).toBe(true);
   });
 
-  it("lists one channel per gateway with launchers, hub routes, a direct API and Oh My Pi together", async () => {
+  it("lists one channel per gateway with launchers, hub routes, a direct API and Oh My Pi together in 4D routing", async () => {
     const m = (id: string): PanelModel => ({ id, name: id, efforts: ["low", "high"] });
     const providers: PanelProvider[] = [
       { id: "claude", name: "Claude Code", engine: "claude", models: [m("opus")] },
@@ -531,6 +539,12 @@ describe("the columns after a switch (live defects)", () => {
       { id: "execution:relaygate:omp", name: "RelayGate · Oh My Pi", engine: "omp", runtime: "omp", channel: "relaygate", models: [m("opus")] },
     ];
     act(() => root.render(<ModelPanel anchor={anchor} onClose={() => {}} providers={providers} state={{ current: { provider: "claude", model: "opus" }, recommended: ["claude"] }} scope="assistant" onPick={async () => true} />));
+    await flush();
+    // 3-column default deduplicates alias hub routes
+    expect(sides().map((b) => b.dataset.panelSide)).not.toContain("execution:relaygate:claude");
+    expect(sides().map((b) => b.dataset.panelSide)).toContain("execution:relaygate:omp");
+    // Advanced 4D view lists one channel per gateway
+    act(() => document.body.querySelector<HTMLButtonElement>("[data-panel-routing-toggle]")!.click());
     await flush();
     const channels = [...document.body.querySelectorAll<HTMLButtonElement>('[data-panel-axis="channel"] [data-panel-axis-option]')].map(label);
     expect(channels).toEqual(["原生登录", "RelayGate", "RelayGate（直接 API）"]);
@@ -662,22 +676,24 @@ it("offers an immediate quota check beside the AGY launcher while a model is exh
   expect(side("agy").disabled).toBe(false);
 });
 
-it("keeps the legacy reset visible while inspecting an exhausted route in the engine column", async () => {
+it("keeps the legacy reset visible while inspecting an exhausted route in the launcher column", async () => {
   const onPick = vi.fn(async () => true);
   const reset = new Date(Date.now() + 48 * 3600_000).toISOString();
   act(() => root.render(<ModelPanel anchor={anchor} onClose={() => {}} providers={[codex, { ...agy, models: null, unavailable: "Quota exhausted", unavailableUntil: reset }]} state={{ ...state, current: { provider: "codex", model: "gpt-5.5" } }} scope="assistant" onPick={onPick} />));
   await flush();
   const route = side("agy");
-  expect(route.textContent).toContain(t("ui-modelpanel.quota_exhausted"));
-  expect(route.textContent).toContain("重置");
+  expect(route.getAttribute("aria-description")).toContain("Quota exhausted");
+  expect(route.getAttribute("aria-description")).toContain("重置");
   act(() => route.click());
   await flush();
+  expect(document.body.querySelector("[data-panel-side-note]")?.textContent).toContain(t("ui-modelpanel.quota_exhausted"));
+  expect(document.body.querySelector("[data-panel-side-note]")?.textContent).toContain("重置");
   expect(onPick).not.toHaveBeenCalled();
 });
 
-it("does not mark an AGY engine unavailable from an estimated reset alone", async () => {
+it("does not mark an AGY launcher unavailable from an estimated reset alone", async () => {
   act(() => root.render(<ModelPanel anchor={anchor} onClose={() => {}} providers={[{ ...agy, unavailableUntil: new Date(Date.now() + 48 * 3600_000).toISOString() }]} state={state} scope="assistant" onPick={async () => true} />));
   await flush();
-  expect(side("agy").querySelector("[data-panel-axis-reason]")).toBeNull();
+  expect(side("agy").getAttribute("aria-description")).toBeNull();
   expect(side("agy").getAttribute("aria-disabled")).not.toBe("true");
 });

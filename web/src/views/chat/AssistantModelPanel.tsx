@@ -1,7 +1,5 @@
 // The model panel of a Persona chat (#5033, docs/web/web.md "Model pill and model panel"), loaded on its pill's first tap
-// (ModelPill.tsx AssistantModelPill): a single anchored ModelPanel with dual views — Model-First (recommended models +
-// thinking effort in one click, matching best runnable engine & channel) and Engine & Channel (full 3-column routes with
-// 4D combination validation and alternatives). Never swaps to a centered modal.
+// (ModelPill.tsx AssistantModelPill). Opens by launcher in a 3-column layout, with model-first and advanced Engine × Channel views available.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { agentName, providerAgent, sessionAgent } from "../../lib/agent-kind";
@@ -299,7 +297,7 @@ function AssistantModelPanelView({
   const [switchUncertain, setSwitchUncertain] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [lastGood, setLastGood] = useState<LastGoodSpec | null>(null);
-  const [inspected, setInspected] = useState<{ config: PanelConfig | null; view: "models" | "routes" }>({ config: null, view: "models" });
+  const [inspected, setInspected] = useState<{ config: PanelConfig | null; view: "models" | "routes" }>({ config: null, view: "routes" });
   const switchFlight = useRef(false);
   const switchRequest = useRef<ConversationSwitchRequest | null>(null);
   const setup = controlledSetup ?? assistantSetup(chat, info);
@@ -699,8 +697,8 @@ function AssistantModelPanelView({
     if (!config) return null;
     const provider = providers.find((p) => p.id === config.provider);
     const saved = config.provider === activeLauncher ? chat.session?.model_pick : undefined;
-    const runtime = config.runtime ?? saved?.runtime ?? provider?.engine;
-    const channel = config.channel ?? saved?.channel;
+    const runtime = config.runtime ?? saved?.runtime ?? provider?.runtime ?? provider?.engine;
+    const channel = config.channel ?? saved?.channel ?? provider?.channel;
     if (!runtime && !channel) return null;
     return cleanSpec({ runtime, channel, model: config.model === "default" ? undefined : config.model, effort: config.effort });
   }, [inspected.config, providers, activeLauncher, chat.session?.model_pick]);
@@ -734,7 +732,7 @@ function AssistantModelPanelView({
     providers,
     state,
     scope: "assistant",
-    initialView: "models",
+    initialView: "routes",
     recommended: picks,
     onPick,
     onApplyCurrent,

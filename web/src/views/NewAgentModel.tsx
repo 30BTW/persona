@@ -131,8 +131,7 @@ function NewAgentPanel({ mid, host, startHost, launchers, choice, runs, configur
     [launchers, mid, host, choice.launcher, choice.model, choice.effort, configured, runs, tiers, unavailable, version, startHost, catalog, choice.runtime, choice.channel],
   );
 
-  // four-dimension picker: opens on model + effort with the engine and channel matched by the hub's recommendations; the
-  // "Engine & channel" view lists the four dimensions as their own columns
+  // The optional model-first view uses the hub's recommended routes.
   const recommended = useMemo(() => recommendedPicks(catalog), [catalog]);
   const onPick = async (config: PanelConfig) => {
     onChoice(formChoice(config));
@@ -173,7 +172,7 @@ function NewAgentPanel({ mid, host, startHost, launchers, choice, runs, configur
         onHelp(launcher);
       }}
       onConfigure={onConfigure}
-      initialView="models"
+      initialView="routes"
       recommended={recommended}
     />
   );

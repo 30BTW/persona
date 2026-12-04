@@ -192,7 +192,8 @@ describe("a Persona chat's model panel", () => {
   it.each([false, true])("submits a custom ID through a discovered passthrough route in the live picker (fresh=%s)", async (fresh) => {
     const gateway: ExecutionCatalog = { ...catalog, channels: catalog.channels.map((c) => c.name === "gw" ? { ...c, model_policy: { mode: "passthrough" } } : c) };
     const { onKeepPick } = await openPanel({ catalog: gateway, fresh });
-    await click($<HTMLElement>("[data-panel-view-toggle]"));
+    expect($<HTMLElement>("[data-model-panel]")?.getAttribute("data-panel-view")).toBe("routes");
+    await click($<HTMLElement>("[data-panel-routing-toggle]"));
     const search = $<HTMLInputElement>("[data-model-panel] input")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "vendor/unlisted-model");
@@ -208,21 +209,22 @@ describe("a Persona chat's model panel", () => {
     } else expect(onKeepPick).toHaveBeenCalledWith(session, { launcher: "", runtime: "claude", channel: "gw", model: "vendor/unlisted-model" });
   });
 
-  it("opens directly in an anchored model-first popover (never a modal) with human model labels and one-click switching", async () => {
+  it("opens directly in an anchored launcher-first popover (never a modal) with human model labels and one-click switching", async () => {
     expect(modelLabel(catalog, "gpt-6.2-sol")).toBe("GPT-6.2 Sol");
     await openPanel();
     const panel = $<HTMLElement>("[data-model-panel]")!;
     expect(panel).not.toBeNull();
-    expect(panel.getAttribute("data-panel-view")).toBe("models");
-    // Unavailable agy is excluded from View 1 models and no extra Use confirmation button is shown.
-    expect(panel.textContent).not.toContain("Antigravity CLI");
+    expect(panel.getAttribute("data-panel-view")).toBe("routes");
     expect(panel.textContent).toContain("Opus");
-    expect(panel.textContent).toContain("Model One");
     // Same-engine thinking effort switches immediately in one click via level column.
     const lowBtn = $<HTMLElement>('[data-panel-level="low"]')!;
     expect(lowBtn).not.toBeNull();
     await click(lowBtn);
-    // Experimental bridge combinations stay out of View 1 recommendations.
+    // By-model view excludes unavailable launchers, shows models across launchers, and hides experimental bridges.
+    await click($<HTMLElement>("[data-panel-view-toggle]"));
+    expect(panel.getAttribute("data-panel-view")).toBe("models");
+    expect(panel.textContent).not.toContain("Antigravity CLI");
+    expect(panel.textContent).toContain("Model One");
     expect(document.body.textContent).not.toContain(t("execution.bridged_experimental"));
   });
 
@@ -262,8 +264,9 @@ describe("a Persona chat's model panel", () => {
     ));
     await flush();
 
-    // Switch in-place from models view to the engine and channel axes.
-    await click($<HTMLElement>("[data-panel-view-toggle]"));
+    // Starts in launcher-first routes view; toggle in-place to the Engine & channel axes.
+    expect($<HTMLElement>("[data-model-panel]")?.getAttribute("data-panel-view")).toBe("routes");
+    await click($<HTMLElement>("[data-panel-routing-toggle]"));
     expect($<HTMLElement>("[data-model-panel]")?.getAttribute("data-panel-view")).toBe("routes");
     const agySide = $<HTMLElement>('[data-panel-axis="runtime"] [data-panel-axis-option="agy"]')!;
     expect(agySide).not.toBeNull();
@@ -367,7 +370,9 @@ describe("a Persona chat's model panel", () => {
     ));
     await flush();
 
-    // Model-First view is shown first and offers recommended Opus from Claude Code.
+    // Starts in launcher-first routes view; switch to Model-First view which offers recommended Opus from Claude Code.
+    expect($<HTMLElement>("[data-model-panel]")?.getAttribute("data-panel-view")).toBe("routes");
+    await click($<HTMLElement>("[data-panel-view-toggle]"));
     expect($<HTMLElement>("[data-model-panel]")?.getAttribute("data-panel-view")).toBe("models");
     const opusRow = [...document.querySelectorAll<HTMLElement>("[data-panel-row]")].find((el) => el.textContent?.includes("Opus"));
     expect(opusRow).toBeTruthy();
@@ -466,8 +471,9 @@ describe("a Persona chat's model panel", () => {
     ));
     await flush();
 
-    // Switch to routes view and pick a typed model on the synthetic execution:gw:claude route.
-    await click($<HTMLElement>("[data-panel-view-toggle]"));
+    // Switch to Engine & channel axes and pick a typed model on the synthetic execution:gw:claude route.
+    expect($<HTMLElement>("[data-model-panel]")?.getAttribute("data-panel-view")).toBe("routes");
+    await click($<HTMLElement>("[data-panel-routing-toggle]"));
     const search = $<HTMLInputElement>("[data-model-panel] input")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "vendor/custom-claude");
@@ -524,7 +530,8 @@ describe("a Persona chat's model panel", () => {
       />,
     ));
     await flush();
-    await click($<HTMLElement>("[data-panel-view-toggle]"));
+    expect($<HTMLElement>("[data-model-panel]")?.getAttribute("data-panel-view")).toBe("routes");
+    await click($<HTMLElement>("[data-panel-routing-toggle]"));
     await click($('[data-panel-axis="runtime"] [data-panel-axis-option="claude"]'));
     const channel = $('[data-panel-axis="channel"] [data-panel-axis-option="gw:teamgateway"]');
     const reason = t("chat-modelpanel.other_engine", { from: "Antigravity", to: "Claude Code" });

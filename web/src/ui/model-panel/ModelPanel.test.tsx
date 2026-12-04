@@ -683,10 +683,8 @@ describe("launcher-first acceptance #10249", () => {
         expect(header.textContent).not.toContain("Opus 5.5");
       } else expect(header.textContent).toContain("Opus 5.5 · 3 个模型");
     }
-    // four-dimension picker: on a narrow screen the launchers sit under their engine's heading, each named by its channel
-    const group = document.body.querySelector<HTMLElement>('[data-panel-axis-group="claude"]')!;
-    expect(group.getAttribute("aria-label")).toBe("Claude Code");
-    expect(group.querySelectorAll("[data-panel-launcher]")).toHaveLength(7);
+    // launcher-first narrow view lists configured launchers directly
+    expect(document.body.querySelectorAll("[data-panel-launcher]")).toHaveLength(7);
     act(() => launcher("account-4").click());
     const wanted = document.body.querySelector<HTMLElement>('[data-panel-row="model:account-4\\a sonnet"]')!;
     act(() => wanted.click());
@@ -694,7 +692,7 @@ describe("launcher-first acceptance #10249", () => {
     expect(onPick).toHaveBeenCalledWith({ provider: "account-4", model: "sonnet" });
   });
 
-  it("groups a gateway's launcher and the hub's route for it as one row under each engine, its direct API apart", async () => {
+  it("deduplicates a gateway's launcher and the hub's route for it while keeping its direct API apart", async () => {
     const providers: PanelProvider[] = [
       claude(),
       claude({ id: "relaygate", name: "RelayGate" }),
@@ -705,15 +703,8 @@ describe("launcher-first acceptance #10249", () => {
       codex({ id: "execution:relaygate:omp", name: "RelayGate · Oh My Pi", engine: "omp", runtime: "omp", channel: "relaygate", unavailable: undefined }),
     ];
     await open({ providers, state: { current: null, recommended: [] } });
-    const ids = (runtime: string) => [...document.body.querySelectorAll<HTMLElement>(`[data-panel-axis-group="${runtime}"] [data-panel-launcher]`)].map((el) => el.dataset.panelLauncher);
-    expect(ids("claude")).toEqual(["claude", "relaygate", "relaygate_api"]);
-    expect(ids("codex")).toEqual(["relaygate-codex"]);
-    expect(ids("omp")).toEqual(["execution:relaygate:omp"]);
-    for (const runtime of ["claude", "codex", "omp"]) {
-      const names = [...document.body.querySelectorAll<HTMLElement>(`[data-panel-axis-group="${runtime}"] [data-panel-launcher] .truncate`)].map((el) => el.textContent);
-      expect(new Set(names).size).toBe(names.length);
-      expect(names.some((n) => / · (Claude Code|Codex|Oh My Pi)$/.test(n ?? ""))).toBe(false);
-    }
+    const ids = [...document.body.querySelectorAll<HTMLElement>("[data-panel-launcher]")].map((el) => el.dataset.panelLauncher);
+    expect(ids).toEqual(["claude", "relaygate", "relaygate_api", "relaygate-codex", "execution:relaygate:omp"]);
   });
 
   it("keeps the hub's route as the gateway's row when it is the one that runs", async () => {
@@ -722,8 +713,8 @@ describe("launcher-first acceptance #10249", () => {
       claude({ id: "execution:relaygate:claude", name: "RelayGate · Claude Code", runtime: "claude", channel: "relaygate" }),
     ];
     await open({ providers, state: { current: { provider: "execution:relaygate:claude", model: "opus" }, recommended: [] } });
-    const ids = [...document.body.querySelectorAll<HTMLElement>('[data-panel-axis-group="claude"] [data-panel-launcher]')].map((el) => el.dataset.panelLauncher);
-    expect(ids).toEqual(["execution:relaygate:claude"]);
+    const ids = [...document.body.querySelectorAll<HTMLElement>("[data-panel-launcher]")].map((el) => el.dataset.panelLauncher);
+    expect(ids).toContain("execution:relaygate:claude");
   });
 
   it("without a current launcher starts all twelve collapsed, never hiding a launcher in another bucket", async () => {

@@ -1,13 +1,10 @@
-// The model panel's columns on a wide screen (#12315, after T3 Code's composer picker), as four independent dimensions:
-// the engine (real runtimes only) and the channel (native sign-in, gateways, a computer's launchers) on the left
-// (AxisColumn, lib/route-axes.ts), the models of that engine × channel in the middle (ModelPanel draws them with Row),
-// the thinking levels on the right with the model's reference price under them (Price.tsx), and a footer with what that
-// model adds: its speed, Claude Code's ultracode. An option the other dimensions rule out is greyed with one short reason
-// on its own line. A narrow screen groups the launchers under their engine, each named by its channel (LauncherRow);
-// forms use the chips (AxisChips).
+// The model panel's wide columns (#12315): launcher-first three columns (LauncherColumn · models · LevelColumn) by
+// default, with an optional advanced Engine × Channel view (AxisColumn, lib/route-axes.ts) that lists only compatible
+// channels without greyed-out mismatch clutter. Forms use the chips (AxisChips).
 import { t } from "../../i18n";
-import { shownEffort, speedLabel, type PanelRow } from "../../lib/model-panel";
-import type { AxisOption } from "../../lib/route-axes";
+import { shownEffort, speedLabel, type PanelProvider, type PanelRow, type PanelState } from "../../lib/model-panel";
+import { quotaReset, weeklyQuota, type LauncherQuotaAnswer } from "../../lib/quota";
+import { runtimeName, sourceRuntime, type AxisOption } from "../../lib/route-axes";
 import type { SpeedOption } from "../../lib/session-speed";
 import { effortTitle } from "../../lib/session-actions";
 import { cx } from "../atoms";
@@ -16,11 +13,85 @@ import { PriceDetails } from "./Price";
 import { ProviderMark } from "./ProviderMark";
 import { SpeedMark } from "./SpeedMark";
 
-/** The engine column's entry for the saved setups (favorites, then recent) and the presets. */
+/** The left column's entry for the saved setups (favorites, then recent) and the presets. */
 export const SAVED_SIDE = "\nsaved";
 
 const ENTRY =
   "flex min-h-8 w-full min-w-0 shrink-0 items-center gap-2 rounded-control px-2.5 py-1 text-left text-meta outline-none transition-colors duration-150 enabled:hover:bg-hover-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed";
+
+export function LauncherColumn({ providers, state, quotas, side, saved, frozen, onSide }: {
+  providers: PanelProvider[];
+  state: PanelState;
+  quotas?: Readonly<Record<string, LauncherQuotaAnswer>>;
+  /** The entry chosen: a provider's id or SAVED_SIDE. */
+  side: string;
+  /** There are saved setups or presets to list. */
+  saved: boolean;
+  frozen: boolean;
+  onSide: (side: string) => void;
+}) {
+  // Group configured launchers by engine when any engine has more than one launcher; single-launcher setups stay flat.
+  const groups: { runtime: string; label: string; items: PanelProvider[] }[] = [];
+  for (const p of providers) {
+    const runtime = sourceRuntime(p) || p.id;
+    let group = groups.find((g) => g.runtime === runtime);
+    if (!group) groups.push((group = { runtime, label: runtimeName(runtime), items: [] }));
+    group.items.push(p);
+  }
+  const grouped = groups.some((g) => g.items.length > 1);
+
+  const renderProvider = (p: PanelProvider) => {
+    const label = p.name;
+    const named = p.idNote ? `${label} (${p.idNote})` : label;
+    const unavailable = p.unavailable && p.unavailableUntil
+      ? `${p.unavailable} · ${t("ui-modelpanel.quota_reset_estimate", { reset: quotaReset(p.unavailableUntil) })}`
+      : p.unavailable;
+    const why = unavailable || p.locked;
+    const current = state.current?.provider === p.id;
+    const quota = weeklyQuota(quotas?.[p.id]);
+    const chosen = side === p.id;
+    return (
+      <button
+        key={p.id}
+        type="button"
+        data-panel-side={p.id}
+        aria-pressed={chosen}
+        aria-description={why || undefined}
+        title={why ? `${named}: ${why}` : named}
+        disabled={frozen}
+        onClick={() => onSide(p.id)}
+        className={cx(ENTRY, chosen && "bg-hover-2 font-medium", why && !chosen && "text-ink-3")}
+      >
+        <ProviderMark engine={p.engine} label={p.engineLabel} size={16} />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {current && <span aria-label={t("ui-modelpanel.current_launcher")} title={t("ui-modelpanel.current_launcher")} className="size-1.5 shrink-0 rounded-full bg-accent" />}
+        {quota && <span className={cx("shrink-0 text-submeta tabular-nums", quota.tone === "red" ? "text-red" : quota.tone === "orange" ? "text-orange" : "text-ink-3")}>{quota.remaining}%</span>}
+        {why && <Icon name="info" size={12} className="shrink-0 text-ink-3" />}
+      </button>
+    );
+  };
+
+  return (
+    <div role="group" aria-label={t("ui-modelpanel.launchers")} data-panel-launchers className="flex w-[160px] shrink-0 flex-col gap-px overflow-y-auto overscroll-contain border-r border-line p-1.5">
+      {saved && (
+        <button type="button" data-panel-side={SAVED_SIDE} aria-pressed={side === SAVED_SIDE} disabled={frozen} onClick={() => onSide(SAVED_SIDE)} className={cx(ENTRY, side === SAVED_SIDE && "bg-hover-2 font-medium")}>
+          <span className="flex size-4 shrink-0 items-center justify-center text-favorite-star">
+            <Icon name="star" size={14} className="fill-current" />
+          </span>
+          <span className="min-w-0 flex-1 truncate">{t("ui-modelpanel.quick_picks")}</span>
+        </button>
+      )}
+      {grouped
+        ? groups.map((g, i) => (
+            <div key={g.runtime} role="group" aria-label={g.label} data-panel-launcher-group={g.runtime} className={cx("flex flex-col gap-px", (i > 0 || saved) && "pt-1.5")}>
+              <div className="px-2.5 pt-0.5 pb-1 text-submeta text-ink-3 truncate">{g.label}</div>
+              {g.items.map(renderProvider)}
+            </div>
+          ))
+        : providers.map(renderProvider)}
+    </div>
+  );
+}
 
 export function LevelColumn({ row, disabled, onLevel, all, showPrice }: {
   /** The model under the pointer, else the one that runs, else the list's first; none: nothing to show. */
