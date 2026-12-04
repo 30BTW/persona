@@ -9,7 +9,7 @@ import { Button, SECRET_INPUT } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 import { useChatCardTapGuard } from "./card-tap-guard";
-import { CODE_BOX, Card, SECRET_COMMANDS_LABEL, resolve, useCardKeys } from "./Interactions";
+import { Card, resolve, useCardKeys } from "./Interactions";
 
 export function SecretRunCard({ ix }: { ix: Interaction }) {
   const [busy, setBusy] = useState<"run" | "decline" | null>(null);
@@ -40,66 +40,105 @@ export function SecretRunCard({ ix }: { ix: Interaction }) {
   };
   return (
     <Card
+      compact
+      dotTone="warm"
+      previewWhenTitleHidden
       kicker={t("chat-interactions.secret_run_kicker")}
       title={t("chat-interactions.secret_run_title", { machine })}
+      subtitle={purpose || undefined}
       cardKeys={keys}
       tapGuard={tapGuard}
       footer={
-        <>
-          <Button tone="quiet" busy={busy === "decline"} disabled={busy !== null} onClick={() => void send({ allow: false }, "decline")}>
+        <span className="ml-auto flex items-center gap-2">
+          <Button
+            tone="secondary"
+            busy={busy === "decline"}
+            disabled={busy !== null}
+            onClick={() => void send({ allow: false }, "decline")}
+            className="rounded-[9px] bg-transparent text-ink-2 enabled:hover:bg-danger-wash enabled:hover:text-red"
+          >
             {t("chat-interactions.secret_run_decline")}
           </Button>
-          <Button tone="primary" busy={busy === "run"} disabled={busy !== null || !ready} onClick={() => void send({ allow: true, values: { password } }, "run")}>
+          <Button
+            tone="primary"
+            busy={busy === "run"}
+            disabled={busy !== null || !ready}
+            onClick={() => void send({ allow: true, values: { password } }, "run")}
+            className="rounded-[9px]"
+          >
             {t("chat-interactions.secret_run_run")}
           </Button>
-        </>
+        </span>
       }
     >
-      <div className="flex flex-col gap-2">
-        {purpose && <p className="text-meta leading-relaxed whitespace-pre-wrap text-ink">{purpose}</p>}
-        {commands.length > 0 ? (
-          <div>
-            <div className={SECRET_COMMANDS_LABEL}>{t("chat-interactions.secret_run_commands")}</div>
-            {/* one block per command: a long one that wraps never reads as two */}
-            <div className="flex flex-col gap-1.5">
-              {commands.map((c, i) => <pre key={i} data-secret-run-command className={CODE_BOX}>{c}</pre>)}
+      <div className="flex flex-col gap-2.5">
+        {(commands.length > 0 || summary) && (
+          <div className="min-w-0 overflow-hidden rounded-[10px] bg-inset shadow-hairline">
+            <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1.5 text-submeta text-ink-3">
+              <span className="min-w-0 truncate">
+                {commands.length > 0
+                  ? t("chat-interactions.secret_run_commands_count", { count: commands.length })
+                  : t("chat-interactions.secret_run_commands")}
+              </span>
+              {delivery === "env" && (
+                <span className="shrink-0 whitespace-nowrap font-mono text-ink-2">
+                  {t("chat-interactions.secret_run_via_env")}
+                </span>
+              )}
+            </div>
+            <div className="px-3 pb-2.5">
+              {commands.length > 0 ? (
+                <ol className="flex max-h-36 flex-col gap-1 overflow-auto font-mono text-label leading-[1.6]">
+                  {commands.map((c, i) => (
+                    <li key={i} className="flex items-baseline gap-2.5">
+                      <span aria-hidden className="w-3.5 shrink-0 text-right text-ink-3 tabular-nums select-none">{i + 1}</span>
+                      <code data-secret-run-command className="min-w-0 flex-1 whitespace-pre-wrap break-all text-ink">{c}</code>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <pre data-secret-run-summary className="max-h-36 overflow-auto font-mono text-label leading-[1.6] whitespace-pre-wrap text-ink">{summary}</pre>
+              )}
             </div>
           </div>
-        ) : (
-          summary && <pre data-secret-run-summary className={CODE_BOX}>{summary}</pre>
         )}
-        {delivery === "env" && (
-          <p role="alert" className="flex items-start gap-1.5 text-xs leading-snug font-medium text-orange">
-            <Icon name="warning" size={13} className="mt-px shrink-0" />
-            {t("chat-interactions.secret_run_env_warning")}
-          </p>
-        )}
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           {/* The user's computer password, not this site's: "one-time-code" keeps Chrome from offering to save it (its
               password parser skips such fields) and from suggesting a generated one ("new-password" would); no name, no
               form. */}
-          <input
-            ref={input}
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            // Enter only puts the keyboard away, as Return does on the iPhone card
-            onKeyDown={(e) => {
-              if (e.key !== "Enter") return;
-              e.preventDefault();
-              e.currentTarget.blur();
-            }}
-            placeholder={label}
-            aria-label={label}
-            disabled={busy !== null}
-            {...SECRET_INPUT}
-            autoComplete="one-time-code"
-            autoCapitalize="off"
-            autoCorrect="off"
-            enterKeyHint="done"
-            className="h-8 w-full min-w-0 rounded-control bg-surface px-2.5 text-meta text-ink shadow-btn outline-none placeholder:text-ink-3"
-          />
-          <span className="text-label leading-snug text-ink-3">{t("chat-interactions.secret_run_note")}</span>
+          <div className="relative flex items-center">
+            <input
+              ref={input}
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              // Enter only puts the keyboard away, as Return does on the iPhone card
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                e.currentTarget.blur();
+              }}
+              placeholder={label}
+              aria-label={label}
+              disabled={busy !== null}
+              {...SECRET_INPUT}
+              autoComplete="one-time-code"
+              autoCapitalize="off"
+              autoCorrect="off"
+              enterKeyHint="done"
+              className="h-9 w-full min-w-0 rounded-[9px] bg-field pr-9 pl-3 text-meta text-ink shadow-hairline outline-none placeholder:text-ink-3 focus-visible:ring-2 focus-visible:ring-accent"
+            />
+            <Icon name="lock" size={14} className="pointer-events-none absolute right-3 text-ink-3" />
+          </div>
+          {delivery === "env" ? (
+            <p role="alert" className="text-submeta leading-snug text-ink-3">
+              {t("chat-interactions.secret_run_env_warning")}
+            </p>
+          ) : (
+            <span className="text-submeta leading-snug text-ink-3">
+              {t("chat-interactions.secret_run_note")}
+            </span>
+          )}
         </div>
       </div>
     </Card>

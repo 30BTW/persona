@@ -2,14 +2,14 @@
 // as CommandScreenCard does. Its optional question editor is a further chunk loaded only when that action opens.
 import { Suspense, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatList, t } from "../../i18n";
-import { ApprovalImpactLine, useApprovalReview } from "./ApprovalReview";
+import { useApprovalReview } from "./ApprovalReview";
 import { alwaysScope, offersAlways } from "../../lib/always-scope";
 import { gatedCommandRiskLabel } from "../../lib/inbox";
 import { lazyPage } from "../../lib/lazy-page";
 import { ownerApprovalAttempt, replyOwnerApproval } from "../../lib/owner-approval";
 import { cardToolName } from "../../lib/turns";
 import type { GatedCommandSummary, Interaction } from "../../lib/types";
-import { Button, Kbd, toast } from "../../ui/atoms";
+import { Button, cx, Kbd, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { isCommandInput, permissionDetail, permissionReason, summaryExtra } from "../../lib/tool-detail";
@@ -139,50 +139,83 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
   });
   // Opening confirmation is deliberate. Keep the guard for the incoming request, so its first confirmation tap lands.
   const tapGuard = useChatCardTapGuard(ix);
+  const gated = ix.gated_command;
+  const title = gated?.script
+    ? gated.risk === "write" && (impactLine === "external" || ix.outward_write)
+      ? t("chat-interactions.gated_script_external_write_title")
+      : gated.risk === "write"
+        ? t("chat-interactions.gated_script_write_title")
+        : t("chat-interactions.gated_script_title")
+    : t("chat-interactions.permission_title", { tool: cardToolName(ix) });
+  const subtitleParts: string[] = [];
+  if (impactLine) {
+    subtitleParts.push(t(`approval-impact.${impactLine}`));
+  } else if (gated?.script) {
+    if (gated.risk === "write") subtitleParts.push(t("chat-interactions.gated_script_write"));
+    else if (gated.risk !== "read") subtitleParts.push(t("chat-interactions.gated_script_unknown"));
+  } else if (gated && gated.risk !== "read" && gated.risk !== "write") {
+    subtitleParts.push(t("chat-interactions.gated_command_unknown"));
+  }
+  if (gated?.local_files) {
+    subtitleParts.push(t("chat-interactions.gated_local_files"));
+  }
+  const subtitle = subtitleParts.length > 0 ? subtitleParts.join(" · ") : undefined;
+  const dotTone = impactLine || gated?.risk === "write" || gated?.risk === "unknown" ? "warm" : "needs";
   return (
     <Card
+      compact
+      dotTone={dotTone}
       kicker={t("chat-interactions.permission_kicker")}
-      title={ix.gated_command?.script ? t("chat-interactions.gated_script_title") : t("chat-interactions.permission_title", { tool: cardToolName(ix) })}
-      previewWhenTitleHidden={ix.gated_command?.script}
+      title={title}
+      subtitle={subtitle}
+      subtitleRole={impactLine ? "status" : undefined}
+      previewWhenTitleHidden={gated?.script}
       cardKeys={keys}
       tapGuard={tapGuard}
       onDismiss={ix.no_hand_back ? undefined : () => void go({ dismiss: true }, "dismiss")}
       busy={anyBusy}
       footer={
         <>
-          <span className="flex min-w-0 gap-1.5">
-            {!confirming && ix.can_clarify && (
-              <Button tone="quiet" disabled={anyBusy} aria-expanded={questionOpen} onClick={() => setQuestionOpen((v) => !v)}>
-                {t("chat-interactions.have_question")}
-              </Button>
-            )}
+          {!confirming && ix.can_clarify && (
             <Button
-              tone={editable.hasDenyNote ? (editable.denyOpen ? "secondary" : "primary") : "quiet"}
+              tone="quiet"
+              disabled={anyBusy}
+              aria-expanded={questionOpen}
+              onClick={() => setQuestionOpen((v) => !v)}
+              className="-ml-2 rounded-[9px] px-2 text-ink-3 enabled:hover:text-ink"
+            >
+              {t("chat-interactions.have_question")}
+            </Button>
+          )}
+          <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <Button
+              tone={editable.hasDenyNote ? (editable.denyOpen ? "secondary" : "primary") : "secondary"}
               busy={busy === "deny"}
               disabled={anyBusy}
               onClick={() => void go(editable.deny(), "deny")}
+              className={cx("rounded-[9px]", !editable.hasDenyNote && "bg-transparent text-ink-2 enabled:hover:bg-danger-wash enabled:hover:text-red")}
             >
               {t("chat-interactions.deny")}
             </Button>
+            <RowConfirm open={confirming && canAllow} onCancel={review.cancel} onConfirm={confirm}
+              confirm={t("approval-impact.confirm")} busy={anyBusy} trigger={<span className="flex flex-wrap items-center gap-2">
+              {/* Only where an Always is kept (offersAlways): never on the manager's own cards or sender-option cards. */}
+              {!review.impact && !sender.hasOptions && offersAlways(ix) && !editable.changed && (
+                <Button tone="secondary" busy={busy === "always"} disabled={anyBusy || !canAllow} onClick={allowAlways} className="rounded-[9px]">
+                  {t("chat-interactions.always_allow")}
+                </Button>
+              )}
+              {replyPhrase && (
+                <Button tone="secondary" busy={replyBusy} disabled={anyBusy || !canReply} onClick={() => approve(true)} className="rounded-[9px]">
+                  {t("chat-interactions.owner_reply", { phrase: replyPhrase })}
+                </Button>
+              )}
+              <Button tone={editable.hasDenyNote ? "secondary" : "primary"} busy={busy === "allow"} disabled={anyBusy || !canAllow} onClick={() => approve()} className="rounded-[9px]">
+                {t("chat-interactions.allow")}
+                {keys.focused && !questionOpen && !editable.composing && canAllow && <Kbd>Enter</Kbd>}
+              </Button>
+            </span>} />
           </span>
-          <RowConfirm open={confirming && canAllow} onCancel={review.cancel} onConfirm={confirm}
-            confirm={t("approval-impact.confirm")} busy={anyBusy} trigger={<span className="flex flex-wrap gap-1.5">
-            {/* Only where an Always is kept (offersAlways): never on the manager's own cards or sender-option cards. */}
-            {!review.impact && !sender.hasOptions && offersAlways(ix) && !editable.changed && (
-              <Button tone="secondary" busy={busy === "always"} disabled={anyBusy || !canAllow} onClick={allowAlways}>
-                {t("chat-interactions.always_allow")}
-              </Button>
-            )}
-            {replyPhrase && (
-              <Button tone="secondary" busy={replyBusy} disabled={anyBusy || !canReply} onClick={() => approve(true)}>
-                {t("chat-interactions.owner_reply", { phrase: replyPhrase })}
-              </Button>
-            )}
-            <Button tone={editable.hasDenyNote ? "secondary" : "primary"} busy={busy === "allow"} disabled={anyBusy || !canAllow} onClick={() => approve()}>
-              {t("chat-interactions.allow")}
-              {keys.focused && !questionOpen && !editable.composing && canAllow && <Kbd>Enter</Kbd>}
-            </Button>
-          </span>} />
         </>
       }
     >
@@ -190,7 +223,6 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
       {sender.renderPicker(tone)}
       {editable.editor}
       {questionOpen && <Suspense fallback={null}><ApprovalQuestion ix={ix} busy={anyBusy} onClose={() => setQuestionOpen(false)} /></Suspense>}
-      <ApprovalImpactLine impact={impactLine} />
       {!review.impact && !sender.hasOptions && alwaysScope(ix) && <p className="mt-2 text-label leading-relaxed text-ink-3">{alwaysScope(ix)}</p>}
     </Card>
   );
@@ -262,6 +294,20 @@ export function PermissionBody({ ix, sourceLabel, sourceHref, onOpenSource }: { 
   );
 }
 
+const SHELL_BOILERPLATE = /^(?:set\s+-[a-zA-Z]+|#!|export\s+|cd\s+|#)/;
+
+function isPrimaryScriptLine(line: string, references?: readonly string[]): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith("#")) return false;
+  if (references?.length) {
+    return references.some((ref) => {
+      const token = ref.trim();
+      return token !== "" && trimmed.includes(token);
+    });
+  }
+  return !SHELL_BOILERPLATE.test(trimmed) && !/^\s+/.test(line);
+}
+
 function GatedPermissionDetails({ ix, summary }: { ix: Interaction; summary: GatedCommandSummary }) {
   const [open, setOpen] = useState(false);
   const detailsID = useId();
@@ -271,59 +317,128 @@ function GatedPermissionDetails({ ix, summary }: { ix: Interaction; summary: Gat
   }, [open]);
   const input = ix.tool_input ?? {};
   const command = typeof input.command === "string" ? input.command : "";
-  const parameters = open && command ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== "command")) : input;
-  const hasInput = Object.keys(input).length > 0;
+  const parameters = command ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== "command")) : input;
+  const hasParameters = Object.keys(parameters).length > 0;
   const risk = summary.risk;
-  const tone = risk === "read" ? "bg-field text-ink-2" : risk === "write" ? "bg-danger-wash text-ink" : "bg-field text-attention";
-  const lead = summary.script
-    ? risk === "write" ? t("chat-interactions.gated_script_write") : t("chat-interactions.gated_script_unknown")
-    : risk === "read" || risk === "write" ? "" : t("chat-interactions.gated_command_unknown");
+  const trustedSummary = !summary.script && (risk === "read" || risk === "write") ? ix.summary?.trim() ?? "" : "";
+  const showTrustedSummary = Boolean(trustedSummary && (!command || trustedSummary !== command.trim()));
+  const exactLines = command ? command.split("\n") : [];
+  const previewPool = command ? command.replace(/\n+$/, "").split("\n") : [];
+  const lineCount = summary.line_count || previewPool.length;
+  const firstPrimary = previewPool.findIndex((line) => isPrimaryScriptLine(line, summary.references));
+  const firstMeaningful = firstPrimary >= 0
+    ? firstPrimary
+    : previewPool.findIndex((line) => {
+      const trimmed = line.trim();
+      return trimmed !== "" && !SHELL_BOILERPLATE.test(trimmed);
+    });
+  const previewStart = firstMeaningful >= 0 ? Math.min(firstMeaningful, Math.max(0, previewPool.length - 2)) : 0;
+  const previewLines = previewPool.slice(previewStart, previewStart + 2);
+  const previewDiffers = command !== "" && previewLines.join("\n") !== command;
+  const shortExact = command !== "" && exactLines.length <= 2 && previewPool.length <= 2 && previewStart === 0 && !hasParameters;
+  const expandable = hasParameters || (!shortExact && (previewPool.length > 2 || previewDiffers));
+  const showExactCommand = Boolean(command && (open || shortExact));
+  const fadePreview = !showExactCommand && previewPool.length > 2;
+  const riskTone = risk === "read" ? "text-ink-3" : risk === "write" ? "text-ink-2" : "text-attention";
+  const refsLabel = summary.references?.length
+    ? summary.references.join(" · ")
+    : summary.interpreters?.length
+      ? formatList(summary.interpreters)
+      : "";
+  const hasBody = Boolean(command || showTrustedSummary || (open && hasParameters));
+
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div>
-        <span className={`inline-flex rounded-full px-2 py-0.5 text-label font-semibold ${tone}`} data-gated-risk={risk}>
-          {gatedCommandRiskLabel(risk)}
-        </span>
-      </div>
-      {summary.references?.length ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-ink-2">
-          <span>{t("chat-interactions.gated_references")}</span>
-          {summary.references.map((ref) => <code key={ref} className="rounded-control bg-field px-1.5 py-0.5 [overflow-wrap:anywhere] text-ink">{ref}</code>)}
+    <div ref={disclosure} className="min-w-0 scroll-mb-12 overflow-hidden rounded-[10px] bg-inset shadow-hairline">
+      <div className={cx("flex items-center justify-between gap-2 px-3 text-label", hasBody ? "pt-2 pb-1.5" : "py-2")}>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span data-gated-risk={risk} className={cx("shrink-0 font-medium whitespace-nowrap", riskTone)}>
+            {gatedCommandRiskLabel(risk)}
+          </span>
+          {refsLabel && (
+            <>
+              <span aria-hidden className="shrink-0 text-ink-3">·</span>
+              <span className="min-w-0 truncate font-mono text-ink-2" title={refsLabel}>{refsLabel}</span>
+            </>
+          )}
         </div>
-      ) : null}
-      {lead ? (
-        <p className="text-meta leading-relaxed text-ink" data-gated-summary>{lead}</p>
-      ) : ix.summary && <pre className={CODE_BOX}>{ix.summary}</pre>}
-      {summary.script && (
-        <p className="text-label leading-relaxed text-ink-2">
-          {summary.interpreters?.length
-            ? t("chat-interactions.gated_script_with", { count: summary.line_count, interpreter: formatList(summary.interpreters) })
-            : t("chat-interactions.gated_script_lines", { count: summary.line_count })}
-          {summary.local_files && <> · {t("chat-interactions.gated_local_files")}</>}
-        </p>
-      )}
-      {hasInput && (
-        <div ref={disclosure} className="flex min-w-0 scroll-mb-12 flex-col gap-1">
-          <button type="button" aria-expanded={open} aria-controls={detailsID} onClick={() => setOpen((value) => !value)}
-            className="touch-hit flex items-center gap-1 self-start rounded-control text-label font-medium text-ink-2 hover:text-ink">
-            <Icon name="chevron" size={12} stroke={2.2} className={open ? "" : "-rotate-90"} />
-            {command
-              ? open ? t("chat-interactions.gated_hide_command") : t("chat-interactions.gated_show_command")
-              : open ? t("chat-interactions.hide_input") : t("chat-interactions.show_input")}
+        {expandable ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={detailsID}
+            onClick={() => setOpen((value) => !value)}
+            className="touch-hit flex shrink-0 items-center gap-1 rounded-control text-submeta font-medium whitespace-nowrap text-ink-3 transition-colors hover:text-ink"
+          >
+            <span>
+              {open
+                ? t("chat-interactions.gated_collapse")
+                : lineCount > 0
+                  ? `${t("chat-interactions.gated_lines_short", { count: lineCount })} · ${t("chat-interactions.gated_expand")}`
+                  : t("chat-interactions.gated_expand")}
+            </span>
+            <Icon name="chevron" size={12} stroke={2.2} className={cx("transition-transform duration-150", open && "rotate-180")} />
           </button>
-          <div id={detailsID} hidden={!open}>
-            {open && (
-              <div className="flex min-w-0 flex-col gap-2">
-                {command && <pre className={CODE_BOX} data-gated-command>{command}</pre>}
-                {Object.keys(parameters).length > 0 && (
-                  <div>
-                    <p className="mb-1 text-label text-ink-2">{t("chat-interactions.gated_parameters")}</p>
-                    <pre className={CODE_BOX}>{JSON.stringify(parameters, null, 2)}</pre>
-                  </div>
+        ) : lineCount > 0 && hasBody ? (
+          <span className="shrink-0 text-submeta whitespace-nowrap text-ink-3">{t("chat-interactions.gated_lines_short", { count: lineCount })}</span>
+        ) : null}
+      </div>
+      {hasBody && (
+        <div id={detailsID} className="px-3 pb-2.5">
+          {showTrustedSummary && (
+            <p
+              data-gated-trusted-summary
+              className={cx("text-label leading-relaxed whitespace-pre-wrap text-ink", command && "mb-1.5")}
+            >
+              {trustedSummary}
+            </p>
+          )}
+          {command ? (
+            showExactCommand ? (
+              <pre
+                data-gated-command
+                className={cx(
+                  "overflow-x-auto font-mono text-label leading-[1.6] whitespace-pre",
+                  open && "max-h-56 overflow-y-auto",
                 )}
-              </div>
-            )}
-          </div>
+              >
+                {exactLines.map((line, i) => {
+                  const primary = firstPrimary >= 0
+                    ? isPrimaryScriptLine(line, summary.references)
+                    : !open && i === 0;
+                  return (
+                    <span key={i} className={primary ? "text-ink" : "text-ink-2"}>
+                      {line}
+                      {i < exactLines.length - 1 ? "\n" : ""}
+                    </span>
+                  );
+                })}
+              </pre>
+            ) : (
+              <pre
+                data-gated-preview
+                className="overflow-x-auto font-mono text-label leading-[1.6] whitespace-pre"
+                style={fadePreview ? { WebkitMaskImage: "linear-gradient(to bottom, #000 58%, rgba(0,0,0,0.45) 100%)", maskImage: "linear-gradient(to bottom, #000 58%, rgba(0,0,0,0.45) 100%)" } : undefined}
+              >
+                {previewLines.map((line, i) => {
+                  const primary = firstPrimary >= 0
+                    ? isPrimaryScriptLine(line, summary.references)
+                    : i === 0;
+                  return (
+                    <span key={i} className={primary ? "text-ink" : "text-ink-2"}>
+                      {line}
+                      {i < previewLines.length - 1 ? "\n" : ""}
+                    </span>
+                  );
+                })}
+              </pre>
+            )
+          ) : null}
+          {open && hasParameters && (
+            <div className="mt-2 border-t border-line pt-2">
+              <p className="mb-1 text-submeta text-ink-3">{t("chat-interactions.gated_parameters")}</p>
+              <pre className="max-h-40 overflow-auto font-mono text-label leading-[1.6] whitespace-pre-wrap text-ink-2">{JSON.stringify(parameters, null, 2)}</pre>
+            </div>
+          )}
         </div>
       )}
     </div>

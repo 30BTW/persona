@@ -9,5 +9,6 @@ export const DecisionCardContext = createContext<{
   task: boolean;
   drafts: Map<string, QuestionDraft>;
   navigation?: ReactNode;
+  onCollapse?: () => void;
   skipHint?: string;
 } | null>(null);

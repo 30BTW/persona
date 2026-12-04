@@ -30,8 +30,12 @@ export function useApprovalReview(ix: Interaction, selectedSender?: string) {
   return { impact, choice, request, cancel };
 }
 
-export function ApprovalImpactLine({ impact }: { impact: ApprovalImpact | null }) {
-  return impact && <p role="status" className="mt-2 flex items-start gap-1.5 text-label font-medium text-attention">
+export function ApprovalImpactLine({ impact, quiet = false }: { impact: ApprovalImpact | null; quiet?: boolean }) {
+  if (!impact) return null;
+  if (quiet) {
+    return <p role="status" className="mt-1.5 text-label leading-snug text-ink-2">{t(`approval-impact.${impact}`)}</p>;
+  }
+  return <p role="status" className="mt-2 flex items-start gap-1.5 text-label font-medium text-attention">
     <Icon name="warning" size={14} className="shrink-0" />{t(`approval-impact.${impact}`)}
   </p>;
 }

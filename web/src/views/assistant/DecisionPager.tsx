@@ -22,11 +22,11 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
   const otherConversation = Boolean(conversation && card.interaction.session_id && card.interaction.session_id !== conversation);
   const target = task || otherConversation ? undefined : decisionSource(card.interaction, items, false);
   const blocked = blockedDecisionSkip(card.interaction);
-  const skipHint = blocked && t(`chat-interactions.decision_skip_${blocked}`);
-  const navigation = <>
-    {(task || target || otherConversation) && <button type="button" onClick={() => openSource(card, target)} className="touch-hit hover:text-ink">{t("chat-interactions.decision_view_source")}</button>}
-    {!inCall && <button type="button" onClick={onCollapse} className="touch-hit hover:text-ink">{t("chat-interactions.decision_collapse")}</button>}
-  </>;
+  const skipHint = blocked && blocked !== "permission" ? t(`chat-interactions.decision_skip_${blocked}`) : undefined;
+  const navigation = (task || target || otherConversation)
+    ? <button type="button" onClick={() => openSource(card, target)} className="touch-hit hover:text-ink">{t("chat-interactions.decision_view_source")}</button>
+    : undefined;
+  const collapseAction = !inCall ? onCollapse : undefined;
   return (
     <section ref={panelRef} id={id} aria-label={t("assistant-tasks.to_decide")} data-decision-pager data-decision-swipe={pager.count > 1 || undefined}
       className="flex min-h-0 shrink touch-pan-y flex-col gap-1"
@@ -62,7 +62,7 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
       )}
       {card.taskTitle && <p className="shrink-0 truncate px-1 text-label text-ink-3">{card.taskTitle}</p>}
       <div className="min-h-0 shrink overflow-y-auto overscroll-contain p-1" data-scroll-box>
-        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, navigation, skipHint }}>
+        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, navigation, onCollapse: collapseAction, skipHint }}>
           <InteractionCard ix={card.interaction} />
         </DecisionCardContext.Provider>
       </div>

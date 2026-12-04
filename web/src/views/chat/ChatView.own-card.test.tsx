@@ -215,7 +215,7 @@ describe("a Persona conversation's own approval card (#4883)", () => {
     expect(host.querySelector("[data-tray-list]")).toBeNull();
     expect(card()).not.toBeNull();
     expect(host.querySelector("[data-decision-pager]")?.contains(card())).toBe(true);
-    expect(card()?.textContent).toContain(t("chat-interactions.permission_kicker"));
+    expect(card()?.textContent).toContain(t("chat-interactions.permission_title", { tool: "Bash" }));
     expect(card()?.textContent).toContain("ssh vps");
     expect(button(t("chat-interactions.allow"))).toBeDefined();
     expect(button(t("chat-interactions.deny"))).toBeDefined();
@@ -344,13 +344,13 @@ describe("cards the chat's own turn waits on", () => {
     }
   });
 
-  it("omits unavailable Skip, keeps the plain reason, and leaves hand-back available", async () => {
+  it("omits unavailable Skip and redundant permission skip copy while leaving hand-back available", async () => {
     Object.assign(getState(), { interactions: [bash, question], answered: {} });
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant onToggleSidebar={() => {}} />));
     await flush();
     const skip = () => [...(card(bash.id)?.querySelectorAll<HTMLButtonElement>("[data-decision-actions] button") ?? [])].find((b) => b.textContent?.trim() === t("chat-interactions.decision_skip_label"));
     expect(skip()).toBeUndefined();
-    expect(card(bash.id)?.textContent).toContain(t("chat-interactions.decision_skip_permission"));
+    expect(card(bash.id)?.textContent).not.toContain(t("chat-interactions.decision_skip_permission"));
     expect(card(bash.id)?.textContent?.toLowerCase()).not.toContain("terminal");
     expect(card(bash.id)?.querySelector(`[aria-label="${t("chat-interactions.hand_back")}"]`)).not.toBeNull();
     act(() => above()!.querySelector<HTMLButtonElement>(`[aria-label="${t("assistant-tasks.next_decision")}"]`)!.click());
@@ -525,7 +525,7 @@ describe("the Assistant decision pager while reading the transcript", () => {
 
   it("keeps a manual fold through upward scrolling, a natural return and Jump to Bottom", async () => {
     const { wheel, resize } = await chat();
-    const collapse = button(t("chat-interactions.decision_collapse"))!;
+    const collapse = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.decision_collapse")}"]`)!;
     act(() => { collapse.focus(); collapse.click(); });
     expect(document.activeElement).toBe(capsule());
     resize();
