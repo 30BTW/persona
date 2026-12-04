@@ -88,6 +88,16 @@ export function Loading({ label = t("common.loading") }: { label?: string }) {
   );
 }
 
+/** A whole page or pane still loading: Loading in the middle of the room it fills (`className` sizes it, the parent's
+ *  height by default), shown only if loading takes a moment, so a quick load does not flash it. */
+export function PageLoading({ className = "h-full" }: { className?: string }) {
+  return (
+    <div className={cx("flex items-center justify-center", className)} style={{ animation: "fade-in 150ms ease-out 250ms both" }}>
+      <Loading />
+    </div>
+  );
+}
+
 /** A state as a word in a pill; `awaiting`: seen and awaiting the user's reply, a quiet pending mark (#5096). */
 export function StatePill({ state, awaiting = false, waiting = false, dot = true }: { state: StatusMarkState; awaiting?: boolean; /** working only on background commands that wait (#6045) */ waiting?: boolean; /** false beside a dot that already says the state (an Agent's header, #3956): the words alone */ dot?: boolean }) {
   const tone: Record<StatusMarkState, string> = {

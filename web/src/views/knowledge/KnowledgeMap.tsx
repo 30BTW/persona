@@ -10,11 +10,11 @@ import { api, enc, errorText, isAbort } from "../../lib/api";
 import { BASE } from "../../lib/base";
 import { type KBDetail, type KBDetailResponse, type KBEntry, type KBList } from "../../lib/kb";
 import { pointDay, pointSources, pointWarns, POINT_KINDS, pointKindLabel } from "../../lib/kb-points";
-import { buildProjectMap, buildTopicMap, layout, pointsUnder, walk, type Box, type Layout, type MapNode, type Placed, type SummaryItem, type TopicData } from "../../lib/kb-map";
+import { buildProjectMap, buildTopicMap, layout, links, moved, pointsUnder, walk, type Box, type Layout, type MapNode, type Placed, type SummaryItem, type TopicData } from "../../lib/kb-map";
 import { buildTreeMap, canMove, nodeId, type Verdict } from "../../lib/kb-tree";
 import { navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
-import { Button, cx, IconButton, Loading, Menu } from "../../ui/atoms";
+import { Button, cx, IconButton, Menu, PageLoading } from "../../ui/atoms";
 import { type MenuAt } from "../../ui/menu-model";
 import { Icon } from "../../ui/icons";
 import { scrollBehavior } from "../../ui/stream/motion";
@@ -181,12 +181,6 @@ const DRAG = 4;
 type Anchor = { x: number; y: number; mx: number; my: number; px: number; py: number };
 /** How far the drawing is moved inside the map's box (its viewBox starts there), in the map's units. */
 type Shift = { x: number; y: number };
-
-/** The layout as drawn: every node moved by `s`. */
-function moved(L: Layout, s: Shift): Layout {
-  if (!s.x && !s.y) return L;
-  return { ...L, cx: L.cx + s.x, cy: L.cy + s.y, placed: L.placed.map((p) => ({ ...p, x: p.x + s.x, y: p.y + s.y })) };
-}
 
 function place(el: HTMLElement, a: Anchor, zoom: number) {
   el.scrollLeft = a.px + a.mx * zoom - a.x;
@@ -485,7 +479,8 @@ export function KnowledgeMap({ onToggleSidebar }: { onToggleSidebar: () => void 
         </div>
       </header>
       {!load ? (
-        <div className="py-16"><Loading /></div>
+        // every view's first read (Topics, Projects, Project tree): in the middle of where the map goes
+        <PageLoading className="min-h-0 flex-1" />
       ) : "error" in load ? (
         <div className="mx-auto w-full max-w-[560px] p-6"><ErrorBox text={load.error} onRetry={() => setReload((x) => x + 1)} /></div>
       ) : load.empty ? (
@@ -575,14 +570,17 @@ function MapCanvas({ L, shift, title, sel, zoom, onFit, onSelect, onToggle, drag
   const suppress = useRef(false);
   const live = useRef(dragging);
   live.current = dragging;
+  // The layout as drawn: moved by `shift`, in the drawing's own units (its viewBox starts at `shift`). Nodes, links, the
+  // pointer and the drag ghost all go by this one, so none of them is off by the shift after a node opens or closes.
+  const drawn = useMemo(() => moved(L, shift), [L, shift]);
   const toMap = (e: { clientX: number; clientY: number }) => {
     const r = box.current!.getBoundingClientRect();
     return { x: (e.clientX - r.left) / zoom + shift.x, y: (e.clientY - r.top) / zoom + shift.y };
   };
   const hit = (x: number, y: number, src: MapNode) => {
-    const p = L.placed.find((q) => q.node !== src && x >= q.x && x <= q.x + q.box.w && y >= q.y - q.box.h / 2 && y <= q.y + q.box.h / 2);
+    const p = drawn.placed.find((q) => q.node !== src && x >= q.x && x <= q.x + q.box.w && y >= q.y - q.box.h / 2 && y <= q.y + q.box.h / 2);
     if (p) return p.node;
-    return Math.hypot(x - L.cx, y - L.cy) < 62 ? L.placed.find((q) => q.node.kind === "root")?.node ?? null : null;
+    return Math.hypot(x - drawn.cx, y - drawn.cy) < 62 ? drawn.placed.find((q) => q.node.kind === "root")?.node ?? null : null;
   };
   const verdicts = useMemo(() => {
     const m = new Map<MapNode, Verdict>();
@@ -663,7 +661,7 @@ function MapCanvas({ L, shift, title, sel, zoom, onFit, onSelect, onToggle, drag
     host.scrollTo({ left: left + L.cx * zoom - host.clientWidth / 2, top: top + L.cy * zoom - host.clientHeight / 2 });
   });
   // The edges and nodes, kept while only the zoom changes: a zoom resizes the drawing, nothing in it.
-  const drawing = useMemo(() => draw(moved(L, shift), sel, onSelect, onToggle, { at: new Map(L.placed.map((p) => [p.node, p])), dragging, verdicts, drag, down, onMenu, suppress }), [L, shift, sel, onSelect, onToggle, dragging, verdicts, drag, onMenu]);
+  const drawing = useMemo(() => draw(drawn, sel, onSelect, onToggle, { dragging, verdicts, drag, down, onMenu, suppress }), [drawn, sel, onSelect, onToggle, dragging, verdicts, drag, onMenu]);
   return (
     // Half a screen of room on every side, so a pinch can keep any point under the fingers even when the map is smaller than the view.
     // Overflow visible: while a closed branch's neighbours slide in, they are not cut at the map's new, smaller edge.
@@ -672,13 +670,13 @@ function MapCanvas({ L, shift, title, sel, zoom, onFit, onSelect, onToggle, drag
         width={L.width * zoom} height={L.height * zoom} viewBox={`${shift.x} ${shift.y} ${L.width} ${L.height}`} overflow="visible" className="block">
         {drawing}
         {dragging && (
-          <g style={{ pointerEvents: "none" }} transform={`translate(${dragging.x - shift.x + 12},${dragging.y - shift.y - 14})`} data-drag-ghost="">
+          <g style={{ pointerEvents: "none" }} transform={`translate(${dragging.x + 12},${dragging.y - 14})`} data-drag-ghost="">
             <rect width={tw(dragging.src.title, 12.5, 600) + 24} height={28} rx={14} fill="var(--surface)" stroke="var(--accent)" strokeWidth={1.5} style={{ filter: "drop-shadow(0 4px 10px rgb(0 0 0 / 30%))" }} />
             <text x={12} y={18.5} fontSize={12.5} fontWeight={600} fill="var(--ink)">{dragging.src.title}</text>
           </g>
         )}
         {dragging && (
-          <text x={L.cx} y={L.cy + 82} textAnchor="middle" fontSize={11.5} fontWeight={600} fill="var(--accent)" paintOrder="stroke" stroke="var(--canvas)" strokeWidth={3} style={{ pointerEvents: "none" }}>
+          <text x={drawn.cx} y={drawn.cy + 82} textAnchor="middle" fontSize={11.5} fontWeight={600} fill="var(--accent)" paintOrder="stroke" stroke="var(--canvas)" strokeWidth={3} style={{ pointerEvents: "none" }}>
             {t("knowledge-knowledgemap.drop_top")}
           </text>
         )}
@@ -689,7 +687,6 @@ function MapCanvas({ L, shift, title, sel, zoom, onFit, onSelect, onToggle, drag
 
 /** The draw's project-tree interaction state; none for the topics and projects maps. */
 type DrawInteractions = {
-  at: Map<MapNode, Placed>;
   dragging: { src: MapNode; x: number; y: number; over: MapNode | null } | null;
   verdicts: Map<MapNode, Verdict>;
   drag?: DragApi;
@@ -699,7 +696,7 @@ type DrawInteractions = {
 };
 
 function draw(L: Layout, sel: string, onSelect: (n: MapNode) => void, onToggle: (n: MapNode) => void, interactions: DrawInteractions): ReactNode {
-  const { at, dragging, verdicts, drag, down, onMenu, suppress } = interactions;
+  const { dragging, verdicts, drag, down, onMenu, suppress } = interactions;
   const key = (n: MapNode) => (e: KeyboardEvent) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -712,19 +709,16 @@ function draw(L: Layout, sel: string, onSelect: (n: MapNode) => void, onToggle: 
       onToggle(n);
     }
   };
-  const edges: ReactNode[] = [];
+  // The links come from the same layout as the nodes (lib/kb-map.ts links), so each leaves its parent as drawn.
+  const edges = links(L).map(({ node: n, depth: d, x1, y1, x2, y2 }) => {
+    const w1 = d === 1 ? 12 : d === 2 ? 4.5 : 2.2, w2 = d === 1 ? 5 : d === 2 ? 2 : 1.1;
+    const path = ribbon(x1, y1, x2, y2, w1, w2);
+    return <path key={n.id} d={path} fill={TONE[n.tone]} fillOpacity={d === 1 ? 0.85 : d === 2 ? 0.5 : 0.35}
+      style={{ d: `path("${path}")`, transition: `d .32s ${EASE}` } as CSSProperties} />;
+  });
   const nodes: ReactNode[] = [];
   for (const p of L.placed) {
     const n = p.node;
-    if (p.parent) {
-      const a = at.get(p.parent)!, R = p.side === "R", d = p.depth;
-      const x1 = p.parent.kind === "root" ? L.cx + (R ? 42 : -42) : R ? a.x + a.box.w + 20 : a.x - 20;
-      const x2 = R ? p.x : p.x + p.box.w;
-      const w1 = d === 1 ? 12 : d === 2 ? 4.5 : 2.2, w2 = d === 1 ? 5 : d === 2 ? 2 : 1.1;
-      const path = ribbon(x1, a.y, x2, p.y, w1, w2);
-      edges.push(<path key={n.id} d={path} fill={TONE[n.tone]} fillOpacity={d === 1 ? 0.85 : d === 2 ? 0.5 : 0.35}
-        style={{ d: `path("${path}")`, transition: `d .32s ${EASE}` } as CSSProperties} />);
-    }
     const v = dragging ? verdicts.get(n) : undefined, isSrc = dragging?.src === n, over = dragging?.over === n && v?.ok;
     const L2 = p.side === "L" && p.depth > 0;
     nodes.push(

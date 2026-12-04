@@ -344,7 +344,8 @@ export interface Layout {
 }
 
 /** Two-sided layout: the root in the middle, its children split by side, columns by depth, each parent centered on its
- * visible children. `measure` sizes a node's box. */
+ * visible children. An open node taller than the block of its children keeps its own room, so no two boxes overlap.
+ * `measure` sizes a node's box. */
 export function layout(root: MapNode, measure: (n: MapNode, depth: number) => Box): Layout {
   const vis = (n: MapNode) => (n.collapsed ? [] : n.kids);
   const boxes = new Map<MapNode, Box>();
@@ -364,18 +365,32 @@ export function layout(root: MapNode, measure: (n: MapNode, depth: number) => Bo
     tops.forEach((k) => size(k, 1));
     const cols = [0, rootBox.w / 2 + 70];
     for (let d = 1; d < maxW.length; d++) cols[d + 1] = cols[d] + (maxW[d] ?? 0) + (d === 1 ? 64 : 44);
-    let y = 0;
+    // `y`: where the next leaf goes; `gap`: the room the last leaf left below itself.
+    let y = 0, gap = 0;
+    const items = sides[side].items;
     const lay = (n: MapNode, parent: MapNode, d: number): number => {
       const ks = vis(n), b = boxes.get(n)!;
       let cy: number;
       if (!ks.length) {
         cy = y + b.h / 2;
-        y += b.h + (d <= 2 ? 12 : 6);
+        gap = d <= 2 ? 12 : 6;
+        y += b.h + gap;
       } else {
+        const top = y, first = items.length;
         const ys = ks.map((k) => lay(k, n, d + 1));
         cy = (ys[0] + ys[ys.length - 1]) / 2;
+        // Taller than its children's block (a project card open on one section): what pokes out above moves the block
+        // down, what pokes out below pushes what follows.
+        const above = top - (cy - b.h / 2);
+        if (above > 0) {
+          for (let i = first; i < items.length; i++) items[i].y += above;
+          cy += above;
+          y += above;
+        }
+        const below = cy + b.h / 2 - (y - gap);
+        if (below > 0) y += below;
       }
-      sides[side].items.push({ node: n, parent, depth: d, side, x: cols[d], y: cy, box: b });
+      items.push({ node: n, parent, depth: d, side, x: cols[d], y: cy, box: b });
       return cy;
     };
     tops.forEach((k, i) => {
@@ -399,4 +414,39 @@ export function layout(root: MapNode, measure: (n: MapNode, depth: number) => Bo
   }
   placed.unshift({ node: root, parent: null, depth: 0, side: "R", x: cx - rootBox.w / 2, y: cy, box: rootBox });
   return { placed, width: cx + right + 60, height: span + 120, cx, cy };
+}
+
+/** The layout moved as a whole by `s`, as the map draws it (KnowledgeMap.tsx keeps the node it opens or closes in place
+ *  that way). */
+export function moved(L: Layout, s: { x: number; y: number }): Layout {
+  if (!s.x && !s.y) return L;
+  return { ...L, cx: L.cx + s.x, cy: L.cy + s.y, placed: L.placed.map((p) => ({ ...p, x: p.x + s.x, y: p.y + s.y })) };
+}
+
+/** Where a link leaves the root's middle (its 54 px disc, past its rim), and how far past a node's outer edge, beyond
+ *  its open / close toggle, a link leaves it. */
+const ROOT_RIM = 42, LINK_GAP = 20;
+
+export interface Link {
+  /** the node the link runs to, from its parent */
+  node: MapNode;
+  depth: number;
+  side: "R" | "L";
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** Each placed node's link: from its parent's middle height at its outer side to the node's inner side. Read off `L`
+ *  alone, so a link always leaves the parent as drawn, wherever the layout was moved to. */
+export function links(L: Layout): Link[] {
+  const at = new Map(L.placed.map((p) => [p.node, p]));
+  return L.placed.flatMap((p): Link[] => {
+    const a = p.parent && at.get(p.parent);
+    if (!a) return [];
+    const R = p.side === "R";
+    const x1 = a.depth === 0 ? L.cx + (R ? ROOT_RIM : -ROOT_RIM) : R ? a.x + a.box.w + LINK_GAP : a.x - LINK_GAP;
+    return [{ node: p.node, depth: p.depth, side: p.side, x1, y1: a.y, x2: R ? p.x : p.x + p.box.w, y2: p.y }];
+  });
 }
