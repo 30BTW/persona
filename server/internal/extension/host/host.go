@@ -181,6 +181,24 @@ func (s *Spec) callTimeout() time.Duration {
 	return DefaultCall
 }
 
+// callTimeoutKey carries a per-call timeout override through the context to Proc.call. It lets a method whose
+// contract allows longer than the protocol default (the extension mcp_tools read call, two minutes) raise the cap
+// for that one call without changing Spec.CallTimeout for every other call to the same program.
+type callTimeoutKey struct{}
+
+// WithCallTimeout returns ctx carrying d as the per-call Proc.Call timeout. A non-positive d leaves ctx unchanged.
+func WithCallTimeout(ctx context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, callTimeoutKey{}, d)
+}
+
+func callTimeoutFromContext(ctx context.Context) (time.Duration, bool) {
+	d, ok := ctx.Value(callTimeoutKey{}).(time.Duration)
+	return d, ok && d > 0
+}
+
 func (s *Spec) attached() bool { return s.Attached && s.Command == "" }
 
 // Link is how an attached plugin is connected.
@@ -562,12 +580,16 @@ func (p *Proc) call(ctx context.Context, method string, params, out any) error {
 			return p.notRunningErr()
 		}
 	}
-	cctx, cancel := context.WithTimeout(ctx, p.spec.callTimeout())
+	timeout := p.spec.callTimeout()
+	if d, ok := callTimeoutFromContext(ctx); ok {
+		timeout = d // a per-call override (e.g. the two-minute mcp_tools read bound) wins over the spec/default cap
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	err := s.peer.Call(cctx, method, params, out)
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		p.strike(method + " timed out")
-		return newCallTimeout(p.spec.Name, method, p.spec.callTimeout())
+		return newCallTimeout(p.spec.Name, method, timeout)
 	}
 	if err == nil {
 		p.mu.Lock()

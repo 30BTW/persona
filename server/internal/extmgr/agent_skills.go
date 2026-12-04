@@ -472,6 +472,7 @@ func (h *Manager) syncAgentSkills(ctx context.Context, m *Machine, connected boo
 
 // syncAgentSkillsEverywhere hands every computer online its set (syncAgentSkills); those away get it when they connect.
 func (h *Manager) syncAgentSkillsEverywhere(ctx context.Context) {
+	h.notifyAssistantTools(ctx) // the extensions' assistant tools change with the same events (assistant_tools.go)
 	for _, m := range h.machinesNow() {
 		if m.isOnline() {
 			go h.syncAgentSkills(ctx, m, false)

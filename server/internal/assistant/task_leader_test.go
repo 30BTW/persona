@@ -599,7 +599,7 @@ func TestTaskLeaderListRefreshesAfterItsLink(t *testing.T) {
 		t.Fatalf("unlinked agent has leader tools: %v", got)
 	}
 	cursor := before["revision"].(string)
-	_, changed := s.mcpChanges.snapshot()
+	_, changed := s.mcpChanges.Snapshot()
 	if err := s.linkPlanAgent(ctx, PlanTask{TodoID: todo.ID, Role: roleLeader}, "box", "sx", false); err != nil {
 		t.Fatal(err)
 	}

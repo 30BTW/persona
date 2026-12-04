@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
+	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/handoffstats"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
@@ -180,8 +181,9 @@ type Service struct {
 	taskStarting atomic.Int64
 	// leaderStarts counts leaders through linking: only legacy one-shot discovery waits for them (task_leader.go).
 	leaderStarts atomic.Int64
-	// mcpChanges wakes tool discovery when task membership or leader rights change.
-	mcpChanges mcpToolChanges
+	// mcpChanges wakes tool discovery when task membership, leader rights, visibility, language or the extension
+	// manager's MCPToolsChanged signal change the tool list; the cursor lives in the exttools component.
+	mcpChanges exttools.Changes
 	// toolNodeWait overrides default per-method tool node timeouts in tests (tool_node_wait.go).
 	toolNodeWait map[string]time.Duration
 	// ext is the extensions' tools in this process (extensions.go SetExtensions); nil: none (tests).

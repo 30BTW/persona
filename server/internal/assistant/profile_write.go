@@ -747,7 +747,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		s.publishLabsSeen(ctx, saved.LabsSeen)
 	}
 	if guideChanged || saved.tasksKernelOn() != beforeTodoSettings.tasksKernelOn() {
-		s.mcpChanges.notify()
+		s.mcpChanges.Notify()
 	}
 	todoProjectionChanged := todoRevisionPrefsOf(saved) != todoRevisionPrefsOf(beforeTodoSettings)
 	if todoProjectionChanged {
@@ -786,7 +786,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if after := s.settings(ctx).Dashboards; in.Dashboards != nil && (before.Dashboards != nil && *before.Dashboards) != (after != nil && *after) {
 		s.pagesListChanged(ctx) // the sidebar's Dashboards come or go (pages_events.go)
-		s.mcpChanges.notify()   // and the page tool with them, in every open conversation's list (pages_tool.go)
+		s.mcpChanges.Notify()   // and the page tool with them, in every open conversation's list (pages_tool.go)
 	}
 	if in.Main != "" && in.Main != "-" && in.Main != before.Main {
 		if before.Main != "" {

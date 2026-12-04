@@ -385,6 +385,10 @@ Mail search, send and attachment-save descriptions are shorter to make room for 
 (#16742). Their argument shapes are unchanged. The move tool uses the UIDVALIDITY now returned by single-account
 search and requires confirmation before writing.
 
+An extension's `mcp_tools` tools are not prompt files: their definitions come from the extension manifest through
+`extmgr.Manager.AgentTools`, and `LocalizeTool` never translates them — the package's own `l10n/<lang>.json`
+`mcp_tools.<name>.description` chain does (docs/extensions/extensions.md "Assistant tools (`mcp_tools`, #13401)").
+
 Health tool discovery (#14713) keeps `health_intake` and `health_strength` out of the shared Assistant list. The first
 list before a session snapshot uses the node's attested `caller_cwd` (#14855). Without that evidence (older nodes,
 Windows and runtime-hosted sessions), a discovery heartbeat adds the tools within 30 seconds after the snapshot

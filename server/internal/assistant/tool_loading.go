@@ -109,7 +109,7 @@ func (s *Service) setLoadAllTools(ctx context.Context, v json.RawMessage) (*ownC
 		out, err := apply(ctx)
 		if err == nil {
 			// Saved first, so every watch this wakes lists its tools with the new setting.
-			s.mcpChanges.notify()
+			s.mcpChanges.Notify()
 		}
 		return out, err
 	}

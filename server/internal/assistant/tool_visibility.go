@@ -283,7 +283,7 @@ func (s *Service) saveToolVisibility(ctx context.Context, policy *assistantwire.
 		return err
 	}
 	before := book.current.Swap(transitioningToolVisibility)
-	defer s.mcpChanges.notify()
+	defer s.mcpChanges.Notify()
 	if err := s.invalidateNodeToolVisibility(ctx); err != nil {
 		book.current.Store(before)
 		return err
@@ -323,7 +323,7 @@ func (s *Service) refreshToolVisibility(ctx context.Context, current func() bool
 		}
 	}
 	book.current.Store(before)
-	s.mcpChanges.notify()
+	s.mcpChanges.Notify()
 	if err != nil {
 		s.logf("mcp visibility: refresh: %v", err)
 	}

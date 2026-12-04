@@ -526,7 +526,7 @@ func (s *Service) dispatchGuardRoutes() {
 			apierr.Write(w, http.StatusInternalServerError, i18n.Err("assistant-dispatch_guard.save_failed"))
 			return
 		}
-		s.mcpChanges.notify() // existing sessions must not keep a list made before this policy change
+		s.mcpChanges.Notify() // existing sessions must not keep a list made before this policy change
 		if guard.Targets == nil {
 			guard.Targets = []DispatchGuardTarget{}
 		}

@@ -79,7 +79,7 @@ func TestGoldenMCPDiscoveryLanguages(t *testing.T) {
 
 func TestMCPLanguageChangeInvalidatesDiscoveryCursor(t *testing.T) {
 	s, f := newQuietService(t)
-	before, changed := s.mcpChanges.snapshot()
+	before, changed := s.mcpChanges.Snapshot()
 	f.mu.Lock()
 	f.hello.Locale = "ja"
 	f.mu.Unlock()
@@ -89,7 +89,7 @@ func TestMCPLanguageChangeInvalidatesDiscoveryCursor(t *testing.T) {
 	default:
 		t.Fatal("tool watch was not invalidated")
 	}
-	after, _ := s.mcpChanges.snapshot()
+	after, _ := s.mcpChanges.Snapshot()
 	if after == before {
 		t.Fatal("language change kept stale revision")
 	}
