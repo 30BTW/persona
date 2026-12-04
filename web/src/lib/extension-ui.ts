@@ -7,7 +7,7 @@ import { parse as parseRoute, type Route } from "./router";
 // (docs/extensions/extensions.md "UI slots") adds the slots (nav_page, overview_card, machine_section), chart, stat_grid, segmented,
 // refresh_after and the render context; an item type the web does not know is skipped, never a white page. An
 // inbox_item (docs/extensions/extensions.md "Inbox items") draws the body of an inbox item from the extension's own connector.
-import { api, ApiError, enc } from "./api";
+import { api, ApiError, CLIENT_PLATFORM, enc } from "./api";
 import { stampedHeaders } from "./manager-choice";
 import type { ScopedAssistantClient } from "./scoped-assistant-api";
 import { extRoot } from "./extension-api";
@@ -478,7 +478,9 @@ export function uiContext(context?: UIContext): UIContextSent {
     tz = undefined;
   }
   const locale = typeof navigator !== "undefined" ? navigator.language || undefined : undefined;
-  const platform = typeof window !== "undefined" && window.personaDesktop ? "desktop" : "web";
+  // REST headers identify the Web renderer. Keep the desktop surface hint in
+  // the existing render context for compatibility with older hubs and pages.
+  const platform = typeof window !== "undefined" && window.personaDesktop ? "desktop" : CLIENT_PLATFORM;
   const out: UIContextSent = { platform, ui_version: UI_VERSION };
   if (tz) out.tz = tz;
   if (locale) out.locale = locale;
@@ -535,10 +537,11 @@ export const actUI = (extension: string, ui: string, action: string, opts: {
   }));
 
 /**
- * The extension said this is not its gateway (a launcher_section without `hosts` is listed on every launcher; docs/extensions/extensions.md
- * "Declarative UI"): 404 {code: "unsupported"}. The section is hidden, not an error.
+ * A section declined this gateway, or the hub found no view for this client.
+ * Embedded sections are hidden and full pages show the reason.
  */
-export const isUnsupported = (e: unknown) => e instanceof ApiError && e.status === 404 && e.code === "unsupported";
+export const isUnsupported = (e: unknown): e is ApiError & { status: 404; code: "unsupported" | "unsupported_client" } =>
+  e instanceof ApiError && e.status === 404 && (e.code === "unsupported" || e.code === "unsupported_client");
 
 // ── reading a view ──────────────────────────────────────
 

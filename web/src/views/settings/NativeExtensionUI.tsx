@@ -5,7 +5,7 @@ import { composeAssistant, openOwnExtensionSettings, pageHref } from "./Extensio
 import { appUIStreamPage, type AppUIStreamPage, type NativePagePermission } from "../../lib/extension-ui-app-stream";
 import { NATIVE_STREAM_COMPONENTS, type StreamPageIdentity } from "../../lib/extension-ui-stream";
 import { composeText, extensionSettingsIntent, MAX_STACK, uiContext, type UIPush } from "../../lib/extension-ui";
-import { credentialOwner, enc, errorText } from "../../lib/api";
+import { CLIENT_PLATFORM, credentialOwner, enc, errorText } from "../../lib/api";
 import { endInteraction, getState, useStore } from "../../lib/store";
 import { apiOp } from "../../lib/ops";
 import { listManagers } from "../../lib/managers";
@@ -103,7 +103,7 @@ function ConnectedPage(props: Props & { legacy: (props: Props) => ReactNode; onL
       context: {
         ...uiContext(props.context),
         // Electron uses the web renderer for protocol 1. HTTP dashboards have a separate desktop context.
-        platform: "web", locale: currentLanguage(), ui_version: NATIVE_UI_VERSION,
+        platform: CLIENT_PLATFORM, locale: currentLanguage(), ui_version: NATIVE_UI_VERSION,
         stream: { protocol: 1, components: [...NATIVE_STREAM_COMPONENTS] },
       },
     }, props.manager,

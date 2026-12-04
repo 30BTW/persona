@@ -43,6 +43,11 @@ func (p *pageTestHub) all() []extwire.UITarget {
 // host. This deliberately does not claim production sandbox or renderer E2E.
 func pageProcessManager(t *testing.T, configure ...func(*host.Spec)) (*Manager, *host.Proc, *pageTestHub) {
 	t.Helper()
+	return pageProcessManagerWithUI(t, json.RawMessage(`[{"id":"home","title":"Synthetic page","placement":"extension_page"}]`), configure...)
+}
+
+func pageProcessManagerWithUI(t *testing.T, ui json.RawMessage, configure ...func(*host.Spec)) (*Manager, *host.Proc, *pageTestHub) {
+	t.Helper()
 	bun, err := exec.LookPath("bun")
 	if err != nil {
 		t.Fatal("Bun is required to build the real source fixture")
@@ -66,7 +71,7 @@ func pageProcessManager(t *testing.T, configure ...func(*host.Spec)) (*Manager, 
 	output := &pageTestHub{}
 	h := New(Options{Dir: root, Config: &Config{dir: root}, Hub: output})
 	h.extensions = newExtensions(root, nil, func(string, ...any) {})
-	manifest := &extension.Manifest{ManifestVersion: 1, ID: "example-page", Name: "Synthetic page", Version: "1.0.0", Contributes: map[string]json.RawMessage{"ui": json.RawMessage(`[{"id":"home","title":"Synthetic page","placement":"extension_page"}]`)}}
+	manifest := &extension.Manifest{ManifestVersion: 1, ID: "example-page", Name: "Synthetic page", Version: "1.0.0", Contributes: map[string]json.RawMessage{"ui": ui}}
 	if err := h.extensions.reg.AddHubJSON(manifest, nil, true); err != nil {
 		t.Fatal(err)
 	}

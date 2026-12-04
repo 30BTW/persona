@@ -14,8 +14,8 @@ import (
 )
 
 func (h *Manager) pageAuthorize(ctx context.Context, s *pageSession) error {
-	_, err := h.withUI(ctx, s.extension, s.contribution, uiRequestFromParams(s.params), func(_ *extension.Extension, hp *hubExtension, _ extension.UIItem, _ extension.UISlot, _ extension.UIParams) (extension.ActionResult, error) {
-		if hp.proc != s.process || s.process.Generation() != s.run {
+	_, err := h.withUI(ctx, s.extension, s.contribution, uiRequestFromParams(s.params), func(_ *extension.Extension, hp *hubExtension, item extension.UIItem, _ extension.UISlot, _ extension.UIParams) (extension.ActionResult, error) {
+		if item.ID != s.contribution || hp.proc != s.process || s.process.Generation() != s.run {
 			return extension.ActionResult{}, pageError("expired")
 		}
 		return extension.ActionResult{}, nil
@@ -162,7 +162,7 @@ func (h *Manager) pageReserveOpen(who extwire.UIPrincipal, req wire.UIStreamRequ
 		if s.openID != req.RequestID || !samePageOwner(s.who, who) {
 			continue
 		}
-		if s.openBody != body || s.extension != req.Extension || s.contribution != req.Contribution || s.process != process {
+		if s.openBody != body || s.extension != req.Extension || s.contribution != params.Contribution || s.process != process {
 			return nil, false, pageError("invalid")
 		}
 		if s.who.Connection != who.Connection && !s.suspended {
@@ -170,7 +170,7 @@ func (h *Manager) pageReserveOpen(who extwire.UIPrincipal, req wire.UIStreamRequ
 		}
 		return s, true, nil
 	}
-	s, err := h.pageReserveLocked(who, req.Extension, req.Contribution, process, slot, params)
+	s, err := h.pageReserveLocked(who, req.Extension, params.Contribution, process, slot, params)
 	if err != nil {
 		return nil, false, err
 	}

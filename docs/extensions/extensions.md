@@ -279,6 +279,7 @@ Lives at the root of the extension package. Example (a connector for a fictional
 | `name` | Yes | 1–40 characters |
 | `version` | Yes | `MAJOR.MINOR.PATCH` (may carry `-pre`, not `+build`); upgrades only go up |
 | `description`, `publisher`, `homepage` | No | `homepage` must be https |
+| `clients` | No | Client platforms where the extension's UI is available. Use a non-empty list of distinct values from `web`, `ios`, `mac` and `android`. Omit to support all four. See "Client support and fallback pages" |
 | `tags` | No | Tags shown and searched in the marketplace (#2424, previously in the extension repository's `market.json`): at most 16, each 1–24 characters. Written only in the source manifest: the manifests inside packages and marketplace indexes drop it (both SDKs also drop it when answering `manifest`, since the program embeds the source manifest), and the tags go in the index entry's `tags` (see "Extension marketplace"), because hubs from before this field read manifests strictly and refuse to install when they see `tags` |
 | `icon` | No | Source-only bundled logo metadata (#5461): `assets/icon.png`. Strip it from packaged, catalog `manifest`, and runtime manifest responses; the catalog entry carries `icon` beside `manifest`. PNG only, square 256–4096 pixels, at most 2 MiB; 512×512 recommended. A repository using `market.json` may put this source metadata there. See "Bundled catalog artwork" below. |
 | `engines.persona` | No | A range of hub build numbers, only `>=N`, `<N` and combinations; if not satisfied it can't be installed, and installed ones are marked `incompatible`. Development builds (build number 0) are not checked; a warning is given |
@@ -2244,6 +2245,10 @@ A GitHub marketplace can commit installable archives alongside its catalog: no R
 
 When a higher version needs a newer hub, the catalog also returns `latest_incompatible_version` and `latest_incompatible_reason` in the request's language. The active release and its `problem` describe what the hub can install today.
 
+Optional `clients` comes from the selected release's manifest. The installed extension list and detail return the declaration from
+the installed release. Client support describes where the extension's UI is available. Installation and management still use the
+hub's package, permissions and engine checks.
+
 The same three optional metadata fields appear on installed `ExtensionView` (`GET /api/v1/extensions`) and `ExtensionDetail`
 (`GET /api/v1/extensions/{id}/-/`), resolved from that installation's exact `market:<market id>/<extension id>` origin.
 Local, built-in, removed-market, missing-entry and quarantined installations do not borrow another source's logo or count.
@@ -3295,6 +3300,25 @@ Limits: at most 300 items per page, at most 2000 characters per string; a `tone`
 The places where an extension can draw are called **slots**: the hub has a table of allowed slots (`extension.UISlots`, `server/internal/extension/ui.go`), and the extension says where it plugs in with `contributes.ui[].placement` in its manifest;
 positions not in the table fail to install. Each client draws the declarative View with its own design system. Extension contributions supply navigation entries, badges, cards and button actions. (#1451)
 
+### Client support and fallback pages
+
+An item in `contributes.ui` inherits the manifest's `clients` when it omits its own list. An explicit item list
+must be non-empty, contain distinct platforms, and stay within the manifest's supported platforms. A full page
+(`nav_page`, `extension_page` or `plugin_page`) may use `fallback_ui` to name another full page in the same extension.
+The target is a declarative page without `web_bundle`. The chain must be acyclic, and the manager follows it to the first enabled page that supports the caller.
+The original navigation entry and link keep their ID. The extension receives the selected contribution's ID for renders
+and actions, with the link or page state as supplied.
+
+`GET /api/v1/extensions/-/ui` uses `?platform=` or the platform from `X-Persona-Client` on hubs that key their
+kept lists by platform. HTTP page requests accept `context.platform` between those hints. Stream opens use `context.platform`.
+The desktop Web shell (`desktop`) negotiates as `web`. The manager excludes unavailable entries during discovery and answers a
+direct HTTP request with `404` and code `unsupported_client` when no supported fallback exists. When no recognized platform
+is sent, the manager uses the original contribution. Component fitting still uses `ui_version` and `unsupported`.
+The widget list and render routes use the same platform rules.
+
+Hubs that predate these manifest fields read manifests strictly. Set an appropriate minimum in `engines.persona` when
+publishing either field and offer older releases through the marketplace's signed `releases` when needed.
+
 ### Slot table
 
 | placement | Appears in | Size | Context | Badge | Shown at install | UI version |
@@ -3363,7 +3387,7 @@ When the app draws a slot, it states in `context` whom it is drawing for and whe
 | `ui_version` | The UI version the app can draw: the hub knows `12`; iOS sends `11` on iPhone and iPad and `8` on Apple's other systems (Vision Pro, the Mac), the web sends `12`, Android sends `11` (the web's native stream `7`), HarmonyOS `6` over HTTP and `7` on its native stream; **older apps do not send it, which counts as 1** | `min(app's, hub's)`; the extension can draw a version an older app can handle (e.g. `progress` instead of `chart`) |
 | `tz` | The user's time zone (IANA name, `Asia/Shanghai`) | Passed on only if it loads; if not sent or invalid, the user time zone the hub knows (reported by the app, or from assistant settings), empty if neither. "Today" is computed in it |
 | `locale` | The app's language (`zh-Hans-CN`) | Passed on only if it looks like a language tag, otherwise empty |
-| `platform` | `ios` / `mac` / `android` / `web` | Other values are dropped |
+| `platform` | `ios` / `mac` / `android` / `web` | Pages with platform declarations and routed fallbacks receive the negotiated value. Other pages keep their original render context, with unknown values dropped |
 | `machine` | `machine_section`: machine id (machine name also accepted) | `{id, name, os, online}`; `machine_section` without it returns 404 |
 | `launcher` | `launcher_section`: launcher name (`machine` is the computer it is on) | `{name, base_url, query_id}`, see "Declarative UI" above |
 | `item` | `inbox_item`: the Inbox item's id | `{id, title, summary?, tier?, reason?, done, meta, extra?}`, see "Inbox items" below; `inbox_item` without it returns 404 |

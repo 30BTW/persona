@@ -27,8 +27,12 @@ type UIItem struct {
 	// on the page of a launcher whose gateway is one of Hosts, or of any launcher when there are none: the plugin then
 	// answers unsupported for gateways not its own; it may send requests there with the key, as quota does), nav_page,
 	// overview_card, capsule_card, machine_section, inbox_item.
-	Placement string   `json:"placement"`
-	Hosts     []string `json:"hosts,omitempty"`
+	Placement string `json:"placement"`
+	// Clients narrows the extension's supported clients. Omitted inherits them.
+	Clients clientPlatforms `json:"clients,omitempty"`
+	// FallbackUI names another full page in the same extension.
+	FallbackUI fallbackUIID `json:"fallback_ui,omitzero"`
+	Hosts      []string     `json:"hosts,omitempty"`
 	// Icon is a nav_page's icon, from UIIcons (each app draws its own); the default when empty.
 	Icon string `json:"icon,omitempty"`
 	// IconColor is a nav_page's icon color, one of wire.Colors as a row's icon_color: drawn only while the owner chose
@@ -126,11 +130,8 @@ const (
 	SizeFull    = "full"
 )
 
-var (
-	UIPlatforms = []string{"ios", "mac", "android", "web"}
-	// UIIcons is the fixed icon set (a nav_page's, a row's, an empty state's): the schema's NavIcon.
-	UIIcons = wire.NavIcons
-)
+// UIIcons is the fixed icon set (a nav_page's, a row's, an empty state's): the schema's NavIcon.
+var UIIcons = wire.NavIcons
 
 // UIVersion is the version of the UI this hub knows: 1 the first eight items and two slots; 2 the slots of UISlots,
 // chart and stat_grid, refresh_after and the render context; 3 markdown, table, empty and loading, a row's icon, avatar

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -38,6 +39,9 @@ func (m *Manifest) Validate() error {
 	}
 	if err := checkTags(m.Tags); err != nil {
 		bad("tags: %v", err)
+	}
+	if err := m.Clients.check(wire.Platforms); err != nil {
+		bad("clients: %v", err)
 	}
 	if m.Engines.Persona != "" {
 		if _, err := ParseRange(m.Engines.Persona); err != nil {
@@ -200,6 +204,9 @@ func (m *Manifest) Validate() error {
 		}
 		if name == "ui" {
 			uis := m.UIs()
+			if err := m.checkUIClients(uis); err != nil {
+				bad("contributes.ui: %v", err)
+			}
 			for i, u := range uis {
 				if u.Placement == "launcher_section" && !m.Permissions.LauncherKeys {
 					bad("contributes.ui: %s sits on launchers' pages and reaches their gateways: permissions.launcher_keys", u.ID)

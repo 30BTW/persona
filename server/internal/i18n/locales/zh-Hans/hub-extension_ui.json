@@ -1,4 +1,5 @@
 {
+  "unsupported_client": "此设备无法打开这个扩展界面。",
   "no_ui": "{id} 没有叫 {ui} 的界面",
   "no_placement": "这个 hub 没有 {placement} 这个位置",
   "needs_launcher": "这个界面属于一个启动器：缺 context.launcher",

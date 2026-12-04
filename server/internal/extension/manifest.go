@@ -45,7 +45,9 @@ type Manifest struct {
 	Icon string `json:"icon,omitempty"`
 	// Tags are what the market shows and searches (docs/extensions/extensions.md "Extension market"). Packages and indexes carry the
 	// manifest without them (PackagedManifest): hubs before tags read manifests strictly and would refuse it.
-	Tags             []string                   `json:"tags,omitempty"`
+	Tags []string `json:"tags,omitempty"`
+	// Clients describes where the extension's UI can be drawn. Omitted means all client platforms.
+	Clients          clientPlatforms            `json:"clients,omitempty"`
 	Engines          Engines                    `json:"engines,omitzero"`
 	Runtime          *Runtime                   `json:"runtime,omitempty"`
 	Node             *NodeRuntime               `json:"node,omitempty"`

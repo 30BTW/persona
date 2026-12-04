@@ -1,4 +1,10 @@
 {
+  "client_web": "Web",
+  "client_ios": "iPhone と iPad",
+  "client_mac": "Mac",
+  "client_android": "Android",
+  "client_only": "{platform} のみ",
+  "client_unavailable": "拡張機能のページは対応端末で開いてください。拡張機能の管理はここから行えます。",
   "package_downloads": "パッケージのダウンロード {downloads} 回",
   "package_downloads_label": "パッケージのダウンロード数",
   "package_downloads_definition": "拡張機能パッケージの全バージョンの累計ダウンロード数です。ユーザー数やPersonaでのインストール数ではありません。",

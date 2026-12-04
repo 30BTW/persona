@@ -87,6 +87,7 @@ var KeptRoutes = []string{
 const (
 	HeaderHub            = "X-Persona-Hub"
 	HeaderClient         = "X-Persona-Client"          // sanitized client platform/version ("web/1", "ios-app/3.0+400", …)
+	HeaderUIPlatform     = "X-Persona-UI-Platform"     // the platform in the hub's kept UI list key
 	HeaderDevice         = "X-Persona-Device"          // the device token's id ("" for the master token)
 	HeaderDeviceName     = "X-Persona-Device-Name"     // its name
 	HeaderRole           = wire.HeaderRole             // full | answer | extension | … (the Go SDK has it too)

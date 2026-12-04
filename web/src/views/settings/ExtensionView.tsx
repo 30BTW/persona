@@ -416,7 +416,11 @@ export function LegacyExtensionUI({
   };
   const [failure, setFailure] = useState<{ message: string; checkSetup: boolean; notFound: boolean; attempt: number }>();
   const error = failure?.message;
-  const [unsupported, setUnsupported] = useState(false);
+  const [unsupported, setUnsupported] = useState<string | true>();
+  const showUnsupported = (e: ApiError) => {
+    setUnsupported(e.code === "unsupported_client" ? e.message : true);
+    onUnsupported?.();
+  };
   const [loading, setLoading] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
@@ -525,7 +529,7 @@ export function LegacyExtensionUI({
     setControls((c) => keepFlying(c, flight.current));
     if (!keep) setQuery(v.search?.value ?? "");
     setFailure(undefined);
-    setUnsupported(false); // a view drawn is something here
+    setUnsupported(undefined);
     setDrawnAt(Date.now());
   };
   // Every request that draws the whole view (a draw, a press, a search) takes the next number when it leaves: an answer
@@ -548,7 +552,7 @@ export function LegacyExtensionUI({
         && show(v, drawManager, keep === true, expectedKey, expectedId, expectedVisit, expectedTarget))
       .catch((e) => {
         if (mine !== asked.current || !isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return;
-        if (isUnsupported(e)) (setUnsupported(true), onUnsupported?.());
+        if (isUnsupported(e)) showUnsupported(e);
         else if (onMissing && e instanceof ApiError && e.status === 404 && depth === 1) onMissing();
         else if (onFailed && !drawnRef.current) onFailed(e);
         else {
@@ -584,7 +588,7 @@ export function LegacyExtensionUI({
     setSlow({});
     setShownView(null);
     setFailure(undefined);
-    setUnsupported(false); // "nothing here" was the page before's answer
+    setUnsupported(undefined); // "nothing here" was the page before's answer
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
@@ -760,7 +764,7 @@ export function LegacyExtensionUI({
       if (!isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return false;
       // an older one's "unsupported" does not take away a view drawn since; a press that failed still says so
       if (isUnsupported(e)) {
-        if (mine === asked.current) (setUnsupported(true), onUnsupported?.());
+        if (mine === asked.current) showUnsupported(e);
       } else toast(t("settings-extensionview.action_failed", { error: errorText(e) }), "error");
       return false;
     } finally {
@@ -919,7 +923,9 @@ export function LegacyExtensionUI({
   if (unsupported) {
     if (embedded || compact) return null;
     const nothing = (
-      <p className="rounded-card bg-surface px-4 py-6 text-center text-meta text-ink-3 shadow-card">{t("settings-extensionview.nothing_here")}</p>
+      <p role="status" className="rounded-card bg-surface px-4 py-6 text-center text-meta text-ink-3 shadow-card">
+        {unsupported === true ? t("settings-extensionview.nothing_here") : unsupported}
+      </p>
     );
     // a pushed page that has nothing still goes back to the page below
     return back ? <div className="flex flex-col gap-6">{back}{nothing}</div> : nothing;

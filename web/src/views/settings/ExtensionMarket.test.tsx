@@ -5,6 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../../i18n";
 import type { Catalog, CatalogItem, Market, MarketPreview } from "../../lib/extension-market";
 
 const catalog = vi.hoisted(() => ({
@@ -350,6 +351,33 @@ describe("ExtensionMarket latest_incompatible_version hints (#17698)", () => {
     expect(host.querySelector("[data-incompatible-notice]")).toBeNull();
     expect(host.textContent?.split(reason).length).toBe(2); // shown exactly once via item.problem
     expect(button("安装")).toBeUndefined();
+  });
+});
+
+describe("Extension market client support", () => {
+  const marketItem = (id: string, clients?: CatalogItem["clients"]): CatalogItem => ({
+    market: "official", market_name: "Official extensions", id, name: id, version: "1.0.0", clients,
+  });
+  const only = (platform: string) => t("settings-extensions.client_only", { platform: t(`settings-extensions.client_${platform}`) });
+
+  it("badges declared platforms and leaves undeclared catalog entries unchanged", async () => {
+    catalog.value = { markets: [market("official")], extensions: [marketItem("Web calendar", ["web"]), marketItem("Classic notes")] } satisfies Catalog;
+    act(() => root.render(<MarketCatalog onOpen={() => {}} onMarkets={() => {}} />));
+    await flush();
+    expect(button("Web calendar")?.textContent).toContain(only("web"));
+    expect(button("Classic notes")?.textContent).not.toContain(only("web"));
+    expect(host.textContent).not.toContain(t("settings-extensions.client_unavailable"));
+  });
+
+  it("offers installation from Web for a release whose pages only run on Android", async () => {
+    const item = marketItem("Android calendar", ["android"]);
+    const notice = t("settings-extensions.client_unavailable");
+    catalog.value = { markets: [market("official")], extensions: [item] } satisfies Catalog;
+    act(() => root.render(<MarketItem market="official" id={item.id} onBack={() => {}} onInstalled={() => {}} />));
+    await flush();
+    expect(host.textContent).toContain(only("android"));
+    expect(host.querySelector('[role="note"]')?.textContent).toBe(notice);
+    expect(button(t("settings-extensionmarket.install"))?.disabled).toBe(false);
   });
 });
 

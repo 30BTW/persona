@@ -40,6 +40,11 @@
           "description": "What the market shows and searches (docs \"Extension market\"): at most 16, each 1 to 24 characters. Packages and indexes carry the manifest without them (hubs before tags refuse an unknown field); the index entry carries them instead.",
           "type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 24}
         },
+        "clients": {
+          "description": "Client platforms this extension's UI supports. Omitted means all platforms.",
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"$ref": "view.schema.json#/$defs/Platform"}
+        },
         "engines": {"$ref": "#/$defs/Engines"},
         "runtime": {"$ref": "#/$defs/Runtime"},
         "node": {"$ref": "#/$defs/NodeRuntime"},
@@ -1189,6 +1194,15 @@
         "id": {"$ref": "#/$defs/ID"},
         "title": {"type": "string", "minLength": 1, "maxLength": 40},
         "placement": {"$ref": "view.schema.json#/$defs/Placement"},
+        "clients": {
+          "description": "Client platforms this UI supports. Omitted inherits the extension's clients; an explicit list can only narrow them.",
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"$ref": "view.schema.json#/$defs/Platform"}
+        },
+        "fallback_ui": {
+          "$ref": "#/$defs/ID",
+          "description": "Full pages only. Another declarative full page in this extension to open when this page is unsupported."
+        },
         "hosts": {"type": "array", "items": {"$ref": "#/$defs/Host"}, "description": "launcher_section only."},
         "icon": {"$ref": "view.schema.json#/$defs/NavIcon", "description": "nav_page only."},
         "icon_color": {"$ref": "view.schema.json#/$defs/Color", "description": "nav_page only: the icon's named color in the sidebar, the same colors as a row's icon_color, drawn only while the owner chose Colored sidebar icons (#10822); without it the icon stays the sidebar's neutral ink."},
@@ -1204,7 +1218,10 @@
         {"properties": {"placement": {"const": "widget"}}, "required": ["families"]},
         {"properties": {"placement": {"not": {"const": "widget"}}}, "not": {"anyOf": [{"required": ["families"]}, {"required": ["refresh_minutes"]}]}}
       ],
-      "not": {"required": ["web_bundle"], "properties": {"placement": {"not": {"enum": ["nav_page", "extension_page", "plugin_page"]}}}}
+      "not": {
+        "anyOf": [{"required": ["fallback_ui"]}, {"required": ["web_bundle"]}],
+        "properties": {"placement": {"not": {"enum": ["nav_page", "extension_page", "plugin_page"]}}}
+      }
     },
     "WebBundleTier": {
       "description": "Static pages have no action bridge. Privileged pages may declare named extension actions.",

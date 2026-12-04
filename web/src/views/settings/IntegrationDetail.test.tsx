@@ -1553,6 +1553,20 @@ describe("integration detail parity", () => {
   const unloadWarns = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
   const input = (name: string) => host.querySelector<HTMLInputElement>(`#extension-field-${name}`)!;
 
+  it("shows supported clients and keeps extension management available across devices", async () => {
+    currentExt = { ...currentExt, clients: ["android"] };
+    await act(async () => root.render(<IntegrationDetail target={extension} />));
+    await flush();
+
+    expect(host.textContent).toContain(t("settings-extensions.client_only", {
+      platform: t("settings-extensions.client_android"),
+    }));
+    expect(host.textContent).toContain(t("settings-extensions.client_unavailable"));
+    const toggle = section("management")?.querySelector<HTMLButtonElement>('[role="switch"]');
+    expect(toggle?.disabled).toBe(false);
+    expect(section("management")?.textContent).toContain(t("settings-extensions.uninstall"));
+  });
+
   it.each(["classic", "unified"])("counts fields that need Save in the %s editor", async (editor) => {
     currentExt.form!.fields!.push(
       { name: "computers", type: "array", items: { name: "", type: "string", format: "machine" } },

@@ -1,5 +1,5 @@
 // The sidebar and Overview need extension slot metadata before a page renders.
-import { api } from "./api";
+import { api, CLIENT_PLATFORM } from "./api";
 import { extRoot } from "./extension-api";
 import { stampedHeaders } from "./manager-choice";
 
@@ -51,8 +51,9 @@ export function uiPlaces(placement: string, launcher?: string, machine?: string,
   if (!placement || placement === "overview_card") q.set("pages_overview", "1");
   if (launcher) q.set("launcher", launcher);
   if (machine) q.set("machine", machine);
+  q.set("platform", CLIENT_PLATFORM);
   // A slot refresh must start a new read even while the previous list is in flight.
-  return api<{ ui?: UIPlace[] }>(`${extRoot()}/-/ui${q.size ? `?${q}` : ""}`, {
+  return api<{ ui?: UIPlace[] }>(`${extRoot()}/-/ui?${q}`, {
     headers: stampedHeaders(manager), dedupe: !!placement,
   }).then((r) => (Array.isArray(r.ui) ? r.ui.map(placeOf) : []));
 }

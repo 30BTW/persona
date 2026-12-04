@@ -491,6 +491,42 @@ items:
         - harmony/entry/src/main/ets/platform/NativeCore.ets
         - docs/plans/plan-rust-core.md
 
+  - id: extension-client-platforms
+    title: Extension client platforms and declarative fallback pages
+    priority: P2
+    kind: feature
+    client_changes:
+      - Send the rendering platform when discovering and opening extension pages.
+      - Show declared client platforms with the existing marketplace and management actions.
+    impact: People can install and manage extensions across devices and open compatible pages from the same navigation entry.
+    rollout: Optional manifest fields and additive response metadata. Undeclared extensions keep the same behavior on every client.
+    clients:
+      server:
+        status: shipped
+        note: The manager negotiates discovery and page routing, and projects the selected release's client platforms.
+      web:
+        status: shipped
+        note: The marketplace and installed details show supported clients, and direct links display the hub's unsupported-device notice.
+      ios:
+        status: gap
+        note: Existing iOS request metadata enables server-side filtering and fallback. The native marketplace does not show platform badges yet.
+      android:
+        status: gap
+        note: Existing Android request metadata enables server-side filtering and fallback. The native marketplace does not show platform badges yet.
+      harmony:
+        status: n/a
+        note: The extension platform contract does not declare Harmony as a separate renderer.
+    desktop_note: The desktop shell uses the Web platform. The contract accepts mac for native Mac renderer requests.
+    exit_bar: Native clients display platform support while preserving their existing install and management actions.
+    evidence:
+      issues: [22675]
+      paths:
+        - schema/extension/manifest.schema.json
+        - server/internal/extmgr/extension_ui.go
+        - server/internal/extmgr/extension_market_catalog.go
+        - web/src/views/settings/ExtensionClientSupport.tsx
+        - docs/extensions/extensions.md
+
   - id: extension-compose-handoff
     title: "`persona://compose` extension action handoff into scoped editable drafts"
     priority: P2

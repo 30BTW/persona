@@ -33,7 +33,9 @@ type Manifest struct {
 	// What the market shows and searches (docs "Extension market"): at most 16, each 1 to 24 characters. Packages and
 	// indexes carry the manifest without them (hubs before tags refuse an unknown field); the index entry carries them
 	// instead.
-	Tags             []string     `json:"tags,omitempty"`
+	Tags []string `json:"tags,omitempty"`
+	// Client platforms this extension's UI supports. Omitted means all platforms.
+	Clients          []string     `json:"clients,omitempty"`
 	Engines          *Engines     `json:"engines,omitempty"`
 	Runtime          *Runtime     `json:"runtime,omitempty"`
 	Node             *NodeRuntime `json:"node,omitempty"`
@@ -1227,6 +1229,11 @@ type UIItem struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	Placement string `json:"placement"`
+	// Client platforms this UI supports. Omitted inherits the extension's clients; an explicit list can only narrow
+	// them.
+	Clients []string `json:"clients,omitempty"`
+	// Full pages only. Another declarative full page in this extension to open when this page is unsupported.
+	FallbackUI string `json:"fallback_ui,omitempty"`
 	// launcher_section only.
 	Hosts []string `json:"hosts,omitempty"`
 	// nav_page only.

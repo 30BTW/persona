@@ -51,6 +51,10 @@ data class ExtensionManifest(
      * them instead.
      */
     val tags: List<String>? = null,
+    /**
+     * Client platforms this extension's UI supports. Omitted means all platforms.
+     */
+    val clients: List<String>? = null,
     val engines: ExtensionEngines? = null,
     val runtime: ExtensionRuntime? = null,
     val node: ExtensionNodeRuntime? = null,
@@ -1792,6 +1796,15 @@ data class ExtensionUIItem(
     val id: String = "",
     val title: String = "",
     val placement: String = "",
+    /**
+     * Client platforms this UI supports. Omitted inherits the extension's clients; an explicit list can only narrow
+     * them.
+     */
+    val clients: List<String>? = null,
+    /**
+     * Full pages only. Another declarative full page in this extension to open when this page is unsupported.
+     */
+    @SerialName("fallback_ui") val fallbackUi: String? = null,
     /**
      * launcher_section only.
      */

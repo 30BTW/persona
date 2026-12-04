@@ -9,6 +9,7 @@ import { extRoot, listOf } from "./extension-api";
 import { changed, type HubExtension, type HubExtensionDetail, type ExtensionPermission } from "./extensions";
 import { previewConsent, type DependencyState, type PackMember } from "./extension-model";
 import type { ScopedAssistantClient } from "./scoped-assistant-api";
+import type { Platform } from "./extension-wire";
 import { t } from "../i18n";
 
 /** One market the hub reads (its token, if any, is never sent back). */
@@ -94,6 +95,8 @@ export interface CatalogItem {
   name: string;
   version: string;
   description?: string;
+  /** Client platforms supported by the selected release's UI. Omitted means all. */
+  clients?: Platform[];
   /** Public catalog artwork: absolute HTTPS without URL credentials; absent on older hubs. */
   icon_url?: string;
   /** Cumulative package downloads across all versions, not users or Persona installations. Explicit zero is meaningful. */

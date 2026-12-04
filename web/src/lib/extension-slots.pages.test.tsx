@@ -153,13 +153,13 @@ describe("assistant_pages refreshes the places (#15017)", () => {
   });
 
   it("asks for places with ?pages_overview=1 and routes -pages g_ cards only to overview_card (#13020)", async () => {
-    expect(askedUrls).toEqual(["/api/v1/extensions/-/ui?pages_overview=1"]);
+    expect(askedUrls).toEqual(["/api/v1/extensions/-/ui?pages_overview=1&platform=web"]);
     answer = [today, index, rentCard];
     act(() => emit("assistant_pages"));
     await flush();
     expect(askedUrls).toEqual([
-      "/api/v1/extensions/-/ui?pages_overview=1",
-      "/api/v1/extensions/-/ui?pages_overview=1",
+      "/api/v1/extensions/-/ui?pages_overview=1&platform=web",
+      "/api/v1/extensions/-/ui?pages_overview=1&platform=web",
     ]);
     expect(overview()).toBe("-pages/g_1a2b3c4d5e6f7081:Elm Street rent->pg_1a2b3c4d5e6f7081");
     expect(entries()).toBe("example-today/today:Today,-pages/index:Dashboards");

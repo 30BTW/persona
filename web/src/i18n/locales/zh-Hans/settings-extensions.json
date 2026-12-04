@@ -1,4 +1,10 @@
 {
+  "client_web": "网页端",
+  "client_ios": "iPhone 和 iPad",
+  "client_mac": "Mac",
+  "client_android": "Android",
+  "client_only": "仅支持{platform}",
+  "client_unavailable": "请在支持的设备上打开扩展页面。你仍可在此管理扩展。",
   "package_downloads": "扩展包下载 {downloads} 次",
   "package_downloads_label": "扩展包下载量",
   "package_downloads_definition": "表示该扩展包所有版本的累计下载次数，不代表用户数或 Persona 安装量。",

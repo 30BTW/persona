@@ -1,4 +1,10 @@
 {
+  "client_web": "Web",
+  "client_ios": "iPhone and iPad",
+  "client_mac": "Mac",
+  "client_android": "Android",
+  "client_only": "{platform} only",
+  "client_unavailable": "Open the extension’s pages on a supported device. You can still manage it here.",
   "package_downloads_one": "{downloads} package download",
   "package_downloads_other": "{downloads} package downloads",
   "package_downloads_label": "Package downloads",

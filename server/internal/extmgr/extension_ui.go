@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/quota"
@@ -83,7 +85,7 @@ func (ps *extensions) localizeUI(l i18n.Lang, places []UIPlace) []UIPlace {
 	return places
 }
 
-func (ps *extensions) uiPlaces(placement, base string) []UIPlace {
+func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 	out := []UIPlace{}
 	if ps == nil {
 		return out
@@ -123,6 +125,10 @@ func (ps *extensions) uiPlaces(placement, base string) []UIPlace {
 			case u.Placement == "inbox_item" && !ps.servesConnector(hp, u.Connector):
 				continue
 			}
+			if _, available := p.Manifest.UIFor(items, u, platform); !available {
+				continue
+			}
+			// The saved navigation entry and route keep the primary page's ID.
 			place := UIPlace{Extension: p.Record.ID, ExtensionName: p.Manifest.Name, ID: u.ID, Title: u.Title, Placement: u.Placement,
 				Size: slot.Size, Icon: u.Icon, Opens: u.Opens, Connector: u.Connector, Group: u.Group, IconColor: u.IconColor}
 			if u.Placement == "nav_page" {
@@ -205,6 +211,7 @@ var uiItemBlocks = []string{"lark", "doc", "moment", "mail", "connector"}
 type uiRequest struct {
 	// lang is set only by an explicit HTTP preference; older clients retain their body locale.
 	lang         i18n.Lang
+	platform     string           // negotiated HTTP platform, independent of the legacy RPC context
 	nativeResult *json.RawMessage // HTTP-only fitted source-presence result, not guest input
 	Context      struct {
 		Launcher string `json:"launcher,omitempty"`
@@ -230,6 +237,21 @@ type uiRequest struct {
 	State  string            `json:"state,omitempty"`
 	Action string            `json:"action,omitempty"`
 	Values map[string]string `json:"values,omitempty"`
+}
+
+func requestUIPlatform(r *http.Request, uiContext string) string {
+	return cmp.Or(extwire.UIPlatform(r.URL.Query().Get("platform")), extwire.UIPlatform(uiContext),
+		extwire.UIPlatform(r.Header.Get(extwire.HeaderClient)))
+}
+
+func discoveryUIPlatform(r *http.Request) string {
+	// A query is part of every hub's cache key. Otherwise the hub must say
+	// that it can keep platform-specific answers before we send one.
+	return cmp.Or(extwire.UIPlatform(r.URL.Query().Get("platform")), r.Header.Get(extwire.HeaderUIPlatform))
+}
+
+func (in uiRequest) uiPlatform() string {
+	return cmp.Or(in.platform, extwire.UIPlatform(in.Context.Platform))
 }
 
 // uiFallbackLang keeps legacy requests on the user's language while matching explicit UI locales.
@@ -265,7 +287,7 @@ func (h *Manager) uiParams(item extension.UIItem, slot extension.UISlot, in uiRe
 	if len(c.Locale) <= 35 && localePattern.MatchString(c.Locale) {
 		out.Locale = c.Locale
 	}
-	if slices.Contains(extension.UIPlatforms, c.Platform) {
+	if slices.Contains(wire.Platforms, c.Platform) {
 		out.Platform = c.Platform
 	}
 	if in.Action != "" {
@@ -284,15 +306,15 @@ func (h *Manager) withUI(ctx context.Context, id, uiID string, in uiRequest, cal
 	if p == nil || !p.Record.Enabled || hp == nil || hp.proc == nil {
 		return res, errNoExtension
 	}
-	var item *extension.UIItem
-	for _, u := range p.Manifest.UIs() {
-		if u.ID == uiID {
-			u := u
-			item = &u
-		}
-	}
-	if item == nil {
+	items := p.Manifest.UIs()
+	i := slices.IndexFunc(items, func(u extension.UIItem) bool { return u.ID == uiID })
+	if i < 0 {
 		return res, i18n.Err("hub-extension_ui.no_ui", i18n.Args{"id": id, "ui": uiID})
+	}
+	platform := in.uiPlatform()
+	item, available := p.Manifest.UIFor(items, items[i], platform)
+	if !available {
+		return res, errUnsupportedClient
 	}
 	slot, known := extension.Slot(item.Placement)
 	if !known {
@@ -301,7 +323,10 @@ func (h *Manager) withUI(ctx context.Context, id, uiID string, in uiRequest, cal
 	if item.Placement == "widget" {
 		return res, errUseWidget
 	}
-	params := h.uiParams(*item, slot, in)
+	params := h.uiParams(item, slot, in)
+	if platform != "" && (p.Manifest.Clients != nil || item.Clients != nil || item.ID != uiID) {
+		params.Platform = platform
+	}
 	// Older clients may send their system locale in the body. The request's UI language wins when supplied.
 	if l := in.lang; i18n.Valid(l) && !uiLocaleMatches(l, params.Locale) {
 		params.Locale = string(l)
@@ -357,7 +382,7 @@ func (h *Manager) withUI(ctx context.Context, id, uiID string, in uiRequest, cal
 		}
 		params.Item = it
 	}
-	return call(p, hp, *item, slot, params)
+	return call(p, hp, item, slot, params)
 }
 
 func sanitizeUnsupported(raw []string) []string {
@@ -602,7 +627,8 @@ var (
 	errNotItsItem = i18n.Err("hub-extension_ui.not_its_item")
 	// errNotServed: an inbox item's page whose connector is not the plugin's now (not registered, or another's); the
 	// apps draw the item's own detail.
-	errNotServed = i18n.Err("hub-extension_ui.not_served")
+	errNotServed         = i18n.Err("hub-extension_ui.not_served")
+	errUnsupportedClient = i18n.Err("hub-extension_ui.unsupported_client")
 )
 
 func (h *Manager) extensionUIRoutes(api *http.ServeMux) {
@@ -617,7 +643,7 @@ func (h *Manager) extensionUIRoutes(api *http.ServeMux) {
 				base = gw.base
 			}
 		}
-		places := h.extensions.localizeUI(h.requestLang(r), h.extensions.uiPlaces(placement, base))
+		places := h.extensions.localizeUI(h.requestLang(r), h.extensions.uiPlaces(placement, base, discoveryUIPlatform(r)))
 		pagesOverview := r.URL.Query().Get("pages_overview") == "1"
 		places = append(places, h.pagesPlaces(r, placement, pagesOverview)...) // the assistant's pages, after the extensions' own (pages_hook.go)
 		writeJSON(w, map[string]any{"ui": uiPlacesOut(r, places)})
@@ -636,12 +662,15 @@ func (h *Manager) extensionUIRoutes(api *http.ServeMux) {
 			return
 		}
 		in.lang = i18n.FromRequest(r)
+		in.platform = requestUIPlatform(r, in.Context.Platform)
 		var nativeResult json.RawMessage
 		in.nativeResult = &nativeResult
 		res, err := h.uiCall(r.Context(), r.PathValue("id"), r.PathValue("ui"), in)
 		switch {
 		case errors.Is(err, errNoExtension), errors.Is(err, errNoMachine), errors.Is(err, errNoItem):
 			writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", err)
+		case errors.Is(err, errUnsupportedClient):
+			writeExtensionResponseError(w, r, http.StatusNotFound, "unsupported_client", err)
 		case errors.Is(err, errUnsupportedGateway), errors.Is(err, errNotServed):
 			writeExtensionResponseError(w, r, http.StatusNotFound, "unsupported", err)
 		case errors.Is(err, errNotItsItem):
@@ -770,6 +799,23 @@ func (ps *extensions) tellInvalid(hp *hubExtension, p *extension.Extension) {
 	if ids[""] {
 		ps.h.broadcast(map[string]any{"type": "extension_ui", "extension": id, "invalidate": true})
 		return
+	}
+	// HTTP clients watch the entry they opened, which can be backed by a fallback.
+	items := p.Manifest.UIs()
+	var aliases []string
+	for _, item := range items {
+		if item.FallbackUI.IsZero() || ids[item.ID] {
+			continue
+		}
+		for _, platform := range wire.Platforms {
+			if page, ok := p.Manifest.UIFor(items, item, platform); ok && ids[page.ID] {
+				aliases = append(aliases, item.ID)
+				break
+			}
+		}
+	}
+	for _, alias := range aliases {
+		ids[alias] = true
 	}
 	for _, ui := range slices.Sorted(maps.Keys(ids)) {
 		ps.h.broadcast(map[string]any{"type": "extension_ui", "extension": id, "id": ui, "invalidate": true})

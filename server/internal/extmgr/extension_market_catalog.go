@@ -50,6 +50,7 @@ type CatalogItem struct {
 	Name               string                     `json:"name"`
 	Version            string                     `json:"version"`
 	Description        string                     `json:"description,omitempty"`
+	Clients            []string                   `json:"clients,omitempty"`
 	Publisher          string                     `json:"publisher,omitempty"`
 	Homepage           string                     `json:"homepage,omitempty"`
 	IconURL            string                     `json:"icon_url,omitempty"`
@@ -202,7 +203,7 @@ func (h *Manager) marketStates() []*marketState {
 func (h *Manager) catalogItem(l i18n.Lang, s *marketState, e *extension.MarketEntry, ts extension.Translations) CatalogItem {
 	m := e.Parsed
 	it := CatalogItem{Replaces: e.Replaces, Market: s.rec.ID, MarketName: marketName(l, s.rec), ID: m.ID, Name: ts.Name(l, m.Name), Version: m.Version, Description: ts.Description(l, m.Description),
-		Publisher: m.Publisher, Homepage: m.Homepage, IconURL: catalogIconURL(s.rec.ID, e), Downloads: e.Downloads, DownloadsUpdatedAt: s.index.DownloadsUpdatedAt,
+		Publisher: m.Publisher, Homepage: m.Homepage, Clients: m.Clients, IconURL: catalogIconURL(s.rec.ID, e), Downloads: e.Downloads, DownloadsUpdatedAt: s.index.DownloadsUpdatedAt,
 		Tags: append([]string{}, e.Tags...), Contributes: m.Contributions(), Permissions: extension.ExplainIn(l, m)}
 	verified := marketVerified(s.rec)
 	if verified {

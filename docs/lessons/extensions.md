@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- Extension UI discovery and the hub's kept answers must use the same normalized platform (#22675). The desktop
+  shell uses Web even when its render body says `desktop`. Keep that old render context for undeclared pages.
+  Separate the platform-specific lists from the unfiltered list and use the same fallback resolution on a direct open.
+
 - Installed extension ids can collide with connector or channel ids under one assistant (#17762). Use the live
   host registration when it exists and an unambiguous contribution of the matching resource type next. Check both
   before using an older producer's equal id, so a built-in connector or a second claimant keeps its own settings.

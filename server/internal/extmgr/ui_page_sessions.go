@@ -128,6 +128,8 @@ func pageFailureCode(err error) string {
 			return "quota"
 		case "extension-stream.negotiation":
 			return "negotiation"
+		case "hub-extension_ui.unsupported_client":
+			return "unsupported_client"
 		}
 	}
 	return "rejected"
@@ -297,8 +299,8 @@ func (h *Manager) uiStream(ctx context.Context, call extwire.UIStreamCall) (json
 		}()
 		// Reauthorize context/contribution/grants before asking for confirmation and
 		// again after it. No session lock is held over host RPC or the source reader.
-		_, err = h.withUI(ctx, s.extension, s.contribution, uiRequestFromParams(s.params), func(_ *extension.Extension, hp *hubExtension, _ extension.UIItem, _ extension.UISlot, _ extension.UIParams) (extension.ActionResult, error) {
-			if hp.proc != s.process || s.process.Generation() != s.run {
+		_, err = h.withUI(ctx, s.extension, s.contribution, uiRequestFromParams(s.params), func(_ *extension.Extension, hp *hubExtension, item extension.UIItem, _ extension.UISlot, _ extension.UIParams) (extension.ActionResult, error) {
+			if item.ID != s.contribution || hp.proc != s.process || s.process.Generation() != s.run {
 				return extension.ActionResult{}, pageError("expired")
 			}
 			if action.Confirm != "" {

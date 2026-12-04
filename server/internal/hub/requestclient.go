@@ -1,8 +1,11 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/extwire"
 )
 
 type requestClient struct {
@@ -16,6 +19,10 @@ type requestClientKey struct{}
 func requestClientOf(ctx context.Context) requestClient {
 	client, _ := ctx.Value(requestClientKey{}).(requestClient)
 	return client
+}
+
+func (c requestClient) uiPlatform(query string) string {
+	return cmp.Or(extwire.UIPlatform(query), extwire.UIPlatform(c.Platform))
 }
 
 // parseRequestClient accepts a bounded platform/version token, so headers cannot inject log lines.

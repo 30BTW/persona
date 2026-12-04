@@ -26,6 +26,7 @@ import { agreeTo, cancelOperation, forget, getOperation, isActive, opGone, opera
 import { askSignIn } from "../../lib/extension-auth";
 import { useStore } from "../../lib/store";
 import { OperationSteps, useOperation } from "./ExtensionOperation";
+import { ExtensionClientSupport } from "./ExtensionClientSupport";
 
 // A paragraph of body text in the market's pages and dialogs, as each writes it.
 const BODY = "text-[12.5px] leading-relaxed text-ink-2";
@@ -262,6 +263,7 @@ export function MarketCatalog({
                 <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
                   <span className="mr-1 truncate text-[11px] text-ink-3">{it.market_name}</span>
                   <ExtensionDownloads downloads={it.downloads} />
+                  <ExtensionClientSupport clients={it.clients} compact />
                   {(it.tags ?? []).map((tag) => (
                     <Pill key={tag}>{tag}</Pill>
                   ))}
@@ -415,9 +417,10 @@ export function MarketItem({
           {loading && !it && <Spinner />}
           {st && <Pill tone={STATE_TONE[st.tone]}>{st.label}</Pill>}
         </div>
-        {(it?.description || it?.tags?.length || it?.problem || incompatible || error || managerName) && (
+        {(it?.description || it?.tags?.length || it?.clients?.length || it?.problem || incompatible || error || managerName) && (
           <div className="flex flex-col gap-2 border-t border-line px-4 py-3">
             {it?.description && <p className={BODY}>{it.description}</p>}
+            <ExtensionClientSupport clients={it?.clients} />
             {!!it?.tags?.length && (
               <div className="flex flex-wrap gap-1">
                 {it.tags.map((tag) => (
