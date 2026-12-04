@@ -238,7 +238,7 @@ rl.on('line', (line) => {
 			t.Fatalf("managed launch: %v: %s", err, out)
 		}
 	} else {
-		models, err := n.listAgentModels(ctx, "store", "claude")
+		models, _, err := n.listAgentModels(ctx, "store", "claude")
 		if err != nil || len(models) != 1 || models[0].ID != "npm-model" {
 			t.Fatalf("managed models = %+v, %v", models, err)
 		}

@@ -578,8 +578,8 @@ func (n *Node) plainPluginWorktreeSettings(ours, cwd string) (string, error) {
 	return n.writeClaudeStartSettings("claude-plugin-worktree-settings.json", settings, cwd, configDir)
 }
 
-// launcherOwnSettings is the --settings the launcher's alias gives claude, "" for none (plain claude, a managed
-// launcher, a function, an alias without one). The list is read first when it has not been since the node started.
+// launcherOwnSettings is the --settings found in a Claude alias or PATH wrapper, "" when discovery found none.
+// The list is read first when it has not been since the node started.
 func (n *Node) launcherOwnSettings(ctx context.Context, launcher string) string {
 	if nativeHerdrCoreHost(n.startKind(ctx)) {
 		return "" // PowerShell profile functions are not POSIX launcher aliases
@@ -741,7 +741,7 @@ func writeSettings(dir, name string, out []byte) (string, error) {
 	return path, os.Rename(tmp.Name(), path)
 }
 
-// readLauncherSettings reads what an alias passes as --settings: a file (~ and $HOME are the home, a relative path
+// readLauncherSettings reads what a launcher passes as --settings: a file (~ and $HOME are the home, a relative path
 // is from cwd) or, as Claude Code also takes it, the JSON itself.
 func readLauncherSettings(arg, cwd, home string) (map[string]any, error) {
 	s := strings.TrimSpace(arg)

@@ -101,6 +101,8 @@ type Probe struct {
 	Shell map[string]string
 	// Unset are the variables of Shell the agent did not get (`env -u NAME`, `unset NAME` in the launcher), sorted.
 	Unset []string
+	// envUnknown is set by the static wrapper probe when it cannot reconstruct the effective environment.
+	envUnknown bool
 }
 
 func parseProbe(out string) (Probe, bool) {

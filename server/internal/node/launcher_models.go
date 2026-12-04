@@ -85,7 +85,7 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 	if h != nil && !n.usesAgyPane(ctx, name, agentType) {
 		res, _ := launcherModelsOf(h, runtimeName)
 		res, err := n.liveRuntimeModels(ctx, h, runtimeName, name, refresh, res)
-		if err != nil {
+		if err != nil || res.Agent == "claude" {
 			return res, err
 		}
 		return n.withLocalModelsOverlay(ctx, name, res), nil
@@ -124,12 +124,13 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), launcherModelsTimeout)
 		defer cancel()
 		var models, gateway []proto.AgentModel
+		var localDefault *proto.LocalCLIDefault
 		var listErr error
 		var wg sync.WaitGroup
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			models, listErr = n.listAgentModels(ctx, name, agent)
+			models, localDefault, listErr = n.listAgentModels(ctx, name, agent)
 		}()
 		// A managed provider's gateway models, read here: the CLI's own answer has them only when its one cache file
 		// was this gateway's (launcher_gateway_models.go).
@@ -158,6 +159,7 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 			models = configuredCodexModelDefault(codexModel, codexEffort, models)
 		}
 		res.Models = withGatewayModels(models, gateway)
+		res.LocalDefault = localDefault
 		launcherModelsCache.Lock()
 		if len(launcherModelsCache.got) > 64 {
 			launcherModelsCache.at, launcherModelsCache.got = map[string]time.Time{}, map[string]proto.LauncherModels{}
@@ -208,7 +210,9 @@ func (n *Node) withLocalModelsOverlay(ctx context.Context, name string, res prot
 		if !managed && codexHome != "" {
 			res.LocalDefault = codexLocalDefault(codexHome, res.Models)
 		}
-	} else {
+		return res
+	}
+	if res.Agent != "claude" || res.LocalDefault == nil {
 		res.LocalDefault = n.localCLIDefault(res.Agent, name, res.Models)
 	}
 	return res
@@ -357,50 +361,51 @@ func (n *Node) agentModelsCommand(ctx context.Context, name, agent, dir string, 
 	return cmd, nil
 }
 
-// listAgentModels runs the launcher's agent just long enough to ask for its list, in an empty directory.
-func (n *Node) listAgentModels(ctx context.Context, name, agent string) ([]proto.AgentModel, error) {
+// listAgentModels asks the launcher's agent for its catalog in an empty directory and returns any proven profile default.
+func (n *Node) listAgentModels(ctx context.Context, name, agent string) ([]proto.AgentModel, *proto.LocalCLIDefault, error) {
 	dir, err := os.MkdirTemp("", "persona-models-")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer os.RemoveAll(dir)
 	cmd, err := n.agentModelsCommand(ctx, name, agent, dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	killGroupOnCancel(cmd)
 	if agent == agyAgent {
-		return discoverAgyModels(ctx, cmd, name)
+		models, err := discoverAgyModels(ctx, cmd, name)
+		return models, nil, err
 	}
 	if agent == traexAgent {
 		models, err := readTraexModelCommand(cmd)
 		if (err == nil && len(models) > 0) || ctx.Err() != nil {
-			return models, err
+			return models, nil, err
 		}
 		// Older versions may only have the public catalog, which omits per-model effort metadata.
 		fallback, fallbackErr := n.agentModelsCommand(ctx, name, agent, dir, "models", "--json")
 		if fallbackErr != nil {
-			return nil, errors.Join(err, fallbackErr)
+			return nil, nil, errors.Join(err, fallbackErr)
 		}
 		killGroupOnCancel(fallback)
 		models, fallbackErr = readTraexModelCommand(fallback)
 		if fallbackErr != nil {
-			return nil, errors.Join(err, fallbackErr)
+			return nil, nil, errors.Join(err, fallbackErr)
 		}
-		return models, nil
+		return models, nil, nil
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var stderr tailBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s: %w", name, err)
+		return nil, nil, fmt.Errorf("start %s: %w", name, err)
 	}
 	defer func() {
 		_ = cmd.Cancel() // the whole group: it would sit waiting for a message
@@ -424,16 +429,17 @@ func (n *Node) listAgentModels(ctx context.Context, name, agent string) ([]proto
 	case r := <-done:
 		if r.err != nil {
 			if tail := strings.TrimSpace(redactSecrets(lastLines(stderr.String(), 4))); tail != "" {
-				return nil, fmt.Errorf("%s 没有给出模型列表：%w（%s）", name, r.err, clipText(tail, 300))
+				return nil, nil, fmt.Errorf("%s 没有给出模型列表：%w（%s）", name, r.err, clipText(tail, 300))
 			}
-			return nil, fmt.Errorf("%s 没有给出模型列表：%w", name, r.err)
+			return nil, nil, fmt.Errorf("%s 没有给出模型列表：%w", name, r.err)
 		}
 		if agent == "claude" {
-			r.models = n.launcherSettingsModelDefault(ctx, name, dir, r.models)
+			models, local := n.launcherSettingsModelDefault(ctx, name, dir, r.models)
+			return models, local, nil
 		}
-		return r.models, nil
+		return r.models, nil, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("%s 在 %d 秒内没有给出模型列表", name, int(launcherModelsTimeout.Seconds()))
+		return nil, nil, fmt.Errorf("%s 在 %d 秒内没有给出模型列表", name, int(launcherModelsTimeout.Seconds()))
 	}
 }
 

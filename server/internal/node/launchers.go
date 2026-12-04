@@ -50,7 +50,7 @@ var launcherCache struct {
 	codex map[string][]string
 	// codexAliases distinguishes configured aliases from the plain PATH/bundled launchers, even when their argv matches.
 	codexAliases map[string]bool
-	// settings: the --settings a claude alias brings itself, as its words give it (launcher_settings.go).
+	// settings: the --settings a Claude alias or wrapper script supplies (launcher_settings.go).
 	settings map[string]string
 	// scripts: where each wrapper script on PATH is (pathlaunchers.go).
 	scripts map[string]string
@@ -338,7 +338,7 @@ func launcherRCStamp() string {
 // they are on the PATH, then pi, the Cursor CLI, the Antigravity CLI and its aliases (workagent.go).
 // settings holds the Claude aliases' and scripts' own --settings by name (launcher_settings.go).
 // The shell runs an alias even when the helper lists that name too.
-// scripts: where each PATH launcher is. A helper row can learn its config directory from an unshadowed PATH file.
+// scripts: where each standalone PATH launcher is. The probe resolves helper names through the shell.
 func mergeLaunchers(out string) (list []proto.Launcher, codex map[string][]string, settings, scripts map[string]string) {
 	body, _ := launcherOutput(out)
 	helper, rest, _ := strings.Cut(body, "\x1d")
@@ -385,10 +385,9 @@ func mergeLaunchers(out string) (list []proto.Launcher, codex map[string][]strin
 	pathList, pathSettings, scripts := pathLaunchers(pathVar, taken)
 	for _, l := range pathList {
 		if i, listed := helperRows[l.Name]; listed {
-			// A name printed by the helper can still resolve to the file on PATH.
+			// Keep the helper's public identity for saved opt-ins. The PATH file can still supply its settings.
 			list[i].ConfigDir = l.ConfigDir
 			list[i].QuotaScope = l.QuotaScope
-			delete(pathSettings, l.Name)
 			delete(scripts, l.Name)
 			continue
 		}
