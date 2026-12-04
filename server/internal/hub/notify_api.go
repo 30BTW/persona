@@ -8,13 +8,13 @@ import (
 	"errors"
 	"maps"
 	"net/http"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // POST /api/v1/notify lets an extension with the notify scope (or any full credential) alert the user's devices, at the level it
@@ -59,7 +59,7 @@ type notifyRequest struct {
 
 // notifyCategoryIDPattern is the notification category id rule, the same slug as the manifest's
 // NotificationCategoryID and the generated extwire.ExtensionAlertCategoryID (^[a-z0-9][a-z0-9_-]{0,31}$).
-var notifyCategoryIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+var notifyCategoryIDPattern = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 const (
 	notifyTitleMost = 120
