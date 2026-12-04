@@ -70,6 +70,9 @@ type procEnv struct {
 	// is then each --mcp-config value it was started with, NUL-separated ("" for none).
 	Cmd       bool
 	MCPConfig string
+	// Settings is the last file-path --settings argument on the command line, resolved against the process's cwd when
+	// relative and canonicalized ("" for none or inline JSON). Used by inferLauncher to attribute PATH wrappers.
+	Settings string
 }
 
 func newClaudeDirs() *claudeDirs {
@@ -771,13 +774,17 @@ func (n *Node) refreshClaudeDirsOnce(force bool, afterGeneration *uint64) (scann
 	runs := map[string]claudeRun{}
 	twice := map[string]bool{}
 	for pid, e := range envs {
-		launcher := e.BaseURL != "" || e.Model != "" || e.ConfigDir != "" || e.FastUnavailable || e.Vertex
+		launcher := e.BaseURL != "" || e.Model != "" || e.ConfigDir != "" || e.Settings != "" || e.FastUnavailable || e.Vertex
 		if !launcher && !e.Cmd {
 			continue
 		}
-		id := readClaudeSessionID(n.claudeSessionFile(pid))
+		sf := n.claudeSessionFile(pid)
+		id := readClaudeSessionID(sf)
 		if id == "" {
 			continue
+		}
+		if e.Settings != "" {
+			e.Settings = resolveSessionSettingsPath(e.Settings, n.claudeSessionCwd(sf), n.home)
 		}
 		if launcher {
 			bySession[id] = e
@@ -931,6 +938,9 @@ func scanClaudeProcessesCheckedMode(fresh bool) (map[int]procEnv, bool) {
 			}
 			pe := parseProcEnv(env)
 			pe.Cmd, pe.MCPConfig = true, claudeMCPConfigs(argv)
+			if s := claudeSettingsFlag(argv); s != "" {
+				pe.Settings = resolveProcSettingsPath(s, procCwd(pid))
+			}
 			out[pid] = pe
 		}
 		return out, complete
@@ -981,6 +991,9 @@ func parsePSEnvChecked(s string) (map[int]procEnv, bool) {
 		}
 		pe := parseProcEnv(line)
 		pe.Cmd, pe.MCPConfig = true, psMCPConfigs(line)
+		if s := psSettingsFlag(line); s != "" {
+			pe.Settings = resolveProcSettingsPath(s, procCwd(pid))
+		}
 		out[pid] = pe
 	}
 	return out, complete
@@ -998,6 +1011,117 @@ func isClaudeCmd(argv []string) bool {
 		return len(argv) > 1 && strings.Contains(argv[1], "claude")
 	}
 	return false
+}
+
+// claudeSettingsFlag returns the last file-path --settings argument on a claude command line before "--".
+// Inline JSON objects (starting with "{") are ignored so secret values are never stored or matched.
+func claudeSettingsFlag(argv []string) string {
+	var out string
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		if a == "--" {
+			break
+		}
+		switch {
+		case a == "--settings" && i+1 < len(argv):
+			i++
+			out = argv[i]
+		case strings.HasPrefix(a, "--settings="):
+			out = strings.TrimPrefix(a, "--settings=")
+		}
+	}
+	out = strings.TrimSpace(out)
+	if out == "" || strings.HasPrefix(out, "{") {
+		return ""
+	}
+	return out
+}
+
+var psEnvAssignRe = regexp.MustCompile(`\s[A-Za-z_][A-Za-z0-9_]*=`)
+
+// psSettingsFlag extracts the last file-path --settings value from a `ps -E -o pid=,command=` line.
+func psSettingsFlag(line string) string {
+	if before, _, ok := strings.Cut(line, " -- "); ok {
+		line = before
+	}
+	var out string
+	for rest := line; ; {
+		iSp := strings.Index(rest, " --settings ")
+		iEq := strings.Index(rest, " --settings=")
+		var idx, step int
+		switch {
+		case iSp >= 0 && (iEq < 0 || iSp < iEq):
+			idx, step = iSp, len(" --settings ")
+		case iEq >= 0:
+			idx, step = iEq, len(" --settings=")
+		default:
+			out = strings.TrimSpace(out)
+			if out == "" || strings.HasPrefix(out, "{") {
+				return ""
+			}
+			return out
+		}
+		rest = rest[idx+step:]
+		end := len(rest)
+		if j := strings.Index(rest, " -"); j >= 0 && j < end {
+			end = j
+		}
+		if loc := psEnvAssignRe.FindStringIndex(rest); loc != nil && loc[0] < end {
+			end = loc[0]
+		}
+		if v := strings.TrimSpace(rest[:end]); v != "" {
+			out = v
+		}
+		rest = rest[end:]
+	}
+}
+
+// procCwd returns the live process's working directory on Linux via /proc/<pid>/cwd, or "" when unavailable.
+func procCwd(pid int) string {
+	if runtime.GOOS != "linux" || pid <= 0 {
+		return ""
+	}
+	cwd, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
+	if err != nil {
+		return ""
+	}
+	return cwd
+}
+
+func (n *Node) claudeSessionCwd(path string) string {
+	if path == "" {
+		return ""
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	p, ok := n.cfiles.parse(path, st)
+	if !ok {
+		return ""
+	}
+	return p.Cwd
+}
+
+// resolveProcSettingsPath resolves a relative --settings path against cwd (if known) and cleans it.
+// Symlink resolution and ~/$HOME expansion are applied in canonicalSettingsPath when matching.
+func resolveProcSettingsPath(path, cwd string) string {
+	path = strings.TrimSpace(path)
+	if path == "" || strings.HasPrefix(path, "{") {
+		return ""
+	}
+	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "~") && !strings.HasPrefix(path, "$HOME") && !strings.HasPrefix(path, "${HOME}") && cwd != "" {
+		path = filepath.Join(cwd, path)
+	}
+	return filepath.Clean(path)
+}
+
+func resolveSessionSettingsPath(path, cwd, home string) string {
+	resolved := resolveProcSettingsPath(path, cwd)
+	if resolved == "" {
+		return ""
+	}
+	return canonicalSettingsPath(resolved, home)
 }
 
 // listClaudeDirs: every config directory the node knows of (default, found in running claudes, from the hub),

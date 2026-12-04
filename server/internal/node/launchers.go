@@ -472,6 +472,11 @@ func codexAliasNames(out string) map[string]bool {
 // cachedLaunchers never waits for the login shell: it returns the last list (possibly stale, nil before the first
 // one) and starts a refresh in the background when the list is missing or old.
 func (n *Node) cachedLaunchers() []proto.Launcher {
+	list, _ := n.cachedLaunchersWithSettings()
+	return list
+}
+
+func (n *Node) cachedLaunchersWithSettings() ([]proto.Launcher, map[string]string) {
 	launcherCache.Lock()
 	defer launcherCache.Unlock()
 	if (launcherCache.list == nil || !launcherListFreshLocked(time.Now())) && !launcherCache.fetching {
@@ -483,18 +488,23 @@ func (n *Node) cachedLaunchers() []proto.Launcher {
 			launcherCache.Unlock()
 		}()
 	}
-	return launcherCache.list
+	return launcherCache.list, maps.Clone(launcherCache.settings)
 }
 
-// inferLauncher names the launcher of a claude Persona did not start (typed in a terminal), from the
-// endpoint and model the scan saw in its environment. The config directory breaks ties only after neither
-// launcher list yields a match by endpoint and model. It returns "" when the launcher is unknown.
+// inferLauncher names the launcher of a claude Persona did not start (typed in a terminal), from its canonical
+// --settings file path (when uniquely matched to a discovered wrapper launcher) or from the endpoint, model, and
+// config directory the scan saw in its environment. It returns "" when the launcher is unknown or ambiguous.
 func (n *Node) inferLauncher(id string) string {
 	env, ok := n.sessionEnv(id)
 	if !ok {
 		return ""
 	}
-	cached := n.cachedLaunchers()
+	cached, cachedSettings := n.cachedLaunchersWithSettings()
+	if env.Settings != "" {
+		if name := matchLauncherBySettings(cached, cachedSettings, env.Settings, n.home); name != "" {
+			return name
+		}
+	}
 	if name := matchLauncher(cached, env.BaseURL, env.Model); name != "" {
 		return name
 	}
@@ -589,6 +599,55 @@ func normalizeConfigDir(dir, home string) string {
 		return real
 	}
 	return dir
+}
+
+// canonicalSettingsPath canonicalizes a Claude --settings file path for comparison: trims whitespace, ignores inline
+// JSON objects, expands leading ~ / $HOME, cleans the path, and resolves symlinks on a best-effort basis without
+// reading file contents.
+func canonicalSettingsPath(p, home string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || strings.HasPrefix(p, "{") {
+		return ""
+	}
+	if home == "" {
+		home = userHome()
+	}
+	p = shellPath(p, home)
+	if p == "" {
+		return ""
+	}
+	p = filepath.Clean(p)
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return p
+}
+
+// matchLauncherBySettings picks the unique discovered Claude launcher whose configured --settings path canonicalizes
+// to the same path as procSettings. Returns "" when zero or multiple launchers match.
+func matchLauncherBySettings(list []proto.Launcher, settings map[string]string, procSettings, home string) string {
+	want := canonicalSettingsPath(procSettings, home)
+	if want == "" || len(settings) == 0 {
+		return ""
+	}
+	var matched string
+	for _, l := range list {
+		if l.Agent != "" && l.Agent != "claude" {
+			continue
+		}
+		raw := settings[l.Name]
+		if raw == "" {
+			continue
+		}
+		if canonicalSettingsPath(raw, home) != want {
+			continue
+		}
+		if matched != "" && matched != l.Name {
+			return "" // ambiguous: multiple launchers share the same --settings profile
+		}
+		matched = l.Name
+	}
+	return matched
 }
 
 // matchLauncher picks the launcher that exports this base URL and model (and optional CLAUDE_CONFIG_DIR).
