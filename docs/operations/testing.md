@@ -392,6 +392,18 @@ repair worker may not edit baselines (`docs/operations/main-verification.md`), s
   `scripts/test/apple_state_initial_values_baseline.json`, `scripts/test/apple_isolation_baseline.json`) still fail when a count falls
   below its baseline; they change in a separate PR verified on a Mac.
 
+## Test files by feature
+
+A Go test goes into the test file of the feature it covers, not a file named for the review round that asked for it
+(#22918). One file per round (`*_review8_test.go`, `*_adversarial_r4_test.go`, `*_r6_fix_test.go`,
+`*_final_audit_test.go`, `*_hardening_test.go`, `*_regression_test.go`, `*_gaps_test.go`) left the same scenario tested
+in several places: in December 2026, 73 such files with 394 tests were folded back into their features' files, each
+overlap told from real coverage by a mutation check. `scripts/ci/changed_ratchets.py` (run by `scripts/hooks/merge-pr.sh`)
+refuses a `_test.go` file that a change adds, or renames to, under such a name: a segment `reviewN`, `roundN`, `rN_fix`,
+`adversarial` (with `_rN`), `final_audit` / `final_review` / `final_round`, `hardening`, `regression`, `gaps` or `fix`.
+The files the tree already has stay until someone folds them in. A feature's own name (`project_review`,
+`supervise_review_cards`) is no round.
+
 ## Slow server tests
 
 A server test that spends seconds of real time (it waits out a production timeout, plays audio at its real pace,

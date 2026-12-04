@@ -14,6 +14,8 @@ conflicting ways is left to the merge itself, which refuses it. Holding a change
 the checkers do with --base, is not done here: a change that raises a count back into the room a fall left under the
 baseline merges.
 
+A Go test file the change adds under a review-round name (`*_review8_test.go`, `*_r6_fix_test.go`) is refused (#22918).
+
 Every other count baseline the change edits is held to never rising (#22564): any file with "baseline" in its name
 (.json or .txt), the prompt sizes and Android lint's baseline, read as counts by baseline_counts below. No entry may
 rise and no new entry, line or list item may appear; a renamed source file keeps its entry, and new entries keyed by a
@@ -311,6 +313,38 @@ def global_failures(change):
             + wire_types_ratchet.exceptions_grow(candidate[0], candidate[1], previous[0], previous[1], change.base[:12])), []
 
 
+# Go test files named for the review round that added them, not for what they test (#22918): a file per round, next to
+# the feature's own, left the same scenario tested in several places (73 such files were folded back in 12-2026). A new
+# one is refused; the files the tree has stay. A segment of the name before _test.go: reviewN, roundN, rN_fix,
+# adversarial (with _rN), final_audit / final_review / final_round, hardening, regression, gaps, fix. A feature's own
+# name (project_review, supervise_review_cards) is none of them.
+ROUND_NAME = re.compile(r"(?:^|_)(review\d+|round\d+|r\d+_fix|adversarial(?:_r\d+)?|final_(?:audit|review|round)|hardening"
+                        r"|regression|gaps|fix)(?=_|$)")
+
+
+def round_name(path):
+    """The review-round part of a Go test file's name, None for any other path."""
+    name = path.rsplit("/", 1)[-1]
+    if not name.endswith("_test.go"):
+        return None
+    found = ROUND_NAME.search(name[:-len("_test.go")])
+    return found.group(1) if found else None
+
+
+def round_files(change):
+    """Failure lines for the Go test files the change adds (or renames to) under a review-round name: absent where the
+    branch started and on the base, present at the head."""
+    named = [path for path in change.touched if round_name(path)]
+    if not named:
+        return [], []
+    head = change.repo.blobs(change.head, named)
+    before = change.repo.blobs(change.ancestor, named)
+    base = change.repo.blobs(change.base, named)
+    return ["{0}: a new test file named for a review round ({1}): put its tests in the test file of the feature they "
+            "cover (docs/operations/testing.md, \"Test files by feature\")".format(path, round_name(path))
+            for path in named if path in head and path not in before and path not in base], []
+
+
 # Baselines with their own never-raise check above (wire types, fixed sleeps, everyday copy), and files named like a
 # baseline that hold no counts (source files, Android's baseline profile, test fixtures).
 OWN_CHECK = {wire_types_ratchet.BASELINE_REL, sleep_ratchet.BASELINE_REL, everyday_copy_ratchet.BASELINE_REL}
@@ -495,7 +529,7 @@ def check(root, base, head):
     """(failure lines, notes, number of files checked) for merging head onto base."""
     change = Change(Repository(root), base, head)
     failures, notes, checked = [], [], set()
-    for gate in (global_failures, baseline_raises):
+    for gate in (global_failures, baseline_raises, round_files):
         found, skipped = gate(change)
         failures.extend(found)
         notes.extend(skipped)

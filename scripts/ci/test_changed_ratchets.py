@@ -269,6 +269,55 @@ class CheckTests(RepositoryCase):
         self.assertEqual(self.check(), ([], []))
 
 
+ROUND = "server/internal/demo/demo_review3_test.go"
+
+
+class RoundFileTests(RepositoryCase):
+    """New Go test files named for a review round are refused; the ones the tree has stay (#22918)."""
+
+    def check(self):
+        failures, notes, _ = changed_ratchets.check(self.repo, "main", "change")
+        return failures, notes
+
+    def refused(self, path, part):
+        return ("{0}: a new test file named for a review round ({1}): put its tests in the test file of the feature they "
+                "cover (docs/operations/testing.md, \"Test files by feature\")".format(path, part))
+
+    def test_a_new_round_file_is_refused(self):
+        self.write(ROUND, go(0))
+        self.commit("a review round's tests in a file of their own")
+        self.assertEqual(self.check(), ([self.refused(ROUND, "review3")], []))
+
+    def test_each_round_name_is_refused_and_a_features_name_is_not(self):
+        rounds = {"demo_adversarial_r4_test.go": "adversarial_r4", "demo_r6_fix_test.go": "r6_fix",
+                  "demo_final_audit_test.go": "final_audit", "demo_hardening_test.go": "hardening",
+                  "demo_review9_policy_test.go": "review9", "demo_regression_test.go": "regression"}
+        features = ["project_review_test.go", "supervise_review_cards_test.go", "r2_upload_test.go",
+                    "final_reply_test.go", "prefix_test.go"]
+        for name in [*rounds, *features]:
+            self.write("server/internal/demo/" + name, go(0))
+        self.commit("rounds and features")
+        failures, notes = self.check()
+        self.assertEqual(sorted(failures), sorted(self.refused("server/internal/demo/" + name, part)
+                                                  for name, part in rounds.items()))
+        self.assertEqual(notes, [])
+
+    def test_a_round_file_the_tree_has_may_change(self):
+        self.git("checkout", "-q", "main")
+        self.write(ROUND, go(0))
+        self.commit("an old round file")
+        self.git("checkout", "-q", "-B", "change", "main")
+        self.write(ROUND, go(0, note=True))
+        self.commit("edited")
+        self.assertEqual(self.check(), ([], []))
+
+    def test_a_file_renamed_to_a_round_name_is_refused(self):
+        self.git("mv", GO, "server/internal/demo/demo_r2_fix_test.go")
+        self.write(sleep_ratchet.BASELINE_REL, sleep_ratchet.render({"server/internal/demo/demo_r2_fix_test.go": 1}))
+        self.commit("renamed")
+        self.assertEqual(self.check(), ([self.refused("server/internal/demo/demo_r2_fix_test.go", "r2_fix")], []))
+
+
 TOKENS = "apple/PersonaTests/TokenBaseline.json"
 SHOTS = "scripts/test/committed_screenshots_baseline.txt"
 PROMPTS = changed_ratchets.PROMPT_SIZES
