@@ -38,7 +38,7 @@ import { nextLaunchExpiry, registerLaunchRowObserver, settledLaunches } from "./
 import type { AgentLaunch } from "./new-agent";
 import { isClosedForHistory, isSpacesSupported, makeSessionLookup, type SessionLookup, type Todo } from "./todos";
 import { releaseAttachments } from "./attachments";
-import { dropElicitationDraft } from "./elicitation";
+import { dropElicitationDraft } from "./elicitation-drafts";
 import type { OutboxEntry } from "./outbox";
 import { NO_LINK, RESTARTING_MS, type ConnLink } from "./connection";
 import { unreachable } from "./shell";

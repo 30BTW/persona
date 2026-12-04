@@ -17,7 +17,7 @@ import { connect, refresh, reset, upsertSession } from "../lib/store";
 import type { Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
 import { checkedGrouping } from "./sidebar-grouping.testkit";
-import { preloadAgentFilterMenu } from "./agents/AgentChatListControls";
+import { preloadAgentFilterMenu } from "./agents/AgentFilterEntry";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 beforeAll(async () => { await preloadAgentFilterMenu(); });

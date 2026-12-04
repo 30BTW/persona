@@ -26,7 +26,7 @@ import { closePalette, getPalette } from "../../lib/palette";
 import { getState, reset, savePins, upsertSession } from "../../lib/store";
 import type { Machine, Session } from "../../lib/types";
 import { AgentsList, Sidebar } from "../Sidebar";
-import { preloadAgentFilterMenu } from "./AgentChatListControls";
+import { chatListParts, preloadAgentFilterMenu } from "./AgentFilterEntry";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -68,7 +68,8 @@ const sessions: Session[] = [
 let host: HTMLDivElement;
 let root: Root;
 
-beforeAll(async () => { await preloadAgentFilterMenu(); });
+// the menu, and the chat-list rows, chips and filter rules it opens, as loaded chunks (both load on intent in the app)
+beforeAll(async () => { await Promise.all([preloadAgentFilterMenu(), chatListParts.load()]); });
 
 beforeEach(() => {
   localStorage.clear();

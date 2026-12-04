@@ -1,4 +1,5 @@
-// The Agents filter's click-open menu, loaded on demand; list state and filter chips stay in AgentChatListControls.tsx.
+// The Agents filter's click-open menu, loaded on demand; its entry is in AgentFilterEntry.tsx, the chips in
+// AgentChatListControls.tsx.
 import { useState } from "react";
 import { t } from "../../i18n";
 import {

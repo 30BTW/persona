@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_DIMENSION_FILTERS, NO_FACETS } from "../../lib/agent-chatlist-filter";
 import { NARROW_QUERY } from "../../ui/overlay";
-import { AgentFilterMenuHost, useAgentFilterMenu } from "./AgentChatListControls";
+import { AgentFilterMenuHost, useAgentFilterMenu } from "./AgentFilterEntry";
 
 const gate = vi.hoisted(() => ({ release: () => {} }));
 vi.mock("./AgentFilterMenu", async (load) => {

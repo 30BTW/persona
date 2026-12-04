@@ -1,3 +1,7 @@
+// The Agents list's parts drawn only while the chat-list view or a filter is on (both off at first paint: the view is a
+// choice off by default, the filters are not stored): the view's rows, the chips of what filters the list, and the
+// filters' rules the list applies (lib/agent-chatlist-filter.ts). A chunk of their own, loaded on that need
+// (AgentFilterEntry.tsx chatListParts), so the first screen carries none of them.
 import { memo, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { flipPin } from "../../lib/agent-actions";
@@ -27,68 +31,15 @@ import type { Session } from "../../lib/types";
 import { ultracodeMarkShown } from "../../lib/ultracode";
 import { CodingAgentAvatar } from "../../ui/CodingAgentAvatar";
 import { BackgroundStallHint } from "../../ui/BackgroundStallHint";
-import { cx, type MenuItem } from "../../ui/atoms";
+import { cx } from "../../ui/atoms";
 import { contextMenuProps } from "../../ui/context-menu";
 import { Icon } from "../../ui/icons";
 import { UltraMark } from "../chat/Ultracode";
 import { CURRENT_ROW, type GoFn, type RegFn, type RowMenuFn, useRowMenuSource } from "../SidebarParts";
 import { sidebarRowHover } from "../SidebarRowHover";
-import { lazyOverlay } from "../LazyOverlay";
-import { useDeferredMenu } from "../../ui/useDeferredMenu";
 import { FACET_PAGES, resetOf } from "./agent-filter-shared";
-const AgentFilterMenu = lazyOverlay(() => import("./AgentFilterMenu").then((m) => m.AgentFilterMenu));
-export const preloadAgentFilterMenu = AgentFilterMenu.preload;
 
-/** How many filters are on (the Filter button's count): the query ⌘K put on the list is one, Search as Code is a mode. */
-export function activeFilterCount(f: AgentDimensionFilters): number {
-  return (
-    (f.query.trim() ? 1 : 0) + f.harnesses.length + f.projects.length + f.models.length + f.machines.length + (f.pinnedOnly ? 1 : 0) + (f.scope !== "all" ? 1 : 0) + (f.since ? 1 : 0)
-  );
-}
-
-// The Agents list's Filter (#4397, #6589): a row of the Agents title row's ⋯ (the owner, 2026-12-02: the fold-all and
-// Filter buttons moved into ⋯, so the title row keeps the grouping, ⋯ and +). Chosen, it opens its own menu at the ⋯:
-// the scope, Pinned, the four facets and the chat-list view; Search as Code sits one level down under Search in.
-// The list has no search field of its own: ⌘K (Search chats) finds sessions with the same words and operators, and its
-// "Filter Agents list" puts them on the list.
-export function useAgentFilterMenu() {
-  return useDeferredMenu(AgentFilterMenu.ready);
-}
-export type AgentFilterMenuControl = ReturnType<typeof useAgentFilterMenu>;
-
-/** Whether something shapes the list (a filter, Search as Code, the chat-list view): the ⋯ is lit while it does. */
-export const agentFilterLit = (filters: AgentDimensionFilters, chatList: boolean) => activeFilterCount(filters) > 0 || filters.searchAsCode || chatList;
-
-/** The ⋯'s Filter row, its count at the end while filters are on; `open` puts the Filter's menu at the ⋯. */
-export function agentFilterItem(filters: AgentDimensionFilters, open: () => void): MenuItem {
-  const count = activeFilterCount(filters);
-  return { key: "filter", label: t("lib-agent-filter.filter"), icon: "filter", hint: count > 0 ? String(count) : undefined, onSelect: open };
-}
-
-/** The Filter's menu while it is open (`menu.anchor`, the ⋯). */
-export function AgentFilterMenuHost({ menu, filters, onChange, facets, chatList, onToggleChatList }: {
-  menu: AgentFilterMenuControl;
-  filters: AgentDimensionFilters;
-  onChange: (next: AgentDimensionFilters) => void;
-  facets: AgentFacetCounts;
-  chatList: boolean;
-  onToggleChatList: () => void;
-}) {
-  if (!menu.anchor) return null;
-  return (
-    <AgentFilterMenu
-      anchor={menu.anchor}
-      filters={filters}
-      onChange={onChange}
-      facets={facets}
-      count={activeFilterCount(filters)}
-      chatList={chatList}
-      onToggleChatList={onToggleChatList}
-      beforeBackClose={menu.beforeBackClose}
-      onClose={menu.close}
-    />
-  );
-}
+export { applyDimensionFilters, buildAgentFacets } from "../../lib/agent-chatlist-filter";
 
 // What filters the list, above it and only while something does (#4397): each filter a chip with ×, the query ⌘K put on
 // the list among them (its text opens ⌘K with it, to change it), then Reset; and with Search as Code on, its plan bar.
