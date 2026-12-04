@@ -285,8 +285,9 @@ final class MultiHubTests: XCTestCase {
 
     /// A new device whose network can only reach a member hub pairs through `via`, reads center data, survives a cold
     /// relaunch through the saved member candidate, and switches back to the center once the center recovers (#19592).
-    /// Start two `scripts/mock/mock_hub.py` instances (center with `MOCK_HUB_ID=hub-center MOCK_PAIR_TOKEN=jp_mockpair
-    /// MOCK_MESH_CENTER=hub-center` and member with `MOCK_HUB_ID=hub-member MOCK_MESH_CENTER=hub-center
+    /// Start two fresh `scripts/mock/mock_hub.py` instances for every run, as docs/operations/testing.md says (center
+    /// with `MOCK_HUB_ID=hub-center MOCK_PAIR_TOKEN=jp_mockpair MOCK_MESH_CENTER=hub-center
+    /// MOCK_MACHINE_NAMES='{"server":"中心服务器"}'` and member with `MOCK_HUB_ID=hub-member MOCK_MESH_CENTER=hub-center
     /// MOCK_MESH_FORWARD=<center>`) and pass TEST_RUNNER_PERSONA_PAIR_CENTER / TEST_RUNNER_PERSONA_PAIR_MEMBER.
     @MainActor func testPairThroughMemberOnlyRoute() throws {
         let env = ProcessInfo.processInfo.environment
@@ -308,12 +309,26 @@ final class MultiHubTests: XCTestCase {
         app.launchPinned()
         dismissNotificationPrompt()
 
-        // Pairing succeeded through the member and loaded the center's machines even while direct center access is down.
-        XCTAssertTrue(text(app, containing: "中心 MacBook").waitForExistence(timeout: 30),
+        // Pairing succeeded through the member and loaded the center's machines even while direct center access is down:
+        // a scanned link ends on the engine step for the hub machine, under the name only the center gives it.
+        let save = app.buttons["engine.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 30),
+                      "member-only pairing did not reach the engine step:\n\(app.debugDescription)")
+        XCTAssertTrue(text(app, containing: "中心服务器").waitForExistence(timeout: 5),
+                      "the engine step does not show the center's machine:\n\(app.debugDescription)")
+        // It has no skip (EngineChoiceTests): confirm the preselected engine. It saves with PUT, so a write to the center
+        // goes through the member as well.
+        for _ in 0..<4 where !save.isHittable { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 15), "the engine step did not finish:\n\(app.debugDescription)")
+        XCTAssertTrue(text(app, containing: "中心服务器").waitForExistence(timeout: 30),
                       "center data did not load after member-only pairing:\n\(app.debugDescription)")
         let hits = mock(member, "/mock/hits")["hits"] as? [String: Int] ?? [:]
         XCTAssertGreaterThanOrEqual(hits["POST /api/v1/auth/tokens"] ?? 0, 1,
                                     "pairing token exchange did not go through member hub: \(hits)")
+        XCTAssertGreaterThanOrEqual(hits["GET /api/v1/ws"] ?? 0, 1, "the live connection did not go through member hub: \(hits)")
+        XCTAssertTrue(hits.keys.contains { $0.hasPrefix("PUT /api/v1/machines/") && $0.hasSuffix("/engine") },
+                      "the engine step's save did not go through member hub: \(hits)")
         shot("paired via member")
 
         // Cold relaunch without -openPairLink while center is still down: the saved mesh route reconnects via member.
@@ -322,7 +337,7 @@ final class MultiHubTests: XCTestCase {
         relaunch.launchArguments = ["--", "-tab", "settings", "-openHubs", "YES"]
         relaunch.launchPinned()
         dismissNotificationPrompt()
-        XCTAssertTrue(relaunch.navigationBars["hub"].waitForExistence(timeout: 20),
+        XCTAssertTrue(relaunch.navigationBars["Hub 连接"].waitForExistence(timeout: 20),
                       "no hub page on cold relaunch:\n\(relaunch.debugDescription)")
         let centerRow = relaunch.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'hubs.hub.' AND label CONTAINS %@", centerPort)).firstMatch

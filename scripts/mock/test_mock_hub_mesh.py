@@ -426,5 +426,47 @@ class MemberForwardTests(unittest.TestCase):
             self.center.get("/mock/down?s=0")
 
 
+class MemberForwardWriteTests(unittest.TestCase):
+    """Member mock relays every write method, not only POST, to the center (#19592): the pairing engine step saves
+    with PUT, and a real member hub forwards every /api/* request (TestCenterMemberForwardsEverything)."""
+
+    @classmethod
+    def setUpClass(cls):
+        c_port, m_port = free_ports(2)
+        cls.center = Mock(c_port, MOCK_HUB_ID="hub-center", MOCK_HUB_NAME="Center", MOCK_MESH_CENTER="hub-center",
+                          MOCK_MACHINE_NAMES=json.dumps({"server": "Center server"}))
+        cls.addClassCleanup(cls.center.stop)
+        cls.member = Mock(m_port, MOCK_HUB_ID="hub-member", MOCK_HUB_NAME="Member", MOCK_MESH_CENTER="hub-center",
+                          MOCK_MESH_FORWARD=f"http://{LOOPBACK}:{c_port}")
+        cls.addClassCleanup(cls.member.stop)
+
+    def send(self, method, path, body=None):
+        req = Request(self.member.base + path, data=json.dumps(body or {}).encode(),
+                      headers={"Content-Type": "application/json"}, method=method)
+        try:
+            with urlopen(req, timeout=5) as resp:
+                return resp.status, json.load(resp)
+        except HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read() or b"null")
+
+    def test_put_delete_and_patch_reach_the_center_while_center_is_down(self):
+        self.center.get("/mock/down?s=60")
+        try:
+            status, machine = self.send("PUT", "/api/v1/machines/server/engine", {"engine": "orca"})
+            self.assertEqual(status, 200)
+            self.assertEqual((machine["name"], machine["engine"]), ("Center server", "orca"))
+            for method in ("DELETE", "PATCH"):
+                self.send(method, "/api/v1/forward-probe")
+            hits = self.member.get("/mock/hits")["hits"]
+            for key in ("PUT /api/v1/machines/server/engine", "DELETE /api/v1/forward-probe",
+                        "PATCH /api/v1/forward-probe"):
+                self.assertEqual(hits.get(key), 1, f"{key} was not forwarded: {hits}")
+        finally:
+            self.center.get("/mock/down?s=0")
+        server = next(m for m in self.center.get("/api/v1/machines")["machines"] if m["id"] == "server")
+        self.assertEqual(server["engine"], "orca", "the engine was saved on the member, not on the center")
+
+
 if __name__ == "__main__":
     unittest.main()
