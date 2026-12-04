@@ -3507,9 +3507,13 @@ some history is missing. Handoff batch items expose optional `summary_source` (`
 `previous`, or `none`) and `summary_fallback` (non-empty when fallback degradation occurred) once handoff preparation
 completes. Waiting out a paused model used to keep switches
 `preparing` for hours while their conversations refused every message. The summary prompt names open or in-flight work,
-unresolved decisions or waits, tool evidence and key file references. Before the handoff is persisted, its summary is
-capped at 12,000 UTF-8 bytes; truncation is valid UTF-8, keeps the trailing ellipsis and marks the handoff partial.
-The existing recent-turn count and text bounds still apply independently.
+unresolved decisions or waits, tool evidence and key file references. Before the handoff is persisted or rendered, `boundLogicalHandoff` and `renderLogicalHandoff` strip any nested or
+escaped `<persona-context>`, `<persona-view-errors>`, and `<system-reminder>` blocks (preventing recursive snowball
+growth or duplication with live snapshots, Conversation Topics, and `RecoveryOnly` compaction recovery across repeated
+rotations) and enforce UTF-8 safe byte ceilings: at most 12,000 bytes for the summary, 1,200 bytes per recent turn,
+6,000 bytes across recent turns, and 16 KiB for the entire rendered `<persona-context>` handoff block without ever
+truncating the user's message. Any truncation keeps valid UTF-8, appends the trailing ellipsis, and marks the handoff
+partial.
 
 A switch that has not activated its target (`preparing`, `prepared`, or a preparation whose receipt stays unknown,
 `in_doubt` at the expected epoch) is bounded (#15317). Its retries keep the latest failure on the operation; 5 minutes
@@ -3536,6 +3540,21 @@ compaction or a pending interaction returns `refused` with `code: "busy"` instea
 The per-item intent is durable, so `restore_batch_id` also makes a real handoff segment toward the saved before-image
 rather than turning a same-execution restore into an in-place pick. Omitting `fresh_segment` preserves the ordinary
 classifier and queue behavior.
+
+#### Automatic idle fresh-segment rotation
+
+Administrators can opt into automatic idle `fresh_segment` rotation for long-lived main and active direction lead
+conversations via `assistant.auto_fresh_segment` in `manager.json` (`server/internal/assistant/auto_fresh_segment.go`,
+`docs/operations/config.md`). It defaults to off (`enabled: false`), preserving existing behavior when omitted or
+disabled. Unlike `assistant.idle_auto_rotate` (which archives the main chat into a new logical conversation ID), this
+maintenance reuses `conversations_switch` and `logical_switch` to activate a clean empty physical segment while keeping
+the exact original logical `(machine_id, session_id)`, supervision ownership, deep links, and unified logical history.
+Every candidate must pass strict fail-closed fences (enabled segments switch, non-standby manager, continuous idle time
+past `idle_minutes`, no active or starting turn, no running compaction, no terminal pane, no queued/undelivered/pending
+durable input, no pending interaction cards, no active switch or batch, healthy launcher, and active-segment compaction
+count `>= min_compactions` or item volume `>= max_items`). Completed rotations enforce `cooldown_minutes`; refused or
+failed attempts leave the original segment active without blocking subsequent messages and back off exponentially from
+`failure_cooldown_minutes`.
 `restore_batch_id` creates a new, itself-restorable batch toward the original per-conversation settings rather
 than a global default. It only includes completed items whose current epoch and execution still match that batch's
 target. An item still `switching` whose operation has not activated is restored by cancelling that operation instead:

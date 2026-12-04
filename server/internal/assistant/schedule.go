@@ -2390,6 +2390,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.knowledge.HistoryLoop(ctx)        // importing chats' older history into it, off by default (kbhistory/history.go)
 	go s.memoryDreamLoop(ctx)              // consolidating assistant memory, off by default
 	go s.mainAutoRotateLoop(ctx)           // archiving idle main chats with a summary handoff, off by default
+	go s.autoFreshSegmentLoop(ctx)         // opt-in idle fresh_segment rotation keeping logical IDs, off by default
 	go s.memoryMergeLoop(ctx)              // telling the user what the node merged into the one memory (memory_merge.go)
 	go s.viewActionLoop(ctx)               // durable card reply outbox
 	go s.pagesLoop(ctx)                    // the taps on pages and the pages' upkeep (pages_actions.go)

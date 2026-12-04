@@ -1,0 +1,365 @@
+package assistant
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// conversationSwitchAutoFresh marks a batch opened by automatic idle fresh_segment rotation.
+type conversationSwitchAutoFresh struct {
+	Reason  string `json:"reason,omitempty"`
+	Settled bool   `json:"settled,omitempty"`
+}
+
+func readAutoFreshSegmentPolicy(file string) (segmentrotate.Policy, error) {
+	c, err := readOwnConfig(file)
+	if err != nil {
+		return segmentrotate.Policy{}, err
+	}
+	if c.Assistant == nil || c.Assistant.AutoFreshSegment == nil {
+		return segmentrotate.Policy{}, nil
+	}
+	return c.Assistant.AutoFreshSegment.Resolve(), nil
+}
+
+func (s *Service) autoFreshSegmentPolicy() segmentrotate.Policy {
+	book := &s.conversationSwitches.autoFresh
+	if override, ok := book.OverridePolicy(); ok {
+		return override
+	}
+	if s.repositoryConfig == "" {
+		return segmentrotate.Policy{}
+	}
+	policy, err := readAutoFreshSegmentPolicy(s.repositoryConfig)
+	if err != nil {
+		if book.NoteConfigWarning(err.Error()) {
+			s.logf("assistant: auto_fresh_segment disabled due to invalid config: %v", err)
+		}
+		return segmentrotate.Policy{}
+	}
+	book.NoteConfigWarning("")
+	return policy
+}
+
+func (s *Service) autoFreshSegmentLoop(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-tick.C:
+			s.sweepAutoFreshSegments(ctx, now)
+		}
+	}
+}
+
+func (s *Service) sweepAutoFreshSegments(ctx context.Context, now time.Time) {
+	s.conversationSwitches.autoFresh.Sweep(ctx, autoFreshHost{s: s}, now)
+}
+
+type autoFreshHost struct{ s *Service }
+
+func (h autoFreshHost) Ready(ctx context.Context) bool {
+	if h.s.store() == nil || h.s.stopping.Load() || h.s.hello(ctx).Assistant.Standby {
+		return false
+	}
+	if _, ok := h.s.store().(logicalSwitchStore); !ok {
+		return false
+	}
+	return h.s.segmentsEnabled(ctx)
+}
+
+func (h autoFreshHost) Policy() segmentrotate.Policy {
+	return h.s.autoFreshSegmentPolicy()
+}
+
+func (h autoFreshHost) Targets(ctx context.Context, policy segmentrotate.Policy) []segmentrotate.Ref {
+	cfg := h.s.settings(ctx)
+	var out []segmentrotate.Ref
+	add := func(machine, sid string) {
+		if machine == "" || sid == "" {
+			return
+		}
+		ref := segmentrotate.NewRef(machine, sid)
+		if !slices.Contains(out, ref) {
+			out = append(out, ref)
+		}
+	}
+	if policy.IncludeMain() && cfg.Main != "" {
+		add(cfg.mainRouteMachine(), cfg.Main)
+	}
+	if policy.IncludeLeaders() {
+		for _, leader := range cfg.Leaders {
+			if d := h.s.directionOf(leader); d != nil && (d.Outside != nil || d.EndedAt != nil) {
+				continue
+			}
+			add(h.s.directionMachine(ctx, cfg, leader), leader)
+		}
+	}
+	return out
+}
+
+func (h autoFreshHost) Eligible(ctx context.Context, logical segmentrotate.Ref, now time.Time, policy segmentrotate.Policy) (segmentrotate.ActiveSegment, bool) {
+	st, ok := h.s.store().(logicalSwitchStore)
+	if !ok {
+		return segmentrotate.ActiveSegment{}, false
+	}
+	row, _, _, phys, eligible := h.s.autoFreshEligibleSession(ctx, st, logical.Machine(), logical.Session(), now, policy)
+	if !eligible {
+		return segmentrotate.ActiveSegment{}, false
+	}
+	return segmentrotate.NewActiveSegment(phys, row.Rev, row.UpdatedAt), true
+}
+
+func (h autoFreshHost) ProbeMetrics(ctx context.Context, seg segmentrotate.ActiveSegment, policy segmentrotate.Policy) (compactions, itemCount int, ok bool) {
+	phys := seg.Physical()
+	if hs, hasHistory := h.s.store().(conversationHistoryStore); hasHistory {
+		hist, err := hs.ConversationHistory(ctx, phys.Machine(), phys.Session())
+		if err == nil && hist != nil && hist.TailSeq != nil && (seg.Rev() == 0 || hist.Revision == seg.Rev()) {
+			itemCount = *hist.TailSeq
+			if policy.MaxItems() > 0 && itemCount >= policy.MaxItems() {
+				return 0, itemCount, true
+			}
+			if policy.MinCompactions() <= 0 || itemCount == 0 {
+				return 0, itemCount, true
+			}
+			readCtx, cancel := context.WithTimeout(ctx, historyTimeout)
+			rows, readErr := hs.ConversationItems(readCtx, phys.Machine(), phys.Session(), hist.History, 0, *hist.TailSeq, segmentrotate.ProbeItemsLimit, true)
+			cancel()
+			if readErr == nil {
+				for _, row := range rows {
+					if segmentrotate.IsCompactionItem(row.Item) {
+						compactions++
+					}
+				}
+				return compactions, itemCount, true
+			}
+		}
+	}
+
+	readCtx, cancel := context.WithTimeout(ctx, historyTimeout)
+	defer cancel()
+	var page historyPage
+	if err := h.s.physicalHistoryCall(readCtx, phys.Machine(), DeviceSessionItems, map[string]any{
+		"session_id": phys.Session(), "limit": segmentrotate.ProbeItemsLimit, "lazy_images": true,
+	}, &page); err != nil {
+		return 0, 0, false
+	}
+	itemCount = len(page.Items)
+	if page.ToSeq != nil && *page.ToSeq > itemCount {
+		itemCount = *page.ToSeq
+	}
+	for _, it := range page.Items {
+		if segmentrotate.IsCompactionItem(it) {
+			compactions++
+		}
+	}
+	return compactions, itemCount, true
+}
+
+func (h autoFreshHost) StartRotation(ctx context.Context, logical segmentrotate.Ref, now time.Time, policy segmentrotate.Policy, reason string) bool {
+	st, ok := h.s.store().(logicalSwitchStore)
+	if !ok {
+		return false
+	}
+	return h.s.startAutoFreshSegment(ctx, st, policy, logical.Machine(), logical.Session(), now, reason)
+}
+
+func (s *Service) autoFreshEligibleSession(ctx context.Context, st logicalSwitchStore, logicalMachine, sid string, now time.Time, policy segmentrotate.Policy) (proto.Session, *db.LogicalConversation, conversationExecution, segmentrotate.Ref, bool) {
+	row, known := s.session(ctx, logicalMachine, sid)
+	if !known || !row.Assistant || row.PaneID != "" || row.IsDeleted() || row.Archived || row.LogicalPlaceholder || row.Starting ||
+		(row.Status != proto.StatusIdle && row.Status != proto.StatusDone) || compactionRunning(row.Compaction) ||
+		row.State == proto.StateWorking || row.State == proto.StateNeedsYou || row.State == proto.StateOffline || row.State == proto.StateUnknown ||
+		row.PendingInteractions > 0 || row.BackgroundWorking || backgroundRunning(row) || len(row.Queued) > 0 ||
+		(row.Undelivered != nil && len(*row.Undelivered) > 0) || s.conversationSwitchBusy(logicalMachine, sid, row) {
+		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+	}
+	if s.isGuest(ctx, logicalMachine, sid) || s.queuedFor(sid) > 0 || s.meetingTurnNow(logicalMachine, sid) || s.hasPendingMainInteraction(logicalMachine, sid) {
+		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+	}
+	last := row.UpdatedAt
+	if started := row.StartedAt(); started.After(last) {
+		last = started
+	}
+	cfg := s.settings(ctx)
+	if isMainSession(cfg, logicalMachine, sid) {
+		b := &s.mainAutoCompact
+		b.mu.Lock()
+		mst := b.bySession[SessionRef{MachineID: logicalMachine, SessionID: sid}]
+		compacting := mst != nil && mst.inFlight
+		if mst != nil {
+			if mst.lastInputAt.After(last) {
+				last = mst.lastInputAt
+			}
+			if mst.lastTurnEndAt.After(last) {
+				last = mst.lastTurnEndAt
+			}
+		}
+		b.mu.Unlock()
+		if compacting {
+			return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+		}
+	}
+	if last.IsZero() || now.Sub(last) < policy.IdleDuration() {
+		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+	}
+	c, err := st.LogicalConversation(ctx, logicalMachine, sid)
+	if err != nil {
+		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+	}
+	phys := segmentrotate.NewRef(logicalMachine, sid)
+	if c != nil {
+		if c.Deleted || c.MachineID != logicalMachine || c.SessionID != sid || c.Switch != nil {
+			return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+		}
+		active, ok := c.Active()
+		if !ok || s.isZeroTurnPreparedSegment(ctx, c, active) {
+			return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+		}
+		phys = segmentrotate.NewRef(active.MachineID, active.SessionID)
+		if phys.Machine() != logicalMachine || phys.Session() != sid {
+			if s.hasPendingMainInteraction(phys.Machine(), phys.Session()) || s.conversationSwitchBusy(phys.Machine(), phys.Session(), row) {
+				return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+			}
+		}
+	}
+	if pending, err := st.ConversationInputPending(ctx, logicalMachine, sid); err != nil || pending {
+		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+	}
+	if unresolved, err := st.ConversationUnresolvedInput(ctx, logicalMachine, sid); err != nil || unresolved != nil {
+		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+	}
+	current := conversationExecutionNow(logicalMachine, row, c)
+	if current.Machine == "" || current.Launcher == "" {
+		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+	}
+	if _, bad := s.launcherUnusable(ctx, current.Machine, current.Launcher); bad {
+		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
+	}
+	return row, c, current, phys, true
+}
+
+func (s *Service) startAutoFreshSegment(ctx context.Context, st logicalSwitchStore, policy segmentrotate.Policy, logicalMachine, sid string, now time.Time, reason string) bool {
+	ref := segmentrotate.NewRef(logicalMachine, sid)
+	book := &s.conversationSwitches
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	state, _, err := s.loadConversationSwitches(ctx)
+	if err != nil {
+		s.logf("assistant: auto fresh_segment %s/%s: switch state: %v", logicalMachine, short(sid), err)
+		return false
+	}
+	if s.runConversationSwitchesLocked(ctx, &state) {
+		if err := s.saveConversationSwitches(ctx, state); err != nil {
+			s.logf("assistant: auto fresh_segment %s/%s: switch state save: %v", logicalMachine, short(sid), err)
+			return false
+		}
+	}
+	defer func() { book.settle(state) }()
+
+	if conversationSwitchPending(state, logicalMachine, sid) || book.autoFresh.CoolingDown(ref, now) {
+		return false
+	}
+	_, c, current, _, ok := s.autoFreshEligibleSession(ctx, st, logicalMachine, sid, now, policy)
+	if !ok {
+		return false
+	}
+	epoch := int64(1)
+	if c != nil {
+		epoch = c.Epoch
+	}
+	target := current
+	target.PermissionMode = cmp.Or(target.PermissionMode, "default")
+	item := conversationSwitchItem{
+		Machine:        logicalMachine,
+		ConversationID: sid,
+		ExpectedEpoch:  epoch,
+		Before:         current,
+		Target:         target,
+		FreshSegment:   true,
+		OperationID:    randomHex(16),
+		Outcome:        conversationSwitchReady,
+	}
+	batch := conversationSwitchBatch{
+		ID:        randomHex(16),
+		CreatedAt: now.UTC(),
+		Items:     []conversationSwitchItem{item},
+		FirstTurn: false,
+		AutoFresh: &conversationSwitchAutoFresh{Reason: reason},
+	}
+	state.Batches = append(state.Batches, batch)
+	if err := s.saveConversationSwitches(ctx, state); err != nil {
+		s.logf("assistant: auto fresh_segment %s/%s: save batch: %v", logicalMachine, short(sid), err)
+		return false
+	}
+	book.idle = false
+	book.autoFresh.NoteAttempt(ref, now, policy.FailureCooldown())
+	s.logf("assistant: auto fresh_segment started for %s/%s (epoch=%d, reason=%s, batch=%s)",
+		logicalMachine, short(sid), epoch, reason, batch.ID)
+	if s.runConversationSwitchesLocked(ctx, &state) {
+		if err := s.saveConversationSwitches(ctx, state); err != nil {
+			s.logf("assistant: auto fresh_segment %s/%s: save progress: %v", logicalMachine, short(sid), err)
+		}
+	}
+	return true
+}
+
+// autoFreshSegmentsLocked records cooldown/backoff once an automatic fresh_segment batch settles,
+// and prunes old settled batches. Called under s.conversationSwitches.mu.
+func (s *Service) autoFreshSegmentsLocked(state *conversationSwitchState, now time.Time) bool {
+	afBook := &s.conversationSwitches.autoFresh
+	if afBook.HasCustomClock() {
+		now = afBook.Now()
+	}
+	changed := false
+	policy := s.autoFreshSegmentPolicy()
+	cooldown := policy.Cooldown()
+	failureCooldown := policy.FailureCooldown()
+	for i := range state.Batches {
+		b := &state.Batches[i]
+		af := b.AutoFresh
+		if af == nil || af.Settled {
+			continue
+		}
+		if !conversationSwitchItemsSettled(b.Items) {
+			continue
+		}
+		for _, item := range b.Items {
+			ref := segmentrotate.NewRef(item.Machine, item.ConversationID)
+			switch item.Outcome {
+			case conversationSwitchSwitched:
+				afBook.NoteSuccess(ref, now, cooldown)
+				s.logf("assistant: auto fresh_segment completed for %s/%s (batch=%s, reason=%s, summary_source=%s)",
+					item.Machine, short(item.ConversationID), b.ID, af.Reason, cmp.Or(string(item.SummarySource), "none"))
+			case conversationSwitchRefused:
+				backoff := afBook.NoteFailure(ref, now, failureCooldown)
+				s.logf("assistant: auto fresh_segment deferred for %s/%s (batch=%s, reason=%s, code=%s, detail=%s); backing off %s",
+					item.Machine, short(item.ConversationID), b.ID, af.Reason, cmp.Or(item.Code, "refused"), cmp.Or(item.Reason, "unavailable"), backoff)
+			}
+		}
+		af.Settled = true
+		changed = true
+	}
+	if pruneAutoFreshSegments(state, now) {
+		changed = true
+	}
+	return changed
+}
+
+func pruneAutoFreshSegments(state *conversationSwitchState, now time.Time) bool {
+	before := len(state.Batches)
+	state.Batches = slices.DeleteFunc(state.Batches, func(b conversationSwitchBatch) bool {
+		if b.AutoFresh == nil || !b.AutoFresh.Settled || now.Sub(b.CreatedAt) <= segmentrotate.BatchKeep {
+			return false
+		}
+		return conversationSwitchItemsSettled(b.Items)
+	})
+	return len(state.Batches) != before
+}

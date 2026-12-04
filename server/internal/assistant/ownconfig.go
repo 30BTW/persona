@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/aiwire"
+	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -53,6 +54,7 @@ type ownConfig struct {
 		NodeUpdateHandoffGraceSeconds *int                     `json:"node_update_handoff_grace_seconds"`
 		AssistantRewindEnabled        defaultTrueBool          `json:"assistant_rewind_enabled"`
 		CommandGate                   *proto.CommandGatePolicy `json:"command_gate,omitempty"`
+		AutoFreshSegment              *segmentrotate.Config    `json:"auto_fresh_segment,omitempty"`
 	} `json:"assistant"`
 	Agents *assistantwire.AgentsConfig `json:"agents"`
 	KB     *struct {
@@ -97,7 +99,7 @@ func readOwnConfig(file string) (ownConfig, error) {
 	if file == "" {
 		return c, nil
 	}
-	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate")
+	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate", "assistant.auto_fresh_segment")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return c, nil
@@ -118,6 +120,11 @@ func readOwnConfig(file string) (ownConfig, error) {
 		}
 		if a.NodeUpdateHandoffGraceSeconds != nil && (*a.NodeUpdateHandoffGraceSeconds < 0 || *a.NodeUpdateHandoffGraceSeconds > proto.MaxNodeUpdateHandoffGraceSeconds) {
 			return c, fmt.Errorf("assistant.node_update_handoff_grace_seconds must be between 0 and %d", proto.MaxNodeUpdateHandoffGraceSeconds)
+		}
+		if a.AutoFreshSegment != nil {
+			if err := a.AutoFreshSegment.Validate(); err != nil {
+				return c, err
+			}
 		}
 	}
 	return c, c.ProjectReview.validate()

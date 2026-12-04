@@ -128,10 +128,7 @@ func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversation
 				Text string `json:"text"`
 			}{it.Role, clip(text, 800)})
 		}
-		if len(h.Recent) > 12 {
-			h.Recent = h.Recent[len(h.Recent)-12:]
-		}
-		return json.Marshal(h)
+		return json.Marshal(boundLogicalHandoff(h))
 	}
 	if p.UserInputs {
 		return s.logicalUserInputs(ctx, st, c, p)

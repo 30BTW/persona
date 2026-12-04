@@ -1,0 +1,227 @@
+// Package segmentrotate implements the opt-in idle automatic fresh-segment rotation
+// policy, cooldown/backoff state book, and bounded UTF-8 cross-segment handoff
+// sanitization used by the Assistant manager.
+//
+//persona:layer application
+package segmentrotate
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+const (
+	DefaultIdleMinutes            = 30
+	DefaultMinCompactions         = 3
+	DefaultMaxItems               = 400
+	DefaultCooldownMinutes        = 60
+	DefaultFailureCooldownMinutes = 30
+
+	MaxIdleMinutes            = 10080
+	MaxMinCompactions         = 1000
+	MaxItemsLimit             = 100000
+	MaxCooldownMinutes        = 10080
+	MaxFailureCooldownMinutes = 10080
+
+	MaxFailureBackoff = 6 * time.Hour
+	ProbeRetryDelay   = 5 * time.Minute
+	ProbeItemsLimit   = 500
+	SweepTimeout      = 2 * time.Minute
+	BatchKeep         = 7 * 24 * time.Hour
+)
+
+type defaultTrueBool struct {
+	set bool
+	val bool
+}
+
+func (b *defaultTrueBool) UnmarshalJSON(data []byte) error {
+	var raw json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if string(raw) == "null" {
+		b.set, b.val = false, false
+		return nil
+	}
+	var v bool
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	b.set, b.val = true, v
+	return nil
+}
+
+type rawConfig struct {
+	Enabled                bool            `json:"enabled"`
+	IdleMinutes            *int            `json:"idle_minutes,omitempty"`
+	MinCompactions         *int            `json:"min_compactions,omitempty"`
+	MaxItems               *int            `json:"max_items,omitempty"`
+	CooldownMinutes        *int            `json:"cooldown_minutes,omitempty"`
+	FailureCooldownMinutes *int            `json:"failure_cooldown_minutes,omitempty"`
+	IncludeMain            defaultTrueBool `json:"include_main"`
+	IncludeLeaders         defaultTrueBool `json:"include_leaders"`
+}
+
+// Config is the decoded assistant.auto_fresh_segment section of manager.json.
+// The zero Config is disabled and preserves existing behavior unchanged.
+type Config struct {
+	enabled                bool
+	idleMinutes            *int
+	minCompactions         *int
+	maxItems               *int
+	cooldownMinutes        *int
+	failureCooldownMinutes *int
+	includeMainSet         bool
+	includeMain            bool
+	includeLeadersSet      bool
+	includeLeaders         bool
+}
+
+// UnmarshalJSON decodes assistant.auto_fresh_segment from manager.json.
+func (c *Config) UnmarshalJSON(data []byte) error {
+	var raw rawConfig
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*c = Config{
+		enabled:                raw.Enabled,
+		idleMinutes:            raw.IdleMinutes,
+		minCompactions:         raw.MinCompactions,
+		maxItems:               raw.MaxItems,
+		cooldownMinutes:        raw.CooldownMinutes,
+		failureCooldownMinutes: raw.FailureCooldownMinutes,
+	}
+	if raw.IncludeMain.set {
+		c.includeMainSet, c.includeMain = true, raw.IncludeMain.val
+	}
+	if raw.IncludeLeaders.set {
+		c.includeLeadersSet, c.includeLeaders = true, raw.IncludeLeaders.val
+	}
+	return nil
+}
+
+// Validate checks range bounds and fail-closed consistency rules for manager.json.
+func (c Config) Validate() error {
+	if c.idleMinutes != nil && (*c.idleMinutes < 1 || *c.idleMinutes > MaxIdleMinutes) {
+		return fmt.Errorf("assistant.auto_fresh_segment.idle_minutes must be between 1 and %d", MaxIdleMinutes)
+	}
+	if c.minCompactions != nil && (*c.minCompactions < 0 || *c.minCompactions > MaxMinCompactions) {
+		return fmt.Errorf("assistant.auto_fresh_segment.min_compactions must be between 0 and %d", MaxMinCompactions)
+	}
+	if c.maxItems != nil && (*c.maxItems < 0 || *c.maxItems > MaxItemsLimit) {
+		return fmt.Errorf("assistant.auto_fresh_segment.max_items must be between 0 and %d", MaxItemsLimit)
+	}
+	if c.cooldownMinutes != nil && (*c.cooldownMinutes < 1 || *c.cooldownMinutes > MaxCooldownMinutes) {
+		return fmt.Errorf("assistant.auto_fresh_segment.cooldown_minutes must be between 1 and %d", MaxCooldownMinutes)
+	}
+	if c.failureCooldownMinutes != nil && (*c.failureCooldownMinutes < 1 || *c.failureCooldownMinutes > MaxFailureCooldownMinutes) {
+		return fmt.Errorf("assistant.auto_fresh_segment.failure_cooldown_minutes must be between 1 and %d", MaxFailureCooldownMinutes)
+	}
+	p := c.Resolve()
+	if p.enabled {
+		if p.minCompactions == 0 && p.maxItems == 0 {
+			return fmt.Errorf("assistant.auto_fresh_segment: at least one of min_compactions or max_items must be greater than 0 when enabled")
+		}
+		if !p.includeMain && !p.includeLeaders {
+			return fmt.Errorf("assistant.auto_fresh_segment: at least one of include_main or include_leaders must be true when enabled")
+		}
+	}
+	return nil
+}
+
+// Resolve applies defaults to produce an immutable effective Policy.
+func (c Config) Resolve() Policy {
+	p := Policy{
+		enabled:                c.enabled,
+		idleMinutes:            DefaultIdleMinutes,
+		minCompactions:         DefaultMinCompactions,
+		maxItems:               DefaultMaxItems,
+		cooldownMinutes:        DefaultCooldownMinutes,
+		failureCooldownMinutes: DefaultFailureCooldownMinutes,
+		includeMain:            !c.includeMainSet || c.includeMain,
+		includeLeaders:         !c.includeLeadersSet || c.includeLeaders,
+	}
+	if c.idleMinutes != nil {
+		p.idleMinutes = *c.idleMinutes
+	}
+	if c.minCompactions != nil {
+		p.minCompactions = *c.minCompactions
+	}
+	if c.maxItems != nil {
+		p.maxItems = *c.maxItems
+	}
+	if c.cooldownMinutes != nil {
+		p.cooldownMinutes = *c.cooldownMinutes
+	}
+	if c.failureCooldownMinutes != nil {
+		p.failureCooldownMinutes = *c.failureCooldownMinutes
+	}
+	return p
+}
+
+// Policy is the resolved runtime configuration for automatic idle fresh-segment rotation.
+type Policy struct {
+	enabled                bool
+	idleMinutes            int
+	minCompactions         int
+	maxItems               int
+	cooldownMinutes        int
+	failureCooldownMinutes int
+	includeMain            bool
+	includeLeaders         bool
+}
+
+// NewPolicy constructs a Policy explicitly (used by tests).
+func NewPolicy(enabled bool, idleMinutes, minCompactions, maxItems, cooldownMinutes, failureCooldownMinutes int, includeMain, includeLeaders bool) Policy {
+	return Policy{
+		enabled:                enabled,
+		idleMinutes:            idleMinutes,
+		minCompactions:         minCompactions,
+		maxItems:               maxItems,
+		cooldownMinutes:        cooldownMinutes,
+		failureCooldownMinutes: failureCooldownMinutes,
+		includeMain:            includeMain,
+		includeLeaders:         includeLeaders,
+	}
+}
+
+func (p Policy) Enabled() bool        { return p.enabled }
+func (p Policy) IdleMinutes() int     { return p.idleMinutes }
+func (p Policy) MinCompactions() int  { return p.minCompactions }
+func (p Policy) MaxItems() int        { return p.maxItems }
+func (p Policy) CooldownMinutes() int { return p.cooldownMinutes }
+func (p Policy) FailureCooldown() time.Duration {
+	m := p.failureCooldownMinutes
+	if m <= 0 {
+		m = DefaultFailureCooldownMinutes
+	}
+	return time.Duration(m) * time.Minute
+}
+func (p Policy) Cooldown() time.Duration {
+	m := p.cooldownMinutes
+	if m <= 0 {
+		m = DefaultCooldownMinutes
+	}
+	return time.Duration(m) * time.Minute
+}
+func (p Policy) IdleDuration() time.Duration { return time.Duration(p.idleMinutes) * time.Minute }
+func (p Policy) IncludeMain() bool           { return p.includeMain }
+func (p Policy) IncludeLeaders() bool        { return p.includeLeaders }
+
+// TriggerReason returns a concise observability string when active-segment metrics meet a
+// configured threshold, or "" when rotation should not trigger.
+func (p Policy) TriggerReason(compactions, itemCount int) string {
+	if itemCount <= 0 {
+		return ""
+	}
+	switch {
+	case p.minCompactions > 0 && compactions >= p.minCompactions:
+		return fmt.Sprintf("compactions=%d/%d", compactions, p.minCompactions)
+	case p.maxItems > 0 && itemCount >= p.maxItems:
+		return fmt.Sprintf("items=%d/%d", itemCount, p.maxItems)
+	default:
+		return ""
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
@@ -848,7 +849,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 				if err != nil {
 					return err
 				}
-				handoff, err = json.Marshal(boundLogicalHandoffSummary(h))
+				handoff, err = json.Marshal(boundLogicalHandoff(h))
 				if err != nil {
 					return err
 				}
@@ -1386,15 +1387,7 @@ func renderLogicalHandoff(language string, h mainHandoff, text string) string {
 	for _, t := range h.Recent {
 		turns = append(turns, prompts.HandoffTurn{Role: t.Role, Text: t.Text})
 	}
-	return prompts.RenderSegmentHandoff(prompts.SegmentHandoff{
-		Language:     language,
-		FromLauncher: h.FromLauncher,
-		FromModel:    h.FromModel,
-		Summary:      h.Summary,
-		Recent:       turns,
-		Text:         text,
-		Partial:      h.Partial,
-	})
+	return segmentrotate.RenderBoundedHandoff(language, h.FromLauncher, h.FromModel, h.Summary, turns, h.Partial, text)
 }
 
 func logicalHandoffExecution(row proto.Session, c *db.LogicalConversation, items []proto.Item) (string, string) {
@@ -1478,13 +1471,13 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 			h.SummaryFallback = "source machine offline"
 			if history, ok := s.store().(conversationHistoryStore); ok {
 				if source, herr := history.ConversationHistory(ctx, a.MachineID, a.SessionID); herr == nil && source != nil && source.SummaryKnown {
-					h.Summary = strings.TrimSpace(source.Summary)
+					h.Summary = sanitizeLogicalHandoffText(source.Summary)
 					if h.Summary != "" {
 						h.SummarySource = proto.HandoffSummaryPersisted
 					}
 				}
 			}
-			return h, nil
+			return boundLogicalHandoff(h), nil
 		}
 		return mainHandoff{}, err
 	}
@@ -1493,7 +1486,11 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 	}
 	row, _ := s.session(ctx, c.MachineID, c.SessionID)
 	h.FromLauncher, h.FromModel = logicalHandoffExecution(row, c, nil)
-	previousSummary := h.Summary
+	previousSummary := sanitizeLogicalHandoffText(h.Summary)
+	if len(previousSummary) > logicalHandoffSummaryMaxBytes {
+		previousSummary = clipUTF8Bytes(previousSummary, logicalHandoffSummaryMaxBytes)
+		h.Partial = true
+	}
 	h.Summary = ""
 	if a, ok := c.Active(); ok {
 		if history, ok := s.store().(conversationHistoryStore); ok {
@@ -1501,10 +1498,12 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 			if err != nil {
 				return h, err
 			}
-			if source != nil && source.SummaryKnown && strings.TrimSpace(source.Summary) != "" {
-				h.Summary = source.Summary
-				h.SummarySource = proto.HandoffSummaryPersisted
-				return h, nil
+			if source != nil && source.SummaryKnown {
+				if clean := sanitizeLogicalHandoffText(source.Summary); clean != "" {
+					h.Summary = clean
+					h.SummarySource = proto.HandoffSummaryPersisted
+					return boundLogicalHandoff(h), nil
+				}
 			}
 		}
 	}
@@ -1513,15 +1512,17 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 	// bypassing any stale empty database summary cache.
 	if a, ok := c.Active(); ok {
 		var source mainHandoff
-		if err = s.physicalHistoryCall(withLiveHistoryRead(ctx), a.MachineID, DeviceAssistantHandoff, map[string]any{"session_id": a.SessionID}, &source); err == nil && strings.TrimSpace(source.Summary) != "" {
-			h.Summary = source.Summary
-			h.SummarySource = proto.HandoffSummaryRuntime
-			return h, nil
+		if err = s.physicalHistoryCall(withLiveHistoryRead(ctx), a.MachineID, DeviceAssistantHandoff, map[string]any{"session_id": a.SessionID}, &source); err == nil {
+			if clean := sanitizeLogicalHandoffText(source.Summary); clean != "" {
+				h.Summary = clean
+				h.SummarySource = proto.HandoffSummaryRuntime
+				return boundLogicalHandoff(h), nil
+			}
 		}
 	}
 	if len(h.Recent) == 0 {
 		h.SummarySource = proto.HandoffSummaryNone
-		return h, nil
+		return boundLogicalHandoff(h), nil
 	}
 	page, err := s.logicalHistoryPage(ctx, st, c, historyParams{Limit: 500, LazyImages: true})
 	if err != nil {
@@ -1567,17 +1568,38 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 	if fallback != "" {
 		s.logf("assistant: conversation handoff for %s/%s continues without a new summary: %s", c.MachineID, short(c.SessionID), fallback)
 	}
-	return h, nil
+	return boundLogicalHandoff(h), nil
 }
 
 // logicalHandoffSummaryMaxBytes keeps the generated continuation summary to one bounded page even if a model
-// ignores its output-token budget. Recent turns retain their own existing collection bounds.
-const logicalHandoffSummaryMaxBytes = 12000
+// ignores its output-token budget.
+const logicalHandoffSummaryMaxBytes = segmentrotate.SummaryMaxBytes
+
+func sanitizeLogicalHandoffText(s string) string {
+	return segmentrotate.SanitizeText(s)
+}
 
 func boundLogicalHandoffSummary(h mainHandoff) mainHandoff {
-	if len(h.Summary) > logicalHandoffSummaryMaxBytes {
-		h.Summary = clipUTF8Bytes(h.Summary, logicalHandoffSummaryMaxBytes)
-		h.Partial = true
+	return boundLogicalHandoff(h)
+}
+
+func boundLogicalHandoff(h mainHandoff) mainHandoff {
+	turns := make([]prompts.HandoffTurn, 0, len(h.Recent))
+	for _, t := range h.Recent {
+		turns = append(turns, prompts.HandoffTurn{Role: t.Role, Text: t.Text})
+	}
+	var outRecent []prompts.HandoffTurn
+	h.FromLauncher, h.FromModel, h.Summary, outRecent, h.Partial = segmentrotate.BoundHandoff(h.FromLauncher, h.FromModel, h.Summary, turns, h.Partial)
+	if len(outRecent) == 0 {
+		h.Recent = nil
+	} else {
+		h.Recent = make([]struct {
+			Role string `json:"role"`
+			Text string `json:"text"`
+		}, len(outRecent))
+		for i, t := range outRecent {
+			h.Recent[i].Role, h.Recent[i].Text = t.Role, t.Text
+		}
 	}
 	return h
 }
@@ -1596,26 +1618,29 @@ var logicalSummaryTimeout = 60 * time.Second
 // returned as an error.
 func summarizeLogicalHandoff(ctx context.Context, h mainHandoff, previousSummary string, run func(context.Context) (assistantwire.ModelCompleteResult, error)) (mainHandoff, string, error) {
 	result, err := waitLogicalSummary(ctx, run)
-	if err == nil && strings.TrimSpace(result.Text) != "" {
-		h.Summary = result.Text
-		h.SummarySource = proto.HandoffSummaryModel
-		h.SummaryFallback = ""
-		h = boundLogicalHandoffSummary(h)
-		return h, "", nil
+	if err == nil {
+		if clean := sanitizeLogicalHandoffText(result.Text); clean != "" {
+			h.Summary = clean
+			h.SummarySource = proto.HandoffSummaryModel
+			h.SummaryFallback = ""
+			h = boundLogicalHandoff(h)
+			return h, "", nil
+		}
 	}
 	if ctx.Err() != nil {
 		return h, "", ctx.Err()
 	}
 	fallback := logicalSummaryFallback(err)
-	h.Summary = previousSummary
-	if strings.TrimSpace(previousSummary) != "" {
+	cleanPrev := sanitizeLogicalHandoffText(previousSummary)
+	h.Summary = cleanPrev
+	if cleanPrev != "" {
 		h.SummarySource = proto.HandoffSummaryPrevious
 	} else {
 		h.SummarySource = proto.HandoffSummaryNone
 	}
 	h.SummaryFallback = fallback
 	h.Partial = true
-	return h, fallback, nil
+	return boundLogicalHandoff(h), fallback, nil
 }
 
 // logicalSummaryFallback says, for the log, why a handoff went without a new summary.

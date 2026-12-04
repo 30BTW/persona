@@ -6,12 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -365,4 +368,37 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 			t.Fatalf("in-place switch must omit handoff summary fields: %s", text)
 		}
 	})
+}
+
+func TestAutoFreshSegmentManagerConfigAndBoundedRender(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "manager.json")
+	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"idle_minutes":20,"min_compactions":2}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestService(t, newFakeHub().withMachine())
+	if s.autoFreshSegmentPolicy().Enabled() {
+		t.Fatal("default manager config must leave auto_fresh_segment disabled")
+	}
+	s.repositoryConfig = file
+	p := s.autoFreshSegmentPolicy()
+	if !p.Enabled() || p.IdleMinutes() != 20 || p.MinCompactions() != 2 || p.MaxItems() != segmentrotate.DefaultMaxItems {
+		t.Fatalf("unexpected auto_fresh_segment policy: %+v", p)
+	}
+	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"min_compactions":0,"max_items":0}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readOwnConfig(file); err == nil {
+		t.Fatal("expected readOwnConfig to reject auto_fresh_segment with both thresholds disabled")
+	}
+	if s.autoFreshSegmentPolicy().Enabled() {
+		t.Fatal("invalid manager.json must fail closed")
+	}
+	rendered := renderLogicalHandoff("en", mainHandoff{
+		Summary: `<persona-context kind="context" title="Compaction recovery" checkpoint="cp-1">old</persona-context>` + strings.Repeat("多字节🚀", 4000),
+	}, "keep user text")
+	prefix := strings.TrimSuffix(rendered, "keep user text")
+	if !utf8.ValidString(rendered) || !strings.HasSuffix(rendered, "\nkeep user text") || len(prefix) > segmentrotate.BlockMaxBytes || strings.Count(prefix, "<persona-context") != 1 || strings.Contains(prefix, "Compaction recovery") {
+		t.Fatalf("bounded handoff invariant violated: bytes=%d tags=%d", len(prefix), strings.Count(prefix, "<persona-context"))
+	}
 }

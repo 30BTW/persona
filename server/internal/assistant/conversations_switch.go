@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -98,6 +99,8 @@ type conversationSwitchBatch struct {
 	Fallback *conversationSwitchFallback `json:"fallback,omitempty"`
 	// MachineFallback marks a batch automatic cross-machine failover opened (machine_fallback.go).
 	MachineFallback *conversationSwitchMachineFallback `json:"machine_fallback,omitempty"`
+	// AutoFresh marks a batch automatic idle fresh_segment rotation opened (auto_fresh_segment.go).
+	AutoFresh *conversationSwitchAutoFresh `json:"auto_fresh,omitempty"`
 }
 
 type conversationSwitchState struct {
@@ -118,7 +121,8 @@ type conversationSwitchBook struct {
 	scheduled bool
 	idle      bool
 	// due: when a usage-limit fallback next needs a look though nothing is under way (its restore); zero: none.
-	due time.Time
+	due       time.Time
+	autoFresh segmentrotate.Book
 }
 
 // settle records what state leaves to do, with b.mu held: idle when no item is under way and no fallback has its
@@ -791,6 +795,9 @@ func (s *Service) runConversationSwitchesLocked(ctx context.Context, state *conv
 		changed = true
 	}
 	if s.machineFallbacksLocked(ctx, state, now) {
+		changed = true
+	}
+	if s.autoFreshSegmentsLocked(state, now) {
 		changed = true
 	}
 	return changed
