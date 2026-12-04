@@ -251,6 +251,8 @@ export class AssistantNotificationsStore {
       task_title: record.task_title,
       run_id: record.run_id,
       run_status: record.run_status,
+      recording_id: record.recording_id,
+      related_key: record.related_key,
       space: record.space,
       held: record.held,
       held_reason: record.held_reason,

@@ -8,6 +8,7 @@ import { InteractionDecisionForm } from './InteractionDecisionForm';
 import { ReanswerSheet } from './DelegateViews';
 import type { DelegatedAnswer } from '../core/DelegateDecisions';
 import { parseDelegatedHistory } from '../core/DelegateDecisions';
+import { describeAnsweredBy, describeAnsweredVia } from '../core/SupervisionFleet';
 import { Wire } from '../models/Wire';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
@@ -93,16 +94,31 @@ export struct InteractionHistoryPage {
     void this.history.refresh();
   }
 
+  private provenanceText(entry: InteractionHistoryEntry): string {
+    const parts: string[] = [];
+    const bySpec = describeAnsweredBy(entry.answeredBy);
+    if (bySpec) {
+      const label = tr(bySpec.key);
+      parts.push(bySpec.param ? label.replace('{who}', bySpec.param) : label);
+    }
+    const viaSpec = describeAnsweredVia(entry.answeredVia);
+    if (viaSpec) {
+      const base = tr(viaSpec.key);
+      if (viaSpec.channelKey) parts.push(base.replace('{channel}', tr(viaSpec.channelKey)));
+      else if (viaSpec.param !== undefined) parts.push(base.replace('{device}', viaSpec.param).replace('{extension}', viaSpec.param).replace('{channel}', viaSpec.param));
+      else parts.push(base);
+    }
+    return parts.join(' · ');
+  }
+
   private statusLabel(entry: InteractionHistoryEntry): string {
     let base = '';
     if (entry.status === 'pending') base = tr('pending');
     else if (entry.status === 'resolved') base = tr('completed');
     else if (entry.status === 'expired' || entry.status === 'cancelled' || entry.status === 'dismissed') base = tr('canceled');
     else base = entry.status || tr('result_unknown');
-    if (entry.answeredBy === 'assistant') return base + ' · ' + tr('delegate_answered_title');
-    if (entry.answeredBy === 'terminal') return base + ' · ' + tr('delegate_answered_by_terminal');
-    if (entry.answeredBy === 'default') return base + ' · ' + tr('delegate_answered_by_default');
-    return base;
+    const provenance = this.provenanceText(entry);
+    return provenance ? base + ' · ' + provenance : base;
   }
 
   private summary(entry: InteractionHistoryEntry): string {
@@ -162,10 +178,14 @@ export struct InteractionHistoryPage {
 
   private entryKey(entry: InteractionHistoryEntry): string {
     const answerPairs = Object.keys(entry.answers).sort().map((k: string): string => k + '=' + entry.answers[k]).join('&');
+    const viaKey = entry.answeredVia
+      ? [entry.answeredVia.kind, entry.answeredVia.device || '', entry.answeredVia.extension || '', entry.answeredVia.channel || ''].join(':')
+      : '';
     return [
       entry.request.id,
       entry.status,
       entry.answeredBy,
+      viaKey,
       entry.reason,
       String(entry.reanswerable),
       answerPairs,

@@ -10,6 +10,7 @@ import type {
   PushInterceptRecord
 } from './PushIntercepts';
 import { resolvePushInterceptDestination } from './PushIntercepts';
+import { extractRecordingIdFromRelatedKey } from './SupervisionFleet';
 
 export type HeldPushRecord = PushInterceptRecord;
 
@@ -33,6 +34,8 @@ export interface NotificationRecord {
   readonly task_title?: string;
   readonly run_id?: string;
   readonly run_status?: string;
+  readonly recording_id?: string;
+  readonly related_key?: string;
   readonly space?: string;
   readonly held?: boolean;
   readonly held_reason?: string;
@@ -87,6 +90,7 @@ export interface AssistantNotificationEntry {
   readonly deliveryBadge?: NotificationDeliveryBadge;
   readonly fallbackBadge?: NotificationFallbackBadge;
   readonly destination: AssistantNotificationDestination | null;
+  readonly recordingId?: string;
 }
 
 export interface MergeNotificationsInput {
@@ -205,6 +209,8 @@ export function parseNotificationRecord(raw: Object | undefined | null): Notific
     task_title: str(rec, 'task_title'),
     run_id: str(rec, 'run_id'),
     run_status: str(rec, 'run_status'),
+    recording_id: str(rec, 'recording_id'),
+    related_key: str(rec, 'related_key'),
     space: str(rec, 'space'),
     held: boolOpt(rec, 'held'),
     held_reason: str(rec, 'held_reason'),
@@ -406,7 +412,8 @@ export function notificationsEntriesFromRecords(
       heldReasonKey: heldReasonExplanationKey(rec.held, rec.held_reason),
       deliveryBadge: resolveDeliveryBadge(rec),
       fallbackBadge: resolveFallbackBadge(rec),
-      destination: resolveNotificationDestination(rec, defaultMachineId)
+      destination: resolveNotificationDestination(rec, defaultMachineId),
+      recordingId: trimmed(rec.recording_id).toLowerCase() || extractRecordingIdFromRelatedKey(rec.related_key) || undefined
     });
   }
   return sortNotificationEntries(out);
@@ -512,7 +519,8 @@ export function mergeNotificationsAndIntercepts(input: MergeNotificationsInput):
       isRoutine: false,
       runStatus: '',
       heldReasonKey: heldReasonExplanationKey(true, rec.reason),
-      destination: toNotificationDestination(resolvePushInterceptDestination(rec, knownTodoIds))
+      destination: toNotificationDestination(resolvePushInterceptDestination(rec, knownTodoIds)),
+      recordingId: extractRecordingIdFromRelatedKey(rec.related_key) || undefined
     });
   }
 

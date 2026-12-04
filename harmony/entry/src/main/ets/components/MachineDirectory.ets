@@ -15,9 +15,10 @@ import { NeedsYouPulseDot } from './StatusMotionMarks';
 import { workspaceGridColumns, workspaceGridGutter, workspaceHorizontalPadding } from '../core/WorkspaceGrid';
 import { ClientModel } from '../models/ClientModel';
 import { HubProfile, ResourceRow, Wire } from '../models/Wire';
-import { DashboardPoint, MachineAgent, MachineAlert, MachineReading, formatMachineLoad, machineAgents, machineAlerts, machineBytes,
-  machineConcern, machineAgentTimeBeside, machineKey, machineOnline, machinePending, machinePercent, machineTokens, machineTokenTotal,
+import { DashboardPoint, MachineAgent, MachineAlert, MachineReading, formatGpuPercent, formatGpuSummaryText, formatGpuVramUsage, formatMachineLoad, machineAgents, machineAlerts, machineBytes,
+  machineConcern, machineAgentTimeBeside, machineGpus, machineKey, machineOnline, machinePending, machinePercent, machineTokens, machineTokenTotal,
   dashboardLabelTicks, dashboardTickLeft, machineTrace, machineAvatarSymbol, osFamily, percentOf } from '../models/MachineDashboard';
+import type { MachineGpuReading } from '../models/MachineDashboard';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { MachineChart } from './MachineChart';
 import { MachineSubscriptionUsage,SubscriptionAccount } from '../models/MachineSubscriptionUsage';
@@ -441,6 +442,7 @@ export struct MachineDirectory {
       if (Wire.bool(c.raw,'node_mismatch') || Wire.bool(c.raw,'deploying')) Text(tr(Wire.bool(c.raw,'deploying') ? 'admin_node_deploying' : 'machine_update_needed'))
         .fontSize(Tokens.typeSize('caption', this.isCompact)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.working)
       if (!selected && c.online && c.sample && Object.keys(c.sample.latest).length) this.metrics(c.sample,Wire.number(c.system,'cores'))
+      if (!selected && c.online && c.sample && machineGpus(c.sample).length > 0) this.summaryGpuStrip(c.row.id, machineGpus(c.sample))
       if (!selected) {
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
           Button({type:ButtonType.Normal}) {
@@ -851,9 +853,117 @@ export struct MachineDirectory {
       .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(nativeEnvironment.dark),radius:PhoneStyle.cardRadius})
       .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
   }
+  @Builder summaryGpuStrip(machineId: string, gpus: MachineGpuReading[]) {
+    Column({ space: 6 }) {
+      ForEach(gpus.slice(0, 2), (gpu: MachineGpuReading) => {
+        Column({ space: 3 }) {
+          Row({ space: 6 }) {
+            Text(gpu.name)
+              .fontSize(Tokens.typeSize('label', this.isCompact))
+              .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+              .fontWeight(FontWeight.Medium).fontColor(Colors.ink)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+            Text(formatGpuSummaryText(gpu) || '—')
+              .fontSize(Tokens.typeSize('label', this.isCompact))
+              .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+              .fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary).maxLines(1)
+          }.width('100%')
+          if (gpu.utilizationPercent >= 0 || gpu.memoryPercent >= 0) {
+            Progress({
+              value: Math.min(100, Math.max(0, gpu.utilizationPercent >= 0 ? gpu.utilizationPercent : gpu.memoryPercent)),
+              total: 100,
+              type: ProgressType.Linear
+            })
+              .width('100%').height(4).style({ strokeWidth: 4 })
+              .color((gpu.utilizationPercent >= 90 || gpu.memoryPercent >= 90) ? Colors.danger : (gpu.utilizationPercent >= 75 || gpu.memoryPercent >= 80) ? Colors.working : Colors.link)
+              .backgroundColor(Colors.control).accessibilityLevel('no')
+          }
+        }.width('100%').id('machines.card.gpu.' + machineId + '.' + String(gpu.index))
+      }, (gpu: MachineGpuReading) => String(gpu.index) + ':' + gpu.name + ':' + String(gpu.utilizationPercent) + ':' + String(gpu.memoryUsedBytes) + ':' + String(gpu.memoryTotalBytes) + ':' + String(gpu.tempC))
+    }.width('100%').padding({ left: 10, right: 10, top: 8, bottom: 8 }).borderRadius(Tokens.radiusControl)
+      .backgroundColor($r('app.color.machine_count_surface')).id('machines.card.gpus.' + machineId)
+  }
+
+  @Builder gpuDetailSection(gpus: MachineGpuReading[]) {
+    Column({ space: 8 }) {
+      Text(tr('gpu_section_title'))
+        .fontSize(Tokens.typeSize('caption', this.isCompact))
+        .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+        .fontWeight(FontWeight.Medium).fontColor(Colors.secondary)
+        .padding({ left: 4 })
+      ForEach(gpus, (gpu: MachineGpuReading) => {
+        Column({ space: 6 }) {
+          Row({ space: 8 }) {
+            Text(tr('gpu_index_label').replace('{index}', String(gpu.index)))
+              .fontSize(Tokens.typeSize('label', this.isCompact))
+              .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+              .fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
+            Text(gpu.name)
+              .fontSize(Tokens.typeSize('secondary', this.isCompact))
+              .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+              .fontWeight(FontWeight.Bold).fontColor(Colors.ink)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+            if (gpu.tempC > 0) {
+              Text(String(Math.round(gpu.tempC)) + '°C')
+                .fontSize(Tokens.typeSize('label', this.isCompact))
+                .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+                .fontFeature(Tokens.tabularNumerals)
+                .fontColor(gpu.tempC >= 85 ? Colors.danger : Colors.secondary)
+            }
+          }.width('100%')
+          Row({ space: 12 }) {
+            Column({ space: 3 }) {
+              Text(tr('gpu_utilization_label'))
+                .fontSize(Tokens.typeSize('label', this.isCompact))
+                .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+                .fontColor(Colors.secondary)
+              Text(formatGpuPercent(gpu.utilizationPercent))
+                .fontSize(Tokens.typeSize('bodyUi', this.isCompact))
+                .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontFeature(Tokens.tabularNumerals).fontWeight(FontWeight.Bold).fontColor(Colors.ink)
+              if (gpu.utilizationPercent >= 0) {
+                Progress({ value: Math.min(100, gpu.utilizationPercent), total: 100, type: ProgressType.Linear })
+                  .width('100%').height(4).style({ strokeWidth: 4 })
+                  .color(gpu.utilizationPercent >= 90 ? Colors.danger : gpu.utilizationPercent >= 75 ? Colors.working : Colors.link)
+                  .backgroundColor(Colors.control).accessibilityLevel('no')
+              }
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Column({ space: 3 }) {
+              Text(tr('gpu_memory_label'))
+                .fontSize(Tokens.typeSize('label', this.isCompact))
+                .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+                .fontColor(Colors.secondary)
+              Text(formatGpuVramUsage(gpu.memoryUsedBytes, gpu.memoryTotalBytes))
+                .fontSize(Tokens.typeSize('bodyUi', this.isCompact))
+                .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .fontFeature(Tokens.tabularNumerals).fontWeight(FontWeight.Bold).fontColor(Colors.ink)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              if (gpu.memoryPercent >= 0) {
+                Progress({ value: Math.min(100, gpu.memoryPercent), total: 100, type: ProgressType.Linear })
+                  .width('100%').height(4).style({ strokeWidth: 4 })
+                  .color(gpu.memoryPercent >= 90 ? Colors.danger : gpu.memoryPercent >= 80 ? Colors.working : Colors.positive)
+                  .backgroundColor(Colors.control).accessibilityLevel('no')
+              }
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          }.width('100%')
+        }
+        .width('100%')
+        .padding(12)
+        .backgroundColor(Colors.card(this.selected !== undefined))
+        .borderRadius(PhoneStyle.cardRadius)
+        .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(nativeEnvironment.dark), radius: PhoneStyle.cardRadius })
+        .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
+        .id('machines.gpu.' + String(gpu.index))
+      }, (gpu: MachineGpuReading) => String(gpu.index) + ':' + gpu.name + ':' + String(gpu.utilizationPercent) + ':' + String(gpu.memoryUsedBytes) + ':' + String(gpu.memoryTotalBytes) + ':' + String(gpu.tempC))
+    }.width('100%').alignItems(HorizontalAlign.Start).id('machines.gpus')
+  }
+
   @Builder monitor() {
     Column({space:Tokens.inset}) {
       if (this.liveTiles.length) this.liveGrid()
+      if (this.cards[0]?.online && this.detailSample && machineGpus(this.detailSample).length > 0) {
+        this.gpuDetailSection(machineGpus(this.detailSample))
+      }
       if (this.cards[0]?.online && this.detailSample && parseCoreUsages(this.detailSample.latest).length > 1) {
         MachineCoreBarsCard({ cores: parseCoreUsages(this.detailSample.latest), elevated: this.selected !== undefined })
       }

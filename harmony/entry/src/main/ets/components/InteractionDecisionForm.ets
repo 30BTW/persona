@@ -30,6 +30,7 @@ import {
   pickAvailableSenderKey
 } from '../core/OutboundSenders';
 import { delegateContextDisplay } from '../core/DelegateDecisions';
+import { describeAnsweredBy, describeAnsweredVia, extractCardProvenance } from '../core/SupervisionFleet';
 import {
   InteractionChoice, InteractionSchemaField, InteractionValidation,
   interactionCardAgent, interactionCanHandBack, interactionQuestionHeader, interactionPermissionTool, interactionPermissionSubject, interactionSessionAllowance, interactionAllowanceScope,
@@ -2276,9 +2277,36 @@ export struct InteractionDecisionForm {
 
   }
 
+  private resolvedProvenance(): string {
+    const provenance = extractCardProvenance(Wire.parse(this.request.raw), this.request.resolution);
+    const parts: string[] = [];
+    const bySpec = describeAnsweredBy(provenance.answeredBy);
+    if (bySpec) {
+      const label = tr(bySpec.key);
+      parts.push(bySpec.param ? label.replace('{who}', bySpec.param) : label);
+    }
+    const viaSpec = describeAnsweredVia(provenance.answeredVia);
+    if (viaSpec) {
+      const base = tr(viaSpec.key);
+      if (viaSpec.channelKey) parts.push(base.replace('{channel}', tr(viaSpec.channelKey)));
+      else if (viaSpec.param !== undefined) parts.push(base.replace('{device}', viaSpec.param).replace('{extension}', viaSpec.param).replace('{channel}', viaSpec.param));
+      else parts.push(base);
+    }
+    return parts.join(' · ');
+  }
+
   @Builder formBody() {
     this.headerContent()
     if (this.readOnly || this.request.status === 'resolved') {
+      if (this.resolvedProvenance()) {
+        Text(this.resolvedProvenance())
+          .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+          .id('interaction.answered.provenance')
+      }
       if (this.historySummary()) Text(this.historySummary())
         .fontSize(Tokens.body).minFontScale(Tokens.typeMinScale('bodyReading')).maxFontScale(Tokens.typeMaxScale('bodyReading'))
         .fontColor(Colors.ink).width('100%').id('interaction.answered.echo')

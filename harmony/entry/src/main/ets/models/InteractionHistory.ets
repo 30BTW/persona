@@ -1,4 +1,6 @@
 import type { TranscriptItem } from '../core/Domain';
+import type { InteractionAnsweredVia } from '../core/SupervisionFleet';
+import { answeredViaToWire, parseAnsweredVia } from '../core/SupervisionFleet';
 import { decodeInteractionDecision, interactionHistoryResolution, interactionScreenOptions } from './InteractionDecision';
 import type { InteractionChoice } from './InteractionDecision';
 import type { ClientModel } from './ClientModel';
@@ -11,6 +13,7 @@ export class InteractionHistoryEntry {
   status: string = '';
   resolvedAt: string = '';
   answeredBy: string = '';
+  answeredVia: InteractionAnsweredVia | undefined = undefined;
   reason: string = '';
   reanswerable: boolean = false;
   answers: Record<string, string> = {};
@@ -20,6 +23,8 @@ export class InteractionHistoryEntry {
 function historyEnvelope(source: Record<string, Object>, interaction: Record<string, Object>, resolution: Record<string, Object>): Record<string, Object> {
   const envelope = Wire.payload(['interaction', 'status', 'resolution', 'resolved_at'], [interaction, Wire.text(source, 'status'), resolution, Wire.text(source, 'resolved_at')]);
   if (typeof source['reanswerable'] === 'boolean') envelope['reanswerable'] = source['reanswerable'];
+  const viaWire = answeredViaToWire(parseAnsweredVia(source['answered_via']));
+  if (viaWire) envelope['answered_via'] = viaWire;
   return envelope;
 }
 
@@ -187,6 +192,7 @@ export class InteractionHistoryModel {
         const entry = new InteractionHistoryEntry();
         entry.request = request; entry.outcome = outcome; entry.status = request.status; entry.resolvedAt = Wire.text(record, 'resolved_at');
         entry.answeredBy = Wire.text(rawResolution, 'answered_by');
+        entry.answeredVia = parseAnsweredVia(record['answered_via']);
         entry.reason = Wire.text(rawResolution, 'reason');
         entry.manager = Wire.text(source, 'manager') || this.owner;
         if (request.kind === 'question') {

@@ -9,6 +9,11 @@ import { Colors } from '../design/Colors';
 import { PhoneSectionTitle } from '../design/PhoneStyle';
 import { tr } from '../design/Strings';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import {
+  MEETING_LIMIT_CHOICES,
+  MEETING_QUIET_CHOICES,
+  meetingGuardOptionsWithValue
+} from '../core/SupervisionFleet';
 
 @ComponentV2
 export struct PhoneMeetingServices {
@@ -61,6 +66,17 @@ export struct PhoneMeetingServices {
   private serviceLabel(s:MeetingSpeechService):string {
     if (!s.ref) return s.name || tr('meeting_service_builtin');
     return this.speech.choices.filter((c:MeetingSpeechService) => c.name===s.name && !!c.ref).length>1 ? s.name+' · '+s.contribution : s.name;
+  }
+  private reminderIntervalText(minutes:number):string {
+    if (minutes === 0) return tr('supervision_meeting_reminder_off');
+    if (minutes % 60 === 0) return tr('supervision_meeting_reminder_after_hours').replace('{hours}', String(minutes / 60));
+    return tr('supervision_meeting_reminder_after_min').replace('{minutes}', String(minutes));
+  }
+  private guardSheetTitle():string {
+    if (this.panel === 'glossary') return tr('meeting_glossary');
+    if (this.panel === 'quiet') return tr('supervision_meeting_quiet_reminder');
+    if (this.panel === 'limit') return tr('supervision_meeting_limit_reminder');
+    return tr('meeting_service');
   }
   @Builder note(value:string) {
     Text(value)
@@ -190,17 +206,75 @@ export struct PhoneMeetingServices {
     this.note(tr('meeting_wifi_note'))
     if (this.networkProblem) this.line(tr('knowledge_storage_unavailable'),tr('retry'),'settings.meeting.transcription.wifi.retry',() => this.loadNetwork())
   }
+  @Builder guardChoices(field: 'meeting_quiet_minutes' | 'meeting_limit_minutes', options: number[], selected: number) {
+    List() {
+      ForEach(options, (minutes: number) => {
+        ListItem() {
+          this.line(
+            this.reminderIntervalText(minutes),
+            selected === minutes ? '✓' : '',
+            'settings.meeting.guard.' + field + '.' + String(minutes),
+            () => {
+              this.speech.chooseGuard(field, minutes).then((ok: boolean) => { if (ok) this.modal = false; });
+            }
+          )
+        }
+      }, (minutes: number) => String(minutes))
+    }.padding(12).width('100%')
+  }
+  @Builder recordingReminders() {
+    PhoneSectionTitle({ text: tr('supervision_meeting_reminders_title') })
+    Column() {
+      this.line(
+        tr('supervision_meeting_quiet_reminder'),
+        this.reminderIntervalText(this.speech.quietMinutes),
+        'settings.meeting.reminder.quiet',
+        () => { this.panel = 'quiet'; this.modal = true; }
+      )
+      Divider().strokeWidth(0.5).color(Colors.divider).margin({ left: 15 })
+      this.line(
+        tr('supervision_meeting_limit_reminder'),
+        this.reminderIntervalText(this.speech.limitMinutes),
+        'settings.meeting.reminder.limit',
+        () => { this.panel = 'limit'; this.modal = true; }
+      )
+      Divider().strokeWidth(0.5).color(Colors.divider).margin({ left: 15 })
+      Row({ space: 10 }) {
+        Text(tr('supervision_meeting_quiet_auto_end'))
+          .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('bodyUi'))
+          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+          .fontColor(this.speech.quietMinutes === 0 ? Colors.secondary : Colors.ink)
+          .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.speech.quietAutoEnd })
+          .enabled(!this.speech.guardSaving && this.speech.quietMinutes > 0)
+          .accessibilityText(tr('supervision_meeting_quiet_auto_end'))
+          .onChange((value: boolean) => { void this.speech.chooseGuard('meeting_quiet_auto_end', value); })
+          .id('settings.meeting.reminder.auto_end')
+      }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 15, right: 15, top: 5, bottom: 5 })
+    }.width('100%').backgroundColor(Colors.surface).borderRadius(12).id('settings.meeting.reminders')
+    if (this.speech.guardError) Text(tr(this.speech.guardError))
+      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('caption'))
+      .maxFontScale(Tokens.typeMaxScale('caption'))
+      .fontColor(Colors.danger)
+      .width('100%').padding({ left: 14, right: 14, top: 3 })
+    this.note(tr('supervision_meeting_reminders_footer'))
+  }
   @Builder sheet() {
     if (this.panel==='glossary') this.glossary()
+    else if (this.panel==='quiet') this.guardChoices('meeting_quiet_minutes', meetingGuardOptionsWithValue(MEETING_QUIET_CHOICES, this.speech.quietMinutes), this.speech.quietMinutes)
+    else if (this.panel==='limit') this.guardChoices('meeting_limit_minutes', meetingGuardOptionsWithValue(MEETING_LIMIT_CHOICES, this.speech.limitMinutes), this.speech.limitMinutes)
     else this.providers()
   }
   build() {
     Column({space:5}) {
       this.calendar()
       if (this.speech.offered) this.transcription()
+      if (this.speech.guardOffered) this.recordingReminders()
       if (this.supportsAudio()) this.networkPolicy()
     }.width('100%').alignItems(HorizontalAlign.Start).id('settings.meeting.services')
-    .bindSheet($$this.modal,this.sheet(),{title:{title:tr(this.panel==='glossary' ? 'meeting_glossary' : 'meeting_service')},
+    .bindSheet($$this.modal,this.sheet(),{title:{title:this.guardSheetTitle()},
       height:this.panel==='glossary' ? SheetSize.LARGE : SheetSize.MEDIUM,showClose:true,onDisappear:() => { this.panel='';this.draft=''; }})
   }
 }

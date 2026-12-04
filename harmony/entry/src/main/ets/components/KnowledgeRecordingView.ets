@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import type { MeetingAsk } from '../models/MeetingRoom';
 import { Symbols } from '../design/Symbols';
 import { Colors } from '../design/Colors';
@@ -14,6 +15,7 @@ import { meetingEcho } from '../platform/MeetingEchoPreference';
 import type { ClientModel } from '../models/ClientModel';
 import { toastCenter } from '../models/ToastCenter';
 import { formatTapeClock } from '../core/MeetingTapes';
+import { formatMeetingReminderDurationParts } from '../core/SupervisionFleet';
 import { MeetingTapesPage } from './MeetingTapesPage';
 
 /** Capture controls for the local recording owned by the current Knowledge Hub/manager. */
@@ -178,6 +180,77 @@ export struct KnowledgeRecordingView {
     }.width('100%').alignItems(HorizontalAlign.Start).padding(15).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
       .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:PhoneStyle.cardRadius})
       .shadow(PhoneStyle.cardElevation(this.environment.dark)).id('recordings.hub')
+  }
+
+  private reminderPromptText(): string {
+    const reason = this.model.hubAudio.reminderReason;
+    const mins = this.model.hubAudio.reminderMinutes;
+    if (reason === 'quiet') {
+      return tr('supervision_meeting_reminder_quiet').replace('{minutes}', String(mins));
+    }
+    if (reason === 'long') {
+      const parts = formatMeetingReminderDurationParts(mins);
+      const duration = parts.hours === 0
+        ? tr('supervision_meeting_duration_minutes').replace('{count}', String(parts.minutes))
+        : parts.minutes === 0
+          ? tr('supervision_meeting_duration_hours').replace('{count}', String(parts.hours))
+          : tr('supervision_meeting_duration_hours_minutes').replace('{hours}', String(parts.hours)).replace('{minutes}', String(parts.minutes));
+      return tr('supervision_meeting_reminder_long').replace('{duration}', duration);
+    }
+    return '';
+  }
+
+  @Builder hubReminderBanner() {
+    if (this.model.hubAudio.reminderReason && this.model.captureState === 'recording') {
+      Column({ space: 8 }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.exclamationmark_triangle_fill'))
+            .fontSize('16vp')
+            .fontColor([Colors.working])
+            .accessibilityLevel('no')
+          Text(this.reminderPromptText())
+            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor(Colors.ink)
+            .layoutWeight(1)
+        }.width('100%').alignItems(VerticalAlign.Top)
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
+          Button(tr('supervision_meeting_stop'), { type: ButtonType.Capsule })
+            .constraintSize({ minHeight: Tokens.controlBar })
+            .padding({ left: 14, right: 14 })
+            .fontSize(Tokens.typeSize('buttonSecondary', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .fontColor(Colors.onAction)
+            .backgroundColor(Colors.danger)
+            .onClick(() => {
+              Haptics.attention();
+              this.model.stop().catch(() => false);
+            })
+            .id('recordings.reminder.stop')
+          Button(tr('supervision_meeting_keep_recording'), { type: ButtonType.Capsule })
+            .constraintSize({ minHeight: Tokens.controlBar })
+            .padding({ left: 14, right: 14 })
+            .fontSize(Tokens.typeSize('buttonSecondary', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .fontColor(Colors.ink)
+            .backgroundColor(Colors.surface)
+            .enabled(!this.model.keepingReminder)
+            .onClick(() => {
+              Haptics.selection();
+              this.model.keepReminder().catch(() => false);
+            })
+            .id('recordings.reminder.keep')
+        }.width('100%')
+      }
+      .width('100%')
+      .padding(12)
+      .backgroundColor(Colors.workingWash)
+      .borderRadius(Tokens.radiusCard)
+      .id('recordings.hub.reminder')
+    }
   }
 
   @Builder meetingRoom() {
@@ -414,11 +487,16 @@ export struct KnowledgeRecordingView {
           .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
           .fontColor(Colors.secondary).width('100%')
+        if (this.model.endedElsewhereNotice) Text(tr('supervision_meeting_ended_elsewhere'))
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.working).width('100%').id('knowledge.recording.ended_elsewhere')
       }.width('100%').alignItems(HorizontalAlign.Start).padding(15).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
         .border({width:this.model.captureState === 'recording' ? 0.8 : PhoneStyle.surfaceEdgeWidth(0.5),
           color:this.model.captureState === 'recording' ? Colors.danger : PhoneStyle.cardBorder(this.environment.dark),radius:PhoneStyle.cardRadius})
         .shadow(PhoneStyle.cardElevation(this.environment.dark))
         .animation(Motion.state(this.environment.reduceMotion))
+      this.hubReminderBanner()
       if (this.hasHubTranscription()) this.hubTranscription()
       if (this.model.room.active && this.model.entry?.roomRole!=='off') this.meetingRoom()
       this.rollingRecordingCard()

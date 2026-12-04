@@ -56,6 +56,7 @@ import {
   reanswerErrorKey
 } from './InteractionDecision';
 import type { DelegatedAnswer, DelegatedQuestion } from '../core/DelegateDecisions';
+import { answeredViaToWire, parseAnsweredVia } from '../core/SupervisionFleet';
 import { ChatAttachments } from './ChatAttachments';
 import { AgentAttentionCard, agentAttentionCards, waitingAgentBadge } from './AgentAttention';
 import type { PreparedAttachmentSend } from './ChatAttachments';
@@ -2324,11 +2325,19 @@ export class ClientModel {
           const ixObj = Wire.object(data, 'interaction');
           const resolvedId = Wire.text(data, 'id') || Wire.text(ixObj, 'id');
           const resInfo = parseResolutionInfo(data);
-          if (resolvedId && resInfo.answered_by === 'assistant') {
+          const viaWire = answeredViaToWire(parseAnsweredVia(data['answered_via']));
+          if (resolvedId) {
             const matched = this.pendingDecisions.find((item: Decision) => item.id === resolvedId) ||
               (this.decision?.id === resolvedId ? this.decision : undefined) ||
               (Object.keys(ixObj).length > 0 ? decodeInteractionDecision(data) : undefined);
-            if (matched) this.keepDelegatedAnswer(matched, resInfo.answered_by, resInfo.reason, resInfo.answers);
+            if (matched && viaWire) {
+              const parsedRaw = Wire.parse(matched.raw);
+              parsedRaw['answered_via'] = viaWire;
+              matched.raw = JSON.stringify(parsedRaw);
+            }
+            if (matched && resInfo.answered_by === 'assistant') {
+              this.keepDelegatedAnswer(matched, resInfo.answered_by, resInfo.reason, resInfo.answers);
+            }
           }
         }
         if (type === 'inbox') this.inboxRead.change++;
@@ -4628,6 +4637,13 @@ export class ClientModel {
     if (authoritativeResolution) {
       decision.resolution = authoritativeResolution;
       if (expected && expected !== decision) expected.resolution = authoritativeResolution;
+    }
+    const viaWire = answeredViaToWire(parseAnsweredVia(resolveResult['answered_via']));
+    if (viaWire) {
+      const parsedRaw = Wire.parse(decision.raw);
+      parsedRaw['answered_via'] = viaWire;
+      decision.raw = JSON.stringify(parsedRaw);
+      if (expected && expected !== decision) expected.raw = decision.raw;
     }
     decision.status = 'resolved';
     if (expected && expected !== decision) expected.status = 'resolved';

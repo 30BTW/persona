@@ -1,18 +1,35 @@
 import { ResourceRow, Wire } from './Wire';
 import type { WorkingPeerOrder } from '../core/WorkingPeerOrder';
 import { TokenFormat } from '../core/TokenFormat';
+import type { MachineGpuReading } from '../core/SupervisionFleet';
+import {
+  formatGpuMemoryMbGb,
+  formatGpuPercent,
+  formatGpuSummaryText,
+  formatGpuVramUsage,
+  parseMachineGpus
+} from '../core/SupervisionFleet';
+
+export { formatGpuMemoryMbGb, formatGpuPercent, formatGpuSummaryText, formatGpuVramUsage, parseMachineGpus };
+export type { MachineGpuReading };
 
 export class MachineReading {
   system: Record<string,Object>;
   latest: Record<string,Object>;
   points: Record<string,Object>[];
   usage: Record<string,Object>;
+  gpus: MachineGpuReading[];
   constructor(data: Record<string,Object>) {
     this.system = Wire.object(data, 'system');
     this.latest = Wire.object(data, 'latest');
     this.points = Wire.rows(data, 'points');
     this.usage = Wire.object(data, 'usage');
+    this.gpus = parseMachineGpus(this.latest);
   }
+}
+
+export function machineGpus(reading: MachineReading | undefined): MachineGpuReading[] {
+  return reading ? reading.gpus : [];
 }
 
 export class MachineAlert {

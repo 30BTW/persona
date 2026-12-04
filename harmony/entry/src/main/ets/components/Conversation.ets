@@ -402,6 +402,7 @@ export struct Conversation {
   @Event onOpenVoiceSettings: (page: string, row: ResourceRow) => void = (_page: string, _row: ResourceRow): void => {};
   @Event onPlace: (name: string) => void = () => {};
   @Event onOpenComputer: (row: ResourceRow) => void = () => {};
+  @Event onOpenInChatScreen: (row: ResourceRow) => void = () => {};
   @Event onShowActions: () => void = () => {};
   @Event onHideActions: (request: number) => void = () => {};
   @Param askSideRequest: number = 0;
@@ -5136,7 +5137,7 @@ export struct Conversation {
   }
 
   @Builder readingDiagnosticsStrip() {
-    if (this.sessionDiagnostics !== null || this.userTurnCount >= 2) {
+    if (this.sessionDiagnostics !== null || this.userTurnCount >= 2 || (this.handoffComputer && !this.viewingHistory)) {
       Row({ space: Tokens.spaceS }) {
         if (this.sessionDiagnostics !== null) {
           Text(this.sessionDiagnostics?.compactLabel ?? '')
@@ -5161,6 +5162,36 @@ export struct Conversation {
             .id('chat.diagnostics.context')
         }
         Blank().layoutWeight(1)
+        if (this.handoffComputer && !this.viewingHistory) {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.display'))
+                .fontSize('13vp')
+                .fontColor([Colors.link])
+                .accessibilityLevel('no')
+              Text(tr('in_chat_screen_open'))
+                .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('label'))
+                .maxFontScale(Tokens.typeMaxScale('label'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Colors.link)
+                .maxLines(1)
+            }
+            .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+          }
+          .constraintSize({ minHeight: 30 })
+          .responseRegion(ButtonStyles.barTouchRegion(30))
+          .backgroundColor(Colors.control)
+          .accessibilityText(tr('in_chat_screen_open'))
+          .onClick(() => {
+            const computer = this.handoffComputer;
+            if (this.admission() && computer) {
+              Haptics.tap();
+              this.onOpenInChatScreen(computer);
+            }
+          })
+          .id('chat.diagnostics.screen')
+        }
         if (this.userTurnCount >= 2) {
           Row({ space: Tokens.spaceXs }) {
             Button({ type: ButtonType.Circle }) {

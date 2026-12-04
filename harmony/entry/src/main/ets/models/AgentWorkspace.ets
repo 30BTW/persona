@@ -30,6 +30,7 @@ import type { SideFoldChildrenMeta, SideFoldResult, SideFoldSession, SideRollup,
 import { FOLDED_AS_SIDE, SESSIONS_SIDE_FOLD_FEATURE, foldSideSessions } from '../core/SideFold';
 import type { SessionHistoryLookupRow } from '../core/EngineSwitch';
 import { engineSessionKey, engineSwitchHome, historicalEngineSessionKeys, parseEngineHistory } from '../core/EngineSwitch';
+import { canMovePinnedIndex, reorderPinnedKeys } from '../core/SupervisionFleet';
 
 const AGENT_GROUPINGS: string[] = ['repo','space','todo','state','machine','app','recent','direction'];
 export const agentGroupingLabels: Record<string,string> = {
@@ -916,6 +917,60 @@ export class AgentWorkspace {
   async togglePin(row: ResourceRow, space: boolean = false): Promise<boolean> {
     const key = space ? rowSpaceKey(row) : this.sessionKey(row);
     return key ? this.changePreference('pins', key, space, row) : false;
+  }
+
+  private pinKeyCandidates(row: ResourceRow): string[] {
+    const key = this.sessionKey(row);
+    if (!key) return [];
+    const prefix = row.manager || row.group;
+    return prefix ? [key, prefix + '|' + key] : [key];
+  }
+
+  private ownerPinnedRows(row: ResourceRow): ResourceRow[] {
+    const owner = this.ownerFor(row);
+    const pinnedGroup = this.groups.find((group: AgentWorkspaceGroup) => group.id === 'pinned');
+    if (!pinnedGroup) return [];
+    return pinnedGroup.rows.filter((candidate: ResourceRow) => this.ownerFor(candidate) === owner && this.isPinned(candidate));
+  }
+
+  canMovePin(row: ResourceRow, direction: 'up' | 'down'): boolean {
+    if (!this.isPinned(row) || !this.rowOnline(row) || this.busy) return false;
+    const rows = this.ownerPinnedRows(row);
+    const targetKey = rowKey(row);
+    const idx = rows.findIndex((candidate: ResourceRow) => candidate === row || rowKey(candidate) === targetKey);
+    return canMovePinnedIndex(idx, rows.length, direction);
+  }
+
+  async movePin(row: ResourceRow, direction: 'up' | 'down'): Promise<boolean> {
+    if (!this.client || this.busy || !this.isPinned(row)) return false;
+    const path = '/api/v1/pins';
+    const snapshot = this.captureRow(row, path);
+    if (!snapshot || this.blocked(snapshot, path)) return false;
+    const targetKeys = this.pinKeyCandidates(row);
+    if (!targetKeys.length) return false;
+    const visibleSets = this.ownerPinnedRows(row).map((r: ResourceRow) => this.pinKeyCandidates(r));
+    this.busy = true; this.error = '';
+    try {
+      const current = await snapshot.repo.call(path);
+      if (!this.active(snapshot)) return false;
+      const spaces = stringsFrom(current, 'spaces');
+      const sessions = stringsFrom(current, 'sessions');
+      const nextSessions = reorderPinnedKeys(sessions, targetKeys, visibleSets, direction);
+      if (!nextSessions) return false;
+      const body = Wire.payload(['spaces', 'sessions'], [spaces, nextSessions]);
+      if (!this.active(snapshot) || this.blocked(snapshot, path)) return false;
+      await snapshot.repo.call(path, 'PUT', body, '', (): boolean => this.active(snapshot));
+      if (!this.ownerActive(snapshot)) return false;
+      this.releaseFreeze();
+      this.applyPins(spaces, nextSessions, snapshot.client);
+      this.refreezeAfterFilter();
+      return true;
+    } catch (failure) {
+      if (this.active(snapshot)) this.fail(failure as Error);
+      return false;
+    } finally {
+      if (this.ownerActive(snapshot)) this.busy = false;
+    }
   }
 
   async toggleMute(row: ResourceRow, space: boolean = false): Promise<boolean> {

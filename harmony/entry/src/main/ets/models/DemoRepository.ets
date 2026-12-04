@@ -3,6 +3,7 @@ import type { BytesResponse } from '../platform/HubTransport';
 import { LocalStore } from '../platform/LocalStore';
 import { Wire, ChatMessage, ResourceRow } from './Wire';
 import type { BotmuxAttachmentMeta, BotmuxMessage } from '../core/BotmuxPresentation';
+import { isValidMeetingLimitMinutes, isValidMeetingQuietMinutes } from '../core/SupervisionFleet';
 import { TODO_LIST_SECTIONS } from './TodoViewWire';
 import { HubRepository } from './HubRepository';
 import { DemoTransport } from './DemoTransport';
@@ -446,6 +447,10 @@ export class DemoRepository extends HubRepository {
   private weeklyReviewSettingsData: DemoRecord = {};
   private triageSwitchesData: DemoRecord = {};
   private conversationTopicsData: Map<string, DemoRecord> = new Map();
+  private meetingQuietMinutesVal: number = 20;
+  private meetingLimitMinutesVal: number = 180;
+  private meetingQuietAutoEndVal: boolean = false;
+  private activeRecordingsNowData: DemoRecord[] = [];
   private keepSeenUnreadEnabled: boolean = false;
   private spaceCloseUndoArchive: Map<string, string[]> = new Map();
   private transcriptHistory: Map<string, string> = new Map();
@@ -790,8 +795,11 @@ export class DemoRepository extends HubRepository {
     this.alwaysGrantsByConversation.set(this.mainId, [
       demoRecord(['key_hash', 'tool_name', 'created_at'], ['a'.repeat(64), 'Bash', '2026-11-27T08:50:00Z'])
     ]);
-    this.pinsData = demoRecord(['spaces', 'sessions'], [[], []]);
+    this.pinsData = demoRecord(['spaces', 'sessions'], [[], [DEMO_MACHINE + '/demo-agent-changelog', DEMO_MACHINE + '/demo-agent-notes']]);
     this.mutesData = demoRecord(['spaces', 'sessions', 'allowed'], [[], [], []]);
+    this.activeRecordingsNowData = [
+      demoRecord(['id', 'name', 'device', 'started_at'], ['demo-rec-live-1', 'Release Standup', 'computer', '2026-12-04T19:00:00Z'])
+    ];
     const capabilities: DemoRecord = demoRecord(
       ['read', 'send', 'approve', 'interrupt', 'terminal', 'close', 'rename', 'rewind', 'edit_in_place', 'rewind_code'],
       [true, true, true, true, true, true, true, true, true, true]
@@ -1449,6 +1457,14 @@ export class DemoRepository extends HubRepository {
             'Picked PostgreSQL because existing cluster config uses pgx.'
           ])
         ])
+      ]),
+      demoRecord(['id', 'machine_id', 'session_id', 'manager', 'status', 'revision', 'created_at', 'resolved_at', 'answered_via', 'resolution', 'interaction'], [
+        'demo-perm-answered-via-1', DEMO_MACHINE, 'demo-agent-changelog', DEMO_MANAGER, 'resolved', 'demo-rev-via-1', askedAtDemo, '2026-11-27T09:02:00Z',
+        demoRecord(['kind', 'device_id', 'device', 'platform', 'role', 'owner'], ['device', 'dev_demo_web', 'Work browser', 'web', 'full', true]),
+        demoRecord(['allow'], [true]),
+        demoRecord(['id', 'kind', 'tool_name', 'status', 'created_at', 'summary'], [
+          'demo-perm-answered-via-1', 'permission', 'Bash', 'resolved', askedAtDemo, 'Run release verification script'
+        ])
       ])
     ];
     this.demoExtensionDetails = new Map();
@@ -1823,6 +1839,7 @@ export class DemoRepository extends HubRepository {
     if (resource === 'kb-search') return this.searchKnowledge(query, verb);
     if (resource === 'kb-trash') return this.kbTrashRoute(parts, verb);
     if (resource === 'kb') return this.knowledgeRoute(parts, query, verb, input);
+    if (resource === 'recordings') return this.recordingsRoute(parts, query, verb, input);
     if (resource === 'inbox') return this.inboxRoute(parts, verb, input, operationId);
     if (resource === 'messaging') return this.messaging(parts, query, verb, input, operationId);
     if (resource === 'lark') return this.legacyLark(parts, query, verb, input);
@@ -2145,6 +2162,9 @@ export class DemoRepository extends HubRepository {
         'todos_v2_fold_children',
         'todos_v2_quiet_hours',
         'todos_v2_digest_window_minutes',
+        'meeting_quiet_minutes',
+        'meeting_limit_minutes',
+        'meeting_quiet_auto_end',
         'labs_seen'
       ];
       const keys = Object.keys(body);
@@ -2196,6 +2216,20 @@ export class DemoRepository extends HubRepository {
         const m = body['todos_v2_digest_window_minutes'];
         if (typeof m !== 'number' || !DEMO_TODOS_V2_DIGEST_WINDOW.includes(m)) throw new HttpFailure(400, 'demo_invalid_input');
         this.todosV2DigestWindowMinutesVal = m;
+      }
+      if (Wire.has(body, 'meeting_quiet_minutes')) {
+        const qm = body['meeting_quiet_minutes'];
+        if (typeof qm !== 'number' || !isValidMeetingQuietMinutes(qm)) throw new HttpFailure(400, 'bad_meeting_guard');
+        this.meetingQuietMinutesVal = qm;
+      }
+      if (Wire.has(body, 'meeting_limit_minutes')) {
+        const lm = body['meeting_limit_minutes'];
+        if (typeof lm !== 'number' || !isValidMeetingLimitMinutes(lm)) throw new HttpFailure(400, 'bad_meeting_guard');
+        this.meetingLimitMinutesVal = lm;
+      }
+      if (Wire.has(body, 'meeting_quiet_auto_end')) {
+        if (typeof body['meeting_quiet_auto_end'] !== 'boolean') throw new HttpFailure(400, 'bad_meeting_guard');
+        this.meetingQuietAutoEndVal = body['meeting_quiet_auto_end'] === true;
       }
       if (Wire.has(body, 'labs_seen')) {
         const list = this.safeStringList(body, 'labs_seen');
@@ -2269,6 +2303,9 @@ export class DemoRepository extends HubRepository {
           'todos_v2_fold_children',
           'todos_v2_quiet_hours',
           'todos_v2_digest_window_minutes',
+          'meeting_quiet_minutes',
+          'meeting_limit_minutes',
+          'meeting_quiet_auto_end',
           'labs_seen',
           'settings_revision',
           'leaders',
@@ -2292,6 +2329,9 @@ export class DemoRepository extends HubRepository {
           this.todosV2FoldChildrenFlag,
           this.todosV2QuietHoursStr,
           this.todosV2DigestWindowMinutesVal,
+          this.meetingQuietMinutesVal,
+          this.meetingLimitMinutesVal,
+          this.meetingQuietAutoEndVal,
           this.labsSeenData.slice(),
           'demo-settings-' + String(this.assistantSettingsRev),
           this.leaderIds.slice(),
@@ -5177,8 +5217,9 @@ export class DemoRepository extends HubRepository {
     }
     const system = demoRecord(['os', 'distro', 'name', 'version', 'cores', 'memory'],
       ['darwin', 'macos', 'macOS Sequoia', '15.6', 12, 38654705664]);
-    const latest = demoRecord(['cpu', 'cores', 'load', 'mem_used', 'mem_total', 'disk_used', 'disk_total', 'net_rx', 'net_tx'],
-      [28.4, [24, 38, 15, 62, 19, 44, 28, 31, 12, 18, 22, 16], 2.4, 19327352832, 38654705664, 412316860416, 1000204886016, 485000, 142000]);
+    const latest = demoRecord(['cpu', 'cores', 'load', 'mem_used', 'mem_total', 'disk_used', 'disk_total', 'net_rx', 'net_tx', 'gpus'],
+      [28.4, [24, 38, 15, 62, 19, 44, 28, 31, 12, 18, 22, 16], 2.4, 19327352832, 38654705664, 412316860416, 1000204886016, 485000, 142000,
+        [demoRecord(['index', 'name', 'utilization_percent', 'memory_used_bytes', 'memory_total_bytes', 'temp_c'], [0, 'NVIDIA RTX 4090', 38.5, 8589934592, 25769803776, 54])]]);
     const today = demoRecord(['in', 'out', 'cache_write', 'cache_read'], [184000, 62000, 41000, 980000]);
     const usage = demoRecord(['per_minute', 'today', 'recent'], [12400, today, [8200, 9600, 11200, 10800, 13400, 12900, 11800, 12400]]);
     return demoRecord(['machine_id', 'system', 'latest', 'points', 'usage'], [DEMO_MACHINE, system, latest, points, usage]);
@@ -6199,6 +6240,7 @@ export class DemoRepository extends HubRepository {
         }
         const sanitized = omitFields(body, ['values']);
         request['status'] = 'resolved'; request['resolution'] = sanitized;
+        request['answered_via'] = demoRecord(['kind', 'device_id', 'device', 'platform', 'role', 'owner'], ['device', 'dev_demo_phone', 'Demo Phone', 'harmonyos', 'full', true]);
         interaction['status'] = 'resolved'; request['interaction'] = interaction;
         return demoRecord(['status'], ['resolved']);
       }
@@ -6207,6 +6249,7 @@ export class DemoRepository extends HubRepository {
           throw new HttpFailure(400, 'demo_invalid_resolution');
         }
         request['status'] = 'resolved'; request['resolution'] = cloneRecord(body);
+        request['answered_via'] = demoRecord(['kind', 'device_id', 'device', 'platform', 'role', 'owner'], ['device', 'dev_demo_phone', 'Demo Phone', 'harmonyos', 'full', true]);
         interaction['status'] = 'resolved'; request['interaction'] = interaction;
         return demoRecord(['status'], ['resolved']);
       }
@@ -6216,10 +6259,28 @@ export class DemoRepository extends HubRepository {
         if (!hasKeys && !hasOpt) throw new HttpFailure(400, 'demo_invalid_resolution');
         const sanitized = Wire.bool(interaction, 'secret') ? omitFields(body, ['text']) : cloneRecord(body);
         request['status'] = 'resolved'; request['resolution'] = sanitized;
+        request['answered_via'] = demoRecord(['kind', 'device_id', 'device', 'platform', 'role', 'owner'], ['device', 'dev_demo_phone', 'Demo Phone', 'harmonyos', 'full', true]);
         interaction['status'] = 'resolved'; request['interaction'] = interaction;
         return demoRecord(['status'], ['resolved']);
       }
       throw new HttpFailure(400, 'demo_invalid_resolution');
+    }
+    throw new HttpFailure(404, 'demo_unsupported');
+  }
+
+  private recordingsRoute(parts: string[], query: Record<string, string>, method: string, body: DemoRecord): DemoRecord {
+    if (parts.length === 1 && method === 'GET' && query['now'] === '1') {
+      return demoRecord(['now'], [cloneRecords(this.activeRecordingsNowData)]);
+    }
+    if (parts.length === 3 && parts[2] === 'stop' && method === 'POST') {
+      const targetId = parts[1].toLowerCase();
+      this.activeRecordingsNowData = this.activeRecordingsNowData.filter((rec: DemoRecord) => Wire.text(rec, 'id').toLowerCase() !== targetId);
+      return demoRecord(['state'], ['ended']);
+    }
+    if (parts.length === 3 && parts[2] === 'keep' && method === 'POST') {
+      const reason = Wire.text(body, 'reason');
+      if (reason !== 'quiet' && reason !== 'long') throw new HttpFailure(400, 'bad_reminder');
+      return demoRecord(['kept'], [true]);
     }
     throw new HttpFailure(404, 'demo_unsupported');
   }

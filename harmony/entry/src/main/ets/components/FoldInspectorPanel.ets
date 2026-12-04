@@ -9,7 +9,8 @@ import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
 import { ClientModel } from '../models/ClientModel';
-import { MachineReading, machineKey, machineOnline, machinePercent, osFamily } from '../models/MachineDashboard';
+import { MachineReading, formatGpuSummaryText, machineGpus, machineKey, machineOnline, machinePercent, osFamily } from '../models/MachineDashboard';
+import type { MachineGpuReading } from '../models/MachineDashboard';
 import { SubscriptionAccount, SubscriptionWindow, usageProviderTitle } from '../models/MachineSubscriptionUsage';
 import { SessionWorkspace } from '../models/SessionWorkspace';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -379,6 +380,12 @@ export struct FoldInspectorPanel {
     if (percent >= dangerAt) return Colors.danger;
     if (percent >= warnAt) return Colors.working;
     return Colors.positive;
+  }
+
+  private machineGpuList(machine: ResourceRow): MachineGpuReading[] {
+    if (!machineOnline(machine)) return [];
+    const key = machineKey(machine.group, machine.manager, machine.id);
+    return machineGpus(this.machineReadings.get(key));
   }
 
   private machineHardwareCaption(machine: ResourceRow): string {
@@ -1337,6 +1344,22 @@ export struct FoldInspectorPanel {
                           'fold.workbench.machine.load.' + machine.id
                         )
                       }
+                    }
+                    .width('100%')
+                    .alignItems(HorizontalAlign.Start)
+                    .padding({ top: Tokens.spaceXs })
+                  }
+                  if (this.machineGpuList(machine).length > 0) {
+                    Column({ space: Tokens.spaceXs }) {
+                      ForEach(this.machineGpuList(machine), (gpu: MachineGpuReading) => {
+                        this.machineTelemetryGauge(
+                          gpu.name,
+                          formatGpuSummaryText(gpu) || '—',
+                          gpu.utilizationPercent >= 0 ? gpu.utilizationPercent : Math.max(0, gpu.memoryPercent),
+                          this.telemetryGaugeTint(gpu.utilizationPercent >= 0 ? gpu.utilizationPercent : Math.max(0, gpu.memoryPercent), 75, 90),
+                          'fold.workbench.machine.gpu.' + machine.id + '.' + String(gpu.index)
+                        )
+                      }, (gpu: MachineGpuReading) => String(gpu.index) + ':' + gpu.name + ':' + String(gpu.utilizationPercent) + ':' + String(gpu.memoryUsedBytes) + ':' + String(gpu.memoryTotalBytes) + ':' + String(gpu.tempC))
                     }
                     .width('100%')
                     .alignItems(HorizontalAlign.Start)

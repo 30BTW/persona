@@ -16,6 +16,8 @@ import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { AssistantNotificationsStore, assistantNotificationsStore } from '../models/AssistantNotificationsStore';
+import { ActiveRecordingsStore, activeRecordingsStore } from '../models/ActiveRecordingsStore';
+import { toastCenter } from '../models/ToastCenter';
 import { ClientModel } from '../models/ClientModel';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
@@ -35,6 +37,7 @@ export struct AssistantNotificationsPage {
   @Event onClose: () => void = () => {};
 
   @Local private store: AssistantNotificationsStore = assistantNotificationsStore;
+  @Local private activeRecordings: ActiveRecordingsStore = activeRecordingsStore;
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private filter: AssistantNotificationsFilter = 'unhandled';
   @Local private refreshing: boolean = false;
@@ -43,6 +46,8 @@ export struct AssistantNotificationsPage {
   aboutToAppear(): void {
     this.store.configure(this.model);
     this.store.setVisible(true);
+    this.activeRecordings.configure(this.model);
+    this.activeRecordings.refresh(this.model).catch(() => undefined);
   }
 
   aboutToDisappear(): void {
@@ -52,6 +57,7 @@ export struct AssistantNotificationsPage {
   @Monitor('model', 'model.profile', 'model.connected', 'model.demo')
   onModelScopeChanged(): void {
     this.store.configure(this.model);
+    this.activeRecordings.configure(this.model);
   }
 
   @Monitor('model.todos', 'model.machines', 'model.mainMachineId')
@@ -172,6 +178,25 @@ export struct AssistantNotificationsPage {
     return badge.tone + '|' + badge.labelKey + '|' + badge.channel + '|' + (badge.detail || '');
   }
 
+  private isRecordingActiveForEntry(entry: AssistantNotificationEntry): boolean {
+    if (!entry.recordingId) return false;
+    return this.activeRecordings.recordings.some((r) => r.id === entry.recordingId);
+  }
+
+  private stopRecordingForEntry(entry: AssistantNotificationEntry): void {
+    if (!entry.recordingId) return;
+    Haptics.attention();
+    void this.activeRecordings.stopRecording(this.model, entry.recordingId).then((state) => {
+      if (state) {
+        if (entry.canAck && !entry.isHandled) {
+          void this.store.toggleAck(this.model, entry.id, true);
+        }
+      } else if (this.activeRecordings.lastError) {
+        toastCenter.error(tr(this.activeRecordings.lastError));
+      }
+    });
+  }
+
   private entryRenderKey(entry: AssistantNotificationEntry): string {
     return [
       entry.id,
@@ -189,7 +214,9 @@ export struct AssistantNotificationsPage {
       this.destinationKey(entry.destination),
       this.deliveryBadgeKey(entry.deliveryBadge),
       this.fallbackBadgeKey(entry.fallbackBadge),
-      this.store.isBusy(entry.id) ? '1' : '0'
+      this.store.isBusy(entry.id) ? '1' : '0',
+      this.isRecordingActiveForEntry(entry) ? '1' : '0',
+      entry.recordingId && this.activeRecordings.isStopping(entry.recordingId) ? '1' : '0'
     ].join('\u001e');
   }
 
@@ -505,14 +532,41 @@ export struct AssistantNotificationsPage {
         .alignItems(HorizontalAlign.Start)
       }
 
-      // Action bar: Open Destination + Mark Handled / Reopen
-      if (entry.destination || entry.canAck) {
+      // Action bar: Open Destination + End Recording (if meeting reminder) + Mark Handled / Reopen
+      if (entry.destination || entry.canAck || this.isRecordingActiveForEntry(entry)) {
         Flex({
           wrap: FlexWrap.Wrap,
           alignItems: ItemAlign.Center,
           alignContent: FlexAlign.Center,
           space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
         }) {
+          if (this.isRecordingActiveForEntry(entry)) {
+            Button({ type: ButtonType.Capsule }) {
+              Row({ space: Tokens.spaceXs }) {
+                if (this.activeRecordings.isStopping(entry.recordingId!)) {
+                  LoadingProgress().width(14).height(14).color(Colors.danger)
+                }
+                Text(tr(this.activeRecordings.isStopping(entry.recordingId!) ? 'supervision_meeting_stopping' : 'supervision_meeting_stop'))
+                  .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('label'))
+                  .maxFontScale(Tokens.typeMaxScale('label'))
+                  .fontWeight(600)
+                  .fontColor(Colors.danger)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceSm, bottom: Tokens.spaceSm })
+              .constraintSize({ minHeight: Tokens.controlBar })
+              .alignItems(VerticalAlign.Center)
+            }
+            .padding(0)
+            .backgroundColor(Colors.dangerWash)
+            .enabled(!this.activeRecordings.isStopping(entry.recordingId!))
+            .onClick(() => {
+              this.stopRecordingForEntry(entry);
+            })
+            .id('notifications.row.stop_recording.' + entry.id)
+          }
           if (entry.destination) {
             Button({ type: ButtonType.Capsule }) {
               Row({ space: Tokens.spaceXs }) {

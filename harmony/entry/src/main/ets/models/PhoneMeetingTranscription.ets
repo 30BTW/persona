@@ -1,6 +1,12 @@
 import type { ClientModel } from './ClientModel';
 import type { HubRepository } from './HubRepository';
 import { Wire } from './Wire';
+import {
+  DEFAULT_MEETING_LIMIT_MINUTES,
+  DEFAULT_MEETING_QUIET_MINUTES,
+  isValidMeetingLimitMinutes,
+  isValidMeetingQuietMinutes
+} from '../core/SupervisionFleet';
 
 type Fields=Record<string,Object>;
 export class MeetingSpeechService {
@@ -44,6 +50,12 @@ export class PhoneMeetingTranscription {
   @Trace choices:MeetingSpeechService[]=[];
   @Trace saving:boolean=false;
   @Trace error:string='';
+  @Trace guardOffered:boolean=false;
+  @Trace quietMinutes:number=DEFAULT_MEETING_QUIET_MINUTES;
+  @Trace limitMinutes:number=DEFAULT_MEETING_LIMIT_MINUTES;
+  @Trace quietAutoEnd:boolean=false;
+  @Trace guardSaving:boolean=false;
+  @Trace guardError:string='';
   private owner:ClientModel|undefined;
   private repo:HubRepository|undefined;
   private generation:number=0;
@@ -51,19 +63,32 @@ export class PhoneMeetingTranscription {
   private revision:number=0;
   close():void {
     this.revision++;this.offered=false;this.ready=false;this.retentionDays=0;this.mode='device';this.glossary=[];this.extensionRef='';this.choices=[];
-    this.saving=false;this.error='';this.owner=undefined;this.repo=undefined;
+    this.saving=false;this.error='';
+    this.guardOffered=false;this.quietMinutes=DEFAULT_MEETING_QUIET_MINUTES;this.limitMinutes=DEFAULT_MEETING_LIMIT_MINUTES;this.quietAutoEnd=false;this.guardSaving=false;this.guardError='';
+    this.owner=undefined;this.repo=undefined;
   }
   private current(n:number):boolean {
     const owner=this.owner;
     return !!owner && n===this.revision && owner.connected && owner.owns(this.generation,this.scope) && owner.repo()===this.repo;
   }
   private apply(data:Fields):void {
+    const sameManager=Wire.text(data,'manager',this.owner?.profile.manager || '')===(this.owner?.profile.manager || '');
     const days=Wire.number(data,'recording_days');
-    this.retentionDays=Wire.text(data,'manager',this.owner?.profile.manager || '')===(this.owner?.profile.manager || '') &&
-      Number.isInteger(days) && days>=1 && days<=365 ? days : 0;
+    this.retentionDays=sameManager && Number.isInteger(days) && days>=1 && days<=365 ? days : 0;
     const mode=Wire.text(data,'meeting_transcription_default');
-    this.offered=Wire.text(data,'manager',this.owner?.profile.manager || '')===(this.owner?.profile.manager || '') && ['device','hub'].includes(mode);this.mode=this.offered ? mode : 'device';this.ready=Wire.bool(data,'meeting_transcription_ready');
+    this.offered=sameManager && ['device','hub'].includes(mode);this.mode=this.offered ? mode : 'device';this.ready=Wire.bool(data,'meeting_transcription_ready');
     this.glossary=Wire.strings(data,'meeting_glossary');this.extensionRef=Wire.text(data,'meeting_transcription_extension');
+    const quiet=data['meeting_quiet_minutes'], limit=data['meeting_limit_minutes'];
+    this.guardOffered=sameManager && typeof quiet==='number' && typeof limit==='number';
+    if (this.guardOffered) {
+      this.quietMinutes=isValidMeetingQuietMinutes(quiet as number) ? (quiet as number) : DEFAULT_MEETING_QUIET_MINUTES;
+      this.limitMinutes=isValidMeetingLimitMinutes(limit as number) ? (limit as number) : DEFAULT_MEETING_LIMIT_MINUTES;
+      this.quietAutoEnd=Wire.bool(data,'meeting_quiet_auto_end');
+    } else {
+      this.quietMinutes=DEFAULT_MEETING_QUIET_MINUTES;
+      this.limitMinutes=DEFAULT_MEETING_LIMIT_MINUTES;
+      this.quietAutoEnd=false;
+    }
   }
   async open(owner:ClientModel):Promise<void> {
     this.close();this.owner=owner;this.generation=owner.connectionGeneration();this.scope=owner.scope();
@@ -114,5 +139,41 @@ export class PhoneMeetingTranscription {
       if (this.current(n)) this.error=Wire.bool(error as Object as Fields,'resultUnknown') ? 'result_unknown' : 'failed';
       return false;
     } finally { if (this.revision===n) this.saving=false; }
+  }
+  private previousGuard(field:string):Object {
+    if (field==='meeting_quiet_minutes') return this.quietMinutes;
+    if (field==='meeting_limit_minutes') return this.limitMinutes;
+    return this.quietAutoEnd;
+  }
+  async chooseGuard(field:string,raw:Object):Promise<boolean> {
+    const repo=this.repo,owner=this.owner,n=this.revision,path='/api/v1/assistant';
+    if (!repo || !owner || this.guardSaving || !this.guardOffered || !this.current(n)) return false;
+    if (field==='meeting_quiet_minutes') {
+      if (typeof raw!=='number' || !isValidMeetingQuietMinutes(raw as number)) { this.guardError='bad_meeting_guard'; return false; }
+    } else if (field==='meeting_limit_minutes') {
+      if (typeof raw!=='number' || !isValidMeetingLimitMinutes(raw as number)) { this.guardError='bad_meeting_guard'; return false; }
+    } else if (field==='meeting_quiet_auto_end') {
+      if (typeof raw!=='boolean') return false;
+    } else return false;
+    const expected=JSON.stringify(this.previousGuard(field)), requested=JSON.stringify(raw);
+    if (expected===requested) return true;
+    if (owner.operationBlocked(path)) { this.guardError='pending_action';return false; }
+    this.guardSaving=true;this.guardError='';
+    try {
+      const latest=await repo.call(path);if (!this.current(n)) return false;
+      this.apply(latest);
+      if (!this.guardOffered || JSON.stringify(this.previousGuard(field))!==expected) { this.guardError='request_updated';return false; }
+      await repo.call(path,'PUT',Wire.payload([field],[raw]),'',() => this.current(n));
+      if (!this.current(n)) return false;
+      const confirmed=await repo.call(path); if (!this.current(n)) return false;
+      this.apply(confirmed);if (!this.guardOffered || JSON.stringify(this.previousGuard(field))!==requested) { this.guardError='request_updated';return false; }
+      return true;
+    } catch (error) {
+      if (this.current(n)) {
+        const fields=error as Object as Fields;
+        this.guardError=Wire.bool(fields,'resultUnknown') ? 'result_unknown' : Wire.text(fields,'code')==='bad_meeting_guard' ? 'bad_meeting_guard' : 'failed';
+      }
+      return false;
+    } finally { if (this.revision===n) this.guardSaving=false; }
   }
 }

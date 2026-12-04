@@ -36,6 +36,8 @@ registerHooks({
       return { url: new URL('./Wire.ets', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('/KnowledgeRecording.ets') && specifier === '../platform/NativeRecording')
       return { url: new URL('../platform/NativeRecording.ets', context.parentURL).href, shortCircuit: true };
+    if ((context.parentURL?.endsWith('/KnowledgeRecording.ets') || context.parentURL?.endsWith('/MeetingHubAudio.ets')) && specifier === '../core/SupervisionFleet')
+      return { url: new URL('../core/SupervisionFleet.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('/KnowledgeRecording.ets') && specifier === '../core/MeetingTapes')
       return { url: new URL('../core/MeetingTapes.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('/NativeRecording.ets') && specifier.startsWith('@kit.'))
