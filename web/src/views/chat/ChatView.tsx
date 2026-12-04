@@ -785,6 +785,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const stopped = Boolean(stoppedTurn && stoppedTurn === lastSeg?.user?.id);
   const canShowPreview = state !== "offline" && state !== "needs_you" && !stopped && !turnFailure;
   const streaming = Boolean(replyPreview) && !streamEnded && (state === "working" || canShowPreview);
+  const compacting = session?.compaction?.state === "running";
+  // Compaction can report a working session before there is a reply to show.
+  const compactingOnly = compacting && !streaming;
   const working = state === "working" || streaming || outgoing > 0 || awaiting;
   // An Agent idle past its prompt cache's lifetime with a large context (#18249): the line over the composer.
   const promptCache = !assistant && !working ? session?.prompt_cache : undefined;
@@ -2288,7 +2291,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foregroundWorking, state, awaiting, session, view, embedded, inPanel, canCompose, offlineLine]);
 
-  const lastLive = !detached && working && !backgroundOnly && (!tr.loading || tr.items.length > 0);
+  const lastLive = !detached && working && !backgroundOnly && !compactingOnly && (!tr.loading || tr.items.length > 0);
   // the main conversation's readiness: the card for what is missing, and the send button saying it (4.4)
   const gate = useReadinessGate(isMain);
   blockedRef.current = gate.blocked;
@@ -2320,9 +2323,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const stateUnknown = !detached && state === "unknown" && !turnFailure;
   const displayItems = reCtl?.items ?? earlier.liveItems;
   const displayFeed = reCtl?.feed ?? feed;
+  const compactingTail = compactingOnly && !detached && !viewingHistory;
   const allLines = useMemo(
-    () => stabilizeLines(lastLines.current, chatLines(displayItems, { live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, needsYou: waitingOnUser, statusUnknown: stateUnknown })),
-    [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown],
+    () => stabilizeLines(lastLines.current, chatLines(displayItems, { live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail })),
+    [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, foldRoutineRelayReplies, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown, compactingTail],
   );
   lastLines.current = allLines;
   // The timeline split and the assistant display use the same history boundary: one feed walk per items change.
@@ -2888,7 +2892,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // phase (not on the live line being mounted) keeps the bar out even while a transcript loads or a state push is in flight.
   // A Persona chat on either route — the Persona tab's prop, or on the generic /s route the session's own assistant
   // flag — so the dock never repeats its foreground turn (#6230). Background work keeps the bar either way.
-  const dockBarShown = !(assistant || session?.assistant) || backgroundOnly;
+  const dockBarShown = !compactingOnly && (!(assistant || session?.assistant) || backgroundOnly);
   const runningWorking = state === "working" || awaiting || streaming;
   // The dock handles foreground feedback until the timed work capsule appears. A turn with no expandable work
   // can use that feedback without adding an empty row to the transcript.
@@ -3247,7 +3251,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const showItemsLoadError = Boolean(itemsLoadError && !detached && !notFound);
   // Keep empty-transcript "Loading chat" and inline "Processing…" mutually exclusive so at most one loader shows.
   const loadingChat = tr.loading && !tr.items.length && !opening && !hasFeedback && !showItemsLoadError;
-  const processing = !hasFeedback && !loadingChat && isAssistantMode && state === "working" && !backgroundOnly &&
+  const processing = !hasFeedback && !loadingChat && isAssistantMode && state === "working" && !backgroundOnly && !compactingOnly &&
     !liveSeg && (tr.loading || (opening && !tr.streaming) || outgoing > 0);
   const feedbackProcessing = sendFeedbackShown === "processing" || processing || ((sendFeedback === undefined || prePromoteHandoff) && acceptedPending);
   const runStart = (liveSeg ? turnStart(liveSeg) : undefined) ?? stateSince;
@@ -3852,7 +3856,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               ...keptUndelivered.map((m) => ({ at: Date.parse(m.at) || 0, el: (
                 <PageBoundary key={`undelivered:${m.id}`} page="undelivered">
                   <Suspense fallback={<UserBubble msg={keptBubble(m)} mid={mid} sid={sid} sendState="failed" />}>
-                    <UndeliveredBubble mid={mid} sid={sid} m={m} />
+                    <UndeliveredBubble mid={mid} sid={sid} m={m} compacting={compacting} />
                   </Suspense>
                 </PageBoundary>
               ) }))]
@@ -3968,9 +3972,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           </Suspense>
         )}
         {!assistant && session?.model_fallback && <Suspense fallback={null}><ModelFallbackCard session={session} headless={false} /></Suspense>}
-        {assistant && session && <CompactionStrip session={session} />}
+        {session && (assistant || session.compaction) && <CompactionStrip session={session} showAssistantNotices={Boolean(assistant)} />}
         {session && promptCache && promptCacheCold && !archivedHere && !session.archived && !session.is_subagent &&
-          !session.read_only_reason && session.compaction?.state !== "running" ? (
+          !session.read_only_reason && !compacting ? (
           <Suspense fallback={null}>
             <PromptCacheNotice key={JSON.stringify([session.manager, mid, sid])} session={session} cache={promptCache}
               onCompact={agentCompactBlocked ? undefined : compactSession} />
@@ -4014,7 +4018,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             onRetry={canRetry ? () => void retryError() : undefined}
             onEditLastMessage={onEditLastMessage}
             onCompactAndResend={canOfferCompactResend ? () => void compactAndResend() : undefined}
-            compactingToResend={compactingToResend || Boolean(isAssistant && session?.compaction?.state === "running")}
+            compactingToResend={compactingToResend || (isAssistant && compacting)}
             onDismiss={dismissBanner}
           />
         )}
@@ -4022,7 +4026,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             what waits behind it, and the expired ones with Resend / Ignore. Never an idle chat that swallowed a message */}
         {!detached && keptUndelivered.some((m) => m.reason) && (
           <PageBoundary page="undelivered">
-            <Suspense fallback={null}><DeliveryBanner mid={mid} sid={sid} list={keptUndelivered} /></Suspense>
+            <Suspense fallback={null}><DeliveryBanner mid={mid} sid={sid} list={keptUndelivered} compacting={compacting} /></Suspense>
           </PageBoundary>
         )}
         {/* the goal it works toward, right over the composer as cindy's goal indicator (#5421) */}
@@ -4076,7 +4080,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         <Composer
           draftKey={draftKey}
           commentImagesRef={commentImagesRef}
-          placeholder={offlineLine ? offlineLine : waitsFirst ? t("chat-chatview.codex_first_placeholder") : refusedNoRow ? t(gone ? "chat-chatview.session_gone_placeholder" : "chat-chatview.connecting_placeholder") : viewOnlyRow(session) ? t("chat-chatview.view_only") : computerAway && awayLine ? awayLine : heldBackground.length > 0 && (isAssistantMode || queuesWhileWorking(session)) ? t("chat-chatview.queue_placeholder_background") : (state === "working" && !backgroundEnded) || state === "needs_you" ? t("chat-chatview.queue_placeholder") : assistant ? askPlaceholder ?? (tr.items.length > 0 ? t("chat-chatview.reply_placeholder", { name: persona.name }) : t("chat-chatview.ask_placeholder", { name: persona.name })) : state === "offline" ? t("chat-chatview.resume_placeholder") : t("chat-chatview.agent_placeholder")}
+          placeholder={offlineLine ? offlineLine : waitsFirst ? t("chat-chatview.codex_first_placeholder") : refusedNoRow ? t(gone ? "chat-chatview.session_gone_placeholder" : "chat-chatview.connecting_placeholder") : viewOnlyRow(session) ? t("chat-chatview.view_only") : computerAway && awayLine ? awayLine : !compacting && heldBackground.length > 0 && (isAssistantMode || queuesWhileWorking(session)) ? t("chat-chatview.queue_placeholder_background") : compacting || (state === "working" && !backgroundEnded) || state === "needs_you" ? t("chat-chatview.queue_placeholder") : assistant ? askPlaceholder ?? (tr.items.length > 0 ? t("chat-chatview.reply_placeholder", { name: persona.name }) : t("chat-chatview.ask_placeholder", { name: persona.name })) : state === "offline" ? t("chat-chatview.resume_placeholder") : t("chat-chatview.agent_placeholder")}
           machineId={mid}
           agent={session?.agent}
           uploadDest={session?.space === "health" ? "health" : undefined}

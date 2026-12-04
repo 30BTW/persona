@@ -35,7 +35,7 @@
   "more_actions": "更多操作",
   "add_more": "添加文件、图片等",
   "queue": "排队发送",
-  "queue_hint": "排队发送：当前回复完成后自动发送（Enter）",
+  "queue_hint": "排队发送（Enter）",
   "cmd_permissions_desc": "切换权限模式",
   "files_uploading": "文件正在上传，请等待上传完成后再发送。",
   "see_files": "请查看附件"

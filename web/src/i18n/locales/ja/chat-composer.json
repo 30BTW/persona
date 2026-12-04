@@ -35,7 +35,7 @@
   "more_actions": "その他の操作",
   "add_more": "ファイル、画像などを追加",
   "queue": "キューに追加",
-  "queue_hint": "キューに追加：今の返答が終わったら送信（Enter）",
+  "queue_hint": "キューに追加（Enter）",
   "cmd_permissions_desc": "権限モードを切り替え",
   "files_uploading": "ファイルをアップロード中です。完了してから送信してください",
   "see_files": "添付ファイルを見てください"

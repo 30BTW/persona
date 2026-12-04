@@ -5,7 +5,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { assistantInfoText, conversationKey, effectiveLauncher, shortModel, usePickedLauncher } from "../../lib/assistant-chat";
 import { isBackgroundSupervisor, isBackgroundSupervisorInteraction } from "../../lib/background-supervisor";
-import { COMPACT_FEATURE, COMPACT_REQUESTED_EVENT, compactionView, NEW_MAIN_FEATURE, type CompactionView } from "../../lib/compaction";
+import { COMPACT_FEATURE, COMPACT_REQUESTED_EVENT, DONE_RECENT_MS, FAILED_RECENT_MS, NEW_MAIN_FEATURE } from "../../lib/compaction";
 import { runtimeFallbackText } from "../../lib/runtime-fallback";
 import { personaState } from "../../lib/persona";
 import { conversationPage } from "../../lib/conversation-page";
@@ -16,10 +16,11 @@ import { executionMachineId } from "../../lib/mesh";
 import { navigate } from "../../lib/router";
 import { hubHas, useStore } from "../../lib/store";
 import type { Item, Session } from "../../lib/types";
-import { copyText, IconButton, Spinner, type MenuItem } from "../../ui/atoms";
+import { copyText, Spinner, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { assistantContextItems, conversationArchiveItem } from "../ConversationMenu";
 import { lazyDialog } from "../LazyOverlay";
+import { PageBoundary } from "../PageBoundary";
 import { PersonaDot, usePersona } from "./Persona";
 import { t } from "../../i18n";
 
@@ -96,11 +97,9 @@ export function useAssistantMenu(session: Session | undefined): { items: MenuIte
 
 // ── Compact context ─────────────────────────────────────
 
-const dismissedKey = (mid: string, sid: string) => `compact-dismissed:${mid}/${sid}`;
-/** How long a done compaction's notice stays. */
-const DONE_SHOWN_MS = 4000;
 /** How long the strip says "Compacting" after asking, before the hub's word on it arrives. */
 const REQUEST_GRACE_MS = 15_000;
+const CompactionOutcome = lazyPage(() => import("./CompactionOutcome").then((m) => m.CompactionOutcome));
 
 const MainChatAgentNotice = lazyPage(() => import("./MainChatAgentNotice").then((m) => m.MainChatAgentNotice));
 
@@ -118,12 +117,14 @@ function MainChatAgentNoticeHost({ session }: { session: Session }) {
 }
 
 /** Above the composer of an assistant conversation: its runtime fallback (#2455), then the compaction strip. */
-export function CompactionStrip({ session }: { session: Session }) {
+export function CompactionStrip({ session, showAssistantNotices = true }: { session: Session; showAssistantNotices?: boolean }) {
   return (
     <>
-      <MainChatAgentNoticeHost session={session} />
-      {session.runtime_fallback && <RuntimeFallbackNote reason={session.runtime_fallback} />}
-      {session.model_fallback && <AssistantModelFallback session={session} />}
+      {showAssistantNotices && <>
+        <MainChatAgentNoticeHost session={session} />
+        {session.runtime_fallback && <RuntimeFallbackNote reason={session.runtime_fallback} />}
+        {session.model_fallback && <AssistantModelFallback session={session} />}
+      </>}
       <Compaction session={session} />
     </>
   );
@@ -155,73 +156,54 @@ export function RuntimeFallbackNote({ reason }: { reason: string }) {
   );
 }
 
-/** Above the composer while the conversation compacts ("Compacting context…"), briefly once it is done ("Context compacted"), and a
- *  failure until it is closed (lib/compaction.ts compactionView: only what this page saw change, or just now). */
+/** Keep progress available immediately. Completion and failure are loaded when the hub reports an outcome. */
 function Compaction({ session }: { session: Session }) {
   const mid = session.machine_id;
   const sid = session.session_id;
-  const c = session.compaction;
-  const sig = c ? `${c.started_at}|${c.state}|${c.finished_at ?? ""}|${c.error ?? ""}` : "";
-  const prev = useRef<NonNullable<typeof c>["state"] | undefined>(undefined);
-  const [view, setView] = useState<CompactionView>(null);
-  // asked here and the hub has not said anything new yet: already compacting
-  const [requested, setRequested] = useState<{ sig: string; at: number } | null>(null);
+  const compaction = session.compaction;
+  const running = compaction?.state === "running";
+  const sessionKey = `${mid}/${sid}`;
+  const runKey = compaction ? `${sessionKey}|${compaction.started_at}` : sessionKey;
+  const revision = compaction ? `${runKey}|${compaction.state}|${compaction.finished_at ?? ""}|${compaction.error ?? ""}` : runKey;
+  const observedRun = useRef<string>(undefined);
+  const [requested, setRequested] = useState(false);
+  const observedRunning = observedRun.current === runKey;
+  const recentlyFinished = compaction && Date.now() - Date.parse(compaction.finished_at ?? "") <=
+    (compaction.state === "done" ? DONE_RECENT_MS : FAILED_RECENT_MS);
 
   useEffect(() => {
-    const v = compactionView(c, prev.current, Date.now(), localStorage.getItem(dismissedKey(mid, sid)) ?? undefined);
-    prev.current = c?.state;
-    setView(v);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mid, sid, sig]);
-
-  useEffect(() => {
+    if (running) observedRun.current = runKey;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setRequested(false);
     const on = (e: Event) => {
       const d = (e as CustomEvent<{ mid: string; sid: string }>).detail;
-      if (d.mid === mid && d.sid === sid) setRequested({ sig, at: Date.now() });
+      if (d.mid !== mid || d.sid !== sid) return;
+      setRequested(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setRequested(false), REQUEST_GRACE_MS);
     };
     window.addEventListener(COMPACT_REQUESTED_EVENT, on);
-    return () => window.removeEventListener(COMPACT_REQUESTED_EVENT, on);
-  }, [mid, sid, sig]);
-  useEffect(() => {
-    if (!requested) return;
-    if (requested.sig !== sig) {
-      setRequested(null);
-      return;
-    }
-    const timer = setTimeout(() => setRequested(null), REQUEST_GRACE_MS);
-    return () => clearTimeout(timer);
-  }, [requested, sig]);
-  useEffect(() => {
-    if (view?.kind !== "done") return;
-    const timer = setTimeout(() => setView(null), DONE_SHOWN_MS);
-    return () => clearTimeout(timer);
-  }, [view]);
-
-  const shown: CompactionView = requested ? { kind: "running" } : view;
-  if (!shown) return null;
-  const dismiss = () => {
-    if (shown.kind === "failed") localStorage.setItem(dismissedKey(mid, sid), shown.key);
-    setView(null);
-  };
+    return () => {
+      window.removeEventListener(COMPACT_REQUESTED_EVENT, on);
+      clearTimeout(timer);
+    };
+  }, [mid, sid, revision, runKey, running]);
   return (
-    <div role="status" className="flex min-h-9 items-center gap-2 rounded-[12px] bg-surface px-3 py-1.5 text-[12.5px] text-ink-2 shadow-card" style={{ animation: "fade-up 200ms ease-out both" }}>
-      {shown.kind === "running" ? (
-        <>
+    <>
+      {(requested || running) && (
+        <div role="status" className="flex items-center gap-2 px-3 py-1 text-xs text-ink-2">
           <Spinner size={12} />
-          <span className="min-w-0 flex-1 truncate">{t("assistant-assistantchat.compacting")}</span>
-        </>
-      ) : shown.kind === "done" ? (
-        <>
-          <Icon name="check" size={13} stroke={2.2} className="shrink-0 text-green" />
-          <span className="min-w-0 flex-1 truncate">{t("assistant-assistantchat.compacted")}</span>
-        </>
-      ) : (
-        <>
-          <Icon name="info" size={13} className="shrink-0 text-red" />
-          <span className="min-w-0 flex-1 break-words">{t("assistant-assistantchat.compact_failed", { error: shown.error })}</span>
-          <IconButton icon="x" label={t("assistant-assistantchat.close")} onClick={dismiss} size={24} iconSize={13} />
-        </>
+          <span>{t("assistant-assistantchat.compacting")}</span>
+        </div>
       )}
-    </div>
+      {compaction && !running && (observedRunning || recentlyFinished) && (
+        <PageBoundary page="compaction-outcome">
+          <Suspense fallback={null}>
+            <CompactionOutcome key={revision} sessionKey={sessionKey} compaction={compaction}
+              observedRunning={observedRunning} hidden={requested} />
+          </Suspense>
+        </PageBoundary>
+      )}
+    </>
   );
 }

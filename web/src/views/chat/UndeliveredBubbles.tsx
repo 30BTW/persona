@@ -1,6 +1,6 @@
 // The owner's messages the assistant keeps after they could not go in (lib/undelivered.ts, #10194): the owner's own
-// bubble, as a failed outbox one looks (OutboxBubbles), with a line under it. Waiting: why, and that it goes by itself
-// (the caution color, Delete only). Given up: why in red, Retry and Delete. On every device, from the row. A message
+// bubble with a line under it. Ordinary queueing uses the neutral tone. A delivery problem shows why it waits
+// (the caution color, Delete only) or why it gave up (red, Retry and Delete). On every device, from the row. A message
 // held for an Agent while its computer was away (#10661, `computer` set) looks the same, its line the manager's words
 // as they come ("Will send when … is back", "Waits behind the message above", why it was not sent). A chunk of its own
 // with its strings outside the startup catalog (#10357): only a conversation holding a kept message draws it, and
@@ -67,10 +67,10 @@ function keptLine(m: UndeliveredMessage, failed: boolean, now: number): string {
 /** What an Agent's message box says while its computer is away, on a hub that holds the messages sent meanwhile. */
 export const heldPlaceholder = (computer: string): string => t("chat-undeliveredbubbles.held_placeholder", { computer });
 
-export function UndeliveredBubble({ mid, sid, m }: { mid: string; sid: string; m: UndeliveredMessage }) {
+export function UndeliveredBubble({ mid, sid, m, compacting }: { mid: string; sid: string; m: UndeliveredMessage; compacting?: boolean }) {
   const [busy, run] = useOnce();
   const failed = m.state === "failed";
-  const queued = Boolean(m.queued) && !failed && !m.reason;
+  const queued = !failed && (m.reason === "queued" || Boolean(m.queued && !m.reason));
   const expired = m.reason === "receipt_expired";
   // a logical input still on its way goes by itself: nothing to delete until it expires
   const canDelete = !(m.reason && !failed);
@@ -82,7 +82,7 @@ export function UndeliveredBubble({ mid, sid, m }: { mid: string; sid: string; m
         onDelete={canDelete ? () => void run(() => deleteUndelivered(mid, sid, m)) : undefined} />
       <div role={failed ? "alert" : "status"} className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pl-[12%] text-submeta">
         <span className={`min-w-0 break-words ${failed ? "text-red" : queued ? "text-ink-2" : "text-orange"}`}>
-          {keptLine(m, failed, now)}
+          {queued && compacting ? t("chat-undeliveredbubbles.queued_default") : keptLine(m, failed, now)}
           {m.images ? ` · ${t("chat-undeliveredbubbles.images", { count: m.images })}` : ""}
         </span>
         {failed && !m.delete_only && (
@@ -123,23 +123,23 @@ const BANNER_EXPIRED_LINES = 3;
 /** Over the composer while a logical conversation holds input that has not gone in (#17431): which one waits for its
  *  receipt and how long it still waits, how many wait behind it, and the expired ones with Resend / Ignore. Never an
  *  idle-looking chat that swallowed the message. Nothing for kept or held messages: their bubbles say it. */
-export function DeliveryBanner({ mid, sid, list }: { mid: string; sid: string; list: readonly UndeliveredMessage[] }) {
+export function DeliveryBanner({ mid, sid, list, compacting }: { mid: string; sid: string; list: readonly UndeliveredMessage[]; compacting?: boolean }) {
   const summary = deliverySummary(list);
   const now = useNow(Boolean(summary.head));
-  if (!summary.waiting && !summary.expired.length) return null;
   const head = summary.head;
   const left = head ? secondsLeft(head.deadline, now) : undefined;
   const behind = head?.behind ?? 0;
   const status = head
     ? [t(left ? "chat-undeliveredbubbles.banner_awaiting" : "chat-undeliveredbubbles.banner_awaiting_now", { seconds: left ?? 0 }),
       behind > 0 ? t("chat-undeliveredbubbles.banner_behind", { count: behind }) : ""].filter(Boolean).join(" ")
-    : summary.waiting ? t("chat-undeliveredbubbles.banner_queued", { count: summary.waiting }) : "";
+    : !compacting && summary.waiting ? t("chat-undeliveredbubbles.banner_queued", { count: summary.waiting }) : "";
+  if (!status && !summary.expired.length) return null;
   const shown = summary.expired.slice(0, BANNER_EXPIRED_LINES);
   const more = summary.expired.length - shown.length;
   return (
     <div data-delivery-banner="" className="flex flex-col gap-1.5 rounded-card border border-line bg-inset px-3 py-2 text-xs">
       {status && (
-        <p role="status" data-delivery-status={head ? "awaiting" : "queued"} className="min-w-0 break-words text-orange">
+        <p role="status" data-delivery-status={head ? "awaiting" : "queued"} className={head ? "min-w-0 break-words text-orange" : "min-w-0 break-words text-ink-2"}>
           {status}
         </p>
       )}

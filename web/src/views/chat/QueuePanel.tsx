@@ -570,6 +570,8 @@ function QueuePanelBody({
   // The messages other conversations sent in: one line while collapsed, their read-only rows when opened (#6394).
   // Its hairline only parts it from the owner's rows above: with none of those it is the card's first thing, and a line
   // over it (and the empty list's padding) would stand alone at the card's top.
+  const compacting = session.compaction?.state === "running";
+  const showRelayTiming = !compacting && !mixedRelays;
   const relayedLine = relayedRows.length > 0 && (
     <div data-queue-relayed-group className={cx((shown.length > 0 || hasWait) && "border-t border-line")}>
       <button
@@ -577,15 +579,16 @@ function QueuePanelBody({
         aria-expanded={relayedOpen}
         data-queue-relayed-summary
         onClick={() => setRelayedOpen((o) => !o)}
-        className="touch-hit flex h-8 w-full items-center gap-1.5 px-3 text-label leading-none whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+        className={cx("touch-hit flex h-8 w-full items-center gap-1.5 px-3 leading-none whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink",
+          compacting ? "text-submeta" : "text-label")}
       >
         {/* in the rows' 20 px handle column, so the summary's words line up with every row's */}
         <span aria-hidden className="flex size-5 shrink-0 items-center justify-center">
           <Icon name="chat" size={13} stroke={2} />
         </span>
         <span className="min-w-0 flex-1 truncate text-left">
-          <span className="font-medium text-ink-2">{t("chat-queuepanel.relayed_summary", { count: relayedRows.length })}</span>
-          {!mixedRelays && <span data-queue-relayed-when> · {relayNote(noWakeCount > 0)}</span>}
+          <span className={compacting ? undefined : "font-medium text-ink-2"}>{t("chat-queuepanel.relayed_summary", { count: relayedRows.length })}</span>
+          {showRelayTiming && <span data-queue-relayed-when> · {relayNote(noWakeCount > 0)}</span>}
         </span>
         <Icon name="chevron" size={13} className={cx("shrink-0 transition-transform duration-200", relayedOpen && "rotate-180")} />
       </button>
@@ -597,7 +600,7 @@ function QueuePanelBody({
               raw={source?.text ?? row.raw}
               from={source?.from}
               note={relayNote(source?.noWake ?? false)}
-              showNote={mixedRelays}
+              showNote={!showRelayTiming}
               n={own + pos + 1}
               mid={session.machine_id}
               cwd={session.cwd}
@@ -629,7 +632,7 @@ function QueuePanelBody({
   ) : null;
   const rowsAndFold = (
     <>
-      {shown.length > 0 && (!compact || hasWait) && (
+      {shown.length > 0 && (hasWait || (!compact && !compacting)) && (
         <div
           data-queue-header
           className={cx(

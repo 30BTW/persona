@@ -28,7 +28,7 @@
   "reply_placeholder": "Reply to {name}…",
   "resume_placeholder": "Sending a message resumes this session on the computer…",
   "agent_placeholder": "What shall we work on today?",
-  "queue_placeholder": "Add more (queued until it finishes)",
+  "queue_placeholder": "Add a message to the queue",
   "queue_placeholder_background": "Add more (queued until background tasks finish)",
   "draft_title": "The input on the computer has unsent text",
   "not_now": "Not now",

@@ -19,5 +19,5 @@
   "banner_expired_other": "{count} 件のメッセージは時間内に配信確認が届かず、送信キューから外しました。後のメッセージは通常どおり送られます。届いている可能性があるので、会話を確認してから1件ずつ再送するか無視してください。",
   "banner_expired_more_one": "ほかに {count} 件。上のメッセージに表示しています。",
   "banner_expired_more_other": "ほかに {count} 件。上のメッセージに表示しています。",
-  "queued_default": "順番待ち中 — 現在の作業が終わると自動で送信されます"
+  "queued_default": "送信待ち"
 }

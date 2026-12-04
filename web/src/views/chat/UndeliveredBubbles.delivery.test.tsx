@@ -110,6 +110,15 @@ describe("logical delivery queue in the chat", () => {
     expect(host.querySelector('[data-delivery-status="queued"]')!.textContent).toBe(t("chat-undeliveredbubbles.banner_queued", { count: 1 }));
   });
 
+  it("keeps receipt uncertainty and expired-message actions visible during compaction", () => {
+    act(() => root.render(<DeliveryBanner mid="m" sid="s" list={[head, behind, expired]} compacting />));
+    expect(host.querySelector('[data-delivery-status="awaiting"]')?.textContent).toContain(
+      t("chat-undeliveredbubbles.banner_awaiting", { seconds: 90 }),
+    );
+    expect(button(t("chat-undeliveredbubbles.resend"))).toBeDefined();
+    expect(button(t("chat-undeliveredbubbles.ignore"))).toBeDefined();
+  });
+
   it("renders a busy/compacting queued kept message in neutral style without Not delivered wrapper and keeps Delete", () => {
     const queued: UndeliveredMessage = {
       id: "q-busy",

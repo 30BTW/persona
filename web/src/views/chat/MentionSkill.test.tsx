@@ -443,13 +443,13 @@ it("keeps commands and the highlighted row stable while the slash catalog loads,
   expect(focused()?.textContent).toBe("beta");
   act(() => options()[0].dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
   expect(focused()?.textContent).toBe("beta"); // a shifted command under a resting pointer is not a hover either
-  act(() => options()[0].dispatchEvent(new MouseEvent("mousemove", { bubbles: true })));
+  act(() => options()[0].dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientY: 20 })));
   expect(focused()?.textContent).toBe("echo");
   key("ArrowDown");
   expect(focused()?.textContent).toBe("beta");
   act(() => options()[2].dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
   expect(focused()?.textContent).toBe("beta"); // appearing under a resting pointer does not steal the row
-  act(() => options()[2].dispatchEvent(new MouseEvent("mousemove", { bubbles: true })));
+  act(() => options()[2].dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientY: 92 })));
   expect(focused()?.textContent).toContain("Inspect security boundaries");
   key("ArrowUp");
   expect(focused()?.textContent).toBe("beta");

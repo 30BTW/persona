@@ -552,6 +552,7 @@ function ComposerPanelView({
     <PickerMenu root={root} mode={from} label={t("chat-composerpanel.label")}
       items={entries} current={current} itemKey={itemKey} group={group} onHover={setActive} onPick={choose}
       renderRow={row} title={skill?.name} detail={skill && <SkillDetail skill={skill} />}
+      hasDetails={rows.some(row => row.kind === "skill")}
       onBlur={(e) => {
         if (from === "plus" && !root.current?.contains(e.relatedTarget as Node | null)) onClose(false);
       }}
