@@ -41,6 +41,8 @@ struct MachineDetailView: View {
     /// The rename alert is open, and what it holds.
     @State private var renaming = false
     @State private var newName = ""
+    /// The limit sheet the card's Too many processes / Too many open files chip opened (#20496).
+    @State private var limitSheet: MachineLimitItem?
 
     private static var initialFilesOpen: Bool {
         #if DEBUG
@@ -85,7 +87,8 @@ struct MachineDetailView: View {
                 VStack(alignment: .leading, spacing: Theme.Space.section) {
                     if let machine {
                         VStack(spacing: Theme.Space.m) {
-                            MachineCard(machine: machine, metrics: data, showsMetrics: false, showsName: false)
+                            MachineCard(machine: machine, metrics: data, showsMetrics: false, showsName: false,
+                                        onLimit: { limitSheet = MachineLimitItem(ref: ref, name: machine.name, alert: $0) })
                             // The card says a known error_code in words; the hub's own words stay here.
                             if !machine.linkSwitchRunning, AddComputerText.machineProblem(machine.errorCode) != nil, let raw = machine.error, !raw.isEmpty {
                                 problemDetails(raw)
@@ -201,6 +204,9 @@ struct MachineDetailView: View {
         }
         .navigationDestination(isPresented: $browserLoginsOpen) { // a leaf: nothing is pushed from the list
             BrowserLoginsListView(logins: browserLogins, online: online)
+        }
+        .sheet(item: $limitSheet) { item in
+            MachineLimitSheet(machineName: item.name, alert: item.live(data, cores: system?.cores))
         }
         .extensionPushes(Array(plugins.models.values))
         .detailTitle(machine?.name ?? machineID)

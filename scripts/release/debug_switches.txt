@@ -109,6 +109,7 @@ openMacTodo
 openMachineClipboard
 openMachineDetail
 openMachineFiles
+openMachineLimit
 openMachineMonitor
 openMachinePage
 openMachines

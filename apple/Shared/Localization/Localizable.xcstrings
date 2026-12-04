@@ -25,6 +25,121 @@
       },
       "extractionState": "manual"
     },
+    "%@ holds %@ processes that ended but were never cleaned up.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ holds %2$@ processes that ended but were never cleaned up."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ が、終了したまま回収されていないプロセスを %2$@ 個抱えています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 留着 %2$@ 个已经结束却没有回收的进程。"
+          }
+        }
+      }
+    },
+    "%@ of %@ [Machine Limits]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ of %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ / %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ / %2$@"
+          }
+        }
+      }
+    },
+    "Disk almost full · %@ free": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disk almost full · %1$@ free"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスクがほぼ満杯 · 空き %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磁盘快满 · 剩 %1$@"
+          }
+        }
+      }
+    },
+    "Every program the computer's user runs, Agents and their tools included, counts toward a limit set for that user (or for the service Persona runs as). At the limit nothing new can start: Agents fail to start, and commands inside them fail.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every program the computer's user runs, Agents and their tools included, counts toward a limit set for that user (or for the service Persona runs as). At the limit nothing new can start: Agents fail to start, and commands inside them fail."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターのユーザーが実行するすべてのプログラム（Agent とそのツールを含む）は、そのユーザー（または Persona が動くサービス）に設定された上限に数えられます。上限に達すると何も起動できず、Agent の起動もその中のコマンドも失敗します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上这个用户跑的每个程序（包括 Agent 和它们用的工具）都算在给这个用户（或 Persona 所在的服务）设的上限里。到了上限就什么都起不来：Agent 启动失败，Agent 里的命令也会失败。"
+          }
+        }
+      }
+    },
+    "Files Persona has open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files Persona has open"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona が開いているファイル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 打开的文件"
+          }
+        }
+      }
+    },
     "Fill Passwords Into an App?": {
       "comment": "The hand-off card's title when computer_run fills a sign-in into an app on a Mac (#20352).",
       "localizations": {
@@ -72,6 +187,167 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Persona doesn't start new Agents here until this is resolved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona doesn't start new Agents here until this is resolved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解決するまで、Persona はここで新しい Agent を起動しません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个问题解决之前，Persona 不会在这里启动新的 Agent。"
+          }
+        }
+      }
+    },
+    "Persona on this computer keeps a file open for every terminal, connection and log, up to a limit. At the limit it can't open more: new Agents and terminals fail.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona on this computer keeps a file open for every terminal, connection and log, up to a limit. At the limit it can't open more: new Agents and terminals fail."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターの Persona は、ターミナル・接続・ログごとにファイルを開いており、それには上限があります。上限に達すると新しく開けず、新しい Agent やターミナルが失敗します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上的 Persona 给每个终端、连接和日志各开着一个文件，有个上限。到了上限就开不了新的：新的 Agent 和终端都会失败。"
+          }
+        }
+      }
+    },
+    "Processes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロセス"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进程"
+          }
+        }
+      }
+    },
+    "Quit %@ (or restart the computer) to free its ended processes. If it keeps happening, update %@ or raise the limit for that user or service.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit %1$@ (or restart the computer) to free its ended processes. If it keeps happening, update %2$@ or raise the limit for that user or service."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ を終了して（またはコンピューターを再起動して）回収されていないプロセスを解放してください。何度も起きる場合は、%2$@ を更新するか、そのユーザーまたはサービスの上限を引き上げてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 %1$@（或者重启电脑）来释放它没回收的进程。如果经常这样，更新 %2$@，或者调高这个用户或服务的上限。"
+          }
+        }
+      }
+    },
+    "Quit programs you don't need, or restart the computer. If it keeps happening, raise the limit for that user or service.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit programs you don't need, or restart the computer. If it keeps happening, raise the limit for that user or service."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不要なプログラムを終了するか、コンピューターを再起動してください。何度も起きる場合は、そのユーザーまたはサービスの上限を引き上げてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出不用的程序，或者重启电脑。如果经常这样，调高这个用户或服务的上限。"
+          }
+        }
+      }
+    },
+    "Restart Persona on this computer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart Persona on this computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターで Persona を再起動してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这台电脑上重启 Persona。"
+          }
+        }
+      }
+    },
+    "Shows why and what to do": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows why and what to do"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原因と対処法を表示します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示原因和处理办法"
+          }
+        }
+      }
     },
     "Start Fresh (/clear)": {
       "extractionState": "manual",
@@ -1371,6 +1647,52 @@
         }
       }
     },
+    "Too many open files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many open files"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開いているファイルが多すぎます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开的文件太多"
+          }
+        }
+      }
+    },
+    "Too many processes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many processes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロセスが多すぎます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进程太多"
+          }
+        }
+      }
+    },
     "Weekly Review Meeting": {
       "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",
       "extractionState": "manual",
@@ -1395,6 +1717,52 @@
         }
       }
     },
+    "What You Can Do": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What You Can Do"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "できること"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以怎么做"
+          }
+        }
+      }
+    },
+    "What's Wrong": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What's Wrong"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何が起きているか"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出了什么问题"
+          }
+        }
+      }
+    },
     "When you book a time to go through a review, Persona calls your iPhone then. If you miss it, Persona doesn’t call again.": {
       "comment": "Settings › Weekly Review: the review meeting's call (#19127).",
       "extractionState": "manual",
@@ -1415,6 +1783,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "约好时间一起过回顾时，Persona 会在那个时间给你的 iPhone 打电话。没接到也不会再打。"
+          }
+        }
+      }
+    },
+    "Why [Machine Limits]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Why"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原因"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原因"
           }
         }
       }

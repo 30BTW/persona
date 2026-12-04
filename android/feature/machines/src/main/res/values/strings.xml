@@ -46,6 +46,25 @@
     <string name="machines_alert_memory">Low memory</string>
     <string name="machines_alert_disk">Disk almost full</string>
     <string name="machines_alert_load">High load</string>
+    <!-- The node's machine problems (#20496, docs/server/machines.md "Health problems") and their limit sheet -->
+    <string name="machines_alert_processes">Too many processes</string>
+    <string name="machines_alert_open_files">Too many open files</string>
+    <string name="machines_alert_with_value">%1$s · %2$s</string>
+    <string name="machines_alert_disk_free">Disk almost full · %1$s free</string>
+    <string name="machines_of_limit">%1$s of %2$s</string>
+    <string name="machines_limit_open">Show why and what to do</string>
+    <string name="machines_limit_part_what">What\'s wrong</string>
+    <string name="machines_limit_part_why">Why</string>
+    <string name="machines_limit_part_do">What you can do</string>
+    <string name="machines_limit_processes_figure">Processes</string>
+    <string name="machines_limit_open_files_figure">Files Persona has open</string>
+    <string name="machines_limit_culprit">%1$s holds %2$s processes that ended but were never cleaned up.</string>
+    <string name="machines_limit_processes_why">Every program the computer\'s user runs, Agents and their tools included, counts toward a limit set for that user (or for the service Persona runs as). At the limit nothing new can start: Agents fail to start, and commands inside them fail.</string>
+    <string name="machines_limit_open_files_why">Persona on this computer keeps a file open for every terminal, connection and log, up to a limit. At the limit it can\'t open more: new Agents and terminals fail.</string>
+    <string name="machines_limit_refused">Persona doesn\'t start new Agents here until this is resolved.</string>
+    <string name="machines_limit_processes_do">Quit programs you don\'t need, or restart the computer. If it keeps happening, raise the limit for that user or service.</string>
+    <string name="machines_limit_processes_do_culprit">Quit %1$s (or restart the computer) to free its ended processes. If it keeps happening, update %1$s or raise the limit for that user or service.</string>
+    <string name="machines_limit_open_files_do">Restart Persona on this computer.</string>
     <!-- The machine page -->
     <string name="machines_now">Now</string>
     <string name="machines_up_for">Up %1$s</string>

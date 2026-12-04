@@ -14,13 +14,14 @@ struct MachineDetailRoute: Hashable {
 }
 
 /// What brings a machine to the top of Machines (docs/server/machines.md「App」), most pressing first: it is offline, a value is
-/// too high, an agent there needs you, its personad is not the hub's build.
+/// too high or the node reports a machine problem (#20496, with its own severity), an agent there needs you, its personad
+/// is not the hub's build.
 enum MachineConcern: Int, Comparable {
     case pending, offline, critical, warning, needsYou, mismatch
 
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 
-    /// `alert`: the worst of the machine's latest values; `waiting`: its agents that need you.
+    /// `alert`: the worst of the machine's latest values and problems (`MetricAlert.of`); `waiting`: its agents that need you.
     static func of(_ m: Machine, alert: MetricLevel, waiting: Int) -> MachineConcern? {
         if m.isPending { return .pending } // waits for It's Mine: first of all
         if !m.online { return .offline }
@@ -78,6 +79,11 @@ struct MachinesView: View {
     @State private var adding: AddComputerRequest?
     /// The disk usage map a card's Disk almost full chip opened (pushed from here: the chip sits inside the card's link).
     @State private var usageMap: MachineUsageMapRoute?
+    /// The limit sheet a card's Too many processes / Too many open files chip opened (#20496).
+    @State private var limitSheet: MachineLimitItem?
+    #if DEBUG
+    @State private var limitShotOpened = false
+    #endif
     private var unmonitored: Bool { !unmonitoredGroups.isEmpty && unmonitoredGroups.count >= model.groupIDs.count }
 
     var body: some View {
@@ -142,6 +148,10 @@ struct MachinesView: View {
         #endif
         .themedGroupedPage()
         .navigationDestination(item: $usageMap) { UsageMapView(route: $0) }
+        .sheet(item: $limitSheet) { item in
+            let mm = metrics[item.ref]
+            MachineLimitSheet(machineName: item.name, alert: item.live(mm, cores: (mm?.system ?? model.machine(item.ref)?.system)?.cores))
+        }
         .navigationTitle("Machines")
         // Large wherever it is pushed (the Agents list's stack would make it inline, and the principal item below would
         // then hide the title); the bar's middle is only for Connecting… and the like.
@@ -179,6 +189,9 @@ struct MachinesView: View {
             guard phase == .active else { return } // in the background or another tab: nothing to draw, nothing to fetch
             while !Task.isCancelled {
                 await loadMetrics()
+                #if DEBUG
+                openLimitForShots()
+                #endif
                 try? await Task.sleep(for: .seconds(10))
             }
         }
@@ -206,7 +219,8 @@ struct MachinesView: View {
             ForEach(ordered, id: \.ref) { m in
                 NavigationLink(value: MachineDetailRoute(m.ref)) {
                     MachineCard(machine: m, tally: tallies[m.ref], metrics: metrics[m.ref], showsMetrics: !unmonitoredGroups.contains(m.group),
-                                fillsRow: true, onUsageMap: { usageMap = $0 })
+                                fillsRow: true, onUsageMap: { usageMap = $0 },
+                                onLimit: { limitSheet = MachineLimitItem(ref: m.ref, name: m.name, alert: $0) })
                 }
                 .buttonStyle(.plain)
             }
@@ -227,6 +241,22 @@ struct MachinesView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("machines.group.\(group)")
     }
+
+    #if DEBUG
+    /// `-openMachineLimit processes|open_files`: the first computer's limit sheet of that kind, once its numbers have come
+    /// (screenshots, #20496; the mock's `MOCK_MACHINE_PROBLEMS=1`).
+    private func openLimitForShots() {
+        guard !limitShotOpened, let want = UserDefaults.standard.string(forKey: "openMachineLimit") else { return }
+        let kind: MetricAlert.Kind = want == "open_files" ? .openFiles : .processes
+        for m in model.machines where m.online {
+            guard let mm = metrics[m.ref], let s = mm.latest,
+                  let a = MetricAlert.of(s, cores: (mm.system ?? m.system)?.cores).first(where: { $0.kind == kind }) else { continue }
+            limitShotOpened = true
+            limitSheet = MachineLimitItem(ref: m.ref, name: m.name, alert: a)
+            return
+        }
+    }
+    #endif
 
     /// The worst of a machine's latest values; normal while it is offline or has sent nothing lately.
     private func alertLevel(_ m: Machine) -> MetricLevel {
@@ -300,6 +330,8 @@ struct MachineCard: View {
     var fillsRow = false
     /// Opens the disk usage map from the Disk almost full chip when the card itself is a link (Machines' grid).
     var onUsageMap: ((MachineUsageMapRoute) -> Void)?
+    /// Opens the limit sheet from a Too many processes / Too many open files chip (#20496); nil leaves the chip as it is.
+    var onLimit: ((MetricAlert) -> Void)?
 
     var body: some View {
         let system = machine.system ?? metrics?.system
@@ -331,6 +363,12 @@ struct MachineCard: View {
                                     .buttonStyle(.plain)
                                     .accessibilityHint(String(localized: "Shows what's using the space"))
                                     .accessibilityIdentifier("machine.alert.disk.\(machine.id)")
+                            } else if Self.opensLimitSheet(a), let onLimit {
+                                // Too many processes / open files say why and what to do (#20496).
+                                Button { onLimit(a) } label: { AlertChip(alert: a).tapTargetOutset() }
+                                    .buttonStyle(.plain)
+                                    .accessibilityHint(String(localized: "Shows why and what to do"))
+                                    .accessibilityIdentifier("machine.alert.\(a.kind == .openFiles ? "open_files" : "processes").\(machine.id)")
                             } else {
                                 AlertChip(alert: a)
                             }
@@ -386,8 +424,16 @@ struct MachineCard: View {
                     onUsageMap(MachineUsageMapRoute(ref: machine.ref, reclaim: true))
                 }
             }
+            if let onLimit {
+                ForEach(alerts.filter(Self.opensLimitSheet), id: \.label) { a in
+                    Button(a.label) { onLimit(a) }
+                }
+            }
         }
     }
+
+    /// The chips that open the limit sheet: the node's processes and open files near their limit (#20496).
+    static func opensLimitSheet(_ a: MetricAlert) -> Bool { a.kind == .processes || a.kind == .openFiles }
 
     /// What load counts, in one sentence wherever load is shown: the footnote of Machines and of a machine's charts
     /// (docs/server/machines.md, "What load counts"; the web's `lib-machine-alerts.load_definition`).
@@ -617,6 +663,9 @@ struct AlertChip: View {
         }
         .font(Theme.Font.labelStrong)
         .lineLimit(1)
+        // A problem's chip says how much ("Too many processes · 2,666 of 2,666"): smaller rather than cut at the largest
+        // text sizes (#20496).
+        .minimumScaleFactor(0.7)
         .padding(.horizontal, Theme.Space.s)
         .padding(.vertical, Theme.Space.xs)
         .background(color.opacity(0.16), in: .capsule)

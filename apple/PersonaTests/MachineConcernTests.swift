@@ -18,6 +18,20 @@ import PersonaWire
         #expect(MachineConcern.of(machine("a", mismatch: false), alert: .normal, waiting: 0) == nil)
     }
 
+    /// A machine problem the node reports (#20496) is a concern at the node's severity, whatever the percentages say.
+    @Test func aMachineProblemIsAConcern() {
+        func level(_ severity: String) -> MetricLevel {
+            let s = MetricSample(t: 0, cpu: 5, memUsed: 1, memTotal: 100, swapUsed: 0, swapTotal: 0, diskUsed: 1, diskTotal: 100,
+                                 problems: [MachineProblem(kind: .processes, severity: MachineProblem.Severity(rawValue: severity) ?? .unknown,
+                                                           used: 2666, limit: 2666)])
+            return MetricAlert.of(s, cores: 8).first?.level ?? .normal
+        }
+        #expect(MachineConcern.of(machine("a"), alert: level("critical"), waiting: 1) == .critical)
+        #expect(MachineConcern.of(machine("a"), alert: level("warning"), waiting: 1) == .warning)
+        // A severity this app doesn't know is no concern of its own.
+        #expect(MachineConcern.of(machine("a"), alert: level("dire"), waiting: 1) == .needsYou)
+    }
+
     @Test func mostPressingFirstThenTheHubsOrder() {
         let concern: [String: MachineConcern] = ["calm2": .mismatch, "wait1": .needsYou, "off": .offline, "wait2": .needsYou, "hot": .warning]
         let hub = ["calm1", "wait1", "calm2", "hot", "wait2", "off", "calm3"].map { machine($0) }

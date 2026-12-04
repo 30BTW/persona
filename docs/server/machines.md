@@ -515,10 +515,14 @@ removing the **Machine Monitoring** name and entry point.
 - **Updates**: machine online state and Agents update live through hub pushes; numbers poll only while page is visible and App foreground: Machines every 10 seconds, detail's 1-hour range every 10 seconds, other ranges every minute;
   stops in background (`task(id: scenePhase)`). Pull to refresh (Mac ⌘R, `macRefreshes`) also reloads the machine list.
 - **Alerts** (`MetricAlert`): CPU ≥ 75% caution, ≥ 90% severe; memory ≥ 80% / 90%; disk ≥ 80% / 90%; load per core ≥ 1 / 2 (the load average over the core count, "What load counts" above). Cards get a status-colored border,
-  and tags use icon (status color) + text (body color), not color alone. The web also shows the node's machine problems ("Health problems"
-  above) with the node's severity: a disk problem takes the place of the disk percentage ("Disk almost full · 1.2 GB free"), and
-  **Too many processes** and **Too many open files** open a sheet with the count against its limit, the program holding ended processes,
-  why, and what to do. The iOS and Android apps do not read them yet.
+  and tags use icon (status color) + text (body color), not color alone. Every client also shows the node's machine problems ("Health
+  problems" above) with the node's severity, worst first and processes and open files before the percentages: a disk problem takes the
+  place of the disk percentage ("Disk almost full · 1.2 GB free", still opening the usage map), and **Too many processes** and **Too many
+  open files** ("· 2,666 of 2,666") open a sheet with the count against its limit, the program holding ended processes, why, and what to
+  do. A kind or severity a client does not know is skipped; older hubs send none. Apple: `MachineProblem` and `MetricAlert` in PersonaWire,
+  the sheet `MachineLimitSheet.swift` (the chip's own button inside the card's link, and a VoiceOver action of the card); Android: the card's
+  alert lines, the two limits a button with a chevron, the sheet `MachineLimitSheet.kt`. The web's Redeploy and **Hand work to another
+  computer** stay in its sheet.
 - With old hubs lacking these endpoints (404), machine cards omit metrics (Agent counts remain), and detail monitoring says **Deploy newer hub and node versions to see this**; old nodes sending no samples show **—**.
 
 ### Charts
@@ -757,4 +761,8 @@ node → manager `metrics` event, `system` in `node.info` / `Machine`; hub forwa
   (Agents above charts, no **System & Monitoring** layer), switch to 24 hours, hold network chart, inspect system info, tap Agent into chat; offline detail (**Reconnect** on first screen).
   Ordering unit tests `MachineConcernTests`. **Show all** for 36 Agents in `MachinePagesTests.testMachineProjects`; **Redeploy** in `DeployButtonTests`.
 - Screenshots: `-tab dev -openMonitor all` (Machines), `-openMonitor <machine id> [-openMonitorRange 6h|24h] [-openMonitorScrub 0.55]` (detail, holding at 55% of range);
-  `-tab settings -openMachines YES [-openMachineDetail <machine id>]` enters through settings.
+  `-tab settings -openMachines YES [-openMachineDetail <machine id>]` enters through settings. Machine problems (#20496): the mock with
+  `MOCK_MACHINE_ALERTS=1 MOCK_MACHINE_PROBLEMS=1` gives Office Mini all three, and `-openMachineLimit processes|open_files` opens the first
+  computer's limit sheet of that kind on Machines. Tests: PersonaWire `MachineProblemTests` (decoding from any hub, mapping), PersonaTests
+  `MachineMetricsTests` and `MachineConcernTests`; Android `MachineProblemContractTest`, `MachineProblemAlertsTest` and the JVM captures
+  `MachineProblemsShotsTest`.
