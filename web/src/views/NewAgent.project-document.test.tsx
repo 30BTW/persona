@@ -478,3 +478,32 @@ it("shows an empty catalog without offering a preview or another page", async ()
   expect(button(label("more"))).toBeUndefined();
   expect(button(label("attach"))).toBeUndefined();
 });
+
+it("keeps ProjectDocumentSource steady while ModelPanel is open during launcher switches (#22232)", async () => {
+  launchers = [
+    { name: "claude", agent: "claude" },
+    { name: "agy", agent: "agy" },
+  ];
+  await show("claude");
+  expect(button(label("use"))).toBeDefined();
+
+  // Open the ModelPanel from the model pill
+  const pill = document.querySelector<HTMLButtonElement>('[data-testid="new-agent-model"] button')!;
+  await act(async () => pill.click());
+  await tick();
+  expect(document.body.querySelector("[data-model-panel]")).not.toBeNull();
+
+  // Switch to the non-terminal Antigravity launcher while the panel is open (or pick its model)
+  const toggle = document.body.querySelector<HTMLButtonElement>("[data-panel-view-toggle]");
+  if (toggle) {
+    await act(async () => toggle.click());
+    await tick();
+  }
+  const agyLauncher = document.body.querySelector<HTMLButtonElement>('[data-panel-launcher="agy"]');
+  if (agyLauncher) {
+    await act(async () => agyLauncher.click());
+    await tick();
+  }
+  // While the panel is still open, the "Use a project document" row stays steady (no layout jump)
+  expect(button(label("use"))).toBeDefined();
+});

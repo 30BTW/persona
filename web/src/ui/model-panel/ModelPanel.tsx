@@ -465,7 +465,8 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
   const hot = useRef<HTMLElement | null>(null);
   const glideTo = (row: HTMLElement | null) => {
     const g = glide.current;
-    if (!g) return;
+    const container = list.current;
+    if (!g || !container) return;
     if (hot.current && hot.current !== row) delete hot.current.dataset.glide;
     hot.current = row;
     if (!row) {
@@ -474,11 +475,37 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
     }
     row.dataset.glide = "";
     const appearing = g.style.opacity !== "1";
+    // Compute position relative to `list.current` (the glide overlay's containing block) rather than `row.offsetParent`,
+    // because groups like `data-panel-quick` and `data-panel-section="presets"` establish their own `position: relative`
+    // offset parents (#22232).
+    const cr = container.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    let left: number;
+    let top: number;
+    let rowW: number;
+    let rowH: number;
+    if (cr.width > 0 || cr.height > 0 || rr.width > 0 || rr.height > 0) {
+      left = rr.left - cr.left + container.scrollLeft;
+      top = rr.top - cr.top + container.scrollTop;
+      rowW = rr.width;
+      rowH = rr.height;
+    } else {
+      left = 0;
+      top = 0;
+      let cur: HTMLElement | null = row;
+      while (cur && cur !== container) {
+        left += cur.offsetLeft;
+        top += cur.offsetTop;
+        cur = cur.offsetParent as HTMLElement | null;
+      }
+      rowW = row.offsetWidth;
+      rowH = row.offsetHeight;
+    }
     // it appears where it is wanted and glides only between rows
     if (appearing) g.style.transition = "none";
-    g.style.transform = `translate(${row.offsetLeft}px, ${row.offsetTop}px)`;
-    g.style.width = `${row.offsetWidth}px`;
-    g.style.height = `${row.offsetHeight}px`;
+    g.style.transform = `translate(${left}px, ${top}px)`;
+    g.style.width = `${rowW}px`;
+    g.style.height = `${rowH}px`;
     g.style.opacity = "1";
     if (appearing) {
       void g.offsetHeight;
@@ -490,14 +517,19 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
     const a = document.activeElement;
     return a instanceof HTMLElement && a.matches("[data-panel-row]:focus-visible") ? a : null;
   };
-  // rows drawn again (a list read, a star) keep their glide where it was
+  // Clear stale hover highlight when the list switches view, side, or search filter (#22232).
+  useLayoutEffect(() => {
+    glideTo(restingRow());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally clears glide on list-scope switches
+  }, [view, side, viewKey]);
+  // rows drawn again (a list read, a star, follow-row or note changes, or panel reposition) keep their glide aligned
   useLayoutEffect(() => {
     const h = hot.current;
     if (h && !h.isConnected) glideTo(null);
     else if (h) glideTo(h);
     else if (fly?.el.isConnected) glideTo(fly.el);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the rows, view and the flyout
-  }, [sections, modelFirst, view, fly]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the rows, layout shifts, and the flyout
+  }, [sections, modelFirst, view, side, fly, follow?.active, follow?.detail, follow?.warning, state.busy, state.note, routeNote, geo]);
 
   // ── what a row does ──
   // a pick of a row, a preset, an engine in a flyout or the follow row: everything waits for it; once applied, the setup

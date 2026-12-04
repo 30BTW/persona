@@ -860,9 +860,15 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const documentHost = opensIn ?? hostDefault;
   // An explicit launcher family must agree with the catalog. Older Claude entries use launcherAgent's default.
   const documentAgent = listEntry?.agent_type || listEntry?.agent || agent;
+  const [modelPanelOpen, setModelPanelOpen] = useState(false);
   const documentScope = picked && listEntry && !loadingModels && !workspace && !desktopStart
     && documentAgent === agent && (agent === "claude" || codex) && PROJECT_DOCUMENT_HOSTS.has(documentHost)
     ? JSON.stringify([credential, manager, mid, documentHost, listLauncher, agent]) : null;
+  // Keep ProjectDocumentSource's rendered visibility steady while ModelPanel is open so switching between terminal
+  // and non-terminal launchers never shifts the modal or anchored picker vertically mid-interaction (#22232).
+  const stableDocumentScope = useRef<string | null>(documentScope);
+  if (!modelPanelOpen) stableDocumentScope.current = documentScope;
+  const displayedDocumentScope = modelPanelOpen ? stableDocumentScope.current : documentScope;
   const documentContextCurrent = !projectDocument || (projectDocument.owner === credential && projectDocument.manager === manager);
   useLayoutEffect(() => {
     if (!documentPreparation.current) return;
@@ -1388,7 +1394,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
 
   return (
     <ProjectDocumentContext value={{
-      open, scope: documentScope, busy: wtBusy, attached: projectDocument?.snapshot ?? null, blocked: documentBlocked,
+      open, scope: displayedDocumentScope, busy: wtBusy, attached: projectDocument?.snapshot ?? null, blocked: documentBlocked,
       onAttach: (snapshot) => {
         if (!open || !documentScope || submitted.current || credential !== credentialOwner()) return;
         setProjectDocument((current) => current ?? { snapshot, owner: credential, manager });
@@ -1458,7 +1464,6 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
                 releaseAttachments(attachments.filter((a) => a.id === id));
                 setAttachments((current) => current.filter((a) => a.id !== id));
               }} /></div>}
-              <ProjectDocumentSource />
               <textarea
                 ref={firstMessage}
                 autoFocus={typeof document === "undefined" || !document.documentElement.classList.contains("is-spatial")}
@@ -1513,10 +1518,12 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
                       dismiss();
                       navigate(settingsHref("models", null, false, null, "providers"));
                     }}
+                    onOpenChange={setModelPanelOpen}
                   />
                 </span>
               </div>
             </div>
+            <ProjectDocumentSource />
             {runs && launchersOf === mid && startIsOrchestrator && (
               <div className="mt-2" data-testid="new-agent-orchestrator">
                 <OrchestratorPickers

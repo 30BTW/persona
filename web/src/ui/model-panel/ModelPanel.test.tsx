@@ -1010,4 +1010,38 @@ describe("model families", () => {
     await key(row("Acme Custom 1"), "ArrowUp");
     expect(document.activeElement).toBe(glmRow);
   });
+
+  it("aligns the hover glide highlight relative to the scroll container even inside positioned quick-pick groups (#22232)", async () => {
+    localStorage.setItem(panelStoreKey("agent", "favorites"), JSON.stringify([{ uid: "f1", provider: "claude", model: "opus" }]));
+    act(() => {
+      root.render(
+        <ModelPanel
+          anchor={anchor}
+          onClose={vi.fn()}
+          providers={[claude(), codex()]}
+          state={{ current: { provider: "claude", model: "opus" }, recommended: ["claude"] }}
+          scope="agent"
+          follow={{ active: true, label: "Follow model settings", detail: "Claude Code · Opus 5.5", onFollow: () => true }}
+          onPick={vi.fn(async () => true)}
+        />,
+      );
+    });
+    await flush();
+    const list = document.body.querySelector<HTMLElement>('[role="group"][aria-label]')!;
+    const glide = list.querySelector<HTMLElement>("[aria-hidden].pointer-events-none")!;
+    const quickRow = document.body.querySelector<HTMLElement>("[data-panel-quick] [data-panel-row]")!;
+    expect(quickRow).not.toBeNull();
+    // Simulate real browser geometry where data-panel-quick is positioned below FollowRow
+    list.scrollTop = 12;
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 200, 320, 400));
+    vi.spyOn(quickRow, "getBoundingClientRect").mockReturnValue(new DOMRect(108, 276, 304, 36));
+
+    act(() => {
+      quickRow.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    });
+    expect(glide.style.opacity).toBe("1");
+    expect(glide.style.transform).toBe("translate(8px, 88px)");
+    expect(glide.style.width).toBe("304px");
+    expect(glide.style.height).toBe("36px");
+  });
 });
