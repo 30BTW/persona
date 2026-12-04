@@ -18,6 +18,7 @@ import type { ConnectResponse } from "./setup-ipc.js";
 import { SETUP_SCHEME, SETUP_URL } from "./setup-page.js";
 import { JSONStore } from "./store.js";
 import { restoreWindow, DEFAULT_WINDOW } from "./window-state.js";
+import { WindowZoom } from "./window-zoom.js";
 import { closeToTray, installTray } from "./tray.js";
 import type { DesktopTray } from "./tray.js";
 import { desktopLocale, loadStrings } from "./strings.js";
@@ -57,6 +58,7 @@ let screenLocked = false;
 let presenceTimer: ReturnType<typeof setInterval> | undefined;
 const hubWindow = new HubWindowLifecycle<BrowserWindow | undefined>();
 const store = () => JSONStore.inUserData(app.getPath("userData"));
+const windowZoom = new WindowZoom(process.platform, zoomFactor => store().update({ zoomFactor }));
 
 // Calls and meetings (live.ts, #21379): what the page keeps live, which the tray offers to act on; the system is kept
 // from suspending the app while one is, and Quit asks first. The tray's words come with the strings, once loaded.
@@ -250,6 +252,7 @@ function createAdminWindow(owner: HubAddress | undefined): BrowserWindow {
       ...(owner ? { partition: hubPartition(owner) } : {}),
     },
   });
+  windowZoom.attach(admin.webContents);
   secureHubWindow(admin);
   admin.once("ready-to-show", () => {
     if (!quitting && !admin.isDestroyed()) admin.show();
@@ -335,6 +338,7 @@ async function showMain(): Promise<BrowserWindow | undefined> {
     },
   });
   mainWindow = current;
+  windowZoom.attach(current.webContents);
   installHubBadgeReset(current, () => mainWindow, setBadge);
   let surfaceStyle: DesktopSurfaceStyle = initialStyle;
   if (process.platform === "darwin") {
@@ -522,6 +526,7 @@ async function showSetup(): Promise<void> {
     },
   });
   setupWindow = setup;
+  windowZoom.attach(setup.webContents);
   setup.once("ready-to-show", () => {
     if (!quitting && !setup.isDestroyed()) setup.show();
   });
@@ -737,6 +742,8 @@ else {
     if (applicationMenu) {
       Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu));
       app.setAboutPanelOptions({ applicationName: "Persona" });
+    } else {
+      windowZoom.connectMenu(Menu.getApplicationMenu());
     }
     // The first check starts here, before any window loads; its state is kept until the tray exists to show it.
     let tray: DesktopTray | undefined;
@@ -746,7 +753,8 @@ else {
       prepareQuit: () => { quitting = true; },
       mayQuit,
     });
-    const saved = await store().read<{ hub?: string; island?: boolean; pins?: Record<string, string> }>();
+    const saved = await store().read<{ hub?: string; island?: boolean; pins?: Record<string, string>; zoomFactor?: unknown }>();
+    windowZoom.restore(saved?.zoomFactor);
     if (saved?.pins && typeof saved.pins === "object" && !Array.isArray(saved.pins)) {
       for (const [origin, fp] of Object.entries(saved.pins)) {
         if (typeof fp === "string" && isValidPin(fp)) {
@@ -786,6 +794,13 @@ app.on("before-quit", event => {
   if (event.defaultPrevented) return; // kept on (a call or a recording is live, above)
   quitting = true;
   if (presenceTimer) clearInterval(presenceTimer);
+});
+app.on("will-quit", event => {
+  // Preserve the last zoom when a shortcut is immediately followed by a normal quit.
+  const savingZoom = windowZoom.pendingSave();
+  if (!savingZoom) return;
+  event.preventDefault();
+  void savingZoom.then(() => app.quit());
 });
 app.on("window-all-closed", () => {
   // Closing to the tray deliberately keeps the app alive; an explicit Quit exits on every platform.
