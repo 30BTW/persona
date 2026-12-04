@@ -80,6 +80,9 @@ nonisolated enum ServerEvent: Sendable {
     case starredMessages(manager: String?)
     /// The assistant notification log changed: clients re-read `GET /api/v1/assistant/notifications`.
     case assistantNotifications(manager: String?)
+    /// The assistant's watches changed (created, paused, resumed, deleted or matched, #21594): Watching for You re-reads
+    /// `GET /api/v1/assistant/watches`. `manager`: the assistant whose watches they are when not the default one.
+    case assistantWatches(manager: String?)
     /// The hub's Low-Distraction Mode (push grading) switch changed (`push_grading`).
     case pushGrading(enabled: Bool)
     /// Content-free invalidation for one logical conversation's Conversation Topics board.
@@ -352,6 +355,7 @@ nonisolated enum ServerEvent: Sendable {
         case "assistant_saved_prompts": return .savedPrompts(manager: e.manager?.string)
         case "assistant_starred": return .starredMessages(manager: e.manager?.string)
         case "assistant_notifications": return .assistantNotifications(manager: e.manager?.string)
+        case "assistant_watches": return .assistantWatches(manager: e.manager?.string)
         case "push_grading": return .pushGrading(enabled: e.enabled?.bool ?? false)
         case "conversation_topics":
             guard let conversation = e.conversation, !conversation.isEmpty else { return nil }
@@ -444,7 +448,7 @@ nonisolated extension ServerEvent {
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
         case .sessionsList, .hello, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .taskPlan, .pluginBadge,
-             .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .pushGrading, .assistantSettings,
+             .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings,
              .conversationTopics, .textLookupChanged: return self
         }
     }

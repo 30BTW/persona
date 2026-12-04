@@ -3038,6 +3038,37 @@ for `standing_authorizations` opens it. The frozen Mac app compiles the same vie
   `StandingAuthorizationsUITests` against the mock hub (list, page, confirmation, revoke; light / dark shots with
   `TEST_RUNNER_PERSONA_SHOTS`).
 
+## Watching for you (#21594)
+
+The web's "Watching for you" (`docs/web/web.md`, #22482) on iPhone and iPad: **Assistant Profile › On Its Own ›
+Watching for You**, after Standing Authorizations (so also Settings › Assistant), and a row of its own on Scheduled
+Tasks after One-Time Follow-ups, where the web lists the section. Debug launch: `-openAssistantPage watches`, or
+`watchDelete` for the first watch's delete confirmation.
+
+- **Who it is for**: anyone who asked Persona in a chat to keep an eye on mail, a chat, a repository or a feed. A row
+  reads in the hub's plain words (`GET /api/v1/assistant/watches`, localized from `Accept-Language`): the title, what
+  it watches for (`match_summary`), what happens on a match and whether it stays on (`on_match_label`,
+  `lifecycle_label`), the owner's own instruction when there is one, the state and when it last matched with how often.
+  The app's own words (the web's `assistant-watches` copy) stand in only for an answer without a label
+  (`AssistantWatchText`); no id, `external_ref`, binding or filter internals are shown.
+- **Requests**: through the client of the assistant the page first read for (`AssistantWatchesModel`,
+  `currentAssistantSettings`), so with several managers every read and change names that manager
+  (`X-Persona-Manager`) even after another one became current; switching assistants starts the page over. A 403 says
+  only a device with full access can see them, a 404 (a hub from before #22482) says to update Persona on the hub
+  machine, any other failure shows Retry, and a failed refresh with the list on screen is a toast.
+- **Pause and resume**: the row's switch (on: watching; off: paused or a one-time watch that already matched) or its
+  menu. The row changes at once and a read while the request is out keeps it; a refusal puts it back with a toast
+  (409 `watch_already_completed` in words) and reads the list again.
+- **Delete**: a trailing swipe or the row's menu, always behind a confirmation (destructive **Delete** and Cancel;
+  section 4.4 of `docs/design/DESIGN_SYSTEM.md`). Confirmed, the row leaves at once; a failed DELETE puts it back where
+  it was, and a deleted id stays out of later reads.
+- **Live**: `assistant_watches` (`ServerEvent.assistantWatches`, `AppModel.assistantWatchesEvent`) reads the list
+  again when its `manager` is the one the page shows (none for the default's); so does a reconnect.
+- **Mock hub**: `MOCK_WATCHES=1` (`scripts/mock/watches_mock.py`) lists four made-up watches in the request's
+  language; `=empty` none. Pause, resume and delete change them and push `assistant_watches`. The demo hub lists none.
+- **Tests**: `AssistantWatchesTests` (decoding, routes and methods, the manager header, the list after pause, resume
+  and delete, the live event, the words).
+
 ## Suggested standing rule and held decisions (#5802, #5803)
 
 The Apple part of two follow-ups of `docs/design/proposals/main-chat-availability.md`, on iPhone, iPad, Mac and Vision

@@ -231,6 +231,15 @@ struct AssistantRoutinesView: View {
                     Text("One-Time Follow-ups")
                 }
             }
+            // What Persona watches for the owner (#21594), next to what it does on a schedule, as on the web.
+            Section {
+                NavigationLink { AssistantWatchesView() } label: {
+                    Label(String(localized: "Watching for You"), systemImage: Theme.Icon.watching).lineLimit(1)
+                }
+                .accessibilityIdentifier("routines-watches")
+            } footer: {
+                Text("See what Persona is watching for you in mail, chats and updates, and pause or turn it off.")
+            }
             if !lastRuns.isEmpty {
                 Section {
                     ForEach(lastRuns.prefix(3)) { r in AssistantRunRow(run: r) }

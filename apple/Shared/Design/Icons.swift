@@ -324,6 +324,8 @@ extension Theme {
         static let inboxRule = "signpost.right"
         /// Source subscriptions (#2041): what a connector's read-only tools pull into the Inbox or the knowledge base.
         static let subscriptions = "arrow.2.circlepath"
+        /// Watching for You (#21594): what Persona keeps an eye on for the owner (mail, chats, updates); the same eye as `view`.
+        static let watching = view
         static let collapseAll = "rectangle.compress.vertical"
         static let expandAll = "rectangle.expand.vertical"
         static let newConversation = "plus.bubble"

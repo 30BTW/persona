@@ -11,6 +11,7 @@ enum AssistantProfileRoute: String, Hashable, CaseIterable, Sendable {
     case runs
     case taskTrust
     case standing
+    case watches
     case agentFollowUp
     case notes
     case memory
@@ -36,6 +37,8 @@ enum AssistantProfileRoute: String, Hashable, CaseIterable, Sendable {
             self = .taskTrust
         case "standing":
             self = .standing
+        case "watches", "watchDelete":
+            self = .watches
         case "agentFollowUp":
             self = .agentFollowUp
         case "memory", "memoryFile", "memoryEdit":
@@ -55,7 +58,7 @@ enum AssistantProfileRoute: String, Hashable, CaseIterable, Sendable {
         }
     }
 
-    /// Type-erased destination keeps `NavigationStack` / `MainPagesStackTests` frame sizes flat across all 12 subpages.
+    /// Type-erased destination keeps `NavigationStack` / `MainPagesStackTests` frame sizes flat across all 13 subpages.
     @MainActor var destination: AnyView {
         #if os(iOS)
         AnyView(page.dismissedWhenHidden(navigationPage))
@@ -70,6 +73,7 @@ enum AssistantProfileRoute: String, Hashable, CaseIterable, Sendable {
         case .runs: AnyView(AssistantRunsView())
         case .taskTrust: AnyView(TaskTrustView())
         case .standing: AnyView(StandingAuthorizationsView())
+        case .watches: AnyView(AssistantWatchesView())
         case .agentFollowUp: AnyView(AgentFollowUpView())
         case .notes: AnyView(AssistantNotesView())
         case .memory: AnyView(AssistantMemoryView())
@@ -208,6 +212,8 @@ struct AssistantProfileView: View {
                     row("Standing Authorizations", Theme.Icon.standingAuthorization, detail: standingDetail)
                 }
                 .accessibilityIdentifier("assistant-standing-authorizations")
+                NavigationLink(value: AssistantProfileRoute.watches) { row("Watching for You", Theme.Icon.watching, detail: nil) }
+                    .accessibilityIdentifier("assistant-watches")
                 if AgentFollowUpModel.offered(model.assistantConfig) {
                     NavigationLink(value: AssistantProfileRoute.agentFollowUp) { row("Agent Follow-Up", Theme.Icon.supervised, detail: nil) }
                         .accessibilityIdentifier("assistant-agent-follow-up")
@@ -378,6 +384,8 @@ struct AssistantProfileView: View {
                         buiRow("Standing Authorizations", Theme.Icon.standingAuthorization, detail: standingDetail)
                     }
                     .accessibilityIdentifier("assistant-standing-authorizations")
+                    NavigationLink(value: AssistantProfileRoute.watches) { buiRow("Watching for You", Theme.Icon.watching, detail: nil) }
+                        .accessibilityIdentifier("assistant-watches")
                     if AgentFollowUpModel.offered(model.assistantConfig) {
                         NavigationLink(value: AssistantProfileRoute.agentFollowUp) { buiRow("Agent Follow-Up", Theme.Icon.supervised, detail: nil) }
                             .accessibilityIdentifier("assistant-agent-follow-up")

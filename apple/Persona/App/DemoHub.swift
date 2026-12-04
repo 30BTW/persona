@@ -321,6 +321,8 @@ final class DemoHub {
         case ["model-config"]: return DemoModelCatalog.configuration(tasks: tasks, overrides: modelBindings)
         case ["assistant", "tasks"]: return ["tasks": .array(tasks)]
         case ["assistant", "places"]: return ["places": .array([])] // Saved Places, empty in the demo
+        case ["assistant", "watches"]: // Watching for You (#21594), empty in the demo
+            return ["watches": .array([]), "counts": ["active": 0, "paused": 0, "completed": 0, "total": 0]]
         case ["assistant", "runs"]:
             let runs = data["runs"]?.array ?? []
             return ["runs": .array(q["ref"].map { ref in runs.filter { $0["ref_id"]?.string == ref } } ?? runs)]
