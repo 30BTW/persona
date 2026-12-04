@@ -3,7 +3,7 @@
 // browser's switch, before the hub's hello), its routes and sidebar entries only while it is, and loading its strings,
 // then its code, only while it is on.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parse } from "../lib/router";
+import { href, parse } from "../lib/router";
 import { getState, reset, subscribe } from "../lib/store";
 
 const setState = (patch: Partial<ReturnType<typeof getState>>) => Object.assign(getState(), patch);
@@ -300,6 +300,23 @@ describe("loading", () => {
     await expect(pending).rejects.toThrow(/not enabled/);
     expect(strings).toHaveBeenCalledOnce();
     expect(code).not.toHaveBeenCalled();
+  });
+
+  it("can open a manager-scoped route when the selected assistant does not offer that module", async () => {
+    connectModuleHub(getState, subscribe, {
+      read: (id) => id === "owner" ? [MODULES_FEATURE, "module.garden"] : [MODULES_FEATURE],
+      subscribe: () => () => {},
+    });
+    registerModule(garden({
+      routes: [{ base: "garden", title: () => "Garden", managerScoped: true }],
+    }));
+    const route = parse("/garden/items/one", "?manager=owner");
+    expect(route).toEqual({ name: "module", module: "garden", base: "garden", path: ["items", "one"], manager: "owner" });
+    expect(href(route)).toBe("/garden/items/one?manager=owner");
+    expect(enabledNavItems()).toEqual([]);
+    await expect(loadModule("garden")).rejects.toThrow(/not enabled/);
+    await expect(loadModule("garden", "owner")).resolves.toHaveProperty("Page");
+    await expect(loadModule("garden", "other")).rejects.toThrow(/not enabled/);
   });
 
   it("loads an enabled module's strings, then its code, once", async () => {

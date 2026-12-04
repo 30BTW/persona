@@ -21,6 +21,7 @@ import { stateName } from "../../lib/state-labels";
 import { openLink } from "../../lib/links";
 import { type Route } from "../../lib/router";
 import { openFromInbox } from "../../lib/inbox-nav";
+import { canAddInboxTodo, inboxWorkReference, inboxWorkRoute, useInboxWorkScope } from "../../lib/inbox-work";
 import { useComposition } from "../../lib/ime";
 import { useStore } from "../../lib/store";
 import { t } from "../../i18n";
@@ -410,6 +411,7 @@ export function SuggestionCard({ item, suggestion: s, onSource }: SuggestionCard
  * them as they stand; a day alone is all day.
  */
 function TodoSuggestion({ item, suggestion: s }: { item: InboxItem; suggestion: InboxSuggestion }) {
+  const canAdd = canAddInboxTodo(useInboxWorkScope()(item.manager));
   const busy = useInbox((st) => st.sending.includes(itemKey(item)));
   const [title, setTitle] = useState(s.text);
   const [{ day: d0, time: t0 }] = useState(() => dueParts(s.due));
@@ -441,21 +443,25 @@ function TodoSuggestion({ item, suggestion: s }: { item: InboxItem; suggestion: 
   return (
     <section className="rounded-[14px] bg-surface p-3.5 shadow-card" data-suggestion="todo">
       <p className="flex items-center gap-1.5 text-submeta font-medium whitespace-nowrap text-accent-ink"><span><Spark />{suggestionTitle(s)}</span></p>
-      <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label={t("inbox-inboxevent.todo_title")} className={cx(field, "mt-2 w-full")} data-todo-title />
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <input type="date" value={day} onChange={(e) => setDay(e.target.value)} aria-label={t("inbox-inboxevent.todo_day")} className={field} data-todo-day />
-        {day && !allDay && <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label={t("inbox-inboxevent.todo_time")} className={field} data-todo-time />}
-        {day && (
-          <label className="flex items-center gap-2 text-meta whitespace-nowrap text-ink-2">
-            <Switch on={allDay} onChange={setAllDay} label={t("inbox-inboxevent.todo_all_day")} />
-            {t("inbox-inboxevent.todo_all_day")}
-          </label>
-        )}
-      </div>
+      {canAdd ? (
+        <>
+          <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label={t("inbox-inboxevent.todo_title")} className={cx(field, "mt-2 w-full")} data-todo-title />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <input type="date" value={day} onChange={(e) => setDay(e.target.value)} aria-label={t("inbox-inboxevent.todo_day")} className={field} data-todo-day />
+            {day && !allDay && <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label={t("inbox-inboxevent.todo_time")} className={field} data-todo-time />}
+            {day && (
+              <label className="flex items-center gap-2 text-meta whitespace-nowrap text-ink-2">
+                <Switch on={allDay} onChange={setAllDay} label={t("inbox-inboxevent.todo_all_day")} />
+                {t("inbox-inboxevent.todo_all_day")}
+              </label>
+            )}
+          </div>
+        </>
+      ) : <p className="mt-2 text-meta text-ink">{title}</p>}
       {s.note && <p className="mt-1.5 text-label leading-relaxed text-ink-3">{s.note}</p>}
       <div className="mt-3 flex flex-wrap justify-end gap-2">
         <Button tone="quiet" disabled={busy && acting !== "reject"} busy={acting === "reject"} onClick={() => void act("reject")}>{t("inbox-inboxevent.reject")}</Button>
-        <Button tone="accent" icon="check" disabled={!title.trim() || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm")}>{t("lib-inbox-events.add_todo")}</Button>
+        {canAdd && <Button tone="accent" icon="check" disabled={!title.trim() || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm")}>{t("lib-inbox-events.add_todo")}</Button>}
       </div>
     </section>
   );
@@ -800,6 +806,8 @@ export function Chain({ item, onSource }: { item: InboxItem; onSource: (at: Sour
   const assistant = useStore((s) => s.assistant);
   const sessions = useStore((s) => s.sessions);
   const summaries = useStore((s) => s.sessionSummaries);
+  const scope = useInboxWorkScope()(item.manager);
+  const todos = useStore((s) => scope.tasksKernel ? s.todos : undefined);
   const all = item.chain ?? [];
   if (!all.length) return null;
   const rows = chainRows(all, open);
@@ -832,6 +840,11 @@ export function Chain({ item, onSource }: { item: InboxItem; onSource: (at: Sour
     const session = sessions[link.machine]?.find((s) => s.session_id === link.session);
     return session ? stateName(activityOf(session)) : undefined;
   };
+  const workRoute = (id: string, e: ChainEntry) => {
+    if (!scope.tasksKernel) return inboxWorkRoute(id, scope);
+    const todo = todos?.find((entry) => entry.id === id && sameManager(entry.manager, item.manager));
+    return inboxWorkRoute(id, scope, inboxWorkReference(id, item, todo, e.by === "todo").kind);
+  };
   return (
     <section data-event-chain>
       <div className="flex items-center gap-2 pb-1">
@@ -843,7 +856,7 @@ export function Chain({ item, onSource }: { item: InboxItem; onSource: (at: Sour
         )}
       </div>
       <ol className="flex flex-col">
-        {rows.map((e) => <ChainRow key={e.id} item={item} e={e} tap={chainTap(e, (mid, sid) => conversation(e, mid, sid), otherManager(item.manager))} onTap={tap} agentState={agentState(e)} />)}
+        {rows.map((e) => <ChainRow key={e.id} item={item} e={e} tap={chainTap(e, (mid, sid) => conversation(e, mid, sid), otherManager(item.manager), (id) => workRoute(id, e))} onTap={tap} agentState={agentState(e)} />)}
       </ol>
     </section>
   );

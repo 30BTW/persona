@@ -85,10 +85,12 @@ function formatShortDateTime(iso: string | null | undefined): string {
   return formatDate(ms, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
-  const manager = useShownManager();
+export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar }: ModulePageProps) {
+  const shown = useShownManager();
+  const manager = routeManager ?? shown;
   const now = useNow(60_000);
   const pathSegment = path[0];
+  const linkedItemId = pathSegment === "items" ? path[1] : undefined;
   const [view, setView] = useState<PersonalTodoViewMode>(() => resolveInitialView(path));
   const [filter, setFilter] = useState<ListFilter>("active");
   const [items, setItems] = useState<PersonalTodo[]>([]);
@@ -111,7 +113,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   const quickInputRef = useRef<HTMLInputElement>(null);
 
   // Drawer & deletion state
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(linkedItemId ?? null);
   const [fetchedSelected, setFetchedSelected] = useState<PersonalTodo | null>(null);
   const [focusHandoffSeq, setFocusHandoffSeq] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -142,11 +144,12 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
           module: "personal-todos",
           base: "personal-todos",
           path: next === "list" ? [] : [next],
+          manager: routeManager,
         },
         true,
       );
     }
-  }, []);
+  }, [routeManager]);
 
   const updateSavedSections = useCallback(
     (updater: (prev: string[]) => string[]) => {
@@ -168,7 +171,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     setError("");
     setUnavailable(false);
     try {
-      const list = await listPersonalTodos(controller.signal);
+      const list = await listPersonalTodos(controller.signal, manager);
       if (seq !== loadSeq.current || controller.signal.aborted) return;
       setItems(list);
     } catch (e) {
@@ -179,14 +182,12 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     } finally {
       if (seq === loadSeq.current && !controller.signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [manager]);
 
   useEffect(() => {
     setItems([]);
     setSavedSections(readSavedSections(manager));
     setError("");
-    setSelectedId(null);
-    setFetchedSelected(null);
     setConfirmDeleteId(null);
     setDeletingId(null);
     setCreating(false);
@@ -200,6 +201,11 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
       loadAbort.current = null;
     };
   }, [load, manager]);
+
+  useEffect(() => {
+    setSelectedId(linkedItemId ?? null);
+    setFetchedSelected(null);
+  }, [linkedItemId, manager]);
 
   const bumpRefresh = useCallback(() => {
     setRefreshSeq((n) => n + 1);
@@ -283,7 +289,16 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   const closeDrawer = useCallback(() => {
     setSelectedId(null);
     setFetchedSelected(null);
-  }, []);
+    if (linkedItemId) {
+      navigate({
+        name: "module",
+        module: "personal-todos",
+        base: "personal-todos",
+        path: view === "list" ? [] : [view],
+        manager: routeManager,
+      }, true);
+    }
+  }, [linkedItemId, routeManager, view]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -302,7 +317,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         ...due,
         ...(remindIso ? { remind_at: remindIso } : {}),
         ...(quickPriority ? { priority: quickPriority } : {}),
-      });
+      }, manager);
       if (scopeGen.current !== gen) return;
       upsertItem(created);
       setQuickTitle("");
@@ -330,7 +345,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     // Optimistic local feedback before network round-trip
     upsertItem({ ...item, done_at: nextDone ? new Date().toISOString() : null });
     try {
-      const saved = await editPersonalTodo(item.id, { done: nextDone });
+      const saved = await editPersonalTodo(item.id, { done: nextDone }, manager);
       if (scopeGen.current !== gen) return;
       upsertItem(saved);
       bumpRefresh();
@@ -341,7 +356,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
           label: t("personal-todos.undo"),
           run: () => {
             if (scopeGen.current !== gen) return;
-            void editPersonalTodo(item.id, { done: !nextDone })
+            void editPersonalTodo(item.id, { done: !nextDone }, manager)
               .then((reverted) => {
                 if (scopeGen.current !== gen) return;
                 upsertItem(reverted);
@@ -365,8 +380,8 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     const currentlySomeday = isItemSomeday(item, now);
     try {
       const saved = currentlySomeday
-        ? await clearPersonalTodoSomeday(item.id)
-        : await markPersonalTodoSomeday(item.id);
+        ? await clearPersonalTodoSomeday(item.id, manager)
+        : await markPersonalTodoSomeday(item.id, undefined, manager);
       if (scopeGen.current !== gen) return;
       upsertItem(saved);
       bumpRefresh();
@@ -379,14 +394,14 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   const handleRestore = async (item: PersonalTodo) => {
     const gen = scopeGen.current;
     try {
-      let saved = await restorePersonalTodo(item.id);
+      let saved = await restorePersonalTodo(item.id, manager);
       if (scopeGen.current !== gen) return;
       if (isItemSomeday(saved, Date.now())) {
-        saved = await clearPersonalTodoSomeday(saved.id);
+        saved = await clearPersonalTodoSomeday(saved.id, manager);
         if (scopeGen.current !== gen) return;
       }
       if (isItemDone(saved) && !saved.schedule_only) {
-        saved = await editPersonalTodo(saved.id, { done: false });
+        saved = await editPersonalTodo(saved.id, { done: false }, manager);
         if (scopeGen.current !== gen) return;
       }
       upsertItem(saved);
@@ -403,12 +418,11 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     const gen = scopeGen.current;
     setDeletingId(item.id);
     try {
-      await deletePersonalTodo(item.id);
+      await deletePersonalTodo(item.id, manager);
       if (scopeGen.current !== gen) return;
       setItems((prev) => prev.filter((x) => x.id !== item.id));
       if (selectedId === item.id) {
-        setSelectedId(null);
-        setFetchedSelected(null);
+        closeDrawer();
       }
       setConfirmDeleteId(null);
       bumpRefresh();
@@ -428,7 +442,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     }
     const gen = scopeGen.current;
     try {
-      const fetched = await getPersonalTodo(entry.id);
+      const fetched = await getPersonalTodo(entry.id, undefined, manager);
       if (scopeGen.current !== gen) return;
       setFetchedSelected(fetched);
       setSelectedId(fetched.id);
@@ -446,7 +460,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     }
     const gen = scopeGen.current;
     try {
-      const saved = await editPersonalTodo(entry.id, { done: !entry.done });
+      const saved = await editPersonalTodo(entry.id, { done: !entry.done }, manager);
       if (scopeGen.current !== gen) return;
       upsertItem(saved);
       bumpRefresh();
@@ -473,7 +487,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         const created = await createPersonalTodo({
           title: trimmed,
           ...(sec ? { section: sec } : {}),
-        });
+        }, manager);
         if (scopeGen.current !== gen) return false;
         upsertItem(created);
         setFilter("active");
@@ -488,7 +502,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         return false;
       }
     },
-    [bumpRefresh, openDrawerFor, upsertItem],
+    [bumpRefresh, manager, openDrawerFor, upsertItem],
   );
 
   const handleMoveSection = useCallback(
@@ -512,7 +526,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
       upsertItem(optimistic);
 
       try {
-        const saved = await editPersonalTodo(item.id, { section: toSection });
+        const saved = await editPersonalTodo(item.id, { section: toSection }, manager);
         if (scopeGen.current !== gen || moveSeqRef.current.get(item.id) !== seq) return;
         upsertItem(saved);
         toast(
@@ -530,7 +544,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         toast(t("personal-todos.board_move_failed", { error: errorText(err) }), "error");
       }
     },
-    [existingSections, updateSavedSections, upsertItem],
+    [existingSections, manager, updateSavedSections, upsertItem],
   );
 
   const handleCreateSection = useCallback(
@@ -570,7 +584,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
       }
 
       const settled = await Promise.allSettled(
-        affected.map((it) => editPersonalTodo(it.id, { section: nextName })),
+        affected.map((it) => editPersonalTodo(it.id, { section: nextName }, manager)),
       );
       if (scopeGen.current !== gen) return false;
 
@@ -618,7 +632,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
       toast(t("personal-todos.section_rename_failed", { error: errorText(firstError) }), "error");
       return false;
     },
-    [existingSections, items, updateSavedSections],
+    [existingSections, items, manager, updateSavedSections],
   );
 
   const handleDeleteEmptySection = useCallback(
@@ -1070,6 +1084,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
 
       {importOpen && (
         <ImportRemindersDialog
+          manager={manager}
           onClose={() => setImportOpen(false)}
           onImported={() => {
             void load();
@@ -1365,9 +1380,11 @@ function PersonalTodoRow({
 }
 
 function ImportRemindersDialog({
+  manager,
   onClose,
   onImported,
 }: {
+  manager: string;
   onClose: () => void;
   onImported: () => void;
 }) {
@@ -1411,7 +1428,7 @@ function ImportRemindersDialog({
     setBusy(true);
     setError("");
     try {
-      const res = await importAppleReminders(parsed.items);
+      const res = await importAppleReminders(parsed.items, manager);
       if (!mounted.current) return;
       setResult(res);
       onImported();

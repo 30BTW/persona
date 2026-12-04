@@ -26,6 +26,14 @@ import type {
   TaskGateRecord,
   TaskGateReply,
   TaskGatesReply,
+  TaskFromInboxInput,
+  TaskFromInboxReply,
+  TaskInboxBindingInput,
+  TaskInboxBindingReply,
+  TaskInboxFiling,
+  TaskInboxLinkInput,
+  TaskInboxLinkReply,
+  TaskInboxUndo,
   TaskLinkInput,
   TaskLinkRecord,
   TaskLinkReply,
@@ -38,6 +46,7 @@ import type {
 } from "./types";
 import {
   CAPABILITY_TASKS_CONTRACTS,
+  CAPABILITY_TASKS_INBOX,
   CAPABILITY_TASKS_WRITE_ROUTES,
   CODE_ASSISTANT_OFFLINE,
   CODE_TASK_NOT_FOUND,
@@ -142,6 +151,12 @@ function capabilityOfManager(
   const canRead = entry.tasks_contracts_v1 === true || (isDefault && assistant?.tasks_kernel === true && entry.tasks_contracts_v1 !== false);
   const canWrite = entry.tasks_write_routes_v1 === true || (canRead && entry.tasks_write_routes_v1 !== false && isDefault && assistant?.tasks_kernel === true);
   return { canRead, canWrite, known: true };
+}
+
+/** The Inbox commands must be explicitly advertised by their target. */
+export function supportsTasksInbox({ features = [], roster, targetManager }: TasksCapabilityInput): boolean {
+  const entry = roster?.managers.find((m) => m.id === (targetManager ?? roster.default));
+  return entry ? entry.online && entry.tasks_inbox_v1 === true : features.includes(CAPABILITY_TASKS_INBOX);
 }
 
 /** Strict 404 predicate: only an authoritative `404 task_not_found` confirms a task was deleted or does not exist. */
@@ -503,6 +518,26 @@ export async function removeTaskLink(id: string, linkId: string, manager?: strin
     query: { id: linkId },
     headers: managerHeaders(manager),
   });
+}
+
+export function linkInboxItemsToTask(id: string, input: TaskInboxLinkInput, manager?: string): Promise<TaskInboxLinkReply> {
+  return api(`/tasks/${enc(id)}/inbox-items`, { method: "POST", json: input, headers: managerHeaders(manager) });
+}
+
+export function unlinkInboxItemFromTask(id: string, inboxId: string, manager?: string): Promise<void> {
+  return api(`/tasks/${enc(id)}/inbox-items/${enc(inboxId)}`, { method: "DELETE", headers: managerHeaders(manager) });
+}
+
+export function undoTaskInboxFiling(id: string, input: TaskInboxUndo, manager?: string): Promise<TaskInboxFiling> {
+  return api(`/tasks/${enc(id)}/inbox-items/undo`, { method: "POST", json: input, headers: managerHeaders(manager) });
+}
+
+export function createTaskFromInbox(input: TaskFromInboxInput, manager?: string): Promise<TaskFromInboxReply> {
+  return api("/tasks/from-inbox", { method: "POST", json: input, headers: managerHeaders(manager) });
+}
+
+export function bindInboxEntityToTask(id: string, input: TaskInboxBindingInput, manager?: string): Promise<TaskInboxBindingReply> {
+  return api(`/tasks/${enc(id)}/inbox-entity-binding`, { method: "POST", json: input, headers: managerHeaders(manager) });
 }
 
 // ── External run & agent bindings ────────────────────────────────────────────

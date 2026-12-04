@@ -10,6 +10,7 @@ import { useScope } from "../../lib/current-assistant";
 import { ItemManager, otherManager, sameManager } from "../../lib/manager-choice";
 import { useMailbox, useMailAccounts } from "../../lib/mail";
 import { backToInboxList } from "../../lib/inbox-nav";
+import { canAddInboxTodo, useInboxWorkScope } from "../../lib/inbox-work";
 import { InboxViewMemoryContext, useInboxViewMemory } from "../../lib/inbox-view-memory";
 import { t } from "../../i18n";
 import { Button, cx, IconButton, Spinner } from "../../ui/atoms";
@@ -50,6 +51,7 @@ export function Inbox({ id, manager, onToggleSidebar }: { id?: string; manager?:
   }, [id, manager, loaded, item]);
   // a new mail is the current assistant's (docs/assistant/managers.md "Clients"): its own mail accounts, sent through it
   const scope = useScope();
+  const showTodoShortcut = canAddInboxTodo(useInboxWorkScope()(item ? item.manager : manager ?? scope.id));
   const composer = scope.several ? otherManager(scope.id) : undefined;
   // Inbox scopes (#21259, lib/inbox-scopes.ts): the current assistant's, read here rather than in the list, which is drawn
   // anew with each returned history entry; `/inbox?session=` picks the one that stands for that Agent session, under the
@@ -178,7 +180,7 @@ export function Inbox({ id, manager, onToggleSidebar }: { id?: string; manager?:
       <PolicyDialogHost />
       <FolderDialogHost />
       <TodoDialogHost />
-      <InboxShortcutsHost />
+      <InboxShortcutsHost showTodo={showTodoShortcut} />
       {mailbox && composing && (
         <ItemManager.Provider value={composer}>
           <mailbox.Compose accounts={accounts} onClose={() => setComposing(false)} />

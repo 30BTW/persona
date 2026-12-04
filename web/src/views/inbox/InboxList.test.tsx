@@ -20,6 +20,7 @@ vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   api: (path: string) => {
     calls.push(path);
+    if (path === "/managers" && currentRoster()) return Promise.resolve(currentRoster());
     if (path === "/mail/accounts") return Promise.resolve({ accounts: mailAccounts });
     if (path.startsWith("/inbox/done/days") && doneDays) return Promise.resolve({ days: doneDays });
     return path.startsWith("/inbox") && fail ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve({ items: inboxItems });
@@ -35,8 +36,11 @@ vi.mock("../../lib/store", async (orig) => {
 });
 
 import { InboxList } from "./InboxList";
-import { resetInboxForTests } from "../../lib/inbox";
+import { itemKey, resetInboxForTests, type InboxItem } from "../../lib/inbox";
+import { chooseManager } from "../../lib/manager-choice";
+import { currentRoster, setRoster } from "../../lib/managers";
 import { resetMailForTests } from "../../lib/mail";
+import { publishInboxWorkRoster } from "../../test/inbox-work-fixture";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,6 +67,41 @@ afterEach(() => {
 });
 
 registerTestMailbox();
+
+it("applies the assistant's module gate to row actions, row menus and the selection bar", async () => {
+  fail = false;
+  const work: InboxItem = { id: "example:work", manager: "work", source: "example", kind: "dm", account: "example",
+    account_name: "Example", title: "Work reminder", preview: "", count: 1, tier: "action" };
+  const home = { ...work, id: "example:home", manager: "assistant", title: "Home reminder" };
+  inboxItems = [work, home];
+  publishInboxWorkRoster();
+  const todoButton = (element: ParentNode) => [...element.querySelectorAll("button")].some((b) =>
+    b.textContent?.trim() === "加入待办" || b.getAttribute("aria-label") === "加入待办");
+
+  try {
+    for (const [item, offered] of [[work, false], [home, true]] as const) {
+      act(() => {
+        chooseManager(item.manager === "assistant" ? null : item.manager!);
+        root.render(<InboxList key={item.id} />);
+      });
+      await flush();
+      const row = host.querySelector(`[data-item="${item.id}"]`)!;
+      expect(row.querySelector("[data-row-action=todo]") !== null).toBe(offered);
+      act(() => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+      const menu = document.querySelector('[role="menu"]')!;
+      expect(menu.textContent).toContain("已处理");
+      expect(menu.textContent?.includes("加入待办")).toBe(offered);
+      act(() => root.render(<InboxList key={`pick:${item.id}`} picked={new Set([itemKey(item)])} />));
+      const bar = host.querySelector("[data-pick-bar]")!;
+      expect(todoButton(bar)).toBe(offered);
+    }
+  } finally {
+    act(() => {
+      chooseManager(null);
+      setRoster(null);
+    });
+  }
+});
 
 describe("收件箱：列表不会横向滚动", () => {
   // overflow-y alone made the list scroll sideways whenever something inside was wider than the 380px column, cutting

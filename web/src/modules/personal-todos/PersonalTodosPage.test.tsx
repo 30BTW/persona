@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addCatalogs, initI18n, t } from "../../i18n";
 import { machineID, sessionID } from "../../lib/ids-wire";
-import { chooseManager, MANAGER_HEADER } from "../../lib/manager-choice";
+import { chooseManager, MANAGER_HEADER, shownManager } from "../../lib/manager-choice";
 import { href } from "../../lib/router";
 import { reset as resetStore } from "../../lib/store";
 import { Toasts } from "../../ui/atoms";
@@ -112,6 +112,31 @@ afterEach(() => {
 });
 
 describe("PersonalTodosPage", () => {
+  it("selects a deep-linked item, keeping reads and edits on its owning assistant", async () => {
+    const item = makeItem({ title: "Review cross-assistant notes", done_at: "2026-12-01T09:00:00Z" });
+    const managers: Array<string | null> = [];
+    const requests: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const path = new URL(String(input), location.origin).pathname;
+      managers.push(new Headers(init?.headers).get(MANAGER_HEADER));
+      requests.push(`${init?.method ?? "GET"} ${path}`);
+      if (path.endsWith("/handoff")) return Response.json(makeOffers());
+      if (init?.method === "PATCH") return Response.json({ item: { ...item, done_at: null } });
+      return Response.json({ items: [item] });
+    });
+    await act(async () => root.render(<PersonalTodosPage path={["items", item.id]} manager="beta" />));
+    await settle();
+    expect(host.querySelector('[data-testid="personal-todo-drawer"]')?.getAttribute("data-item-id")).toBe(item.id);
+    expect(host.querySelector<HTMLTextAreaElement>('[data-testid="drawer-title-input"]')?.value).toBe(item.title);
+    const reopen = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="personal-todo-drawer"] button')]
+      .find((b) => b.getAttribute("aria-label") === t("personal-todos.reopen_label", { title: item.title }))!;
+    act(() => reopen.click());
+    await settle();
+    expect(requests).toContain(`PATCH /api/v1/modules/personal-todos/items/${item.id}`);
+    expect(new Set(managers)).toEqual(new Set(["beta"]));
+    expect(shownManager()).toBe("alpha");
+  });
+
   it("shows a Settings action when a direct visit reaches an assistant without the collection route", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("404 page not found", { status: 404 }));
     await act(async () => root.render(<PersonalTodosPage path={[]} />));

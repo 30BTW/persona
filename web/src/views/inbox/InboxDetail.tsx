@@ -23,6 +23,7 @@ import { openPolicyDialog } from "./PolicyDialog";
 import { useInboxItemPlace } from "../../lib/extension-slots";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { backToInboxList } from "../../lib/inbox-nav";
+import { canAddInboxTodo, useInboxWorkScope } from "../../lib/inbox-work";
 import { useCloseOnBack } from "../../lib/back-close";
 import { useInboxView } from "../../lib/inbox-view-memory";
 import { hubTranslation, useTranslatePrefs } from "../../lib/translate";
@@ -112,6 +113,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
   // offers a page for the source or not. A chain entry focuses the chat or mail in place instead of switching the page.
   const embed = event && Boolean(item?.lark || item?.mail);
   const readOnly = useItemReadOnly(item);
+  const workScope = useInboxWorkScope()(item?.manager);
   const unsentDraft = useUnsentReply(originalKey);
   // A Lark chat's conversation opens in the side panel beside the item, not under it (the owner, 2026-12-01,
   // views/inbox/chat-panel.ts), with its own reply box; a mail's message stays under its event. "Original" open is
@@ -162,6 +164,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
     );
   }
   const done = isDone(item);
+  const offerTodo = !done && canAddInboxTodo(workScope);
   const ref = item.external_path?.[0];
   const connectSource = () => { if (ref) setBindingSource({ ref, label: item.where || item.title }); };
   const label = kindLabel(item);
@@ -212,7 +215,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
   const larkOpen = item.source === "larkcli" && openTarget ? openTarget : undefined;
   // ⋯: what is not one of the two buttons, the to-do's due times on a phone first
   const moreRows: MenuItem[] = [
-    ...(!done && phone ? [{ key: "todo", label: t("inbox-inboxlist.todo_add_short"), icon: "todo" as const, children: dueMenu([item]), onSelect: () => openTodoDialog([item]) }] : []),
+    ...(offerTodo && phone ? [{ key: "todo", label: t("inbox-inboxlist.todo_add_short"), icon: "todo" as const, children: dueMenu([item]), onSelect: () => openTodoDialog([item]) }] : []),
     // answered in the source's own app (a CI run has nothing to answer)
     ...(openTarget && !larkOpen ? [{ key: "open", label: openTitle(item), icon: "external" as const, onSelect: () => openSystem(openTarget.href) }] : []),
     ...(larkOpen ? [{ key: "open", label: larkOpen.href.startsWith("https://applink.larksuite.com/") ? t("inbox-inboxdetail.open_in_lark") : t("inbox-inboxdetail.open_in_feishu"), icon: "external" as const, onSelect: () => openSystem(larkOpen.href) }] : []),
@@ -228,7 +231,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
   const presets = handOff ? handOffPresets(page?.handoff) : [];
   keyActions.current = {
     done: done ? undefined : markDone,
-    todo: done ? undefined : () => (todoButton.current ? todoMenu.openAt(todoButton.current) : openTodoDialog([item])),
+    todo: offerTodo ? () => (todoButton.current ? todoMenu.openAt(todoButton.current) : openTodoDialog([item])) : undefined,
     background: handOff ? () => {
       const p = backgroundPreset(presets);
       if (p) bar.current?.ask(p);
@@ -276,13 +279,13 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
                   {sourceToggle}
                 </p>
               </div>
-              {!done && !phone && (
+              {offerTodo && !phone && (
                 <Button ref={todoButton} tone="secondary" icon="todo" expanded={Boolean(todoMenu.anchor)} title={withKey(t("inbox-inboxlist.todo_add_short"), "T")} onClick={() => todoMenu.openAt(todoMenu.anchor ? null : todoButton.current)}>
                   {t("inbox-inboxlist.todo_add_short")}
                   <Icon name="chevron" size={11} className="-mr-0.5 text-ink-3" />
                 </Button>
               )}
-              {todoMenu.anchor && <Menu anchor={todoMenu.anchor} onClose={todoMenu.close} align="right" width={200} items={dueMenu([item])} />}
+              {offerTodo && todoMenu.anchor && <Menu anchor={todoMenu.anchor} onClose={todoMenu.close} align="right" width={200} items={dueMenu([item])} />}
               {done ? (
                 <Button tone="secondary" icon="inbox" onClick={() => void setDone(item, false)}>{t("inbox-inboxdetail.move_back")}</Button>
               ) : (
@@ -293,7 +296,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
               <IconButton icon="more" label={t("inbox-inboxdetail.more")} onClick={moreMenu.open} active={Boolean(moreMenu.anchor)} size={32} />
               {moreMenu.anchor && <Menu anchor={moreMenu.anchor} onClose={moreMenu.close} align="right" width={240} items={moreRows} />}
             </div>
-            <InboxTaskLinks item={item} />
+            <InboxTaskLinks item={item} scope={workScope} />
             {item.summary && !showEvent && (
               <p className="mt-3 text-[13px] leading-relaxed text-ink">
                 <Spark />

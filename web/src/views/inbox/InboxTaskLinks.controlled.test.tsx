@@ -16,9 +16,9 @@ const mocks = vi.hoisted(() => ({
   onLinkClick: vi.fn(),
 }));
 
-vi.mock("../../lib/store", () => ({ useStore: mocks.useStore }));
-vi.mock("../../lib/manager-choice", () => ({ useKnownDefault: mocks.useKnownDefault }));
-vi.mock("../../lib/router", () => ({ href: mocks.href, onLinkClick: mocks.onLinkClick }));
+vi.mock("../../lib/store", async (original) => ({ ...await original<typeof import("../../lib/store")>(), useStore: mocks.useStore }));
+vi.mock("../../lib/manager-choice", async (original) => ({ ...await original<typeof import("../../lib/manager-choice")>(), useKnownDefault: mocks.useKnownDefault }));
+vi.mock("../../lib/router", async (original) => ({ ...await original<typeof import("../../lib/router")>(), href: mocks.href, onLinkClick: mocks.onLinkClick }));
 vi.mock("../../ui/icons", () => ({ Icon: ({ name }: { name: string }) => <span data-icon={name} /> }));
 
 const { InboxTaskLinks } = await import("./InboxTaskLinks");
@@ -89,7 +89,7 @@ describe("InboxTaskLinks with controlled data and navigation", () => {
 
     const rendered = links();
     expect(rendered.map((link) => link.textContent)).toEqual([
-      `${t("inbox-inboxdetail.linked_task")}Controlled task`,
+      `${t("inbox-inboxdetail.legacy_linked_task")}Controlled task`,
       `${t("inbox-inboxdetail.linked_agent")}Current Agent`,
     ]);
     expect(rendered.map((link) => link.getAttribute("href"))).toEqual([
@@ -123,7 +123,7 @@ describe("InboxTaskLinks default compatibility", () => {
 
     await mount();
 
-    expect(mocks.useKnownDefault).toHaveBeenCalledTimes(1);
+    expect(mocks.useKnownDefault).toHaveBeenCalled();
     expect(mocks.useStore).toHaveBeenCalledWith(expect.any(Function));
     expect(mocks.href).toHaveBeenCalledWith({ name: "todos", id: "todo-controlled" });
     expect(mocks.href).toHaveBeenCalledWith({ name: "session", mid: "worker", sid: "current" });

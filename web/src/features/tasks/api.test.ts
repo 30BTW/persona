@@ -7,10 +7,12 @@ import {
   addTaskGate,
   addTaskLink,
   answerTaskAsk,
+  bindInboxEntityToTask,
   applyTaskWrittenToCache,
   clearTaskCache,
   clearTaskExternalRun,
   createTask,
+  createTaskFromInbox,
   deleteTask,
   dismissTaskDecision,
   doneCheckTask,
@@ -24,6 +26,7 @@ import {
   isTaskManagerOfflineError,
   isTaskNotFoundError,
   isTasksContractsUnavailableError,
+  linkInboxItemsToTask,
   listTasks,
   markTaskSeen,
   putTaskExternalRun,
@@ -39,6 +42,7 @@ import {
   setCachedTaskList,
   setTaskQuiet,
   shouldContinueTaskPaging,
+  supportsTasksInbox,
   TASK_REVISION_HEADER,
   taskCompositeKey,
   taskExternalRunID,
@@ -48,7 +52,9 @@ import {
   taskListApiFilter,
   taskManagerID,
   unbindTaskAgent,
+  undoTaskInboxFiling,
   undoDismissTaskDecision,
+  unlinkInboxItemFromTask,
   unmarkTaskSeen,
   type TaskDetailsResponse,
   type TaskSummary,
@@ -168,6 +174,54 @@ describe("Core Task Kernel API client & capability negotiation", () => {
     expect(isTaskNotFoundError(new ApiError(409, "off", { code: "tasks_contracts_unavailable" }))).toBe(false);
     expect(isTaskManagerOfflineError(new ApiError(503, "offline", { code: "assistant_offline" }))).toBe(true);
     expect(isTasksContractsUnavailableError(new ApiError(409, "off", { code: "tasks_contracts_unavailable" }))).toBe(true);
+  });
+
+  it("offers Inbox commands only when the addressed assistant advertises them", () => {
+    const roster = { default: "current", managers: [
+      { id: "current", name: "Current", online: true, tasks_inbox_v1: true },
+      { id: "older", name: "Older", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true },
+      { id: "away", name: "Away", online: false, tasks_inbox_v1: true },
+    ] };
+    expect(supportsTasksInbox({ roster })).toBe(true);
+    expect(supportsTasksInbox({ roster, targetManager: "older", features: ["tasks_inbox_v1"] })).toBe(false);
+    expect(supportsTasksInbox({ roster, targetManager: "away" })).toBe(false);
+    expect(supportsTasksInbox({ features: ["tasks_inbox_v1"] })).toBe(true);
+    expect(supportsTasksInbox({ assistant: { tasks_kernel: true } })).toBe(false);
+  });
+
+  it("sends the five Inbox commands with the owner's header and round-trips filing undo", async () => {
+    const manager = "work";
+    const task = "todo/a";
+    const item = { id: "mail:thread/42", version: "inbox-version" };
+    const undo = { items: [{ ...item, archive_id: "archive-token" }] };
+    const ref = { provider: "github", item: { kind: "issue", id: "org/repo#42" } };
+    const link = { items: [item], mark_done: true, forward_once: true };
+    const create = { items: [item], direction_id: "direction", part_of: "parent", bind_entity: ref };
+    const binding = { external_ref: ref, policy: { delivery_route: "supervisor_first" as const } };
+    const calls: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const path = new URL(input, location.origin).pathname;
+      calls.push([init?.method, path, new Headers(init?.headers).get(MANAGER_HEADER), init?.body && JSON.parse(String(init.body))]);
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      if (path.endsWith("/undo")) return jsonRes({ changed: [item.id] });
+      if (path.endsWith("/from-inbox")) return jsonRes({ task: { id: "new-task" }, links: [] }, 201);
+      if (path.endsWith("/inbox-entity-binding")) return jsonRes({ binding: { id: "binding" }, link: { id: "link" } }, 201);
+      return jsonRes({ links: [{ id: "link" }], forward_scheduled: [item.id], changed: [item.id], undo });
+    }));
+
+    const result = await linkInboxItemsToTask(task, link, manager);
+    expect(result).toMatchObject({ forward_scheduled: [item.id], undo });
+    await expect(undoTaskInboxFiling(task, result.undo!, manager)).resolves.toEqual({ changed: [item.id] });
+    await unlinkInboxItemFromTask(task, item.id, manager);
+    await expect(createTaskFromInbox(create, manager)).resolves.toMatchObject({ task: { id: "new-task" } });
+    await expect(bindInboxEntityToTask(task, binding, manager)).resolves.toMatchObject({ binding: { id: "binding" } });
+    expect(calls).toEqual([
+      ["POST", "/api/v1/tasks/todo%2Fa/inbox-items", manager, link],
+      ["POST", "/api/v1/tasks/todo%2Fa/inbox-items/undo", manager, undo],
+      ["DELETE", "/api/v1/tasks/todo%2Fa/inbox-items/mail%3Athread%2F42", manager, undefined],
+      ["POST", "/api/v1/tasks/from-inbox", manager, create],
+      ["POST", "/api/v1/tasks/todo%2Fa/inbox-entity-binding", manager, binding],
+    ]);
   });
 
   it("cold-reads detail & timeline by (manager, id) and executes Core write endpoints with exact paths and headers", async () => {

@@ -9,6 +9,7 @@ import { connectorOpenTitle } from "./connector-profiles";
 import { contextBody } from "./context-body";
 import { inboxConversationPage, spacePage } from "./conversation-page";
 import { openFromInbox } from "./inbox-nav";
+import { inboxWorkRoute, type InboxWorkKind, type InboxWorkScope } from "./inbox-work";
 import type { ContextRef } from "./links";
 import { larkPath } from "./lark-accounts";
 import { mailReading } from "./mail";
@@ -84,9 +85,9 @@ export function fetchInboxTree(kind: InboxParentKind, id: string, manager?: stri
 }
 
 /** Where a node of a line opens; `manager`: whose line it is (its items are that manager's too). */
-export function parentRoute(p: InboxParent, manager?: string): Route | undefined {
+export function parentRoute(p: InboxParent, manager?: string, scope?: InboxWorkScope, kind?: InboxWorkKind): Route | undefined {
   if (p.kind === "inbox") return itemRoute({ id: p.id, manager });
-  if (p.kind === "todo") return { name: "todos", id: p.id };
+  if (p.kind === "todo") return inboxWorkRoute(p.id, scope, kind);
   if (p.kind === "agent") {
     const colon = p.id.indexOf(":");
     return colon > 0 && colon < p.id.length - 1 ? { name: "agents", id: p.id } : undefined;

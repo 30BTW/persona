@@ -30,6 +30,12 @@ import toneLabelsJa from "./locales/ja/ui-look.json";
 import toneLabelsZh from "./locales/zh-Hans/ui-look.json";
 import workgroupLibMessages from "./locales/en/lib-work-groups.json";
 import settingsLabsMessages from "./locales/en/settings-labs.json";
+import inboxDetailEn from "./locales/en/inbox-inboxdetail.json";
+import inboxDetailJa from "./locales/ja/inbox-inboxdetail.json";
+import inboxDetailZh from "./locales/zh-Hans/inbox-inboxdetail.json";
+import inboxLineEn from "./locales/en/inbox-inboxline.json";
+import inboxLineJa from "./locales/ja/inbox-inboxline.json";
+import inboxLineZh from "./locales/zh-Hans/inbox-inboxline.json";
 
 describe("startupMatcher", () => {
   const inStartup = startupMatcher(["common", "settings.avatar", "todos.stage_"]);
@@ -66,6 +72,21 @@ describe("startupMatcher", () => {
   it("keeps empty-response copy out of the first-screen catalogs", () => {
     const configured = startupMatcher(startup);
     for (const key of Object.keys(emptyResponseMessages)) expect(configured(`chat-empty-response.${key}`), key).toBe(false);
+  });
+
+  it("keeps the Inbox's task and personal to-do copy in the lazy catalog for all three languages", () => {
+    const configured = startupMatcher(startup);
+    for (const key of ["linked_task", "legacy_linked_task", "linked_personal_todo", "following_task",
+      "unlink_task", "stop_following", "unlink_task_failed", "refresh_links_failed"] as const) {
+      expect(configured(`inbox-inboxdetail.${key}`), key).toBe(false);
+      for (const catalog of [inboxDetailEn, inboxDetailJa, inboxDetailZh]) expect(catalog[key], key).toMatch(/\S/);
+    }
+    for (const key of ["kind_task", "kind_personal_todo"] as const) {
+      expect(configured(`inbox-inboxline.${key}`), key).toBe(false);
+      for (const catalog of [inboxLineEn, inboxLineJa, inboxLineZh]) expect(catalog[key], key).toMatch(/\S/);
+    }
+    expect(inboxDetailZh.linked_task).toBe("关联任务");
+    expect(inboxDetailZh.linked_personal_todo).toBe("已加入待办");
   });
 
   it("loads update pipeline copy with Hub settings", () => {

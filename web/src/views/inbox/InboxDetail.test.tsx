@@ -9,6 +9,8 @@ import type { UIPlace } from "../../lib/extension-ui";
 import { InboxDetail } from "./InboxDetail";
 import { fallbackOf, InboxExtensionBody } from "./InboxExtensionBody";
 import { settleRosterDefault } from "../../lib/manager-choice";
+import { setRoster } from "../../lib/managers";
+import { publishInboxWorkRoster } from "../../test/inbox-work-fixture";
 
 // the roster's default is known, as once the app has read it: an item's page draws at once
 settleRosterDefault();
@@ -42,6 +44,31 @@ function moreRows(current: InboxItem): string[] {
 }
 
 describe("收件箱：扩展画的详情（inbox_item）", () => {
+  it("gates the header and T shortcut using the item's assistant, including when another assistant is shown", () => {
+    publishInboxWorkRoster();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const pressT = () => {
+      const event = new KeyboardEvent("keydown", { key: "t", cancelable: true });
+      act(() => window.dispatchEvent(event));
+      return event.defaultPrevented;
+    };
+    try {
+      for (const [manager, offered] of [["work", false], ["assistant", true], ["legacy", true]] as const) {
+        act(() => root.render(<InboxDetail item={item({ manager })} loaded />));
+        expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "加入待办")).toBe(offered);
+        expect(pressT()).toBe(offered);
+        expect([...document.querySelectorAll('[role="menuitem"]')].some((b) => b.textContent?.includes("今天"))).toBe(offered);
+      }
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      setRoster(null);
+      settleRosterDefault();
+    }
+  });
+
   it("draws the extension's page under the detail's own header for its connector's items", () => {
     const html = renderToStaticMarkup(<InboxDetail item={item({})} loaded />);
     expect(html).toContain('data-extension-inbox="example-chat/event"');

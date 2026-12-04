@@ -35,7 +35,7 @@ export type Route =
   // "All chats"; `origin` filters it (lib/conversation-origins.ts): the sidebar's "Automatic" rows open it so
   | { name: "history"; origin?: string }
   // A feature module's page or its unavailable notice (core/module-host.ts). The enabled module reads `path` itself.
-  | { name: "module"; module: string; base: string; path: string[] }
+  | { name: "module"; module: string; base: string; path: string[]; manager?: string }
   // a domain space (docs/web/web.md "Domain spaces", #13500): `/tracks/<slug>` opens its latest conversation, `/tracks/<slug>/new`
   // its home (its conversations, SPACE.md, a box to start one), `/tracks/<slug>/<id>` one of them. A space a module
   // has its own page for (the health module's `/tracks/health…`) opens that page. `at` lands on one message.
@@ -139,8 +139,9 @@ export function parse(path: string, search = "", hash = ""): Route {
   if (p[0] === "lark-oauth" && !p[1]) return { name: "lark-oauth" };
   if (p[0] === "authorize-browser" && !p[1]) return authorizeBrowserRoute(search);
   if (p[0] === "history") return p[1] ? { name: "history", origin: p[1] } : { name: "history" };
-  const trackAt = new URLSearchParams(search).get("at") ?? undefined;
-  const module = moduleRouteAt(p);
+  const moduleQuery = new URLSearchParams(search);
+  const trackAt = moduleQuery.get("at") ?? undefined;
+  const module = moduleRouteAt(p, moduleQuery.get("manager") ?? undefined);
   // Existing Health data has a default-panel read-only route both when its module is switched off and when a
   // core-only build has no descriptor for it. Other absent modules keep their not-found behavior.
   const healthArchive = healthReadOnlyRoute(p, trackAt);

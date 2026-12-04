@@ -84,7 +84,7 @@ export function PersonalCalendarView({
     setLoading(true);
     setError("");
     try {
-      const res = await fetchPersonalCalendar(fromDay, toDay, showDone, controller.signal);
+      const res = await fetchPersonalCalendar(fromDay, toDay, showDone, controller.signal, activeManager);
       if (seq !== loadSeq.current || controller.signal.aborted) return;
       setEntries(res.entries);
       setTimeZone(res.time_zone);
@@ -94,7 +94,7 @@ export function PersonalCalendarView({
     } finally {
       if (seq === loadSeq.current && !controller.signal.aborted) setLoading(false);
     }
-  }, [fromDay, toDay, showDone]);
+  }, [activeManager, fromDay, toDay, showDone]);
 
   useEffect(() => {
     setEntries([]);

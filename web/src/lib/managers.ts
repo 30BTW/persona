@@ -52,6 +52,8 @@ export interface Manager {
   tasks_contracts_v1?: boolean;
   /** The connected assistant advertises the Core Task Kernel write routes (#19908). */
   tasks_write_routes_v1?: boolean;
+  /** The connected assistant advertises the Task Kernel's Inbox commands (#22810). */
+  tasks_inbox_v1?: boolean;
 }
 
 export interface ManagerList {

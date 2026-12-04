@@ -27,6 +27,7 @@ import type { ChainEntry, InboxHandling, InboxRelated, InboxStatus, InboxSuggest
 import { actedText, actOnSuggestion, statusOf } from "./inbox-suggestion"; // not inbox-events.ts: that one is the Inbox page's
 import type { MailAccount } from "./agent-settings";
 import type { ExternalRef } from "../features/external-sources/api";
+import type { CoreTaskPhase, TaskID, TaskTitle } from "./task-core-wire";
 import type { InboxStoredSources } from "./inbox-sources-wire";
 import type { InboxHandoffOffers, InboxItemOffers } from "./inbox-offers-wire";
 
@@ -103,6 +104,29 @@ export interface InboxTodoForward {
   forwarded_at?: string;
 }
 
+export interface InboxLinkedTask {
+  id: TaskID;
+  title: TaskTitle;
+  phase: CoreTaskPhase;
+  via: "link" | "entity" | "forward" | "agent";
+  binding_id?: string;
+  following?: boolean;
+}
+
+export interface InboxLinkedPersonalTodo {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface InboxExternalEntity {
+  ref: ExternalRef;
+  kind: string;
+  label: string;
+  default_bind: boolean;
+  delivery_route: "agent_if_live" | "supervisor_first";
+}
+
 /** `can_reply` / `can_draft` (InboxItemOffers): what its manager offers now (#19151); absent from an older hub, whose
  *  items keep the clients' own rules (lib/inbox-handoff.ts). */
 export interface InboxItem extends InboxItemOffers {
@@ -160,6 +184,10 @@ export interface InboxItem extends InboxItemOffers {
   agent?: InboxAgent;
   /** Deterministic PR/Issue auto-forward status and linked to-do metadata (#12492). */
   todo_forward?: InboxTodoForward;
+  /** Live association and binding projections from the item's manager. */
+  linked_tasks?: InboxLinkedTask[];
+  linked_personal_todos?: InboxLinkedPersonalTodo[];
+  external_entities?: InboxExternalEntity[];
   /** New foreign mail translated by the hub as it came in (for a device whose Settings › Translation asks), by target language. */
   translations?: Record<string, { subject: string; preview: string }>;
   /** What it grew out of (docs/assistant/inbox.md "Relationships: parents and children"): another item, a todo, a
@@ -713,7 +741,16 @@ function keepStamp(fresh: InboxItem, before: InboxItem): InboxItem {
 /** Puts the hub's copy of one item in place (a fresh read after a status move, a reply). An answer is its manager's,
  *  unstamped: `manager` says whose (the item's the request was about); none: the default's. */
 export function replaceItem(item: InboxItem, manager?: string) {
-  if (item?.id) patchItem({ id: item.id, manager: item.manager ?? manager }, (before) => keepStamp(item, before));
+  if (!item?.id) return;
+  const ref = { id: item.id, manager: item.manager ?? manager };
+  const replace = (items: InboxItem[]) => items.map((before) => sameItem(before, ref) ? keepStamp(item, before) : before);
+  set({ items: replace(state.items), history: replace(state.history) });
+}
+
+/** Re-reads a changed item's projection, including when it was opened from older Done history. */
+export async function refreshInboxItem(item: InboxItem): Promise<void> {
+  const fresh = await api<InboxItem>(itemPath(item.id), { headers: stampedHeaders(item.manager) });
+  replaceItem(fresh, item.manager);
 }
 
 /** Rows the hub changed or took out of the list (a merge, a to-do): its copies replace ours (`manager` says whose answer it is:

@@ -77,7 +77,7 @@ export function PersonalTodoHandOffBar({
     }
     const controller = new AbortController();
     setOffers(null);
-    void getPersonalTodoHandoffOffers(item.id, false, controller.signal)
+    void getPersonalTodoHandoffOffers(item.id, false, controller.signal, manager)
       .then((res) => {
         if (!controller.signal.aborted) setOffers(res);
       })
@@ -124,6 +124,7 @@ export function PersonalTodoHandOffBar({
         setTarget(agentTarget);
       },
       onItemUpdated,
+      manager,
     );
   };
 
@@ -159,7 +160,7 @@ export function PersonalTodoHandOffBar({
     };
 
     const loadMoreConversations = async (): Promise<MenuItem[]> => {
-      const full = await getPersonalTodoHandoffOffers(item.id, true);
+      const full = await getPersonalTodoHandoffOffers(item.id, true, undefined, manager);
       const all = conversationChoices(full);
       const rest = all.filter((c) => !shownPaths.has(sessionTargetPath(c)));
       return rest.length

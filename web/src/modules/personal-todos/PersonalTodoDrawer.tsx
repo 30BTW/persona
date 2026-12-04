@@ -305,7 +305,7 @@ function PersonalTodoDrawerContent({
       if (mountedRef.current) markSaving();
       writeQueueRef.current = writeQueueRef.current.then(async () => {
         try {
-          const saved = await editPersonalTodo(targetId, patch);
+          const saved = await editPersonalTodo(targetId, patch, manager);
           latestItemRef.current = saved;
           onItemChange(saved, opts);
           if (mountedRef.current) markSaved();
@@ -316,7 +316,7 @@ function PersonalTodoDrawerContent({
         }
       });
     },
-    [markError, markSaved, markSaving, onItemChange],
+    [manager, markError, markSaved, markSaving, onItemChange],
   );
 
   // ---- Field commit handlers ----
@@ -369,8 +369,8 @@ function PersonalTodoDrawerContent({
     writeQueueRef.current = writeQueueRef.current.then(async () => {
       try {
         const saved = currentlySomeday
-          ? await clearPersonalTodoSomeday(targetId)
-          : await markPersonalTodoSomeday(targetId);
+          ? await clearPersonalTodoSomeday(targetId, manager)
+          : await markPersonalTodoSomeday(targetId, undefined, manager);
         if (!mountedRef.current) return;
         latestItemRef.current = saved;
         onItemChange(saved, { refreshCalendar: true });

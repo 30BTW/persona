@@ -157,6 +157,8 @@ export interface ModuleRoute {
   base: string;
   /** Older addresses that open the same page, as their leading segments (`["tracks", "health"]` for `/tracks/health/…`). */
   aliases?: readonly (readonly string[])[];
+  /** Accepts an explicit owning assistant in `?manager=`. */
+  managerScoped?: boolean;
   /** The window title while the page is open. Its key must be in the first screen's catalog: it is read before the
    *  module's own strings are in. */
   title: () => string;
@@ -326,6 +328,7 @@ export interface ModuleCardProps {
 /** What a module's page receives: the address' segments after its base, and the shell's sidebar toggle. */
 export interface ModulePageProps {
   path: readonly string[];
+  manager?: string;
   onToggleSidebar?: () => void;
 }
 
@@ -514,12 +517,12 @@ export type ModuleState = "on" | "off";
  *  Until a hello arrives, any remembered module flags for this hub apply; an unseen hub has every module on. */
 type HubState = Pick<State, "features" | "loaded"> & Partial<Pick<State, "conn">>;
 type ManagerModules = {
-  read: () => readonly string[] | undefined;
+  read: (id?: string) => readonly string[] | undefined;
   subscribe: (l: () => void) => () => void;
 };
 const NO_HUB: HubState = { features: [], loaded: false };
 let hubState: () => HubState = () => NO_HUB;
-let managerFeatures: readonly string[] | undefined;
+let managerModules: ManagerModules | undefined;
 let offHubConn: (() => void) | undefined;
 
 const hasLiveHello = (s: Pick<State, "features"> & Partial<Pick<State, "loaded" | "conn">>) =>
@@ -528,12 +531,8 @@ const hasLiveHello = (s: Pick<State, "features"> & Partial<Pick<State, "loaded" 
 export function connectModuleHub(get: () => HubState, subscribe: (l: () => void) => () => void, manager?: ManagerModules): void {
   offHubConn?.();
   hubState = get;
-  const readManager = () => {
-    const features = manager?.read();
-    managerFeatures = features?.includes(MODULES_FEATURE) ? features : undefined;
-  };
+  managerModules = manager;
   const refresh = () => { if (enabledKey() !== lastEnabled) changed(); };
-  readManager();
   // Both hello and reset() replace state.features with a new array reference, so watching reference changes persists
   // every hello's module flags and forgets them on reset() even before a hello has flushed.
   let lastFeatures: readonly string[] = get().features;
@@ -542,10 +541,7 @@ export function connectModuleHub(get: () => HubState, subscribe: (l: () => void)
     if (s.features !== lastFeatures) rememberHubModules((lastFeatures = s.features));
     refresh();
   });
-  const offManager = manager?.subscribe(() => {
-    readManager();
-    refresh();
-  });
+  const offManager = manager?.subscribe(refresh);
   offHubConn = () => { offHello(); offManager?.(); };
   changed();
 }
@@ -677,16 +673,19 @@ export function moduleById(id: string): ModuleDescriptor | undefined {
   return registry.get(id);
 }
 
-const managerServes = (feature: string | undefined) =>
-  managerFeatures && feature?.startsWith("module.") ? managerFeatures.includes(feature) : undefined;
+function managerServes(feature: string | undefined, manager?: string): boolean | undefined {
+  if (!feature?.startsWith("module.")) return undefined;
+  const features = managerModules?.read(manager);
+  return features?.includes(MODULES_FEATURE) ? features.includes(feature) : undefined;
+}
 
 /** Whether the selected assistant explicitly advertises a module list that leaves this module off. */
 export const moduleDisabledForManager = (d: ModuleDescriptor) => managerServes(d.feature) === false;
 
 /** Module flags follow the selected assistant's publication, with the live or remembered hello as fallback. */
-export function hubServes(feature: string | undefined, s: Pick<State, "features"> & Partial<Pick<State, "loaded" | "conn">> = hubState()): boolean {
+export function hubServes(feature: string | undefined, s: Pick<State, "features"> & Partial<Pick<State, "loaded" | "conn">> = hubState(), manager?: string): boolean {
   if (!feature) return true;
-  const offered = managerServes(feature);
+  const offered = managerServes(feature, manager);
   if (offered !== undefined) return offered;
   if (hasLiveHello(s)) return !s.features.includes(MODULES_FEATURE) || s.features.includes(feature);
   const kept = readHubModules();
@@ -694,14 +693,14 @@ export function hubServes(feature: string | undefined, s: Pick<State, "features"
 }
 
 /** Whether `d` is offered and its switch is on in this browser. */
-export function moduleState(d: ModuleDescriptor, s: HubState = hubState()): ModuleState {
+export function moduleState(d: ModuleDescriptor, s: HubState = hubState(), manager?: string): ModuleState {
   if (moduleSwitchedOff(d.id)) return "off";
-  return hubServes(d.feature, s) ? "on" : "off";
+  return hubServes(d.feature, s, manager) ? "on" : "off";
 }
 
-export const moduleOn = (id: string, s?: HubState) => {
+export const moduleOn = (id: string, s?: HubState, manager?: string) => {
   const d = registry.get(id);
-  return d !== undefined && moduleState(d, s) === "on";
+  return d !== undefined && moduleState(d, s, manager) === "on";
 };
 
 /** The enabled modules, for code outside React. */
@@ -710,11 +709,15 @@ export function enabledModules(s?: HubState): ModuleDescriptor[] {
 }
 
 /** A module page or its assistant-specific unavailable notice, "absent" for other disabled pages, null when unclaimed. */
-export function moduleRouteAt(segments: readonly string[]): Extract<Route, { name: "module" }> | "absent" | null {
+export function moduleRouteAt(segments: readonly string[], manager?: string): Extract<Route, { name: "module" }> | "absent" | null {
   for (const d of registry.values()) {
     for (const r of d.routes ?? []) {
       const prefix = routePaths(r).find((p) => p.length <= segments.length && p.every((x, i) => segments[i] === x));
       if (!prefix) continue;
+      if (manager && r.managerScoped) {
+        if (moduleSwitchedOff(d.id)) return "absent";
+        return { name: "module", module: d.id, base: r.base, path: segments.slice(prefix.length), manager };
+      }
       if (moduleState(d) === "off" && !moduleDisabledForManager(d)) return "absent";
       return { name: "module", module: d.id, base: r.base, path: segments.slice(prefix.length) };
     }
@@ -759,8 +762,8 @@ export function standaloneOn(base: string, s?: Pick<State, "features" | "loaded"
 }
 
 /** A module route's address in the app. */
-export function modulePath(r: { base: string; path: readonly string[] }): string {
-  return `/${[r.base, ...r.path].map(encodeURIComponent).join("/")}`;
+export function modulePath(r: { base: string; path: readonly string[]; manager?: string }): string {
+  return `/${[r.base, ...r.path].map(encodeURIComponent).join("/")}${r.manager ? `?manager=${encodeURIComponent(r.manager)}` : ""}`;
 }
 
 /** A module page's window title. */
@@ -842,17 +845,17 @@ function checkCode(d: ModuleDescriptor, code: ModuleCode): ModuleCode {
 
 /** Loads a module's strings and code once (again after a failure). Refused for a module that is not on, so an absent
  *  module's chunk is never requested. */
-export function loadModule(id: string): Promise<ModuleCode> {
+export function loadModule(id: string, manager?: string): Promise<ModuleCode> {
   const d = registry.get(id);
   if (!d) return Promise.reject(new Error(`no module "${id}"`));
-  if (moduleState(d) !== "on") return Promise.reject(new Error(`module "${id}" is not enabled`));
+  if (moduleState(d, undefined, manager) !== "on") return Promise.reject(new Error(`module "${id}" is not enabled`));
   let p = loads.get(id);
   if (!p) {
     // strings first: a module's code may read them as it loads (module-scope t() calls)
     p = (d.locales ? addCatalogs(d.locales) : Promise.resolve())
       .then(() => {
         // The switch or hub flags may have changed while the catalog was in flight.
-        if (moduleState(d) !== "on") throw new Error(`module "${id}" is not enabled`);
+        if (moduleState(d, undefined, manager) !== "on") throw new Error(`module "${id}" is not enabled`);
         return d.load();
       })
       .then((code) => checkCode(d, code));

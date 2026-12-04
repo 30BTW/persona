@@ -5,6 +5,7 @@ import { ConnectorPicture } from "./ConnectorPicture";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { agentDraft, conversationRoute, interactionAsk, interactionTitle, isDone, isLark, itemKey, itemRoute, muteItem, sameItem, matches, reloadInbox, sections, sendReply, setAllDone, setDone, shortTime, TIERS, useInbox, waitingAgents, type InboxItem, type InboxMute, type SectionKey, doneWithHistory, loadOlderDone, loadDoneDays, loadDoneGroup } from "../../lib/inbox";
 import { lineSummary, markdownInSummary, withoutMarks } from "../../lib/inbox-markdown";
+import { canAddInboxTodo, useInboxWorkScope } from "../../lib/inbox-work";
 import { agentWorking, connectorSources, KIND_FILTERS, labelIsUrgent, mailAccounts, repeatsSummary, interactionAgentTitle, listInboxMutes, muteLine, muteShortName, muteTitle, policyMenuTitle, unmuteInbox, BULK_CONFIRM_AT, bulkScope, bulkScopeName, mailShort } from "../../lib/inbox-page";
 import { nowText, rowMeta } from "../../lib/inbox-now";
 import { dayGroupCounts, doneGroups, groupByChannel, groupBySource, groupByTime, openAtFirst, sortTimeKeys, timeRange, timeTitle, type Grouping, type InboxGroup } from "../../lib/inbox-groups";
@@ -109,6 +110,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
   const view = useInboxView();
   // with several assistants the list is the current one's (docs/assistant/managers.md "Clients"); one: every item
   const mine = useScope();
+  const workScope = useInboxWorkScope();
   const all = useScoped(useInbox((s) => s.items));
   // an Inbox scope picked in the header (lib/inbox-scopes.ts, #21259): the rows it names, out of the same list; the
   // folders, the sources to filter by and the whole Inbox's own states still go by every row
@@ -420,6 +422,9 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
   // Merge: the picked rows become one row (undoable); Add to to-dos asks the due time once. Both end selecting when they went through.
   const mergeable = canMerge(chosen);
   const mergeChosen = () => void mergeItems(chosen).then((ok) => ok && onPicked?.(null));
+  const offerTodo = chosen.length
+    ? chosen.every((it) => canAddInboxTodo(workScope(it.manager)))
+    : canAddInboxTodo(workScope(mine.id));
   const todoChosen = () => openTodoDialog(chosen, () => onPicked?.(null));
   // Clean up all files them as Dismiss (dismiss): the user set them aside, they did not handle them.
   const runBulk = () => {
@@ -687,7 +692,8 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
           const isSelected = (it: InboxItem) => !!selected && sameItem(it, selected);
           const row = (it: InboxItem, off = false) => (
             <ItemRow key={itemKey(it)} it={it} selected={isSelected(it)} showAccount={chips.length > 1} folder={foldersShown ? folder : undefined} onEdit={setEditing} pick={picking && !off ? pick : undefined} picked={picked?.has(itemKey(it)) ?? false} off={off && picking}
-              startPick={!picking && onPicked && !off ? startPick : undefined} pickMenu={picking && !off ? openPickMenu : undefined} />
+              startPick={!picking && onPicked && !off ? startPick : undefined} pickMenu={picking && !off ? openPickMenu : undefined}
+              offerTodo={!off && canAddInboxTodo(workScope(it.manager))} />
           );
           const openRow = (it: InboxItem) => row(it);
           const doneRow = (it: InboxItem) => row(it, true);
@@ -758,7 +764,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
       <Menu anchor={pickMenu.anchor ?? null} point={pickMenu.point} onClose={() => setPickMenu(null)} width={224} items={[
         { key: "done", label: t("inbox-inboxlist.mark_done_title"), icon: "check", onSelect: markChosenDone },
         ...(mergeable ? [{ key: "merge", label: t("inbox-inboxlist.merge"), icon: "merge" as const, onSelect: mergeChosen }] : []),
-        { key: "todo", label: t("inbox-inboxlist.todo_add_short"), icon: "todo", onSelect: todoChosen },
+        ...(offerTodo ? [{ key: "todo", label: t("inbox-inboxlist.todo_add_short"), icon: "todo" as const, onSelect: todoChosen }] : []),
         { key: "stop", label: t("inbox-inboxlist.stop_selecting"), divider: true, onSelect: () => onPicked?.(null) },
       ]} />
     )}
@@ -770,8 +776,10 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
           {/* Merge and Add to to-dos: a label on a wide bar, only the icon on a phone */}
           <Button tone="secondary" icon="merge" disabled={!mergeable} onClick={mergeChosen} className="max-sm:hidden">{t("inbox-inboxlist.merge")}</Button>
           <IconButton icon="merge" label={t("inbox-inboxlist.merge")} disabled={!mergeable} onClick={mergeChosen} size={32} className="sm:hidden" />
-          <Button tone="secondary" icon="todo" disabled={!chosen.length} onClick={todoChosen} className="max-sm:hidden">{t("inbox-inboxlist.todo_add_short")}</Button>
-          <IconButton icon="todo" label={t("inbox-inboxlist.todo_add_short")} disabled={!chosen.length} onClick={todoChosen} size={32} className="sm:hidden" />
+          {offerTodo && <>
+            <Button tone="secondary" icon="todo" disabled={!chosen.length} onClick={todoChosen} className="max-sm:hidden">{t("inbox-inboxlist.todo_add_short")}</Button>
+            <IconButton icon="todo" label={t("inbox-inboxlist.todo_add_short")} disabled={!chosen.length} onClick={todoChosen} size={32} className="sm:hidden" />
+          </>}
           <Button tone="primary" icon="check" disabled={!chosen.length} onClick={markChosenDone}>{t("inbox-inboxlist.mark_done_title")}</Button>
         </div>
       </div>
@@ -992,7 +1000,7 @@ const ROW = "relative rounded-[8px] after:pointer-events-none after:absolute aft
  * with the count of new messages; the kind's mark, then where, who and what was said last. Without a summary that last
  * line is the second and there is no third.
  */
-const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdit, pick, picked = false, off = false, startPick, pickMenu }: { it: InboxItem; selected: boolean; showAccount: boolean; /** the folder picked; undefined: folders are not shown */ folder?: string; onEdit: (it: InboxItem) => void; pick?: (it: InboxItem) => void; picked?: boolean; off?: boolean; /** "Select" in its menu: selecting starts with it picked */ startPick?: (it: InboxItem) => void; /** selecting: a right click picks it and opens what the bar does */ pickMenu?: (it: InboxItem, at: MenuAt) => void }) {
+const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdit, pick, picked = false, off = false, startPick, pickMenu, offerTodo }: { it: InboxItem; selected: boolean; showAccount: boolean; /** the folder picked; undefined: folders are not shown */ folder?: string; onEdit: (it: InboxItem) => void; pick?: (it: InboxItem) => void; picked?: boolean; off?: boolean; /** "Select" in its menu: selecting starts with it picked */ startPick?: (it: InboxItem) => void; /** selecting: a right click picks it and opens what the bar does */ pickMenu?: (it: InboxItem, at: MenuAt) => void; offerTodo: boolean }) {
   const readOnly = useItemReadOnly(it);
   const to = itemRoute(it);
   const done = isDone(it);
@@ -1113,15 +1121,15 @@ const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdi
       {/* Shown on hover with a mouse, in the time's place; on a touch screen (no hover, #4141) always there beside the
           time, so an item is looked into, made a to-do or marked without opening it, with "Undo" in the toast in case the
           tap was a slip. */}
-      {!picking && <RowActions it={it} done={done} />}
-      {menu && <Menu anchor={menu.anchor ?? null} point={menu.point} onClose={() => setMenu(null)} width={224} items={rowMenu(it, done, folder !== undefined, startPick && !done ? () => startPick(it) : undefined)} />}
+      {!picking && <RowActions it={it} done={done} offerTodo={offerTodo} />}
+      {menu && <Menu anchor={menu.anchor ?? null} point={menu.point} onClose={() => setMenu(null)} width={224} items={rowMenu(it, done, folder !== undefined, startPick && !done ? () => startPick(it) : undefined, offerTodo)} />}
     </div>
   );
 });
 
 /** A row's own buttons (the 2026-12 quick actions): Look into it (handed to where its source went last time, behind a
  *  toast with Undo), Add to to-dos ⌄ (the due times), Done; a done row has Move back. */
-function RowActions({ it, done }: { it: InboxItem; done: boolean }) {
+function RowActions({ it, done, offerTodo }: { it: InboxItem; done: boolean; offerTodo: boolean }) {
   const due = useMenu();
   const [findingTarget, setFindingTarget] = useState(false);
   const look = it.source !== "assistant" && !done ? backgroundPreset(handOffPresets()) : undefined;
@@ -1138,7 +1146,7 @@ function RowActions({ it, done }: { it: InboxItem; done: boolean }) {
           {findingTarget ? <Spinner size={12} /> : <Icon name="search" size={12} stroke={2.4} />}
         </button>
       )}
-      {!done && (
+      {!done && offerTodo && (
         <button type="button" onClick={due.open} aria-haspopup="menu" aria-expanded={Boolean(due.anchor)} aria-label={t("inbox-inboxlist.todo_add_short")} title={t("inbox-inboxlist.todo_add_short")} data-row-action="todo" className={button}>
           <Icon name="todo" size={12} stroke={2.2} />
         </button>
@@ -1147,20 +1155,20 @@ function RowActions({ it, done }: { it: InboxItem; done: boolean }) {
         title={done ? t("inbox-inboxlist.move_back_title") : t("inbox-inboxlist.mark_done_title")} data-row-action={done ? "undone" : "done"} className={button}>
         {done ? <Glyph name="undo" size={12} stroke={2.2} /> : <Icon name="check" size={12} stroke={2.6} />}
       </button>
-      {due.anchor && <Menu anchor={due.anchor} onClose={due.close} align="right" width={200} items={dueMenu([it])} />}
+      {!done && offerTodo && due.anchor && <Menu anchor={due.anchor} onClose={due.close} align="right" width={200} items={dueMenu([it])} />}
     </div>
   );
 }
 
 /** A row's menu: "Done" (or "Move back"), then "Mute this repository / chat / sender" with the name under it (iOS InboxView.rowMenu),
  *  and "Move to folder…" when the list shows folders. */
-export function rowMenu(it: InboxItem, done: boolean, folders = false, select?: () => void): MenuItem[] {
+export function rowMenu(it: InboxItem, done: boolean, folders = false, select?: () => void, offerTodo = true): MenuItem[] {
   const items: MenuItem[] = [
     done
       ? { key: "undone", label: t("inbox-inboxlist.move_back"), icon: "inbox", onSelect: () => void setDone(it, false) }
       : { key: "done", label: t("inbox-inboxlist.done"), icon: "check", onSelect: () => void markFromRow(it, true, true) }, // a menu pick: "Undo" on any screen (#4162)
   ];
-  if (!done) items.splice(1, 0, { key: "todo", label: t("inbox-inboxlist.todo_add_short"), icon: "todo", onSelect: () => openTodoDialog([it]) });
+  if (!done && offerTodo) items.splice(1, 0, { key: "todo", label: t("inbox-inboxlist.todo_add_short"), icon: "todo", onSelect: () => openTodoDialog([it]) });
   (it.mutes ?? []).forEach((m, i) => items.push({ key: `mute:${m.tag}:${m.value}`, label: muteTitle(m), detail: muteShortName(m), icon: "bellOff", divider: i === 0, onSelect: () => void muteItem(it, m) }));
   // then a rule for each (docs/assistant/inbox.md "Policies"): the tier its items get, what the AI twin does with them
   (it.mutes ?? []).forEach((m, i) => items.push({ key: `policy:${m.tag}:${m.value}`, label: policyMenuTitle(m), detail: muteShortName(m), icon: "target", divider: i === 0, onSelect: () => openPolicyDialog({ item: it, option: m, source: it.source }) }));

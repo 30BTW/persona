@@ -214,7 +214,12 @@ export type ChainTap =
 
 /** Where an entry goes. `conversation` maps a processing conversation to its route (the assistant's or an agent's);
  *  `manager`: whose item the chain is (an item it links is that manager's too). */
-export function chainTap(e: ChainEntry, conversation: (mid: string, sid: string) => Route, manager?: string): ChainTap {
+export function chainTap(
+  e: ChainEntry,
+  conversation: (mid: string, sid: string) => Route,
+  manager?: string,
+  todoRoute: (id: string) => Route | undefined = (id) => ({ name: "todos", id }),
+): ChainTap {
   const l = e.link as Record<string, unknown> | undefined;
   if (l?.type === "source") {
     return { kind: "source", position: typeof l.position === "string" ? l.position : undefined, uid: typeof l.uid === "number" ? l.uid : undefined, url: typeof l.url === "string" ? l.url : undefined };
@@ -222,7 +227,10 @@ export function chainTap(e: ChainEntry, conversation: (mid: string, sid: string)
   if (l?.type === "session" && typeof l.machine_id === "string" && typeof l.session_id === "string" && l.machine_id && l.session_id) {
     return { kind: "route", route: conversation(l.machine_id, l.session_id) };
   }
-  if (l?.type === "todo" && typeof l.id === "string" && l.id) return { kind: "route", route: { name: "todos", id: l.id } };
+  if (l?.type === "todo" && typeof l.id === "string" && l.id) {
+    const route = todoRoute(l.id);
+    if (route) return { kind: "route", route };
+  }
   if (l?.type === "item" && typeof l.id === "string" && l.id) return { kind: "route", route: manager ? { name: "inbox", id: l.id, manager } : { name: "inbox", id: l.id } };
   return canExpand(e) ? { kind: "expand" } : { kind: "none" };
 }

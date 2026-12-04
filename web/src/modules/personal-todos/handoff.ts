@@ -171,7 +171,7 @@ async function deliver(job: HandOffJob<PersonalTodoHandOffPayload>): Promise<voi
     const id = kept?.id ?? uuid();
     attempts.set(job.id, { text, id });
     try {
-      const res = await handoffPersonalTodoToMain(item.id, text, id);
+      const res = await handoffPersonalTodoToMain(item.id, text, id, manager);
       attempts.delete(job.id);
       adoptConversation(manager, res.session.session_id, res.session.machine_id);
       noteSent(res.session.machine_id, res.session.session_id, { text });
@@ -213,6 +213,7 @@ async function deliver(job: HandOffJob<PersonalTodoHandOffPayload>): Promise<voi
         target.kind,
         target.title || (target.kind === "agent" ? item.title : ""),
         uuid(),
+        manager,
       );
       if (recorded?.item) onItemUpdated?.(recorded.item);
     } catch {
@@ -237,6 +238,7 @@ async function deliver(job: HandOffJob<PersonalTodoHandOffPayload>): Promise<voi
       "conversation",
       started.session.title || "",
       uuid(),
+      manager,
     );
     if (recorded?.item) onItemUpdated?.(recorded.item);
   } catch {
@@ -297,6 +299,7 @@ export function handOffPersonalTodoToNewAgent(
   ask: string,
   onStarted?: (target: HandOffTarget) => void,
   onItemUpdated?: (item: PersonalTodo) => void,
+  manager?: string,
 ): void {
   openNewAgent({
     forwards: [personalTodoHandoffContext(item)],
@@ -310,7 +313,7 @@ export function handOffPersonalTodoToNewAgent(
         title,
         machine: machineWithHub(s.machine_id, getState().machines),
       };
-      void recordPersonalTodoHandoff(item.id, s, "agent", title, uuid())
+      void recordPersonalTodoHandoff(item.id, s, "agent", title, uuid(), manager)
         .then((res) => {
           if (res?.item) onItemUpdated?.(res.item);
         })

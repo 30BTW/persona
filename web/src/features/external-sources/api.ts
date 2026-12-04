@@ -27,6 +27,7 @@ export type PreFilter = Partial<Record<PreFilterField, string[]>>;
 export interface ExternalPolicy {
   mode?: ForwardMode;
   digest_interval_minutes?: number;
+  delivery_route?: "auto" | "agent_if_live" | "supervisor_first";
   action_role?: ActionRole;
   new_item_policy?: NewItemPolicy;
   pre_filter?: PreFilter;
