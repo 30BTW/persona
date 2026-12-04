@@ -7,6 +7,12 @@ import { liveEntry, resetLive } from "./live";
 import { messageFeedback } from "./message-send";
 import { clientInstance } from "./device-id";
 
+let firstMessages: Promise<void> | undefined;
+vi.mock("./first-screen-gate", () => ({
+  afterFirstMessages: () => firstMessages ?? Promise.resolve(),
+  isFirstScreenGateOpen: () => firstMessages === undefined,
+}));
+
 class FakeSocket {
   static OPEN = 1;
   static all: FakeSocket[] = [];
@@ -46,6 +52,7 @@ let fetcher: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  firstMessages = undefined;
   FakeSocket.all = [];
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("location", { protocol: "http:", host: "hub" });
@@ -70,6 +77,68 @@ function online(features?: string[], receiptVersion?: number) {
   expect(getState().conn).toBe("online");
   return s;
 }
+
+describe("personal Agents on hello", () => {
+  const sources = "/api/v1/agents", prefs = `${sources}/prefs`, sessions = `${sources}/sessions`;
+  const reads = () => fetched(fetcher).filter((path) => [sources, prefs, sessions].includes(path)).sort();
+  const retireLogin = [
+    ["logout", reset],
+    ["a credential change", () => vi.stubGlobal("localStorage", { getItem: () => "replacement-token", setItem: () => {}, removeItem: () => {} })],
+  ] as const;
+  let openGate: () => void;
+
+  beforeEach(() => {
+    firstMessages = new Promise<void>((resolve) => {
+      openGate = () => { firstMessages = undefined; resolve(); };
+    });
+  });
+
+  it("waits for the first messages before reading sources and sessions, and reads prefs at hello", async () => {
+    online(["sessions_list", "agents_page_counts"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toEqual([prefs]);
+    openGate();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toEqual([sources, prefs, sessions]);
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toContain(`${sessions}?summary=1&limit=50&with_counts=1`);
+  });
+
+  it("reads immediately on a non-resumed reconnect after the gate opens", async () => {
+    online();
+    openGate();
+    await vi.advanceTimersByTimeAsync(0);
+    fetcher.mockClear();
+    online();
+    expect(reads()).toEqual([sources, prefs, sessions]);
+  });
+
+  it("schedules only one cold read across non-resumed hellos before the gate opens", async () => {
+    online();
+    online();
+    openGate();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toEqual([sources, prefs, prefs, sessions]);
+  });
+
+  it.each(retireLogin)("drops the pending read after %s", async (_reason, retire) => {
+    online();
+    retire();
+    openGate();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toEqual([prefs]);
+  });
+
+  it.each(retireLogin)("schedules a new read at hello after %s while the gate is still closed", async (_reason, retire) => {
+    online();
+    retire();
+    fetcher.mockClear();
+    online();
+    expect(reads()).toEqual([prefs]);
+    openGate();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toEqual([sources, prefs, sessions]);
+  });
+});
 
 describe("reconnecting", () => {
   it("trusts send receipts only after this socket's authenticated capability hello", () => {

@@ -6,6 +6,10 @@ let release: (() => void) | undefined;
 const firstMessages = new Promise<void>((resolve) => { release = resolve; });
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+export function isFirstScreenGateOpen(): boolean {
+  return release === undefined;
+}
+
 export function afterFirstMessages(): Promise<void> {
   if (release) timer ??= setTimeout(openFirstScreenGate, MAX_WAIT_MS);
   return firstMessages;

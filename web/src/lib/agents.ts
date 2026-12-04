@@ -3,7 +3,8 @@ import { storedValue, storeValue } from "./compatibility";
 // "<source>:<sessionKey>" and bridge keys contain "/", so the whole id is percent-encoded in paths.
 import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { api, errorText, invalidateInFlightGets } from "./api";
+import { api, credentialOwner, errorText, invalidateInFlightGets } from "./api";
+import { afterFirstMessages, isFirstScreenGateOpen } from "./first-screen-gate";
 import { SessionList, compareListIds } from "./session-list";
 import type { MarkedAgent } from "./agent-kind";
 import { toast } from "../ui/atoms";
@@ -458,6 +459,22 @@ export function refreshAgentSessions(withSources = true): Promise<void> {
     });
   inflight = pull;
   return pull;
+}
+
+// One cold read per login, even if the socket reconnects before the transcript settles.
+let deferredHello: { gen: number; owner: string } | undefined;
+export function refreshAgentSessionsOnHello(): void {
+  if (isFirstScreenGateOpen()) {
+    void refreshAgentSessions();
+    return;
+  }
+  const gen = listGen;
+  const owner = credentialOwner();
+  if (deferredHello?.gen === gen && deferredHello.owner === owner) return;
+  deferredHello = { gen, owner };
+  void afterFirstMessages().then(() => {
+    if (gen === listGen && owner === credentialOwner()) void refreshAgentSessions();
+  });
 }
 
 // Called by the WebSocket handler: re-pull the list, and tell open sessions which ids moved (empty = all).

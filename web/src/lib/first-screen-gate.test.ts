@@ -11,14 +11,16 @@ afterEach(() => {
 });
 
 it("waits on the main conversation and stays open after the first items read", async () => {
-  const { afterFirstMessages, openFirstScreenGate, openFirstScreenGateForRoute } = await import("./first-screen-gate");
+  const { afterFirstMessages, isFirstScreenGateOpen, openFirstScreenGate, openFirstScreenGateForRoute } = await import("./first-screen-gate");
   openFirstScreenGateForRoute({ name: "persona" });
+  expect(isFirstScreenGateOpen()).toBe(false);
   const ready = vi.fn();
   const pending = afterFirstMessages().then(ready);
   await Promise.resolve();
   expect(ready).not.toHaveBeenCalled();
 
   openFirstScreenGate();
+  expect(isFirstScreenGateOpen()).toBe(true);
   await pending;
   expect(ready).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
@@ -35,10 +37,11 @@ it.each([
   { name: "agents" },
   { name: "settings" },
 ] satisfies Route[])("opens immediately on $name ($sid)", async (route) => {
-  const { afterFirstMessages, openFirstScreenGateForRoute } = await import("./first-screen-gate");
+  const { afterFirstMessages, isFirstScreenGateOpen, openFirstScreenGateForRoute } = await import("./first-screen-gate");
   const ready = vi.fn();
   void afterFirstMessages().then(ready);
   openFirstScreenGateForRoute(route);
+  expect(isFirstScreenGateOpen()).toBe(true);
   await Promise.resolve();
   expect(ready).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
