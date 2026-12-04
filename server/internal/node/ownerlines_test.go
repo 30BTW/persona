@@ -26,6 +26,8 @@ type ownerLinesFixture struct {
 	rows  []ownerRow
 	taken [][]assistantwire.OwnerLine
 	fail  error // the manager's answer while set
+	// senders answers the report's sender lookups; nil: no matcher (the lines are not looked up).
+	senders func(ctx context.Context, lines []proto.SenderQuery) proto.SendersResult
 }
 
 const (
@@ -43,7 +45,7 @@ func newOwnerLinesFixture(t *testing.T, sessions ...string) *ownerLinesFixture {
 		if err := os.WriteFile(f.path(s), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		f.rows = append(f.rows, ownerRow{session: s, path: f.path(s), runtime: "claude", cwd: "/code/" + s[:4]})
+		f.rows = append(f.rows, ownerRow{session: s, path: f.path(s), runtime: "claude", cwd: "/code/" + s[:4], pane: "w1:p" + s[:1]})
 	}
 	f.r = f.report()
 	return f
@@ -69,7 +71,7 @@ func (f *ownerLinesFixture) round() {
 		}
 		f.taken = append(f.taken, lines)
 		return nil
-	}})
+	}, senders: f.senders})
 }
 
 func (f *ownerLinesFixture) append(session string, lines ...string) {
@@ -298,5 +300,92 @@ func TestManagerFeaturesTurnTheReportOnAndOff(t *testing.T) {
 	}
 	if !slices.Contains(nodeproto.Announced, nodeproto.OwnerLines) {
 		t.Fatal("the node does not announce owner_lines_v1: a manager would not send it its partial configuration")
+	}
+}
+
+// A typed line with no mark of another sender is looked up with the node's matcher, by the runs of its words before
+// masking and its session's pane; the sender found goes with it, keyed by its item. A line a mark settles is not
+// looked up.
+func TestOwnerLinesCarryTheSenderTheMatcherFound(t *testing.T) {
+	f := newOwnerLinesFixture(t, olReceiver)
+	var asked [][]proto.SenderQuery
+	f.senders = func(_ context.Context, lines []proto.SenderQuery) proto.SendersResult {
+		asked = append(asked, lines)
+		var out []proto.SenderMatch
+		for _, l := range lines {
+			if strings.HasSuffix(l.Key, " u1#0") {
+				out = append(out, proto.SenderMatch{Key: l.Key, Session: olSender, Tool: "Bash", Pane: "w1:pb", DelayMS: 1200})
+			}
+		}
+		return proto.SendersResult{Senders: out, Stats: proto.SendersStats{Complete: true}}
+	}
+	f.round()
+	secret := "sk-abcdefghijklmnopqrstuvwxyz012345"
+	f.append(olReceiver,
+		olUser("u1", f.clock.Add(time.Second), olRelayed),
+		olUser("u2", f.clock.Add(2*time.Second), "deploy with "+secret+" once the build is green"),
+		olUser("u3", f.clock.Add(3*time.Second), "/compact"))
+	f.clock = f.clock.Add(4 * time.Second)
+	f.round()
+	f.round()
+	got := f.all()
+	if len(got) != 3 {
+		t.Fatalf("taken %+v, want 3 lines", got)
+	}
+	if s := got[0].Sender; got[0].Search != assistantwire.OwnerLineSearchComplete || s == nil || s.Key != "u1#0" || s.Session != olSender || s.DelayMS != 1200 {
+		t.Errorf("u1 = search %q sender %+v, want the matcher's sender keyed by its item", got[0].Search, got[0].Sender)
+	}
+	if got[1].Search != assistantwire.OwnerLineSearchComplete || got[1].Sender != nil {
+		t.Errorf("u2 = search %q sender %+v, want looked up, none found", got[1].Search, got[1].Sender)
+	}
+	if got[2].Search != "" || got[2].Sender != nil {
+		t.Errorf("a command was looked up: %+v", got[2])
+	}
+	if len(asked) != 1 || len(asked[0]) != 2 {
+		t.Fatalf("asked %+v, want one call for u1 and u2", asked)
+	}
+	q := asked[0][1]
+	windows, lookback := proto.SenderWindows("deploy with " + secret + " once the build is green")
+	if !slices.Equal(q.Windows, windows) || q.Lookback != int(lookback/time.Second) || q.Session != olReceiver || q.Pane != "w1:pb" {
+		t.Errorf("u2's query %+v, want the runs of its unmasked words, its session and pane", q)
+	}
+}
+
+// A search that could not read everything is asked again the next round; a line it never completes for goes after
+// ownerLinesSearchTries rounds, marked incomplete, and lines resolved meanwhile are not held up by it.
+func TestOwnerLinesAskAgainWhileTheSearchIsIncomplete(t *testing.T) {
+	f := newOwnerLinesFixture(t, olReceiver)
+	calls := 0
+	f.senders = func(_ context.Context, lines []proto.SenderQuery) proto.SendersResult {
+		calls++
+		var out []proto.SenderMatch
+		for _, l := range lines {
+			if calls == 3 && strings.HasSuffix(l.Key, " u1#0") {
+				out = append(out, proto.SenderMatch{Key: l.Key, Session: olSender, Tool: "Bash"})
+			}
+		}
+		return proto.SendersResult{Senders: out, Stats: proto.SendersStats{Complete: false}}
+	}
+	f.round()
+	f.append(olReceiver,
+		olUser("u1", f.clock.Add(time.Second), olRelayed),
+		olUser("u2", f.clock.Add(2*time.Second), "a line no transcript read so far can tell the sender of"))
+	f.clock = f.clock.Add(3 * time.Second)
+	f.round() // read and held
+	f.round() // queued, first look: incomplete
+	f.round() // second look: incomplete
+	if len(f.taken) != 0 {
+		t.Fatalf("a line went before its search completed: %+v", f.taken)
+	}
+	f.round() // third look finds u1's sender
+	if got := f.all(); len(got) != 1 || got[0].Item != "u1#0" || got[0].Sender == nil || got[0].Search != assistantwire.OwnerLineSearchComplete {
+		t.Fatalf("taken %+v, want u1 with its sender", got)
+	}
+	for range ownerLinesSearchTries {
+		f.round()
+	}
+	got := f.all()
+	if len(got) != 2 || got[1].Item != "u2#0" || got[1].Search != assistantwire.OwnerLineSearchIncomplete || got[1].Sender != nil {
+		t.Fatalf("taken %+v, want u2 marked incomplete", got)
 	}
 }

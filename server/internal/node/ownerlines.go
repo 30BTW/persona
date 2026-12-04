@@ -42,9 +42,12 @@ import (
 // owner left out (a blocked folder or herdr session never reaches the list; with "Persona-started sessions only" on,
 // only those). Each carries its masked text, whether the transcript counts it as a typed turn, the marks the line
 // itself has about its sender (ownerMarks) and, for a line Persona's send route wrote, the client_msg_id the node's
-// echo ties it to. It judges nothing: the manager decides with the owner_messages rule (#22324). The other sessions'
-// tool calls that may have carried a line's words join the report once that rule's matcher is shared (#22324); the
-// node does not match words itself.
+// echo ties it to. A typed line with none of these is looked up with the node's one sender matcher (findSenders,
+// senders.go, #22324): the session whose tool call carried its words just before it. The query holds only the runs of
+// the line's words the matcher compares (proto.SenderQueryFor, from the text before masking), and only until the line
+// is resolved; a search that could not read everything (Stats.Complete false) is asked again the next round, up to
+// ownerLinesSearchTries rounds, after which the line goes marked incomplete. It judges nothing: the manager decides with
+// the owner_messages rule.
 //
 // When. A round runs after every tick of the session poll (pollAgents, once a second) on a goroutine of its own, so a
 // big first read never holds the list up; the poll only hands it the rows whose transcript grew. The lines a round
@@ -70,15 +73,17 @@ const ownerLinesFile = "owner-lines.json"
 func OwnerLinesPath() string { return filepath.Join(identity.HomeDir(), ownerLinesFile) }
 
 const (
-	ownerLinesColdBytes  = 4 << 20        // a transcript first seen is read from at most this much before its end
-	ownerLinesReadMost   = 16 << 20       // bytes one round reads of one transcript; the rest the next round
-	ownerLinesBackfill   = 24 * time.Hour // a line of a transcript first seen counts only this far back
-	ownerLinesCopyKeep   = 24 * time.Hour // how long a line's copy key is kept
-	ownerLinesTailKeep   = 7 * 24 * time.Hour
-	ownerLinesSendWait   = 30 * time.Second
-	ownerLinesRetryFirst = 5 * time.Second
-	ownerLinesRetryMost  = 5 * time.Minute
-	ownerLinesBatchBytes = 1 << 20
+	ownerLinesColdBytes   = 4 << 20        // a transcript first seen is read from at most this much before its end
+	ownerLinesReadMost    = 16 << 20       // bytes one round reads of one transcript; the rest the next round
+	ownerLinesBackfill    = 24 * time.Hour // a line of a transcript first seen counts only this far back
+	ownerLinesCopyKeep    = 24 * time.Hour // how long a line's copy key is kept
+	ownerLinesTailKeep    = 7 * 24 * time.Hour
+	ownerLinesSendWait    = 30 * time.Second
+	ownerLinesRetryFirst  = 5 * time.Second
+	ownerLinesRetryMost   = 5 * time.Minute
+	ownerLinesBatchBytes  = 1 << 20
+	ownerLinesSearchWait  = 20 * time.Second // how long one round's sender search may take
+	ownerLinesSearchTries = 10               // rounds a line waits for a complete search before it goes as incomplete
 )
 
 var (
@@ -89,10 +94,18 @@ var (
 
 // ownerLinesState is what the file keeps.
 type ownerLinesState struct {
-	Since  time.Time                 `json:"since"`
-	Tails  map[string]ownerTailMark  `json:"tails,omitempty"`
-	Queue  []assistantwire.OwnerLine `json:"queue,omitempty"`
-	Copies map[string]time.Time      `json:"copies,omitempty"`
+	Since  time.Time                `json:"since"`
+	Tails  map[string]ownerTailMark `json:"tails,omitempty"`
+	Queue  []ownerQueued            `json:"queue,omitempty"`
+	Copies map[string]time.Time     `json:"copies,omitempty"`
+}
+
+// ownerQueued is a queued line: its report, and while its sender is still looked for, the query (the runs of its words
+// the matcher compares, never the words) and the rounds that looked. Only a line with no query left is sent.
+type ownerQueued struct {
+	Line  assistantwire.OwnerLine `json:"line"`
+	Query *proto.SenderQuery      `json:"query,omitempty"`
+	Tries int                     `json:"tries,omitempty"`
 }
 
 // ownerTailMark is where a reader of one transcript is: the bytes and lines read, a hash of its first line (a file
@@ -106,8 +119,8 @@ type ownerTailMark struct {
 
 // ownerRow is one listed session whose transcript grew.
 type ownerRow struct {
-	session, path                       string
-	runtime, workspace, tab, cwd, title string
+	session, path                             string
+	runtime, workspace, tab, cwd, title, pane string
 }
 
 // ownerHeld is a line read in one round and queued in the next.
@@ -135,6 +148,8 @@ type ownerRound struct {
 	send func(context.Context, []assistantwire.OwnerLine) error
 	// echo gives a session's items the client_msg_id of the sends their lines are (echo.go); nil: as they are.
 	echo func(session string, items []proto.Item) []proto.Item
+	// senders is the node's sender matcher (Node.findSenders); nil: lines are not looked up.
+	senders func(ctx context.Context, lines []proto.SenderQuery) proto.SendersResult
 }
 
 // ownerLineReport is a node process's report, carried from one connection's Node to the next.
@@ -231,6 +246,7 @@ func (r *ownerLineReport) round(round *ownerRound) {
 	r.load(now)
 	before := r.positions() // the positions after the lines held: what the file gets once they are queued
 	r.queueHeld(round, now)
+	r.lookForSenders(round)
 	r.held = r.read(round, now)
 	if !maps.Equal(before, r.committed) {
 		r.dirty = true
@@ -240,7 +256,7 @@ func (r *ownerLineReport) round(round *ownerRound) {
 	if r.dirty {
 		r.save()
 	}
-	if round.send != nil && len(r.state.Queue) > 0 && !now.Before(r.retryAt) {
+	if round.send != nil && !now.Before(r.retryAt) {
 		r.sendQueue(round.send)
 	}
 }
@@ -383,7 +399,13 @@ func (r *ownerLineReport) queueHeld(round *ownerRound, now time.Time) {
 			continue
 		}
 		r.state.Copies[key] = now
-		r.state.Queue = append(r.state.Queue, r.line(h))
+		e := ownerQueued{Line: r.line(h)}
+		if round.senders != nil && ownerNeedsSender(e.Line) {
+			if q, ok := proto.SenderQueryFor(ownerQueryKey(e.Line), h.item.TS, h.row.session, h.row.pane, h.item.Text); ok {
+				e.Query = &q
+			}
+		}
+		r.state.Queue = append(r.state.Queue, e)
 		r.dirty = true
 	}
 }
@@ -398,6 +420,75 @@ func (r *ownerLineReport) line(h ownerHeld) assistantwire.OwnerLine {
 		Text: text, Clipped: clipped, TypedTurn: h.typed, Marks: ownerMarks(it), From: it.From,
 		ClientMsgID: wireids.ClientMsgID(it.ClientMsgID),
 	}
+}
+
+// ownerNeedsSender: the line is looked up with the matcher: a typed turn with no mark of another sender (queued only
+// says when it was typed) and not one Persona's send route wrote (its record says who sent it), nor a command.
+func ownerNeedsSender(l assistantwire.OwnerLine) bool {
+	if !l.TypedTurn || l.ClientMsgID != "" || strings.HasPrefix(strings.TrimSpace(l.Text), "/") {
+		return false
+	}
+	for _, m := range l.Marks {
+		if m != assistantwire.OwnerLineMarkQueued {
+			return false
+		}
+	}
+	return true
+}
+
+// ownerQueryKey is a queued line's key in a sender query: its session and item, unique in the queue.
+func ownerQueryKey(l assistantwire.OwnerLine) string {
+	return string(l.SessionID) + " " + string(l.Item)
+}
+
+// lookForSenders asks the matcher once about every queued line still waiting for its sender: a line it finds one for,
+// or one a complete search found none for, is resolved; one an incomplete search missed waits for the next round, up
+// to ownerLinesSearchTries rounds.
+func (r *ownerLineReport) lookForSenders(round *ownerRound) {
+	if round.senders == nil {
+		return
+	}
+	var queries []proto.SenderQuery
+	for _, e := range r.state.Queue {
+		if e.Query != nil && len(queries) < proto.SendersMaxLines {
+			queries = append(queries, *e.Query)
+		}
+	}
+	if len(queries) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), ownerLinesSearchWait)
+	res := round.senders(ctx, queries)
+	cancel()
+	found := make(map[string]proto.SenderMatch, len(res.Senders))
+	for _, m := range res.Senders {
+		found[m.Key] = m
+	}
+	asked := make(map[string]bool, len(queries))
+	for _, q := range queries {
+		asked[q.Key] = true
+	}
+	for i := range r.state.Queue {
+		e := &r.state.Queue[i]
+		if e.Query == nil || !asked[e.Query.Key] {
+			continue
+		}
+		m, ok := found[e.Query.Key]
+		switch {
+		case ok:
+			m.Key = string(e.Line.Item)
+			e.Line.Sender, e.Line.Search = &m, assistantwire.OwnerLineSearchComplete
+		case res.Stats.Complete:
+			e.Line.Search = assistantwire.OwnerLineSearchComplete
+		default:
+			if e.Tries++; e.Tries < ownerLinesSearchTries {
+				continue
+			}
+			e.Line.Search = assistantwire.OwnerLineSearchIncomplete
+		}
+		e.Query, e.Tries = nil, 0
+	}
+	r.dirty = true
 }
 
 // prune drops what is past its time or over the queue's bounds.
@@ -419,15 +510,15 @@ func (r *ownerLineReport) prune(now time.Time) {
 	q := r.state.Queue
 	old := now.Add(-ownerLinesQueueAge)
 	drop := 0
-	for drop < len(q) && q[drop].At.Before(old) {
+	for drop < len(q) && q[drop].Line.At.Before(old) {
 		drop++
 	}
 	size := 0
-	for _, l := range q[drop:] {
-		size += ownerLineSize(l)
+	for _, e := range q[drop:] {
+		size += ownerLineSize(e.Line)
 	}
 	for drop < len(q) && (len(q)-drop > ownerLinesQueueMost || size > ownerLinesQueueBytes) {
-		size -= ownerLineSize(q[drop])
+		size -= ownerLineSize(q[drop].Line)
 		drop++
 	}
 	if drop > 0 {
@@ -452,11 +543,14 @@ func (r *ownerLineReport) save() {
 	}
 }
 
-// sendQueue sends the queue in batches until it is empty or the manager does not take one; then it waits longer
-// before the next try, up to ownerLinesRetryMost.
+// sendQueue sends the queue's resolved lines (no query left) in batches until none is left or the manager does not
+// take one; then it waits longer before the next try, up to ownerLinesRetryMost.
 func (r *ownerLineReport) sendQueue(send func(context.Context, []assistantwire.OwnerLine) error) {
-	for len(r.state.Queue) > 0 {
+	for {
 		batch := ownerBatch(r.state.Queue)
+		if len(batch) == 0 {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), ownerLinesSendWait)
 		err := send(ctx, batch)
 		cancel()
@@ -467,22 +561,30 @@ func (r *ownerLineReport) sendQueue(send func(context.Context, []assistantwire.O
 			return
 		}
 		r.retryWait, r.retryAt = 0, time.Time{}
-		r.state.Queue = slices.Clone(r.state.Queue[len(batch):])
+		taken := make(map[string]bool, len(batch))
+		for _, l := range batch {
+			taken[ownerQueryKey(l)] = true
+		}
+		r.state.Queue = slices.DeleteFunc(r.state.Queue, func(e ownerQueued) bool { return e.Query == nil && taken[ownerQueryKey(e.Line)] })
 		r.save()
 	}
 }
 
-// ownerBatch is the queue's first lines that fit one request.
-func ownerBatch(q []assistantwire.OwnerLine) []assistantwire.OwnerLine {
-	size, n := 0, 0
-	for n < len(q) && n < assistantwire.OwnerLinesBatchMax {
-		size += ownerLineSize(q[n])
-		if n > 0 && size > ownerLinesBatchBytes {
+// ownerBatch is the queue's first resolved lines that fit one request.
+func ownerBatch(q []ownerQueued) []assistantwire.OwnerLine {
+	var out []assistantwire.OwnerLine
+	size := 0
+	for _, e := range q {
+		if e.Query != nil {
+			continue
+		}
+		if len(out) == assistantwire.OwnerLinesBatchMax || len(out) > 0 && size+ownerLineSize(e.Line) > ownerLinesBatchBytes {
 			break
 		}
-		n++
+		size += ownerLineSize(e.Line)
+		out = append(out, e.Line)
 	}
-	return q[:n:n]
+	return out
 }
 
 // ownerLineSize is about what a line takes in the file and on the wire.
@@ -665,7 +767,7 @@ func (n *Node) feedOwnerLines(list []proto.Session) {
 			continue
 		}
 		rows = append(rows, ownerRow{session: id, path: path, runtime: s.Agent, workspace: s.SpaceName, tab: s.SlotName,
-			cwd: s.Cwd, title: s.Title})
+			cwd: s.Cwd, title: s.Title, pane: s.PaneID})
 	}
 	peer := n.peer
 	r.feed(&ownerRound{
@@ -674,7 +776,8 @@ func (n *Node) feedOwnerLines(list []proto.Session) {
 			_, err := buswire.Call(ctx, peer, assistantwire.OwnerLinesMethod, assistantwire.OwnerLinesRequest{Lines: lines})
 			return err
 		},
-		echo: n.ownerLinesEchoed,
+		echo:    n.ownerLinesEchoed,
+		senders: n.findSenders,
 	})
 }
 

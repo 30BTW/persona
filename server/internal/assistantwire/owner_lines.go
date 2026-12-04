@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -11,10 +12,10 @@ import (
 // docs/design/proposals/owner-utterances.md "The node's private report").
 //
 // The node reads every user line its Agents' transcripts gain (Claude Code and Codex alike; the hooks keep sending no
-// text, since the apps see their events) and hands them to its manager with what the line itself says of who sent it:
-// its marks, a Claude Code peer's session, the client_msg_id of Persona's send route. It judges nothing: the manager
-// does, with the owner_messages rule (#22324). The computer's other sessions' tool calls that may have carried a line's
-// words join it, as a new optional field, once that rule's matcher is shared for the node to call.
+// text, since the apps see their events) and hands them to its manager with what it knows of who sent it: the line's
+// own marks, a Claude Code peer's session, the client_msg_id of Persona's send route, and, for a typed line with none
+// of these, the session on the computer whose tool call carried its words just before (the node's one sender matcher,
+// findSenders, #22324). It judges nothing: the manager does, with the owner_messages rule.
 //
 // Only the manager receives it. The devices never pass it on to the hub (devices/machine.go managerOnly): a manager
 // that does not answer it refuses it. The node sends it only to a manager that names ManagerFeatureOwnerLines in
@@ -84,6 +85,29 @@ type OwnerLine struct {
 	From string `json:"from,omitempty"`
 	// ClientMsgID is the id Persona's send route gave the message (proto.Item.ClientMsgID), with OwnerLineMarkSendRoute.
 	ClientMsgID wireids.ClientMsgID `json:"client_msg_id,omitempty"`
+	// Search says whether the node looked for the session that sent the line (a typed line with no mark of another
+	// sender, long enough to tell one by) and whether it read every transcript it meant to; absent: not looked for.
+	Search OwnerLineSearch `json:"search,omitempty"`
+	// Sender is the session whose tool call carried the line's words in the lookback before it, as the node's matcher
+	// found it (its Key is Item); nil when none was found or the line was not looked for.
+	Sender *proto.SenderMatch `json:"sender,omitempty"`
+}
+
+// OwnerLineSearch is how the node's look for a line's sender ended. A value from a newer node that this build does
+// not know stays as it came: Known is false for it.
+type OwnerLineSearch string
+
+const (
+	// OwnerLineSearchComplete: every transcript was read; Sender is the one found, or nil for none.
+	OwnerLineSearchComplete OwnerLineSearch = "complete"
+	// OwnerLineSearchIncomplete: some transcript could not be read in the rounds the node waited (a line still being
+	// written, an unreadable file, the deadline); a nil Sender proves nothing.
+	OwnerLineSearchIncomplete OwnerLineSearch = "incomplete"
+)
+
+// Known says whether this build knows the value.
+func (s OwnerLineSearch) Known() bool {
+	return s == OwnerLineSearchComplete || s == OwnerLineSearchIncomplete
 }
 
 // OwnerLineMark is a mark a line carries about who sent it. A value from a newer node that this build does not know

@@ -135,8 +135,9 @@ the owner already excluded stay excluded; text that looks like a secret or token
 the manager's intake joins it in the assistant's `ownerwords` subpackage with the queue (#22402).
 The text comes from the transcript, not the `UserPromptSubmit` hook: the hook's event reaches the apps, fires only where
 Persona's or the global hooks run, and comes before the line has an item id; the transcript has every runtime's lines
-(Claude Code and Codex share one parser). The report carries the line's own marks; the other sessions' tool calls join
-it once #22324's matcher is shared for the node to call, so the node never matches words with a rule of its own.
+(Claude Code and Codex share one parser). The report carries the line's own marks and, for a typed line without one,
+the sender found by the node's one matcher (`findSenders`, #22324), so the node never matches words with a rule of its
+own.
 
 Measured on one Mac's Claude Code transcripts over [2026-11-20, 2026-12-04) UTC with #22324's rule over every
 same-computer tool call: 1,491 user lines in 127 sessions (57 more were resume or fork copies), 1,242 another Agent's
