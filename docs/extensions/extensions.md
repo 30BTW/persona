@@ -2927,7 +2927,21 @@ Every tool name follows the prefix rule in the table above and matches `^[a-z][a
 
 At run time, when serving lands in a following #13401 PR, a connector tool or a built-in assistant tool with the same name wins over an extension's tool and the extension's tool is dropped and logged; the install-time reservations and family checks mean a new extension cannot claim a built-in name or family in the first place.
 
-Status: declared, checked and agreed to at install; serving lands in a following #13401 PR.
+#### Calls
+
+The program speaks the same JSON-lines extension protocol as the other plugin-side points; the contract is `schema/extension/mcp_tools.schema.json`, generated into the Go SDK (`sdk/go/wire`) and the TypeScript SDK (`sdk/ts/src/wire.ts`) only — the web, Apple and Android wire copies do not carry a plugin-side schema. The namespace is `mcp_tools`. Every call's `contribution` is the declared tool's id (`contributes.mcp_tools[].id`, the tool name), and `args` is the model's arguments as a JSON object the tool's `input_schema` describes; the hub forwards the bytes unread. The optional `categories`, `conversation_id` and `origin_device_id` carry the calling conversation's context with the same meaning as for connector calls.
+
+| Method | Params | Result | Use |
+| --- | --- | --- | --- |
+| `mcp_tools.call` | `MCPToolCallParams`: required `contribution`; optional `args`, `categories`, `conversation_id`, `origin_device_id` | `MCPToolCallResult`: required `text`; optional `images` (connector tool images) and `views` (at most 4) | Runs a `read` tool with the model's arguments. `images` and `views` are `call` only. |
+| `mcp_tools.describe` | `MCPToolCallParams` (same fields) | `MCPToolDescribeResult`: required `summary` (1–2000 characters, non-blank) | For a `write` tool: returns the card text the owner approves before anything is written. The call has no side effect; an error refuses the write before the card is shown. |
+| `mcp_tools.do` | `MCPToolDoParams`: the `MCPToolCallParams` fields plus required `request_id` (1–64 characters) | `MCPToolCallResult` (`text`; `images`/`views` are ignored on `do`) | Runs the approved `write` once, with the very arguments the card showed and the hub's `request_id`. |
+
+`mcp_tools.do` runs exactly once per `request_id`: the manager sends it only after the owner approves the `mcp_tools.describe` card, never retries a call, and never resends a `do` for the same `request_id`; an uncertain outcome is reported as uncertain instead of being retried. The three calls exist in the main assistant track only, so the schema has no `track` or `track_kind` field. Model-facing tool errors stay English code and message strings in the program, as connector errors do.
+
+Go authors prove a program answers the calls with `exttest.CheckMCPTools(t, manifest, exttest.Serve(t, program))` (`sdk/go/exttest`): it starts the in-process fake hub as `CheckConnectors` does, expects `no_contribution` from `mcp_tools.call` naming a tool the manifest does not declare (sent through `Host.Call`, so its parameters are held to the schema too), calls `mcp_tools.call` with `args` `{}` for every read tool and `mcp_tools.describe` with `{}` for every write tool, accepts a refusal with any non-empty code other than `unknown_method` and `no_contribution` (a backend that cannot run on the test machine is fine; an ordinary error that serializes to an empty code is rejected), holds every message to the generated schema via `Host.Call`, and never calls `mcp_tools.do`. The server-side method constants are `extwire.MCPToolsCallMethod`, `extwire.MCPToolsDescribeMethod` and `extwire.MCPToolsDoMethod`; the SDK namespace constant is `ext.MCPToolsNamespace`.
+
+Status: the manifest is declared, checked and agreed to at install (the consent lines, digest widening and name/family reservations above are on `main`), and the three `mcp_tools` calls plus `exttest.CheckMCPTools` are the version-1 plugin-side wire contract; the manager's listing, approval-card and `do`-once serving path land in the following #13401 PRs.
 
 ### Programs in a skill (#16265)
 

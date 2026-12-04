@@ -10669,6 +10669,91 @@ export interface InboxScopeChannelsResult {
   channels?: InboxScopeChannel[];
 }
 
+/**
+ * The model's arguments for one tool call: a JSON object the tool's input_schema describes. The hub forwards the
+ * bytes unread; the program decodes them against the schema it declared. Opaque JSON: The model's arguments, an
+ * object the tool's input_schema describes; the hub forwards them unread.
+ */
+export type MCPToolArguments = unknown;
+
+/**
+ * The hub's id for one approved write run. The program runs mcp_tools.do once per request_id; the hub never resends a
+ * do and never retries a call.
+ */
+export type MCPToolRequestID = string & { readonly __brand: "MCPToolRequestID" };
+/** A MCPToolRequestID from its raw string. */
+export function mCPToolRequestID(raw: string): MCPToolRequestID {
+  return raw as MCPToolRequestID;
+}
+
+/**
+ * mcp_tools.call (a read tool) and mcp_tools.describe (a write tool's card text). contribution is the declared tool's
+ * id, the manifest's mcp_tools[].id.
+ */
+export interface MCPToolCallParams {
+  contribution: MCPToolName;
+  args?: MCPToolArguments;
+  /**
+   * The calling conversation's information categories (health, finance, relationships, emotion, legal_id); empty is
+   * general. Absent means not known (an older hub, a turn not tagged yet): take it for sensitive. Whether the phone
+   * confirms a write stays the hub's decision.
+   */
+  categories?: string[];
+  conversation_id?: ConnectorConversationID;
+  origin_device_id?: ConnectorOriginDeviceID;
+}
+
+/**
+ * mcp_tools.do: the same fields as MCPToolCallParams plus request_id, the hub's id for this approved write. The very
+ * args the card showed are sent; the program runs the write once for the request_id.
+ */
+export interface MCPToolDoParams {
+  contribution: MCPToolName;
+  args?: MCPToolArguments;
+  request_id: MCPToolRequestID;
+  /**
+   * The calling conversation's information categories (health, finance, relationships, emotion, legal_id); empty is
+   * general. Absent means not known (an older hub, a turn not tagged yet): take it for sensitive. Whether the phone
+   * confirms a write stays the hub's decision.
+   */
+  categories?: string[];
+  conversation_id?: ConnectorConversationID;
+  origin_device_id?: ConnectorOriginDeviceID;
+}
+
+/**
+ * The answer of mcp_tools.call and mcp_tools.do.
+ */
+export interface MCPToolCallResult {
+  /** The tool's answer for the model, as plain text; it must stand on its own. */
+  text: string;
+  /**
+   * mcp_tools.call only (mcp_tools.do ignores it): pictures for the model after the text, on a hub whose initialize
+   * lists the capability tool_images (an older hub ignores them; the text must stand on its own). At most 16, each a
+   * whole JPEG, PNG or WebP of at most 1 MiB and 2000 pixels a side, together at most 4 MiB and 8 million pixels; the
+   * hub leaves out any over a limit and says so after the text.
+   */
+  images?: ConnectorToolImage[];
+  /**
+   * mcp_tools.call only (mcp_tools.do ignores it): declarative Views rendered out-of-band inline on the tool call
+   * item in chat (never added to the model's context), on a hub whose initialize lists the capability tool_views. At
+   * most 4 views and 128 KiB JSON total; the text must still stand on its own.
+   */
+  views?: View[];
+}
+
+/**
+ * mcp_tools.describe: the card text the owner approves before the write. The call has no network side effect; an
+ * error refuses the write before the owner is asked.
+ */
+export interface MCPToolDescribeResult {
+  /**
+   * The card's text: one or more plain sentences naming what the write will do and what it changes; non-blank, at
+   * most 2000 characters.
+   */
+  summary: string;
+}
+
 /** One call or event of an extension point's protocol: who sends it, and the definitions its params and
  * its answer hold to (no result: any JSON; an event has no answer). */
 export interface Call {
@@ -10810,4 +10895,7 @@ export const CALLS: Record<string, Call> = {
   "routine_facts.collect": { from: "hub", params: "RoutineFactsParams", result: "RoutineFactsResult" },
   "inbox_scope.list": { from: "hub", params: "InboxScopeListParams", result: "InboxScopeListResult" },
   "inbox_scope.channels": { from: "hub", params: "InboxScopeChannelsParams", result: "InboxScopeChannelsResult" },
+  "mcp_tools.call": { from: "hub", params: "MCPToolCallParams", result: "MCPToolCallResult" },
+  "mcp_tools.describe": { from: "hub", params: "MCPToolCallParams", result: "MCPToolDescribeResult" },
+  "mcp_tools.do": { from: "hub", params: "MCPToolDoParams", result: "MCPToolCallResult" },
 };
