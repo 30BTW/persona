@@ -208,7 +208,7 @@ func message(m msgRow, names *contacts, handles map[int64]string, files []Attach
 	}
 	who := "你"
 	if out.Sender != nil {
-		who = out.Sender.shown()
+		who = shown(*out.Sender)
 	} else if !out.FromMe {
 		who = "有人"
 	}
@@ -218,7 +218,7 @@ func message(m msgRow, names *contacts, handles map[int64]string, files []Attach
 		out.Kind = "event"
 		other := "有人"
 		if h, ok := handles[m.Other]; ok {
-			other = Person{Handle: h, Name: names.name(h)}.shown()
+			other = shown(Person{Handle: h, Name: names.name(h)})
 		}
 		if m.Action == 1 {
 			out.Text = who + "把" + other + "移出了群聊"

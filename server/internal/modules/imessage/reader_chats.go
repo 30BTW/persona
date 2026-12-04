@@ -205,28 +205,29 @@ func (r *Reader) chat(cv *conversation, members []Person, names *contacts) Chat 
 		c.Services = []string{}
 	}
 	if c.Name == "" {
-		var shown []string
+		var shownNames []string
 		for _, p := range members {
-			shown = append(shown, p.shown())
+			shownNames = append(shownNames, shown(p))
 		}
 		switch {
-		case len(shown) == 0 && !cv.group && cv.ident != "":
+		case len(shownNames) == 0 && !cv.group && cv.ident != "":
 			c.Name = names.name(cv.ident)
 			if c.Name == "" {
 				c.Name = cv.ident
 			}
-		case len(shown) == 0:
+		case len(shownNames) == 0:
 			c.Name = "（没有成员）"
-		case !cv.group || len(shown) <= 3:
-			c.Name = strings.Join(shown, "、")
+		case !cv.group || len(shownNames) <= 3:
+			c.Name = strings.Join(shownNames, "、")
 		default:
-			c.Name = fmt.Sprintf("%s等 %d 人", strings.Join(shown[:3], "、"), len(shown))
+			c.Name = fmt.Sprintf("%s等 %d 人", strings.Join(shownNames[:3], "、"), len(shownNames))
 		}
 	}
 	return c
 }
 
-func (p Person) shown() string {
+// shown is the person's display name: their contact name, or their number/address.
+func shown(p Person) string {
 	if p.Name != "" {
 		return p.Name
 	}
@@ -338,10 +339,10 @@ func preview(m msgRow, names *contacts, handles map[int64]string, files []Attach
 	case msg.Undecoded:
 		text = "[无法显示的消息]"
 	case text == "" && len(msg.Attachments) > 0:
-		text = msg.Attachments[0].placeholder()
+		text = placeholder(msg.Attachments[0])
 	}
 	if group && msg.Kind == "message" && !msg.FromMe && msg.Sender != nil {
-		text = msg.Sender.shown() + "：" + text
+		text = shown(*msg.Sender) + "：" + text
 	}
 	if r := []rune(text); len(r) > 80 {
 		text = string(r[:80]) + "…"
@@ -349,7 +350,8 @@ func preview(m msgRow, names *contacts, handles map[int64]string, files []Attach
 	return text
 }
 
-func (a Attachment) placeholder() string {
+// placeholder is the one-line description of an attachment with no text.
+func placeholder(a Attachment) string {
 	switch a.Kind {
 	case "image":
 		return "[图片]"

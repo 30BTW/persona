@@ -241,7 +241,7 @@ func TestMessagesOfAConversation(t *testing.T) {
 	for _, m := range group.Messages {
 		who := "我"
 		if m.Sender != nil {
-			who = m.Sender.shown()
+			who = shown(*m.Sender)
 		}
 		line := m.Kind + " " + who + "：" + m.Text
 		for _, a := range m.Attachments {

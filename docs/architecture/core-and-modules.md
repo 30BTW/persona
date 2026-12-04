@@ -386,6 +386,7 @@ The iMessage connector (`server/internal/modules/imessage`, #13936) is the same 
 the reader of a Mac's Messages runs in that Mac's node. The manager reaches the connector through the contract
 `server/internal/imessagewire` (the id, manager.json's `imessage` section, the `Caller` and its errors, the `Remote`
 interface it drives) and the port `server/internal/extmgr/imessageport`, which `server/internal/modules/all` fills.
+`imessagewire` also holds the reader's page and status shapes (`reader.go`), which the manager decodes.
 The node reaches the module's handler of the hub's `connector.*` RPCs (`imessage.ServeLocal`) through the port
 `server/internal/node/imessageport`, which the node's composition root `server/internal/modules/all/node` fills;
 `server/internal/nodecmd` links that root (it is listed in `testdata/module_roots.txt`, and a root may import either

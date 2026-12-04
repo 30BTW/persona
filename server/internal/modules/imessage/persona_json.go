@@ -69,7 +69,7 @@ func messageData(m Message, ch Chat) messageJSON {
 		Body: MaskCodes(m.Text), Attachments: m.Attachments, ReplyTo: MaskCodes(m.ReplyTo), Edited: m.Edited, Unsent: m.Unsent,
 		Undecoded: m.Undecoded}
 	if !m.FromMe && m.Sender != nil {
-		out.Sender, out.Handle = m.Sender.shown(), m.Sender.Handle
+		out.Sender, out.Handle = shown(*m.Sender), m.Sender.Handle
 	}
 	return out
 }

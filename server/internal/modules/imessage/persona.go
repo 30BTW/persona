@@ -81,7 +81,7 @@ func kbBatch(b Batch) connectorwire.ChatBatch {
 			sm.Type = "SYSTEM"
 		}
 		if m.Sender != nil {
-			sm.SenderID, sm.SenderName = PersonKey(m.Sender.Handle), m.Sender.shown()
+			sm.SenderID, sm.SenderName = PersonKey(m.Sender.Handle), shown(*m.Sender)
 			sm.SenderHandles = []kbwire.Handle{handleOf(m.Sender.Handle)} // hashed by the knowledge base, never kept as it is
 		}
 		out.Messages = append(out.Messages, sm)
@@ -115,7 +115,7 @@ func lineText(m Message) string {
 	}
 	text := m.Text
 	for _, a := range m.Attachments {
-		text = strings.TrimSpace(text + " " + a.describe())
+		text = strings.TrimSpace(text + " " + describe(a))
 	}
 	if m.ReplyTo != "" {
 		text = "回复「" + m.ReplyTo + "」：" + text
@@ -123,7 +123,7 @@ func lineText(m Message) string {
 	return text
 }
 
-func (a Attachment) describe() string {
+func describe(a Attachment) string {
 	switch a.Kind {
 	case "image":
 		return "[图片]"
@@ -282,7 +282,7 @@ func (c *Remote) transcript(msgs []Message) string {
 		if !m.FromMe {
 			who = "有人"
 			if m.Sender != nil {
-				who = m.Sender.shown()
+				who = shown(*m.Sender)
 			}
 		}
 		if m.Kind == "event" {
@@ -473,7 +473,7 @@ func (c *Remote) chatsText(page ChatsPage) string {
 		if ch.Group {
 			var who []string
 			for _, p := range ch.Members {
-				who = append(who, p.shown())
+				who = append(who, shown(p))
 			}
 			kind = "群聊（" + strings.Join(who, "、") + "）"
 		} else if len(ch.Members) == 1 && ch.Members[0].Name != "" {
@@ -534,7 +534,7 @@ func messageWho(m Message) string {
 	case m.FromMe:
 		return "我"
 	case m.Sender != nil:
-		return m.Sender.shown()
+		return shown(*m.Sender)
 	}
 	return "对方"
 }

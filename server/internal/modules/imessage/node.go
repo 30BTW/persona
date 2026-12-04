@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -29,12 +30,6 @@ var messagesReader = sync.OnceValue(func() *Reader {
 	}
 	return &Reader{Home: home, Via: via, Executable: exe}
 })
-
-// localConnectorStatus is one entry of connector.list.
-type localConnectorStatus struct {
-	ID string `json:"id"`
-	Status
-}
 
 // ServeLocal answers the hub's connector.* RPCs on this computer (imessagewire.LocalConnector).
 func ServeLocal(ctx context.Context, method string, params json.RawMessage) (any, error) {
@@ -59,9 +54,9 @@ func serveLocalConnector(ctx context.Context, r *Reader, mac bool, method string
 		}
 	}
 	if method == "connector.list" {
-		list := []localConnectorStatus{}
+		list := []imessagewire.ReaderEntry{}
 		if mac {
-			list = append(list, localConnectorStatus{ID: ID, Status: r.Status(ctx)})
+			list = append(list, imessagewire.ReaderEntry{ID: ID, ReaderStatus: r.Status(ctx)})
 		}
 		return map[string]any{"connectors": list}, nil
 	}
@@ -98,7 +93,7 @@ func serveLocalConnector(ctx context.Context, r *Reader, mac bool, method string
 	}
 	switch {
 	case errors.Is(err, ErrNoPermission):
-		return nil, &rpc.Error{Code: proto.CodeNoPermission, Message: r.Status(ctx).Error}
+		return nil, &rpc.Error{Code: proto.CodeNoPermission, Message: string(r.Status(ctx).Error)}
 	case errors.Is(err, ErrNoChat):
 		return nil, &rpc.Error{Code: proto.CodeNoChat, Message: "no such conversation"}
 	case err != nil:

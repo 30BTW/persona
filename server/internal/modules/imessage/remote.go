@@ -9,7 +9,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // The hub's side: the connector reads through the node of one Mac (Reader runs there), so it is a thin adapter over
@@ -170,8 +169,8 @@ func (c *Remote) Check(ctx context.Context) {
 	}
 	for _, l := range list.Connectors {
 		if l.ID == ID {
-			c.status = connectorwire.Status{State: l.State, Error: l.Error, LastSync: c.status.LastSync}
-			if l.State == connectorwire.StateOK {
+			c.status = connectorwire.Status{State: string(l.State), Error: string(l.Error), LastSync: c.status.LastSync}
+			if l.State == imessagewire.ReaderStateOK {
 				c.status.LastSync = time.Now().UTC()
 			}
 			c.guide, c.via = l.Guide, l.Via
@@ -199,10 +198,9 @@ func (c *Remote) explain(err error) string {
 // Explain is err in words for the app (the same as Status uses).
 func (c *Remote) Explain(err error) string { return c.explain(err) }
 
-var chatID = lazyre.New(`^` + ID + `-[0-9a-f]{12}$`)
-
-// ValidChat says whether id looks like a conversation id: nothing else is sent to the Mac.
-func ValidChat(id string) bool { return chatID.MatchString(id) }
+// ValidChat says whether id looks like a conversation id: nothing else is sent to the Mac. The shape check lives in
+// the imessagewire contract so a reader program outside this module uses the same rule.
+func ValidChat(id string) bool { return imessagewire.ValidChat(id) }
 
 // Chats is a page of the Mac's conversations (Reader.Chats there).
 func (c *Remote) Chats(ctx context.Context, limit int, before string) (ChatsPage, error) {
