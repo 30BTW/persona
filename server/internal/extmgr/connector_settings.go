@@ -63,6 +63,19 @@ type connectorChange struct {
 	restart           sync.Mutex
 	cleanup           *connectorCleanup
 	preferencesUnread bool
+	// registering is held while an extension's connector is added: registered off until its saved switches apply.
+	// The program that starts with it reads whether the connector is on (connectorOnForProgram) only outside it.
+	registering sync.Mutex
+}
+
+// connectorOnForProgram says whether connector id is on, for the initialize of the extension program that owns it. It
+// waits out a registration in progress (addExtensionConnector), whose transient off state is not the user's switch:
+// without that, a restart for a connector just switched on could list it as off to the program it starts.
+func (h *Manager) connectorOnForProgram(id string) bool {
+	ch := h.connectorChange(id)
+	ch.registering.Lock()
+	defer ch.registering.Unlock()
+	return h.connectors.Enabled(id)
 }
 
 func (h *Manager) connectorChange(id string) *connectorChange {

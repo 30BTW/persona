@@ -1371,7 +1371,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			params.Hub.URL, params.Hub.Token, params.Hub.Scopes = url, tok, scopes
 		}
 		for _, c := range conns {
-			if ps.h == nil || ps.h.connectors.Enabled(c.ID) {
+			if ps.h == nil || ps.h.connectorOnForProgram(c.ID) {
 				params.Active["connectors"] = append(params.Active["connectors"], c.ID)
 			}
 		}
@@ -1710,6 +1710,17 @@ func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off b
 	if readErr != nil {
 		h.logf("connectors: settings: %v", readErr)
 	}
+	// Until its saved switches apply, the connector is registered off; the program starting for it must not be told
+	// so (see connectorChange.registering).
+	ch.registering.Lock()
+	registered := false
+	endRegistration := func() {
+		if !registered {
+			registered = true
+			ch.registering.Unlock()
+		}
+	}
+	defer endRegistration()
 	h.yieldOwnConnector(c.ID())
 	if h.connectors.Get(c.ID()) == nil {
 		h.connectors.StartOff(c.ID()) // apply the saved preferences before it can run
@@ -1719,6 +1730,7 @@ func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off b
 		return err
 	}
 	h.restoreConnectorPreferences(c, cs, readErr, ch)
+	endRegistration()
 	if c.ID() == "github" {
 		h.clearGitHubExtToken()
 		if readErr == nil {

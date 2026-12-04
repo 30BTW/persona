@@ -396,15 +396,19 @@ func TestMeasureNodesClosesAfterRelayedTimeoutsWithoutOtherTraffic(t *testing.T)
 }
 
 // A writer that consumed most of the probe left too little time for a pong, so those rounds do not count as misses.
+//
+// The ping's budget runs from the moment measureNodes starts it, and a ping still queued when it runs out is never
+// written at all. The writer is released at 70% of the budget: past the half that makes it "mostly delayed", with 30%
+// (300ms) of slack before the budget ends for a loaded runner to wake the test late; 90ms of 100ms left 10ms.
 func TestPingMostlyDelayedByWriterDoesNotCountAsMiss(t *testing.T) {
 	oldWait := pingWait
-	pingWait = 100 * time.Millisecond
+	pingWait = time.Second
 	t.Cleanup(func() { pingWait = oldWait })
 	w := &delayWriter{uploads: make(chan chan struct{}, 16), pings: make(chan string, 16)}
 	peer := rpc.New("h", w)
 	d, _ := pingMachine(t, peer)
 	for i := 0; i < pingMissLimit+1; i++ {
-		runDelayedPing(t, d, peer, w, 90*time.Millisecond)
+		runDelayedPing(t, d, peer, w, 700*time.Millisecond)
 		assertPeerOpen(t, peer)
 	}
 }
@@ -413,7 +417,7 @@ func TestPingMostlyDelayedByWriterDoesNotCountAsMiss(t *testing.T) {
 // must still close after two misses. An unbounded ErrWriteDelayed exemption would keep it open forever.
 func TestBrieflyDelayedPingStillClosesSilentPeer(t *testing.T) {
 	oldWait := pingWait
-	pingWait = 100 * time.Millisecond
+	pingWait = 300 * time.Millisecond // room for a loaded runner to queue the ping and release the writer in time
 	t.Cleanup(func() { pingWait = oldWait })
 	w := &delayWriter{uploads: make(chan chan struct{}, 16), pings: make(chan string, 16)}
 	peer := rpc.New("h", w)
