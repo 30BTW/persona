@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
+	"github.com/nwverse/persona/server/internal/workspacenaming/workspacenamingtest"
 )
 
 func TestTaskWorkspaceStartResultWindowsPaths(t *testing.T) {
@@ -53,11 +54,9 @@ func TestTaskWorkspaceStartResultWindowsPaths(t *testing.T) {
 				}}, nil
 			}
 			h.f.nodes["workspace.naming.resolve"] = func(_ string, raw json.RawMessage) (any, error) {
-				var source workspacenaming.Source
-				if err := json.Unmarshal(raw, &source); err != nil {
-					return nil, err
-				}
-				return workspacenaming.Resolve(source, workspacenaming.NodeContext{Home: `C:\Users\example`, PathFlavor: "windows"}), nil
+				var source workspacenaming.Source // answered as a Windows node does, on any host (#22866)
+				err := json.Unmarshal(raw, &source)
+				return workspacenamingtest.WindowsPreview(source, `C:\Users\example`), err
 			}
 			start := h.f.nodes[devicewire.MethodStartBackendSession]
 			h.f.nodes[devicewire.MethodStartBackendSession] = func(machine string, raw json.RawMessage) (any, error) {

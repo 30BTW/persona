@@ -354,6 +354,7 @@ go server/internal/webpush/webpushtest core
 go server/internal/wireids core
 go server/internal/workspaceboard core
 go server/internal/workspacenaming core
+go server/internal/workspacenaming/workspacenamingtest core
 go server/plugins core
 go server/scripts/assistant_extract core
 go server/scripts/fleetsoak core
