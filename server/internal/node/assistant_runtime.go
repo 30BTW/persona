@@ -149,6 +149,20 @@ func runtimeOrchestratorFrom(ctx context.Context) *proto.OrchestratorConfig {
 	return orch
 }
 
+type runtimeInterjectKey struct{}
+
+func withRuntimeInterject(ctx context.Context, interject bool) context.Context {
+	if !interject {
+		return ctx
+	}
+	return context.WithValue(ctx, runtimeInterjectKey{}, true)
+}
+
+func runtimeInterjectFrom(ctx context.Context) bool {
+	interject, _ := ctx.Value(runtimeInterjectKey{}).(bool)
+	return interject
+}
+
 // assistantSendRuntime is assistantSend on a runtime (h, nil when it is not connected): a new conversation is started
 // there (session.start with assistant), then the message goes with the snapshot as its context unless public is true,
 // the conversation's permission mode and its memory directory; a new conversation's first message also carries the
@@ -636,6 +650,15 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if h.agent() == "agy" && (!command || compactCommand) {
 		if row, ok := h.row(id); ok {
 			beforeSend = &row
+		}
+	}
+	if runtimeInterjectFrom(ctx) && !command && h.agent() == agyAgent && !isGuest && !isInbox && !originChanged && beforeSend != nil && beforeSend.Status == proto.StatusWorking {
+		params["steer"] = true
+		wrappedNote := "<persona-context>\n" + strings.TrimSpace(prompts.RenderInterject(prompts.Interject{Background: false})) + "\n</persona-context>"
+		if existing, _ := params["context"].(string); existing != "" {
+			params["context"] = strings.TrimSpace(existing + "\n\n" + wrappedNote)
+		} else {
+			params["context"] = wrappedNote
 		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeSendCallTimeout(h))

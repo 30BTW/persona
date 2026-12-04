@@ -974,6 +974,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			eff = execution.Effort
 		}
 		ctx = withRuntimeOrchestrator(ctx, execution.Orchestrator)
+		ctx = withRuntimeInterject(ctx, interject)
 		superviseRoundFrom(ctx).set(roundKept, roundWhyUnsupported) // a runtime keeps its own context (assistant_round.go)
 		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, callerModeExplicit, origin, originKnown, selected, previousStopAt, execution.Model, eff, policy)
 	}

@@ -23,7 +23,14 @@ const readControl = () => {
   try { return JSON.parse(readFileSync(\`\${dir}/control.json\`, 'utf8')) } catch { return {} }
 }
 
-let promptId
+const configState = {
+  thought_level: 'medium',
+  'orchestrator.planner': 'test-model',
+  'orchestrator.executor': 'test-model',
+}
+const allConfigOptions = () => Object.entries(configState).map(([id, currentValue]) => ({ id, currentValue }))
+
+let promptIds = []
 let consumed = 0
 
 setInterval(() => {
@@ -33,9 +40,8 @@ setInterval(() => {
   for (const line of lines.slice(consumed)) {
     const { sessionId: target = sessionId, ...update } = JSON.parse(line)
     if (update.exit) process.exit(0)
-    if (update.end && promptId !== undefined) {
-      send({ id: promptId, result: { stopReason: 'end_turn' } })
-      promptId = undefined
+    if (update.end && promptIds.length > 0) {
+      while (promptIds.length > 0) send({ id: promptIds.shift(), result: { stopReason: 'end_turn' } })
     } else if (!update.end) {
       send({ method: 'session/update', params: { sessionId: target, update } })
     }
@@ -53,7 +59,20 @@ input.on('line', (line) => {
     return
   }
   if (req.method === 'session/new' || req.method === 'session/resume') {
-    send({ id: req.id, result: { sessionId, modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] }, models: { availableModels: [{ modelId: 'test-model', name: 'Test Model' }] } } })
+    send({
+      id: req.id,
+      result: {
+        sessionId,
+        modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] },
+        models: { currentModelId: 'test-model', availableModels: [{ modelId: 'test-model', name: 'Test Model' }, { modelId: 'other-model', name: 'Other Model' }] },
+        configOptions: allConfigOptions(),
+      },
+    })
+    return
+  }
+  if (req.method === 'session/set_config_option') {
+    if (req.params?.configId) configState[req.params.configId] = req.params.value
+    send({ id: req.id, result: { configOptions: allConfigOptions() } })
     return
   }
   if (req.method === 'session/set_mode') {
@@ -70,7 +89,7 @@ input.on('line', (line) => {
     return
   }
   if (req.method === 'session/prompt') {
-    promptId = req.id
+    promptIds.push(req.id)
     return
   }
   if (req.id !== undefined) send({ id: req.id, result: {} })
@@ -227,4 +246,162 @@ test('rolls back early synthetic USER_INPUT cleanly when queued turn setup fails
   const finalItems = (await fx.n.peer.call('session.items', { session_id: fx.pid })).items ?? []
   assert.equal(finalItems.some((it) => it.client_msg_id === 'cmsg-fail' || it.text === 'fails in setup'), false,
     'early synthetic USER_INPUT must be rolled back without leaving a ghost step')
+})
+
+test('steers mid-turn immediately when steer: true carries unchanged Assistant options and wrapped interject context', async (t) => {
+  const fx = await startFixture(t)
+  const opts = {
+    model: 'test-model',
+    mode: 'plan',
+    effort: 'high',
+    orchestrator: { planner: 'test-model', executor: 'test-model' },
+    supervision_instructions: 'Follow policy.',
+  }
+  await fx.n.peer.call('session.start', {
+    cwd: fx.dir,
+    prompt: 'initial work',
+    assistant: true,
+    client_msg_id: 'cmsg-base',
+    permission_mode: opts.mode,
+    model: opts.model,
+    effort: opts.effort,
+    orchestrator: opts.orchestrator,
+    supervision_instructions: opts.supervision_instructions,
+  })
+  await fx.n.peer.call('session.watch', { session_id: fx.pid, since_seq: 0 })
+  await until('turn 1 prompt reached ACP', () => fx.calls().some((c) => c.method === 'session/prompt'), SLOW)
+
+  const wrappedContext = [
+    '<persona-context>\n<snapshot>state</snapshot>\n</persona-context>',
+    '<persona-context>\n<persona-context kind="context" title="插话" url="">\n用户在你这一轮还没做完时发来下面这条消息。在调用下一个工具之前，先用一句话回应用户。\n</persona-context>\n</persona-context>',
+  ].join('\n\n')
+  const steered = await fx.n.peer.call('session.send', {
+    session_id: fx.pid,
+    text: 'status update?',
+    assistant: true,
+    client_msg_id: 'cmsg-steer',
+    steer: true,
+    context: wrappedContext,
+    ...opts,
+  })
+  assert.equal(steered.queued, undefined, 'unchanged Assistant options must steer instead of queuing')
+
+  await until('steered session/prompt reaches ACP immediately', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+  const items = (await fx.n.peer.call('session.items', { session_id: fx.pid })).items ?? []
+  const steerItem = items.find((it) => it.role === 'user' && it.client_msg_id === 'cmsg-steer')
+  assert.ok(steerItem, 'steered USER_INPUT must be published immediately')
+  assert.equal(steerItem.text, 'status update?', 'wrapped snapshot and interject note must strip cleanly from user text')
+
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'steered reply' } })
+  fx.pushUpdate({ end: true })
+  await until('session settles cleanly', () => fx.row()?.status !== 'working', SLOW)
+})
+
+test('queues steer: true instead of steering mid-turn when model, mode, effort, or orchestrator changes', async (t) => {
+  for (const tc of [
+    { name: 'model changed', patch: { model: 'other-model' } },
+    { name: 'mode changed', patch: { mode: 'default' } },
+    { name: 'effort changed', patch: { effort: 'low' } },
+    { name: 'orchestrator changed', patch: { orchestrator: { planner: 'other-model', executor: 'test-model' } } },
+  ]) {
+    await t.test(tc.name, async (st) => {
+      const fx = await startFixture(st)
+      const baseOpts = {
+        model: 'test-model',
+        mode: 'plan',
+        effort: 'high',
+        orchestrator: { planner: 'test-model', executor: 'test-model' },
+        supervision_instructions: 'Follow policy.',
+      }
+      await fx.n.peer.call('session.start', {
+        cwd: fx.dir,
+        prompt: 'initial work',
+        assistant: true,
+        client_msg_id: 'cmsg-1',
+        permission_mode: baseOpts.mode,
+        model: baseOpts.model,
+        effort: baseOpts.effort,
+        orchestrator: baseOpts.orchestrator,
+        supervision_instructions: baseOpts.supervision_instructions,
+      })
+      await until('turn 1 prompt reached ACP', () => fx.calls().some((c) => c.method === 'session/prompt'), SLOW)
+
+      const res = await fx.n.peer.call('session.send', {
+        session_id: fx.pid,
+        text: `follow up (${tc.name})`,
+        assistant: true,
+        client_msg_id: 'cmsg-queued',
+        steer: true,
+        ...baseOpts,
+        ...tc.patch,
+      })
+      assert.equal(res.queued, true, `${tc.name} must fall back to queueing`)
+      assert.equal(fx.calls().filter((c) => c.method === 'session/prompt').length, 1, 'queued message must not steer active turn')
+
+      fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'turn 1 answer' } })
+      fx.pushUpdate({ end: true })
+      await until('queued turn prompt eventually fires', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+      fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'turn 2 answer' } })
+      fx.pushUpdate({ end: true })
+      await until('session settles', () => fx.row()?.status !== 'working', SLOW)
+    })
+  }
+})
+
+test('uses runner.activeEffort before stale stored effort for steer eligibility', async (t) => {
+  const fx = await startFixture(t)
+  await fx.n.peer.call('session.start', {
+    cwd: fx.dir,
+    prompt: 'turn with explicit high effort',
+    assistant: true,
+    client_msg_id: 'cmsg-start-high',
+    permission_mode: 'plan',
+    model: 'test-model',
+    effort: 'high',
+  })
+  await until('turn 1 prompt reached ACP', () => fx.calls().some((c) => c.method === 'session/prompt'), SLOW)
+
+  // Simulate ACP reporting a stale/reverted config_option_update while the turn keeps runner.activeEffort="high".
+  fx.pushUpdate({
+    sessionUpdate: 'config_option_update',
+    configOptions: [{ id: 'thought_level', currentValue: 'medium' }],
+  })
+  fx.pushUpdate({
+    sessionUpdate: 'session_info_update',
+    title: 'sync-config-update',
+  })
+  await until('config_option_update processed before follow-up send', () => fx.row()?.title === 'sync-config-update', SLOW)
+
+  const steered = await fx.n.peer.call('session.send', {
+    session_id: fx.pid,
+    text: 'steer with active high effort',
+    assistant: true,
+    client_msg_id: 'cmsg-steer-high',
+    steer: true,
+    model: 'test-model',
+    mode: 'plan',
+    effort: 'high',
+  })
+  assert.equal(steered.queued, undefined, 'explicit turn effort "high" must steer despite stale stored "medium"')
+  await until('steered prompt reaches ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+
+  const queued = await fx.n.peer.call('session.send', {
+    session_id: fx.pid,
+    text: 'queue mismatched medium effort',
+    assistant: true,
+    client_msg_id: 'cmsg-queue-medium',
+    steer: true,
+    model: 'test-model',
+    mode: 'plan',
+    effort: 'medium',
+  })
+  assert.equal(queued.queued, true, 'effort matching stale stored mode rather than active turn must queue')
+  assert.equal(fx.calls().filter((c) => c.method === 'session/prompt').length, 2, 'queued turn must wait for active turn completion')
+
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'turn 1 answer' } })
+  fx.pushUpdate({ end: true })
+  await until('queued medium turn prompt fires', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 3, SLOW)
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'turn 2 answer' } })
+  fx.pushUpdate({ end: true })
+  await until('session settles', () => fx.row()?.status !== 'working', SLOW)
 })
