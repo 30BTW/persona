@@ -445,6 +445,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		st.PendingSwitch = prev.PendingSwitch
 		st.EngineHistory = prev.EngineHistory   // the conversation's earlier stretches (engine_switch.go)
 		st.PendingHandoff = prev.PendingHandoff // a handoff still waiting for a message to go in front of (send.go)
+		st.FreshFork = prev.FreshFork           // a branch stays one until it has run (forkStarted), a failed start included
 	}
 	if legs, ok := engineHistoryOf(ctx); ok { // a switch from the other engine starts this one (engine_switch.go)
 		st.EngineHistory = legs

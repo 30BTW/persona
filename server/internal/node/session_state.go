@@ -97,6 +97,10 @@ type sessionState struct {
 	// AwaitingFirstMessage: an empty start reserved this conversation without sending
 	// a model input. Runtime instructions and the idle state wait for actual delivery.
 	AwaitingFirstMessage bool `json:"awaiting_first_message,omitempty"`
+	// FreshFork: a branch nothing has started yet (fork.go), which its first message starts (stopped.go). Written
+	// through like the rest, so a node restart between the fork and that message does not leave the branch read-only
+	// as a stopped Agent (#23004); cleared once it has run.
+	FreshFork bool `json:"fresh_fork,omitempty"`
 	// MainCompactWindow: the window the main conversation or a leader conversation last ran with
 	// (modelExecution.MainCompactWindow), kept like IsMain (the hub's copy keeps neither, so until the node restarts) for
 	// a start that carries no execution: a manual compaction with no process running (assistant_compact.go).

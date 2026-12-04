@@ -48,8 +48,15 @@ func (n *Node) observedRunning(id string) {
 func (n *Node) recordRunning(id string) {
 	now := time.Now()
 	n.uncertainResumes.seen(id)
+	n.mu.Lock()
+	delete(n.freshForks, id) // a branch seen running has run, whichever way it started (a Resume as well as a message)
+	n.mu.Unlock()
 	n.state.update(id, func(v *sessionState) bool {
 		changed := false
+		if v.FreshFork {
+			v.FreshFork = false
+			changed = true
+		}
 		if v.StopCause != proto.StopUnknown {
 			v.StopCause = proto.StopUnknown
 			v.StopCauseAt = max(now.UnixNano(), v.StopCauseAt+1)

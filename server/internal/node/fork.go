@@ -376,6 +376,14 @@ func (n *Node) forkMade(newID, dst string) {
 	}
 	n.freshForks[newID] = true // its first message starts it (stopped.go)
 	n.mu.Unlock()
+	// and so after a node restart too: the mark goes with the branch's state (#23004). An assistant conversation's
+	// branch is its manager's to resume and is never taken for a stopped Agent: no mark to keep there.
+	if !n.isAssistantSession(newID) {
+		n.state.update(newID, func(v *sessionState) bool {
+			v.FreshFork = true
+			return true
+		})
+	}
 	offlineCache.Lock()
 	offlineCache.at = time.Time{} // listed at once, not with the next scan
 	offlineCache.Unlock()
