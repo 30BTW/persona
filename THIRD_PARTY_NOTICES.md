@@ -7,12 +7,6 @@
 namespace and mount setup rules for non-root bubblewrap. Its license is in
 `deploy/docker/MOBY-LICENSE`.
 
-## go-colorful
-
-`third_party/go-colorful` is `github.com/lucasb-eyer/go-colorful` v1.4.0 (MIT) without its `hexcolor.go`, compiled into
-the server's programs through a `replace` in `server/go.mod` (why, and when it can go: `third_party/go-colorful/README.md`).
-Its license is in `third_party/go-colorful/LICENSE`.
-
 ## Password login WebAssembly client
 
 `web/public/pake/client.wasm` uses `github.com/bytemare/opaque` v0.18.0 (MIT),

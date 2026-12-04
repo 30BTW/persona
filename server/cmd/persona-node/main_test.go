@@ -30,8 +30,6 @@ func TestPersonaNodeDoesNotLinkTheHubOrTheManager(t *testing.T) {
 		"internal/extmgr", "internal/db", "internal/relay", "internal/modules/voice", "internal/modules/mail", "internal/lark",
 		"internal/modules/lark", "internal/botport", "internal/apns", "internal/bus", "internal/workspaceboard",
 		"internal/usagesource", "internal/admin"}
-	// No database driver either, wherever it comes from.
-	drivers := []string{"github.com/jackc/pgx", "github.com/lib/pq", "database/sql/driver"}
 	for _, target := range []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64", "windows/amd64"} {
 		goos, goarch, _ := strings.Cut(target, "/")
 		cmd := exec.Command(goBin, "list", "-deps", "-f", "{{.ImportPath}}", ".")
@@ -41,10 +39,8 @@ func TestPersonaNodeDoesNotLinkTheHubOrTheManager(t *testing.T) {
 			t.Fatalf("go list -deps (%s): %v", target, err)
 		}
 		for _, dep := range strings.Fields(string(out)) {
-			for _, d := range drivers {
-				if dep == d || strings.HasPrefix(dep, d+"/") {
-					t.Errorf("persona-node (%s) links the database driver %s", target, dep)
-				}
+			if linksDatabase(dep) { // no database driver either, wherever it comes from
+				t.Errorf("persona-node (%s) links the database package %s", target, dep)
 			}
 			rel, ok := strings.CutPrefix(dep, modulePath)
 			if !ok {
@@ -63,6 +59,39 @@ func TestPersonaNodeDoesNotLinkTheHubOrTheManager(t *testing.T) {
 						"protocol; move what it needs into internal/node, internal/nodecmd or a contract package", target, dep)
 				}
 			}
+		}
+	}
+}
+
+// linksDatabase says whether dep, a package the device program links, means database code in it: database/sql, which
+// every database/sql driver registers itself with (sql.Register), or a Postgres driver by name, as pgx can be linked
+// without database/sql. database/sql/driver on its own is not: it holds only interfaces, which libraries implement for
+// their own types (go-colorful's HexColor, linked with the node's terminal emulator, #22803).
+func linksDatabase(dep string) bool {
+	if dep == "database/sql" {
+		return true
+	}
+	for _, d := range []string{"github.com/jackc/pgx", "github.com/lib/pq"} {
+		if dep == d || strings.HasPrefix(dep, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// The database check still catches a real driver, wherever it comes from; only the interface package passes (#22803).
+func TestTheDatabaseCheckCatchesRealDrivers(t *testing.T) {
+	for dep, want := range map[string]bool{
+		"database/sql":                       true, // any database/sql driver, and anything that opens a database
+		"github.com/jackc/pgx/v5":            true,
+		"github.com/jackc/pgx/v5/stdlib":     true,
+		"github.com/jackc/pgx/v5/pgconn":     true,
+		"github.com/lib/pq":                  true,
+		"database/sql/driver":                false,
+		"github.com/lucasb-eyer/go-colorful": false,
+	} {
+		if got := linksDatabase(dep); got != want {
+			t.Errorf("linksDatabase(%q) = %v, want %v", dep, got, want)
 		}
 	}
 }

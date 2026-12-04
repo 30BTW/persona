@@ -42,7 +42,6 @@ RUN if grep -E '"resolved": "' package-lock.json | grep -v '"file:vendor/' | gre
 COPY web/ ./
 COPY server/go.mod server/go.sum /src/server/
 COPY sdk/go/ /src/sdk/go/
-COPY third_party/go-colorful/ /src/third_party/go-colorful/
 COPY server/internal/passwordpake/ /src/server/internal/passwordpake/
 COPY server/cmd/password-wasm/ /src/server/cmd/password-wasm/
 # The shared cases the web app's tests import (src/lib/*.test.ts read ../../../spec/fixtures/<case>/*.json): tsc -b in
@@ -75,8 +74,6 @@ ARG UPDATE_URL=
 WORKDIR /src/server
 # The extension SDK's wire types (sdk/go): server/go.mod replaces the module with ../sdk/go.
 COPY sdk/go/ /src/sdk/go/
-# go-colorful without its database/sql/driver file: server/go.mod replaces it with ../third_party/go-colorful.
-COPY third_party/go-colorful/ /src/third_party/go-colorful/
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
