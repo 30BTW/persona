@@ -173,5 +173,6 @@
   "mcp_tools_agents_detail": "{tools}. Only a package from the official marketplace gives tools to Agents",
   "schedules_title": "Runs on a schedule",
   "schedules_more_title": "Runs on a new schedule",
-  "schedule_item": "{title} ({rule})"
+  "schedule_item": "{title} ({rule})",
+  "notification_categories_title": "Sends these kinds of alerts"
 }

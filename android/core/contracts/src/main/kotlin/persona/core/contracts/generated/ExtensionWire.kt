@@ -533,6 +533,7 @@ data class ExtensionContributes(
     val tunnels: List<ExtensionTunnelItem>? = null,
     @SerialName("routine_facts") val routineFacts: List<ExtensionRoutineFactsItem>? = null,
     val schedules: List<ExtensionScheduleItem>? = null,
+    @SerialName("notification_categories") val notificationCategories: List<ExtensionNotificationCategoryItem>? = null,
     @SerialName("inbox_scopes") val inboxScopes: List<ExtensionInboxScopeItem>? = null,
     @SerialName("error_reports") val errorReports: List<ExtensionErrorReportsItem>? = null,
     @SerialName("auth_relay") val authRelay: List<ExtensionAuthRelayItem>? = null,
@@ -581,6 +582,7 @@ private data class ExtensionContributesKnown(
     val tunnels: List<ExtensionTunnelItem>? = null,
     @SerialName("routine_facts") val routineFacts: List<ExtensionRoutineFactsItem>? = null,
     val schedules: List<ExtensionScheduleItem>? = null,
+    @SerialName("notification_categories") val notificationCategories: List<ExtensionNotificationCategoryItem>? = null,
     @SerialName("inbox_scopes") val inboxScopes: List<ExtensionInboxScopeItem>? = null,
     @SerialName("error_reports") val errorReports: List<ExtensionErrorReportsItem>? = null,
     @SerialName("auth_relay") val authRelay: List<ExtensionAuthRelayItem>? = null,
@@ -597,7 +599,7 @@ private data class ExtensionContributesKnown(
 
 object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
     private val known = ExtensionContributesKnown.serializer()
-    private val keys = setOf<String>("connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging")
+    private val keys = setOf<String>("connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging")
     override val descriptor: SerialDescriptor = known.descriptor
 
     override fun deserialize(decoder: Decoder): ExtensionContributes {
@@ -636,6 +638,7 @@ object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
             tunnels = fields.tunnels,
             routineFacts = fields.routineFacts,
             schedules = fields.schedules,
+            notificationCategories = fields.notificationCategories,
             inboxScopes = fields.inboxScopes,
             errorReports = fields.errorReports,
             authRelay = fields.authRelay,
@@ -685,6 +688,7 @@ object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
             tunnels = value.tunnels,
             routineFacts = value.routineFacts,
             schedules = value.schedules,
+            notificationCategories = value.notificationCategories,
             inboxScopes = value.inboxScopes,
             errorReports = value.errorReports,
             authRelay = value.authRelay,
@@ -1408,6 +1412,77 @@ data class ExtensionScheduleItem(
      * Defaults to false.
      */
     val durable: Boolean? = null,
+)
+
+/**
+ * Identifies one notification category within its extension. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionNotificationCategoryID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * The category's default alert priority, with the same meaning as POST /api/v1/notify push_level: P0 must interrupt,
+ * P1 is the default (worth knowing), P2 is background news. The manifest default is P1; an alert without an explicit
+ * push level takes its category's priority. Closed: a newer value is decoded as unknown and the alert keeps its own
+ * level. A value this app does not know decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionNotificationPrioritySerializer::class)
+sealed interface ExtensionNotificationPriority {
+    val raw: String
+
+    data object P0 : ExtensionNotificationPriority { override val raw: String = "P0" }
+    data object P1 : ExtensionNotificationPriority { override val raw: String = "P1" }
+    data object P2 : ExtensionNotificationPriority { override val raw: String = "P2" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionNotificationPriority
+
+    companion object {
+        val ALL: List<ExtensionNotificationPriority> = listOf(ExtensionNotificationPriority.P0, ExtensionNotificationPriority.P1, ExtensionNotificationPriority.P2)
+
+        fun of(raw: String): ExtensionNotificationPriority = when (raw) {
+            "P0" -> ExtensionNotificationPriority.P0
+            "P1" -> ExtensionNotificationPriority.P1
+            "P2" -> ExtensionNotificationPriority.P2
+            else -> ExtensionNotificationPriority.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionNotificationPrioritySerializer : KSerializer<ExtensionNotificationPriority> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionNotificationPriority", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionNotificationPriority {
+        val raw = decoder.decodeString()
+        val value = ExtensionNotificationPriority.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionNotificationPriority) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * A kind of alert the extension sends with contributes.notification_categories (#13402): an id, a 1 to 40 character
+ * title and a default priority. The extension needs the notify scope (permissions.hub: [notify]) or hub_api. At most
+ * 16 categories per manifest. Categories are shown at install but not agreed to; each appears as a contribution whose
+ * switch later becomes the owner's mute. Alerts are not categorized yet in this slice.
+ */
+@Serializable
+data class ExtensionNotificationCategoryItem(
+    val id: ExtensionNotificationCategoryID = ExtensionNotificationCategoryID(""),
+    /**
+     * Shown to the owner and translated with l10n/<lang>.json notification_categories.<id>.
+     */
+    val title: String = "",
+    /**
+     * Default push grading urgency P0/P1/P2; omitted reads as P1.
+     */
+    val priority: ExtensionNotificationPriority? = null,
 )
 
 /**

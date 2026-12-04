@@ -277,3 +277,38 @@ func TestTranslationSchedules(t *testing.T) {
 		t.Fatal("the only language file failed its check: no translations loaded")
 	}
 }
+
+// l10n/<lang>.json may translate notification_categories.<id> titles (#13402); the bound is 40 runes, the manifest
+// title's maximum.
+func TestTranslationNotificationCategories(t *testing.T) {
+	tr, err := ParseTranslation([]byte(`{"notification_categories": {"reminders": "提醒", "digest": "Digest"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := Translations{i18n.ZhHans: tr}
+	if got := ts.NotificationCategoryTitle(i18n.ZhHans, "reminders", "Reminders"); got != "提醒" {
+		t.Fatalf("NotificationCategoryTitle = %q", got)
+	}
+	if got := ts.NotificationCategoryTitle(i18n.ZhHans, "missing", "Own title"); got != "Own title" {
+		t.Fatalf("a category without a translation keeps its manifest title: %q", got)
+	}
+
+	// The 40-rune bound counts runes (a 40-Chinese-character title is at the boundary).
+	if _, err := ParseTranslation([]byte(`{"notification_categories": {"reminders": "` + strings.Repeat("水", 40) + `"}}`)); err != nil {
+		t.Fatalf("40 runes is the bound: %v", err)
+	}
+	_, err = ParseTranslation([]byte(`{"notification_categories": {"reminders": "` + strings.Repeat("水", 41) + `"}}`))
+	if err == nil || !strings.Contains(err.Error(), "notification_categories.reminders: at most 40 characters") {
+		t.Fatalf("41 runes must be refused with the notification_categories bound, got %v", err)
+	}
+
+	dir := t.TempDir()
+	writeL10n(t, dir, "ja.json", `{"notification_categories": {"reminders": "`+strings.Repeat("あ", 41)+`"}}`)
+	loaded, warnings := ReadTranslations(dir)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "notification_categories.reminders: at most 40 characters") {
+		t.Fatalf("the over-long category translation is skipped with a warning: %v", warnings)
+	}
+	if loaded != nil {
+		t.Fatal("the only language file failed its check: no translations loaded")
+	}
+}

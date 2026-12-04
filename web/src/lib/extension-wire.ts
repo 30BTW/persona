@@ -427,6 +427,7 @@ export interface Contributes {
   tunnels?: TunnelItem[];
   routine_facts?: RoutineFactsItem[];
   schedules?: ScheduleItem[];
+  notification_categories?: NotificationCategoryItem[];
   inbox_scopes?: InboxScopeItem[];
   error_reports?: ErrorReportsItem[];
   auth_relay?: AuthRelayItem[];
@@ -957,6 +958,53 @@ export interface ScheduleItem {
    * Defaults to false.
    */
   durable?: boolean;
+}
+
+/**
+ * Identifies one notification category within its extension.
+ */
+export type NotificationCategoryID = string & { readonly __brand: "NotificationCategoryID" };
+/** A NotificationCategoryID from its raw string. */
+export function notificationCategoryID(raw: string): NotificationCategoryID {
+  return raw as NotificationCategoryID;
+}
+
+/**
+ * The category's default alert priority, with the same meaning as POST /api/v1/notify push_level: P0 must interrupt,
+ * P1 is the default (worth knowing), P2 is background news. The manifest default is P1; an alert without an explicit
+ * push level takes its category's priority. Closed: a newer value is decoded as unknown and the alert keeps its own
+ * level.
+ */
+export type NotificationPriority = "P0" | "P1" | "P2";
+export const NOTIFICATION_PRIORITIES: readonly NotificationPriority[] = ["P0", "P1", "P2"];
+
+/** A NotificationPriority this app does not know, kept as it came. */
+export interface UnknownNotificationPriority {
+  unknown: string;
+}
+
+/** A raw NotificationPriority: one this app knows, or UnknownNotificationPriority with the raw value. */
+export function parseNotificationPriority(raw: string): NotificationPriority | UnknownNotificationPriority {
+  const known = NOTIFICATION_PRIORITIES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownNotificationPriority = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * A kind of alert the extension sends with contributes.notification_categories (#13402): an id, a 1 to 40 character
+ * title and a default priority. The extension needs the notify scope (permissions.hub: [notify]) or hub_api. At most
+ * 16 categories per manifest. Categories are shown at install but not agreed to; each appears as a contribution whose
+ * switch later becomes the owner's mute. Alerts are not categorized yet in this slice.
+ */
+export interface NotificationCategoryItem {
+  id: NotificationCategoryID;
+  /** Shown to the owner and translated with l10n/<lang>.json notification_categories.<id>. */
+  title: string;
+  /** Default push grading urgency P0/P1/P2; omitted reads as P1. */
+  priority?: NotificationPriority;
 }
 
 /**

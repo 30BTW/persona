@@ -173,5 +173,6 @@
   "mcp_tools_agents_detail": "{tools}。只有官方市场的扩展包会把工具交给 Agent",
   "schedules_title": "按计划自动运行",
   "schedules_more_title": "新增按计划自动运行",
-  "schedule_item": "{title}（{rule}）"
+  "schedule_item": "{title}（{rule}）",
+  "notification_categories_title": "会发送这几类提醒"
 }

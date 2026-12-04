@@ -336,48 +336,49 @@ type StoragePermission struct {
 // Contributes: contributions by extension point. A point this hub does not know installs with a warning, not taking
 // effect.
 type Contributes struct {
-	Connectors          []ConnectorItem          `json:"connectors,omitempty"`
-	Voice               []NamedItem              `json:"voice,omitempty"`
-	Transcription       []NamedItem              `json:"transcription,omitempty"`
-	Speech              []NamedItem              `json:"speech,omitempty"`
-	Computer            []NamedItem              `json:"computer,omitempty"`
-	Browser             []NamedItem              `json:"browser,omitempty"`
-	Iphone              []NamedItem              `json:"iphone,omitempty"`
-	Quota               []QuotaItem              `json:"quota,omitempty"`
-	Usage               []UsageItem              `json:"usage,omitempty"`
-	Providers           []ProviderItem           `json:"providers,omitempty"`
-	ModelChannels       []ModelChannelItem       `json:"model_channels,omitempty"`
-	API                 []APIItem                `json:"api,omitempty"`
-	Assistant           []AssistantItem          `json:"assistant,omitempty"`
-	McpServers          []MCPServerItem          `json:"mcp_servers,omitempty"`
-	McpTools            []MCPToolItem            `json:"mcp_tools,omitempty"`
-	UI                  []UIItem                 `json:"ui,omitempty"`
-	TrackKinds          []TrackKindItem          `json:"track_kinds,omitempty"`
-	AgentSources        []AgentSourceItem        `json:"agent_sources,omitempty"`
-	Channel             []ChannelItem            `json:"channel,omitempty"`
-	Events              []EventsItem             `json:"events,omitempty"`
-	Shortcuts           []ShortcutItem           `json:"shortcuts,omitempty"`
-	Skills              []SkillItem              `json:"skills,omitempty"`
-	Prompts             []PromptItem             `json:"prompts,omitempty"`
-	Themes              []ThemeItem              `json:"themes,omitempty"`
-	Looks               []LookItem               `json:"looks,omitempty"`
-	TriageTemplates     []TriageTemplateItem     `json:"triage_templates,omitempty"`
-	AgentFilters        []AgentFilterItem        `json:"agent_filters,omitempty"`
-	Tunnels             []TunnelItem             `json:"tunnels,omitempty"`
-	RoutineFacts        []RoutineFactsItem       `json:"routine_facts,omitempty"`
-	Schedules           []ScheduleItem           `json:"schedules,omitempty"`
-	InboxScopes         []InboxScopeItem         `json:"inbox_scopes,omitempty"`
-	ErrorReports        []ErrorReportsItem       `json:"error_reports,omitempty"`
-	AuthRelay           []AuthRelayItem          `json:"auth_relay,omitempty"`
-	SecretProviders     []SecretProviderItem     `json:"secret_providers,omitempty"`
-	RepositoryProviders []RepositoryProviderItem `json:"repository_providers,omitempty"`
-	TextLookup          []TextLookupItem         `json:"text_lookup,omitempty"`
-	MemorySources       []MemorySourceItem       `json:"memory_sources,omitempty"`
-	DiskOffload         []DiskOffloadItem        `json:"disk_offload,omitempty"`
-	WebShells           []WebShellItem           `json:"web_shells,omitempty"`
-	CloudHosts          []CloudHostItem          `json:"cloud_hosts,omitempty"`
-	CodeIntelligence    []CodeIntelligenceItem   `json:"code_intelligence,omitempty"`
-	Messaging           []MessagingItem          `json:"messaging,omitempty"`
+	Connectors             []ConnectorItem            `json:"connectors,omitempty"`
+	Voice                  []NamedItem                `json:"voice,omitempty"`
+	Transcription          []NamedItem                `json:"transcription,omitempty"`
+	Speech                 []NamedItem                `json:"speech,omitempty"`
+	Computer               []NamedItem                `json:"computer,omitempty"`
+	Browser                []NamedItem                `json:"browser,omitempty"`
+	Iphone                 []NamedItem                `json:"iphone,omitempty"`
+	Quota                  []QuotaItem                `json:"quota,omitempty"`
+	Usage                  []UsageItem                `json:"usage,omitempty"`
+	Providers              []ProviderItem             `json:"providers,omitempty"`
+	ModelChannels          []ModelChannelItem         `json:"model_channels,omitempty"`
+	API                    []APIItem                  `json:"api,omitempty"`
+	Assistant              []AssistantItem            `json:"assistant,omitempty"`
+	McpServers             []MCPServerItem            `json:"mcp_servers,omitempty"`
+	McpTools               []MCPToolItem              `json:"mcp_tools,omitempty"`
+	UI                     []UIItem                   `json:"ui,omitempty"`
+	TrackKinds             []TrackKindItem            `json:"track_kinds,omitempty"`
+	AgentSources           []AgentSourceItem          `json:"agent_sources,omitempty"`
+	Channel                []ChannelItem              `json:"channel,omitempty"`
+	Events                 []EventsItem               `json:"events,omitempty"`
+	Shortcuts              []ShortcutItem             `json:"shortcuts,omitempty"`
+	Skills                 []SkillItem                `json:"skills,omitempty"`
+	Prompts                []PromptItem               `json:"prompts,omitempty"`
+	Themes                 []ThemeItem                `json:"themes,omitempty"`
+	Looks                  []LookItem                 `json:"looks,omitempty"`
+	TriageTemplates        []TriageTemplateItem       `json:"triage_templates,omitempty"`
+	AgentFilters           []AgentFilterItem          `json:"agent_filters,omitempty"`
+	Tunnels                []TunnelItem               `json:"tunnels,omitempty"`
+	RoutineFacts           []RoutineFactsItem         `json:"routine_facts,omitempty"`
+	Schedules              []ScheduleItem             `json:"schedules,omitempty"`
+	NotificationCategories []NotificationCategoryItem `json:"notification_categories,omitempty"`
+	InboxScopes            []InboxScopeItem           `json:"inbox_scopes,omitempty"`
+	ErrorReports           []ErrorReportsItem         `json:"error_reports,omitempty"`
+	AuthRelay              []AuthRelayItem            `json:"auth_relay,omitempty"`
+	SecretProviders        []SecretProviderItem       `json:"secret_providers,omitempty"`
+	RepositoryProviders    []RepositoryProviderItem   `json:"repository_providers,omitempty"`
+	TextLookup             []TextLookupItem           `json:"text_lookup,omitempty"`
+	MemorySources          []MemorySourceItem         `json:"memory_sources,omitempty"`
+	DiskOffload            []DiskOffloadItem          `json:"disk_offload,omitempty"`
+	WebShells              []WebShellItem             `json:"web_shells,omitempty"`
+	CloudHosts             []CloudHostItem            `json:"cloud_hosts,omitempty"`
+	CodeIntelligence       []CodeIntelligenceItem     `json:"code_intelligence,omitempty"`
+	Messaging              []MessagingItem            `json:"messaging,omitempty"`
 	// Extra keys stay at this object's level on the wire; they cannot replace declared fields.
 	AdditionalProperties map[string]json.RawMessage `json:"-"`
 }
@@ -388,7 +389,7 @@ func (v *Contributes) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	declared := map[string]json.RawMessage{}
-	for _, key := range []string{"connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"} {
+	for _, key := range []string{"connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"} {
 		if value, ok := extra[key]; ok {
 			declared[key] = value
 			delete(extra, key)
@@ -420,7 +421,7 @@ func (v Contributes) MarshalJSON() ([]byte, error) {
 	}
 	for key, value := range v.AdditionalProperties {
 		switch key {
-		case "connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging":
+		case "connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging":
 			continue
 		}
 		fields[key] = value
@@ -923,6 +924,50 @@ type ScheduleItem struct {
 	// When true, an occurrence that ended interrupted or unavailable is retried (same run id, at most 3 attempts).
 	// Defaults to false.
 	Durable bool `json:"durable,omitempty"`
+}
+
+// NotificationCategoryID: identifies one notification category within its extension.
+type NotificationCategoryID string
+
+// String returns the ID as it is on the wire.
+func (v NotificationCategoryID) String() string { return string(v) }
+
+// NotificationPriority: the category's default alert priority, with the same meaning as POST /api/v1/notify
+// push_level: P0 must interrupt, P1 is the default (worth knowing), P2 is background news. The manifest default is
+// P1; an alert without an explicit push level takes its category's priority. Closed: a newer value is decoded as
+// unknown and the alert keeps its own level.
+// A value this side does not know keeps its raw string and is not Valid.
+type NotificationPriority string
+
+const (
+	NotificationPriorityP0 NotificationPriority = "P0"
+	NotificationPriorityP1 NotificationPriority = "P1"
+	NotificationPriorityP2 NotificationPriority = "P2"
+)
+
+// NotificationPriorities are the values of NotificationPriority, in order.
+var NotificationPriorities = []NotificationPriority{NotificationPriorityP0, NotificationPriorityP1, NotificationPriorityP2}
+
+// Valid reports whether v is one of NotificationPriorities.
+func (v NotificationPriority) Valid() bool {
+	switch v {
+	case NotificationPriorityP0, NotificationPriorityP1, NotificationPriorityP2:
+		return true
+	}
+	return false
+}
+
+// NotificationCategoryItem: A kind of alert the extension sends with contributes.notification_categories (#13402): an
+// id, a 1 to 40 character title and a default priority. The extension needs the notify scope (permissions.hub:
+// [notify]) or hub_api. At most 16 categories per manifest. Categories are shown at install but not agreed to; each
+// appears as a contribution whose switch later becomes the owner's mute. Alerts are not categorized yet in this
+// slice.
+type NotificationCategoryItem struct {
+	ID NotificationCategoryID `json:"id"`
+	// Shown to the owner and translated with l10n/<lang>.json notification_categories.<id>.
+	Title string `json:"title"`
+	// Default push grading urgency P0/P1/P2; omitted reads as P1.
+	Priority NotificationPriority `json:"priority,omitempty"`
 }
 
 // InboxScopeContributionID: identifies one Inbox scope provider within its extension.
@@ -10784,6 +10829,7 @@ var newDef = map[string]func() any{
 	"RepositoryLinkLabel":            func() any { return new(RepositoryLinkLabel) },
 	"RoutineFactsItem":               func() any { return new(RoutineFactsItem) },
 	"ScheduleItem":                   func() any { return new(ScheduleItem) },
+	"NotificationCategoryItem":       func() any { return new(NotificationCategoryItem) },
 	"InboxScopeItem":                 func() any { return new(InboxScopeItem) },
 	"ErrorReportsItem":               func() any { return new(ErrorReportsItem) },
 	"TunnelItem":                     func() any { return new(TunnelItem) },

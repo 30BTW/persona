@@ -173,5 +173,6 @@
   "mcp_tools_agents_detail": "{tools}。Agent にツールを渡すのは公式マーケットのパッケージだけです",
   "schedules_title": "スケジュールに沿って自動実行",
   "schedules_more_title": "新しいスケジュールで自動実行",
-  "schedule_item": "{title}（{rule}）"
+  "schedule_item": "{title}（{rule}）",
+  "notification_categories_title": "次の種類の通知を送信"
 }

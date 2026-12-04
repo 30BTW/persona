@@ -994,6 +994,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
     public var tunnels: [ExtensionTunnelItem]?
     public var routineFacts: [ExtensionRoutineFactsItem]?
     public var schedules: [ExtensionScheduleItem]?
+    public var notificationCategories: [ExtensionNotificationCategoryItem]?
     public var inboxScopes: [ExtensionInboxScopeItem]?
     public var errorReports: [ExtensionErrorReportsItem]?
     public var authRelay: [ExtensionAuthRelayItem]?
@@ -1009,7 +1010,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
     /// Extra keys stay at this object's level on the wire; declared fields always win.
     public var additionalProperties: [String: JSONValue]
 
-    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, mcpTools: [ExtensionMCPToolItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, schedules: [ExtensionScheduleItem]? = nil, inboxScopes: [ExtensionInboxScopeItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, codeIntelligence: [ExtensionCodeIntelligenceItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
+    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, mcpTools: [ExtensionMCPToolItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, schedules: [ExtensionScheduleItem]? = nil, notificationCategories: [ExtensionNotificationCategoryItem]? = nil, inboxScopes: [ExtensionInboxScopeItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, codeIntelligence: [ExtensionCodeIntelligenceItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
         self.connectors = connectors
         self.voice = voice
         self.transcription = transcription
@@ -1040,6 +1041,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.tunnels = tunnels
         self.routineFacts = routineFacts
         self.schedules = schedules
+        self.notificationCategories = notificationCategories
         self.inboxScopes = inboxScopes
         self.errorReports = errorReports
         self.authRelay = authRelay
@@ -1086,6 +1088,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         case tunnels
         case routineFacts = "routine_facts"
         case schedules
+        case notificationCategories = "notification_categories"
         case inboxScopes = "inbox_scopes"
         case errorReports = "error_reports"
         case authRelay = "auth_relay"
@@ -1132,6 +1135,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.tunnels = ExtensionWireJSON.decode([ExtensionTunnelItem].self, from: raw["tunnels"])
         self.routineFacts = ExtensionWireJSON.decode([ExtensionRoutineFactsItem].self, from: raw["routine_facts"])
         self.schedules = ExtensionWireJSON.decode([ExtensionScheduleItem].self, from: raw["schedules"])
+        self.notificationCategories = ExtensionWireJSON.decode([ExtensionNotificationCategoryItem].self, from: raw["notification_categories"])
         self.inboxScopes = ExtensionWireJSON.decode([ExtensionInboxScopeItem].self, from: raw["inbox_scopes"])
         self.errorReports = ExtensionWireJSON.decode([ExtensionErrorReportsItem].self, from: raw["error_reports"])
         self.authRelay = ExtensionWireJSON.decode([ExtensionAuthRelayItem].self, from: raw["auth_relay"])
@@ -1144,12 +1148,12 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.cloudHosts = ExtensionWireJSON.decode([ExtensionCloudHostItem].self, from: raw["cloud_hosts"])
         self.codeIntelligence = ExtensionWireJSON.decode([ExtensionCodeIntelligenceItem].self, from: raw["code_intelligence"])
         self.messaging = ExtensionWireJSON.decode([ExtensionMessagingItem].self, from: raw["messaging"])
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
         additionalProperties = raw.filter { !known.contains($0.key) }
     }
 
     public func encode(to encoder: Encoder) throws {
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
         var fields = additionalProperties.filter { !known.contains($0.key) }
         if let value = connectors { fields["connectors"] = try ExtensionWireJSON.encode(value) }
         if let value = voice { fields["voice"] = try ExtensionWireJSON.encode(value) }
@@ -1181,6 +1185,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         if let value = tunnels { fields["tunnels"] = try ExtensionWireJSON.encode(value) }
         if let value = routineFacts { fields["routine_facts"] = try ExtensionWireJSON.encode(value) }
         if let value = schedules { fields["schedules"] = try ExtensionWireJSON.encode(value) }
+        if let value = notificationCategories { fields["notification_categories"] = try ExtensionWireJSON.encode(value) }
         if let value = inboxScopes { fields["inbox_scopes"] = try ExtensionWireJSON.encode(value) }
         if let value = errorReports { fields["error_reports"] = try ExtensionWireJSON.encode(value) }
         if let value = authRelay { fields["auth_relay"] = try ExtensionWireJSON.encode(value) }
@@ -2358,6 +2363,105 @@ public nonisolated struct ExtensionScheduleItem: Codable, Hashable, Sendable {
         self.everyMinutes = try? c.decodeIfPresent(Int.self, forKey: .everyMinutes)
         self.cron = try? c.decodeIfPresent(String.self, forKey: .cron)
         self.durable = try? c.decodeIfPresent(Bool.self, forKey: .durable)
+    }
+}
+
+/// Identifies one notification category within its extension.
+/// It encodes as the bare string.
+public nonisolated struct ExtensionNotificationCategoryID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// The category's default alert priority, with the same meaning as POST /api/v1/notify push_level: P0 must interrupt,
+/// P1 is the default (worth knowing), P2 is background news. The manifest default is P1; an alert without an explicit
+/// push level takes its category's priority. Closed: a newer value is decoded as unknown and the alert keeps its own
+/// level.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum ExtensionNotificationPriority: Codable, Hashable, Sendable {
+    case P0
+    case P1
+    case P2
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [ExtensionNotificationPriority] = [.P0, .P1, .P2]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "P0": self = .P0
+        case "P1": self = .P1
+        case "P2": self = .P2
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .P0: "P0"
+        case .P1: "P1"
+        case .P2: "P2"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A kind of alert the extension sends with contributes.notification_categories (#13402): an id, a 1 to 40 character
+/// title and a default priority. The extension needs the notify scope (permissions.hub: [notify]) or hub_api. At most
+/// 16 categories per manifest. Categories are shown at install but not agreed to; each appears as a contribution
+/// whose switch later becomes the owner's mute. Alerts are not categorized yet in this slice.
+public nonisolated struct ExtensionNotificationCategoryItem: Codable, Hashable, Sendable {
+    public var id: ExtensionNotificationCategoryID
+    /// Shown to the owner and translated with l10n/<lang>.json notification_categories.<id>.
+    public var title: String
+    /// Default push grading urgency P0/P1/P2; omitted reads as P1.
+    public var priority: ExtensionNotificationPriority?
+
+    public init(id: ExtensionNotificationCategoryID = ExtensionNotificationCategoryID(""), title: String = "", priority: ExtensionNotificationPriority? = nil) {
+        self.id = id
+        self.title = title
+        self.priority = priority
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case priority
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(ExtensionNotificationCategoryID.self, forKey: .id)) ?? ExtensionNotificationCategoryID("")
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self.priority = try? c.decodeIfPresent(ExtensionNotificationPriority.self, forKey: .priority)
     }
 }
 

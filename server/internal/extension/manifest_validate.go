@@ -106,6 +106,10 @@ func (m *Manifest) Validate() error {
 		if name == "schedules" && len(items) > ScheduleItemsMost {
 			bad("contributes.%s: at most %d jobs", name, ScheduleItemsMost)
 		}
+		// The notification_categories array is capped at NotificationCategoriesMost by the schema for the same reason.
+		if name == "notification_categories" && len(items) > NotificationCategoriesMost {
+			bad("contributes.%s: at most %d categories", name, NotificationCategoriesMost)
+		}
 		seen := map[string]bool{}
 		for _, raw := range items {
 			id, err := p.Item(raw)
@@ -166,6 +170,15 @@ func (m *Manifest) Validate() error {
 		}
 		if name == "routine_facts" && !m.Permissions.RoutineFacts {
 			bad("contributes.routine_facts needs permissions.routine_facts")
+		}
+		// A category only labels alerts the notify scope already allows; a package that declares categories must hold
+		// that scope. The legacy full-hub token counts only when hub_api is combined with no named scopes
+		// (Permissions.FullHub): with named hub scopes the issued token is scoped to those alone, whatever hub_api says.
+		// An explicit hub: ["notify"] is accepted even alongside hub_api. Categories themselves are shown, not agreed
+		// to (perm.go).
+		if name == "notification_categories" && !m.Permissions.FullHub() &&
+			!slices.Contains(m.Permissions.Hub, ScopeNotify) {
+			bad("contributes.notification_categories needs the notify scope (permissions.hub: [notify])")
 		}
 		if name == "error_reports" && !m.Permissions.ErrorReports {
 			bad("contributes.error_reports needs permissions.error_reports (the user agrees that it gets the error and crash reports)")

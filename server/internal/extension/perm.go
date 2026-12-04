@@ -728,6 +728,13 @@ func explainWith(l i18n.Lang, m *Manifest, config json.RawMessage, ts Translatio
 	if jobs := m.Schedules(); len(jobs) > 0 {
 		out = append(out, schedulesLine(l, ts, permissionText(l, "schedules_title"), jobs))
 	}
+	// Notification categories are shown but not agreed to: a category only labels alerts the notify scope (or the
+	// hub_api full token) already allows, so they are deliberately not in the Digest struct, AddedWith or
+	// MorePermissions — adding a category never asks the owner again. Each category still has its own contribution
+	// switch, which later becomes the owner's mute for that kind of alert (#13402).
+	if cats := m.NotificationCategories(); len(cats) > 0 {
+		out = append(out, notificationCategoriesLine(l, ts, permissionText(l, "notification_categories_title"), cats))
+	}
 	if len(m.Secrets) > 0 {
 		names := make([]string, 0, len(m.Secrets))
 		for _, s := range m.Secrets {

@@ -44,6 +44,9 @@ type Translation struct {
 	MCPTools map[string]*mcpToolText `json:"mcp_tools,omitempty"`
 	// Schedules: the titles of its schedules jobs, by contribution id (schedules.<id>).
 	Schedules map[string]string `json:"schedules,omitempty"`
+	// NotificationCategories: the titles of its notification categories, by contribution id
+	// (notification_categories.<id>, #13402).
+	NotificationCategories map[string]string `json:"notification_categories,omitempty"`
 }
 
 // FieldText is a configuration property's text: its title, description and confirmation (x-confirm), its choices'
@@ -102,6 +105,11 @@ func ParseTranslation(raw []byte) (*Translation, error) {
 	for _, id := range sortedKeys(t.Schedules) {
 		if n := utf8.RuneCountInString(strings.TrimSpace(t.Schedules[id])); n > 80 {
 			return nil, fmt.Errorf("schedules.%s: at most 80 characters", id)
+		}
+	}
+	for _, id := range sortedKeys(t.NotificationCategories) {
+		if n := utf8.RuneCountInString(strings.TrimSpace(t.NotificationCategories[id])); n > NotificationCategoryTitleMost {
+			return nil, fmt.Errorf("notification_categories.%s: at most %d characters", id, NotificationCategoryTitleMost)
 		}
 	}
 	for _, name := range sortedKeys(t.MCPTools) {
@@ -284,6 +292,16 @@ func (ts Translations) ScheduleTitle(l i18n.Lang, id, own string) string {
 	var texts []string
 	for _, t := range ts.chain(l) {
 		texts = append(texts, t.Schedules[id])
+	}
+	return firstText(own, texts...)
+}
+
+// NotificationCategoryTitle is the title of notification_categories id (own) in l, translated from
+// l10n/<lang>.json notification_categories.<id> (#13402).
+func (ts Translations) NotificationCategoryTitle(l i18n.Lang, id, own string) string {
+	var texts []string
+	for _, t := range ts.chain(l) {
+		texts = append(texts, t.NotificationCategories[id])
 	}
 	return firstText(own, texts...)
 }

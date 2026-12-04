@@ -440,6 +440,7 @@
         "tunnels": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/TunnelItem"}},
         "routine_facts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/RoutineFactsItem"}},
         "schedules": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/ScheduleItem"}},
+        "notification_categories": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/NotificationCategoryItem"}},
         "inbox_scopes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/InboxScopeItem"}},
         "error_reports": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ErrorReportsItem"}},
         "auth_relay": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/AuthRelayItem"}},
@@ -881,6 +882,29 @@
         "every_minutes": {"type": "integer", "minimum": 5, "maximum": 10080, "description": "Run every N minutes, 5 to 10080 (at most once a week)."},
         "cron": {"type": "string", "minLength": 1, "maxLength": 120, "description": "A 5-field cron rule or an alias (@hourly, @daily, @midnight, @weekly, @monthly, @yearly, @annually), in the owner's time zone; runs at least 5 minutes apart. @every, a seconds field and TZ= are refused."},
         "durable": {"type": "boolean", "description": "When true, an occurrence that ended interrupted or unavailable is retried (same run id, at most 3 attempts). Defaults to false."}
+      },
+      "required": ["id", "title"]
+    },
+    "NotificationCategoryID": {
+      "type": "string",
+      "x-id": "NotificationCategoryID",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+      "description": "Identifies one notification category within its extension."
+    },
+    "NotificationPriority": {
+      "description": "The category's default alert priority, with the same meaning as POST /api/v1/notify push_level: P0 must interrupt, P1 is the default (worth knowing), P2 is background news. The manifest default is P1; an alert without an explicit push level takes its category's priority. Closed: a newer value is decoded as unknown and the alert keeps its own level.",
+      "type": "string",
+      "enum": ["P0", "P1", "P2"],
+      "x-enum": "closed"
+    },
+    "NotificationCategoryItem": {
+      "description": "A kind of alert the extension sends with contributes.notification_categories (#13402): an id, a 1 to 40 character title and a default priority. The extension needs the notify scope (permissions.hub: [notify]) or hub_api. At most 16 categories per manifest. Categories are shown at install but not agreed to; each appears as a contribution whose switch later becomes the owner's mute. Alerts are not categorized yet in this slice.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/NotificationCategoryID"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 40, "description": "Shown to the owner and translated with l10n/<lang>.json notification_categories.<id>."},
+        "priority": {"$ref": "#/$defs/NotificationPriority", "description": "Default push grading urgency P0/P1/P2; omitted reads as P1."}
       },
       "required": ["id", "title"]
     },
