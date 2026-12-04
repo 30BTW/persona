@@ -338,7 +338,7 @@ func TestWebBundleScanFindings(t *testing.T) {
 	reg, _, _ := newTestRegistry(t)
 	ext, _ := installWebFixture(t, reg, root)
 	snapshot := ext.WebBundleSnapshot("page")
-	want := []StaticScanFinding{
+	want := []staticScanFinding{
 		{"app.js", StaticDynamicCode}, {"app.js", StaticExternalURL}, {"app.js", StaticScriptFile},
 		{"index.html", StaticCredentialAutocomplete}, {"index.html", StaticDynamicCode}, {"index.html", StaticEventHandler},
 		{"index.html", StaticExternalURL}, {"index.html", StaticForm}, {"index.html", StaticScriptURL},
@@ -346,12 +346,12 @@ func TestWebBundleScanFindings(t *testing.T) {
 		{"min.mjs", StaticObfuscatedScript}, {"min.mjs", StaticScriptFile},
 		{"module.wasm", StaticDynamicCode}, {"style.css", StaticExternalURL},
 	}
-	report := snapshot.StaticScan()
+	report := snapshot.staticScan()
 	if !reflect.DeepEqual(report.Findings, want) {
 		t.Fatalf("scan findings = %+v\nwant          = %+v", report.Findings, want)
 	}
 	report.Findings[0].Path = "changed"
-	if got := snapshot.StaticScan().Findings; !reflect.DeepEqual(got, want) {
+	if got := snapshot.staticScan().Findings; !reflect.DeepEqual(got, want) {
 		t.Fatalf("report can mutate snapshot: %+v", got)
 	}
 }
@@ -389,7 +389,7 @@ func TestWebBundleDigestAndUpgradeDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next := pv.WebBundleSnapshot("page"); next.Digest() != prior.Digest() || !reflect.DeepEqual(pv.WebBundleDiff("page"), WebBundleDiff{}) {
+	if next := pv.WebBundleSnapshot("page"); next.Digest() != prior.Digest() || !reflect.DeepEqual(pv.webBundleChanges("page"), webBundleDiff{}) {
 		t.Fatal("metadata or order of action declarations changed the page")
 	}
 	changed := map[string]string{"index.html": entry, "add.txt": "add", "styles.css": "a {color:tan}"}
@@ -403,20 +403,20 @@ func TestWebBundleDigestAndUpgradeDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := updated.WebBundleSnapshot("page")
-	want := WebBundleDiff{
+	want := webBundleDiff{
 		Added:          []wire.WebBundleFile{{Path: "add.txt", Sha256: fmt.Sprintf("%x", sha256.Sum256([]byte("add"))), Bytes: 3}},
-		Modified:       []WebBundleFileChange{{Before: prior.Files()[2], After: next.Files()[2]}},
+		Modified:       []webBundleFileChange{{Before: prior.Files()[2], After: next.Files()[2]}},
 		Removed:        []wire.WebBundleFile{{Path: "remove.txt", Sha256: fmt.Sprintf("%x", sha256.Sum256([]byte("remove"))), Bytes: 6}},
 		AddedActions:   []string{"publish"},
 		RemovedActions: []string{"save"},
 	}
-	if next.Digest() == prior.Digest() || !reflect.DeepEqual(nextPreview.WebBundleDiff("page"), want) {
-		t.Fatalf("upgrade diff = %+v, want %+v", nextPreview.WebBundleDiff("page"), want)
+	if next.Digest() == prior.Digest() || !reflect.DeepEqual(nextPreview.webBundleChanges("page"), want) {
+		t.Fatalf("upgrade diff = %+v, want %+v", nextPreview.webBundleChanges("page"), want)
 	}
-	if got := DiffWebBundles(nil, next); !slices.Equal(got.Added, next.Files()) || !slices.Equal(got.AddedActions, next.AllowedActions()) {
+	if got := diffWebBundles(nil, next); !slices.Equal(got.Added, next.Files()) || !slices.Equal(got.AddedActions, next.AllowedActions()) {
 		t.Fatalf("added page diff = %+v", got)
 	}
-	if got := DiffWebBundles(next, nil); !slices.Equal(got.Removed, next.Files()) || !slices.Equal(got.RemovedActions, next.AllowedActions()) {
+	if got := diffWebBundles(next, nil); !slices.Equal(got.Removed, next.Files()) || !slices.Equal(got.RemovedActions, next.AllowedActions()) {
 		t.Fatalf("removed page diff = %+v", got)
 	}
 	backend := strings.Repeat("a", 64)
@@ -475,8 +475,8 @@ func TestWebBundleKeepsDeclarativeUIInMixedPackage(t *testing.T) {
 		t.Fatalf("active UI = %+v, want the declarative page", active)
 	}
 	snapshot := ext.WebBundleSnapshot("page")
-	want := StaticScanFinding{Path: "index.html", Kind: StaticPrivilegedBridge}
-	if snapshot == nil || !slices.Contains(snapshot.StaticScan().Findings, want) {
+	want := staticScanFinding{Path: "index.html", Kind: StaticPrivilegedBridge}
+	if snapshot == nil || !slices.Contains(snapshot.staticScan().Findings, want) {
 		t.Fatal("the privileged bundle did not retain its verified bridge finding")
 	}
 }

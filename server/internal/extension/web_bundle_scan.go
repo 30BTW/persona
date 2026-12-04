@@ -18,38 +18,34 @@ import (
 	"golang.org/x/text/encoding/unicode"
 )
 
-// StaticFindingKind identifies a signal emitted by the manager's scanner.
-type StaticFindingKind string
-
+// The signals the manager's scanner emits, as staticScanFinding.Kind.
 const (
-	StaticScriptFile             StaticFindingKind = "script_file"
-	StaticScriptElement          StaticFindingKind = "script_element"
-	StaticEventHandler           StaticFindingKind = "event_handler"
-	StaticScriptURL              StaticFindingKind = "javascript_url"
-	StaticDynamicCode            StaticFindingKind = "dynamic_code"
-	StaticExternalURL            StaticFindingKind = "external_url"
-	StaticForm                   StaticFindingKind = "form"
-	StaticPasswordField          StaticFindingKind = "password_field"
-	StaticCredentialAutocomplete StaticFindingKind = "credential_autocomplete"
-	StaticObfuscatedScript       StaticFindingKind = "obfuscated_script"
-	StaticPrivilegedBridge       StaticFindingKind = "privileged_bridge"
-	StaticCrossBundle            StaticFindingKind = "cross_bundle_reference"
+	StaticScriptFile             = "script_file"
+	StaticScriptElement          = "script_element"
+	StaticEventHandler           = "event_handler"
+	StaticScriptURL              = "javascript_url"
+	StaticDynamicCode            = "dynamic_code"
+	StaticExternalURL            = "external_url"
+	StaticForm                   = "form"
+	StaticPasswordField          = "password_field"
+	StaticCredentialAutocomplete = "credential_autocomplete"
+	StaticObfuscatedScript       = "obfuscated_script"
+	StaticPrivilegedBridge       = "privileged_bridge"
+	StaticCrossBundle            = "cross_bundle_reference"
 )
 
-type StaticScanFinding struct {
-	Path string            `json:"path"`
-	Kind StaticFindingKind `json:"kind"`
+type staticScanFinding struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
 }
 
-// StaticScanReport lists one finding per signal and file in path and kind order.
-type StaticScanReport struct {
-	Findings []StaticScanFinding `json:"findings"`
+// staticScanReport lists one finding per signal and file in path and kind order.
+type staticScanReport struct {
+	Findings []staticScanFinding `json:"findings"`
 }
-
-type webContentKind uint8
 
 const (
-	webOther webContentKind = iota
+	webOther = iota
 	webHTML
 	webJS
 	webWASM
@@ -146,7 +142,7 @@ func scanUndeclaredWebAssets(ctx context.Context, m *Manifest, root string, shel
 	})
 }
 
-func scanUnlistedWebFile(root, name string, byName webContentKind, probe []byte) error {
+func scanUnlistedWebFile(root, name string, byName int, probe []byte) error {
 	file, err := openUnlinkedPackageFile(root, name)
 	if err != nil {
 		return err
@@ -159,7 +155,7 @@ func scanUnlistedWebFile(root, name string, byName webContentKind, probe []byte)
 	if !info.Mode().IsRegular() {
 		return webPackageError("invalid_path", name)
 	}
-	var kind webContentKind
+	var kind int
 	for {
 		n, err := io.ReadFull(file, probe)
 		if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
@@ -190,7 +186,7 @@ func scanUnlistedWebFile(root, name string, byName webContentKind, probe []byte)
 	if len(body) > PackageMost {
 		return webPackageError("invalid_path", name)
 	}
-	scan := webFileScan{name: name, found: map[StaticFindingKind]bool{}}
+	scan := webFileScan{name: name, found: map[string]bool{}}
 	scan.markup(webText(string(body)))
 	if scan.found[StaticScriptElement] || scan.found[StaticEventHandler] || scan.found[StaticScriptURL] {
 		return webPackageError("undeclared_asset", name)
@@ -198,7 +194,7 @@ func scanUnlistedWebFile(root, name string, byName webContentKind, probe []byte)
 	return nil
 }
 
-func webKindByName(name string) webContentKind {
+func webKindByName(name string) int {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".html", ".htm":
 		return webHTML
@@ -230,7 +226,7 @@ var (
 	jsLead    = lazyre.New(`^(?:(?:async\s+)?function\s*[$\w(]|(?:const|let|var)\s+[$\w{\[][^\n;=]*=|(?:import|export)\s*(?:[{'"*]|\s+(?:default|const|let|var|class|function|[\w$]+\s+from)\b)|["']use strict["']\s*;|(?:document|window|globalThis|console)\s*\.|(?:alert|eval|fetch|require)\s*\(|!?\(?function\b|\(\s*\([^)]*\)\s*=>)`)
 )
 
-func sniffWebContent(body string) webContentKind {
+func sniffWebContent(body string) int {
 	if strings.HasPrefix(body, "\x00asm") {
 		return webWASM
 	}
@@ -258,7 +254,7 @@ func sniffWebContent(body string) webContentKind {
 	return webOther
 }
 
-func sniffWebMarkup(head string) webContentKind {
+func sniffWebMarkup(head string) int {
 	tokens := html.NewTokenizer(strings.NewReader(head))
 	for {
 		switch tokens.Next() {
@@ -310,14 +306,14 @@ var (
 
 type webFileScan struct {
 	dir, name string
-	found     map[StaticFindingKind]bool
+	found     map[string]bool
 }
 
-func scanWebFile(dir, name, b string) []StaticScanFinding {
+func scanWebFile(dir, name, b string) []staticScanFinding {
 	byName := webKindByName(name)
 	head := strings.TrimSpace(strings.TrimPrefix(b, "\ufeff"))
 	byContent := sniffWebContent(webText(head[:min(len(head), webProbeBytes)]))
-	scan := webFileScan{dir: dir, name: name, found: map[StaticFindingKind]bool{}}
+	scan := webFileScan{dir: dir, name: name, found: map[string]bool{}}
 	if byName == webJS || byContent == webJS {
 		scan.found[StaticScriptFile] = true
 		scan.script(webText(b))
@@ -331,9 +327,9 @@ func scanWebFile(dir, name, b string) []StaticScanFinding {
 	if byName == webCSS {
 		scan.css(webText(b))
 	}
-	var findings []StaticScanFinding
+	var findings []staticScanFinding
 	for _, kind := range slices.Sorted(maps.Keys(scan.found)) {
-		findings = append(findings, StaticScanFinding{Path: name, Kind: kind})
+		findings = append(findings, staticScanFinding{Path: name, Kind: kind})
 	}
 	return findings
 }

@@ -75,9 +75,9 @@ func (pv *Preview) MarketTrust() (string, string) { return pv.marketSpec, pv.mar
 // WebBundleSnapshot returns the server-verified page from this preview, when present.
 func (pv *Preview) WebBundleSnapshot(pageID string) *WebBundleSnapshot { return pv.webBundles[pageID] }
 
-// WebBundleDiff compares the verified pages available when the upgrade preview was staged.
-func (pv *Preview) WebBundleDiff(pageID string) WebBundleDiff {
-	return DiffWebBundles(pv.previousWebBundles[pageID], pv.webBundles[pageID])
+// webBundleChanges compares the verified pages available when the upgrade preview was staged.
+func (pv *Preview) webBundleChanges(pageID string) webBundleDiff {
+	return diffWebBundles(pv.previousWebBundles[pageID], pv.webBundles[pageID])
 }
 
 // previewIDPattern is what newID makes: a preview's staging directory is named so (staging/<id>).

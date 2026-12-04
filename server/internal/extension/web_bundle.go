@@ -107,7 +107,7 @@ func (s webBundleSnapshots) containsPath(name string) bool {
 type WebBundleSnapshot struct {
 	contract wire.WebBundle
 	data     []string
-	scan     StaticScanReport
+	scan     staticScanReport
 	digest   string
 }
 
@@ -122,8 +122,8 @@ func (s *WebBundleSnapshot) AllowedActions() []string {
 	return slices.Clone(s.contract.AllowedActions)
 }
 
-func (s *WebBundleSnapshot) StaticScan() StaticScanReport {
-	return StaticScanReport{Findings: slices.Clone(s.scan.Findings)}
+func (s *WebBundleSnapshot) staticScan() staticScanReport {
+	return staticScanReport{Findings: slices.Clone(s.scan.Findings)}
 }
 
 // Open is an exact, case-sensitive lookup. Every reader has its own cursor.
@@ -159,22 +159,22 @@ func digestWebBundle(contract wire.WebBundle, backend string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte("persona:web_bundle:v1\n"), data...)))
 }
 
-type WebBundleFileChange struct {
+type webBundleFileChange struct {
 	Before wire.WebBundleFile `json:"before"`
 	After  wire.WebBundleFile `json:"after"`
 }
 
-// WebBundleDiff lists file and action changes in ascending path or name order.
-type WebBundleDiff struct {
+// webBundleDiff lists file and action changes in ascending path or name order.
+type webBundleDiff struct {
 	Added          []wire.WebBundleFile  `json:"added,omitempty"`
-	Modified       []WebBundleFileChange `json:"modified,omitempty"`
+	Modified       []webBundleFileChange `json:"modified,omitempty"`
 	Removed        []wire.WebBundleFile  `json:"removed,omitempty"`
 	AddedActions   []string              `json:"added_actions,omitempty"`
 	RemovedActions []string              `json:"removed_actions,omitempty"`
 }
 
-// DiffWebBundles compares verified snapshots of the same page. Nil represents an absent page.
-func DiffWebBundles(prior, next *WebBundleSnapshot) WebBundleDiff {
+// diffWebBundles compares verified snapshots of the same page. Nil represents an absent page.
+func diffWebBundles(prior, next *WebBundleSnapshot) webBundleDiff {
 	var before, after wire.WebBundle
 	if prior != nil {
 		before = prior.contract
@@ -186,13 +186,13 @@ func DiffWebBundles(prior, next *WebBundleSnapshot) WebBundleDiff {
 	for _, f := range before.Files {
 		old[f.Path] = f
 	}
-	var diff WebBundleDiff
+	var diff webBundleDiff
 	for _, f := range after.Files {
 		prev, exists := old[f.Path]
 		if !exists {
 			diff.Added = append(diff.Added, f)
 		} else if prev != f {
-			diff.Modified = append(diff.Modified, WebBundleFileChange{Before: prev, After: f})
+			diff.Modified = append(diff.Modified, webBundleFileChange{Before: prev, After: f})
 		}
 		delete(old, f.Path)
 	}
