@@ -12,7 +12,12 @@ import (
 
 // agentTabNameStart binds a start's naming input to the session and exact placeholder the node answered with. The
 // requested name is only a fallback for an incomplete answer: the node's expected-name recheck remains the authority.
+// A session in Claude's desktop app has no tab: it gets none to name (nameAgentTabLater skips the empty one), and its
+// manager names the session itself (desktop_start_naming.go, #13728).
 func agentTabNameStart(machine string, c proto.Session, requested, nameFrom string) assistantwire.AgentTabNameStart {
+	if c.SourceKind == proto.SourceClaudeDesktop {
+		return assistantwire.AgentTabNameStart{}
+	}
 	return assistantwire.AgentTabNameStart{
 		MachineID: assistantwire.AgentMachineID(machine), SessionID: assistantwire.AgentSessionID(c.SessionID),
 		TabID:           assistantwire.AgentTabID(cmp.Or(c.SlotID, c.TabID)),
