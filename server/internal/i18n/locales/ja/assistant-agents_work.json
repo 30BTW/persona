@@ -1,5 +1,6 @@
 {
   "answer_delivery_failed": "{session} の質問カード {card} への回答は配信を確認できませんでした：{error}。回答は配信済みとして記録されていません。再送する前に配信を確認し、Agent が回答を受け取ったと判断しないでください。",
+  "question_timed_out": "{minutes}分以内に回答がなかったため、Agentに最善の判断で続け、置いた前提を説明するよう伝えました。",
   "tool_loop_question": "このエージェントはループに陥っているようです。",
   "tool_loop_interrupt": "中断",
   "tool_loop_continue": "実行を続ける",

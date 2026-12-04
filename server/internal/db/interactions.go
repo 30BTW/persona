@@ -184,10 +184,12 @@ const (
 	EndedByExpired   = "expired"   // its time ran out unanswered
 	EndedByWithdrawn = "withdrawn" // the asker went away first (its call ended, its hook disconnected)
 	EndedByCleared   = "cleared"   // a newer card replaced it, or it was cleared with the others (a restart)
-	// EndedByAssistant, EndedByDefault and EndedByTerminal: answered for the user (proto.Resolution.AnsweredBy).
+	// EndedByAssistant, EndedByDefault, EndedByTerminal and EndedByTimeout: answered for the user
+	// (proto.Resolution.AnsweredBy).
 	EndedByAssistant  = proto.AnsweredByAssistant
 	EndedByDefault    = proto.AnsweredByDefault
 	EndedByTerminal   = proto.AnsweredByTerminal
+	EndedByTimeout    = proto.AnsweredByTimeout
 	EndedByRemembered = "remembered" // the manager's kept "Always allow" answered it (proto.Resolution.Remembered)
 )
 

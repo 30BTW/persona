@@ -212,6 +212,7 @@
   "by_default": "按默认：{how}",
   "by_terminal": "在终端处理：{how}",
   "by_other": "由他人代答：{how}",
+  "by_timeout": "无人及时回答：{how}",
   "screen_raw": "原始终端画面",
   "agent_digest_title": "后台 Agent 完成汇总",
   "agent_digest_note": "共 {count} 条结果",

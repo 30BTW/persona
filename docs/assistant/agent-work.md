@@ -495,6 +495,43 @@ A GitHub extension may opt into machine-readable polling with the read tool `git
   - *A new turn* includes a later turn whose start Persona did not hear of: its triage replaces the session's earlier card, so a session has one card at a time.
   - *The session disappears* means it has been missing from its computer's list for 10 minutes while the computer is online and listing, or its computer refused an answer because it no longer has the session (#6709). The wait covers a node, an engine's bridge or the engine itself coming back and listing the session again. An engine away for longer takes its sessions' cards with it, and the turn's work line stays on the session for when it is back. Before #6709 a Paseo Agent's id moved with each fork Paseo made of its Claude session, and every API error left a card under an id nothing listed any more ([paseo.md](../integrations/paseo.md) "Session IDs").
 
+### Unanswered questions: go on with best judgment
+
+An Agent's question nobody answers keeps the Agent blocked: a supervised task's question parks with its supervisor
+(`docs/assistant/unified-entry.md` "Asks go to the supervisor first"), a Claude Code hook card goes back to the terminal
+after its 30 minutes, and the task is eventually stopped as stalled. For an ordinary question (which approach, which
+default, what to call something) the Agent can go on with its own judgment instead (#20507).
+
+- **Switch**: `assistant.question_timeout_minutes` (`persona_settings`, approved on the phone; `question_timeout_minutes`
+  in `GET/PUT /api/v1/assistant`), a whole number from 0 to 1440. **0, off, is the default**: going on without an answer
+  changes what the Agent does and costs its tokens. 30 is a reasonable value.
+- **What it does**: an Agent's question still unanswered that many minutes after it was asked is answered by the manager,
+  each question with `prompts/agents/question_timed_out.md` in the owner's language: nobody answered within N minutes, do
+  not wait, go on with your best judgment and state the assumption you made. The card closes with `answered_by:
+  "timeout"` and a `reason` (history `ended_by` `timeout`), so it is never the user's answer, allow or decision; a closed
+  channel card says nobody answered in time. An `ask_timed_out` work event records it (`GET /api/v1/agents/work/stats`
+  `actions`). The Agent's transcript shows the answer, and its next reply states the assumption.
+- **Only Agents' ordinary questions**: Claude Code's `AskUserQuestion` and Codex's `request_user_input`, whose answer
+  may be any text, waited on by their hook or runtime. Never: tool approvals, plans, terminal dialogs (a Codex TUI's
+  included), forms, passwords and MCP elicitations, the assistant's own `ask_user` and the manager's own cards, other
+  runtimes' questions, private cards, cards with a decision class (the six kinds, `card_layers.go`), questions a
+  supervisor escalated to the owner (`ask_escalate`) or the assistant left to the owner with context, ones the asker
+  said cannot be undone, and a question in a turn the owner started with no open task supervising its session
+  (`owner_turn_question`). A question whose turn cannot be read (a message typed in the terminal, a transcript not
+  read) is not known to be anyone else's: it waits, and is read again five minutes later. An ordinary question the
+  owner gets straight because of `assistant.agent_card_supervision` (`agent_cards_to_owner`,
+  `docs/assistant/unified-entry.md` "Agents' cards to the owner") is not one of their decisions by what it asks, and
+  goes on like the others.
+- **When**: the manager's card check (every 30 seconds) answers a question once `created_at` plus the setting has
+  passed, or one minute before the card's own deadline when that comes first, so a hook card is answered before it goes
+  back to the terminal; the message names the minutes it actually waited. Both times are kept with the card, and a
+  restart restores pending resumable cards with them, so the first check after a restart answers what came due
+  meanwhile. Turning the setting on applies to questions already waiting too.
+- **Answers first win**: the timeout claims the card the way any answer does (`resolve`, under the fleet lock). An
+  answer from the owner, a supervisor or the assistant that came first stays, and a later one finds the card answered.
+
+Code: `server/internal/assistant/ask_timeout.go`; tests `ask_timeout_test.go`.
+
 ## Repeated tool calls
 
 The optional `tool_loop` triage switch is off by default and requires the main switch. It can be set as an initial value in `manager.json` under `agents.triage` and is exposed in the triage settings API. While an agent is working, its node reports a candidate containing only the tool name, repetition count and start time. The manager asks the Session Triage model at most three times per turn, with a five-second timeout; an error, timeout or unrecognized answer leaves the agent running. At 30 repetitions it asks the user without another model call. The node excludes recognized waits, terminal-output polls, log-tail reads, CI status checks and calls spaced 30 seconds or more apart; other polling forms may not be recognized. For shell commands, every component must be recognized as waiting or observation; commands with shell expansion or redirection remain eligible for triage. To bound memory, the node scans at most an 8 MiB transcript tail and skips lines larger than that limit; large calls or rapid writes can therefore be missed. The question offers **Interrupt** and **Let it run**; the latter silences the current candidate. The card, the silence and the model-check budget are saved separately from `session_work` and restored after a manager or hub restart. The first working session list after a manager restart, or a working list after an offline period, is an observation of the current turn and does not by itself clear its restored card or budget. A temporarily unavailable node or missing candidate does not by itself withdraw a restored card. Once this manager has seen the same candidate and its transcript revision, a larger revision with no candidate withdraws the old card. After reconnection, an unconfirmed missing candidate is retained; two subsequent revision increases with no candidate withdraw the card but keep the same-tool silence. The revision is the transcript's size, so unrelated transcript writes can also advance it; without an explicit node scan-completion signal this distinction remains an approximation. After reconnection or manager restart, a transcript tail rescan can change the candidate's start time. If a previously asked or silenced candidate comes back with the same tool and a different start time, Persona withdraws any old card and stays quiet until a new turn or different tool makes the change unambiguous. This can suppress a genuinely new same-tool loop in the same turn, because the summary does not contain enough information to distinguish it from a rescan. A new message, queued input or turn removes the card. A user's choice is saved before it is acknowledged; on a storage failure the card stays retryable. An interrupt is marked consumed before the existing `session.interrupt` call, so an uncertain delivery is not automatically repeated after a restart. If the request fails while the same candidate remains, the question reappears with a new id: a repeated delivery of the old answer cannot interrupt again, and the user can retry. The manager rechecks the candidate immediately before interrupting, but direct terminal input can still start another turn in the short interval before the runtime receives the interrupt. Older clients can update other switches without resetting this one.

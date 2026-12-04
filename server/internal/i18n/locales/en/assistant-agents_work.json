@@ -1,5 +1,6 @@
 {
   "answer_delivery_failed": "An answer to question card {card} for {session} could not be confirmed as delivered: {error}. The answer has not been marked as delivered. Check delivery before resending; do not assume the Agent received the answer.",
+  "question_timed_out": "Nobody answered within {minutes} minutes; the agent was told to go on with its best judgment and state its assumption.",
   "tool_loop_question": "This agent seems stuck in a loop.",
   "tool_loop_interrupt": "Interrupt",
   "tool_loop_continue": "Let it run",

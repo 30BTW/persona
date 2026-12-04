@@ -28,6 +28,12 @@ const AnsweredByTerminal = "terminal"
 // answered a card"). Only the history carries it, on a card that expired first (Resolution.Late).
 const AnsweredByDefault = "default"
 
+// AnsweredByTimeout marks a resolution nobody gave either: an Agent's question waited the owner's question timeout
+// (assistant.question_timeout_minutes) unanswered, and the manager told the Agent to go on with its best judgment and
+// state the assumption it made (Resolution.AnsweredBy; docs/assistant/agent-work.md "Unanswered questions: go on with
+// best judgment"). Reason says how long it waited.
+const AnsweredByTimeout = "timeout"
+
 // DismissedInChat is the Reason of a Dismiss for an assistant question taken back because the user wrote in the
 // conversation instead of answering it (#9): channels say "replied in the chat" on its card, not "dismissed".
 const DismissedInChat = "replied_in_chat"

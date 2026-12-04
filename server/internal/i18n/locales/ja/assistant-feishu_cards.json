@@ -212,6 +212,7 @@
   "by_default": "既定で選択：{how}",
   "by_terminal": "ターミナルで決定：{how}",
   "by_other": "本人以外が回答：{how}",
+  "by_timeout": "時間内に回答なし：{how}",
   "screen_raw": "生の画面",
   "agent_digest_title": "バックグラウンド Agent の完了まとめ",
   "agent_digest_note": "{count} 件の結果",

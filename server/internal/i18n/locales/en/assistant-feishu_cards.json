@@ -212,6 +212,7 @@
   "by_default": "Taken by default: {how}",
   "by_terminal": "Decided in the terminal: {how}",
   "by_other": "Answered for the user: {how}",
+  "by_timeout": "Nobody answered in time: {how}",
   "screen_raw": "Raw screen",
   "agent_digest_title": "Background Agent results",
   "agent_digest_note": "{count} results",

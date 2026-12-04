@@ -457,6 +457,8 @@ func isNonOwnerOrUnansweredDecisionText(lower string) bool {
 		"did not answer",
 		"did not pick an option",
 		"nobody answered",
+		"分钟内没有人回答",        // i18n-ignore: matches agents/question_timed_out.md (zh-Hans), a question timeout's answer
+		"分以内に誰も回答しませんでした", // i18n-ignore: matches agents/question_timed_out.md (ja), a question timeout's answer
 		"did not wait for the answer",
 		"no longer holds this turn",
 		"ended without a supervisor answer",

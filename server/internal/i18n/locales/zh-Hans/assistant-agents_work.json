@@ -1,5 +1,6 @@
 {
   "answer_delivery_failed": "发给 {session} 的问题卡片 {card} 回答未能确认送达：{error}。回答未被标记为已送达。请先核实投递再决定是否重发，不能把回答视为已送达 Agent。",
+  "question_timed_out": "{minutes} 分钟内无人回答，已让 Agent 按自己的最佳判断继续，并说明所做的假设。",
   "tool_loop_question": "这个 Agent 似乎陷入了循环。",
   "tool_loop_interrupt": "中断",
   "tool_loop_continue": "继续运行",

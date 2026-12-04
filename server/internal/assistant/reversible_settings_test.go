@@ -689,6 +689,7 @@ func TestSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) {
 		{key: "assistant.auto_supervision_messages", value: `false`},
 		{key: "assistant.main_supervises_own_tasks", value: `false`},
 		{key: "assistant.supervision_batch_minutes", value: `45`},
+		{key: "assistant.question_timeout_minutes", value: `30`},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			s, _ := newReversibleSettingService(t, true)

@@ -1272,6 +1272,10 @@ permissions and questions go to its supervising conversation (the main conversat
   times, the card stays on the apps marked `delegating`, and only `ask_escalate` hands it to the user. A reminder
   records its work event and wakes the supervisor only. It constructs no owner notice, regardless of push grading
   or attention settings.
+  With `assistant.question_timeout_minutes` set (off by default), a parked agent question that nobody answers in that
+  time is answered instead: the agent is told to go on with its best judgment and state its assumption, as
+  `answered_by: timeout` (`docs/assistant/agent-work.md` "Unanswered questions: go on with best judgment"). Permissions,
+  plans, terminal dialogs and escalated cards keep waiting.
   `ask_escalate` takes `why_owner` and `p0`: with the switch on only `irreversible`, `visible_to_others`,
   `only_owner_knows` or `p0` push, the rest go to the Needs you list and the briefing without a push, bot card or
   channel message.

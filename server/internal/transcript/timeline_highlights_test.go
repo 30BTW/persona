@@ -301,6 +301,24 @@ func TestTranscriptTimelineHighlightsOwnerOnlyDecisions(t *testing.T) {
 			want:     false,
 		},
 		{
+			name:     "AskUserQuestion_timeout_en",
+			toolName: "AskUserQuestion",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: `User has answered your questions: "Mode"="(From Persona) Nobody answered this question within 30 minutes. Do not wait for an answer: go on with your best judgment, and state the assumption you made when you report."`},
+			want:     false,
+		},
+		{
+			name:     "AskUserQuestion_timeout_zh",
+			toolName: "AskUserQuestion",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: `User has answered your questions: "Mode"="（Persona 转告）这个问题 30 分钟内没有人回答。不要再等回答：按你自己的最佳判断接着做，汇报时说明你做了什么假设。"`}, // i18n-ignore: matches agents/question_timed_out.md
+			want:     false,
+		},
+		{
+			name:     "AskUserQuestion_timeout_ja",
+			toolName: "AskUserQuestion",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: `User has answered your questions: "Mode"="（Personaより）この質問には30分以内に誰も回答しませんでした。回答を待たないでください。"`}, // i18n-ignore: matches agents/question_timed_out.md
+			want:     false,
+		},
+		{
 			name:     "ExitPlanMode_owner",
 			toolName: "ExitPlanMode",
 			result:   proto.Item{Kind: proto.KindToolResult, Text: `{"approve":true}`},

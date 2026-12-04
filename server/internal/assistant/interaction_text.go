@@ -63,6 +63,8 @@ func resolutionText(l i18n.Lang, ix proto.Interaction, r proto.Resolution) strin
 		return i18n.T(l, "assistant-feishu_cards.by_default", i18n.Args{"how": how})
 	case proto.AnsweredByTerminal:
 		return i18n.T(l, "assistant-feishu_cards.by_terminal", i18n.Args{"how": how})
+	case proto.AnsweredByTimeout:
+		return i18n.T(l, "assistant-feishu_cards.by_timeout", i18n.Args{"how": how})
 	}
 	return i18n.T(l, "assistant-feishu_cards.by_other", i18n.Args{"how": how})
 }
