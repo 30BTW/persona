@@ -579,8 +579,10 @@ function PlanTaskRow({ n, task, numbered, numberClass, ultra, busy, onUltra }: {
   // assistant the chat belongs to, else the current one's
   const chatManager = useLinkManager();
   const chosen = useChosenManager();
-  const names = useProviderNames(chatManager ?? chosen ?? "");
-  const launcher = task.launcher && !task.model ? namedLauncher(task.launcher, names) : null;
+  const launcherId = task.model ? undefined : task.launcher;
+  // Plain Claude always uses its built-in title, so it doesn't need the hub's model configuration.
+  const names = useProviderNames(chatManager ?? chosen ?? "", Boolean(launcherId && launcherId !== "claude"));
+  const launcher = launcherId ? namedLauncher(launcherId, names) : null;
   const chips: { icon: IconName; text: string; title?: string }[] = [
     { icon: "machine", text: machine },
     { icon: "folder", text: task.cwd.split("/").filter(Boolean).at(-1) ?? task.cwd },

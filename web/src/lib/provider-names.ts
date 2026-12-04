@@ -102,7 +102,7 @@ export function loadProviderNames(manager = ""): Promise<Named[]> {
   return list;
 }
 
-// Bumped by forgetProviderNames: every mounted reader reads the names again.
+// Bumped by forgetProviderNames so active readers ask for fresh names.
 let namesVersion = 0;
 const namesListeners = new Set<() => void>();
 const onNamesForgotten = (l: () => void) => {
@@ -110,6 +110,8 @@ const onNamesForgotten = (l: () => void) => {
   return () => void namesListeners.delete(l);
 };
 const currentNamesVersion = () => namesVersion;
+const ignoreNamesForgotten = () => () => {};
+const unusedNamesVersion = () => 0;
 
 /** Forget the names read so far (a provider added, renamed or removed): the places showing them ask the hub again. */
 export function forgetProviderNames(): void {
@@ -118,16 +120,18 @@ export function forgetProviderNames(): void {
   for (const l of namesListeners) l();
 }
 
-/** The providers' names for a place that holds only launcher IDs; [] until they are in. */
-export function useProviderNames(manager = ""): Named[] {
+/** The providers' names for a place that holds only launcher IDs; [] until loaded or when not needed. */
+export function useProviderNames(manager = "", need = true): Named[] {
   const [list, setList] = useState<Named[]>([]);
-  const version = useSyncExternalStore(onNamesForgotten, currentNamesVersion, currentNamesVersion);
+  const readVersion = need ? currentNamesVersion : unusedNamesVersion;
+  const version = useSyncExternalStore(need ? onNamesForgotten : ignoreNamesForgotten, readVersion, readVersion);
   useEffect(() => {
+    if (!need) return;
     let live = true;
     void loadProviderNames(manager).then((l) => live && setList(l));
     return () => {
       live = false;
     };
-  }, [manager, version]);
-  return list;
+  }, [manager, need, version]);
+  return need ? list : [];
 }
