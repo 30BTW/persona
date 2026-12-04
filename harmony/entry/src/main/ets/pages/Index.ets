@@ -1,4 +1,5 @@
 import { PhoneBackgroundActivity } from '../components/PhoneBackgroundActivity';
+import type { ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
 import { smoothstepLinearColors } from '../components/EdgeFade';
 import { PhoneChatForward } from '../models/PhoneChatForward';
 import { PhoneChatForwardPicker, PhoneForwardNewTray } from '../components/PhoneChatForward';
@@ -2853,6 +2854,7 @@ struct Index {
     if (this.meetingServices.pendingOpen && this.model.ready) { this.consumeMeetingReminder(); return; }
     if (this.model.projectsRequested && this.model.ready) { this.consumeProjectLaunch(); return; }
     if (this.model.pendingXiaoYiRoute && this.model.ready) { this.consumeXiaoYiRoute(); return; }
+    if (this.model.ready && typeof this.model.hasPendingShareHandoff === 'function' && this.model.hasPendingShareHandoff()) { this.consumeShareHandoff(); return; }
     if (this.model.pendingContinuation && this.model.ready) { this.consumeContinuation(); return; }
     if (intent !== this.navigationIntent) this.savePath();
     if (this.model.section === 2 && !this.model.inboxPageVisible() || this.model.section === 5 && !this.model.todosPageVisible() || this.model.section === 6 && !this.model.knowledgePageVisible()) {
@@ -2973,6 +2975,54 @@ struct Index {
     if (state.workbenchTab > 0 && this.wide() && this.foldLayout.supportsInspector) {
       this.switchFoldWorkbenchTab(state.workbenchTab);
     }
+  }
+  @Monitor('model.connected', 'model.demo', 'model.ready', 'model.pendingShareTodoRevision')
+  shareTodoConnectionChanged(): void { if (this.model.ready && (this.model.connected || this.model.demo) && typeof this.model.hasPendingShareTodo === 'function' && this.model.hasPendingShareTodo()) void this.model.flushPendingShareTodo(); }
+  @Monitor('model.pendingShareHandoffRevision', 'model.ready') shareHandoffChanged(): void { this.consumeShareHandoff(); }
+  private consumeShareHandoff(): void {
+    if (!this.model.ready || typeof this.model.hasPendingShareHandoff !== 'function' || !this.model.hasPendingShareHandoff()) return;
+    if (this.model.profile.id && this.navigationRestoredScope !== this.model.scope()) return;
+    const handoff = this.model.consumePendingShareHandoff();
+    if (handoff) void this.applyShareHandoff(handoff);
+  }
+  private async applyShareHandoff(handoff: ShareHandoffEnvelope): Promise<void> {
+    if (handoff.targetProfileId) {
+      const switched = await this.model.prepareShareHandoffTarget(handoff.targetProfileId, handoff.targetManagerId).catch(() => false);
+      if (!switched) return;
+    }
+    const targetOwner = this.model, scope = targetOwner.scope(), generation = targetOwner.connectionGeneration();
+    const profileScope = targetOwner.demo ? 'demo' : targetOwner.profile.id;
+    this.spacesShown = false; this.phoneSettingsShown = false;
+    if (handoff.mode === 'todo' && (handoff.todoTitle || handoff.draftText)) {
+      if (targetOwner.connected || targetOwner.demo) await targetOwner.createTodoFromText(handoff.todoTitle || handoff.draftText, handoff.title, handoff.todoDueDate, handoff.todoDueAt, handoff.todoLocation, tr('nlp_detected_location')).catch(() => {});
+      else targetOwner.setPendingShareTodo(handoff, tr('nlp_detected_location'));
+      this.openSpace(targetOwner.todosPageVisible() ? 'todo' : 'persona'); return;
+    }
+    const stagedText = handoff.draftText || formatSharedDraftText(handoff.title, handoff.text, handoff.url);
+    if (!stagedText) return;
+    targetOwner.setPendingShareDraft(profileScope, handoff.targetMachineId, handoff.targetSessionId, stagedText);
+    if (handoff.targetMachineId && handoff.targetSessionId) {
+      const targetProfile = handoff.targetProfileId || targetOwner.profile.id, targetManager = handoff.targetManagerId || targetOwner.profile.manager;
+      if (targetOwner.consumePendingShareDraftNow()) { this.changeSection(1); return; }
+      if (!targetOwner.connected) {
+        const cached = targetOwner.sessions.find((s: ResourceRow) => s.machine === handoff.targetMachineId && (s.session || s.id) === handoff.targetSessionId);
+        if (cached) { this.changeSection(1); this.openRow(cached, false); return; }
+      }
+      if (targetProfile) await targetOwner.openNotification(Wire.payload(['profile', 'manager', 'machine', 'session'], [targetProfile, targetManager, handoff.targetMachineId, handoff.targetSessionId])).catch(() => {});
+      return;
+    }
+    if (targetOwner.section !== 0) this.changeSection(0);
+    else { this.stack.clear(); this.savePath(); }
+    if (targetOwner.consumePendingShareDraftNow()) return;
+    try {
+      if (targetOwner.connected) {
+        const mainRow = await targetOwner.openMain();
+        if (this.model === targetOwner && targetOwner.owns(generation, scope)) { this.pushChat(mainRow); targetOwner.consumePendingShareDraftNow(); }
+      } else {
+        const cachedMain = targetOwner.conversations.find((item: ResourceRow) => item.id === targetOwner.mainId && (!targetOwner.mainMachineId || item.machine === targetOwner.mainMachineId));
+        if (cachedMain) { await targetOwner.select(cachedMain); if (this.model === targetOwner && targetOwner.owns(generation, scope)) this.pushChat(cachedMain); }
+      }
+    } catch (_) {}
   }
   @Monitor('model.pendingXiaoYiRoute', 'model.ready') xiaoYiRouteChanged(): void { this.consumeXiaoYiRoute(); }
   private consumeXiaoYiRoute(): void {

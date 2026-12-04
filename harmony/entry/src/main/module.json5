@@ -161,6 +161,53 @@
         "type": "workScheduler",
         "description": "$string:work_scheduler_ability_desc",
         "exported": false
+      },
+      {
+        "name": "PersonaShareExtensionAbility",
+        "srcEntry": "./ets/shareability/PersonaShareExtensionAbility.ets",
+        "type": "share",
+        "description": "$string:share_extension_ability_desc",
+        "icon": "$media:layered_image",
+        "label": "$string:share_extension_ability_label",
+        "exported": true,
+        "skills": [
+          {
+            "actions": [
+              "ohos.want.action.sendData"
+            ],
+            "uris": [
+              {
+                "scheme": "file",
+                "utd": "general.plain-text",
+                "maxFileSupported": 5
+              },
+              {
+                "scheme": "file",
+                "utd": "general.hyperlink",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "utd": "general.image",
+                "maxFileSupported": 5
+              },
+              {
+                "scheme": "file",
+                "utd": "general.file",
+                "maxFileSupported": 5
+              },
+              {
+                "type": "text/plain"
+              },
+              {
+                "type": "text/uri-list"
+              },
+              {
+                "type": "image/*"
+              }
+            ]
+          }
+        ]
       }
     ],
     "skillProfiles": [

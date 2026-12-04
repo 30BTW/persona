@@ -5,6 +5,7 @@
     "pages/LiveViewCardPage",
     "pages/LiveViewLockScreenPage",
     "pages/LiveFormCardPage",
-    "pages/DetachedWindowPage"
+    "pages/DetachedWindowPage",
+    "pages/ShareSheetPage"
   ]
 }

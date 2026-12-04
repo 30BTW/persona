@@ -147,6 +147,7 @@ test('normalized surfaces and PhoneStyle contain zero hardcoded hex color litera
     'platform/NativeHarmonyShare.ets',
     'platform/NativeVisionTools.ets',
     'platform/NativeHandPreference.ets',
+    'pages/ShareSheetPage.ets',
     'pages/AgentCardPage.ets',
     'pages/LiveViewLockScreenPage.ets',
     'pages/LiveFormCardPage.ets',
@@ -530,7 +531,8 @@ test('Wave 15: primary slab-phone interactive Buttons meet >=44vp height or decl
     'components/PhonePairingForm.ets',
     'components/LiveViewSettingsCard.ets',
     'components/ComposerTalkCapsule.ets',
-    'components/ConversationTopicsSection.ets'
+    'components/ConversationTopicsSection.ets',
+    'pages/ShareSheetPage.ets'
   ];
   for (const rel of guarded) {
     const lines = readEts(rel).split('\n');

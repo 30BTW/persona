@@ -915,6 +915,53 @@ export class HeadlessHubService {
     }
   }
 
+  /**
+   * Send an explicitly confirmed share message directly to a target session or main assistant.
+   * Never invoked automatically; callers must gate on explicit user confirmation.
+   */
+  async sendShareMessage(
+    text: string,
+    requestedProfileId: string = '',
+    managerOverride?: string,
+    machineId: string = '',
+    sessionId: string = '',
+    clientMsgId: string = ''
+  ): Promise<HeadlessSendTaskResult> {
+    const cleanText = (text || '').trim();
+    if (!cleanText) throw new HeadlessHubFailure('xiaoyi_nothing_to_send');
+    const conn = await this.openConnection(requestedProfileId, managerOverride);
+    try {
+      let targetMachine = (machineId || '').trim();
+      let targetSession = (sessionId || '').trim();
+      if (!targetMachine || !targetSession) {
+        const resolved = await this.resolveMainConversation(conn);
+        targetMachine = resolved[0];
+        targetSession = resolved[1];
+      }
+      if (!targetMachine || !targetSession) {
+        throw new HeadlessHubFailure('xiaoyi_no_live_session', conn.host);
+      }
+      const opId = (clientMsgId || '').trim() || util.generateRandomUUID().toLowerCase();
+      await this.requestJson(
+        conn,
+        '/api/v1/sessions/' + segment(targetMachine) + '/' + segment(targetSession) + '/messages',
+        'POST',
+        Wire.payload(['text', 'client_msg_id'], [cleanText, opId]),
+        opId
+      );
+      return {
+        machineId: targetMachine,
+        machineName: targetMachine,
+        sessionId: targetSession,
+        sessionTitle: targetSession,
+        createdNew: false,
+        deepLinkUri: sessionRouteUri(conn.profile.id, conn.profile.manager, targetMachine, targetSession)
+      };
+    } finally {
+      conn.transport.close();
+    }
+  }
+
   /** Approve the oldest pending eligible permission/plan. Always fails closed when the screen is locked. */
   async approveFirstPending(overrideLocked?: boolean): Promise<HeadlessApproveResult> {
     const locked = overrideLocked !== undefined ? overrideLocked : await this.isDeviceLocked();

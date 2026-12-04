@@ -49,7 +49,8 @@ const WAVE_26_29_FILES = [
   'components/MeetingTapesPage.ets',
   'components/ImageAnnotationEditor.ets',
   'components/FoldInspectorPanel.ets',
-  'components/OfflineQueueBanner.ets'
+  'components/OfflineQueueBanner.ets',
+  'pages/ShareSheetPage.ets'
 ];
 
 function walkFiles(dir, exts) {
@@ -642,6 +643,7 @@ test('4. 4-Morph typography scaling (0.85x..3.2x), wrapping rows, WCAG AA Light/
     'components/PostPairingNetworkSheet.ets',
     'components/FoldInspectorPanel.ets',
     'components/OfflineQueueBanner.ets',
+    'pages/ShareSheetPage.ets',
     'pages/AgentCardPage.ets',
     'pages/LiveViewLockScreenPage.ets',
     'pages/LiveFormCardPage.ets'
