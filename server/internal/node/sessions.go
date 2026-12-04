@@ -989,6 +989,7 @@ func (n *Node) pollAgents(ctx context.Context) {
 		if revs := n.publishGen(list, gen); len(revs) > 0 {
 			n.kickPorts() // a tool call ran: it may have started (or stopped) a server (ports.go)
 		}
+		n.feedOwnerLines(list) // the lines the Agents' transcripts gained, for the manager alone (ownerlines.go)
 	}
 }
 

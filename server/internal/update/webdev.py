@@ -149,6 +149,7 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("machine-uid", "excluded", False, False, "node_machine_uid", "Stable machine identity that belongs to the Node."),
     RuntimePathSpec("node-signing.json", "excluded", False, False, "node_signing", "Local Node signing preferences belong to that computer."),
     RuntimePathSpec("node-spool.jsonl*", "excluded", False, False, "node_spool", "Resident Node delivery queue is replayed by that Node."),
+    RuntimePathSpec("owner-lines.json*", "excluded", False, False, "node_owner_lines", "Node queue of Agent session lines for its Manager and its transcript read positions; replayed by that Node."),
     RuntimePathSpec("node-plugins/", "excluded", False, False, "node_plugins", "Node-side extension programs and local data belong to the computer."),
     RuntimePathSpec("health/", "excluded", False, False, "health_workspace", "Private health workspace on the Node is outside Hub upgrade recovery."),
     RuntimePathSpec("health" + MANAGER_ID_SUFFIX, "excluded", False, False, "manager_health_workspace", "Another Manager's private health workspace on the Node."),

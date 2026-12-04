@@ -131,6 +131,23 @@ Reliability: the node queues reports while offline and replays them when it reco
 (computer, session, item id); copies made by `resume` and `fork` are merged on (computer, second, text). Directories
 the owner already excluded stay excluded; text that looks like a secret or token is masked before it leaves the node.
 
+**As built (#22405)**: `agents.owner_lines` (docs/protocol/protocol.md, its row; `server/internal/node/ownerlines.go`);
+the manager's intake joins it in the assistant's `ownerwords` subpackage with the queue (#22402).
+The text comes from the transcript, not the `UserPromptSubmit` hook: the hook's event reaches the apps, fires only where
+Persona's or the global hooks run, and comes before the line has an item id; the transcript has every runtime's lines
+(Claude Code and Codex share one parser). The report carries the line's own marks; the other sessions' tool calls join
+it once #22324's matcher is shared for the node to call, so the node never matches words with a rule of its own.
+
+Measured on one Mac's Claude Code transcripts over [2026-11-20, 2026-12-04) UTC with #22324's rule over every
+same-computer tool call: 1,491 user lines in 127 sessions (57 more were resume or fork copies), 1,242 another Agent's
+(1,098 carried by a herdr call, 124 by a message or brief file, 20 Claude Code peer messages), 247 with no sender
+evidence, 2 other. Of 54 lines checked by hand, every Agent verdict was right; of 20 "no sender evidence" lines, 3 were
+sent by an Agent on another computer and 2 more probably by the assistant on the hub, so about 2.5–4% of all lines, and
+15–25% of the lines counted as the owner's, are another sender's. The manager's own evidence of the assistant's sends
+(cross-computer `agent_send`, above) is what closes most of that gap. One finding for the shared matcher: when the
+candidates are capped, ranking them only by time let calls that share boilerplate with a line (a lane's name, a brief's
+opening) crowd the real sender out; ranking by how much of the line a call carries kept it.
+
 ### 5.4 Can herdr mark its own input?
 
 Checked on 2026-12-04 (#22324's measurements): the herdr server log records only the request id prefix of

@@ -505,6 +505,21 @@ the hub's program does not link the language reader (depguard). Nothing else cha
 | Any node, older client | The field is ignored: the button shows as before. |
 | Any hub | Forwards the field as it comes; a hub from before it moved to the node set it itself. |
 
+### The node's report of Agent session lines (#22405)
+
+`agents.owner_lines` is a new node → manager request; the devices never pass it on to the hub, and refuse it while
+the manager does not answer it (docs/protocol/protocol.md, its row). The node sends it only while its manager names
+`owner_lines_v1` in `node.configure`'s new `manager_features`; a manager names it in a partial `node.configure` of
+its own, and only to a node that announces the `owner_lines_v1` capability. No manager names it yet: the manager's
+side is the next step of #22393.
+
+| Pair | What happens |
+| --- | --- |
+| New node, manager that takes the lines | The node reads its Agents' transcripts and reports their user lines; unsent ones wait in `~/.persona/owner-lines.json`. |
+| New node, manager that does not take them, or an older manager | No `owner_lines_v1`: the node reads and sends nothing, and writes no file. A full `node.configure` without the field turns it off; what it had queued waits for a manager that takes the lines again (at most 2,000 lines, 7 days). |
+| Older node, manager that takes the lines | The node announces no `owner_lines_v1`, so it is sent no partial `node.configure` (one it would read as an update of nothing, and reset its Claude directories with) and sends nothing. |
+| Any hub | Unchanged: the request never reaches it, and `manager_features` is the manager's own field of `node.configure`. |
+
 ## Start-defaults field convergence (#11719)
 
 The rule fields of `GET`/`PUT /api/v1/assistant/start-defaults` and of the nested `start_defaults` in `PUT /api/v1/assistant` converge on new names in #11719. This is extension-facing JSON, and the same structure is persisted in the Postgres settings, so dual-read must cover both live requests and already-stored policies.

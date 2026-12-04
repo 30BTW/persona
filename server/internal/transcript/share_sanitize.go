@@ -150,6 +150,12 @@ func SanitizeShareText(s string) (string, error) {
 		return "", ErrShareComponentLimit
 	}
 	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return redactCredentials(s, false), nil
+}
+
+// redactCredentials masks the credential shapes SanitizeShareText and MaskSecrets look for (mask_secrets.go). Every
+// URL is written again (its query in key order) unless keepURLs, which leaves one with nothing to mask as it was.
+func redactCredentials(s string, keepURLs bool) string {
 	for {
 		begin := privateKeyStart.FindStringIndex(s)
 		if begin == nil {
@@ -165,16 +171,22 @@ func SanitizeShareText(s string) (string, error) {
 	s = shareURL.ReplaceAllStringFunc(s, func(raw string) string {
 		u, err := url.Parse(raw)
 		if err != nil {
+			if keepURLs {
+				return raw // not a URL after all: the other patterns still look at it
+			}
 			return "[REDACTED URL]"
 		}
-		if u.User != nil {
-			u.User = nil
-		}
+		masked := u.User != nil
+		u.User = nil
 		q := u.Query()
 		for k := range q {
 			if shareSensitiveKey.MatchString(k) {
 				q.Set(k, "[REDACTED]")
+				masked = true
 			}
+		}
+		if keepURLs && !masked {
+			return raw
 		}
 		u.RawQuery = q.Encode()
 		return u.String()
@@ -182,8 +194,7 @@ func SanitizeShareText(s string) (string, error) {
 	s = shareBearer.ReplaceAllString(s, "Bearer [REDACTED]")
 	s = shareBasicUser.ReplaceAllString(s, "${1}[REDACTED]")
 	s = redactAssignments(s)
-	s = shareCredential.ReplaceAllString(s, "[REDACTED]")
-	return s, nil
+	return shareCredential.ReplaceAllString(s, "[REDACTED]")
 }
 
 // sanitizeShareSegments scans the entire logical text before choosing its final

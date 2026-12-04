@@ -1348,12 +1348,16 @@ func (m *Machine) onRequest(ctx context.Context, method string, params json.RawM
 	return m.passOn(ctx, method, params)
 }
 
-// passOn answers a node's request through the manager's own answers (Options.Answer), else the hub's.
+// passOn answers a node's request through the manager's own answers (Options.Answer), else the hub's. A request only a
+// manager may read (managerOnly) that the manager did not answer is refused, never passed on.
 func (m *Machine) passOn(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	if a := m.d.opts.Answer; a != nil {
 		if out, ok, err := a(ctx, m.cfg.ID, method, params); ok {
 			return out, err
 		}
+	}
+	if managerOnly(method) {
+		return nil, &rpc.Error{Code: "unavailable", Message: method + ": this manager does not take it"}
 	}
 	if len(params) > maxForward {
 		return nil, errTooLarge
@@ -1370,6 +1374,11 @@ func (m *Machine) passOn(ctx context.Context, method string, params json.RawMess
 	}
 	return out, nil
 }
+
+// managerOnly: a node's request that carries what only its manager may read, never the hub: the lines the owner and
+// others wrote into the computer's Agent sessions (assistantwire.MethodOwnerLines, #22405). A node sends it only to a
+// manager that asked for it; should one come all the same, it stops here.
+func managerOnly(method string) bool { return method == assistantwire.MethodOwnerLines }
 
 // machinePending: a question, plan or permission from this machine is waiting on the phone.
 func (m *Machine) machinePending() bool {
