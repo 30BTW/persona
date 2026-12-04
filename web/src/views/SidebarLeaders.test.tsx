@@ -63,6 +63,9 @@ const headings = () => [...host.querySelectorAll('[role="heading"]')].map((h) =>
 const newChat = () => host.querySelector<HTMLAnchorElement>(`a[href="/persona/new"][aria-label="${t("sidebar.new_chat")}"]`);
 const row = (sid: string) => host.querySelector<HTMLAnchorElement>(`a[href="/persona/${sid}"]`)!;
 const directionRow = (id: string) => host.querySelector<HTMLElement>(`[data-direction="${id}"]`)!;
+const historyLink = () => host.querySelector<HTMLAnchorElement>('a[href="/history"]:not([inert] *)');
+const recentHeading = () => [...host.querySelectorAll<HTMLButtonElement>('[role="heading"] button')].find((b) => b.textContent === t("sidebar.recent_chats"))!;
+const recentHelp = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("ui-atoms.about", { name: t("sidebar.recent_chats") })}"]`);
 
 beforeEach(() => {
   localStorage.clear();
@@ -110,9 +113,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function renderSidebar() {
+async function renderSidebar(route: Parameters<typeof Sidebar>[0]["route"] = { name: "home" }) {
   await act(() => refresh());
-  act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
+  act(() => root.render(<Sidebar route={route} onSearch={() => {}} onNewAgent={() => {}} />));
   await flush();
 }
 
@@ -128,11 +131,11 @@ class FakeSocket {
 const push = (msg: unknown) => act(() => FakeSocket.last!.onmessage?.({ data: JSON.stringify(msg) }));
 
 describe("the leader conversations in the sidebar", () => {
-  it("are 常驻, in the hub's order, under their names with what they have open; then 最近, then 全部对话", async () => {
+  it("shows pinned directions in hub order, followed by Recent and its history footer", async () => {
     await renderSidebar();
     expect(rowIds()).toEqual(["lead-a", "lead-b", "newest", "mine"]);
     expect(headings()).toEqual([t("sidebar.directions"), t("sidebar.recent_chats")]);
-    expect(t("sidebar.directions")).toBe("常驻");
+    expect(t("sidebar.directions")).toBe("置顶");
     expect(t("sidebar.recent_chats")).toBe("最近");
     expect(row("lead-a").textContent).toContain("Product");
     // what it has waiting on you in words; what runs under it is the arc alone, never "在做 N" as well (#6626)
@@ -151,9 +154,18 @@ describe("the leader conversations in the sidebar", () => {
     expect(row("lead-b").firstElementChild!.contains(leadMark)).toBe(true);
     for (const id of ["lead-b", "newest"]) expect(row(id).querySelector("svg"), id).toBeNull();
     // 常驻 is marked only by its heading and counts (#6214): no pin glyph on the row that could read as a button
-    const allChats = host.querySelector<HTMLAnchorElement>('a[href="/history"]')!;
-    expect(allChats.textContent).toContain(t("sidebar.all_chats"));
-    expect(headings().join()).not.toMatch(/置顶|其他对话|方向/);
+    const allChats = historyLink()!;
+    expect(allChats.textContent).toContain("查看全部对话");
+    expect(allChats.parentElement).toBe(row("mine").closest(".sidebar-indent"));
+    expect(allChats.parentElement!.lastElementChild).toBe(allChats);
+    expect(recentHeading().hasAttribute("title")).toBe(false);
+    const help = recentHelp()!;
+    await act(async () => {
+      help.click();
+      await vi.dynamicImportSettled();
+    });
+    expect(document.getElementById(help.getAttribute("aria-describedby")!)?.textContent).toContain("置顶对话");
+    expect(recentHeading().getAttribute("aria-expanded")).toBe("true");
   });
 
   it("spin the one working mark while anything under them runs, even when their own conversation is idle (#6230, #6626)", async () => {
@@ -300,11 +312,42 @@ describe("the leader conversations in the sidebar", () => {
     expect(links).toEqual([...["newest", "lead-a", "lead-b", "mine"].map((id) => `/persona/${id}`), "/history"]);
   });
 
-  it("leave 最近 out when every other chat is 常驻", async () => {
+  it("keeps history accessible inside Recent when every other chat is pinned", async () => {
     conversations = base.filter((c) => c.session_id === "main" || c.session_id.startsWith("lead-"));
+    localStorage.setItem("fold:recent-chats", "1");
     await renderSidebar();
     expect(rowIds()).toEqual(["lead-a", "lead-b"]);
-    expect(headings()).toEqual([t("sidebar.directions")]);
+    expect(recentHeading().getAttribute("aria-expanded")).toBe("false");
+    expect(historyLink()).toBeNull();
+    act(() => recentHeading().click());
+    expect(historyLink()?.textContent).toContain(t("sidebar.view_all_chats"));
+    await act(async () => {
+      historyLink()!.click();
+      await vi.dynamicImportSettled();
+    });
+    const popover = document.querySelector('[data-all-chats][role="dialog"]');
+    expect(popover?.getAttribute("aria-label")).toBe(t("sidebar.all_chats"));
+    expect(popover?.querySelector('a[href="/history"]')).not.toBeNull();
+    expect(historyLink()?.getAttribute("aria-current")).toBe("page");
+    act(() => recentHeading().click());
+    expect(document.querySelector("[data-all-chats]")).toBeNull();
+  });
+
+  it("keeps the flat history footer available when only archived chats remain", async () => {
+    leaders = [];
+    conversations = [{ ...base[1]!, archived: true }];
+    await renderSidebar();
+    expect(rowIds()).toEqual([]);
+    expect(headings()).toEqual([]);
+    expect(historyLink()?.textContent).toBe(t("sidebar.view_all_chats"));
+  });
+
+  it("reveals and highlights the history footer on a direct visit without changing the saved fold", async () => {
+    localStorage.setItem("fold:recent-chats", "1");
+    await renderSidebar({ name: "history" });
+    expect(recentHeading().getAttribute("aria-expanded")).toBe("true");
+    expect(historyLink()?.getAttribute("aria-current")).toBe("page");
+    expect(localStorage.getItem("fold:recent-chats")).toBe("1");
   });
 
   describe("最近 (#5146, #6228)", () => {
@@ -315,7 +358,6 @@ describe("the leader conversations in the sidebar", () => {
     const own = ["twin", "newest", "wx", "mine", ...older.map((c) => c.session_id).reverse()];
     const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text);
     const showMore = () => button(t("sidebar.show_more", { count: 5 }));
-    const recentHeading = () => [...host.querySelectorAll<HTMLElement>('[role="heading"] button')].find((b) => b.textContent?.includes(t("sidebar.recent_chats")));
     beforeEach(() => {
       conversations = [
         ...base,
@@ -342,7 +384,7 @@ describe("the leader conversations in the sidebar", () => {
       expect(button(t("sidebar.show_less"))).toBeUndefined();
       expect(rowIds()).toEqual(["lead-a", "lead-b", ...own.slice(0, 5)]);
       const allChats = host.querySelector<HTMLAnchorElement>('a[href="/history"]')!;
-      expect(allChats.textContent).toContain(t("sidebar.all_chats"));
+      expect(allChats.textContent).toContain(t("sidebar.view_all_chats"));
       expect(allChats.textContent).toContain(String(conversations.length));
       // a reload lists the same newest few
       act(() => root.unmount());
@@ -369,7 +411,7 @@ describe("the leader conversations in the sidebar", () => {
 
     it("folds 最近 and keeps it folded after a reload; the open chat's row opens it by itself", async () => {
       await renderSidebar();
-      const heading = recentHeading()!;
+      const heading = recentHeading();
       // the box that clips the recent rows: its grid row goes to 0fr at once when folded (the Collapse's inert follows the animation)
       const recentBox = () => row("twin").closest(".grid") as HTMLElement;
       expect(heading.getAttribute("aria-expanded")).toBe("true");
@@ -378,15 +420,22 @@ describe("the leader conversations in the sidebar", () => {
       expect(heading.getAttribute("aria-expanded")).toBe("false");
       expect(localStorage.getItem("fold:recent-chats")).toBe("1");
       expect(recentBox().style.gridTemplateRows).toBe("0fr");
+      expect(historyLink()).toBeNull();
+      expect(recentHelp()).toBeNull();
+      const countLabel = t("sidebar.unarchived_chat_count", { count: conversations.length });
+      expect(heading.parentElement!.parentElement!.querySelector(`[title="${countLabel}"]`)).not.toBeNull();
       act(() => root.unmount());
       root = createRoot(host);
       await renderSidebar();
-      expect(recentHeading()!.getAttribute("aria-expanded")).toBe("false");
+      expect(recentHeading().getAttribute("aria-expanded")).toBe("false");
+      expect(recentHelp()).toBeNull();
       // folded from the start, its rows are not drawn at all (a folded group mounts no rows)
       expect(rowIds()).toEqual(["lead-a", "lead-b"]);
       // unfold again
-      act(() => recentHeading()!.click());
+      act(() => recentHeading().click());
       expect(rowIds()).toEqual(["lead-a", "lead-b", ...own.slice(0, 5)]);
+      expect(historyLink()).not.toBeNull();
+      expect(recentHelp()).not.toBeNull();
       expect(localStorage.getItem("fold:recent-chats")).toBe("0");
     });
   });

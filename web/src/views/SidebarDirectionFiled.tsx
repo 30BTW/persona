@@ -14,9 +14,9 @@ import { stateName } from "../lib/state-labels";
 import { useStore } from "../lib/store";
 import type { Session } from "../lib/types";
 import { cx } from "../ui/atoms";
-import { Icon } from "../ui/icons";
 import { StatusMark } from "../ui/StatusMark";
 import type { GoFn, RegFn } from "./SidebarParts";
+import { SidebarFooterLink } from "./SidebarRows";
 
 export interface SidebarDirectionFiledProps {
   directionId: string;
@@ -92,18 +92,15 @@ export const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
           })}
         </div>
       )}
-      <a
+      <SidebarFooterLink
         ref={reg(viewAllKey)}
         href={href(detailRoute)}
         onClick={go(detailRoute)}
         onMouseEnter={() => hover(viewAllKey)}
         data-direction-view-all={directionId}
         aria-label={t("direction-sessions.view_all_named", { name: directionName })}
-        className="relative z-10 flex min-h-[var(--sidebar-row)] items-center gap-1 rounded-[7px] px-2 py-1 text-label font-medium text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent"
-      >
-        <span className="truncate">{t("direction-sessions.view_all")}</span>
-        <Icon name="chevronRight" size={11} stroke={2.2} className="shrink-0" />
-      </a>
+        label={t("direction-sessions.view_all")}
+      />
     </>
   );
 });

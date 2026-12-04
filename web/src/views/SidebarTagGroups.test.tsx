@@ -124,6 +124,27 @@ async function renderSidebar(route: Parameters<typeof Sidebar>[0]["route"] = { n
 }
 
 describe("Sidebar collapsible pinned tag groups", () => {
+  it("keeps the history footer in Recent when tags group every recent chat", async () => {
+    assistantBody.leaders = [];
+    assistantBody.conversation_tag_filters = ["planning", "trip"];
+    assistantBody.conversations = assistantBody.conversations.filter((c) => c.session_id !== "c-plain");
+    localStorage.setItem("fold:recent-chats", "1");
+    await renderSidebar();
+
+    const recent = [...host.querySelectorAll<HTMLButtonElement>('[role="heading"] button')].find((b) => b.textContent === t("sidebar.recent_chats"))!;
+    const help = () => host.querySelector(`button[aria-label="${t("ui-atoms.about", { name: t("sidebar.recent_chats") })}"]`);
+    expect(recent.getAttribute("aria-expanded")).toBe("false");
+    expect(help()).toBeNull();
+    expect(host.querySelector('a[href="/history"]')).toBeNull();
+    expect(groupLinks("trip")).toContain("c-trip");
+    act(() => recent.click());
+    const footer = host.querySelector<HTMLAnchorElement>('a[href="/history"]')!;
+    expect(footer.textContent).toContain(t("sidebar.view_all_chats"));
+    expect(footer.parentElement!.children).toHaveLength(1);
+    expect(footer.closest("[data-tag-group]")).toBeNull();
+    expect(recent.parentElement!.parentElement!.contains(help())).toBe(true);
+  });
+
   it("renders no tag groups by default when conversation_tag_filters is null, empty, or unsupported", async () => {
     await renderSidebar();
     expect(host.querySelectorAll("[data-tag-group]")).toHaveLength(0);

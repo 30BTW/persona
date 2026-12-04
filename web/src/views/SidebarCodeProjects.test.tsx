@@ -204,7 +204,12 @@ for (const paged of [false, true]) {
       expect(conversationLink(direction.session_id)).toBeTruthy();
       expect(conversationLink(tagged.session_id)).toBeTruthy();
       expect(repoChats().some((el) => el.contains(conversationLink(tagged.session_id)))).toBe(false);
-      expect(host.querySelector(`a[href="${rowHref("history")}"], a[href="/history"]`)).toBeTruthy();
+      const historyLinks = () => host.querySelectorAll<HTMLAnchorElement>('a[href="/history"]');
+      const recentHeading = () => [...host.querySelectorAll('[role="heading"] button')]
+        .find((b) => b.textContent === t("sidebar.recent_chats"));
+      expect(recentHeading()).toBeUndefined();
+      expect(historyLinks()).toHaveLength(1);
+      expect(historyLinks()[0]?.textContent).toContain(t("sidebar.view_all_chats"));
 
       // Same basename, different machines: the two repository sections remain separate.
       const keys = repoChats().map((el) => el.dataset.codeProjectChats ?? "");
@@ -223,6 +228,9 @@ for (const paged of [false, true]) {
       expect(conversationLink(chatApp.session_id)).toBeTruthy();
       expect(other()).toBeNull();
       expect(repoChats()).toHaveLength(0);
+      expect(recentHeading()?.getAttribute("aria-expanded")).toBe("true");
+      expect(historyLinks()).toHaveLength(1);
+      expect(historyLinks()[0]?.parentElement).toBe(conversationLink(chatApp.session_id)?.closest(".sidebar-indent"));
       expect(location.pathname).toBe(rowHref(chatApp.session_id));
       expect(conversationLink(chatApp.session_id)?.getAttribute("aria-current")).toBe("page");
       expect(localStorage.getItem("persona.agentGrouping")).toBe("machine");

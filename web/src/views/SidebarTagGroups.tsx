@@ -11,33 +11,23 @@ import { Collapse, sidebarFoldMotion } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { StateTally } from "../ui/StatusMark";
 import { GroupCount } from "./SidebarParts";
-import { SubHeading, unreadShown } from "./SidebarRows";
+import { unreadShown } from "./SidebarRows";
 
 export interface SidebarTagGroupsProps {
   groups: readonly ConversationTagGroup<Session>[];
-  recent: readonly Session[];
   isGroupFolded: (tag: string) => boolean;
   onToggleGroup: (tag: string) => void;
-  recentFolded: boolean;
-  onToggleRecent: () => void;
   counts: ReadonlyMap<string, LeaderCounts>;
   renderRow: (s: Session) => ReactNode;
-  allChatsRow: ReactNode;
 }
 
 export function SidebarTagGroups({
   groups,
-  recent,
   isGroupFolded,
   onToggleGroup,
-  recentFolded,
-  onToggleRecent,
   counts,
   renderRow,
-  allChatsRow,
 }: SidebarTagGroupsProps) {
-  const unreadRecent = recent.filter(unreadShown).length;
-
   return (
     <>
       {groups.map((group) => {
@@ -71,23 +61,6 @@ export function SidebarTagGroups({
           </div>
         );
       })}
-      {recent.length > 0 && (
-        <>
-          <SubHeading
-            label={t("sidebar.recent_chats")}
-            folded={recentFolded}
-            onToggle={onToggleRecent}
-            help={t("sidebar.recent_chats_help")}
-            tally={recentFolded && unreadRecent > 0 ? <StateTally chats counts={{ needs_you: 0, working: 0, bg_waiting: 0, unread: unreadRecent }} /> : undefined}
-          />
-          <Collapse open={!recentFolded} sidebarFold>
-            <div className="sidebar-indent" inert={recentFolded || undefined}>
-              {recent.map(renderRow)}
-            </div>
-          </Collapse>
-        </>
-      )}
-      {allChatsRow}
     </>
   );
 }

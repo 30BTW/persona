@@ -24,6 +24,7 @@
   "new_chat": "新規チャット",
   "unarchived_chat_count_other": "アーカイブされていないPersonaのチャットは{count}件",
   "all_chats": "Personaのすべてのチャット",
+  "view_all_chats": "すべてのチャットを表示",
   "recent_chats_help": "最近使った順に表示します。メインチャット、固定したチャット、アーカイブ済みのチャット、スケジュール済みタスクやバックグラウンド作業のチャットは含みません。",
   "recent_chats": "最近",
   "code_project_other": "その他の会話",

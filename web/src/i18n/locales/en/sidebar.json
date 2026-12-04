@@ -25,6 +25,7 @@
   "unarchived_chat_count_other": "{count} unarchived Persona chats",
   "unarchived_chat_count_one": "{count} unarchived Persona chat",
   "all_chats": "All Persona chats",
+  "view_all_chats": "View all chats",
   "recent_chats_help": "Chats you used most recently, except the main chat, pinned and archived chats, and chats for scheduled tasks and background work.",
   "recent_chats": "Recent",
   "code_project_other": "Other conversations",
