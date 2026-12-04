@@ -229,6 +229,28 @@ func unmarshalLauncherList(raw json.RawMessage, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
+type launcherListBudgetKey struct{}
+
+// withLauncherListBudget bounds a launcher-list read by d, the time the computer has to answer. When that bound ends the
+// wait, not a shorter deadline of the caller's own, and d is at least launcherSyncTimeout, the computer did not answer
+// in its time: the read is the computer's timeout and starts the failure window, whichever of the waiter's and the
+// fetch's equal timers fires first (#22409).
+func withLauncherListBudget(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	cctx, cancel := context.WithTimeout(ctx, d)
+	budget, _ := cctx.Deadline()
+	if parent, ok := ctx.Deadline(); d >= launcherSyncTimeout && (!ok || parent.After(budget)) {
+		cctx = context.WithValue(cctx, launcherListBudgetKey{}, budget)
+	}
+	return cctx, cancel
+}
+
+// launcherListBudgetRanOut: ctx ended on its withLauncherListBudget bound, a deadline no caller shortened.
+func launcherListBudgetRanOut(ctx context.Context) bool {
+	budget, ok := ctx.Value(launcherListBudgetKey{}).(time.Time)
+	deadline, has := ctx.Deadline()
+	return ok && has && deadline.Equal(budget) && errors.Is(ctx.Err(), context.DeadlineExceeded)
+}
+
 func launcherListFetchTimeout(ctx context.Context) time.Duration {
 	timeout := launcherSyncTimeout
 	if timeout <= 0 {
@@ -416,6 +438,12 @@ func (s *Service) cachedLauncherList(ctx context.Context, machine string, opts l
 			}
 			if c.flights[key] == f {
 				delete(c.flights, key)
+			}
+			// The computer did not answer in its time: the same timeout the fetch's own timer would have recorded.
+			if launcherListBudgetRanOut(ctx) &&
+				c.gen[cacheMachine] == f.gen && c.allGen == f.allGen && c.entryVer[key] == f.ver &&
+				c.refreshing[key] == 0 && s.deviceConnectedAt(cacheMachine).Equal(f.connAt) {
+				c.storeFailureLocked(key, f.connAt, context.DeadlineExceeded)
 			}
 		}
 		c.mu.Unlock()

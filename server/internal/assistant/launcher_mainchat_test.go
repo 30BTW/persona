@@ -199,8 +199,11 @@ func TestMainChatPickerUsesKnownProvidersDuringShellTimeout(t *testing.T) {
 	if ownServiceReads != 1 {
 		t.Fatalf("cold picker made %d own-service reads, want 1 even on an older node", ownServiceReads)
 	}
-	// The timed-out read can be remembered for launcherListFailureTTL (#22271), so a picker inside that window may
-	// answer at once with what it knows; the first picker past the window asks the shell again.
+	// The timed-out read is remembered for launcherListFailureTTL (#22271, #22409): a picker inside that window answers at
+	// once with what it knows, though the shell answers again, and the first picker past it asks the shell again.
+	if got := pickerNames(t, s, "assistant"); !slices.Equal(got, []string{"gw"}) {
+		t.Fatalf("picker inside the failure window = %v", got)
+	}
 	advance(launcherListFailureTTL)
 	if got := pickerNames(t, s, "assistant"); !slices.Equal(got, []string{"cached-alias", "connected-runtime", "gw"}) {
 		t.Fatalf("picker with live runtime = %v", got)

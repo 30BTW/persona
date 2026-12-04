@@ -37,7 +37,7 @@ func (s *Service) listLaunchersWith(ctx context.Context, d Device, opts launcher
 	if !d.Online {
 		return launcherListing{}, apierr.ErrOffline
 	}
-	cctx, cancel := context.WithTimeout(ctx, launcherSyncTimeout)
+	cctx, cancel := withLauncherListBudget(ctx, launcherSyncTimeout)
 	defer cancel()
 	var res launcherListing
 	var err error

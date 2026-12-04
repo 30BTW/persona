@@ -863,6 +863,43 @@ func TestLauncherListCacheTimeouts(t *testing.T) {
 		})
 	})
 
+	// The list's own bound (listLaunchers' launcherSyncTimeout) and the fetch's timeout are equal timers; here the
+	// waiter's fires first, as it may on a busy machine. It is the computer's timeout all the same (#22409).
+	t.Run("the list's own timeout starts a failure window when the waiter's timer fires first", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newFakeHub().withMachine()
+			f.launcherList = []proto.Launcher{{Name: "recovered"}}
+			released := make(chan struct{})
+			var asked atomic.Int32
+			h := &concurrentLauncherHub{
+				fakeHub: f,
+				onLaunchersList: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+					if asked.Add(1) == 1 {
+						<-released // the fetch notices its own deadline only after the waiter gave up
+						return nil, context.DeadlineExceeded
+					}
+					return f.DeviceCall(ctx, p)
+				},
+			}
+			s := New(Options{Hub: h, Logf: testLogf(t)})
+			advance := launcherListTestClock(s)
+			ctx := context.Background()
+			if _, err := s.listLaunchers(ctx, Device{ID: "server", Online: true}); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("timed out read err = %v, want DeadlineExceeded", err)
+			}
+			close(released)
+			synctest.Wait()
+			if got := readLauncherListForTest(ctx, s); !errors.Is(got.err, context.DeadlineExceeded) {
+				t.Fatalf("read inside the failure window = %v, want the remembered DeadlineExceeded", got)
+			}
+			if n := asked.Load(); n != 1 {
+				t.Fatalf("the node was asked %d times inside the failure window, want 1", n)
+			}
+			advance(launcherListFailureTTL)
+			readLauncherListForTest(ctx, s).want(t, "recovered")
+		})
+	})
+
 	t.Run("caller deadline does not start a failure window", func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		f.slowLaunchers = map[string]bool{"server": true}
