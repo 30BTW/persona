@@ -7,9 +7,13 @@ import type { RFBTransport } from '../core/RFBClient';
 import { RFBFramebuffer, RFBRegion } from '../core/RFBFramebuffer';
 import { ScreenDisplay, ScreenDisplays } from './ScreenDisplays';
 import { decodeScreenPatch } from '../platform/ScreenDecode';
-import { RFBCredentials } from '../core/RFBAuth';
+import { RFBAuth, RFBCredentials } from '../core/RFBAuth';
 import { RFBOwnerLease } from '../core/RFBOwnerLease';
 import { ScreenCredentialStore } from '../platform/ScreenCredentialStore';
+import { ScreenVideoLink } from './ScreenVideoLink';
+import type { ScreenVideoTransport } from './ScreenVideoLink';
+import { createScreenVideoSurfaceDecoder, isScreenVideoReady, parseScreenVideoAdvertise } from '../core/ScreenVideoProtocol';
+import type { ScreenVideoDecoderFactory, ScreenVideoFallbackKind } from '../core/ScreenVideoProtocol';
 import {
   canConnectVnc,
   defaultScreenAccount,
@@ -56,11 +60,32 @@ const MAX_PRELUDE_BYTES: number = 2 * 1024 * 1024;
 const SCREEN_RESPONSE_TIMEOUT_MS: number = 20000;
 const FRAME_INTERVAL_MS: number = 16;
 
+export interface ScreenVideoPreferenceStore {
+  load(key: string): Promise<string>;
+  save(key: string, value: string): Promise<void>;
+}
+
 class ComputerScreenRelay implements RFBTransport {
   private readonly stream: HubTransport;
   constructor(stream: HubTransport) { this.stream = stream; }
   sendBinary(bytes: ArrayBuffer, replaceQueuedMotion: boolean = false): boolean { return this.stream.sendBinary(bytes, replaceQueuedMotion); }
   close(): void { this.stream.close(); }
+}
+
+class ScreenVideoHubRelay implements ScreenVideoTransport {
+  private readonly stream: HubTransport;
+  constructor(stream: HubTransport) { this.stream = stream; }
+  connect(
+    onMessage: (message: string) => void,
+    onState: (state: string, cause?: Error) => void,
+    onBinary: (bytes: ArrayBuffer) => void
+  ): Promise<void> {
+    return this.stream.connect(onMessage, onState, onBinary);
+  }
+  sendBinary(bytes: ArrayBuffer): boolean { return this.stream.sendBinary(bytes); }
+  close(): void { this.stream.close(); }
+  getCloseCode(): number { return typeof this.stream.getCloseCode === 'function' ? this.stream.getCloseCode() : 0; }
+  getCloseReason(): string { return typeof this.stream.getCloseReason === 'function' ? this.stream.getCloseReason() : ''; }
 }
 
 /** One visible computer screen, bound to its selected machine owner and connection generation. */
@@ -95,6 +120,24 @@ export class ComputerScreen {
   @Trace phoneScreenErrorKey: string = '';
   @Trace phoneScreenLoadingWindows: boolean = false;
   @Trace phoneScreenPlacingId: string = '';
+  @Trace screenVideoAdvertised: boolean = false;
+  @Trace screenVideoReady: boolean = false;
+  @Trace screenVideoPermission: string = '';
+  @Trace screenVideoAsked: boolean = false;
+  @Trace screenVideoCodecs: string[] = [];
+  @Trace screenVideoPreferred: boolean = false;
+  @Trace videoShowing: boolean = false;
+  @Trace videoFallback: ScreenVideoFallbackKind = 'none';
+  @Trace videoFallbackMessageKey: string = '';
+  @Trace switchingDisplay: boolean = false;
+  @Trace pointerNormX: number = 0.5;
+  @Trace pointerNormY: number = 0.5;
+  @Trace pointerActive: boolean = false;
+
+  readonly videoLink: ScreenVideoLink = new ScreenVideoLink();
+  private customDecoderFactory: ScreenVideoDecoderFactory | undefined = undefined;
+  private customPrefStore: ScreenVideoPreferenceStore | undefined = undefined;
+  private videoPreferenceLoaded: string = '';
 
   private parent: ClientModel | undefined;
   private owner: ClientModel | undefined;
@@ -192,7 +235,10 @@ export class ComputerScreen {
       let streamPath: string = '';
 
       if (this.isLinuxDesktop) {
-        const response: Record<string, Object> = await repository.call(machineDesktopPath(row.id));
+        const prefetched = typeof owner.prefetchComputerStatus === 'function'
+          ? await owner.prefetchComputerStatus(targetMachine)
+          : undefined;
+        const response: Record<string, Object> = prefetched || await repository.call(machineDesktopPath(row.id));
         if (!this.isCurrent(attempt)) return;
         const desktop = parseMachineDesktop(response);
         if (!desktop.vnc) {
@@ -208,9 +254,18 @@ export class ComputerScreen {
         this.computerLocked = false;
         this.phoneScreenSupported = false;
         this.phoneScreenPermission = '';
+        this.screenVideoAdvertised = false;
+        this.screenVideoReady = false;
+        this.screenVideoPermission = '';
+        this.screenVideoAsked = false;
+        this.screenVideoCodecs = [];
+        this.screenVideoPreferred = false;
         streamPath = screenRelayPath(row.id, this.vncPort);
       } else {
-        const response: Record<string, Object> = await repository.call(machineComputerPath(row.id));
+        const prefetched = typeof owner.prefetchComputerStatus === 'function'
+          ? await owner.prefetchComputerStatus(targetMachine)
+          : undefined;
+        const response: Record<string, Object> = prefetched || await repository.call(machineComputerPath(row.id));
         if (!this.isCurrent(attempt)) return;
         if (!Wire.bool(response, 'screen_sharing')) {
           this.fail(attempt, 'computer_screen_sharing_off');
@@ -220,8 +275,25 @@ export class ComputerScreen {
         this.computerLocked = comp.desktop === 'locked';
         this.phoneScreenSupported = comp.phone_screen_version > 0;
         this.phoneScreenPermission = comp.phone_screen_permission;
+        const adv = comp.screen_video.version > 0
+          ? comp.screen_video
+          : parseScreenVideoAdvertise(Wire.object(targetMachine.data(), 'computer')['screen_video']);
+        this.screenVideoAdvertised = adv.version >= 1;
+        this.screenVideoReady = isScreenVideoReady(adv);
+        this.screenVideoPermission = adv.permission;
+        this.screenVideoAsked = adv.asked;
+        this.screenVideoCodecs = adv.codecs.slice();
+        const savedPref = await this.loadVideoPreference(owner, row);
+        if (!this.isCurrent(attempt)) return;
+        this.videoPreferenceLoaded = savedPref;
+        this.screenVideoPreferred = savedPref === 'video'
+          ? true
+          : savedPref === 'vnc'
+            ? false
+            : (this.screenVideoReady && this.hasVideoDecoder());
+        this.bindVideoLink(attempt);
         this.vncPort = 5900;
-        this.pairToken = generateScreenPairToken();
+        this.pairToken = generateScreenPairToken(RFBAuth.randomPairBytes());
         machineDisplays = ScreenDisplays.machine(response);
         this.machineDisplayRows = machineDisplays;
         streamPath = screenRelayPath(row.id, 5900, this.pairToken);
@@ -353,6 +425,21 @@ export class ComputerScreen {
     this.phoneScreenDisplay = null;
     this.phoneScreenDisplays = [];
     this.machineDisplayRows = [];
+    this.videoLink.close();
+    this.screenVideoAdvertised = false;
+    this.screenVideoReady = false;
+    this.screenVideoPermission = '';
+    this.screenVideoAsked = false;
+    this.screenVideoCodecs = [];
+    this.screenVideoPreferred = false;
+    this.videoPreferenceLoaded = '';
+    this.videoShowing = false;
+    this.videoFallback = 'none';
+    this.videoFallbackMessageKey = '';
+    this.switchingDisplay = false;
+    this.pointerNormX = 0.5;
+    this.pointerNormY = 0.5;
+    this.pointerActive = false;
     this.clearResponseTimer();
     this.socketReady = false;
     this.lastFrameAt = 0;
@@ -431,9 +518,186 @@ export class ComputerScreen {
     else this.retry();
   }
 
-  setViewingGesture(active: boolean): void { this.client?.holdUpdates(active); }
+  setViewingGesture(active: boolean): void { this.client?.holdUpdates(active || this.videoShowing); }
+
+  setVideoDecoderFactory(factory: ScreenVideoDecoderFactory): void {
+    this.customDecoderFactory = factory;
+    this.videoLink.setDecoderFactory(factory);
+  }
+
+  setVideoPreferenceStore(store: ScreenVideoPreferenceStore | undefined): void {
+    this.customPrefStore = store;
+  }
+
+  hasVideoDecoder(): boolean {
+    const decoder = this.customDecoderFactory ? this.customDecoderFactory() : createScreenVideoSurfaceDecoder();
+    return !!decoder && decoder.isSupported();
+  }
+
+  setVideoSurfaceId(surfaceId: string): void {
+    this.videoLink.setSurfaceId(surfaceId);
+  }
+
+  holdVideo(reason: string, on: boolean): void {
+    this.videoLink.hold(reason, on);
+  }
+
+  toggleVideoMode(): void {
+    if (this.screenVideoPreferred) this.stopVideoMode();
+    else this.startVideoMode();
+  }
+
+  startVideoMode(): void {
+    if (this.isLinuxDesktop || !this.screenVideoAdvertised) return;
+    this.screenVideoPreferred = true;
+    this.saveVideoPreference('video');
+    if (!this.screenVideoReady) {
+      const key = this.screenVideoAsked ? 'screen_video_fallback_permission' : 'screen_video_fallback_permission_asking';
+      this.videoFallback = 'not_allowed';
+      this.videoFallbackMessageKey = key;
+      return;
+    }
+    this.videoFallback = 'none';
+    this.videoFallbackMessageKey = '';
+    this.syncVideoLink(true);
+  }
+
+  async retryVideoMode(): Promise<void> {
+    if (!this.screenVideoAdvertised) return;
+    const attempt = this.attempt;
+    this.screenVideoPreferred = true;
+    this.saveVideoPreference('video');
+    if (!this.screenVideoReady && !this.isLinuxDesktop && this.repository && this.row) {
+      try {
+        const owner = this.owner;
+        const fresh = owner && typeof owner.prefetchComputerStatus === 'function'
+          ? await owner.prefetchComputerStatus(this.row, true)
+          : await this.repository.call(machineComputerPath(this.row.id));
+        if (!this.isCurrent(attempt) || !fresh) return;
+        const comp = parseMachineComputer(fresh);
+        const adv = comp.screen_video;
+        this.screenVideoAdvertised = adv.version >= 1;
+        this.screenVideoReady = isScreenVideoReady(adv);
+        this.screenVideoPermission = adv.permission;
+        this.screenVideoAsked = adv.asked;
+        this.screenVideoCodecs = adv.codecs.slice();
+      } catch (_) { /* Keep current readiness if refresh fails. */ }
+      if (!this.isCurrent(attempt)) return;
+      if (!this.screenVideoReady) {
+        this.videoFallback = 'not_allowed';
+        this.videoFallbackMessageKey = this.screenVideoAsked
+          ? 'screen_video_fallback_permission'
+          : 'screen_video_fallback_permission_asking';
+        return;
+      }
+      this.videoFallback = 'none';
+      this.videoFallbackMessageKey = '';
+    }
+    this.videoLink.retryNow();
+    this.syncVideoLink(true);
+  }
+
+  stopVideoMode(): void {
+    this.screenVideoPreferred = false;
+    this.saveVideoPreference('vnc');
+    this.videoLink.stopByUser();
+    this.videoShowing = false;
+    this.videoFallback = 'none';
+    this.videoFallbackMessageKey = '';
+    this.client?.holdUpdates(false);
+    if (this.isLive()) this.client?.refresh();
+  }
+
+  private videoPrefKey(row: ResourceRow): string {
+    return 'screen-video:' + (this.machineUID || row.id);
+  }
+
+  private async loadVideoPreference(owner: ClientModel, row: ResourceRow): Promise<string> {
+    const key = this.videoPrefKey(row);
+    try {
+      if (this.customPrefStore) return await this.customPrefStore.load(key);
+      if (typeof owner.loadView === 'function') return await owner.loadView(key);
+    } catch (_) { /* default */ }
+    return '';
+  }
+
+  private saveVideoPreference(value: string): void {
+    if (!this.row) return;
+    const key = this.videoPrefKey(this.row);
+    if (this.customPrefStore) {
+      this.customPrefStore.save(key, value).catch((): void => {});
+      return;
+    }
+    if (this.owner && typeof this.owner.saveView === 'function') {
+      this.owner.saveView(key, value).catch((): void => {});
+    }
+  }
+
+  private bindVideoLink(attempt: number): void {
+    if (this.customDecoderFactory) {
+      this.videoLink.setDecoderFactory(this.customDecoderFactory);
+    }
+    this.videoLink.onShowing = (on: boolean): void => {
+      if (!this.isCurrent(attempt)) return;
+      this.videoShowing = on;
+      this.client?.holdUpdates(on);
+      if (on) {
+        this.clearResponseTimer();
+        this.switchingDisplay = false;
+        this.hasFrame = true;
+      }
+    };
+    this.videoLink.onFirstFrame = (): void => {
+      if (!this.isCurrent(attempt)) return;
+      this.switchingDisplay = false;
+      this.clearResponseTimer();
+      this.hasFrame = true;
+    };
+    this.videoLink.onFallbackChanged = (kind: ScreenVideoFallbackKind, key: string): void => {
+      if (!this.isCurrent(attempt)) return;
+      this.videoFallback = kind;
+      if (kind === 'not_allowed' && !this.screenVideoAsked && this.screenVideoPermission === 'missing') {
+        this.videoFallbackMessageKey = 'screen_video_fallback_permission_asking';
+      } else {
+        this.videoFallbackMessageKey = key;
+      }
+    };
+  }
+
+  private selectedVideoDisplayId(): number | undefined {
+    const key = this.selectedDisplay;
+    if (!key) return undefined;
+    const n = Number(key);
+    return Number.isInteger(n) && n > 0 ? n : undefined;
+  }
+
+  private syncVideoLink(forceRetry: boolean = false): void {
+    if (this.isLinuxDesktop || !this.isLive() || !this.repository || !this.row || !this.pairToken) {
+      this.videoLink.rfb(undefined);
+      this.videoLink.want(undefined);
+      return;
+    }
+    const repo = this.repository;
+    this.videoLink.rfb({
+      machineId: this.row.id,
+      pairToken: this.pairToken,
+      createTransport: (path: string): ScreenVideoTransport => new ScreenVideoHubRelay(repo.transport.stream(path))
+    });
+    if (this.screenVideoPreferred && this.screenVideoReady && this.phoneScreenPhase !== 'on') {
+      this.videoLink.want({
+        displayId: this.selectedVideoDisplayId(),
+        codecs: this.screenVideoCodecs.length > 0 ? this.screenVideoCodecs : ['hevc', 'h264']
+      });
+      if (forceRetry) this.videoLink.retryNow();
+    } else {
+      this.videoLink.want(undefined);
+    }
+  }
 
   displayAspect(): number {
+    if (this.videoShowing && this.videoLink.width > 0 && this.videoLink.height > 0) {
+      return this.videoLink.width / this.videoLink.height;
+    }
     const view = this.client?.framebuffer.view;
     return view ? view.width / view.height : 0;
   }
@@ -443,8 +707,10 @@ export class ComputerScreen {
     if (!next || next.key === this.selectedDisplay || !this.isLive()) return;
     this.releasePointer();
     if (!this.client?.selectView(next)) { this.fail(this.attempt, 'computer_screen_connection_lost'); return; }
+    this.switchingDisplay = true;
     this.selectedDisplay = next.key;
     this.waitForFrame(this.attempt);
+    this.syncVideoLink();
   }
 
   private phoneScreenDisplaysAsScreenDisplays(): ScreenDisplay[] {
@@ -476,7 +742,7 @@ export class ComputerScreen {
   /** The framebuffer pixel under a point of the viewer, within the display it shows; [] outside the picture. */
   private pointInView(x: number, y: number, viewWidth: number, viewHeight: number): number[] {
     const view = this.client?.framebuffer.view;
-    if (!this.hasFrame || !this.controlAllowed() || !view || view.width <= 0 || view.height <= 0 || viewWidth <= 0 || viewHeight <= 0) return [];
+    if ((!this.hasFrame && !this.videoShowing) || !this.controlAllowed() || !view || view.width <= 0 || view.height <= 0 || viewWidth <= 0 || viewHeight <= 0) return [];
     const scale: number = Math.min(viewWidth / view.width, viewHeight / view.height);
     if (!Number.isFinite(scale) || scale <= 0) return [];
     const contentWidth: number = view.width * scale;
@@ -486,17 +752,25 @@ export class ComputerScreen {
     const localX: number = x - offsetX;
     const localY: number = y - offsetY;
     if (localX < 0 || localY < 0 || localX >= contentWidth || localY >= contentHeight) return [];
-    return [view.x + Math.floor(localX / contentWidth * view.width), view.y + Math.floor(localY / contentHeight * view.height)];
+    const nx = localX / contentWidth;
+    const ny = localY / contentHeight;
+    return [view.x + Math.floor(nx * view.width), view.y + Math.floor(ny * view.height), nx, ny];
   }
 
   pointerFromView(x: number, y: number, viewWidth: number, viewHeight: number, buttons: number): boolean {
     const pt = this.pointInView(x, y, viewWidth, viewHeight);
-    return pt.length === 2 && (this.client?.pointer(pt[0], pt[1], buttons) || false);
+    if (pt.length < 2) return false;
+    if (pt.length >= 4) {
+      this.pointerNormX = pt[2];
+      this.pointerNormY = pt[3];
+      this.pointerActive = true;
+    }
+    return this.client?.pointer(pt[0], pt[1], buttons) || false;
   }
 
   scrollFromView(x:number,y:number,width:number,height:number,notches:number):boolean {
     const pt=this.pointInView(x,y,width,height);
-    return pt.length===2 && (this.client?.wheel(pt[0],pt[1],notches) || false);
+    return pt.length>=2 && (this.client?.wheel(pt[0],pt[1],notches) || false);
   }
 
   scrollPointsInView(width:number,height:number):number {
@@ -521,7 +795,10 @@ export class ComputerScreen {
 
   pointerAt(x: number, y: number, buttons: number): boolean {
     const view = this.client?.framebuffer.view;
-    if (!view || !this.hasFrame || !this.controlAllowed() || !(x >= 0 && x < 1 && y >= 0 && y < 1)) return false;
+    if (!view || (!this.hasFrame && !this.videoShowing) || !this.controlAllowed() || !(x >= 0 && x < 1 && y >= 0 && y < 1)) return false;
+    this.pointerNormX = x;
+    this.pointerNormY = y;
+    this.pointerActive = true;
     return this.client?.pointer(view.x + Math.floor(x * view.width), view.y + Math.floor(y * view.height), buttons) || false;
   }
 
@@ -731,6 +1008,7 @@ export class ComputerScreen {
       this.phoneScreenDisplays = reply.displays.length > 0 ? reply.displays : [reply.display];
       this.phoneScreenPhase = 'on';
       this.applyPhoneScreenDisplayCrop();
+      this.syncVideoLink();
       return true;
     } catch (err) {
       if (!this.isCurrent(attempt)) return false;
@@ -832,6 +1110,7 @@ export class ComputerScreen {
         this.client.selectView(restored[0]);
       }
     }
+    this.syncVideoLink();
     if (wasActive && pair && repo && row) {
       try {
         await repo.transport.request(
@@ -936,6 +1215,7 @@ export class ComputerScreen {
       this.waitForFrame(attempt);
       this.remoteWidth = this.client?.framebuffer.width || 0;
       this.remoteHeight = this.client?.framebuffer.height || 0;
+      this.syncVideoLink();
       if (!wasLive && this.autoUnlockPending && !this.isLinuxDesktop) {
         this.autoUnlockPending = false;
         this.unlockWithKeptPassword().catch((): void => {});
@@ -970,6 +1250,7 @@ export class ComputerScreen {
   private frameArrived(attempt: number): void {
     if (!this.isCurrent(attempt)) { if (attempt === this.attempt) this.close(); return; }
     this.clearResponseTimer();
+    this.switchingDisplay = false;
     this.hasFrame = true;
     if (this.frameTimer !== -1) return;
     const wait = FRAME_INTERVAL_MS - (Date.now() - this.lastFrameAt);
@@ -1013,6 +1294,12 @@ export class ComputerScreen {
     this.displays = [];
     this.selectedDisplay = '';
     this.hasFrame = false;
+    this.switchingDisplay = false;
+    this.pointerActive = false;
+    this.videoLink.close();
+    this.videoShowing = false;
+    this.videoFallback = 'none';
+    this.videoFallbackMessageKey = '';
     this.cursor = undefined;
     this.clipboard = '';
     this.frameRevision++;

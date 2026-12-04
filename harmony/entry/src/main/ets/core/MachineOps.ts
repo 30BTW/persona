@@ -8,6 +8,9 @@
  * Zero ArkUI dependencies so host `node --test` suites can import directly.
  */
 
+import { parseScreenVideoAdvertise } from './ScreenVideoProtocol';
+import type { ScreenVideoAdvertiseInfo } from './ScreenVideoProtocol';
+
 function asRecord(value: Object | undefined | null): Record<string, Object> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return value as Record<string, Object>;
@@ -328,6 +331,7 @@ export interface MachineComputerInfo {
   readonly ready: boolean;
   readonly note: string;
   readonly x264_ffmpeg: string;
+  readonly screen_video: ScreenVideoAdvertiseInfo;
   readonly phone_screen_version: number;
   readonly phone_screen_permission: string;
   readonly job: ComputerJobInfo | null;
@@ -388,7 +392,7 @@ export function parseMachineComputer(raw: Record<string, Object>): MachineComput
       running: jobState === 'running'
     }
     : null;
-  const screenVideo = asRecord(raw['screen_video']);
+  const screenVideo = parseScreenVideoAdvertise(raw['screen_video']);
   const phoneScreen = asRecord(raw['phone_screen']);
   return {
     enabled: bool(raw, 'enabled', false),
@@ -405,7 +409,8 @@ export function parseMachineComputer(raw: Record<string, Object>): MachineComput
     chatgpt: bool(raw, 'chatgpt', false),
     ready: bool(raw, 'ready', false),
     note: str(raw, 'note'),
-    x264_ffmpeg: str(screenVideo, 'x264'),
+    x264_ffmpeg: screenVideo.x264,
+    screen_video: screenVideo,
     phone_screen_version: Math.floor(num(phoneScreen, 'version', 0)),
     phone_screen_permission: str(phoneScreen, 'permission'),
     job

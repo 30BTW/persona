@@ -51,11 +51,18 @@ export class ScreenPresenter {
   }
 
   async update(source: RFBFramebuffer, sampleStep: number = 1): Promise<image.PixelMap | undefined> {
+    let staleResolutions: ScreenResolution[] = [];
     if (source !== this.source || this.revision !== source.revision) {
-      this.clear();
+      staleResolutions = this.resolutions;
+      this.resolutions = [];
+      this.shown = undefined;
       this.source = source;
       this.revision = source.revision;
     }
+    const releaseStale = (): void => {
+      for (const res of staleResolutions) for (const slot of res.buffers) { slot.retired = true; slot.release(); }
+      staleResolutions = [];
+    };
     const step = sampleStep === 2 ? 2 : 1;
     let res = this.resolutions.find((r: ScreenResolution) => r.step === step);
     if (!res) { res = new ScreenResolution(step); this.resolutions.push(res); }
@@ -63,7 +70,7 @@ export class ScreenPresenter {
     const slot = res.buffers[index];
     if (slot.busy) return undefined;
     const changed = source.damage.take();
-    if (!changed.length && res === this.shown) return undefined;
+    if (!changed.length && res === this.shown) { releaseStale(); return undefined; }
     for (const rect of changed) for (const cached of this.resolutions) cached.changed(rect);
     const regions = slot.pending.take();
     slot.busy = true;
@@ -84,11 +91,13 @@ export class ScreenPresenter {
             region: { x: r.x, y: r.y, size: { width: r.width, height: r.height } } });
         }
       }
-      if (slot.retired) return undefined;
+      if (slot.retired) { releaseStale(); return undefined; }
       res.front = index;
       this.shown = res;
+      releaseStale();
       return slot.map;
     } catch (error) {
+      releaseStale();
       slot.map?.release();
       slot.map = undefined;
       if (!slot.retired) source.damage.add(new RFBRegion(0, 0, source.storedWidth, source.storedHeight));

@@ -1,4 +1,4 @@
-import { RFBARDReply, RFBAuth, RFBCredentials } from './RFBAuth';
+import { ARDExchangeState, RFBARDReply, RFBAuth, RFBCredentials } from './RFBAuth';
 import { RFBFramebuffer, RFBRegion } from './RFBFramebuffer';
 import { RFBZRLE } from './RFBZRLE';
 import { util } from '@kit.ArkTS';
@@ -411,12 +411,27 @@ export class RFBClient {
     if (length < 1 || length > RFBAuth.maxPrimeBytes) throw new RFBIssue('unsupported', 'rfb_prime_limit');
     const prime: Uint8Array = await this.reader.bytes(length);
     const serverKey: Uint8Array = await this.reader.bytes(length);
-    const credentials: RFBCredentials = await this.askForCredentials();
+    // Start native async DH key exchange immediately while waiting for user credentials (#7858).
+    const exchangePromise: Promise<ARDExchangeState> = RFBAuth.beginARDExchange(generator, prime, serverKey);
+    exchangePromise.catch((): void => {});
+    let credentials: RFBCredentials;
     try {
-      const reply: RFBARDReply = await RFBAuth.ard(generator, prime, serverKey, credentials.account, credentials.password);
+      credentials = await this.askForCredentials();
+    } catch (error) {
+      exchangePromise.then((state: ARDExchangeState): void => { state.clear(); }, (): void => {});
+      throw error as Error;
+    }
+    let exchange: ARDExchangeState | undefined;
+    try {
+      exchange = await exchangePromise;
+      const reply: RFBARDReply = await RFBAuth.sealARDWithExchange(exchange, credentials.account, credentials.password);
       if (!this.send(append(reply.sealed, reply.publicKey))) throw new RFBIssue('connection_lost');
     }
-    finally { credentials.account = ''; credentials.password = ''; }
+    finally {
+      exchange?.clear();
+      credentials.account = '';
+      credentials.password = '';
+    }
   }
 
   private async veNCrypt(): Promise<void> {

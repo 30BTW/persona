@@ -193,7 +193,7 @@ export function classifyAnnexBFlags(bytes: Uint8Array, codec: ScreenVideoCodec):
   for (let i = 0; i < units.length; i++) {
     const t = units[i].nalType;
     if (codec === 'hevc') {
-      if (t === 19 || t === 20 || t === 21) {
+      if (t >= 16 && t <= 21) {
         hasSync = true;
         hasSlice = true;
       } else if (t === 32 || t === 33 || t === 34) {

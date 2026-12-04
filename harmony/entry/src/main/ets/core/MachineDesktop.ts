@@ -158,11 +158,18 @@ export function canConnectVnc(account: string, password: string, isLinuxDesktop:
   return isLinuxDesktop || trimmed.length > 0;
 }
 
-export function generateScreenPairToken(): string {
-  const alphabet = '0123456789abcdef';
+export function generateScreenPairToken(randomBytes?: Uint8Array): string {
+  const bytes = new Uint8Array(16);
+  if (randomBytes && randomBytes.length >= 16) {
+    bytes.set(randomBytes.subarray(0, 16));
+  } else {
+    for (let i = 0; i < 16; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
   let out = '';
-  for (let i = 0; i < 24; i++) {
-    out += alphabet[Math.floor(Math.random() * 16)];
+  for (let i = 0; i < 16; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
   }
   return out;
 }

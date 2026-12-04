@@ -208,7 +208,15 @@ export struct MachineDirectory {
       this.bound = identity; this.readings = new Map(); this.detailSample = undefined; this.expanded = false;
       this.inspected = 0; this.range = 0; this.shownRange = 0; this.failed = false;
     }
-    if (this.active && this.model.connected) this.load(this.revision,roster);
+    if (this.active && this.model.connected) {
+      if (this.selected) {
+        const owner = this.model.directoryOwnerFor(this.selected);
+        if (owner?.connected && !owner.demo && typeof owner.prefetchComputerStatus === 'function') {
+          owner.prefetchComputerStatus(this.selected).catch(() => {});
+        }
+      }
+      this.load(this.revision,roster);
+    }
   }
   private async load(revision:number, roster:boolean):Promise<void> {
     const root = this.model, epoch = root.connectionGeneration(), scope = root.scope();

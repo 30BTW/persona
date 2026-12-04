@@ -38,6 +38,12 @@ import { Symbols } from '../design/Symbols';
 import { tr } from '../design/Strings';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import {
+  SCREEN_VIDEO_LOADING_DELAY_MS,
+  computeStableInlineHeight,
+  loadingDotOpacities
+} from '../core/ScreenVideoProtocol';
+import { shouldAnimateLoop } from '../core/MotionTokens';
 
 @ComponentV2
 export struct ComputerScreenPage {
@@ -76,6 +82,9 @@ export struct ComputerScreenPage {
   @Local viewingHeight: number = 0;
   @Local toolbarHeight: number = Tokens.touch + Tokens.gap * 2;
   @Local private env: NativeEnvironment = nativeEnvironment;
+  @Local private loadingOverlayShown: boolean = false;
+  @Local private loadingDotIndex: number = 0;
+  @Local private lockedInlineHeight: number = 0;
 
   private mounted: boolean = false;
   private dockedToPip: boolean = false;
@@ -83,6 +92,12 @@ export struct ComputerScreenPage {
   private rendering: boolean = false;
   private needsFrame: boolean = false;
   private presenter: ScreenPresenter = new ScreenPresenter();
+  private videoSurfaceController: XComponentController = new XComponentController();
+  private loadedSurfaceId: string = '';
+  private loadingDelayTimer: number = -1;
+  private loadingDotTimer: number = -1;
+  private lockedViewingW: number = 0;
+  private lockedViewingH: number = 0;
   private sampleStep: number = 0;
   @Local rasterWidth: number = 1;
   @Local rasterHeight: number = 1;
@@ -104,10 +119,11 @@ export struct ComputerScreenPage {
   private velocity: number = 0;
   private perPoint: number = 1;
 
-  aboutToAppear(): void { this.mounted = true; screenScrollPreference.load(this.getUIContext().getHostContext()); this.updateVisibility(); }
+  aboutToAppear(): void { this.mounted = true; screenScrollPreference.load(this.getUIContext().getHostContext()); this.updateVisibility(); this.syncLoadingOverlay(); }
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.stopLoadingOverlay();
     if (!this.dockedToPip) {
       this.deactivate();
     } else {
@@ -147,6 +163,10 @@ export struct ComputerScreenPage {
     this.phoneWindowsShown = false;
     this.inputMode = 'mouse';
     this.pointerDown = false;
+    this.lockedInlineHeight = 0;
+    this.lockedViewingW = 0;
+    this.lockedViewingH = 0;
+    this.stopLoadingOverlay();
     this.viewport.reset();
     this.clearFields();
     this.screen.hide();
@@ -173,7 +193,85 @@ export struct ComputerScreenPage {
   }
 
   @Monitor('screen.frameRevision') frameChanged(): void { this.decodeFrame(); }
-  @Monitor('screen.hasFrame') frameAvailabilityChanged(): void { if (!this.screen.hasFrame) this.clearFrame(); }
+  @Monitor('screen.hasFrame') frameAvailabilityChanged(): void {
+    if (!this.screen.hasFrame && !this.screen.switchingDisplay && !this.screen.videoShowing) this.clearFrame();
+  }
+
+  @Monitor('screen.videoShowing', 'screen.videoLink.width', 'screen.videoLink.height')
+  videoDisplayChanged(): void {
+    if (this.screen.videoShowing) {
+      const aspect = this.screen.displayAspect();
+      if (aspect > 0) {
+        this.frameRatio = aspect;
+        this.viewport.layout(this.frameAreaWidth, this.frameAreaHeight, this.frameRatio);
+      }
+    }
+    this.syncLoadingOverlay();
+  }
+
+  @Monitor('screen.phase', 'screen.hasFrame', 'framePixels', 'screen.switchingDisplay', 'env.reduceMotion', 'env.foreground')
+  loadingStateChanged(): void {
+    if (!this.screen.isLive()) {
+      this.lockedInlineHeight = 0;
+      this.lockedViewingW = 0;
+      this.lockedViewingH = 0;
+    }
+    this.screen.holdVideo('background', !this.env.foreground);
+    this.syncLoadingOverlay();
+  }
+
+  private syncLoadingOverlay(): void {
+    const waiting = this.isVisible() &&
+      ['live', 'authenticating', 'connecting', 'checking'].includes(this.screen.phase) &&
+      (!this.screen.hasFrame || (!this.framePixels && !this.screen.videoShowing)) &&
+      !(this.screen.switchingDisplay && this.framePixels);
+    if (!waiting) {
+      this.stopLoadingOverlay();
+      return;
+    }
+    if (!this.loadingOverlayShown && this.loadingDelayTimer === -1) {
+      this.loadingDelayTimer = setTimeout((): void => {
+        this.loadingDelayTimer = -1;
+        if (!this.mounted) return;
+        this.loadingOverlayShown = true;
+        this.syncLoadingDotLoop();
+      }, SCREEN_VIDEO_LOADING_DELAY_MS);
+    } else if (this.loadingOverlayShown) {
+      this.syncLoadingDotLoop();
+    }
+  }
+
+  private syncLoadingDotLoop(): void {
+    if (!this.loadingOverlayShown || !shouldAnimateLoop(this.isVisible(), this.env.foreground, this.env.reduceMotion)) {
+      if (this.loadingDotTimer !== -1) {
+        clearInterval(this.loadingDotTimer);
+        this.loadingDotTimer = -1;
+      }
+      return;
+    }
+    if (this.loadingDotTimer === -1) {
+      this.loadingDotTimer = setInterval((): void => {
+        if (!this.mounted || !this.loadingOverlayShown || !this.isVisible() ||
+          (this.screen.hasFrame && (!!this.framePixels || this.screen.videoShowing))) {
+          this.syncLoadingOverlay();
+          return;
+        }
+        this.loadingDotIndex = (this.loadingDotIndex + 1) % 3;
+      }, 450);
+    }
+  }
+
+  private stopLoadingOverlay(): void {
+    if (this.loadingDelayTimer !== -1) {
+      clearTimeout(this.loadingDelayTimer);
+      this.loadingDelayTimer = -1;
+    }
+    if (this.loadingDotTimer !== -1) {
+      clearInterval(this.loadingDotTimer);
+      this.loadingDotTimer = -1;
+    }
+    this.loadingOverlayShown = false;
+  }
 
   @Monitor('screen.phase') phaseChanged(): void {
     if (!this.screen.isLive()) this.clearFrame();
@@ -214,9 +312,16 @@ export struct ComputerScreenPage {
     this.trackpadY = 0.5;
     this.heldModifiers = [];
     this.pointerDown = false;
+    this.lockedInlineHeight = 0;
+    this.lockedViewingW = 0;
+    this.lockedViewingH = 0;
+    this.syncLoadingOverlay();
     const resumed = computerScreenPip.takeScreen(this.row.key());
     if (resumed) {
       this.screen = resumed;
+      if (this.loadedSurfaceId) this.screen.setVideoSurfaceId(this.loadedSurfaceId);
+      this.screen.holdVideo('background', !this.env.foreground);
+      this.screen.holdVideo('pip', false);
       if (this.screen.phoneScreenPhase === 'on') this.inputMode = 'phone';
       if (this.screen.isLive() && this.screen.hasFrame) this.decodeFrame();
       if (this.autoUnlock && !this.screen.isLinuxDesktop && this.screen.isLive()) {
@@ -225,6 +330,8 @@ export struct ComputerScreenPage {
       return;
     }
     this.inputMode = 'mouse';
+    if (this.loadedSurfaceId) this.screen.setVideoSurfaceId(this.loadedSurfaceId);
+    this.screen.holdVideo('background', !this.env.foreground);
     this.screen.open(this.model, this.row, false, this.autoUnlock).catch((): void => {});
   }
 
@@ -270,6 +377,11 @@ export struct ComputerScreenPage {
           this.sampleStep = step;
           this.rasterWidth = Math.ceil(source.storedWidth / step); this.rasterHeight = Math.ceil(source.storedHeight / step);
           this.frameRatio = this.screen.displayAspect();
+          if (this.lockedInlineHeight <= 0 && this.viewingWidth > 0 && this.viewingHeight > 0) {
+            this.lockedInlineHeight = computeStableInlineHeight(0, this.viewingWidth, this.viewingHeight, this.toolbarHeight, Tokens.page, this.frameRatio, false);
+            this.lockedViewingW = this.viewingWidth;
+            this.lockedViewingH = this.viewingHeight;
+          }
           this.viewport.layout(this.frameAreaWidth, this.frameAreaHeight, this.frameRatio);
           this.framePixels = next;
         } catch (_) {
@@ -491,6 +603,7 @@ export struct ComputerScreenPage {
     this.closeKeyboard();
     if (this.fullscreen) this.onFullscreen(false);
     this.dockedToPip = true;
+    this.screen.holdVideo('pip', true);
     this.clearFrame();
     computerScreenPip.dock(this.model, this.row, this.screen, undefined, this.fromSession);
     this.onMinimizePip();
@@ -526,7 +639,7 @@ export struct ComputerScreenPage {
     if (this.screen.displays[index]?.key === this.screen.selectedDisplay) return;
     this.pointerDown = false;
     this.viewport.reset();
-    this.clearFrame();
+    // Retain dimmed last frame snapshot until the new display frame lands (#14517).
     this.screen.selectDisplay(index);
     this.setViewingGesture(false);
   }
@@ -599,7 +712,7 @@ export struct ComputerScreenPage {
       this.setViewingGesture(false);
       return;
     }
-    if (!this.screen.hasFrame || !this.framePixels || !event.changedTouches.length) return;
+    if (!((this.screen.hasFrame && this.framePixels) || this.screen.videoShowing) || !event.changedTouches.length) return;
     const touch = event.changedTouches[0];
     const kind = event.type === TouchType.Down ? 'down' : event.type === TouchType.Up ? 'up' : event.type === TouchType.Move ? 'move' : 'cancel';
     const fingers: ScreenPoint[] = [];
@@ -787,8 +900,61 @@ export struct ComputerScreenPage {
   }
 
   private inlineFrameHeight(): number {
-    const aspect = this.framePixels ? this.frameRatio : this.screen.displayAspect() || 1.6;
-    return Math.max(1, Math.min((this.viewingWidth - 2 * Tokens.page) / aspect, this.viewingHeight - this.toolbarHeight));
+    const aspect = (this.framePixels || this.screen.videoShowing) ? this.frameRatio : this.screen.displayAspect() || 1.6;
+    return computeStableInlineHeight(
+      this.lockedInlineHeight,
+      this.viewingWidth,
+      this.viewingHeight,
+      this.toolbarHeight,
+      Tokens.page,
+      aspect,
+      this.screen.switchingDisplay
+    );
+  }
+
+  @Builder videoFallbackBanner() {
+    Row({ space: Tokens.spaceS }) {
+      SymbolGlyph($r('sys.symbol.info_circle'))
+        .fontSize('16vp')
+        .fontColor([Colors.working])
+        .flexShrink(0)
+      Text(tr(this.screen.videoFallbackMessageKey || 'screen_video_fallback_lost'))
+        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .fontColor(Colors.ink)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      Button(tr('screen_video_retry'), { type: ButtonType.Capsule })
+        .constraintSize({ minHeight: Tokens.controlCompact })
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+        .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
+        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Colors.onAction)
+        .backgroundColor(Colors.action)
+        .id('screen.video.retry')
+        .onClick((): void => { Haptics.tap(); void this.screen.retryVideoMode(); })
+      Button(tr('screen_video_stop'), { type: ButtonType.Capsule })
+        .constraintSize({ minHeight: Tokens.controlCompact })
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+        .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
+        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .fontColor(Colors.ink)
+        .backgroundColor(Colors.control)
+        .id('screen.video.stop')
+        .onClick((): void => { Haptics.tap(); this.screen.stopVideoMode(); })
+    }
+    .width('100%')
+    .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+    .backgroundColor(Colors.workingWash)
+    .borderRadius(Tokens.radiusControl)
+    .id('screen.video.fallback')
   }
 
   @Builder handbackBanner() {
@@ -1163,6 +1329,21 @@ export struct ComputerScreenPage {
           if (!this.screen.isLinuxDesktop && this.screen.phoneScreenSupported) {
             this.modeChip('phone', 'screen_mode_phone', 'screen.mode.phone')
           }
+          if (!this.screen.isLinuxDesktop && this.screen.screenVideoAdvertised) {
+            Button(tr(this.screen.screenVideoPreferred ? 'screen_video_stop_button' : 'screen_video_start_button'), { type: ButtonType.Capsule })
+              .constraintSize({ minHeight: Tokens.controlCompact })
+              .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+              .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontWeight(this.screen.screenVideoPreferred ? FontWeight.Bold : FontWeight.Medium)
+              .fontColor(this.screen.screenVideoPreferred ? Colors.link : Colors.ink)
+              .backgroundColor(this.screen.screenVideoPreferred ? Colors.needsWash : Colors.control)
+              .accessibilitySelected(this.screen.screenVideoPreferred)
+              .id('screen.video.toggle')
+              .onClick((): void => { Haptics.selection(); this.screen.toggleVideoMode(); })
+          }
           if (this.inputMode === 'trackpad' && this.screen.controlAllowed()) {
             Button(tr('screen_trackpad_center'), { type: ButtonType.Capsule })
               .constraintSize({ minHeight: Tokens.controlCompact })
@@ -1236,26 +1417,48 @@ export struct ComputerScreenPage {
   @Builder desktop() {
       Stack({ alignContent: Alignment.Center }) {
         Stack({ alignContent: Alignment.TopStart }) {
-          if (this.screen.isLive() && this.screen.hasFrame && this.framePixels) {
+          XComponent({
+            id: 'screen.video.surface',
+            type: XComponentType.SURFACE,
+            controller: this.videoSurfaceController
+          })
+            .onLoad((): void => {
+              const id = this.videoSurfaceController.getXComponentSurfaceId();
+              this.loadedSurfaceId = id;
+              this.screen.setVideoSurfaceId(id);
+            })
+            .onDestroy((): void => {
+              this.loadedSurfaceId = '';
+              this.screen.setVideoSurfaceId('');
+            })
+            .width(Math.max(1, this.viewport.displayed.width))
+            .height(Math.max(1, this.viewport.displayed.height))
+            .translate({ x: this.pixelAligned(this.viewport.displayed.x), y: this.pixelAligned(this.viewport.displayed.y) })
+            .visibility(this.screen.isLive() && this.screen.videoShowing ? Visibility.Visible : Visibility.Hidden)
+            .hitTestBehavior(HitTestMode.None)
+          if (this.screen.isLive() && (this.screen.hasFrame || this.screen.switchingDisplay) && this.framePixels && !this.screen.videoShowing) {
             Image(this.framePixels).id('screen.frame')
               .width(this.getUIContext().px2vp(this.rasterWidth)).height(this.getUIContext().px2vp(this.rasterHeight))
               .objectFit(ImageFit.Fill).autoResize(false).interpolation(ImageInterpolation.Low)
               .scale({ x: this.getUIContext().vp2px(this.viewport.displayed.width) / this.rasterWidth,
                 y: this.getUIContext().vp2px(this.viewport.displayed.height) / this.rasterHeight, centerX: 0, centerY: 0 })
               .translate({ x: this.pixelAligned(this.viewport.displayed.x), y: this.pixelAligned(this.viewport.displayed.y) })
+              .opacity(this.screen.switchingDisplay ? 0.45 : 1)
               .contentTransition(ContentTransitionEffect.IDENTITY).draggable(false).hitTestBehavior(HitTestMode.None)
-            if (this.inputMode === 'trackpad' && this.screen.controlAllowed()) {
-              Circle()
-                .width(14).height(14)
-                .fill(Colors.action)
-                .stroke(Colors.onAction).strokeWidth(2)
-                .position({
-                  x: this.viewport.displayed.x + this.trackpadX * this.viewport.displayed.width - 7,
-                  y: this.viewport.displayed.y + this.trackpadY * this.viewport.displayed.height - 7
-                })
-                .hitTestBehavior(HitTestMode.None)
-                .id('screen.trackpad.cursor')
-            }
+          }
+          if (this.screen.isLive() && this.screen.controlAllowed() &&
+            (this.inputMode === 'trackpad' || this.screen.pointerActive) &&
+            ((this.screen.hasFrame && this.framePixels) || this.screen.videoShowing)) {
+            Circle()
+              .width(14).height(14)
+              .fill(Colors.action)
+              .stroke(Colors.onAction).strokeWidth(2)
+              .position({
+                x: this.viewport.displayed.x + (this.inputMode === 'trackpad' ? this.trackpadX : this.screen.pointerNormX) * this.viewport.displayed.width - 7,
+                y: this.viewport.displayed.y + (this.inputMode === 'trackpad' ? this.trackpadY : this.screen.pointerNormY) * this.viewport.displayed.height - 7
+              })
+              .hitTestBehavior(HitTestMode.None)
+              .id(this.inputMode === 'trackpad' ? 'screen.trackpad.cursor' : 'screen.pointer.cursor')
           }
         }.width('100%').height('100%').clip(true).backgroundColor(this.fullscreen ? Color.Black : Colors.canvas).id('screen.viewport').onTouch((event: TouchEvent) => this.touchFrame(event))
         if (this.inputMode === 'phone' && (this.screen.phoneScreenPhase === 'starting' || this.screen.phoneScreenPhase === 'failed')) {
@@ -1278,17 +1481,30 @@ export struct ComputerScreenPage {
           .position({ top: Tokens.spaceS, left: Tokens.spaceS, right: Tokens.spaceS })
           .id('screen.phone.status')
         }
-        if (!this.screen.hasFrame || !this.framePixels) {
-          if (['live', 'authenticating', 'connecting', 'checking'].includes(this.screen.phase)) Column({ space: Tokens.gap }) {
-            LoadingProgress().width(Tokens.touch).height(Tokens.touch)
-            Text(tr(this.screen.messageKey)).id('screen.status')
-              .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('bodyUi'))
-              .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-              .lineHeight(Tokens.typeLineHeightVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
-              .fontColor(this.fullscreen ? Colors.secondaryGlassInk : Colors.secondary).textAlign(TextAlign.Center)
-          }.align(Alignment.Center).padding(Tokens.page)
-          else if (!this.screen.credentialsRequested) Column({ space: Tokens.gap }) {
+        if ((!this.screen.hasFrame || (!this.framePixels && !this.screen.videoShowing)) && !(this.screen.switchingDisplay && this.framePixels)) {
+          if (['live', 'authenticating', 'connecting', 'checking'].includes(this.screen.phase)) {
+            if (this.loadingOverlayShown) {
+              Column({ space: Tokens.spaceS }) {
+                Row({ space: 6 }) {
+                  Circle().width(6).height(6)
+                    .fill(this.fullscreen ? Colors.secondaryGlassInk : Colors.secondary)
+                    .opacity(loadingDotOpacities(this.env.reduceMotion, this.loadingDotIndex)[0])
+                  Circle().width(6).height(6)
+                    .fill(this.fullscreen ? Colors.secondaryGlassInk : Colors.secondary)
+                    .opacity(loadingDotOpacities(this.env.reduceMotion, this.loadingDotIndex)[1])
+                  Circle().width(6).height(6)
+                    .fill(this.fullscreen ? Colors.secondaryGlassInk : Colors.secondary)
+                    .opacity(loadingDotOpacities(this.env.reduceMotion, this.loadingDotIndex)[2])
+                }.id('screen.loading.dots')
+                Text(tr(this.screen.messageKey)).id('screen.status')
+                  .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('secondary'))
+                  .maxFontScale(Tokens.typeMaxScale('secondary'))
+                  .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
+                  .fontColor(this.fullscreen ? Colors.secondaryGlassInk : Colors.secondary).textAlign(TextAlign.Center)
+              }.align(Alignment.Center).padding(Tokens.page).id('screen.loading.quiet')
+            }
+          } else if (!this.screen.credentialsRequested) Column({ space: Tokens.gap }) {
             Text(tr(this.screen.messageKey)).id('screen.error.' + (this.screen.failureDetail || 'status'))
               .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('bodyUi'))
@@ -1349,6 +1565,7 @@ export struct ComputerScreenPage {
           Column({ space: Tokens.fine }) {
             this.machineHeading(false)
             if (this.isAgentWaiting()) this.handbackBanner()
+            if (this.screen.videoFallback !== 'none' && !this.screen.videoShowing) this.videoFallbackBanner()
             if (this.screen.loginNotice) this.loginNotice()
           }.width('100%').padding({ left: Tokens.page, right: Tokens.page, top: Tokens.gap, bottom: Tokens.inset })
         }
@@ -1358,8 +1575,17 @@ export struct ComputerScreenPage {
         }.layoutWeight(1).width('100%').alignItems(HorizontalAlign.Center)
           .padding({ left: this.fullscreen ? 0 : Tokens.page, right: this.fullscreen ? 0 : Tokens.page })
           .onAreaChange((_old: Area, area: Area): void => {
-            this.viewingWidth = Number(area.width);
-            this.viewingHeight = Number(area.height);
+            const nextW = Number(area.width);
+            const nextH = Number(area.height);
+            this.viewingWidth = nextW;
+            this.viewingHeight = nextH;
+            if (this.screen.isLive() && !this.screen.switchingDisplay && nextW > 0 && nextH > 0 &&
+              (this.lockedInlineHeight <= 0 || Math.abs(nextW - this.lockedViewingW) > 1 || Math.abs(nextH - this.lockedViewingH) > 1)) {
+              const aspect = (this.framePixels || this.screen.videoShowing) ? this.frameRatio : (this.screen.displayAspect() || 1.6);
+              this.lockedInlineHeight = computeStableInlineHeight(0, nextW, nextH, this.toolbarHeight, Tokens.page, aspect, false);
+              this.lockedViewingW = nextW;
+              this.lockedViewingH = nextH;
+            }
           })
         if (this.clipboardBarShown && this.screen.isLive()) this.clipboardTools()
         if ((this.keyboardShown || this.shortcutBarShown) && this.screen.isLive() && this.screen.controlAllowed()) this.keyboardTools()

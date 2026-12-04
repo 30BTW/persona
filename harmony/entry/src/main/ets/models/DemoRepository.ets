@@ -563,7 +563,7 @@ export class DemoRepository extends HubRepository {
       [
         true, true, '0.4.2', true, 'granted', 'granted', 'active', true, false, false, 'cua', false, true,
         [demoRecord(['id', 'x', 'y', 'width', 'height', 'main', 'scale'], [1, 0, 0, 1512, 982, true, 2])],
-        demoRecord(['version', 'permission', 'x264'], [1, 'granted', 'ffmpeg 7.1']),
+        demoRecord(['version', 'codecs', 'permission', 'asked', 'x264'], [1, ['hevc', 'h264'], 'granted', true, 'ffmpeg 7.1']),
         demoRecord(['version', 'permission'], [1, 'granted'])
       ]
     );

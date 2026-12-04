@@ -302,6 +302,13 @@ export class SideLandingTarget {
 
 export type WidgetTodoToggleResult = 'applied' | 'drop' | 'retry';
 
+interface CachedComputerStatus {
+  data: Record<string, Object>;
+  fetchedAt: number;
+  generation: number;
+  scope: string;
+}
+
 @ObservedV2
 export class ClientModel {
   readonly ssh: SshTunnel = new SshTunnel();
@@ -5679,6 +5686,64 @@ export class ClientModel {
       this.selectProfile(this.profile, true).catch(() => undefined);
     }
     return true;
+  }
+
+  private computerStatusCache: Map<string, CachedComputerStatus> = new Map();
+  private computerStatusPending: Map<string, Promise<Record<string, Object> | undefined>> = new Map();
+
+  cachedComputerStatus(row: ResourceRow, maxAgeMs: number = 30000): Record<string, Object> | undefined {
+    if (!row || !row.id) return undefined;
+    const key = (row.isLinuxDesktop() ? 'desktop:' : 'computer:') + row.id;
+    const entry = this.computerStatusCache.get(key);
+    if (!entry) return undefined;
+    if (entry.generation !== this.generation || entry.scope !== this.scope()) return undefined;
+    if (Date.now() - entry.fetchedAt > maxAgeMs) return undefined;
+    return entry.data;
+  }
+
+  updateComputerStatusCache(row: ResourceRow, data: Record<string, Object>): void {
+    if (!row || !row.id) return;
+    const key = (row.isLinuxDesktop() ? 'desktop:' : 'computer:') + row.id;
+    this.computerStatusCache.set(key, {
+      data,
+      fetchedAt: Date.now(),
+      generation: this.generation,
+      scope: this.scope()
+    });
+  }
+
+  invalidateComputerStatus(machineId: string): void {
+    this.computerStatusCache.delete('computer:' + machineId);
+    this.computerStatusCache.delete('desktop:' + machineId);
+  }
+
+  async prefetchComputerStatus(row: ResourceRow, force: boolean = false): Promise<Record<string, Object> | undefined> {
+    if (!row || !row.id || this.demo || !this.connected) return undefined;
+    const key = (row.isLinuxDesktop() ? 'desktop:' : 'computer:') + row.id;
+    if (!force) {
+      const cached = this.cachedComputerStatus(row);
+      if (cached) return cached;
+      const inflight = this.computerStatusPending.get(key);
+      if (inflight) return inflight;
+    }
+    const generation = this.generation;
+    const scope = this.scope();
+    const encId = segment((row.id || '').trim());
+    const path = row.isLinuxDesktop()
+      ? '/api/v1/machines/' + encId + '/desktop'
+      : '/api/v1/machines/' + encId + '/computer';
+    const work = this.repo().call(path).then((res: Record<string, Object>): Record<string, Object> => {
+      if (this.owns(generation, scope)) {
+        this.computerStatusCache.set(key, { data: res, fetchedAt: Date.now(), generation, scope });
+      }
+      return res;
+    }).finally((): void => {
+      if (this.computerStatusPending.get(key) === work) {
+        this.computerStatusPending.delete(key);
+      }
+    });
+    this.computerStatusPending.set(key, work);
+    return work;
   }
 
   /** Tests reachability of a candidate Hub URL and returns measured latency without leaking credentials. */

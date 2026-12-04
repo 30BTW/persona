@@ -452,7 +452,7 @@ test('ComputerScreen One-Tap Lock, Biometric Unlock audit POST (empty body), Cli
   try {
     await waitFor(() => onBinary !== undefined);
     const streamReq = requests.find((r) => r.kind === 'stream');
-    assert.match(streamReq.path, /^\/api\/v1\/machines\/mac-1\/ports\/5900\/connect\?pair=[0-9a-f]{24}$/);
+    assert.match(streamReq.path, /^\/api\/v1\/machines\/mac-1\/ports\/5900\/connect\?pair=[0-9a-f]{32}$/);
 
     const name = [...new TextEncoder().encode('Mac')];
     onBinary(new Uint8Array([

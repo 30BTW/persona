@@ -350,6 +350,8 @@ export class HubTransport {
   private fragmentSize: number = 0;
   private sendQueue: Promise<void> = Promise.resolve();
   private replaceablePayload: Uint8Array | undefined;
+  private closeCode: number = 0;
+  private closeReason: string = '';
 
   private readonly access: HubAccess | undefined;
   private readonly credentialOrigin: string;
@@ -360,13 +362,17 @@ export class HubTransport {
     this.hubId = config.hubId;
     this.token = config.token;
     this.pin = config.pin;
-    this.inboundLimit = streamPath === '/api/v1/ws' ? MAX_HUB_EVENT_BYTES : MAX_FRAME_BYTES;
+    const isVideoStream = /^\/api\/v1\/machines\/[^/]+\/screen\/video\/connect(?:\?|$)/.test(streamPath);
+    this.inboundLimit = streamPath === '/api/v1/ws' ? MAX_HUB_EVENT_BYTES : isVideoStream ? 8 * 1024 * 1024 : MAX_FRAME_BYTES;
     this.managerId = config.managerId; this.streamPath = streamPath; routePath(this.endpoint, streamPath);
     this.proxy = config.proxy;
     if (this.proxy && (this.endpoint.scheme !== 'https' || this.proxy.host !== '127.0.0.1' || !this.pin)) throw new Error('ssh_invalid_config');
     if (this.token && this.endpoint.scheme !== 'https') throw new Error('credentials_require_https');
     if (this.pin && this.endpoint.scheme !== 'https') throw new Error('pin_requires_https');
   }
+
+  getCloseCode(): number { return this.closeCode; }
+  getCloseReason(): string { return this.closeReason; }
 
   private streamNetwork:StreamNetworkRule|undefined;
   private outgoingLimit(opcode:number):number {
@@ -932,7 +938,10 @@ export class HubTransport {
         if (code < 1000 || code === 1004 || code === 1005 || code === 1006 || code === 1015 || (code > 1014 && code < 3000) || code > 4999) {
           this.failSocket(new Error('invalid_close_frame')); return;
         }
-        try { utf8String(payload.slice(2), true); } catch (_) { this.failSocket(new Error('invalid_close_frame')); return; }
+        let reason = '';
+        try { reason = utf8String(payload.slice(2), true); } catch (_) { this.failSocket(new Error('invalid_close_frame')); return; }
+        this.closeCode = code;
+        this.closeReason = reason;
       }
       this.closing = true;
       this.withTimeout(this.enqueueFrame(8, payload), 500, 'close_timeout').catch(() => undefined)

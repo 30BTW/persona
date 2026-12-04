@@ -182,8 +182,10 @@ export struct MachineDesktopSection {
     const rev = ++this.rev;
     this.loading = true;
     try {
-      const raw = await owner.repo().call(machineDesktopPath(this.row.id));
-      if (!this.mounted || rev !== this.rev) return;
+      const raw = typeof owner.prefetchComputerStatus === 'function'
+        ? await owner.prefetchComputerStatus(this.row, true)
+        : await owner.repo().call(machineDesktopPath(this.row.id));
+      if (!raw || !this.mounted || rev !== this.rev) return;
       this.fresh = parseMachineDesktop(raw);
     } catch (_) {
       // 404 means screen-share module off or non-Linux; keep roster desktop info.
@@ -367,8 +369,10 @@ export struct MachineComputerControlSection {
     this.loading = true;
     void this.checkSavedCredential(owner, rev);
     try {
-      const raw = await owner.repo().call(machineComputerPath(this.row.id));
-      if (!this.mounted || rev !== this.rev) return;
+      const raw = typeof owner.prefetchComputerStatus === 'function'
+        ? await owner.prefetchComputerStatus(this.row, true)
+        : await owner.repo().call(machineComputerPath(this.row.id));
+      if (!raw || !this.mounted || rev !== this.rev) return;
       const parsed = parseMachineComputer(raw);
       this.info = parsed;
       this.unavailable = false;
@@ -403,6 +407,7 @@ export struct MachineComputerControlSection {
     try {
       const payload = Wire.payload([field], [value]);
       const raw = await owner.repo().call(machineComputerPath(this.row.id), 'PUT', payload);
+      if (typeof owner.updateComputerStatusCache === 'function') owner.updateComputerStatusCache(this.row, raw);
       if (!this.mounted) return;
       this.info = parseMachineComputer(raw);
       Haptics.selection();
@@ -430,6 +435,7 @@ export struct MachineComputerControlSection {
     this.busyAction = action;
     try {
       const raw = await owner.repo().call(machineComputerActionPath(this.row.id, action), 'POST', {});
+      if (typeof owner.updateComputerStatusCache === 'function') owner.updateComputerStatusCache(this.row, raw);
       if (!this.mounted) return;
       const parsed = parseMachineComputer(raw);
       this.info = parsed;

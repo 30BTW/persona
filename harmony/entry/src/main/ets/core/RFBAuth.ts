@@ -13,6 +13,40 @@ export class RFBARDReply {
   constructor(sealed: Uint8Array, publicKey: Uint8Array) { this.sealed = sealed; this.publicKey = publicKey; }
 }
 
+/** Pre-warmed ARD Diffie-Hellman key-exchange state ready for credential sealing (#7858). */
+export class ARDExchangeState {
+  publicKey: Uint8Array;
+  shared: Uint8Array;
+  private cleared: boolean = false;
+
+  constructor(publicKey: Uint8Array, shared: Uint8Array) {
+    this.publicKey = publicKey;
+    this.shared = shared;
+  }
+
+  get isCleared(): boolean {
+    return this.cleared;
+  }
+
+  clear(): void {
+    this.cleared = true;
+    this.shared.fill(0);
+  }
+}
+
+function modPowBigInt(base: bigint, exponent: bigint, modulus: bigint): bigint {
+  if (modulus <= 1n) return 0n;
+  let result = 1n;
+  let b = base % modulus;
+  let e = exponent;
+  while (e > 0n) {
+    if ((e & 1n) === 1n) result = (result * b) % modulus;
+    e >>= 1n;
+    if (e > 0n) b = (b * b) % modulus;
+  }
+  return result;
+}
+
 function unsignedValue(bytes: Uint8Array): bigint {
   return BigInt('0x' + Array.from(bytes).map((byte: number): string => byte.toString(16).padStart(2, '0')).join(''));
 }
@@ -261,6 +295,16 @@ export class RFBAuth {
   static readonly maxPrimeBytes: number = 512;
   static readonly preferred: number[] = [RFBAuth.securityARD, RFBAuth.veNCrypt, RFBAuth.vncAuth, RFBAuth.none];
 
+  static randomPairBytes(): Uint8Array | undefined {
+    try {
+      const rnd = cryptoFramework?.createRandom?.();
+      if (rnd && typeof rnd.generateRandomSync === 'function') {
+        return rnd.generateRandomSync(16).data;
+      }
+    } catch (_) { /* Fallback to pure-TS generator in host tests. */ }
+    return undefined;
+  }
+
   static be32(value: number): Uint8Array {
     return new Uint8Array([(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]);
   }
@@ -337,32 +381,103 @@ export class RFBAuth {
     return out;
   }
 
-  static async ard(generator: Uint8Array, prime: Uint8Array, serverKey: Uint8Array, account: string, password: string): Promise<RFBARDReply> {
+  /**
+   * Starts the ARD Diffie-Hellman key exchange asynchronously as soon as server parameters arrive (#7858),
+   * allowing 4096-bit DH exponentiations to complete while waiting for user credentials.
+   */
+  static async beginARDExchange(
+    generator: Uint8Array,
+    prime: Uint8Array,
+    serverKey: Uint8Array,
+    privateKey?: Uint8Array
+  ): Promise<ARDExchangeState> {
     if (prime.length < 1 || prime.length > RFBAuth.maxPrimeBytes || (prime[prime.length - 1] & 1) !== 1 ||
-      generator.length < 1 || generator.length > 4 || serverKey.length !== prime.length)
+      generator.length < 1 || generator.length > 4 || serverKey.length !== prime.length) {
       throw new Error('rfb_crypto');
-    // Screen Sharing supplies its own DH group. Keep the two large exponentiations in the async native provider.
-    const params: cryptoFramework.DHCommonParamsSpec = { algName: 'DH', specType: cryptoFramework.AsyKeySpecType.COMMON_PARAMS_SPEC,
-      p: unsignedValue(prime), g: unsignedValue(generator), l: 0 };
-    const peerSpec: cryptoFramework.DHPubKeySpec = { algName: 'DH', specType: cryptoFramework.AsyKeySpecType.PUBLIC_KEY_SPEC,
-      params: params, pk: unsignedValue(serverKey) };
+    }
+    if (privateKey !== undefined && privateKey.length === 0) {
+      throw new Error('rfb_crypto');
+    }
+    const p = unsignedValue(prime);
+    const g = unsignedValue(generator);
+    // Screen Sharing supplies its own DH group. Keep the large exponentiations in the async native provider.
+    const params: cryptoFramework.DHCommonParamsSpec = {
+      algName: 'DH',
+      specType: cryptoFramework.AsyKeySpecType.COMMON_PARAMS_SPEC,
+      p,
+      g,
+      l: 0
+    };
+    const peerSpec: cryptoFramework.DHPubKeySpec = {
+      algName: 'DH',
+      specType: cryptoFramework.AsyKeySpecType.PUBLIC_KEY_SPEC,
+      params,
+      pk: unsignedValue(serverKey)
+    };
     const peer = await cryptoFramework.createAsyKeyGeneratorBySpec(peerSpec).generatePubKey();
-    const pair = await cryptoFramework.createAsyKeyGeneratorBySpec(params).generateKeyPair();
+    let pair: cryptoFramework.KeyPair;
+    if (privateKey !== undefined) {
+      const sk = unsignedValue(privateKey);
+      const pk = modPowBigInt(g, sk, p);
+      const keyPairSpec: cryptoFramework.DHKeyPairSpec = {
+        algName: 'DH',
+        specType: cryptoFramework.AsyKeySpecType.KEY_PAIR_SPEC,
+        params,
+        sk,
+        pk
+      };
+      pair = await cryptoFramework.createAsyKeyGeneratorBySpec(keyPairSpec).generateKeyPair();
+    } else {
+      pair = await cryptoFramework.createAsyKeyGeneratorBySpec(params).generateKeyPair();
+    }
     const shared = new Uint8Array(prime.length);
     try {
       const secret = await cryptoFramework.createKeyAgreement('DH').generateSecret(pair.priKey, peer);
       try {
         if (!secret.data.length || secret.data.length > shared.length) throw new Error('rfb_crypto');
         shared.set(secret.data, shared.length - secret.data.length);
-      } finally { secret.data.fill(0); }
+      } finally {
+        secret.data.fill(0);
+      }
       const publicValue = pair.pubKey.getAsyKeySpec(cryptoFramework.AsyKeySpecItem.DH_PK_BN) as bigint;
-      const padding = await cryptoFramework.createRandom().generateRandom(128);
-      const sealed = await RFBAuth.sealARD(shared, account, password, padding.data);
-      return new RFBARDReply(sealed, publicKeyBytes(publicValue, prime.length));
+      return new ARDExchangeState(publicKeyBytes(publicValue, prime.length), shared);
+    } catch (error) {
+      shared.fill(0);
+      throw error as Error;
     } finally {
       pair.priKey.clearMem();
-      shared.fill(0);
     }
+  }
+
+  /** Completes ARD authentication in sub-millisecond MD5 + AES-128-ECB once credentials are provided, zeroing secrets. */
+  static async sealARDWithExchange(
+    exchange: ARDExchangeState,
+    account: string,
+    password: string,
+    fill?: Uint8Array
+  ): Promise<RFBARDReply> {
+    if (exchange.isCleared || !exchange.shared.length) throw new Error('rfb_crypto');
+    if (fill !== undefined && fill.length !== 128) throw new Error('rfb_crypto');
+    try {
+      const padding = fill ? new Uint8Array(fill) : (await cryptoFramework.createRandom().generateRandom(128)).data;
+      const sealed = await RFBAuth.sealARD(exchange.shared, account, password, padding);
+      return new RFBARDReply(sealed, exchange.publicKey);
+    } finally {
+      exchange.clear();
+    }
+  }
+
+  static async ard(
+    generator: Uint8Array,
+    prime: Uint8Array,
+    serverKey: Uint8Array,
+    account: string,
+    password: string,
+    privateKey?: Uint8Array,
+    fill?: Uint8Array
+  ): Promise<RFBARDReply> {
+    const exchange = await RFBAuth.beginARDExchange(generator, prime, serverKey, privateKey);
+    return await RFBAuth.sealARDWithExchange(exchange, account, password, fill);
   }
 
   static async sealARD(shared: Uint8Array, account: string, password: string, block: Uint8Array): Promise<Uint8Array> {
