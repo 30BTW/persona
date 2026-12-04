@@ -16,7 +16,6 @@ import {
   canOwnerAuthorize,
   defaultWebBundleClient,
   deriveRiskGateState,
-  matchingReceipt,
   type ExtensionWebBundleClient,
   type WebBundlePageStatus,
   type WebBundlePayload,
@@ -421,7 +420,7 @@ export function ExtensionWebBundleView({
 
   // Fetch the sealed bundle payload ONLY when server state is enabled with a matching PASS receipt.
   useEffect(() => {
-    if (!status || gateState !== "enabled") {
+    if (revoking || !status || gateState !== "enabled") {
       setPayload(null);
       return;
     }
@@ -439,19 +438,19 @@ export function ExtensionWebBundleView({
     return () => {
       cancelled = true;
     };
-  }, [status, gateState, payload, extensionId, pageId, manager, client]);
+  }, [status, gateState, payload, extensionId, pageId, manager, client, revoking]);
 
   const handleStartReview = useCallback(async () => {
     if (!status) return;
     setBusyAction("review");
     setError(null);
     try {
-      const job = await client.startReview(extensionId, pageId, {
+      const next = await client.startReview(extensionId, pageId, {
         digest: status.digest,
         revision: status.revision,
         manager,
       });
-      setStatus((prev) => (prev ? { ...prev, review_job: job } : prev));
+      setStatus((prev) => prev === status ? next : prev);
     } catch (e: unknown) {
       setError(errorText(e));
     } finally {
@@ -461,18 +460,15 @@ export function ExtensionWebBundleView({
 
   const handleAuthorize = useCallback(async () => {
     if (!status || !canOwnerAuthorize(status)) return;
-    const receipt = matchingReceipt(status);
-    if (!receipt) return;
     setBusyAction("authorize");
     setError(null);
     try {
       const next = await client.authorize(extensionId, pageId, {
         digest: status.digest,
         revision: status.revision,
-        receiptId: receipt.receipt_id,
         manager,
       });
-      setStatus(next);
+      setStatus((prev) => prev === status ? next : prev);
     } catch (e: unknown) {
       setError(errorText(e));
     } finally {
@@ -481,21 +477,22 @@ export function ExtensionWebBundleView({
   }, [status, client, extensionId, pageId, manager]);
 
   const handleRevoke = useCallback(async () => {
+    if (!status) return;
     setRevoking(true);
     setError(null);
     // Drop payload immediately so the sandbox unmounts right away.
     setPayload(null);
     try {
-      const next = await client.revoke(extensionId, pageId, { manager });
-      setStatus(next);
+      const next = await client.revoke(extensionId, pageId, { digest: status.digest, revision: status.revision, manager });
+      setStatus((prev) => prev === status ? next : prev);
     } catch (e: unknown) {
       setError(errorText(e));
       // Fail closed locally even if network fails: drop enabled state so sandbox stays torn down.
-      setStatus((prev) => (prev ? { ...prev, state: "unreviewed", authorized_at: undefined } : prev));
+      setStatus((prev) => prev === status ? { ...status, state: "unreviewed", authorized_at: undefined } : prev);
     } finally {
       setRevoking(false);
     }
-  }, [client, extensionId, pageId, manager]);
+  }, [status, client, extensionId, pageId, manager]);
 
   const switchToFallback = status?.fallback_ui && onSwitchToFallback
     ? () => onSwitchToFallback(status.fallback_ui!)

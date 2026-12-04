@@ -9,7 +9,7 @@
 //   - HIGH_RISK and INCOMPLETE receipts hard-block authorization (no bypass);
 //   - Any digest/revision mismatch (such as an extension upgrade) drops authorization back to unreviewed.
 import { api, enc } from "./api";
-import { extRoot } from "./extension-api";
+import { t } from "../i18n";
 import { stampedHeaders } from "./manager-choice";
 
 /** Server-derived 3-state authorization model for custom extension Web pages (PR 3). */
@@ -47,8 +47,8 @@ export interface WebBundleFileEntry {
 
 export interface StaticScanFinding {
   id: string;
-  code: string;
-  severity: StaticScanSeverity;
+  code?: string;
+  severity?: StaticScanSeverity;
   path?: string;
   line?: number;
   summary: string;
@@ -66,7 +66,7 @@ export interface WebBundleReviewReceipt {
   receipt_id: string;
   /** Bound page digest D = sha256(owner, manager, install, extension_id, page_id, tier, entry, sorted files, contract[, backend_digest]). */
   digest: string;
-  revision: number;
+  revision: string;
   verdict: WebBundleReviewVerdict;
   /** Plain-text risk report produced by the owner's restricted Agent. Rendered strictly as plain text, never HTML/Markdown. */
   report: string;
@@ -103,7 +103,7 @@ export interface WebBundlePageStatus {
   /** Server-derived 3-state status: unreviewed | reviewed_pending_owner | enabled. */
   state: WebBundleAuthState;
   digest: string;
-  revision: number;
+  revision: string;
   previous_digest?: string;
   upgraded?: boolean;
   /** Explicit allowlisted backend action names (empty for Tier 1 static pages). */
@@ -119,7 +119,7 @@ export interface WebBundlePageStatus {
 
 export interface WebBundlePayload {
   digest: string;
-  revision: number;
+  revision: string;
   entry: string;
   /** Entry HTML bytes decoded as UTF-8. */
   html: string;
@@ -210,7 +210,7 @@ const SEVERITY_RANK: Record<StaticScanSeverity, number> = { critical: 4, high: 3
 export function highestFindingSeverity(findings: readonly StaticScanFinding[]): StaticScanSeverity | null {
   let best: StaticScanSeverity | null = null;
   for (const f of findings) {
-    if (!best || SEVERITY_RANK[f.severity] > SEVERITY_RANK[best]) best = f.severity;
+    if (f.severity && (!best || SEVERITY_RANK[f.severity] > SEVERITY_RANK[best])) best = f.severity;
   }
   return best;
 }
@@ -231,45 +231,130 @@ export function formatByteSize(bytes: number): string {
 
 // ── Mockable Hub API Client Adapter ──
 
+type OwnerDecision = Pick<WebBundlePageStatus, "digest" | "revision"> & { manager?: string };
+
 export interface ExtensionWebBundleClient {
   getStatus(extensionId: string, pageId: string, manager?: string): Promise<WebBundlePageStatus>;
-  startReview(extensionId: string, pageId: string, opts: { digest: string; revision: number; manager?: string }): Promise<WebBundleReviewJob>;
-  authorize(extensionId: string, pageId: string, opts: { digest: string; revision: number; receiptId: string; manager?: string }): Promise<WebBundlePageStatus>;
-  revoke(extensionId: string, pageId: string, opts?: { manager?: string }): Promise<WebBundlePageStatus>;
+  startReview(extensionId: string, pageId: string, opts: OwnerDecision): Promise<WebBundlePageStatus>;
+  authorize(extensionId: string, pageId: string, opts: OwnerDecision): Promise<WebBundlePageStatus>;
+  revoke(extensionId: string, pageId: string, opts: OwnerDecision): Promise<WebBundlePageStatus>;
   loadBundle(extensionId: string, pageId: string, opts: { digest: string; manager?: string }): Promise<WebBundlePayload>;
 }
 
 export const webBundleRoot = (extensionId: string, pageId: string) =>
-  `${extRoot()}/${enc(extensionId)}/-/web-bundles/${enc(pageId)}`;
+  `/extensions/${enc(extensionId)}/-/web-bundles/${enc(pageId)}`;
+
+function fields(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function list(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+function bundleFiles(raw: Record<string, unknown>): WebBundleFileEntry[] {
+  const changes = new Map<string, { before?: string; after?: string }>();
+  for (const change of list(raw.upgrade_diff).map(fields)) {
+    const path = text(change.path);
+    if (path) changes.set(path, { before: text(change.before), after: text(change.after) });
+  }
+  const files = list(raw.files).map(fields).flatMap((file): WebBundleFileEntry[] => {
+    const path = text(file.path);
+    const sha256 = text(file.sha256);
+    if (!path || !sha256 || typeof file.bytes !== "number") return [];
+    const change = changes.get(path);
+    return [{
+      path, sha256, bytes: file.bytes, previous_sha256: change?.before,
+      diff: !change ? "unchanged" : change.before ? "modified" : "added",
+    }];
+  });
+  for (const [path, change] of changes) {
+    if (change.before && !change.after) {
+      files.push({ path, sha256: change.before, previous_sha256: change.before, bytes: 0, diff: "removed" });
+    }
+  }
+  return files;
+}
+
+function projectHubStatus(value: unknown, extensionId: string, pageId: string): WebBundlePageStatus {
+  const raw = fields(value);
+  const identity = fields(raw.identity);
+  const digest = text(raw.digest);
+  const revision = text(raw.page_revision);
+  const activation = text(raw.activation_id);
+  const entry = text(raw.entry);
+  const { state, tier } = raw;
+  if (identity.extension_id !== extensionId || identity.page_id !== pageId || !digest || !revision || !activation || !entry ||
+      (state !== "unreviewed" && state !== "reviewed_pending_owner" && state !== "enabled") ||
+      (tier !== "static" && tier !== "privileged")) {
+    throw new Error(t("extensions-webbundle.runtime_crash"));
+  }
+  const report = text(raw.risk_report) ?? "";
+  const recorded = fields(raw.receipt);
+  const id = text(recorded.id);
+  const at = text(recorded.created_at);
+  const verdict = recorded.verdict;
+  const receipt: WebBundleReviewReceipt | undefined = id && at && recorded.activation_id === activation && recorded.digest === digest &&
+    (verdict === "PASS" || verdict === "HIGH_RISK" || verdict === "INCOMPLETE")
+    ? { receipt_id: id, digest, revision, verdict, report, reviewed_at: at, backend_artifact_digest: text(raw.backend_artifact_digest) }
+    : undefined;
+  const grant = fields(raw.grant);
+  const authorizedAt = receipt?.verdict === "PASS" && grant.receipt_id === receipt.receipt_id &&
+    grant.digest === digest && grant.page_revision === revision ? text(grant.granted_at) : undefined;
+  const publisher = text(raw.publisher);
+  const job = text(raw.review_job_id);
+  const files = bundleFiles(raw);
+  return {
+    extension_id: extensionId,
+    extension_name: text(raw.extension_name) ?? extensionId,
+    page_id: pageId,
+    page_title: text(raw.page_title) ?? pageId,
+    publisher: publisher && publisher !== "unsigned" ? { verified: true, name: publisher } : { verified: false },
+    tier,
+    entry,
+    state: state === "enabled" && !authorizedAt ? "unreviewed" : state,
+    digest,
+    revision,
+    allowed_actions: list(raw.action_contract).filter((action): action is string => typeof action === "string"),
+    files,
+    upgraded: files.some((file) => file.previous_sha256),
+    static_findings: list(fields(raw.static_scan_summary).findings).flatMap((finding, index) =>
+      typeof finding === "string" ? [{ id: String(index), summary: finding }] : []),
+    receipt,
+    review_job: job ? { job_id: job, status: "running", digest, message: report } : undefined,
+    authorized_at: authorizedAt,
+  };
+}
 
 /** Default Hub HTTP adapter wired to PR 2/3 extension Web bundle endpoints. */
 export function createHubWebBundleClient(): ExtensionWebBundleClient {
+  async function decide(extensionId: string, pageId: string, action: "review" | "authorize" | "revoke", opts: OwnerDecision) {
+    const response = await api<unknown>(`${webBundleRoot(extensionId, pageId)}/${action}`, {
+      method: "POST",
+      json: { digest: opts.digest, page_revision: opts.revision },
+      headers: stampedHeaders(opts.manager),
+    });
+    return projectHubStatus(response, extensionId, pageId);
+  }
   return {
-    getStatus(extensionId, pageId, manager) {
-      return api<WebBundlePageStatus>(`${webBundleRoot(extensionId, pageId)}/status`, {
+    async getStatus(extensionId, pageId, manager) {
+      const response = await api<unknown>(webBundleRoot(extensionId, pageId), {
         headers: stampedHeaders(manager),
       });
+      return projectHubStatus(response, extensionId, pageId);
     },
     startReview(extensionId, pageId, opts) {
-      return api<WebBundleReviewJob>(`${webBundleRoot(extensionId, pageId)}/review`, {
-        method: "POST",
-        json: { digest: opts.digest, revision: opts.revision },
-        headers: stampedHeaders(opts.manager),
-      });
+      return decide(extensionId, pageId, "review", opts);
     },
     authorize(extensionId, pageId, opts) {
-      return api<WebBundlePageStatus>(`${webBundleRoot(extensionId, pageId)}/authorize`, {
-        method: "POST",
-        json: { digest: opts.digest, revision: opts.revision, receipt_id: opts.receiptId, confirmed: true },
-        headers: stampedHeaders(opts.manager),
-      });
+      return decide(extensionId, pageId, "authorize", opts);
     },
     revoke(extensionId, pageId, opts) {
-      return api<WebBundlePageStatus>(`${webBundleRoot(extensionId, pageId)}/revoke`, {
-        method: "POST",
-        json: {},
-        headers: stampedHeaders(opts?.manager),
-      });
+      return decide(extensionId, pageId, "revoke", opts);
     },
     loadBundle(extensionId, pageId, opts) {
       const q = new URLSearchParams({ digest: opts.digest });

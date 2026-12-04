@@ -109,6 +109,7 @@ type WebBundleSnapshot struct {
 	data     []string
 	scan     staticScanReport
 	digest   string
+	backend  string
 }
 
 func (s *WebBundleSnapshot) Digest() string           { return s.digest }
@@ -143,6 +144,7 @@ func (s *WebBundleSnapshot) WithBackendArtifactDigest(digest string) (*WebBundle
 		return nil, errors.New("web_bundle backend binding requires a privileged page and a verified SHA-256")
 	}
 	bound := *s
+	bound.backend = digest
 	bound.digest = digestWebBundle(bound.contract, digest)
 	return &bound, nil
 }
@@ -214,12 +216,12 @@ func diffWebBundles(prior, next *WebBundleSnapshot) webBundleDiff {
 	return diff
 }
 
-func verifyWebPackage(ctx context.Context, m *Manifest, root string) (webBundleSnapshots, error) {
+func verifyWebPackage(ctx context.Context, m *Manifest, root, platform string) (webBundleSnapshots, error) {
 	shells, err := checkedWebShellDirs(m, root)
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := sealWebBundles(ctx, m, root, shells)
+	sealed, err := sealWebBundles(ctx, m, root, platform, shells)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +231,7 @@ func verifyWebPackage(ctx context.Context, m *Manifest, root string) (webBundleS
 	return sealed, nil
 }
 
-func sealWebBundles(ctx context.Context, m *Manifest, root string, shells []string) (webBundleSnapshots, error) {
+func sealWebBundles(ctx context.Context, m *Manifest, root, platform string, shells []string) (webBundleSnapshots, error) {
 	items := m.WebBundleItems()
 	if len(items) == 0 {
 		return nil, nil
@@ -256,14 +258,58 @@ func sealWebBundles(ctx context.Context, m *Manifest, root string, shells []stri
 		}
 	}
 	out := make(webBundleSnapshots, len(items))
+	var backend string
 	for _, u := range items {
 		s, err := sealWebBundle(ctx, root, u)
 		if err != nil {
 			return nil, err
 		}
+		if s.Tier() == wire.WebBundleTierPrivileged {
+			if backend == "" {
+				backend, err = webBundleBackendDigest(m.Runtime, root, platform)
+				if err != nil {
+					return nil, err
+				}
+			}
+			s, err = s.WithBackendArtifactDigest(backend)
+			if err != nil {
+				return nil, err
+			}
+		}
 		out[u.ID] = s
 	}
 	return out, nil
+}
+
+func webBundleBackendDigest(runtime *Runtime, root, platform string) (string, error) {
+	if runtime == nil {
+		return "", webPackageError("invalid_path", "runtime")
+	}
+	if runtime.IsDeno() {
+		if _, err := CheckSourceBundleIntegrity(root, runtime.Source); err != nil {
+			return "", err
+		}
+		return runtime.Source.SHA256, nil
+	}
+	name, ok := runtime.Command.For(platform)
+	if !ok || !sourcePath(name) {
+		return "", webPackageError("invalid_path", name)
+	}
+	file, err := openUnlinkedPackageFile(root, name)
+	if err != nil {
+		return "", webPackageError("invalid_path", name)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || !singlePackageLink(file, info) {
+		return "", webPackageError("invalid_path", name)
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(file, PackageMost+1))
+	if err != nil || n != info.Size() || n > PackageMost {
+		return "", webPackageError("file_integrity", name)
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
 func sealWebBundle(ctx context.Context, root string, item UIItem) (*WebBundleSnapshot, error) {

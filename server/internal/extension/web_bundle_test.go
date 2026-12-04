@@ -462,6 +462,80 @@ func TestWebBundleKeepsTierZeroDeclarativeExtensions(t *testing.T) {
 	}
 }
 
+func TestWebBundleReviewPermissionsPreserveEveryGrant(t *testing.T) {
+	var granted Permissions
+	for _, field := range grantFields(reflect.TypeFor[Permissions](), "", nil) {
+		field.askMore(t, &granted)
+	}
+	encoded, err := json.Marshal(webBundleReviewPermissions(granted))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored Permissions
+	if err := json.Unmarshal(encoded, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(restored, granted) {
+		t.Fatalf("review evidence changed permissions: %s", encoded)
+	}
+}
+
+func TestWebBundleBackendUpgradePreservesIndependentPage(t *testing.T) {
+	reg, store, _ := newTestRegistry(t)
+	const entry = "<main>Example</main>"
+	makePackage := func(version, backend string) string {
+		root := webPackageFixture(t, version, "privileged", map[string]string{"index.html": entry}, "open")
+		writeWebTestFile(t, root, "example", backend)
+		writeWebTestFile(t, root, "web/static/help/index.html", entry)
+		privileged := webUIItem("nav_page", webBundleDeclaration("privileged", "index.html", webFileDeclaration("index.html", entry), "open"))
+		static := webUIItem("nav_page", webBundleDeclaration("static", "index.html", webFileDeclaration("index.html", entry)))
+		static = strings.Replace(static, `"id":"page"`, `"id":"help"`, 1)
+		writeWebTestFile(t, root, ManifestFile, webTestManifest(version, privileged+","+static, true))
+		return root
+	}
+	first, _ := installWebFixture(t, reg, makePackage("1.0.0", "#!/bin/sh\nexit 0\n"))
+	preview, err := reg.Preview(t.Context(), makePackage("2.0.0", "#!/bin/sh\nexit 1\n"), first.Record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := reg.Upgrade(t.Context(), first.Record.ID, preview.ID, preview.Digest, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, after := first.WebBundleReviewSnapshot("assistant", "page"), upgraded.WebBundleReviewSnapshot("assistant", "page")
+	if before.BackendArtifactDigest == "" || after.BackendArtifactDigest == before.BackendArtifactDigest ||
+		before.Digest == after.Digest || before.SourceRevision == after.SourceRevision ||
+		before.Identity.InstallID != after.Identity.InstallID {
+		t.Fatal("backend-only upgrade did not replace the privileged page in the same installation")
+	}
+	if a, b := first.WebBundleReviewSnapshot("assistant", "help"), upgraded.WebBundleReviewSnapshot("assistant", "help"); a.Digest != b.Digest ||
+		a.SourceRevision != b.SourceRevision || b.BackendArtifactDigest != "" {
+		t.Fatal("backend-only upgrade changed the static page")
+	}
+	reloaded := NewRegistry(reg.dir, store, reg.seal, reg.build)
+	if err := reloaded.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if actual := reloaded.Snapshot(first.Record.ID).WebBundleReviewSnapshot("assistant", "page"); actual.SourceRevision != after.SourceRevision ||
+		actual.Identity.InstallID != after.Identity.InstallID || actual.Digest != after.Digest {
+		t.Fatal("restart changed the package's sealed activation")
+	}
+	rolled, err := reloaded.Rollback(t.Context(), first.Record.ID, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual := rolled.WebBundleReviewSnapshot("assistant", "page"); actual.Digest != before.Digest || actual.SourceRevision == before.SourceRevision {
+		t.Fatal("rollback reused the original privilege activation")
+	}
+	if err := reloaded.SetContribution(t.Context(), rolled.Record.ID, "ui", "page", false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	off := reloaded.Snapshot(rolled.Record.ID)
+	if off.WebBundleReviewSnapshot("assistant", "page") != nil || off.WebBundleReviewSnapshot("assistant", "help") == nil {
+		t.Fatal("switching off the privileged contribution did not leave the other page available")
+	}
+}
+
 func TestWebBundleKeepsDeclarativeUIInMixedPackage(t *testing.T) {
 	reg, _, _ := newTestRegistry(t)
 	const entry = `<button onclick="persona.callAction('open')">Open</button>`
@@ -507,10 +581,10 @@ func TestWebBundlePackageScanHonorsIndependentContributions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshots, err := verifyWebPackage(context.Background(), m, root); err != nil || len(snapshots) != 0 {
+	if snapshots, err := verifyWebPackage(context.Background(), m, root, "linux-amd64"); err != nil || len(snapshots) != 0 {
 		t.Fatalf("the isolated backend path was treated as Web UI: %v", err)
 	}
 	writeWebTestFile(t, root, "backend/extra.mjs", backend)
-	_, err = verifyWebPackage(t.Context(), m, root)
+	_, err = verifyWebPackage(t.Context(), m, root, "linux-amd64")
 	requireWebError(t, err, "undeclared_asset", "backend/extra.mjs")
 }

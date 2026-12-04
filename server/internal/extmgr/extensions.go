@@ -690,6 +690,18 @@ func (h *Manager) startExtensions(ctx context.Context) {
 // changed is the registry's news: the plugin runs again as it is now; one just upgraded that fails to come up is
 // rolled back.
 func (ps *extensions) changed(c extension.Change) {
+	if ps.h != nil {
+		prune := c.Old != nil && c.Old.Full != nil && len(c.Old.Full.WebBundleItems()) != 0
+		if c.Kind == "enabled" && !prune {
+			next := ps.reg.Snapshot(c.ID)
+			prune = next != nil && next.Full != nil && len(next.Full.WebBundleItems()) != 0
+		}
+		ctx := ps.runtimeContext(nil)
+		if c.Old != nil && c.Old.Record.ID != c.ID {
+			ps.h.webBundleInstallationChanged(ctx, c.Old.Record.ID, prune)
+		}
+		ps.h.webBundleInstallationChanged(ctx, c.ID, prune)
+	}
 	memorySourcesChanged()                                               // the memory sources are read again at the next assembly (memory_sources.go)
 	go ps.refreshLeaseReadiness(ps.runtimeContext(context.Background())) // read the readiness again off the lease round's path
 	if ps.h != nil && ps.h.opts.TranscriptionChanged != nil {

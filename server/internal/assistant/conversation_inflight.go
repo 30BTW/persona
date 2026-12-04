@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -60,30 +61,6 @@ func (c *conversationInflight) endRotation(r *conversationRotation) {
 // conversationDeleteDrain is how long a deletion waits, holding no lock, for the writes out on its conversation to
 // come back before it takes the lock and checks again.
 const conversationDeleteDrain = 2 * time.Second
-
-// conversationParamIDs is every conversation params names: the session, the transcript a resume copies, a new id.
-func conversationParamIDs(params any) [3]string {
-	var ids [3]string
-	if p, ok := params.(map[string]any); ok {
-		ids[0], _ = p["session_id"].(string)
-		ids[1], _ = p["resume_session_id"].(string)
-		ids[2], _ = p["new_session_id"].(string)
-		return ids
-	}
-	var b []byte
-	if raw, ok := params.(json.RawMessage); ok {
-		b = raw
-	} else {
-		b, _ = json.Marshal(params)
-	}
-	var p struct {
-		SessionID string `json:"session_id"`
-		Resume    string `json:"resume_session_id"`
-		New       string `json:"new_session_id"`
-	}
-	_ = json.Unmarshal(b, &p)
-	return [3]string{p.SessionID, p.Resume, p.New}
-}
 
 // enter counts a write out on ids; the func it returns ends it (once).
 func (c *conversationInflight) enter(ids [3]string) (func(), bool) {
@@ -162,7 +139,7 @@ func (c *conversationInflight) drain(ctx context.Context, id string, d time.Dura
 func (s *Service) admitConversationWrite(ctx context.Context, params any, check func() error) (func(), error) {
 	s.conversationWrites.RLock()
 	defer s.conversationWrites.RUnlock()
-	leave, ok := s.conversationsOut.enter(conversationParamIDs(params))
+	leave, ok := s.conversationsOut.enter(assistantwire.ConversationParamIDs(params))
 	if !ok {
 		return nil, &rpc.Error{Code: "busy", Message: i18n.T(s.lang(ctx), "assistant-start.main_busy"),
 			Data: json.RawMessage(`{"delivered":"none","retryable":true}`)}

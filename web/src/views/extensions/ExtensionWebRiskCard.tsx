@@ -275,7 +275,7 @@ export function ExtensionWebRiskCard({
                 <span>{t("extensions-webbundle.pass_report_title")}</span>
               </div>
               <span className="font-mono text-submeta text-ink-3" title={receipt.digest}>
-                {t("extensions-webbundle.pass_report_meta", { digest: shortDigest(receipt.digest), revision: receipt.revision })}
+                {t("extensions-webbundle.pass_report_meta", { digest: shortDigest(receipt.digest), revision: shortDigest(receipt.revision) })}
                 {receipt.reviewed_at ? ` · ${formatDate(receipt.reviewed_at, { dateStyle: "medium", timeStyle: "short" })}` : ""}
               </span>
             </div>
@@ -383,7 +383,7 @@ export function ExtensionWebRiskCard({
           <div className="min-w-0">
             <dt className="text-submeta text-ink-3">{t("extensions-webbundle.digest_label")}</dt>
             <dd className="mt-0.5 truncate font-mono text-submeta text-ink-2 select-text" title={status.digest} data-bound-digest={status.digest}>
-              {shortDigest(status.digest, 16)} · r{status.revision}
+              {shortDigest(status.digest, 16)} · r{shortDigest(status.revision)}
             </dd>
           </div>
         </dl>
@@ -425,15 +425,15 @@ export function ExtensionWebRiskCard({
                       className="flex flex-col gap-1 rounded-control bg-inset px-3 py-2 text-label shadow-hairline"
                       data-scan-finding={finding.code}
                     >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Pill tone={SEVERITY_TONE[finding.severity]}>{t(SEVERITY_KEY[finding.severity])}</Pill>
-                        <code className="font-mono text-submeta text-ink-2">{finding.code}</code>
+                      {(finding.severity || finding.code || finding.path) && <div className="flex flex-wrap items-center gap-1.5">
+                        {finding.severity && <Pill tone={SEVERITY_TONE[finding.severity]}>{t(SEVERITY_KEY[finding.severity])}</Pill>}
+                        {finding.code && <code className="font-mono text-submeta text-ink-2">{finding.code}</code>}
                         {finding.path && (
                           <span className="min-w-0 truncate font-mono text-submeta text-ink-3">
                             {finding.path}{finding.line ? `:${finding.line}` : ""}
                           </span>
                         )}
-                      </div>
+                      </div>}
                       <p className="leading-relaxed text-ink-2">{finding.summary}</p>
                     </li>
                   ))}

@@ -123,6 +123,31 @@ type SessionRef struct {
 	SessionID string `json:"session_id"`
 }
 
+// ConversationParamIDs names every conversation a request touches: the
+// session itself, the transcript a resume copies, and the new session.
+func ConversationParamIDs(params any) [3]string {
+	var ids [3]string
+	if p, ok := params.(map[string]any); ok {
+		ids[0], _ = p["session_id"].(string)
+		ids[1], _ = p["resume_session_id"].(string)
+		ids[2], _ = p["new_session_id"].(string)
+		return ids
+	}
+	var raw []byte
+	if payload, ok := params.(json.RawMessage); ok {
+		raw = payload
+	} else {
+		raw, _ = json.Marshal(params)
+	}
+	var p struct {
+		SessionID wireids.SessionID `json:"session_id"`
+		Resume    wireids.SessionID `json:"resume_session_id"`
+		New       wireids.SessionID `json:"new_session_id"`
+	}
+	_ = json.Unmarshal(raw, &p)
+	return [3]string{string(p.SessionID), string(p.Resume), string(p.New)}
+}
+
 // UserSpokeParams carries text only when the hub authenticated a person's own app, for both
 // Agent conversations and the assistant's own supervisor / direction conversations. The event
 // reaches the manager before the message is persisted, so a direction's decision cards rely on

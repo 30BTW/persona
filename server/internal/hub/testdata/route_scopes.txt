@@ -331,6 +331,7 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/extensions/{id}/-/offload/{cid}/inventory
 -                    GET /api/v1/extensions/{id}/-/offload/{cid}/jobs/{job}
 -                    GET /api/v1/extensions/{id}/-/storage/retained
+-                    GET /api/v1/extensions/{id}/-/web-bundles/{page}
 -                    GET /api/v1/extensions/{id}/-/{$}
 -                    GET /api/v1/fleet
 -                    GET /api/v1/health
@@ -780,6 +781,9 @@ market.refresh_own   POST /api/v1/extensions/-/self/market/refresh
 -                    POST /api/v1/extensions/{id}/-/storage/restore
 -                    POST /api/v1/extensions/{id}/-/ui/{ui}
 -                    POST /api/v1/extensions/{id}/-/upgrade
+-                    POST /api/v1/extensions/{id}/-/web-bundles/{page}/authorize
+-                    POST /api/v1/extensions/{id}/-/web-bundles/{page}/review
+-                    POST /api/v1/extensions/{id}/-/web-bundles/{page}/revoke
 -                    POST /api/v1/extensions/{id}/-/widget/{ui}
 -                    POST /api/v1/hub/recovery/bundles/{id}/inspect
 -                    POST /api/v1/hub/recovery/bundles/{id}/verify

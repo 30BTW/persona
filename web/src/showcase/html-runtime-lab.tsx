@@ -92,7 +92,7 @@ lab.extensionBundle = (html, opts = {}) => {
     entry: "index.html",
     state: "enabled" as const,
     digest,
-    revision: 1,
+    revision: "fixture-revision-1",
     allowed_actions: [],
     fallback_ui: "mahjong-declarative",
     files: [{ path: "index.html", sha256: digest, bytes: html.length }],
@@ -100,14 +100,14 @@ lab.extensionBundle = (html, opts = {}) => {
     receipt: {
       receipt_id: `rcpt-${id}`,
       digest,
-      revision: 1,
+      revision: "fixture-revision-1",
       verdict: "PASS" as const,
       report: "Lab verified bundle.",
       reviewed_at: new Date().toISOString(),
     },
     authorized_at: new Date().toISOString(),
   };
-  const payload = { digest, revision: 1, entry: "index.html", html, assets: opts.assets ?? {} };
+  const payload = { digest, revision: "fixture-revision-1", entry: "index.html", html, assets: opts.assets ?? {} };
   flushSync(() => root.render(
     <StrictMode>
       <main className="min-h-dvh bg-page p-4 text-ink" style={{ width }}>

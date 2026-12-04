@@ -1,0 +1,16 @@
+{
+  "owner_required": "请使用已登记给此页面所有者的设备。",
+  "invalid_request": "请提交当前页面的修订版本和摘要。",
+  "not_found": "此自定义页面不可用。",
+  "stale": "页面已更改。请打开当前版本的审查后重试。",
+  "needs_pass": "你的 Agent 完成审查并给出通过结论后，你才能授权此页面。",
+  "unavailable": "暂时无法授权自定义页面。",
+  "unreviewed": "你的 Agent 尚未审查此版本的页面。",
+  "reviewing": "你的 Agent 正在审查此版本的页面。",
+  "review_unavailable": "你配置的 Agent 未能在已确认的电脑上完成审查。",
+  "review_timeout": "你的 Agent 未能在时限内审查完此页面。",
+  "review_missing_files": "审查开始前，有些文件缺失或已更改。",
+  "review_truncated": "你的 Agent 未能读取全部材料或返回完整报告。",
+  "review_isolation": "你的 Agent 无法在禁用工具的情况下进行审查。",
+  "restricted_session": "此审查会话仅运行一次，且禁用消息和工具。"
+}

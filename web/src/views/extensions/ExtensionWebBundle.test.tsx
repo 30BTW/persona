@@ -37,7 +37,7 @@ function baseStatus(overrides: Partial<WebBundlePageStatus> = {}): WebBundlePage
     entry: "index.html",
     state: "unreviewed",
     digest: DIGEST_V1,
-    revision: 1,
+    revision: "fixture-revision-1",
     allowed_actions: [],
     fallback_ui: "mahjong-declarative",
     files: [
@@ -54,7 +54,7 @@ function baseStatus(overrides: Partial<WebBundlePageStatus> = {}): WebBundlePage
 function makePayload(overrides: Partial<WebBundlePayload> = {}): WebBundlePayload {
   return {
     digest: DIGEST_V1,
-    revision: 1,
+    revision: "fixture-revision-1",
     entry: "index.html",
     html: `<button data-tile="5m">5m</button>`,
     assets: {},
@@ -160,7 +160,7 @@ describe("ExtensionWebRiskCard", () => {
           receipt: {
             receipt_id: "r-high",
             digest: DIGEST_V1,
-            revision: 1,
+            revision: "fixture-revision-1",
             verdict: "HIGH_RISK",
             report: "Detected credential phishing form.",
             block_reason: "Credential phishing pattern detected.",
@@ -186,7 +186,7 @@ describe("ExtensionWebRiskCard", () => {
           receipt: {
             receipt_id: "r-inc",
             digest: DIGEST_V1,
-            revision: 1,
+            revision: "fixture-revision-1",
             verdict: "INCOMPLETE",
             report: "Agent session timed out.",
             reviewed_at: "2026-12-04T12:00:00Z",
@@ -216,7 +216,7 @@ describe("ExtensionWebRiskCard", () => {
           receipt: {
             receipt_id: "r-pass",
             digest: DIGEST_V1,
-            revision: 1,
+            revision: "fixture-revision-1",
             verdict: "PASS",
             report: rawReport,
             reviewed_at: "2026-12-04T12:00:00Z",
@@ -262,7 +262,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       receipt: {
         receipt_id: "r-pass",
         digest: DIGEST_V1,
-        revision: 1,
+        revision: "fixture-revision-1",
         verdict: "PASS",
         report: "Clean offline bundle.",
         reviewed_at: "2026-12-04T12:00:00Z",
@@ -305,7 +305,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       receipt: {
         receipt_id: "r-pass",
         digest: DIGEST_V1,
-        revision: 1,
+        revision: "fixture-revision-1",
         verdict: "PASS",
         report: "Clean.",
         reviewed_at: "2026-12-04T12:00:00Z",
@@ -329,7 +329,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       receipt: {
         receipt_id: "r-pass",
         digest: DIGEST_V1,
-        revision: 1,
+        revision: "fixture-revision-1",
         verdict: "PASS",
         report: "Clean.",
         reviewed_at: "2026-12-04T12:00:00Z",
@@ -374,11 +374,11 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
     const statusV1 = baseStatus({
       state: "enabled",
       digest: DIGEST_V1,
-      revision: 1,
+      revision: "fixture-revision-1",
       receipt: {
         receipt_id: "r-pass-1",
         digest: DIGEST_V1,
-        revision: 1,
+        revision: "fixture-revision-1",
         verdict: "PASS",
         report: "Clean v1.",
         reviewed_at: "2026-12-04T12:00:00Z",
@@ -387,11 +387,11 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
     const statusV2 = baseStatus({
       state: "enabled",
       digest: DIGEST_V2,
-      revision: 2,
+      revision: "fixture-revision-2",
       receipt: {
         receipt_id: "r-pass-2",
         digest: DIGEST_V2,
-        revision: 2,
+        revision: "fixture-revision-2",
         verdict: "PASS",
         report: "Clean v2.",
         reviewed_at: "2026-12-04T12:10:00Z",
@@ -408,7 +408,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
     mount(
       <ExtensionWebBundleHost
         status={statusV1}
-        payload={makePayload({ digest: DIGEST_V1, revision: 1 })}
+        payload={makePayload({ digest: DIGEST_V1, revision: "fixture-revision-1" })}
         onRevoke={vi.fn()}
       />,
     );
@@ -419,7 +419,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
     mount(
       <ExtensionWebBundleHost
         status={statusV2}
-        payload={makePayload({ digest: DIGEST_V1, revision: 1 })}
+        payload={makePayload({ digest: DIGEST_V1, revision: "fixture-revision-1" })}
         onRevoke={vi.fn()}
       />,
     );
@@ -430,7 +430,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
     mount(
       <ExtensionWebBundleHost
         status={statusV2}
-        payload={makePayload({ digest: DIGEST_V2, revision: 2, html: `<button data-tile="6m">6m</button>` })}
+        payload={makePayload({ digest: DIGEST_V2, revision: "fixture-revision-2", html: `<button data-tile="6m">6m</button>` })}
         onRevoke={vi.fn()}
       />,
     );
@@ -443,7 +443,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
     const passReceipt = {
       receipt_id: "r-pass-1",
       digest: DIGEST_V1,
-      revision: 1,
+      revision: "fixture-revision-1",
       verdict: "PASS" as const,
       report: "Verified safe offline Mahjong table.",
       reviewed_at: "2026-12-04T12:00:00Z",
@@ -451,22 +451,20 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
 
     let currentStatus = baseStatus({ state: "unreviewed" });
     const terminate = vi.fn();
+    let acknowledgeRevoke: (status: WebBundlePageStatus) => void = () => undefined;
     const client: ExtensionWebBundleClient = {
       getStatus: vi.fn(async () => currentStatus),
       startReview: vi.fn(async () => {
         const job = { job_id: "j-1", status: "running" as const, digest: DIGEST_V1, session_id: "s-review" };
         // Next poll returns PASS receipt in reviewed_pending_owner
         currentStatus = baseStatus({ state: "reviewed_pending_owner", receipt: passReceipt });
-        return job;
+        return baseStatus({ review_job: job });
       }),
       authorize: vi.fn(async () => {
         currentStatus = baseStatus({ state: "enabled", receipt: passReceipt, authorized_at: "2026-12-04T12:05:00Z" });
         return currentStatus;
       }),
-      revoke: vi.fn(async () => {
-        currentStatus = baseStatus({ state: "unreviewed" });
-        return currentStatus;
-      }),
+      revoke: vi.fn(() => new Promise<WebBundlePageStatus>((resolve) => { acknowledgeRevoke = resolve; })),
       loadBundle: vi.fn(async () => makePayload()),
     };
 
@@ -493,7 +491,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
         byTestId("ext-web-review-btn").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
         await Promise.resolve();
       });
-      expect(client.startReview).toHaveBeenCalledWith("steam", "mahjong-table", { digest: DIGEST_V1, revision: 1, manager: undefined });
+      expect(client.startReview).toHaveBeenCalledWith("steam", "mahjong-table", { digest: DIGEST_V1, revision: "fixture-revision-1", manager: undefined });
       expect(container.textContent).toContain("Your Agent is reviewing");
 
       await act(async () => {
@@ -519,8 +517,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="ext-web-revoke-btn"]')).toBeTruthy());
     expect(client.authorize).toHaveBeenCalledWith("steam", "mahjong-table", {
       digest: DIGEST_V1,
-      revision: 1,
-      receiptId: "r-pass-1",
+      revision: "fixture-revision-1",
       manager: undefined,
     });
     expect(client.loadBundle).toHaveBeenCalledWith("steam", "mahjong-table", { digest: DIGEST_V1, manager: undefined });
@@ -531,6 +528,13 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       await Promise.resolve();
     });
     expect(terminate).toHaveBeenCalledTimes(1);
+    expect(client.loadBundle).toHaveBeenCalledTimes(1);
+    expect(client.revoke).toHaveBeenCalledWith("steam", "mahjong-table", {
+      digest: DIGEST_V1,
+      revision: "fixture-revision-1",
+      manager: undefined,
+    });
+    await act(async () => acknowledgeRevoke(baseStatus({ state: "reviewed_pending_owner", revision: "fixture-revision-2" })));
     await vi.waitFor(() => expect(byTestId<HTMLButtonElement>("ext-web-authorize-btn").disabled).toBe(true));
     expect(client.revoke).toHaveBeenCalledTimes(1);
   });

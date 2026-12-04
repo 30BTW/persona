@@ -21,6 +21,10 @@ import (
 var Routes = []string{
 	"/api/v1/extensions",
 	"/api/v1/extensions/",
+	"GET " + webBundlePath,
+	"POST " + webBundlePath + "/review",
+	"POST " + webBundlePath + "/authorize",
+	"POST " + webBundlePath + "/revoke",
 	"/api/v1/extensions/-/web-shells",
 	"/api/v1/admin/extensions",
 	"/api/v1/admin/extensions/",

@@ -61,11 +61,13 @@ func (h *Hub) captureHumanSubmission(r *http.Request, text string) *http.Request
 	return r.WithContext(out)
 }
 
-// captureOwnerAnswer reuses full-device admission, then carries only the answer provenance across the bus.
+// captureOwnerAnswer reuses full-device admission, without carrying a human
+// message submission. Owner-only operations also check the enrolled device binding.
 func (h *Hub) captureOwnerAnswer(r *http.Request) *http.Request {
 	admitted := h.captureHumanSubmission(r, "")
 	if _, ok := admitted.Context().Value(trustedSubmissionKey{}).(devicewire.Submission); ok {
-		return r.WithContext(devicewire.WithOwnerAnswer(r.Context()))
+		ctx := devicewire.WithCaller(r.Context(), devicewire.CallerOf(admitted.Context()))
+		return r.WithContext(devicewire.WithOwnerAnswer(ctx))
 	}
 	return r
 }

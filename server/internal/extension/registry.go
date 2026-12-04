@@ -52,14 +52,15 @@ type Record struct {
 	// PreviousOrigin and PreviousMarketKey are PreviousVersion's own Origin and MarketKey, kept by the upgrade that
 	// replaced it so a rollback restores that version's provenance, never the newer one's. An empty PreviousOrigin
 	// (a row upgraded before they were kept) is no snapshot: a rollback then drops the verified key.
-	PreviousOrigin    string          `json:"previous_origin,omitempty"`
-	PreviousMarketKey string          `json:"previous_market_key,omitempty"`
-	Manifest          json.RawMessage `json:"manifest"`
-	Granted           Permissions     `json:"granted"`
-	GrantedDigest     string          `json:"granted_digest,omitempty"`
-	Enabled           bool            `json:"enabled"`
-	Config            json.RawMessage `json:"config,omitempty"`
-	Remote            *Remote         `json:"remote,omitempty"`
+	PreviousOrigin    string           `json:"previous_origin,omitempty"`
+	PreviousMarketKey string           `json:"previous_market_key,omitempty"`
+	WebBundleLineage  webBundleLineage `json:"web_bundle_lineage,omitzero"`
+	Manifest          json.RawMessage  `json:"manifest"`
+	Granted           Permissions      `json:"granted"`
+	GrantedDigest     string           `json:"granted_digest,omitempty"`
+	Enabled           bool             `json:"enabled"`
+	Config            json.RawMessage  `json:"config,omitempty"`
+	Remote            *Remote          `json:"remote,omitempty"`
 	// DisabledContributions are the contributions the user switched off ("<point>/<id>", docs/extensions/extensions.md "Contribution switches"):
 	// they do not take effect while the rest of the extension runs. A connector's switch is the connector's own.
 	DisabledContributions []string `json:"disabled_contributions,omitempty"`
@@ -398,7 +399,7 @@ func (r *Registry) Load(ctx context.Context) error {
 func (r *Registry) loadInstalledRow(ctx context.Context, row Record) *Extension {
 	p := r.fromRow(row)
 	if p.Problem == "" && len(p.Full.WebBundleItems()) > 0 {
-		sealed, err := verifyWebPackage(ctx, p.Full, p.Dir)
+		sealed, err := verifyWebPackage(ctx, p.Full, p.Dir, r.platform)
 		if err != nil {
 			p.Warnings = append(p.Warnings, err.Error())
 		} else {

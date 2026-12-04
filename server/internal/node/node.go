@@ -1273,6 +1273,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, fmt.Errorf("bad params: %w", err)
 		}
 	}
+	if webBundleSessionReserved(p.SessionID, p.ResumeSessionID, p.NewSessionID) {
+		return nil, errWebBundleReviewSession
+	}
 	if !routeEpochChecked(ctx) {
 		fenceSID := p.SessionID
 		if fenceSID == "" && devicewire.IsSessionStart(method) {

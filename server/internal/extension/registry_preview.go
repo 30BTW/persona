@@ -325,7 +325,7 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 			err = r.checkPackageContext(ctx, m, root)
 		}
 		if err == nil {
-			pv.webBundles, err = verifyWebPackage(ctx, m, root)
+			pv.webBundles, err = verifyWebPackage(ctx, m, root, r.platform)
 		}
 		if err == nil {
 			err = CheckTriageRules(m)

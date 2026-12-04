@@ -593,6 +593,9 @@ func assistantInputOrigin(st sessionState, requested modelExecution, resume bool
 // assistantSend delivers a user message, starting or restarting the headless claude when needed.
 // id == "" starts a new conversation and returns its id.
 func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string, images []proto.Image, mode, effort string, options ...modelExecution) (_ string, sendErr error) {
+	if webBundleSessionReserved(id, newIDFrom(ctx)) {
+		return "", errWebBundleReviewSession
+	}
 	if text != "" || len(images) != 0 {
 		n.inputCacheWarm(id)
 	}

@@ -70,7 +70,7 @@ func (r *Registry) prepareEnable(ctx context.Context, p *Extension) (webBundleSn
 		return nil, err
 	}
 	if p.Record.Source == SourceInstalled && p.Dir != "" {
-		return verifyWebPackage(ctx, p.Full, p.Dir)
+		return verifyWebPackage(ctx, p.Full, p.Dir, r.platform)
 	}
 	return p.webBundles, nil
 }
@@ -116,6 +116,9 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 	r.mu.Lock()
 	row := p.Record
 	row.Enabled = on
+	if on && !p.Record.Enabled {
+		row.WebBundleLineage = nextWebBundleLineage(p, row.MarketKey, sealed)
+	}
 	if packOff != nil {
 		row.PackOff = slices.Clone(packOff)
 		if len(row.PackOff) == 0 {
@@ -131,6 +134,7 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 	}
 	r.mu.Lock()
 	p.Record.Enabled = on
+	p.Record.WebBundleLineage = row.WebBundleLineage
 	p.webBundles = sealed
 	p.Record.PackOff = row.PackOff
 	p.Record.UpdatedAt = revision

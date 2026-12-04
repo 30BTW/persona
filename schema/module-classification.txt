@@ -149,6 +149,7 @@ go server/internal/assistant/todo/state/stateadapt core
 go server/internal/assistant/todo/statestore core
 go server/internal/assistant/todo/topology core
 go server/internal/assistant/todo/timeline core
+go server/internal/assistant/webbundlereview core
 go server/internal/assistantskills core
 go server/internal/assistantwire core
 go server/internal/botcard core

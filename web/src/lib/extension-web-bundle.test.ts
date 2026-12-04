@@ -1,7 +1,9 @@
 // Unit tests for the extension Web bundle 3-state authorization contract and fail-closed gates (#22675).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as hub from "./api";
 import {
   canOwnerAuthorize,
+  createHubWebBundleClient,
   deriveRiskGateState,
   formatByteSize,
   hasValidPassReceipt,
@@ -12,6 +14,8 @@ import {
   webBundleRoot,
   type WebBundlePageStatus,
 } from "./extension-web-bundle";
+
+afterEach(() => vi.restoreAllMocks());
 
 function makeStatus(overrides: Partial<WebBundlePageStatus> = {}): WebBundlePageStatus {
   return {
@@ -24,7 +28,7 @@ function makeStatus(overrides: Partial<WebBundlePageStatus> = {}): WebBundlePage
     entry: "index.html",
     state: "unreviewed",
     digest: "sha256:abcdef1234567890abcdef1234567890",
-    revision: 1,
+    revision: "fixture-revision-1",
     allowed_actions: [],
     fallback_ui: "mahjong-declarative",
     files: [
@@ -56,7 +60,7 @@ describe("extension Web bundle fail-closed authorization gate", () => {
       receipt: {
         receipt_id: "rcpt-high",
         digest: "sha256:abcdef1234567890abcdef1234567890",
-        revision: 1,
+        revision: "fixture-revision-1",
         verdict: "HIGH_RISK",
         report: "Found dynamic eval attempting credential harvesting.",
         block_reason: "High-risk obfuscation detected.",
@@ -71,7 +75,7 @@ describe("extension Web bundle fail-closed authorization gate", () => {
       receipt: {
         receipt_id: "rcpt-inc",
         digest: "sha256:abcdef1234567890abcdef1234567890",
-        revision: 1,
+        revision: "fixture-revision-1",
         verdict: "INCOMPLETE",
         report: "Review timed out before finishing.",
         reviewed_at: "2026-12-04T12:00:00Z",
@@ -87,7 +91,7 @@ describe("extension Web bundle fail-closed authorization gate", () => {
       receipt: {
         receipt_id: "rcpt-pass",
         digest: "sha256:abcdef1234567890abcdef1234567890",
-        revision: 1,
+        revision: "fixture-revision-1",
         verdict: "PASS",
         report: "Pure local Mahjong tile trainer; zero external calls.",
         reviewed_at: "2026-12-04T12:00:00Z",
@@ -101,7 +105,7 @@ describe("extension Web bundle fail-closed authorization gate", () => {
     const upgraded = makeStatus({
       state: "reviewed_pending_owner",
       digest: "sha256:9999999999999999",
-      revision: 2,
+      revision: "fixture-revision-2",
       receipt: pass.receipt,
     });
     expect(matchingReceipt(upgraded)).toBeUndefined();
@@ -136,5 +140,81 @@ describe("extension Web bundle fail-closed authorization gate", () => {
     expect(formatByteSize(2048)).toBe("2.0 KB");
     expect(formatByteSize(2 * 1024 * 1024)).toBe("2.00 MB");
     expect(webBundleRoot("steam", "mahjong")).toContain("/steam/-/web-bundles/mahjong");
+  });
+});
+
+describe("extension Web bundle Hub control endpoints", () => {
+  const digest = "a".repeat(64);
+  const pageRevision = "sample-page-revision";
+  const activation = "sample-activation";
+  const initial = {
+    identity: { extension_id: "fixture-web", page_id: "example", owner: "fixture-owner" },
+    entry: "index.html",
+    tier: "privileged",
+    state: "unreviewed",
+    activation_id: activation,
+    page_revision: pageRevision,
+    digest,
+    publisher: "unsigned",
+    files: [{ path: "index.html", sha256: digest, bytes: 20 }],
+    upgrade_diff: [{ path: "index.html", before: "b".repeat(64), after: digest }],
+    static_scan_summary: { findings: ["script_element (index.html)"] },
+    action_contract: ["preview"],
+    backend_artifact_digest: "c".repeat(64),
+  };
+  const receipt = {
+    id: "fixture-receipt", verdict: "PASS", activation_id: activation, digest,
+    created_at: "2026-12-04T12:00:00Z",
+  };
+  const reviewed = {
+    ...initial, state: "reviewed_pending_owner", receipt, risk_report: "Checked all files.",
+  };
+
+  it("uses the Hub's methods, intent and status shape throughout review, authorization and revocation", async () => {
+    const request = vi.spyOn(hub, "api")
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce({ ...initial, review_job_id: "fixture-job", review_expires_at: "2026-12-04T12:03:00Z" })
+      .mockResolvedValueOnce(reviewed)
+      .mockResolvedValueOnce({ ...reviewed, state: "enabled", grant: {
+        id: "fixture-grant", receipt_id: receipt.id, digest, page_revision: pageRevision, granted_at: receipt.created_at,
+      } })
+      .mockResolvedValueOnce({ ...reviewed, page_revision: "revision-after-revoke" });
+    const client = createHubWebBundleClient();
+    const path = "/extensions/fixture-web/-/web-bundles/example";
+    const opts = { digest, revision: pageRevision };
+
+    const status = await client.getStatus("fixture-web", "example");
+    expect(status.files[0]).toMatchObject({ diff: "modified", previous_sha256: "b".repeat(64) });
+    expect(status.static_findings).toMatchObject([{ summary: "script_element (index.html)" }]);
+    expect(status.publisher.verified).toBe(false);
+    expect(status.allowed_actions).toEqual(["preview"]);
+    expect(status.review_job).toBeUndefined();
+
+    expect(deriveRiskGateState(await client.startReview("fixture-web", "example", opts))).toBe("reviewing");
+    const ready = await client.getStatus("fixture-web", "example");
+    expect(canOwnerAuthorize(ready)).toBe(true);
+    expect(ready.receipt?.report).toBe("Checked all files.");
+    expect(deriveRiskGateState(await client.authorize("fixture-web", "example", opts))).toBe("enabled");
+    const revoked = await client.revoke("fixture-web", "example", opts);
+    expect(revoked.revision).toBe("revision-after-revoke");
+    expect(deriveRiskGateState(revoked)).toBe("reviewed_pending_owner");
+
+    const intent = { digest, page_revision: pageRevision };
+    expect(request.mock.calls.map(([url, args]) => [url, args?.json])).toEqual([
+      [path, undefined],
+      [path + "/review", intent],
+      [path, undefined],
+      [path + "/authorize", intent],
+      [path + "/revoke", intent],
+    ]);
+  });
+
+  it("keeps an old activation's receipt and a missing grant from opening the gate", async () => {
+    vi.spyOn(hub, "api")
+      .mockResolvedValueOnce({ ...reviewed, activation_id: "rolled-back-activation" })
+      .mockResolvedValueOnce({ ...reviewed, state: "enabled" });
+    const client = createHubWebBundleClient();
+    expect(canOwnerAuthorize(await client.getStatus("fixture-web", "example"))).toBe(false);
+    expect(deriveRiskGateState(await client.getStatus("fixture-web", "example"))).toBe("unreviewed");
   });
 });

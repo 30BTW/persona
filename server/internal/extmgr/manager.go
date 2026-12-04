@@ -88,6 +88,8 @@ type Options struct {
 	Assistant func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error)
 	// AssistantEvent tells the assistant an event the hub used to send it (feishu.owner).
 	AssistantEvent func(event string, params json.RawMessage)
+	// WebBundleReviewer selects the owner's isolated reviewer on this manager.
+	WebBundleReviewer func(context.Context) (string, func(context.Context, extwire.WebBundleReviewRun) extwire.WebBundleReviewResult, error)
 	// AssistantSocket serves the assistant's WebSocket routes (assistantwire.SocketRoutes: a meeting's audio socket),
 	// which the hub relays here over a relay stream like the extensions' routes; nil: they are 404 (tests).
 	AssistantSocket http.HandlerFunc
@@ -158,7 +160,8 @@ type Manager struct {
 	sourceSyncNow func() time.Time // test clock for source observations
 	secret        *secretkey.Box
 
-	ctx context.Context
+	ctx           context.Context
+	webBundleUses webBundleUses
 
 	// cloud is the cloud hosts' bindings lock and start-and-reconnects (extension_cloud.go).
 	cloud cloudState
