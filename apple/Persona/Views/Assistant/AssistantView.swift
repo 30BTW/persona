@@ -205,21 +205,12 @@ struct AssistantView: View {
                                 openSpace: places ? { show(.space($0)) } : { slug in drawer.close(); enterSpace(slug) },
                                 openNewSpace: places ? { show(.newSpace) } : { drawer.close(); backToRoot(); present(.newSpace) },
                                 openRecordingsPage: Self.recordingsPage(places ? { show(.recordings) } : { drawer.close(); showRecordings = true }),
-                                openStarred: sidebarStars,
-                                openNotifications: sidebarNotifications)
+                                openStarred: sidebarStars)
     }
 
     private var sidebarStars: (() -> Void)? {
         #if os(iOS)
         { show(.starred) }
-        #else
-        nil
-        #endif
-    }
-
-    private var sidebarNotifications: (() -> Void)? {
-        #if os(iOS)
-        { show(.notifications) }
         #else
         nil
         #endif
@@ -596,9 +587,8 @@ struct AssistantView: View {
                 case "profile": show(.profile)
                 case "health": backToRoot(); showHealth = healthShellPage != nil // the page itself, for its screenshots
                 case "recordings": show(.recordings)
-                #if os(iOS)
-                case "notifications": show(.notifications)
-                #endif
+                // the former Notifications page: the Inbox's History tab (#22964)
+                case "notifications": model.inboxHistory = InboxHistoryRequest(focus: nil); show(.inbox)
                 default: break
                 }
                 // A conversation picked after the push (a launch with `-openChatsFresh` reads it from the hub, late on a
@@ -785,7 +775,6 @@ struct AssistantView: View {
             case .knowledge: if placesByValue { navPath.wrappedValue.append(ShellRoute.knowledge) } else { showKnowledge = true }
             #if os(iOS)
             case .starred: navPath.wrappedValue.append(ShellRoute.starred)
-            case .notifications: navPath.wrappedValue.append(ShellRoute.notifications)
             #endif
             case .inbox: navPath.wrappedValue.append(ShellRoute.inbox)
             case .todos: navPath.wrappedValue.append(ShellRoute.todos)

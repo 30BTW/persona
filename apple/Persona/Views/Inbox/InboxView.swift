@@ -98,6 +98,26 @@ nonisolated struct InboxSourceVisibility: Hashable, Sendable {
     }
 }
 
+/// The Inbox's title spot (#22964): its two views, the list and History (what Persona told you, which had a page of its
+/// own, Notifications, before), as a segmented control. It takes the title's place, so the shell's floating pill says the
+/// hub's link while it is down, as it does over any title that does not say it itself (`titleSaysLink`).
+private struct InboxViewSwitch: View {
+    @Binding var history: Bool
+
+    var body: some View {
+        #if os(iOS)
+        SegmentedChoice(String(localized: "Inbox or History [Inbox]"),
+                        [(value: false, label: String(localized: "Inbox")),
+                         (value: true, label: String(localized: "History [Inbox]"))],
+                        selection: $history)
+            .fixedSize()
+            .accessibilityIdentifier("inbox.views")
+        #else
+        ConnectionTitle(title: String(localized: "Inbox")) // visionOS has no History tab
+        #endif
+    }
+}
+
 /// The inbox's page itself, in whatever stack shows it: Inbox's own (InboxView), or the shell's Assistant page (pushed from
 /// the drawer, docs/apple/ios.md「New shell」), which passes `embedded` so the page brings its destinations and link handling.
 struct InboxPage: View {
@@ -123,6 +143,11 @@ struct InboxPage: View {
     @State private var bar = InboxBarState()
     /// The page has been in front: only its first appearance lands on an item a kept path put above it.
     @State private var appeared = false
+    /// The History tab (#22964): what Persona told you (the Notifications page before), chosen in the title spot's
+    /// switch or asked for by a link (`model.inboxHistory`); the Inbox entered again shows its list.
+    @State private var history = false
+    /// The record a link named, for History to land on.
+    @State private var historyFocus: String?
     /// Needs You, FYI and Collapsed by source or by time (#2059), kept on this device; Done is always by time.
     @StoredValue("inbox.grouping") private var grouping = "" // "" by source, "time"
     /// The groups opened or closed by hand, kept on this device: JSON of "|<section>|<group>" → open (the leading bar is
@@ -178,14 +203,26 @@ struct InboxPage: View {
         }
     }
 
+    /// The list, or History in its place; only the list searches.
+    @ViewBuilder private var shown: some View {
+        #if os(iOS)
+        if history {
+            InboxHistoryList(focus: historyFocus)
+        } else {
+            list.pageSearchable(text: $query, prompt: String(localized: "Search Titles, Senders, and Content"))
+        }
+        #else
+        list.pageSearchable(text: $query, prompt: String(localized: "Search Titles, Senders, and Content"))
+        #endif
+    }
+
     private var page: some View {
-            list
+            shown
                 // Toasts at the bottom of the list's column, above its search field (#19082): under the top bar they
                 // covered the section bar and the source chips, the next thing to tap after Done or Undo.
                 .toastsAtBottom()
                 .navigationTitle("Inbox")
                 .navigationBarTitleDisplayMode(.inline)
-                .pageSearchable(text: $query, prompt: String(localized: "Search Titles, Senders, and Content"))
                 .pageToolbar {
                     if let picked {
                         selectingToolbar(picked)
@@ -242,7 +279,19 @@ struct InboxPage: View {
                 // The Inbox entered again while this page stayed up (the place in front chosen again, a widget, a quick
                 // action, its tab on visionOS): Needs You, as every entry opens, so a choice left on FYI or Done
                 // can't hide new requests.
-                .onChange(of: model.inboxEntries) { bar.enter(query) }
+                // The list too, unless History is what was asked for (`openInboxHistory`).
+                .onChange(of: model.inboxEntries) {
+                    bar.enter(query)
+                    history = model.inboxHistory != nil
+                }
+                // History asked for (a link to the former Notifications page, #22964): shown, at the record named.
+                .task(id: model.inboxHistory) {
+                    guard let request = model.inboxHistory else { return }
+                    picked = nil
+                    historyFocus = request.focus
+                    history = true
+                    model.inboxHistory = nil
+                }
                 // Entered for the first time beneath an item (a place's kept path brought back): the list opens on the
                 // item's choice, so Back lands where the item is. Later appearances keep the choice as it was.
                 .onAppear {
@@ -252,6 +301,11 @@ struct InboxPage: View {
                     if let item = InboxBarLanding.shared.shown { land(on: item) }
                     #if DEBUG
                     if let choice = Self.debugChoice() { bar.pick(choice) }
+                    // `-showInboxHistory YES` (`-inboxHistoryFocus <id>`): the History tab, at that record (screenshots).
+                    if UserDefaults.standard.bool(forKey: "showInboxHistory") {
+                        historyFocus = UserDefaults.standard.string(forKey: "inboxHistoryFocus")
+                        history = true
+                    }
                     #endif
                 }
                 // A plugin enabled or set up since: its sources' items open as it draws them.
@@ -576,23 +630,28 @@ struct InboxPage: View {
     }
 
     @ToolbarContentBuilder private var ordinaryToolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) { ConnectionTitle(title: String(localized: "Inbox")) }
+        ToolbarItem(placement: .principal) { InboxViewSwitch(history: $history) }
         if model.isMultiHub {
             // Each hub has its own inbox (docs/protocol/multi-hub.md「Terminology」): whose this is, and the others.
             ToolbarItem(placement: .topBarLeading) { HubSwitcher(compact: true) }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("Select") { withAnimation(Theme.Motion.standard) { picked = [] } }
-                .disabled(pickable.isEmpty)
-                .accessibilityIdentifier("inbox.select")
+        // the list's own actions: not over History
+        if !history {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Select") { withAnimation(Theme.Motion.standard) { picked = [] } }
+                    .disabled(pickable.isEmpty)
+                    .accessibilityIdentifier("inbox.select")
+            }
+            ToolbarItem(placement: .topBarTrailing) { moreMenu(selection: false) }
         }
-        ToolbarItem(placement: .topBarTrailing) { moreMenu(selection: false) }
     }
 
     /// iPhone shell: one trailing action; selection and the hub scope join the page's other settings.
     @ToolbarContentBuilder private var phoneToolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) { ConnectionTitle(title: String(localized: "Inbox")) }
-        ToolbarItem(placement: .topBarTrailing) { moreMenu(selection: true) }
+        ToolbarItem(placement: .principal) { InboxViewSwitch(history: $history) }
+        if !history {
+            ToolbarItem(placement: .topBarTrailing) { moreMenu(selection: true) }
+        }
     }
 
     private func moreMenu(selection: Bool) -> some View {

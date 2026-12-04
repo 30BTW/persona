@@ -603,6 +603,19 @@ final class AppModel {
     }
     /// An Inbox item a link asked to open (`HubPage.inboxItem`): the Inbox pushes it and clears this.
     var inboxToOpen: InboxOpenRequest?
+    /// The Inbox's History tab asked for (`openInboxHistory`): the Inbox shows it and clears this.
+    var inboxHistory: InboxHistoryRequest?
+
+    /// The Inbox's History tab (#22964), at `focus`'s record when one is named: what Persona told you, which had a
+    /// page of its own (Notifications) before. A link to that page, or `-openShellPage notifications`, lands here.
+    func openInboxHistory(focus: String? = nil) {
+        inboxHistory = InboxHistoryRequest(focus: focus)
+        #if os(iOS)
+        showShellPage(.inbox)
+        #else
+        selectedTab = .mail
+        #endif
+    }
     #if os(iOS)
     let pageVisibility = HubPageVisibility()
     @ObservationIgnored var deferredNavigationEntry: (page: HubPage, group: String)?

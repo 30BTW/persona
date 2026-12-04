@@ -60,7 +60,7 @@ describe("buildUnifiedNotifications", () => {
       assistantMachineId: "mac-1",
       assistantMainId: "chat-main",
     });
-    const byId = (id: string) => result.items.find((x) => x.id === `ix:${id}`)!;
+    const byId = (id: string) => result.find((x) => x.id === `ix:${id}`)!;
     expect(byId("ix_allowed").outcomeKind).toBe("allowed");
     expect(byId("ix_allowed").answeredVia).toEqual({
       kind: "device",
@@ -176,7 +176,7 @@ describe("buildUnifiedNotifications", () => {
           ],
         },
       },
-      // Pending agent_asks to-do: covered by pendingInteractions, must NOT double-count as unhandled OR appear in replied.
+      // Pending agent_asks to-do: covered by pendingInteractions, must NOT appear (Needs you's) nor as handled.
       {
         id: "todo_agent_ask",
         title: "Push branch",
@@ -185,7 +185,7 @@ describe("buildUnifiedNotifications", () => {
         supervision: { supervisor: "dir-release", state: "needs_user", reviews: [{ at: "2026-12-01T12:55:00Z", verdict: "needs_user", reason: "Waiting on permission" }] },
         view: { phase: "needs_you", section: "needs_you", reason: "agent_asks", rank: 0 },
       },
-      // Held for_briefing to-do: excluded from unhandled and must NOT appear as replied.
+      // Held for_briefing to-do: still waiting, so not drawn, and must NOT appear as handled.
       {
         id: "todo_briefing",
         title: "Defer cleanup",
@@ -209,65 +209,42 @@ describe("buildUnifiedNotifications", () => {
       assistantMainId: "chat-main",
     });
 
-    // Strict reverse-chronological order: ix_open (13:00), ntf_1 (12:00), todo_open_decision (11:30), ix_done (10:15), run:r1 (09:00), todo_resolved_decision (08:30)
-    expect(result.items.map((x) => x.id)).toEqual([
-      "ix:ix_open",
+    // Strict reverse-chronological order: ntf_1 (12:00), ix_done (10:15), run:r1 (09:00), todo_resolved_decision (08:30).
+    // The pending card (ix_open) and the open decision (todo_open_decision) wait in Needs you, their one home (#22964).
+    expect(result.map((x) => x.id)).toEqual([
       "ntf:ntf_1",
-      "todo:todo_open_decision",
       "ix:ix_done",
       "ntf:run:r1",
       "todo:todo_resolved_decision",
     ]);
 
-    expect(result.counts).toEqual({
-      unhandled: 3,
-      replied: 3,
-      all: 6,
-      byKind: {
-        notify_user: 1,
-        needs_user: 2,
-        interaction: 2,
-        routine_push: 1,
-      },
-    });
-
     // Direct link checks: scheduled-task session not in sidebar Recent still routes directly with machine query.
-    const ntfItem = result.items.find((x) => x.id === "ntf:ntf_1")!;
+    const ntfItem = result.find((x) => x.id === "ntf:ntf_1")!;
     expect(ntfItem.primaryLink?.kind).toBe("conversation");
     expect(routePath(ntfItem.primaryLink!.route)).toBe("/persona/sched-hidden-chat?machine=mac-1");
     expect(ntfItem.secondaryLink?.kind).toBe("todo");
     expect(routePath(ntfItem.secondaryLink!.route)).toBe("/todos?id=todo_ci");
 
-    const openIx = result.items.find((x) => x.id === "ix:ix_open")!;
-    expect(routePath(openIx.primaryLink!.route)).toBe("/s/mac-1/agent-1");
-
-    const doneIx = result.items.find((x) => x.id === "ix:ix_done")!;
-    expect(doneIx.status).toBe("replied");
+    const doneIx = result.find((x) => x.id === "ix:ix_done")!;
+    expect(doneIx.status).toBe("handled");
     expect(doneIx.outcomeKind).toBe("answered");
     expect(doneIx.outcomeText).toBe("Yes, EU first");
     expect(routePath(doneIx.primaryLink!.route)).toBe("/persona/chat-main?machine=mac-1");
 
-    const openTodo = result.items.find((x) => x.id === "todo:todo_open_decision")!;
-    expect(openTodo.status).toBe("unhandled");
-    expect(routePath(openTodo.primaryLink!.route)).toBe("/todos?id=todo_open_decision");
-    expect(routePath(openTodo.secondaryLink!.route)).toBe("/persona/dir-release?machine=mac-1");
-
-    const resolvedTodo = result.items.find((x) => x.id === "todo:todo_resolved_decision")!;
-    expect(resolvedTodo.status).toBe("replied");
+    const resolvedTodo = result.find((x) => x.id === "todo:todo_resolved_decision")!;
+    expect(resolvedTodo.status).toBe("handled");
+    expect(routePath(resolvedTodo.primaryLink!.route)).toBe("/todos?id=todo_resolved_decision");
+    expect(routePath(resolvedTodo.secondaryLink!.route)).toBe("/persona/dir-release?machine=mac-1");
     expect(resolvedTodo.outcomeKind).toBe("accepted");
 
     // Filters
-    expect(filterUnifiedNotifications(result.items, "unhandled").map((x) => x.id)).toEqual([
-      "ix:ix_open",
-      "ntf:ntf_1",
-      "todo:todo_open_decision",
-    ]);
-    expect(filterUnifiedNotifications(result.items, "replied").map((x) => x.id)).toEqual([
+    expect(filterUnifiedNotifications(result, "unhandled").map((x) => x.id)).toEqual(["ntf:ntf_1"]);
+    expect(filterUnifiedNotifications(result, "handled").map((x) => x.id)).toEqual([
       "ix:ix_done",
       "ntf:run:r1",
       "todo:todo_resolved_decision",
     ]);
-    expect(filterUnifiedNotifications(result.items, "all", "routine_push").map((x) => x.id)).toEqual(["ntf:run:r1"]);
+    expect(filterUnifiedNotifications(result, "all", "routine_push").map((x) => x.id)).toEqual(["ntf:run:r1"]);
   });
 });
 
@@ -332,8 +309,8 @@ describe("notificationHeldReasonKey and held_reason propagation", () => {
       todos: [],
     });
 
-    const held = result.items.find((x) => x.id === "ntf:ntf_held")!;
-    const loud = result.items.find((x) => x.id === "ntf:ntf_loud")!;
+    const held = result.find((x) => x.id === "ntf:ntf_held")!;
+    const loud = result.find((x) => x.id === "ntf:ntf_loud")!;
     expect(held.held).toBe(true);
     expect(held.heldReason).toBe("decision_gate_not_owner_action");
     expect(loud.held).toBe(false);

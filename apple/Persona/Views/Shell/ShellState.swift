@@ -150,7 +150,7 @@ import SwiftUI
 nonisolated enum ShellPage: Hashable, Sendable {
     case newConversation, profile, inbox, todos, routines, knowledge, machines, health
     #if os(iOS)
-    case starred, notifications
+    case starred
     #endif
     /// Recordings (meeting recordings started from the drawer, a Control, Siri…; docs/apple/recording.md): this device's.
     case recordings
@@ -168,7 +168,7 @@ nonisolated enum ShellPage: Hashable, Sendable {
 nonisolated enum ShellRoute: Hashable, Sendable {
     case inbox, todos, machines, profile, routines, knowledge, recordings
     #if os(iOS)
-    case starred, notifications
+    case starred
     #endif
     case extensionPage(ExtensionNavRoute)
 }

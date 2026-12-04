@@ -7,9 +7,9 @@ import SwiftUI
 // while the conversation has tasks that finished in the last 24 hours (#10922). The split is
 // `AssistantEntries`, a port of the web's `assistantEntries` (web/src/lib/assistant-entries.ts, Android's
 // AssistantEntries.kt, #3387) replaying the shared fixture spec/fixtures/entries/cases.json. Each entry opens a tray above
-// the bar, one at a time; the entries are drawn as the old dock's capsules (`DockCapsule`), so the bar is as low. In the
-// main conversation, Notifications (AssistantNotificationsPage.swift) replaces the legacy Held Pushes entry so silent
-// and unhandled notifications are always reachable without duplicate entries (#21610).
+// the bar, one at a time; the entries are drawn as the old dock's capsules (`DockCapsule`), so the bar is as low. What
+// Persona told you (silent and held notifications included) is the Inbox's History tab (#22964), not an entry here: the
+// bar holds only what needs you or is under way.
 
 /// One of the bar's entries, and the tray it opens. Finished is there only while it lists something, or its tray is open.
 nonisolated enum ActionTray: String, CaseIterable, Identifiable, Sendable {
@@ -631,11 +631,6 @@ struct AssistantActionBar: View {
                             }
                         }
                     }
-                    #if os(iOS)
-                    if inMain {
-                        AssistantNotificationsActionBarEntry()
-                    }
-                    #endif
                     // A Mac the model operates (the screen-share module's pill), as the entries.
                     ForEach(Modules.registry.views(at: .chatFooter).filter { $0.shows(.init(activity: computer)) }) {
                         $0.view(.init(activity: computer)).background(Theme.pageBackground, in: .capsule)

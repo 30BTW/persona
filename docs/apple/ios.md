@@ -3575,7 +3575,7 @@ group's. With one installed manager, or a hub without a roster, nothing below sh
   for every device, that it is on by default, and what still notifies (the web's words). The hub turns it on unless the owner
   saved off (#22449), so the page never makes a value up (`LowDistractionModel`): no section until the hub answers, none on a
   hub without the route or with no answer, and then the hub's on or off; a change shows at once, and a refusal puts it back and
-  says why. `AssistantNotificationsStore.lowDistractionEnabled`, the copy the Notifications list goes by, starts at the hub's
+  says why. `AssistantNotificationsStore.lowDistractionEnabled`, the copy the Inbox's History tab goes by, starts at the hub's
   default (on), starts over at it for another hub, keeps it through a read without an answer, and a `push_grading` event
   without `enabled` reads the switch again instead of turning it off. Tests `LowDistractionSettingsTests`,
   `AssistantNotificationsTests`. `docs/server/server.md` "Push grading (push urgency filtering, `hub/push_grading.go`)".

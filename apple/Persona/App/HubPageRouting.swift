@@ -164,14 +164,14 @@ extension AppModel {
         #if os(iOS)
         case .machines:
             showShellPage(.machines)
-        case .persona, .newConversation, .inbox, .inboxItem, .todos, .knowledge, .settings:
+        case .persona, .newConversation, .inbox, .inboxItem, .inboxHistory, .todos, .knowledge, .settings:
             guard hubLevel else { return nil }
             openHubLevel(page)
         #else
         // visionOS has no shell pages (docs/apple/vision.md, "Shell"): these links open as web pages, as before #9993.
         case .machines, .newConversation, .todos, .knowledge:
             return nil
-        case .persona, .inbox, .inboxItem, .settings:
+        case .persona, .inbox, .inboxItem, .inboxHistory, .settings:
             guard hubLevel else { return nil }
             openHubLevel(page)
         #endif
@@ -192,6 +192,8 @@ extension AppModel {
         case .inboxItem(let id, let manager):
             selectedTab = .mail
             inboxToOpen = InboxOpenRequest(id: id, manager: manager)
+        case .inboxHistory(let focus):
+            openInboxHistory(focus: focus)
         #if os(iOS)
         case .todos:
             showShellPage(.todos)
@@ -234,6 +236,13 @@ extension AppModel {
         settingsPath = NavigationPath(pages)
         showSettings()
     }
+}
+
+/// The Inbox's History tab asked for (#22964: a link to `/notifications` or `/inbox?view=history`, which was the
+/// Notifications page): the Inbox shows it, landing on `focus`'s record when one is named, and clears the request.
+struct InboxHistoryRequest: Equatable {
+    var focus: String?
+    var token = UUID() // asked twice, shown twice
 }
 
 /// An Inbox item a link asked to open (`/inbox/<id>`): the Inbox pushes it once it is listed.

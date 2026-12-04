@@ -2,10 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initI18n, t, type Lang } from "../i18n";
-import type { AssistantNotification, InteractionHistoryRecord } from "../lib/notifications-timeline";
-import type { Todo } from "../lib/todos";
-import type { Interaction, Machine, Session } from "../lib/types";
+import { initI18n, t, type Lang } from "../../i18n";
+import type { AssistantNotification, InteractionHistoryRecord } from "../../lib/notifications-timeline";
+import type { Todo } from "../../lib/todos";
+import type { Interaction, Machine, Session } from "../../lib/types";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -22,16 +22,16 @@ const fakeStore = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../lib/api", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../lib/api")>();
+vi.mock("../../lib/api", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/api")>();
   return {
     ...real,
     api: (...args: unknown[]) => apiMock(...args),
   };
 });
 
-vi.mock("../lib/store", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../lib/store")>();
+vi.mock("../../lib/store", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/store")>();
   return {
     ...real,
     onHubEvent: () => () => {},
@@ -47,16 +47,16 @@ vi.mock("../lib/store", async (importOriginal) => {
   };
 });
 
-vi.mock("../lib/sessions", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../lib/sessions")>();
+vi.mock("../../lib/sessions", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/sessions")>();
   return {
     ...real,
     useAgentSessions: () => fakeStore.sessions,
   };
 });
 
-const { ApiError } = await import("../lib/api");
-const { Notifications } = await import("./Notifications");
+const { ApiError } = await import("../../lib/api");
+const { InboxHistory } = await import("./InboxHistory");
 
 async function flush() {
   for (let i = 0; i < 6; i++) {
@@ -66,7 +66,7 @@ async function flush() {
   }
 }
 
-describe("Notifications unified inbox timeline view", () => {
+describe("Inbox History tab", () => {
   let host: HTMLDivElement;
   let root: Root;
 
@@ -87,7 +87,7 @@ describe("Notifications unified inbox timeline view", () => {
     host.remove();
   });
 
-  it("aggregates notify_user, needs_user, interactions, and routine pushes, filters unhandled/replied/all, and acks items", async () => {
+  it("shows records and answered requests newest first, leaves waiting requests to Needs you, filters with no counts, and acks items", async () => {
     const notifications: AssistantNotification[] = [
       {
         id: "ntf_alert",
@@ -174,25 +174,35 @@ describe("Notifications unified inbox timeline view", () => {
     });
 
     await act(async () => {
-      root.render(<Notifications onToggleSidebar={() => {}} />);
+      root.render(<InboxHistory />);
     });
     await flush();
 
-    // Default filter is Unhandled: ix_live, ntf_alert, todo_need (3 items).
-    const unhandledRows = [...host.querySelectorAll<HTMLElement>("[data-notification-row]")];
-    expect(unhandledRows.map((el) => el.dataset.notificationRow)).toEqual([
-      "ix:ix_live",
-      "ntf:ntf_alert",
-      "todo:todo_need",
-    ]);
+    // Default filter is All, newest first. The waiting card (ix_live) and the open decision (todo_need) are Needs
+    // you's: not here (#22964).
+    const rows = () => [...host.querySelectorAll<HTMLElement>("[data-notification-row]")].map((el) => el.dataset.notificationRow);
+    expect(rows()).toEqual(["ntf:ntf_alert", "ix:ix_replied", "ntf:run:r_done"]);
+    expect(host.querySelector('[data-filter-status="all"]')?.getAttribute("aria-pressed")).toBe("true");
+    // No counts on the filters: each says only its name.
+    for (const el of host.querySelectorAll<HTMLElement>("[data-filter-status], [data-filter-type]")) expect(el.textContent).not.toMatch(/\d/);
 
     // Verify direct link to scheduled-task conversation outside sidebar Recent.
     const alertRow = host.querySelector<HTMLElement>('[data-notification-row="ntf:ntf_alert"]')!;
     const alertLink = alertRow.querySelector<HTMLAnchorElement>("[data-notification-primary-link]")!;
     expect(alertLink.getAttribute("href")).toBe("/persona/sched-canary?machine=mac-1");
+    // Where the card was answered (#22663).
+    const repliedRow = host.querySelector<HTMLElement>('[data-notification-row="ix:ix_replied"]')!;
+    expect(repliedRow.querySelector("[data-notification-answered-via]")?.textContent).toBe("在「Work browser」上");
+    expect(host.querySelector('[data-notification-row="ntf:run:r_done"] [data-notification-answered-via]')).toBeNull();
 
-    // Mark ntf_alert handled -> moves immediately out of Unhandled into Replied.
-    const ackBtn = alertRow.querySelector<HTMLButtonElement>("button")!;
+    // Unhandled: only the alert.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-filter-status="unhandled"]')!.click();
+    });
+    expect(rows()).toEqual(["ntf:ntf_alert"]);
+
+    // Mark ntf_alert handled -> it leaves Unhandled at once.
+    const ackBtn = host.querySelector<HTMLElement>('[data-notification-row="ntf:ntf_alert"]')!.querySelector<HTMLButtonElement>("button")!;
     await act(async () => {
       ackBtn.click();
     });
@@ -202,38 +212,47 @@ describe("Notifications unified inbox timeline view", () => {
       "/assistant/notifications/ntf_alert/ack",
       expect.objectContaining({ method: "POST", json: { state: "handled" } }),
     );
-    expect([...host.querySelectorAll<HTMLElement>("[data-notification-row]")].map((el) => el.dataset.notificationRow)).toEqual([
-      "ix:ix_live",
-      "todo:todo_need",
-    ]);
+    expect(rows()).toEqual([]);
+    expect(host.querySelector("[data-notifications-empty]")).not.toBeNull();
 
-    // Switch to Replied filter -> shows ntf_alert, ix_replied, run:r_done.
-    const repliedTab = host.querySelector<HTMLButtonElement>('[data-filter-status="replied"]')!;
+    // Handled -> the alert, the answered card and the run.
     await act(async () => {
-      repliedTab.click();
+      host.querySelector<HTMLButtonElement>('[data-filter-status="handled"]')!.click();
     });
-    expect([...host.querySelectorAll<HTMLElement>("[data-notification-row]")].map((el) => el.dataset.notificationRow)).toEqual([
-      "ntf:ntf_alert",
-      "ix:ix_replied",
-      "ntf:run:r_done",
-    ]);
-    // Where the card was answered (#22663).
-    const repliedRow = host.querySelector<HTMLElement>('[data-notification-row="ix:ix_replied"]')!;
-    expect(repliedRow.querySelector("[data-notification-answered-via]")?.textContent).toBe("在「Work browser」上");
-    expect(host.querySelector('[data-notification-row="ntf:run:r_done"] [data-notification-answered-via]')).toBeNull();
+    expect(rows()).toEqual(["ntf:ntf_alert", "ix:ix_replied", "ntf:run:r_done"]);
+  });
 
-    // Switch to All filter -> shows all 5 items in reverse chronological order.
-    const allTab = host.querySelector<HTMLButtonElement>('[data-filter-status="all"]')!;
-    await act(async () => {
-      allTab.click();
+  it("lands on the record a link names: filters opened up, scrolled to and outlined", async () => {
+    const notifications: AssistantNotification[] = [
+      { id: "ntf_new", kind: "notify_user", title: "Newer", at: "2026-12-01T12:00:00Z", ack: { state: "unhandled" } },
+      { id: "ntf_old", kind: "notify_user", title: "Older", at: "2026-12-01T08:00:00Z", ack: { state: "handled", at: "2026-12-01T08:05:00Z" } },
+    ];
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/assistant/notifications")) return { notifications };
+      if (path.startsWith("/interactions/history")) return { interactions: [] };
+      throw new Error(`unexpected api call: ${path}`);
     });
-    expect([...host.querySelectorAll<HTMLElement>("[data-notification-row]")].map((el) => el.dataset.notificationRow)).toEqual([
-      "ix:ix_live",
-      "ntf:ntf_alert",
-      "todo:todo_need",
-      "ix:ix_replied",
-      "ntf:run:r_done",
-    ]);
+    const scrolled: string[] = [];
+    // jsdom has no scrollIntoView
+    const had = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.dataset.notificationRow ?? "");
+    };
+    try {
+      // a hub link names the record by its own id (`/notifications/<id>`)
+      await act(async () => {
+        root.render(<InboxHistory focus="ntf_old" />);
+      });
+      await flush();
+      const row = host.querySelector<HTMLElement>('[data-notification-row="ntf:ntf_old"]')!;
+      expect(row.dataset.notificationFocused).toBe("true");
+      expect(document.activeElement).toBe(row);
+      expect(scrolled).toEqual(["ntf:ntf_old"]);
+      expect(host.querySelector('[data-notification-row="ntf:ntf_new"]')?.hasAttribute("data-notification-focused")).toBe(false);
+    } finally {
+      if (had) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", had);
+      else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
   });
 
   it("falls back to /assistant/runs when connected to an older hub returning 404", async () => {
@@ -265,7 +284,7 @@ describe("Notifications unified inbox timeline view", () => {
     });
 
     await act(async () => {
-      root.render(<Notifications onToggleSidebar={() => {}} />);
+      root.render(<InboxHistory />);
     });
     await flush();
 
@@ -312,7 +331,7 @@ describe("Notifications unified inbox timeline view", () => {
         });
 
         await act(async () => {
-          root.render(<Notifications onToggleSidebar={() => {}} />);
+          root.render(<InboxHistory />);
         });
         await flush();
 

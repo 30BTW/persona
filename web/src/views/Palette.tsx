@@ -680,6 +680,8 @@ function PaletteView({
     () => [
       ...(hasAssistant ? [{ key: "persona", title: t("palette.place_persona"), icon: "home" as const, to: { name: "persona" } as Route }, { key: "history", title: t("sidebar.all_chats"), icon: "list" as const, to: { name: "history" } as Route }] : []),
       ...pages.map((p) => ({ key: p.k, title: p.label, icon: p.icon, ...(p.navIconUrl ? { navIconUrl: p.navIconUrl } : {}), to: p.to })),
+      // the Inbox's History tab, which was the Notifications page (#22964): "Notifications" still finds it
+      ...(pages.some((p) => p.k === "inbox") ? [{ key: "inbox-history", title: t("palette.place_inbox_history"), icon: "bell" as const, to: { name: "inbox", view: "history" } as Route }] : []),
       // the Sessions and Terminal page's Terminals list (#4754): every plain terminal, to open one and type
       ...(panesOn ? [{ key: "terminals", title: t("palette.place_terminals"), icon: "terminal" as const, to: { name: "terminal", view: "terminals" } as Route }] : []),
     ].map((p) => ({ ...p, words: agentSearch?.placeWords(p.key) ?? "" })),

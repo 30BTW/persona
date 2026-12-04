@@ -32218,10 +32218,12 @@ if os.environ.get("MOCK_EXTENSION_NOTIFICATIONS") == "1" and EXTENSIONS_API:
 
 
 # ---------- MOCK_NOTIFICATIONS: the assistant's notification log (GET /api/v1/assistant/notifications, #22037) ----------
-# MOCK_NOTIFICATIONS=1: a log like a hub with a few daily scheduled tasks: runs synthesized from the run log (each still
-# unhandled, as hubs before #22038 list them), a pushed result, a failed run and a main-chat reminder. =raw-titles: the
-# titles as a hub before #22037 wrote them (the task conversation's prompt, the main chat's directory name "assistant").
-MOCK_HELP.append("MOCK_NOTIFICATIONS=1|raw-titles  The Notifications page lists scheduled-task runs, a pushed result, a failed run and a main-chat reminder (#22037); raw-titles: conversation titles as hubs before #22037 sent them")
+# MOCK_NOTIFICATIONS=1: a log like a hub with a few daily scheduled tasks: runs synthesized from the run log, a pushed
+# result, a failed run and a main-chat reminder. Each starts as the hub's startingAck has it since #22089: a scheduled
+# task's record unhandled only when its run failed, a reminder (notify_user) always; the rest handled at its own time.
+# =raw-titles: the titles as a hub before #22037 wrote them (the task conversation's prompt, the main chat's directory
+# name "assistant").
+MOCK_HELP.append("MOCK_NOTIFICATIONS=1|raw-titles  The Inbox's History tab lists scheduled-task runs, a pushed result, a failed run and a main-chat reminder (#22037), unhandled only for the failed run and the reminder (#22089); raw-titles: conversation titles as hubs before #22037 sent them")
 if os.environ.get("MOCK_NOTIFICATIONS"):
     _notification_acks = {}
     _plugins_route_without_assistant_notifications = plugins_route
@@ -32258,7 +32260,10 @@ if os.environ.get("MOCK_NOTIFICATIONS"):
                     "conversation_title": task_chat("周报整理", tasks[2][2]), "task_id": "task-r105", "task_title": "周报整理",  # i18n-ignore: mock data
                     "run_id": "r105", "run_status": "failed"})
         for rec in out:
-            handled = _notification_acks.get(rec["id"])
+            if rec["id"] in _notification_acks:  # the owner's own mark: a time when handled, None when reopened
+                handled = _notification_acks[rec["id"]]
+            else:  # the hub's startingAck (#22089); the mock's records never fail delivery or ask the owner
+                handled = None if rec["kind"] != "routine_push" or rec.get("run_status") == "failed" else rec["at"]
             rec["ack"] = {"state": "handled", "at": handled} if handled else {"state": "unhandled"}
         return out
 
@@ -32271,7 +32276,7 @@ if os.environ.get("MOCK_NOTIFICATIONS"):
             if state == "handled":
                 _notification_acks[nid] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             else:
-                _notification_acks.pop(nid, None)
+                _notification_acks[nid] = None
             rec = next((r for r in _assistant_notifications() if r["id"] == nid), None)
             if rec is None:
                 return handler.send_json({"error": "notification not found"}, 404) or True

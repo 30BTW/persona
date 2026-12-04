@@ -188,6 +188,75 @@
       },
       "extractionState": "manual"
     },
+    "History [Inbox]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "履歴"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记录"
+          }
+        }
+      }
+    },
+    "Inbox or History [Inbox]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inbox or History"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受信トレイまたは履歴"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收件箱或记录"
+          }
+        }
+      }
+    },
+    "Nothing here is waiting on you. [Notifications]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing here is waiting on you."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "対応を待っているものはありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这里没有在等你的事。"
+          }
+        }
+      }
+    },
     "Persona doesn't start new Agents here until this is resolved.": {
       "extractionState": "manual",
       "localizations": {
@@ -258611,29 +258680,6 @@
         }
       }
     },
-    "Silent and unhandled notifications will appear here. [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Silent and unhandled notifications will appear here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "鳴動しなかった通知や未処理の通知がここに表示されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没响铃和未处理的通知会显示在这里。"
-          }
-        }
-      }
-    },
     "No Handled Notifications [Notifications]": {
       "extractionState": "manual",
       "localizations": {
@@ -258863,30 +258909,6 @@
           }
         }
       }
-    },
-    "Notifications, %lld unhandled [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notifications, %lld unhandled"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知、未処理 %lld 件"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知，%lld 条未处理"
-          }
-        }
-      },
-      "comment": "Accessibility label for the Notifications shortcut in the action bar."
     },
     "Open Link [Notifications]": {
       "extractionState": "manual",

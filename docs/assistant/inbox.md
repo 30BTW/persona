@@ -1205,6 +1205,29 @@ cases in `spec/fixtures/inbox/bar.json`, `bar_landing.json` and `bar_search.json
   with Show N more (FYI stays a long scroll away), sideways swipes between sections (a row's swipe marks it done, and the iPhone
   shell pages sideways). The research and comparison are in #9053.
 
+## History tab (2026-12-05, #22964)
+
+The Notifications page (web `/notifications`, the iPhone sidebar's Notifications row) is a tab of the Inbox now: **Inbox | History**
+(zh-Hans 收件箱 | 记录, ja 受信トレイ | 履歴), a segmented switch where the Inbox's title was (web: the header, as the Scope menu's
+neighbour; iPhone: the title spot). History is what Persona told you, newest first: `notify_user` alerts, scheduled-task results
+(`GET /api/v1/assistant/notifications`, the hub's own handled / unhandled state, #22089), pushes push grading held back today (iPhone),
+and, on the web, the cards and to-do decisions you already answered. It serves everyone using the Inbox; the sidebar keeps only places
+where something needs you.
+
+- **One home per request**: a card or a decision still waiting for you is not in History. It is in Needs you (the action bar's tray,
+  and the Inbox's Needs you as a waiting Agent), so nothing is shown twice on one page.
+- **No counts**: History has no badge, the sidebar has no Notifications row, and its filters carry no numbers. The Inbox badge keeps
+  counting unread Needs-you items only. A count of what needs you is the hub's to give (`docs/protocol/counts.md`); the iPhone's
+  former Notifications badge and the main conversation's "Notifications N" capsule counted the list on the device, often 99+.
+- **Filters**: Unhandled · Handled · All, All first (the web adds the kind chips). A held push cannot be marked handled, so it is in All
+  only. Marking a record handled or reopening it stays.
+- **Ways in**: the switch; web `/inbox?view=history` (`&focus=<id>` lands on a record), `/notifications` and `/notifications/<id>`, the
+  Overview's and Scheduled Tasks' "Notification history" links, and ⌘K "Notifications" / 「通知」 (**Inbox › History**); iPhone a link
+  to any of those addresses (`HubPage.inboxHistory`, not yet in `spec/fixtures/deep-links`: Android follows in its own issue). A push
+  still opens its conversation, as before. Entering the Inbox again shows its list.
+- **Not chosen**: History as a seventh choice of the section bar (it filters the Inbox's items and already runs past a phone's width;
+  History is another list with its own filters), or a page of its own in the sidebar (a place where nothing needs you).
+
 ## Grouping and selection (2026-11-10, #2059)
 
 The same rules on the web (`web/src/lib/inbox-groups.ts`) and iOS / iPad (`Persona/Views/Inbox/InboxGroups.swift`); Android follows in #2576. The retired native Mac app kept its earlier list behavior ([mac.md](../archive/apple/mac.md)).

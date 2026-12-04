@@ -27,105 +27,130 @@ private enum AssistantNotificationTime {
     }
 }
 
-/// In-app Notifications list backed by `GET /api/v1/assistant/notifications`.
-/// Shows silent/held notifications even when push grading is off, explains why each held item did not ring in plain
-/// language, opens the source conversation on tap, and supports marking items handled or reopening them.
-struct AssistantNotificationsPage: View {
-    @State private var filter: AssistantNotificationsFilter = .unhandled
+/// The Inbox's History tab (#22964; the Notifications page before): what Persona told you, from
+/// `GET /api/v1/assistant/notifications`, newest first. Shows silent and held notifications even when push grading is
+/// off, explains in plain words why each held one did not ring, opens the source conversation on tap, and marks a record
+/// handled or reopens it. All is the first view; Unhandled holds only what the hub left unhandled (a held push, which
+/// cannot be marked, is in All only); nothing is counted: a count of what needs you comes from the hub. `focus`: a
+/// record a link named, scrolled to and outlined once it is listed.
+struct InboxHistoryList: View {
+    var focus: String?
+    @State private var filter: AssistantNotificationsFilter = .all
+    /// The record landed on (a link's `focus`), outlined; once per record named.
+    @State private var landed: String?
     private var store: AssistantNotificationsStore { .shared }
 
-    private var filterItems: [CapsuleFilterItemData] {
-        [
-            CapsuleFilterItemData(id: AssistantNotificationsFilter.unhandled.rawValue,
-                                  title: String(localized: "Unhandled [Notifications]"),
-                                  count: store.unhandledCount,
-                                  countLook: .neutral),
-            CapsuleFilterItemData(id: AssistantNotificationsFilter.handled.rawValue,
-                                  title: String(localized: "Handled [Notifications]"),
-                                  count: store.handledCount,
-                                  countLook: .neutral),
-            CapsuleFilterItemData(id: AssistantNotificationsFilter.all.rawValue,
-                                  title: String(localized: "All [Notifications]"),
-                                  count: store.entries.count,
-                                  countLook: .neutral),
-        ]
-    }
+    private static let filterItems: [CapsuleFilterItemData] = [
+        CapsuleFilterItemData(id: AssistantNotificationsFilter.unhandled.rawValue,
+                              title: String(localized: "Unhandled [Notifications]")),
+        CapsuleFilterItemData(id: AssistantNotificationsFilter.handled.rawValue,
+                              title: String(localized: "Handled [Notifications]")),
+        CapsuleFilterItemData(id: AssistantNotificationsFilter.all.rawValue,
+                              title: String(localized: "All [Notifications]")),
+    ]
 
     var body: some View {
         let shown = store.entries(for: filter)
-        List {
-            Section {
-                CapsuleFilterBar(
-                    items: filterItems,
-                    selection: filter.rawValue,
-                    choose: { raw in
-                        if let picked = AssistantNotificationsFilter(rawValue: raw) { filter = picked }
-                    },
-                    scrollID: "notifications.filters.scroll",
-                    itemIDPrefix: "notifications.filter.",
-                    revealsSelection: true,
-                    showsTrailing: false
-                ) {
-                    EmptyView()
-                }
-                .listRowInsets(EdgeInsets(top: Theme.Space.xs, leading: Theme.Space.page,
-                                          bottom: Theme.Space.xs, trailing: Theme.Space.page))
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            }
-
-            if let error = store.errorMessage, !shown.isEmpty {
+        ScrollViewReader { reader in
+            List {
                 Section {
-                    HStack(spacing: Theme.Space.s) {
-                        ThemedIcon(Theme.Icon.error)
-                            .font(Theme.Font.caption)
-                            .foregroundStyle(Theme.danger)
-                            .accessibilityHidden(true)
-                        Text(error)
-                            .font(Theme.Font.caption)
-                            .foregroundStyle(Theme.danger)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: Theme.Space.xs)
-                        Button(String(localized: "Retry")) {
-                            Task { await store.load() }
-                        }
-                        .font(Theme.Font.labelStrong)
-                        .lineLimit(1)
-                        .buttonStyle(.borderless)
+                    CapsuleFilterBar(
+                        items: Self.filterItems,
+                        selection: filter.rawValue,
+                        choose: { raw in
+                            if let picked = AssistantNotificationsFilter(rawValue: raw) { filter = picked }
+                        },
+                        scrollID: "notifications.filters.scroll",
+                        itemIDPrefix: "notifications.filter.",
+                        revealsSelection: true,
+                        showsTrailing: false
+                    ) {
+                        EmptyView()
                     }
-                    .padding(Theme.Space.m)
-                    .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
                     .listRowInsets(EdgeInsets(top: Theme.Space.xs, leading: Theme.Space.page,
                                               bottom: Theme.Space.xs, trailing: Theme.Space.page))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                 }
-            }
 
-            if !shown.isEmpty {
-                Section {
-                    ForEach(shown) { entry in
-                        AssistantNotificationRow(entry: entry, busy: store.busyIDs.contains(entry.id)) {
-                            Task { await store.setAck(id: entry.id, handled: !entry.isHandled) }
+                if let error = store.errorMessage, !shown.isEmpty {
+                    Section {
+                        HStack(spacing: Theme.Space.s) {
+                            ThemedIcon(Theme.Icon.error)
+                                .font(Theme.Font.caption)
+                                .foregroundStyle(Theme.danger)
+                                .accessibilityHidden(true)
+                            Text(error)
+                                .font(Theme.Font.caption)
+                                .foregroundStyle(Theme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: Theme.Space.xs)
+                            Button(String(localized: "Retry")) {
+                                Task { await store.load() }
+                            }
+                            .font(Theme.Font.labelStrong)
+                            .lineLimit(1)
+                            .buttonStyle(.borderless)
                         }
+                        .padding(Theme.Space.m)
+                        .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
                         .listRowInsets(EdgeInsets(top: Theme.Space.xs, leading: Theme.Space.page,
                                                   bottom: Theme.Space.xs, trailing: Theme.Space.page))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                     }
                 }
+
+                if !shown.isEmpty {
+                    Section {
+                        ForEach(shown) { entry in
+                            AssistantNotificationRow(entry: entry, busy: store.busyIDs.contains(entry.id),
+                                                     focused: entry.id == landed) {
+                                Task { await store.setAck(id: entry.id, handled: !entry.isHandled) }
+                            }
+                            .id(entry.id)
+                            .listRowInsets(EdgeInsets(top: Theme.Space.xs, leading: Theme.Space.page,
+                                                      bottom: Theme.Space.xs, trailing: Theme.Space.page))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .themedPage()
+            .overlay { if shown.isEmpty { emptyState } }
+            // A link's record: once it is listed, All shows it, the list scrolls to it and it is outlined.
+            .task(id: LandingKey(focus: focus, ids: focus == nil ? [] : store.entries.map(\.id))) {
+                guard let target = Self.focused(store.entries, focus), landed != target else { return }
+                filter = .all
+                landed = target
+                try? await Task.sleep(for: .milliseconds(50))
+                withAnimation(Theme.Motion.standard) { reader.scrollTo(target, anchor: .center) }
             }
         }
-        .listStyle(.plain)
-        .themedPage()
-        .overlay { if shown.isEmpty { emptyState } }
-        .pageTitle(String(localized: "Notifications"))
         .refreshable { await store.load() }
         .task { await store.load() }
+        // Held pushes are read again while push grading holds them back and this list is in sight.
+        .tabActiveTask(id: store.lowDistractionEnabled) {
+            await store.pollWhileLowDistraction()
+        }
         .onChange(of: TasksStore.shared.todos.count) { _, _ in
             store.refreshDestinations()
         }
-        .accessibilityIdentifier("notifications-page")
+        .accessibilityIdentifier("inbox.history")
+    }
+
+    /// What the landing waits on: the record named and the records listed.
+    private struct LandingKey: Equatable {
+        var focus: String?
+        var ids: [String]
+    }
+
+    /// The entry `focus` names: its own id, or its record's id (a link from the hub, `/notifications/<id>`).
+    static func focused(_ entries: [AssistantNotificationEntry], _ focus: String?) -> String? {
+        guard let focus, !focus.isEmpty else { return nil }
+        return entries.first(where: { $0.id == focus || $0.record?.id == focus })?.id
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -159,7 +184,7 @@ struct AssistantNotificationsPage: View {
                 ContentUnavailableView(
                     String(localized: "All Caught Up [Notifications]"),
                     systemImage: Theme.Icon.notification,
-                    description: Text("Silent and unhandled notifications will appear here. [Notifications]")
+                    description: Text("Nothing here is waiting on you. [Notifications]")
                 )
             case .handled:
                 ContentUnavailableView(
@@ -184,6 +209,8 @@ private struct AssistantNotificationRow: View {
     @Environment(\.pushInboxChat) private var pushChat
     let entry: AssistantNotificationEntry
     let busy: Bool
+    /// The record a link named: outlined.
+    var focused = false
     let onToggleAck: () -> Void
 
     private var timeText: String? {
@@ -261,6 +288,12 @@ private struct AssistantNotificationRow: View {
         }
         .padding(Theme.Space.m)
         .surface(in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .strokeBorder(Theme.accent, lineWidth: Theme.Size.lineMedium)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notifications.row.\(entry.id)")
     }
@@ -359,47 +392,4 @@ private struct AssistantNotificationRow: View {
     }
 }
 
-/// Action bar shortcut replacing the legacy Held Pushes entry: shown in the main conversation when unhandled
-/// notifications exist, using a calm static badge (no pulsing/blinking) that opens the Notifications list.
-struct AssistantNotificationsActionBarEntry: View {
-    private var store: AssistantNotificationsStore { .shared }
-
-    var body: some View {
-        let count = store.unhandledCount
-        Group {
-            if store.state != .unsupported, count > 0 {
-                Button {
-                    Haptics.tap()
-                    AppModel.shared.showShellPage(.notifications)
-                } label: {
-                    HStack(spacing: Theme.Space.xs) {
-                        ThemedIcon(Theme.Icon.notification).accessibilityHidden(true)
-                        Text("Notifications").lineLimit(1)
-                        if let text = CountBadge.text(count) { Text(text).monospacedDigit() }
-                    }
-                    .dockCapsule(.plain)
-                    .background(Theme.pageBackground, in: .capsule)
-                    .fixedSize()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Notifications, \(count) unhandled [Notifications]"))
-                .accessibilityIdentifier("action-bar.notifications")
-            }
-        }
-        .tabActiveTask(id: store.lowDistractionEnabled) {
-            await store.pollWhileLowDistraction()
-        }
-    }
-}
-
-/// Narrow-observed count badge for the Notifications sidebar row (P5): only this badge redraws when unread count changes.
-struct AssistantNotificationsSidebarBadge: View {
-    private var store: AssistantNotificationsStore { .shared }
-
-    var body: some View {
-        if store.unhandledCount > 0 {
-            CountBadge(count: store.unhandledCount, look: .neutral)
-        }
-    }
-}
 #endif

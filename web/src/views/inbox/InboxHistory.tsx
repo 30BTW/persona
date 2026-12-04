@@ -1,13 +1,15 @@
-// Unified Notifications & Needs you inbox timeline (`/notifications`, lazy-loaded).
-// Aggregates notify_user alerts, scheduled-task pushes/runs, cross-direction needs_user to-do decisions,
-// and pending + resolved interactions in reverse chronological order with backend-truthful Unhandled / Replied / All filters.
+// The Inbox's History tab (`/inbox?view=history`, #22964; formerly the Notifications page at `/notifications`), lazy:
+// what Persona told you (notify_user alerts, scheduled-task pushes and runs, with the hub's handled / unhandled state)
+// and the cards and to-do decisions you already answered, newest first (lib/notifications-timeline.ts). Requests still
+// waiting are Needs you's and not drawn here; nothing is counted. Unhandled / Handled / All and the kind chips filter it,
+// All first; `focus` lands on one record.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { formatDate, t } from "../i18n";
-import { api, ApiError, credentialOwner, enc, errorText, getToken, subscribeCredentialOwner } from "../lib/api";
-import { useScopedAgentSessions, useScopedInteractions, useScopedMachines, useScopedTodos } from "../lib/current-assistant";
-import { useCachedDirectionNames } from "../lib/direction-names";
-import { ago } from "../lib/format";
-import { chosenManager, onManagerChoice, shownManager, stampedHeaders } from "../lib/manager-choice";
+import { formatDate, t } from "../../i18n";
+import { api, ApiError, credentialOwner, enc, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
+import { useScopedAgentSessions, useScopedInteractions, useScopedMachines, useScopedTodos } from "../../lib/current-assistant";
+import { useCachedDirectionNames } from "../../lib/direction-names";
+import { ago } from "../../lib/format";
+import { chosenManager, onManagerChoice, shownManager, stampedHeaders } from "../../lib/manager-choice";
 import {
   buildUnifiedNotifications,
   filterUnifiedNotifications,
@@ -19,16 +21,15 @@ import {
   type UnifiedNotificationItem,
   type UnifiedNotificationLink,
   type UnifiedNotificationTypeFilter,
-} from "../lib/notifications-timeline";
-import { isResumed } from "../lib/reconnect";
-import { cardState } from "../lib/card-focus";
-import { href, onLinkClick } from "../lib/router";
-import type { Run } from "../lib/routines";
-import { onHubEvent, useStore } from "../lib/store";
-import { userCards } from "../lib/supervisor-held";
-import { Button, cx, IconButton, Loading, toast, useNow } from "../ui/atoms";
-import { Icon, type IconName } from "../ui/icons";
-import { StatusMark } from "../ui/StatusMark";
+} from "../../lib/notifications-timeline";
+import { isResumed } from "../../lib/reconnect";
+import { href, onLinkClick } from "../../lib/router";
+import type { Run } from "../../lib/routines";
+import { onHubEvent, useStore } from "../../lib/store";
+import { userCards } from "../../lib/supervisor-held";
+import { Button, cx, Loading, toast, useNow } from "../../ui/atoms";
+import { Icon, type IconName } from "../../ui/icons";
+import { StatusMark } from "../../ui/StatusMark";
 
 let notificationsScope = 0;
 const currentNotificationsScope = () => notificationsScope;
@@ -129,8 +130,6 @@ function itemOutcomeText(item: UnifiedNotificationItem): string | undefined {
       return t("notifications.outcome_rework");
     case "ongoing":
       return t("notifications.outcome_ongoing");
-    case "handled":
-      return t("notifications.status_handled");
     default:
       return undefined;
   }
@@ -149,19 +148,22 @@ function NotificationRow({
   item,
   nowMs,
   busy,
+  focused,
   onToggleAck,
 }: {
   item: UnifiedNotificationItem;
   nowMs: number;
   busy: boolean;
+  /** The record a link named (`focus`): scrolled to and outlined. */
+  focused: boolean;
   onToggleAck: (id: string, handled: boolean) => void;
 }) {
   const badge = itemTypeBadge(item);
   const title = itemTitle(item);
   const summary = routineSummaryFallback(item);
   const heldReasonKey = notificationHeldReasonKey(item.held, item.heldReason);
-  const outcome = item.status === "replied" ? itemOutcomeText(item) : undefined;
-  const answeredVia = item.status === "replied" ? itemAnsweredViaText(item) : undefined;
+  const outcome = item.status === "handled" ? itemOutcomeText(item) : undefined;
+  const answeredVia = item.status === "handled" ? itemAnsweredViaText(item) : undefined;
   const parsedAt = item.at ? Date.parse(item.at) : NaN;
   const timeText = Number.isNaN(parsedAt) ? "" : ago(item.at, nowMs);
   const fullTime = Number.isNaN(parsedAt) ? "" : formatDate(new Date(parsedAt), { dateStyle: "medium", timeStyle: "short" });
@@ -172,7 +174,12 @@ function NotificationRow({
       data-notification-row={item.id}
       data-notification-kind={item.kind}
       data-notification-status={item.status}
-      className="flex min-w-0 flex-col gap-2 rounded-card bg-surface px-3.5 py-3 shadow-card transition-colors duration-150 hover:bg-hover/40"
+      data-notification-focused={focused || undefined}
+      tabIndex={focused ? -1 : undefined}
+      className={cx(
+        "flex min-w-0 flex-col gap-2 rounded-card bg-surface px-3.5 py-3 shadow-card outline-none transition-colors duration-150 hover:bg-hover/40",
+        focused && "ring-2 ring-accent",
+      )}
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <span className="mt-1 flex w-4 shrink-0 justify-center">
@@ -210,7 +217,7 @@ function NotificationRow({
               </span>
             )}
             <span className={cx("ml-auto shrink-0 text-submeta font-medium", isUnhandled ? "text-attention" : "text-green")}>
-              {isUnhandled ? t("notifications.status_unhandled") : t("notifications.status_replied")}
+              {isUnhandled ? t("notifications.status_unhandled") : t("notifications.status_handled")}
             </span>
             {timeText && (
               <time dateTime={item.at} title={fullTime} className="shrink-0 text-submeta tabular-nums text-ink-3">
@@ -246,13 +253,7 @@ function NotificationRow({
             <a
               data-notification-primary-link
               href={href(item.primaryLink.route)}
-              onClick={(e) => onLinkClick(
-                e,
-                item.primaryLink!.route,
-                isUnhandled && item.kind === "interaction" && item.id.startsWith("ix:") && item.primaryLink!.route.name !== "request"
-                  ? cardState(item.id.slice(3))
-                  : null,
-              )}
+              onClick={(e) => onLinkClick(e, item.primaryLink!.route)}
               className="inline-flex h-7 items-center gap-1 rounded-control bg-field px-2.5 text-label font-medium text-ink transition-colors hover:bg-hover"
             >
               <span>{linkLabel(item.primaryLink)}</span>
@@ -287,12 +288,20 @@ function NotificationRow({
   );
 }
 
-export function Notifications({ onToggleSidebar }: { onToggleSidebar: () => void }) {
-  const scope = useSyncExternalStore(subscribeNotificationsScope, currentNotificationsScope, currentNotificationsScope);
-  return <NotificationsPage key={scope} scope={scope} onToggleSidebar={onToggleSidebar} />;
+/** The record `focus` names: a timeline id (`ntf:…`, `ix:…`, `todo:…`) or a notification record's own id (a link from the
+ *  hub, `/notifications/<id>`). */
+export function focusedItem(items: readonly UnifiedNotificationItem[], focus: string | undefined): UnifiedNotificationItem | undefined {
+  if (!focus) return undefined;
+  return items.find((item) => item.id === focus) ?? items.find((item) => item.id === `ntf:${focus}`);
 }
 
-function NotificationsPage({ scope, onToggleSidebar }: { scope: number; onToggleSidebar: () => void }) {
+/** `reload`: bumped by the Inbox header's refresh. `focus`: a record to land on (see focusedItem). */
+export function InboxHistory({ focus, reload = 0 }: { focus?: string; reload?: number }) {
+  const scope = useSyncExternalStore(subscribeNotificationsScope, currentNotificationsScope, currentNotificationsScope);
+  return <HistoryPanel key={scope} scope={scope} focus={focus} reload={reload} />;
+}
+
+function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string; reload: number }) {
   const [origin] = useState(() => ({
     manager: shownManager(),
     chosen: chosenManager(),
@@ -333,7 +342,7 @@ function NotificationsPage({ scope, onToggleSidebar }: { scope: number; onToggle
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [fallbackMode, setFallbackMode] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<UnifiedNotificationFilter>("unhandled");
+  const [statusFilter, setStatusFilter] = useState<UnifiedNotificationFilter>("all");
   const [typeFilter, setTypeFilter] = useState<UnifiedNotificationTypeFilter>("all");
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const seq = useRef(0);
@@ -379,6 +388,11 @@ function NotificationsPage({ scope, onToggleSidebar }: { scope: number; onToggle
     setError(errors.length > 0 ? errors[0] : "");
     setLoading(false);
   }, [current, readOptions]);
+
+  // the Inbox header's refresh (the first load is the effect below)
+  useEffect(() => {
+    if (reload) void load();
+  }, [reload, load]);
 
   useEffect(() => {
     void load();
@@ -436,7 +450,7 @@ function NotificationsPage({ scope, onToggleSidebar }: { scope: number; onToggle
     [current, fallbackMode, notifications, readOptions],
   );
 
-  const timeline = useMemo(
+  const items = useMemo(
     () =>
       buildUnifiedNotifications({
         notifications,
@@ -468,50 +482,59 @@ function NotificationsPage({ scope, onToggleSidebar }: { scope: number; onToggle
     ],
   );
 
+  // A link naming a record lands on it once it is loaded: the filters open up to show it, the list scrolls to it and it
+  // is outlined. Once per record named, so a reload or a filter changed afterwards leaves the reader where they are.
+  const target = focusedItem(items, focus);
+  const landed = useRef<string | undefined>(undefined);
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!target || landed.current === target.id) return;
+    const row = [...(list.current?.querySelectorAll<HTMLElement>("[data-notification-row]") ?? [])].find((el) => el.dataset.notificationRow === target.id);
+    if (!row) {
+      // filtered out: show everything, and land on it when it is drawn
+      setStatusFilter("all");
+      setTypeFilter("all");
+      return;
+    }
+    landed.current = target.id;
+    row.scrollIntoView?.({ block: "center" });
+    row.focus({ preventScroll: true });
+  });
+
   const visibleItems = useMemo(
-    () => filterUnifiedNotifications(timeline.items, statusFilter, typeFilter),
-    [timeline.items, statusFilter, typeFilter],
+    () => filterUnifiedNotifications(items, statusFilter, typeFilter),
+    [items, statusFilter, typeFilter],
   );
 
-  const statusTabs: { id: UnifiedNotificationFilter; label: string; count: number }[] = [
-    { id: "unhandled", label: t("notifications.filter_unhandled"), count: timeline.counts.unhandled },
-    { id: "replied", label: t("notifications.filter_replied"), count: timeline.counts.replied },
-    { id: "all", label: t("notifications.filter_all"), count: timeline.counts.all },
+  // No counts on these filters (#22964): a count of what needs you comes from the hub, not from this list.
+  const statusTabs: { id: UnifiedNotificationFilter; label: string }[] = [
+    { id: "unhandled", label: t("notifications.filter_unhandled") },
+    { id: "handled", label: t("notifications.filter_handled") },
+    { id: "all", label: t("notifications.filter_all") },
   ];
 
-  const typeTabs: { id: UnifiedNotificationTypeFilter; label: string; count: number }[] = [
-    { id: "all", label: t("notifications.type_all"), count: timeline.counts.all },
-    { id: "notify_user", label: t("notifications.type_notify_user"), count: timeline.counts.byKind.notify_user },
-    { id: "needs_user", label: t("notifications.type_needs_user"), count: timeline.counts.byKind.needs_user },
-    { id: "interaction", label: t("notifications.type_interaction"), count: timeline.counts.byKind.interaction },
-    { id: "routine_push", label: t("notifications.type_routine_push"), count: timeline.counts.byKind.routine_push },
+  const typeTabs: { id: UnifiedNotificationTypeFilter; label: string }[] = [
+    { id: "all", label: t("notifications.type_all") },
+    { id: "notify_user", label: t("notifications.type_notify_user") },
+    { id: "needs_user", label: t("notifications.type_needs_user") },
+    { id: "interaction", label: t("notifications.type_interaction") },
+    { id: "routine_push", label: t("notifications.type_routine_push") },
   ];
 
   const emptyCopy =
     statusFilter === "unhandled"
       ? { title: t("notifications.empty_unhandled_title"), body: t("notifications.empty_unhandled_body") }
-      : statusFilter === "replied"
-        ? { title: t("notifications.empty_replied_title"), body: t("notifications.empty_replied_body") }
+      : statusFilter === "handled"
+        ? { title: t("notifications.empty_handled_title"), body: t("notifications.empty_handled_body") }
         : { title: t("notifications.empty_all_title"), body: t("notifications.empty_all_body") };
 
   return (
-    <div className="flex h-full flex-col" data-notifications-page>
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
-        <IconButton icon="sidebar" label={t("home.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
-        <Icon name="bell" size={16} stroke={2.1} className="shrink-0 text-ink-2" />
-        <h1 className="min-w-0 truncate text-base font-semibold text-ink">{t("notifications.title")}</h1>
-        <span className="flex-1" />
-        <Button tone="quiet" size="sm" icon="retry" busy={loading} onClick={() => void load()}>
-          {t("notifications.refresh")}
-        </Button>
-      </header>
-
-      <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto" data-inbox-history>
         <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 py-5 sm:px-8">
           <p className="text-label text-ink-3">{t("notifications.subtitle")}</p>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div role="group" aria-label={t("notifications.title")} className="inline-flex items-center gap-1 rounded-control bg-field p-1">
+            <div role="group" aria-label={t("notifications.filters")} className="inline-flex items-center gap-1 rounded-control bg-field p-1">
               {statusTabs.map((tab) => (
                 <button
                   key={tab.id}
@@ -525,7 +548,6 @@ function NotificationsPage({ scope, onToggleSidebar }: { scope: number; onToggle
                   )}
                 >
                   <span>{tab.label}</span>
-                  <span className="text-submeta tabular-nums text-ink-3">{tab.count}</span>
                 </button>
               ))}
             </div>
@@ -546,7 +568,6 @@ function NotificationsPage({ scope, onToggleSidebar }: { scope: number; onToggle
                   )}
                 >
                   <span>{tab.label}</span>
-                  {tab.count > 0 && <span className="tabular-nums">{tab.count}</span>}
                 </button>
               ))}
             </div>
@@ -567,7 +588,7 @@ function NotificationsPage({ scope, onToggleSidebar }: { scope: number; onToggle
             </div>
           )}
 
-          {loading && timeline.items.length === 0 ? (
+          {loading && items.length === 0 ? (
             <div className="flex justify-center py-12">
               <Loading label={t("notifications.loading")} />
             </div>
@@ -577,22 +598,22 @@ function NotificationsPage({ scope, onToggleSidebar }: { scope: number; onToggle
               <p className="mt-1 text-label text-ink-3">{emptyCopy.body}</p>
             </div>
           ) : (
-            <div className="flex flex-col gap-2" data-notifications-list>
+            <div ref={list} className="flex flex-col gap-2" data-notifications-list>
               {visibleItems.map((item) => (
                 <NotificationRow
                   key={item.id}
                   item={item}
                   nowMs={nowMs}
                   busy={Boolean(item.ackId && busyIds[item.ackId])}
+                  focused={item.id === target?.id}
                   onToggleAck={(id, handled) => void toggleAck(id, handled)}
                 />
               ))}
             </div>
           )}
         </div>
-      </div>
     </div>
   );
 }
 
-export default Notifications;
+export default InboxHistory;

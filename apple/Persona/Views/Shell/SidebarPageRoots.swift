@@ -29,7 +29,6 @@ enum SidebarPageRoot: Hashable {
             case .knowledge: .knowledge
             #if os(iOS)
             case .starred: .starred
-            case .notifications: .notifications
             #endif
             case .recordings: .recordings
             case .extensionPage(let r): .extensionPage(r)
@@ -141,7 +140,6 @@ extension SidebarPageRoot {
         case .knowledge: .page(ShellRoute.knowledge)
         #if os(iOS)
         case .starred: .page(ShellRoute.starred)
-        case .notifications: .page(ShellRoute.notifications)
         #endif
         case .recordings: .page(ShellRoute.recordings)
         case .extensionPage(let r): .page(ShellRoute.extensionPage(r))

@@ -404,8 +404,8 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
                   {runs && runs.length > 0 && <span className="text-submeta text-ink-3 tabular-nums">{t("assistant-routines.run_count", { count: runs.length })}</span>}
                   <a
                     data-routines-notifications-link
-                    href={href({ name: "notifications" })}
-                    onClick={(e) => onLinkClick(e, { name: "notifications" })}
+                    href={href({ name: "inbox", view: "history" })}
+                    onClick={(e) => onLinkClick(e, { name: "inbox", view: "history" })}
                     className="inline-flex items-center gap-1 text-submeta font-medium text-ink-2 transition-colors hover:text-ink"
                   >
                     <span>{t("notifications.entry_link")}</span>

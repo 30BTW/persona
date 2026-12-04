@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MODULES } from "../modules";
 import { clearAtQuery } from "./chat-scroll-fsm";
 import { cardState, focusedCard, focusedCardKey } from "./card-focus";
-import { navigate, parse, showsSession, subscribeRoute, syncRouteAfterReplace } from "./router";
+import { navigate, parse, routePath, showsSession, subscribeRoute, syncRouteAfterReplace } from "./router";
 // the health module, when this run has it (the core-only lane, #13932, runs with no module)
 const HEALTH = MODULES.some((m) => m.id === "health");
 
@@ -92,6 +92,22 @@ describe("a Persona chat opened at a message (#6283)", () => {
       unsub();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("the Inbox's History tab (#22964)", () => {
+  it("has an address of its own, landing on a record when one is named", () => {
+    expect(parse("/inbox", "?view=history")).toEqual({ name: "inbox", view: "history" });
+    expect(parse("/inbox", "?view=history&focus=ntf_1")).toEqual({ name: "inbox", view: "history", focus: "ntf_1" });
+    expect(routePath({ name: "inbox", view: "history" })).toBe("/inbox?view=history");
+    expect(routePath({ name: "inbox", view: "history", focus: "run:r 1" })).toBe("/inbox?view=history&focus=run%3Ar%201");
+    expect(parse("/inbox", "?view=history&focus=run%3Ar%201")).toEqual({ name: "inbox", view: "history", focus: "run:r 1" });
+    // an opened item is the list's
+    expect(parse("/inbox/item_1", "?view=history")).toEqual({ name: "inbox", id: "item_1" });
+  });
+  it("is where the former Notifications page's addresses go", () => {
+    expect(parse("/notifications")).toEqual({ name: "inbox", view: "history" });
+    expect(parse("/notifications/ntf_1")).toEqual({ name: "inbox", view: "history", focus: "ntf_1" });
   });
 });
 

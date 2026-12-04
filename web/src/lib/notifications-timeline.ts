@@ -1,7 +1,8 @@
-// Pure unified Notifications / Needs you inbox timeline projection.
-// Aggregates notify_user records, scheduled-task pushes/runs, cross-direction needs_user to-do decisions,
-// and pending + resolved interactions in reverse chronological order with backend-truthful status and
-// zero double-counting. Kept off the first screen (imported only by the lazy /notifications page).
+// The Inbox's History tab (#22964): what Persona told you, newest first. notify_user records and scheduled-task
+// pushes/runs, with the hub's own handled / unhandled state, plus the cards you answered and the to-do decisions you
+// made, as history. A card or a decision still waiting for you is not here: it has one home, Needs you (the action
+// bar's tray and the Inbox's Needs you), so it is never shown twice. Nothing here is counted: a count of what needs you
+// comes from the hub. Kept off the first screen (imported only by the lazy History tab).
 import { conversationPage } from "./conversation-page";
 import { conversationTitle } from "./conversations";
 import { sessionTitle } from "./format";
@@ -9,7 +10,7 @@ import { homeNeedsYouDecisions } from "./home-needs-you";
 import type { Route } from "./router";
 import type { Run } from "./routines";
 import { decisionDismissed, latestReview, reviewState } from "./supervision";
-import { isCancelled, openAsk, type Todo } from "./todos";
+import { isCancelled, type Todo } from "./todos";
 import type { Interaction, Machine, Session } from "./types";
 
 export type AssistantNotificationAckState = "unhandled" | "handled";
@@ -74,8 +75,8 @@ export interface InteractionHistoryRecord {
 }
 
 export type UnifiedNotificationKind = "notify_user" | "needs_user" | "interaction" | "routine_push";
-export type UnifiedNotificationStatus = "unhandled" | "replied";
-export type UnifiedNotificationFilter = "unhandled" | "replied" | "all";
+export type UnifiedNotificationStatus = "unhandled" | "handled";
+export type UnifiedNotificationFilter = "unhandled" | "handled" | "all";
 export type UnifiedNotificationTypeFilter = "all" | UnifiedNotificationKind;
 
 export type UnifiedNotificationLinkKind = "conversation" | "session" | "todo" | "request";
@@ -97,8 +98,7 @@ export type UnifiedNotificationOutcomeKind =
   | "accepted"
   | "done"
   | "rework"
-  | "ongoing"
-  | "handled";
+  | "ongoing";
 
 export interface UnifiedNotificationItem {
   id: string;
@@ -164,15 +164,9 @@ export function notificationHeldReasonKey(held: boolean | undefined, reason: str
   }
 }
 
-export interface UnifiedNotificationCounts {
-  unhandled: number;
-  replied: number;
-  all: number;
-  byKind: Record<UnifiedNotificationKind, number>;
-}
-
 export interface BuildUnifiedNotificationsInput {
   notifications: readonly AssistantNotification[];
+  /** The cards still waiting: not drawn (Needs you is their home), only kept out of the answered ones. */
   pendingInteractions: readonly Interaction[];
   interactionHistory: readonly InteractionHistoryRecord[];
   todos: readonly Todo[];
@@ -369,10 +363,7 @@ function normalizeRunStatus(status: string | undefined): "ok" | "failed" | "skip
   return undefined;
 }
 
-export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput): {
-  items: UnifiedNotificationItem[];
-  counts: UnifiedNotificationCounts;
-} {
+export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput): UnifiedNotificationItem[] {
   const {
     notifications,
     pendingInteractions,
@@ -390,29 +381,8 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
 
   const items: UnifiedNotificationItem[] = [];
 
-  // 1. Pending interactions (already filtered to user-visible cards).
-  const pendingInteractionIds = new Set<string>();
-  for (const ix of pendingInteractions) {
-    if (!ix.id || pendingInteractionIds.has(ix.id)) continue;
-    pendingInteractionIds.add(ix.id);
-    const agentSession = findAgentSession(agentSessions, ix.machine_id, ix.session_id);
-    const conv = findConversation(conversations, ix.session_id);
-    const sourceLabel =
-      (conv ? conversationTitle(conv) : undefined) ||
-      (agentSession ? sessionTitle(agentSession) : undefined) ||
-      machineLabel(machines, ix.machine_id);
-    items.push({
-      id: `ix:${ix.id}`,
-      kind: "interaction",
-      status: "unhandled",
-      title: interactionTitle(ix),
-      summary: interactionSummary(ix),
-      at: ix.created_at || "",
-      sourceLabel,
-      interactionKind: ix.kind === "question" ? "question" : "permission",
-      primaryLink: interactionLink(ix, true, conversations, agentSessions, assistantMainId, assistantMachineId, manager),
-    });
-  }
+  // 1. Pending interactions (already filtered to user-visible cards): Needs you's, never drawn here.
+  const pendingInteractionIds = new Set(pendingInteractions.map((ix) => ix.id).filter(Boolean));
 
   // 2. Resolved interaction history (deduplicated against pending interaction IDs).
   const seenHistoryIds = new Set<string>();
@@ -430,7 +400,7 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
     items.push({
       id: `ix:${ix.id}`,
       kind: "interaction",
-      status: "replied",
+      status: "handled",
       title: interactionTitle(ix),
       summary: interactionSummary(ix),
       at: rec.resolved_at || ix.created_at || "",
@@ -443,40 +413,15 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
     });
   }
 
-  // 3. Cross-direction needs_user to-do decisions (open + resolved, matching homeNeedsYouDecisions).
-  const openDecisions = homeNeedsYouDecisions(todos);
-  const openDecisionIds = new Set<string>();
-  for (const todo of openDecisions) {
-    openDecisionIds.add(todo.id);
-    const ask = openAsk(todo);
-    const review = latestReview(todo.supervision);
-    const todoRoute: Route = { name: "todos", id: todo.id, ...(todo.manager ? { manager: todo.manager } : {}) };
-    const originLink: UnifiedNotificationLink | undefined = todo.origin
-      ? {
-          kind: "conversation",
-          route: conversationPage(todo.origin, assistantMachineId, todo.manager || manager, undefined, Boolean(assistantMachineId)),
-        }
-      : undefined;
-    items.push({
-      id: `todo:${todo.id}`,
-      kind: "needs_user",
-      status: "unhandled",
-      title: todo.title,
-      summary: ask?.question?.trim() || ask?.verdict?.trim() || review?.reason?.trim() || review?.note?.trim() || undefined,
-      at: ask?.asked_at || review?.at || todo.updated_at || todo.created_at,
-      sourceLabel: todoDirectionName(todo, directionNames, conversations),
-      primaryLink: { kind: "todo", route: todoRoute },
-      secondaryLink: originLink,
-    });
-  }
-
+  // 3. Cross-direction needs_user to-do decisions already made. Open ones (homeNeedsYouDecisions) are Needs you's.
+  const openDecisionIds = new Set(homeNeedsYouDecisions(todos).map((todo) => todo.id));
   for (const todo of todos) {
     if (openDecisionIds.has(todo.id)) continue;
     const reviews = todo.supervision?.reviews ?? [];
     const lastNeedsUserReview = [...reviews].reverse().find((r) => r.verdict === "needs_user");
     const hadNeedsUser = Boolean(lastNeedsUserReview || todo.decision_review?.dismissal_id);
     if (!hadNeedsUser) continue;
-    // Exclude items still pending under agent_asks or held for_briefing — only resolved/answered ones belong in Replied.
+    // Exclude items still pending under agent_asks or held for_briefing: only resolved / answered ones are history.
     const resolved =
       Boolean(todo.done_at) ||
       isCancelled(todo) ||
@@ -494,7 +439,7 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
     items.push({
       id: `todo:${todo.id}`,
       kind: "needs_user",
-      status: "replied",
+      status: "handled",
       title: todo.title,
       summary: lastNeedsUserReview?.reason?.trim() || lastNeedsUserReview?.note?.trim() || latest?.note?.trim() || undefined,
       at: latest?.at || todo.done_at || todo.cancelled_at || todo.updated_at || todo.created_at,
@@ -534,7 +479,7 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
     items.push({
       id: `ntf:${rec.id}`,
       kind,
-      status: handled ? "replied" : "unhandled",
+      status: handled ? "handled" : "unhandled",
       title: rec.title?.trim() || rec.task_title?.trim() || rec.conversation_title?.trim() || "",
       summary: rec.body?.trim() || undefined,
       at: rec.at || "",
@@ -542,7 +487,7 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
       runStatus: normalizeRunStatus(rec.run_status),
       held: Boolean(rec.held),
       heldReason: rec.held ? rec.held_reason?.trim() || undefined : undefined,
-      outcomeKind: handled ? "handled" : undefined,
+      // a handled record has no outcome line: its status already says Handled
       primaryLink: sessionLink ?? todoLink,
       secondaryLink: sessionLink && todoLink ? todoLink : undefined,
       ackId: rec.id,
@@ -553,24 +498,7 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
   // Strict reverse-chronological sort with deterministic ID tie-break.
   items.sort((a, b) => parseTimestamp(b.at) - parseTimestamp(a.at) || b.id.localeCompare(a.id));
 
-  const counts: UnifiedNotificationCounts = {
-    unhandled: 0,
-    replied: 0,
-    all: items.length,
-    byKind: {
-      notify_user: 0,
-      needs_user: 0,
-      interaction: 0,
-      routine_push: 0,
-    },
-  };
-  for (const item of items) {
-    if (item.status === "unhandled") counts.unhandled++;
-    else counts.replied++;
-    counts.byKind[item.kind]++;
-  }
-
-  return { items, counts };
+  return items;
 }
 
 export function filterUnifiedNotifications(

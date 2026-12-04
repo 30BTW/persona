@@ -164,7 +164,7 @@ struct AssistantNotificationsTests {
         let store = AssistantNotificationsStore(deps: .init(api: { hub.client }, report: { _ in }, toast: { _ in }, open: { _ in }))
         store.configure(group: "g1", manager: "mgr-a", defaultManager: "mgr-a")
         await store.load()
-        #expect(store.unhandledCount == 1)
+        #expect(store.unhandledEntries.count == 1)
         #expect(store.entries.map(\.id) == ["ntf_1"])
 
         // Unrelated manager event must not trigger a reload.
@@ -174,7 +174,7 @@ struct AssistantNotificationsTests {
         // Matching manager event reloads live without losing existing items mid-flight.
         await store.invalidateAndWait(manager: "mgr-a")
         #expect(hub.sent("GET", listPath).count == 2)
-        #expect(store.unhandledCount == 2)
+        #expect(store.unhandledEntries.count == 2)
         #expect(store.entries.map(\.id) == ["ntf_2", "ntf_1"])
     }
 
@@ -197,12 +197,12 @@ struct AssistantNotificationsTests {
         let store = AssistantNotificationsStore(deps: .init(api: { hub.client }, report: { _ in }, toast: { toasts.append($0) }, open: { _ in }))
         store.configure(group: "g1")
         await store.load()
-        #expect(store.unhandledCount == 1)
-        #expect(store.handledCount == 0)
+        #expect(store.unhandledEntries.count == 1)
+        #expect(store.handledEntries.count == 0)
 
         await store.setAck(id: "run:r7", handled: true)
-        #expect(store.unhandledCount == 0)
-        #expect(store.handledCount == 1)
+        #expect(store.unhandledEntries.count == 0)
+        #expect(store.handledEntries.count == 1)
         #expect(hub.sent("POST", "/api/v1/assistant/notifications/run%3Ar7/ack").count == 1)
 
         // Failure rolls back to previous ack state and notifies with a toast.
@@ -210,8 +210,8 @@ struct AssistantNotificationsTests {
             throw APIError(status: 500, message: "server error")
         }
         await store.setAck(id: "run:r7", handled: false)
-        #expect(store.unhandledCount == 0)
-        #expect(store.handledCount == 1)
+        #expect(store.unhandledEntries.count == 0)
+        #expect(store.handledEntries.count == 1)
         #expect(!toasts.isEmpty)
     }
 
@@ -225,20 +225,20 @@ struct AssistantNotificationsTests {
         let store = AssistantNotificationsStore(deps: .init(api: { hub.client }, report: { _ in }, toast: { _ in }, open: { _ in }))
         #expect(store.configure(group: "g1", manager: nil, defaultManager: nil))
         await store.load()
-        #expect(store.unhandledCount == 1)
+        #expect(store.unhandledEntries.count == 1)
         #expect(store.state == .ready)
 
         // When the manager roster arrives naming the same default manager, keep loaded rows and badge count steady.
         let changed = store.configure(group: "g1", manager: "assistant", defaultManager: "assistant")
         #expect(!changed)
-        #expect(store.unhandledCount == 1)
+        #expect(store.unhandledEntries.count == 1)
         #expect(store.state == .ready)
         #expect(store.entries.map(\.id) == ["ntf_1"])
 
         // Switching to a different assistant clears the previous assistant's rows.
         let switched = store.configure(group: "g1", manager: "work", defaultManager: "assistant")
         #expect(switched)
-        #expect(store.unhandledCount == 0)
+        #expect(store.unhandledEntries.count == 0)
     }
 
     @Test func mergesHubOnlyPushInterceptsWhenLowDistractionIsOnAndResolvesDestinations() async throws {
@@ -268,7 +268,8 @@ struct AssistantNotificationsTests {
         await store.load()
 
         #expect(store.lowDistractionEnabled)
-        #expect(store.unhandledCount == 3)
+        // held pushes cannot be marked: All only, never Unhandled (#22964)
+        #expect(store.unhandledEntries.isEmpty)
         #expect(store.entries.count == 3)
         #expect(store.entries.allSatisfy { !$0.canAck })
 
@@ -328,14 +329,14 @@ struct AssistantNotificationsTests {
         #expect(deployMatches.first?.id == "ntf_ln_1")
         #expect(deployMatches.first?.canAck == true)
 
-        #expect(store.unhandledEntries.map(\.title) == ["Verification pending", "Deploy ready", "Agent finished: tests"])
+        // the held pushes (Verification pending, Agent finished) are in All only (#22964)
+        #expect(store.entries.map(\.title) == ["Verification pending", "Deploy ready", "Agent finished: tests", "Build retried"])
+        #expect(store.unhandledEntries.map(\.title) == ["Deploy ready"])
         #expect(store.handledEntries.map(\.id) == ["ntf_ln_done"])
-        #expect(store.unhandledCount == 3)
-        #expect(store.handledCount == 1)
 
         // Marking ntf_ln_1 handled moves it to Handled without resurrecting its duplicate push intercept.
         await store.setAck(id: "ntf_ln_1", handled: true)
-        #expect(store.unhandledEntries.map(\.title) == ["Verification pending", "Agent finished: tests"])
+        #expect(store.unhandledEntries.isEmpty)
         #expect(store.handledEntries.map(\.id) == ["ntf_ln_1", "ntf_ln_done"])
     }
 

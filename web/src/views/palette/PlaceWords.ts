@@ -7,6 +7,7 @@ const PLACE_WORDS: Record<string, string> = {
   history: "history chats conversations 对话 历史", // i18n-ignore
   home: "home overview 总览 首页", // i18n-ignore
   inbox: "inbox mail lark feishu 邮件 飞书 收件箱", // i18n-ignore
+  "inbox-history": "notifications notification alerts reminders history records 通知 提醒 推送 记录 履歴", // i18n-ignore
   health: "health 健康", // i18n-ignore
   messages: "messages lark feishu chats 飞书 消息 聊天", // i18n-ignore
   "workspace-board": "board kanban workflow 看板 工作流", // i18n-ignore
@@ -26,6 +27,7 @@ export function placeWords(key: string): string {
     history: t("palette.words_history"),
     home: t("palette.words_home"),
     inbox: t("palette.words_inbox"),
+    "inbox-history": t("palette.words_inbox_history"),
     health: t("palette.words_health"),
     messages: t("palette.words_messages"),
     "workspace-board": t("palette.words_board"),
