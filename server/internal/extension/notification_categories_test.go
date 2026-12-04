@@ -134,6 +134,13 @@ func TestNotificationCategoriesPointRejected(t *testing.T) {
 		{"null priority", `{"id": "null-prio", "title": "Null priority", "priority": null}`, `priority ""`},
 		{"bad id", `{"id": "Bad_ID", "title": "Bad id"}`, "invalid id"},
 		{"unknown field", `{"id": "extra", "title": "Extra", "unexpected": true}`, "unknown field"},
+		// encoding/json matches struct tags case-insensitively, so a capitalized alias binds to the real tag. The
+		// raw key check is case-sensitive and must reject every alias as additionalProperties:false before the
+		// per-field enum/presence checks run — including an alias whose value is itself a valid priority.
+		{"case-aliased Priority P3", `{"id": "alias-p3", "title": "Alias P3", "Priority": "P3"}`, `unknown field "Priority"`},
+		{"case-aliased Priority valid value", `{"id": "alias-p2", "title": "Alias P2", "Priority": "P2"}`, `unknown field "Priority"`},
+		{"case-aliased ID", `{"ID": "alias-id", "title": "Alias ID"}`, `unknown field "ID"`},
+		{"case-aliased Title", `{"id": "alias-title", "Title": "Alias Title"}`, `unknown field "Title"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id, err := notificationCategoryCheck(t, tc.raw)
@@ -145,6 +152,33 @@ func TestNotificationCategoriesPointRejected(t *testing.T) {
 			}
 			if tc.want != "unknown field" && !strings.Contains(err.Error(), "notification_categories") {
 				t.Fatalf("error does not name the notification_categories point/item: %q", err.Error())
+			}
+		})
+	}
+}
+
+// An invalid present priority is an error: the message must tell the author the value is outside the allowed enum
+// ("must be one of"), not contradictorily say the rejected value "is one of" P0/P1/P2 (post-merge Round 3 minor).
+func TestNotificationCategoriesPriorityErrorWording(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"out of enum", `{"id": "bad-prio", "title": "Bad priority", "priority": "P3"}`,
+			`notification_categories bad-prio: priority "P3" must be one of P0, P1, P2`},
+		{"explicit empty", `{"id": "empty-prio", "title": "Empty priority", "priority": ""}`,
+			`notification_categories empty-prio: priority "" must be one of P0, P1, P2`},
+		{"explicit null", `{"id": "null-prio", "title": "Null priority", "priority": null}`,
+			`notification_categories null-prio: priority "" must be one of P0, P1, P2`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := notificationCategoryCheck(t, tc.raw)
+			if err == nil {
+				t.Fatal("Item validator accepted an invalid present priority")
+			}
+			if err.Error() != tc.want {
+				t.Fatalf("error = %q, want exact %q", err.Error(), tc.want)
 			}
 		})
 	}
@@ -374,8 +408,8 @@ func TestNotificationCategoriesExplicitInvalidPriorityParse(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Parse accepted explicit priority %s; want refusal", tc.priorityJSON)
 			}
-			if !strings.Contains(err.Error(), "priority") || !strings.Contains(err.Error(), "P0, P1, P2") {
-				t.Fatalf("Parse error %q must name the invalid priority and the allowed values", err.Error())
+			if !strings.Contains(err.Error(), "priority") || !strings.Contains(err.Error(), "must be one of") || !strings.Contains(err.Error(), "P0, P1, P2") {
+				t.Fatalf("Parse error %q must name the invalid priority with the correct 'must be one of' wording and the allowed values", err.Error())
 			}
 		})
 	}
@@ -392,5 +426,60 @@ func TestNotificationCategoriesExplicitInvalidPriorityParse(t *testing.T) {
 	}
 	if got := NotificationCategoryPriority(items[0]); got != wire.NotificationPriorityP1 {
 		t.Fatalf("omitted priority default = %q, want P1", got)
+	}
+}
+
+// Case-aliased keys must be refused at Manifest Parse admission, not just at the Item validator. Go's JSON decoder
+// matches "Priority" to the `priority` tag case-insensitively while the raw presence lookup only sees exact
+// "priority", which let an out-of-enum "P3" bypass validation at head 4f3e240506 (GPT verifier blocking finding).
+// The schema declares additionalProperties:false with case-sensitive keys, so every alias is rejected even when the
+// aliased value itself is a legal priority.
+func TestNotificationCategoriesCaseAliasKeysRejectedParse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		item string
+		key  string
+	}{
+		{"Priority with out-of-enum value", `{"id": "reminders", "title": "Reminders", "Priority": "P3"}`, `"Priority"`},
+		{"Priority with valid value", `{"id": "reminders", "title": "Reminders", "Priority": "P2"}`, `"Priority"`},
+		{"ID alias", `{"ID": "reminders", "title": "Reminders", "priority": "P2"}`, `"ID"`},
+		{"Title alias", `{"id": "reminders", "Title": "Reminders", "priority": "P2"}`, `"Title"`},
+		{"lowercase-folded priority tag variant", `{"id": "reminders", "title": "Reminders", "PRIORITY": "P2"}`, `"PRIORITY"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := `{"manifest_version": 1, "id": "cat-alias", "name": "Cat Alias", "version": "1.0.0",
+				"permissions": {"hub": ["notify"]},
+				"contributes": {"notification_categories": [` + tc.item + `]}}`
+			m, err := Parse([]byte(doc))
+			if err == nil {
+				t.Fatalf("Parse accepted case-aliased category %s; want an unknown-field refusal (parsed=%+v)", tc.item, m.NotificationCategories())
+			}
+			if !strings.Contains(err.Error(), "unknown field") {
+				t.Fatalf("Parse error %q must report an unknown field", err.Error())
+			}
+			if !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("Parse error %q must name the aliased key %s", err.Error(), tc.key)
+			}
+			if !strings.Contains(err.Error(), "contributes.notification_categories") {
+				t.Fatalf("Parse error %q must name the notification_categories point", err.Error())
+			}
+		})
+	}
+
+	// The exact lowercase key with an out-of-enum value is still caught by the priority enum check, and the exact
+	// lowercase valid manifest still parses: the key gate must not change normal admission.
+	badExact := `{"manifest_version": 1, "id": "cat-exact-bad", "name": "Cat Exact Bad", "version": "1.0.0",
+		"permissions": {"hub": ["notify"]},
+		"contributes": {"notification_categories": [
+			{"id": "reminders", "title": "Reminders", "priority": "P3"}]}}`
+	if _, err := Parse([]byte(badExact)); err == nil ||
+		!strings.Contains(err.Error(), `priority "P3"`) {
+		t.Fatalf("exact lowercase priority P3 must still be refused by the enum check, got %v", err)
+	}
+
+	goodExact := categoriesManifest(t, "1.0.0", `"hub": ["notify"]`,
+		`{"id": "reminders", "title": "Reminders", "priority": "P2"}`)
+	if got := goodExact.NotificationCategories(); len(got) != 1 || got[0].Priority != wire.NotificationPriorityP2 {
+		t.Fatalf("exact lowercase valid category must still parse, got %+v", goodExact.NotificationCategories())
 	}
 }
