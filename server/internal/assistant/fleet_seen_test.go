@@ -117,16 +117,6 @@ func TestSeenTimesRetryKeepsMarkedMeanwhile(t *testing.T) {
 	}
 }
 
-type noSeenMem struct {
-	*fleetMem
-	calls int
-}
-
-func (m *noSeenMem) SeenTimes(context.Context) (map[[2]string]time.Time, error) {
-	m.calls++
-	return nil, errNoTable
-}
-
 // A runtime's session the user saw is told to its node (#6299), so a runtime keeping an unread mark of its own (Paseo)
 // clears it: only while its node lists it as unread (done), and only a runtime's.
 func TestSeenToldToTheRuntimesNode(t *testing.T) {

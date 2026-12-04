@@ -902,26 +902,6 @@ func requirePREventState(t *testing.T, s *Service, event prRoutedEvent, state to
 	return e
 }
 
-type failPutKeyStore struct {
-	*memStore
-	key string
-	err error
-}
-
-func (f *failPutKeyStore) PutSetting(ctx context.Context, key string, val any) error {
-	if key == f.key && f.err != nil {
-		return f.err
-	}
-	return f.memStore.PutSetting(ctx, key, val)
-}
-
-func (f *failPutKeyStore) PutSettings(ctx context.Context, values map[string]any) error {
-	if _, writing := values[f.key]; writing && f.err != nil {
-		return f.err
-	}
-	return f.memStore.PutSettings(ctx, values)
-}
-
 func TestPRStatusFailingCheckDigestStableAcrossPaginationAndReruns(t *testing.T) {
 	const head = "deadbeef01020304"
 

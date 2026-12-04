@@ -1315,17 +1315,6 @@ func (m *memStore) PutPlacement(ctx context.Context, p db.PlacementRow) error {
 	return nil
 }
 
-func (m *memStore) placementRow(id string) (db.PlacementRow, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	row, ok := m.placements[id]
-	if !ok {
-		return db.PlacementRow{}, false
-	}
-	row.Decision = slices.Clone(row.Decision)
-	return row, true
-}
-
 func (m *memStore) ConfirmPendingPlacement(ctx context.Context, taskID, machine, sessionID string) (bool, error) {
 	if taskID == "" || machine == "" || sessionID == "" {
 		return false, nil

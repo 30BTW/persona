@@ -36,12 +36,6 @@ func (c *wakeChat) add(msgs ...connector.ThreadMessage) {
 	c.page.Messages = append(c.page.Messages, msgs...)
 }
 
-func (c *wakeChat) readCount() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.reads)
-}
-
 // answer makes f read the chat from c.
 func (c *wakeChat) answer(f *fakeHub) {
 	f.answerApp(AppInbox, assistantwire.InboxThreadPage, func(params json.RawMessage) (any, error) {

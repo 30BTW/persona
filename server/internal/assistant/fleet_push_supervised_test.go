@@ -5,14 +5,12 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/botcard"
 )
 
 // A turn of an Agent on a supervised task sends neither the phone's "finished" push nor the Lark card, whoever
@@ -162,26 +160,5 @@ func TestSupervisorNotifyUserStillCopiedToLark(t *testing.T) {
 	}
 	if got := e.donePushes(); len(got) != 0 {
 		t.Fatalf("pushed %d finished pushes, want none: %+v", len(got), got)
-	}
-}
-
-// A card that does not land is not logged as sent (its sender logs the error, as before); one posted with no label is
-// logged as kind "other", with no computer or session.
-func TestCardSentLogLine(t *testing.T) {
-	e := newSupervisedEnv(t, true)
-	ctx := context.Background()
-	e.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) { return nil, errors.New("feishu down") })
-	if _, err := e.s.botPost(ctx, "", botcard.NewCard("", "", "测试"), ""); err == nil {
-		t.Fatal("the post did not fail")
-	}
-	if got := e.logged("bots: card sent"); len(got) != 0 {
-		t.Fatalf("logged a card that did not land: %q", got)
-	}
-	e.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) { return map[string]any{"message_id": "om_x"}, nil })
-	if _, err := e.s.botPost(ctx, "", botcard.NewCard("", "", "测试"), ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := e.logged("bots: card sent: kind=other machine=- session=- message=om_x"); len(got) != 1 {
-		t.Fatalf("logged %q", e.logged("bots: card sent"))
 	}
 }

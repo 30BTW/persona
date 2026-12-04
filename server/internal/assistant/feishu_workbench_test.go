@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/botcard"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -553,16 +552,6 @@ func TestWorkbenchInboxCardFilesAnItem(t *testing.T) {
 	if strings.Contains(string(redrawn), "Alex") || !strings.Contains(string(redrawn), "Sam") {
 		t.Fatalf("the redrawn card: %s", redrawn)
 	}
-}
-
-// tokenSpanStore is the chat's store that also sums the machines' usage (db.DB's UsageSpans), with made-up spans.
-type tokenSpanStore struct {
-	Store
-	spans []db.UsageSpan
-}
-
-func (u tokenSpanStore) UsageSpans(context.Context, []time.Time, db.UsageBy) ([]db.UsageSpan, error) {
-	return u.spans, nil
 }
 
 // What waits for the owner is rows pressed whole: a card that holds something up comes down. An agent's row says its

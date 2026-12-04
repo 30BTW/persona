@@ -1382,13 +1382,12 @@ func (st *placementTaskStore) TaskPlansQueued(_ context.Context, _ time.Time) ([
 }
 
 type placementTestEnv struct {
-	s      *Service
-	f      *todoEventHub
-	d      *resourceDevs
-	store  *placementTaskStore
-	mu     sync.Mutex
-	now    time.Time
-	events []recordedKBEvent
+	s     *Service
+	f     *todoEventHub
+	d     *resourceDevs
+	store *placementTaskStore
+	mu    sync.Mutex
+	now   time.Time
 }
 
 func (e *placementTestEnv) clockNow() time.Time {

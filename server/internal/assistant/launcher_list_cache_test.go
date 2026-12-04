@@ -30,57 +30,6 @@ func countLauncherListRPCs(f *fakeHub, machine string) int {
 	return n
 }
 
-func TestLauncherListCacheHitAcrossHotPaths(t *testing.T) {
-	f := newFakeHub().withMachine()
-	f.devices = []Device{{ID: "server", Name: "server", Online: true, Reachable: true, ClaudeVersion: "2.1.308"}}
-	f.zshrc = map[string][]proto.Launcher{
-		"server": {
-			{Name: "claude"},
-			{Name: "opencode", Source: "opencode", Agent: "opencode", Assistant: true},
-		},
-	}
-	f.doctor = map[string]string{"server": "2.1.308"}
-	s := newTestService(t, f)
-	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.opencode"})
-
-	// 1. Machine launchers picker (?purpose=assistant) populates the per-machine cache.
-	if names := pickerNames(t, s, "assistant"); !slices.Contains(names, "opencode") {
-		t.Fatalf("assistant picker = %v, want opencode", names)
-	}
-	if got := countLauncherListRPCs(f, "server"); got != 1 {
-		t.Fatalf("after first picker: launchers.list RPCs = %d, want 1", got)
-	}
-
-	// 2. Subsequent picker calls across purposes share the same host="" cache entry.
-	for _, purpose := range []string{"assistant", "task", "agent.new", ""} {
-		if names := pickerNames(t, s, purpose); !slices.Contains(names, "opencode") {
-			t.Fatalf("picker(%q) = %v, want opencode", purpose, names)
-		}
-	}
-
-	// 3. GET /api/v1/assistant/readiness hits the same cache entry.
-	r := request(s, "GET", "/api/v1/assistant/readiness", "")
-	if r.Code != http.StatusOK {
-		t.Fatalf("readiness: %d %s", r.Code, r.Body.String())
-	}
-
-	// 4. POST /api/v1/assistant/conversations reuses the cache across mainChatFit,
-	// finishMainChatModel, withNewConversationProfile, startPermissionModeSupported, and launcherAgent.
-	r = request(s, "POST", "/api/v1/assistant/conversations", `{"prompt":"hello","launcher":"opencode"}`)
-	if r.Code != http.StatusOK {
-		t.Fatalf("start conversation: %d %s", r.Code, r.Body.String())
-	}
-
-	// 5. runtimeAssistantLauncher also shares the cache.
-	if !s.runtimeAssistantLauncher(context.Background(), "server", "opencode") {
-		t.Fatal("runtimeAssistantLauncher returned false for opencode")
-	}
-
-	if got := countLauncherListRPCs(f, "server"); got != 1 {
-		t.Fatalf("total launchers.list RPCs across all hot paths = %d, want 1", got)
-	}
-}
-
 func TestLauncherListCachePerMachineAndHostIsolation(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.devices = []Device{

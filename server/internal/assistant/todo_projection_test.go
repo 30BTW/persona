@@ -197,8 +197,6 @@ func TestProjectionReadsTheManagersWords(t *testing.T) {
 	}
 }
 
-func ptrTo[T any](v T) *T { return &v }
-
 // The adapter on the manager's own list: a plain to-do, one a run works on, one just closed and a failed start whose
 // run is on a computer no open to-do uses, with the knowledge base's title on their project's place; and the same rows
 // decoded from GET /api/v1/todos read the same views.

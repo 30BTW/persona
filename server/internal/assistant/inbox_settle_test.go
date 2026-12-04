@@ -169,12 +169,6 @@ func (c *settleLark) set(answer string) {
 	c.mu.Unlock()
 }
 
-func (c *settleLark) setErr(err error) {
-	c.mu.Lock()
-	c.err = err
-	c.mu.Unlock()
-}
-
 func (c *settleLark) askedCalls() []connector.GroupToolCall {
 	c.mu.Lock()
 	defer c.mu.Unlock()
