@@ -172,10 +172,14 @@ type Manager struct {
 	connectorSettingsPending atomic.Bool
 	larkCLIRefreshMu         sync.Mutex
 	larkCLIRecovery          larkCLIRecovery
-	imessageSettingsMu       imessageContextLock
-	imessageArchive          imessageArchiveFence
-	imessageAIPending        atomic.Bool
-	subs                     *subscriptions.Service // source subscriptions (subscriptions.go); nil until Run
+	// imessageSettingsMu serializes the Messages settings/delete transitions with applyIMessage. Lock order:
+	// imessageSettingsMu first, then connectorChange(imessage).mu (the per-id connector preference lock); never the
+	// reverse. addExtensionConnector and removeExtensionConnector hold connectorChange(imessage).mu and deliberately
+	// do not take this lock; removeExtensionConnector re-runs applyIMessage only after releasing it.
+	imessageSettingsMu imessageContextLock
+	imessageArchive    imessageArchiveFence
+	imessageAIPending  atomic.Bool
+	subs               *subscriptions.Service // source subscriptions (subscriptions.go); nil until Run
 	// subsLive is subs once it runs, for the connectors' events, which start before it (connectorChanged).
 	subsLive         atomic.Pointer[subscriptions.Service]
 	connectorsOff    sync.Map // connector ID -> true for connectors that default to off

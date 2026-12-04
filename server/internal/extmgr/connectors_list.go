@@ -78,7 +78,10 @@ func (h *Manager) enrichConnectorInfo(info *connector.Info) {
 	}
 	if _, isIMessage := c.(imessagewire.Remote); isIMessage || info.ID == imessagewire.ID {
 		if h.extensions != nil && h.extensions.reg != nil {
-			if p := h.extensions.reg.Snapshot(imessageExtensionID); p != nil && p.Record.Source == extension.SourceBuiltin {
+			if p := h.extensions.reg.Snapshot(imessageExtensionID); p != nil &&
+				(p.Record.Source == extension.SourceBuiltin || approvedIMessageProvider(p.Record, h.marketSpec)) {
+				// The built-in module Remote, or the approved official package's connector under the same id: both are
+				// extension-owned rows with no account sign-in (the Mac's privacy grant is the only permission).
 				info.ConfigSource = connector.ConfigSourceExtension
 			} else {
 				info.ConfigSource = connector.ConfigSourceHubConfig

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
+	"github.com/nwverse/persona/server/internal/imessagewire"
 )
 
 // A plugin may take over one of the hub's own connectors while it moves out of the hub (connector.MigratableConnectors:
@@ -62,7 +63,18 @@ func (h *Manager) restoreOwnConnector(id string) {
 func (h *Manager) removeExtensionConnector(id string) {
 	ch := h.connectorChange(id)
 	ch.mu.Lock()
-	defer ch.mu.Unlock()
+	h.removeExtensionConnectorLocked(id)
+	ch.mu.Unlock()
+	if id == imessagewire.ID {
+		// The package's Messages connector is gone (removed, rolled back or replaced): re-run the Messages
+		// reconciliation after releasing the connector lock. When the registry row is the built-in again this brings the
+		// module Remote back; while an installed row still owns the id the provider branch stands down.
+		h.applyIMessage()
+	}
+}
+
+// removeExtensionConnectorLocked is the body of removeExtensionConnector; the caller holds connectorChange(id).mu.
+func (h *Manager) removeExtensionConnectorLocked(id string) {
 	if id == "github" {
 		h.clearGitHubExtToken()
 	}
