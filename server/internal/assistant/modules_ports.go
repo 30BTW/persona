@@ -29,7 +29,8 @@ func (s *Service) modulePorts() modapi.Ports {
 		DayRecap: briefDayRecapPort{s: s},
 		Prompts:  briefPromptPort{},
 
-		WeeklyReview: weeklyReviewPort{s: s},
+		WeeklyReview:    weeklyReviewPort{s: s},
+		OwnerUtterances: s.ownerWords().Port(),
 	}
 }
 

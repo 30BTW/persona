@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"time"
@@ -90,4 +91,20 @@ func OwnerAgentWords(events []db.WorkEvent, from, to time.Time, agent func(machi
 		out = out[len(out)-limit:]
 	}
 	return out
+}
+
+// OwnerAppInputs calls each for the OwnerInputEvents st holds since since, with their words; nothing without st.
+func OwnerAppInputs(ctx context.Context, st interface {
+	WorkEvents(context.Context, time.Time) ([]db.WorkEvent, error)
+}, since time.Time, each func(at time.Time, machine, session, text string)) error {
+	if st == nil {
+		return nil
+	}
+	events, err := st.WorkEvents(ctx, since)
+	for _, e := range events {
+		if text := OwnerInputText(e.Detail); e.Kind == OwnerInputEvent && text != "" {
+			each(e.At, e.MachineID, e.SessionID, text)
+		}
+	}
+	return err
 }

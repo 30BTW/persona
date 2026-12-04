@@ -25,6 +25,8 @@ type Ports struct {
 	Prompts  PromptPort
 	// WeeklyReview is the weekly-review module's (weekly_review.go).
 	WeeklyReview WeeklyReviewPort
+	// OwnerUtterances is the queue of the owner's own words (owner_utterances.go); no module reads it yet.
+	OwnerUtterances OwnerUtterancePort
 }
 
 // TaskPort reads task/board/direction/metric state and weekly setup suggestions from the core.

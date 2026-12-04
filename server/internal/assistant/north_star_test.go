@@ -430,10 +430,10 @@ func TestNorthStarCommandReadsReadOnly(t *testing.T) {
 		result, _ := json.Marshal(map[string]any{"status": 200, "body": []byte(op.body)})
 		mustDo(t, hubDB.FinishClientOp(ctx, op.id, op.state, result))
 	}
-	ro, err := attachReadOnly(ctx, dsn, db.ManagerSet)
+	ro, err := db.AttachReadOnly(ctx, dsn, db.ManagerSet)
 	mustDo(t, err)
 	t.Cleanup(ro.Close)
-	roHub, err := attachReadOnly(ctx, hubURL, db.HubSet)
+	roHub, err := db.AttachReadOnly(ctx, hubURL, db.HubSet)
 	mustDo(t, err)
 	t.Cleanup(roHub.Close)
 	if err := ro.PutSetting(ctx, "north-star-write-probe", 1); !refusedAsReadOnly(err) {

@@ -104,6 +104,7 @@ func (s *Service) workTick(ctx context.Context, now time.Time) {
 		if err := st.PruneSessionWork(ctx, now.Add(-workKeep)); err != nil {
 			s.logf("work: prune: %v", err)
 		}
+		s.ownerWords().Prune(ctx, now.Add(-workKeep)) // the queue of the owner's words is kept as long
 	}
 }
 

@@ -67,6 +67,9 @@ var usage = `usage:
                            read the interruption and availability north star from the databases, read-only
   personad assistant search-reindex  empty the built-in manager's chat search index: it reads its chats again from
                            the start (personad manager search-reindex for a manager made in the app)
+  personad assistant owner-utterances backfill --since RFC3339 --until RFC3339 [--dry-run] [--sample N]
+                           fill the queue of the owner's own words for a window from what the manager stores;
+                           --dry-run: read-only, print the counts (docs/assistant/owner-utterances.md)
   personad manager join|run|install|uninstall|status|search-reindex
                            another manager made in the app: trade its install code, run it, install it as a service
                            (docs/assistant/managers.md; personad manager for the details)

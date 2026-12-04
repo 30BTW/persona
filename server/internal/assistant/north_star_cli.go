@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -52,14 +51,14 @@ func NorthStarCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 			return err
 		}
 	}
-	manager, err := attachReadOnly(ctx, mine, db.ManagerSet)
+	manager, err := db.AttachReadOnly(ctx, mine, db.ManagerSet)
 	if err != nil {
 		return fmt.Errorf("the manager's database: %w", err)
 	}
 	defer manager.Close()
 	var hub *db.DB
 	if mine != cfg.DatabaseURL {
-		if hub, err = attachReadOnly(ctx, cfg.DatabaseURL, db.HubSet); err != nil {
+		if hub, err = db.AttachReadOnly(ctx, cfg.DatabaseURL, db.HubSet); err != nil {
 			return fmt.Errorf("the hub's database: %w", err)
 		}
 		defer hub.Close()
@@ -162,16 +161,4 @@ func northStarCommandWindow(ctx context.Context, manager, hub *db.DB, since, unt
 		extra = append(extra, a)
 	}
 	return readNorthStar(ctx, manager, northStarQuery{Since: since, Until: until, Split: at, Loc: loc, Extra: extra, SyncAt: syncAt})
-}
-
-// attachReadOnly attaches to the database at raw with every transaction read-only (Postgres refuses any write).
-func attachReadOnly(ctx context.Context, raw string, sets db.Sets) (*db.DB, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, errors.New("not a postgres:// URL")
-	}
-	q := u.Query()
-	q.Set("default_transaction_read_only", "on")
-	u.RawQuery = q.Encode()
-	return db.Attach(ctx, u.String(), sets)
 }

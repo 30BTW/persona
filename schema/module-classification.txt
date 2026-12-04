@@ -117,7 +117,11 @@ go server/internal/assistant/launch core
 go server/internal/assistant/launcherlist core
 go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
+go server/internal/assistant/ownerwords core
+go server/internal/assistant/ownerwords/ownerwordstest core
 go server/internal/assistant/ownerwords/source core
+go server/internal/assistant/ownerwords/utterance core
+go server/internal/assistant/ownerwords/utterance/utteranceadapt core
 go server/internal/assistant/platform core
 go server/internal/assistant/platform/platformtest core
 go server/internal/assistant/repository core

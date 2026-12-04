@@ -1,0 +1,381 @@
+package ownerwords_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/chatsearch"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/ownerwordstest"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/utterance/utteranceadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+func queue(t *testing.T) (ownerwords.Words, *ownerwordstest.Store) {
+	t.Helper()
+	st := &ownerwordstest.Store{}
+	return ownerwords.New(ownerwordstest.Host{Database: st, Log: t.Logf}), st
+}
+
+// indexRows is what the chat search index keeps of a page (its searchRows: chatsearch.IndexText).
+func indexRows(items []proto.Item) []db.SearchItemRow {
+	var rows []db.SearchItemRow
+	for _, it := range items {
+		if text, ok := chatsearch.IndexText(it); ok {
+			rows = append(rows, db.SearchItemRow{Seq: it.Seq, ItemID: it.ID, Role: it.Role, TS: it.TS, Body: text})
+		}
+	}
+	return rows
+}
+
+func evidence(t *testing.T, r db.OwnerUtteranceRow) map[string]any {
+	t.Helper()
+	var e map[string]any
+	if err := json.Unmarshal(r.Evidence, &e); err != nil {
+		t.Fatalf("evidence %s: %v", r.Evidence, err)
+	}
+	return e
+}
+
+// A page's lines join the queue by the index's own rule and the weekly review's: never a relay, a notice, a message
+// Persona injected, a command, a reply, a line from before the retention or without a time; once each, however often
+// the page is read; the conversation named once, and only when a line is kept.
+func TestConversationLinesKeepOnlyTheOwnersWords(t *testing.T) {
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	line := func(seq int, role, text string, extra ...func(*proto.Item)) proto.Item {
+		it := proto.Item{ID: fmt.Sprintf("i%d", seq), Seq: seq, Role: role, Kind: proto.KindText, Text: text,
+			TS: now.Add(time.Duration(seq-20) * time.Minute)}
+		for _, e := range extra {
+			e(&it)
+		}
+		return it
+	}
+	notice := prompts.MessageSourceText("The task is done.", &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"})
+	relay := prompts.RenderRelay(prompts.Relay{FromID: "c1", FromTitle: "Research", Tool: "conversation_send", Hop: 1, MaxHops: 4, Text: "Read the result."})
+	items := []proto.Item{
+		line(1, "user", "Book the dentist for Friday.", func(it *proto.Item) { it.ClientMsgID = "c-1" }),
+		line(2, "assistant", "Booked for Friday at nine."),
+		line(3, "user", notice),
+		line(4, "user", relay),
+		line(5, "user", "Supervise it", func(it *proto.Item) {
+			it.Injected = &proto.Injected{Kind: proto.InjectedSystem, State: "supervise", Line: "check"}
+		}),
+		line(6, "user", "/compact"),
+		line(7, "user", "Old words.", func(it *proto.Item) { it.TS = now.Add(-40 * 24 * time.Hour) }),
+		line(8, "user", "No time.", func(it *proto.Item) { it.TS = time.Time{} }),
+		line(9, "user", "The deploy key is token=abcd1234efgh5678, use it."),
+	}
+	w, st := queue(t)
+	asked := 0
+	title := func() string { asked++; return "Main" }
+	c := proto.Session{MachineID: "server", SessionID: "main"}
+	since := now.Add(-30 * 24 * time.Hour)
+	w.ConversationLines(context.Background(), c, title, indexRows(items), items, since)
+	w.ConversationLines(context.Background(), c, title, indexRows(items), items, since) // read again: a reindex
+	rows := st.Rows()
+	if len(rows) != 2 || asked != 2 {
+		t.Fatalf("the queue holds %d lines (title asked %d times), want the owner's two: %+v", len(rows), asked, rows)
+	}
+	book, key := rows[0], rows[1]
+	if book.ItemID != "i1" || book.MachineID != "server" || book.SessionID != "main" || book.Text != "Book the dentist for Friday." ||
+		book.Channel != db.UtteranceChannelPersona || book.Source != db.UtteranceSourceOwnerApp || !book.At.Equal(now.Add(-19*time.Minute)) ||
+		book.ConversationTitle != "Main" {
+		t.Fatalf("the owner's line: %+v", book)
+	}
+	if e := evidence(t, book); e["rule"] != "chat_search_index" || e["client_msg_id"] != "c-1" || e["backfill"] != nil {
+		t.Fatalf("its evidence: %v", e)
+	}
+	if key.ItemID != "i9" || strings.Contains(key.Text, "abcd1234efgh5678") || !strings.Contains(key.Text, "[REDACTED]") {
+		t.Fatalf("a line with a secret was kept as %q", key.Text)
+	}
+
+	// A page with no line of the owner's asks for no title.
+	asked = 0
+	w.ConversationLines(context.Background(), c, title, indexRows(items[1:2]), items[1:2], since)
+	if asked != 0 {
+		t.Fatal("a page without the owner's words looked up the conversation's name")
+	}
+}
+
+// An app send joins the queue named by its client message id, else the hub's time, with the route and principal that
+// prove it the owner's; what looks like a secret is masked, plain words are kept exactly as written, a long message is
+// clipped; the same send twice is one line.
+func TestAgentSendsAreNamedAndMasked(t *testing.T) {
+	w, st := queue(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	send := func(text, id string, at time.Time) {
+		w.AgentSend(ctx, utteranceadapt.Record{At: at, Machine: "mbp", Session: "a-1", Text: text, TabTitle: " fix-login ",
+			Directory: "/work/app", ConversationTitle: "Fix the login"}, id)
+	}
+	plain := "订一下周五的牙医（上午），好吗？"
+	send(plain, "c-1", at)
+	send(plain, "c-1", at) // the hub reported it twice
+	send("Use sk-abcdefghijklmnopqrstuvwxyz123456 for the call", "", at.Add(time.Minute))
+	send(strings.Repeat("字", 8050), "c-3", at.Add(2*time.Minute))
+	send("   ", "c-4", at)
+	rows := st.Rows()
+	if len(rows) != 3 {
+		t.Fatalf("the queue holds %d lines, want 3: %+v", len(rows), rows)
+	}
+	first, secret, long := rows[0], rows[1], rows[2]
+	if first.ItemID != "c-1" || first.Text != plain || first.TabTitle != "fix-login" || first.Directory != "/work/app" ||
+		first.ConversationTitle != "Fix the login" || !first.At.Equal(at) {
+		t.Fatalf("the app send: %+v", first)
+	}
+	if e := evidence(t, first); e["rule"] != "owner_input" || e["route"] != "app" || e["principal"] != "full_device" || e["client_msg_id"] != "c-1" {
+		t.Fatalf("its evidence: %v", e)
+	}
+	if secret.ItemID != "at:"+at.Add(time.Minute).Format(time.RFC3339Nano) || strings.Contains(secret.Text, "sk-abcdefghij") ||
+		!strings.Contains(secret.Text, "REDACTED") || evidence(t, secret)["client_msg_id"] != nil {
+		t.Fatalf("a send without a client message id, with a secret: %+v", secret)
+	}
+	if n := len([]rune(long.Text)); n != 8000 {
+		t.Fatalf("a long send kept %d characters", n)
+	}
+}
+
+// Without a database the queue keeps nothing and says so to a reader.
+func TestNoDatabaseKeepsNothing(t *testing.T) {
+	w := ownerwords.New(ownerwordstest.Host{})
+	w.AgentSend(context.Background(), utteranceadapt.Record{At: time.Now(), Machine: "mbp", Session: "a", Text: "x"}, "c")
+	if err := w.DropConversation(context.Background(), "mbp", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Port().OwnerUtterances(context.Background(), modapi.OwnerUtteranceQuery{}); err == nil {
+		t.Fatal("a queue without a database answered a reader")
+	}
+}
+
+// The port reads a fixed window page by page, filters it, and records a triage, refusing one over the owner's
+// correction and one for a line it does not have; a deleted conversation and the retention take lines out.
+func TestPortPagesSortsAndForgets(t *testing.T) {
+	w, st := queue(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for i, src := range []string{db.UtteranceSourceOwnerApp, db.UtteranceSourceOwnerApp, db.UtteranceSourceOwnerTyped} {
+		if _, err := st.PutOwnerUtterance(ctx, db.OwnerUtteranceRow{At: at.Add(time.Duration(i) * time.Minute),
+			Channel: db.UtteranceChannelPersona, MachineID: "hub", SessionID: "main", ItemID: string(rune('a' + i)), Text: "words",
+			Source: src, Evidence: json.RawMessage(`{"rule":"chat_search_index"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	port := w.Port()
+	window := modapi.OwnerUtteranceQuery{Since: at, Until: at.Add(time.Hour), Limit: 2}
+	first, err := port.OwnerUtterances(ctx, window)
+	if err != nil || len(first.Utterances) != 2 || first.Next == "" || first.Utterances[0].Item != "a" ||
+		first.Utterances[0].Evidence.Rule != modapi.OwnerUtteranceRuleChatSearch {
+		t.Fatalf("the first page: %+v, %v", first, err)
+	}
+	window.After = first.Next
+	second, err := port.OwnerUtterances(ctx, window)
+	if err != nil || len(second.Utterances) != 1 || second.Next != "" || second.Utterances[0].Item != "c" {
+		t.Fatalf("the second page: %+v, %v", second, err)
+	}
+	typed, err := port.OwnerUtterances(ctx, modapi.OwnerUtteranceQuery{Since: at, Until: at.Add(time.Hour),
+		Sources: []modapi.OwnerUtteranceSource{modapi.OwnerUtteranceSourceOwnerTyped}})
+	if err != nil || len(typed.Utterances) != 1 || typed.Utterances[0].Item != "c" {
+		t.Fatalf("the typed lines: %+v, %v", typed, err)
+	}
+	for name, q := range map[string]modapi.OwnerUtteranceQuery{
+		"no window":   {},
+		"a bad page":  {Since: at, Until: at.Add(time.Hour), After: "nonsense"},
+		"a big limit": {Since: at, Until: at.Add(time.Hour), Limit: 1000},
+	} {
+		if _, err := port.OwnerUtterances(ctx, q); !errors.Is(err, modapi.ErrOwnerUtteranceInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	id := first.Utterances[0].ID
+	if err := port.SortOwnerUtterance(ctx, modapi.OwnerUtteranceSort{ID: id, Verdict: modapi.OwnerUtteranceVerdictTask, Task: "t1",
+		Reason: "the dentist task", Model: "triage-model", PromptVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	sorted, err := port.OwnerUtterances(ctx, modapi.OwnerUtteranceQuery{Since: at, Until: at.Add(time.Hour),
+		States: []modapi.OwnerUtteranceState{modapi.OwnerUtteranceStateSorted}})
+	if err != nil || len(sorted.Utterances) != 1 || sorted.Utterances[0].Verdict != modapi.OwnerUtteranceVerdictTask ||
+		sorted.Utterances[0].Task != "t1" || sorted.Utterances[0].TriagedAt.IsZero() {
+		t.Fatalf("the sorted line: %+v, %v", sorted, err)
+	}
+	if err := port.SortOwnerUtterance(ctx, modapi.OwnerUtteranceSort{ID: "999", Verdict: modapi.OwnerUtteranceVerdictUnsure,
+		Reason: "x", Model: "m", PromptVersion: 1}); !errors.Is(err, modapi.ErrOwnerUtteranceMissing) {
+		t.Fatalf("sorting an unknown line: %v", err)
+	}
+	st.Correct(st.Rows()[0].ID, "not_task")
+	if err := port.SortOwnerUtterance(ctx, modapi.OwnerUtteranceSort{ID: id, Verdict: modapi.OwnerUtteranceVerdictUnsure,
+		Reason: "x", Model: "m", PromptVersion: 1}); !errors.Is(err, modapi.ErrOwnerUtteranceCorrected) {
+		t.Fatalf("sorting over the owner's correction: %v", err)
+	}
+
+	w.Prune(ctx, at.Add(90*time.Second))
+	if rows := st.Rows(); len(rows) != 1 || rows[0].ItemID != "c" {
+		t.Fatalf("after pruning: %+v", rows)
+	}
+	if err := w.DropConversation(ctx, "hub", "main"); err != nil || len(st.Rows()) != 0 {
+		t.Fatalf("after the conversation was deleted: %+v, %v", st.Rows(), err)
+	}
+}
+
+// The owner-input record (source.OwnerInput) keeps the send's client message id beside the words when it has one, and
+// reads it back; an event without one still reads.
+func TestOwnerInputClientMsgID(t *testing.T) {
+	d, ok := source.OwnerInput("Ship it.", assistantwire.OwnerInputApp)
+	if d = ownerwords.WithClientMsgID(d, "c-1"); !ok || source.OwnerInputText(d) != "Ship it." || ownerwords.OwnerInputClientMsgID(d) != "c-1" {
+		t.Fatalf("read back %v", d)
+	}
+	if d := ownerwords.WithClientMsgID(map[string]any{"text": "Ship it."}, ""); len(d) != 1 || ownerwords.OwnerInputClientMsgID(d) != "" {
+		t.Fatalf("a send without an id: %v", d)
+	}
+}
+
+// reportRow is the counts of the backfill report's row for rule (or "total").
+func reportRow(report, rule string) []string {
+	for _, line := range strings.Split(report, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 7 && f[0] == "total" && rule == "total" {
+			return f[1:]
+		}
+		if len(f) >= 9 && f[2] == rule {
+			return f[3:]
+		}
+	}
+	return nil
+}
+
+// The backfill keeps a window's lines as the writers at arrival would, from the search index and the owner-input
+// record; a dry run writes nothing and only counts, and a second run finds every line already there.
+func TestBackfill(t *testing.T) {
+	since := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	until := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	in := since.Add(48 * time.Hour)
+	st := &ownerwordstest.Store{
+		Lines: []db.SearchHitRow{
+			{MachineID: "hub", SessionID: "main", ItemID: "i1", Role: "user", TS: in, Body: "Book the dentist."},
+			{MachineID: "hub", SessionID: "main", ItemID: "i2", Role: "user", TS: in.Add(time.Minute), Body: "/compact"},
+			{MachineID: "hub", SessionID: "main", ItemID: "i3", Role: "user", Body: "No time: outside every window."},
+			{MachineID: "hub", SessionID: "main", ItemID: "i4", Role: "user", TS: until, Body: "After the window."},
+		},
+		Events: []db.WorkEvent{
+			{At: in, MachineID: "mbp", SessionID: "a-1", Kind: source.OwnerInputEvent, Detail: ownerwords.WithClientMsgID(map[string]any{"text": "Ship it."}, "c-1")},
+			{At: in.Add(time.Hour), MachineID: "mbp", SessionID: "a-1", Kind: source.OwnerInputEvent, Detail: map[string]any{"text": "Before the queue."}},
+			{At: in, MachineID: "mbp", SessionID: "a-1", Kind: "triaged", Detail: map[string]any{"line": "done"}},
+		},
+	}
+	ctx := context.Background()
+	var out bytes.Buffer
+	if err := ownerwords.Backfill(ctx, st, since, until, true, 2, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Rows()) != 0 {
+		t.Fatal("a dry run wrote lines")
+	}
+	text := out.String()
+	// read, kept, left out, same place, stored, already there
+	if got := reportRow(text, "chat_search_index"); !slices.Equal(got, []string{"2", "1", "1", "0", "-", "-"}) {
+		t.Fatalf("the index's row %q:\n%s", got, text)
+	}
+	if got := reportRow(text, "owner_input"); !slices.Equal(got, []string{"2", "2", "0", "0", "-", "-"}) {
+		t.Fatalf("the record's row %q:\n%s", got, text)
+	}
+	for _, want := range []string{"dry run", "sample: 2 of 3", "Book the dentist.", "item c-1"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the dry run's report lacks %q:\n%s", want, text)
+		}
+	}
+
+	out.Reset()
+	if err := ownerwords.Backfill(ctx, st, since, until, false, 0, &out); err != nil {
+		t.Fatal(err)
+	}
+	rows := st.Rows()
+	if len(rows) != 3 {
+		t.Fatalf("the backfill stored %d lines, want 3:\n%s", len(rows), out.String())
+	}
+	for _, r := range rows {
+		if evidence(t, r)["backfill"] != true {
+			t.Fatalf("a backfilled line's evidence: %s", r.Evidence)
+		}
+	}
+	if !slices.ContainsFunc(rows, func(r db.OwnerUtteranceRow) bool { return r.ItemID == "c-1" }) ||
+		!slices.ContainsFunc(rows, func(r db.OwnerUtteranceRow) bool { return r.ItemID == "at:"+in.Add(time.Hour).Format(time.RFC3339Nano) }) {
+		t.Fatalf("the sends were not named as the writer at arrival names them: %+v", rows)
+	}
+	out.Reset()
+	if err := ownerwords.Backfill(ctx, st, since, until, false, 0, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := reportRow(out.String(), "total"); len(st.Rows()) != 3 || !slices.Equal(got, []string{"4", "3", "1", "0", "0", "3"}) {
+		t.Fatalf("a second run (%q):\n%s", got, out.String())
+	}
+}
+
+// The command reads its window from its flags and opens the database read-only for a dry run.
+func TestCommandFlags(t *testing.T) {
+	st := &ownerwordstest.Store{}
+	var opened []bool
+	open := func(_ context.Context, dryRun bool) (ownerwords.BackfillStore, func(), error) {
+		opened = append(opened, dryRun)
+		return st, func() {}, nil
+	}
+	var out, errs bytes.Buffer
+	ctx := context.Background()
+	for name, args := range map[string][]string{
+		"no subcommand":  {},
+		"another one":    {"fill"},
+		"no window":      {"backfill"},
+		"a window back":  {"backfill", "--since", "2026-12-04T00:00:00Z", "--until", "2026-11-20T00:00:00Z"},
+		"a stray word":   {"backfill", "--since", "2026-11-20T00:00:00Z", "--until", "2026-12-04T00:00:00Z", "now"},
+		"a minus sample": {"backfill", "--since", "2026-11-20T00:00:00Z", "--until", "2026-12-04T00:00:00Z", "--sample", "-1"},
+	} {
+		if err := ownerwords.Command(ctx, args, &out, &errs, open); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if len(opened) != 0 {
+		t.Fatalf("a refused command opened the database: %v", opened)
+	}
+	if err := ownerwords.Command(ctx, []string{"backfill", "--since", "2026-11-20T00:00:00Z", "--until", "2026-12-04T00:00:00Z",
+		"--dry-run"}, &out, &errs, open); err != nil || !slices.Equal(opened, []bool{true}) || !strings.Contains(out.String(), "dry run") {
+		t.Fatalf("a dry run: %v, opened %v:\n%s", err, opened, out.String())
+	}
+	// Writing needs the queue's table; a dry run does not.
+	st.NoTable = true
+	args := []string{"backfill", "--since", "2026-11-20T00:00:00Z", "--until", "2026-12-04T00:00:00Z"}
+	if err := ownerwords.Command(ctx, args, &out, &errs, open); err == nil || !strings.Contains(err.Error(), "no owner_utterances") {
+		t.Fatalf("a write into a database without the table: %v", err)
+	}
+	if err := ownerwords.Command(ctx, append(args, "--dry-run"), &out, &errs, open); err != nil {
+		t.Fatalf("a dry run without the table: %v", err)
+	}
+}
+
+// The queue stores the port's own names, which the table's CHECKs allow (db.TestStorageChecksMatchTheCode pins the
+// database's names to the migration).
+func TestStoredNamesAreTheTables(t *testing.T) {
+	for _, c := range [][2]string{
+		{string(modapi.OwnerUtteranceChannelPersona), db.UtteranceChannelPersona},
+		{string(modapi.OwnerUtteranceChannelTerminal), db.UtteranceChannelTerminal},
+		{string(modapi.OwnerUtteranceSourceOwnerApp), db.UtteranceSourceOwnerApp},
+		{string(modapi.OwnerUtteranceSourceOwnerTyped), db.UtteranceSourceOwnerTyped},
+		{string(modapi.OwnerUtteranceStatePending), db.UtteranceStatePending},
+		{string(modapi.OwnerUtteranceStateSorted), db.UtteranceStateSorted},
+		{string(modapi.OwnerUtteranceStateNotOwner), db.UtteranceStateNotOwner},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("the port names %q where the table stores %q", c[0], c[1])
+		}
+	}
+}

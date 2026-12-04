@@ -24,15 +24,20 @@ func SearchReindexCommand(ctx context.Context, args []string, stdout, stderr io.
 	if flags.NArg() != 0 {
 		return errors.New("assistant search-reindex takes no arguments")
 	}
-	cfg, err := readHubConfig()
-	if err != nil {
-		return err
-	}
-	url, err := builtinDatabaseNow(identity.HomeDir(), cfg.DatabaseURL)
+	url, err := BuiltinDatabaseURL()
 	if err != nil {
 		return err
 	}
 	return SearchReindex(ctx, url, "the built-in manager", stdout)
+}
+
+// BuiltinDatabaseURL is the database the built-in manager runs on, as hub.json and its manager.json say now.
+func BuiltinDatabaseURL() (string, error) {
+	cfg, err := readHubConfig()
+	if err != nil {
+		return "", err
+	}
+	return builtinDatabaseNow(identity.HomeDir(), cfg.DatabaseURL)
 }
 
 // builtinDatabaseNow is the database the built-in manager runs on, as its manager.json and hub.json say, making and
