@@ -53,6 +53,16 @@ func withRequestDeviceMemo(ctx context.Context) context.Context {
 	return context.WithValue(withSettingsMemo(ctx), requestDeviceMemoKey{}, &requestDeviceMemo{})
 }
 
+// withoutRequestDeviceMemo keeps caller metadata for a launcher refresh but hides its read-only snapshots.
+// context.WithoutCancel alone preserves context values.
+func withoutRequestDeviceMemo(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(requestDeviceMemoKey{}).(*requestDeviceMemo); !ok {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, requestDeviceMemoKey{}, nil)
+	return context.WithValue(ctx, settingsMemoKey{}, nil)
+}
+
 func (s *Service) invalidateDevicesList() {
 	c := &s.devicesList
 	c.mu.Lock()

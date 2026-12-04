@@ -516,6 +516,7 @@ func (s *Service) machineLauncherRoutes() {
 	s.handle("GET /api/v1/machines/{mid}/launchers", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
+		ctx = withRequestDeviceMemo(ctx)
 		mid := r.PathValue("mid")
 		d, ok := s.device(ctx, mid)
 		if !ok {

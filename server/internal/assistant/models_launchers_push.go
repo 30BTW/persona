@@ -242,7 +242,7 @@ func (s *Service) refreshZshrcLaunchers(ctx context.Context, only ...string) {
 	st.zshrcRefreshing = true
 	st.zshrcMu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), launcherSyncTimeout+5*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(withoutRequestDeviceMemo(ctx)), launcherSyncTimeout+5*time.Second)
 		defer cancel()
 		defer func() {
 			st.zshrcMu.Lock()

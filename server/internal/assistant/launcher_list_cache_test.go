@@ -168,10 +168,17 @@ func TestLauncherListCacheServesStaleWhileRefreshing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeHub().withMachine()
 		f.launcherList = []proto.Launcher{{Name: "before"}}
-		s := New(Options{Hub: f, Logf: testLogf(t)})
+		h := &concurrentLauncherHub{fakeHub: f, onLaunchersList: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+			if ctx.Value(requestDeviceMemoKey{}) != nil || ctx.Value(settingsMemoKey{}) != nil {
+				t.Error("shared launcher list flight inherited a request memo")
+			}
+			return f.DeviceCall(ctx, call)
+		}}
+		s := New(Options{Hub: h, Logf: testLogf(t)})
 		advance := launcherListTestClock(s)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		ctx = withRequestDeviceMemo(ctx)
 		readLauncherListForTest(ctx, s).want(t, "before")
 
 		gate := make(chan struct{})
@@ -210,6 +217,35 @@ func TestLauncherListCacheServesStaleWhileRefreshing(t *testing.T) {
 		readLauncherListForTest(context.Background(), s).want(t, "after")
 		if got := countLauncherListRPCs(f, "server"); got != 2 {
 			t.Fatalf("RPCs after refresh = %d, want 2", got)
+		}
+	})
+}
+
+func TestLauncherBackgroundRefreshReadsFreshDevices(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeHub().withMachine()
+		f.devices = []Device{{ID: "server"}}
+		f.zshrc = map[string][]proto.Launcher{"server": {{Name: "fresh-launcher"}}}
+		st := &memStore{}
+		s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ctx = withRequestDeviceMemo(ctx)
+		if d, ok := s.device(ctx, "server"); !ok || d.Online {
+			t.Fatalf("request device = %+v, found = %v, want offline server", d, ok)
+		}
+		f.mu.Lock()
+		f.devices[0].Online = true
+		f.mu.Unlock()
+
+		s.refreshZshrcLaunchers(ctx, "server")
+		cancel()
+		synctest.Wait()
+
+		var snapshot map[string][]proto.Launcher
+		found, err := st.Setting(t.Context(), launchersZshrcKey, &snapshot)
+		if err != nil || !found || !slices.ContainsFunc(snapshot["server"], func(l proto.Launcher) bool { return l.Name == "fresh-launcher" }) {
+			t.Fatalf("saved background snapshot = %+v, found = %v, err = %v; want the newly online server's launchers", snapshot, found, err)
 		}
 	})
 }

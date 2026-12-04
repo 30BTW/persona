@@ -233,9 +233,19 @@ func (s *Service) refreshExternalDirectory(ctx context.Context, d Device, refres
 	if !d.ExternalInventory {
 		return
 	}
+	_, fromRequest := ctx.Value(requestDeviceMemoKey{}).(*requestDeviceMemo)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), launcherSyncTimeout+5*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(withoutRequestDeviceMemo(ctx)), launcherSyncTimeout+5*time.Second)
 		defer cancel()
+		if fromRequest {
+			// Recheck the node's advertisement using a snapshot owned by this refresh and its save.
+			ctx = withRequestDeviceMemo(ctx)
+			fresh, ok := s.device(ctx, d.ID)
+			if !ok {
+				return
+			}
+			d = fresh
+		}
 		_ = s.syncExternalDirectory(ctx, d, refresh)
 	}()
 }
