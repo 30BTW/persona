@@ -13,7 +13,8 @@ const renders = vi.hoisted(() => new Map<string, number>());
 vi.mock("../i18n", async (load) => {
   const real = await load<typeof import("../i18n")>();
   return { ...real, t: (...args: Parameters<typeof real.t>) => {
-    // These labels are read once in the bodies of the grouping bar, filter bar and account row.
+    // These labels are read once in the bodies of the Agents block (its ⋯'s grouping heading), filter bar and
+    // account row.
     renders.set(args[0], (renders.get(args[0]) ?? 0) + 1);
     return real.t(...args);
   } };
@@ -95,7 +96,10 @@ const clearCounts = () => {
   vi.mocked(buildTodoTree).mockClear();
   vi.mocked(buildTodoAgentGroups).mockClear();
 };
+// sidebar.grouping_header is the ⋯'s since #22669 (no grouping bar of its own): the Agents block reads it each time it
+// draws, so it stays 0 only while the whole block skips a push. A changed row redraws the block: barReads leaves it out.
 const shellReads = () => ["sidebar.grouping_header", "sidebar.quick_filters", "sidebar.theme_system", "link", "seen", "usage"].map((key) => [key, renders.get(key) ?? 0]);
+const barReads = () => shellReads().filter(([key]) => key !== "sidebar.grouping_header");
 // The probes the first sidebar paint itself must read. The appearance labels (sidebar.theme_system) moved into the
 // assistant switcher's click-loaded menu chunk in #19094, so that key is exercised through openSwitcherMenu().
 const paintReads = () => ["sidebar.grouping_header", "sidebar.quick_filters", "seen", "usage"].map((key) => [key, renders.get(key) ?? 0]);
@@ -167,8 +171,8 @@ async function mount() {
   expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("15");
   expect(buildTodoTree).toHaveBeenCalled();
   expect(buildTodoAgentGroups).toHaveBeenCalled();
-  // The first paint reads the grouping bar, filter bar, mark-seen dialog host and usage meter. The link dialog stays
-  // closed (its chunk loads only on intent), and the assistant switcher's appearance labels moved into its
+  // The first paint reads the Agents block's ⋯ items, filter bar, mark-seen dialog host and usage meter. The link
+  // dialog stays closed (its chunk loads only on intent), and the assistant switcher's appearance labels moved into its
   // click-loaded menu chunk in #19094 (covered by the switcher-menu test below).
   for (const [, count] of paintReads()) {
     expect(count).toBeGreaterThan(0);
@@ -201,7 +205,7 @@ describe("the sidebar shell across store pushes", () => {
     expect(buildTodoTree).toHaveBeenCalledTimes(3);
     expect(buildTodoAgentGroups).toHaveBeenCalledTimes(3);
     expect(host.textContent).toContain("Build app 3");
-    expect(shellReads()).toEqual(shellReads().map(([key]) => [key, 0]));
+    expect(barReads()).toEqual(barReads().map(([key]) => [key, 0]));
     // A change to the counted state must still update the quick filter.
     await push({ type: "sessions", machine_id: "laptop", sessions: [{ ...agent, state: "needs_you", status: "needs_you" }] });
     expect([...filterBar().querySelectorAll("button")].some((b) => b.title === t("lib-state-labels.needs_you"))).toBe(true);

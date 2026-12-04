@@ -32,6 +32,7 @@
   "filter_empty": "「{filter}」下暂无 Agent",
   "show_all": "显示全部",
   "pinned_section": "置顶",
+  "machine_tabs_all": "所有电脑",
   "directions": "常驻",
   "task_agents": "「{name}」的 Agent",
   "launching": "正在启动",

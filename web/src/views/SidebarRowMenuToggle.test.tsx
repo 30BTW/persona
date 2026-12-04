@@ -21,6 +21,7 @@ import { canInterruptAgentRow, connect, refresh, reset } from "../lib/store";
 import type { PanesResponse } from "../lib/terminals";
 import type { Session } from "../lib/types";
 import { Sidebar, SessionRow } from "./Sidebar";
+import { checkedGrouping } from "./sidebar-grouping.testkit";
 import { AgentRowMenu } from "./AgentMenus";
 import type { RowMenuFn } from "./SidebarParts";
 
@@ -283,9 +284,9 @@ describe("a paged Agents row's ⋯", () => {
     await flush();
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
-    // the paged list, under the complete list's grouping menu button
+    // the paged list, under the complete list's grouping (in the title row's ⋯ since #22669)
     expect(host.querySelector("[data-paged-sessions]")).not.toBeNull();
-    expect(host.querySelector(`button[aria-haspopup="menu"][aria-label^="${t("sidebar.grouping_header")}: "]`)).not.toBeNull();
+    expect(await checkedGrouping(host)).toBe("按机器");
     const button = more(link("Build docs"));
     expect(button).not.toBeNull();
 

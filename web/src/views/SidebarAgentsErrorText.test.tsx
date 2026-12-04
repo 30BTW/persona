@@ -25,6 +25,7 @@ import { connect, getState, reset } from "../lib/store";
 import type { Todo } from "../lib/todos";
 import type { Machine, Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
+import { listMenuButton } from "./sidebar-grouping.testkit";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -84,9 +85,8 @@ let root: Root;
 const flush = async () => {
   for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); });
 };
-// the grouping is one menu button on the Agents title row; the block holds it, the list and its notes
-const grouping = () => host.querySelector<HTMLButtonElement>(`button[aria-haspopup="menu"][aria-label^="${t("sidebar.grouping_header")}: "]`)!;
-const agentsBlock = () => grouping().closest<HTMLElement>("[data-sidebar-agents]")!;
+// the block holds the title row's ⋯ (the grouping's home since #22669), the list and its notes
+const agentsBlock = () => listMenuButton(host)!.closest<HTMLElement>("[data-sidebar-agents]")!;
 const alerts = () => [...agentsBlock().querySelectorAll('[role="alert"]')].map((el) => el.textContent);
 const retryButton = () => [...agentsBlock().querySelectorAll("button")].find((b) => b.textContent === t("sidebar.retry"));
 const render = async () => {

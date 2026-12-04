@@ -620,7 +620,7 @@ function useHeldSplit<T>(items: readonly T[], keyOf: (x: T) => string, quiet: (x
 // "By machine" (lib/herdr-tree.ts): one machine as herdr lays it out, its workspaces (unifying active non-Agent shell
 // tabs alongside Agent sessions under their owning workspace), then "Other". A machine that is away starts folded;
 // its agents are under "Recent (not running)".
-export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: TermSpace[] } & TreeProps) {
+export function MachineSection({ m, shells, bare, ...p }: { m: HerdrMachine; shells?: TermSpace[]; /** Its tab is chosen (the machine tabs over the list): its workspaces alone, no heading, never folded. */ bare?: boolean } & TreeProps) {
   const online = m.machine.online;
   const { matched, unmatched } = useMemo(() => matchShellsToSpaces(m.machine.id, m.spaces, shells ?? []), [m.machine.id, m.spaces, shells]);
   const hasShells = Boolean(shells && shells.length > 0);
@@ -631,6 +631,29 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
   const heldOrder = useHeldSeenOrder();
   const isIdle = (sp: HerdrSpace) => !sp.pinned && sp.tree.length > 0 && !matched.get(sp.key)?.length && sp.tree.every((x) => isQuiet(x, mutes, heldOrder));
   const { busy, idle: quiet } = useHeldSplit(m.spaces, (sp) => sp.key, isIdle, Boolean(p.held));
+  const body = (
+    <div className="flex flex-col gap-px" inert={(!bare && folded) || undefined}>
+      <WindowedRows items={busy} holds={(sp) => holdsRow(sp.tree, p.activeKey) || holdsSpaceShells(sp, matched, p.activeKey)} render={(sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} foldIdle {...p} />} />
+      {unmatched.map((ts) => <ShellWorkspaceBlock key={`${ts.host}/${ts.id}`} mid={m.machine.id} online={online} sp={ts} {...p} />)}
+      {m.other.length > 0 && (
+        // "Other": the machine's agents outside any workspace (Codex threads, runtimes without spaces)
+        <TreeBlock foldKey={m.otherFoldKey} sessions={m.other} activeKey={p.activeKey} title={<span className="min-w-0 truncate font-medium">{t("sidebar.other")}</span>} right={(folded) => <SessionTally sessions={m.other} folded={folded} />}>
+          <IdleSplit foldKey={m.otherFoldKey} items={m.other} {...p} />
+        </TreeBlock>
+      )}
+      {!m.sessions.length && !hasShells && <p className="truncate px-3 py-1 text-[12px] text-ink-3">{online ? t("sidebar.none_running") : t("sidebar.agents_in_recent")}</p>}
+      {quiet.length > 0 && (
+        // the workspaces with nothing going on, one folded row at the machine's foot (the phone's Idle Spaces): the
+        // list reads as what needs a look; it opens by itself while it holds the open row
+        <TreeBlock foldKey={`${m.foldKey}/idle`} visit sessions={quiet.flatMap((sp) => sp.tree)} activeKey={p.activeKey} muted
+          title={<span className="min-w-0 truncate">{t("sidebar.idle_spaces", { count: quiet.length })}</span>}
+          right={() => <GroupCount n={quiet.reduce((n, sp) => n + sp.tree.length, 0)} label={t("sidebar.agent_count", { count: quiet.reduce((n, sp) => n + sp.tree.length, 0) })} />}>
+          {quiet.map((sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} {...p} />)}
+        </TreeBlock>
+      )}
+    </div>
+  );
+  if (bare) return body;
   return (
     // the list's top level, a size above the workspaces under it as the phone's compact list draws it: the computer's
     // mark in a tile, its name, its states on the right and the chevron at the end; machines stand well apart
@@ -650,26 +673,7 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
       </div>
       }>
       <Collapse open={!folded} sidebarFold unclipped>
-        <div className="flex flex-col gap-px" inert={folded || undefined}>
-          <WindowedRows items={busy} holds={(sp) => holdsRow(sp.tree, p.activeKey) || holdsSpaceShells(sp, matched, p.activeKey)} render={(sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} foldIdle {...p} />} />
-          {unmatched.map((ts) => <ShellWorkspaceBlock key={`${ts.host}/${ts.id}`} mid={m.machine.id} online={online} sp={ts} {...p} />)}
-          {m.other.length > 0 && (
-            // "Other": the machine's agents outside any workspace (Codex threads, runtimes without spaces)
-            <TreeBlock foldKey={m.otherFoldKey} sessions={m.other} activeKey={p.activeKey} title={<span className="min-w-0 truncate font-medium">{t("sidebar.other")}</span>} right={(folded) => <SessionTally sessions={m.other} folded={folded} />}>
-              <IdleSplit foldKey={m.otherFoldKey} items={m.other} {...p} />
-            </TreeBlock>
-          )}
-          {!m.sessions.length && !hasShells && <p className="truncate px-3 py-1 text-[12px] text-ink-3">{online ? t("sidebar.none_running") : t("sidebar.agents_in_recent")}</p>}
-          {quiet.length > 0 && (
-            // the workspaces with nothing going on, one folded row at the machine's foot (the phone's Idle Spaces): the
-            // list reads as what needs a look; it opens by itself while it holds the open row
-            <TreeBlock foldKey={`${m.foldKey}/idle`} visit sessions={quiet.flatMap((sp) => sp.tree)} activeKey={p.activeKey} muted
-              title={<span className="min-w-0 truncate">{t("sidebar.idle_spaces", { count: quiet.length })}</span>}
-              right={() => <GroupCount n={quiet.reduce((n, sp) => n + sp.tree.length, 0)} label={t("sidebar.agent_count", { count: quiet.reduce((n, sp) => n + sp.tree.length, 0) })} />}>
-              {quiet.map((sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} {...p} />)}
-            </TreeBlock>
-          )}
-        </div>
+        {body}
       </Collapse>
     </SidebarGroup>
   );

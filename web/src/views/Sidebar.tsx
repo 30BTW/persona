@@ -31,7 +31,7 @@ import { reportBoundary } from "../lib/error-reports";
 import { isChunkError, reloadForStaleChunk, reloadPage } from "./PageBoundary";
 import { useWorkspaceCatalog } from "../lib/workspace-catalog";
 import { keyedRefs } from "../lib/keyed-refs";
-import { buildMachineTree, machineSessionOrder, machineSessionPresentation } from "../lib/herdr-tree";
+import { buildMachineTree, machineSessionOrder, machineSessionPresentation, type HerdrMachine } from "../lib/herdr-tree";
 import { selectSidebarMachines } from "../lib/sidebar-machines";
 import { machineWithHub } from "../lib/mesh";
 import { backgroundWaiting, baseName, sessionTitle, stateOf, tabLabel } from "../lib/format";
@@ -153,9 +153,9 @@ const BotmuxModeChip = lazy(() => import("./BotmuxModeChip"));
 const PinnedQuickChip = lazy(() => import("./agents/PinnedQuickChip"));
 /** The pinned Agents a press away, on the Agents title row from the first pin on (its menu: agents/PinnedQuickChip.tsx,
  *  loaded off the first screen). */
-function PinnedAgentsButton({ onNavigate }: { onNavigate?: () => void }) {
+function PinnedAgentsButton({ onNavigate, sessions }: { onNavigate?: () => void; /** The complete list, where the block has it (PinnedQuickChip). */ sessions?: Session[] }) {
   const hasPinned = useStore((s) => (s.pins?.sessions.length ?? 0) > 0);
-  return hasPinned ? <Suspense fallback={null}><PinnedQuickChip onNavigate={onNavigate} className={PIN_BUTTON} countClassName={TITLE_COUNT} /></Suspense> : null;
+  return hasPinned ? <Suspense fallback={null}><PinnedQuickChip onNavigate={onNavigate} sessions={sessions} className={PIN_BUTTON} countClassName={TITLE_COUNT} /></Suspense> : null;
 }
 // Menus and edit controls load on intent; the ordinary sidebar keeps its first-screen budget (#12017).
 const ConversationRowMenu = lazy(() => import("./ConversationRowMenu"));
@@ -993,7 +993,7 @@ function HighlightsAgentsBlock({
   const sort = useAgentSort();
   const rowStyle = useAgentRowStyle();
   const foldItem = useGroupFoldItem({ groups: groupsRef, onAction: () => hover(null), block: foldable ? { folded, toggle: toggleBlock } : undefined });
-  const listItems = [...(foldItem ? [foldItem] : []), ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle } })];
+  const listItems = [...(foldItem ? [foldItem] : []), ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle }, grouping: { groupings, selection: "highlights", onChoose: chooseGrouping } })];
   const { mod, error, retry } = useHighlightsModule(!folded);
   const onViewAll = useCallback(() => chooseGrouping(fallbackGrouping), [chooseGrouping, fallbackGrouping]);
   const onUnsupported = useCallback(() => {
@@ -1018,9 +1018,6 @@ function HighlightsAgentsBlock({
             {listItems.length > 0 && <ListMenuButton open={Boolean(listMenu.anchor)} onClick={listMenu.open} />}
             {add && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
           </div>
-          <Collapse open={!folded} sidebarFold>
-            <GroupingBar groupings={groupings} selection="highlights" onChoose={chooseGrouping} />
-          </Collapse>
         </div>
       }>
         {listMenu.anchor && <Menu anchor={listMenu.anchor} onClose={listMenu.close} align="right" items={listItems} />}
@@ -1113,11 +1110,16 @@ type EmptyWorkspacesOption = { show: boolean; onToggle: () => void };
 
 /** The ⋯'s items, the paged list's as the complete list's (#6662), after the Filter and Collapse all / Expand all rows
  *  each list puts first (#6447, 2026-12-02). The order and the row style are the hub's where it keeps them (#18750, #18851); the compact Filter is always available. */
-function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces }: { archives: boolean; hover: (k: string | null) => void; onNavigate?: () => void; display: ListDisplay; emptyWorkspaces?: EmptyWorkspacesOption }): MenuItem[] {
+function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces, grouping }: { archives: boolean; hover: (k: string | null) => void; onNavigate?: () => void; display: ListDisplay; emptyWorkspaces?: EmptyWorkspacesOption; grouping?: GroupingChoice }): MenuItem[] {
   // the order (#18750): on the hub where it keeps one, so every device follows; this browser's own on an older hub
   const sortable = true;
   const hasDisplay = sortable || Boolean(emptyWorkspaces);
   return [
+    // the grouping, first among the ways the list is laid out (the owner, 2026-12-04: off the title row, into the ⋯)
+    ...(grouping && grouping.groupings.length > 1 ? [
+      { key: "grouping-heading", label: t("sidebar.grouping_header"), heading: true, divider: true, onSelect: () => {} },
+      ...grouping.groupings.map((g): MenuItem => ({ key: `grouping-${g.key}`, label: g.label, icon: GROUPING_ICONS[g.key], radio: true, checked: grouping.selection === g.key, onSelect: () => grouping.onChoose(g.key) })),
+    ] : []),
     { key: "sort-heading", label: t("sidebar.sort_title"), heading: true, divider: true, onSelect: () => {} },
     ...SORTS.map((o): MenuItem => ({ key: `sort-${o.k}`, label: o.label(), icon: o.icon, radio: true, checked: display.sort === o.k, keepOpen: true, onSelect: () => { chooseAgentSort(o.k); hover(null); } })),
     { key: "style-heading", label: t("sidebar.style_title"), heading: true, divider: true, onSelect: () => {} },
@@ -1126,6 +1128,10 @@ function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces 
     ...(archives ? [{ key: "archived", label: t("agentmenus.archived_agents"), icon: "archive" as const, divider: hasDisplay, onSelect: () => { navigate({ name: "agent-archives" }); onNavigate?.(); hover(null); } }] : []),
   ];
 }
+
+/** The ⋯'s grouping choices: what this hub offers, the one shown, and the choice. */
+type GroupingChoice = { groupings: readonly { key: AgentGrouping; label: string }[]; selection: AgentGrouping; onChoose: (g: AgentGrouping) => void };
+const GROUPING_ICONS: Record<AgentGrouping, IconName> = { highlights: "sparkles", todo: "todo", machine: "machine", repo: "branch", space: "folder", state: "activity" };
 
 /** The groupings this hub offers: Highlights first when enabled in Labs, and By to-do only where the hub has to-dos. */
 function useGroupings() {
@@ -1302,7 +1308,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   const listItems = [
     agentFilterItem(dimFilters, () => filterMenu.openAt(listButton.current)),
     ...(foldItem ? [foldItem] : []),
-    ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle } }),
+    ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle }, grouping: { groupings, selection: grouping, onChoose: chooseGrouping } }),
   ];
   const pagedHeldRows = useMemo(() => {
     if (listQuery.trim()) return [];
@@ -1405,7 +1411,6 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
       )}
       {folded && <StateTally counts={tallyCounts} />}
       {!folded && <PinnedAgentsButton onNavigate={onNavigate} />}
-      {!folded && <GroupingBar groupings={groupings} selection={grouping} onChoose={chooseGrouping} />}
       <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={{ filters: dimFilters, chatList }} />
       {add && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
     </div>
@@ -1758,6 +1763,15 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     });
     return byUpdate ? activity.machineTreeByUpdate(built) : priority ? priority.machineTree(built) : built;
   }, [shownGrouping, machines, unpinned, pins, filtered, visibleShellTrees, byUpdate, activity, priority]);
+  // By machine, the computers as tabs over the list (the owner, 2026-12-04): All, or one computer's workspaces alone
+  const [machineTab, setMachineTab] = useState(() => storedValue(MACHINE_TAB_KEY) ?? "");
+  const chooseMachineTab = useCallback((id: string) => {
+    try { storeValue(MACHINE_TAB_KEY, id); } catch { /* this visit keeps it */ }
+    setMachineTab(id);
+    hover(null);
+  }, [hover]);
+  const tabbed = shownGrouping === "machine" && !chatList && !loadingPreview && machineTree.length > 1;
+  const tabMachine = tabbed ? machineTree.find((m) => m.machine.id === machineTab) : undefined;
   // by todo a group mixes hosts (herdr, botmux…): when the list has more than one, rows outside herdr name theirs (#1836)
   const mixedHosts = useMemo(() => shownGrouping === "todo" && hostsOf(live).size > 1, [shownGrouping, live]);
   const unreadShown = filter === "unread" ? unreadOf(shown) : [];
@@ -1863,6 +1877,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       archives, hover, onNavigate,
       display: { value: displayValue, sort, rowStyle },
       emptyWorkspaces: shownGrouping === "repo" && !chatList ? { show: showEmptyWorkspaces, onToggle: toggleShowEmptyWorkspacesPref } : undefined,
+      grouping: { groupings: availableGroupings, selection: shownGrouping, onChoose: chooseGroupingOutOfChatList },
     }),
   ];
 
@@ -1881,14 +1896,14 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
           <span className={AGENTS_TITLE}>Agents</span>
         )}
         {folded && <SessionTally sessions={live} folded />}
-        {!folded && <PinnedAgentsButton onNavigate={onNavigate} />}
-        {!folded && <GroupingBar groupings={availableGroupings} selection={shownGrouping} onChoose={chooseGroupingOutOfChatList} />}
+        {!folded && <PinnedAgentsButton onNavigate={onNavigate} sessions={all} />}
         {/* Filter and fold all are rows of the ⋯ (2026-12-02), which carries the filters' count (#6589) */}
         <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={{ filters: dimFilters, chatList }} />
         {add && !snapshot && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
       </div>
       <Collapse open={!folded} sidebarFold>
         <FilterBar selection={filter} counts={filterTotals} onChoose={choose} />
+        {tabbed && <MachineTabs machines={machineTree} all={machines} selection={tabMachine ? machineTab : ""} onChoose={chooseMachineTab} />}
       </Collapse>
       </div>
     }>
@@ -1927,13 +1942,13 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
           {/* the rows on one rounded fill, no frame and no rules between them, as the phone's groups */}
           <InGroupFill.Provider value={rowStyle !== "cards"}>
           <div className={groupFill(rowStyle)}>
-          {pinnedAgents.map((s) => {
+          <PinnedRows sessions={pinnedAgents} movable={!snapshot} render={(s) => {
             const key = `s:${s.machine_id}/${s.session_id}`;
             if (chatList) {
               return <AgentChatListRow key={key} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={{ name: "session", mid: s.machine_id, sid: s.session_id }} go={go} pinned mutes={mutes} filters={dimFilters} ctx={evalCtx} onMenu={onRowMenu} />;
             }
             return <SessionRow key={key} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={{ name: "session", mid: s.machine_id, sid: s.session_id }} go={go} onMenu={onRowMenu} />;
-          })}
+          }} />
           </div>
           </InGroupFill.Provider>
         </Section>
@@ -1993,8 +2008,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
 
       {loose.length > 0 && <LooseSection sessions={loose} reg={reg} hover={hover} activeKey={activeKey} go={go} onRowMenu={onRowMenu} />}
 
-      </> : shownGrouping === "machine" ? machineTree.map((m) => (
-        <MachineSection key={m.key} m={m} shells={visibleShellTrees?.[m.machine.id]} {...tree} />
+      </> : shownGrouping === "machine" ? (tabMachine ? [tabMachine] : machineTree).map((m) => (
+        <MachineSection key={m.key} m={m} shells={visibleShellTrees?.[m.machine.id]} bare={Boolean(tabMachine)} {...tree} />
       )) : shownGrouping === "repo" ? (
         repoMachines.map((m) => (
           <RepoMachineSection key={m.key} m={m} flat={repoMachines.length <= 1} machines={machines} reg={reg} hover={hover} activeKey={activeKey} go={go} onRowMenu={onRowMenu} {...workspaceActions} />
@@ -2056,39 +2071,88 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   );
 }
 
-/** How Agents are grouped (#2812): a button on the Agents title row naming the grouping ("By to-do"), its menu the
- *  groupings as a radio set. It took a row of five segments under the title before; the choice changes seldom, the
- *  list under it daily. With one grouping offered there is nothing to choose and no button. */
-/** The Agents title row's grouping button. */
-const TITLE_PILL = "touch-hit relative z-10 flex h-5 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] px-1.5 text-[11px] font-medium text-ink-2 hover:bg-hover hover:text-ink";
-
-const GroupingBar = memo(function GroupingBar({ groupings, selection, onChoose }: { groupings: readonly { key: AgentGrouping; label: string; short: string }[]; selection: AgentGrouping; onChoose: (g: AgentGrouping) => void }) {
-  const menu = useMenu();
-  const current = groupings.find((g) => g.key === selection);
-  if (groupings.length < 2 || !current) return null;
-  const items: MenuItem[] = groupings.map((g) => ({ key: g.key, label: g.label, radio: true, checked: g.key === selection, onSelect: () => onChoose(g.key) }));
-  return (
-    <>
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={Boolean(menu.anchor)}
-        aria-label={`${t("sidebar.grouping_header")}: ${current.label}`}
-        title={t("sidebar.grouping_header")}
-        onClick={menu.open}
-        className={cx(TITLE_PILL, menu.anchor ? "bg-hover" : "bg-field")}
-      >
-        {current.label}
-        <Icon name="chevron" size={10} stroke={2.4} className="shrink-0" />
-      </button>
-      {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} align="right" width={180} header={t("sidebar.grouping_header")} items={items} />}
-    </>
-  );
-});
-
 /** The chips' line fades out at its end, so one cut by the sidebar's edge reads as more to scroll to; the room after the
  *  last chip keeps a line that fits clear of the fade. */
 const CHIPS_FADE = { maskImage: "linear-gradient(to right, #000 calc(100% - 16px), transparent)" };
+
+/** Where a dragged pinned row would land: the row it is over, and which half. */
+type PinDrop = { key: string; over: string; after: boolean };
+/** The line a dragged pinned row would land on, over the gap above or under the row (inline: no class for the first
+ *  screen's CSS). */
+const PIN_LINE = { position: "absolute", left: 8, right: 8, height: 2, borderRadius: 1, background: "var(--color-accent)", zIndex: 2, pointerEvents: "none" } as const;
+
+/** The Pinned group's rows, in pin order, dragged into a new one (the owner, 2026-12-04): a line shows where the row
+ *  lands, and the order goes to the hub (lib/agent-actions.ts movePin), which every device lists the pins by. A drag
+ *  needs a pointer that drags (a touch scrolls the list); the row menu's Pin and Unpin stay as they are. */
+function PinnedRows({ sessions, movable, render }: { sessions: Session[]; movable: boolean; render: (s: Session) => React.ReactNode }) {
+  const [drop, setDrop] = useState<PinDrop | null>(null);
+  if (!movable || sessions.length < 2) return <>{sessions.map(render)}</>;
+  return <>{sessions.map((s) => {
+    const key = agentKey(s);
+    const line = drop && drop.over === key && drop.key !== key ? drop.after : undefined;
+    return (
+      <div
+        key={key}
+        data-pin-row={key}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", key);
+          setDrop({ key, over: key, after: false });
+        }}
+        onDragOver={(e) => {
+          if (!drop) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          const box = e.currentTarget.getBoundingClientRect();
+          const after = e.clientY > box.top + box.height / 2;
+          if (drop.over !== key || drop.after !== after) setDrop({ ...drop, over: key, after });
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (drop && drop.key !== key) void import("../lib/agent-actions").then((m) => m.movePin(drop.key, key, drop.after));
+          setDrop(null);
+        }}
+        onDragEnd={() => setDrop(null)}
+        style={{ position: "relative", opacity: drop?.key === key ? 0.5 : undefined }}
+      >
+        {line !== undefined && <span aria-hidden data-pin-line style={{ ...PIN_LINE, [line ? "bottom" : "top"]: -1.5 }} />}
+        {render(s)}
+      </div>
+    );
+  })}</>;
+}
+
+/** A segment of the sidebar's segmented rows (the quick filters, the machine tabs). */
+const SEGMENT = "touch-hit relative z-[1] flex h-6 items-center gap-1 whitespace-nowrap rounded-full px-[7px] text-[11.5px] transition-colors duration-150";
+const MACHINE_TAB_KEY = "persona.agentMachineTab";
+
+/** By machine, the computers as tabs (the owner, 2026-12-04: a tap filters, where a heading only folded): All, then each
+ *  computer in the list's order, a needs-you mark on one that waits for you. The quick filters' track and thumb. */
+const MachineTabs = memo(function MachineTabs({ machines, all, selection, onChoose }: { machines: readonly HerdrMachine[]; all: Machine[]; selection: string; onChoose: (id: string) => void }) {
+  const tab = (id: string, label: React.ReactNode, name: string, dim?: boolean) => {
+    const on = id === selection;
+    return (
+      <button key={id || "all"} type="button" role="tab" aria-selected={on} data-selected={on} title={name} onClick={() => onChoose(id)}
+        className={cx(SEGMENT, on ? "font-medium text-ink" : dim ? "text-ink-3 hover:text-ink" : "text-ink-2 hover:text-ink")}>
+        {label}
+      </button>
+    );
+  };
+  const everything = t("sidebar.machine_tabs_all");
+  return (
+    <div data-machine-tabs className="scrollbar-none mt-1 flex gap-0.5 overflow-x-auto px-1" style={CHIPS_FADE}>
+      <SegmentedTrack role="tablist" label={t("lib-agent-groups.by_machine")} className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5" thumbClassName="rounded-full">
+        {tab("", everything, everything)}
+        {machines.map((m) => {
+          const name = machineWithHub(m.machine.id, all);
+          return tab(m.machine.id, <>{m.needs > 0 && <StatusMark state="needs_you" size="sm" />}{name}</>, name, !m.machine.online);
+        })}
+      </SegmentedTrack>
+      <span aria-hidden className="w-4 shrink-0" />
+    </div>
+  );
+});
 
 /** Quick filters describe the visible inventory; an empty Lark filter is never offered. One segmented control (the
  *  design system's track and sliding thumb; the owner, 2026-12-02: chips read as loose and the chosen one did not stand
@@ -2119,10 +2183,7 @@ const FilterBar = memo(function FilterBar({ selection, counts, onChoose }: { sel
             aria-label={n === undefined ? f.label : `${f.label} ${n}`}
             title={f.label}
             onClick={() => onChoose(k)}
-            className={cx(
-              "touch-hit relative z-[1] flex h-6 items-center gap-1 whitespace-nowrap rounded-full px-[7px] text-[11.5px] transition-colors duration-150",
-              on ? "font-medium text-ink" : "text-ink-2 hover:text-ink",
-            )}
+            className={cx(SEGMENT, on ? "font-medium text-ink" : "text-ink-2 hover:text-ink")}
           >
             {f.state && <StatusMark state={f.state} size="sm" waiting={k === "bg_waiting"} />}
             {/* a state's chip is its mark and count until chosen, so every chip fits the line; its name is the tooltip */}

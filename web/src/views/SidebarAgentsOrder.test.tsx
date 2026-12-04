@@ -16,6 +16,7 @@ import { resetAgentListFilters, filterAgentList, getAgentListFilters } from "../
 import { connect, refresh, reset, upsertSession } from "../lib/store";
 import type { Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
+import { checkedGrouping } from "./sidebar-grouping.testkit";
 import { preloadAgentFilterMenu } from "./agents/AgentChatListControls";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -152,8 +153,9 @@ describe("Filter availability", () => {
     expect(host.querySelector('[data-chip="query"]')?.textContent).toContain("旧会话");
     expect(getAgentListFilters().query).toBe("旧会话");
     expect(agentsText()).toContain("旧会话");
-    // the grouping is unaffected (this "全部" once matched the fold-all button's hidden tooltip, 全部折叠, not a quick filter)
-    expect(agentsText()).toContain(t("lib-agent-groups.by_todo"));
+    // the grouping is unaffected (this "全部" once matched the fold-all button's hidden tooltip, 全部折叠, not a quick filter);
+    // it is the ⋯'s checked grouping since #22669, no chip on the title row
+    expect(await checkedGrouping(host)).toBe(t("lib-agent-groups.by_todo"));
     display({ show_filter: true });
     await flush();
     expect(getAgentListFilters().query).toBe("旧会话");

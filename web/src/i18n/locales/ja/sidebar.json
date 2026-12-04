@@ -32,6 +32,7 @@
   "filter_empty": "「{filter}」のエージェントはありません",
   "show_all": "すべて表示",
   "pinned_section": "ピン留め",
+  "machine_tabs_all": "すべてのコンピューター",
   "directions": "常駐",
   "task_agents": "{name}のエージェント",
   "launching": "起動中",

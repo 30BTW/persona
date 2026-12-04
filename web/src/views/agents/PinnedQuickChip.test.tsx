@@ -70,6 +70,18 @@ describe("PinnedQuickChip", () => {
     history.replaceState(null, "", "/");
   });
 
+  // #22669: the store's rows are the paged list's, newest first; a pinned Agent quiet for a while is not among them, so
+  // the block hands over the complete list, read first, and every pin is in the menu
+  it("lists a pin the paged rows lack from the complete list it is given", () => {
+    state.pins = { spaces: [], sessions: ["studio/old", "studio/b", "studio/a"] };
+    const complete = [agent("old", "Quiet since yesterday", { status: "offline", state: "idle" }), agent("a", "Fix the login page")];
+    act(() => root.render(<PinnedQuickChip sessions={complete} />));
+    expect(chip()!.getAttribute("aria-label")).toBe(`${t("sidebar.pinned_section")} 3`);
+    act(() => chip()!.click());
+    const rows = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')];
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("Quiet since yesterday"), expect.stringContaining("Write the release notes"), expect.stringContaining("Fix the login page")]);
+  });
+
   it("has no attention dot when none needs you", () => {
     state.sessions = state.sessions.map((s) => ({ ...s, status: "idle", state: "idle" }));
     act(() => root.render(<PinnedQuickChip />));

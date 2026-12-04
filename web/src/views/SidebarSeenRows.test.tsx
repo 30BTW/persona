@@ -20,6 +20,7 @@ import { stateName } from "../lib/state-labels";
 import { connect, markSeenLocally, refresh, reset, upsertSession, viewSession } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
+import { listMenuButton, openGroupingMenu } from "./sidebar-grouping.testkit";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -602,13 +603,9 @@ describe("Web Agents seen rows (paged list / BoundedAgentsBlock)", () => {
     expect(sectionByTitle("Work Mac")?.textContent).toContain("Agent p1");
 
     // 2. Switch grouping to By project (multi-computer catalog byComputer spaces): Work Mac -> Alpha -> Agent p1 renders!
-    const groupingTrigger = [...agentsRoot().querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')]
-      .find((b) => b.getAttribute("title") === t("sidebar.grouping_header"));
-    expect(groupingTrigger).toBeDefined();
-    await act(async () => { groupingTrigger!.click(); });
-    await flush();
-    const spaceItem = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-      .find((el) => el.textContent?.trim() === t("lib-agent-groups.by_project"));
+    // the grouping is a section of the title row's ⋯ since #22669
+    expect(listMenuButton(agentsRoot())).not.toBeNull();
+    const spaceItem = (await openGroupingMenu(agentsRoot())).find((el) => el.textContent?.trim() === t("lib-agent-groups.by_project"));
     expect(spaceItem).toBeDefined();
     await act(async () => { spaceItem!.click(); });
     await flush();

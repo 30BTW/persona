@@ -10,7 +10,7 @@ import { stopMessageFeedback } from "./message-send";
 import { apiOp } from "./ops";
 import { unseen } from "./seen-outbox";
 import { askPersona } from "./outbox";
-import { isPinned, isSpacePinned, spaceKey, togglePin, toggleSpacePin, toggled, type AgentPins } from "./pins";
+import { isPinned, isSpacePinned, movedPin, spaceKey, togglePin, toggleSpacePin, toggled, type AgentPins } from "./pins";
 import { isMuted, toggleMute } from "./session-actions";
 import { SESSIONS_LOOKUP_FEATURE } from "./runtime-list";
 import { canInterruptAgentRow, getState, saveMutes, savePins } from "./store";
@@ -65,6 +65,19 @@ async function putPins(next: AgentPins, done: string) {
 export function flipPin(s: Session) {
   const pins = getState().pins;
   return putPins(togglePin(s, pins), isPinned(s, pins) ? t("lib-agent-actions.unpinned") : t("lib-agent-actions.pinned"));
+}
+
+/** A pinned Agent dragged next to another in the Pinned group (keys as lib/pins.ts agentKey). The new order shows at
+ *  once and goes to the hub, which tells the other browsers; a refusal puts it back and says so. */
+export async function movePin(key: string, target: string, after: boolean) {
+  const pins = getState().pins;
+  const next = movedPin(pins, key, target, after);
+  if (next === pins) return;
+  try {
+    await savePins(next);
+  } catch (e) {
+    toast(t("lib-agent-actions.save_failed", { error: errorText(e) }), "error");
+  }
 }
 
 export function flipSpacePin(machineId: string, spaceName: string) {

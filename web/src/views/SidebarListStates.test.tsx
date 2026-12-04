@@ -16,6 +16,7 @@ import { connect, getState, reconnectNow, reset } from "../lib/store";
 import type { Todo } from "../lib/todos";
 import type { Machine, Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
+import { checkedGrouping, openGroupingMenu } from "./sidebar-grouping.testkit";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -76,9 +77,8 @@ let root: Root;
 const flush = async () => {
   for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); });
 };
-// the grouping is one menu button on the Agents title row naming the current one; its menu lists them as radios
-const grouping = () => host.querySelector<HTMLButtonElement>(`button[aria-haspopup="menu"][aria-label^="${t("sidebar.grouping_header")}: "]`)!;
-const checked = () => grouping().textContent;
+// the grouping is a section of the Agents title row's ⋯ since #22669: its radios, the current one checked
+const checked = () => checkedGrouping(host);
 const agentsBlock = () => host.querySelector<HTMLElement>("[data-sidebar-agents]")!;
 const alerts = () => [...agentsBlock().querySelectorAll('[role="alert"]')].map((el) => el.textContent);
 const retryButton = () => [...agentsBlock().querySelectorAll("button")].find((b) => b.textContent === t("sidebar.retry"));
@@ -163,7 +163,7 @@ describe("By to-do whose to-dos cannot be read (audit item 27)", () => {
     await render();
     expect(getState().todosError).not.toBeNull();
     // not every Agent under one name: by status, the stored choice kept
-    expect(checked()).toBe("按状态");
+    expect(await checked()).toBe("按状态");
     expect(localStorage.getItem("persona.agentGrouping")).toBeNull();
     const [said] = alerts();
     expect(said).toContain(t("sidebar.todos_read_failed", { error: "" }).replace(/[:：]\s*$/, ""));
@@ -174,7 +174,7 @@ describe("By to-do whose to-dos cannot be read (audit item 27)", () => {
     await act(async () => retryButton()!.click());
     await flush();
     expect(alerts()).toEqual([]);
-    expect(checked()).toBe("按待办");
+    expect(await checked()).toBe("按待办");
     expect(agentsBlock().textContent).toContain("天气 App 发 1.3 版");
   });
 
@@ -183,7 +183,7 @@ describe("By to-do whose to-dos cannot be read (audit item 27)", () => {
     online(["sessions_list", "sessions_agents_only", "sessions_todo"]);
     await render();
     expect(host.querySelector("[data-paged-sessions]")).toBeNull();
-    expect(checked()).toBe("按状态");
+    expect(await checked()).toBe("按状态");
     expect(alerts().some((a) => a?.includes(t("sidebar.todos_read_failed", { error: "" }).replace(/[:：]\s*$/, "")))).toBe(true);
   });
 });
@@ -263,15 +263,14 @@ describe("By to-do's to-dos read again from the grouping bar (audit item 27)", (
     vi.stubGlobal("fetch", hub({ todos: () => todos() }));
     online();
     await render();
-    expect(checked()).toBe("按状态");
+    expect(await checked()).toBe("按状态");
     todos = () => json({ todos: [todo] });
-    await act(async () => grouping().click());
-    const byTodo = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((b) => b.textContent === "按待办")!;
+    const byTodo = (await openGroupingMenu(host)).find((b) => b.textContent === "按待办")!;
     expect(byTodo.getAttribute("aria-checked")).toBe("false");
     await act(async () => byTodo.click());
     await flush();
     expect(alerts()).toEqual([]);
-    expect(checked()).toBe("按待办");
+    expect(await checked()).toBe("按待办");
     expect(agentsBlock().textContent).toContain("天气 App 发 1.3 版");
   });
 });
@@ -289,7 +288,7 @@ describe("By to-do's groups say what their rows say (audit item 48)", () => {
     sock.push({ type: "machines", machines: [mac] });
     sock.push({ type: "sessions", machine_id: "mac", sessions: every });
     await render();
-    expect(checked()).toBe("按待办");
+    expect(await checked()).toBe("按待办");
     const end = (key: string) => host.querySelector(`[data-tree-branch="${key}"] [data-tree-branch-row]`)?.textContent;
     expect(end("recent")).toMatch(/1 个 Agent未运行$/);
     expect(end("todo:none")).toMatch(/1 个 Agent完成未看$/);

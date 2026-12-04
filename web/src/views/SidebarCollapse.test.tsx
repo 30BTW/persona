@@ -20,6 +20,7 @@ import { checkBinding } from "../lib/shortcut-catalog";
 import { useShortcuts } from "../lib/use-shortcuts";
 import { initI18n, t } from "../i18n";
 import { NavGrid, Sidebar, SidebarRail, useNavPages } from "./Sidebar";
+import { checkedGrouping, groupingRadios, listMenuButton, sortRadios } from "./sidebar-grouping.testkit";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -358,29 +359,32 @@ describe("folding a block of the sidebar", () => {
   it("offers the groupings in one menu above the quick filter, 按待办 first and the default (#2812)", async () => {
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
-    const grouping = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"][aria-label^="Agent 分组"]')!;
+    // the groupings are a section of the title row's ⋯ since #22669 (a button naming the current one before), under
+    // their heading, the current one checked
     expect(host.querySelector('[role="radiogroup"][aria-label="Agent 分组"]')).toBeNull();
-    expect(grouping().getAttribute("aria-label")).toBe("Agent 分组: 按待办");
-    expect(grouping().textContent).toBe("按待办");
-    expect(grouping().className).toContain("whitespace-nowrap");
-    expect(grouping().closest("[data-sidebar-agents-controls]")).not.toBeNull();
-    act(() => grouping().click());
-    expect(grouping().getAttribute("aria-expanded")).toBe("true");
-    const choices = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitemradio"]')];
+    expect(host.querySelector('button[aria-haspopup="menu"][aria-label^="Agent 分组"]')).toBeNull();
+    expect(await checkedGrouping(host)).toBe("按待办");
+    const menu = listMenuButton(host)!;
+    expect(menu.closest("[data-sidebar-agents-controls]")).not.toBeNull();
+    act(() => menu.click());
+    expect(menu.getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.querySelector('[role="menu"]')!.textContent).toContain("Agent 分组");
+    const choices = groupingRadios();
     expect(choices.map((b) => b.textContent)).toEqual(["按待办", "按机器", "按仓库", "按项目", "按状态"]);
     expect(choices.map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false", "false"]);
     act(() => choices[1].click());
     await flush();
     expect(localStorage.getItem("persona.agentGrouping")).toBe("machine");
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
-    expect(grouping().getAttribute("aria-label")).toBe("Agent 分组: 按机器");
+    expect(await checkedGrouping(host)).toBe("按机器");
   });
 
   it("keeps a grouping chosen before", async () => {
     localStorage.setItem("persona.agentGrouping", "state");
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
-    expect(host.querySelector('button[aria-haspopup="menu"][aria-label^="Agent 分组"]')!.getAttribute("aria-label")).toBe("Agent 分组: 按状态");
+    // the ⋯'s checked grouping since #22669 (the title row's button named it before)
+    expect(await checkedGrouping(host)).toBe("按状态");
   });
 
   it("starts as it was left, the page list having no fold of its own (an old 页面 fold is not read)", async () => {
@@ -418,9 +422,9 @@ describe("ordering the Agents list (#11801)", () => {
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
     act(() => host.querySelector<HTMLButtonElement>('[data-sidebar-agents-controls] button[aria-label="Agent 列表选项"]')!.click());
-    // the Filter and fold all lead the ⋯ (2026-12-02), then its sorts
+    // the Filter and fold all lead the ⋯ (2026-12-02), then the grouping (#22669) and its sorts
     expect([...document.body.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].slice(0, 2).map((r) => r.textContent)).toEqual(["筛选", "全部折叠"]);
-    const sorts = [...document.body.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitemradio"]')].slice(0, 3);
+    const sorts = sortRadios();
     expect(sorts.map((r) => r.textContent)).toEqual(["优先级", "最近更新", "固定顺序"]);
     expect(sorts.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
   });

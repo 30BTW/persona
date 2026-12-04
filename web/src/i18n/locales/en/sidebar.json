@@ -33,6 +33,7 @@
   "filter_empty": "No agents in \"{filter}\"",
   "show_all": "Show all",
   "pinned_section": "Pinned",
+  "machine_tabs_all": "All computers",
   "directions": "Pinned",
   "task_agents": "Agents of {name}",
   "launching": "Starting",
