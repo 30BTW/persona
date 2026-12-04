@@ -1851,7 +1851,7 @@ Long-scroll uses `XCTOSSignpostMetric`; simulator reports duration, not dropped 
 - Verify swipe actions, long-press menu, Working cancellation, failed close retaining tab/confirmation, current close switches neighbor, other close doesn't switch, last close returns.
   Run existing create/switch regressions too; inspect light/dark. `sibling-*` attachments in `.xcresult`,
   export `xcrun xcresulttool export attachments --path <result> --output-path <directory>`; don't swallow failures writing directly from test process to host `/tmp`.
-- `GET /mock/session_close` returns attempts/closed targets; `?fail=1` returns 503 unchanged. `/mock/reset` resets.
+- `GET /mock/session_close` returns attempts/closed targets; `?fail=1` returns 503 unchanged; `?occupied=agent|command|shell` refuses a close with what the stopped Agent's terminal holds now and a `close_token`, and closes it once that token comes back as `terminal_token` (#22965). `/mock/reset` resets.
   `python3 -I scripts/mock/test_session_close_mock.py` checks retained history, other Agents unchanged, failure/reset.
 - Never close real-hub sessions for tests; command exit 0 doesn't replace checking actual run/skip counts.
 

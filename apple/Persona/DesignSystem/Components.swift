@@ -618,6 +618,9 @@ struct CloseAgentSheet: View {
         return n.isEmpty ? session.folderName : n
     }
 
+    /// The computer refused because this stopped Agent's terminal holds something else now; its words say what (#22965).
+    private var offer: AppModel.TerminalCloseOffer? { model.terminalCloseOffers[session.key] }
+
     private var place: String {
         var parts: [String] = []
         if let m = model.machine(session.machineRef)?.title { parts.append(m) }
@@ -658,49 +661,66 @@ struct CloseAgentSheet: View {
             .padding(.top, Theme.Space.m)
             .padding(.horizontal, Theme.Space.xl)
 
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                if session.canTerminal {
-                    fact(Theme.Icon.end, String(localized: "Stops the current task, quits \(session.agentLabel), and closes its terminal tab (only this pane when split)"))
-                    fact(Theme.Icon.retry, String(localized: "The chat history is kept; continue later with \(session.resumeCommand)"))
-                } else {
-                    // A session without a terminal (a runtime's, #6294) ends where it runs; whether its history stays is
-                    // its runtime's, so the sheet does not promise it.
-                    fact(Theme.Icon.end, String(localized: "Stops the current task and ends this session"))
+            // Refused because the terminal holds something else (#22965): what closing this Agent does no longer applies;
+            // the refusal and what closing that terminal anyway ends say it all.
+            if offer == nil {
+                VStack(alignment: .leading, spacing: Theme.Space.m) {
+                    if session.canTerminal {
+                        fact(Theme.Icon.end, String(localized: "Stops the current task, quits \(session.agentLabel), and closes its terminal tab (only this pane when split)"))
+                        fact(Theme.Icon.retry, String(localized: "The chat history is kept; continue later with \(session.resumeCommand)"))
+                    } else {
+                        // A session without a terminal (a runtime's, #6294) ends where it runs; whether its history stays is
+                        // its runtime's, so the sheet does not promise it.
+                        fact(Theme.Icon.end, String(localized: "Stops the current task and ends this session"))
+                    }
                 }
+                .padding(Theme.Space.l)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
+                .padding(.horizontal, Theme.Space.xl)
+                .padding(.top, Theme.Space.xl)
             }
-            .padding(Theme.Space.l)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
-            .padding(.horizontal, Theme.Space.xl)
-            .padding(.top, Theme.Space.xl)
 
-            if let worktree {
+            if let worktree, offer == nil {
                 WorktreeCleanupSection(status: worktree, cleanup: $cleanup, home: model.machine(session.machineRef)?.home)
                     .padding(.horizontal, Theme.Space.xl)
                     .padding(.top, Theme.Space.m)
                     .disabled(closing)
             }
 
-            if let failure {
+            if let failure = failure ?? offer?.message {
                 Text(failure)
                     .font(Theme.Font.secondary)
                     .foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.Space.xl)
-                    .padding(.top, Theme.Space.m)
+                    .padding(.top, offer == nil ? Theme.Space.m : Theme.Space.xl)
                     .accessibilityIdentifier("agent.close.error")
+            }
+            if let offer {
+                Text(offer.consequence)
+                    .font(Theme.Font.secondary)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Theme.Space.xl)
+                    .padding(.top, Theme.Space.xs)
+                    .accessibilityIdentifier("agent.close.anywayNote")
             }
             VStack(spacing: Theme.Space.m) {
                 Button {
+                    let token = offer?.token
                     closing = true
                     failure = nil
                     Haptics.tap()
                     Task {
-                        if await model.close(session.key) {
+                        if await model.close(session.key, terminalToken: token) {
                             onClosed(session.key)
                             dismiss()
-                            // Once it is gone: the node refuses a worktree an agent still works in.
-                            if let worktree {
+                            // Once it is gone: the node refuses a worktree an agent still works in. Not after closing a
+                            // terminal that held something else: that was not this Agent's work.
+                            if let worktree, token == nil {
                                 await model.cleanUpWorktree(session.machineRef, worktree, cleanup, kind: AgentWorktree.engine(of: session))
                             }
                         } else {
@@ -710,7 +730,13 @@ struct CloseAgentSheet: View {
                     }
                 } label: {
                     Group {
-                        if closing { ProgressView().tint(Theme.onSolid) } else { Text("Stop and Close").lineLimit(1) }
+                        if closing {
+                            ProgressView().tint(Theme.onSolid)
+                        } else if offer != nil {
+                            Text("Close This Terminal Anyway").lineLimit(1)
+                        } else {
+                            Text("Stop and Close").lineLimit(1)
+                        }
                     }
                     .font(Theme.Font.heading)
                     .scaledFrame(maxWidth: .infinity, minHeight: Theme.Size.wellS)
@@ -718,7 +744,7 @@ struct CloseAgentSheet: View {
                 .themedButton(prominent: true)
                 .tint(Theme.danger)
                 .keyboardShortcut(.defaultAction)
-                .disabled(closing || !AgentWorktree.ready(worktree, cleanup))
+                .disabled(closing || offer == nil && !AgentWorktree.ready(worktree, cleanup))
                 .accessibilityIdentifier("agent.close.confirm")
                 Button { dismiss() } label: {
                     Text("Cancel").lineLimit(1).font(Theme.Font.heading).scaledFrame(maxWidth: .infinity, minHeight: Theme.Size.wellS)
@@ -739,6 +765,7 @@ struct CloseAgentSheet: View {
         .interactiveDismissDisabled(closing)
         .task { worktree = await model.ourWorktree(session) }
         .animation(Theme.Motion.layout, value: worktree)
+        .onDisappear { model.dropTerminalCloseOffer(session.key) }
     }
 
     private func fact(_ symbol: String, _ text: String) -> some View {

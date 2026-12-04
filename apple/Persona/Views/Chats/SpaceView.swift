@@ -74,7 +74,11 @@ struct SiblingTabs: View {
         } else {
             stopping = latest.key
             Task {
-                if await model.close(latest.key) { closed(latest.key, closeOrder) }
+                if await model.close(latest.key) {
+                    closed(latest.key, closeOrder)
+                } else if model.terminalCloseOffers[latest.key] != nil {
+                    closing = latest // its terminal holds something else now: the sheet says what and offers to close it anyway
+                }
                 stopping = nil
             }
         }
@@ -233,6 +237,8 @@ private struct SiblingList: View {
             Task {
                 if await model.close(latest.key) {
                     closed(latest.key, closeOrder)
+                } else if model.terminalCloseOffers[latest.key] != nil {
+                    closing = latest // its terminal holds something else now: the sheet says what and offers to close it anyway
                 } else {
                     failure = model.toast?.message ?? String(localized: "Couldn't stop it. The tab is still open; try again.")
                 }

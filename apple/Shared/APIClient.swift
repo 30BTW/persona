@@ -1625,7 +1625,15 @@ nonisolated struct APIClient: Sendable {
         if ansi { q["format"] = "ansi" }
         return try await get(sp(k) + "/screen", query: q)
     }
-    func close(_ k: SessionKey) async throws { try await post(sp(k) + "/close") }
+    /// `terminalToken`: the user confirmed closing what a refusal said the stopped Agent's terminal holds now (its
+    /// `close_token`, #22965); the computer closes it only while it still holds the same.
+    func close(_ k: SessionKey, terminalToken: String? = nil) async throws {
+        if let terminalToken {
+            try await post(sp(k) + "/close", body: ["terminal_token": terminalToken])
+        } else {
+            try await post(sp(k) + "/close")
+        }
+    }
     /// Closes a headless Persona conversation so its next start uses the configured model (#4489, docs/protocol/protocol.md
     /// 「Going back to the configured model」). Claims nothing: the session's `model_restore` says it is pending.
     func restoreModel(_ k: SessionKey) async throws { try await post(sp(k) + "/restore-model") }

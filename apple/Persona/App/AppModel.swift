@@ -5803,8 +5803,39 @@ final class AppModel {
         return try await routed.conversationBranch(key, branchID: branchID)
     }
 
+    /// A Stop and Close the computer refused because the stopped Agent's terminal holds something else now (#22965): the
+    /// hub's words for what it holds, and the token that closes exactly that once the user confirms (the close sheet's
+    /// Close This Terminal Anyway). Cleared by the next close of that Agent, and when its sheet goes.
+    struct TerminalCloseOffer: Equatable {
+        let message: String
+        let token: String
+        /// What the terminal holds, as the computer says it (`agent`, `command`, `shell`), and the program it runs.
+        let occupant: String
+        let program: String
+
+        /// What Close This Terminal Anyway ends, and whether that conversation's history stays.
+        var consequence: String {
+            switch occupant {
+            case "agent":
+                String(localized: "Closing it anyway quits that conversation and closes its terminal. Its chat history stays on the computer.")
+            case "command" where !program.isEmpty:
+                String(localized: "Closing it anyway stops \(program) and closes its terminal. Anything it hasn't saved is lost.")
+            case "shell":
+                String(localized: "Closing it anyway closes that idle command line. Nothing runs in it.")
+            default:
+                String(localized: "Closing it anyway ends what runs in that terminal now.")
+            }
+        }
+    }
+    private(set) var terminalCloseOffers: [SessionKey: TerminalCloseOffer] = [:]
+
+    func dropTerminalCloseOffer(_ key: SessionKey) {
+        if terminalCloseOffers[key] != nil { terminalCloseOffers[key] = nil }
+    }
+
     @discardableResult
-    func close(_ key: SessionKey) async -> Bool {
+    func close(_ key: SessionKey, terminalToken: String? = nil) async -> Bool {
+        dropTerminalCloseOffer(key)
         guard let session = latest(key), session.canClose else {
             toast = Toast(String(localized: "This agent can't be stopped and closed from the phone"), style: .error)
             return false
@@ -5814,7 +5845,7 @@ final class AppModel {
             return false
         }
         do {
-            try await api.close(key)
+            try await api.close(key, terminalToken: terminalToken)
             updateLiveStatus(key, nil, working: false, subscribed: isSubscribed(key))
             func ended(_ list: [Session]) -> [Session] {
                 list.map { item in
@@ -5834,6 +5865,12 @@ final class AppModel {
             Haptics.success()
             return true
         } catch {
+            if let refusal = error as? APIError, refusal.code == "agent_busy",
+               let token = refusal.fields["close_token"], !token.isEmpty {
+                terminalCloseOffers[key] = TerminalCloseOffer(message: error.localizedDescription, token: token,
+                                                              occupant: refusal.fields["occupant"] ?? "",
+                                                              program: refusal.fields["program"] ?? "")
+            }
             toast = Toast(error.isCancellation
                 ? String(localized: "Couldn't confirm the agent stopped. The tab was kept; check and try again.")
                 : String(localized: "Couldn't stop and close: \(error.localizedDescription)"), style: .error)

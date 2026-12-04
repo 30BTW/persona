@@ -136,3 +136,15 @@ Codex can draw an empty input box before its folder-trust dialog arrives. A take
 ## A daemonized tmux server cuts a process off from whoever started it (#10058)
 
 `tmux new-session` forks a server that daemonizes: its panes descend from init, not from the process that ran tmux. The node tells the assistant's MCP server and hooks from an Agent's by their ancestry (`mcpAssistantOf`), so interactive Claude Code in such a pane got an Agent's four tools in the main conversation. Run the server in the foreground as a child (`tmux -D`, tmux 3.2 or later), create the session detached with `-N` (without it, a `new-session` that comes before the server listens starts a daemon of its own, and `tmux -D` then finds a server there, acts as a client and exits with "open terminal failed: not a terminal": 1 start in 4 in tests), and set `destroy-unattached` only once a client is attached (a detached session goes at once otherwise). tmux also sets the pane's `PWD` to the `-c` folder as written, and Claude Code takes its working directory from `PWD`: a symlinked home's other spelling became a second working directory. Give the pane the `PWD` the print-mode process gets; `exec.Cmd` with no `Env` adds `PWD=Dir` the same way.
+
+## A stopped Agent's terminal can hold someone else's conversation (#22965)
+
+The pane the node recorded for a stopped Agent is not proof of what runs there now. In one case Persona's restart for
+Allow All resumed the same session id on a signed-out launcher; that Claude exited, and a new conversation was started
+by hand in the same pane under another profile. The node correctly refused Stop and Close, but its refusal named
+nothing, so the user could neither tell what was there nor close it from the phone. A refusal on a terminal should say
+what it holds (another conversation, a program, an idle shell) and, where the node can fingerprint exactly that, offer a
+confirmed close that rechecks the fingerprint (`node/close_occupant.go`). Treat a pane's conversation as "the same" only
+by its own process's `sessions/<pid>.json`, never by the engine's report alone: herdr keeps the last reported session.
+Every pane close stays in a function listed in `terminal_guard_test.go`'s `paneClosers`; a helper that decides
+(refuse, quit first, already gone) and leaves the close to the listed caller needs no new entry.

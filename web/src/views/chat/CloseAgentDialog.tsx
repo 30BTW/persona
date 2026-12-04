@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { appArchiveDeps, archiveAgent, closeBusyReason, closeOffer, type CloseBusyReason, type CloseOffer, type CloseResult } from "../../lib/agent-archives";
-import { api, errorText, sessionPath } from "../../lib/api";
+import { api, ApiError, errorText, sessionPath } from "../../lib/api";
 import { stripBase } from "../../lib/base";
 import { sessionMenuActions, sessionTitle, tabLabel } from "../../lib/format";
 import { navigate, parse, showsSession } from "../../lib/router";
@@ -39,8 +39,9 @@ export interface CloseAgentDialogProps {
   worktree?: WorktreeStatus | null;
   /** Controlled archive-and-close action; replaces `archiveAgent(..., appArchiveDeps)`. */
   onArchiveClose?: (session: Session) => Promise<CloseAgentArchiveResult>;
-  /** Controlled plain-close action; replaces `POST .../close`. */
-  onCloseSession?: (session: Session) => Promise<void>;
+  /** Controlled plain-close action; replaces `POST .../close`. `terminalToken`: the user confirmed closing what the
+   *  computer said the stopped Agent's terminal holds now (#22965). */
+  onCloseSession?: (session: Session, terminalToken?: string) => Promise<void>;
   /** Controlled worktree cleanup action; replaces `runCleanup`. */
   onCleanupWorktree?: (worktree: WorktreeStatus, cleanup: Cleanup) => void | Promise<void>;
   /** Controlled notification callback; replaces the default `toast`. */
@@ -118,6 +119,9 @@ function CloseAgentDialogView({
   const [pending, setPending] = useState(false);
   // the hub said it is busy though this page doesn't know why yet (a 409 to the archive): it closes as a busy one does
   const [refused, setRefused] = useState(false);
+  // the computer refused: the stopped Agent's terminal holds something else now (#22965); its words, and the token that
+  // closes exactly that once the user presses "Close this terminal anyway"
+  const [terminal, setTerminal] = useState<TerminalOffer | null>(null);
   const [cleanup, setCleanup] = useState<Cleanup>(KEEP);
   // Track whether this uncontrolled dialog ever observed the session in the live store while open (outside our own
   // archive attempt, whose 409/error `restore()` may briefly insert an off-page snapshot), so a session that genuinely
@@ -134,6 +138,7 @@ function CloseAgentDialogView({
     }
     setCleanup(KEEP); // each time: keeping is the default
     setRefused(false);
+    setTerminal(null);
     archiveRestored.current = false;
     hadLive.current = Boolean(live);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -163,7 +168,8 @@ function CloseAgentDialogView({
     submitting.current = true;
     setPending(true);
     try {
-      let shouldCleanup = true;
+      // not after closing a terminal that held something else (#22965): that was not this Agent's work
+      let shouldCleanup = !terminal;
       if (now.offer === "archive") {
         const r = onArchiveClose ? await onArchiveClose(current) : await archiveAgent(current, true, appArchiveDeps);
         if (!r.ok) {
@@ -174,8 +180,9 @@ function CloseAgentDialogView({
         shouldCleanup = archiveClosed(r.close, Boolean(onArchiveClose));
         onClose();
       } else {
-        if (onCloseSession) await onCloseSession(current);
-        else await api(`${sessionPath(session.machine_id, session.session_id)}/close`, { method: "POST" });
+        const token = terminal?.token;
+        if (onCloseSession) await (token ? onCloseSession(current, token) : onCloseSession(current));
+        else await api(`${sessionPath(session.machine_id, session.session_id)}/close`, token ? { method: "POST", json: { terminal_token: token } } : { method: "POST" });
         notify(t("close-agent.closed"), "ok");
         onClose();
         if (onClosed) onClosed();
@@ -193,7 +200,9 @@ function CloseAgentDialogView({
         }
       }
     } catch (e) {
-      notify(t("close-agent.close_failed", { error: errorText(e) }), "error");
+      const offer = terminalOffer(e);
+      setTerminal(offer);
+      if (!offer) notify(t("close-agent.close_failed", { error: errorText(e) }), "error");
     } finally {
       submitting.current = false;
       setPending(false);
@@ -214,16 +223,23 @@ function CloseAgentDialogView({
             {t("common.cancel")}
           </Button>
           {shown.offer !== "busy" && shown.offer !== "no" && (
-            <Button tone="danger" busy={pending} disabled={!cleanupReady(wt, cleanup)} onClick={go}>
-              {shown.why ? t("close-agent.close_anyway") : shown.offer === "archive" ? t("close-agent.archive_close") : t("close-agent.close_agent")}
+            <Button tone="danger" busy={pending} disabled={!terminal && !cleanupReady(wt, cleanup)} onClick={go}>
+              {terminal ? t("close-agent.terminal_anyway") : shown.why ? t("close-agent.close_anyway") : shown.offer === "archive" ? t("close-agent.archive_close") : t("close-agent.close_agent")}
             </Button>
           )}
         </>
       }
     >
-      {shown.why && <p className="text-meta leading-relaxed font-medium text-red" data-close-busy={shown.why}>{closeBusyText(shown.why)}</p>}
-      <p className={cx("text-meta leading-relaxed text-ink-2", shown.why && "mt-2")} data-close-offer={shown.offer}>{shown.offer === "busy" ? t("agentmenus.close_busy") : shown.offer === "no" ? t("close-agent.nothing_to_close") : detail}</p>
-      {wt && shown.offer !== "busy" && shown.offer !== "no" && <WorktreeCleanup st={wt} value={cleanup} onChange={setCleanup} />}
+      {terminal && (
+        <>
+          <p className="text-meta leading-relaxed font-medium text-red" data-close-terminal>{terminal.text}</p>
+          <p className="mt-1 text-meta leading-relaxed text-ink-2" data-close-terminal-note>{terminalConsequence(terminal)}</p>
+        </>
+      )}
+      {!terminal && shown.why && <p className="text-meta leading-relaxed font-medium text-red" data-close-busy={shown.why}>{closeBusyText(shown.why)}</p>}
+      {/* refused for what the terminal holds now: what closing this Agent does no longer applies */}
+      {!terminal && <p className={cx("text-meta leading-relaxed text-ink-2", shown.why && "mt-2")} data-close-offer={shown.offer}>{shown.offer === "busy" ? t("agentmenus.close_busy") : shown.offer === "no" ? t("close-agent.nothing_to_close") : detail}</p>}
+      {!terminal && wt && shown.offer !== "busy" && shown.offer !== "no" && <WorktreeCleanup st={wt} value={cleanup} onChange={setCleanup} />}
     </Dialog>
   );
 }
@@ -235,6 +251,31 @@ function archiveCloseText(row: Session, machine: string): string {
   const title = sessionTitle(row);
   if (row.agent !== "agy") return t("close-agent.archive_close_detail", { title, machine });
   return row.source_kind ? t("close-agent.archive_close_agy_detail", { title, machine }) : t("close-agent.archive_close_agy_pane_detail", { title, machine });
+}
+
+interface TerminalOffer {
+  text: string;
+  token: string;
+  /** What the terminal holds, as the computer says it (agent, command, shell), and the program it runs. */
+  occupant: string;
+  program: string;
+}
+
+/** The computer refused to close a stopped Agent because its terminal holds something else now (#22965): what it holds,
+ *  in the hub's words, and the token that closes exactly that once the user confirms; null for any other failure. */
+function terminalOffer(e: unknown): TerminalOffer | null {
+  if (!(e instanceof ApiError) || e.code !== "agent_busy") return null;
+  const token = typeof e.body.close_token === "string" ? e.body.close_token : "";
+  const field = (k: string) => (typeof e.body[k] === "string" ? (e.body[k] as string) : "");
+  return token ? { text: errorText(e), token, occupant: field("occupant"), program: field("program") } : null;
+}
+
+/** What "Close this terminal anyway" ends, and whether that conversation's history stays. */
+function terminalConsequence(o: TerminalOffer): string {
+  if (o.occupant === "agent") return t("close-agent.terminal_anyway_agent");
+  if (o.occupant === "command" && o.program) return t("close-agent.terminal_anyway_command", { program: o.program });
+  if (o.occupant === "shell") return t("close-agent.terminal_anyway_shell");
+  return t("close-agent.terminal_anyway_note");
 }
 
 /** What closing a busy agent interrupts, in the dialog's words. */

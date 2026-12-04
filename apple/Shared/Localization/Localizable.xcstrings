@@ -66912,6 +66912,121 @@
       },
       "extractionState": "manual"
     },
+    "Close This Terminal Anyway": {
+      "comment": "Stop and Close sheet: the button that closes a stopped Agent's terminal after the computer said it holds something else now (#22965)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close This Terminal Anyway"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "それでもこのターミナルを閉じる"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍然关闭这个终端"
+          }
+        }
+      }
+    },
+    "Closing it anyway ends what runs in that terminal now.": {
+      "comment": "Stop and Close sheet: under the computer's words for what the stopped Agent's terminal holds now, before Close This Terminal Anyway (#22965)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closing it anyway ends what runs in that terminal now."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "それでも閉じると、そのターミナルで今動いているものは終了します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍然关闭会结束这个终端里现在运行的东西。"
+          }
+        }
+      }
+    },
+    "Closing it anyway quits that conversation and closes its terminal. Its chat history stays on the computer.": {
+      "comment": "Stop and Close sheet, under the computer's words for what the stopped Agent's terminal holds now: what Close This Terminal Anyway ends (#22965): another conversation",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closing it anyway quits that conversation and closes its terminal. Its chat history stays on the computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "それでも閉じると、その会話を終了してターミナルを閉じます。会話の記録はコンピューターに残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍然关闭会退出那个对话并关闭终端，它的对话记录会保留在电脑上。"
+          }
+        }
+      }
+    },
+    "Closing it anyway stops %@ and closes its terminal. Anything it hasn't saved is lost.": {
+      "comment": "Stop and Close sheet, under the computer's words for what the stopped Agent's terminal holds now: what Close This Terminal Anyway ends (#22965): a program the shell runs (vim, a server)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closing it anyway stops %1$@ and closes its terminal. Anything it hasn't saved is lost."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "それでも閉じると、%1$@ を止めてターミナルを閉じます。保存していない内容は失われます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍然关闭会停掉 %1$@ 并关闭终端，它没保存的内容会丢失。"
+          }
+        }
+      }
+    },
+    "Closing it anyway closes that idle command line. Nothing runs in it.": {
+      "comment": "Stop and Close sheet, under the computer's words for what the stopped Agent's terminal holds now: what Close This Terminal Anyway ends (#22965): an idle command line",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closing it anyway closes that idle command line. Nothing runs in it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "それでも閉じると、その空いたコマンドラインを閉じます。中で動いているものはありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍然关闭只会关掉这个空闲的命令行，里面没有在运行的东西。"
+          }
+        }
+      }
+    },
     "Couldn't stop it. The tab is still open; try again.": {
       "localizations": {
         "en": {

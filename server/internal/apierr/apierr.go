@@ -768,17 +768,29 @@ var reasonKeys = map[string]map[string]string{
 	},
 }
 
-// reasonKey is the key reasonKeys words a refusal by, its code and data reason; "" for any other.
+// reasonKey is the key reasonKeys words a refusal by, its code and data reason; "" for any other. A stopped Agent's
+// terminal that holds something else names it (occupant: agent, command or shell, node/close_occupant.go, #22965).
 func reasonKey(code string, data map[string]any) string {
 	reason, _ := data["reason"].(string)
+	if code == "agent_busy" && reason == "terminal_changed" {
+		switch occupant, _ := data["occupant"].(string); occupant {
+		case "agent":
+			if working, _ := data["working"].(bool); working {
+				return "rpc-errors.agent_busy_terminal_agent_working"
+			}
+			return "rpc-errors.agent_busy_terminal_agent"
+		case "command", "shell":
+			return "rpc-errors.agent_busy_terminal_" + occupant
+		}
+	}
 	return reasonKeys[code][reason]
 }
 
 // reasonArgs are the arguments a refusal's data gives its words: detail (the engine's or Orca's own words), engine (its
-// name), seconds, program and max.
+// name), seconds, program, max, and what a stopped Agent's terminal holds now: its title and folder.
 func reasonArgs(data map[string]any) i18n.Args {
 	args := i18n.Args{}
-	for _, k := range []string{"detail", "program"} {
+	for _, k := range []string{"detail", "program", "title", "folder"} {
 		if s, _ := data[k].(string); s != "" {
 			args[k] = s
 		}

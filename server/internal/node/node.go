@@ -3696,6 +3696,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		n.forgetCacheWarm(p.SessionID)
 		var closeParams struct {
 			Force bool `json:"force"`
+			// TerminalToken: the user confirmed closing what a refusal said the stopped Agent's terminal holds now
+			// (its close_token, close_occupant.go, #22965).
+			TerminalToken string `json:"terminal_token"`
 		}
 		_ = json.Unmarshal(params, &closeParams)
 		if closeParams.Force {
@@ -3721,7 +3724,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		defer release()
 		unlock := n.typing.lock(p.SessionID)
 		defer unlock()
-		return ok(n.close(ctx, p.SessionID))
+		return ok(n.close(withCloseTerminalToken(ctx, closeParams.TerminalToken), p.SessionID))
 	case "session.archive", "session.unarchive": // the tool's own archive (archive.go); a runtime's answers above
 		if method == "session.archive" {
 			n.forgetCacheWarm(p.SessionID)
