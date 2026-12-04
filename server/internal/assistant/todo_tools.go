@@ -150,7 +150,7 @@ func (s *Service) toolTodoListFor(ctx context.Context, self string, args json.Ra
 		if kind == db.KindConcern && !t.isConcern() || kind == "todo" && t.isConcern() {
 			return true
 		}
-		if convID != "" && t.ConversationID != convID {
+		if convID != "" && !s.todoMatchesConversation(ctx, t, convID) {
 			return true
 		}
 		if waitingKind != "" && t.WaitingKind != waitingKind {
@@ -1109,6 +1109,32 @@ func resolveToolConversationID(raw, self string) (string, error) {
 		return "", errors.New(`conversation_id "self" requires a caller conversation`)
 	}
 	return v, nil
+}
+
+// todoMatchesConversation reports whether to-do t belongs to conversation convID (G12): either explicitly tied via
+// Todo.ConversationID, or (when not manually tied to another room) planned, supervised, or covered through custody by
+// convID.
+func (s *Service) todoMatchesConversation(ctx context.Context, t Todo, convID string) bool {
+	if t.ConversationID == convID {
+		return true
+	}
+	if t.ConversationID != "" {
+		return false
+	}
+	if t.Origin == convID || supervisorOf(t) == convID {
+		return true
+	}
+	// Match tasks whose agents are covered by convID's custody chain (e.g. a space lead listing its space's tasks),
+	// without matching unrelated tasks via main's global fallback.
+	if s.isMain(ctx, convID) {
+		return false
+	}
+	for _, a := range t.Agents {
+		if a.MachineID != "" && a.SessionID != "" && s.custodyIsDescendant(ctx, "", convID, a.MachineID, a.SessionID) {
+			return true
+		}
+	}
+	return false
 }
 
 // optionalText reads an optional string argument: set false when it is left out, "" for null.

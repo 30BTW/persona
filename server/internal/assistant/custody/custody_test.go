@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
 	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
+	"github.com/nwverse/persona/server/internal/domainkit/opt"
 )
 
 func conv(t *testing.T, id string) custody.ConversationID {
@@ -234,4 +235,67 @@ func TestZeroValuesAreDefects(t *testing.T) {
 	raises(t, "custody.PartyConversation: the zero ConversationID", func() { custody.PartyConversation(noConversation) })
 	raises(t, "custody.Seat.Accept: the zero Seat", func() { noSeat.Accept(nil) })
 	raises(t, "custody.Link.Accept: the zero Link", func() { noLink.Accept(nil) })
+}
+
+func TestAuthorizeCoversChainSpaceLeadAndMain(t *testing.T) {
+	main := conv(t, "main")
+	lead := conv(t, "lead")
+	research := conv(t, "research")
+	writing := conv(t, "writing")
+	trip := space(t, "trip")
+	researcher := agent(t, "researcher")
+	helper := agent(t, "helper")
+	unowned := agent(t, "unowned")
+
+	ledger := custody.NewLedger(
+		main,
+		[]custody.Link{
+			domaintest.Ok(t, custody.NewLink(researcher, custody.PartyConversation(research))),
+			domaintest.Ok(t, custody.NewLink(helper, custody.PartyAgent(researcher))),
+		},
+		[]custody.Room{
+			custody.NewRoom(lead, trip, custody.SeatLead()),
+			custody.NewRoom(research, trip, custody.SeatMember()),
+			custody.NewRoom(writing, trip, custody.SeatMember()),
+		},
+	)
+
+	targetHelper := custody.NewTarget(helper, opt.None[custody.SpaceID]())
+	targetUnownedInTrip := custody.NewTarget(unowned, opt.Some(trip))
+	targetUnownedPlain := custody.NewTarget(unowned, opt.None[custody.SpaceID]())
+
+	for _, action := range []custody.Action{
+		custody.ActionList(), custody.ActionRead(), custody.ActionSend(), custody.ActionModes(),
+		custody.ActionInterrupt(), custody.ActionArchive(), custody.ActionClose(), custody.ActionForceClose(), custody.ActionSupervise(),
+	} {
+		for _, caller := range []custody.Party{
+			custody.PartyAgent(researcher),
+			custody.PartyConversation(research),
+			custody.PartyConversation(lead),
+			custody.PartyConversation(main),
+		} {
+			if got := custody.Authorize(ledger, caller, targetHelper, action); !got.Allows() {
+				t.Errorf("caller %v action %v on helper = %v, want Allow", caller, action, got)
+			}
+		}
+		if got := custody.Authorize(ledger, custody.PartyConversation(lead), targetUnownedInTrip, action); !got.Allows() {
+			t.Errorf("space lead action %v on unowned agent in its space = %v, want Allow", action, got)
+		}
+		if got := custody.Authorize(ledger, custody.PartyConversation(main), targetUnownedPlain, action); !got.Allows() {
+			t.Errorf("main action %v on unowned agent = %v, want Allow", action, got)
+		}
+	}
+
+	// Another member of the same space gets space default for list/read and confirm for mutating actions.
+	if got := custody.Authorize(ledger, custody.PartyConversation(writing), targetHelper, custody.ActionRead()); !got.UsesSpaceDefault() {
+		t.Errorf("sibling read = %v, want SpaceDefault", got)
+	}
+	if got := custody.Authorize(ledger, custody.PartyConversation(writing), targetHelper, custody.ActionList()); !got.UsesSpaceDefault() {
+		t.Errorf("sibling list = %v, want SpaceDefault", got)
+	}
+	for _, mode := range []custody.Release{custody.ReleaseStop(), custody.ReleaseClose(), custody.ReleaseForceClose()} {
+		if got := custody.Authorize(ledger, custody.PartyConversation(writing), targetHelper, custody.ReleaseAction(mode)); !got.NeedsConfirm() {
+			t.Errorf("sibling release %v = %v, want Confirm", mode, got)
+		}
+	}
 }

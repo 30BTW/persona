@@ -1,6 +1,7 @@
 {
   "new_worktree": " · new worktree: {branch}",
-  "archive_close_card": "Archive {agent} · {machine} and close it on the computer (its transcript stays; a message resumes it)",
+  "archive_close_not_yours_card": "Archive {agent} · {machine} and close it on the computer (this is not an Agent you dispatched; its transcript stays and a message resumes it)",
+  "archive_force_close_not_yours_card": "Force-close {agent} · {machine} and reject its pending confirmations (this is not an Agent you dispatched; its transcript stays)",
   "agent_modes_card": "Change modes for {agent} · {machine}: {changes}",
   "agent_modes_bypass_card": "Change modes for {agent} · {machine}: {changes} (skips all permission prompts; may restart the session after its current turn)",
   "autoname_card": "Use the model to rename {agent} · {machine}. Its current title, including a hand-written one, is replaced; the terminal tab keeps its name.",

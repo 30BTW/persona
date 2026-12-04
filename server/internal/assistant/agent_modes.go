@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -86,8 +87,7 @@ func (s *Service) toolAgentModes(ctx context.Context, machine, self string, args
 	if err != nil {
 		return "", err
 	}
-	space := s.agentCallerSpace(ctx, machine, self)
-	am, c, err := s.findAgentInSpace(ctx, a.Machine, a.SessionID, &space)
+	am, c, err := s.findAgentFor(ctx, machine, self, a.Machine, a.SessionID, custody.ActionModes())
 	if err != nil {
 		return "", err
 	}
@@ -125,7 +125,7 @@ func (s *Service) toolAgentModes(ctx context.Context, machine, self string, args
 
 	// Re-check after confirmation wait: the target may have stopped, moved spaces, become read-only, or gained an
 	// unresolved approval while the card was waiting.
-	am, c, err = s.findAgentInSpace(ctx, am.ID, c.SessionID, &space)
+	am, c, err = s.findAgentFor(ctx, machine, self, am.ID, c.SessionID, custody.ActionModes())
 	if err != nil {
 		return "", fmt.Errorf("the Agent is no longer available in this space after confirmation: %w. Nothing changed", err)
 	}

@@ -792,3 +792,21 @@ func a2aCancel(t *a2aTask) (bool, error) {
 	}
 	return false, errA2ACancel
 }
+
+// a2aCancelReleased marks a running or waiting A2A task canceled after custody.Release(stop) stopped its target
+// session (design section 3.3.4 / G2). Already terminal tasks are left unchanged.
+func a2aCancelReleased(t *a2aTask) (bool, error) {
+	if t.State == a2aCanceled {
+		return false, nil
+	}
+	if a2aTerminal(t.State) {
+		return false, errA2ACancel
+	}
+	for i := range t.Events {
+		if t.Events[i].Delivery == a2aQueued {
+			t.Events[i].Delivery = a2aDiscarded
+		}
+	}
+	t.append(a2aEvent{ID: randomHex(16), Kind: "status", State: a2aCanceled})
+	return true, nil
+}

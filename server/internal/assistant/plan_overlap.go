@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -856,24 +857,59 @@ func (s *Service) planConflictsToOverlapsHelper(ctx context.Context, conflicts [
 	return out
 }
 
-func (s *Service) overlapErrorForMatch(ctx context.Context, taskIndex int, todo Todo, certainty assistantwire.PlanOverlapCertainty, hardIdentity bool) error {
-	target := "its Agent"
+// overlapAuthorizedAgentSendTarget returns the agent_send target label and whether caller is authorized to send to
+// todo's active agent(s) (design G12). Callers without authorization are not advised to use agent_send.
+func (s *Service) overlapAuthorizedAgentSendTarget(ctx context.Context, caller string, todo Todo) (string, bool) {
 	var active []TodoAgent
 	for _, agent := range todo.Agents {
 		if agent.DismissedAt == nil && agent.SessionID != "" && (agent.active() || todo.DoneAt != nil && time.Since(*todo.DoneAt) <= dispatchRecentClose) {
 			active = append(active, agent)
 		}
 	}
-	if len(active) == 1 {
-		target = fmt.Sprintf("machine=%s session_id=%s", active[0].MachineID, active[0].SessionID)
+	if caller == "" {
+		if len(active) == 1 {
+			return fmt.Sprintf("machine=%s session_id=%s", active[0].MachineID, active[0].SessionID), true
+		}
+		return "its Agent", true
 	}
-	return dispatchOverlap{
-		error: fmt.Errorf("existing to-do %s (%q) matches this request. Use agent_send to %s if available, "+
+	var allowed []TodoAgent
+	for _, agent := range active {
+		targetSpace := ""
+		if row, ok := s.session(ctx, agent.MachineID, agent.SessionID); ok {
+			targetSpace = runSpace(row)
+		}
+		if s.custodyAuthorize(ctx, "", caller, agent.MachineID, agent.SessionID, targetSpace, custody.ActionSend()).Allows() {
+			allowed = append(allowed, agent)
+		}
+	}
+	if len(allowed) == 0 {
+		return "", false
+	}
+	if len(allowed) == 1 {
+		return fmt.Sprintf("machine=%s session_id=%s", allowed[0].MachineID, allowed[0].SessionID), true
+	}
+	return "its Agent", true
+}
+
+func (s *Service) overlapErrorForMatch(ctx context.Context, caller string, taskIndex int, todo Todo, certainty assistantwire.PlanOverlapCertainty, hardIdentity bool) error {
+	target, canSend := s.overlapAuthorizedAgentSendTarget(ctx, caller, todo)
+	var err error
+	if canSend {
+		err = fmt.Errorf("existing to-do %s (%q) matches this request. Use agent_send to %s if available, "+
 			"use task_plan with continues and continues_why to replace it on the original to-do, "+
 			"or give distinct_from with this todo_id and a concrete reason why the original Agent should not do this work "+
 			"(different functional scope or independent validation). Already deployed, awaiting user_check, or new requirements alone do not separate work. "+
 			"For follow-up requirements use task_scope with the full expanded done_when, then agent_send "+
-			"(resume=true and resume_why if stopped) to the original session. Nothing was dispatched", todo.ID, todo.Title, target),
+			"(resume=true and resume_why if stopped) to the original session. Nothing was dispatched", todo.ID, todo.Title, target)
+	} else {
+		err = fmt.Errorf("existing to-do %s (%q) matches this request. "+
+			"Use task_plan with continues and continues_why to replace it on the original to-do, "+
+			"or give distinct_from with this todo_id and a concrete reason why this work should be separate "+
+			"(different functional scope or independent validation). Already deployed, awaiting user_check, or new requirements alone do not separate work. "+
+			"Nothing was dispatched", todo.ID, todo.Title)
+	}
+	return dispatchOverlap{
+		error:        err,
 		todoID:       todo.ID,
 		todoTitle:    todo.Title,
 		taskIndex:    taskIndex,
@@ -950,7 +986,7 @@ func (s *Service) resolvePlanStartOverlaps(ctx context.Context, p *TaskPlan, fro
 				todoURL:      m.overlap.TodoURL,
 				todoState:    m.overlap.TodoState,
 				hardIdentity: m.hardIdentity,
-				err:          s.overlapErrorForMatch(ctx, i, m.todo, m.overlap.Certainty, m.hardIdentity),
+				err:          s.overlapErrorForMatch(ctx, p.Conversation, i, m.todo, m.overlap.Certainty, m.hardIdentity),
 			})
 		}
 	}

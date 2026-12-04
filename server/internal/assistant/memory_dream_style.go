@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1134,9 +1135,13 @@ func (s *Service) memoryDreamStyleKBWriteAllowed(ctx context.Context, text, sess
 			return false
 		}
 	}
-	// Pass empty sid so background dreaming never hits exitUse's foreground main-space
-	// 3-second timeout/error fail-open shortcut; any info.tag failure fails closed.
-	pol := s.exitPolicy(ctx, text, "", "")
+	// Background dreaming fails closed when info.tag fails or times out, rather than writing untagged
+	// content into the knowledge base.
+	info, tagState := s.exitUseTagged(ctx, text, "", "")
+	if tagState == privacy.TagTimedOut() {
+		return false
+	}
+	pol := policyOf(info)
 	return !pol.NoKBWrite && !pol.Redact
 }
 

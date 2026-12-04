@@ -14,8 +14,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -452,7 +454,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 					if t.Permission == "" {
 						t.Permission = configuredMode
 					}
-				case fit.allowAllOver(t.Permission):
+				case fit.allowAllOver(t.Permission) && s.planCallerCapabilityCeiling(ctx, machine, sessionID) >= planCapFull:
 					t.Permission = "bypassPermissions"
 				}
 			}
@@ -526,19 +528,15 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	if scope == nil && slices.ContainsFunc(a.Tasks, func(t PlanTask) bool { return t.UserRequested }) && s.handedOver(sessionID) {
 		s.heldOutsideOwnKinds(ctx, machine, sessionID, a.Tasks)
 	}
-	// Supervisors orchestrate on the owner's behalf (decision rights, 2026-11-23): a plan from the main conversation or
-	// a direction lead is the supervisor's own release, so it starts at once, read-only or writable, whether or not the
-	// owner asked for it in so many words (user_requested only records where the work came from). This holds in
-	// scheduled follow-up and check-in rounds in that supervisor's own conversation too (user_requested is still cleared
-	// above). It waits for the owner's Start only when a task needs them: a request gate, a track that confirms every
-	// hand-off (health), or a task that spends money, speaks outward as the owner or takes an irreversible step they
-	// have not agreed to (owner_step). Also in a lead a hand-over of the owner's quoted words went into (#11699): words
-	// handed to the wrong lead start work in the wrong place, which is reversible and its supervisor's to set right, none
-	// of the six. Ordinary conversations and standalone scheduled tasks are not a supervisor's release: as before.
-	orchestrates := scope == nil && (s.isLeader(ctx, sessionID) || (s.isMainOn(ctx, machine, sessionID) && !s.mainPlansWait))
-	// A plan from a conversation hands its prompts to agents outside it (scene 3): what it says, titles first (they are
-	// what its push shows), decides once whether it waits for "Start" and what its push says (health.go). A leader's
-	// workers (scope) need no decision.
+	// Supervisors orchestrate on the owner's behalf when the dispatching conversation holds a supervision role
+	// (main, direction/space lead, background supervisor, or an active supervision role) and its capability ceiling
+	// covers every task in the plan (unified dispatch and supervision design, section 3.4 / G5). User-configured
+	// Start gates (mainPlansWait, owner_step, request gates, and sensitive-default tracks such as health) still wait.
+	orchestrates := scope == nil && s.planSupervisorOrchestrates(ctx, machine, sessionID, a.Tasks)
+	// A plan from a conversation hands its prompts to its own custody descendants (scene 3, privacy.Decide): tagging
+	// timeout uses only the source space's default categories, so a registered general space never falls back to
+	// waiting for Start; a track whose default categories confirm every hand-off (health) or an unknown track still
+	// waits for Start.
 	var policy TrackPolicy
 	var space string
 	if scope == nil {
@@ -550,14 +548,13 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			out.WriteString(t.Prompt + "\n" + t.Context + "\n\n")
 		}
 		space, _ = s.selfSpace(ctx, sessionID)
-		u := s.exitUse(ctx, out.String(), sessionID, space)
-		policy = policyOf(u)
-		if orchestrates && !s.trackPolicy(ctx, space).ConfirmOutbound {
-			// A direction lead hands work to Agents on the owner's own computers as the owner's
-			// delegate: what the words say is not asked about again (the owner confirmed the work when it reached them).
-			// A track whose own rules confirm every hand-off (health) still asks; no sensitive memory rides along untapped.
-			policy.ConfirmOutbound = false
+		boundary := privacy.BoundaryOutside()
+		if s.custodyBoundaryInside(ctx, machine, sessionID, "", "", true) {
+			boundary = privacy.BoundaryInside()
 		}
+		verdict, u := s.privacyDecide(ctx, out.String(), sessionID, space, boundary)
+		policy = policyOf(u)
+		policy.ConfirmOutbound = verdict.RequiresOwnerConfirmation()
 		// The categories that made the plan wait for "Start" are the sensitive memory entries its starts may carry once
 		// the owner tapped it (memory_handoff.go): the text the owner confirms is the one tagged, never another.
 		if policy.ConfirmOutbound && u.Known {
@@ -565,8 +562,8 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				a.Tasks[i].MemoryTopic = slices.Clone(u.Categories)
 			}
 		}
-		// Keep the exact outbound wait, including u.Known=false with no categories. Reads must not invoke the model again
-		// just to decide whether the card's trust offer could remove this gate.
+		// Keep the exact outbound wait, including an unknown track with no categories. Reads must not invoke the model
+		// again just to decide whether the card's trust offer could remove this gate.
 		confirmOutbound := policy.ConfirmOutbound
 		for i := range a.Tasks {
 			a.Tasks[i].ConfirmOutbound = &confirmOutbound
@@ -1082,3 +1079,118 @@ func (t *PlanTask) checkRole(byLeader bool) error {
 // planPushOver: a plan card is decided anywhere (Start, Don't start, a withdrawal). Its push carried the plan's id as
 // its card (Notification.CardID), so the card is over everywhere at once (resolveCard).
 func (s *Service) planPushOver(id string) { s.resolveCard(id) }
+
+// planSupervisorOrchestrates says whether the dispatching conversation may auto-start tasks without asking the user to
+// click Start: the caller holds a supervision role (main unless mainPlansWait is set, direction/space lead, background
+// supervisor, or a recorded supervision role) AND its capability ceiling covers every task in tasks (design 3.4 / G5).
+func (s *Service) planSupervisorOrchestrates(ctx context.Context, machine, sessionID string, tasks []PlanTask) bool {
+	if !s.hasPlanSupervisionRole(ctx, machine, sessionID) {
+		return false
+	}
+	return s.planCapabilityCovers(ctx, machine, sessionID, tasks)
+}
+
+func (s *Service) hasPlanSupervisionRole(ctx context.Context, machine, sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	if s.isLeader(ctx, sessionID) {
+		return true
+	}
+	if machine != "" {
+		if s.isMainOn(ctx, machine, sessionID) {
+			return !s.mainPlansWait
+		}
+		if s.isBackgroundCallerOn(ctx, machine, sessionID) {
+			return true
+		}
+	} else {
+		if s.isMain(ctx, sessionID) {
+			return !s.mainPlansWait
+		}
+		if s.isBackground(ctx, sessionID) {
+			return true
+		}
+	}
+	home := machine
+	if home == "" {
+		home = s.directionMachine(ctx, s.settings(ctx), sessionID)
+	}
+	if home != "" {
+		if role, ok := s.workingSupervisionRole(ctx, home, sessionID); ok {
+			if role.IsMain() {
+				return !s.mainPlansWait
+			}
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	planCapReadonly  = 0
+	planCapWorkspace = 1
+	planCapFull      = 2
+)
+
+// planCallerCapabilityCeiling returns the caller's attested or session capability ceiling: readonly (0),
+// workspace (1), or full (2). When neither a live SourcePermission proof nor a session permission mode is present,
+// the caller is treated as unrestricted (preserving existing manager-internal behavior).
+func (s *Service) planCallerCapabilityCeiling(ctx context.Context, machine, sessionID string) int {
+	if proof := devicewire.SourcePermissionFrom(ctx); proof.Valid() && proof.Session == sessionID {
+		switch proof.Class {
+		case "bypass":
+			return planCapFull
+		case "prompting":
+			return planCapWorkspace
+		default:
+			return planCapReadonly
+		}
+	}
+	home := machine
+	if home == "" {
+		home = s.directionMachine(ctx, s.settings(ctx), sessionID)
+	}
+	if home != "" {
+		c, ok := s.nodeSession(home, sessionID)
+		if !ok && !s.isMain(ctx, sessionID) {
+			c, ok = s.session(ctx, home, sessionID)
+		}
+		if ok && c.PermissionMode != "" {
+			switch c.PermissionMode {
+			case "bypassPermissions":
+				return planCapFull
+			case "default", "acceptEdits", "auto":
+				return planCapWorkspace
+			case "plan":
+				return planCapReadonly
+			}
+		}
+	}
+	return planCapFull
+}
+
+// planCapabilityCovers says whether the caller's attested or session capability level covers every task in tasks:
+// readonly (0) covers only read-only/plan tasks, workspace (1) covers writable tasks without bypassPermissions, and
+// full (2) covers everything.
+func (s *Service) planCapabilityCovers(ctx context.Context, machine, sessionID string, tasks []PlanTask) bool {
+	ceiling := s.planCallerCapabilityCeiling(ctx, machine, sessionID)
+	for _, t := range tasks {
+		if t.Skipped {
+			continue
+		}
+		need := planCapWorkspace
+		switch {
+		case t.Readonly && (t.CallerPermission == nil || *t.CallerPermission != "bypassPermissions"):
+			need = planCapReadonly
+		case t.Permission == "bypassPermissions":
+			need = planCapFull
+		case t.Permission == "plan":
+			need = planCapReadonly
+		}
+		if need > ceiling {
+			return false
+		}
+	}
+	return true
+}

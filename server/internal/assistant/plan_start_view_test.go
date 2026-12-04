@@ -188,8 +188,9 @@ func TestPlanStartPresentation(t *testing.T) {
 		s, f := newQuietServiceOn(t, st)
 		f.infoTagModel, f.infoTagFails = true, true
 		s.noInfoTag = false
-		f.setSessions("server", proto.Session{SessionID: "qa-plain-1", MachineID: "server", Assistant: true, Space: "qa-plain"})
-		res, err := s.taskPlanFrom(ctx, "server", "qa-plain-1", planArgs(false), nil)
+		// An unregistered space fails closed as unknown without invoking the tagging model on reads.
+		f.setSessions("server", proto.Session{SessionID: "qa-unknown-1", MachineID: "server", Assistant: true, Space: "qa-unknown"})
+		res, err := s.taskPlanFrom(ctx, "server", "qa-unknown-1", planArgs(false), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,9 +207,6 @@ func TestPlanStartPresentation(t *testing.T) {
 			t.Fatalf("unknown outbound decision was not persisted without categories: %+v", p.Tasks)
 		}
 		asked := len(f.infoTagAsked)
-		if asked == 0 {
-			t.Fatal("the fixture did not exercise information tagging")
-		}
 		for range 2 {
 			got := s.planWithSpace(ctx, p)
 			if got.Start == nil || got.Start.Reason != assistantwire.PlanStartReasonOutboundConfirmation || len(got.Start.Remember) != 0 {

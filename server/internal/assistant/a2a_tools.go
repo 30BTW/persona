@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -124,9 +125,6 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 		}
 		return sessions, nil
 	case "a2a_read":
-		if spaceScoped {
-			return nil, errA2ASpaceScope
-		}
 		return s.a2aRead(ctx, cfg, c.Ref, a.a2aRef, a.Turns)
 	case "a2a_get":
 		if a.Task == "" {
@@ -167,7 +165,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 					}
 					where = s.a2aLaunchWhere(ctx, launch)
 				}
-				if err := s.a2aConfirm(ctx, c.Ref, a.a2aRef, where, a.Text, args); err != nil {
+				if err := s.a2aConfirm(ctx, c.Ref, a.a2aRef, launch != nil, where, a.Text, args); err != nil {
 					return nil, err
 				}
 			}
@@ -180,7 +178,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 			if err := s.a2aCanSendMessage(ctx, c.Ref, t.target(), a.Text); err != nil {
 				return nil, err
 			}
-			if err := s.a2aConfirm(ctx, c.Ref, t.target(), "", a.Text, args); err != nil {
+			if err := s.a2aConfirm(ctx, c.Ref, t.target(), false, "", a.Text, args); err != nil {
 				return nil, err
 			}
 		}
@@ -198,12 +196,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 			return a2aReport(t, c.Ref, a.ID, a.State, a.Text)
 		})
 	case "a2a_cancel":
-		t, err = s.a2aMutate(ctx, st, cfg, c, a.Task, func(t *a2aTask) (bool, error) {
-			if t.Owner != c.Owner {
-				return false, errA2ANotFound
-			}
-			return a2aCancel(t)
-		})
+		t, err = s.a2aCancelTool(ctx, st, cfg, c, a.Task, args)
 	default:
 		return nil, errA2AInvalid
 	}
@@ -223,10 +216,75 @@ func a2aUnanswered(outcome string) error {
 	return errors.New(outboundNotDone(outcome, errA2ADeclined.Error(), "nothing was sent"))
 }
 
+// a2aCancelTool translates a2a_cancel into custody.Release(stop) (design section 3.3.4 / G2): queued or input-waiting
+// tasks still cancel without touching the target session; running or confirmation-blocked tasks whose target is covered
+// by the caller's custody chain (custody ancestor, space lead, or main) stop the target turn via custodyRelease(stop)
+// and transition the task to canceled.
+func (s *Service) a2aCancelTool(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, taskID string, args json.RawMessage) (*a2aTask, error) {
+	t, err := s.a2aMutate(ctx, st, cfg, c, taskID, func(t *a2aTask) (bool, error) {
+		if t.Owner != c.Owner {
+			return false, errA2ANotFound
+		}
+		return a2aCancel(t)
+	})
+	if err == nil || (!errors.Is(err, errA2ACancel) && !errors.Is(err, errA2ANotFound)) {
+		return t, err
+	}
+	existing, loadErr := decodeA2A(st.A2AGet(ctx, taskID))
+	if loadErr != nil || existing == nil {
+		return nil, err
+	}
+	if existing.State == a2aCanceled {
+		return existing, nil
+	}
+	if a2aTerminal(existing.State) {
+		return nil, errA2ACancel
+	}
+	target := existing.target()
+	if target.Machine == "" || target.Session == "" {
+		return nil, err
+	}
+	row, hasRow := s.a2aSessionRow(ctx, target)
+	targetSpace := ""
+	if hasRow {
+		targetSpace = runSpace(row)
+	}
+	authorized := s.custodyAuthorize(ctx, c.Ref.Machine, c.Ref.Session, target.Machine, target.Session, targetSpace, custody.ActionInterrupt()).Allows()
+	if existing.Owner != c.Owner && !authorized {
+		return nil, errA2ANotFound
+	}
+	if !authorized && (existing.Launch == nil || !existing.Launch.Subagent) {
+		return nil, errA2ACancel
+	}
+	if hasRow && !row.Assistant {
+		dev, ok := s.device(ctx, target.Machine)
+		if !ok {
+			dev = Device{ID: target.Machine, Name: target.Machine}
+		}
+		if _, relErr := s.custodyRelease(ctx, custodyReleaseRequest{
+			CallerMachine: c.Ref.Machine,
+			CallerSession: c.Ref.Session,
+			Target:        dev,
+			Session:       row,
+			Mode:          custody.ReleaseStop(),
+			Tool:          "a2a_cancel",
+			Args:          args,
+		}); relErr != nil {
+			return nil, relErr
+		}
+	}
+	// Persist canceled state through the task's owner caller when a space lead or main canceled on behalf of a member.
+	mutCaller := c
+	if existing.Owner != c.Owner {
+		mutCaller = a2aCaller{Ref: existing.source(), Owner: existing.Owner}
+	}
+	return s.a2aMutate(ctx, st, cfg, mutCaller, taskID, a2aCancelReleased)
+}
+
 // a2aConfirm asks the phone before an assistant conversation hands text to another session, or to a new one in
-// folder where, through A2A (health.go confirmOutbound: at once when the text needs no confirming). Other senders are
-// not asked.
-func (s *Service) a2aConfirm(ctx context.Context, from, to a2aRef, where, text string, args json.RawMessage) error {
+// folder where, through A2A (health.go confirmOutboundTo / privacy.Decide: at once when the text stays inside the
+// caller's custody boundary or needs no confirming). Other senders are not asked.
+func (s *Service) a2aConfirm(ctx context.Context, from, to a2aRef, newDescendant bool, where, text string, args json.RawMessage) error {
 	if !s.isAssistantConversation(ctx, from.Machine, from.Session) {
 		return nil
 	}
@@ -237,7 +295,7 @@ func (s *Service) a2aConfirm(ctx context.Context, from, to a2aRef, where, text s
 	if where != "" {
 		label += " · " + where
 	}
-	ok, outcome, err := s.confirmOutbound(ctx, from.Machine, from.Session, "a2a_send", text, label+"\n\n"+text, args)
+	ok, outcome, err := s.confirmOutboundTo(ctx, from.Machine, from.Session, to.Machine, to.Session, newDescendant, "a2a_send", text, label+"\n\n"+text, args)
 	if err != nil {
 		return err
 	}

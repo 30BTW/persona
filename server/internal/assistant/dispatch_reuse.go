@@ -87,7 +87,7 @@ func (s *Service) checkDispatchReuseAt(ctx context.Context, self, excludePlanID 
 		if sameTitle && todo.DoneAt == nil && sameOriginOrDirection(self, task, todo) && s.effectiveScopeMatches(ctx, self, task, todo) {
 			certainty = assistantwire.PlanOverlapCertaintyConfirmed
 		}
-		if err := s.checkMatchedDispatchReuseAt(ctx, taskIndex, task, todo, false, certainty, false); err != nil {
+		if err := s.checkMatchedDispatchReuseAt(ctx, self, taskIndex, task, todo, false, certainty, false); err != nil {
 			return err
 		}
 	}
@@ -164,10 +164,10 @@ func (s *Service) checkDispatchReuseAt(ctx context.Context, self, excludePlanID 
 		}
 		similar = true
 	}
-	return s.checkMatchedDispatchReuseAt(ctx, taskIndex, task, todo, similar, certainty, hardIdentity)
+	return s.checkMatchedDispatchReuseAt(ctx, self, taskIndex, task, todo, similar, certainty, hardIdentity)
 }
 
-func (s *Service) checkMatchedDispatchReuseAt(ctx context.Context, taskIndex int, task PlanTask, todo Todo, similar bool, certainty assistantwire.PlanOverlapCertainty, hardIdentity bool) error {
+func (s *Service) checkMatchedDispatchReuseAt(ctx context.Context, caller string, taskIndex int, task PlanTask, todo Todo, similar bool, certainty assistantwire.PlanOverlapCertainty, hardIdentity bool) error {
 	for _, reason := range task.DistinctFrom {
 		if strings.TrimSpace(reason.TodoID) == todo.ID && strings.TrimSpace(reason.Reason) != "" {
 			if (ownerStarts(ctx) && strings.TrimSpace(reason.Reason) == ownerOverlapOverrideReason) ||
@@ -181,27 +181,28 @@ func (s *Service) checkMatchedDispatchReuseAt(ctx context.Context, taskIndex int
 			break
 		}
 	}
-	target := "its Agent"
-	var active []TodoAgent
-	for _, agent := range todo.Agents {
-		if agent.DismissedAt == nil && agent.SessionID != "" && (agent.active() || todo.DoneAt != nil && time.Since(*todo.DoneAt) <= dispatchRecentClose) {
-			active = append(active, agent)
-		}
-	}
-	if len(active) == 1 {
-		target = fmt.Sprintf("machine=%s session_id=%s", active[0].MachineID, active[0].SessionID)
-	}
+	target, canSend := s.overlapAuthorizedAgentSendTarget(ctx, caller, todo)
 	match := "matches this request"
 	if similar {
 		match = "has high overlap with this dispatch"
 	}
-	return dispatchOverlap{
-		error: fmt.Errorf("existing to-do %s (%q) %s. Use agent_send to %s if available, "+
+	var err error
+	if canSend {
+		err = fmt.Errorf("existing to-do %s (%q) %s. Use agent_send to %s if available, "+
 			"use task_plan with continues and continues_why to replace it on the original to-do, "+
 			"or give distinct_from with this todo_id and a concrete reason why the original Agent should not do this work "+
 			"(different functional scope or independent validation). Already deployed, awaiting user_check, or new requirements alone do not separate work. "+
 			"For follow-up requirements use task_scope with the full expanded done_when, then agent_send "+
-			"(resume=true and resume_why if stopped) to the original session. Nothing was dispatched", todo.ID, todo.Title, match, target),
+			"(resume=true and resume_why if stopped) to the original session. Nothing was dispatched", todo.ID, todo.Title, match, target)
+	} else {
+		err = fmt.Errorf("existing to-do %s (%q) %s. "+
+			"Use task_plan with continues and continues_why to replace it on the original to-do, "+
+			"or give distinct_from with this todo_id and a concrete reason why this work should be separate "+
+			"(different functional scope or independent validation). Already deployed, awaiting user_check, or new requirements alone do not separate work. "+
+			"Nothing was dispatched", todo.ID, todo.Title, match)
+	}
+	return dispatchOverlap{
+		error:        err,
 		todoID:       todo.ID,
 		todoTitle:    todo.Title,
 		taskIndex:    taskIndex,

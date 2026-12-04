@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -161,8 +162,7 @@ func TestFindAgentThreeStateMatrix(t *testing.T) {
 			existsCalls.Add(1)
 			return map[string]any{"exists": true}, nil
 		})
-		otherSpace := ""
-		_, _, err := e.s.findAgentInSpace(context.Background(), "box", targetID, &otherSpace)
+		_, _, err := e.s.findAgentFor(context.Background(), "server", "conv1", "box", targetID, custody.ActionRead())
 		if err == nil || !strings.HasPrefix(err.Error(), "no agent ") || errors.Is(err, errAgentStateUnknown) {
 			t.Fatalf("cross-space lookup must return 'no agent', got: %v", err)
 		}

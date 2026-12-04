@@ -88,6 +88,7 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 	refused := taskCloseRefused{}
 	doneAgents := doneSeen{}
 	spawnedAgents := doneSeen{}
+	a2aDoneAgents := doneSeen{}
 	idleSeen := idleSeen{}
 	endedSeen := endedSeen{}
 	var archived time.Time
@@ -99,6 +100,7 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 		}
 		s.closeDoneTaskAgents(ctx, refused, doneAgents)
 		s.closeDoneSpawnedAgents(ctx, refused, spawnedAgents)
+		s.closeDoneA2ASubagents(ctx, refused, a2aDoneAgents)
 		s.closeIdleAgents(ctx, refused, doneAgents, idleSeen)
 		s.closeEndedAgentTerminals(ctx, endedSeen) // Agents that quit, with close_ended_terminals on (agent_terminal_close.go)
 		s.orphanWatch(ctx, time.Now())             // open to-dos whose agents are all gone (tasks_orphan.go)

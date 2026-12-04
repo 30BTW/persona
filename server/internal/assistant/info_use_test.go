@@ -72,18 +72,19 @@ func TestExitUse(t *testing.T) {
 		t.Errorf("an empty text = %+v, want its track's (all off)", got)
 	}
 
-	// Tagging fails: the conversation's categories, when it was tagged.
+	// Tagging fails: every registered space uses only its own default categories, never the conversation's
+	// accumulated categories or a strict unknown fallback (unified dispatch design 3.4 / G1).
 	f.mu.Lock()
 	f.infoTagFails = true
 	f.mu.Unlock()
-	if got := s.exitPolicy(ctx, "qa: new text 1", "qa-plain-1", "qa-plain"); got != strictPolicy {
-		t.Errorf("failed, conversation never tagged = %+v, want strict", got)
+	if got := s.exitPolicy(ctx, "qa: new text 1", "qa-plain-1", "qa-plain"); got != (TrackPolicy{}) {
+		t.Errorf("failed in general space (never tagged) = %+v, want default (all off)", got)
 	}
-	if err := st.AddInfoCategories(ctx, db.InfoCategoryConversation, "qa-plain-1", []string{infoNoneTagged}, infoTaggedByModel, ""); err != nil {
+	if err := st.AddInfoCategories(ctx, db.InfoCategoryConversation, "qa-plain-1", []string{categoryFinance}, infoTaggedByModel, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.exitPolicy(ctx, "qa: new text 2", "qa-plain-1", "qa-plain"); got != (TrackPolicy{}) {
-		t.Errorf("failed, conversation tagged with none = %+v, want all off", got)
+		t.Errorf("failed in general space (conversation once tagged finance) = %+v, want default (all off)", got)
 	}
 	if got := s.exitPolicy(ctx, "qa: new text 3", "qa-main", ""); got != (TrackPolicy{}) {
 		t.Errorf("failed, main-space conversation tagged finance = %+v, want all off (general)", got)
@@ -93,11 +94,14 @@ func TestExitUse(t *testing.T) {
 		t.Errorf("failed, main-space conversation with a turn waiting = %+v, want all off (general)", got)
 	}
 	s.infoTagTurnEnded(ctx, "qa-plain-1")
-	if got := s.exitPolicy(ctx, "qa: new text 4", "qa-plain-1", "qa-plain"); got != strictPolicy {
-		t.Errorf("failed, a turn waiting to be tagged = %+v, want strict", got)
+	if got := s.exitPolicy(ctx, "qa: new text 4", "qa-plain-1", "qa-plain"); got != (TrackPolicy{}) {
+		t.Errorf("failed, general space with a turn waiting = %+v, want default (all off)", got)
 	}
-	if got := s.exitPolicy(ctx, "qa: new text 5", "", ""); got != strictPolicy {
-		t.Errorf("failed, no conversation = %+v, want strict", got)
+	if got := s.exitPolicy(ctx, "qa: new text 5", "", ""); got != (TrackPolicy{}) {
+		t.Errorf("failed, main space with no conversation id = %+v, want default (all off)", got)
+	}
+	if got := s.exitPolicy(ctx, "qa: new text 6", "qa-finance-1", "qa-finance"); got != strictPolicy {
+		t.Errorf("failed in sensitive-default space = %+v, want strict", got)
 	}
 }
 
@@ -139,9 +143,9 @@ func TestExitUseSkipsCLIInMainSpace(t *testing.T) {
 		t.Fatalf("main space on CLI made %d model.run calls, want 0", len(devs.saw))
 	}
 
-	// Main space without conversation id on CLI route: skips model.run and stays strict (matches timeout).
-	if got := s.exitPolicy(ctx, "qa: unplaced text", "", ""); got != strictPolicy {
-		t.Fatalf("main space without sid on CLI = %+v, want strict", got)
+	// Main space without conversation id on CLI route: skips model.run and uses the main space's general default.
+	if got := s.exitPolicy(ctx, "qa: unplaced text", "", ""); got != (TrackPolicy{}) {
+		t.Fatalf("main space without sid on CLI = %+v, want general default", got)
 	}
 	if len(devs.saw) != 0 {
 		t.Fatalf("main space without sid on CLI made %d model.run calls, want 0", len(devs.saw))
@@ -292,16 +296,23 @@ func TestConnectorCallContext(t *testing.T) {
 	}
 }
 
-// Tagging timeouts (context.DeadlineExceeded) and model failures count as sensitive across scenes 2-7 (#13246), while
-// inside the source track (scene 1) the information remains allowed.
-func TestTaggingTimeoutCountsAsSensitiveInScenes2To7(t *testing.T) {
+// Tagging timeouts (context.DeadlineExceeded) use only the source space's default categories for every registered
+// space (design section 3.4 / G1), while sensitive-default and unknown tracks stay strict across scenes 2-7.
+func TestTaggingTimeoutUsesSourceSpaceDefaultCategories(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := infoUseService(t)
 	timedOutCtx, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 	defer cancel()
 	info := s.exitUse(timedOutCtx, "qa: timed out text", "qa-plain-1", "qa-plain")
-	if info.Known {
-		t.Fatalf("timed-out exitUse should be unknown: %+v", info)
+	if !info.Known || len(info.Categories) != 0 {
+		t.Fatalf("timed-out exitUse in registered general space = %+v, want Known=true with default categories", info)
+	}
+	if got := policyOf(info); got != (TrackPolicy{}) {
+		t.Errorf("timed-out policy in general space = %+v, want all off", got)
+	}
+	unknownInfo := s.exitUse(timedOutCtx, "qa: timed out text", "qa-x", "qa-unknown")
+	if unknownInfo.Known {
+		t.Fatalf("unknown track exitUse should remain unknown: %+v", unknownInfo)
 	}
 	want := map[scene]usageRule{
 		sceneSourceTrack: usageAllow,
@@ -313,8 +324,8 @@ func TestTaggingTimeoutCountsAsSensitiveInScenes2To7(t *testing.T) {
 		sceneKBWrite:     usageDeny,
 	}
 	for _, sc := range scenes {
-		if got := usage(info, sc, extensionGrant{}); got != want[sc] {
-			t.Errorf("timed-out scene %d = %d, want %d", sc, got, want[sc])
+		if got := usage(unknownInfo, sc, extensionGrant{}); got != want[sc] {
+			t.Errorf("unknown track scene %d = %d, want %d", sc, got, want[sc])
 		}
 	}
 	if got := infoTagFailure(context.DeadlineExceeded); got != "timed out" {

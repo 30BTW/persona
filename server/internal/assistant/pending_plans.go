@@ -170,7 +170,7 @@ func (s *Service) planStartPresentation(ctx context.Context, p *TaskPlan) *assis
 			confirmedOverlap[ov.TaskIndex] = true
 		}
 	}
-	orchestrates := s.isLeader(ctx, p.Conversation) || (s.isMain(ctx, p.Conversation) && !s.mainPlansWait)
+	orchestrates := s.planSupervisorOrchestrates(ctx, "", p.Conversation, p.Tasks)
 	outbound := s.trackPolicy(ctx, p.Space).ConfirmOutbound || slices.ContainsFunc(p.Tasks, func(task PlanTask) bool {
 		return !task.Skipped && len(task.MemoryTopic) > 0
 	})

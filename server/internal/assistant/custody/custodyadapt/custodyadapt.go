@@ -4,6 +4,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentref"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/domainkit/fail"
+	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 )
 
@@ -78,6 +79,27 @@ func (f *Facts) ResolveConversation(main, conversation string) outcome.Of[custod
 			return custody.ResolveConversation(custody.NewLedger(top, f.links, f.rooms), c)
 		})
 	})
+}
+
+// Authorize evaluates custody.Authorize for caller acting on target (in optional targetSpace) under main.
+// Invalid inputs fail closed as AccessSpaceDefault for read/list or AccessConfirm for mutating actions.
+func (f *Facts) Authorize(main string, caller, target Record, targetSpace string, action custody.Action) custody.Access {
+	top, tf := outcome.Unpack(custody.ParseConversationID(main))
+	p, pf := outcome.Unpack(Party(caller))
+	c, cf := outcome.Unpack(agentref.ParseRef(target.Machine, target.Session))
+	if tf != nil || pf != nil || cf != nil {
+		if action == custody.ActionList() || action == custody.ActionRead() {
+			return custody.AccessSpaceDefault()
+		}
+		return custody.AccessConfirm()
+	}
+	sp := opt.None[custody.SpaceID]()
+	if targetSpace != "" {
+		if parsed, sf := outcome.Unpack(custody.ParseSpaceID(targetSpace)); sf == nil {
+			sp = opt.Some(parsed)
+		}
+	}
+	return custody.Authorize(custody.NewLedger(top, f.links, f.rooms), p, custody.NewTarget(c, sp), action)
 }
 
 // Party is a conversation (kind conversation, named by its session alone) or an agent session (kind agent) as a

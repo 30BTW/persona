@@ -63,7 +63,8 @@ func TestAgentInterruptPrivacyConfirmation(t *testing.T) {
 	}{
 		{name: "main supervisor", caller: "conv1"},
 		{name: "direction lead", caller: "lead1", leaders: true},
-		{name: "side chat", caller: "side-chat", supervisor: "side-chat", card: true},
+		{name: "side chat custody parent", caller: "side-chat", supervisor: "side-chat"},
+		{name: "unowned side chat", caller: "side-chat", supervisor: "conv1", card: true},
 		{name: "another supervisor", caller: "lead1", supervisor: "conv1", leaders: true, card: true},
 		{name: "closed todo", caller: "conv1", closed: true, card: true},
 		{name: "unlinked Agent", caller: "conv1", unlinked: true, card: true},

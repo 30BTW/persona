@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -360,42 +361,111 @@ func (s *Service) sameOwnerInternalAgentSend(ctx context.Context, machine, self 
 	return ok
 }
 
-func (s *Service) confirmAgentSend(ctx context.Context, internalDelegation bool, machine, self, text, summary string, input json.RawMessage) (bool, string, error) {
+func (s *Service) confirmAgentSend(ctx context.Context, internalDelegation bool, machine, self string, target Device, agent proto.Session, text, summary string, input json.RawMessage) (bool, string, error) {
 	if internalDelegation {
 		return true, "", nil
 	}
-	return s.confirmOutbound(ctx, machine, self, "agent_send", text, summary, input)
+	return s.confirmOutboundTo(ctx, machine, self, target.ID, agent.SessionID, false, "agent_send", text, summary, input)
 }
 
-// confirmOutbound asks the phone before conversation self hands text (said as summary) to somewhere outside it
-// (tool: another agent, a new one): true when the card is allowed, at once when text needs no confirming (exitPolicy:
-// its own categories and its track's default categories). outcome is how the card ended (proto.Resolution.Outcome; ""
-// when none was asked): a refusal is the user's decline only when it is proto.OutcomeDeclined, and nobody answering
-// otherwise (expired, withdrawn, cleared, answered for the user), which the tool must not report as a decline
-// (outboundNotDone).
-func (s *Service) confirmOutbound(ctx context.Context, machine, self, tool, text, summary string, input json.RawMessage) (allowed bool, outcome string, err error) {
-	space, known := s.selfSpace(ctx, self)
-	home := machine
-	if home == "" {
-		home = s.settings(ctx).MachineID
+// custodyBoundaryInside says whether handing outbound text from conversation (callerMachine, self) to target stays
+// inside the caller's custody privacy boundary: caller must not be in a private ("Just me") turn, guest, or outward
+// reader; target must be a custody descendant of caller (or a newly launched descendant when newDescendant is set)
+// and must not belong to an isolated/redacting space or another manager.
+func (s *Service) custodyBoundaryInside(ctx context.Context, callerMachine, self, targetMachine, targetSession string, newDescendant bool) bool {
+	if self == "" || isOutwardReader(ctx) {
+		return false
 	}
-	if tool == "agent_send" {
-		if row, present := s.session(ctx, home, self); present {
-			space, known = spaceOf(row), true
-		} else {
-			known = false
+	home := s.canonical(callerMachine)
+	if home == "" {
+		home = s.canonical(s.settings(ctx).MachineID)
+	}
+	if home != "" {
+		if s.outwardReader(ctx, home, self) || s.justMeNow(home, self) {
+			return false
+		}
+		if _, guest, err := s.guestOf(ctx, home, self); err != nil || guest {
+			return false
 		}
 	}
-	if _, ok := ctx.Value(ownerConfirmedKey{}).(bool); ok && !s.trackPolicy(ctx, space).ConfirmOutbound {
+	if newDescendant {
+		return true
+	}
+	if targetMachine == "" || targetSession == "" {
+		return false
+	}
+	targetID := s.canonical(targetMachine)
+	if targetID == "" {
+		targetID = targetMachine
+	}
+	if !s.custodyIsDescendant(ctx, "", self, targetID, targetSession) {
+		return false
+	}
+	if _, guest, err := s.guestOf(ctx, targetID, targetSession); err != nil || guest {
+		return false
+	}
+	if s.justMeNow(targetID, targetSession) {
+		return false
+	}
+	if liveTarget, ok := s.session(ctx, targetID, targetSession); ok {
+		if liveTarget.Manager != "" && liveTarget.Manager != s.id {
+			return false
+		}
+		if sp := runSpace(liveTarget); sp != "" {
+			if pol := s.trackPolicy(ctx, sp); pol.ConfirmOutbound || pol.Redact {
+				return false
+			}
+		}
+	}
+	if noted, err := s.readNotedSpaces(ctx, []string{targetSession}); err != nil {
+		return false
+	} else if sp := noted[targetSession]; sp != "" {
+		if pol := s.trackPolicy(ctx, sp); pol.ConfirmOutbound || pol.Redact {
+			return false
+		}
+	}
+	if s.ensureTodosLoaded(ctx) == nil {
+		if task, open := s.openTodoOfAgent(targetID, targetSession); open && s.todoPolicyBlocked(ctx, home, task) {
+			return false
+		}
+	}
+	return true
+}
+
+// confirmOutbound asks the phone before conversation self hands text (said as summary) to somewhere outside its
+// privacy boundary (privacy.Decide): true when allowed, at once when privacy.Decide allows it. outcome is how the card
+// ended (proto.Resolution.Outcome; "" when none was asked): a refusal is the user's decline only when it is
+// proto.OutcomeDeclined, and nobody answering otherwise (expired, withdrawn, cleared, answered for the user), which
+// the tool must not report as a decline (outboundNotDone).
+func (s *Service) confirmOutbound(ctx context.Context, machine, self, tool, text, summary string, input json.RawMessage) (allowed bool, outcome string, err error) {
+	return s.confirmOutboundTo(ctx, machine, self, "", "", false, tool, text, summary, input)
+}
+
+// confirmOutboundTo is confirmOutbound with an optional destination (an existing target session, or a new custody
+// descendant being launched when newDescendant is true). Handing work to one's own custody descendant stays inside the
+// boundary; a source space whose default categories require confirmation (such as health) still confirms every time.
+func (s *Service) confirmOutboundTo(ctx context.Context, machine, self, targetMachine, targetSession string, newDescendant bool, tool, text, summary string, input json.RawMessage) (allowed bool, outcome string, err error) {
+	space, known := s.selfSpace(ctx, self)
+	if _, ok := ctx.Value(ownerConfirmedKey{}).(bool); ok && known && !s.trackPolicy(ctx, space).ConfirmOutbound {
 		return true, "", nil // fresh confirmation covers these words, never an isolated track boundary
 	}
-	if !s.exitPolicy(ctx, text, self, space).ConfirmOutbound {
+	boundary := privacy.BoundaryOutside()
+	if s.custodyBoundaryInside(ctx, machine, self, targetMachine, targetSession, newDescendant) {
+		boundary = privacy.BoundaryInside()
+	}
+	verdict, _ := s.privacyDecide(ctx, text, self, space, boundary)
+	if verdict.Allows() {
 		return true, "", nil
 	}
-	source := cardSecretForm // an isolated or unknown privacy boundary needs the owner
-	if tool == "agent_send" && known && !s.trackPolicy(ctx, space).ConfirmOutbound {
-		source = cardConfirmOutbound
+	home := machine
+	if home == "" && self != "" {
+		home = s.directionMachine(ctx, s.settings(ctx), self)
 	}
+	wasPresent := false
+	if self != "" && home != "" {
+		_, wasPresent = s.session(ctx, home, self)
+	}
+	source := cardSecretForm
 	// Approval belongs to this exact proposal, track and decision authority, including cache hits.
 	key := outboundKey(self, tool, text, summary, space, source, string(input))
 	allowed, outcome, err = s.outbound.confirm(ctx, key, func() (bool, string, error) {
@@ -403,34 +473,30 @@ func (s *Service) confirmOutbound(ctx context.Context, machine, self, tool, text
 		now := time.Now().UTC()
 		ix := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self, Kind: proto.IxPermission, ToolName: tool,
 			Summary: s.outboundSummary(ctx, l, space, summary), ToolInput: input, SessionTitle: "Persona",
+			OwnerProposal: true, Reason: "only_owner_knows: authorize sensitive information across this data boundary",
 			CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
 		if c, ok := s.session(ctx, machine, self); ok {
 			ix.Cwd = c.Cwd
-		}
-		if source == cardConfirmOutbound {
-			ix.Summary = s.outboundSummary(ctx, l, space, "Internal delegation to an owned Agent; review the existing task authorization before allowing it")
-		} else {
-			ix.OwnerProposal = true
-			ix.Reason = "only_owner_knows: authorize sensitive information across this data boundary"
 		}
 		r, err := s.ask(withCard(ctx, source), ix)
 		if err != nil {
 			return false, "", err
 		}
-		return validInternalAnswer(ix, r), r.Outcome(), nil
+		if !validInternalAnswer(ix, r) {
+			return false, r.Outcome(), nil
+		}
+		if self != "" && home != "" {
+			// Re-check live source membership before caching the approval, not a caller snapshot captured before the wait.
+			if row, present := s.session(ctx, home, self); present {
+				if spaceOf(row) != space {
+					return false, proto.OutcomeUnanswered, nil
+				}
+			} else if wasPresent || known {
+				return false, proto.OutcomeUnanswered, nil
+			}
+		}
+		return true, r.Outcome(), nil
 	})
-	if allowed && tool == "agent_send" {
-		// Read live membership, not an MCP caller snapshot captured before the approval wait.
-		currentSpace := space
-		if row, present := s.session(ctx, home, self); present {
-			currentSpace = spaceOf(row)
-		} else if known {
-			return false, proto.OutcomeUnanswered, nil
-		}
-		if currentSpace != space || source == cardConfirmOutbound && s.trackPolicy(ctx, currentSpace).ConfirmOutbound {
-			return false, proto.OutcomeUnanswered, nil
-		}
-	}
 	return allowed, outcome, err
 }
 

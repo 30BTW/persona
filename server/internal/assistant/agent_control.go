@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -22,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // The main conversation in charge of any agent (#5112, docs/assistant/unified-entry.md"Supervision"): stopping and redirecting one
@@ -199,7 +199,7 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 		Then      string `json:"then"`
 	}
 	_ = json.Unmarshal(args, &a)
-	am, c, err := s.findAgent(ctx, a.Machine, a.SessionID)
+	am, c, err := s.findAgentFor(ctx, machine, self, a.Machine, a.SessionID, custody.ActionInterrupt())
 	if err != nil {
 		return "", err
 	}
@@ -208,48 +208,50 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 		return "", err
 	}
 	ownedFollowUp := then != "" && s.ensureTodosLoaded(ctx) == nil && s.ownedAgentFollowUp(ctx, machine, self, am, c)
+	confirmedStop := false
 	if ownedFollowUp {
 		c, err = s.ownedInterruptTarget(ctx, machine, self, am, c)
 		if err != nil {
 			return "", err
 		}
+		confirmedStop = true
 	} else {
 		summary := i18n.T(s.lang(ctx), "assistant-tasks.interrupt_summary", i18n.Args{"agent": agentLabel(c), "machine": am.Name})
 		if then != "" {
 			summary += "\n\n" + then
 		}
-		if ok, outcome, err := s.confirmOutbound(ctx, machine, self, "agent_interrupt", then, summary, args); err != nil {
+		if ok, outcome, err := s.confirmOutboundTo(ctx, machine, self, am.ID, c.SessionID, false, "agent_interrupt", then, summary, args); err != nil {
 			return "", err
 		} else if !ok {
 			return outboundNotDone(outcome, "The user declined on the phone: the agent goes on as it was.", "the agent goes on as it was"), nil
 		}
+		confirmedStop = true
 	}
 	// The task assignment can change while the phone is waiting.
 	if err := s.interruptRefusal(ctx, self, am, c, then); err != nil {
 		return "", err
 	}
-	// Only a turn under way is stopped: an agent still starting has none yet (then is queued for it, as agent_send does).
-	working := c.Status == proto.StatusWorking
-	stopped := false // its turn is known to have ended
-	// over: the node found its turn already ended, only its background work keeping it Working (#10828): nothing was
-	// interrupted and that work goes on, so it is not said to have been stopped.
-	over := false
-	if working {
-		var res struct {
-			Settled bool `json:"settled"`
-		}
-		err := s.call(ctx, am.ID, "session.interrupt", map[string]any{"session_id": c.SessionID}, &res)
-		var re *rpc.Error
-		over = errors.As(err, &re) && re.Code == proto.CodeTurnOverBackground // its turn ended while the phone was asked
-		if err != nil && !over {
-			return "", fmt.Errorf("stop: %w", err)
-		}
-		s.logf("agent_interrupt %s on %s (from %s)", short(c.SessionID), am.ID, short(self))
-		if !over && self != "" {
-			s.dismissAgentSendReplyTarget(self, SessionRef{MachineID: am.ID, SessionID: c.SessionID}, time.Now())
-		}
-		stopped = !over && (res.Settled || s.interruptLanded(ctx, am.ID, c.SessionID))
+	// Translate into custody.Release(stop): handles both running (StatusWorking) and confirmation-blocked (StatusBlocked)
+	// turns, without asking the user when the caller is on the target's custody chain.
+	rel, err := s.custodyRelease(ctx, custodyReleaseRequest{
+		CallerMachine: machine,
+		CallerSession: self,
+		Target:        am,
+		Session:       c,
+		Mode:          custody.ReleaseStop(),
+		Tool:          "agent_interrupt",
+		Args:          args,
+		SystemAuto:    confirmedStop,
+	})
+	if err != nil {
+		return "", err
 	}
+	if rel.DeclinedText != "" {
+		return rel.DeclinedText, nil
+	}
+	working := rel.Active
+	stopped := rel.Settled
+	over := rel.Over
 	const overSaid = "%s on %s had already ended its turn: nothing was interrupted, and its background work is still running " +
 		"(it can be stopped in the terminal on that computer). Do not tell the user it stopped."
 	if then == "" {
@@ -415,7 +417,7 @@ func (s *Service) toolAgentSupervise(ctx context.Context, self string, args json
 	if a.Role != "" && a.Role != roleLeader {
 		return "", errors.New(`role must be "leader" or omitted for a worker`)
 	}
-	am, c, err := s.findAgent(ctx, a.Machine, a.SessionID)
+	am, c, err := s.findAgentFor(ctx, "", self, a.Machine, a.SessionID, custody.ActionSupervise())
 	if err != nil {
 		return "", err
 	}

@@ -15,11 +15,9 @@ import (
 // Two findings the unified dispatch and supervision design's later stages build on, pinned as they are today so the
 // stage that changes them changes these tests with them.
 
-// todo_list conversation_id=self filters by a to-do's ConversationID, the optional conversation the owner tied it to
-// (#21058), not by the conversation that started it: a task a conversation planned names that conversation as its
-// origin and supervisor and leaves ConversationID empty, so the planner does not find it under "self". The fix reads
-// custody (who answers for the task's agents), not a second field.
-func TestTodoListSelfMissesATaskTheConversationStarted(t *testing.T) {
+// todo_list conversation_id=self resolves both to-dos explicitly tied to the conversation (Todo.ConversationID) and
+// tasks planned or supervised by it (Origin / Supervision / Custody, design section 8 #3 / G12).
+func TestTodoListSelfFindsPlannedAndTiedTasks(t *testing.T) {
 	s := newStorelessService(t, newFakeHub().withMachine())
 	ctx := context.Background()
 	if err := s.ensureTodosLoaded(ctx); err != nil {
@@ -29,6 +27,8 @@ func TestTodoListSelfMissesATaskTheConversationStarted(t *testing.T) {
 	s.todos.todos["todo_planned"] = &Todo{ID: "todo_planned", Title: "Planned by the space conversation",
 		Origin: "space-conv", Supervision: &Supervision{Supervisor: "space-conv"}}
 	s.todos.todos["todo_tied"] = &Todo{ID: "todo_tied", Title: "Tied to the space conversation", ConversationID: "space-conv"}
+	s.todos.todos["todo_other"] = &Todo{ID: "todo_other", Title: "Planned by another conversation",
+		Origin: "other-conv", Supervision: &Supervision{Supervisor: "other-conv"}}
 	s.todos.mu.Unlock()
 	args, err := json.Marshal(map[string]string{"conversation_id": "self"})
 	if err != nil {
@@ -41,8 +41,11 @@ func TestTodoListSelfMissesATaskTheConversationStarted(t *testing.T) {
 	if !strings.Contains(out, "Tied to the space conversation") {
 		t.Errorf("the to-do tied to the conversation is missing:\n%s", out)
 	}
-	if strings.Contains(out, "Planned by the space conversation") {
-		t.Errorf("the planned task is listed under self: the finding no longer holds, update the design's section 8:\n%s", out)
+	if !strings.Contains(out, "Planned by the space conversation") {
+		t.Errorf("the planned task is missing under self:\n%s", out)
+	}
+	if strings.Contains(out, "Planned by another conversation") {
+		t.Errorf("another conversation's task leaked into self:\n%s", out)
 	}
 }
 

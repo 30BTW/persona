@@ -206,13 +206,13 @@ func TestA2ADiscoverAndReadableAssistantWithoutDB(t *testing.T) {
 	if !seenA || !seenW {
 		t.Fatalf("missing peers: seenA=%v seenW=%v raw=%s", seenA, seenW, gotRaw)
 	}
-	if _, err := ft.s.a2aReadable(context.Background(), a2aRef{Machine: "mac", Session: "assist-1"}); err != errA2AReadAssistant {
+	if _, err := ft.s.a2aReadable(context.Background(), a2aRef{Machine: "mac", Session: "assist-1"}, false); err != errA2AReadAssistant {
 		t.Fatalf("a2aReadable(assist-1) err = %v, want %v", err, errA2AReadAssistant)
 	}
-	if _, err := ft.s.a2aReadable(context.Background(), a2aRef{Machine: "mac", Session: "assist-arch"}); err != errA2ANoSession {
+	if _, err := ft.s.a2aReadable(context.Background(), a2aRef{Machine: "mac", Session: "assist-arch"}, false); err != errA2ANoSession {
 		t.Fatalf("a2aReadable(assist-arch) err = %v, want %v", err, errA2ANoSession)
 	}
-	if _, err := ft.s.a2aReadable(context.Background(), a2aRef{Machine: "mac", Session: "worker-1"}); err != nil {
+	if _, err := ft.s.a2aReadable(context.Background(), a2aRef{Machine: "mac", Session: "worker-1"}, false); err != nil {
 		t.Fatalf("a2aReadable(worker-1) err = %v", err)
 	}
 

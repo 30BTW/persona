@@ -7,17 +7,17 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/privacy"
 )
 
 // What usage is told of a piece of information on its way somewhere (#13246, docs/assistant/health.md "Using
-// information by scene"). Two sources, by scene:
+// information by scene", unified dispatch and supervision design section 3.4). Two sources, by scene:
 //
 //   - A text leaving Persona (handed to an agent, a push, sent to other people, written to the knowledge base: scenes
 //     3, 4, 5 and 7) carries its own categories, tagged on the spot within infoTagExitTimeout, and its track's default
 //     categories (exitUse). Never the conversation's accumulated ones: a long conversation such as the main chat
-//     would soon carry every category and have everything confirmed. When the text cannot be tagged in time, a text
-//     from the main space is taken for general; in any other track the conversation's categories are taken instead,
-//     and a conversation never tagged is taken for sensitive.
+//     would soon carry every category and have everything confirmed. When the text cannot be tagged in time, every
+//     registered space (main and non-main alike) uses only its default categories.
 //   - A conversation itself (read by an extension, recalled elsewhere: scenes 6 and 2) carries its categories
 //     (conversationUse); while a turn of it waits to be tagged they are not known.
 //
@@ -107,47 +107,72 @@ func (s *Service) conversationUse(ctx context.Context, sid string) infoUse {
 
 // exitUse is text's information on its way out of conversation sid of track space (scenes 3, 4, 5 and 7): the
 // categories tagged of the text within infoTagExitTimeout, and its track's default categories. A track already
-// sensitive by default asks no model; with none set up the text carries its track's categories. In the main space
-// when info.tag runs through a CLI launcher (route=cli), the 3-second synchronous call almost always times out into
-// the same fallback, so exitUse skips it and uses the fallback directly while direct API routes keep synchronous
-// tagging. A text that cannot be tagged in time carries its conversation's categories when the conversation was tagged
-// and none of its turns waits, else it is taken for sensitive (except in the main space, which defaults to general).
+// sensitive by default asks no model; with none set up the text carries its track's categories. When the text cannot
+// be tagged in time (timeout, model failure, or CLI route in the main space), every registered space uses only its
+// default categories and never falls back to the conversation's accumulated categories.
 func (s *Service) exitUse(ctx context.Context, text, sid, space string) infoUse {
+	info, _ := s.exitUseTagged(ctx, text, sid, space)
+	return info
+}
+
+// exitUseTagged is exitUse together with whether text tagging timed out or failed (privacy.Tag).
+func (s *Service) exitUseTagged(ctx context.Context, text, sid, space string) (infoUse, privacy.Tag) {
 	floor, known := s.trackFloor(ctx, space)
 	info := infoUse{Categories: floor, Known: known, SourceTrack: space, Rules: s.trackRules(ctx, space)}
 	text = strings.TrimSpace(text)
 	if !known || len(floor) > 0 || text == "" {
-		return info
+		return info, privacy.TagTagged()
 	}
 	cfg, configured := s.infoTagConfig(ctx)
 	if !configured {
-		return info
+		return info, privacy.TagTagged()
 	}
 	if space == "" && cfg.RunLauncher != "" {
-		return s.exitUseFallback(ctx, info, sid, space)
+		return info, privacy.TagTimedOut()
 	}
 	cats, err := s.infoTag(ctx, infoTagClip(text), s.infoTagFocus(ctx, space), infoTagExitTimeout)
 	if err == nil || modelUnconfigured(err) {
 		info.Categories, _ = normalCategories(append(cats, floor...))
-		return info
+		return info, privacy.TagTagged()
 	}
 	s.logf("info tag: a text leaving %q: %v", sid, infoTagFailure(err))
-	return s.exitUseFallback(ctx, info, sid, space)
+	return info, privacy.TagTimedOut()
 }
 
-func (s *Service) exitUseFallback(ctx context.Context, info infoUse, sid, space string) infoUse {
-	if space == "" && sid != "" {
-		// The main space is general by default: a text from one of its conversations that could not be tagged in
-		// time is used as general, not as sensitive. Taking it for sensitive asked the phone about nearly every
-		// hand-off (the model rarely answers within the timeout, and a busy conversation always has a turn waiting
-		// to be tagged), redacted its pushes and refused its knowledge-base writes. A text tagged sensitive in time
-		// is still confirmed; tracks other than the main one stay strict.
-		return info
+// privacyDecide evaluates outbound text leaving conversation sid of space across boundary through privacy.Decide,
+// unifying the static trackPolicy (source default categories) and dynamic exitPolicy (text tags). When the source
+// space is registered with non-confirming defaults and the destination stays inside the caller's custody boundary,
+// privacy.Decide always allows without calling the text-tagging model.
+func (s *Service) privacyDecide(ctx context.Context, text, sid, space string, boundary privacy.Boundary) (privacy.Verdict, infoUse) {
+	floor, known := s.trackFloor(ctx, space)
+	defaultConfirm := privacy.ConfirmNone()
+	if s.trackPolicy(ctx, space).ConfirmOutbound {
+		defaultConfirm = privacy.ConfirmRequired()
 	}
-	c, tagged, ok := s.conversationCategoryState(ctx, sid)
-	info.Categories = c
-	info.Known = sid != "" && ok && tagged && !s.infoTagWaiting.has(sid)
-	return info
+	if known && defaultConfirm == privacy.ConfirmNone() && boundary == privacy.BoundaryInside() {
+		info := infoUse{Categories: floor, Known: true, SourceTrack: space, Rules: s.trackRules(ctx, space)}
+		verdict := privacy.Decide(
+			privacy.NewText(privacy.TagTagged(), privacy.ConfirmNone()),
+			privacy.NewSource(privacy.TrackRegistered(), privacy.ConfirmNone()),
+			boundary,
+		)
+		return verdict, info
+	}
+	info, tagState := s.exitUseTagged(ctx, text, sid, space)
+	trackKnown := privacy.TrackUnknown()
+	if info.Known {
+		trackKnown = privacy.TrackRegistered()
+	}
+	tagConfirm := privacy.ConfirmNone()
+	if policyOf(info).ConfirmOutbound {
+		tagConfirm = privacy.ConfirmRequired()
+	}
+	verdict := privacy.Decide(
+		privacy.NewText(tagState, tagConfirm),
+		privacy.NewSource(trackKnown, defaultConfirm),
+		boundary,
+	)
+	return verdict, info
 }
 
 // infoTagClip is the part of a text tagged: its first infoTagTurnText runes.

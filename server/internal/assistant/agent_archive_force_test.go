@@ -24,6 +24,7 @@ func TestForceArchiveConfirmationDatabase(t *testing.T) {
 	}
 	t.Cleanup(database.Close)
 	ft := newFleetTestOn(t, database)
+	setSettings(t, ft.s, func(v *Settings) { v.Main = "conv1" })
 	ft.f.sessions["mac"] = nil
 	row := proto.Session{MachineID: "mac", SessionID: "blocked-agent", Agent: "claude", Status: proto.StatusBlocked, State: proto.StateNeedsYou, UpdatedAt: time.Now().Add(-time.Hour)}
 	ft.d.setSessions("mac", []proto.Session{row})
@@ -198,6 +199,7 @@ func TestForceArchiveCloseWriteWindowDatabase(t *testing.T) {
 	}
 	t.Cleanup(database.Close)
 	ft := newFleetTestOn(t, database)
+	setSettings(t, ft.s, func(v *Settings) { v.Main = "conv1" })
 	ft.f.sessions["mac"] = nil
 	row := proto.Session{MachineID: "mac", SessionID: "window-agent", Agent: "claude", Status: proto.StatusBlocked, State: proto.StateNeedsYou, UpdatedAt: time.Now().Add(-time.Hour)}
 	ft.d.setSessions("mac", []proto.Session{row})
@@ -289,6 +291,7 @@ func TestForceArchiveCloseFailureClearsFenceDatabase(t *testing.T) {
 	}
 	t.Cleanup(database.Close)
 	ft := newFleetTestOn(t, database)
+	setSettings(t, ft.s, func(v *Settings) { v.Main = "conv1" })
 	ft.f.sessions["mac"] = nil
 	row := proto.Session{MachineID: "mac", SessionID: "failed-close", Agent: "claude", Status: proto.StatusBlocked, State: proto.StateNeedsYou, UpdatedAt: time.Now().Add(-time.Hour)}
 	ft.d.setSessions("mac", []proto.Session{row})
@@ -369,6 +372,7 @@ func TestForceArchiveCardOutcomes(t *testing.T) {
 					s.State = proto.StateWorking
 				}
 			})
+			setSettings(t, ft.s, func(v *Settings) { v.Main = "conv1" })
 			got := map[string]proto.Resolution{}
 			for _, kind := range []string{proto.IxPermission, proto.IxPlan, proto.IxScreen} {
 				ix := proto.Interaction{ID: "card-" + kind, MachineID: "mac", SessionID: row.SessionID, Kind: kind, ExpiresAt: time.Now().Add(time.Hour)}

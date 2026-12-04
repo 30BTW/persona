@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
@@ -96,5 +97,21 @@ func TestResolveConversationClimbsFromTheConversation(t *testing.T) {
 	}
 	if got, want := domaintest.Fails(t, world().ResolveConversation("main", "")), "invalid custody.conversation.empty conversation"; got != want {
 		t.Errorf("no conversation: got %q, want %q", got, want)
+	}
+}
+
+func TestFactsAuthorize(t *testing.T) {
+	f := world()
+	if !f.Authorize("main", conversation("research"), agent("helper"), "", custody.ActionClose()).Allows() {
+		t.Error("dispatcher should be authorized to close its nested helper")
+	}
+	if !f.Authorize("main", conversation("lead"), agent("helper"), "", custody.ActionForceClose()).Allows() {
+		t.Error("space lead should be authorized to force-close a member's helper")
+	}
+	if !f.Authorize("main", conversation("writing"), agent("helper"), "", custody.ActionClose()).NeedsConfirm() {
+		t.Error("sibling member should require confirmation to close another conversation's helper")
+	}
+	if !f.Authorize("main", conversation("writing"), agent("helper"), "", custody.ActionRead()).UsesSpaceDefault() {
+		t.Error("sibling member read should defer to space default")
 	}
 }

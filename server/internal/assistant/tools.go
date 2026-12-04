@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -495,9 +496,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	case "machine_redeploy":
 		return s.toolMachineRedeploy(ctx, machine, args)
 	case "agents_list":
-		var a struct{ State, Machine, Query string }
+		var a struct{ State, Machine, Query, Scope string }
 		_ = json.Unmarshal(args, &a)
-		return s.describeAgents(ctx, a.State, a.Machine, a.Query, s.agentCallerSpace(ctx, machine, self)), nil
+		return s.describeAgentsFor(ctx, machine, self, a.State, a.Machine, a.Query, a.Scope), nil
 	case "agent_read":
 		var a struct {
 			Machine   string `json:"machine"`
@@ -505,7 +506,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			Turns     int    `json:"turns"`
 		}
 		_ = json.Unmarshal(args, &a)
-		return s.toolAgentReadFor(ctx, self, a.Machine, a.SessionID, a.Turns, s.agentCallerSpace(ctx, machine, self))
+		return s.toolAgentReadFor(ctx, machine, self, a.Machine, a.SessionID, a.Turns)
 	case "agent_send":
 		wait, waitErr := agentWaitDuration(args)
 		if waitErr != nil {
@@ -542,8 +543,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if a.Resume && self != "" && s.ensureTodosLoaded(ctx) == nil {
 			review = beginResumeReview(self)
 		}
-		space := s.agentCallerSpace(ctx, machine, self)
-		am, c, err := s.findAgentInSpace(ctx, a.Machine, a.SessionID, &space)
+		am, c, err := s.findAgentFor(ctx, machine, self, a.Machine, a.SessionID, custody.ActionSend())
 		if err != nil {
 			return "", err
 		}
@@ -677,7 +677,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		ownedFollowUp := a.Task == nil && resume == "" && s.ownedAgentFollowUp(ctx, machine, self, am, c)
 		internalDelegation := ownedFollowUp || s.sameOwnerInternalAgentSend(ctx, machine, self, am, c)
-		if ok, outcome, err := s.confirmAgentSend(ctx, internalDelegation, machine, self, words, summary, approvalInput); err != nil {
+		if ok, outcome, err := s.confirmAgentSend(ctx, internalDelegation, machine, self, am, c, words, summary, approvalInput); err != nil {
 			rollbackResume()
 			return "", err
 		} else if !ok {
@@ -685,7 +685,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return outboundNotDone(outcome, "The user declined on the phone: nothing was sent to that agent.", "nothing was sent to that agent"), nil
 		}
 		// Approval may have waited while the target moved to another privacy space or runtime.
-		am, c, err = s.findAgentInSpace(ctx, am.ID, c.SessionID, &space)
+		am, c, err = s.findAgentFor(ctx, machine, self, am.ID, c.SessionID, custody.ActionSend())
 		if err != nil {
 			rollbackResume()
 			return "", err
@@ -2058,18 +2058,25 @@ func (s *Service) agentCallerSpace(ctx context.Context, machine, self string) st
 	return ""
 }
 
+// findAgent resolves a full id, prefix, or exact session alias without a specific caller scope (for internal manager
+// lookups). Tool entry points use findAgentFor, which authorizes access through custody.Authorize (design 3.3.3 / G7).
 func (s *Service) findAgent(ctx context.Context, machine, id string) (Device, proto.Session, error) {
-	return s.findAgentInSpace(ctx, machine, id, nil)
+	return s.findAgentFor(ctx, "", "", machine, id, custody.ActionRead())
 }
 
-// findAgentInSpace resolves a full id, prefix, or exact session alias among eligible sessions. An empty
-// machine searches all of them. A nil space preserves the lookup for other callers.
-// When no eligible cached row matches, it propagates list errors and probes the live node so a lagging
-// hub cache returns an unknown-state error rather than claiming "no agent".
-func (s *Service) findAgentInSpace(ctx context.Context, machine, id string, space *string) (Device, proto.Session, error) {
+// findAgentFor is the single agent lookup used by read, send, modes, interrupt, archive, switch, and supervise tools
+// (design section 3.3.3 / G7). Custody ancestors, the space lead, and main resolve their covered agents regardless of
+// working directory; other callers fall back to their own space default. Isolated tracks (DenyMainRead) never cross
+// space boundaries for read/list/send/modes. When no eligible cached row matches, it propagates list errors and probes
+// the live node so a lagging hub cache returns an unknown-state error rather than claiming "no agent".
+func (s *Service) findAgentFor(ctx context.Context, callerMachine, callerSession, machine, id string, action custody.Action) (Device, proto.Session, error) {
 	id = strings.TrimSpace(id)
 	if len(id) < 6 {
 		return Device{}, proto.Session{}, fmt.Errorf("session_id is required (at least its first 8 characters)")
+	}
+	callerSpace := ""
+	if callerSession != "" {
+		callerSpace = s.agentCallerSpace(ctx, callerMachine, callerSession)
 	}
 	var found *Device
 	var session proto.Session
@@ -2105,9 +2112,26 @@ func (s *Service) findAgentInSpace(ctx context.Context, machine, id string, spac
 			if !matchesID && !matchesAlias {
 				continue
 			}
-			if c.HiddenByDirectory() || space != nil && (c.IsDeleted() || runSpace(c) != *space) {
+			if c.HiddenByDirectory() {
 				filteredOut = true
 				continue
+			}
+			if callerSession != "" {
+				if c.IsDeleted() {
+					filteredOut = true
+					continue
+				}
+				targetSpace := runSpace(c)
+				if targetSpace != "" && targetSpace != callerSpace && s.trackPolicy(ctx, targetSpace).DenyMainRead &&
+					(action == custody.ActionList() || action == custody.ActionRead() || action == custody.ActionSend() || action == custody.ActionModes()) {
+					filteredOut = true
+					continue
+				}
+				access := s.custodyAuthorize(ctx, callerMachine, callerSession, m.ID, c.SessionID, targetSpace, action)
+				if !access.Allows() && targetSpace != callerSpace {
+					filteredOut = true
+					continue
+				}
 			}
 			if matchesID {
 				if found != nil {
@@ -2146,9 +2170,29 @@ func (s *Service) findAgentInSpace(ctx context.Context, machine, id string, spac
 }
 
 func (s *Service) describeAgents(ctx context.Context, state, machine, query string, spaces ...string) string {
-	space := ""
-	if len(spaces) > 0 {
-		space = spaces[0]
+	return s.describeAgentsFor(ctx, "", "", state, machine, query, "", spaces...)
+}
+
+func (s *Service) describeAgentsFor(ctx context.Context, callerMachine, self, state, machine, query, scopeArg string, spaces ...string) string {
+	explicitSpace := len(spaces) > 0
+	callerSpace := ""
+	if explicitSpace {
+		callerSpace = spaces[0]
+	} else if self != "" {
+		callerSpace = s.agentCallerSpace(ctx, callerMachine, self)
+	}
+	scope := strings.ToLower(strings.TrimSpace(scopeArg))
+	if scope == "" {
+		switch {
+		case self == "" || s.isMain(ctx, self):
+			scope = "all"
+		case callerSpace != "" && s.isLeader(ctx, self):
+			scope = "space"
+		case callerSpace != "":
+			scope = "default_space"
+		default:
+			scope = "all"
+		}
 	}
 	if state == "" {
 		state = "active"
@@ -2159,17 +2203,19 @@ func (s *Service) describeAgents(ctx context.Context, state, machine, query stri
 	}
 	_ = s.call(ctx, DeviceAll, DeviceInteractionsList, map[string]any{}, &res)
 	type pendingCard struct {
+		id     string
 		text   string
 		folded bool
 		source [2]string
 	}
-	pending := map[[2]string][]pendingCard{}
+	pendingOwn := map[[2]string][]pendingCard{}
+	pendingFolded := map[[2]string][]pendingCard{}
 	folded := map[[2]string]bool{}
 	for _, ix := range res.Interactions {
 		if orcaOwnerItemCard(ix) {
 			continue // the owner answers this in Orca; listing its id invites an answer that cannot be delivered
 		}
-		if sp := identity.SpaceAt(ix.Cwd); sp != "" && sp != space {
+		if sp := identity.SpaceAt(ix.Cwd); sp != "" && sp != callerSpace && s.trackPolicy(ctx, sp).DenyMainRead {
 			continue
 		}
 		what := ix.Summary
@@ -2185,32 +2231,34 @@ func (s *Service) describeAgents(ctx context.Context, state, machine, query stri
 				what = "终端对话框：" + terminalQuestionText(ix) // i18n-ignore: agents_list output for the model
 			}
 		}
-		session := ix.SessionID
-		source := [2]string{ix.MachineID, session}
-		targetMachine := ix.MachineID
-		isFolded := ix.FoldedUnder != "" && (ix.FoldedUnder != session || (ix.FoldedUnderMachineID != "" && ix.FoldedUnderMachineID != ix.MachineID))
+		source := [2]string{ix.MachineID, ix.SessionID}
+		// The id goes after the clip: a long request must not cut it off, or interaction_answer has nothing to answer.
+		id := " (interaction_id=" + ix.ID + ")"
+		cardText := clip(what, max(400-utf8.RuneCountInString(id), 1)) + id
+		pendingOwn[source] = append(pendingOwn[source], pendingCard{id: ix.ID, text: cardText, source: source})
+		isFolded := ix.FoldedUnder != "" && (ix.FoldedUnder != ix.SessionID || (ix.FoldedUnderMachineID != "" && ix.FoldedUnderMachineID != ix.MachineID))
 		if isFolded {
-			folded[source] = false // include a folded card only after checking its own session
-			session = ix.FoldedUnder
+			folded[source] = false // include a folded card on its parent only after checking its own session
+			targetMachine := ix.MachineID
 			if ix.FoldedUnderMachineID != "" {
 				targetMachine = ix.FoldedUnderMachineID
 			}
+			k := [2]string{targetMachine, ix.FoldedUnder}
+			pendingFolded[k] = append(pendingFolded[k], pendingCard{id: ix.ID, text: cardText, folded: true, source: source})
 		}
-		k := [2]string{targetMachine, session}
-		// The id goes after the clip: a long request must not cut it off, or interaction_answer has nothing to answer.
-		id := " (interaction_id=" + ix.ID + ")"
-		pending[k] = append(pending[k], pendingCard{clip(what, max(400-utf8.RuneCountInString(id), 1)) + id, isFolded, source})
 	}
 	type row struct {
 		m Device
 		c proto.Session
 	}
 	var rows []row
+	listedSet := map[[2]string]bool{}
 	var offline, unresponsive []string
 	want, wanted := Device{}, false
 	if machine != "" {
 		want, wanted = s.machineByName(ctx, machine)
 	}
+	callerIsLead := self != "" && s.isLeader(ctx, self)
 	for _, m := range s.devices(ctx) {
 		if machine != "" && (!wanted || want.ID != m.ID) {
 			continue
@@ -2226,15 +2274,57 @@ func (s *Service) describeAgents(ctx context.Context, state, machine, query stri
 		}
 		list, muted, _ := s.sessionsMuted(ctx, m.ID)
 		for _, c := range list {
-			if c.HiddenByDirectory() || c.IsDeleted() || runSpace(c) != space {
+			if c.HiddenByDirectory() || c.IsDeleted() {
 				continue
 			}
-			if source := [2]string{m.ID, c.SessionID}; c.FoldedUnder() != "" {
+			targetSpace := runSpace(c)
+			if targetSpace != "" && targetSpace != callerSpace && s.trackPolicy(ctx, targetSpace).DenyMainRead {
+				continue
+			}
+			source := [2]string{m.ID, c.SessionID}
+			if c.FoldedUnder() != "" && (!explicitSpace || targetSpace == callerSpace) {
 				if _, tracked := folded[source]; tracked {
 					folded[source] = true
 				}
 			}
-			if c.Assistant || c.FoldedUnder() != "" || c.IsSubagent || c.IsCodexSubagent() || s.isBackgroundSession(ctx, c.SessionID) {
+			if c.Assistant || c.IsCodexSubagent() || s.isBackgroundSession(ctx, c.SessionID) {
+				continue
+			}
+			isMine := self != "" && s.custodyIsDescendant(ctx, callerMachine, self, m.ID, c.SessionID)
+			hasCustody := isMine
+			if !hasCustody && (c.IsSubagent || c.FoldedUnder() != "") {
+				_, hasCustody = s.custodyChain(ctx, m.ID, c.SessionID)
+			}
+			include := false
+			switch scope {
+			case "mine":
+				include = isMine
+			case "space":
+				if callerSpace != "" {
+					if isMine || targetSpace == callerSpace && (hasCustody || !c.IsSubagent && c.FoldedUnder() == "") {
+						include = true
+					} else if callerIsLead && s.custodyAuthorize(ctx, callerMachine, self, m.ID, c.SessionID, targetSpace, custody.ActionList()).Allows() {
+						include = true
+					} else if s.custodySpaceOfAgent(ctx, m.ID, c.SessionID) == callerSpace {
+						include = true
+					}
+				} else {
+					include = isMine || (targetSpace == "" && (hasCustody || !c.IsSubagent && c.FoldedUnder() == ""))
+				}
+			case "default_space":
+				include = isMine || (targetSpace == callerSpace && !c.IsSubagent && c.FoldedUnder() == "")
+			default: // "all"
+				if isMine {
+					include = true
+				} else if explicitSpace && targetSpace != callerSpace {
+					include = false
+				} else if c.IsSubagent || c.FoldedUnder() != "" {
+					include = hasCustody
+				} else {
+					include = true
+				}
+			}
+			if !include {
 				continue
 			}
 			c.State = c.FoldedState()
@@ -2273,6 +2363,7 @@ func (s *Service) describeAgents(ctx context.Context, state, machine, query stri
 				}
 			}
 			rows = append(rows, row{m, c})
+			listedSet[source] = true
 		}
 	}
 	// When machine filtering skipped a cross-machine child's machine, verify folded approvals
@@ -2280,7 +2371,7 @@ func (s *Service) describeAgents(ctx context.Context, state, machine, query stri
 	if machine != "" && wanted && len(folded) > 0 {
 		needMachines := map[string]bool{}
 		for _, r := range rows {
-			for _, p := range pending[[2]string{r.m.ID, r.c.SessionID}] {
+			for _, p := range pendingFolded[[2]string{r.m.ID, r.c.SessionID}] {
 				if p.folded && !folded[p.source] && p.source[0] != want.ID {
 					needMachines[p.source[0]] = true
 				}
@@ -2289,7 +2380,11 @@ func (s *Service) describeAgents(ctx context.Context, state, machine, query stri
 		for childMid := range needMachines {
 			list, _, _ := s.sessionsMuted(ctx, childMid)
 			for _, c := range list {
-				if c.HiddenByDirectory() || c.IsDeleted() || runSpace(c) != space {
+				if c.HiddenByDirectory() || c.IsDeleted() {
+					continue
+				}
+				targetSpace := runSpace(c)
+				if targetSpace != "" && targetSpace != callerSpace && s.trackPolicy(ctx, targetSpace).DenyMainRead {
 					continue
 				}
 				if source := [2]string{childMid, c.SessionID}; c.FoldedUnder() != "" {
@@ -2381,8 +2476,18 @@ func (s *Service) describeAgents(ctx context.Context, state, machine, query stri
 		for _, w := range runningWorkflows(c, now) { // its turn ended to wait for them: not done (#2935)
 			fmt.Fprintf(&b, "    后台 workflow 在跑（在等它的结果，没做完）：%s\n", prompts.RenderSnapshotWorkflow(w))
 		}
-		for _, p := range pending[[2]string{r.m.ID, c.SessionID}] {
-			if !p.folded || folded[p.source] {
+		rowKey := [2]string{r.m.ID, c.SessionID}
+		seenCards := map[string]bool{}
+		cards := make([]pendingCard, 0, len(pendingOwn[rowKey])+len(pendingFolded[rowKey]))
+		cards = append(cards, pendingOwn[rowKey]...)
+		for _, p := range pendingFolded[rowKey] {
+			if (!p.folded || folded[p.source]) && !listedSet[p.source] {
+				cards = append(cards, p)
+			}
+		}
+		for _, p := range cards {
+			if !seenCards[p.id] {
+				seenCards[p.id] = true
 				fmt.Fprintf(&b, "    等你：%s\n", p.text)
 			}
 		}
@@ -2411,12 +2516,12 @@ func (s *Service) describeAgents(ctx context.Context, state, machine, query stri
 	return b.String()
 }
 
-func (s *Service) toolAgentRead(ctx context.Context, machine, id string, turns int, space string) (string, error) {
-	return s.toolAgentReadFor(ctx, "", machine, id, turns, space)
+func (s *Service) toolAgentRead(ctx context.Context, machine, id string, turns int, _ string) (string, error) {
+	return s.toolAgentReadFor(ctx, "", "", machine, id, turns)
 }
 
-func (s *Service) toolAgentReadFor(ctx context.Context, self, machine, id string, turns int, space string) (string, error) {
-	m, c, err := s.findAgentInSpace(ctx, machine, id, &space)
+func (s *Service) toolAgentReadFor(ctx context.Context, callerMachine, self, machine, id string, turns int) (string, error) {
+	m, c, err := s.findAgentFor(ctx, callerMachine, self, machine, id, custody.ActionRead())
 	if err != nil {
 		return "", err
 	}
