@@ -77,8 +77,7 @@ var assistantRootKeys = []assistantRootKey{
 		"server/internal/assistant/kbsent/sent_test.go"},
 	{"service_fields", hardLimit, "assistant-root-fields", "Service fields",
 		"keep the state in its component package internal/assistant/<component>, which owns it and declares the Host " +
-			"interface it needs from the rest (an unexported field of a root struct Service holds, kbState or a book, " +
-			"counts as a Service field, named <field>.<sub>)",
+			"interface it needs from the rest",
 		"server/internal/assistant/kbsent/sent.go (kbSentStore)"},
 	{"service_methods", printedOnly, "assistant-root-methods", "Service methods",
 		"give the behaviour to its component package internal/assistant/<component> or a module",

@@ -11,6 +11,9 @@ src_files 22471 a2a_inturn.go
 src_files 22499 agent_communication.go
 src_files 22471 card_route.go
 src_files 21358 club_agent_runs.go
+src_files 22620 command_gate_reload.go grant-22545-7411426143
+src_files 22620 command_gate_reload_unix.go grant-22545-7411426143
+src_files 22620 command_gate_reload_windows.go grant-22545-7411426143
 src_files 15068 concern_matters.go
 src_files 16713 concern_matters.go
 src_files 22422 custody_release.go
@@ -43,6 +46,7 @@ src_files 12307 models_overview_purpose.go
 src_files 12042 models_permission.go
 src_files 12300 models_status.go
 src_files 12307 models_status.go
+src_files 22607 node_repo_adapters.go grant-22545-7411426143
 src_files 22626 owner_messages_wire.go grant-22545-7410414641
 src_files issue-22405 owner_node_reports_wire.go grant-22545-7410414641
 src_files issue-22402 owner_utterances_wire.go grant-22545-7410414641
@@ -110,6 +114,7 @@ test_files 19080 ask_todo_asker_close_test.go
 test_files 21245 can_wait_visible_test.go
 test_files 22471 card_route_test.go
 test_files 21358 club_agent_runs_test.go
+test_files 22620 command_gate_policy_test.go grant-22545-7411426143
 test_files 15068 concern_matters_test.go
 test_files 16713 concern_matters_test.go
 test_files 21846 conversation_reply_rollback_test.go
@@ -147,6 +152,7 @@ test_files 12307 models_overview_test.go
 test_files 12042 models_permission_test.go
 test_files 12300 models_status_test.go
 test_files 12307 models_status_test.go
+test_files 22607 node_repo_adapters_test.go grant-22545-7411426143
 test_files 22434 park_watch_guidance_test.go
 test_files 22422 privacy_decide_test.go
 test_files 22510 promise_check_test.go
@@ -192,8 +198,12 @@ test_files 15320 watch_test.go
 test_files 15369 watch_test.go
 service_fields 22471 a2aInTurn
 service_fields 21358 clubAgents
+service_fields 22620 commandGate grant-22545-7411426143
+service_fields 22620 commandGateInterval grant-22545-7411426143
+service_fields 22620 commandGateWake grant-22545-7411426143
 service_fields 15068 concerns
 service_fields 16713 concerns
+service_fields 22607 nodeRepoInventory grant-22545-7411426143
 service_fields issue-22393 ownerwords
 service_fields 22510 promiseCheckMu
 service_fields 22494 quietMessages

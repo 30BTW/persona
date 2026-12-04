@@ -9,7 +9,8 @@
 # strict Core review instead of a required label (scripts/hooks/core-change-check.py, advisory since #17195), and one that
 # adds a weak type to the contract packages or the hub's handlers is refused, counted on the merge result
 # (scripts/ci/merge_wire_types.py). It refuses a description that links no issue and a title or description that is not
-# English (scripts/hooks/pr_text_check.py, #22564), and a merge that raises any ratchet baseline (changed_ratchets.py).
+# English (scripts/hooks/pr_text_check.py, #22564), and a merge that raises any ratchet baseline (changed_ratchets.py)
+# or adds assistant root package files or Service fields without allowance rows (scripts/ci/merge_assistant_root.py).
 set -euo pipefail
 expect_head="${PR_WATCH_EXPECT_HEAD:-}"
 expect_base="${PR_WATCH_EXPECT_BASE:-}"
@@ -152,6 +153,10 @@ python3 "$root/scripts/hooks/core-change-check.py" --snapshot "$tmp/pr.json" --f
 # here, not found on main later (scripts/ci/merge_wire_types.py, #15397). Needs Go; without it nothing is merged.
 python3 "$root/scripts/ci/merge_wire_types.py" --root "$root" --base "$base_sha" --head "$head" \
   || { echo "merge-pr: #$pr not merged: type the weak fields above in the PR first" >&2; exit 1; }
+# The assistant root package only shrinks (#22545): the merge may not add root files or Service fields without
+# allowance rows (scripts/ci/merge_assistant_root.py runs TestAssistantRootOnlyShrinks on the merge). Needs Go.
+python3 "$root/scripts/ci/merge_assistant_root.py" --root "$root" --base "$base_sha" --head "$head" \
+  || { echo "merge-pr: #$pr not merged: fix the assistant root package failures above in the PR first" >&2; exit 1; }
 # From outside the repository, by name: gh then only merges on GitHub. (--delete-branch inside a worktree also checks
 # out the base branch locally and fails when another worktree holds it; and it fails when GitHub already deleted the
 # branch on merge.) The branch is deleted here instead, if it is still there.

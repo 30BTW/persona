@@ -1325,7 +1325,9 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   The `Service` fields are the ones declared in `type Service struct` (an embedded type counts once); fields of the
   state structs it holds (`kbState`, the books) are not counted, and the line counts hold those once they turn hard.
   `Service` methods and source and test lines are printed only; the line counts turn hard once the platform base and
-  the first component land (#22547). With `CI_BASE_SHA`, which check-fast's diff mode sets, the counts are held to the
+  the first component land (#22547). `scripts/hooks/merge-pr.sh` runs it on the merge result
+  (`scripts/ci/merge_assistant_root.py`) and refuses a PR that adds what no row admits. With `CI_BASE_SHA`, which
+  check-fast's diff mode sets, the counts are held to the
   merge base's too, the message names the new files or fields, and the baseline may rise only by the allowances that
   landed (a fold). A
   count that falls passes with a notice: `python3 scripts/ci/lower_baselines.py --only assistant-root` lowers the
