@@ -1,5 +1,11 @@
 import native from 'libpersona_core_ohos.so';
 import {
+  hasContinuityCoreFactory,
+  registerContinuityCoreFactory
+} from '../core/CoreContinuityDriver';
+import type { ContinuityCoreClient } from '../core/CoreContinuityDriver';
+import { PersonaCore } from '../core/PersonaCore';
+import {
   attachCoreProjectionTarget,
   clearCoreProjectionCaches,
   registerCoreProjectionCacheClearer,
@@ -135,4 +141,30 @@ export function nativeCoreExportNames(hooks: CoreProjectionHooks = buildNativeCo
   if (hooks.coreProjectTaskIndex) names.push('coreProjectTaskIndex');
   if (hooks.coreProjectTurns) names.push('coreProjectTurns');
   return names;
+}
+
+/**
+ * Registers the production `PersonaCore` (`libpersona_core_ohos.so`) factory once
+ * so `CoreContinuityDriver` / `TranscriptModel` runs chat continuity in the shared Rust core.
+ */
+export function registerNativeCoreContinuity(): boolean {
+  try {
+    if (
+      typeof native.coreCreateWithChat === 'function' ||
+      typeof native.coreCreate === 'function'
+    ) {
+      registerContinuityCoreFactory((): ContinuityCoreClient => new PersonaCore());
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+/** Unbinds the native continuity factory (tests / fallback parity). */
+export function resetNativeCoreContinuity(): void {
+  registerContinuityCoreFactory(null);
+}
+
+export function nativeCoreContinuityAvailable(): boolean {
+  return hasContinuityCoreFactory();
 }

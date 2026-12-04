@@ -23,7 +23,11 @@ import { LIVE_VIEW_BACKGROUND_GRACE_MS } from '../core/FleetLiveState';
 import { Wire } from '../models/Wire';
 import { AgentViewCore } from '../models/AgentViews';
 import { clearAgentListSortCaches, nativeAgentViews } from '../core/AgentListAdapter';
-import { clearNativeCoreCaches, registerNativeCoreProjections } from '../platform/NativeCore';
+import {
+  clearNativeCoreCaches,
+  registerNativeCoreContinuity,
+  registerNativeCoreProjections
+} from '../platform/NativeCore';
 import { registerNativeScreenVideoDecoder } from '../platform/NativeScreenVideoAdapter';
 import { nativeMemoryOptimizer } from '../platform/NativeMemoryOptimizer';
 import { KnowledgeRecording } from '../models/KnowledgeRecording';
@@ -94,6 +98,7 @@ export default class EntryAbility extends UIAbility {
     // Sessions from an older manager get their five-phase view from the shared core (#15397).
     AgentViewCore.fallback = nativeAgentViews;
     registerNativeCoreProjections();
+    registerNativeCoreContinuity();
     registerNativeScreenVideoDecoder();
     TranscriptModel.snapshotPacker = packTranscriptSnapshot;
     ClientModel.registerMemoryTrimHook((_level: number): void => {

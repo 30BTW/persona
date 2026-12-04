@@ -9,9 +9,12 @@ import {
 import {
   clearNativeCoreCaches,
   nativeCoreAvailable,
+  nativeCoreContinuityAvailable,
   nativeCoreExportNames,
+  registerNativeCoreContinuity,
   registerNativeCoreProjections
 } from '../../../main/ets/platform/NativeCore';
+import { CoreContinuityDriver } from '../../../main/ets/core/CoreContinuityDriver';
 import {
   plainOpenFenceMarkdown,
   repairStreamingMarkdown,
@@ -141,9 +144,11 @@ function makePenSample(
 
 export default function wave30FlagshipE2ETests(): void {
   describe('Wave30FlagshipE2ETest', (): void => {
-    it('verifies_native_core_projections_bridge_and_cache_lifecycle', 0, (): void => {
+    it('verifies_native_core_projections_bridge_and_cache_lifecycle', 0, async (): Promise<void> => {
       const exportsFound = registerNativeCoreProjections();
       expect(nativeCoreAvailable()).assertTrue();
+      expect(registerNativeCoreContinuity()).assertTrue();
+      expect(nativeCoreContinuityAvailable()).assertTrue();
       expect(exportsFound.length >= 11).assertTrue();
       const names = nativeCoreExportNames();
       const expectedHooks: string[] = [
@@ -249,6 +254,25 @@ export default function wave30FlagshipE2ETests(): void {
 
       clearNativeCoreCaches();
       expect(hasCoreProjection('coreProjectSort')).assertTrue();
+
+      const continuityDriver = new CoreContinuityDriver('m-wave33a/s-wave33a');
+      try {
+        await continuityDriver.openChat(null);
+        expect(continuityDriver.usesRustCore).assertTrue();
+        await continuityDriver.latest({
+          items: [{ id: '1#0', seq: 1, role: 'user', kind: 'text', text: 'wave33a' }],
+          history: 'h-w33a',
+          toSeq: 1,
+          backlog: true,
+          hasMore: false
+        });
+        expect(continuityDriver.covered).assertEqual(1);
+        expect(continuityDriver.items.length).assertEqual(1);
+        expect(continuityDriver.items[0].text).assertEqual('wave33a');
+      } finally {
+        continuityDriver.close();
+        expect(continuityDriver.closed).assertTrue();
+      }
     });
 
     it('verifies_demo_repository_wave26_to_30_api_routes_end_to_end', 0, async (): Promise<void> => {
