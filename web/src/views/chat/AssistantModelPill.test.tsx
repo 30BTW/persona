@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";
 import { NEW_CONVERSATION, pickedEffort, pickedLauncher, pickedModel, pickedServiceTier, pickEffort, pickLauncher, pickModel, pickServiceTier } from "../../lib/assistant-chat";
+import { BUILTIN_MANAGER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { panelSections } from "../../lib/model-panel";
 import { parseAPIError } from "../../lib/api-errors";
 import { requestModelPicker } from "../../lib/model-switch";
@@ -70,6 +71,7 @@ const chat = (x: Partial<Session> = {}): Session =>
 
 beforeEach(() => {
   machine++;
+  setRosterDefault(BUILTIN_MANAGER);
   panel.props = null;
   toast.mockClear();
   calls = [];
@@ -125,6 +127,7 @@ afterEach(() => {
   pickLauncher(NEW_CONVERSATION, undefined);
   pickEffort(NEW_CONVERSATION, undefined);
   pickServiceTier(undefined);
+  resetManagerChoice();
 });
 
 async function show(s?: Session) {
@@ -704,6 +707,21 @@ describe("a model error's Fix it", () => {
 
 
 describe("main-only model defaults", () => {
+  it("refreshes the main and assistant launcher catalogs and the current model list on panel open", async () => {
+    await show(chat());
+    const urls = () => calls.map((call) => call.url);
+    const beforeOpen = calls.length;
+    await open();
+    const refreshed = urls().slice(beforeOpen);
+    const launchers = `/api/v1/machines/${mid()}/launchers`;
+    for (const url of [
+      `${launchers}?purpose=assistant`, `${launchers}?purpose=assistant.main`, `${launchers}/claude/models?purpose=assistant`,
+    ]) {
+      expect(urls().slice(0, beforeOpen).filter((read) => read === url)).toHaveLength(1);
+      expect(refreshed.filter((read) => read === url)).toHaveLength(1);
+    }
+  });
+
   it("shows the main binding and its next-message effort without changing a new side conversation", async () => {
     mainSetup = { provider: "relay", model: "haiku", effort: "low" };
     await show(chat({ effort: "high" }));

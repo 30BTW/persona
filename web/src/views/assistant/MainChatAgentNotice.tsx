@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import { t } from "../../i18n";
 import { ASSISTANT_MODEL_PICK_FEATURE, mainChatAgentMismatch } from "../../lib/assistant-models";
 import { launcherTitle } from "../../lib/provider-names";
-import { assistantLaunchers, readAssistantLaunchers, useModelLists, useRevisionReread } from "../../lib/session-models";
+import { executionMachineId } from "../../lib/mesh";
+import { assistantCatalogScope, assistantLaunchers, readAssistantLaunchers, useModelLists } from "../../lib/session-models";
 import { hubHas, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { Button } from "../../ui/atoms";
@@ -13,27 +14,15 @@ import { Icon } from "../../ui/icons";
 export function MainChatAgentNotice({ session, isMain, onNewMain }: { session: Session; isMain: boolean; onNewMain?: () => void }) {
   const assistant = useStore((s) => s.assistant);
   const kept = useStore((s) => hubHas(s.features, ASSISTANT_MODEL_PICK_FEATURE));
-  const mid = session.machine_id;
+  const mid = executionMachineId(session);
   useModelLists();
-  const { info, read: renderedRead } = assistantLaunchers(mid);
+  const scope = assistantCatalogScope();
+  const { info } = assistantLaunchers(mid);
+  // Share the pill's catalog even when the notice loads after the first answer. The pill refreshes launchers on
+  // session revisions and panel opens, and the shared model lists refresh availability on launcher_health.
   useEffect(() => {
-    if (isMain && mid) void readAssistantLaunchers(mid, { again: true });
-  }, [isMain, mid]);
-  // A hub-side default change can arrive while this page stays open. Follow the pill: a pushed session revision
-  // re-reads the launchers once per turn (useRevisionReread), and useModelLists redraws this notice with the answer so
-  // a stale mismatch cannot linger.
-  useRevisionReread(session, Boolean(isMain && mid), () => {
-    if (!isMain || !mid) return;
-    const read = readAssistantLaunchers(mid, { again: true });
-    // Only the exact request seen at render can have preceded this revision. If it already settled, this call returned
-    // a new promise and needs no trailing read; a request another effect starts for this revision also needs none.
-    if (!renderedRead || read !== renderedRead) return;
-    let active = true;
-    void read.then(() => {
-      if (active) void readAssistantLaunchers(mid, { again: true });
-    });
-    return () => { active = false; };
-  });
+    if (isMain && mid && scope) void readAssistantLaunchers(mid);
+  }, [isMain, mid, scope]);
   const mismatch = mainChatAgentMismatch({ session, isMain, kept, config: assistant?.launcher }, info);
   if (!mismatch) return null;
   const named = (launcher: string) => launcherTitle(launcher, info?.launchers);

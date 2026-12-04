@@ -98,8 +98,11 @@ const listKey = (mid: string, launcher: string, purpose?: "assistant", scope = c
   JSON.stringify([...launcherKeyParts(mid, launcher, scope), purpose ?? "", host]);
 const machineKey = (mid: string, scope = catalogScope()) => JSON.stringify([scope.owner, scope.manager ?? "", mid]);
 
-/** Changes when the assistant's catalog must be loaded again, including when the default manager becomes known. */
-export const assistantCatalogScope = (): string => JSON.stringify(catalogScope("assistant"));
+/** The assistant's catalog scope, once a manager is picked or the roster has settled (including the old-hub fallback). */
+export function assistantCatalogScope(): string | undefined {
+  const scope = catalogScope("assistant");
+  return scope.manager ? JSON.stringify(scope) : undefined;
+}
 export const agentCatalogScope = (): string => JSON.stringify(catalogScope());
 onManagerChoice(changed);
 onDefaultManager(changed);
