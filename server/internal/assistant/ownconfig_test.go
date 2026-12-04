@@ -67,6 +67,33 @@ func TestOwnConfigOverTheHello(t *testing.T) {
 	}
 }
 
+func TestOwnConfigKBProjectsExistingOnly(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "manager.json")
+	if err := os.WriteFile(file, []byte(`{"kb":{"projects_existing_only":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := readOwnConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := c.over(Hello{})
+	if h.KB == nil || !h.KB.ProjectsExistingOnly {
+		t.Fatalf("expected KB.ProjectsExistingOnly=true, got %+v", h.KB)
+	}
+
+	if err := os.WriteFile(file, []byte(`{"kb":{"text_days":30}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = readOwnConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = c.over(Hello{})
+	if h.KB == nil || h.KB.ProjectsExistingOnly {
+		t.Fatalf("expected KB.ProjectsExistingOnly=false when omitted, got %+v", h.KB)
+	}
+}
+
 func TestOwnConfigSupervisionBatchRange(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "manager.json")
 	write := func(value string) {

@@ -9,7 +9,60 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-var slugRe = lazyre.New(`[^\p{L}\p{N}]+`)
+var (
+	slugRe               = lazyre.New(`[^\p{L}\p{N}]+`)
+	repoPRRefRe          = lazyre.New(`(?i)^([a-z0-9_.-]+/[a-z0-9_.-]+)#\d+\b`)
+	singlePRIssueRe      = lazyre.New(`(?i)^(?:(?:pr|pull\s+request|issue|mr|bug)\s*#?\d+|#\d+)\b`)
+	conventionalCommitRe = lazyre.New(`(?i)^(?:feat|fix|chore|refactor|test|docs|ci|build|perf|style|revert)(?:\([^)]+\))?!?:\s+`)
+)
+
+func isCasualTag(tag string) bool {
+	switch strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tag), "#"))) {
+	case "闲聊", "小聊", "杂谈", "水群", "吹水", "八卦",
+		"casual", "small talk", "smalltalk", "banter", "off-topic", "offtopic", "chit-chat", "chitchat",
+		"雑談":
+		return true
+	}
+	return false
+}
+
+func isCasualChat(c *Chat) bool {
+	if c == nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(c.Importance), "P3") {
+		return true
+	}
+	for _, tag := range c.Tags {
+		if isCasualTag(tag) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSinglePRorIssueFragment(name string) bool {
+	s := strings.TrimSpace(name)
+	if s == "" {
+		return false
+	}
+	return repoPRRefRe.MatchString(s) || singlePRIssueRe.MatchString(s) || conventionalCommitRe.MatchString(s)
+}
+
+func (e *Engine) findRepoParentProject(name string) *Project {
+	m := repoPRRefRe.FindStringSubmatch(strings.TrimSpace(name))
+	if len(m) < 2 {
+		return nil
+	}
+	full := m[1]
+	if p := e.FindProject(full); p != nil {
+		return p
+	}
+	if _, repo, ok := strings.Cut(full, "/"); ok && repo != "" {
+		return e.FindProject(repo)
+	}
+	return nil
+}
 
 // Slug is the directory name of a project name ("Persona 2.0 Launch" → "persona-2-0-launch"; letters of any script are kept).
 func Slug(name string) string {
@@ -349,10 +402,19 @@ func (e *Engine) evolveProject(name, kind string, aliases []string, myRole strin
 			}
 		}
 	}
+	if p == nil {
+		p = e.findRepoParentProject(name)
+	}
 	if p != nil && p.Status == "ignored" {
 		return ""
 	}
 	if p == nil {
+		if e.ProjectsExistingOnly != nil && e.ProjectsExistingOnly() {
+			return ""
+		}
+		if isCasualChat(c) || isSinglePRorIssueFragment(name) {
+			return ""
+		}
 		name = shownName(name) // not 「X（a、b）」 as a new project's name (#5824)
 		slug := Slug(name)
 		if slug == "" {

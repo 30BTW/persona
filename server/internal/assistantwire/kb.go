@@ -194,6 +194,9 @@ type KBSettings struct {
 	// LarkMinutes is kb.lark_minutes, importing the owner's Lark minutes and document titles through lark-cli (nil or
 	// not enabled: off). Like History it is read afresh every round, so a change never reopens the knowledge base.
 	LarkMinutes *KBLarkMinutes `json:"lark_minutes,omitempty"`
+	// ProjectsExistingOnly enables top-down project governance: automatic compression only classifies into existing
+	// projects and never auto-creates new standalone top-level projects; explicit user creation still works.
+	ProjectsExistingOnly bool `json:"projects_existing_only,omitempty"`
 }
 
 // KBSourceChatID identifies a chat in its connector account, before filing in the knowledge base.

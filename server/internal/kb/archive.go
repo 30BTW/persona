@@ -92,6 +92,9 @@ type Engine struct {
 	HandleKey []byte
 	// TopicsOn says whether the knowledge points curation runs (topics.go; assistant.kb_topics). nil: it does.
 	TopicsOn func() bool
+	// ProjectsExistingOnly enables top-down project governance: when true, automatic chat compression only classifies
+	// into existing projects and never auto-creates new standalone top-level projects.
+	ProjectsExistingOnly func() bool
 	// TranscriptionReady says whether the manager can transcribe on the hub now (meeting_transcription_ready): asked
 	// only when the first upload naming a mode names hub, so it must answer at once (a cached value). nil: never
 	// ready, and such an upload is device mode with TranscriptionUnavailable.

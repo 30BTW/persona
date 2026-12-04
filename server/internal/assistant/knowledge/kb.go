@@ -138,7 +138,7 @@ func (c *Component) Get(ctx context.Context) (*kb.Engine, error) {
 }
 
 func SameKBSettings(a, b assistantwire.KBSettings) bool {
-	return a.ReadOnly == b.ReadOnly && a.Off == b.Off && a.TextDays == b.TextDays && a.AttachmentDays == b.AttachmentDays && slices.Equal(a.ExtraDirs, b.ExtraDirs) &&
+	return a.ReadOnly == b.ReadOnly && a.Off == b.Off && a.TextDays == b.TextDays && a.AttachmentDays == b.AttachmentDays && a.ProjectsExistingOnly == b.ProjectsExistingOnly && slices.Equal(a.ExtraDirs, b.ExtraDirs) &&
 		maps.Equal(a.AttachmentDaysBySource, b.AttachmentDaysBySource)
 }
 
@@ -216,6 +216,7 @@ func (c *Component) kbOpenLocked(ctx context.Context, set assistantwire.KBSettin
 	e := &kb.Engine{Store: k.store, Retries: &k.retries, Model: kbCounted("inbox.triage", c.kbModel("inbox.triage")), ModelFor: func(id string) kb.Model { return kbCounted(id, c.kbModel(id)) },
 		Owner: c.host.Owner(ctx), Logf: c.host.Logf, TextDays: set.TextDays, AttachmentDays: set.AttachmentDays, AttachmentDaysBySource: set.AttachmentDaysBySource, HandleKey: k.key, Index: c.kbIndexEntity, Unindex: c.kbUnindex, RecordingDaysFunc: c.host.RecordingTextDaysNow, AudioDaysFunc: c.host.RecordingAudioDaysNow, MinutesDaysFunc: c.host.MinutesDaysNow, TranscriptionReady: c.host.TranscriptionReadyCached, EarlierMeetingsInAnswers: true, Changed: c.kbChanged, MineObserved: c.kbObserveOwner,
 		Selection: c.kbSelectionNow, TopicsOn: c.host.TopicsNow,
+		ProjectsExistingOnly: func() bool { return set.ProjectsExistingOnly },
 		// All-day recordings: the recap time from the evening routine's (recording_host.go); their names and the day's
 		// push are the recording module's (recordingHook below).
 		DayRecapClock: c.host.EveningClock,

@@ -13,7 +13,7 @@ JSON fields:
   Raise importance only for an action I must take by a deadline with consequences: delete files after a storage limit, restricted account, failed payment, a security alert I did not trigger,
   rejected review requiring changes, or a bank/platform requesting documents or an appointment.
 - tags: 2–6 short tags; reuse equivalent existing tags.
-- projects: work real people in the chat are advancing (requirements, releases, events, team directions). Products/services mentioned by system notices, marketing, subscriptions, bills or automated reminders are NOT projects.
+- projects: work real people in the chat are advancing (requirements, releases, events, team directions). Products/services mentioned by system notices, marketing, subscriptions, bills or automated reminders are NOT projects. Single PRs/issues, one-off troubleshooting threads, and casual small-talk chats (P3) are also NOT standalone projects: fold them into an existing parent/repository project if one matches, otherwise omit them.
   name: prefer the exact known-project name alone, without parenthesized aliases or its one-line summary. Compare descriptions when names differ across chats: reuse the name for the same work and add the local name to aliases; name a new project only for genuinely new work.
   kind: short (a deliverable) or long (team mission / long-term direction). aliases: this work's own alternative names, never another known project's name or an overly broad abbreviation.
   update: one sentence of progress from these new messages (omit the project if none). my_role: my role, or empty if unknown.
@@ -33,7 +33,7 @@ JSON フィールド：
   期限までに私が行動しないと不利益がある場合だけ実情に応じて上げます。容量超過の削除、アカウント制限、支払い失敗、私が起こしていないセキュリティ警告、
   審査却下の修正、銀行やサービスからの資料提出・面談依頼などです。
 - tags：短いタグを2–6個。意味が同じ既存タグを優先します。
-- projects：会話の人が進めている仕事（要件、リリース、イベント、チームの方向性）。システム通知、販促、購読、請求、自動リマインダーに出る製品・サービスはプロジェクトではありません。
+- projects：会話の人が進めている仕事（要件、リリース、イベント、チームの方向性）。システム通知、販促、購読、請求、自動リマインダーに出る製品・サービスはプロジェクトではありません。単一の PR / Issue、一度限りの調査、雑談（P3）も独立したプロジェクトにせず、一致する既存プロジェクトに含めるか省略してください。
   name は既知のプロジェクトの元の名前だけを優先し、括弧内の別名や後ろの要約は含めません。同じ仕事か説明を照合し、同じなら元の名前を使い、この会話の呼び名を aliases に追加します。新しい仕事だけ新しい名前にします。
   kind は short（成果物のある短期仕事）か long（チームの使命や長期の方向性）。aliases はその仕事自身の別名だけ。他のプロジェクト名や広すぎる略称は入れません。
   update は新しいメッセージでの進捗を一文で（なければそのプロジェクトを省略）。my_role は私の役割、不明なら空。
@@ -53,7 +53,7 @@ JSON 字段：
   只有要我在期限内去做点什么、不做会有后果的才按实际打高：存储超限要删文件、账号受限、扣款失败、不是我触发的安全提醒、
   审核被拒要改、银行 / 平台要我补材料或约时间。
 - tags：2–6 个短标签，不预设；优先复用「已有标签」里意思相同的。
-- projects：会话里真人在推进的项目（需求、版本、活动、团队方向）。系统通知、营销、订阅、账单、自动提醒里提到的产品或服务**不是项目**，不要列。name 优先用「已知项目」里的原名，只写名字本身（列表里名字后面括号里的是别名、「：」后面是一句话，都不要抄进 name）（同一件事在不同群里常叫不同的名字，对照每个项目的一句话：是同一件事就用原名，把这里的叫法写进 aliases；确实是新的事才起新名字）；kind 是 short（有交付的短期项目）或 long
+- projects：会话里真人在推进的项目（需求、版本、活动、团队方向）。系统通知、营销、订阅、账单、自动提醒里提到的产品或服务**不是项目**，不要列。单个 PR / Issue、一次性排障以及闲聊群（P3）也不要单独建项目——有对应的已有仓库/父项目就归入其中，否则直接省略。name 优先用「已知项目」里的原名，只写名字本身（列表里名字后面括号里的是别名、「：」后面是一句话，都不要抄进 name）（同一件事在不同群里常叫不同的名字，对照每个项目的一句话：是同一件事就用原名，把这里的叫法写进 aliases；确实是新的事才起新名字）；kind 是 short（有交付的短期项目）或 long
   （团队使命、长期方向）；aliases 是这件事自己的别称（别的已知项目的名字、太泛的缩写不要写）；update 一句话说这批新消息里这个项目有什么进展（没有就不要列这个项目）；my_role 是我在里面的角色（不知道就空）。
 - people：新消息里值得记住的人，name 用消息里的名字，note 一句话说他是谁、和我什么关系（不知道就不列）。
 不知道的不要编。{{end}}

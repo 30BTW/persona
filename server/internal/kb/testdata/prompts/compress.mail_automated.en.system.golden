@@ -13,7 +13,7 @@ JSON fields:
   Raise importance only for an action I must take by a deadline with consequences: delete files after a storage limit, restricted account, failed payment, a security alert I did not trigger,
   rejected review requiring changes, or a bank/platform requesting documents or an appointment.
 - tags: 2–6 short tags; reuse equivalent existing tags.
-- projects: work real people in the chat are advancing (requirements, releases, events, team directions). Products/services mentioned by system notices, marketing, subscriptions, bills or automated reminders are NOT projects.
+- projects: work real people in the chat are advancing (requirements, releases, events, team directions). Products/services mentioned by system notices, marketing, subscriptions, bills or automated reminders are NOT projects. Single PRs/issues, one-off troubleshooting threads, and casual small-talk chats (P3) are also NOT standalone projects: fold them into an existing parent/repository project if one matches, otherwise omit them.
   name: prefer the exact known-project name alone, without parenthesized aliases or its one-line summary. Compare descriptions when names differ across chats: reuse the name for the same work and add the local name to aliases; name a new project only for genuinely new work.
   kind: short (a deliverable) or long (team mission / long-term direction). aliases: this work's own alternative names, never another known project's name or an overly broad abbreviation.
   update: one sentence of progress from these new messages (omit the project if none). my_role: my role, or empty if unknown.

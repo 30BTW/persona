@@ -73,6 +73,9 @@ type ownConfig struct {
 		// SpeakerTurnsImport: debug-only switch enabling PUT /api/v1/recordings/{id}/speakers/turns (#17674); off by
 		// default, read once at manager start, and never changeable from an app or PUT /api/v1/assistant.
 		SpeakerTurnsImport bool `json:"speaker_turns_import"`
+		// ProjectsExistingOnly: when true, automatic compression only attaches activity to existing projects and never
+		// creates new projects on the fly (#21812).
+		ProjectsExistingOnly bool `json:"projects_existing_only,omitempty"`
 	} `json:"kb"`
 	AI *aiwire.Config `json:"ai"`
 	// Inbox: of it the hello carried the models and the AI twin's machine, each replaced only when it is there (the
@@ -162,7 +165,7 @@ func (c ownConfig) over(h Hello) Hello {
 	if k := c.KB; k != nil {
 		h.KB = &assistantwire.KBSettings{Off: k.Enabled != nil && !*k.Enabled, ReadOnly: k.ReadOnly, TextDays: k.TextDays,
 			AttachmentDays: k.AttachmentDays, ExtraDirs: k.ExtraDirs, RemoteFolders: k.RemoteFolders, AttachmentDaysBySource: positiveDays(k.AttachmentDaysBySource), History: k.History,
-			LarkMinutes: k.LarkMinutes, ImportProvider: k.ImportProvider}
+			LarkMinutes: k.LarkMinutes, ImportProvider: k.ImportProvider, ProjectsExistingOnly: k.ProjectsExistingOnly}
 		h.Models.KBAI = k.AI
 	}
 	if c.AI != nil {
