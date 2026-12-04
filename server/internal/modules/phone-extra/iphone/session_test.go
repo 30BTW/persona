@@ -823,3 +823,156 @@ func TestCloseWaitsForAutoPrepare(t *testing.T) {
 		t.Fatal("maybePrepare logged after Manager.Close returned")
 	}
 }
+
+func TestConnectClearsStaleErrorOnParkedSessionAndWakesBackoff(t *testing.T) {
+	t.Run("parked idle session clears stale error and reconnects on Connect", func(t *testing.T) {
+		m, p := testManager(t, Record{Address: "192.0.2.5:49152"})
+		parkAfter = 15 * time.Millisecond
+		backoffMin = 5 * time.Millisecond
+		backoffMax = 5 * time.Millisecond
+
+		p.mu.Lock()
+		p.dialErr = &Error{Code: bridgeTimeout, Message: "network timeout"}
+		p.mu.Unlock()
+
+		if err := m.Connect(testUDID); err != nil {
+			t.Fatal(err)
+		}
+		// Wait until the session fails and parks in StateIdle with LastErrorCode == "timeout".
+		waitFor(t, func() bool {
+			d := m.Devices(context.Background())
+			return len(d) == 1 && d[0].State == StateIdle && d[0].LastErrorCode == bridgeTimeout
+		})
+
+		// Block the next dial briefly so we can verify stale error is cleared immediately upon entering StateConnecting.
+		dialEntered := make(chan struct{})
+		releaseDial := make(chan struct{})
+		var dialOnce sync.Once
+		origDial := p.dial
+		m.dial = func(ctx context.Context, rec Record, path string, ep Endpoint) (Link, json.RawMessage, error) {
+			dialOnce.Do(func() { close(dialEntered) })
+			select {
+			case <-releaseDial:
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
+			return origDial(ctx, rec, path, ep)
+		}
+		p.mu.Lock()
+		p.dialErr = nil
+		p.mu.Unlock()
+
+		if err := m.Connect(testUDID); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-dialEntered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("Connect did not start a fresh dial on parked session")
+		}
+		if d := m.Devices(context.Background()); len(d) != 1 || d[0].State != StateConnecting || d[0].LastErrorCode != "" || d[0].LastError != "" {
+			close(releaseDial)
+			t.Fatalf("while reconnecting from parked idle, want StateConnecting with cleared error, got %+v", d)
+		}
+
+		close(releaseDial)
+		waitFor(t, func() bool {
+			d := m.Devices(context.Background())
+			return len(d) == 1 && d[0].State == StateConnected && d[0].LastErrorCode == "" && d[0].LastError == ""
+		})
+	})
+
+	t.Run("Connect wakes long backoff immediately", func(t *testing.T) {
+		m, p := testManager(t, Record{Address: "192.0.2.5:49152"})
+		backoffMin = 30 * time.Second
+		backoffMax = 30 * time.Second
+		minGap = time.Millisecond
+
+		p.mu.Lock()
+		p.dialErr = &Error{Code: bridgeTimeout, Message: "network timeout"}
+		p.mu.Unlock()
+
+		if err := m.Connect(testUDID); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool {
+			d := m.Devices(context.Background())
+			return len(d) == 1 && d[0].State == StateBackoff && d[0].LastErrorCode == bridgeTimeout
+		})
+
+		p.mu.Lock()
+		p.dialErr = nil
+		p.mu.Unlock()
+
+		started := time.Now()
+		if err := m.Connect(testUDID); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool {
+			d := m.Devices(context.Background())
+			return len(d) == 1 && d[0].State == StateConnected && d[0].LastErrorCode == ""
+		})
+		if elapsed := time.Since(started); elapsed >= 5*time.Second {
+			t.Fatalf("Connect took %v to wake 30s backoff, want immediate wake", elapsed)
+		}
+	})
+
+	t.Run("USB attach wakes transient backoff once and ignores needsUser backoff", func(t *testing.T) {
+		m, p := testManager(t, Record{Address: "192.0.2.5:49152"})
+		backoffMin = 30 * time.Second
+		backoffMax = 30 * time.Second
+		minGap = time.Millisecond
+
+		// Transient failure ("timeout"): USB attach edge wakes backoff immediately.
+		p.mu.Lock()
+		p.dialErr = &Error{Code: bridgeTimeout, Message: "network timeout"}
+		p.mu.Unlock()
+
+		if err := m.Connect(testUDID); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool {
+			d := m.Devices(context.Background())
+			return len(d) == 1 && d[0].State == StateBackoff && d[0].LastErrorCode == bridgeTimeout
+		})
+
+		p.mu.Lock()
+		p.dialErr = nil
+		p.mu.Unlock()
+
+		s := m.session(testUDID)
+		s.observeUSB(true)
+		waitFor(t, func() bool {
+			d := m.Devices(context.Background())
+			return len(d) == 1 && d[0].State == StateConnected
+		})
+	})
+
+	t.Run("USB attach does not wake needsUser backoff", func(t *testing.T) {
+		m, p := testManager(t, Record{Address: "192.0.2.5:49152"})
+		backoffMin = 30 * time.Second
+		backoffMax = 30 * time.Second
+		minGap = time.Millisecond
+
+		p.mu.Lock()
+		p.dialErr = &Error{Code: "developer_mode_off", Message: "turn on developer mode"}
+		p.mu.Unlock()
+
+		if err := m.Connect(testUDID); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool {
+			d := m.Devices(context.Background())
+			return len(d) == 1 && d[0].State == StateBackoff && d[0].LastErrorCode == "developer_mode_off"
+		})
+
+		before := p.dialCount()
+		m.session(testUDID).observeUSB(true)
+		if d := m.Devices(context.Background()); d[0].State != StateBackoff || d[0].LastErrorCode != "developer_mode_off" {
+			t.Fatalf("needsUser backoff must not wake on passive USB attach: got %+v", d[0])
+		}
+		if got := p.dialCount(); got != before {
+			t.Fatalf("needsUser backoff triggered unexpected dial: before=%d after=%d", before, got)
+		}
+	})
+}

@@ -107,6 +107,7 @@ type session struct {
 	mu         sync.Mutex
 	running    bool
 	restart    bool // the live link was ended on purpose: connect again at once, not as a failure
+	usbSeen    bool // last USB attachment state observed by Manager.Devices
 	state      string
 	lastErr    error
 	errAt      time.Time // when lastErr was set
@@ -136,19 +137,47 @@ func (s *session) ensureRunning() {
 	if start {
 		s.running = true
 		s.state, s.since = StateConnecting, s.m.now()
-		if Code(s.lastErr) == CodeNotPaired { // from before the phone was paired (again)
-			s.lastErr = nil
-		}
+		// Starting fresh from StateIdle (never tried, previously not_paired, or parked after a prior failure):
+		// clear stale lastErr so the new connect cycle starts cleanly (#23013).
+		s.lastErr, s.errAt = nil, time.Time{}
 	}
 	s.mu.Unlock()
-	if start && !s.m.spawn(s.run) {
-		s.mu.Lock()
-		s.running, s.state = false, StateIdle
-		s.mu.Unlock()
+	if start {
+		select {
+		case <-s.wake: // drop any stale wake signal from an earlier cycle
+		default:
+		}
+		if !s.m.spawn(s.run) {
+			s.mu.Lock()
+			s.running, s.state = false, StateIdle
+			s.mu.Unlock()
+		}
+		return
 	}
 	select {
 	case s.wake <- struct{}{}:
 	default:
+	}
+}
+
+// observeUSB records whether this phone is currently attached over USB.
+// When an already-running session sitting in StateBackoff after a transient error sees a new USB attachment,
+// wake its backoff wait immediately so the phone reconnects without waiting out the backoff delay (#23013).
+func (s *session) observeUSB(usb bool) {
+	s.mu.Lock()
+	was := s.usbSeen
+	s.usbSeen = usb
+	wake := !was && usb && s.running && s.state == StateBackoff && !needsUser[Code(s.lastErr)]
+	if wake {
+		s.lastDemand = s.m.now()
+		s.state, s.since = StateConnecting, s.m.now()
+	}
+	s.mu.Unlock()
+	if wake {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -166,7 +195,11 @@ func (s *session) setState(state string, err error) {
 
 // run is the supervisor: connect, serve until the link drops, back off, again.
 func (s *session) run() {
+	owned := true
 	defer func() {
+		if !owned {
+			return
+		}
 		s.mu.Lock()
 		s.running = false
 		s.state, s.since = StateIdle, s.m.now() // no link outlives the supervisor
@@ -210,33 +243,48 @@ func (s *session) run() {
 		backoff = nextBackoff(backoff)
 		s.setState(StateBackoff, err)
 		s.m.logf("iphone %s: %v; again in %s", short(s.udid), err, backoff.Round(time.Second))
-		if !s.wait(backoff) {
+		cont, parked := s.wait(backoff)
+		if parked {
+			owned = false
+			return
+		}
+		if !cont {
 			return
 		}
 	}
 }
 
-// wait sleeps d, cut short (but not below minGap) by a call wanting the link. False: stop (the manager closed, or
-// nobody has wanted the link for parkAfter).
-func (s *session) wait(d time.Duration) bool {
+// wait sleeps d, cut short (but not below minGap since entering backoff) by a call or Connect wanting the link.
+// Returns (true, false) to retry, (false, true) if parked atomically into StateIdle (no demand for parkAfter),
+// or (false, false) if the manager closed.
+func (s *session) wait(d time.Duration) (cont, parked bool) {
+	started := s.m.now()
+	shortened := false
 	t := time.NewTimer(d)
 	defer t.Stop()
 	for {
 		select {
 		case <-s.m.ctx.Done():
-			return false
+			return false, false
 		case <-t.C:
 		case <-s.wake:
-			if d > minGap {
-				t.Reset(minGap)
-				d = minGap
+			if rem := minGap - s.m.now().Sub(started); rem > 0 {
+				if !shortened && rem < d {
+					t.Reset(rem)
+					shortened = true
+				}
+				continue
 			}
-			continue
 		}
 		s.mu.Lock()
-		parked := s.m.now().Sub(s.lastDemand) >= parkAfter
+		if s.m.now().Sub(s.lastDemand) >= parkAfter {
+			s.running = false
+			s.state, s.since = StateIdle, s.m.now()
+			s.mu.Unlock()
+			return false, true
+		}
 		s.mu.Unlock()
-		return !parked
+		return true, false
 	}
 }
 

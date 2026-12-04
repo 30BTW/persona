@@ -65,6 +65,9 @@ func builtinProgramsInfo() []string {
 // errNoBuiltinMethod is a method the built-in program does not have.
 var errNoBuiltinMethod = errors.New("no such method")
 
+// iphoneBridgeFor returns the active phone-extra bridge; tests may override it.
+var iphoneBridgeFor = iphoneport.Get
+
 // builtinCall answers method of the built-in program id (cua: status, call, install, grant, cancel, clipboard, cursor,
 // nolock, lock; ego: status, install, open, cancel, call, cookies.list, cookies.import, cookies.clear; iphone: status,
 // call, pair, forget, cancel).
@@ -146,13 +149,17 @@ func builtinCall(ctx context.Context, id, method string, params json.RawMessage,
 			return browserCookies(ctx, "browser."+method, params)
 		}
 	case "iphone":
-		iphone := iphoneport.Get(nodeModules()) // the phone-extra module's (internal/node/iphoneport); none: no such method
+		iphone := iphoneBridgeFor(nodeModules()) // the phone-extra module's (internal/node/iphoneport); none: no such method
 		if iphone == nil {
 			break
 		}
 		switch method {
 		case "status": // the iPhones this computer reaches, asked only while the user has the extension on
-			return iphone.Status(ctx), nil
+			var req proto.IPhoneStatusRequest
+			if len(params) > 0 {
+				_ = json.Unmarshal(params, &req)
+			}
+			return iphone.Status(ctx, req), nil
 		case "call":
 			return iphone.Call(ctx, params)
 		case "pair", "forget", "prepare": // background jobs; their state comes back with status
@@ -161,7 +168,7 @@ func builtinCall(ctx context.Context, id, method string, params json.RawMessage,
 			return iphone.Install(ctx, params)
 		case "cancel":
 			iphone.Cancel()
-			return iphone.Status(ctx), nil
+			return iphone.Status(ctx, proto.IPhoneStatusRequest{}), nil
 		}
 	case "imessage":
 		switch method {

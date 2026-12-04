@@ -54,7 +54,7 @@ func iphoneMac(t *testing.T, h *Manager, id string, devices []proto.IPhoneDevice
 		defer mu.Unlock()
 		switch method {
 		case "iphone.status":
-			seen = append(seen, phoneCallSeen{Method: method})
+			seen = append(seen, phoneCallSeen{Method: method, Raw: params})
 			return proto.IPhone{Devices: devices, Checked: time.Now(), Enabled: true, Job: job}, nil // Enabled is never the node's
 		case "iphone.call":
 			var p proto.IPhoneCall
@@ -1196,6 +1196,187 @@ func TestIPhoneConnectingFollowupConvergenceAndBounds(t *testing.T) {
 		scheduled[1].fire()
 		if calls != 2 {
 			t.Fatalf("stopped timer must not call node, calls=%d", calls)
+		}
+	})
+}
+
+func TestIPhoneStatusFreshFlagRouting(t *testing.T) {
+	t.Run("routes and query param control fresh flag", func(t *testing.T) {
+		h, _ := extensionTestHub(t)
+		ctx := context.Background()
+		mux := h.routes()
+		mac, seen := iphoneMac(t, h, "mac", []proto.IPhoneDevice{testIPhone}, nil)
+		phone := deviceToken("dev_phone", roleFull)
+		if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
+			t.Fatal(err)
+		}
+		// Wait for SetEnabled's async iphoneChanged refresh so subsequent per-request counts are deterministic.
+		deadline := time.Now().Add(3 * time.Second)
+		for len(seen()) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("SetEnabled did not trigger initial iphone.status")
+			}
+			<-time.After(5 * time.Millisecond)
+		}
+
+		lastStatusFresh := func(before int) bool {
+			t.Helper()
+			calls := seen()[before:]
+			var found []phoneCallSeen
+			for _, c := range calls {
+				if c.Method == "iphone.status" {
+					found = append(found, c)
+				}
+			}
+			if len(found) != 1 {
+				t.Fatalf("expected 1 iphone.status call, got %d (%+v)", len(found), found)
+			}
+			var req proto.IPhoneStatusRequest
+			if err := json.Unmarshal(found[0].Raw, &req); err != nil {
+				t.Fatalf("unmarshal iphone.status params %s: %v", found[0].Raw, err)
+			}
+			return req.Fresh
+		}
+
+		// Background passive refresh stays fresh=false.
+		before := len(seen())
+		h.refreshIPhone(ctx, mac)
+		if lastStatusFresh(before) {
+			t.Fatal("background refreshIPhone must send fresh=false")
+		}
+
+		// GET /api/v1/machines/{mid}/iphone and /api/v1/iphone respect ?fresh=1 / ?fresh=true and keep
+		// default polled reads passive (fresh=false).
+		for _, tc := range []struct {
+			path  string
+			token string
+			want  bool
+		}{
+			{"/api/v1/machines/mac/iphone", h.cfg.Token, false},
+			{"/api/v1/machines/mac/iphone?fresh=0", h.cfg.Token, false},
+			{"/api/v1/machines/mac/iphone?fresh=false", h.cfg.Token, false},
+			{"/api/v1/machines/mac/iphone?fresh=bogus", h.cfg.Token, false},
+			{"/api/v1/machines/mac/iphone?fresh=1", h.cfg.Token, true},
+			{"/api/v1/machines/mac/iphone?fresh=true", h.cfg.Token, true},
+			{"/api/v1/iphone", phone, false},
+			{"/api/v1/iphone?fresh=0", phone, false},
+			{"/api/v1/iphone?fresh=1", phone, true},
+			{"/api/v1/iphone?fresh=true", phone, true},
+		} {
+			before = len(seen())
+			if code, out := call(t, mux, "GET", tc.path, tc.token, ""); code != 200 {
+				t.Fatalf("GET %s: %d %v", tc.path, code, out)
+			}
+			if got := lastStatusFresh(before); got != tc.want {
+				t.Fatalf("GET %s: sent Fresh=%v, want %v", tc.path, got, tc.want)
+			}
+		}
+
+		// Enabling a machine via PUT sends a fresh=true status call (an async passive iphoneChanged refresh
+		// may also run in parallel); disabling sends only passive fresh=false calls.
+		statusFreshFlags := func(before int) []bool {
+			t.Helper()
+			var flags []bool
+			for _, c := range seen()[before:] {
+				if c.Method != "iphone.status" {
+					continue
+				}
+				var req proto.IPhoneStatusRequest
+				if err := json.Unmarshal(c.Raw, &req); err != nil {
+					t.Fatalf("unmarshal iphone.status params %s: %v", c.Raw, err)
+				}
+				flags = append(flags, req.Fresh)
+			}
+			return flags
+		}
+
+		before = len(seen())
+		if code, out := call(t, mux, "PUT", "/api/v1/machines/mac/iphone", h.cfg.Token, `{"enabled": true}`); code != 200 {
+			t.Fatalf("PUT enabled=true: %d %v", code, out)
+		}
+		if flags := statusFreshFlags(before); !slices.Contains(flags, true) {
+			t.Fatalf("PUT enabled=true must send a fresh=true status probe, got flags=%v", flags)
+		}
+		before = len(seen())
+		if code, out := call(t, mux, "PUT", "/api/v1/machines/mac/iphone", h.cfg.Token, `{"enabled": false}`); code != 200 {
+			t.Fatalf("PUT enabled=false: %d %v", code, out)
+		}
+		if flags := statusFreshFlags(before); len(flags) == 0 || slices.Contains(flags, true) {
+			t.Fatalf("PUT enabled=false must stay passive (fresh=false), got flags=%v", flags)
+		}
+	})
+
+	t.Run("fresh request schedules passive followup until ready", func(t *testing.T) {
+		h, _ := extensionTestHub(t)
+		ctx := context.Background()
+		mux := h.routes()
+		if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
+			t.Fatal(err)
+		}
+
+		var scheduled []*fakeIPhoneTimer
+		h.iphoneFollowup.waits = []time.Duration{2 * time.Second, 4 * time.Second}
+		h.iphoneFollowup.afterFunc = func(d time.Duration, f func()) iphoneFollowupTimer {
+			ft := &fakeIPhoneTimer{delay: d, fn: f}
+			scheduled = append(scheduled, ft)
+			return ft
+		}
+
+		var mu sync.Mutex
+		var freshFlags []bool
+		ctxNode, cancelNode := context.WithCancel(context.Background())
+		h2nR, h2nW := io.Pipe()
+		n2hR, n2hW := io.Pipe()
+		hubSide, nodeSide := rpc.New("h", h2nW), rpc.New("n", n2hW)
+		nodeSide.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+			var c proto.PluginNodeCall
+			_ = json.Unmarshal(params, &c)
+			if method == "plugin.node.call" && c.ID == iphoneExtensionID && c.Method == "status" {
+				var req proto.IPhoneStatusRequest
+				_ = json.Unmarshal(json.RawMessage(c.Params), &req)
+				mu.Lock()
+				freshFlags = append(freshFlags, req.Fresh)
+				n := len(freshFlags)
+				mu.Unlock()
+				if n == 1 {
+					return proto.IPhone{
+						Checked: time.Now(),
+						Devices: []proto.IPhoneDevice{{ID: "dev-1", Name: "Phone", Paired: true, State: "connecting", Code: "connecting"}},
+					}, nil
+				}
+				return proto.IPhone{
+					Checked: time.Now(),
+					Devices: []proto.IPhoneDevice{{ID: "dev-1", Name: "Phone", Paired: true, State: "connected", Connected: true, Ready: true}},
+				}, nil
+			}
+			return nil, &rpc.Error{Message: "unexpected " + method}
+		}
+		go func() { _ = hubSide.Serve(ctxNode, n2hR) }()
+		go func() { _ = nodeSide.Serve(ctxNode, h2nR) }()
+		t.Cleanup(func() { cancelNode(); _ = h2nW.Close(); _ = n2hW.Close() })
+
+		m := newMachine(h, MachineConfig{ID: "mac", Name: "mac"})
+		m.peer, m.online, m.info = hubSide, true, proto.NodeInfo{OS: "darwin", BuiltinPrograms: []string{iphoneExtensionID}}
+		h.fleetMu.Lock()
+		h.machines, h.byID["mac"] = append(h.machines, m), m
+		h.fleetMu.Unlock()
+
+		if code, out := call(t, mux, "GET", "/api/v1/machines/mac/iphone?fresh=1", h.cfg.Token, ""); code != 200 {
+			t.Fatalf("GET ?fresh=1: %d %v", code, out)
+		}
+		if len(scheduled) != 1 {
+			t.Fatalf("expected 1 followup scheduled after fresh connecting status, got %d", len(scheduled))
+		}
+		scheduled[0].fire()
+
+		mu.Lock()
+		gotFlags := append([]bool(nil), freshFlags...)
+		mu.Unlock()
+		if !slices.Equal(gotFlags, []bool{true, false}) {
+			t.Fatalf("expected initial fresh=true then passive followup fresh=false, got %v", gotFlags)
+		}
+		if got := shownIPhone(t, h, m); got == nil || len(got.Devices) != 1 || !got.Devices[0].Ready {
+			t.Fatalf("expected converged Ready device, got %+v", got)
 		}
 	})
 }
