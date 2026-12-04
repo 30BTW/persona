@@ -34,7 +34,7 @@ func TestReadOnlyCodexTerminalStart(t *testing.T) {
 			}
 			want := slices.Clone(tc.argv)
 			if tc.mode == "plan" {
-				want = append(want, "--sandbox", "read-only", "--ask-for-approval", "never")
+				want = append(want, codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...)
 			}
 			if !slices.Equal(ran, want) {
 				t.Fatalf("started with %q, want %q", ran, want)
@@ -58,6 +58,8 @@ func TestReadOnlyCodexArgumentsRejectConflicts(t *testing.T) {
 		{"-s", "workspace-write"}, {"-sworkspace-write"}, {"-s=workspace-write"},
 		{"--ask-for-approval", "never"}, {"--ask-for-approval=never"},
 		{"-a", "never"}, {"-anever"}, {"-a=never"},
+		{"-c", "sandbox_mode=workspace-write"}, {"--config=default_permissions=:workspace"},
+		{"-c", "approval_policy=on-request"}, {"-c", "permissions.custom.network.enabled=false"},
 	} {
 		t.Run(args[0], func(t *testing.T) {
 			argv := append([]string{"codex"}, args...)
@@ -146,7 +148,7 @@ func TestReadOnlyCodexResume(t *testing.T) {
 			want := slices.Clone(tc.argv)
 			wantMode := ""
 			if tc.mode == "plan" || tc.mode == "" && tc.savedMode == "plan" {
-				want = append(want, "--sandbox", "read-only", "--ask-for-approval", "never")
+				want = append(want, codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...)
 				wantMode = "plan"
 			}
 			want = append(want, "resume", startThread)
@@ -223,14 +225,14 @@ func TestReadOnlyCodexLiveResumeWithoutLocalRollout(t *testing.T) {
 func TestReadOnlyCodexArgumentsKeepOptionValues(t *testing.T) {
 	n, _, _ := startNode(t)
 	argv := []string{"codex", "--model", "-sample", "--config", "model_reasoning_effort=low"}
-	want := append(slices.Clone(argv), "--sandbox", "read-only", "--ask-for-approval", "never")
+	want := append(slices.Clone(argv), codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...)
 	got, err := n.codexReadonlyArgs("codex", argv, "plan")
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("a model value was treated as a permission flag: %q (%v)", got, err)
 	}
 	n.setManaged([]proto.ManagedLauncher{{Name: "managed-codex", Agent: "codex", Args: []string{"--model", "-sample"}}})
 	wrapper := []string{n.bin, "launch", "managed-codex"}
-	want = append(slices.Clone(wrapper), "--sandbox", "read-only", "--ask-for-approval", "never")
+	want = append(slices.Clone(wrapper), codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...)
 	got, err = n.codexReadonlyArgs("managed-codex", wrapper, "plan")
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("safe managed arguments were refused: %q (%v)", got, err)

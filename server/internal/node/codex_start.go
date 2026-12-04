@@ -487,8 +487,8 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	if dedicatedInstructions {
 		st.TaskInstructionChannel = "codex"
 	}
-	if mode == "plan" {
-		st.AppMode, st.PlanThen = mode, proto.PlanAfterMode(execution.PlanThen)
+	if codexModeIsReadOnly(mode) {
+		st.AppMode, st.PlanThen = proto.ModePlan, proto.PlanAfterMode(execution.PlanThen)
 	}
 	if legs, ok := engineHistoryOf(ctx); ok { // a switch from Claude Code starts it (engine_switch.go)
 		st.EngineHistory = legs

@@ -212,8 +212,8 @@ func (n *Node) resumeCodexThread(ctx context.Context, id, launcher, text string,
 	previousMode := st.AppMode
 	if mode != "" {
 		st.AppMode = "" // An explicit non-plan choice restores the launcher's own permission behavior.
-		if mode == "plan" {
-			st.AppMode = mode
+		if codexModeIsReadOnly(mode) {
+			st.AppMode = proto.ModePlan
 		}
 	}
 	complete := mine && st.Launcher != "" && st.Cwd != ""
@@ -279,7 +279,7 @@ func (n *Node) resumeCodexThread(ctx context.Context, id, launcher, text string,
 func (n *Node) resumeCodexSession(ctx context.Context, id, launcher, prompt, mode string) (*proto.Session, error) {
 	defer n.typing.lock(id)() // not while a message to it is resuming it too
 	if a, ok := n.agent(id); ok {
-		if mode == "plan" {
+		if codexModeIsReadOnly(mode) {
 			return nil, readonlyStartUnsupported() // A concurrent start cannot receive new CLI permission flags.
 		}
 		return n.sessionFor(id, a), nil

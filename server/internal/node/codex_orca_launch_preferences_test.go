@@ -243,7 +243,7 @@ func TestOrcaCodexLaunchPreferencesBypassConfiguredLaunchersAndExplicitModes(t *
 		{
 			name: "explicit plan mode",
 			mode: "plan",
-			want: []string{"codex", "--sandbox", "read-only", "--ask-for-approval", "never"},
+			want: append([]string{"codex"}, codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...),
 		},
 		{
 			name: "explicit bypass mode",

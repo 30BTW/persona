@@ -153,10 +153,11 @@ func TestAssistantAsideClaudeTools(t *testing.T) {
 	}
 }
 
-// A Codex side chat's turn runs commands in a read-only sandbox with no network and never asks for approval.
+// A Codex side chat's turn runs commands in a read-only sandbox with network access enabled (loopback reporting and
+// read-only web reads while disk writes remain kernel-denied) and never asks for approval.
 func TestAssistantAsideCodexSandbox(t *testing.T) {
 	p := codexAsideSandboxPolicy()
-	if p["type"] != "readOnly" || p["networkAccess"] != false || codexAsideApproval != "never" {
+	if p["type"] != "readOnly" || p["networkAccess"] != true || codexAsideApproval != "never" {
 		t.Fatalf("side sandbox %v approval %q", p, codexAsideApproval)
 	}
 }

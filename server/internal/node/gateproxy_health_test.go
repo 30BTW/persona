@@ -566,7 +566,7 @@ func TestFakeCodexAppServer(t *testing.T) {
 			}
 			reply := map[string]any{"thread": map[string]any{"id": thread, "path": path}}
 			if sandbox := os.Getenv("PERSONA_FAKE_CODEX_SANDBOX"); sandbox != "" {
-				reply["approvalPolicy"], reply["sandbox"] = "untrusted", map[string]any{"type": sandbox}
+				reply["approvalPolicy"], reply["sandbox"] = firstNonEmpty(os.Getenv("PERSONA_FAKE_CODEX_APPROVAL"), "untrusted"), map[string]any{"type": sandbox}
 			}
 			result = reply
 		}

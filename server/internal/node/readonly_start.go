@@ -13,7 +13,7 @@ func readonlyStartUnsupported() error {
 
 // codexReadonlyArgs constrains a terminal Codex without changing other modes or the launcher's own arguments.
 func (n *Node) codexReadonlyArgs(launcher string, argv []string, mode string) ([]string, error) {
-	if mode != "plan" {
+	if !codexModeIsReadOnly(mode) {
 		return argv, nil
 	}
 	if l, ok := n.managedLauncher(launcher); ok {
@@ -27,7 +27,7 @@ func (n *Node) codexReadonlyArgs(launcher string, argv []string, mode string) ([
 	}
 	// Codex 0.167 no longer accepts the thread API's legacy "untrusted" CLI policy.
 	// "never" disallows approval-based escalation out of the read-only sandbox.
-	return append(slices.Clone(argv), "--sandbox", "read-only", "--ask-for-approval", "never"), nil
+	return append(slices.Clone(argv), codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...), nil
 }
 
 func codexReadonlyConflict(argv []string) bool {
@@ -41,7 +41,20 @@ func codexReadonlyConflict(argv []string) bool {
 			return true // Do not guess precedence or replace a launcher's explicit permission choice.
 		case "--":
 			return true // Subsequent injected options would be interpreted as prompt text, not permission flags.
-		case "-c", "--config", "-m", "--model", "-p", "--profile", "-i", "--image", "-C", "--cd",
+		case "-c", "--config":
+			val := ""
+			if hasValue {
+				_, val, _ = strings.Cut(arg, "=")
+			} else if i+1 < len(argv) {
+				i++
+				val = argv[i]
+			}
+			key, _, _ := strings.Cut(val, "=")
+			key = strings.TrimSpace(key)
+			if key == "sandbox_mode" || key == "default_permissions" || key == "approval_policy" || strings.HasPrefix(key, "permissions.") {
+				return true // Do not replace a launcher's explicit -c permission or sandbox override.
+			}
+		case "-m", "--model", "-p", "--profile", "-i", "--image", "-C", "--cd",
 			"--remote", "--remote-auth-token-env", "--local-provider", "--enable", "--disable", "--add-dir":
 			if !hasValue {
 				i++ // An option's value is not another permission flag.

@@ -67,9 +67,11 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		}
 	}
 	if c.p.origin == originAside || n.assistantOrigin(id) == originAside {
-		// A side chat (assistant_aside.go) runs commands, read-only: git log works, a write or the network fails, and no
+		// A side chat (assistant_aside.go) runs commands through the unified read-only capability mapping:
+		// file writes are kernel-denied, loopback reporting and read-only network access work, and no
 		// command asks the owner (an approval would be a card from a read-only chat).
-		params["approvalPolicy"], params["sandbox"] = codexAsideApproval, "read-only"
+		spec := codexCapabilitySpecFor(codexCapReadOnly)
+		params["approvalPolicy"], params["sandbox"] = spec.approval, spec.threadSandbox
 	} else if mode != "" {
 		approval, sandbox := codexPolicy(mode)
 		params["approvalPolicy"], params["sandbox"] = approval, sandbox
@@ -223,46 +225,28 @@ func (n *Node) codexPermissionMode(id string) string {
 	return ""
 }
 
-// codexPolicy maps the explicitly selected permission mode to the native thread and turn settings.
+// codexPolicy maps the explicitly selected permission mode or capability level to native thread and turn settings.
 // Full access disables command approvals; connector confirmations remain in their proxies and CLI wrappers.
 func codexPolicy(mode string) (approval, sandbox string) {
-	switch mode {
-	case "auto":
-		return "on-request", "workspace-write"
-	case "plan":
-		return "untrusted", "read-only"
-	case proto.ModeBypass:
-		return "never", "danger-full-access"
-	}
-	return "untrusted", "workspace-write"
+	spec := codexPolicySpec(mode)
+	return spec.approval, spec.threadSandbox
 }
 
 // codexAsideApproval is a side chat's approval policy: never ask, so a command the read-only sandbox refuses fails
 // back to the model instead of raising a card.
 const codexAsideApproval = "never"
 
-// codexAsideSandboxPolicy is a side chat's turn sandbox: the files read-only (the memory directory included), no
-// network. Commands still run, so the owner's read-only shell use (git log, a script that prints) works.
+// codexAsideSandboxPolicy is a side chat's turn sandbox: the unified read-only mapping (files read-only including the
+// memory directory, networkAccess enabled for loopback reporting and read-only web reads).
 func codexAsideSandboxPolicy() map[string]any {
-	return map[string]any{"type": "readOnly", "networkAccess": false}
+	return codexCapabilitySpecFor(codexCapReadOnly).sandboxPolicy("")
 }
 
-// codexSandboxPolicy is the turn's sandbox. The network is open in workspace-write where every command is asked
-// about anyway (the Lark extension's ol, ssh to the user's computers); in auto it stays closed, so going out (ol included)
-// is an escalation that comes to the node. The memory directory (outside the assistant's own) is writable.
+// codexSandboxPolicy is the turn's sandbox. Read-only uses readOnly with networkAccess enabled (for loopback reporting
+// and HTTPS reads while kernel-denying disk writes); workspace-write keeps network open under untrusted approvals and
+// closed under on-request/auto so network egress escalates; full access uses dangerFullAccess.
 func codexSandboxPolicy(mode, memDir string) map[string]any {
-	roots := []string{}
-	if memDir != "" {
-		roots = append(roots, memDir)
-	}
-	switch _, sandbox := codexPolicy(mode); sandbox {
-	case "read-only":
-		return map[string]any{"type": "readOnly", "networkAccess": false}
-	case "danger-full-access":
-		return map[string]any{"type": "dangerFullAccess"}
-	}
-	return map[string]any{"type": "workspaceWrite", "writableRoots": roots, "networkAccess": mode != "auto",
-		"excludeTmpdirEnvVar": false, "excludeSlashTmp": false}
+	return codexPolicySpec(mode).sandboxPolicy(memDir)
 }
 
 // deliver hands a user message to the thread: a new turn when idle, steered into the running turn otherwise. live is

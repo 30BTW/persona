@@ -516,7 +516,7 @@ func TestGuardedCodexResumeKeepsItsOriginalReadOnlyMode(t *testing.T) {
 	mu.Lock()
 	args := strings.Join(file.Argv, " ")
 	mu.Unlock()
-	if !strings.Contains(args, "--sandbox read-only") || strings.Contains(args, "--dangerously-bypass") ||
+	if !strings.Contains(args, strings.Join(codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs(), " ")) || strings.Contains(args, "--dangerously-bypass") ||
 		!strings.Contains(args, "--model gpt-7") || !strings.Contains(args, "resume "+startThread) {
 		t.Fatalf("guarded resume changed the original constraints: %s", args)
 	}

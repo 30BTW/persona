@@ -22,7 +22,7 @@ func TestCodexPermissionModesReachThreadAndTurn(t *testing.T) {
 		{"default", "untrusted", "workspace-write", "workspaceWrite", true},
 		{"acceptEdits", "untrusted", "workspace-write", "workspaceWrite", true},
 		{"auto", "on-request", "workspace-write", "workspaceWrite", false},
-		{"plan", "untrusted", "read-only", "readOnly", false},
+		{"plan", "never", "read-only", "readOnly", true},
 		{proto.ModeBypass, "never", "danger-full-access", "dangerFullAccess", false},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {

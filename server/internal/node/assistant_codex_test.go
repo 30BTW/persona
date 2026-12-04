@@ -881,6 +881,9 @@ func TestModeFromCodex(t *testing.T) {
 	if got := modeFromCodex("untrusted", "danger-full-access"); got != proto.ModeBypass {
 		t.Errorf("historical full access read as %q", got)
 	}
+	if got := modeFromCodex("untrusted", "read-only"); got != proto.ModePlan {
+		t.Errorf("historical plan read as %q", got)
+	}
 }
 
 // A Codex rollout of the assistant starts with tens of KB of instructions: the first prompt (the title until Codex

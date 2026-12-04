@@ -57,7 +57,7 @@ func TestStoppedCodexNativeArchiveAndGuardedResume(t *testing.T) {
 	file := got()
 	args := strings.Join(file.Argv, " ")
 	if file.Prompt != "Continue the assigned task" || !strings.Contains(args, "resume "+startThread) ||
-		!strings.Contains(args, "--sandbox read-only") || !strings.Contains(args, "--model gpt-7") {
+		!strings.Contains(args, strings.Join(codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs(), " ")) || !strings.Contains(args, "--model gpt-7") {
 		t.Fatalf("resume lost identity, prompt or launch constraints: %+v", file)
 	}
 }
@@ -135,7 +135,7 @@ func TestArchivedCodexResumeRestoresBeforeOpeningTerminal(t *testing.T) {
 			file := got()
 			args := strings.Join(file.Argv, " ")
 			if file.Prompt != "Continue the assigned task" || !strings.Contains(args, "resume "+startThread) ||
-				!strings.Contains(args, "--sandbox read-only") || !strings.Contains(args, "--model gpt-7") ||
+				!strings.Contains(args, strings.Join(codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs(), " ")) || !strings.Contains(args, "--model gpt-7") ||
 				strings.Contains(args, "--dangerously-bypass") {
 				t.Fatalf("resume lost its prompt, identity or original constraints: %+v", file)
 			}

@@ -109,7 +109,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	if resume != "" && validID(resume) && n.codexPath(resume) != "" && !n.isAssistantSession(resume) {
 		if _, live := n.agent(resume); !live { // a Codex thread nothing runs (codex_resume.go)
 			return n.resumeCodexSession(ctx, resume, launcher, prompt, mode)
-		} else if mode == "plan" {
+		} else if codexModeIsReadOnly(mode) {
 			return nil, readonlyStartUnsupported() // CLI flags cannot constrain a process that is already running.
 		}
 	}
@@ -200,7 +200,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			return nil, err
 		}
 	}
-	if backend := backendLaunchFrom(ctx); backend != nil && codex && mode != "plan" {
+	if backend := backendLaunchFrom(ctx); backend != nil && codex && !codexModeIsReadOnly(mode) {
 		for _, repo := range backend.executor.journal.Repositories {
 			argv = append(argv, "--add-dir", repo.CommonDir)
 		}
@@ -208,7 +208,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	if codex && execution.SecretTicket != "" { // Codex would start without the values (secretenv.go)
 		return nil, refusal(secretEnvAgentCode, secretEnvAgentText, nil)
 	}
-	if mode == "plan" {
+	if mode == "plan" || (codex && codexModeIsReadOnly(mode)) {
 		if codex && kind != traexAgent {
 			if argv, err = n.codexReadonlyArgs(launcher, argv, mode); err != nil {
 				return nil, err
@@ -237,7 +237,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	resumeWithTranscript := false
 	if resume != "" {
 		if a, ok := n.agent(resume); ok {
-			if mode == "plan" && a.Agent == "codex" {
+			if codexModeIsReadOnly(mode) && a.Agent == "codex" {
 				return nil, readonlyStartUnsupported() // A live thread without a local rollout cannot acquire CLI flags either.
 			}
 			n.starts.recovered(resume)

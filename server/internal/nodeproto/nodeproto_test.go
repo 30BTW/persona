@@ -120,6 +120,15 @@ func TestNodeInstanceIsAnnounced(t *testing.T) {
 	}
 }
 
+func TestCodexReadOnlyNetworkCapabilityAnnouncedAndOptional(t *testing.T) {
+	if !slices.Contains(Announced, CodexReadOnlyNetwork) {
+		t.Fatalf("Announced lacks %q", CodexReadOnlyNetwork)
+	}
+	if slices.Contains(Required, CodexReadOnlyNetwork) {
+		t.Fatalf("%q is required: managers must keep driving older nodes without it", CodexReadOnlyNetwork)
+	}
+}
+
 // The hot-update names are stable and never in Announced or Required: a node adds them only behind its local switch.
 func TestReservedHotUpdateCapabilitiesAreNotAnnounced(t *testing.T) {
 	if !slices.Equal(Reserved, []string{"node_runner_v1", "node_hot_update_v1"}) {

@@ -30,6 +30,8 @@ func codexStartParams(argv []string, cwd string, e modelExecution) (params map[s
 	}
 	params = map[string]any{"cwd": cwd}
 	var addDirs []string
+	var roConfig map[string]any
+	var roMask uint8
 	for i := 1; i < len(argv); i++ {
 		flag, value, inline := strings.Cut(argv[i], "=")
 		switch flag {
@@ -60,6 +62,16 @@ func codexStartParams(argv []string, cwd string, e modelExecution) (params map[s
 				}
 				addDirs = append(addDirs, value)
 			case "-c":
+				if bit := codexReadOnlyNetworkConfigBit(value); bit != 0 {
+					if roConfig == nil {
+						roConfig = map[string]any{}
+					}
+					if err := setSourceOverride(roConfig, value); err != nil {
+						return nil, ""
+					}
+					roMask |= bit
+					continue
+				}
 				key, _, _ := strings.Cut(value, "=")
 				if strings.TrimSpace(key) != "developer_instructions" {
 					return nil, ""
@@ -77,6 +89,14 @@ func codexStartParams(argv []string, cwd string, e modelExecution) (params map[s
 		default:
 			return nil, ""
 		}
+	}
+	if roMask != 0 {
+		// Only forward a complete, intact read-only networked permissions profile,
+		// and never alongside an explicit --sandbox flag (which overrides default_permissions).
+		if roMask != codexReadOnlyNetworkConfigAllBits || params["sandbox"] != nil {
+			return nil, ""
+		}
+		params["config"] = roConfig
 	}
 	if len(addDirs) != 0 {
 		if endpoint != "" || !filepath.IsAbs(cwd) {
@@ -100,7 +120,7 @@ func shouldPrepareCodexThread(argv []string, cwd string, runs modelExecution, de
 		return true
 	}
 	params, _ := codexStartParams(argv, cwd, runs)
-	for _, key := range []string{"model", "sandbox", "approvalPolicy", "developerInstructions"} {
+	for _, key := range []string{"model", "sandbox", "approvalPolicy", "developerInstructions", "config"} {
 		if _, ok := params[key]; ok {
 			return true
 		}
@@ -111,7 +131,8 @@ func shouldPrepareCodexThread(argv []string, cwd string, runs modelExecution, de
 func codexStartPreservesWriteAccess(params map[string]any, sandbox json.RawMessage) bool {
 	roots, _ := params["runtimeWorkspaceRoots"].([]string)
 	mode, explicit := params["sandbox"].(string)
-	if len(roots) == 0 && !explicit {
+	readOnlyConfig := codexStartHasReadOnlyNetworkConfig(params)
+	if len(roots) == 0 && !explicit && !readOnlyConfig {
 		return true
 	}
 	var policy struct {
@@ -123,11 +144,11 @@ func codexStartPreservesWriteAccess(params map[string]any, sandbox json.RawMessa
 	}
 	switch policy.Type {
 	case "readOnly":
-		return mode == "read-only" && len(roots) == 0
+		return (mode == "read-only" || readOnlyConfig) && len(roots) == 0
 	case "dangerFullAccess":
-		return !explicit || mode == "danger-full-access"
+		return !readOnlyConfig && (!explicit || mode == "danger-full-access")
 	case "workspaceWrite":
-		if explicit && mode != "workspace-write" {
+		if readOnlyConfig || (explicit && mode != "workspace-write") {
 			return false
 		}
 		if len(roots) == 0 {
@@ -325,7 +346,12 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 				return nil, err
 			}
 		}
-		params["config"] = map[string]any{"model_reasoning_effort": e.Effort}
+		cfg, _ := params["config"].(map[string]any)
+		if cfg == nil {
+			cfg = map[string]any{}
+			params["config"] = cfg
+		}
+		cfg["model_reasoning_effort"] = e.Effort
 	}
 	var reply struct {
 		Thread      remoteThreadData

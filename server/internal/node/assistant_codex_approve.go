@@ -160,8 +160,8 @@ func (c *codexConn) decide(ctx context.Context, method string, raw json.RawMessa
 				return map[string]any{"decision": "decline"}, nil
 			}
 		}
-		// Writing its memory is unasked, like Claude's auto-memory (not in plan mode, which writes nothing).
-		if mode == proto.ModeBypass || mode == "acceptEdits" || (mode != "plan" && r.GrantRoot == "" && allUnder(paths, cwd, c.memDir)) {
+		// Writing its memory is unasked, like Claude's auto-memory (not in read-only/plan mode, which writes nothing).
+		if mode == proto.ModeBypass || mode == "acceptEdits" || (!codexModeIsReadOnly(mode) && r.GrantRoot == "" && allUnder(paths, cwd, c.memDir)) {
 			return map[string]any{"decision": "accept"}, nil
 		}
 		ix.ToolName = "Edit"

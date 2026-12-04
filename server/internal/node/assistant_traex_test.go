@@ -227,11 +227,12 @@ func TestTraexTaskStartsAndResumesWithAttestedPolicy(t *testing.T) {
 	n.mu.Lock()
 	n.modes, n.akeys, n.metas, n.bgScans = map[string]sessionModes{}, map[string]*assistantProc{}, map[string]quickMeta{}, map[string]*bgScan{}
 	n.mu.Unlock()
-	for _, tc := range []struct{ origin, mode, sandbox string }{
-		{"task", "plan", "readOnly"},
-		{originInbox, proto.ModeDefault, "workspaceWrite"},
+	for _, tc := range []struct{ origin, mode, approval, sandbox string }{
+		{"task", "plan", "never", "readOnly"},
+		{originInbox, proto.ModeDefault, "untrusted", "workspaceWrite"},
 	} {
 		t.Run(tc.origin, func(t *testing.T) {
+			t.Setenv("PERSONA_FAKE_CODEX_APPROVAL", tc.approval)
 			t.Setenv("PERSONA_FAKE_CODEX_SANDBOX", tc.sandbox)
 			for _, id := range []string{"", thread} {
 				p, err := n.spawnAssistantAppServer(traexAgent, id, t.TempDir(), launcher, id != "", false, tc.mode, modelExecution{Origin: tc.origin, OriginKnown: true, Model: "fixture", Effort: "high", UseEffort: true})
