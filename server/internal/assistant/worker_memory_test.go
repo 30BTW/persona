@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -859,4 +861,235 @@ func TestWorkerMemoryReportWritesAfterFinalAnswerWithoutWorkDone(t *testing.T) {
 		proto.Item{ID: "answer", Seq: 4, Kind: proto.KindText, Role: "assistant", Text: workerMemoryConclusion})
 	env.reportDone(t, turnEnd)
 	assertOriginalWorkerMemory(t, workerMemoryRecords(t, env.e, "explicit"))
+}
+
+// Structured TaskPhaseDone tasks short-circuit triage via taskRuntimeWork without calling triageTurnModel.
+// The localized triage key must resolve cleanly, triage must stay non-blocking, and the async worker memory
+// goroutine must fetch the turn transcript on demand and prefer the report_to_supervisor text as conclusion.
+func TestWorkerMemoryRuntimeDoneReadsTranscriptAndUsesReportText(t *testing.T) {
+	env := newWorkerMemoryEnv(t)
+	env.setProject(t, "explicit")
+	env.s.todos.mu.Lock()
+	env.s.todos.todos[env.todo.ID].Phase = assistantwire.TaskPhaseDone
+	env.s.todos.mu.Unlock()
+
+	multilineReport := "Fixed the retry loop.\nVerified with targeted unit tests."
+	rawReport, _ := json.Marshal(map[string]any{
+		"kind":     "done",
+		"text":     multilineReport,
+		"evidence": []string{workerMemoryPR, workerMemoryIssue},
+	})
+	env.f.setItems(
+		proto.Item{ID: "prompt", Seq: 1, Kind: proto.KindText, Role: "user", Text: "Fix the retry loop.", TS: turnEnd.Add(-time.Minute)},
+		proto.Item{ID: "report", Seq: 2, Kind: proto.KindToolUse, Role: "assistant", ToolUseID: "report-call",
+			ToolName: "report_to_supervisor", ToolInput: rawReport, TS: turnEnd.Add(-time.Second)},
+		proto.Item{ID: "report-result", Seq: 3, Kind: proto.KindToolResult, Role: "tool", ToolUseID: "report-call", Text: "sent"},
+		proto.Item{ID: "answer", Seq: 4, Kind: proto.KindText, Role: "assistant", Text: "All checks pass.", TS: turnEnd})
+	session := stopped("s1", "All checks pass.")
+	session.Cwd = "/code/worker"
+	env.f.setSessions("box", session)
+
+	logs := captureServiceLogs(env.s)
+	var syncItemsCalls int
+	var deferred []func()
+	env.s.runWorkerOutcome = func(run func()) {
+		env.f.mu.Lock()
+		for _, c := range env.f.calls {
+			if c.Method == DeviceSessionItems {
+				syncItemsCalls++
+			}
+		}
+		env.f.mu.Unlock()
+		deferred = append(deferred, run)
+	}
+
+	triage(t, env.s, "s1")
+	if syncItemsCalls != 0 {
+		t.Errorf("rule shortcut triage made %d synchronous session.items call(s), want 0", syncItemsCalls)
+	}
+	gotWork := entryOf(t, env.s, "s1").Work
+	wantLine := i18n.T(env.s.lang(context.Background()), "assistant-agents_triage.done")
+	if gotWork.Phase != proto.WorkDone || gotWork.By != "rule" || gotWork.Line != wantLine {
+		t.Errorf("runtime done work = %+v, want Phase=done By=rule Line=%q", gotWork, wantLine)
+	}
+	for _, run := range deferred {
+		run()
+	}
+	env.s.tasks.outcomeRuns.Wait()
+
+	joinedLogs := strings.Join(logs(), "\n")
+	if strings.Contains(joinedLogs, "assistant-agents_work.done") {
+		t.Errorf("logs leaked missing i18n key: %q", joinedLogs)
+	}
+	if strings.Contains(joinedLogs, "done turn has no captured transcript") {
+		t.Errorf("unexpected missing-transcript WARN: %q", joinedLogs)
+	}
+
+	records := workerMemoryRecords(t, env.e, "explicit")
+	if len(records) != 1 {
+		t.Errorf("worker memory records = %+v, want 1", records)
+	} else {
+		got := records[0]
+		wantConclusion := "Fixed the retry loop. Verified with targeted unit tests."
+		if got.TodoID != env.todo.ID || got.Agent != "s1" || got.Turn != 1 || got.ItemIndex != 1 {
+			t.Errorf("unexpected record identity: %+v", got)
+		}
+		if got.Conclusion != wantConclusion || !slices.Equal(got.Links, []string{workerMemoryPR, workerMemoryIssue}) {
+			t.Errorf("unexpected record content: %+v, want conclusion %q", got, wantConclusion)
+		}
+	}
+
+	// Verify taskRuntimeWork uses assistant-agents_triage.done across all supported locales.
+	for _, lang := range i18n.Langs {
+		got := taskRuntimeWork(Todo{Phase: assistantwire.TaskPhaseDone}, lang)
+		want := i18n.T(lang, "assistant-agents_triage.done")
+		if got.Line != want || strings.Contains(got.Line, "assistant-agents_work.done") {
+			t.Errorf("taskRuntimeWork(done, %q).Line = %q, want %q", lang, got.Line, want)
+		}
+	}
+
+	// Long report text is normalized to one line and clipped to 200 runes as the conclusion fallback.
+	envLong := newWorkerMemoryEnv(t)
+	envLong.setProject(t, "explicit")
+	envLong.s.todos.mu.Lock()
+	envLong.s.todos.todos[envLong.todo.ID].Phase = assistantwire.TaskPhaseDone
+	envLong.s.todos.mu.Unlock()
+	longText := "Header line\n" + strings.Repeat("x", 240)
+	longRaw, _ := json.Marshal(map[string]any{"kind": "done", "text": longText})
+	envLong.f.setItems(
+		proto.Item{ID: "prompt", Seq: 1, Kind: proto.KindText, Role: "user", Text: "Fix the retry loop.", TS: turnEnd.Add(-time.Minute)},
+		proto.Item{ID: "report", Seq: 2, Kind: proto.KindToolUse, Role: "assistant", ToolUseID: "report-call",
+			ToolName: "report_to_supervisor", ToolInput: longRaw, TS: turnEnd.Add(-time.Second)},
+		proto.Item{ID: "report-result", Seq: 3, Kind: proto.KindToolResult, Role: "tool", ToolUseID: "report-call", Text: "sent"})
+	longSess := stopped("s1", "")
+	longSess.Cwd = "/code/worker"
+	envLong.f.setSessions("box", longSess)
+	triage(t, envLong.s, "s1")
+	envLong.s.tasks.outcomeRuns.Wait()
+	envLong.f.mu.Lock()
+	asked := slices.Clone(envLong.f.outcomeAsked)
+	envLong.f.mu.Unlock()
+	wantClipped := clip(oneLine(longText), 200)
+	if len(asked) != 1 || !strings.Contains(asked[0].User, wantClipped) || strings.Contains(asked[0].User, strings.Repeat("x", 205)) {
+		t.Fatalf("outcome model input did not receive 200-rune clipped one-line report text: %+v", asked)
+	}
+
+	// Control: a specific non-generic conclusion (e.g. from model triage) is not overwritten by report_to_supervisor text.
+	envSpecific := newWorkerMemoryEnv(t)
+	envSpecific.setProject(t, "explicit")
+	specificItems := []proto.Item{
+		{ID: "prompt", Seq: 1, Kind: proto.KindText, Role: "user", Text: "Fix retry loop.", TS: turnEnd.Add(-time.Minute)},
+		{ID: "report", Seq: 2, Kind: proto.KindToolUse, Role: "assistant", ToolUseID: "report-call",
+			ToolName: "report_to_supervisor", ToolInput: workerMemoryReportInput(), TS: turnEnd.Add(-time.Second)},
+		{ID: "report-result", Seq: 3, Kind: proto.KindToolResult, Role: "tool", ToolUseID: "report-call", Text: "sent"},
+	}
+	const specificLine = "Model summary: bounded retries and verified tests."
+	envSpecific.s.goRecordWorkerDone(context.Background(), db.SessionWork{
+		MachineID: "box", SessionID: "s1", TurnAt: turnEnd,
+		Work: proto.WorkState{Phase: proto.WorkDone, By: workByModel, Line: specificLine},
+	}, specificItems)
+	envSpecific.s.tasks.outcomeRuns.Wait()
+	specRecords := workerMemoryRecords(t, envSpecific.e, "explicit")
+	if len(specRecords) != 1 || specRecords[0].Conclusion != specificLine {
+		t.Fatalf("specific WorkDone line was overwritten: %+v, want %q", specRecords, specificLine)
+	}
+}
+
+// When the node returns no transcript items on fallback read while still on the same turn,
+// worker memory still logs the missing-transcript warning and writes nothing.
+func TestWorkerMemoryRuntimeDoneWarnsWhenTranscriptEmpty(t *testing.T) {
+	env := newWorkerMemoryEnv(t)
+	env.setProject(t, "explicit")
+	env.s.todos.mu.Lock()
+	env.s.todos.todos[env.todo.ID].Phase = assistantwire.TaskPhaseDone
+	env.s.todos.mu.Unlock()
+
+	session := stopped("s1", "All checks pass.")
+	session.Cwd = "/code/worker"
+	env.f.setSessions("box", session)
+	env.f.setItems() // empty transcript from node
+
+	logs := captureServiceLogs(env.s)
+	triage(t, env.s, "s1")
+	env.s.tasks.outcomeRuns.Wait()
+
+	joinedLogs := strings.Join(logs(), "\n")
+	wantWarn := fmt.Sprintf("WARN worker memory todo %s: done turn has no captured transcript", env.todo.ID)
+	if !strings.Contains(joinedLogs, wantWarn) {
+		t.Fatalf("logs = %q, want warning %q", joinedLogs, wantWarn)
+	}
+	if got := workerMemoryRecords(t, env.e, "explicit"); len(got) != 0 {
+		t.Fatalf("empty transcript unexpectedly wrote memory: %+v", got)
+	}
+}
+
+// When the session has already moved to a newer turn (either before or during the fallback transcript read),
+// worker memory abandons the write so newer turn content is never attributed to the earlier done turn.
+func TestWorkerMemoryRuntimeDoneSkipsWhenNewTurnStarted(t *testing.T) {
+	for _, stage := range []string{"before read", "during read"} {
+		t.Run(stage, func(t *testing.T) {
+			env := newWorkerMemoryEnv(t)
+			env.setProject(t, "explicit")
+			env.s.todos.mu.Lock()
+			env.s.todos.todos[env.todo.ID].Phase = assistantwire.TaskPhaseDone
+			env.s.todos.mu.Unlock()
+
+			session := stopped("s1", "All checks pass.")
+			session.Cwd = "/code/worker"
+			env.f.setSessions("box", session)
+
+			newerSession := proto.Session{
+				MachineID: "box", SessionID: "s1", Cwd: "/code/worker",
+				Status: proto.StatusDone, UpdatedAt: turnEnd.Add(time.Minute), LastText: "Newer turn outcome",
+			}
+			newerItems := []proto.Item{
+				{ID: "prompt-2", Seq: 20, Kind: proto.KindText, Role: "user", Text: "Second turn", TS: turnEnd.Add(30 * time.Second)},
+				{ID: "answer-2", Seq: 21, Kind: proto.KindText, Role: "assistant", Text: "Newer turn outcome", TS: turnEnd.Add(time.Minute)},
+			}
+			env.f.setItems(newerItems...)
+
+			logs := captureServiceLogs(env.s)
+			var deferred []func()
+			var itemsCalls int
+			if stage == "before read" {
+				env.s.runWorkerOutcome = func(run func()) {
+					deferred = append(deferred, run)
+				}
+				env.f.answerNode(DeviceSessionItems, func(_ string, _ json.RawMessage) (any, error) {
+					itemsCalls++
+					return map[string]any{"items": newerItems}, nil
+				})
+			} else {
+				env.f.answerNode(DeviceSessionItems, func(_ string, _ json.RawMessage) (any, error) {
+					itemsCalls++
+					// fakeHub holds f.mu while invoking answerNode; advance session state directly.
+					env.f.sessions["box"] = []proto.Session{newerSession}
+					return map[string]any{"items": newerItems}, nil
+				})
+			}
+
+			triage(t, env.s, "s1")
+			if stage == "before read" {
+				env.f.setSessions("box", newerSession)
+				for _, run := range deferred {
+					run()
+				}
+			}
+			env.s.tasks.outcomeRuns.Wait()
+
+			wantItemsCalls := 1
+			if stage == "before read" {
+				wantItemsCalls = 0
+			}
+			if itemsCalls != wantItemsCalls {
+				t.Fatalf("session.items calls = %d, want %d", itemsCalls, wantItemsCalls)
+			}
+			if got := workerMemoryRecords(t, env.e, "explicit"); len(got) != 0 {
+				t.Fatalf("new-turn items were mistakenly recorded into old task memory: %+v", got)
+			}
+			if joined := strings.Join(logs(), "\n"); strings.Contains(joined, "done turn has no captured transcript") {
+				t.Fatalf("abandoned new-turn read should not log missing-transcript WARN: %q", joined)
+			}
+		})
+	}
 }

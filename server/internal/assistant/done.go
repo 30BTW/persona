@@ -1543,6 +1543,7 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 			s.saveDeferredTaskAction(ctx, t.ID, work, c, deferredTaskAction{
 				DeferUntil: until, Parent: t.Supervision.Supervisor, ResultID: randomHex(12), Round: t.Supervision.Round,
 			}) {
+			s.logf("task %s: review deferred until %s (recent owner input)", t.ID, until.UTC().Format(time.RFC3339))
 			s.todosChanged(ctx)
 			return
 		}

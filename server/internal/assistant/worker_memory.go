@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -131,6 +132,34 @@ func workerReportEvidenceLinks(it proto.Item) []string {
 	return workerEvidenceLinks(workerNormalizedEvidence(report.Evidence))
 }
 
+func workerReportText(it proto.Item) string {
+	if it.Kind != proto.KindToolUse ||
+		it.ToolName != "report_to_supervisor" && !slices.Contains(compat.MCPToolNames([]string{"report_to_supervisor"}), it.ToolName) {
+		return ""
+	}
+	var report struct {
+		Kind string `json:"kind"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(it.ToolInput, &report) != nil || report.Kind != upReportDone {
+		return ""
+	}
+	return strings.TrimSpace(report.Text)
+}
+
+func isGenericDoneLine(line string) bool {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return true
+	}
+	for _, lang := range i18n.Langs {
+		if line == i18n.T(lang, "assistant-agents_triage.done") {
+			return true
+		}
+	}
+	return false
+}
+
 // workerOutcomeCandidate reports whether an item could have owned a legacy outcome record: a successful done report or
 // final assistant text. Unrelated or failed tools do not make the old ID ambiguous.
 func workerOutcomeCandidate(items []proto.Item, index int) bool {
@@ -175,8 +204,10 @@ func workerLegacyIDAllowed(items []proto.Item, index int) bool {
 	return true
 }
 
-// goRecordWorkerDone records a committed WorkDone using the exact items triage read, never a later turn. Resolve the todo
-// and its directory before starting the asynchronous write so a later assignment cannot change ownership.
+// goRecordWorkerDone records a committed WorkDone using the exact items triage read, or fetches the turn transcript
+// asynchronously when triage short-circuited without reading it (verifying the session stayed on the same turn before
+// and after the read). Resolve the todo and its directory before starting the asynchronous write so a later assignment
+// cannot change ownership.
 func (s *Service) goRecordWorkerDone(ctx context.Context, work db.SessionWork, items []proto.Item) {
 	ctx = context.WithoutCancel(ctx)
 	t, ok := s.workerTodoOf(ctx, work.MachineID, work.SessionID)
@@ -187,8 +218,39 @@ func (s *Service) goRecordWorkerDone(ctx context.Context, work db.SessionWork, i
 	s.goRecordWorkerDoneForTodo(ctx, t, cwd, work, items)
 }
 
+func (s *Service) workerOnSameTurn(ctx context.Context, machine, session string, turnAt time.Time) bool {
+	if turnAt.IsZero() {
+		return false
+	}
+	c, ok := s.session(ctx, machine, session)
+	return ok && c.Status != proto.StatusWorking && c.Status != proto.StatusOffline && !c.Starting && sameTurn(c, turnAt)
+}
+
+func (s *Service) readWorkerDoneTurnItems(ctx context.Context, work db.SessionWork) (items []proto.Item, same bool) {
+	rctx, cancel := context.WithTimeout(ctx, outcomeReadTimeout)
+	defer cancel()
+	if !s.workerOnSameTurn(rctx, work.MachineID, work.SessionID, work.TurnAt) {
+		return nil, false
+	}
+	fetched, read := s.lastTurnItems(rctx, work.MachineID, work.SessionID)
+	if !s.workerOnSameTurn(rctx, work.MachineID, work.SessionID, work.TurnAt) {
+		return nil, false
+	}
+	if !read {
+		return nil, true
+	}
+	return fetched, true
+}
+
 func (s *Service) goRecordWorkerDoneForTodo(ctx context.Context, t Todo, cwd string, work db.SessionWork, items []proto.Item) {
 	s.goWorkerOutcome(func() {
+		if len(items) == 0 {
+			var same bool
+			items, same = s.readWorkerDoneTurnItems(ctx, work)
+			if !same {
+				return
+			}
+		}
 		if len(items) == 0 {
 			s.logf("WARN worker memory todo %s: done turn has no captured transcript", t.ID)
 			return
@@ -216,8 +278,14 @@ func (s *Service) goRecordWorkerDoneForTodo(ctx context.Context, t Todo, cwd str
 		for _, a := range work.Work.Artifacts {
 			links = append(links, a.Ref)
 		}
+		conclusion := work.Work.Line
+		if isGenericDoneLine(conclusion) {
+			if text := workerReportText(items[index]); text != "" {
+				conclusion = clip(oneLine(text), 200)
+			}
+		}
 		s.recordWorkerOutcome(ctx, t, work.MachineID, work.SessionID, cwd,
-			turn, itemIndex, workerOutcomeItemKey(items[index]), workerLegacyIDAllowed(items, index), work.Work.Line, links, reply)
+			turn, itemIndex, workerOutcomeItemKey(items[index]), workerLegacyIDAllowed(items, index), conclusion, links, reply)
 	})
 }
 

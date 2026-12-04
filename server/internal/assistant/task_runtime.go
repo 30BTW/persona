@@ -108,7 +108,7 @@ func sameTaskRuntime(a, b Todo) bool {
 func taskRuntimeWork(t Todo, lang i18n.Lang) *proto.WorkState {
 	switch t.Phase {
 	case assistantwire.TaskPhaseDone:
-		return &proto.WorkState{Phase: proto.WorkDone, Line: workT(lang, "done")}
+		return &proto.WorkState{Phase: proto.WorkDone, Line: i18n.T(lang, "assistant-agents_triage.done")}
 	case assistantwire.TaskPhaseWaiting:
 		if w := t.WaitState; w != nil && w.WaitingOn.Valid() {
 			on := proto.WaitExternal

@@ -894,6 +894,10 @@ func (s *Service) settleTurn(ctx context.Context, machine, sid, unheard string) 
 	return result
 }
 
+func taskReportedDoneProgress(t Todo) bool {
+	return t.Supervision != nil && t.Supervision.Progress != nil && t.Supervision.Progress.Kind == upReportDone
+}
+
 // settleTurnReporting additionally reports an unreachable agent read, the one settleLater reason that has no other
 // wake guaranteed. Existing callers keep the turnSettle-only wrapper above.
 func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard string, unreachable *bool) turnSettle {
@@ -913,6 +917,10 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			// spam logs on every subsequent unrelated turn (#16421).
 			if s.shouldLogClosedTurn(closed, machine, sid, true) {
 				s.logf(droppedClosedEnd, closed.ID, machine, short(sid))
+			}
+		} else if unheard == "" {
+			if open, found := s.openTodoOfAgent(machine, sid); found && open.Origin == "" && taskReportedDoneProgress(open) {
+				s.logf("task %s: settle skipped for %s/%s: origin empty", open.ID, machine, short(sid))
 			}
 		}
 		return settleRefused
@@ -946,6 +954,9 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 				s.taskInboxTurnEnded(ctx, t, inboxRecipient, items, silentTurn(items)) {
 				return settleTaken
 			}
+		}
+		if unheard == "" && taskReportedDoneProgress(t) {
+			s.logf("task %s: settle deferred for %s/%s: reached=%t agents=%d", t.ID, machine, short(sid), reached, len(agents))
 		}
 		return settleLater
 	}
@@ -1123,6 +1134,9 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		return settleTaken
 	}
 	if read && taskTurnAwaitingAnswer(items) && quiet == "" {
+		if unheard == "" && taskReportedDoneProgress(t) {
+			s.logf("task %s: settle deferred for %s/%s: awaiting answer", t.ID, machine, short(sid))
+		}
 		// Do not consume this stretch's receipt while the runtime is between tools and its answer.
 		s.tasks.mu.Lock()
 		if !s.tasks.working[t.ID].After(since) {

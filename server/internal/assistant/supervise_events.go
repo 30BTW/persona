@@ -222,6 +222,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	if c.Verdict == verdictNeedsUser {
 		// An explicit owner action is deterministic evidence, even when the model call carrying the rest of the
 		// judgment failed (#5732). It is not an unjudged stop and must still reach the owner.
+		s.logf("task %s: judged %s (%s)", t.ID, cmp.Or(c.Verdict, "unknown"), clip(oneLine(c.Reason), 200))
 		s.noteOwnerWait(ctx, t, work, c.Reason, c.run)
 		return
 	}
@@ -229,6 +230,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		// The judge failed (the model service, a reply that was no verdict): no word on whether it is finished, not
 		// "stopped short" (#3111). The supervisor reads the agent's reply and decides. No model set up for the judge is
 		// said as such, not as a model error that a retry might mend.
+		s.logf("task %s: judged %s (%s)", t.ID, "error", clip(oneLine(err.Error()), 200))
 		detail := "判定模型出错" // i18n-ignore: the supervision message is the assistant's prompt
 		if errors.Is(err, errTaskDoneJudgeExhausted) {
 			detail = fmt.Sprintf("判定服务出错（自动重判 %d 次仍失败）", taskDoneDeferredRetries) // i18n-ignore: supervisor prompt
@@ -240,6 +242,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		s.signalOutageAware(ctx, t, g, err, s.isOutageCausedUnjudged(ctx, t, c, err))
 		return
 	}
+	s.logf("task %s: judged %s (%s)", t.ID, cmp.Or(c.Verdict, "unknown"), clip(oneLine(c.Reason), 200))
 	detail := verdictWords[c.Verdict]
 	if c.Reason != "" {
 		detail += "：" + c.Reason
