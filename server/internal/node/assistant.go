@@ -2424,11 +2424,11 @@ func (n *Node) assistantSessions() []proto.Session {
 			s.Agent = p.agent
 		}
 		var record turnFailure // the transcript's word on a failed turn
+		var m quickMeta
 		if path := n.transcriptPath(p.id); path != "" {
 			if st, err := os.Stat(path); err == nil {
-				m := n.meta(path, st)
+				m = n.meta(path, st)
 				s.Title, s.Model, s.LastText, s.Rev = m.title, m.model, snippet(assistantAnswer(m)), st.Size()
-				s.PermissionMode, s.Effort = n.currentModes(p.id, m)
 				n.setSessionContext(&s, m)
 				// Background shells outlive the turn, as in a pane's session: a channel run (Lark) waits for the turn
 				// they start, and a list shows them (channel.Background).
@@ -2442,6 +2442,9 @@ func (n *Node) assistantSessions() []proto.Session {
 				}
 			}
 		}
+		// Publish persisted/acknowledged modes even before the first turn writes a transcript file
+		// (for example, an empty conversation start awaiting its first message).
+		s.PermissionMode, s.Effort = n.currentModes(p.id, m)
 		if !busy { // a finished turn's failure: what Codex's app-server said, else the transcript's (Claude Code's, a rollout's)
 			if turnError != "" {
 				record = reported(turnError, turnErrorKind, record)

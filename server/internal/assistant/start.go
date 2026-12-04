@@ -449,8 +449,16 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	if err != nil {
 		return proto.Session{}, err
 	}
+	// An effort alone with no launcher, model, route or purpose (older iOS builds
+	// send their saved assistant.newEffort on every start) is not a pick: Model
+	// configuration still holds, matching keepStartPick (model_pick.go).
+	effort := strings.TrimSpace(p.Effort)
+	if !p.TaskExecution && p.Purpose == "" && strings.TrimSpace(p.Launcher) == "" && strings.TrimSpace(p.Model) == "" &&
+		strings.TrimSpace(p.Runtime) == "" && strings.TrimSpace(p.Channel) == "" {
+		effort = ""
+	}
 	params := map[string]any{"cwd": cwd, "launcher": p.Launcher, "text": p.Text, "images": p.Images, "permission_mode": p.PermissionMode,
-		"effort": p.Effort, "is_main": main}
+		"effort": effort, "is_main": main}
 	params["model_source"] = s.startModelSource(ctx, p, main)
 	if p.TaskExecution {
 		params["task_execution"] = true
@@ -612,7 +620,7 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	requestedMode, _ := params["permission_mode"].(string)
 	finalMode := cmp.Or(res.PermissionMode, requestedMode)
 	sess := proto.Session{SessionID: res.SessionID, Cwd: cwd, Status: proto.StatusWorking, Launcher: used, PermissionMode: finalMode,
-		Effort: p.Effort, StartedByPersona: true, UpdatedAt: time.Now().UTC()}
+		Effort: effort, StartedByPersona: true, UpdatedAt: time.Now().UTC()}
 	sess.MachineID, sess.Assistant, sess.State, sess.Space = machine, true, proto.StateWorking, p.Space
 	if strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 {
 		sess.Status, sess.State = proto.StatusIdle, proto.StateIdle
