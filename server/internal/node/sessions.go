@@ -628,6 +628,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		earlier = joinStretches(out, chains)
 	}
 	// The rows kept move down over the dropped ones, in order.
+	own := func() ownPersona { return pass.ownPersona(n) } // asked only for a row in an assistant's directory (#22961)
 	j = 0
 	for i := range out {
 		s := &out[i]
@@ -635,7 +636,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			n.observedRunning(s.SessionID)
 			n.noteGatewayRunning(s)
 		}
-		if earlier[s.SessionID] || n.isRoundFork(s.SessionID) || !n.sessionScopeAllows(s.Cwd) {
+		if earlier[s.SessionID] || n.isRoundFork(s.SessionID) || !n.sessionScopeAllows(s.Cwd) || n.foreignAssistantRow(s.SessionID, s.PaneID, s.Cwd, own) {
 			continue
 		}
 		if sess := n.paneHerdrSession(s.PaneID); n.herdrSessionBlocked(sess) && !n.isAssistantSession(s.SessionID) && !n.keptSessions()[s.SessionID] {

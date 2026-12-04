@@ -1,0 +1,213 @@
+package node
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/identity"
+)
+
+// Another Persona on this computer (#22961): a second stack under the same OS user (a development hub, a test, another
+// account's hub) keeps its own data directory with an assistant directory of the same shape (<home>/.persona/assistant)
+// and private Claude Code profiles (<data dir>/profiles/<launcher>). Its node lists those conversations to its own hub.
+// This node's process scan sees its claudes too, and the hub's managers take any <…>/.persona/assistant for an assistant
+// directory (identity.IsAssistantDir: they cannot know a computer's home). So the node itself leaves them out: only its
+// own data directory counts as the assistant's, under any spelling of it (a symlinked home, the former state directory
+// name, #1423; PERSONA_HOME and the default one of its own home).
+
+// ownPersona is this node's data directory under every spelling it may be written in, and the names Claude Code gives
+// the projects folders of its assistant directories in them. Built once per list (ownPersonaOf): it resolves links.
+type ownPersona struct {
+	dirs     []string        // cleaned, absolute; resolved spellings next to the written ones
+	projects map[string]bool // projects folder names of each spelling's assistant and health directories
+	meetings []string        // projects folder name prefixes of each spelling's meeting rooms (assistant_guest.go)
+}
+
+// ownPersonaOf is n's: the data directory it runs with (n.dir, identity.DataDir: PERSONA_HOME or ~/.persona) and the
+// state directories of its own home under both names, each also through its links.
+func (n *Node) ownPersonaOf() ownPersona {
+	return ownPersonaFor(n.home, n.dir, identity.DataDir(n.home))
+}
+
+// ownPersonaFor is ownPersonaOf for home and data directories (tests build it without a Node).
+func ownPersonaFor(home string, dataDirs ...string) ownPersona {
+	var bases []string
+	add := func(dir string) {
+		if dir == "" || !filepath.IsAbs(dir) {
+			return
+		}
+		dir = filepath.Clean(dir)
+		for _, have := range bases {
+			if have == dir {
+				return
+			}
+		}
+		bases = append(bases, dir)
+	}
+	for _, dir := range dataDirs {
+		add(dir)
+	}
+	if home != "" {
+		add(filepath.Join(home, ".persona"))
+		add(filepath.Join(home, compat.StateDir))
+		if real := realHome(home); real != "" {
+			add(filepath.Join(real, ".persona"))
+			add(filepath.Join(real, compat.StateDir))
+		}
+	}
+	for _, dir := range append([]string(nil), bases...) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			add(real)
+		}
+	}
+	o := ownPersona{dirs: bases, projects: map[string]bool{}}
+	for _, dir := range bases {
+		o.projects[projectName(filepath.Join(dir, "assistant"))] = true
+		o.projects[projectName(filepath.Join(dir, identity.SpaceHealth))] = true
+		o.meetings = append(o.meetings, projectName(filepath.Join(dir, "guest-meeting"))+"-")
+	}
+	return o
+}
+
+// assistantShapedProject: base has the shape of some Persona's assistant projects folder (ends in .persona or the former
+// state directory's assistant or health, or is a meeting room's), whichever home it is in: this node's or another
+// Persona's on the computer. For leaving such sessions out of what lists Agents' work; ownPersona.assistantProject
+// says whether it is this node's.
+func assistantShapedProject(base string) bool {
+	if isMeetingRoomProject(base) {
+		return true
+	}
+	former := "-" + nonAlnum.ReplaceAllString(compat.StateDir, "-")
+	for _, suffix := range []string{"--persona-assistant", former + "-assistant", "--persona-health", former + "-health"} {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// projectName is the name Claude Code gives the projects folder of a session started in dir.
+func projectName(dir string) string { return nonAlnum.ReplaceAllString(dir, "-") }
+
+// assistantProject: base is the projects folder of one of this node's assistant directories (its own, its health
+// space's, a meeting room's), under any spelling of its data directory.
+func (o ownPersona) assistantProject(base string) bool {
+	if o.projects[base] {
+		return true
+	}
+	for _, prefix := range o.meetings {
+		if rest, ok := strings.CutPrefix(base, prefix); ok && uuidRe.MatchString(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+// holds: path is in this node's data directory (or is it), under any spelling of it, its links followed when the
+// written path is not.
+func (o ownPersona) holds(path string) bool {
+	if path == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	if o.holdsClean(filepath.Clean(path)) {
+		return true
+	}
+	real, err := filepath.EvalSymlinks(path)
+	return err == nil && o.holdsClean(real)
+}
+
+func (o ownPersona) holdsClean(path string) bool {
+	for _, dir := range o.dirs {
+		if path == dir || strings.HasPrefix(path, dir+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// mayBePersonaDir is the cheap test every row of a list goes through before personaShapedDir: the shape needs a state
+// directory (.persona or the former name) in the path, or a meeting room's guest-meeting. It allocates nothing.
+func mayBePersonaDir(dir string) bool {
+	sep := string(filepath.Separator)
+	return strings.Contains(dir, sep+".persona") || strings.Contains(dir, sep+compat.StateDir) ||
+		strings.Contains(dir, "guest-meeting")
+}
+
+// personaShapedDir: dir is where some Persona runs its assistant's conversations: an assistant, health or track
+// directory, a space or a directory inside one, or a meeting room (guest-meeting/<id>). The managers take such a row
+// for an assistant conversation whichever data directory it is in (assistant/fleet_machines.go isAssistantSession).
+func personaShapedDir(dir string) bool {
+	if dir == "" || !mayBePersonaDir(dir) {
+		return false
+	}
+	return identity.IsAssistantDir(dir) || identity.InSpace(dir) ||
+		filepath.Base(filepath.Dir(filepath.Clean(dir))) == "guest-meeting"
+}
+
+// foreignAssistantRow: session id (its terminal pane, its directory cwd) is a conversation another Persona on this
+// computer runs for its assistant (#22961): no terminal of the user's shows it, it is in a directory of an assistant's
+// shape outside this node's data directory, and this node never started or kept it. A terminal session there stays
+// listed: the user opened it. own is asked only for such a directory (it follows links).
+func (n *Node) foreignAssistantRow(id, pane, cwd string, own func() ownPersona) bool {
+	if pane != "" || !personaShapedDir(cwd) || own().holds(cwd) {
+		return false
+	}
+	return !n.ownsSessionRecord(id)
+}
+
+// ownsSessionRecord: the node runs session id or keeps a record of it (its state, a process, a runtime's row, the kept
+// conversations): it is this node's whatever directory it names.
+func (n *Node) ownsSessionRecord(id string) bool {
+	if id == "" {
+		return false
+	}
+	n.mu.Lock()
+	_, running := n.procs[id]
+	n.mu.Unlock()
+	if running || n.keptSessions()[id] {
+		return true
+	}
+	if n.state != nil {
+		if _, ok := n.state.get(id); ok {
+			return true
+		}
+	}
+	if n.runtimes != nil {
+		if _, _, ok := n.runtimes.rowOf(id); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// otherPersonaProfile: dir is a private Claude Code profile of another Persona's data directory
+// (<data dir>/profiles/<launcher>, assistantConfigDir) seen through its claudes or remembered by the hub: its
+// conversations are that Persona's, so this node neither looks in it nor reports it. own is asked only for a
+// profiles directory.
+func otherPersonaProfile(dir string, own func() ownPersona) bool {
+	clean := filepath.Clean(dir)
+	profiles := filepath.Dir(clean)
+	if filepath.Base(profiles) != "profiles" || own().holds(clean) {
+		return false
+	}
+	data := filepath.Dir(profiles)
+	if compat.IsStateDir(filepath.Base(data)) {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(data, "machine-uid")) // every node's data directory has one
+	return err == nil
+}
+
+// lazyOwnPersona is n.ownPersonaOf built on first use: most lists and scans never need it.
+func (n *Node) lazyOwnPersona() func() ownPersona {
+	var built *ownPersona
+	return func() ownPersona {
+		if built == nil {
+			o := n.ownPersonaOf()
+			built = &o
+		}
+		return *built
+	}
+}

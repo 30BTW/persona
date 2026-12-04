@@ -516,13 +516,16 @@ func TestGuestDeleteRemovesOnlyARoom(t *testing.T) {
 // spelling of the state directory, and its state.
 func TestMeetingRoomIsAnAssistantConversation(t *testing.T) {
 	rec := "0f8fad5b-d9cb-469f-a165-70867728950e"
+	own := ownPersonaFor("/home/me")
 	for _, base := range []string{"-home-me--persona-guest-meeting-" + rec, "-home-me-" + nonAlnum.ReplaceAllString(compat.StateDir, "-") + "-guest-meeting-" + rec} {
-		if !isAssistantProject(base, "-home-me--persona-assistant") {
+		if !own.assistantProject(base) {
 			t.Errorf("%s is not an assistant's", base)
 		}
 	}
-	for _, base := range []string{"-home-me--persona-guest", "-home-me-code-guest-meeting-notes", "-home-me--persona-guest-meeting-x"} {
-		if isAssistantProject(base, "-home-me--persona-assistant") {
+	// Another home's room is another Persona's (#22961).
+	for _, base := range []string{"-home-me--persona-guest", "-home-me-code-guest-meeting-notes", "-home-me--persona-guest-meeting-x",
+		"-home-other--persona-guest-meeting-" + rec} {
+		if own.assistantProject(base) {
 			t.Errorf("%s is an assistant's", base)
 		}
 	}

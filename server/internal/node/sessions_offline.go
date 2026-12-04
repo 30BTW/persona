@@ -147,7 +147,7 @@ func (n *Node) scanOffline() []proto.Session {
 	n.mu.Lock()
 	forked := maps.Clone(n.forked) // "Branch to New Chat"'s copies (fork.go)
 	n.mu.Unlock()
-	own := n.assistantProject()
+	own := n.lazyOwnPersona() // this node's assistant directories, under every spelling of its data directory (#22961)
 	persona := n.personaProjectDirs()
 	unlisted := n.runtimes.unlistedTranscripts() // sessions of a runtime's own that it no longer lists (runtimeunlisted.go)
 	// The desktop app's sessions as its sidebar lists them (claudedesktop.go).
@@ -173,7 +173,7 @@ func (n *Node) scanOffline() []proto.Session {
 			(st.Size() < 2048 && !forked[id] && (!ownedOnly || !n.state.ownsLaunch(id)))) {
 			continue
 		}
-		if isAssistantProject(filepath.Base(filepath.Dir(p)), own) {
+		if own().assistantProject(filepath.Base(filepath.Dir(p))) {
 			cands = append(cands, cand{p, st, assistants})
 			continue
 		}
@@ -246,6 +246,10 @@ func (n *Node) scanOffline() []proto.Session {
 			}
 		}
 		if !n.sessionScopeAllows(cwd) {
+			continue
+		}
+		// Another Persona's assistant conversation on this computer: its own node lists it to its own hub (#22961).
+		if n.foreignAssistantRow(id, "", cwd, own) {
 			continue
 		}
 		// A blocked Agent folder never takes the assistant's own conversations or the sessions the hub keeps out, at
@@ -397,26 +401,6 @@ func (n *Node) assistantHome(id, cwd string) string {
 	return cwd
 }
 
-// isAssistantProject: base is the name of the projects directory Claude Code keeps for the assistant's directory
-// (own: this node's, assistantProject). The assistant may have run under ~/.persona or the former state directory
-// (compat.StateDir), through a symlinked home, so the name is matched by its end as well (#1423: a copy under the
-// former name is the assistant's too).
-// The health space's directory (docs/assistant/health.md) sits next to it and counts as the assistant's too.
-func isAssistantProject(base, own string) bool {
-	if base == own || base == strings.TrimSuffix(own, "-assistant")+"-health" {
-		return true
-	}
-	if isMeetingRoomProject(base) { // a meeting's room (assistant_guest.go): an assistant conversation, whatever runs it now
-		return true
-	}
-	for _, suffix := range assistantProjectSuffixes() {
-		if strings.HasSuffix(base, suffix) {
-			return true
-		}
-	}
-	return false
-}
-
 // isMeetingRoomProject: base is the projects folder of a meeting room's directory (guest-meeting/<recording id> in the
 // node's state directory, either spelling).
 func isMeetingRoomProject(base string) bool {
@@ -428,13 +412,6 @@ func isMeetingRoomProject(base string) bool {
 	}
 	return false
 }
-
-// assistantProjectSuffixes are the ends isAssistantProject matches, built on first use (not at start: every short
-// personad command would pay for the regexp) instead of on every call, once per Codex thread and transcript per list.
-var assistantProjectSuffixes = sync.OnceValue(func() []string {
-	former := "-" + nonAlnum.ReplaceAllString(compat.StateDir, "-") // "." becomes "-" as in the project's name
-	return []string{"--persona-assistant", former + "-assistant", "--persona-health", former + "-health"}
-})
 
 // isLauncherCheckRun: the transcript at path is a launcher health check's: its directory — a temp directory the check
 // made and removed when it ended — no longer exists, and the run started there (the head's start directory, which

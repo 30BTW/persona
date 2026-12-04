@@ -101,8 +101,8 @@ func TestSessionListPassMatchesPerRowLookups(t *testing.T) {
 					t.Errorf("%s is not listed: %s", id, want)
 				}
 			}
-			if !pass.ownSet || pass.own != n.assistantProject() {
-				t.Errorf("the pass kept the assistant's project %q (set %v), want %q", pass.own, pass.ownSet, n.assistantProject())
+			if pass.persona == nil || !pass.persona.assistantProject(n.assistantProject()) {
+				t.Errorf("the pass did not keep this node's assistant directories (%v), want %q among them", pass.persona, n.assistantProject())
 			}
 		})
 	}
@@ -124,8 +124,8 @@ func TestDecorateFindsTheAssistantProjectThroughThePass(t *testing.T) {
 		s := proto.Session{SessionID: id, Agent: "claude", Status: proto.StatusOffline, Cwd: work}
 		n.decorateIn(&s, pass)
 	}
-	if !pass.ownSet || pass.own != n.assistantProject() {
-		t.Fatalf("the pass kept the assistant's project %q (set %v), want %q", pass.own, pass.ownSet, n.assistantProject())
+	if pass.persona == nil || !pass.persona.assistantProject(n.assistantProject()) {
+		t.Fatalf("the pass did not keep this node's assistant directories (%v), want %q among them", pass.persona, n.assistantProject())
 	}
 }
 

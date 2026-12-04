@@ -31,7 +31,7 @@ func TestAssistantClassificationRespectsHostPane(t *testing.T) {
 			id := "11111111-2222-4333-8444-555555555555"
 			n.agents[id] = host.Agent{PaneID: tc.pane}
 			if tc.transcript {
-				p := filepath.Join(home, ".claude", "projects", "-synthetic-persona-assistant", id+".jsonl")
+				p := filepath.Join(home, ".claude", "projects", projectName(filepath.Join(home, ".persona", "assistant")), id+".jsonl")
 				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 					t.Fatal(err)
 				}

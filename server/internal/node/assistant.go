@@ -20,7 +20,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/promptcontent"
@@ -373,8 +372,9 @@ func (n *Node) assistantSessionRoute(id string, pass *codexListPass) (bool, stri
 			}
 		}
 	}
-	if p := n.transcriptPathIn(id, pass); p != "" && (compat.IsAssistantTranscript(filepath.Base(filepath.Dir(p))) ||
-		isAssistantProject(filepath.Base(filepath.Dir(p)), pass.assistantProject(n))) {
+	// Only this node's own assistant directories, under any spelling of its data directory: another Persona's on this
+	// computer have the same shape (#22961).
+	if p := n.transcriptPathIn(id, pass); p != "" && pass.ownPersona(n).assistantProject(filepath.Base(filepath.Dir(p))) {
 		return true, ""
 	}
 	// A conversation an agent runtime runs (assistant_runtime.go), listed before this node kept its state.

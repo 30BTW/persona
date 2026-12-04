@@ -114,7 +114,11 @@ func TestScanOfflinePreservesAssistantDirWhenCwdDrifts(t *testing.T) {
 	n, home := testNode(t)
 	n.bgScans, n.metas = map[string]*bgScan{}, map[string]quickMeta{}
 	const sid = "12345678-1234-4321-8765-123456789abc"
-	projDir := filepath.Join(home, ".claude", "projects", "-data-home-u--persona-assistant")
+	real, err := filepath.EvalSymlinks(home) // the home through its links, as Claude Code names the project
+	if err != nil {
+		t.Fatal(err)
+	}
+	projDir := filepath.Join(home, ".claude", "projects", projectName(filepath.Join(real, ".persona", "assistant")))
 	if err := os.MkdirAll(projDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

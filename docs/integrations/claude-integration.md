@@ -1046,6 +1046,14 @@ Some computers run automation scripts launching Claude with a separate `CLAUDE_C
 - UI: Settings › Claude Code (iOS `ClaudeDirsSection`, web `settings/ClaudeDirs.tsx`), Blocked Configuration Directories. One row per directory with Block / Unblock. Glob-blocked rows say “Blocked by Rule …”; unblocking deletes the rule and restores all directories it covers. Manual rule entry below. Assistant uses `persona_settings` `agents.blocked_claude_dirs` get / add / remove, with phone confirmation before changes.
 - Why no Block This Directory on individual Agents list sessions: Session lacks config-directory data (would need `proto.Session` and every client changed); users usually block the source of a whole batch, clearer in directory settings with counts / running status. A later session-menu entry can reuse the API.
 
+### Another Persona on the same computer (#22961)
+
+A second Persona stack under the same OS user (a development hub, a test, another account's hub) has its own data directory, with an assistant directory of the same shape (`<its home>/.persona/assistant`) and private Claude Code profiles (`<its data directory>/profiles/<launcher>`). Its node lists those conversations to its own hub. This node leaves them out (`node/foreign_persona.go`):
+
+- **Profiles:** the process scan doesn't adopt another data directory's private profile, and discovery skips one the hub still remembers. It is neither looked in nor reported. A profiles directory belongs to another Persona when its parent is a state directory (`.persona` or the former name) or holds a node's `machine-uid`, and it isn't under this node's own data directory.
+- **The assistant's projects:** only this node's own projects folders count as the assistant's (the 100-conversation cut, `isAssistantSession`). That means its data directory (`PERSONA_HOME` or `~/.persona`), and `~/.persona` and the former state directory of its own home, each also through a symlinked home (#1423). It no longer matches any name ending in `--persona-assistant`.
+- **Rows:** a row with no terminal pane is dropped before it is counted when its directory is an assistant, health, track, space or meeting-room directory outside this node's data directory, and this node keeps no record of it. The managers take any such directory for an assistant conversation (`identity.IsAssistantDir`), since they don't know a computer's home. A terminal the user opens there stays listed.
+
 ## Hooks (injected only into Persona-started sessions)
 
 At startup, node writes the same hooks twice, using its own binary's `hook` mode (`node/hooksplugin.go`):

@@ -271,6 +271,7 @@ func (n *Node) discoverClaudeDirState(resolve func(string) (string, error)) clau
 	var defaultReal string
 	seen := make(map[string]bool)
 	expired := map[string][]string{}
+	own := n.lazyOwnPersona()
 	for i, candidate := range snapshot.candidates {
 		dir := candidate.dir
 		real, err := resolve(dir)
@@ -281,6 +282,8 @@ func (n *Node) discoverClaudeDirState(resolve func(string) (string, error)) clau
 			defaultReal = real
 		} else if n.blockedBy(dir, real, snapshot.candidates[0].dir, defaultReal, snapshot.blocked) {
 			continue
+		} else if !candidate.sources["profile"] && (otherPersonaProfile(dir, own) || otherPersonaProfile(real, own)) {
+			continue // another Persona's private profile, found through its claudes or remembered by the hub (#22961)
 		}
 		if snapshot.fresh && n.expiredTemporaryClaudeDir(candidate.dir, real, candidate.sources, snapshot.explicit,
 			snapshot.explicitKnown, snapshot.byPID, snapshot.scanComplete) {
@@ -800,6 +803,14 @@ func (n *Node) refreshClaudeDirsOnce(force bool, afterGeneration *uint64) (scann
 			delete(runs, id)
 		}
 	}
+	// Another Persona's claudes (#22961): its node lists their conversations to its own hub. Told before the lock, as
+	// it may stat.
+	own, others := n.lazyOwnPersona(), map[string]bool{}
+	for _, dir := range byPID {
+		if otherPersonaProfile(dir, own) {
+			others[dir] = true
+		}
+	}
 	d.mu.Lock()
 	d.bySession = bySession
 	d.runs = runs
@@ -808,6 +819,9 @@ func (n *Node) refreshClaudeDirsOnce(force bool, afterGeneration *uint64) (scann
 	d.scanFresh = force
 	var added []string
 	for _, dir := range byPID {
+		if others[dir] {
+			continue
+		}
 		if !slices.Contains(d.found, dir) {
 			d.found = append(d.found, dir)
 			added = append(added, dir)
