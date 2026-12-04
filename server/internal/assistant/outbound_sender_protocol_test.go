@@ -1586,10 +1586,10 @@ printf '%s\n' '{}'
 			h.in.conns = []connector.Connector{larkPlug, realCLI}
 
 			raw, _ := json.Marshal(map[string]any{
-				"channel": "lark",
-				"target":  "oc_synthetic_group",
-				"reply_to": "700999",
-				"text":    `<at user_id="7000000000000000001">` + longName + `</at> <at user_id="7000000000000000002">` + longName + `</at> check`,
+				"channel":         "lark",
+				"target":          "oc_synthetic_group",
+				"reply_to":        "700999",
+				"text":            `<at user_id="7000000000000000001">` + longName + `</at> <at user_id="7000000000000000002">` + longName + `</at> check`,
 				"idempotency_key": "real-cli-hint-" + string(tc.lang),
 			})
 			done := make(chan error, 1)
