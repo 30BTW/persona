@@ -1,7 +1,7 @@
 import XCTest
 
-/// Several groups of hubs on one phone (docs/protocol/multi-hub.md), against three scripts/mock_hub.py: A alone (「家里」), B and C one
-/// group (「公司」, each lists the other in its hello's mesh; C owns the MacBook). Both groups have a MacBook with the same
+/// Several groups of hubs on one phone (docs/protocol/multi-hub.md), against three scripts/mock_hub.py: A alone (Home), B and C one
+/// group (Work and Work 2, each lists the other in its hello's mesh; C owns the MacBook). Both groups have a MacBook with the same
 /// machine and session ids and the same interaction ids, so a request sent to the wrong group's hub shows. Start them
 /// as docs/operations/testing.md「Multiple hubs」 says and pass TEST_RUNNER_PERSONA_HUB_A / _B / _C (http://127.0.0.1:<port>).
 final class MultiHubTests: XCTestCase {
@@ -63,6 +63,47 @@ final class MultiHubTests: XCTestCase {
 
     private func text(_ app: XCUIApplication, containing s: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
+    }
+
+    private func port(_ hub: String) -> String { URL(string: hub)?.port.map(String.init) ?? hub }
+
+    /// Settings › Hub Connection, by the page's identifier: its title was renamed and is translated (#22907).
+    @MainActor private func hubsPage(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["hubs.page"].firstMatch
+    }
+
+    /// Settings › Hub Connection's row for the paired hub at this address.
+    @MainActor private func hubRow(_ app: XCUIApplication, _ hub: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'hubs.hub.' AND label CONTAINS %@", ":" + port(hub))).firstMatch
+    }
+
+    /// Settings › Hub Connection's Disconnect This Group buttons, one per group, in the page's order. The list makes a row
+    /// only near the screen and the second group's button is below it, so this scrolls to the end collecting them, then
+    /// back up until `top` can be tapped.
+    @MainActor private func groupDisconnects(_ app: XCUIApplication, top: XCUIElement) -> [String] {
+        let page = hubsPage(app)
+        let removes = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'hubs.remove.'"))
+        var ids: [String] = []
+        for _ in 0..<10 {
+            for id in removes.allElementsBoundByIndex.map { $0.identifier } where !ids.contains(id) { ids.append(id) }
+            let add = app.buttons["hubs.add"]
+            if add.exists && add.isHittable { break }
+            page.swipeUp()
+        }
+        for _ in 0..<10 where !(top.exists && top.isHittable) { page.swipeDown() }
+        return ids
+    }
+
+    /// Waits until the groups listed are `count` (B and C merge once their hellos are in).
+    @MainActor private func waitForGroups(_ app: XCUIApplication, _ count: Int, top: XCUIElement) -> [String] {
+        var groups = groupDisconnects(app, top: top)
+        let deadline = Date.now.addingTimeInterval(20)
+        while groups.count != count, Date.now < deadline {
+            usleep(500_000)
+            groups = groupDisconnects(app, top: top)
+        }
+        return groups
     }
 
     /// The Agents list's ⋯ menu: show one group only (All Hubs: every group).
@@ -146,37 +187,46 @@ final class MultiHubTests: XCTestCase {
         shot("answered")
     }
 
-    /// Settings › hub lists the two groups (B and C one group); disconnecting 「公司」 leaves 「家里」 and its agents as they were.
+    /// Settings › Hub Connection lists the two groups (B and C one group); disconnecting Work leaves Home and its agents as they were.
     @MainActor func testDisconnectingOneGroupLeavesTheOther() throws {
         let h = try hubs()
         let app = launch(h, ["-tab", "settings", "-openHubs", "YES"])
-        XCTAssertTrue(app.navigationBars["hub"].waitForExistence(timeout: 20), "no hub page:\n\(app.debugDescription)")
+        XCTAssertTrue(hubsPage(app).waitForExistence(timeout: 20), "no Hub Connection page:\n\(app.debugDescription)")
         // Two groups: the second one has both its hubs.
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "18761")).firstMatch
-            .waitForExistence(timeout: 10))
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "18762")).firstMatch.exists)
-        let removes = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'hubs.remove.'"))
-        let deadline = Date.now.addingTimeInterval(10)
-        while Date.now < deadline, removes.count < 2 { usleep(200_000) } // B and C merge once their hellos are in
-        XCTAssertEqual(removes.count, 2, "B and C did not become one group:\n\(app.debugDescription)")
+        let home = hubRow(app, h.a)
+        XCTAssertTrue(home.waitForExistence(timeout: 10) && hubRow(app, h.b).waitForExistence(timeout: 10) && hubRow(app, h.c).exists,
+                      "not every hub is listed:\n\(app.debugDescription)")
+        let groups = waitForGroups(app, 2, top: home)
+        XCTAssertEqual(groups.count, 2, "B and C did not become one group: \(groups)\n\(app.debugDescription)")
         shot("hubs")
-        // The second group's Disconnect This Group (the default group is first).
-        removes.element(boundBy: 1).tap()
-        let confirm = app.buttons["断开这一组"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        // The second group's Disconnect This Group (the default group is first), and the dialog's, which says the same.
+        let second = app.buttons[groups[groups.count - 1]]
+        for _ in 0..<10 where !(second.exists && second.isHittable) { hubsPage(app).swipeUp() }
+        second.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == '断开这一组' AND NOT (identifier BEGINSWITH 'hubs.remove.')")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no confirmation:\n\(app.debugDescription)")
         confirm.tap()
-        let gone = NSPredicate(format: "count == 1")
-        expectation(for: gone, evaluatedWith: removes)
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(second.waitForNonExistence(timeout: 10), "the disconnected group is still listed")
+        XCTAssertEqual(groupDisconnects(app, top: home), Array(groups.prefix(1)), "not only the first group is left")
         shot("one group left")
 
-        // Back to one group: Agents is what it was with one hub (no group names), the first hub's agents all there.
+        // Back to one group: a cold launch with what this device kept (no -pairURL, which would pair the first hub afresh)
+        // shows Agents as with one hub (no group names), the first hub's agents all there.
+        app.terminate()
         let relaunch = XCUIApplication()
-        relaunch.launchArguments = ["-pairURL", pair(h.a), "-openAgentsFresh", "YES", "-dev.openChat", "", "-tab", "dev"]
+        relaunch.launchArguments = ["--", "-openAgentsFresh", "YES", "-dev.openChat", "", "-tab", "dev"]
         relaunch.launchPinned()
-        XCTAssertTrue(text(relaunch, containing: "补齐网络层的单元测试").waitForExistence(timeout: 20))
-        XCTAssertFalse(text(relaunch, containing: "· 家里").exists, "one group but rows still name it")
-        XCTAssertFalse(text(relaunch, containing: "公司").exists, "the disconnected group's rows are still there")
+        // The current assistant's agents: the mock's MacBook, and its 补齐网络层的单元测试, belong to another assistant.
+        XCTAssertTrue(relaunch.buttons["agents.filter.all"].waitForExistence(timeout: 20), "no Agents list:\n\(relaunch.debugDescription)")
+        for title in ["排查 /orders 接口变慢", "博客迁移到 Astro"] {
+            let row = text(relaunch, containing: title)
+            for _ in 0..<5 where !row.waitForExistence(timeout: 3) { relaunch.swipeUp(velocity: .slow) }
+            XCTAssertTrue(row.exists, "no \(title): the first hub's agents are not all there:\n\(relaunch.debugDescription)")
+        }
+        XCTAssertFalse(text(relaunch, containing: "· Home").exists, "one group but rows still name it")
+        for work in ["· Work", "Work MacBook", "Work server"] {
+            XCTAssertFalse(text(relaunch, containing: work).exists, "the disconnected group's rows are still there (\(work))")
+        }
     }
 
     /// New Chat, switching to the other group's MacBook: the first MacBook's directories go as soon as it is picked, not
@@ -236,11 +286,8 @@ final class MultiHubTests: XCTestCase {
     @MainActor func testGroupMovesToItsOtherHub() throws {
         let h = try hubs()
         let app = launch(h, ["-tab", "settings", "-openHubs", "YES"])
-        XCTAssertTrue(app.navigationBars["hub"].waitForExistence(timeout: 20), "no hub page:\n\(app.debugDescription)")
-        func row(_ port: String) -> XCUIElement {
-            app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'hubs.hub.' AND label CONTAINS %@", port)).firstMatch
-        }
-        let b = row("18761"), c = row("18762")
+        XCTAssertTrue(hubsPage(app).waitForExistence(timeout: 20), "no Hub Connection page:\n\(app.debugDescription)")
+        let b = hubRow(app, h.b), c = hubRow(app, h.c)
         XCTAssertTrue(b.waitForExistence(timeout: 10) && c.exists)
         let deadline = Date.now.addingTimeInterval(15)
         while Date.now < deadline, !b.label.contains("在用"), !c.label.contains("在用") { usleep(300_000) }
@@ -262,12 +309,23 @@ final class MultiHubTests: XCTestCase {
         let scheme = ProcessInfo.processInfo.environment["PERSONA_SCHEME"] ?? "light"
         let app = launch(h, ["-tab", "settings", "-openHubs", "YES", "-ui.scheme", scheme])
         defer { for hub in [h.b, h.c] { _ = mock(hub, "/mock/reject?s=0") } }
-        XCTAssertTrue(app.navigationBars["hub"].waitForExistence(timeout: 20), "no hub page:\n\(app.debugDescription)")
-        XCTAssertTrue(text(app, containing: "公司 2").waitForExistence(timeout: 15), "B and C did not become one group:\n\(app.debugDescription)")
+        XCTAssertTrue(hubsPage(app).waitForExistence(timeout: 20), "no Hub Connection page:\n\(app.debugDescription)")
+        let home = hubRow(app, h.a), work = [hubRow(app, h.b), hubRow(app, h.c)]
+        XCTAssertTrue(home.waitForExistence(timeout: 15) && work[0].waitForExistence(timeout: 15) && work[1].exists,
+                      "not every hub is listed:\n\(app.debugDescription)")
+        let groups = waitForGroups(app, 2, top: home)
+        XCTAssertEqual(groups.count, 2, "B and C did not become one group: \(groups)\n\(app.debugDescription)")
+        // Both groups in use before: what follows checks that only one of them stops.
+        func inUse(_ row: XCUIElement) -> Bool { row.label.contains("在用") }
+        let ready = Date.now.addingTimeInterval(15)
+        while Date.now < ready, !(inUse(home) && work.contains(where: inUse)) { usleep(300_000) }
+        XCTAssertTrue(inUse(home) && work.contains(where: inUse), "not both groups in use: \(home.label) / \(work.map { $0.label })")
 
         for hub in [h.b, h.c] { _ = mock(hub, "/mock/reject?s=30") }
-        XCTAssertTrue(text(app, containing: "公司、在用").waitForNonExistence(timeout: 10), "the rejected group stayed in use")
-        XCTAssertTrue(text(app, containing: "家里、在用").exists, "the other group was rejected too")
+        let stopped = Date.now.addingTimeInterval(10)
+        while Date.now < stopped, work.contains(where: inUse) { usleep(300_000) }
+        XCTAssertFalse(work.contains(where: inUse), "the rejected group stayed in use: \(work.map { $0.label })")
+        XCTAssertTrue(inUse(home), "the other group was rejected too: \(home.label)")
         shot("revoked group header \(scheme)")
         let expired = text(app, containing: "配对已失效")
         let deadline = Date.now.addingTimeInterval(15)
@@ -337,8 +395,8 @@ final class MultiHubTests: XCTestCase {
         relaunch.launchArguments = ["--", "-tab", "settings", "-openHubs", "YES"]
         relaunch.launchPinned()
         dismissNotificationPrompt()
-        XCTAssertTrue(relaunch.navigationBars["Hub 连接"].waitForExistence(timeout: 20),
-                      "no hub page on cold relaunch:\n\(relaunch.debugDescription)")
+        XCTAssertTrue(hubsPage(relaunch).waitForExistence(timeout: 20),
+                      "no Hub Connection page on cold relaunch:\n\(relaunch.debugDescription)")
         let centerRow = relaunch.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'hubs.hub.' AND label CONTAINS %@", centerPort)).firstMatch
         let memberRow = relaunch.descendants(matching: .any)

@@ -35,6 +35,8 @@ struct HubsView: View {
                 Text("A hub you add joins an existing group automatically when it's linked with a hub in it; otherwise it forms its own group. Everything shows in one list, labeled with the group it comes from.")
             }
         }
+        // UI tests find the page by this, not by its title (renamed and translated; #22907).
+        .accessibilityIdentifier("hubs.page")
         .themedPage()
         .detailTitle(String(localized: "Hub Connection"))
         .sheet(isPresented: $showPair) { PairView() }

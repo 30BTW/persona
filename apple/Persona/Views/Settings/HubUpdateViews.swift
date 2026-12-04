@@ -137,6 +137,7 @@ struct HubSettingsPage: View {
                 Section { ProgressView().frame(maxWidth: .infinity) }
             }
         }
+        .accessibilityIdentifier("hub.page") // UI tests find the page by this, not by its title (#22907)
         .themedPage()
         .detailTitle("hub")
         .task { await model.load() }
