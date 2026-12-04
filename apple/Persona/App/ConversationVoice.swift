@@ -51,9 +51,10 @@ import SwiftUI
     /// DEBUG: the cards `-showVoiceSample` puts on `key`'s page.
     func sampleCards(_ key: SessionKey) -> [Interaction]
 
-    /// The voice settings on a voice extension's page (the voice this device's calls speak with).
-    func showsExtensionSettings(_ plugin: HubExtension, manager: String?) -> Bool
-    func extensionSettings(extensionID: String, group: String) -> AnyView
+    /// The voice settings on a voice extension's page: the voice this device's calls to that copy speak with, kept for
+    /// the manager it runs on (`manager`, as `VoiceAvailability.manager(named:defaultID:)` has it; nil: the default's).
+    func showsExtensionSettings(_ plugin: HubExtension) -> Bool
+    func extensionSettings(extensionID: String, group: String, manager: String?) -> AnyView
 }
 
 extension AppModel {

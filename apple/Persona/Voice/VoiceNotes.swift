@@ -8,8 +8,9 @@ import Foundation
 nonisolated enum VoiceSettingsPlace: Equatable, Sendable {
     /// Settings › Extensions: there is no voice extension to open (none, switched off, a hub too old to list it).
     case extensions
-    /// Settings › Extensions › the voice extension: its address and key.
-    case voiceExtension(String)
+    /// Settings › Extensions › the voice extension: its address and key. `manager`: the manager it runs on, whose copy
+    /// opens (`VoiceAvailability.manager(of:defaultID:)`); nil for the default manager's.
+    case voiceExtension(String, manager: String? = nil)
     /// Model Settings' use `plugin.<id>`: the voice model.
     case model(String)
     /// The system's Settings for this app: the microphone.
@@ -48,9 +49,9 @@ nonisolated struct VoiceUnavailableNote: Equatable, Sendable {
     var proceed: VoiceProceed? = nil
 
     /// nil when there is nothing to explain (available, or not on this platform). `extensionID`: the group's voice
-    /// extension, running or not, when the hub lists one.
-    static func make(_ availability: VoiceAvailability, extensionID: String?) -> VoiceUnavailableNote? {
-        let place = extensionID.map(VoiceSettingsPlace.voiceExtension) ?? .extensions
+    /// extension, running or not, when the hub lists one; `manager`, the manager it runs on (nil: the default's).
+    static func make(_ availability: VoiceAvailability, extensionID: String?, manager: String? = nil) -> VoiceUnavailableNote? {
+        let place = extensionID.map { VoiceSettingsPlace.voiceExtension($0, manager: manager) } ?? .extensions
         switch availability {
         case .available, .unsupported, .noConversation:
             return nil
@@ -139,8 +140,9 @@ nonisolated struct VoiceEndNote: Equatable, Sendable {
     /// What the hand feels as it ends (no cue can play: the call's player is gone with it).
     var haptic: Theme.VoiceHaptic
 
-    /// nil for the user's own endings (Stop, leaving the page, another call): nothing stays.
-    static func make(_ end: VoiceEnd, extensionID: String) -> VoiceEndNote? {
+    /// nil for the user's own endings (Stop, leaving the page, another call): nothing stays. `manager`: the manager the
+    /// call's extension runs on (`VoiceConversation.manager`), whose copy Open Settings opens; nil for the default's.
+    static func make(_ end: VoiceEnd, extensionID: String, manager: String? = nil) -> VoiceEndNote? {
         func note(_ text: String, _ again: Again? = .resume, settings: VoiceSettingsPlace? = nil, details: String? = nil) -> VoiceEndNote {
             VoiceEndNote(text: text, again: again, settings: settings, details: details.flatMap { $0.isEmpty ? nil : $0 },
                          haptic: again == .resume ? .attention : .failure)
@@ -184,13 +186,13 @@ nonisolated struct VoiceEndNote: Equatable, Sendable {
             switch code {
             case .upstreamForbidden?:
                 return note(String(localized: "Can’t reach the realtime voice service (wrong key, or not available in your region)"), .retry,
-                            settings: .voiceExtension(extensionID), details: message)
+                            settings: .voiceExtension(extensionID, manager: manager), details: message)
             case .upstreamUnavailable?:
                 return note(String(localized: "The realtime voice service is temporarily unavailable"), .retry, details: message)
             case .upstreamFailed?:
                 return note(String(localized: "The realtime voice service disconnected"), .retry, details: message)
             case .noUpstream?:
-                return note(String(localized: "Realtime voice service isn’t set up"), .retry, settings: .voiceExtension(extensionID), details: message)
+                return note(String(localized: "Realtime voice service isn’t set up"), .retry, settings: .voiceExtension(extensionID, manager: manager), details: message)
             case .targetGone?, .targetReadOnly?, .meetingRoom?, .notMeetingRoom?:
                 return note(String(localized: "Voice isn’t available in this chat"), nil, details: message)
             case .targetForbidden?:

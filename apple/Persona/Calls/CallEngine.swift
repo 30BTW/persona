@@ -131,7 +131,7 @@ extension VoiceEnd {
         case .ended(let end):
             // The voice stays the app's ended call, so the main conversation says why (「通话已结束 · …」) until its page
             // goes; its Continue calls Persona again (`VoiceEndedStrip`), never picks this voice up (`VoiceCalls.resume`).
-            events?(.ended(failed: end.failsCall, note: VoiceEndNote.make(end, extensionID: extensionID)?.text))
+            events?(.ended(failed: end.failsCall, note: VoiceEndNote.make(end, extensionID: extensionID, manager: manager)?.text))
         case .interrupted:
             events?(.interrupted)
         case .interruptionEnded:

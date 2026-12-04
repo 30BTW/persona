@@ -405,16 +405,20 @@ struct ExtensionDetailView: View {
 
     private func hasConfiguration(_ d: HubExtensionDetail) -> Bool {
         auth != nil || !d.ui.isEmpty || !connectorInbox.connectors.isEmpty || d.readOnly || !d.form.isEmpty || !fixedSecrets(d).isEmpty
-            || (AppModel.shared.voice?.showsExtensionSettings(d.plugin, manager: page.manager) ?? false)
+            || (AppModel.shared.voice?.showsExtensionSettings(d.plugin) ?? false)
     }
 
     @ViewBuilder private func configuration(_ d: HubExtensionDetail) -> some View {
         if let auth {
             ExtensionAuthSection(auth: auth, enabled: d.plugin.enabled ?? true, model: signIn)
         }
-        // The voice extension: the voice this device's calls speak with (#2411), whoever's settings the rest are.
-        if let voice = AppModel.shared.voice, voice.showsExtensionSettings(d.plugin, manager: page.manager) {
-            voice.extensionSettings(extensionID: d.plugin.id, group: AppModel.shared.api?.group ?? "")
+        // The voice extension: the voice this device's calls to this copy speak with (#2411), whoever's settings the rest
+        // are, kept for the manager this copy runs on (#21994: another manager's copy has its own).
+        if let voice = AppModel.shared.voice, voice.showsExtensionSettings(d.plugin) {
+            let group = AppModel.shared.api?.group ?? ""
+            voice.extensionSettings(extensionID: d.plugin.id, group: group,
+                                    manager: VoiceAvailability.manager(named: page.manager,
+                                                                       defaultID: AppModel.shared.managerRosters[group]?.defaultID))
         }
         if d.readOnly {
             Section {

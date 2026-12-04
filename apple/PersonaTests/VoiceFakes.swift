@@ -269,7 +269,7 @@ struct FakeMicPermission: MicPermission {
                   },
                   audio: { self.audio },
                   mic: FakeMicPermission(allowed: allowed), microphone: microphone, idleTimer: idleTimer, clock: clock,
-                  session: { _ in self.session }, voice: { _, _ in self.voice }, callEvents: { self.heard.append($0) },
+                  session: { _ in self.session }, voice: { _, _, _ in self.voice }, callEvents: { self.heard.append($0) },
                   leads: leads)
     }
 

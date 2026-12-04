@@ -105,7 +105,7 @@ extension PersonaCalls {
         let availability = model.session(key).map { VoiceSupport.shared.availability(for: $0, group: group) }
             ?? VoiceSupport.shared.extensionAvailability(group: group)
         guard case .available(let extensionID, let manager) = availability else {
-            return refuse(call, note: VoiceUnavailableNote.make(availability, extensionID: VoiceSupport.shared.voiceExtensionID(group: group))
+            return refuse(call, note: VoiceSupport.shared.unavailableNote(availability, group: group)
                           ?? Self.unreachableNote)
         }
         // The microphone asked for here, in the app: a locked phone mid-call cannot show the prompt.

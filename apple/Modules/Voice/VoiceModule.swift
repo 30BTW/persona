@@ -103,18 +103,18 @@ final class ConversationVoiceState: ConversationVoice {
         #endif
     }
 
-    func showsExtensionSettings(_ plugin: HubExtension, manager: String?) -> Bool {
-        VoiceTimbreSection.shows(plugin, manager: manager)
+    func showsExtensionSettings(_ plugin: HubExtension) -> Bool {
+        VoiceTimbreSection.shows(plugin)
     }
 
-    func extensionSettings(extensionID: String, group: String) -> AnyView {
-        AnyView(VoiceTimbreSection(extensionID: extensionID, group: group))
+    func extensionSettings(extensionID: String, group: String, manager: String?) -> AnyView {
+        AnyView(VoiceTimbreSection(extensionID: extensionID, group: group, manager: manager))
     }
 
     /// The note a call bound to `key` left when it ended by itself.
     private func endNote(on key: SessionKey) -> VoiceEndNote? {
         guard let call = calls.call(on: key), call.isOver, case .ended(let end) = call.phase else { return nil }
-        return VoiceEndNote.make(end, extensionID: call.extensionID)
+        return VoiceEndNote.make(end, extensionID: call.extensionID, manager: call.manager)
     }
 }
 

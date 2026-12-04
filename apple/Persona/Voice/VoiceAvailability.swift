@@ -153,7 +153,13 @@ nonisolated enum VoiceAvailability: Equatable, Sendable {
     /// roster is read, as `ManagerRoster.pushed` has it) and for an unstamped one (a hub from before managers): those
     /// requests name none, as before.
     static func manager(of voice: HubExtension, defaultID: String?) -> String? {
-        let id = voice.manager.flatMap { $0.isEmpty ? nil : $0 } ?? ManagerRoster.assistant
+        manager(named: voice.manager, defaultID: defaultID)
+    }
+
+    /// The same rule for a manager id the app already holds: the copy a Settings page shows (`ExtensionDetailView`), a
+    /// speech contribution's extension. nil for the default's and for none.
+    static func manager(named stamp: String?, defaultID: String?) -> String? {
+        let id = stamp.flatMap { $0.isEmpty ? nil : $0 } ?? ManagerRoster.assistant
         return id == (defaultID.flatMap { $0.isEmpty ? nil : $0 } ?? ManagerRoster.assistant) ? nil : id
     }
 
@@ -361,7 +367,12 @@ extension APIClient {
         /// The manager the picked voice extension runs on, which `info` was asked of and every request to it names;
         /// nil for the default's.
         var manager: String? {
-            VoiceAvailability.pick(extensions).flatMap { VoiceAvailability.manager(of: $0, defaultID: defaultID) }
+            VoiceAvailability.pick(extensions).flatMap(manager(of:))
+        }
+
+        /// The manager the requests to `ext` (one of `extensions`) name: nil for the default's.
+        func manager(of ext: HubExtension) -> String? {
+            VoiceAvailability.manager(of: ext, defaultID: defaultID)
         }
     }
 

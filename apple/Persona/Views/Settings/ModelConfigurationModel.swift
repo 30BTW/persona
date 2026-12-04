@@ -6,14 +6,23 @@ import Observation
 /// triage).
 nonisolated enum ModelSettingsOwner: Equatable, Sendable {
     case current, defaultAssistant
+    /// Manager `id`'s, whichever assistant is current: what runs on that manager (its voice extension's use, #21994).
+    case manager(String)
 
     /// The client a page of this owner's sends with, made from the app's: the current assistant's as that client names
-    /// it (none for the default's), or the default assistant's, naming none.
+    /// it (none for the default's), the default assistant's, naming none, or the named manager's.
     func client(_ api: APIClient) -> APIClient {
         switch self {
         case .current: api.manager(api.managerID ?? api.shownManager)
         case .defaultAssistant: api.manager(nil)
+        case .manager(let id): api.manager(id)
         }
+    }
+
+    /// The voice model's use (`plugin.<id>`) of the voice extension on `manager` (`VoiceAvailability.manager(of:defaultID:)`),
+    /// as its calls read it: the default assistant's for nil, else that manager's.
+    static func voice(_ manager: String?) -> ModelSettingsOwner {
+        manager.flatMap { $0.isEmpty ? nil : .manager($0) } ?? .defaultAssistant
     }
 }
 

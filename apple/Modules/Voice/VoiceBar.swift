@@ -58,11 +58,11 @@ struct VoiceBar: View {
         .shellScaled()
         .modifier(VoiceFeedback(call: call, kind: line.kind, text: line.text, cards: cards.map(\.id)))
         .sheet(isPresented: $showCaptions) { VoiceTranscriptSheet(call: call, persona: model.assistantShownName(in: key)) }
-        // The default assistant's: calls talk to its voice extension.
-        .modelConfigurationSheet(isPresented: $showModel, purposeID: "plugin." + call.extensionID, owner: .defaultAssistant)
+        // The use of the manager the call's extension runs on (the default assistant's for the default's, #21994).
+        .modelConfigurationSheet(isPresented: $showModel, purposeID: "plugin." + call.extensionID, owner: .voice(call.manager))
         // The voice's model may have changed in the sheet: the call picks it up on a new connection.
         .onChange(of: showModel) { _, open in
-            guard !open, let api = model.api(key.group) else { return }
+            guard !open, let api = model.api(key.group)?.voiceManager(call.manager) else { return }
             Task {
                 if case .ready(let picked) = await VoiceConversation.resolveModel(api, call.extensionID) { call.change(model: picked) }
             }
@@ -366,10 +366,7 @@ struct VoiceBar: View {
             switch voices.state {
             case .loaded(let list) where !list.voices.isEmpty:
                 let current = call.voice ?? list.default ?? ""
-                Picker(selection: Binding(get: { current }, set: { picked in
-                    VoiceTimbre.choose(picked, group: key.group, extensionID: call.extensionID)
-                    call.change(voice: picked)
-                })) {
+                Picker(selection: Binding(get: { current }, set: { picked in call.pick(voice: picked) })) {
                     ForEach(list.voices, id: \.id) { v in Text(v.name ?? v.id).tag(v.id) }
                     // A voice kept from another model still shows as the current one.
                     if !current.isEmpty, !list.voices.contains(where: { $0.id == current }) { Text(current).tag(current) }
