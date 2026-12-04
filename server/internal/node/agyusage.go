@@ -21,6 +21,13 @@ import (
 
 const agyMinCatalogWindow = 1024
 
+// agyMetaCacheMax bounds agyMetas. Every list rebuild (once a second) looks up the metadata of every Antigravity row:
+// the Desktop companion lists up to 256 conversations and the CLI companion up to 80, from two data directories,
+// plus the parents of sub-agents. The cache must hold a whole rebuild's worth: an LRU swept in order by more keys
+// than it holds misses on every lookup, and each miss reads and parses a whole transcript (a few hundred
+// conversations kept a node at two cores). An entry is the transcript's summary, not its steps.
+const agyMetaCacheMax = 1024
+
 var agyModelWindowCache = struct {
 	sync.Mutex
 	byID map[string]int
@@ -509,14 +516,24 @@ func (n *Node) agyTranscriptMetaIn(dir, conversation string, now time.Time) (agy
 	usage.modTime = info.ModTime().UTC()
 	usage.size = info.Size()
 	meta := agySessionMeta{agyTranscriptUsage: usage, background: agyBackgroundAt(steps, conversation, dir, root, now)}
+	meta.ownStrings()
 
 	n.mu.Lock()
 	if n.agyMetas == nil {
-		n.agyMetas = newLRU[string, agyMetaEntry](256)
+		n.agyMetas = newLRU[string, agyMetaEntry](agyMetaCacheMax)
 	}
 	n.agyMetas.put(key, agyMetaEntry{file: info, path: rel, meta: meta})
 	n.mu.Unlock()
 	return meta, true
+}
+
+// ownStrings copies the text the cache keeps out of the parsed steps, so a cached entry holds its own few bytes
+// rather than a whole step's content.
+func (m *agySessionMeta) ownStrings() {
+	m.first = strings.Clone(m.first)
+	m.systemPrompt = strings.Clone(m.systemPrompt)
+	m.turn.lastText = strings.Clone(m.turn.lastText)
+	m.turn.turnError = strings.Clone(m.turn.turnError)
 }
 
 // mergeAgyTranscript populates a standalone agy pane row from its local transcript.

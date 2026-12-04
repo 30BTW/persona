@@ -38,6 +38,24 @@ var (
 	agyEmptySubagentRe = lazyre.New(`^You have 0 active subagent\(s\):(?:\s*\[\])?$`)
 )
 
+// agyTaskEndIn and agyTaskMessageIn look for their patterns only in content holding the literal text every match
+// has. Neither pattern starts with a literal, so the regexp engine tries one at every byte of every system message,
+// a fifth of what parsing a transcript cost.
+func agyTaskEndIn(content string) []string {
+	// `Task id "` in any case: it has `d "` or `D "`.
+	if !strings.Contains(content, `d "`) && !strings.Contains(content, `D "`) {
+		return nil
+	}
+	return agyTaskEnd.FindStringSubmatch(content)
+}
+
+func agyTaskMessageIn(content string) []string {
+	if !strings.Contains(content, "[Message] timestamp=") {
+		return nil
+	}
+	return agyTaskMessage.FindStringSubmatch(content)
+}
+
 func agyBackgroundNotice(content string) string {
 	content = strings.TrimSpace(content)
 	if strings.HasPrefix(content, "Created At:") {
@@ -280,7 +298,7 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 				}
 			}
 		case "SYSTEM_MESSAGE":
-			end := agyTaskEnd.FindStringSubmatch(step.Content)
+			end := agyTaskEndIn(step.Content)
 			if end != nil {
 				status := proto.BackgroundTaskStatusKilled
 				switch strings.ToLower(end[2]) {
@@ -291,7 +309,7 @@ func agyBackgroundAt(steps []agyStep, conversation, dir string, brain *os.Root, 
 				}
 				byID[agyQualifiedTaskID(conversation, end[1])].finish(status, at, false)
 			}
-			m := agyTaskMessage.FindStringSubmatch(step.Content)
+			m := agyTaskMessageIn(step.Content)
 			if restartAt, ok := agyServerRestartTime(step.Content, m, at); ok {
 				restarts = append(restarts, agyReconcileEvent{at: restartAt, order: i, status: proto.BackgroundTaskStatusKilled})
 				continue

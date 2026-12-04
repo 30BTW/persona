@@ -1429,7 +1429,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
  "background_ended":[{"id":"b85polnoj","kind":"shell|agent|monitor|workflow","description":"…","command":"…", // outcomes from the last day, oldest first. Claude Code retains up to 8 shell and Monitor outcomes. Antigravity retains up to 20 outcomes across all four kinds
                       "output_file":"/private/tmp/…/b85polnoj.output","started_at":"...","ended_at":"...",
                       "status":"completed|failed|stopped|killed|ended","exit_code":0}], // exit_code only when the transcript states it; stopped work need not have one
- // Full session info only; bounded / summary list rows omit background_ended. Older nodes and hubs omit it: clients must not infer an outcome when a task only leaves background.
+ // Full session info only (GET /api/v1/sessions/{id}, a paged list's complete rows, the `session` event); bounded / summary list rows, the whole `sessions` list and `sessions_delta` rows omit background_ended. Older nodes and hubs omit it: clients must not infer an outcome when a task only leaves background.
  // Claude Code subagents and workflows use their own history fields. Ended entries never count as running background work.
  // Claude Code workflows (multi-agent scripts the Workflow tool runs in the background, #2935, docs/protocol/agent-states.md "Background workflows"): the last day's, newest first.
  // Running ones (running=true) count as background work: the hub computes state as working, doesn't push "done", doesn't judge the to-do complete or auto-close this Agent. Old nodes don't have this field

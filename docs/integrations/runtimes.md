@@ -710,6 +710,14 @@ own. A companion from before `agy_native` does not send it, and the node lists i
 companion's rows are read this way: a remote-agent instance (`agy-remote`, "Antigravity remote agents" below) lists from
 its own agy directory, and the node lists its rows as it sends them.
 
+The companion lists every conversation in the assistant's directory, whatever its age or number, and the node bounds
+them as it bounds the assistant's own transcripts (`server/internal/node/agyassistants_bound.go`): an assistant
+conversation that is quiet (not working or blocked, not starting, no unseen result, pending interaction, background
+work, queued or undelivered message) and that the manager does not keep (`node.configure keep_sessions`, which takes
+`agy-<uuid>` ids) is listed only within the last 7 days and only among the 100 newest such conversations. A scheduled
+task that starts a fresh conversation each run left hundreds of them on one computer's list. A conversation left out
+stays readable through `session.info`, as any unlisted session.
+
 The web Agent session overview requests `session.info` while open for a terminal pane or a local Antigravity runtime session.
 For a runtime row without a transcript, the node adds the saved `stop_cause` to this answer, alongside the
 transcript-backed path. A runtime-owned session Persona did not start keeps that cause on its current runtime

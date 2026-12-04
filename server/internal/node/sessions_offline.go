@@ -55,11 +55,12 @@ func (n *Node) appendOffline(dst []proto.Session, live map[string]bool) []proto.
 	return dst
 }
 
-// setKept replaces the sessions that are always listed; the next list has them.
+// setKept replaces the sessions that are always listed; the next list has them. A runtime's session ("agy-<uuid>")
+// is one too: its rows are bounded by the same keep (agyassistants_bound.go, agy_idle_compact.go).
 func (n *Node) setKept(ids []string) {
 	m := map[string]bool{}
 	for _, id := range ids {
-		if validID(id) {
+		if validID(id) || runtimeSessionID(id) {
 			m[id] = true
 		}
 	}

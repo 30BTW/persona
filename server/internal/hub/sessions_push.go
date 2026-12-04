@@ -48,6 +48,35 @@ type sentSession struct {
 	// false is not known. A whole list whose rows are all asIs goes to older apps without projecting it (broadcastSessions).
 	asIs bool
 	raw  json.RawMessage
+	// list is the row as a whole list or a delta carries it, when that differs from raw: without background_ended,
+	// which only full session info carries (docs/protocol/protocol.md). nil: raw itself.
+	list []byte
+}
+
+// listed is the row as a whole list or a delta carries it.
+func (s sentSession) listed() []byte {
+	if s.list != nil {
+		return s.list
+	}
+	return s.raw
+}
+
+// listRow is s's row for a whole list or a delta when it differs from its full row (sentSession.list): a session with
+// ended background tasks, as stamped with manager when stamp. Those outcomes were a third of one computer's whole
+// list (up to 31 KB a row: 20 outcomes, each with its description and command), and no list view reads them: the
+// apps fetch a session's full info for its background panel. nil when the row is the full one.
+func listRow(s *proto.Session, stamp bool, manager string) []byte {
+	if len(s.BackgroundEnded()) == 0 {
+		return nil
+	}
+	cp := *s
+	cp.SetBackgroundEnded(nil)
+	var w rowWriter
+	sp := w.add(&cp, stamp, manager, 0)
+	if sp.start < 0 {
+		return nil
+	}
+	return w.row(sp)
 }
 
 // encodeSessions encodes each session of list (the same bytes json.Marshal gives) into one buffer, each raw a slice
@@ -80,7 +109,9 @@ func encodeRows(list []proto.Session, stamp bool, manager string, size int) []se
 		if sp.start < 0 {
 			continue // it does not encode: left out
 		}
-		out = append(out, sentRow(&list[i], w.row(sp)))
+		sent := sentRow(&list[i], w.row(sp))
+		sent.list = listRow(&list[i], stamp, manager)
+		out = append(out, sent)
 	}
 	return out
 }
@@ -145,6 +176,7 @@ type keptRow struct {
 	rev   int64
 	owner string
 	row   []byte
+	list  []byte
 	asIs  bool
 }
 
@@ -172,7 +204,7 @@ func (m *Machine) encodeKept(list []proto.Session, owner string, raws map[string
 		last, had := m.rows[s.SessionID]
 		if raw != "" && had && last.raw == raw && last.rev == s.Rev && last.owner == owner {
 			sent := sentRow(s, last.row)
-			sent.asIs = last.asIs
+			sent.asIs, sent.list = last.asIs, last.list
 			out = append(out, sent)
 			continue
 		}
@@ -184,8 +216,9 @@ func (m *Machine) encodeKept(list []proto.Session, owner string, raws map[string
 		row := append(make([]byte, 0, sp.end-sp.start), w.row(sp)...)
 		sent := sentRow(s, row)
 		sent.asIs = !compat.Projects(row) // most rows say "persona" (started_by_persona), few have a name it renames
+		sent.list = listRow(s, true, owner)
 		if raw != "" {
-			m.rows[s.SessionID] = keptRow{raw: raw, rev: s.Rev, owner: owner, row: row, asIs: sent.asIs}
+			m.rows[s.SessionID] = keptRow{raw: raw, rev: s.Rev, owner: owner, row: row, list: sent.list, asIs: sent.asIs}
 		}
 		out = append(out, sent)
 	}
@@ -230,7 +263,7 @@ func sessionsMessage(machine string, list []sentSession) []byte {
 	id, _ := json.Marshal(machine)
 	size := len(`{"machine_id":,"sessions":[],"type":"sessions"}`) + len(id) + len(list)
 	for _, s := range list {
-		size += len(s.raw)
+		size += len(s.listed())
 	}
 	b := make([]byte, 0, size)
 	b = append(b, `{"machine_id":`...)
@@ -240,7 +273,7 @@ func sessionsMessage(machine string, list []sentSession) []byte {
 		if i > 0 {
 			b = append(b, ',')
 		}
-		b = append(b, s.raw...)
+		b = append(b, s.listed()...)
 	}
 	return append(b, `],"type":"sessions"}`...)
 }
@@ -272,9 +305,10 @@ func sessionsDelta(machine string, list []sentSession, have map[string][]byte) (
 		if s.history && !had {
 			continue
 		}
-		next[s.id] = s.raw
-		if !had || !bytes.Equal(old, s.raw) {
-			upsert = append(upsert, s.raw)
+		row := s.listed()
+		next[s.id] = row
+		if !had || !bytes.Equal(old, row) {
+			upsert = append(upsert, row)
 		}
 	}
 	var remove []string
@@ -298,7 +332,7 @@ func unchanged(list []sentSession, have map[string][]byte) bool {
 		if s.history && !had {
 			continue
 		}
-		if !had || !bytes.Equal(old, s.raw) {
+		if !had || !bytes.Equal(old, s.listed()) {
 			return false
 		}
 		n++
@@ -452,7 +486,7 @@ func (h *Hub) snapshotSessions(c *client, m *Machine) {
 	shown := forDelta(m.encodeKept(h.shown(m.cfg.ID, kept), h.machineOwner(m.cfg.ID), m.rawsFor(kept)), nil)
 	have := make(map[string][]byte, len(shown))
 	for _, s := range shown {
-		have[s.id] = s.raw
+		have[s.id] = s.listed()
 	}
 	h.mu.Lock()
 	for o := range h.clients { // another app that has this list: the same map, so that pushes work it out once for both
