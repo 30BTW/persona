@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
@@ -44,7 +45,7 @@ var toolNames = []string{"resource_status", "ask_user", "ask_user_withdraw", "no
 	"model_profile_deactivate", "model_profile_clear", "model_probe", "launcher_import",
 	"repositories_list", "repository_get", "repository_add", "view_show", "view_update", "view_get", pageToolName,
 	"conversations_list", "conversations_switch", "conversation_read", "conversation_rename", "conversation_archive", "conversation_unarchive",
-	"conversation_tags_set",
+	"conversation_tags_set", source.ToolName,
 	"conversation_new", "conversation_send", "task_plan", "task_plan_withdraw", "task_review", "task_scope", "task_decided", "task_start_screen", "task_start_keys", "task_retry",
 	"todo_workspace", "todo_repositories_get", "todo_repositories_set", "todo_repository_links_set", "todo_repository_links_add", "todo_list", "todo_get", "todo_create", "todo_update", "todo_complete", "todo_reopen", "todo_delete", "concern_report",
 	"direction_name", "leader_progress", "decision_record", "decisions_query", "rulebook_read"}
@@ -1438,6 +1439,11 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	}
 	if slices.Contains(taskKernelToolNames, name) && s.tasksKernelEnabled(ctx) {
 		return s.toolKernelTask(ctx, machine, self, name, args)
+	}
+	if s.kernel != nil { // the components' tools (kernel/seam): owner_messages (owner_agent_words.go)
+		if out, ok, err := s.kernel.RunTool(ctx, name, args); ok {
+			return out, err
+		}
 	}
 	if out, err, ok := s.runModuleTool(ctx, machine, self, name, args); ok {
 		return out, err

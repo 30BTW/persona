@@ -98,7 +98,7 @@ func (r Route) made(op string) {
 	}
 }
 
-// Registry is one assistant Service's registrations: its ports, the modules, routes, bus methods and hooks registered
+// Registry is one assistant Service's registrations: its ports, the modules, routes, bus methods, tools and hooks registered
 // so far, and whether New has sealed it. Only NewRegistry makes one. Modules register only while New runs; the
 // Service reads what they registered (Answer and the hooks) once New has returned it, so nothing guards the tables.
 type Registry struct {
@@ -109,6 +109,7 @@ type Registry struct {
 	modules   []ModuleName
 	patterns  map[string]ModuleName
 	methods   map[string]registeredMethod // bus.go
+	tools     map[string]registeredTool   // tools.go
 	settled   hooks[func(context.Context, agentref.Ref)]
 	connected hooks[func(context.Context)]
 	parts     hooks[func(context.Context, *assistantwire.Snapshot)]
@@ -129,7 +130,7 @@ func NewRegistry(routes RouteTable, access Access, bodies BodyErrors, defects De
 		defect.Raise(op, "the Defects port is nil")
 	}
 	return &Registry{routes: routes, access: access, bodies: bodies, defects: defects, patterns: map[string]ModuleName{},
-		methods: map[string]registeredMethod{}, settled: hooks[func(context.Context, agentref.Ref)]{kind: "TurnSettled"},
+		methods: map[string]registeredMethod{}, tools: map[string]registeredTool{}, settled: hooks[func(context.Context, agentref.Ref)]{kind: "TurnSettled"},
 		connected: hooks[func(context.Context)]{kind: "Connected"},
 		parts:     hooks[func(context.Context, *assistantwire.Snapshot)]{kind: "Snapshot"}}
 }
@@ -176,8 +177,8 @@ func (r *Registry) made(op string) {
 }
 
 // Kernel is what one module registers through: the services every module uses (Route, Full, BodyError) and the
-// slots that each replace a central line of package assistant (Bus in bus.go; TurnSettled, Connected and Snapshot in
-// hooks.go). The zero Kernel belongs to no registry; only Registry.Register makes one, for the module it registers.
+// slots that each replace a central line of package assistant (Bus in bus.go; Tool in tools.go; TurnSettled,
+// Connected and Snapshot in hooks.go). The zero Kernel belongs to no registry; only Registry.Register makes one, for the module it registers.
 type Kernel struct {
 	reg    *Registry
 	module ModuleName

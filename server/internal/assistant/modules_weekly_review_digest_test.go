@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"slices"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func TestWeeklyReviewDigestReading(t *testing.T) {
 		return db.WorkEvent{At: when, MachineID: machine, SessionID: session, Kind: "triaged", Detail: map[string]any{"line": line}}
 	}
 	told := func(machine, session string, when time.Time, text string) db.WorkEvent {
-		return db.WorkEvent{At: when, MachineID: machine, SessionID: session, Kind: ownerAgentInputEvent, Detail: map[string]any{"text": text}}
+		return db.WorkEvent{At: when, MachineID: machine, SessionID: session, Kind: source.OwnerInputEvent, Detail: map[string]any{"text": text}}
 	}
 	st := &weeklyReviewDigestStore{memStore: &memStore{},
 		hits: []db.SearchHitRow{

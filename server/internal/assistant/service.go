@@ -690,6 +690,7 @@ func New(o Options) *Service {
 	reg.Register(externalSourceRoutes{service: s})
 	reg.Register(externalWatchRoutes{service: s})
 	reg.Register(integrationRoutes{s: s})
+	reg.Register(ownerWordsModule{s: s}) // owner_messages, a component of its own (owner_agent_words.go)
 	s.resourceRoutes()
 	s.repositoryRoutes()
 	s.repoMirrorRoutes()
