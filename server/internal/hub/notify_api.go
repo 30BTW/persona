@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -46,7 +47,19 @@ type notifyRequest struct {
 	UI      string              `json:"ui,omitempty"`
 	State   string              `json:"state,omitempty"`
 	Actions []wire.NotifyAction `json:"actions,omitempty"`
+	// Category is the id of one of the extension's declared notification_categories (#13402, design 6.4). Extension
+	// callers only; the hub resolves it against the caller's manager report (mute switch, default priority, the two
+	// 400 codes). It is echoed in extension_notification.category for every accepted categorized alert.
+	Category string `json:"category,omitempty"`
+
+	// categoryOff is set by alertCategory when the named category's contribution switch is off; deliverNotify folds
+	// it into the existing muted check so a muted category takes the same {sent:false, reason:"muted"} path.
+	categoryOff bool
 }
+
+// notifyCategoryIDPattern is the notification category id rule, the same slug as the manifest's
+// NotificationCategoryID and the generated extwire.ExtensionAlertCategoryID (^[a-z0-9][a-z0-9_-]{0,31}$).
+var notifyCategoryIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 const (
 	notifyTitleMost = 120
@@ -101,6 +114,10 @@ func (r *notifyRequest) validate() error {
 	case assistantwire.LevelP0, assistantwire.LevelP1, assistantwire.LevelP2:
 	default:
 		return errors.New("push_level must be P0, P1 or P2")
+	}
+
+	if r.Category != "" && !notifyCategoryIDPattern.MatchString(r.Category) {
+		return errors.New("category is not a category id")
 	}
 
 	r.UI = strings.TrimSpace(r.UI)
@@ -180,6 +197,11 @@ func notifyPayload(r notifyRequest, machine, extID string) map[string]any {
 	payload := map[string]any{"aps": aps, "machine_id": r.MachineID, "session_id": r.SessionID}
 	if extID != "" {
 		extNotif := map[string]any{"extension": extID}
+		if r.Category != "" {
+			// The category id lets clients route the alert to its per-category channel (Android) and group it in
+			// notification settings; older clients ignore the unknown field.
+			extNotif["category"] = r.Category
+		}
 		if r.UI != "" {
 			extNotif["ui"] = r.UI
 		}
@@ -234,7 +256,9 @@ func extensionNotifyIDs(manager, extension, id string) (ws, collapse string) {
 // `personad notify` or for a request naming that computer): devices that turned that manager's pushes off skip it;
 // "" (no extension and no computer of this hub named) is the hub's own, which no device mutes.
 func (h *Hub) deliverNotify(in notifyRequest, machine, extID, manager string) (map[string]any, error) {
-	if in.SessionID != "" && h.muted(in.MachineID, in.SessionID) {
+	// A switched-off alert category takes the same muted answer as a muted session: no payload build, push, WebSocket
+	// event or intercept. categoryOff is set by the handler's alertCategory resolution (#13402).
+	if in.categoryOff || (in.SessionID != "" && h.muted(in.MachineID, in.SessionID)) {
 		return map[string]any{"sent": false, "reason": "muted"}, nil
 	}
 	payload := notifyPayload(in, machine, extID)
@@ -282,7 +306,7 @@ func (m *Machine) scriptNotify(params json.RawMessage) (any, error) {
 	if err := json.Unmarshal(params, &in); err != nil {
 		return nil, err
 	}
-	in.Actions, in.UI, in.State = nil, "", ""
+	in.Actions, in.UI, in.State, in.Category = nil, "", "", ""
 	if in.SessionID != "" {
 		in.MachineID = m.cfg.ID
 	}
@@ -330,6 +354,13 @@ func (h *Hub) notifyRoutes(api *http.ServeMux) {
 			writeBodyErr(w, err, err)
 			return
 		}
+		// Whether the caller named push_level before validate() fills its P1 default: a category's priority is the
+		// default only when the request did not name a level (#13402 design 6.4 case 6).
+		explicitLevel := in.PushLevel != ""
+		if p.Role != roleExtension && in.Category != "" {
+			writeErr(w, http.StatusBadRequest, errors.New("category is only accepted for extension callers"))
+			return
+		}
 		if p.Role != roleExtension && (len(in.Actions) > 0 || in.UI != "" || in.State != "") {
 			writeErr(w, http.StatusBadRequest, errors.New("actions, ui and state are only accepted for extension callers"))
 			return
@@ -337,6 +368,19 @@ func (h *Hub) notifyRoutes(api *http.ServeMux) {
 		if err := in.validate(); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
+		}
+		if p.Role == roleExtension {
+			// Resolve the category against this extension's own manager report (the token pins p.Manager): the two
+			// 400 codes, the muted flag and the category's default priority (notify_categories.go).
+			priority, off, code := h.alertCategory(p.Manager, p.Extension, in.Category)
+			if code != "" {
+				writeErrCode(w, http.StatusBadRequest, code, errors.New(categoryCodeMessage(code)))
+				return
+			}
+			in.categoryOff = off
+			if !explicitLevel && priority != "" {
+				in.PushLevel = priority
+			}
 		}
 		// An extension's notification names only its own manager's machine and session (ownership.go ownsRef).
 		if p.Role == roleExtension && p.Manager != "" && !h.ownsRef(p.Manager, in.MachineID, in.SessionID) {
