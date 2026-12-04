@@ -1,7 +1,7 @@
 import { storedCredentials, storeCredentials, CLIENT_HEADERS, OP_HEADERS, compatibleEnvelope, requestForHub } from "./compatibility";
 // REST client for the hub. The page is served by the hub itself (same origin), so every path is relative.
 
-import { MANAGER_HEADER, managerHeaderFor } from "./manager-choice";
+import { MANAGER_HEADER, defaultManager, managerHeaderFor, shownManager } from "./manager-choice";
 import { BASE } from "./base";
 import { intercepted, reloadForSignIn } from "./edge-auth";
 import { requestCrumb } from "./error-reports";
@@ -30,6 +30,8 @@ interface InFlightGet {
   waiters: number;
   delivered: number;
   promise: Promise<SharedGetResult>;
+  /** Timers waiting for a queued background fetch to start. */
+  startWaiters?: Set<() => void>;
 }
 const inFlightGets = new Map<string, InFlightGet>();
 function publishCredentialOwner(): string {
@@ -241,6 +243,7 @@ export class HubTimeoutError extends Error {
 }
 
 type ApiOptions = RequestInit & { json?: unknown; query?: Record<string, string>; token?: string; tokenOwner?: string; isAuthContextCurrent?: () => boolean; onResponse?: (headers: Headers, status: number) => void; readBlob?: (response: Response, signal?: AbortSignal | null) => Promise<Blob>; allowHtmlResponse?: boolean; dedupe?: boolean; skipManagerSelection?: boolean };
+type CallOptions = ApiOptions & { timeout?: number; lane?: "background" };
 
 /** Detach in-flight GET entries so subsequent reads issue a fresh request (writes, store mutations, resets). */
 export function invalidateInFlightGets(prefix?: string): void {
@@ -257,6 +260,66 @@ export function invalidateInFlightGets(prefix?: string): void {
 
 function abortError(reason: unknown): DOMException {
   return isAbort(reason) ? reason : new DOMException("aborted", "AbortError");
+}
+
+// Of six HTTP/1.1 connections, leave at least four for initial reads, catch-up, expansion, sends, images and code chunks.
+const BACKGROUND_READ_LIMIT = 2;
+let activeBackgroundReads = 0;
+const pendingBackgroundReads = new Set<() => void>();
+
+function queueBackgroundRead<T>(signal: AbortSignal | null | undefined, run: () => Promise<T>): Promise<T> {
+  if (signal?.aborted) return Promise.reject(abortError(signal.reason));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      pendingBackgroundReads.delete(start);
+      reject(abortError(signal?.reason));
+    };
+    const start = async () => {
+      pendingBackgroundReads.delete(start);
+      signal?.removeEventListener("abort", onAbort);
+      activeBackgroundReads++;
+      try {
+        resolve(await run());
+      } catch (e) {
+        reject(e);
+      } finally {
+        activeBackgroundReads--;
+        pendingBackgroundReads.values().next().value?.();
+      }
+    };
+    if (activeBackgroundReads < BACKGROUND_READ_LIMIT) void start();
+    else {
+      pendingBackgroundReads.add(start);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
+function backgroundContext(path: string, init: ApiOptions) {
+  const owner = credentialOwner();
+  const shown = shownManager();
+  const fallback = defaultManager();
+  // Pin enqueue-time credentials and routing even if a later attempt rebuilds its request headers.
+  if (init.token === undefined) {
+    init.token = getToken();
+    init.tokenOwner = owner;
+  }
+  init.headers = new Headers(init.headers);
+  const implicit = !init.skipManagerSelection && !init.headers.has(MANAGER_HEADER);
+  const route = implicit ? managerHeaderFor(path) : undefined;
+  if (route) init.headers.set(MANAGER_HEADER, route);
+  init.skipManagerSelection = true;
+  return {
+    managers: [shown, fallback],
+    check() {
+      // Fence both the ambient login and the effective route, including a changed conversation pin.
+      if (owner !== credentialOwner() || shown !== shownManager() || fallback !== defaultManager()
+        || (implicit && route !== managerHeaderFor(path)) || init.isAuthContextCurrent?.() === false
+        || (init.tokenOwner !== undefined && (init.tokenOwner !== owner || init.token !== getToken()))) {
+        throw abortError(undefined);
+      }
+    },
+  };
 }
 
 function buildHeaders(path: string, init: ApiOptions): Headers {
@@ -277,9 +340,11 @@ function buildHeaders(path: string, init: ApiOptions): Headers {
   return headers;
 }
 
-function dedupeKey(path: string, owner: string | undefined, init: ApiOptions, headers: Headers): string {
+function dedupeKey(path: string, owner: string | undefined, init: ApiOptions, headers: Headers, backgroundManagers?: string[]): string {
   const entries = [...headers.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return JSON.stringify([path, owner ?? "", init.token ?? "", init.allowHtmlResponse ? 1 : 0, init.credentials ?? "", init.cache ?? "", entries]);
+  // Only background reads carry a manager scope, so a foreground read can always bypass a queued entry.
+  // Requests with different fetch priority hints also need separate entries.
+  return JSON.stringify([path, owner ?? "", init.token ?? "", init.allowHtmlResponse ? 1 : 0, init.credentials ?? "", init.cache ?? "", init.priority ?? "", entries, backgroundManagers]);
 }
 
 function withQuery(path: string, query?: Record<string, string>): string {
@@ -291,29 +356,38 @@ function withQuery(path: string, query?: Record<string, string>): string {
  *  `isAuthContextCurrent`: an optional additional lifetime fence for a request scoped to a view or manager.
  *  `skipManagerSelection`: omit the browser's implicit manager for an explicitly verified legacy request.
  *  `timeout`: ms before a read gives up with HubTimeoutError (default READ_TIMEOUT_MS for GET, none otherwise; 0: none).
+ *  `lane: "background"`: queue a GET for a background slot before starting its timeout and default its fetch priority to low.
  *  `dedupe`: coalesce identical in-flight GET requests (default true; pass false for reads that must bypass an older in-flight GET). */
-export function api<T>(path: string, init: ApiOptions & { timeout?: number } = {}): Promise<T> {
+export function api<T>(path: string, init: CallOptions = {}): Promise<T> {
   return call<T>(path, init, false);
 }
 
 /** A hub route's bytes (an image it serves, such as a meeting photo's) with `api`'s credentials, headers, time limit and
  *  errors: for what an `<img>` can't fetch itself, since it sends no header (the bearer token, the manager's).
  *  `readBlob`: an optional bounded reader; omitted, existing binary callers keep their ordinary blob read. */
-export function apiBlob(path: string, init: ApiOptions & { timeout?: number } = {}): Promise<Blob> {
+export function apiBlob(path: string, init: CallOptions = {}): Promise<Blob> {
   return call<Blob>(path, init, true);
 }
 
-async function call<T>(path: string, init: ApiOptions & { timeout?: number }, binary: boolean): Promise<T> {
-  const { timeout, dedupe, query, ...rest } = init;
+async function call<T>(path: string, init: CallOptions, binary: boolean): Promise<T> {
+  const { timeout, dedupe, lane, query, ...rest } = init;
   const requestPath = withQuery(path, query);
   const read = (init.method ?? "GET").toUpperCase() === "GET";
   if (!read) inFlightGets.clear();
   const limit = timeout ?? (read ? READ_TIMEOUT_MS : 0);
   const canDedupe = !binary && read && dedupe !== false && init.body === undefined && init.json === undefined && !init.isAuthContextCurrent;
-  if (canDedupe) return callSharedGet<T>(requestPath, rest, limit);
+  const context = read && lane === "background" ? backgroundContext(requestPath, rest) : undefined;
+  if (context) rest.priority ??= "low";
+  if (canDedupe) return callSharedGet<T>(requestPath, rest, limit, context);
+  const run = () => runRequest<T>(requestPath, rest, binary, read, limit, context?.check);
+  return context ? queueBackgroundRead(rest.signal, run) : run();
+}
+
+async function runRequest<T>(path: string, init: ApiOptions, binary: boolean, read: boolean, limit: number, checkContext?: () => void): Promise<T> {
   if (!limit) {
     try {
-      return await request<T>(requestPath, rest, binary);
+      checkContext?.();
+      return await request<T>(path, init, binary);
     } finally {
       if (!read) inFlightGets.clear();
     }
@@ -332,7 +406,8 @@ async function call<T>(path: string, init: ApiOptions & { timeout?: number }, bi
   try {
     for (let tries = 0; ; tries++) {
       try {
-        return await request<T>(requestPath, { ...rest, signal: controller.signal }, binary);
+        checkContext?.();
+        return await request<T>(path, { ...init, signal: controller.signal }, binary);
       } catch (e) {
         // asking again is safe for a read: a gap gets a couple more tries, all inside the read's own time limit
         if (!read || tries >= readRetryMs().length || !isTransient(e)) throw e;
@@ -348,12 +423,12 @@ async function call<T>(path: string, init: ApiOptions & { timeout?: number }, bi
   }
 }
 
-function callSharedGet<T>(path: string, init: ApiOptions, limit: number): Promise<T> {
+function callSharedGet<T>(path: string, init: ApiOptions, limit: number, context?: ReturnType<typeof backgroundContext>): Promise<T> {
   const outer = init.signal;
   if (outer?.aborted) return Promise.reject(abortError(outer.reason));
   const owner = init.token === undefined ? credentialOwner() : init.tokenOwner;
   const headers = buildHeaders(path, init);
-  const key = dedupeKey(path, owner, init, headers);
+  const key = dedupeKey(path, owner, init, headers, context?.managers);
   const fetcher = fetch;
   let entry = inFlightGets.get(key);
   if (entry && entry.fetcher !== fetcher) {
@@ -365,7 +440,16 @@ function callSharedGet<T>(path: string, init: ApiOptions, limit: number): Promis
     const created: InFlightGet = { path, fetcher, controller, waiters: 0, delivered: 0, promise: null! };
     inFlightGets.set(key, created);
     const { onResponse: _onResponse, signal: _signal, ...sharedInit } = init;
-    created.promise = runSharedGet(key, created, path, { ...sharedInit, signal: controller.signal }, owner, headers);
+    const run = () => {
+      const waiters = created.startWaiters;
+      created.startWaiters = undefined;
+      waiters?.forEach((startTimer) => startTimer());
+      return runSharedGet(key, created, path, { ...sharedInit, signal: controller.signal }, owner, headers, context?.check);
+    };
+    if (context) {
+      created.startWaiters = new Set();
+      created.promise = queueBackgroundRead(controller.signal, run);
+    } else created.promise = run();
     // Prevent unhandled rejections if all waiters leave and cancel the shared controller.
     created.promise.catch(() => {});
     entry = created;
@@ -375,9 +459,15 @@ function callSharedGet<T>(path: string, init: ApiOptions, limit: number): Promis
   return new Promise<T>((resolve, reject) => {
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const startTimer = () => {
+      timer = setTimeout(() => {
+        if (detach(true)) reject(new HubTimeoutError());
+      }, limit);
+    };
     const detach = (cancel: boolean): boolean => {
       if (done) return false;
       done = true;
+      active.startWaiters?.delete(startTimer);
       clearTimeout(timer);
       outer?.removeEventListener("abort", onAbort);
       active.waiters--;
@@ -392,9 +482,8 @@ function callSharedGet<T>(path: string, init: ApiOptions, limit: number): Promis
     };
     outer?.addEventListener("abort", onAbort, { once: true });
     if (limit > 0) {
-      timer = setTimeout(() => {
-        if (detach(true)) reject(new HubTimeoutError());
-      }, limit);
+      if (active.startWaiters) active.startWaiters.add(startTimer);
+      else startTimer();
     }
     active.promise.then(
       (result) => {
@@ -414,6 +503,7 @@ function callSharedGet<T>(path: string, init: ApiOptions, limit: number): Promis
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortError(signal.reason));
   return new Promise((done, fail) => {
     const timer = setTimeout(done, ms);
     signal.addEventListener("abort", () => {
@@ -423,11 +513,12 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-async function runSharedGet(key: string, entry: InFlightGet, path: string, init: ApiOptions, owner: string | undefined, headers: Headers): Promise<SharedGetResult> {
+async function runSharedGet(key: string, entry: InFlightGet, path: string, init: ApiOptions, owner: string | undefined, headers: Headers, checkContext?: () => void): Promise<SharedGetResult> {
   const { onResponse: _onResponse, isAuthContextCurrent: _fence, readBlob: _readBlob, allowHtmlResponse, dedupe: _dedupe, skipManagerSelection: _skipManagerSelection, ...fetchOptions } = init;
   const method = init.method ?? "GET";
   try {
     for (let tries = 0; ; tries++) {
+      checkContext?.();
       try {
         let res: Response;
         try {

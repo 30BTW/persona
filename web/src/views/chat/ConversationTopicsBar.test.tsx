@@ -236,6 +236,7 @@ describe("ConversationTopicsBar", () => {
       host.querySelector<HTMLButtonElement>('[data-testid="topics-unavailable-retry"]')?.click();
     });
     await flush();
+    expect(mocks.fetchConversationTopics).toHaveBeenLastCalledWith("chat-1", { manager: undefined });
     expect(host.querySelector('[data-conversation-topics-bar="ready"]')).not.toBeNull();
   });
 
@@ -398,6 +399,7 @@ describe("ConversationTopicsBar", () => {
   it("refreshes in real time on WebSocket conversation_topics events with newer versions", async () => {
     mocks.fetchConversationTopics.mockResolvedValueOnce(makeRead(makeBoard({ version: 3, goal: "Initial goal" })));
     await renderBar();
+    expect(mocks.fetchConversationTopics).toHaveBeenLastCalledWith("chat-1", expect.objectContaining({ lane: "background" }));
     expect(host.querySelector('[data-testid="topics-bar-mainline"]')?.textContent).toBe("Initial goal");
 
     // Older/same version event is ignored (no redundant fetch)
@@ -410,6 +412,7 @@ describe("ConversationTopicsBar", () => {
     mocks.emitHub("conversation_topics", { type: "conversation_topics", conversation: "chat-1", version: 4 });
     await flush();
     expect(mocks.fetchConversationTopics).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchConversationTopics).toHaveBeenLastCalledWith("chat-1", expect.objectContaining({ lane: "background" }));
     expect(host.querySelector('[data-testid="topics-bar-mainline"]')?.textContent).toBe("Updated via WebSocket");
   });
 

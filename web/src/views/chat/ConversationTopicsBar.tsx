@@ -2,7 +2,7 @@
 // Empty conversations have zero presence; rolling-upgrade/unavailable states stay explicit and never show 0 pending.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { t } from "../../i18n";
-import { ApiError, errorText } from "../../lib/api";
+import { ApiError, errorText, isAbort } from "../../lib/api";
 import {
   addConversationTopic,
   extractAtItemId,
@@ -151,14 +151,15 @@ export default function ConversationTopicsBar({
     setState({ kind: "ready", board: read.board, labels: read.labels });
   }, []);
 
-  const loadBoard = useCallback(async (signal?: AbortSignal) => {
+  const loadBoard = useCallback(async (options?: { signal?: AbortSignal; lane?: "background" }) => {
+    const signal = options?.signal;
     const seq = ++readSeqRef.current;
     try {
-      const read = await fetchConversationTopics(sid, { manager, signal });
+      const read = await fetchConversationTopics(sid, { manager, ...options });
       if (signal?.aborted || !mountedRef.current || seq !== readSeqRef.current) return;
       applyRead(read);
     } catch (e) {
-      if (signal?.aborted || !mountedRef.current || seq !== readSeqRef.current) return;
+      if (isAbort(e) || signal?.aborted || !mountedRef.current || seq !== readSeqRef.current) return;
       if (e instanceof ApiError && e.status === 404) {
         if (e.code === "conversation_topics_not_found" || nonDefaultManager) {
           boardRef.current = null;
@@ -183,13 +184,15 @@ export default function ConversationTopicsBar({
       return;
     }
     const controller = new AbortController();
-    void loadBoard(controller.signal);
+    void loadBoard({ signal: controller.signal, lane: "background" });
     return () => controller.abort();
   }, [featureAvailable, loadBoard]);
 
   // Real-time WebSocket invalidation & non-resumed reconnect refresh.
   useEffect(() => {
     if (!featureAvailable) return;
+    const controller = new AbortController();
+    const load = () => void loadBoard({ signal: controller.signal, lane: "background" });
     const offTopics = onHubEvent("conversation_topics", (msg) => {
       const match = topicsEventMatchesConversation(msg, sid, manager);
       if (!match.matches) return;
@@ -197,14 +200,15 @@ export default function ConversationTopicsBar({
       if (match.version !== undefined && currentVersion !== undefined && match.version <= currentVersion) {
         return;
       }
-      void loadBoard();
+      load();
     });
     const offHello = onHubEvent("hello", (msg) => {
       if (!isResumedHello(msg)) {
-        void loadBoard();
+        load();
       }
     });
     return () => {
+      controller.abort();
       offTopics();
       offHello();
     };

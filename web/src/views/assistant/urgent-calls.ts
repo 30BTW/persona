@@ -36,11 +36,14 @@ export function callItems(conversation: string, calls: UrgentCall[]): FeedItem[]
 
 /** Reads conversation `sid`'s calls into `set` now and whenever they change; returns the stop. */
 export function watchCalls(sid: string, set: (items: FeedItem[]) => void): () => void {
-  let stopped = false;
+  const controller = new AbortController();
+  const { signal } = controller;
   const load = async () => {
     try {
-      const r = await api<{ calls?: UrgentCall[] }>(`/assistant/calls?conversation=${encodeURIComponent(sid)}`, { headers: conversationHeaders(sid) });
-      if (!stopped) set(callItems(sid, r.calls ?? []));
+      const r = await api<{ calls?: UrgentCall[] }>(`/assistant/calls?conversation=${encodeURIComponent(sid)}`, {
+        headers: conversationHeaders(sid), signal, lane: "background",
+      });
+      if (!signal.aborted) set(callItems(sid, r.calls ?? []));
     } catch {
       // an older manager (404), a device without full access (403), the hub away: no rows
     }
@@ -53,7 +56,7 @@ export function watchCalls(sid: string, set: (items: FeedItem[]) => void): () =>
     if (!isResumed(m)) void load();
   });
   return () => {
-    stopped = true;
+    controller.abort();
     offCall();
     offHello();
   };

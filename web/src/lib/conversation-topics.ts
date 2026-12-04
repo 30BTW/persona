@@ -102,10 +102,11 @@ function topicsBasePath(sid: string): string {
   return `/assistant/conversations/${enc(sid)}/topics`;
 }
 
-export function fetchConversationTopics(sid: string, opts: TopicRequestOptions = {}): Promise<ConversationTopicsRead> {
+export function fetchConversationTopics(sid: string, opts: TopicRequestOptions & { lane?: "background" } = {}): Promise<ConversationTopicsRead> {
   return api<ConversationTopicsRead>(topicsBasePath(sid), {
     headers: ownerHeaders(opts.manager),
     signal: opts.signal,
+    lane: opts.lane,
     dedupe: false,
   });
 }
