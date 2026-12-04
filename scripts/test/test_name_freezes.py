@@ -84,9 +84,9 @@ class FormatTests(unittest.TestCase):
 
     def test_the_committed_lists_read_cleanly(self):
         paths = sorted(LISTS.glob("*.txt"))
-        self.assertEqual([p.name for p in paths], ["assistantwire_routes.txt", "extwire_route_scopes.txt",
-                                                   "node_handle_method.txt", "prompts_assistant.txt",
-                                                   "proto_features.txt"])
+        self.assertEqual([p.name for p in paths], ["assistant_tool_names.txt", "assistantwire_routes.txt",
+                                                   "extwire_route_scopes.txt", "node_handle_method.txt",
+                                                   "prompts_assistant.txt", "proto_features.txt"])
         for path in paths:
             with self.subTest(path=path.name):
                 text = path.read_text()
@@ -508,6 +508,8 @@ class GoNamesTests(unittest.TestCase):
              "server/internal/archguard/testdata/central_lists/prompts_assistant.txt"),
             ("extwire_route_scopes", "server/internal/extwire/scopes.go",
              "server/internal/archguard/testdata/central_lists/extwire_route_scopes.txt"),
+            ("assistant_tool_names", "server/internal/assistant/tools.go",
+             "server/internal/archguard/testdata/central_lists/assistant_tool_names.txt"),
             ("node_handle_method", "server/internal/node/node.go",
              "server/internal/archguard/testdata/central_lists/node_handle_method.txt"),
             ("proto_features", "server/internal/proto/proto.go",
