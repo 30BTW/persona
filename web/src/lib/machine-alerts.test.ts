@@ -171,3 +171,63 @@ describe("builds", () => {
     expect(buildGap("dev", "v1-202611110815")).toBeUndefined();
   });
 });
+
+describe("machine problems from the node (#20496)", () => {
+  type Latest = NonNullable<MachineMetrics["latest"]>;
+  const latest = (problems: NonNullable<Latest["problems"]>, over: Partial<Latest> = {}) => metrics({ t: 1, disk_used: 10, disk_total: 100, ...over, problems });
+
+  it("turns each problem into an alert with the node's severity, the limits before memory and disk", () => {
+    const a = machineAlerts({ machine: machine(), metrics: latest([
+      { kind: "disk", severity: "warning", used: 99 * GB, limit: 100 * GB, mount: "/", holds: ["persona"] },
+      { kind: "open_files", severity: "warning", used: 930, limit: 1024 },
+      { kind: "processes", severity: "critical", used: 2666, limit: 2666, culprit: "Helper", culprit_count: 900 },
+    ]) });
+    expect(kinds(a)).toEqual(["processes:critical", "open_files:warning", "disk:warning"]);
+    expect(a[0]).toMatchObject({ used: 2666, limit: 2666, culprit: "Helper", culpritCount: 900 });
+    expect(a[2]).toMatchObject({ used: 99 * GB, limit: 100 * GB, mount: "/" });
+  });
+
+  it("lets a full disk the node reports speak for the disks, even when the total looks fine", () => {
+    // a large data disk mostly empty and a full root disk: 10% used in all, the root's floor still breached
+    const a = machineAlerts({ machine: machine(), metrics: latest([{ kind: "disk", severity: "critical", used: 100 * GB - 100 * 1024 ** 2, limit: 100 * GB, mount: "/" }]) });
+    expect(kinds(a)).toEqual(["disk:critical"]);
+    expect(alertLabel(a[0])).toBe("磁盘空间不足 · 剩 100 MB");
+    // the node's disk replaces the percentage one, never both
+    const both = machineAlerts({ machine: machine(), metrics: latest([{ kind: "disk", severity: "warning", used: 99 * GB, limit: 100 * GB }], { disk_used: 95, disk_total: 100 }) });
+    expect(kinds(both)).toEqual(["disk:warning"]);
+    expect(both[0].used).toBe(99 * GB);
+  });
+
+  it("keeps the worse of two disks, and the percentage alert when the node reports none", () => {
+    const two = machineAlerts({ machine: machine(), metrics: latest([
+      { kind: "disk", severity: "warning", used: 99 * GB, limit: 100 * GB, mount: "/" },
+      { kind: "disk", severity: "warning", used: 1999 * GB, limit: 2000 * GB, mount: "/data" },
+      { kind: "disk", severity: "critical", used: 8 * GB, limit: 8 * GB, mount: "/tmp" },
+    ]) });
+    expect(two.map((x) => x.mount)).toEqual(["/tmp"]);
+    expect(kinds(machineAlerts({ machine: machine(), metrics: latest([], { disk_used: 95, disk_total: 100 }) }))).toEqual(["disk:critical"]);
+  });
+
+  it("ignores a kind or severity it does not know, a problem without a limit, and an offline computer's", () => {
+    const odd = latest([
+      { kind: "inodes", severity: "critical", used: 1, limit: 1 },
+      { kind: "processes", severity: "dire", used: 1, limit: 1 },
+      { kind: "open_files", severity: "critical", used: 5, limit: 0 },
+    ]);
+    expect(machineAlerts({ machine: machine(), metrics: odd })).toEqual([]);
+    const off = machineAlerts({ machine: machine({ online: false }), metrics: latest([{ kind: "processes", severity: "critical", used: 1, limit: 1 }]) });
+    expect(kinds(off)).toEqual(["offline:critical"]);
+  });
+
+  it("names the limits and their counts in the chip, in the reader's language", async () => {
+    const processes: MachineAlert = { kind: "processes", severity: "critical", used: 2666, limit: 2666 };
+    expect(alertLabel(processes)).toBe("进程太多 · 2,666 / 2,666");
+    expect(concernOf(machine(), [processes], 0)).toBe("critical");
+    await initI18n("en");
+    expect(alertLabel(processes)).toBe("Too many processes · 2,666 of 2,666");
+    expect(alertLabel({ kind: "open_files", severity: "warning", used: 9300, limit: 10240 })).toBe("Too many open files · 9,300 of 10,240");
+    expect(alertLabel({ kind: "disk", severity: "warning", used: 99 * GB, limit: 100 * GB })).toBe("Disk almost full · 1.00 GB free");
+    expect(alertTitle({ kind: "processes" })).toBe("Too many processes");
+    await initI18n("zh-Hans");
+  }, 30_000);
+});

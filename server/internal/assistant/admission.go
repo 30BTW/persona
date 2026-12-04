@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -327,6 +328,8 @@ type admissionMachineFacts struct {
 	// claudeProcs nil: the node did not report a count, so the process condition is skipped; replaced by the fleet's
 	// working-session count when a snapshot exists
 	claudeProcs *int
+	// problems are the node's machine problems (#20496); an older node reports none, which skips the health line
+	problems []proto.MachineProblem
 }
 
 // machineFacts is what the gate reads for one machine. managed=false means the resource layer does not retain this
@@ -361,6 +364,7 @@ func (s *Service) machineFacts(machineID string) (facts admissionMachineFacts, m
 		available:   sample.MemTotal - sample.MemUsed,
 		memTotal:    sample.MemTotal,
 		claudeProcs: sample.ClaudeProcs,
+		problems:    sample.Problems,
 	}
 	// Unlike memory, swap is optional: a computer without swap, or a reading that makes no sense, skips the swap line
 	// rather than failing admission.
@@ -445,7 +449,21 @@ func (s *Service) machineViolationWith(p *placement, machineID string, lim admis
 		hit(admissionMessage("assistant-tasks.admission_load", i18n.Args{
 			"load": fmt.Sprintf("%.1f", *facts.load1), "cores": facts.cores, "multiplier": lim.loadPerCore}))
 	}
+	// The health line (#20496): a problem the node would refuse every start for (a full disk holding Persona's data or
+	// the home directory, processes or open files at their limit) waits or moves the task here instead.
+	for _, pr := range facts.problems {
+		if key := admissionProblemKeys[pr.Kind]; key != "" && pr.RefusesStarts() { // a newer node's kind: its own refusal
+			hit(admissionMessage(key, apierr.MachineProblemArgs(pr)))
+		}
+	}
 	return first
+}
+
+// admissionProblemKeys word the health line by the problem's kind (proto.MachineProblem.RefusesStarts).
+var admissionProblemKeys = map[proto.MachineProblemKind]string{
+	proto.ProblemDisk:      "assistant-tasks.admission_disk_full",
+	proto.ProblemProcesses: "assistant-tasks.admission_out_of_processes",
+	proto.ProblemOpenFiles: "assistant-tasks.admission_out_of_files",
 }
 
 // swapViolation evaluates the swap admission line (#16757, #18742). Fixed-swap systems (Linux, Windows) compare

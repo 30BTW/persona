@@ -1307,8 +1307,15 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
 
 // MetricSample: one reading (every 10 seconds). Unmeasured fields are absent (the first reading has no cpu / net_*), not 0; cores is Linux only;
 // load is the raw 1-minute load average, not divided by the cores (clients show it per core: docs/server/machines.md "What load counts")
+// problems (#20496, docs/server/machines.md "Health problems"): what keeps the computer from running Agents, absent when nothing does and from older
+// nodes. kind disk | processes | open_files (clients skip a kind they do not know); severity warning | critical (critical refuses Agent starts there:
+// machine_unhealthy); used / limit are bytes for a disk (used like df, free = limit - used) and counts otherwise; mount and holds (persona, workspace,
+// home, temp, system: what of the computer's the disk holds, most important first) for a disk; culprit and culprit_count for processes, when one
+// program holds 50 or more ended processes it never reaped. Not stored: only the latest sample has them
 {"t":1790003600,"cpu":42.5,"cores":[40,45],"load":3.1,"mem_used":34359738368,"mem_total":68719476736,
- "swap_used":0,"swap_total":0,"net_rx":1024.5,"net_tx":512,"disk_used":10737418240,"disk_total":107374182400}
+ "swap_used":0,"swap_total":0,"net_rx":1024.5,"net_tx":512,"disk_used":10737418240,"disk_total":107374182400,
+ "problems":[{"kind":"disk","severity":"critical","used":107000000000,"limit":107374182400,"mount":"/","holds":["persona","home","system"]},
+             {"kind":"processes","severity":"warning","used":2410,"limit":2666,"culprit":"Helper","culprit_count":312}]}
 
 // MetricPoint: one step in history (average within the step); gap means a break here, don't draw a line across it. mem / swap / disk are bytes used
 {"t":1790000000,"cpu":10.2,"load":1.25,"mem":34359738368,"swap":0,"rx":2048,"tx":512,"disk":10737418240}
@@ -4775,6 +4782,7 @@ Typing into someone else's terminal is the riskiest thing this App does. Before 
 | `codex_compact_busy` | `/compact` to a Codex on its app-server while a turn runs there: Codex's compaction would replace the turn ([codex.md](../integrations/codex.md) "Sessions on the daemon (app-server route)") | `delivered: "none"` |
 | `codex_writer_busy` | The selected Codex app-server reports that another process already holds this thread's writer during resume or a turn; no other app-server is tried | `delivered: "none"`, `detail` (the app-server's diagnostic, including its thread ID) |
 | `launcher_other_kind` | One of the assistant's conversations, and the message picks a `launcher` of the other agent kind (Claude Code vs Codex). The manager refuses it before the node is asked: a conversation keeps the agent it started on ([assistant.md](../assistant/assistant.md), #4662) | `delivered: "none"`, `conversation_agent`, `launcher`, `launcher_agent` |
+| `machine_unhealthy` | `session.start` (and `session.start.work`) on a computer with a critical machine problem that would break the start: the user's processes or the node's open files at their limit, or a full disk holding Persona's data, the home directory or the start's directory ([machines.md](../server/machines.md) "Health problems", #20496). Nothing is started | `delivered: "none"`, `reason` (the problem's kind: `disk`, `processes`, `open_files`), `severity`, `used`, `limit`, `mount` and `holds` (a disk), `culprit` and `culprit_count` (processes). The hub words it in the reader's language with those numbers (`rpc-errors.machine_unhealthy_<reason>`); a reason it does not know keeps the node's words |
 
 - Gray suggested input (Claude's predicted next line, a new session's `Try "…"`) doesn't count as a draft: telling them apart needs a colored screen read (`pane.read` with `format: ansi`) to see SGR 2 (dim);
   in plain text the two look identical. When colors can't be read, it's always treated as a draft. On Orca, whose reads have no colors, a message and Persona's own slash commands (effort, speed, model, ultracode) probe the box first when it shows text: one character typed and erased tells the suggestion from a draft, a draft refuses with `input_draft` as above, and a probe that cannot tell refuses with `input_draft` too ([orca.md](../integrations/orca.md), "The box probe (#17042)", #19340). The rules are ported from Ovis's `claude-input.ts` (MIT). Fixtures: `server/internal/screen/testdata`.

@@ -329,6 +329,7 @@ type Node struct {
 	fileOps    fileOperations // copy / zip progress polled by the phone and web (fileoperation.go)
 	sysOnce    sync.Once      // system: read once (metrics.go)
 	sys        proto.System
+	health     machineHealth // disks and limits near exhaustion, read with the samples (machine_health.go)
 
 	// Streaming uploads and test hooks for machine file browser (machine_files_write.go).
 	mfUps                        machineFileUploads
@@ -2150,6 +2151,10 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}()
 		}
 		if err := n.guardAgentDirectory(ctx, p.Cwd); err != nil {
+			return nil, err
+		}
+		// A full disk, or processes or open files at their limit, would break the start: say so (machine_health.go).
+		if err := n.startHealthRefusal(ctx, p.Cwd); err != nil {
 			return nil, err
 		}
 		if p.ResumeSessionID == "" {

@@ -169,5 +169,8 @@
   "placement_hit_no_resources": "未上报资源指标",
   "inbox_link_removed": "收件箱话题已变化，自动关联已取消；任务仍可启动。",
   "inbox_candidates": "可能相关的收件箱卡：{items}。未自动关联，请确认来源后再关联。",
-  "placement_hit_scratch_unsupported": "节点版本过旧，不支持受管 scratch 工作区"
+  "placement_hit_scratch_unsupported": "节点版本过旧，不支持受管 scratch 工作区",
+  "admission_disk_full": "{mount} 所在的磁盘只剩 {free}。",
+  "admission_out_of_processes": "电脑的进程数到了上限（{limit} 个里已有 {used} 个）。",
+  "admission_out_of_files": "电脑上的 Persona 打开了 {used} 个文件，到了上限 {limit}。"
 }

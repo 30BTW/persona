@@ -24,7 +24,85 @@ type MetricSample struct {
 	BatteryPercent  *float64 `json:"battery_percent,omitempty"`  // battery charge % (0–100), nil when absent/unreadable
 	BatteryCharging *bool    `json:"battery_charging,omitempty"` // true while charging, nil when absent/unknown
 	TempC           *float64 `json:"temp_c,omitempty"`           // host/SoC/CPU temperature in °C (0, 125], nil when absent/invalid
+	// Problems is what keeps the computer from running Agents now (sysmon.Health, docs/server/machines.md "Health
+	// problems"): empty when nothing does, and from nodes older than #20496, which do not read them.
+	Problems []MachineProblem `json:"problems,omitempty"`
 }
+
+// MachineProblem is one thing that keeps a computer from running Agents: a disk nearly full, the user's processes or
+// the node's open files near their limit. Used and Limit are bytes for a disk (used like df, so free is Limit − Used)
+// and counts for the others. A critical problem refuses Agent starts on the computer (MachineUnhealthy).
+type MachineProblem struct {
+	Kind     MachineProblemKind `json:"kind"`
+	Severity string             `json:"severity"` // ProblemWarning or ProblemCritical
+	Used     int64              `json:"used"`
+	Limit    int64              `json:"limit"`
+	// Mount is the disk's mount point and Holds what of the computer's it holds (DiskHolds…, the most important
+	// first); a disk problem only.
+	Mount string   `json:"mount,omitempty"`
+	Holds []string `json:"holds,omitempty"`
+	// Culprit is the program holding the most ended processes it never reaped, and CulpritCount how many, when that
+	// is 50 or more; a processes problem only.
+	Culprit      string `json:"culprit,omitempty"`
+	CulpritCount int    `json:"culprit_count,omitempty"`
+}
+
+// MachineProblemKind is what a MachineProblem is about. Its JSON is the plain string; a reader skips a kind it does
+// not know (Valid false), which a newer node may send.
+type MachineProblemKind string
+
+// The kinds of MachineProblem.
+const (
+	ProblemDisk      MachineProblemKind = "disk"       // a disk Persona or the Agents write to is nearly full
+	ProblemProcesses MachineProblemKind = "processes"  // the user's processes (Linux: tasks, or the service's cgroup) near their limit
+	ProblemOpenFiles MachineProblemKind = "open_files" // the node's open files near its limit
+)
+
+// Valid reports whether k is one of the kinds above.
+func (k MachineProblemKind) Valid() bool {
+	switch k {
+	case ProblemDisk, ProblemProcesses, ProblemOpenFiles:
+		return true
+	}
+	return false
+}
+
+// The severities of MachineProblem: a warning says so; a critical problem also refuses Agent starts.
+const (
+	ProblemWarning  = "warning"
+	ProblemCritical = "critical"
+)
+
+// What a disk in a MachineProblem holds.
+const (
+	DiskHoldsPersona   = "persona"   // Persona's runtime directory (~/.persona)
+	DiskHoldsWorkspace = "workspace" // the working directory of an Agent started lately
+	DiskHoldsHome      = "home"      // the home directory: the Agents' settings and transcripts
+	DiskHoldsTemp      = "temp"      // the temporary directory builds and tools write to
+	DiskHoldsSystem    = "system"    // Linux's root filesystem: the system, its services, containers' data
+)
+
+// RefusesStarts is whether p breaks any Agent start on its computer: processes or open files at their limit, or a
+// full disk that holds Persona's data or the home directory (where the Agents write their settings and transcripts).
+// A full disk holding only other Agents' directories refuses only the starts in them, which the node checks itself.
+func (p MachineProblem) RefusesStarts() bool {
+	if p.Severity != ProblemCritical {
+		return false
+	}
+	if p.Kind != ProblemDisk {
+		return true
+	}
+	for _, h := range p.Holds {
+		if h == DiskHoldsPersona || h == DiskHoldsHome {
+			return true
+		}
+	}
+	return false
+}
+
+// MachineUnhealthy is the code of a start the node refuses for a critical MachineProblem (node/machine_health.go):
+// the refusal's data has the problem's fields (reason is its kind), which the hub words in the reader's language.
+const MachineUnhealthy = "machine_unhealthy"
 
 // MetricPoint is one step of a machine's history (GET /api/v1/machines/{id}/metrics): the average over the step,
 // or a break (Gap) where the machine sent nothing, which charts must not bridge. Memory, swap and disk are bytes used.

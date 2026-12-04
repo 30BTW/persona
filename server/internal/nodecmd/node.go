@@ -534,11 +534,17 @@ func runSysmon(ctx context.Context, n int) {
 	defer c.Close()
 	cpu0 := osproc.CPUTime()
 	began := time.Now()
-	var took time.Duration
+	var took, health time.Duration
+	home, _ := os.UserHomeDir()
+	paths := node.HealthPaths(home, identity.DataDir(home), nil)
 	taken := sysmonSamples(ctx, n, 10*time.Second, func() {
 		t := time.Now()
 		s := c.Sample(t)
 		took += time.Since(t)
+		// the machine problems (docs/server/machines.md "Health problems"): a node reads them every third sample
+		t = time.Now()
+		s.Problems = sysmon.Health(paths)
+		health += time.Since(t)
 		_ = enc.Encode(s)
 	})
 	if taken == 0 {
@@ -550,6 +556,7 @@ func runSysmon(ctx context.Context, n int) {
 	fmt.Printf("%d samples: %v each; %s CPU %v over %v (%.3f%%), not counting iostat / vm_stat on macOS\n",
 		taken, (took / time.Duration(taken)).Round(time.Microsecond), CommandName(), cpu.Round(time.Millisecond), wall.Round(time.Second),
 		100*cpu.Seconds()/wall.Seconds())
+	fmt.Printf("machine problems: %v each read\n", (health / time.Duration(taken)).Round(time.Microsecond))
 }
 
 // resetMachineUID makes a new ~/.persona/machine-uid; the node picks it up when it starts again.

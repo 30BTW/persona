@@ -496,6 +496,10 @@ func LocalizeErrorJSON(l i18n.Lang, body []byte) []byte {
 			key = "rpc-errors.dialog_open"
 		case "engine_missing":
 			key, args = engineMissingWords(m)
+		case proto.MachineUnhealthy:
+			if p, ok := machineProblemOf(m); ok {
+				key, args = machineProblemWords(p)
+			}
 		case "node_reconnecting":
 			key = "rpc-errors.reconnecting"
 		case "delivery_unknown":
@@ -893,6 +897,12 @@ func localizeFailure(body map[string]any, status int, err error, l i18n.Lang) {
 		return
 	}
 	code, _ := body["code"].(string)
+	if code == proto.MachineUnhealthy { // a start the node refused for a machine problem (#20496): its numbers, in l
+		if p, ok := machineProblemOf(body); ok {
+			body["error"] = MachineProblemText(l, p)
+			return
+		}
+	}
 	key := rpcFailureKeys[code]
 	args := i18n.Args{"reason": original}
 	for k, v := range reasonArgs(body) { // what a refusal's words name: the engine's words, the engine, a program (#17057)

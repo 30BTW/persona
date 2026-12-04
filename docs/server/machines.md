@@ -9,7 +9,7 @@ Each computer's OS, current load and curves for the past 24 hours. The node coll
 | Manager storage, downsampling, cleanup, API (hub forwards `devicewire.MetricsRoutes`) | `server/internal/devices/metrics.go`, `server/internal/db/metrics.go`, migration `0051_machine_metrics.sql` |
 | Token usage: node metering, manager storage, API (see "Token usage" below) | `server/internal/tokenuse/`, `server/internal/node/usage.go`, `server/internal/node/usage_adapters.go`, `server/internal/devices/usage.go`, `server/internal/devices/usage_projects.go`, `server/internal/db/usage.go`, migration `manager/0421_machine_usage.sql` |
 | App | `apple/Persona/Views/Machines/` (`MachinesView`, `MachineDetailView`, `MetricCharts`, `OSBadge`), model `apple/Packages/PersonaWire/Sources/PersonaWire/MachineMetrics.swift` |
-| Inspect local samples / overhead | `personad sysmon [n]`: prints system info and n+1 samples (one every 10 seconds, n ≤ 8640, one day); final line gives actual sample count, collection duration and personad CPU (Ctrl-C stops immediately) |
+| Inspect local samples / overhead | `personad sysmon [n]`: prints system info and n+1 samples (one every 10 seconds, n ≤ 8640, one day); final line gives actual sample count, collection duration and personad CPU (Ctrl-C stops immediately); each sample also carries its machine problems ("Health problems" below), read every sample here, and a last line gives that read's own time |
 
 For node `session.send` and `codex.answer`, the devices manager supplies the optional `prompt_language` native
 language name from the owner locale. It replaces caller-provided variants and affects only generated Agent prompt
@@ -231,6 +231,33 @@ Measured with `personad sysmon 30` (2026-10-30):
 
 Five minutes after node starts, it logs average duration once (`metrics: a sample takes …`). Startup transcript scanning can inflate it
 (4.7 ms observed on the same Linux machine where standalone `personad sysmon` takes 0.76 ms).
+
+## Health problems (#20496)
+
+The disk figure above adds every local disk together, so one full disk among large empty ones shows no alert: a Linux hub machine
+whose root filesystem filled up while its data disk stayed mostly empty failed without a word. Nothing counted processes or open
+files either, and a computer at either limit fails every Agent start with an error that says nothing useful. The node therefore
+reports **machine problems**: what keeps the computer from running Agents now.
+
+| Kind | What is read (no process started) | Warning | Critical |
+| --- | --- | --- | --- |
+| `disk` | `statfs` of the disk holding each of: Persona's runtime directory (`persona`), the directories of the latest 8 Agent starts (`workspace`), the home directory (`home`, the Agents' settings and transcripts), the temporary directory (`temp`) and, on Linux, `/` (`system`: services, containers' data, a hub's database). One problem per disk (by device), naming everything it holds and its mount point. Read-only filesystems never count | under 2 GiB free, or a tenth of a disk smaller than 20 GiB | under 512 MiB, or 1/40 of a small disk |
+| `processes` | Linux: the user's tasks (threads; `/proc/<pid>/stat`, a zombie is one) against `RLIMIT_NPROC`, and `pids.current` against `pids.max` of the node's cgroup and each above it (a systemd service's or user slice's `TasksMax`, a container's pids limit), the nearest to its limit. macOS: the user's processes (one `kern.proc.uid` sysctl) against the lower of `kern.maxprocperuid` and `RLIMIT_NPROC`. Root is exempt from the user limits. The parent holding the most ended, unreaped children is named (`culprit`) when it holds 50 or more | 90% of the limit | at the limit |
+| `open_files` | The node's own descriptors (`/proc/self/fd`, `/dev/fd`) against its `RLIMIT_NOFILE` (Go raises the soft limit to the hard one at start, so this means a leak) | 90% | 98% |
+
+- **When**: inside the sample loop (`node/metrics.go`), at most every 30 seconds; the samples in between carry the same list. Nothing else
+  polls. A Linux walk of `/proc` costs about what the metrics' own does; macOS reads one sysctl. Windows reports none (no per-user process
+  limit). The node logs a problem when it appears, changes severity or goes away (`machine health: …`).
+- **Wire**: `problems` in the `metrics` sample (`proto.MachineProblem`; [protocol.md](../protocol/protocol.md) "Data types"). It is not
+  stored: only the retained latest sample has it, so the apps see it through `latest` of `GET /api/v1/metrics` and the machine's metrics.
+  Older nodes send none, older managers and apps ignore it.
+- **Refused starts**: `session.start` reads the health again with the start's directory and refuses with `machine_unhealthy`
+  (`delivered: "none"`, the problem's numbers; the hub words it in the reader's language, `rpc-errors.machine_unhealthy_*`) when a critical
+  problem would break it: processes or open files at their limit, or a full disk holding Persona's data, the home directory or the start's
+  own directory. A full disk holding only another Agent's directory or the temporary directory does not refuse. The admission gate has
+  the same line ([launcher-health.md](launcher-health.md) "Execution-agent admission gate"), so a plan task waits or moves instead.
+- **Code**: thresholds and readers `server/internal/sysmon/health*.go`; the node's reading, refusal and log `server/internal/node/machine_health.go`;
+  the words `server/internal/apierr/machine_problem.go`.
 
 ## Storage and retention
 
@@ -484,7 +511,10 @@ removing the **Machine Monitoring** name and entry point.
 - **Updates**: machine online state and Agents update live through hub pushes; numbers poll only while page is visible and App foreground: Machines every 10 seconds, detail's 1-hour range every 10 seconds, other ranges every minute;
   stops in background (`task(id: scenePhase)`). Pull to refresh (Mac ⌘R, `macRefreshes`) also reloads the machine list.
 - **Alerts** (`MetricAlert`): CPU ≥ 75% caution, ≥ 90% severe; memory ≥ 80% / 90%; disk ≥ 80% / 90%; load per core ≥ 1 / 2 (the load average over the core count, "What load counts" above). Cards get a status-colored border,
-  and tags use icon (status color) + text (body color), not color alone.
+  and tags use icon (status color) + text (body color), not color alone. The web also shows the node's machine problems ("Health problems"
+  above) with the node's severity: a disk problem takes the place of the disk percentage ("Disk almost full · 1.2 GB free"), and
+  **Too many processes** and **Too many open files** open a sheet with the count against its limit, the program holding ended processes,
+  why, and what to do. The iOS and Android apps do not read them yet.
 - With old hubs lacking these endpoints (404), machine cards omit metrics (Agent counts remain), and detail monitoring says **Deploy newer hub and node versions to see this**; old nodes sending no samples show **—**.
 
 ### Charts

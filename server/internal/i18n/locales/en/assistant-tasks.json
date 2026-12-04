@@ -169,5 +169,8 @@
   "placement_hit_no_resources": "resource metrics unavailable",
   "inbox_link_removed": "The Inbox topic changed. Its automatic link was removed; the task can still start.",
   "inbox_candidates": "Possible Inbox items: {items}. No automatic link was made; confirm the source before linking.",
-  "placement_hit_scratch_unsupported": "managed scratch workspace not supported (upgrade Persona Node)"
+  "placement_hit_scratch_unsupported": "managed scratch workspace not supported (upgrade Persona Node)",
+  "admission_disk_full": "The disk at {mount} has only {free} free.",
+  "admission_out_of_processes": "The computer's processes are at their limit ({used} of {limit}).",
+  "admission_out_of_files": "Persona on the computer has {used} files open, at its limit of {limit}."
 }

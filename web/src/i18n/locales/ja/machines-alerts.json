@@ -185,5 +185,14 @@
   "mismatch_resolved": "このコンピュータの Persona は hub と同じデプロイになりました。",
   "mismatch_hosted_managers": "再デプロイすると共有の personad プログラムが更新され、同居するアシスタント（{names}）はアイドル時に自動で再起動します。",
   "deploy_done_pending_restart": "同居するアシスタント（{names}）は処理中のため、アイドル状態になり次第、自動で再起動して新しいビルドに切り替わります。",
-  "redeploy_confirm_managers": "同居するアシスタント（{names}）はこのコンピュータの personad を共有しており、更新後アイドル時に自動で再起動します。"
+  "redeploy_confirm_managers": "同居するアシスタント（{names}）はこのコンピュータの personad を共有しており、更新後アイドル時に自動で再起動します。",
+  "processes_figure": "プロセス",
+  "open_files_figure": "Persona が開いているファイル",
+  "processes_culprit": "{culprit} が、終了したまま回収されていないプロセスを {number} 個抱えています。",
+  "processes_why": "このコンピューターのユーザーが実行するすべてのプログラム（Agent とそのツールを含む）は、そのユーザー（または Persona が動くサービス）に設定された上限に数えられます。上限に達すると何も起動できず、Agent の起動もその中のコマンドも失敗します。",
+  "open_files_why": "このコンピューターの Persona は、ターミナル・接続・ログごとにファイルを開いており、それには上限があります。上限に達すると新しく開けず、新しい Agent やターミナルが失敗します。",
+  "limit_refused": "解決するまで、Persona はここで新しい Agent を起動しません。",
+  "processes_do": "不要なプログラムを終了するか、コンピューターを再起動してください。何度も起きる場合は、そのユーザーまたはサービスの上限を引き上げてください。",
+  "processes_do_culprit": "{culprit} を終了して（またはコンピューターを再起動して）回収されていないプロセスを解放してください。何度も起きる場合は、{culprit} を更新するか、そのユーザーまたはサービスの上限を引き上げてください。",
+  "open_files_do": "このコンピューターで Persona を再起動してください。"
 }

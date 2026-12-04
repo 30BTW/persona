@@ -36,6 +36,7 @@ func (n *Node) sampleMetrics(ctx context.Context) {
 		if procs, ok := claudeProcessCount(); ok { // nil off Linux: the hub then skips its process cap, never reads zero
 			s.ClaudeProcs = &procs
 		}
+		s.Problems = n.machineProblems(start) // read again at most every healthEvery (machine_health.go)
 		took += time.Since(start)
 		if i == 30 { // the cost, once per node start (docs/server/machines.md "Overhead")
 			n.logger.Printf("metrics: a sample takes %v on average", (took / 30).Round(10*time.Microsecond))

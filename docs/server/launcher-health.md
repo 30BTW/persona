@@ -314,6 +314,14 @@ multiplier stays four for every computer: memory is the swap line's job, and a l
 also hold back CPU-light Agents on a small computer that has room. A computer that needs a tighter load line sets
 `machines.<id>.load_per_core`.
 
+The health line (#20496) refuses a computer whose latest sample carries a machine problem that would make every start
+fail there ([machines.md](machines.md) "Health problems"): the user's processes or the node's open files at their limit,
+or a full disk holding Persona's data or the home directory. The reason names the numbers ("The computer's processes are
+at their limit (2666 of 2666)"). Warnings, a full temporary disk, a full disk holding only another Agent's directory, a
+kind this manager does not know and an older node's sample (no problems) never refuse; the node itself still checks the
+start's own directory and refuses `session.start` with `machine_unhealthy`. The line has no setting: switching the gate
+off removes it with the others.
+
 `persona_settings` changes `assistant.admission` behind an approval card. The card lists each line that changes, one per
 row, with the old value and the new one in words: what the number bounds, on which computer, direction, project or
 launcher group, and memory in binary units. A value the setting does not carry is shown as the line it falls back to,
