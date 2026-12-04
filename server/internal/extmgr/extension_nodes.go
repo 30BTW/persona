@@ -706,6 +706,22 @@ func (h *Manager) syncExtensionNode(ctx context.Context, p *extension.Extension,
 		ps.keepNodeState(id, p.Record.Version, m.cfg.ID, proto.PluginNodeState{ID: proto.PluginNodeExtensionID(id), Version: p.Record.Version, Revision: extensionNodeRevision(p), State: extensionNodeOffline})
 		return nil
 	}
+	if builtinNodeHandoff(id) {
+		// #16271: a hand-off id's package program starts only for the approved official provider and only on a node
+		// that announces builtin_handoffs. A non-official same-id package is never started (its row explains why);
+		// an older node keeps its built-in reader and the row shows the existing update-personad state.
+		blocked := proto.PluginNodeState{ID: proto.PluginNodeExtensionID(id), Version: p.Record.Version, Revision: extensionNodeRevision(p)}
+		switch {
+		case !approvedIMessageProvider(p.Record, h.marketSpec):
+			blocked.State, blocked.Error = "error", i18n.T(h.contextLang(ctx), "hub-imessage.reader_not_official")
+			ps.keepNodeState(id, p.Record.Version, m.cfg.ID, blocked)
+			return nil
+		case !m.handsOff(id):
+			blocked.State, blocked.Error = extensionNodeOutdated, i18n.T(h.contextLang(ctx), "hub-extension_nodes.node_outdated")
+			ps.keepNodeState(id, p.Record.Version, m.cfg.ID, blocked)
+			return nil
+		}
+	}
 	st, prog := h.startExtensionNode(ctx, p, m)
 	// A state the machine reports after this answer but before this write (a program that stops right after it
 	// started) would be overwritten by the answer until the next sync or report. Not observed: of 557 traced sync
@@ -1030,6 +1046,17 @@ func (h *Manager) nodesCall(ctx context.Context, id string, params json.RawMessa
 	m := h.machineByID(p.Machine)
 	if m == nil || !h.extensions.nodeRunsOn(ctx, pl, m) {
 		return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: fmt.Sprintf("nodes.call: not switched on for machine %s", p.Machine)}
+	}
+	if builtinNodeHandoff(id) {
+		// #16271: only the approved official Messages package may use the imessage node contract, and its calls are
+		// scoped to the reader's list and contact-scoped content reads (imessageNodeCallScope). The Hand to Persona
+		// condition on content reads (not_handed) follows in T16271-7.
+		if !approvedIMessageProvider(pl.Record, h.marketSpec) {
+			return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "nodes.call: only the official Messages extension may read Messages"}
+		}
+		if err := imessageNodeCallScope(p.Method, p.Params); err != nil {
+			return nil, err
+		}
 	}
 	if !m.isOnline() {
 		return nil, &rpc.Error{Code: extensionNodeOffline, Message: "machine " + p.Machine + " is offline"}

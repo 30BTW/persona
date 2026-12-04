@@ -1,5 +1,6 @@
 {
   "not_configured": "没有设置「信息」",
   "ai_on": "先关掉「交给 Persona」再删除",
-  "archive_pending": "已关闭「交给 Persona」，但无法确认归档已停止。请重试。"
+  "archive_pending": "已关闭「交给 Persona」，但无法确认归档已停止。请重试。",
+  "reader_not_official": "只有官方的「信息」扩展能读 Mac 上的「信息」"
 }

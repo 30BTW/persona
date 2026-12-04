@@ -1,5 +1,6 @@
 {
   "not_configured": "Messages isn’t set up",
   "ai_on": "Turn off “Hand to Persona” before deleting",
-  "archive_pending": "“Hand to Persona” is off, but Persona could not confirm that archiving has stopped. Please try again."
+  "archive_pending": "“Hand to Persona” is off, but Persona could not confirm that archiving has stopped. Please try again.",
+  "reader_not_official": "Only the official Messages extension can read Messages on a Mac"
 }
