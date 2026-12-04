@@ -1191,14 +1191,7 @@ func (s *Service) sessionState(ctx context.Context, machine, id string) (proto.S
 
 // devices are the user's machines.
 func (s *Service) devices(ctx context.Context) []Device {
-	if memo := taskViewMemoFrom(ctx); memo != nil {
-		memo.deviceOnce.Do(func() {
-			memo.devices, _, _ = s.devicesAndPhone(ctx)
-		})
-		return memo.devices
-	}
-	devices, _, _ := s.devicesAndPhone(ctx)
-	return devices
+	return slices.Clone(s.deviceInventory(ctx).Devices)
 }
 
 // device is the machine by id; false when the hub has none.

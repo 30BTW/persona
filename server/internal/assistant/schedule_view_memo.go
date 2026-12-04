@@ -16,8 +16,6 @@ type taskViewMemoKey struct{}
 
 // A task view shares discovery across rows. Its first failed read leaves that data unknown until the next view (#22219).
 type taskViewMemo struct {
-	deviceOnce sync.Once
-	devices    []Device
 	catalogs   taskViewReads[launcherlist.Key, *machineLauncherListing]
 	here       taskViewReads[taskViewCatalogKey, []proto.Launcher]
 	pickers    taskViewReads[taskViewCatalogKey, *taskViewPicker]
@@ -26,7 +24,7 @@ type taskViewMemo struct {
 }
 
 func withTaskViewMemo(ctx context.Context) context.Context {
-	return context.WithValue(withCachedDevices(withSettingsMemo(ctx)), taskViewMemoKey{}, &taskViewMemo{})
+	return context.WithValue(withRequestDeviceMemo(withCachedDevices(ctx)), taskViewMemoKey{}, &taskViewMemo{})
 }
 
 func taskViewMemoFrom(ctx context.Context) *taskViewMemo {

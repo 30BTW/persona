@@ -343,36 +343,38 @@ func writeConversationTopicError(w http.ResponseWriter, err error) {
 
 func (s *Service) conversationTopicRoutes() {
 	s.handle("GET /api/v1/assistant/conversations/{id}/topics", func(w http.ResponseWriter, r *http.Request) {
+		ctx := withRequestDeviceMemo(r.Context())
 		id := r.PathValue("id")
-		resolved, err := s.conversationTopicsFromRequest(r.Context(), id)
+		resolved, err := s.conversationTopicsFromRequest(ctx, id)
 		if errors.Is(err, errConversationTopicsNotFound) {
-			machine := s.conversationTopicRequestMachine(r.Context(), id)
-			if validSessionID(id) && s.historyEligible(r.Context(), machine, id) {
-				apierr.WriteJSON(w, s.conversationTopicsEmptyRead(r.Context(), machine, id))
+			machine := s.conversationTopicRequestMachine(ctx, id)
+			if validSessionID(id) && s.historyEligible(ctx, machine, id) {
+				apierr.WriteJSON(w, s.conversationTopicsEmptyRead(ctx, machine, id))
 				return
 			}
 		}
 		if errors.Is(err, errConversationTopicsUnavailable) {
-			apierr.WriteJSON(w, conversationTopicUnavailableRead(s.lang(r.Context())))
+			apierr.WriteJSON(w, conversationTopicUnavailableRead(s.lang(ctx)))
 			return
 		}
 		if err != nil {
 			writeConversationTopicError(w, err)
 			return
 		}
-		snapshot, err := resolved.store.AssistantConversationTopics(r.Context(), resolved.key)
+		snapshot, err := resolved.store.AssistantConversationTopics(ctx, resolved.key)
 		if err != nil {
 			apierr.WriteCode(w, http.StatusServiceUnavailable, "conversation_topics_unavailable", i18n.Err("assistant-conversation_topics.unavailable"))
 			return
 		}
-		apierr.WriteJSON(w, s.conversationTopicsRead(r.Context(), resolved, snapshot))
+		apierr.WriteJSON(w, s.conversationTopicsRead(ctx, resolved, snapshot))
 	})
 	s.handle("POST /api/v1/assistant/conversations/{id}/topics/refresh", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
 			return
 		}
-		resolved, err := s.conversationTopicsFromRequestEnsuringLogical(r.Context(), r.PathValue("id"))
+		ctx := withRequestDeviceMemo(r.Context())
+		resolved, err := s.conversationTopicsFromRequestEnsuringLogical(ctx, r.PathValue("id"))
 		if err != nil {
 			s.logf("conversation topics: refresh resolve failed for %s: %v", short(r.PathValue("id")), err)
 			writeConversationTopicError(w, err)
@@ -386,7 +388,8 @@ func (s *Service) conversationTopicRoutes() {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
 			return
 		}
-		resolved, err := s.conversationTopicsFromRequestEnsuringLogical(r.Context(), r.PathValue("id"))
+		ctx := withRequestDeviceMemo(r.Context())
+		resolved, err := s.conversationTopicsFromRequestEnsuringLogical(ctx, r.PathValue("id"))
 		if err != nil {
 			writeConversationTopicError(w, err)
 			return
@@ -407,9 +410,9 @@ func (s *Service) conversationTopicRoutes() {
 			ID: string(in.ID), Title: in.Title, Status: string(in.Status), Resolution: in.Resolution, TodoID: string(in.TodoID),
 			TargetConversationID: string(in.TargetConversationID), SourceItemID: string(in.SourceItemID), UserOverride: true, UpdatedAt: now}
 		if topic.TargetConversationID != "" {
-			topic.TargetConversationID = s.normalizeConversationTopicTarget(r.Context(), resolved, topic.TargetConversationID, topic.SourceItemID, nil)
+			topic.TargetConversationID = s.normalizeConversationTopicTarget(ctx, resolved, topic.TargetConversationID, topic.SourceItemID, nil)
 		}
-		proof, err := s.conversationTopicProof(r.Context(), resolved, nil, topic)
+		proof, err := s.conversationTopicProof(ctx, resolved, nil, topic)
 		var normalized conversationtopicsadapt.Record
 		if err == nil {
 			normalized, err = conversationTopicUser(conversationTopicRecord(topic), proof)
@@ -419,20 +422,21 @@ func (s *Service) conversationTopicRoutes() {
 			return
 		}
 		topic = conversationTopicStoredRow(normalized)
-		snapshot, err := resolved.store.ApplyAssistantConversationTopicUserAdd(r.Context(), resolved.key, in.ExpectedVersion, topic)
+		snapshot, err := resolved.store.ApplyAssistantConversationTopicUserAdd(ctx, resolved.key, in.ExpectedVersion, topic)
 		if err != nil {
 			writeConversationTopicError(w, err)
 			return
 		}
 		s.conversationTopicsChanged(resolved.key, snapshot.Board.Version)
-		apierr.WriteJSON(w, s.conversationTopicsRead(r.Context(), resolved, snapshot))
+		apierr.WriteJSON(w, s.conversationTopicsRead(ctx, resolved, snapshot))
 	})
 	s.handle("PATCH /api/v1/assistant/conversations/{id}/topics/items/{item_id}", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
 			return
 		}
-		resolved, err := s.conversationTopicsFromRequest(r.Context(), r.PathValue("id"))
+		ctx := withRequestDeviceMemo(r.Context())
+		resolved, err := s.conversationTopicsFromRequest(ctx, r.PathValue("id"))
 		if err != nil {
 			writeConversationTopicError(w, err)
 			return
@@ -442,7 +446,7 @@ func (s *Service) conversationTopicRoutes() {
 			writeConversationTopicError(w, errors.New("invalid topic patch input"))
 			return
 		}
-		current, err := resolved.store.AssistantConversationTopics(r.Context(), resolved.key)
+		current, err := resolved.store.AssistantConversationTopics(ctx, resolved.key)
 		if err != nil {
 			writeConversationTopicError(w, errors.Join(errConversationTopicsUnavailable, err))
 			return
@@ -494,9 +498,9 @@ func (s *Service) conversationTopicRoutes() {
 		}
 		topic.UpdatedAt = now
 		if topic.TargetConversationID != "" {
-			topic.TargetConversationID = s.normalizeConversationTopicTarget(r.Context(), resolved, topic.TargetConversationID, topic.SourceItemID, nil)
+			topic.TargetConversationID = s.normalizeConversationTopicTarget(ctx, resolved, topic.TargetConversationID, topic.SourceItemID, nil)
 		}
-		proof, err := s.conversationTopicProof(r.Context(), resolved, current, topic)
+		proof, err := s.conversationTopicProof(ctx, resolved, current, topic)
 		var normalized conversationtopicsadapt.Record
 		if err == nil {
 			normalized, err = conversationTopicUser(conversationTopicRecord(topic), proof)
@@ -506,7 +510,7 @@ func (s *Service) conversationTopicRoutes() {
 			return
 		}
 		topic = conversationTopicStoredRow(normalized)
-		snapshot, err := resolved.store.ApplyAssistantConversationTopicUserPatch(r.Context(), resolved.key, in.ExpectedVersion, topic)
+		snapshot, err := resolved.store.ApplyAssistantConversationTopicUserPatch(ctx, resolved.key, in.ExpectedVersion, topic)
 		if err != nil {
 			writeConversationTopicError(w, err)
 			return
@@ -514,7 +518,7 @@ func (s *Service) conversationTopicRoutes() {
 		s.conversationTopicsClearBackoff(resolved.key)
 		s.conversationTopicsChanged(resolved.key, snapshot.Board.Version)
 		s.conversationTopicsDirty(resolved.key)
-		apierr.WriteJSON(w, s.conversationTopicsRead(r.Context(), resolved, snapshot))
+		apierr.WriteJSON(w, s.conversationTopicsRead(ctx, resolved, snapshot))
 	})
 }
 

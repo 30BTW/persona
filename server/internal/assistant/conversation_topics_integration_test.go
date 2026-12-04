@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -320,6 +321,93 @@ func TestConversationTopicsPersistentIncludesMainAndLeaders(t *testing.T) {
 	setSettings(t, s, func(cfg *Settings) { cfg.Main, cfg.Leaders = "side-chat", nil })
 	if read := conversationTopicReadHTTP(t, s); !read.Board.Persistent {
 		t.Fatal("the main conversation was not marked persistent")
+	}
+}
+
+type conversationTopicsDeviceMemoStore struct {
+	*memHistoryStore
+	*memConversationTopicStore
+}
+
+func (m *conversationTopicsDeviceMemoStore) ApplyAssistantConversationTopicUserAdd(ctx context.Context, key db.AssistantConversationTopicKey,
+	version int64, topic db.AssistantConversationTopicRow) (*db.AssistantConversationTopicSnapshot, error) {
+	snapshot, err := m.AssistantConversationTopics(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return m.ApplyAssistantConversationTopicsAutomatic(ctx, key, version, snapshot.Board, append(snapshot.Topics, topic))
+}
+
+func TestConversationTopicsRequestDeviceMemo(t *testing.T) {
+	const topicCount = 20
+	const path = "/api/v1/assistant/conversations/main-chat/topics"
+	var logical db.LogicalConversation
+	if err := json.Unmarshal([]byte(`{"machine_id":"server","session_id":"main-chat","history":"h1","epoch":1,"projection_version":1,"segments":[{"id":"seg-1","ordinal":1,"machine_id":"server","session_id":"main-chat","source_history":"h1","state":"active"}]}`), &logical); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := &db.AssistantConversationTopicSnapshot{Board: db.AssistantConversationTopicBoardRow{Version: 1, Freshness: "fresh"}}
+	items := make([]proto.Item, topicCount)
+	for i := range items {
+		items[i] = proto.Item{ID: fmt.Sprintf("item-%d", i+1), Seq: i + 1, TS: conversationTopicTestAt, Role: "user", Kind: proto.KindText, Text: "Discuss the release"}
+		snapshot.Topics = append(snapshot.Topics, db.AssistantConversationTopicRow{
+			LogicalConversationID: "main-chat", ID: fmt.Sprintf("topic-%d", i+1), Title: "Release topic",
+			Status: "needs_action", SourceItemID: items[i].ID, UpdatedAt: conversationTopicTestAt,
+		})
+	}
+	store := &conversationTopicsDeviceMemoStore{
+		memHistoryStore:           newMemHistoryStore(),
+		memConversationTopicStore: &memConversationTopicStore{logical: &logical, snapshot: snapshot},
+	}
+	// Durable history makes both checks of every source look up the machine's online state (#22794).
+	if err := store.PutConversationPage(t.Context(), db.ConversationPage{
+		MachineID: "server", SessionID: "main-chat", History: "h1", Revision: 100,
+		FromSeq: 1, ThroughSeq: len(items), Tail: true, Items: items,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeHub().withMachine()
+	f.ownModels = true
+	f.setSessions("server", proto.Session{SessionID: "main-chat", Assistant: true, Rev: 100})
+	s := newServiceOn(t, f, store)
+	if _, err := s.updateSettings(t.Context(), func(cfg *Settings) error { cfg.Main = "main-chat"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s.noteConversationSpaces(t.Context(), []db.ConversationSpace{{MachineID: "server", SessionID: "main-chat"}})
+
+	for _, tc := range []struct {
+		method, path, body string
+		wantTopics         int
+	}{
+		{http.MethodGet, path, "", topicCount},
+		{http.MethodPost, path + "/items", `{"expected_version":1,"id":"added","title":"Added topic","source_item_id":"item-1"}`, topicCount + 1},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			var calls []DeviceCall
+			ctx := context.WithValue(t.Context(), deviceCallsForTest{}, &calls)
+			r := httptest.NewRequestWithContext(ctx, tc.method, tc.path, strings.NewReader(tc.body))
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, r)
+			var read assistantwire.ConversationTopicsRead
+			if err := json.Unmarshal(w.Body.Bytes(), &read); err != nil || w.Code != http.StatusOK || read.Board == nil ||
+				!read.Board.Persistent || len(read.Board.Topics) != tc.wantTopics {
+				t.Fatalf("topic response = %d %s (decode: %v)", w.Code, w.Body, err)
+			}
+			for _, topic := range read.Board.Topics {
+				wantPath := deeplink.At(deeplink.ConversationOf("main-chat", "server", s.id), string(topic.SourceItemID))
+				if topic.SourceState != assistantwire.ConversationTopicSourceAvailable || topic.SourcePath != wantPath {
+					t.Errorf("topic %s source = %s %q, want available %q", topic.ID, topic.SourceState, topic.SourcePath, wantPath)
+				}
+			}
+			reads := 0
+			for _, call := range calls {
+				if call.Method == DeviceDevicesList {
+					reads++
+				}
+			}
+			if reads != 1 {
+				t.Fatalf("devices.list calls = %d, want 1 for %d topics", reads, tc.wantTopics)
+			}
+		})
 	}
 }
 

@@ -41,6 +41,18 @@ func withCachedDevices(ctx context.Context) context.Context {
 	return context.WithValue(ctx, cachedDevicesKey{}, true)
 }
 
+type requestDeviceMemoKey struct{}
+
+type requestDeviceMemo struct {
+	once  sync.Once
+	reply devicesListReply
+}
+
+// withRequestDeviceMemo shares the first inventory read and memoizes settings for this request (#22794).
+func withRequestDeviceMemo(ctx context.Context) context.Context {
+	return context.WithValue(withSettingsMemo(ctx), requestDeviceMemoKey{}, &requestDeviceMemo{})
+}
+
 func (s *Service) invalidateDevicesList() {
 	c := &s.devicesList
 	c.mu.Lock()
@@ -122,11 +134,23 @@ func (s *Service) fetchDevicesList(ctx context.Context) (devicesListReply, error
 	return reply, err
 }
 
+func (s *Service) deviceInventory(ctx context.Context) devicesListReply {
+	read := func() devicesListReply {
+		reply, err := s.readDevicesList(ctx)
+		if err != nil {
+			s.logf("assistant: devices: %v", err)
+		}
+		return reply
+	}
+	if memo, _ := ctx.Value(requestDeviceMemoKey{}).(*requestDeviceMemo); memo != nil {
+		memo.once.Do(func() { memo.reply = read() })
+		return memo.reply
+	}
+	return read()
+}
+
 // devicesAndPhone is the hub's machine inventory, phone connection, and app versions.
 func (s *Service) devicesAndPhone(ctx context.Context) ([]Device, bool, []ClientApp) {
-	reply, err := s.readDevicesList(ctx)
-	if err != nil {
-		s.logf("assistant: devices: %v", err)
-	}
+	reply := s.deviceInventory(ctx)
 	return slices.Clone(reply.Devices), reply.PhoneOnline, slices.Clone(reply.Apps)
 }

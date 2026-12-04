@@ -406,6 +406,10 @@ func TestDevicesListCacheTaskViewMemo(t *testing.T) {
 	s.invalidateDevicesList()
 	requireCachedDevice(t, s, withTaskViewMemo(ctx), "second", true)
 	requireCachedDevice(t, s, first, "first", true)
+	if devices, phone, apps := s.devicesAndPhone(first); len(devices) != 1 || devices[0].Name != "first" ||
+		!phone || len(apps) != 1 || apps[0].Version != "first" {
+		t.Fatalf("memoized inventory = %+v, %v, %+v; want first reply", devices, phone, apps)
+	}
 	if got := h.reads.Load(); got != 2 {
 		t.Fatalf("devices.list calls = %d; want 2", got)
 	}
