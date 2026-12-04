@@ -480,6 +480,18 @@ describe("where a to-do stands", () => {
     expect(notesWords("see 原话：x\nKeywords: y\nnotes")).toBe("");
   });
 
+  it("shows the projected request quote and the projected progress summary", () => {
+    const req = graph([todo("projected", {
+      title: "Inspect the release",
+      notes_preview: "The summary is not the owner's words",
+      brief: { request: { at: at(0), text: "Could you check the signed release?" } },
+      supervision: { supervisor: "main", state: "pending_review", reviews: [],
+        progress: { kind: "done", text: "The signature checks out" } },
+    })]).active[0];
+    expect(req.quote).toBe("Could you check the signed release?");
+    expect(req.nodes[0].ask).toBe("The signature checks out");
+  });
+
   it("heads a request with the sentence it was filed under, the owner's words quoted only when they differ", () => {
     expect(requestHeading("Fix the login", "Go ahead")).toEqual({ title: "Fix the login", own: false, quote: "Go ahead" });
     expect(requestHeading("Fix the login", " Fix  the login")).toEqual({ title: "Fix the login", own: false, quote: "" });

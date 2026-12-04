@@ -30,7 +30,7 @@ const defaultReply = (path: string) => {
   const repositoryRead = path.match(/^\/todos\/([^/]+)\/repositories(?:\?|$)/);
   return repositoryRead
     ? { schema_version: 1, manager: "assistant", todo_id: repositoryRead[1], revision: 0, repositories: [] }
-    : {};
+    : { todo: getState().todos.find((row) => path === `/todos/${row.id}`) };
 };
 vi.mock("../lib/api", async (orig) => ({
   ...(await orig<typeof import("../lib/api")>()),

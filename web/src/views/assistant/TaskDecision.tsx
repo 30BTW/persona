@@ -23,12 +23,14 @@ import { FailedTaskRow } from "./FailedTaskRow";
 import RuleSuggestionLine from "./RuleSuggestionLine";
 import type { RuleCard } from "../../lib/rule-suggestion";
 import { AskAboutDecision } from "./AskAboutDecision";
+import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
 
 type Review = NonNullable<Todo["decision_review"]>;
 
 export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat }: { todo: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void }) {
   const ask = openAsk(todo);
-  const review = latestReview(todo.supervision);
+  const detail = useTodoDetail(ask ? undefined : todo.id, todo.manager);
+  const review = latestReview(todoWithDetail(todo, detail).supervision);
   const round = decisionRound(todo);
   const admission = useRef(false);
   const [busy, setBusy] = useState(false);

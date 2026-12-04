@@ -3,12 +3,20 @@ import TaskDeliverables from "./TaskDeliverables";
 import { formatDate, t } from "../../i18n";
 import { checkCount, checklist } from "../../lib/supervision";
 import type { Todo } from "../../lib/todos";
-import { cx } from "../../ui/atoms";
+import { Button, cx } from "../../ui/atoms";
+import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
 
-export function CriterionSummary({ todo }: { todo: Todo }) {
+export function CriterionSummary({ todo: row }: { todo: Todo }) {
+  const detail = useTodoDetail(row.id, row.manager);
+  const todo = todoWithDetail(row, detail);
+  const feedback = row.notes === undefined && detail.error != null && <div role="alert" className="flex items-center gap-2 text-meta text-ink-2">
+    {t("todos.detail_load_failed")}
+    <Button size="sm" icon="retry" onClick={detail.retry}>{t("todos.retry")}</Button>
+  </div>;
   const list = checklist(todo.supervision);
-  if (todo.goal_review || !list.length) return <><TaskGoal todo={todo} /><TaskDeliverables todo={todo} /></>;
+  if (todo.goal_review || !list.length) return <>{feedback}<TaskGoal todo={todo} /><TaskDeliverables todo={todo} /></>;
   return <section data-criterion-summary className="mt-3 rounded-control bg-inset p-3 text-meta">
+    {feedback}
     <div className="flex flex-wrap items-center gap-2"><strong>{t("assistant-tasks.review_title")}</strong><span>{t("todos.acceptance_progress", { count: checkCount(todo.supervision) })}</span></div>
     <TaskDeliverables todo={todo} />
     <ul className="mt-2 divide-y divide-line">

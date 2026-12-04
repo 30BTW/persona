@@ -38,6 +38,7 @@ vi.mock("../lib/api", async (orig) => ({
   api: async (path: string, init = {}) => {
     requests.push({ path, init });
     if (path.endsWith("/launchers")) return deferLists ? new Promise((resolve) => pendingLists.push({ path, resolve })) : { launchers, ...extra };
+    if (path === "/todos/t1") return { todo };
     if (path === "/sessions") return { session: { machine_id: "mac", session_id: "synthetic-session", agent: "traex", status: "idle" } };
     return {};
   },

@@ -59,7 +59,11 @@ const before = { ...getState() };
 beforeEach(() => {
   api.mockReset();
   // the hub still lists the to-do after the hand-off (refreshTodos), so the page stays on it
-  api.mockImplementation(async (path: string) => (path.endsWith("/launchers") ? { launchers: [] } : path === "/todos" ? { todos: getState().todos } : {}));
+  api.mockImplementation(async (path: string) => {
+    if (path.endsWith("/launchers")) return { launchers: [] };
+    const { todos } = getState();
+    return path === "/todos" ? { todos } : { todo: todos.find((row) => path === `/todos/${row.id}`) };
+  });
   seed({
     todos: [todo],
     todosLoaded: true,

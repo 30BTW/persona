@@ -157,7 +157,7 @@ describe("buildUnifiedNotifications", () => {
         ask: { outcome: "decide", asked_at: "2026-12-01T11:30:00Z", verdict: "Pick 10% or 50%", options: [{ label: "10%", leads_to: "" }, { label: "50%", leads_to: "" }] },
         view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
       },
-      // Resolved needs_user decision (accepted).
+      // Projected ledger: the latest needs_user decision survives before the final accepted review.
       {
         id: "todo_resolved_decision",
         title: "Rotate staging token",

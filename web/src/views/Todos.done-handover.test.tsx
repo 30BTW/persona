@@ -66,7 +66,10 @@ const before = { ...getState() };
 
 beforeEach(() => {
   api.mockReset();
-  api.mockImplementation(async (path: string) => (path.endsWith("/launchers") ? { launchers: [] } : {}));
+  api.mockImplementation(async (path: string) => {
+    if (path.endsWith("/launchers")) return { launchers: [] };
+    return { todo: getState().todos.find((row) => path === `/todos/${row.id}`) };
+  });
   toast.mockReset();
   navigate.mockReset();
   launched.length = 0;

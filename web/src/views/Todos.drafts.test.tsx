@@ -75,6 +75,8 @@ beforeEach(async () => {
       readNext = undefined;
       return handler ? handler() : json({ todos: server.map((todo) => ({ ...todo })) });
     }
+    const todo = server.find((todo) => path === `/todos/${todo.id}`);
+    if (todo) return json({ todo });
     return json({});
   }));
   host = document.createElement("div");
@@ -229,7 +231,10 @@ it.each(["success", "failure"])("handles a late %s for the original task without
   await act(async () => patch.resolve(result === "success" ? commit(writes[0]) : json({ error: "Old task failed" }, 503)));
   await flush();
   expect(field("notes").value).toBe("New task draft");
-  expect(vi.mocked(fetch).mock.calls).toHaveLength(reads + Number(result === "success"));
+  const next = vi.mocked(fetch).mock.calls.slice(reads).map(([url]) => String(url));
+  expect(next.sort()).toEqual(result === "success"
+    ? ["/api/v1/todos/todo-other", "/api/v1/todos?closed_limit=50&fields=list"]
+    : []);
   if (result === "failure") expect(document.body.textContent).toContain("Old task failed");
   await blur("notes");
   expect(writes[1]).toEqual({ path: "/todos/todo-other", body: { notes: "New task draft" } });

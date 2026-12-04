@@ -84,7 +84,7 @@ const agentRow = (title: string) =>
 const picked = () => [...dialog().querySelectorAll<HTMLElement>("[role=radio]")].find((r) => r.className.includes("bg-accent"))?.textContent ?? "";
 
 const iso = (agoMs: number) => new Date(Date.now() - agoMs).toISOString();
-const todo: Todo = { id: "t1", title: "整理发布清单", created_at: iso(7_200_000), updated_at: iso(3_600_000) };
+const todo: Todo = { id: "t1", title: "整理发布清单", notes: "", created_at: iso(7_200_000), updated_at: iso(3_600_000) };
 const session = (sid: string, title: string, o: Partial<Session> = {}) =>
   ({ machine_id: "m1", session_id: sid, title, status: "idle", ...o }) as Session;
 

@@ -480,7 +480,7 @@ export function notesWords(notes: string | undefined | null): string {
   return "";
 }
 
-/** The owner's own words for a to-do: as its brief keeps them (the hub's record), else as its notes quote them. */
+/** List rows carry the quote in the brief. Legacy full rows can also quote it in their notes. */
 export function ownerWords(todo: Pick<Todo, "brief" | "notes">): string {
   return todo.brief?.request?.text?.trim() || notesWords(todo.notes);
 }
@@ -521,7 +521,7 @@ function todoNode(todo: Todo, data: GraphData, title?: string): GraphNode {
   const text = state === "failed" ? todo.start_error ?? ""
     : state === "cancelled" ? todo.cancelled_reason || todo.done_reason || ""
     : state === "needs_you" ? ask?.question?.trim() || ask?.verdict?.trim() || asking?.asks?.trim() || cut?.reason || ""
-    : state === "review" ? ask?.verdict?.trim() || todo.supervision?.progress?.line || "" : "";
+    : state === "review" ? ask?.verdict?.trim() || todo.supervision?.progress?.line || todo.supervision?.progress?.text || "" : "";
   const working = sessions.filter((s) => foldedState(s) === "working").map((s) => ms(s.state_since)).filter((v): v is number => v !== undefined);
   const since = state === "working" ? (working.length ? Math.min(...working) : undefined)
     : state === "needs_you" ? ms(ask?.asked_at) ?? ms(asking?.state_since)

@@ -90,6 +90,10 @@ const TodoTimeline = lazy(() => import("../../../views/todos/TodoTimelineLazy").
 const ShellQuestion = lazy(() => import("../../../views/ShellQuestionCard"));
 export function TodoDetail({
   todo,
+  notesReady = true,
+  detailLoading = false,
+  detailFailed = false,
+  onRetryDetail,
   categoryCatalog,
   categoryManager,
   owner,
@@ -119,6 +123,10 @@ export function TodoDetail({
   mergeTrainBadge,
 }: {
   todo: Todo;
+  notesReady?: boolean;
+  detailLoading?: boolean;
+  detailFailed?: boolean;
+  onRetryDetail?: () => void;
   categoryCatalog?: TodoCategoryCatalog;
   categoryManager?: string;
   owner: string;
@@ -154,9 +162,9 @@ export function TodoDetail({
   const saveField = async (field: "title" | "notes", value: string) => {
     const saved = await updateTodo(todo.id, { [field]: value }, todo.manager);
     const confirmed = saved[field] ?? "";
-    if (owner === credentialOwner()) {
+    if (field === "title" && owner === credentialOwner()) {
       const current = getState().todos.find((td) => td.id === todo.id && sameManager(td.manager, todo.manager));
-      if (current) putTodo({ ...current, [field]: confirmed, updated_at: timeMs(current.updated_at) > timeMs(saved.updated_at) ? current.updated_at : saved.updated_at });
+      if (current) putTodo({ ...current, title: confirmed, updated_at: timeMs(current.updated_at) > timeMs(saved.updated_at) ? current.updated_at : saved.updated_at });
     }
     return confirmed;
   };
@@ -322,11 +330,8 @@ export function TodoDetail({
     try {
       const updated = await unseeTodo(todo.id, todo.manager);
       onUnseen?.(todo.id);
-      if (updated) {
-        putTodo({ ...updated, seen_at: updated.seen_at ?? null });
-      } else {
-        putTodo({ ...todo, seen_at: null });
-      }
+      const current = getState().todos.find((td) => td.id === todo.id && sameManager(td.manager, todo.manager));
+      if (current && owner === credentialOwner()) putTodo({ ...current, seen_at: updated?.seen_at ?? null });
       await refreshTodos();
       toast(t("todos.detail_marked_unread"), "ok");
     } catch (e) {
@@ -734,9 +739,10 @@ export function TodoDetail({
         <textarea
           ref={todosV2 === true ? notesRef : undefined}
           rows={3}
-          value={notes.value}
+          value={notesReady ? notes.value : todo.notes_preview ?? ""}
+          disabled={!notesReady}
           aria-label={t("todos.notes_label")}
-          aria-busy={notes.saving}
+          aria-busy={notes.saving || (!notesReady && detailLoading)}
           data-testid={todosV2 === true ? "todo-detail-notes-input" : undefined}
           onChange={(e) => notes.edit(e.target.value)}
           onBlur={notes.save}
@@ -753,6 +759,10 @@ export function TodoDetail({
           </div>
         )}
       </div>
+      {detailFailed && <div role="alert" className="flex items-center gap-2 text-meta text-ink-2">
+        {t("todos.detail_load_failed")}
+        <Button size="sm" icon="retry" onClick={onRetryDetail}>{t("todos.retry")}</Button>
+      </div>}
     </div>
   );
   const hasAuditGroupV2 =
@@ -1028,7 +1038,7 @@ export function TodoDetail({
       <TodoPlanEditor todo={todo} todosV2={todosV2} owner={owner} />
       {/* The brief its work is held to (#3822): who asked and in what words above the criteria; the scope changes
           and who worked on it under them. */}
-      {todo.brief && (
+      {todo.brief?.id && (
         <Suspense fallback={null}>
           <TaskBriefPanel todo={todo} />
         </Suspense>
@@ -1037,7 +1047,7 @@ export function TodoDetail({
       {reviewState(todo) !== "user_check" && (
         <ReviewChecklist todo={todo} lookup={lookup} compact={todosV2 === true} hideWaitInfo={todosV2 === true} />
       )}
-      {todo.brief && (
+      {todo.brief?.id && (
         <Suspense fallback={null}>
           <TaskBriefHistory todo={todo} onOpenTodo={onOpenTodo} />
         </Suspense>

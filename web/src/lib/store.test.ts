@@ -137,11 +137,11 @@ describe("待办 store 与 404 兼容 (C2)", () => {
     vi.stubGlobal("fetch", fetch);
 
     await refreshTodos();
-    expect(requested).toEqual(["/api/v1/todos?closed_limit=50"]);
+    expect(requested).toEqual(["/api/v1/todos?closed_limit=50&fields=list"]);
     expect(getState().todos).toHaveLength(50);
 
     await loadOlderClosed();
-    expect(requested).toEqual(["/api/v1/todos?closed_limit=50", "/api/v1/todos?limit=50&cursor=closed-1"]);
+    expect(requested).toEqual(["/api/v1/todos?closed_limit=50&fields=list", "/api/v1/todos?limit=50&cursor=closed-1&fields=list"]);
     expect(managers).toEqual([null, "assistant"]);
     expect(getState().todos.map((t) => t.id)).toContain("todo-older");
     expect(getState().todos.map((t) => t.id)).toContain("todo-cancelled");

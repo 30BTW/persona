@@ -53,15 +53,15 @@ export interface BriefResult {
 export type BriefStarter = "owner" | "assistant" | "leader" | "routine" | "hub" | "unknown";
 
 export interface TaskBrief {
-  id: string;
-  created_at: string;
+  id?: string;
+  created_at?: string;
   request?: BriefRequest;
-  started_by: BriefStarter | (string & {});
+  started_by?: BriefStarter | (string & {});
   trigger?: string;
   trigger_title?: string;
   reason?: string;
   conversation?: string;
-  goal: string;
+  goal?: string;
   done_when?: string[];
   expect_minutes?: number;
   out_of_bounds?: string[];
@@ -81,12 +81,12 @@ export interface TaskBrief {
 
 /** One to-do of a brief's lineage: who worked on it, from when to when, and why it stopped. */
 export interface LineageStep {
-  todo_id: string;
+  todo_id?: string;
   title?: string;
   agent?: string;
   machine?: string;
   session_id?: string;
-  started: string;
+  started?: string;
   ended?: string;
   why?: string;
   continues?: string;
@@ -109,8 +109,8 @@ export function briefAsked(brief: TaskBrief): BriefAsked {
   if (brief.request?.text?.trim()) return { kind: "owner", at: brief.request.at, text: brief.request.text.trim(), truncated: brief.request.truncated === true };
   if (brief.reconstructed) return { kind: "reconstructed" };
   const by = STARTERS.find((s) => s === brief.started_by);
-  if (by) return { kind: "started", by, at: brief.created_at, why: (brief.reason || brief.trigger_title || "").trim() };
-  return { kind: "unknown", at: brief.created_at };
+  if (by) return { kind: "started", by, at: brief.created_at ?? "", why: (brief.reason || brief.trigger_title || "").trim() };
+  return { kind: "unknown", at: brief.created_at ?? "" };
 }
 
 /** The criteria in effect now (a hub that sends none: as the brief was made). */

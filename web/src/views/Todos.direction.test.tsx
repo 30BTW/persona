@@ -501,7 +501,7 @@ describe("To-dos grouped by 常驻", () => {
           closed_cursors: { assistant: { next_cursor: "closed-1", has_more: true } },
         };
       }
-      if (path === "/todos?limit=50&cursor=closed-1") {
+      if (path === "/todos?limit=50&cursor=closed-1&fields=list") {
         return { todos: [olderDone], has_more: false };
       }
       return {};
@@ -547,7 +547,7 @@ describe("To-dos grouped by 常驻", () => {
 
     expect(prodFoldToggle.getAttribute("aria-expanded")).toBe("true");
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" });
-    expect(apiMock).toHaveBeenCalledWith("/todos?limit=50&cursor=closed-1", expect.anything());
+    expect(apiMock).toHaveBeenCalledWith("/todos?limit=50&cursor=closed-1&fields=list", expect.anything());
 
     // Filter chips include All + Infrastructure (merged from paginated older closed history!) + Product + trailing Uncategorized.
     const chips = () => [...host.querySelectorAll<HTMLButtonElement>("[data-testid=todos-done-direction-chip]")];

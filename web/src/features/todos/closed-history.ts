@@ -19,7 +19,7 @@ async function readOlderClosed(
     let cursor = start.next_cursor;
     for (let page = 0; cursor && page < 3; page++) {
       try {
-        const query = new URLSearchParams({ limit: "50", cursor });
+        const query = new URLSearchParams({ limit: "50", cursor, fields: "list" });
         const answer = await api<TodoPageAnswer>(`/todos?${query}`, { headers: stampedHeaders(manager) });
         const known = currentIds();
         if (!known) return;

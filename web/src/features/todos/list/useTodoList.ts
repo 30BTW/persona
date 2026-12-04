@@ -47,6 +47,7 @@ import { loadOlderClosed } from "../closed-history";
 import { drawnFromView, openAsDrawn } from "../model/view-triage";
 import { pref, setPref, useTodoPreference } from "../preferences";
 import { consumeBoardProjectGroups, groupTodosByProject, type TodoProjectGroup } from "../project-groups";
+import { useTodoSearchNotes } from "../todo-reads";
 
 import type { useTodoProjection } from "../useTodoProjection";
 import { filterLabel, kindFilterLabel, sectionSize } from "./list-labels";
@@ -94,6 +95,7 @@ export function useTodoList({
     directionLabel, resolveDirection, fromView,
   } = projection;
   const [search, setSearch] = useState("");
+  const searchNotes = useTodoSearchNotes(todos, search.trim().length > 0);
   const [retrying, setRetrying] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const [doneDirectionFilter, setDoneDirectionFilter] = useTodoPreference(`persona.todos.doneDirection:${repositoryManager}`, (value) => value);
@@ -195,7 +197,7 @@ export function useTodoList({
     if (!q) return true;
     if (
       td.title.toLowerCase().includes(q) ||
-      (td.notes ?? "").toLowerCase().includes(q) ||
+      searchNotes(td).toLowerCase().includes(q) ||
       (responsibleOf(td)?.name.toLowerCase().includes(q) ?? false)
     ) {
       return true;
@@ -271,7 +273,7 @@ export function useTodoList({
   // directly without re-running client triage, wait-group ordering, or goal-folding heuristics.
   const boardStatus = useMemo(
     () => (serverBoard ? consumeBoardStatusGroups(windowTodos, serverBoard, hasAnyFilter ? filterTodo : undefined, historyTodos, sectionOf) : undefined),
-    [serverBoard, windowTodos, historyTodos, sectionOf, hasAnyFilter, search, listFilter, effectiveKindFilter, matchesCategory, activeBlocker, tick, staleContext, only],
+    [serverBoard, windowTodos, historyTodos, sectionOf, hasAnyFilter, search, searchNotes, listFilter, effectiveKindFilter, matchesCategory, activeBlocker, tick, staleContext, only],
   );
   const triaged = useMemo(
     () => {
@@ -279,7 +281,7 @@ export function useTodoList({
       const r = orderWaitGroups(triageTodos(todos.filter(filterTodo), lookup, Date.now(), restored, { superseded }), Date.now());
       return fromView ? drawnFromView(r, Date.now(), restored) : r;
     },
-    [boardStatus, todos, lookup, restored, search, listFilter, effectiveKindFilter, matchesCategory, activeBlocker, superseded, tick, fromView, staleContext, only],
+    [boardStatus, todos, lookup, restored, search, searchNotes, listFilter, effectiveKindFilter, matchesCategory, activeBlocker, superseded, tick, fromView, staleContext, only],
   );
   // Under todos_v2 (#14661), fold non-urgent `part_of` child tasks under their top-level parent goal while surfacing
   // `needs_you` / active-ask child blockers in `waiting`; when server `board` is present, reuse its folding directly.
@@ -417,7 +419,7 @@ export function useTodoList({
     }
     if (!todosV2 || listSort === "recent") return sections;
     return sections.map((sec) => ({ ...sec, todos: sortTodosForList(sec.todos, listSort) }));
-  }, [grouping, byDirection, serverBoard, windowTodos, hasAnyFilter, search, listFilter, effectiveKindFilter, matchesCategory, activeBlocker, tick, staleContext, hasTreeDirections, directionTree, filteredUncompleted, placed, todosV2, leaderTitles, directionLabel, listSort, only]);
+  }, [grouping, byDirection, serverBoard, windowTodos, hasAnyFilter, search, searchNotes, listFilter, effectiveKindFilter, matchesCategory, activeBlocker, tick, staleContext, hasTreeDirections, directionTree, filteredUncompleted, placed, todosV2, leaderTitles, directionLabel, listSort, only]);
   // Group completed to-dos by effective direction under todos_v2 By-direction view (#17181).
   const completedDirectionBuckets = useMemo((): CompletedDirectionBucket[] => {
     if (!todosV2 || grouping !== "direction") return [];
@@ -560,7 +562,7 @@ export function useTodoList({
         ? searched.filter((td) => projectedNeeds.has(td.id) && !shown(td)).length
         : hiddenWaiting(searched, shown, lookup, Date.now(), restored, superseded);
     },
-    [todos, lookup, restored, search, listFilter, effectiveKindFilter, matchesCategory, superseded, tick, staleContext, projectedNeeds, activeBlocker, hasNonSearchFilter, only],
+    [todos, lookup, restored, search, searchNotes, listFilter, effectiveKindFilter, matchesCategory, superseded, tick, staleContext, projectedNeeds, activeBlocker, hasNonSearchFilter, only],
   );
   const activeFilterSummary = useMemo(
     () =>
@@ -615,7 +617,7 @@ export function useTodoList({
   }, [hasAnyFilter, clearSearchAndFilters, grouping]);
   const filterCounts = useMemo(
     () => listFilterCounts(todos.filter((td) => matchesSearch(td) && matchesKindFilter(td, effectiveKindFilter) && matchesCategory(td)), tick, undefined, staleContext),
-    [todos, search, effectiveKindFilter, matchesCategory, tick, staleContext],
+    [todos, search, searchNotes, effectiveKindFilter, matchesCategory, tick, staleContext],
   );
   const onRestore = useCallback(
     (id: string) => {
@@ -637,7 +639,7 @@ export function useTodoList({
 
   const calendarTodos = useMemo(
     () => (todosV2 ? todos.filter((td) => matchesKindFilter(td, effectiveKindFilter) && matchesSearch(td)) : todos),
-    [todosV2, todos, effectiveKindFilter, search, todosById, directionLabel, resolveDirection, projectName],
+    [todosV2, todos, effectiveKindFilter, search, searchNotes, todosById, directionLabel, resolveDirection, projectName],
   );
 
   // The wide list opens its first visible row if the URL and local selection specify none.

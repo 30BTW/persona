@@ -32,6 +32,7 @@ const task = (sessions = [first]): Todo => ({
   agents: sessions.map((s) => ({ machine_id: s.machine_id, session_id: s.session_id, title: s.title, linked_at: at })),
 });
 let servedTodo: Todo;
+let servedListRow: Todo | undefined;
 let servedPlans: Record<string, TaskPlan> = {};
 let host: HTMLDivElement;
 let root: Root;
@@ -47,6 +48,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   servedPlans = {};
+  servedListRow = undefined;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "PATCH" && String(url).endsWith(`/todos/${servedTodo.id}`)) {
       const patch = JSON.parse(String(init.body)) as { done?: boolean };
@@ -54,7 +56,8 @@ beforeEach(() => {
       return new Response(JSON.stringify({ todo: servedTodo }), { headers: { "Content-Type": "application/json" } });
     }
     return new Response(JSON.stringify(
-      String(url).includes("/todos") ? { todos: [servedTodo] }
+      String(url).endsWith(`/todos/${servedTodo.id}`) ? { todo: servedTodo }
+        : String(url).includes("/todos") ? { todos: [servedListRow ?? servedTodo] }
         : String(url).includes("/feed") ? { items: [], plans: servedPlans }
           : String(url).includes("/items") ? { items: [], to_seq: 0 } : {},
     ), { headers: { "Content-Type": "application/json" } });
@@ -142,14 +145,42 @@ it("answers a rolled-up step's decision from its task panel", async () => {
 });
 
 describe("Agent panel new-window destination", () => {
+  it("shows the list's full verification report before the detail refresh returns", async () => {
+    const todo: Todo = {
+      ...task(), notes: "",
+      brief: { id: "brief-1", goal: "Confirm the complete itinerary" },
+      supervision: { supervisor: "owner", state: "user_check", done_when: ["Check the route"], criteria: [{ criterion: "Check the route", state: "met", evidence: "Both transfers checked" }] },
+    };
+    let respond!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { respond = resolve; });
+    const fetch = vi.mocked(globalThis.fetch);
+    const get = fetch.getMockImplementation()!;
+    fetch.mockImplementation((url, init) => String(url).endsWith(`/todos/${todo.id}`) ? pending : get(url, init));
+    await open({ kind: "task", todo: todo.id }, todo);
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith(`/todos/${todo.id}`))).toBe(true);
+    expect(host.textContent).toContain(todo.brief?.goal);
+    expect(host.textContent).toContain("Both transfers checked");
+
+    await act(async () => respond(Response.json({ error: "Detail unavailable" }, { status: 503 })));
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(host.textContent).toContain("Both transfers checked");
+  });
+
   it("opens the verification report first and restores it after inspecting a released worker", async () => {
     const todo = task();
+    todo.manager = "review-assistant";
     todo.agents![0].released_at = at;
+    todo.brief = { id: "brief-1", created_at: at, started_by: "owner", goal: "Confirm the complete itinerary" };
     todo.supervision = { supervisor: "owner", state: "user_check", done_when: ["Check the route"], criteria: [{ criterion: "Check the route", state: "met", evidence: "Both transfers checked" }] };
     todo.ask = { verdict: "Ready to verify", summary: "The itinerary is ready.", asked_at: at, link: "https://example.com/itinerary" };
+    servedListRow = { ...todo, notes_preview: "Preview summary", brief: {}, supervision: { supervisor: "owner", state: "user_check", reviews: [] } };
     await open({ kind: "task", todo: todo.id }, todo);
+    expect(host.textContent).toContain("Confirm the complete itinerary");
     expect(host.textContent).toContain(todo.ask.summary);
     expect(host.textContent).toContain("Both transfers checked");
+    expect(getState().todos[0]).toEqual(servedListRow);
+    const request = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith(`/todos/${todo.id}`));
+    expect(new Headers(request?.[1]?.headers).get("X-Persona-Manager")).toBe(todo.manager);
     expect(host.querySelector("a")?.href).toBe(todo.ask.link);
     const button = [...host.querySelectorAll("button")].find((b) => b.textContent === t("assistant-taskpanel.raw_session"));
     act(() => button!.click());

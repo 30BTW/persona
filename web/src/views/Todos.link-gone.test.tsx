@@ -16,7 +16,7 @@ vi.mock("../lib/api", async (orig) => ({ ...(await orig<typeof import("../lib/ap
 const toast = vi.fn();
 vi.mock("../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../ui/atoms")>()), toast: (...a: unknown[]) => toast(...a) }));
 
-const { getState } = await import("../lib/store");
+const { getState, reset } = await import("../lib/store");
 const { TodosView } = await import("./Todos");
 const { initI18n, t } = await import("../i18n");
 const { navigate, useRoute } = await import("../lib/router");
@@ -54,6 +54,7 @@ function Page() {
 
 beforeEach(async () => {
   await initI18n("en");
+  reset();
   api.mockReset();
   api.mockImplementation(async (path: string) => (path.endsWith("/launchers") ? { launchers: [] } : path === "/managers" && roster.list ? roster.list : {}));
   toast.mockReset();
@@ -206,12 +207,13 @@ describe("to-do detail links", () => {
     expect(gone()).toHaveLength(0);
   });
 
-  it("opens a listed to-do without a single-item read", async () => {
+  it("opens a listed to-do while its single-item read is pending", async () => {
+    api.mockImplementation(async (path) => path === "/todos/t2" ? new Promise(() => {}) : {});
     const url = "/todos?id=t2";
     await open(url);
 
     expect(title()).toBe("deploy web");
-    expect(api.mock.calls.some(([path]) => path === "/todos/t2")).toBe(false);
+    expect(api.mock.calls.filter(([path]) => path === "/todos/t2")).toHaveLength(1);
     expect(address()).toBe(url);
     expect(gone()).toHaveLength(0);
   });

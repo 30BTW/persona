@@ -13,7 +13,7 @@ import { openPanel, type TaskPanelAgent } from "../../lib/panel";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 import { LatestReport } from "./Supervision";
 import { useStore } from "../../lib/store";
-import { Button, IconButton, Menu, useMenu, type MenuItem } from "../../ui/atoms";
+import { Button, IconButton, Loading, Menu, useMenu, type MenuItem } from "../../ui/atoms";
 import { ChatView } from "../chat/ChatView";
 import { PanelHeader } from "../../ui/PanelHeader";
 import { place, useTodo } from "./Tasks";
@@ -25,6 +25,7 @@ import { href, navigate, type Route } from "../../lib/router";
 import { t } from "../../i18n";
 import { startInFlight, useFeed } from "../../lib/feed";
 import { TaskWorkspaceLine } from "./TaskWorkspace";
+import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
 
 // the question a failed start's tab stopped on, answered here (#10365): only for such a failure. After the imports: in
 // development Vite turns `import { lazy }` into a const at its place, which a call above it would read too early.
@@ -36,7 +37,9 @@ function openInWindow(to: Route): MenuItem {
 }
 
 export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: TaskPanelAgent; onClose: () => void }) {
-  const todo = useTodo(todoId);
+  const listed = useTodo(todoId);
+  const detail = useTodoDetail(todoId, listed?.manager);
+  const todo = todoWithDetail(listed, detail);
   const st = useTaskState(todo);
   const sessions = useStore((s) => s.sessions);
   const retrying = useRetrying(todoId);
@@ -44,11 +47,18 @@ export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: 
   const plans = useFeed((s) => s.plans);
   const deferred = useFeed((s) => todo?.part_of ? s.later[decisionLaterKey(todo)] : undefined);
   const planned = Object.values(plans).flatMap((p) => p.tasks).find((t) => t.todo_id === todoId);
+  const detailFeedback = listed?.notes === undefined && (detail.error != null || (listed && detail.data === null))
+    ? <div role="alert" className="flex items-center gap-2 px-4 py-2 text-meta text-ink-2">
+        {t("todos.detail_load_failed")}
+        <Button size="sm" icon="retry" onClick={detail.retry}>{t("todos.retry")}</Button>
+      </div>
+    : null;
   if (!todo || !st) {
     return (
       <>
         <PanelHeader icon="todo" title={t("assistant-taskpanel.title")} onClose={onClose} />
-        <div className="p-6 text-[13px] text-ink-2">{t("assistant-taskpanel.gone")}</div>
+        {detail.loading ? <div className="p-6"><Loading /></div> : detailFeedback ??
+          <div className="p-6 text-[13px] text-ink-2">{t("assistant-taskpanel.gone")}</div>}
       </>
     );
   }
@@ -58,6 +68,7 @@ export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: 
         { key: "todo-detail", label: t("chat-chatview.todo_label", { title: todo.title }), icon: "todo", onSelect: () => navigate({ name: "todos", id: todo.id, manager: todo.manager }) },
       ]} />} onClose={onClose} />
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        {detailFeedback}
         <VerificationReport allowDirectCompletion todo={todo} onOpenWorker={(mid, sid) => openPanel({ kind: "agent", mid, sid }, { push: true })} />
       </div>
     </>;
@@ -108,8 +119,9 @@ export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: 
           panel={{ kind: "task", onClose, page, title: todo.title, sub: subtitle, items: taskItems, beside: switcher.length > 1 ? <AgentSwitch agents={switcher} /> : undefined }}
           // what the task's result waits on from the user (#2056), and what its agent last reported, as it wrote it (#3181),
           // over its agent's chat
-          banner={waitInfo || ask || reportText(todo.supervision) || planned?.workspace ? (
+          banner={detailFeedback || waitInfo || ask || reportText(todo.supervision) || planned?.workspace ? (
             <>
+              {detailFeedback}
               {waitInfo}
               {planned?.workspace && <div className="border-b border-line px-4 py-2"><TaskWorkspaceLine task={planned} /></div>}
               {stepAction ?? (ask && <TodoAskLine todo={todo} className="border-b border-line bg-inset px-4 py-2.5" />)}
@@ -124,6 +136,7 @@ export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: 
     <>
       <PanelHeader icon="todo" title={todo.title} subtitle={subtitle} actions={<PanelMore items={taskItems} />} onClose={onClose} />
       <div className="flex min-h-0 flex-1 flex-col">
+        {detailFeedback}
         {waitInfo}
         {planned?.workspace && <div className="border-b border-line px-4 py-2"><TaskWorkspaceLine task={planned} /></div>}
         {stepAction ?? (st.failure || todo.agents?.some((a) => a.start_error) ? (

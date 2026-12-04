@@ -68,7 +68,7 @@ beforeEach(async () => {
         closed_cursors: { assistant: { next_cursor: "closed-1", has_more: true } },
       };
     }
-    if (path === "/todos?limit=50&cursor=closed-1") {
+    if (path === "/todos?limit=50&cursor=closed-1&fields=list") {
       expect(new Headers(init?.headers).get("X-Persona-Manager")).toBe("assistant");
       return {
         todos: [
@@ -116,7 +116,7 @@ describe("older closed history", () => {
     await act(async () => fold.click());
     await flush();
 
-    expect(api).toHaveBeenCalledWith("/todos?limit=50&cursor=closed-1", expect.anything());
+    expect(api).toHaveBeenCalledWith("/todos?limit=50&cursor=closed-1&fields=list", expect.anything());
     expect(host.textContent).toContain("Older done");
     expect(section.dataset.todos, "older rows are drawn from the cursor page").toBe("2");
     expect(getState().closedCursors.assistant).toEqual({ next_cursor: "", has_more: false });
@@ -137,7 +137,7 @@ describe("older closed history", () => {
           closed_cursors: { assistant: { next_cursor: "closed-1", has_more: true } },
         };
       }
-      if (path === "/todos?limit=50&cursor=closed-1") {
+      if (path === "/todos?limit=50&cursor=closed-1&fields=list") {
         expect(new Headers(init?.headers).get("X-Persona-Manager")).toBe("assistant");
         return { todos: [done("done-older", "Older done", "2026-10-01T11:00:00Z")], has_more: false };
       }
@@ -167,7 +167,7 @@ describe("older closed history", () => {
       if (path === "/todos") {
         return { todos: [], closed_cursors: { assistant: { next_cursor: "closed-cancelled", has_more: true } } };
       }
-      if (path === "/todos?limit=50&cursor=closed-cancelled") {
+      if (path === "/todos?limit=50&cursor=closed-cancelled&fields=list") {
         expect(new Headers(init?.headers).get("X-Persona-Manager")).toBe("assistant");
         return {
           todos: [{ ...done("cancelled-older", "Older cancelled", "2026-10-01T11:00:00Z"), done_by: "cancelled", cancelled_at: "2026-10-01T11:00:00Z" }],
@@ -209,7 +209,7 @@ describe("older closed history", () => {
     await act(async () => root.render(<TodosView />));
     await flush();
 
-    expect(api).toHaveBeenCalledWith("/todos?limit=50&cursor=closed-1", expect.anything());
+    expect(api).toHaveBeenCalledWith("/todos?limit=50&cursor=closed-1&fields=list", expect.anything());
     expect(host.textContent).toContain("Older done");
   });
 
@@ -218,7 +218,7 @@ describe("older closed history", () => {
     const board = getState().todoBoard;
     await act(async () => root.render(<TodosView view="calendar" mode="day" date="2026-10-01" />));
     await flush();
-    expect(api).not.toHaveBeenCalledWith("/todos?limit=50&cursor=closed-1", expect.anything());
+    expect(api).not.toHaveBeenCalledWith("/todos?limit=50&cursor=closed-1&fields=list", expect.anything());
     expect(getState().todoBoard).toBe(board);
   });
 });

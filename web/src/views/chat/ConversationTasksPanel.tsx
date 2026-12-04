@@ -52,7 +52,7 @@ export function ConversationTasksPanel({ sid, manager, onClose }: { sid: string;
           {rows.map((todo) => {
             const status = statusOf(todo, lookup, plans);
             const session = mostUrgentAgent(todo, lookup)?.session;
-            const summary = todo.wait != null ? todo.wait.reason : reportText(todo.supervision) || progressOf(session)?.text || todo.start_error;
+            const summary = todo.wait != null ? todo.wait.reason : reportText(todo.supervision, false) || progressOf(session)?.text || todo.start_error;
             const label = todoSupervisorLabel(todo, status, lookup) ??
               (todo.wait == null && reviewState(todo) === "parked" ? t("assistant-tasks.review_parked") : todoLook(todo, status, waitOf(todo, status, lookup)).label);
             return <li key={todo.id} className="rounded-control bg-field p-3">

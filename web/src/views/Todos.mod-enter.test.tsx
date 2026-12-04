@@ -63,6 +63,7 @@ beforeEach(async () => {
     if (path.endsWith("/decisions") && (init as { method?: string })?.method === "POST") return { decision: { id: "d1" } };
     if (path.endsWith("/decisions")) return { decisions: [] };
     if (path.endsWith("/launchers")) return { launchers: [] };
+    if (path === "/todos/t1") return { todo };
     return {};
   });
   launched.length = 0;

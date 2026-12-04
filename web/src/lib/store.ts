@@ -8,6 +8,7 @@ import { compatibleEnvelope, setCompatibilityFeatures } from "./compatibility";
 
 import { chosenManager, defaultKnown, defaultManager, fromShownManager, managerHeaderFor, messageManager, noteConversation, noteItemManager, onDefaultManager, onManagerChoice, sameManager, shownManager } from "./manager-choice";
 import { BASE } from "./base";
+import { todoReadsChanged } from "./todo-read-changes";
 import { mainConversationMachine, clearMemoryPages, discardFeedCache, feedCacheScope, readFeedCache } from "./feed-cache";
 import { clearAssistantSnapshot, readAssistantSnapshot, writeAssistantSnapshot } from "./assistant-snapshot";
 import { trackDefaultAssistantRead } from "./dictation-config";
@@ -1931,7 +1932,7 @@ async function readTodos(dedupe = false) {
   const kept = keptTodos?.owner === owner ? keptTodos : null;
   let etag = "", revision = "", notModified = false;
   const answer = await api<TodosListAnswer>("/todos", {
-    query: { closed_limit: "50" },
+    query: { closed_limit: "50", fields: "list" },
     dedupe,
     headers: kept?.etag ? { "If-None-Match": kept.etag } : undefined,
     onResponse: (headers, status) => {
@@ -2112,6 +2113,7 @@ export function previewTodoSeen(todo: Todo, at: string | null) {
         ...current, seen_at: saved.seen_at ?? null,
         ...(saved.view && { view: saved.view, primary_wait: saved.primary_wait, wait: saved.wait }),
       }));
+      todoReadsChanged({ id, manager });
       return true;
     }
     publishTodoCache({});
@@ -2123,6 +2125,7 @@ export function previewTodoSeen(todo: Todo, at: string | null) {
 export function putTodo(todo: Todo, insert = false) {
   const cache = confirmedTodoCache();
   const before = cache.todos.find((t) => t.id === todo.id && (!todo.manager || sameManager(t.manager, todo.manager)));
+  todoReadsChanged({ id: todo.id, manager: todo.manager ?? before?.manager });
   if (!before && !insert) return;
   todosAsked.forget();
   if (todo.manager) noteItemManager(`/todos/${encodeURIComponent(todo.id)}`, todo.manager);
@@ -2139,6 +2142,7 @@ export function updateTodoCache(
 ) {
   if (invalidate) todosAsked.forget();
   publishTodoCache(update(confirmedTodoCache()));
+  if (invalidate) todoReadsChanged();
 }
 
 /** Confirm the count revision before publishing any part of a lightweight receipt. */
@@ -2180,6 +2184,7 @@ export function todosPushed() {
       refreshTodos,
       pageInFront,
       api,
+      () => todoReadsChanged("detail"),
     ]);
   });
 }
@@ -2192,7 +2197,10 @@ export async function refreshTodos(opts?: { coalesce?: boolean; invalidate?: boo
   const asked = todosAsked.ask(opts?.coalesce === true);
   try {
     const read = await asked.answer;
-    if (asked.fresh()) applyTodos(read);
+    if (asked.fresh()) {
+      applyTodos(read);
+      todoReadsChanged();
+    }
   } catch (reason) {
     if (!asked.fresh()) return;
     if (reason instanceof ApiError && reason.status === 404) {
@@ -2201,6 +2209,7 @@ export async function refreshTodos(opts?: { coalesce?: boolean; invalidate?: boo
     } else {
       set({ todosLoaded: true, todosError: errorText(reason) });
     }
+    todoReadsChanged();
   }
 }
 
@@ -2507,6 +2516,7 @@ export function reset() {
   // a /todos or /assistant answer still on its way belongs to the old login
   todosAsked.forget();
   keptTodos = null; // and its list's validators
+  todoReadsChanged("reset");
   pendingTodoSeen.clear();
   beforeTodoSeen = undefined;
   pushedEpoch++;

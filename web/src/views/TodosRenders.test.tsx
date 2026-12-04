@@ -128,6 +128,59 @@ describe("todo rows on a sessions push", () => {
     expect(detail.querySelector("time")?.dateTime).toBe(now);
   });
 
+  it("shows review counts on projected rows for current and legacy ledgers", async () => {
+    const [tests, notes, preview] = ["Tests pass", "Release notes are ready", "Preview is current"];
+    const request = { text: "Prepare the release", at: now };
+    const projected = { notes_preview: request.text, brief: { request } };
+    const current = {
+      supervisor: "main", state: "pending_review" as const, round: 0, updated_at: now,
+      done_when: [tests, notes, preview], reviews: [],
+    };
+    const passed = { criterion: tests, state: "met" } as const;
+    const failed = { criterion: notes, state: "not_met" } as const;
+    const stale = { criterion: preview, state: "met" } as const;
+    const full: Todo = {
+      ...todo("full-ledger", "Full release task", "s3"),
+      notes: `${request.text}\n\nVerify the preview before shipping.`,
+      brief: { request, goal: "Ship the release" },
+      supervision: {
+        ...current,
+        criteria: [
+          { ...passed, evidence: "All tests passed" },
+          { ...failed, evidence: "Draft needs another edit" },
+          { ...stale, artifacts: [{ kind: "url", url: "https://example.com/preview", stale: true }] },
+        ],
+      },
+    };
+    const currentRow = {
+      ...todo("tb", "Projected release task", "s2"),
+      ...projected,
+      supervision: { ...current, criteria: [passed, failed, { ...stale, artifacts: [{ stale: true }] }] },
+    };
+    const legacyRow = {
+      ...todo("legacy-ledger", "Legacy release task", "s4"),
+      ...projected,
+      supervision: {
+        supervisor: "main", state: "rework", round: 2, updated_at: now,
+        reviews: [
+          { at: "2026-01-01T00:00:00Z", verdict: "needs_user", checks: [{ criterion: tests, met: false }, { criterion: preview, met: true }] },
+          { at: now, verdict: "rework", checks: [
+            { criterion: tests, met: true },
+            { criterion: notes, met: false }, // Carried forward from an omitted review.
+          ] },
+        ],
+      },
+    };
+    const list = [getState().todos[0], full, currentRow, legacyRow];
+    api.mockImplementation(async (path) => path === "/todos" ? { todos: list } : {});
+    await act(async () => { await refreshTodos(); });
+
+    const badge = (id: string) => host.querySelector(`[data-todo="${id}"] [data-testid="review-badge"]`)?.textContent;
+    expect(badge("full-ledger")).toContain("· 1/3");
+    expect(badge("tb")).toBe(badge("full-ledger"));
+    expect(badge("legacy-ledger")).toContain("· 2/3");
+  });
+
   it("renders readable evidence authors in ReviewChecklist and scopes lookups to the todo manager", async () => {
     const { makeSessionLookup } = await import("../lib/todos");
     await act(async () => {

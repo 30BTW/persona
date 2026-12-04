@@ -9,6 +9,7 @@ import { openPanel } from "../../lib/panel";
 import { mediaKindOf, replyPaths } from "../../lib/turns";
 import { ReplyFiles } from "../chat/FileCards";
 import { AcceptanceEvidence, evidenceURL } from "./AcceptanceEvidence";
+import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
 
 function uniqueArtifacts(all: CriterionArtifact[]): CriterionArtifact[] {
   const products = new Map<string, CriterionArtifact>();
@@ -34,7 +35,9 @@ export function closingLinks(text: string): CriterionArtifact[] {
 }
 
 /** Render only task-bound products, never final prose as a verdict or a live PR observation. */
-export default function TaskDeliverables({ todo }: { todo: Todo }) {
+export default function TaskDeliverables({ todo: row }: { todo: Todo }) {
+  const detail = useTodoDetail(row.id, row.manager);
+  const todo = todoWithDetail(row, detail);
   const registered = registeredTaskArtifacts(todo);
   const complete = registered.some((a) => a.kind === "file") && registered.some((a) => a.kind === "image");
   const [closing, setClosing] = useState<{ key: string; value: TodoDeliverables }>();

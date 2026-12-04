@@ -317,10 +317,10 @@ export function progressLine(sup: Supervision | undefined): string | undefined {
 }
 
 /** The agent's latest report as it wrote it, for the task's details (Markdown); undefined when it has none. */
-export function reportText(sup: Supervision | undefined): string | undefined {
+export function reportText(sup: Supervision | undefined, expanded = true): string | undefined {
   const p = sup?.progress;
   if (!p || isLegacyStartupProgress(p)) return undefined;
-  return p.detail?.trim() || p.text?.trim() || undefined;
+  return (expanded ? p.detail?.trim() : "") || p.text?.trim() || undefined;
 }
 
 /** A report (on a card, or a feed item of kind "report") in a line. */

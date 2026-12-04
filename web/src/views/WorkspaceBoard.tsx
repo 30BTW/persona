@@ -26,6 +26,7 @@ import { openAgent } from "../lib/handoff";
 import { useWorkspaceBoardSetting } from "../lib/workspace-board-setting";
 import { CATALOG_POLL_MS, refreshWorkspaceCatalog } from "../lib/workspace-catalog";
 import { isResumed } from "../lib/reconnect";
+import { useTodoSearchNotes } from "../features/todos/todo-reads";
 const field = "w-full rounded-control bg-field px-3 py-2 text-sm text-ink outline-none focus:ring-2 focus:ring-accent";
 export { boardAgentPreset } from "../lib/workspace-agent-preset";
 const VIEW_KEY = "persona.workspace-board.view";
@@ -125,6 +126,9 @@ function Board({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
   const shown = useMemo(() => new Map(board?.columns.map((c) => [c.id, columnCards(board, c.id, { search, machine, archived })])), [board, search, machine, archived]);
   const selection = useBoardSelection({ board, shown, activeColumn, enabled: view === "manual" && board?.batch_cards === true && !state.readonly, busy: state.busy });
   const todos = useStore((s) => s.todos);
+  const machineTodos = useMemo(() => machine ? todos.filter((todo) =>
+    todo.agents?.some((a) => !a.released_at && a.machine_id === machine)) : todos, [machine, todos]);
+  const searchNotes = useTodoSearchNotes(machineTodos, !!board && view === "auto" && !archived && search.trim().length > 0);
   const lookup = useMemo(() => (view === "auto" ? makeSessionLookup(sessions) : undefined), [view, sessions]);
   // The auto view filters exactly like the manual one (search, machine, archived), then groups every kind of work:
   // bound workspaces, agent sessions no card claims, and to-dos (#2648).
@@ -138,10 +142,10 @@ function Board({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
       items.push(...unboundSessions(sessions, filtered)
         .filter((s) => (!machine || s.machine_id === machine) && match(`${s.title} ${s.cwd} ${s.machine_id}`))
         .map(sessionItem));
-      items.push(...todos.filter((todo) => (!machine || (todo.agents ?? []).some((a) => !a.released_at && a.machine_id === machine)) && match(`${todo.title} ${todo.notes ?? ""}`)).map((todo) => todoItem(todo, lookup)));
+      items.push(...machineTodos.filter((todo) => match(`${todo.title} ${searchNotes(todo)}`)).map((todo) => todoItem(todo, lookup)));
     }
     return workLanes(items);
-  }, [view, board, search, machine, archived, sessionsOf, sessions, todos, lookup]);
+  }, [view, board, search, machine, archived, sessionsOf, sessions, machineTodos, searchNotes, lookup]);
   const activeLane = auto.some((l) => l.lane === columnSelection) ? columnSelection : "needs_you";
   const machineIDs = [...new Set([...machines.map((m) => m.id), ...(board?.cards.map((c) => c.machine_id) ?? [])])];
   const mutate = async (m: BoardMutation) => {

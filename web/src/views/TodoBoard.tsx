@@ -125,7 +125,7 @@ function latestProgress(todo: Todo, lookup: SessionLookup): Progress | undefined
   // #12712: with no linked-Agent report, an external responsible party's notes are its progress note.
   const external = responsibleOf(todo);
   const externalAt = timestamp(todo.updated_at);
-  const externalNote = firstNoteLine(todo.notes ?? "");
+  const externalNote = firstNoteLine(todo.notes_preview ?? todo.notes ?? "");
   if (external && !linkedProgress && !(reportAt && report) && externalAt && externalNote) candidates.push({ at: externalAt, text: externalNote });
   return candidates.reduce<Progress | undefined>((latest, candidate) => !latest || Date.parse(candidate.at) > Date.parse(latest.at) ? candidate : latest, undefined);
 }

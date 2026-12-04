@@ -142,6 +142,8 @@ export interface Todo {
   id: string;
   title: string;
   notes?: string;
+  /** First nonblank line on the list projection. */
+  notes_preview?: string;
   /** The manager that owns this to-do on a multi-manager hub. */
   manager?: string;
   /** When it is due (#1683, docs/assistant/todos.md "Due date, reminder, priority"): a moment, or a day ("YYYY-MM-DD",

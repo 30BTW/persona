@@ -311,7 +311,9 @@ describe("assistant-overview", () => {
       expect(parentGroup.planItems).toBeUndefined();
     });
 
-    it("follows summary priority: active activity -> after prerequisite -> PR/wait -> note first line", () => {
+    it.each([{ notes_preview: "# Check header spacing on ses_1234567890" }, {
+      notes: "# Check header spacing on ses_1234567890\nSecond line details",
+    }])("uses a projected note or a legacy first line after activity, prerequisites and PR/wait", (description) => {
       const prereq = makeTodo({ id: "dep-1", title: "Finish API contract" });
       const waitingAfter = makeTodo({
         id: "t-after",
@@ -330,7 +332,7 @@ describe("assistant-overview", () => {
         id: "t-note",
         title: "Investigate layout",
         item_type: "task",
-        notes: "# Check header spacing on ses_1234567890\nSecond line details",
+        ...description,
       });
 
       const overview = buildRunningOverview({

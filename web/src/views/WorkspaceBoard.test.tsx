@@ -245,6 +245,26 @@ describe("the workflow board with many cards and Agents", () => {
     expect(location.pathname + location.search).toBe("/todos?id=accepted-closed");
   });
 
+  it("finds a projected to-do in auto view by the end of its full notes", async () => {
+    localStorage.setItem("persona.workspace-board.view", "auto");
+    const row = workTodo("release", { notes_preview: "Read the build output" });
+    const full = { ...row, notes: "Read the build output\n\nRemember the installer regression." };
+    const fullRead = "/api/v1/todos?closed_limit=50";
+    const fetch = vi.fn(async (url: string) => Response.json(url === fullRead
+      ? { todos: [full] } : answers[new URL(url, "http://hub").pathname] ?? {}));
+    answers["/api/v1/todos"] = { todos: [row] };
+    vi.stubGlobal("fetch", fetch);
+    await act(refresh);
+    act(() => root.render(<WorkspaceBoard />));
+    await flush();
+    expect(fetch.mock.calls.filter(([url]) => url === fullRead)).toHaveLength(0);
+    expect(host.querySelector('article[data-work-id="todo:release"]')).not.toBeNull();
+    type("installer regression");
+    await flush();
+    expect(fetch.mock.calls.filter(([url]) => url === fullRead)).toHaveLength(1);
+    expect(host.querySelector('article[data-work-id="todo:release"]')).not.toBeNull();
+  });
+
   it("keeps only to-dos with an active Agent on the selected computer in the auto view", async () => {
     localStorage.setItem("persona.workspace-board.view", "auto");
     const link = (machine_id: string, released_at?: string) => ({ machine_id, session_id: `${machine_id}-${released_at ? "old" : "live"}`, linked_at: "2026-11-19T08:00:00Z", released_at });

@@ -691,10 +691,10 @@ export function buildRunningOverview({ running, shelved, todos, sessions, plans,
     }
 
     if (!summary) {
-      summary = sanitizeOneLine(rootTodo.notes);
+      summary = sanitizeOneLine(rootTodo.notes_preview ?? rootTodo.notes);
       if (!summary) {
         for (const td of openChildren) {
-          summary = sanitizeOneLine(td.notes);
+          summary = sanitizeOneLine(td.notes_preview ?? td.notes);
           if (summary) break;
         }
       }

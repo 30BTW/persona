@@ -240,7 +240,7 @@ function RunningAgentRow({ session, activity }: { session: Session; activity?: B
 /** An open task with no active Agent waiting for a slot or unmet `after` prerequisites (Details Queued section). */
 function QueuedTaskRow({ entry }: { entry: QueuedRunningTask }) {
   const { item, waitingAfter } = entry;
-  const detail = waitingAfter ?? sanitizeOneLine(item.todo.notes);
+  const detail = waitingAfter ?? sanitizeOneLine(item.todo.notes_preview ?? item.todo.notes);
   return (
     <button
       type="button"

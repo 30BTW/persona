@@ -38,8 +38,10 @@ it("keeps the same Todo title and notes mounted and saveable after its naming im
     machines: [], sessions: {}, interactions: [], answered: {} });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), "http://hub").pathname.replace("/api/v1", "");
-    if (path === "/todos/todo-example" && init?.method === "PATCH") {
-      const patch = JSON.parse(String(init.body)); writes.push(patch); Object.assign(todo, patch);
+    if (path === "/todos/todo-example") {
+      if (init?.method === "PATCH") {
+        const patch = JSON.parse(String(init.body)); writes.push(patch); Object.assign(todo, patch);
+      }
       return json({ todo: { ...todo } });
     }
     return json(path === "/todos" ? { todos: [{ ...todo }] } : {});
