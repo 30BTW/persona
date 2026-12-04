@@ -133,7 +133,7 @@ registerHooks({
     if (specifier === '../platform/LocalStore') return { url: 'w30a-stub:local-store', shortCircuit: true };
     if (specifier === './MutationStore') return { url: 'w30a-stub:mutation-store', shortCircuit: true };
     if (specifier === '@kit.ArkTS') return { url: 'w30a-stub:arkts', shortCircuit: true };
-    if (specifier === '../core/DemoRichMediaFixtures' || specifier === '../core/BotmuxPresentation' || specifier === '../core/OutboundSenders') {
+    if (specifier === '../core/DemoRichMediaFixtures' || specifier === '../core/BotmuxPresentation' || specifier === '../core/OutboundSenders' || specifier === '../core/ClientLocale') {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {

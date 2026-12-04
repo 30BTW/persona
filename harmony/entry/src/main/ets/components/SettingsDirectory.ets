@@ -52,6 +52,7 @@ function settingIcon(id:string):Resource {
     case 'assistant': return Symbols.persona;
     case 'labs': return $r('sys.symbol.slider_horizontal_2');
     case 'standing_authorizations': return $r('sys.symbol.checkmark_shield');
+    case 'assistant_watches': return $r('sys.symbol.eye');
     case 'owner_approval': return $r('sys.symbol.checkmark_shield');
     case 'saved_prompts': return $r('sys.symbol.doc_plaintext');
     case 'weekly_review': return Symbols.calendar;
@@ -121,6 +122,7 @@ function settingTint(id:string):ResourceColor {
     case 'assistant':
     case 'labs':
     case 'standing_authorizations':
+    case 'assistant_watches':
     case 'owner_approval':
     case 'saved_prompts':
     case 'weekly_review':
@@ -178,6 +180,7 @@ function settingLabel(id:string, label:(page:string)=>string):string {
   if (id === 'labs') return tr('labs_title');
   if (id === 'integrations') return tr('integrations_v2_title');
   if (id === 'standing_authorizations') return tr('standing_auth_title');
+  if (id === 'assistant_watches') return tr('assistant_watches_title');
   if (id === 'owner_approval') return tr('owner_approval_title');
   if (id === 'saved_prompts') return tr('saved_prompts_title');
   if (id === 'weekly_review') return tr('weekly_review_title');

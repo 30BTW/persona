@@ -41,7 +41,7 @@ registerHooks({
     if (specifier === './ClientModel' && context.parentURL?.endsWith('/TodoWorkspace.ets')) {
       return { url: 'wf-stub:client', shortCircuit: true };
     }
-    if (context.parentURL?.endsWith('.ets') && specifier === '../core/OutboundSenders') {
+    if (context.parentURL?.endsWith('.ets') && (specifier === '../core/OutboundSenders' || specifier === '../core/ClientLocale')) {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {

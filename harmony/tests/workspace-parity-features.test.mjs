@@ -17,7 +17,7 @@ registerHooks({
     }
     if (specifier === '@kit.ArkTS') return { url: 'wp:arkts', shortCircuit: true };
     if (specifier === '../core/DemoRichMediaFixtures') return { url: new URL('../core/DemoRichMediaFixtures.ts', context.parentURL).href, shortCircuit: true };
-    if (context.parentURL?.endsWith('.ets') && specifier === '../core/OutboundSenders') {
+    if (context.parentURL?.endsWith('.ets') && (specifier === '../core/OutboundSenders' || specifier === '../core/ClientLocale')) {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {

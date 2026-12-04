@@ -106,6 +106,7 @@ import { ResourcePage } from '../components/ResourcePage';
 import { SignedInDevicesPage } from '../components/SignedInDevicesPage';
 import { SettingsPage } from '../components/SettingsPage';
 import { LabsSettingsPage } from '../components/LabsSettingsPage';
+import { AssistantWatchesPage } from '../components/AssistantWatchesPage';
 import { SshSettingsPage } from '../components/SshSettingsPage';
 import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import { nativeLookTheme } from '../design/LookTheme';
@@ -3399,6 +3400,7 @@ struct Index {
     if (page === 'appearance') return 'phone_settings_display';
     if (page === 'phone_meeting_options') return 'meetings';
     if (page === 'labs') return 'labs_title';
+    if (page === 'assistant_watches') return 'assistant_watches_title';
     if (page === 'integrations') return 'integrations_v2_title';
     if (page === 'assistant_notifications') return 'notif_center_title';
     if (page === 'weekly_review') return 'weekly_review_title';
@@ -4846,6 +4848,8 @@ struct Index {
         XiaoYiSettingsPage({model:this.model,elevated:true}).layoutWeight(1)
       } else if (this.phoneSettingsPage==='labs') {
         LabsSettingsPage({model:this.model,active:this.phoneSettingsShown}).layoutWeight(1)
+      } else if (this.phoneSettingsPage==='assistant_watches') {
+        AssistantWatchesPage({model:this.model,active:this.phoneSettingsShown,elevated:true}).layoutWeight(1)
       } else if (this.phoneSettingsPage === 'integrations') {
         IntegrationsV2Page({
           model: this.model,

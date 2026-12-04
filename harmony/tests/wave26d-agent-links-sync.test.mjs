@@ -35,7 +35,7 @@ registerHooks({
         '../core/SessionSnapshot', '../core/CountsView', '../core/NotificationSettings',
         '../core/TokenUsage', '../core/QuestionReads', '../core/AssistantSearch',
         '../core/SidebarNavigation', '../core/LabsSettings', '../core/TodoSubtasks',
-        '../core/IntegrationsV2', '../core/MultiComputerLaunch', '../core/ClaudeTakeover',
+        '../core/IntegrationsV2', '../core/MultiComputerLaunch', '../core/ClaudeTakeover', '../core/AssistantWatches',
         '../platform/NativeFormSync'
       ].includes(specifier)) {
         const base = new URL(specifier, context.parentURL);
