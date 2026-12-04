@@ -220,6 +220,27 @@ func (s *Service) guestOf(ctx context.Context, machine, session string) ([]strin
 	return slices.Clone(g.Tools), true, nil
 }
 
+// guestKindOf returns the guest record's Kind ("" for a plain extension-opened guest conversation) for machine's
+// session; false when the session is not a guest on that machine or the book cannot be read. The call authorization
+// uses it to apply the connector-only rule to plain guests while leaving group/handoff/room guests to their own
+// dispatchers.
+func (s *Service) guestKindOf(ctx context.Context, machine, session string) (string, bool) {
+	if session == "" {
+		return "", false
+	}
+	b := &s.guests
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := s.guestsLocked(ctx); err != nil {
+		return "", false
+	}
+	g := b.m[session]
+	if g == nil || g.MachineID != machine {
+		return "", false
+	}
+	return g.Kind, true
+}
+
 // isGuest is guestOf's answer alone, for what the node enforces for a guest by itself (no snapshot, the launcher and
 // model it started on): a conversation that cannot be told about counts as an ordinary one, so the user's own
 // conversations keep their snapshot and picks while the store is unreadable. Tools are refused instead

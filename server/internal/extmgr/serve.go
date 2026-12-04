@@ -865,8 +865,14 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 	}
 	// Resolve the extension offer once and dispatch that exact value. A live registry/switch change between two
 	// lookups must not make the second lookup return the zero offeredTool (its ext is nil), which callMCPTool would
-	// dereference; if the single lookup misses, fall through to the built-in tools and finally handled=false.
+	// dereference; if the single lookup misses, fall through to the built-in tools and finally handled=false. The
+	// caller-space/guest policy attached by the assistant is enforced against this same resolved offer, so a
+	// contribution flipping unoffered→offered after the assistant's discovery check cannot execute an extension tool
+	// from a health/domain space or a guest (the authorization is part of this atomic dispatch decision).
 	if t, ok := h.offered(ctx, name, assistant); ok {
+		if !h.extensionCallAllowed(ctx, assistant) {
+			return proto.TextResult(name+" is not offered in this conversation", true), true
+		}
 		return h.callMCPTool(ctx, asker{machine, session}, t, args, assistant), true
 	}
 	switch {

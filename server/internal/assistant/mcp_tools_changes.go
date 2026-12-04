@@ -107,6 +107,11 @@ func (s *Service) mcpVisibilityCursor(ctx context.Context, machine, session stri
 	return base + ":visibility=" + hex.EncodeToString(digest[:16])
 }
 
+// extensionToolsChanged is the extmgr Manager's Options.MCPToolsChanged callback (wired in main.go beside
+// TracksChanged): an extension install, upgrade, switch or market change altered the offered mcp_tools set, so
+// running personad mcp discovery watches must rotate their cursor and relist.
+func (s *Service) extensionToolsChanged() { s.mcpChanges.Notify() }
+
 func (s *Service) mcpDiscoveryContext(ctx context.Context, machine, session string, assistant bool) context.Context {
 	if assistant && machine != "" && session != "" {
 		row, known := s.session(ctx, machine, session)

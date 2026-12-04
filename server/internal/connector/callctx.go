@@ -38,3 +38,29 @@ func CallContextOf(ctx context.Context) (CallContext, bool) {
 	c, ok := ctx.Value(callContextKey{}).(CallContext)
 	return c, ok
 }
+
+// toolCallScope is the unexported context payload for the extension mcp_tools caller-space authorization (slice
+// T13401-5 of #13401). It is kept unexported with primitive accessors so the shared connector package adds no new
+// exported record to the domain-layers count; the policy itself is the assistant's conversation classification.
+type toolCallScope struct {
+	mainSpace bool
+	guest     bool
+}
+
+type toolCallScopeKey struct{}
+
+// WithToolCallScope attaches the caller-space policy to a manager tool dispatch context. mainSpace is true for an
+// authenticated owner conversation in the main track (caller space ""), the only assistant callers that may use
+// extension read tools; guest is true for a guest conversation, which may use connector tools it was granted but
+// never an extension mcp_tools tool. The manager enforces the policy atomically with its live offer resolution.
+func WithToolCallScope(ctx context.Context, mainSpace, guest bool) context.Context {
+	return context.WithValue(ctx, toolCallScopeKey{}, toolCallScope{mainSpace: mainSpace, guest: guest})
+}
+
+// ToolCallScopeOf returns the attached caller policy; ok false when the dispatch came from a path that did not attach
+// one (for example a direct manager test or an in-process caller other than the assistant route). The manager then
+// applies only its offer-level assistant/agents eligibility, as before.
+func ToolCallScopeOf(ctx context.Context) (mainSpace, guest bool, ok bool) {
+	scope, ok := ctx.Value(toolCallScopeKey{}).(toolCallScope)
+	return scope.mainSpace, scope.guest, ok
+}

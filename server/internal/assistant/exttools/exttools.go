@@ -90,3 +90,25 @@ func BeforeCall(owner any, assistant bool, name, callerSpace string) (extTool bo
 	}
 	return extTool, proto.ToolResult{}, false
 }
+
+// ConnectorOwner is the manager's current connector-ownership predicate
+// (internal/extmgr.Manager.ConnectorTool and the root ExtensionTools seam). It
+// lets guest authorization check the live registry rather than a persisted name.
+type ConnectorOwner interface {
+	ConnectorTool(name string) bool
+}
+
+// PlainGuestConnectorOnly authorizes a plain guest's allowlisted tool name by
+// CURRENT connector ownership, not the persisted name alone. A plain guest
+// (guest record Kind == "") may use only connector tools it was granted; if the
+// connector behind a granted name was removed and the name is now an extension
+// mcp_tools tool (or nothing), the call is denied. Non-plain guest kinds
+// (bot_group, bot_handoff, meeting) have their own reply/module dispatchers and
+// return true here; their allowlist and handlers govern them separately.
+func PlainGuestConnectorOnly(owner any, kind, name string) bool {
+	if kind != "" {
+		return true
+	}
+	co, _ := owner.(ConnectorOwner)
+	return co != nil && co.ConnectorTool(name)
+}

@@ -498,7 +498,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		},
 		MCPToolsChanged: func() {
 			if svc != nil {
-				svc.mcpChanges.Notify()
+				svc.extensionToolsChanged()
 			}
 		},
 		AssistantTools: func() []proto.Tool { return svc.toolsNow() },

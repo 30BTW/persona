@@ -88,6 +88,34 @@ func TestRefuseCallAndBeforeCall(t *testing.T) {
 	}
 }
 
+// fakeConnectorOwner records current connector ownership for the guest-authorization helper.
+type fakeConnectorOwner struct{ connectors map[string]bool }
+
+func (f *fakeConnectorOwner) ConnectorTool(name string) bool { return f.connectors[name] }
+
+func TestPlainGuestConnectorOnly(t *testing.T) {
+	owner := &fakeConnectorOwner{connectors: map[string]bool{"mail_read": true}}
+
+	// A plain guest's allowlisted name must still be a current connector tool.
+	if !PlainGuestConnectorOnly(owner, "", "mail_read") {
+		t.Fatal("a plain guest's currently-connector-owned name must be authorized")
+	}
+	// A persisted name that rebound to an extension tool (no longer a connector) is denied.
+	if PlainGuestConnectorOnly(owner, "", "extx_find") {
+		t.Fatal("a plain guest's stale name no longer connector-owned must be denied")
+	}
+	// A nil owner fails closed for a plain guest.
+	if PlainGuestConnectorOnly(nil, "", "mail_read") {
+		t.Fatal("a nil owner must fail closed for a plain guest")
+	}
+	// Non-plain guest kinds have their own reply/module dispatchers and bypass the connector-only check.
+	for _, kind := range []string{"bot_group", "bot_handoff", "meeting"} {
+		if !PlainGuestConnectorOnly(owner, kind, "some_reply_tool") {
+			t.Fatalf("guest kind %q must be governed by its own dispatcher, not the plain-guest connector check", kind)
+		}
+	}
+}
+
 func TestChangesCursorRotates(t *testing.T) {
 	c := &Changes{}
 	cursor, changed := c.Snapshot()

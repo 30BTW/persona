@@ -193,16 +193,36 @@ func (h *Manager) callMCPTool(ctx context.Context, by asker, t offeredTool, args
 	return connector.ToolResult(connector.ToolAnswer{Text: result.Text, Images: images, Views: result.Views})
 }
 
-// isMCPToolTimeout reports whether a call failed because its two-minute bound elapsed: a bare context deadline, the
-// call's own context deadline, or the host's wrapped CodeTimeout rpc error (Proc.call wraps a timeout in
-// newCallTimeout, which carries *rpc.Error{Code: extension.CodeTimeout}). A program's own coded error (e.g.
-// example_failed) is not a timeout and keeps its message.
+// isMCPToolTimeout reports whether a call failed because the host's two-minute bound elapsed: a bare context deadline
+// (the call's own bound) or the host's distinguished ErrCallTimeout marker (Proc.call wraps a bounded timeout in
+// newCallTimeout, whose error chain carries host.ErrCallTimeout). A plugin program's own coded error — including a
+// JSON-RPC error with the standard code "timeout" and its own message — is NOT a host deadline and keeps its message.
 func isMCPToolTimeout(err error, cctx context.Context) bool {
 	if errors.Is(err, context.DeadlineExceeded) || cctx.Err() == context.DeadlineExceeded {
 		return true
 	}
-	var re *rpc.Error
-	return errors.As(err, &re) && re.Code == extension.CodeTimeout
+	return host.IsCallTimeout(err)
+}
+
+// extensionCallAllowed is the manager's atomic caller-space authorization for a resolved extension offer. The
+// assistant attaches the caller's main-space/guest policy to the dispatch context via connector.WithToolCallScope
+// from its conversation/guest classification; enforcing it here, at the same single resolution that executes the
+// offer, closes the TOCTOU between the assistant's discovery-time BeforeCall lookup and this dispatch (a
+// contribution flipping unoffered→offered between the two must not let a health/domain-space or guest call through).
+// A context without a scope marker (direct manager use, e.g. the package tests) keeps the offer-level
+// assistant/agents eligibility from offered.
+func (h *Manager) extensionCallAllowed(ctx context.Context, assistant bool) bool {
+	mainSpace, guest, marked := connector.ToolCallScopeOf(ctx)
+	if !marked {
+		return true
+	}
+	if guest {
+		return false // guests get connector tools they were granted, never extension mcp_tools
+	}
+	if assistant && !mainSpace {
+		return false // extension read tools are offered in the owner main space only
+	}
+	return true
 }
 
 // assistantToolsKey is the identity of the offered set the assistant lists: each tool's extension id and version,
@@ -217,7 +237,11 @@ func (h *Manager) assistantToolsKey(ctx context.Context) string {
 		entries = append(entries, entry)
 	}
 	slices.Sort(entries)
-	return strings.Join(entries, "\n")
+	key := strings.Join(entries, "\n")
+	if h.mcpToolsKeyHook != nil {
+		h.mcpToolsKeyHook(key)
+	}
+	return key
 }
 
 // notifyAssistantTools invokes Options.MCPToolsChanged only when the offered set's key differs from the last one
@@ -255,12 +279,26 @@ func (h *Manager) notifyAssistantToolsAfterStarted(ctx context.Context) {
 }
 
 // notifyAssistantToolsNow computes the current key and fires the callback once per distinct key. It must run only
-// after h.started is closed (or from a path whose ready gate is already satisfied).
+// after h.started is closed (or from a path whose ready gate is already satisfied). The mutex is taken BEFORE the
+// key is computed, so key computation, comparison and commit are one serialized transition: a slow computation for
+// an older offered set cannot finish after a newer-state computation and overwrite mcpToolsLastKey with a stale key
+// (which would make a later real change back to that stale key compare equal and skip the wake). Concurrent
+// deferred-startup and inline notifications therefore commit in computation order and cannot both invoke the
+// callback for the same key. The callback runs outside the lock so a re-entrant notification or a slow watcher cannot
+// hold the key state.
 func (h *Manager) notifyAssistantToolsNow() {
-	key := h.assistantToolsKey(context.Background())
-	if last, ok := h.mcpToolsKey.Load().(string); ok && last == key {
+	if h.opts.MCPToolsChanged == nil {
 		return
 	}
-	h.mcpToolsKey.Store(key)
-	h.opts.MCPToolsChanged()
+	h.mcpToolsNotifyMu.Lock()
+	key := h.assistantToolsKey(context.Background())
+	if h.mcpToolsKeyKnown && h.mcpToolsLastKey == key {
+		h.mcpToolsNotifyMu.Unlock()
+		return
+	}
+	h.mcpToolsKeyKnown = true
+	h.mcpToolsLastKey = key
+	cb := h.opts.MCPToolsChanged
+	h.mcpToolsNotifyMu.Unlock()
+	cb()
 }
