@@ -12,6 +12,26 @@ func TestSealedCompactionIsAFailedTurnNotAnAnswer(t *testing.T) {
 	}
 }
 
+func TestAgyQuotaReachedIsAFailedTurnNotAnAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"⚠ Individual quota reached", true},
+		{"⚠️ Individual quota reached. Try again later.", true},
+		{"Individual quota reached", true},
+		{"I investigated why the task returned ⚠ Individual quota reached.", false},
+		{"", false},
+	} {
+		if got := CutOff(tc.text); got != tc.want {
+			t.Errorf("CutOff(%q) = %v, want %v", tc.text, got, tc.want)
+		}
+		if got := ErrorOnlyText(tc.text); got != tc.want {
+			t.Errorf("ErrorOnlyText(%q) = %v, want %v", tc.text, got, tc.want)
+		}
+	}
+}
+
 // A failed turn's words that say an endpoint refused Claude Code's tool search (#10365), and nothing else: the node
 // resends such a turn once with every tool loaded, and the hub gives what is left its own code.
 func TestToolSearchRefusedText(t *testing.T) {
