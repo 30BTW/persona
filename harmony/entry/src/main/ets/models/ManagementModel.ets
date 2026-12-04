@@ -330,8 +330,19 @@ export class ManagementModel {
         if (page==='models_catalog') return;
         if (page==='model_purpose') {
           const target=this.modelCatalogRows().find((row:Record<string,Object>)=>!!purposeID && Wire.text(row,'id')===purposeID);
-          if (target) await this.loadPurpose(model,target,generation,scope);
-          else this.error='no_capability';
+          if (target) {
+            await this.loadPurpose(model,target,generation,scope);
+          } else if (purposeID.startsWith('plugin.')) {
+            try {
+              await this.loadPurpose(model,Wire.payload(['id'],[purposeID]),generation,scope);
+            } catch (purposeErr) {
+              if (!this.active(model, generation, scope)) return;
+              if (purposeErr instanceof HttpFailure && purposeErr.status === 404) this.error='no_capability';
+              else throw purposeErr as Error;
+            }
+          } else {
+            this.error='no_capability';
+          }
           return;
         }
         const preferred = 'assistant';

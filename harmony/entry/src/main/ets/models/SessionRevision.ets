@@ -104,6 +104,19 @@ function injectedItem(item: TranscriptItem): boolean {
   return value === true || (value !== undefined && value !== null && typeof value === 'object');
 }
 
+function hasOwnQueuedEntries(data: Record<string, Object>): boolean {
+  const raw = data['queued'];
+  if (!Array.isArray(raw)) return false;
+  const total = (raw as Object[]).length;
+  if (total === 0) return false;
+  const relayed = Wire.has(data, 'queued_relayed') ? Math.max(0, Math.floor(Wire.number(data, 'queued_relayed'))) : 0;
+  return total > relayed;
+}
+
+function hasWaitingUndelivered(data: Record<string, Object>): boolean {
+  return Wire.rows(data, 'undelivered').some((item: Record<string, Object>) => Wire.text(item, 'state') === 'waiting');
+}
+
 function defaultSettleDelay(ms: number): Promise<void> {
   return new Promise<void>((resolve: () => void) => {
     setTimeout(resolve, ms);
@@ -961,9 +974,9 @@ export class SessionRevision {
       row.state,
     ];
     let state = 'idle';
-    if (states.includes('offline')) state = 'offline';
-    else if (states.includes('needs_you') || states.includes('blocked')) state = 'needs_you';
+    if (states.includes('needs_you') || states.includes('blocked')) state = 'needs_you';
     else if (states.includes('working')) state = 'working';
+    else if (states.includes('offline')) state = 'offline';
 
     const starting = Wire.bool(sessData, 'starting') || Wire.bool(convData, 'starting');
     let pendingInteractions = Math.max(
@@ -973,13 +986,19 @@ export class SessionRevision {
     if (this.hasOpenDecision(model)) pendingInteractions = Math.max(1, pendingInteractions);
 
     const hasQueuedMessages = Wire.bool(sessData, 'has_queued_messages') || Wire.bool(convData, 'has_queued_messages') ||
-      Wire.strings(sessData, 'queued').length > 0 || Wire.strings(convData, 'queued').length > 0;
+      hasOwnQueuedEntries(sessData) || hasOwnQueuedEntries(convData) ||
+      hasWaitingUndelivered(sessData) || hasWaitingUndelivered(convData);
     const hasPendingInput = Wire.bool(sessData, 'has_pending_input') || Wire.bool(convData, 'has_pending_input') ||
+      Wire.bool(sessData, 'pending_input') || Wire.bool(convData, 'pending_input') ||
       Wire.bool(sessData, 'conversation_input_pending') || Wire.bool(convData, 'conversation_input_pending');
     const switching = Wire.bool(sessData, 'switching') || Wire.bool(convData, 'switching') ||
       Object.keys(Wire.object(sessData, 'pending_switch')).length > 0 ||
       Object.keys(Wire.object(convData, 'pending_switch')).length > 0;
-    const localSending = typeof model.hasLocalSendInFlight === 'function' ? model.hasLocalSendInFlight() : false;
+    const compacting =
+      Wire.text(Wire.object(sessData, 'compaction'), 'state') === 'running' ||
+      Wire.text(Wire.object(convData, 'compaction'), 'state') === 'running' ||
+      (typeof model.hasCompactionInFlight === 'function' ? model.hasCompactionInFlight() : false);
+    const localSending = (typeof model.hasLocalSendInFlight === 'function' ? model.hasLocalSendInFlight() : false) || compacting;
 
     return {
       sessionId: sid,

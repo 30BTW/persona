@@ -988,6 +988,7 @@ export class ClientModel {
   transcriptItems(): readonly TranscriptItem[] { return this.revisionItems.slice(); }
   transcriptHistory(): string { return this.revisionHistory; }
   hasLocalSendInFlight(): boolean { return this.operationState === 'pending' || this.activeMessages.size > 0; }
+  hasCompactionInFlight(): boolean { return this.transcript?.liveCompacting === true; }
   revisionSessionRow(row: ResourceRow = this.selected): ResourceRow { return this.sessionRow(row); }
   revisionConversationRow(row: ResourceRow = this.selected): ResourceRow | undefined {
     const sid = row.session || row.id;

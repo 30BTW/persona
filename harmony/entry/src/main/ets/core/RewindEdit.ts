@@ -282,7 +282,8 @@ export function evaluateRewindEligibility(
   const blockTransient = (reason: RewindBlockReason): RewindEligibility =>
     makeEligibility(!item.imageOnly, item.imageOnly ? 'none' : 'edit', false, false, false, reason, null);
 
-  if (session.state === 'offline' || session.starting) {
+  // Idle Assistant conversations at rest are reported as state="offline" while headless processes are released (#22457, #22490).
+  if (!session.assistant && (session.state === 'offline' || session.starting)) {
     return blockTransient('offline');
   }
   if (session.switching) {
@@ -291,7 +292,7 @@ export function evaluateRewindEligibility(
   if (session.state === 'needs_you' || session.pendingInteractions > 0) {
     return blockTransient('needs_you');
   }
-  if (session.state === 'working' || session.localSending) {
+  if (session.state === 'working' || session.localSending || (session.assistant && session.starting)) {
     return blockTransient('working');
   }
   if (session.hasQueuedMessages || session.hasPendingInput) {

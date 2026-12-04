@@ -23,7 +23,7 @@ import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
 import { DeviceFeatures, DeviceVoiceLine, DeviceVoiceRun, deviceFeatures } from '../models/DeviceFeatures';
-import { Decision, Wire } from '../models/Wire';
+import { Decision, ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 
@@ -105,6 +105,7 @@ export struct VoiceBar {
   @Require @Param model: ClientModel;
   @Param label: string = 'Persona';
   @Event onEnd: () => void = () => {};
+  @Event onOpenSettings: (page: string, row: ResourceRow) => void = (_page: string, _row: ResourceRow): void => {};
   @Local private device: DeviceFeatures = deviceFeatures;
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private pulseStep: number = 0;
@@ -588,6 +589,24 @@ export struct VoiceBar {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
             .id('voicebar.notice')
+          if (this.device.voiceSettingsDestination()) {
+            Button(tr('open_settings'), { type: ButtonType.Capsule })
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: 6, bottom: 6 })
+              .responseRegion(ButtonStyles.barTouchRegion(34))
+              .backgroundColor(Colors.selection)
+              .fontColor(Colors.link)
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontWeight(FontWeight.Medium)
+              .onClick(() => {
+                Haptics.tap();
+                const target = this.device.voiceSettingsDestination();
+                if (target) this.onOpenSettings(target.page, target.row);
+              })
+              .id('voicebar.notice.settings')
+          }
         }
 
         if (this.barLine.actions.length > 0) {

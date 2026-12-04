@@ -2,6 +2,7 @@ import type { HubAccess } from '../core/HubAccess';
 import { CLIENT_PROTOCOL, MIN_HUB_PROTOCOL } from '../core/HubCompat';
 import { SocketReceiveBuffer } from '../core/SocketReceiveBuffer';
 import { defaultHealthIntakeRoute, legacyClientHeader, legacyOperationHeader } from '../core/WireCompatibility';
+import { extensionStreamManagerOverride } from '../core/VoiceManagerRouting';
 import { clientLocale } from '../core/ClientLocale';
 import { bundleManager } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -349,7 +350,8 @@ export class HubTransport {
   stream(path: string, network?:StreamNetworkRule): HubTransport {
     this.assertLive(this.generation); this.children = this.children.filter((child: HubTransport) => !child.closed);
     if (this.children.length >= 4) throw new Error('stream_limit');
-    const config = new EndpointConfig(this.endpoint.origin + this.endpoint.basePath, this.hubId, this.token, this.pin, this.managerId, [], this.proxy, this.access);
+    const streamManager = extensionStreamManagerOverride(path, this.managerId);
+    const config = new EndpointConfig(this.endpoint.origin + this.endpoint.basePath, this.hubId, this.token, this.pin, streamManager, [], this.proxy, this.access);
     if (network && (!network.current() || this.proxy && network.directOnly)) throw new Error('audio_network_unverified');
     const child = new HubTransport(config, path); child.streamNetwork=network; this.children.push(child); return child;
   }
@@ -436,11 +438,15 @@ export class HubTransport {
     const generation = this.generation; this.assertLive(generation);
     const verb = method.toUpperCase();
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(verb)) throw new Error('invalid_method');
-    const target = this.endpoint.origin + routePath(this.endpoint, path), headers = this.authHeaders(!defaultHealthIntakeRoute(path,verb));
+    const suppressManager = !!extraHeaders &&
+      Object.keys(extraHeaders).some((k: string) => k.toLowerCase() === 'x-persona-manager' && extraHeaders[k] === '');
+    const target = this.endpoint.origin + routePath(this.endpoint, path),
+      headers = this.authHeaders(!defaultHealthIntakeRoute(path, verb) && !suppressManager);
     if (extraHeaders) {
       for (const headerName of Object.keys(extraHeaders)) {
         const headerVal = extraHeaders[headerName];
         if (!/^[A-Za-z0-9-]+$/.test(headerName) || typeof headerVal !== 'string' || /[\r\n\u0000]/.test(headerVal)) continue;
+        if (headerName.toLowerCase() === 'x-persona-manager' && headerVal === '') continue;
         headers[headerName] = headerVal;
       }
     }

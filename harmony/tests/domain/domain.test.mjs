@@ -553,7 +553,18 @@ test("tab stacks and selected tabs remain scoped by group and manager", () => {
   assert.equal(routes.stack(worker, "agents")[0].requestId, "request-a");
 });
 
-const rewindEligibilityFixture = readJson("rewind-edit/eligibility.json");
+function loadRewindEligibilityFixture() {
+  const base = readJson("rewind-edit/eligibility.json");
+  const overlay = readJson("rewind-edit/assistant-offline/eligibility.json");
+  const byName = new Map(overlay.cases.map((c) => [c.name, c]));
+  const cases = base.cases.map((c) => byName.get(c.name) ?? c);
+  for (const c of overlay.cases) {
+    if (!base.cases.some((b) => b.name === c.name)) cases.push(c);
+  }
+  return { version: base.version, cases };
+}
+
+const rewindEligibilityFixture = loadRewindEligibilityFixture();
 for (const scenario of rewindEligibilityFixture.cases) {
   test(`rewind-edit eligibility fixture ${scenario.name}`, () => {
     const rawSession = scenario.input.session;

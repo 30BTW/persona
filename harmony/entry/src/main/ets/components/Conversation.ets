@@ -399,6 +399,7 @@ export struct Conversation {
   @Param actionsVisible: boolean = false;
   @Param actionsRequest: number = 0;
   @Event onOpenTriage: () => void = () => {};
+  @Event onOpenVoiceSettings: (page: string, row: ResourceRow) => void = (_page: string, _row: ResourceRow): void => {};
   @Event onPlace: (name: string) => void = () => {};
   @Event onOpenComputer: (row: ResourceRow) => void = () => {};
   @Event onShowActions: () => void = () => {};
@@ -6324,7 +6325,8 @@ export struct Conversation {
     if (this.voiceActiveHere()) {
       VoiceBar({
         model: this.model,
-        label: this.voiceBarLabel()
+        label: this.voiceBarLabel(),
+        onOpenSettings: (page: string, row: ResourceRow) => this.onOpenVoiceSettings(page, row)
       }).width('100%')
     } else {
       Stack() { this.composerContent() }.width('100%')
