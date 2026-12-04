@@ -18,6 +18,7 @@ import {
   mapToolName,
   personaModeToAgy,
   stepsToItems,
+  stepsToItemsAsync,
   toAgyId,
   toPersonaId,
   workspacePathOf,
@@ -1006,6 +1007,94 @@ describe('antigravity transcript and tool mapping', () => {
       assert.ok(!hydrated.items[0].text.includes("You can find the full output"))
     } finally {
       rmSync(brainDir, { recursive: true, force: true })
+    }
+  })
+
+  it('targeted turn_duration lookup matches full mapping for media-only, mixed-media, empty, compact, and text USER_INPUT turns', async () => {
+    const at = '2026-12-03T12:00:00Z'
+    const cases = [
+      {
+        name: 'media-only user turn with includeMedia: true',
+        includeMedia: true,
+        userStep: {
+          step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: '',
+          media: [{ mime_type: 'image/png', uri: 'file:///work/a.png' }],
+        },
+        wantSuffix: '#media0',
+      },
+      {
+        name: 'non-image entry before image entry with includeMedia: true',
+        includeMedia: true,
+        userStep: {
+          step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: '',
+          media: [
+            { mime_type: 'application/pdf', uri: 'file:///work/doc.pdf' },
+            { mime_type: 'image/png', uri: 'file:///work/b.png' },
+          ],
+        },
+        wantSuffix: '#media1',
+      },
+      {
+        name: 'media-only user turn with includeMedia: false omits user_item_id',
+        includeMedia: false,
+        userStep: {
+          step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: '',
+          media: [{ mime_type: 'image/png', uri: 'file:///work/a.png' }],
+        },
+        wantSuffix: undefined,
+      },
+      {
+        name: 'empty user turn with includeMedia: true omits user_item_id',
+        includeMedia: true,
+        userStep: { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: '   ' },
+        wantSuffix: undefined,
+      },
+      {
+        name: 'compact command omits user_item_id',
+        includeMedia: true,
+        userStep: { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: '/compact' },
+        wantSuffix: undefined,
+      },
+      {
+        name: 'text + media user turn uses #0',
+        includeMedia: true,
+        userStep: {
+          step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: 'Inspect this image',
+          media: [{ mime_type: 'image/png', uri: 'file:///work/a.png' }],
+        },
+        wantSuffix: '#0',
+      },
+    ]
+
+    for (const tc of cases) {
+      const steps = [
+        tc.userStep,
+        { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'Done.' },
+      ]
+      const full = stepsToItems(steps, { turnEnded: true, includeMedia: tc.includeMedia })
+      const fullTd = full.items.find((it) => it.kind === 'turn_duration')
+      const openingUser = full.items.find((it) => it.role === 'user')
+      assert.ok(fullTd, `${tc.name}: full mapping must emit turn_duration`)
+      assert.equal(fullTd.turn_duration.user_item_id, openingUser?.id, `${tc.name}: full user_item_id matches opening user item`)
+      if (tc.wantSuffix) {
+        assert.ok(fullTd.turn_duration.user_item_id?.endsWith(tc.wantSuffix), `${tc.name}: expected suffix ${tc.wantSuffix}, got ${fullTd.turn_duration.user_item_id}`)
+      } else {
+        assert.equal(fullTd.turn_duration.user_item_id, undefined, `${tc.name}: expected no user_item_id`)
+      }
+
+      // Trailing turn_duration lookup (hit at finish())
+      const targeted = stepsToItems(steps, { turnEnded: true, includeMedia: tc.includeMedia, targetItemId: fullTd.id })
+      assert.deepEqual(targeted.items, [fullTd], `${tc.name}: targeted sync lookup must match full`)
+      const targetedAsync = await stepsToItemsAsync(steps, { turnEnded: true, includeMedia: tc.includeMedia, targetItemId: fullTd.id })
+      assert.deepEqual(targetedAsync.items, [fullTd], `${tc.name}: targeted async lookup must match full`)
+
+      // Mid-transcript turn_duration lookup (hit when next USER_INPUT closes the prior turn)
+      const withTurn2 = [
+        ...steps,
+        { step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: 'Next' },
+      ]
+      const targetedMid = stepsToItems(withTurn2, { turnEnded: false, includeMedia: tc.includeMedia, targetItemId: fullTd.id })
+      assert.deepEqual(targetedMid.items, [fullTd], `${tc.name}: mid-transcript targeted lookup must match full`)
     }
   })
 })
