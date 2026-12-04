@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A chat's Screen button (#22670): the live screen of the computer the conversation runs on, opened in the side panel
 // beside the chat, where that computer shares its screen (lib/screen-offer.ts showsScreen); a Persona chat that switched
-// computers shows the one it runs on now. On a phone the entry is the ⋯'s, in the session section under More.
+// computers shows the one it runs on now. On a phone too it is a header button, a press away, not an entry of the ⋯.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -100,17 +100,19 @@ describe("a chat's Screen button", () => {
     expect(getPanel()).toEqual({ kind: "screen", mid: "mac" });
   });
 
-  it("is the ⋯'s on a phone, in the session section", async () => {
+  it("is a header button on a phone too, a press away, and no entry of the ⋯", async () => {
     media.phone = true;
     Object.assign(getState(), { machines: [sharing] });
     draw(agent);
     await flush();
+    // shown at every width: no class hides it under 640 px
+    expect(screenButton()!.className).not.toMatch(/(^|\s)hidden(\s|$)/);
     act(() => header().querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-chatview.more_actions")}"]`)!.click());
     await flush();
     const more = openAgentMore();
-    const row = [...more.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((r) => r.textContent?.includes(SCREEN()));
-    expect(row).toBeDefined();
-    act(() => row!.click());
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role^="menuitem"]'), ...more.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+    expect(rows.some((r) => r.textContent?.includes(SCREEN()))).toBe(false);
+    act(() => screenButton()!.click());
     expect(getPanel()).toEqual({ kind: "screen", mid: "mac" });
   });
 });
