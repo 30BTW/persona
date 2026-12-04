@@ -2,11 +2,15 @@ package node
 
 import (
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/proto"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -286,6 +290,162 @@ func larkExecutableAssignment(w string, remote bool, extraPATH larkExtraPATH) bo
 		return false
 	}
 	return k != "PATH" || !remote && !trustedPATH(val, extraPATH)
+}
+
+// larkPolicyExecutableAssignment extends larkExecutableAssignment for opt-in script-relaxation
+// checks by also treating any LD_* or DYLD_* dynamic-linker variable as executable-affecting.
+func larkPolicyExecutableAssignment(w string, remote bool, extraPATH larkExtraPATH) bool {
+	if larkExecutableAssignment(w, remote, extraPATH) {
+		return true
+	}
+	k, _, ok := strings.Cut(w, "=")
+	return ok && (strings.HasPrefix(k, "LD_") || strings.HasPrefix(k, "DYLD_"))
+}
+
+// gateMentionedRes caches compiled word-boundary regexps for configured gate command/script names.
+var gateMentionedRes sync.Map // string -> *regexp.Regexp
+
+// gateMentionedLiteral reports whether text mentions any configured gate's command name,
+// script path, or script basename as an isolated token (matching larkCLINamed boundaries).
+func gateMentionedLiteral(gates []proto.CommandGate, text string) bool {
+	if text == "" || len(gates) == 0 {
+		return false
+	}
+	var names []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		names = append(names, regexp.QuoteMeta(s))
+	}
+	for _, g := range gates {
+		add(g.Command)
+		if g.Script != "" {
+			add(g.Script)
+			add(path.Base(g.Script))
+		}
+	}
+	if len(names) == 0 {
+		return false
+	}
+	key := strings.Join(names, "|")
+	var re *regexp.Regexp
+	if cached, ok := gateMentionedRes.Load(key); ok {
+		re = cached.(*regexp.Regexp)
+	} else {
+		re = regexp.MustCompile(`(^|[^A-Za-z0-9_.-])(?:` + key + `)([^A-Za-z0-9_.-]|$)`)
+		gateMentionedRes.Store(key, re)
+	}
+	return re.MatchString(text)
+}
+
+// gateMentionedAnywhere reports whether text mentions any configured command gate
+// (command name, script path, or script basename) literally or as a parsed shell command.
+func gateMentionedAnywhere(gates []proto.CommandGate, text string) bool {
+	if len(gates) == 0 || text == "" {
+		return false
+	}
+	return gateMentionedLiteral(gates, text) || gateNamed(gates, text)
+}
+
+// textMentionsGateOrCLI reports whether text mentions lark-cli or any configured command gate,
+// either literally (with token boundaries) or after shell quote/escape decoding of parsed words.
+func textMentionsGateOrCLI(gates []proto.CommandGate, text string) bool {
+	if text == "" {
+		return false
+	}
+	if larkCLINamed.MatchString(text) || gateMentionedAnywhere(gates, text) {
+		return true
+	}
+	tree, err := syntax.NewParser().Parse(strings.NewReader(text), "")
+	if err != nil {
+		return false
+	}
+	found := false
+	syntax.Walk(tree, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		word, ok := node.(*syntax.Word)
+		if !ok {
+			return true
+		}
+		val, _ := executionWord(word)
+		if val != "" && (larkCLINamed.MatchString(val) || gateMentionedLiteral(gates, val)) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// segmentMentionsGateOrCLI checks a segment's raw text, redirections, and unquoted words
+// for any mention of lark-cli or a configured command gate.
+func segmentMentionsGateOrCLI(gates []proto.CommandGate, rawText, redirect string, words []string) bool {
+	if textMentionsGateOrCLI(gates, rawText) || textMentionsGateOrCLI(gates, redirect) {
+		return true
+	}
+	if gateNamedFields(gates, words) {
+		return true
+	}
+	for _, w := range words {
+		if larkCLINamed.MatchString(w) || gateMentionedLiteral(gates, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// strippedHeredocsMentionGateOrCLI inspects every here-document (and here-string) in rawCommand
+// before normalizeLarkCommandRelaxed can strip it, returning true if any body mentions lark-cli
+// or a configured command gate (or if rawCommand contains a heredoc marker that fails to parse).
+func strippedHeredocsMentionGateOrCLI(rawCommand string, gates []proto.CommandGate) bool {
+	if !strings.Contains(rawCommand, "<<") {
+		return false
+	}
+	tree, err := syntax.NewParser().Parse(strings.NewReader(rawCommand), "")
+	if err != nil {
+		return true // fail closed when heredoc syntax cannot be inspected
+	}
+	mentioned := false
+	syntax.Walk(tree, func(node syntax.Node) bool {
+		if mentioned {
+			return false
+		}
+		r, ok := node.(*syntax.Redirect)
+		if !ok {
+			return true
+		}
+		var doc *syntax.Word
+		if r.Hdoc != nil {
+			doc = r.Hdoc
+		} else if r.Op == syntax.WordHdoc && r.Word != nil {
+			doc = r.Word
+		}
+		if doc == nil {
+			return true
+		}
+		var raw strings.Builder
+		if syntax.NewPrinter().Print(&raw, doc) == nil {
+			if textMentionsGateOrCLI(gates, raw.String()) {
+				mentioned = true
+				return false
+			}
+		} else {
+			mentioned = true // fail closed if heredoc cannot be printed
+			return false
+		}
+		val, _ := executionWord(doc)
+		if val != "" && textMentionsGateOrCLI(gates, val) {
+			mentioned = true
+			return false
+		}
+		return true
+	})
+	return mentioned
 }
 
 // larkSystemPath: where lark-cli and the programs it starts are installed in the usual setups.

@@ -58,6 +58,11 @@ func classifyLarkRelaxedWithPolicy(cmd string, gates []proto.CommandGate, cwd st
 	// earlier command), so its contents are known only for a lone call (larkLoneGateCall, #8404).
 	if slices.ContainsFunc(v.calls, func(c larkCall) bool { return c.relFile }) && !larkLoneGateCall(cmd, gates) {
 		v.other, v.unknown = true, true
+		for i := range v.calls {
+			if v.calls[i].relFile {
+				v.calls[i].unverified = true
+			}
+		}
 	}
 	return v
 }
@@ -202,6 +207,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 	var v larkVerdict
 	if depth > 16 {
 		v.other, v.unparsed, v.unknown = true, true, true
+		v.nonCallMentionsGateOrCLI = true
 		return v
 	}
 	v.unknown = shellCommandUnknown(cmd, false, depth)
@@ -214,6 +220,8 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 		v.dynamic = v.dynamic || child.dynamic
 		v.cliWrite = v.cliWrite || child.cliWrite
 		v.unread = append(v.unread, child.unread...)
+		v.nonCallMentionsGateOrCLI = v.nonCallMentionsGateOrCLI || child.nonCallMentionsGateOrCLI
+		v.executableEnv = v.executableEnv || child.executableEnv
 	}
 	for _, g := range gates {
 		for _, name := range g.Secret {
@@ -325,6 +333,9 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			}
 		}
 		v.other, v.unparsed, v.unknown = true, true, v.unknown || gateNamed(gates, cmd) || larkCLIRe.MatchString(cmd) || shellCommandUnknown(cmd, true, depth)
+		if textMentionsGateOrCLI(gates, cmd) {
+			v.nonCallMentionsGateOrCLI = true
+		}
 		return v
 	}
 	vars := map[string]string{}
@@ -430,6 +441,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 				break
 			}
 			executableEnv = executableEnv || larkExecutableAssignment(w, remote, extraPATH)
+			v.executableEnv = v.executableEnv || larkPolicyExecutableAssignment(w, remote, extraPATH)
 		}
 		var env []string
 		for len(words) > 0 && isAssignment(words[0]) {
@@ -453,6 +465,9 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			}
 		}
 		if len(words) == 0 {
+			if segmentMentionsGateOrCLI(gates, s.Text, s.Redirect, env) {
+				v.nonCallMentionsGateOrCLI = true
+			}
 			for _, a := range env {
 				k, val, _ := strings.Cut(a, "=")
 				setAssignVar(k, val)
@@ -488,6 +503,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 		for _, word := range words {
 			if isAssignment(word) {
 				executableEnv = executableEnv || larkExecutableAssignment(word, remote, extraPATH)
+				v.executableEnv = v.executableEnv || larkPolicyExecutableAssignment(word, remote, extraPATH)
 			}
 		}
 		// zsh's `=cmd` expansion names the command it runs (`=sh` is `sh`, `=env` is `env`, `=ex` is the gate):
@@ -500,6 +516,9 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			cwdChanged = true
 			v.other = true
 			v.unknown = v.unknown || gateNamed(gates, s.Text) || gateNamedFields(gates, words) || larkCLIRe.MatchString(s.Text)
+			if segmentMentionsGateOrCLI(gates, s.Text, s.Redirect, s.Words) {
+				v.nonCallMentionsGateOrCLI = true
+			}
 			for _, word := range words {
 				v.unknown = v.unknown || strings.ContainsAny(word, "$`*?[]{}")
 			}
@@ -521,12 +540,28 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 		if gate < 0 {
 			gate = gateOf(gates, name)
 		}
+		nonCallSegment := true
 		switch {
 		case shellScriptIndex(words) >= 0:
+			nonCallSegment = false
 			v.other = true
-			merge(classifyLarkAt(words[shellScriptIndex(words)], gates, cwd, risk, extraPATH, depth+1, remote, relax, dlOpts))
+			idx := shellScriptIndex(words)
+			prefixLen := len(s.Words) - len(words)
+			if prefixLen > 0 && segmentMentionsGateOrCLI(gates, "", "", s.Words[:prefixLen]) ||
+				textMentionsGateOrCLI(gates, s.Redirect) ||
+				segmentMentionsGateOrCLI(gates, "", "", words[:idx]) ||
+				idx+1 < len(words) && segmentMentionsGateOrCLI(gates, "", "", words[idx+1:]) {
+				v.nonCallMentionsGateOrCLI = true
+			}
+			merge(classifyLarkAt(words[idx], gates, cwd, risk, extraPATH, depth+1, remote, relax, dlOpts))
 		case name == "eval":
+			nonCallSegment = false
 			v.other = true
+			prefixLen := len(s.Words) - len(words)
+			if prefixLen > 0 && segmentMentionsGateOrCLI(gates, "", "", s.Words[:prefixLen]) ||
+				textMentionsGateOrCLI(gates, s.Redirect) {
+				v.nonCallMentionsGateOrCLI = true
+			}
 			merge(classifyLarkAt(strings.Join(words[1:], " "), gates, cwd, risk, extraPATH, depth+1, remote, relax, dlOpts))
 		case codeBuiltinRuns(name, words) && (gateNamed(gates, s.Text) || gateNamedFields(gates, words)):
 			v.other, v.unknown = true, true
@@ -558,12 +593,13 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			}
 			if !ok {
 				v.other, v.cliWrite, v.unknown = true, true, true
+				v.nonCallMentionsGateOrCLI = true
 				continue
 			}
 			// The download exemption depends on the whole flag list. A splitting expansion can change the
 			// output argument or add flags, including when the initial value was statically resolved.
 			if c.downloadLocal && splitGateArguments(s.Text) {
-				c.downloadLocal, c.Risk = false, ""
+				c.downloadLocal, c.Risk, c.unverified = false, "", true
 				v.other, v.unknown = true, true
 			}
 			if !c.cliRead() {
@@ -573,12 +609,22 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			// (a later --dry-run=false sends): a command's own risk and an api method are set by its literal words.
 			flagRead := flagOn(args, "--dry-run") || flagOn(args, "-h", "--help")
 			if dynamic && (!c.cliRead() || strings.Contains(c.Path, "$") || strings.Contains(strings.Join(args, " "), "`") || flagRead && splitGateArguments(s.Text)) {
+				c.unverified = true
 				v.other, v.unknown = true, true
+			}
+			if s.ArgSubst && nestedUnsure && !cliFileRead {
+				c.unverified = true
+			}
+			prefixLen := len(s.Words) - len(words)
+			if prefixLen > 0 && segmentMentionsGateOrCLI(gates, "", "", s.Words[:prefixLen]) ||
+				textMentionsGateOrCLI(gates, s.Redirect) {
+				v.nonCallMentionsGateOrCLI = true
 			}
 			v.calls = append(v.calls, c)
 			seg.call = true // its words go to lark-cli alone, its output is data
 			continue
 		case gate >= 0:
+			nonCallSegment = false
 			g := gates[gate]
 			for _, a := range env {
 				if k, _, _ := strings.Cut(a, "="); !slices.Contains(g.AllowedEnv, k) {
@@ -588,6 +634,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			if s.ArgSubst || splitGateArgumentsForGate(s.Text) {
 				v.other, v.unknown = true, true
 				v.unread = append(v.unread, gate)
+				v.nonCallMentionsGateOrCLI = true
 				continue
 			}
 			c, deny, ok := parseGateCall(g, words[1:], vars, env, cwd)
@@ -598,7 +645,13 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			if !ok {
 				v.other, v.unknown = true, true
 				v.unread = append(v.unread, gate)
+				v.nonCallMentionsGateOrCLI = true
 				continue
+			}
+			prefixLen := len(s.Words) - len(words)
+			if prefixLen > 0 && segmentMentionsGateOrCLI(gates, "", "", s.Words[:prefixLen]) ||
+				textMentionsGateOrCLI(gates, s.Redirect) {
+				v.nonCallMentionsGateOrCLI = true
 			}
 			c.Gate = gate
 			v.calls = append(v.calls, c)
@@ -609,12 +662,21 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			}
 			v.other = true
 		case filepath.Base(name) == "ssh":
+			nonCallSegment = false
 			v.other = true
 			remote, ok := sshRemoteCommand(words[1:])
 			if !ok || remote == "" {
 				seg.opaque = true // a login shell there runs whatever comes in
 				v.unknown = v.unknown || larkCLIRe.MatchString(s.Text)
+				if segmentMentionsGateOrCLI(gates, s.Text, s.Redirect, s.Words) {
+					v.nonCallMentionsGateOrCLI = true
+				}
 				continue
+			}
+			prefixLen := len(s.Words) - len(words)
+			if prefixLen > 0 && segmentMentionsGateOrCLI(gates, "", "", s.Words[:prefixLen]) ||
+				textMentionsGateOrCLI(gates, s.Redirect) {
+				v.nonCallMentionsGateOrCLI = true
 			}
 			// lark-cli there acts as the user too: only what the gate can read as reads stays out of the way.
 			remoteOpts := dlOpts
@@ -622,8 +684,11 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			remoteOpts.relaxedPath = false
 			remoteOpts.cwd = ""
 			child := classifyLarkAt(remote, gates, "", risk, extraPATH, depth+1, true, relax, remoteOpts)
-			for _, c := range child.calls {
-				child.unknown = child.unknown || !c.CLI // a gated command there is not this machine's gate
+			for i := range child.calls {
+				if !child.calls[i].CLI {
+					child.unknown = true // a gated command there is not this machine's gate
+					child.calls[i].unverified = true
+				}
 			}
 			merge(child)
 			v.unsure = v.unsure || child.unsure
@@ -689,6 +754,9 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			// Code the shell fills in at run time ("$CODE", "${CODE}") is not the code inertPythonCode read.
 			seg.inline = inert && !strings.ContainsAny(strings.Join(words[1:], " "), "$`")
 			sequential = sequential && name != "trap" // its code runs later
+		}
+		if nonCallSegment && segmentMentionsGateOrCLI(gates, s.Text, s.Redirect, s.Words) {
+			v.nonCallMentionsGateOrCLI = true
 		}
 	}
 	if larkTextRuns(cmd, flow, sequential) {
