@@ -485,12 +485,13 @@ func (s *Service) startBackendTask(ctx context.Context, t *PlanTask, params map[
 	if err != nil {
 		// A lost reply may hide a committed Node receipt. Reconcile the exact use.
 		if startResultUnknown(err) {
+			dirKey := s.taskDirKey(ctx, t.Machine)
 			recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartListTimeout)
 			defer cancel()
 			view, inspectErr := s.InspectBackendWorkspace(recoverCtx, t.TodoID, req.OperationID)
 			if inspectErr == nil && view.Observation != nil && view.Observation.OperationID == req.OperationID && view.Observation.WorkspaceID == req.WorkspaceID && view.Observation.NodeOperationID == req.OperationID && view.Observation.Launch != nil && view.Observation.Launch.UseID == req.UseID && view.Observation.Launch.SessionID != "" {
 				session, ok := s.adoptStartedSession(recoverCtx, Device{ID: t.Machine}, "", t.Cwd, view.Observation.Launch.SessionID, nil)
-				if ok && session.Cwd == t.Cwd && !session.Archived && !session.Starting && session.StartError == "" && session.Status != proto.StatusOffline && session.Status != proto.StatusInterrupted {
+				if ok && dirKey(session.Cwd) == dirKey(t.Cwd) && !session.Archived && !session.Starting && session.StartError == "" && session.Status != proto.StatusOffline && session.Status != proto.StatusInterrupted {
 					result, _ = json.Marshal(map[string]any{"session": session})
 					return json.Unmarshal(result, out)
 				}
@@ -502,7 +503,7 @@ func (s *Service) startBackendTask(ctx context.Context, t *PlanTask, params map[
 				if !ok {
 					session = proto.Session{SessionID: rsid, MachineID: t.Machine, Cwd: t.Cwd, Status: proto.StatusWorking}
 				}
-				if session.Cwd == t.Cwd && !session.Archived && !session.Starting && session.StartError == "" && session.Status != proto.StatusOffline && session.Status != proto.StatusInterrupted {
+				if dirKey(session.Cwd) == dirKey(t.Cwd) && !session.Archived && !session.Starting && session.StartError == "" && session.Status != proto.StatusOffline && session.Status != proto.StatusInterrupted {
 					result, _ = json.Marshal(map[string]any{"session": session})
 					return json.Unmarshal(result, out)
 				}

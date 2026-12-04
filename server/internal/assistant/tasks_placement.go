@@ -1031,8 +1031,13 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		return "", "", err
 	}
-	if t.usesPreparedWorkspace() && res.Session.Cwd != t.Cwd {
-		return "", "", taskworkspace.Failure("result_mismatch", "start", t.WorkspaceResolved.OperationID, "", t.Cwd)
+	// Hosts may report the prepared directory with different separators, case or
+	// a trailing separator. Use the same node-aware identity as workspace claims.
+	if t.usesPreparedWorkspace() {
+		dirKey := s.taskDirKey(ctx, m.ID)
+		if dirKey(res.Session.Cwd) != dirKey(t.Cwd) {
+			return "", "", taskworkspace.Failure("result_mismatch", "start", t.WorkspaceResolved.OperationID, "", t.Cwd)
+		}
 	}
 	if res.Session.SessionID == "" || res.Session.MachineID != "" && res.Session.MachineID != m.ID {
 		return "", "", &rpc.Error{Code: "identity_conflict", Message: i18n.T(s.lang(ctx), "assistant-tasks.start_identity_conflict")}
