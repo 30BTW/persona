@@ -27,7 +27,7 @@ const (
 	execPoolLedgerKey  = "execution.pools.ledger" // []ledgerExecutionPool
 	maxExecPools       = 64
 	maxPoolPoints      = 10
-	maxPoolCandidates  = 6
+	maxPoolCandidates  = 16
 	maxPoolAliases     = 8
 	maxPoolMachines    = 64
 	maxPoolConcurrency = 1000
@@ -396,6 +396,8 @@ func checkExecutionPool(in proto.ExecutionPoolConfig, existing []storedExecution
 		}
 		if p.Kind == proto.ExecutionPoolNode {
 			// Native local-login channel ("native:<runtime>"): valid even before any computer reports the login online.
+			// Keep Launcher empty when the caller did not pin one so resolution binds to each computer's actual native
+			// launcher alias rather than hardcoding nativeRT.
 			if nativeRT, isNative := proto.NativeChannelRuntime(c.Spec.Channel); isNative {
 				if cands[i].Spec.Runtime == "" {
 					cands[i].Spec.Runtime = nativeRT
@@ -405,20 +407,36 @@ func checkExecutionPool(in proto.ExecutionPoolConfig, existing []storedExecution
 				if !decl.HasRuntime(nativeRT) {
 					return p, i18n.Err("assistant-execution.reason_runtime_unknown", i18n.Args{"runtime": nativeRT})
 				}
-				if cands[i].Launcher == "" {
-					cands[i].Launcher = nativeRT
+				_, reported, defaultOffered := decl.CheckChannelModel(cands[i].Spec.Channel, "default")
+				if cands[i].Spec.Model == "default" && (!reported || !defaultOffered) {
+					cands[i].Spec.Model = ""
+				}
+				if reported {
+					v := decl.Resolve(cands[i].Spec, "")
+					if v.Blocked() {
+						return p, v.Err()
+					}
+					cands[i].Spec.Model = v.Spec().Model
+					cands[i].Spec.Effort = v.Spec().Effort
 				}
 				continue
 			}
 			// Fully specified (runtime, channel) without launcher: validate and project onto a concrete launcher alias.
 			if c.Launcher == "" && c.Spec.Runtime != "" && c.Spec.Channel != "" {
-				v := decl.Resolve(c.Spec, "")
+				if cands[i].Spec.Model == "default" {
+					if _, chKnown, defaultOffered := decl.CheckChannelModel(cands[i].Spec.Channel, "default"); chKnown && !defaultOffered {
+						cands[i].Spec.Model = ""
+					}
+				}
+				v := decl.Resolve(cands[i].Spec, "")
 				if v.Blocked() {
 					return p, v.Err()
 				}
 				cands[i].Launcher = v.Launcher()
 				cands[i].Spec.Runtime = v.Spec().Runtime
 				cands[i].Spec.Channel = v.Spec().Channel
+				cands[i].Spec.Model = v.Spec().Model
+				cands[i].Spec.Effort = v.Spec().Effort
 			} else if c.Launcher == "" && (c.Spec.Runtime != "" || c.Spec.Channel != "" || c.Spec.Model != "") {
 				// Runtime-optional or channel-optional candidate: keep unspecified dimensions empty for late
 				// per-machine resolution, while validating any explicitly declared runtime/channel/model now.
@@ -427,14 +445,19 @@ func checkExecutionPool(in proto.ExecutionPoolConfig, existing []storedExecution
 				}
 				if c.Spec.Channel != "" {
 					if _, isShell := proto.ShellChannelLauncher(c.Spec.Channel); !isShell {
-						displayName, chKnown, modelOK := decl.CheckChannelModel(c.Spec.Channel, c.Spec.Model)
+						if cands[i].Spec.Model == "default" {
+							if _, chKnown, defaultOffered := decl.CheckChannelModel(cands[i].Spec.Channel, "default"); chKnown && !defaultOffered {
+								cands[i].Spec.Model = ""
+							}
+						}
+						displayName, chKnown, modelOK := decl.CheckChannelModel(c.Spec.Channel, cands[i].Spec.Model)
 						if !chKnown {
 							return p, i18n.Err("assistant-execution.reason_channel_unknown", i18n.Args{"channel": c.Spec.Channel})
 						}
-						if c.Spec.Model != "" && !modelOK {
+						if cands[i].Spec.Model != "" && !modelOK {
 							return p, i18n.Err("assistant-execution.reason_model_not_offered", i18n.Args{
 								"channel": cmp.Or(displayName, c.Spec.Channel),
-								"model":   c.Spec.Model,
+								"model":   cands[i].Spec.Model,
 							})
 						}
 					}

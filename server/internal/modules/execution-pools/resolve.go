@@ -321,20 +321,28 @@ func (s *Service) countPoolActiveTasks(ctx context.Context, p proto.ExecutionPoo
 			launchers[c.Launcher] = true
 			continue
 		}
+		if c.Spec.Channel != "" {
+			if decl == nil {
+				decl = s.h.ExecDecl(ctx)
+			}
+			chLaunchers := decl.LaunchersForChannel(c.Spec.Channel)
+			if len(chLaunchers) > 0 {
+				for _, name := range chLaunchers {
+					launchers[name] = true
+				}
+				continue
+			}
+			if nativeRT, isNative := proto.NativeChannelRuntime(c.Spec.Channel); isNative {
+				launchers[nativeRT] = true
+				continue
+			}
+		}
 		if c.Spec.Runtime != "" {
 			runtimes[c.Spec.Runtime] = true
 			continue
 		}
 		if c.Spec.Model != "" {
 			models[c.Spec.Model] = true
-		}
-		if c.Spec.Channel != "" {
-			if decl == nil {
-				decl = s.h.ExecDecl(ctx)
-			}
-			for _, name := range decl.LaunchersForChannel(c.Spec.Channel) {
-				launchers[name] = true
-			}
 		}
 	}
 	var machineIDs []string
@@ -705,5 +713,11 @@ func (s *Service) ResolveTask(ctx context.Context, pool, project, cwd, machine, 
 	if explicit != "" && res.Machine != explicit {
 		return "", "", "", "", "", "", "", fmt.Errorf("pool %q: %s", poolID, i18n.T(i18n.Lang("en"), "assistant-execution.err_pool_no_ready_machine", i18n.Args{"pool": poolID}))
 	}
-	return res.Machine, res.ResolvedCwd, res.Launcher, res.Spec.Model, res.Spec.Effort, res.Speed, res.PermissionMode, nil
+	resolvedModel = cmp.Or(res.Verdict.WireModel, res.Spec.Model)
+	if res.Verdict.WireModel != "" && res.Verdict.WireModel != res.Spec.Model {
+		resolvedEffort = res.Verdict.WireEffort
+	} else {
+		resolvedEffort = cmp.Or(res.Verdict.WireEffort, res.Spec.Effort)
+	}
+	return res.Machine, res.ResolvedCwd, res.Launcher, resolvedModel, resolvedEffort, res.Speed, res.PermissionMode, nil
 }
