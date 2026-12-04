@@ -808,6 +808,17 @@ Switching back: a database the hub and the default manager share (every install 
 
 A build from before timestamped migrations (v0.8.2 and earlier) opens a database a newer build has migrated, of any of the three kinds: its catalog check does not look at the version's type, so it changes nothing in `schema_migrations`; it reads the `bigint` versions into a Go `int`, 64 bits on every platform the hub and the managers are built for; and it leaves the timestamped rows alone, as it always did with numbered rows newer than itself. Its backup reads them the same way. The evidence is v0.8.2 itself, run against databases of each kind that this build had migrated with timestamped files (#10618): it opened each with no error and changed no row, and its backup read the timestamped rows. `TestOlderBuildAfterTimestampedMigrations` only replays the older catalog query and the scan into an `int`; its open runs this build's runner, so it would not notice a change in what the older runner does.
 
+An upgrade from the previous release keeps the user's data: `TestUpgradeFromThePreviousRelease` (`internal/db`, with
+Postgres) builds a database that the release's hub and default manager share, using only the release's migrations,
+and fills it with rows in the release's columns. These rows include paired devices and their credentials, settings,
+to-dos and a plan, a conversation's cards and search index, the knowledge index, the Inbox, and sealed mail and
+connector credentials. Today's hub and manager then check and open the database as at startup, and the test reads
+every row back through today's store. The release's migrations are listed in
+`server/internal/db/testdata/release-<tag>-migrations.txt`. After a release, write its list with
+`git ls-tree --name-only <tag> server/internal/db/migrations/hub/ server/internal/db/migrations/manager/`, then remove
+the previous list. If a migration of that release drops or renames a column that the test's rows fill, update those
+rows to the release's columns.
+
 ### The default manager's own database
 
 The built-in manager (the assistant the hub starts) used to keep its state in the hub's database. Now it has one of its own, and its data moves there once (`internal/assistant/owndb.go`, `internal/db/copy.go`).
