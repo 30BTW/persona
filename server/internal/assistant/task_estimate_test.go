@@ -354,9 +354,9 @@ func TestBriefEstimateHistorySurvivesPostgresReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.Close)
-	s, _, todo, brief := startEstimateTask(t, database, map[string]any{"expect_minutes": nil})
+	s, _, todo, brief := startEstimateTask(t, database, map[string]any{"expect_minutes": 30})
 	ctx := t.Context()
-	g := superviseSignal{Todo: todo.ID, Kind: sigEstimateDue, Key: estimateDueKey(brief), At: brief.EstimateDueAt, Minutes: defaultTaskEstimateMinutes}
+	g := superviseSignal{Todo: todo.ID, Kind: sigEstimateDue, Key: estimateDueKey(brief), At: brief.EstimateDueAt, Minutes: 30}
 	s.briefClock(ctx, todo, brief.EstimateDueAt)
 	if _, ok := s.supervise.pending[todo.ID+"|"+sigEstimateDue]; !ok {
 		t.Fatal("the estimate cue did not enter pending")
@@ -382,7 +382,7 @@ func TestBriefEstimateHistorySurvivesPostgresReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	reloaded, ok := s.briefOfTodo(todo.ID)
-	if !ok || reloaded.EstimateSourceNow != briefEstimateSystemDefault || reloaded.EstimateDueToldAt == nil || reloaded.ActualMinutes != 15 {
+	if !ok || reloaded.EstimateSourceNow != briefEstimateOverride || reloaded.EstimateDueToldAt == nil || reloaded.ActualMinutes != 15 {
 		t.Fatalf("reloaded brief = %+v ok=%v", reloaded, ok)
 	}
 	if got := briefEventsOf(reloaded, briefEventDispatch); len(got) != 1 {

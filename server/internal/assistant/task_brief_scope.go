@@ -29,7 +29,8 @@ import (
 // sigOverdue: the task's brief passed its clock with no end (briefClock).
 const sigOverdue = "overdue"
 
-// sigEstimateDue: an automatic task_plan estimate reached its review point (briefClock).
+// sigEstimateDue: an explicit task_plan/task_scope expect_minutes checkpoint reached its review point (briefClock).
+// Automatic (system_default / learned) estimates remain passive metadata and do not wake supervisors (#21126).
 const sigEstimateDue = "estimate_due"
 
 const (
@@ -619,9 +620,11 @@ func estimateDueKey(brief TaskBrief) string {
 	return brief.ID + "@" + brief.EstimateClockAt.UTC().Format(time.RFC3339Nano)
 }
 
-// estimateDueCurrent says whether key still names an eligible, unanswered review deadline on t.
+// estimateDueCurrent says whether key still names an eligible, unanswered explicit checkpoint deadline on t.
+// Only explicit expect_minutes overrides (from task_plan or task_scope) wake supervisors on estimate_due; automatic
+// (system_default / learned) estimates stay passive metadata for calibration and the fallback overdue clock (#21126).
 func (s *Service) estimateDueCurrent(t Todo, brief TaskBrief, key string) bool {
-	if t.Supervision == nil || t.DoneAt != nil || brief.EstimateSourceNow == "" || brief.EstimateDueAt.IsZero() ||
+	if t.Supervision == nil || t.DoneAt != nil || brief.EstimateSourceNow != briefEstimateOverride || brief.EstimateDueAt.IsZero() ||
 		brief.EstimateDueToldAt != nil || key == "" || key != estimateDueKey(brief) {
 		return false
 	}
@@ -668,7 +671,7 @@ func (s *Service) estimateDueTold(ctx context.Context, list []superviseSignal) {
 			continue
 		}
 		brief, ok := s.briefOfTodo(g.Todo)
-		if !ok || brief.EstimateSourceNow == "" || g.Key != estimateDueKey(brief) {
+		if !ok || brief.EstimateSourceNow != briefEstimateOverride || g.Key != estimateDueKey(brief) {
 			continue
 		}
 		if tip := s.briefTip(brief.ID); tip != "" && tip != g.Todo {
@@ -714,8 +717,9 @@ func (s *Service) clearOverdue(todoID string) {
 	s.clearEstimateDue(todoID)
 }
 
-// briefClock raises estimate_due at the automatic estimate and overdue at the older brief clock. The first is marked
-// only after accepted delivery; the second keeps its existing mark-before-signal behavior. Both run only on the brief tip.
+// briefClock raises estimate_due for explicit expect_minutes checkpoints and overdue at the older brief clock.
+// Automatic (system_default / learned) estimates do not raise estimate_due (#21126). The first is marked only after
+// accepted delivery; the second keeps its existing mark-before-signal behavior. Both run only on the brief tip.
 func (s *Service) briefClock(ctx context.Context, t Todo, now time.Time) {
 	s.estimateDueSignal(ctx, t, now)
 	v := t.Supervision
