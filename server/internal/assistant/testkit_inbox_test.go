@@ -947,7 +947,7 @@ func (h *inboxHub) routes() http.Handler { return h.Service }
 // the JSON object answered.
 func inboxCall(t *testing.T, h http.Handler, method, path, body string, role ...string) (int, map[string]any) {
 	t.Helper()
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req := asApp(httptest.NewRequest(method, path, strings.NewReader(body)))
 	if len(role) > 0 {
 		req.Header.Set(RoleHeader, role[0])
 	}

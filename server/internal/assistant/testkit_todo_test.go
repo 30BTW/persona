@@ -26,6 +26,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
@@ -3160,13 +3161,19 @@ func (e *todoEnv) doAs(role, method, path, body string) *httptest.ResponseRecord
 }
 
 func (e *todoEnv) doAsContext(ctx context.Context, role, method, path, body string) *httptest.ResponseRecorder {
-	r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+	r := asApp(httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body)))
 	if role != "" {
 		r.Header.Set(RoleHeader, role)
 	}
 	w := httptest.NewRecorder()
 	e.s.ServeHTTP(w, r)
 	return w
+}
+
+// asApp is r as the apps send it: they clip the feed themselves, so a read without since is a full one (#23048).
+func asApp(r *http.Request) *http.Request {
+	r.Header.Set(feedwindow.Header, feedwindow.Feature)
+	return r
 }
 
 func (e *todoEnv) do(method, path, body string) *httptest.ResponseRecorder {

@@ -219,7 +219,7 @@ export const CLIENT_VERSION = "1";
  */
 export const CLIENT_PONG_TIMEOUT = 45;
 // Keep the socket replay features at 4–6 so the store can reuse them without repeating their strings.
-export const CLIENT_FEATURES = ["elicitation", "extension_operations", "extension_auth", "managers", "extension_ui_stream_v1", "persona_contracts_v1", "approval_mirrors", "persona_card_ring", "closeout.markdown.v1", "agent_message_hold", "tool_views", "counts_view", "urgent_call_ring"];
+export const CLIENT_FEATURES = ["elicitation", "extension_operations", "extension_auth", "managers", "extension_ui_stream_v1", "persona_contracts_v1", "approval_mirrors", "persona_card_ring", "closeout.markdown.v1", "agent_message_hold", "tool_views", "counts_view", "urgent_call_ring", "feed_full"];
 
 // A read the hub has not answered by then fails instead of loading forever (#4492): a restarting hub, a stuck node or a
 // half-dead network. Longer than the hub's own cut-offs for asking a computer (30–40 s), so when the hub has an error

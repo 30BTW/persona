@@ -557,7 +557,7 @@ const sealedCompaction = "This conversation was compacted natively by <account>:
 
 // extensionDo is a request of an extension's token, the hub naming the extension.
 func extensionDo(e *todoEnv, method, path, body string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r := asApp(httptest.NewRequest(method, path, strings.NewReader(body)))
 	r.Header.Set(RoleHeader, roleExtension)
 	r.Header.Set(ExtensionHeader, "example-mover")
 	w := httptest.NewRecorder()

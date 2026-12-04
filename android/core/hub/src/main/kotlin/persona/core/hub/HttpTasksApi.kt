@@ -68,6 +68,10 @@ private const val TODO_PAGE_LIMIT = 200
 private const val MAX_TODO_PAGES = 256
 private const val MAX_TODO_IMAGE_DOWNLOAD_BYTES = 8L * 1024L * 1024L
 private const val OP_ID_HEADER = "X-Persona-Op-Id"
+
+/** The feature a feed read declares: the app clips the feed itself, so a read without since gets all of it (#23048). */
+internal const val FeedFullFeature = "feed_full"
+
 private val JsonMediaType = "application/json".toMediaType()
 
 internal data class TasksRequestOptions(
@@ -159,11 +163,12 @@ class HttpTasksApi internal constructor(
         path: String,
         deserializer: DeserializationStrategy<T>,
         ifNoneMatch: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
         empty: () -> T,
     ): StreamGetResult<T> = withContext(Dispatchers.IO) {
         HttpInboxAssistantTransport.jsonDecodeGate.withPermit {
             currentCoroutineContext().ensureActive()
-            val headers = if (ifNoneMatch != null) mapOf("If-None-Match" to ifNoneMatch) else emptyMap()
+            val headers = (if (ifNoneMatch != null) mapOf("If-None-Match" to ifNoneMatch) else emptyMap()) + extraHeaders
             val options = TasksRequestOptions(
                 headers = headers,
                 buffered = false,
@@ -184,8 +189,9 @@ class HttpTasksApi internal constructor(
     private suspend fun <T> streamGet(
         path: String,
         deserializer: DeserializationStrategy<T>,
+        extraHeaders: Map<String, String> = emptyMap(),
         empty: () -> T,
-    ): Pair<T, String?> = when (val result = streamGetConditional(path, deserializer, null, empty)) {
+    ): Pair<T, String?> = when (val result = streamGetConditional(path, deserializer, null, extraHeaders, empty)) {
         is StreamGetResult.Ok -> result.value to result.revision
         is StreamGetResult.NotModified -> error("Unexpected 304 without If-None-Match")
     }
@@ -709,9 +715,12 @@ class HttpTasksApi internal constructor(
                 since?.let { put("since", it) }
             }
         }
+        // This app clips the feed to its loaded history itself (AssistantLines.lines, earliest), so a read without since
+        // gets all of it; a client that does not declare it gets the last day plus open cards (#23048).
         val (response, _) = streamGet(
             path("assistant", "conversations", conversation, "feed", query = query),
             FeedResponse.streamingSerializer(),
+            mapOf("X-Persona-Features" to FeedFullFeature),
         ) { FeedResponse() }
         response.items.forEach { feedOwners.putIfAbsent(it.id, owner) }
         conversationOwners.putIfAbsent(conversation, owner)

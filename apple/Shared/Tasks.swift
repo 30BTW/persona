@@ -1486,6 +1486,10 @@ nonisolated extension APIClient {
         return try await post("/api/v1/assistant/feed/\(Self.pathPart(id))/undo-dismiss", body: Body(dismissalID: receipt), as: ItemResponse.self).item
     }
 
+    /// The feature a feed read declares: the app clips the feed to its loaded history itself (ChatLines.mergeFeed), so a
+    /// read without `since` gets all of it; a client that does not declare it gets the last day plus open cards (#23048).
+    static let feedFullFeature = "feed_full"
+
     /// A conversation's feed after `since` (nil: all of it), with the plans its `plan` items name.
     func feed(conversation: String, since: Date? = nil, cursor: String? = nil, beforeClear: Bool = false) async throws -> FeedResponse {
         let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? conversation
@@ -1497,7 +1501,9 @@ nonisolated extension APIClient {
             if let since { query["since"] = Self.feedTime.string(from: since) }
         }
         if beforeClear { query["before_clear"] = "1" }
-        return try await get("/api/v1/assistant/conversations/\(id)/feed", query: query)
+        let data = try await request("GET", "/api/v1/assistant/conversations/\(id)/feed", query: query,
+                                     extraHeaders: ["X-Persona-Features": Self.feedFullFeature])
+        return try JSON.decoder.decode(FeedResponse.self, from: data)
     }
 
     func todos() async throws -> [TodoItem] {

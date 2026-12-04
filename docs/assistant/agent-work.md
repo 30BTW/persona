@@ -764,6 +764,28 @@ Agent progress or a genuinely new source message can produce a new pending card 
 the same Inbox ref. The periodic handling sweep does not itself create draft cards;
 creation remains at `inbox_suggest` / `inbox_draft` submission.
 
+## Feed windows (#23048)
+
+A feed read without `since`, without `cursor` and without `before_clear=1` used to return the conversation's whole
+feed. A client that draws every card it receives, without clipping the feed to the history it has loaded, then stacks
+months of cards above its first page. The manager therefore bounds such a read unless the client declares that it
+clips the feed itself (`server/internal/assistant/feedwindow`):
+
+- A client that clips declares the feature `feed_full` in `X-Persona-Features`, the header every other client
+  capability uses. Its reads keep their meaning: without `since`, the whole feed. The web app (`CLIENT_FEATURES`),
+  the Apple apps (`APIClient.feed`) and the Android app (`HttpTasksApi.readFeed`) declare it.
+- An explicit `since`, a `cursor` or `before_clear=1` is honored as before, with or without the feature.
+- Any other read is bounded: it starts 24 hours before the request (`since` is set to that time, so `paginate=1`
+  pages and its `next_cursor` keep that window), and the first page adds every older card after the clear floor that
+  still asks something of the owner: a plan card whose plan is open (to approve or to start), a `task` or
+  `start_remedy` card whose to-do is not done, and a message card that has not been sent, dismissed or filed
+  (`db.FeedOpen`, `feedwindow.Open`). At most the newest 500 of them are added, in `(at, id)` order with the rest of
+  the page and never twice. `pending_plan_ids` and the views snapshot do not depend on the window, so Needs you keeps
+  every open plan and pending card; `plans` and `task_cards` follow the items returned.
+
+The rule is the same for every caller: there is no exception by client build or user agent. A client that has
+already loaded the whole feed keeps it in memory until the app restarts; the bound applies from its next cold read.
+
 ## Switches (requested 2026-11-05: all off by default)
 
 Triage calls a model after every stopped turn; continuation and wakeups also make the Agent run another turn on its own model. All consume the user's tokens. Therefore **everything defaults to off**,

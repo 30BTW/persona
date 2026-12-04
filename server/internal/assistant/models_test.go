@@ -89,9 +89,7 @@ func modelRequest(s *Service, method, id, body string) *httptest.ResponseRecorde
 }
 
 func request(s *Service, method, path, body string) *httptest.ResponseRecorder {
-	r := httptest.NewRecorder()
-	s.ServeHTTP(r, httptest.NewRequest(method, path, strings.NewReader(body)))
-	return r
+	return serve(s, method, path, body)
 }
 
 func purposeOf(t *testing.T, s *Service, id string) ModelPurpose {

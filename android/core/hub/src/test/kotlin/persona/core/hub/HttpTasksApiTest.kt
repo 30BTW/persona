@@ -341,6 +341,8 @@ class HttpTasksApiTest {
                 assertNull(first.requestUrl?.queryParameter("cursor"))
                 assertNull(first.requestUrl?.queryParameter("snapshot"))
                 assertEquals(persona.core.contracts.pushManager(owner), first.requestUrl?.queryParameter("manager"))
+                // The app clips the feed itself, so it declares it and a cold read stays a full one (#23048).
+                assertEquals(FeedFullFeature, first.getHeader("X-Persona-Features"))
                 choice.choose(null, "third-assistant", "different-default")
                 server.enqueue(MockResponse().setBody("""{"items":[],"next_cursor":""}"""))
                 assertEquals("", reader.read(since, cursor).nextCursor)
@@ -350,6 +352,7 @@ class HttpTasksApiTest {
                 assertNull(next.requestUrl?.queryParameter("since"))
                 assertNull(next.requestUrl?.queryParameter("paginate"))
                 assertEquals(persona.core.contracts.pushManager(owner), next.requestUrl?.queryParameter("manager"))
+                assertEquals(FeedFullFeature, next.getHeader("X-Persona-Features"))
             }
         } finally { choice.reset(); choice.forgetItems() }
     }
