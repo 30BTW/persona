@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -410,8 +411,11 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		defer cancel()
 		// pane: an agent's MCP server has no session id of its own; the node knows the session in its pane
 		// (report_to_supervisor and the todo tools need to know whose call it is: node callerTools).
+		// op_id names this one call: the same on every try while callNode waits out a hub switch, and handed on to
+		// the hub by the node, so the call is one operation wherever it is answered.
 		call := map[string]any{"kind": "mcp.call", "away_ok": true, "name": p.Name, "args": p.Arguments,
-			"session_id": sessionID(), "assistant": isAssistant(), "guest": isGuest(), "pane": nodeclient.HookPane(os.Getenv)}
+			"session_id": sessionID(), "assistant": isAssistant(), "guest": isGuest(), "pane": nodeclient.HookPane(os.Getenv),
+			"op_id": newOpID()}
 		if thread := os.Getenv("CODEX_THREAD_ID"); thread != "" {
 			call["codex_thread_id"] = thread
 		}
@@ -473,8 +477,9 @@ var (
 )
 
 // callNode is dialNode for a tool call, tried again only while no node listens (nothing was sent): a resident node's
-// socket belongs to the Node serving the hub's connection, so it is gone for a moment while a hub restart replaces
-// that connection (docs/operations/hub-restart.md "Chats not interrupted: hosting by the resident node"). A call that reached the node is never sent twice.
+// socket belongs to the Node serving the hub's connection, so it is gone while a hub restart or a slot switch behind
+// the hub edge replaces that connection (docs/operations/hub-restart.md "Chats not interrupted: hosting by the
+// resident node"), and the call waits for it instead of failing. A call that reached the node is never sent twice.
 func callNode(ctx context.Context, req any) ([]byte, error) {
 	deadline := time.Now().Add(callRedialFor)
 	for {
@@ -503,8 +508,18 @@ func callFailure(ctx context.Context, err error) string {
 	return fmt.Sprintf("Lost the connection to the Persona node after sending the call; it may have run, so check its effect before retrying (%v).", err)
 }
 
-// callRedialFor: how long callNode waits for the node's socket to come back.
-var callRedialFor = 15 * time.Second
+// callRedialFor: how long callNode waits for the node's socket to come back: the whole of a hub switch, as the node
+// waits for the hub itself (node/runtimehost_hubwait.go hubSwitchWindow) and the apps do after a restart (30 s).
+var callRedialFor = 30 * time.Second
+
+// newOpID is a random UUID (version 4) naming one tool call.
+func newOpID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
 
 // listTools asks the local node for the tools until ctx ends: the node may still be starting or reconnecting to the hub.
 func listTools(ctx context.Context) (toolSnapshot, error) {

@@ -204,6 +204,19 @@ func retryWait(err error, wait time.Duration) (time.Duration, bool) {
 // come back together.
 type backoff struct{ n int }
 
+// plannedRedialJitter bounds the wait after the hub closed the link with 1001 (it is stopping for a planned restart or
+// a slot switch, hub/restart.go): the link tries again at once, spread over this much so the computers do not all
+// arrive in the same millisecond, and the backoff starts over. The hub edge queues the connection while the next slot
+// activates (docs/operations/hub-restart.md), so an immediate redial is answered as soon as it is up instead of a
+// second or more later. A link that broke any other way keeps the exponential backoff.
+const plannedRedialJitter = 250 * time.Millisecond
+
+// plannedRedial is the wait before redialing a hub that said it is going away: 0 to plannedRedialJitter.
+func plannedRedial() time.Duration { return rand.N(plannedRedialJitter + 1) }
+
+// plannedStop: the link ended because the hub closed it with 1001 (going away), the close it sends on a planned stop.
+func plannedStop(end error) bool { return websocket.CloseStatus(end) == websocket.StatusGoingAway }
+
 func (b *backoff) next() time.Duration {
 	d := min(time.Second<<b.n, time.Minute)
 	if d < time.Minute {
@@ -389,6 +402,10 @@ func runActive(ctx context.Context, o Options, rep *reporter, b backoff) {
 			b, wait = backoff{}, 0
 		case errors.Is(end, errRedial), errors.Is(end, errRepaired):
 			b, wait = backoff{}, 0
+		case plannedStop(end):
+			// A planned restart or slot switch: come back at once (plannedRedialJitter); should the hub not answer yet,
+			// the next failure backs off from the start again.
+			b, wait = backoff{}, plannedRedial()
 		case errors.Is(end, errCredentialRefused):
 			state, wait = "refused", refusedWait
 			end = newTextError("link-errors.credential_refused", nil)

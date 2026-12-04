@@ -62,11 +62,13 @@ type laneWriter struct {
 }
 
 // keptFrame is a data frame kept for a resume, its header and payload. Frames after a gap are kept on: once the other
-// side acknowledges the gap, the connection is resumable again.
+// side acknowledges the gap, the connection is resumable again. start: the frame is its line's first (replay.go
+// puts the lines the other side never read back together from their frames).
 type keptFrame struct {
-	seq uint64
-	b   []byte
-	at  time.Time
+	seq   uint64
+	b     []byte
+	at    time.Time
+	start bool
 }
 
 // A pending bulk frame gets one turn after this many interactive or event frames. Control always goes first.
@@ -341,6 +343,9 @@ func (lw *laneWriter) fillLocked(batch []byte, finished []*outLine, now time.Tim
 		at := len(batch)
 		batch = append(append(batch, h[:]...), l.b[l.off:l.off+n]...)
 		lw.keepLocked(lw.seq, batch[at:], now)
+		if l.off == 0 {
+			lw.keptStartLocked(lw.seq)
+		}
 		l.off += n
 		lw.totals[l.lane].frames++
 		switch {
@@ -574,6 +579,13 @@ func (lw *laneWriter) keepLocked(seq uint64, b []byte, now time.Time) {
 	}
 	lw.kept = append(lw.kept, keptFrame{seq: seq, b: bytes.Clone(b), at: now})
 	lw.keptBytes += len(b)
+}
+
+// keptStartLocked marks frame seq, kept just now, as its line's first.
+func (lw *laneWriter) keptStartLocked(seq uint64) {
+	if n := len(lw.kept); n > 0 && lw.kept[n-1].seq == seq {
+		lw.kept[n-1].start = true
+	}
 }
 
 // dropKeptLocked lets go what the other side read, every frame through seq.

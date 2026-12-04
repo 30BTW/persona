@@ -408,6 +408,9 @@ type Node struct {
 	// manager to take back; onPeer is told the connection's peer once it is made.
 	resumeWindow time.Duration
 	onPeer       func(*rpc.Peer)
+	// unread: what the connection this one replaced wrote that its manager may not have read, for a next manager
+	// that asks for it (unread_carry.go); nil without one.
+	unread *unreadCarry
 	// hookOut sends a resident node's hook events without holding the hooks (hook_outbox.go).
 	hookOut hookOutbox
 	// replayed is closed once what standby took while no manager was connected went to this one (spool_replay.go): new
@@ -1701,6 +1704,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if q.RouteEpochPrefix != "" {
 				n.noteRouteEpochPrefix(q.RouteEpochPrefix)
 			}
+			n.writeUnread(ctx, q.Replay) // before the answer: the last manager's unread events come first
 		}
 		return n.info(ctx), nil
 	case "herdr.server.start": // the "Start" button beside "herdr is not running" (herdrstart.go)

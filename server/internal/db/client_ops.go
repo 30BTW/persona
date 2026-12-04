@@ -19,6 +19,9 @@ type ClientOp struct {
 	Result    json.RawMessage `json:"result"`
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
+	// RecoveredAt: when a hub's start made it unknown (RecoverClientOps) before its executor wrote an outcome, which
+	// that executor may still do (FinishClientOp); nil otherwise. Not part of the receipt the apps read.
+	RecoveredAt *time.Time `json:"-"`
 }
 
 // BeginClientOp atomically claims an ID. Only the successful inserter may execute it.
@@ -34,9 +37,10 @@ func (d *DB) BeginClientOp(ctx context.Context, op ClientOp) (*ClientOp, bool, e
 
 func (d *DB) ClientOp(ctx context.Context, id string) (*ClientOp, error) {
 	var op ClientOp
-	err := d.pool.QueryRow(ctx, `SELECT id::text, device_id, kind, target, digest, state, result, created_at, updated_at
+	err := d.pool.QueryRow(ctx, `SELECT id::text, device_id, kind, target, digest, state, result, created_at, updated_at,
+		CASE WHEN state = 'unknown' AND result IS NULL THEN recovered_at END
 		FROM client_ops WHERE id = $1`, id).Scan(&op.ID, &op.DeviceID, &op.Kind, &op.Target, &op.Digest,
-		&op.State, &op.Result, &op.CreatedAt, &op.UpdatedAt)
+		&op.State, &op.Result, &op.CreatedAt, &op.UpdatedAt, &op.RecoveredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -46,23 +50,33 @@ func (d *DB) ClientOp(ctx context.Context, id string) (*ClientOp, error) {
 	return &op, nil
 }
 
+// unfinishedClientOp is the condition of a receipt its executor may still finish: pending, or made unknown by a
+// hub's start (RecoverClientOps) while the executor ran on in the slot being switched away from, with no result yet.
+const unfinishedClientOp = `(state = 'pending' OR (state = 'unknown' AND recovered_at IS NOT NULL AND result IS NULL))`
+
+// FinishClientOp records the operation's outcome. Its executor writes it once: over a pending receipt, or over one the
+// next hub's start made unknown before the executor got its answer (a slot switch behind the hub edge), so a retry
+// reads the real outcome instead of unknown for good. A receipt finished already is left as it is.
 func (d *DB) FinishClientOp(ctx context.Context, id, state string, result json.RawMessage) error {
-	_, err := d.pool.Exec(ctx, `UPDATE client_ops SET state = $2, result = $3, updated_at = now()
-		WHERE id = $1 AND state = 'pending'`, id, state, result)
+	_, err := d.pool.Exec(ctx, `UPDATE client_ops SET state = $2, result = $3, recovered_at = NULL, updated_at = now()
+		WHERE id = $1 AND `+unfinishedClientOp, id, state, result)
 	return err
 }
 
-// ForgetClientOp drops an operation claimed and not finished, which did nothing: its retry runs it again.
+// ForgetClientOp drops an operation claimed and not finished, which did nothing: its retry runs it again. Like
+// FinishClientOp it also takes one a hub's start made unknown while its executor still ran.
 func (d *DB) ForgetClientOp(ctx context.Context, id string) error {
-	_, err := d.pool.Exec(ctx, `DELETE FROM client_ops WHERE id = $1 AND state = 'pending'`, id)
+	_, err := d.pool.Exec(ctx, `DELETE FROM client_ops WHERE id = $1 AND `+unfinishedClientOp, id)
 	return err
 }
 
 // The startup statement of RecoverClientOps. It must stay answerable from the client_ops_pending partial index
-// (migration 0417); TestPendingClientOpsIndexed checks the plan of this exact constant.
-const recoverClientOpsSQL = `UPDATE client_ops SET state = 'unknown', updated_at = now() WHERE state = 'pending'`
+// (migration 0417); TestPendingClientOpsIndexed checks the plan of this exact constant. recovered_at says the start,
+// not the executor, made it unknown (migration 20261204190822).
+const recoverClientOpsSQL = `UPDATE client_ops SET state = 'unknown', recovered_at = now(), updated_at = now() WHERE state = 'pending'`
 
-// RecoverClientOps never retries operations whose executor disappeared during a restart.
+// RecoverClientOps never retries operations whose executor disappeared during a restart. An executor that did not
+// disappear (the slot switched away from, still finishing a request) may still write the outcome (FinishClientOp).
 func (d *DB) RecoverClientOps(ctx context.Context) error {
 	_, err := d.pool.Exec(ctx, recoverClientOpsSQL)
 	return err

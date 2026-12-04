@@ -89,6 +89,10 @@ type Request struct {
 	// WaitUpdates explicitly opts this MCP call into interim {"wait_kind":...} lines before its final response.
 	// Older clients omit it and keep the single-response protocol.
 	WaitUpdates bool `json:"wait_updates,omitempty"`
+	// OpID names one MCP tool call (mcp.call) wherever it goes: the Persona MCP server makes one per tools/call and
+	// keeps it while it waits out a hub switch (mcpserver callNode), and the node hands it on to the hub. Older
+	// clients omit it; the node then makes one.
+	OpID string `json:"op_id,omitempty"`
 	// Attempt is the hook process's own id, the same on each reconnect; Resume marks those reconnects.
 	Attempt string `json:"attempt,omitempty"`
 	Resume  bool   `json:"resume,omitempty"`

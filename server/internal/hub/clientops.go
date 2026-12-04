@@ -314,6 +314,9 @@ func (h *Hub) waitClientOp(w http.ResponseWriter, r *http.Request, op *db.Client
 			writeClientOpResultForKind(w, op.Kind, result)
 			return
 		case "unknown":
+			if clientOpMayStillFinish(op, time.Now()) {
+				break // the slot switched away from may still write its outcome: wait for it like a pending one
+			}
 			// Start, checkout and reply retries must not repeat side effects or replace a recorded HTTP outcome.
 			// A recovered pending operation has no result and remains explicitly unknown. A meeting's Just me or
 			// follow-up call, and an answer or a message to a to-do, replay what they answered, a definite failure
@@ -346,6 +349,19 @@ func (h *Hub) waitClientOp(w http.ResponseWriter, r *http.Request, op *db.Client
 			op = fresh
 		}
 	}
+}
+
+// clientOpLateFinish is how long after this hub's start made a receipt unknown (db.RecoverClientOps) a retry still
+// waits for the outcome from the hub it took over from: behind the hub edge the slot switched away from finishes the
+// requests it had (hubedge), and writes their outcome over the unknown (db.FinishClientOp). A switch takes under 2 s;
+// past this the executor is taken as gone and the receipt stays unknown, as after any restart.
+const clientOpLateFinish = 30 * time.Second
+
+// clientOpMayStillFinish: the receipt is unknown only because a hub's start recovered it, recently enough for its
+// executor to still write the outcome.
+func clientOpMayStillFinish(receipt *db.ClientOp, now time.Time) bool {
+	return receipt.State == "unknown" && len(receipt.Result) == 0 && receipt.RecoveredAt != nil &&
+		now.Sub(*receipt.RecoveredAt) < clientOpLateFinish
 }
 
 func (h *Hub) getClientOp(w http.ResponseWriter, r *http.Request) {

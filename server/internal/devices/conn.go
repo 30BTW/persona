@@ -362,10 +362,16 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 	// The engine first. An explicit reload refusal or closed handshake is retried; old nodes keep their fallback.
 	err = m.useEngine(ictx, peer)
 	if !handshakeInterrupted(err) {
+		// What the last manager never read of the node's events comes first, before the node's answer (replay.go).
+		replay := m.d.takeReplay(ictx, m.cfg.ID)
 		c.info, err = buswire.Call(ictx, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{
 			ManagerFeatures:  []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch},
 			RouteEpochPrefix: m.d.routeEpochs.prefixID(),
+			Replay:           replay,
 		})
+		if err != nil {
+			m.d.putBackReplay(m.cfg.ID, replay) // the node may never have seen it: the next connection asks again
+		}
 	}
 	if off := m.lanesOff(); err == nil && nodeHas(c.info, nodeproto.NodeLanes) && !off.IsZero() {
 		m.d.logf("[%s] lanes over %s: not asked until %s (frames broke this computer's connections)", m.cfg.ID, via, off.Format(time.TimeOnly))
@@ -896,11 +902,14 @@ func (m *Machine) detach(err error, planned bool) {
 	}
 	if m.d.stopping.Load() {
 		// The manager is stopping for a restart: the next one shows the machine as it was while its node reconnects
-		// (warm.go). Telling the apps it went offline, or ending its questions, would only be noise.
+		// (warm.go). Telling the apps it went offline, or ending its questions, would only be noise. The next one also
+		// asks the node for the events this one never read (replay.go).
 		m.mu.Lock()
+		peer := m.peer
 		m.peer, m.active, m.transport = nil, nil, ""
 		m.forgetNetExposedLocked()
 		m.mu.Unlock()
+		m.d.noteReplay(m.cfg.ID, peer)
 		return
 	}
 	// The hub ends what ran on the connection (terminals, the live text, its questions) when it sees it go.

@@ -238,6 +238,15 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 		servedCame = at
 		a := &attached{conn: c}
 		reader := connReader{Reader: io.MultiReader(bytes.NewReader(first), rest), a: a}
+		// What the previous connection wrote that its manager may not have read, taken before it is let go: a next
+		// manager asks for it in node.info (unread_carry.go).
+		mu.Lock()
+		was := cur
+		mu.Unlock()
+		var unread *unreadCarry
+		if was != nil {
+			unread = was.unreadOf()
+		}
 		if current != nil {
 			current() // the previous connection's node shuts down; its hooks retry on the new one (hooks.go)
 		}
@@ -290,6 +299,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 			// The connection outlives a transport that ends, for the manager to resume (attach_resume.go). It writes on c
 			// until a resume gives its frame writer the new transport (rpc.Peer.AcceptResume).
 			n.resumeWindow, n.onPeer = resumeWindow, a.setPeer
+			n.unread = unread
 			go func() { <-cctx.Done(); a.end(errReplaced) }() // a replaced connection stops at once, a waiting one too
 			if err := n.Serve(cctx, reader, c); err != nil && !errors.Is(err, io.EOF) && cctx.Err() == nil {
 				n.logger.Printf("connection ended: %v", err)

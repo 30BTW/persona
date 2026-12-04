@@ -434,4 +434,15 @@ const ToolVisibility = "tool_visibility"
 type NodeInfoQuery struct {
 	ManagerFeatures  []string `json:"manager_features,omitempty"`
 	RouteEpochPrefix string   `json:"route_epoch_prefix,omitempty"`
+	// Replay: where the last manager's reading of this node's connection stopped, handed over when it stopped
+	// (devices/replay.go). A node that still has that connection writes again, before its answer, the events it wrote
+	// on it after that point (rpc.Unread); an older node ignores it.
+	Replay *ReplayPoint `json:"replay,omitempty"`
+}
+
+// ReplayPoint is a connection's resume token (rpc.Peer.ResumePoint) and the last frame the manager read on it. The
+// token is a credential for that connection: never logged.
+type ReplayPoint struct {
+	Token string `json:"token"`
+	Read  uint64 `json:"read"`
 }
