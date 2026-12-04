@@ -389,7 +389,8 @@ func TestGateLetsThroughWhatThePhoneConfirmed(t *testing.T) {
 // how to send it instead; through a gate that still puts its credentials in the environment it is put to the phone
 // whole, as before.
 func TestGateWriteItCannotFollow(t *testing.T) {
-	n := &Node{dir: t.TempDir(), larkCfgAt: time.Now(), logger: log.New(io.Discard, "", 0),
+	// state: the gate asks whether the conversation is a guest's (larkCheckOutcome), as every node has it.
+	n := &Node{dir: t.TempDir(), state: newState(), larkCfgAt: time.Now(), logger: log.New(io.Discard, "", 0),
 		larkCfg: proto.AssistantLark{Gates: []proto.CommandGate{proxiedGate("http://api.example.test")}}}
 	loop := `for i in 1 2; do ex POST /conversations/F$i/messages '{"text":"hi"}'; done`
 	ix := proto.Interaction{ExpiresAt: time.Now().Add(time.Minute)}
