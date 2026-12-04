@@ -102,5 +102,11 @@
   "todo_add": "追加",
   "todo_add_short": "ToDoに追加",
   "todo_due": "期限",
+  "todo_section_menu": "セクションに追加",
+  "todo_section_default": "デフォルト",
+  "todo_pick_section": "期限とセクションを選ぶ…",
+  "todo_section_label": "セクション",
+  "todo_section_placeholder": "任意：セクション名を入力…",
+  "todo_section_too_long": "セクション名は 64 文字以内で入力してください",
   "empty_noise": "折りたたまれたメッセージはありません"
 }

@@ -5,6 +5,7 @@
 // hand-offs' toasts sit over the pane the page shows (InboxHandOff.tsx).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { TodoDialogHost } from "./InboxTodoDialog";
+import { InboxTaskDialogsHost } from "./InboxTaskDialogsHost";
 import { useInbox, refreshInbox, loadRoutedItem, type InboxItem } from "../../lib/inbox";
 import { useScope } from "../../lib/current-assistant";
 import { ItemManager, otherManager, sameManager } from "../../lib/manager-choice";
@@ -180,6 +181,7 @@ export function Inbox({ id, manager, onToggleSidebar }: { id?: string; manager?:
       <PolicyDialogHost />
       <FolderDialogHost />
       <TodoDialogHost />
+      <InboxTaskDialogsHost />
       <InboxShortcutsHost showTodo={showTodoShortcut} />
       {mailbox && composing && (
         <ItemManager.Provider value={composer}>

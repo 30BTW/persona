@@ -102,5 +102,11 @@
   "todo_add": "添加",
   "todo_add_short": "加入待办",
   "todo_due": "截止",
+  "todo_section_menu": "加入指定分组",
+  "todo_section_default": "默认分组",
+  "todo_pick_section": "选择时间与分组…",
+  "todo_section_label": "分组",
+  "todo_section_placeholder": "可选，输入或新建分组名称…",
+  "todo_section_too_long": "分组名称不能超过 64 个字符",
   "empty_noise": "暂无已折叠的消息"
 }

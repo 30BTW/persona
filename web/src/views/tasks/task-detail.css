@@ -190,6 +190,7 @@
 
 .task-detail-repo-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 10px 8px 34px;
@@ -342,10 +343,20 @@
   color: var(--ink-2);
 }
 
+.task-detail-source-icon[data-source="inbox_item"] {
+  background: var(--orange-tint);
+  color: var(--orange);
+}
+
 .task-detail-source-icon[data-source="lark_doc"],
 .task-detail-source-icon[data-source="lark_chat"] {
   background: var(--accent-tint);
   color: var(--accent-ink);
+}
+
+.task-detail-source-icon[data-source="mail"] {
+  background: var(--green-tint);
+  color: var(--green);
 }
 
 .task-detail-source-icon[data-source="kb_project"] {

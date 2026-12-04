@@ -2,6 +2,7 @@
 // Feishu/docs/web classification, URL quick-paste parsing) and Tier-3 brief goal deduplication
 // (#19908 P4-19c). Zero React or module imports.
 
+import type { ExternalBinding, ExternalRef } from "../../features/external-sources/api";
 import type { TaskLinkRecord, TaskLinkRole } from "../../features/tasks";
 import { safeWebURL } from "../../lib/format";
 import type { TaskDetailBoundRepository } from "./TaskDetailHeaderContext";
@@ -9,7 +10,7 @@ import type { TaskDetailBoundRepository } from "./TaskDetailHeaderContext";
 export type CodeRepoProvider = "github" | "gitlab" | "git" | `ext:${string}` | `node:${string}`;
 export type CodeItemKind = "pr" | "mr" | "issue";
 export type LinkStateTone = "green" | "ai" | "danger" | "muted";
-export type OtherSourceKind = "lark_doc" | "lark_chat" | "kb_project" | "doc" | "web" | "other";
+export type OtherSourceKind = "inbox_item" | "lark_doc" | "lark_chat" | "mail" | "kb_project" | "doc" | "web" | "other";
 
 export interface ParsedExternalUrl {
   kind: string;
@@ -34,6 +35,12 @@ export interface RepoSourceItem {
   stateKey?: "open" | "merged" | "closed" | "draft";
   rawState?: string;
   stateTone: LinkStateTone;
+  /** Non-empty when this link originated from an Inbox item and must be removed via `unlinkInboxItemFromTask`. */
+  inboxItemId?: string;
+  /** Matched external-source binding for continuous follow-up status and pause/resume/unbind controls. */
+  binding?: ExternalBinding;
+  /** True when synthesized exclusively from an ExternalBinding (no separate removable task link). */
+  bindingOnly?: boolean;
 }
 
 export interface RepoSourceGroup {
@@ -54,6 +61,12 @@ export interface OtherExternalSource {
   safeUrl?: string;
   host?: string;
   secondaryRef?: string;
+  /** Non-empty when this link is an Inbox item snapshot that must be unlinked via `unlinkInboxItemFromTask`. */
+  inboxItemId?: string;
+  /** Matched external-source binding for continuous follow-up status and pause/resume/unbind controls. */
+  binding?: ExternalBinding;
+  /** True when synthesized exclusively from an ExternalBinding (no separate removable task link). */
+  bindingOnly?: boolean;
 }
 
 export interface PartitionedExternalSources {
@@ -415,8 +428,149 @@ function inferCodeLinkInfo(lk: TaskLinkRecord): {
   };
 }
 
+/** Extracts the Inbox item ID from a managed Inbox link (`inbox:<id>` or `meta.inbox_item_id`). */
+export function extractInboxItemId(link: Pick<TaskLinkRecord, "external_ref" | "meta">): string | undefined {
+  if (link.external_ref?.startsWith("inbox:")) {
+    const id = link.external_ref.slice("inbox:".length).trim();
+    if (id) return id;
+  }
+  if (link.meta && typeof link.meta === "object" && "inbox_item_id" in link.meta) {
+    const raw = (link.meta as { inbox_item_id?: unknown }).inbox_item_id;
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+  }
+  return undefined;
+}
+
+/** Extracts the external binding ID from a managed binding link (`binding:<id>` or `meta.binding_id`). */
+export function extractExternalBindingId(link: Pick<TaskLinkRecord, "kind" | "external_ref" | "meta">): string | undefined {
+  if (link.external_ref?.startsWith("binding:")) {
+    const id = link.external_ref.slice("binding:".length).trim();
+    if (id) return id;
+  }
+  if (link.kind.trim().toLowerCase() === "external_binding" && link.meta && typeof link.meta === "object" && "binding_id" in link.meta) {
+    const raw = (link.meta as { binding_id?: unknown }).binding_id;
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+  }
+  return undefined;
+}
+
+function extractBindingExternalRef(link: TaskLinkRecord): ExternalRef | undefined {
+  if (!link.meta || typeof link.meta !== "object" || !("external_ref" in link.meta)) return undefined;
+  const raw = (link.meta as { external_ref?: unknown }).external_ref;
+  if (!raw || typeof raw !== "object") return undefined;
+  const candidate = raw as Partial<ExternalRef>;
+  if (typeof candidate.provider !== "string" || !candidate.provider.trim()) return undefined;
+  return candidate as ExternalRef;
+}
+
+function formatBindingLabel(ref: ExternalRef): { title: string; secondaryRef?: string } {
+  const container = ref.container?.id?.trim();
+  const item = ref.item?.id?.trim();
+  if (container && item) {
+    return { title: `${container} · ${item}`, secondaryRef: ref.channel?.trim() || undefined };
+  }
+  if (item) {
+    return { title: item, secondaryRef: ref.channel?.trim() || undefined };
+  }
+  if (container) {
+    return { title: container, secondaryRef: ref.channel?.trim() || undefined };
+  }
+  return { title: ref.channel?.trim() || ref.provider };
+}
+
+function bindingCodeInfo(ref: ExternalRef): {
+  provider: CodeRepoProvider;
+  repoKey: string;
+  repoAddress: string;
+  repoUrl?: string;
+  itemKind: CodeItemKind;
+  numberTag: string;
+  safeUrl?: string;
+} | null {
+  const provider = ref.provider.trim().toLowerCase();
+  if (provider !== "github" && provider !== "gitlab") return null;
+  const repoPath = normalizeRepoPath(ref.container?.id?.trim() ?? "");
+  const itemKindRaw = ref.item?.kind?.trim().toLowerCase() ?? "";
+  const itemId = ref.item?.id?.trim() ?? "";
+  if (!repoPath || !itemId) return null;
+  let itemKind: CodeItemKind | null = null;
+  if (itemKindRaw === "pull_request" || itemKindRaw === "pr") itemKind = "pr";
+  else if (itemKindRaw === "merge_request" || itemKindRaw === "mr") itemKind = "mr";
+  else if (itemKindRaw === "issue") itemKind = "issue";
+  if (!itemKind) return null;
+
+  const host = ref.channel?.trim() || (provider === "github" ? "github.com" : "gitlab.com");
+  const cleanHost = host.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const sep = itemKind === "mr" ? "!" : "#";
+  const repoAddress = `${cleanHost}/${repoPath}`;
+  const repoUrl = safeWebURL(`https://${cleanHost}/${repoPath}`);
+  const itemPath =
+    itemKind === "pr"
+      ? `pull/${itemId}`
+      : itemKind === "mr"
+        ? `-/merge_requests/${itemId}`
+        : provider === "gitlab"
+          ? `-/issues/${itemId}`
+          : `issues/${itemId}`;
+  const safeUrl = safeWebURL(`https://${cleanHost}/${repoPath}/${itemPath}`);
+  return {
+    provider,
+    repoKey: repoAddress.toLowerCase(),
+    repoAddress,
+    repoUrl,
+    itemKind,
+    numberTag: `${sep}${itemId}`,
+    safeUrl,
+  };
+}
+
+function bindingSourceKind(ref: ExternalRef): OtherSourceKind {
+  const provider = ref.provider.trim().toLowerCase();
+  if (provider === "lark" || provider === "feishu") {
+    return ref.container?.kind === "doc" || ref.item?.kind === "doc" ? "lark_doc" : "lark_chat";
+  }
+  if (provider === "mail" || provider === "email") return "mail";
+  return "other";
+}
+
+function repoKeysMatch(a: string, b: string): boolean {
+  const left = a.toLowerCase();
+  const right = b.toLowerCase();
+  return left === right || left.endsWith(`/${right}`) || right.endsWith(`/${left}`);
+}
+
+function matchesOtherSourceBinding(item: OtherExternalSource, binding: ExternalBinding): boolean {
+  // Never merge a continuous entity binding into a static Inbox snapshot card; they have separate lifecycles.
+  if (item.sourceKind === "inbox_item") return false;
+  const ref = binding.external_ref;
+  const provider = ref.provider.trim().toLowerCase();
+  const containerId = ref.container?.id?.trim();
+  const itemId = ref.item?.id?.trim();
+  const haystack = [
+    item.link.external_ref,
+    item.safeUrl,
+    item.secondaryRef,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (itemId && haystack.includes(itemId)) {
+    if (!containerId || haystack.includes(containerId)) return true;
+  }
+  if (!itemId && containerId && haystack.includes(containerId)) {
+    if (provider === "lark" || provider === "feishu") {
+      return item.sourceKind === "lark_chat" || item.sourceKind === "lark_doc";
+    }
+    if (provider === "mail" || provider === "email") {
+      return item.sourceKind === "mail";
+    }
+    return true;
+  }
+  return false;
+}
+
 function classifyOtherSource(lk: TaskLinkRecord): OtherExternalSource {
   const normalizedKind = lk.kind.trim().toLowerCase();
+  const inboxItemId = extractInboxItemId(lk);
   const safeUrl = safeWebURL(lk.url);
   let host: string | undefined;
   if (safeUrl) {
@@ -428,7 +582,9 @@ function classifyOtherSource(lk: TaskLinkRecord): OtherExternalSource {
   }
 
   let sourceKind: OtherSourceKind = "other";
-  if (
+  if (normalizedKind === "inbox_item" || inboxItemId !== undefined) {
+    sourceKind = "inbox_item";
+  } else if (
     normalizedKind === "lark_chat" ||
     normalizedKind === "feishu_chat" ||
     normalizedKind === "lark_thread" ||
@@ -437,6 +593,8 @@ function classifyOtherSource(lk: TaskLinkRecord): OtherExternalSource {
     sourceKind = "lark_chat";
   } else if (normalizedKind.startsWith("lark") || normalizedKind.startsWith("feishu")) {
     sourceKind = "lark_doc";
+  } else if (normalizedKind === "mail" || normalizedKind === "email" || normalizedKind === "mail_thread") {
+    sourceKind = "mail";
   } else if (host && isLarkHost(host)) {
     const parsed = parseExternalSourceUrl(safeUrl!);
     sourceKind = parsed?.sourceCategory === "lark_chat" ? "lark_chat" : "lark_doc";
@@ -450,9 +608,13 @@ function classifyOtherSource(lk: TaskLinkRecord): OtherExternalSource {
 
   const label = lk.label?.trim();
   const ref = lk.external_ref?.trim() ?? "";
-  const title = label || ref || safeUrl || lk.kind;
+  const title = label || (inboxItemId ? inboxItemId : ref) || safeUrl || lk.kind;
   const secondaryRef =
-    label && ref && ref !== label && ref !== host && ref !== safeUrl ? ref : undefined;
+    sourceKind === "inbox_item"
+      ? host || undefined
+      : label && ref && ref !== label && ref !== host && ref !== safeUrl
+        ? ref
+        : undefined;
 
   return {
     link: lk,
@@ -461,17 +623,19 @@ function classifyOtherSource(lk: TaskLinkRecord): OtherExternalSource {
     safeUrl,
     host,
     secondaryRef,
+    ...(inboxItemId ? { inboxItemId } : {}),
   };
 }
 
 /**
- * Partitions TaskDetail links (and optional workspace-bound repositories) into:
+ * Partitions TaskDetail links, optional workspace-bound repositories, and external source bindings into:
  * - A: Code repository groups (GitHub / GitLab PR, MR, Issue)
- * - B: Typed non-code external sources (Feishu docs/chats, KB projects, docs, web URLs, other)
+ * - B: Typed non-code external sources (Inbox items, Feishu docs/chats, Mail, KB projects, docs, web URLs, other)
  */
 export function partitionExternalSources(
   links: readonly TaskLinkRecord[],
   boundRepositories: readonly TaskDetailBoundRepository[] = [],
+  externalBindings: readonly ExternalBinding[] = [],
 ): PartitionedExternalSources {
   const repoGroupMap = new Map<string, RepoSourceGroup>();
   const repoGroups: RepoSourceGroup[] = [];
@@ -527,7 +691,19 @@ export function partitionExternalSources(
     ensureGroup(key, provider, address, parsed?.repoUrl, repo.providerName?.trim() || undefined);
   }
 
+  const bindingsById = new Map<string, ExternalBinding>();
+  for (const binding of externalBindings) {
+    bindingsById.set(binding.id, binding);
+  }
+  const bindingLinks = new Map<string, TaskLinkRecord>();
+
   for (const lk of links) {
+    const bindingId = extractExternalBindingId(lk);
+    if (bindingId) {
+      bindingLinks.set(bindingId, lk);
+      continue;
+    }
+    const inboxItemId = extractInboxItemId(lk);
     const code = inferCodeLinkInfo(lk);
     if (code) {
       const group = ensureGroup(code.repoKey, code.provider, code.repoAddress, code.repoUrl);
@@ -544,12 +720,101 @@ export function partitionExternalSources(
         stateKey: stateInfo.stateKey,
         rawState: stateInfo.rawState,
         stateTone: stateInfo.stateTone,
+        ...(inboxItemId ? { inboxItemId } : {}),
       });
       if (lk.role === "delivery") group.hasDelivery = true;
       else group.hasReference = true;
       continue;
     }
     otherItems.push(classifyOtherSource(lk));
+  }
+
+  // Merge live bindings with any fallback binding links whose live record was not fetched yet.
+  const allBindings: ExternalBinding[] = [...externalBindings];
+  for (const [bindingId, lk] of bindingLinks) {
+    if (bindingsById.has(bindingId)) continue;
+    const ref = extractBindingExternalRef(lk);
+    if (!ref) continue;
+    allBindings.push({
+      id: bindingId,
+      target_kind: "todo",
+      target_id: "",
+      external_ref: ref,
+      policy: { mode: "realtime" },
+    });
+  }
+
+  // Attach each external binding to its matching repo/other item, or synthesize a clean source row.
+  for (const binding of allBindings) {
+    const code = bindingCodeInfo(binding.external_ref);
+    if (code) {
+      let matched = false;
+      for (const group of repoGroups) {
+        if (!repoKeysMatch(group.key, code.repoKey)) continue;
+        const found = group.items.find(
+          (item) => item.itemKind === code.itemKind && item.numberTag === code.numberTag && !item.binding,
+        );
+        if (found) {
+          found.binding = binding;
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        const group = ensureGroup(code.repoKey, code.provider, code.repoAddress, code.repoUrl);
+        const backingLink = bindingLinks.get(binding.id);
+        const syntheticLink: TaskLinkRecord = backingLink ?? {
+          id: `binding:${binding.id}`,
+          kind: code.provider === "gitlab" && code.itemKind === "mr" ? "gitlab_mr" : `${code.provider}_${code.itemKind}`,
+          external_ref: `binding:${binding.id}`,
+          role: "context",
+          url: code.safeUrl,
+          created_at: "",
+          updated_at: "",
+        };
+        const rawLabel = backingLink?.label?.trim();
+        const isGenericProviderLabel = rawLabel && rawLabel.toLowerCase() === binding.external_ref.provider.toLowerCase();
+        group.items.push({
+          link: syntheticLink,
+          itemKind: code.itemKind,
+          numberTag: code.numberTag,
+          title: rawLabel && !isGenericProviderLabel ? rawLabel : `${code.repoAddress} ${code.numberTag}`,
+          safeUrl: code.safeUrl,
+          stateTone: "muted",
+          binding,
+          bindingOnly: true,
+        });
+        group.hasReference = true;
+      }
+      continue;
+    }
+
+    const matchedOther = otherItems.find((item) => !item.binding && matchesOtherSourceBinding(item, binding));
+    if (matchedOther) {
+      matchedOther.binding = binding;
+      continue;
+    }
+
+    const backingLink = bindingLinks.get(binding.id);
+    const formatted = formatBindingLabel(binding.external_ref);
+    const rawLabel = backingLink?.label?.trim();
+    const isGenericProviderLabel = rawLabel && rawLabel.toLowerCase() === binding.external_ref.provider.toLowerCase();
+    const syntheticLink: TaskLinkRecord = backingLink ?? {
+      id: `binding:${binding.id}`,
+      kind: "external_binding",
+      external_ref: `binding:${binding.id}`,
+      role: "context",
+      created_at: "",
+      updated_at: "",
+    };
+    otherItems.push({
+      link: syntheticLink,
+      sourceKind: bindingSourceKind(binding.external_ref),
+      title: rawLabel && !isGenericProviderLabel ? rawLabel : formatted.title,
+      secondaryRef: rawLabel && !isGenericProviderLabel ? formatted.title : formatted.secondaryRef,
+      binding,
+      bindingOnly: true,
+    });
   }
 
   // Sort repo groups so groups with items come before empty bound repos while preserving relative order.

@@ -114,5 +114,11 @@
   "todo_add": "Add",
   "todo_add_short": "Add to to-dos",
   "todo_due": "Due",
+  "todo_section_menu": "Add to section",
+  "todo_section_default": "Default section",
+  "todo_pick_section": "Choose due & section…",
+  "todo_section_label": "Section",
+  "todo_section_placeholder": "Optional section name…",
+  "todo_section_too_long": "Section name must be 64 characters or fewer",
   "empty_noise": "Nothing collapsed"
 }

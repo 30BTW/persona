@@ -15,7 +15,14 @@ import { openFromPage } from "../../lib/handoff";
 import { lazyPage } from "../../lib/lazy-page";
 import { defaultManager } from "../../lib/manager-choice";
 import { multiManager, useRoster } from "../../lib/managers";
-import { navigate } from "../../lib/router";
+import {
+  deleteExternalBinding,
+  listExternalBindings,
+  saveExternalBinding,
+  type ExternalBinding,
+} from "../../features/external-sources/api";
+import { itemRoute } from "../../lib/inbox";
+import { href, navigate, onLinkClick } from "../../lib/router";
 import { composing } from "../../lib/send-history";
 import { todoStageIndex } from "../../lib/todo-stage";
 import { askOptions, askTake, openAsk, type AskResponse, type TodoAgent, type TodoImage } from "../../lib/todos";
@@ -68,6 +75,7 @@ import {
   taskWaitKey,
   unbindTaskAgent,
   undoDismissTaskDecision,
+  unlinkInboxItemFromTask,
   type TaskDetailRow,
   type TaskDetailsResponse,
   type TaskExternalRunStatus,
@@ -214,7 +222,9 @@ function repoItemStateLabel(item: RepoSourceItem): string | undefined {
 }
 
 function otherSourceIcon(sourceKind: OtherSourceKind): IconName {
+  if (sourceKind === "inbox_item") return "inbox";
   if (sourceKind === "lark_chat") return "chat";
+  if (sourceKind === "mail") return "mail";
   if (sourceKind === "lark_doc" || sourceKind === "doc") return "file";
   if (sourceKind === "kb_project") return "book";
   if (sourceKind === "web") return "web";
@@ -222,8 +232,10 @@ function otherSourceIcon(sourceKind: OtherSourceKind): IconName {
 }
 
 function otherSourceBadgeLabel(sourceKind: OtherSourceKind, rawKind: string, host?: string): string {
+  if (sourceKind === "inbox_item") return t("tasks-core.link_kind_inbox_item");
   if (sourceKind === "lark_doc") return t("tasks-core.link_kind_lark_doc");
   if (sourceKind === "lark_chat") return t("tasks-core.link_kind_lark_chat");
+  if (sourceKind === "mail") return t("tasks-core.link_kind_mail");
   if (sourceKind === "kb_project") return t("tasks-core.link_kind_kb_project");
   if (sourceKind === "doc") return t("tasks-core.link_kind_doc");
   if (sourceKind === "web") return host || t("tasks-core.link_kind_web");
@@ -496,6 +508,7 @@ export function TaskDetailView({
   const [reloadTick, setReloadTick] = useState(0);
   const [breadcrumb, setBreadcrumb] = useState<TaskDetailBreadcrumbData | null>(null);
   const [boundRepositories, setBoundRepositories] = useState<readonly TaskDetailBoundRepository[]>([]);
+  const [externalBindings, setExternalBindings] = useState<ExternalBinding[]>([]);
 
   // Reading-first click-to-edit / blur-to-save state (Loop 1)
   const [titleDraft, setTitleDraft] = useState(cached?.detail.task.title ?? "");
@@ -609,6 +622,7 @@ export function TaskDetailView({
     setAskReplyText("");
     setBreadcrumb(null);
     setBoundRepositories([]);
+    setExternalBindings([]);
     setEditingTitle(false);
     setEditingNotes(false);
     setNotesExpanded(false);
@@ -687,6 +701,18 @@ export function TaskDetailView({
           .catch(() => {
             // Keep detail visible even if timeline fails transiently.
           });
+        const bindingManager = fetched.task.manager || requestedManager || effectiveManager;
+        if (bindingManager) {
+          listExternalBindings(bindingManager, { target_kind: "todo", target_id: taskId }, ac.signal)
+            .then((res) => {
+              if (ac.signal.aborted || credentialOwner() !== owner) return;
+              setExternalBindings(Array.isArray(res?.bindings) ? res.bindings : []);
+            })
+            .catch(() => {
+              // Older hubs or managers without external-source-bindings degrade silently.
+              if (!ac.signal.aborted && credentialOwner() === owner) setExternalBindings([]);
+            });
+        }
       } catch (err) {
         if (ac.signal.aborted || credentialOwner() !== owner) return;
         setError(err);
@@ -1318,8 +1344,12 @@ export function TaskDetailView({
   const primaryActiveAgent = activeAgents[0];
 
   const externalSources = useMemo(
-    () => partitionExternalSources(detail?.links ?? [], boundRepositories),
-    [detail?.links, boundRepositories],
+    () => partitionExternalSources(detail?.links ?? [], boundRepositories, externalBindings),
+    [detail?.links, boundRepositories, externalBindings],
+  );
+  const totalExternalSourceCount = useMemo(
+    () => externalSources.repoGroups.reduce((sum, g) => sum + g.items.length, 0) + externalSources.otherItems.length,
+    [externalSources],
   );
 
   const decisionGroups = useMemo(
@@ -1462,7 +1492,7 @@ export function TaskDetailView({
     canWrite &&
     ((decisions.length === 0 && !decisionFormOpen) ||
       (activeGates.length === 0 && !gateFormOpen && !terminal) ||
-      (links.length === 0 && boundRepositories.length === 0 && !linkFormOpen) ||
+      (totalExternalSourceCount === 0 && boundRepositories.length === 0 && !linkFormOpen) ||
       (!task.external_run && !extRunFormOpen));
 
   return (
@@ -2033,8 +2063,8 @@ export function TaskDetailView({
                 <div className="tasks-core-section-heading">
                   <span className="inline-flex items-center gap-1.5">
                     <span>{t("tasks-core.section_sources")}</span>
-                    {links.length > 0 && (
-                      <span className="font-normal text-ink-3 tabular-nums">{links.length}</span>
+                    {totalExternalSourceCount > 0 && (
+                      <span className="font-normal text-ink-3 tabular-nums">{totalExternalSourceCount}</span>
                     )}
                   </span>
                   {canWrite && (
@@ -2157,17 +2187,89 @@ export function TaskDetailView({
                                         {stateLabel}
                                       </span>
                                     )}
-                                    {canWrite && (
+                                    {item.binding && (() => {
+                                      const binding = item.binding;
+                                      const paused = binding.policy?.mode === "off";
+                                      const bindingManager = targetManager ?? effectiveManager;
+                                      return (
+                                        <>
+                                          <span
+                                            className="tasks-core-pill"
+                                            data-tone={paused ? "muted" : "ai"}
+                                            data-testid="task-binding-status"
+                                            data-binding-state={paused ? "paused" : "following"}
+                                          >
+                                            <Icon name={paused ? "pause" : "loop"} size={11} />
+                                            <span>{paused ? t("tasks-core.binding_paused") : t("tasks-core.binding_following")}</span>
+                                          </span>
+                                          {canWrite && bindingManager && (
+                                            <>
+                                              <Button
+                                                tone="quiet"
+                                                size="sm"
+                                                testId="task-binding-toggle"
+                                                busy={busyAction === `btog:${binding.id}`}
+                                                onClick={() =>
+                                                  void runAction(`btog:${binding.id}`, async () => {
+                                                    const nextMode = paused ? "realtime" : "off";
+                                                    const updated = await saveExternalBinding(
+                                                      bindingManager,
+                                                      {
+                                                        target_kind: binding.target_kind,
+                                                        target_id: binding.target_id,
+                                                        external_ref: binding.external_ref,
+                                                        policy: { ...binding.policy, mode: nextMode },
+                                                      },
+                                                      binding.id,
+                                                    );
+                                                    setExternalBindings((prev) =>
+                                                      prev.map((b) => (b.id === binding.id ? updated : b)),
+                                                    );
+                                                    toast(t(paused ? "tasks-core.binding_resumed_toast" : "tasks-core.binding_paused_toast"), "ok");
+                                                    onMutated?.();
+                                                  })
+                                                }
+                                              >
+                                                {paused ? t("tasks-core.binding_resume") : t("tasks-core.binding_pause")}
+                                              </Button>
+                                              <Button
+                                                tone="quiet"
+                                                size="sm"
+                                                testId="task-binding-unbind"
+                                                busy={busyAction === `bdel:${binding.id}`}
+                                                onClick={() =>
+                                                  void runAction(`bdel:${binding.id}`, async () => {
+                                                    await deleteExternalBinding(bindingManager, binding.id);
+                                                    setExternalBindings((prev) => prev.filter((b) => b.id !== binding.id));
+                                                    toast(t("tasks-core.binding_unbound_toast"), "ok");
+                                                    onMutated?.();
+                                                    reload();
+                                                  })
+                                                }
+                                              >
+                                                {t("tasks-core.binding_unbind")}
+                                              </Button>
+                                            </>
+                                          )}
+                                        </>
+                                      );
+                                    })()}
+                                    {canWrite && !item.bindingOnly && (
                                       <IconButton
                                         icon="x"
                                         size={24}
                                         iconSize={12}
-                                        label={t("tasks-core.link_remove")}
+                                        label={item.inboxItemId ? t("tasks-core.link_inbox_unlink") : t("tasks-core.link_remove")}
                                         disabled={busyAction === `rml:${item.link.id}`}
                                         onClick={() =>
                                           void runAction(`rml:${item.link.id}`, async () => {
-                                            await removeTaskLink(task.id, item.link.id, targetManager);
-                                            toast(t("tasks-core.link_removed"), "ok");
+                                            if (item.inboxItemId) {
+                                              await unlinkInboxItemFromTask(task.id, item.inboxItemId, targetManager);
+                                              toast(t("tasks-core.link_inbox_unlinked"), "ok");
+                                            } else {
+                                              await removeTaskLink(task.id, item.link.id, targetManager);
+                                              toast(t("tasks-core.link_removed"), "ok");
+                                            }
                                             onMutated?.();
                                             reload();
                                           })
@@ -2240,6 +2342,13 @@ export function TaskDetailView({
                     <ul className="task-detail-other-list">
                       {externalSources.otherItems.map((item) => {
                         const badgeText = otherSourceBadgeLabel(item.sourceKind, item.link.kind, item.host);
+                        const inboxNavRoute =
+                          !item.safeUrl && item.inboxItemId
+                            ? itemRoute({ id: item.inboxItemId, manager: targetManager })
+                            : undefined;
+                        const binding = item.binding;
+                        const bindingPaused = binding?.policy?.mode === "off";
+                        const bindingManager = targetManager ?? effectiveManager;
                         const rowInner = (
                           <>
                             <span
@@ -2253,9 +2362,22 @@ export function TaskDetailView({
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="task-detail-other-title">{item.title}</span>
                                 <span className="task-detail-link-kind">{badgeText}</span>
-                                <span className="tasks-core-pill" data-tone={linkRoleTone(item.link.role)}>
-                                  {linkRoleLabel(item.link.role)}
-                                </span>
+                                {!binding && (
+                                  <span className="tasks-core-pill" data-tone={linkRoleTone(item.link.role)}>
+                                    {linkRoleLabel(item.link.role)}
+                                  </span>
+                                )}
+                                {binding && (
+                                  <span
+                                    className="tasks-core-pill"
+                                    data-tone={bindingPaused ? "muted" : "ai"}
+                                    data-testid="task-binding-status"
+                                    data-binding-state={bindingPaused ? "paused" : "following"}
+                                  >
+                                    <Icon name={bindingPaused ? "pause" : "loop"} size={11} />
+                                    <span>{bindingPaused ? t("tasks-core.binding_paused") : t("tasks-core.binding_following")}</span>
+                                  </span>
+                                )}
                               </div>
                               {item.secondaryRef && (
                                 <span className="truncate text-submeta text-ink-3">{item.secondaryRef}</span>
@@ -2286,26 +2408,91 @@ export function TaskDetailView({
                               >
                                 {rowInner}
                               </a>
+                            ) : inboxNavRoute ? (
+                              <a
+                                href={href(inboxNavRoute)}
+                                onClick={(e) => onLinkClick(e, inboxNavRoute)}
+                                data-task-inbox-anchor
+                                className="task-detail-other-anchor"
+                              >
+                                {rowInner}
+                              </a>
                             ) : (
                               <div className="task-detail-other-static">{rowInner}</div>
                             )}
-                            {canWrite && (
-                              <IconButton
-                                icon="x"
-                                size={24}
-                                iconSize={12}
-                                label={t("tasks-core.link_remove")}
-                                disabled={busyAction === `rml:${item.link.id}`}
-                                onClick={() =>
-                                  void runAction(`rml:${item.link.id}`, async () => {
-                                    await removeTaskLink(task.id, item.link.id, targetManager);
-                                    toast(t("tasks-core.link_removed"), "ok");
-                                    onMutated?.();
-                                    reload();
-                                  })
-                                }
-                              />
-                            )}
+                            <div className="flex shrink-0 items-center gap-1">
+                              {binding && canWrite && bindingManager && (
+                                <>
+                                  <Button
+                                    tone="quiet"
+                                    size="sm"
+                                    testId="task-binding-toggle"
+                                    busy={busyAction === `btog:${binding.id}`}
+                                    onClick={() =>
+                                      void runAction(`btog:${binding.id}`, async () => {
+                                        const nextMode = bindingPaused ? "realtime" : "off";
+                                        const updated = await saveExternalBinding(
+                                          bindingManager,
+                                          {
+                                            target_kind: binding.target_kind,
+                                            target_id: binding.target_id,
+                                            external_ref: binding.external_ref,
+                                            policy: { ...binding.policy, mode: nextMode },
+                                          },
+                                          binding.id,
+                                        );
+                                        setExternalBindings((prev) =>
+                                          prev.map((b) => (b.id === binding.id ? updated : b)),
+                                        );
+                                        toast(t(bindingPaused ? "tasks-core.binding_resumed_toast" : "tasks-core.binding_paused_toast"), "ok");
+                                        onMutated?.();
+                                      })
+                                    }
+                                  >
+                                    {bindingPaused ? t("tasks-core.binding_resume") : t("tasks-core.binding_pause")}
+                                  </Button>
+                                  <Button
+                                    tone="quiet"
+                                    size="sm"
+                                    testId="task-binding-unbind"
+                                    busy={busyAction === `bdel:${binding.id}`}
+                                    onClick={() =>
+                                      void runAction(`bdel:${binding.id}`, async () => {
+                                        await deleteExternalBinding(bindingManager, binding.id);
+                                        setExternalBindings((prev) => prev.filter((b) => b.id !== binding.id));
+                                        toast(t("tasks-core.binding_unbound_toast"), "ok");
+                                        onMutated?.();
+                                        reload();
+                                      })
+                                    }
+                                  >
+                                    {t("tasks-core.binding_unbind")}
+                                  </Button>
+                                </>
+                              )}
+                              {canWrite && !item.bindingOnly && (
+                                <IconButton
+                                  icon="x"
+                                  size={24}
+                                  iconSize={12}
+                                  label={item.inboxItemId ? t("tasks-core.link_inbox_unlink") : t("tasks-core.link_remove")}
+                                  disabled={busyAction === `rml:${item.link.id}`}
+                                  onClick={() =>
+                                    void runAction(`rml:${item.link.id}`, async () => {
+                                      if (item.inboxItemId) {
+                                        await unlinkInboxItemFromTask(task.id, item.inboxItemId, targetManager);
+                                        toast(t("tasks-core.link_inbox_unlinked"), "ok");
+                                      } else {
+                                        await removeTaskLink(task.id, item.link.id, targetManager);
+                                        toast(t("tasks-core.link_removed"), "ok");
+                                      }
+                                      onMutated?.();
+                                      reload();
+                                    })
+                                  }
+                                />
+                              )}
+                            </div>
                           </li>
                         );
                       })}

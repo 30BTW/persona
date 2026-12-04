@@ -36,6 +36,9 @@ import inboxDetailZh from "./locales/zh-Hans/inbox-inboxdetail.json";
 import inboxLineEn from "./locales/en/inbox-inboxline.json";
 import inboxLineJa from "./locales/ja/inbox-inboxline.json";
 import inboxLineZh from "./locales/zh-Hans/inbox-inboxline.json";
+import inboxTaskLinkEn from "./locales/en/inbox-task-link.json";
+import inboxTaskLinkJa from "./locales/ja/inbox-task-link.json";
+import inboxTaskLinkZh from "./locales/zh-Hans/inbox-task-link.json";
 
 describe("startupMatcher", () => {
   const inStartup = startupMatcher(["common", "settings.avatar", "todos.stage_"]);
@@ -87,6 +90,12 @@ describe("startupMatcher", () => {
     }
     expect(inboxDetailZh.linked_task).toBe("关联任务");
     expect(inboxDetailZh.linked_personal_todo).toBe("已加入待办");
+    for (const key of Object.keys(inboxTaskLinkEn)) {
+      expect(configured(`inbox-task-link.${key}`), key).toBe(false);
+    }
+    for (const key of ["action_short", "menu_link_existing", "menu_create_task", "route_agent_if_live", "route_supervisor_first"] as const) {
+      for (const catalog of [inboxTaskLinkEn, inboxTaskLinkJa, inboxTaskLinkZh]) expect(catalog[key], key).toMatch(/\S/);
+    }
   });
 
   it("loads update pipeline copy with Hub settings", () => {
