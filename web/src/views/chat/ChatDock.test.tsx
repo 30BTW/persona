@@ -455,7 +455,12 @@ describe("tap areas", () => {
     const html = cards({ narrow: false, interactions: [three[1]] });
     expect(hit(html, "交给电脑处理")).toBe(true);
     expect(html).toMatch(/<button[^>]*aria-pressed="false"[^>]*class="touch-hit /);
-    expect(hit(html, "下一题") || hit(html, "发送回答")).toBe(true);
+    // a lone single-choice question answers on a tap: no arrow, its hint in its place (#22683)
+    expect(hit(html, "下一题") || hit(html, "发送回答")).toBe(false);
+    expect(html).toContain("data-single-choice-hint");
+    // a card that keeps its arrow covers it: a lone question with several picks sends with the arrow (no pager to match)
+    const multi = cards({ narrow: false, interactions: [ix("d", "question", { questions: [{ question: "用哪些框架？", multi_select: true, options: [{ label: "A" }, { label: "B" }] }] as Interaction["questions"] })] });
+    expect(hit(multi, "发送回答")).toBe(true);
   });
 
   it("covers an attachment's remove button", () => {

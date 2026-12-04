@@ -164,10 +164,11 @@ describe("the children's requests on the parent's page", () => {
     act(() => root.render(<ChatView mid="m" sid="p" onToggleSidebar={() => {}} />));
     await flush();
     const ids = () => [...host.querySelectorAll("[data-card]")].map((c) => c.getAttribute("data-card"));
-    // the slot shows the first waiting card; its "1 / 3" chip opens the rest (oldest first)
+    // the slot shows the first waiting card; its "待处理 1 / 3" chip (the pending cards' place since #22683) opens the
+    // rest (oldest first)
     expect(ids()).toEqual(["ix_own"]);
     const chip = host.querySelector<HTMLButtonElement>("[data-chat-cards-position]")!;
-    expect(chip.textContent).toBe("1 / 3");
+    expect(chip.textContent).toBe("待处理 1 / 3");
     act(() => chip.click());
     expect(ids()).toEqual(["ix_own", "ix_kid", "ix_kid2"]);
     const from = (id: string) => host.querySelector(`[data-card="${id}"] [data-permission-from]`)?.textContent;
