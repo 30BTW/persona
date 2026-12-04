@@ -392,16 +392,17 @@ export class ChatMessage {
 
 @ObservedV2
 export class Decision {
-  id: string = '';
-  machine: string = '';
-  session: string = '';
+  @Trace id: string = '';
+  @Trace machine: string = '';
+  @Trace session: string = '';
   kind: string = '';
   prompt: string = '';
   options: string[] = [];
   fields: DecisionField[] = [];
   @Trace status: string = 'open';
-  revision: string = '';
-  raw: string = '{}';
+  @Trace revision: string = '';
+  @Trace raw: string = '{}';
+  @Trace resolution: Record<string, Object> | undefined = undefined;
 }
 export class DecisionField {
   key: string = '';

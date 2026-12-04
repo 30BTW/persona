@@ -211,6 +211,7 @@ export interface TranscriptBatch {
   readonly backlog?: boolean;
   readonly hasMore?: boolean | null;
   readonly moreAfter?: boolean;
+  readonly fallback?: boolean;
 }
 
 export type TranscriptAction =
@@ -470,6 +471,15 @@ export class TranscriptReducer {
     this.merge(items);
   }
 
+  /**
+   * Merges degraded (`fallback: true`) or unanchored incremental items for display without
+   * advancing `covered` or `loadedOnce`, and without locking `hasMore` to `false`.
+   */
+  mergeUnanchored(items: readonly TranscriptItem[], hasMore: boolean | null = null): void {
+    if (items.length > 0) this.merge(items, false, null);
+    if (hasMore === true) this._hasMore = true;
+  }
+
   /** Replace one fold with its fetched work, ignoring fold placeholders in range responses. */
   unfold(fold: TranscriptItem, work: readonly TranscriptItem[]): void {
     const retained = this.byId.get(fold.id);
@@ -609,7 +619,8 @@ export class TranscriptSync {
     this.finishFill();
   }
 
-  reconnect(): readonly TranscriptAction[] {
+  reconnect(anchored: boolean = true): readonly TranscriptAction[] {
+    if (!anchored) return [{ kind: "subscribe", foldWork: true }];
     const covered = this.reducer.covered;
     return covered > 0
       ? [{ kind: "subscribe", sinceSeq: covered, foldWork: true }]

@@ -610,6 +610,7 @@ export struct Conversation {
   private anchor: ReadingAnchor = { id: '', offset: 0, atEnd: true };
   private showWelcome(): boolean {
     return this.model.selected.kind === 'conversation' && this.active && this.model.connected && this.model.transcriptHistoryReady &&
+      this.model.itemsAnchored && !this.model.itemsPageError &&
       !this.viewingHistory && this.tailDisclosure === null &&
       !this.model.hasMoreMessages && !this.lines.length && !this.model.error && !this.feed.error;
   }
@@ -3109,6 +3110,7 @@ export struct Conversation {
     this.retirePhoto();
     this.retireAnnotation();
     this.onPrimaryStop(false); this.readingKey = ''; this.readingEpoch++;
+    this.model.pauseTranscriptAutoRetry();
     if (this.feedTimer !== -1) clearTimeout(this.feedTimer); this.feedTimer = -1; this.feed.close(); this.feedKey = '';
     this.attachmentKey = ''; this.attachments.close(); this.invalidateRevisionMenuContext(); this.revisionContextKey = '';
     this.revisions.hide(); this.revisionKey = '';
@@ -4031,7 +4033,7 @@ export struct Conversation {
   @Builder transcriptList() {
         List({ scroller: this.scroller }) {
           if (this.model.selected.kind === 'session' && this.model.chatHistoryLoading && !this.model.transcriptHistoryReady &&
-            !this.lines.length && !this.model.error) ListItem() {
+            !this.lines.length && !this.model.error && !this.model.itemsPageError) ListItem() {
             Text(tr('loading')).fontSize(Tokens.meta).minFontScale(Tokens.typeMinScaleFor(Tokens.meta)).maxFontScale(Tokens.interfaceScaleFor(Tokens.meta)).fontColor(Colors.secondary).padding(Tokens.page).id('chat.history.loading')
           }
           ListItem() {
@@ -5204,6 +5206,73 @@ export struct Conversation {
     return tr('phone_chat_archived') + ' · ' + detail;
   }
 
+  @Builder itemsLoadErrorBanner() {
+    Column() {
+      Row({ space: Tokens.spaceS }) {
+        Column({ space: Tokens.spaceXxs }) {
+          Text(tr(this.model.itemsPageError))
+            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Colors.danger)
+            .width('100%')
+            .id('chat.items.error.headline')
+          if (this.model.itemsPageErrorDetail) {
+            Text(this.model.itemsPageErrorDetail)
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.secondary)
+              .width('100%')
+              .id('chat.items.error.detail')
+          }
+          if (this.model.itemsAutoRetryPending && !this.model.itemsRetrying) {
+            Text(tr('items_auto_retrying'))
+              .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.secondary)
+              .width('100%')
+              .id('chat.items.error.auto_retrying')
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Button(tr(this.model.itemsRetrying ? 'items_retrying' : 'retry'), { type: ButtonType.Capsule })
+          .fontSize(Tokens.typeSize('buttonSecondary', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+          .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+          .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Colors.danger)
+          .backgroundColor(Colors.surface)
+          .constraintSize({ minHeight: Tokens.controlBar })
+          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+          .enabled(!this.model.itemsRetrying && this.model.connected)
+          .onClick(() => {
+            Haptics.tap();
+            void this.model.retryTranscriptLoad();
+          })
+          .id('chat.items.error.retry')
+      }
+      .width('100%')
+      .padding(Tokens.inset)
+      .backgroundColor(Colors.dangerWash)
+      .borderRadius(Tokens.radiusCard)
+      .border({
+        width: PhoneStyle.surfaceEdgeWidth(0.5),
+        color: Colors.hairlineGlass,
+        radius: Tokens.radiusCard
+      })
+      .alignItems(VerticalAlign.Center)
+      .id('chat.items.error.banner')
+    }
+    .width('100%')
+    .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+  }
+
   @Builder readingContent() {
     Column() {
       this.branchHistoryBanner()
@@ -5308,7 +5377,10 @@ export struct Conversation {
         .minFontScale(Tokens.typeMinScale('secondary'))
         .maxFontScale(Tokens.typeMaxScale('secondary'))
         .fontColor($r('app.color.persona_danger')).padding(Tokens.inset).width('100%')
-      if (this.model.error) {
+      if (this.model.itemsPageError) {
+        this.itemsLoadErrorBanner()
+      }
+      if (this.model.error && this.model.error !== this.model.itemsPageError) {
         Row() {
           Text(tr(this.model.error))
             .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))

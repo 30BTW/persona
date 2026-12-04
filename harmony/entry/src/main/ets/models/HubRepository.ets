@@ -1,4 +1,6 @@
 import {
+  interactionHasEditableText,
+  interactionHasSenderOptions,
   interactionRawData,
   interactionResolution,
   SECRET_HANDOFF_REFUSED_CODE,
@@ -52,6 +54,12 @@ export class HubRepository {
     if (method === 'GET' || !this.mutations) {
       if (admit && !admit()) throw new HttpFailure(0, 'request_updated', false);
       const result = Wire.parse(await this.transport.request(path, method, payload, op, messageRequestBytes, timeout, extraHeaders));
+      if (method !== 'GET') {
+        const state = Wire.text(result, 'state');
+        if (state === 'pending' || state === 'unknown' || Wire.text(result, 'delivered') === 'unknown') {
+          throw new HttpFailure(202, 'result_unknown', true, state === 'pending', '', '', '', '', '', JSON.stringify(result));
+        }
+      }
       if (acknowledged && !acknowledged(result)) throw new HttpFailure(0, 'result_unknown', true);
       return result;
     }
@@ -62,7 +70,8 @@ export class HubRepository {
       const result = Wire.parse(await this.transport.request(path, method, payload, record.id, messageRequestBytes, timeout, extraHeaders));
       const state = Wire.text(result, 'state');
       if (state === 'pending' || state === 'unknown' || Wire.text(result, 'delivered') === 'unknown') {
-        pendingReceipt = state === 'pending'; await this.mutations.finish(record, pendingReceipt ? 'pending' : 'unknown'); throw new HttpFailure(202, 'result_unknown', true, pendingReceipt);
+        pendingReceipt = state === 'pending'; await this.mutations.finish(record, pendingReceipt ? 'pending' : 'unknown');
+        throw new HttpFailure(202, 'result_unknown', true, pendingReceipt, '', '', '', '', '', JSON.stringify(result));
       }
       if (acknowledged && !acknowledged(result)) throw new HttpFailure(0, 'result_unknown', true);
       await this.mutations.finish(record, 'done'); return result;
@@ -291,6 +300,9 @@ export class HubRepository {
     }
     if (allow && !fromCard && tool === SECRET_RUN_TOOL) {
       throw new HttpFailure(403, Wire.text(toolInput, 'delivery') === 'env' ? SECRET_RUN_ENV_REFUSED_CODE : 'secret_run_card_only');
+    }
+    if (allow && !fromCard && request.kind === 'permission' && (interactionHasSenderOptions(request) || interactionHasEditableText(request))) {
+      throw new HttpFailure(403, 'outbound_card_only');
     }
     const feature = secretResolveFeaturesHeader(request.kind, tool, toolInput, allow, fromCard);
     let extraHeaders: Record<string, string> | undefined = undefined;

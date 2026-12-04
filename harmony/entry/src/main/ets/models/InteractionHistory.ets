@@ -36,6 +36,10 @@ function redactedWireResolution(request: Decision, source: Record<string, Object
     if (Wire.text(outcome, 'feedback')) safe['feedback'] = Wire.text(outcome, 'feedback');
   } else if (request.kind === 'permission') {
     if (typeof outcome['allow'] === 'boolean') safe['allow'] = outcome['allow'];
+    if (outcome['always'] === true) safe['always'] = true;
+    if (Wire.text(outcome, 'selected_sender')) safe['selected_sender'] = Wire.text(outcome, 'selected_sender');
+    if (Wire.text(outcome, 'edited_text')) safe['edited_text'] = Wire.text(outcome, 'edited_text');
+    if (Wire.text(outcome, 'message')) safe['message'] = Wire.text(outcome, 'message');
   } else if (request.kind === 'screen') {
     const option = Wire.text(raw, 'option');
     if (Wire.text(outcome, 'option_label') && interactionScreenOptions(request).some((choice: InteractionChoice) => choice.key === option)) safe['option'] = option;

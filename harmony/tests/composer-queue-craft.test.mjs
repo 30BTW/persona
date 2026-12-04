@@ -41,6 +41,9 @@ registerHooks({
     if (specifier === './ClientModel' && context.parentURL?.endsWith('/TodoWorkspace.ets')) {
       return { url: 'craft-stub:client', shortCircuit: true };
     }
+    if (context.parentURL?.endsWith('.ets') && specifier === '../core/OutboundSenders') {
+      return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+    }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
       return { url: new URL(specifier.endsWith('.ets') ? specifier : specifier + '.ets', context.parentURL).href, shortCircuit: true };
     }

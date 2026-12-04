@@ -94,11 +94,13 @@ export function parseAgentCardPayload(params?: Record<string, Object>): AgentCar
   const variant = normalizeVariant(readStr(map, 'cardType') || readStr(map, 'variant'));
   const decisionKind = clip(readStr(map, 'decisionKind'), 32);
   const canApproveFlag = readBool(map, 'canApproveInline');
+  const requiresReview = readBool(map, 'hasSenderOptions') || readBool(map, 'hasEditableText') || readBool(map, 'requiresCardInput');
   const decisionId = clip(readStr(map, 'decisionId'), 128);
-  // Only permission and non-bypass plan decisions with an explicit ID may offer inline confirmation.
+  // Only permission and non-bypass plan decisions with an explicit ID and no interactive sender/edit review may offer inline confirmation.
   const canApproveInline = variant === 'approval' &&
     !!decisionId &&
     canApproveFlag &&
+    !requiresReview &&
     (decisionKind === 'permission' || decisionKind === 'plan');
 
   const deepLinkUri = safeDeepLink(readStr(map, 'deepLinkUri'), variant);

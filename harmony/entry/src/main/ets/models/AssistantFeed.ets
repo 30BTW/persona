@@ -4,6 +4,30 @@ import { receiptWireState } from './AssistantReceipt';
 import { Wire, ResourceRow } from './Wire';
 import type { ClientModel } from './ClientModel';
 import type { HubRepository } from './HubRepository';
+import type {
+  OutboundMention,
+  OutboundSendersSnapshot,
+  OutboundSenderState,
+  RawMentionInput
+} from '../core/OutboundSenders';
+import {
+  buildInboxSendersPath,
+  EMPTY_SENDERS_SNAPSHOT,
+  extractDeliveredState,
+  isDeliveredUnknown,
+  isEligibleSenderSource,
+  outboundSenderErrorKey,
+  OutboundSendersCache,
+  parseOutboundMentions,
+  pickAvailableSenderKey,
+  resolveOutboundSenderState,
+  sanitizeOutboundMentions,
+  shouldInvalidateInboxSenders
+} from '../core/OutboundSenders';
+
+function makeMessageClientId(counter: number): string {
+  return 'msg-' + Date.now().toString(36) + '-' + String(counter) + '-' + Math.random().toString(36).slice(2, 10);
+}
 
 export interface FeedAcceptVerificationItem {
   readonly todo_id: string;
@@ -137,7 +161,20 @@ export class AssistantFeedModel {
   @Trace acceptAllError: string = '';
   @Trace pendingMessageIds: string[] = [];
   @Trace messageDrafts: Record<string, Object> = {};
+  @Trace messageSenders: Record<string, Object> = {};
+  @Trace messageSendersLoading: string[] = [];
+  @Trace messageSendersFailed: string[] = [];
+  @Trace messageSendersRevision: number = 0;
+  @Trace messageSenderChoices: Record<string, Object> = {};
+  @Trace messageMentionsMap: Record<string, Object> = {};
   private generation: number = 0;
+  private sendersCache: OutboundSendersCache;
+  private uncertainMessageClientIds: Map<string, string> = new Map();
+  private messageClientIdSeq: number = 0;
+
+  constructor(now: () => number = (): number => Date.now()) {
+    this.sendersCache = new OutboundSendersCache(now);
+  }
   private machineId: string = '';
   private mainPendingIds: string[] | undefined;
   private pageRead: number = 0;
@@ -186,6 +223,9 @@ export class AssistantFeedModel {
     this.views = {}; this.viewActions = {}; this.viewBlocks = []; this.nextCursor = ''; this.hasLoaded = false; this.feedUnavailable = false;
     this.editing = false; this.editingPlanId = ''; this.editingPlanVersion = ''; this.editTasks = []; this.rememberPlans = [];
     this.busyKeys = []; this.uncertainKeys = []; this.pendingMessageIds = []; this.messageDrafts = {};
+    this.messageSenders = {}; this.messageSendersLoading = []; this.messageSendersFailed = []; this.messageSendersRevision = 0;
+    this.messageSenderChoices = {}; this.messageMentionsMap = {};
+    this.sendersCache.clear(); this.uncertainMessageClientIds.clear();
     this.acceptingVerifications = false; this.acceptAllError = '';
   }
 
@@ -572,6 +612,7 @@ export class AssistantFeedModel {
       const body = Wire.object(item || {}, 'body');
       return !(Wire.text(body, 'sent_at') || Wire.text(body, 'filed_at') || Wire.text(body, 'dismissed_at'));
     });
+    this.refreshExpiredMessageSenders();
   }
 
   private async readPage(run: number, cursor: string = '', since: string = ''): Promise<Record<string, Object> | undefined> {
@@ -745,7 +786,12 @@ export class AssistantFeedModel {
   private errorKey(error: Error): string {
     const data = error as Object as Record<string, Object>;
     if (data['resultUnknown'] === true) return 'result_unknown';
+    const rawBody = typeof data['rawBody'] === 'string' ? data['rawBody'] as string : '';
+    if (isDeliveredUnknown(rawBody, false)) return 'result_unknown';
     const status = typeof data['status'] === 'number' ? data['status'] as number : 0;
+    const code = typeof data['code'] === 'string' ? data['code'] as string : '';
+    const senderKey = outboundSenderErrorKey(status, code, rawBody, error.message);
+    if (senderKey) return senderKey;
     if (status === 401 || status === 403) return 'permission_denied';
     if (status === 404) return 'unsupported';
     if (status === 409 || status === 410) return 'request_updated';
@@ -1264,6 +1310,153 @@ export class AssistantFeedModel {
     const custom = this.messageDrafts[id];
     return typeof custom === 'string' ? custom as string : Wire.text(Wire.object(item, 'body'), 'draft');
   }
+  setMessageMentions(id: string, mentions: readonly RawMentionInput[]): void {
+    const next: Record<string, Object> = {};
+    Object.keys(this.messageMentionsMap).forEach((key: string) => next[key] = this.messageMentionsMap[key]);
+    next[id] = sanitizeOutboundMentions(mentions);
+    this.messageMentionsMap = next;
+  }
+  messageMentions(item: Record<string, Object>): OutboundMention[] {
+    const id = Wire.text(item, 'id');
+    if (Wire.has(this.messageMentionsMap, id) && Array.isArray(this.messageMentionsMap[id])) {
+      return this.messageMentionsMap[id] as OutboundMention[];
+    }
+    return parseOutboundMentions(Wire.object(item, 'body')['mentions']);
+  }
+  private messageSenderEligible(item: Record<string, Object>): boolean {
+    if (Wire.text(item, 'kind') !== 'message') return false;
+    if (!Wire.text(item, 'ref') || this.messageState(item) !== 'open') return false;
+    return isEligibleSenderSource(Wire.text(Wire.object(item, 'body'), 'source'));
+  }
+  private messageSenderCacheKey(item: Record<string, Object>): string {
+    return OutboundSendersCache.inboxKey(this.scopeKey, this.owner, Wire.text(item, 'ref'));
+  }
+  private refreshExpiredMessageSenders(): void {
+    for (const item of this.items) {
+      if (!this.messageSenderEligible(item)) continue;
+      const key = this.messageSenderCacheKey(item);
+      if (this.sendersCache.peek(key) === null) {
+        void this.loadMessageSenders(item, false);
+      }
+    }
+  }
+  messageSenderState(item: Record<string, Object>): OutboundSenderState {
+    if (!this.messageSenderEligible(item)) return resolveOutboundSenderState([], '', '', false, '', false);
+    const _rev = this.messageSendersRevision;
+    void _rev;
+    const key = this.messageSenderCacheKey(item);
+    const id = Wire.text(item, 'id');
+    const rawChoice = this.messageSenderChoices[id];
+    const explicit = typeof rawChoice === 'string' ? rawChoice as string : '';
+    const loading = hasId(this.messageSendersLoading, key);
+    const cached = this.sendersCache.peek(key);
+    if (cached !== null) {
+      return resolveOutboundSenderState(cached.options, cached.defaultSender, explicit, loading, key, false);
+    }
+    // Preserve the last resolved display snapshot (200 with options, 200 empty, or 404/405 fail-open)
+    // so editing a draft past the 30s cache TTL never deadlocks the card in an unrequested loading state.
+    if (Wire.has(this.messageSenders, key)) {
+      const snap = this.messageSenders[key] as OutboundSendersSnapshot;
+      return resolveOutboundSenderState(snap.options, snap.defaultSender, explicit, loading, key, false);
+    }
+    if (hasId(this.messageSendersFailed, key) && !loading) {
+      return resolveOutboundSenderState([], '', '', false, key, true);
+    }
+    // Never-loaded eligible card: treat as loading on frame 1 so blind send is impossible.
+    return resolveOutboundSenderState([], '', '', true, key, false);
+  }
+  selectMessageSender(id: string, senderKey: string): void {
+    const item = this.items.find((value: Record<string, Object>) => Wire.text(value, 'id') === id);
+    if (!item) return;
+    const state = this.messageSenderState(item);
+    const picked = pickAvailableSenderKey(state.options, senderKey);
+    if (!picked) return;
+    const next: Record<string, Object> = {};
+    Object.keys(this.messageSenderChoices).forEach((k: string) => next[k] = this.messageSenderChoices[k]);
+    next[id] = picked;
+    this.messageSenderChoices = next;
+  }
+  private setDisplayMessageSenderSnapshot(key: string, snapshot: OutboundSendersSnapshot | undefined): void {
+    const next: Record<string, Object> = {};
+    Object.keys(this.messageSenders).forEach((k: string) => {
+      if (k !== key) next[k] = this.messageSenders[k];
+    });
+    if (snapshot !== undefined) next[key] = snapshot;
+    this.messageSenders = next;
+  }
+  private clearDisplayMessageSendersByPrefix(prefix: string): void {
+    const next: Record<string, Object> = {};
+    let changed = false;
+    Object.keys(this.messageSenders).forEach((k: string) => {
+      if (k.startsWith(prefix)) changed = true;
+      else next[k] = this.messageSenders[k];
+    });
+    if (changed) {
+      this.messageSenders = next;
+      this.messageSendersRevision++;
+    }
+  }
+  async loadMessageSenders(item: Record<string, Object>, force: boolean = false): Promise<OutboundSenderState> {
+    if (!this.messageSenderEligible(item)) return resolveOutboundSenderState([], '', '', false, '', false);
+    const run = this.generation;
+    const repository = this.repository;
+    if (!repository || !this.current(run)) return this.messageSenderState(item);
+    const ref = Wire.text(item, 'ref');
+    const key = this.messageSenderCacheKey(item);
+    if (!force) {
+      const hit = this.sendersCache.peek(key);
+      if (hit !== null) {
+        this.setDisplayMessageSenderSnapshot(key, hit);
+        this.messageSendersFailed = updated(this.messageSendersFailed, key, false);
+        this.messageSendersRevision++;
+        return this.messageSenderState(item);
+      }
+    }
+    const path = buildInboxSendersPath(ref, this.owner);
+    this.messageSendersLoading = updated(this.messageSendersLoading, key, true);
+    this.messageSendersFailed = updated(this.messageSendersFailed, key, false);
+    const isUnsupported = (error: Object): boolean => {
+      const rec = error as Record<string, Object>;
+      const status = typeof rec['status'] === 'number' ? rec['status'] as number : 0;
+      return status === 404 || status === 405;
+    };
+    try {
+      const loaded = await this.sendersCache.load(
+        key,
+        (): Promise<Record<string, Object>> => repository.call(path),
+        isUnsupported,
+        force
+      );
+      if (!this.current(run)) return this.messageSenderState(item);
+      const snapshot = loaded === null ? EMPTY_SENDERS_SNAPSHOT : loaded;
+      this.setDisplayMessageSenderSnapshot(key, snapshot);
+      this.messageSendersFailed = updated(this.messageSendersFailed, key, false);
+      const id = Wire.text(item, 'id');
+      const existingChoice = typeof this.messageSenderChoices[id] === 'string' ? this.messageSenderChoices[id] as string : '';
+      if (existingChoice && !pickAvailableSenderKey(snapshot.options, existingChoice)) {
+        const nextChoices: Record<string, Object> = {};
+        Object.keys(this.messageSenderChoices).filter((k: string) => k !== id)
+          .forEach((k: string) => nextChoices[k] = this.messageSenderChoices[k]);
+        this.messageSenderChoices = nextChoices;
+      }
+      this.messageSendersRevision++;
+    } catch (_) {
+      // Transient 5xx/network failure retains any prior resolved display snapshot; cold failures expose retry state.
+      if (this.current(run)) {
+        if (!Wire.has(this.messageSenders, key)) {
+          this.messageSendersFailed = updated(this.messageSendersFailed, key, true);
+        } else {
+          this.messageSendersFailed = updated(this.messageSendersFailed, key, false);
+        }
+        this.messageSendersRevision++;
+      }
+    } finally {
+      if (this.generation === run) {
+        this.messageSendersLoading = updated(this.messageSendersLoading, key, false);
+      }
+    }
+    return this.messageSenderState(item);
+  }
   messageState(item: Record<string, Object>): string {
     const body = Wire.object(item, 'body');
     if (Wire.text(body, 'sent_at')) return 'sent';
@@ -1276,19 +1469,54 @@ export class AssistantFeedModel {
     const id = Wire.text(item, 'id'), body = Wire.object(item, 'body'), ref = Wire.text(item, 'ref');
     const path = this.ownerPath('/api/v1/inbox/' + segment(ref) + '/reply');
     const draft = this.messageDraft(item);
+    const senderAllowed = !this.messageSenderEligible(item) || this.messageSenderState(item).canSend;
     return this.current(this.generation) && Wire.text(item, 'kind') === 'message' && !!id && !!ref &&
-      this.messageState(item) === 'open' && draft.trim().length > 0 && !draftPlaceholder(draft) && !this.blocked(path) && !hasId(this.busyKeys, 'message:' + id) &&
+      this.messageState(item) === 'open' && draft.trim().length > 0 && !draftPlaceholder(draft) && senderAllowed &&
+      !this.blocked(path) && !hasId(this.busyKeys, 'message:' + id) &&
       Wire.has(body, 'draft');
   }
   async sendMessage(id: string, text: string): Promise<boolean> {
     const run = this.generation, item = this.items.find((value: Record<string, Object>) => Wire.text(value, 'id') === id);
     if (!item || !this.messageCanSend(item) || text !== this.messageDraft(item)) return false;
+    const eligibleSender = this.messageSenderEligible(item);
+    let senderState = eligibleSender ? this.messageSenderState(item) : resolveOutboundSenderState([], '', '', false, '', false);
+    if (eligibleSender && (senderState.loading || !senderState.canSend)) {
+      this.error = senderState.loading ? 'outbound_sender_loading' : senderState.loadFailed ? 'outbound_sender_load_failed' : 'invalid_sender_selection';
+      return false;
+    }
+    if (eligibleSender && this.sendersCache.peek(this.messageSenderCacheKey(item)) === null) {
+      const priorKey = senderState.effectiveKey;
+      senderState = await this.loadMessageSenders(item, false);
+      if (!this.current(run)) return false;
+      if (senderState.loading || !senderState.canSend) {
+        this.error = senderState.loading ? 'outbound_sender_loading' : senderState.loadFailed ? 'outbound_sender_load_failed' : 'invalid_sender_selection';
+        return false;
+      }
+      if (priorKey && senderState.effectiveKey !== priorKey) {
+        this.error = 'outbound_error_sender_changed';
+        return false;
+      }
+    }
     const ref = Wire.text(item, 'ref');
     const path = '/api/v1/inbox/' + segment(ref) + '/reply' + (this.owner ? '?manager=' + segment(this.owner) : '');
     if (this.blocked(path)) { this.error = 'result_unknown'; return false; }
     const repository = this.repository;
     if (!repository || !this.current(run)) return false;
     const route = this.routeSnapshot();
+    const clientId = this.uncertainMessageClientIds.get(id) || makeMessageClientId(++this.messageClientIdSeq);
+    const mentions = this.messageMentions(item);
+    const body: Record<string, Object> = Wire.payload(['text', 'card', 'client_id'], [text, id, clientId]);
+    if (senderState.effectiveKey) body['selected_sender'] = senderState.effectiveKey;
+    if (mentions.length > 0) {
+      const wireMentions: Record<string, Object>[] = [];
+      for (let i = 0; i < mentions.length; i++) {
+        const entry: Record<string, Object> = {};
+        entry['ref'] = mentions[i].ref;
+        entry['name'] = mentions[i].name;
+        wireMentions.push(entry);
+      }
+      body['mentions'] = wireMentions;
+    }
     const admit = (): boolean => {
       const currentItem = this.items.find((value: Record<string, Object>) => Wire.text(value, 'id') === id);
       return this.current(run) && this.repository === repository && this.routeIsCurrent(route) && !!currentItem &&
@@ -1298,15 +1526,33 @@ export class AssistantFeedModel {
     this.markBusy('message:' + id, true); this.error = '';
     try {
       if (!admit()) return false;
-      await repository.call(path, 'POST', Wire.payload(['text', 'card'], [text, id]), '', admit);
+      await repository.call(path, 'POST', body, clientId, admit);
       if (!this.current(run)) return false;
+      this.uncertainMessageClientIds.delete(id);
       this.pendingMessageIds = updated(this.pendingMessageIds, id, true);
       await this.refresh();
       return this.current(run);
     } catch (error) {
       if (!this.current(run)) return false;
+      const data = error as Object as Record<string, Object>;
+      const rawBody = typeof data['rawBody'] === 'string' ? data['rawBody'] as string : '';
+      const delivered = extractDeliveredState(rawBody);
+      const status = typeof data['status'] === 'number' ? data['status'] as number : 0;
+      const code = typeof data['code'] === 'string' ? data['code'] as string : '';
+      const ambiguous = isDeliveredUnknown(rawBody, data['resultUnknown'] === true);
+      if (ambiguous) {
+        this.uncertainMessageClientIds.set(id, clientId);
+        this.error = 'result_unknown';
+        this.pendingMessageIds = updated(this.pendingMessageIds, id, true);
+        return false;
+      }
       this.error = this.errorKey(error as Error);
-      if (this.error === 'result_unknown') this.pendingMessageIds = updated(this.pendingMessageIds, id, true);
+      if (eligibleSender && shouldInvalidateInboxSenders(code, delivered, status, !!senderState.effectiveKey)) {
+        const prefix = OutboundSendersCache.inboxPrefix(this.scopeKey, this.owner, ref);
+        this.sendersCache.invalidatePrefix(prefix);
+        this.clearDisplayMessageSendersByPrefix(prefix);
+        void this.loadMessageSenders(item, true);
+      }
       return false;
     } finally { if (this.generation === run) this.markBusy('message:' + id, false); }
   }

@@ -43,6 +43,7 @@ import {
   validateInboxFolderPath
 } from '../core/InboxFolders';
 import { ConnectorThreadSheet } from './ConnectorThreadSheet';
+import { OutboundSenderPicker } from './OutboundSenderPicker';
 import {
   InboxDraftReplySheet,
   InboxRulesSheet,
@@ -548,10 +549,12 @@ export struct InboxWorkspacePage {
   private confirmReply(): void {
     const value = this.workspace.replyDraft.trim();
     const changes = this.workspace.pendingReplyChanges.slice();
-    if ((!value && !changes.length) || !this.workspace.canReplyToItem() || !this.workspace.canWrite()) return;
+    const senderState = this.workspace.outboundSenderState();
+    if ((!value && !changes.length) || !this.workspace.canReplyToItem() || !this.workspace.canWrite() || !senderState.canSend) return;
     const fingerprint = this.workspace.replyConfirmationSnapshot(value);
+    const senderLine = senderState.effectiveSelected ? '\n' + tr('outbound_send_as') + ': ' + senderState.effectiveSelected.label : '';
     const changesSummary = changes.length ? '\n\n' + changes.map((c: InboxDocChange) => '• ' + c.label).join('\n') : '';
-    const message = this.workspace.replyAccountLabel() + '\n' + this.workspace.replyRecipient() + (value ? '\n\n' + value : '') + changesSummary;
+    const message = this.workspace.replyAccountLabel() + '\n' + this.workspace.replyRecipient() + senderLine + (value ? '\n\n' + value : '') + changesSummary;
     this.getUIContext().showAlertDialog({ title: tr('confirm_send'), message: message,
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: { value: tr('send'), action: () => {
@@ -561,9 +564,11 @@ export struct InboxWorkspacePage {
 
   private confirmConversationSend(): void {
     const value = this.workspace.replyDraft.trim();
-    if (!value || !this.workspace.canSendGeneric()) return;
+    const senderState = this.workspace.outboundSenderState();
+    if (!value || !this.workspace.canSendGeneric() || !senderState.canSend) return;
     const fingerprint = this.workspace.replyConfirmationSnapshot(value);
-    const destination = this.workspace.replyAccountLabel() + '\n' + this.workspace.replyRecipient() + '\n\n' + value;
+    const senderLine = senderState.effectiveSelected ? '\n' + tr('outbound_send_as') + ': ' + senderState.effectiveSelected.label : '';
+    const destination = this.workspace.replyAccountLabel() + '\n' + this.workspace.replyRecipient() + senderLine + '\n\n' + value;
     this.getUIContext().showAlertDialog({ title: tr('confirm_send'), message: destination,
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: { value: tr('send'), action: () => {
@@ -2113,6 +2118,18 @@ export struct InboxWorkspacePage {
             .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
           Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('close')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('close', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('close')).bindTips(tr('close')).onClick(() => this.workspace.setThreadTarget('', false))
         }.width('100%')
+        if (this.workspace.outboundSenderState().hasOptions || this.workspace.outboundSenderState().loading || this.workspace.outboundSenderState().loadFailed) {
+          OutboundSenderPicker({
+            state: this.workspace.outboundSenderState(),
+            forApproval: false,
+            disabled: !this.workspace.canWrite(),
+            compact: this.listCompact(),
+            canRetry: true,
+            identityPrefix: 'inbox.reply.sender',
+            onSelect: (key: string) => this.workspace.selectOutboundSender(key),
+            onRetry: () => { void this.workspace.syncOutboundSenders(true); }
+          })
+        }
         TextArea({ text: this.workspace.replyDraft, placeholder: tr('reply') })
           .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
           .constraintSize({ minHeight: Tokens.inputExpanded })
@@ -2125,21 +2142,21 @@ export struct InboxWorkspacePage {
               .fontFeature(Tokens.tabularNumerals).layoutWeight(1)
             Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('remove')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('remove', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('remove') + ' ' + this.workspace.attachment.name).bindTips(tr('remove') + ' ' + this.workspace.attachment.name).enabled(this.workspace.canWrite()).onClick(() => this.workspace.removeAttachment())
             Button({ type: ButtonType.Circle }) { if (IconActions.busy(this.attachmentSendKey())) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.link); else SymbolGlyph(IconActions.symbol(this.attachmentSendKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.attachmentSendKey(), false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr(this.attachmentSendKey())).bindTips(tr(this.attachmentSendKey()))
-              .enabled(this.workspace.canSendGeneric()).onClick(() => this.confirmAttachmentSend())
+              .enabled(this.workspace.canSendAttachment()).onClick(() => this.confirmAttachmentSend())
           }.width('100%')
           Row({ space: Tokens.gap }) {
-            if (this.workspace.canSendGeneric() && this.workspace.capability('attachments')) {
+            if (this.workspace.canAttachInConversation()) {
               Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('attachment')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('attachment', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('attachment')).bindTips(tr('attachment')).enabled(!this.pickerBusy && !this.workspace.attachmentBusy)
                 .onClick(() => this.pickConversationAttachment())
             }
 
             Button({ type: ButtonType.Circle }) { if (IconActions.busy(this.conversationSendKey())) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.onAction); else SymbolGlyph(IconActions.symbol(this.conversationSendKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.conversationSendKey(), true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr(this.conversationSendKey())).bindTips(tr(this.conversationSendKey()))
-              .enabled(this.workspace.replyDraft.trim().length > 0 && this.workspace.canSendGeneric() && !['sending', 'pending', 'unknown'].includes(this.workspace.writeState))
+              .enabled(this.workspace.replyDraft.trim().length > 0 && this.workspace.canSendGeneric() && this.workspace.outboundSenderState().canSend && !['sending', 'pending', 'unknown'].includes(this.workspace.writeState))
               .onClick(() => this.confirmConversationSend())
           }.width('100%')
         } else {
           Button({ type: ButtonType.Circle }) { if (IconActions.busy(this.conversationSendKey())) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.onAction); else SymbolGlyph(IconActions.symbol(this.conversationSendKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.conversationSendKey(), true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr(this.conversationSendKey())).bindTips(tr(this.conversationSendKey()))
-            .enabled((this.workspace.replyDraft.trim().length > 0 || this.workspace.pendingReplyChanges.length > 0) && this.workspace.draftReady && this.workspace.canWrite())
+            .enabled((this.workspace.replyDraft.trim().length > 0 || this.workspace.pendingReplyChanges.length > 0) && this.workspace.draftReady && this.workspace.canWrite() && this.workspace.outboundSenderState().canSend)
             .onClick(() => this.confirmReply())
         }
         if (this.workspace.writeState) Text(tr('inbox_write_' + this.workspace.writeState))

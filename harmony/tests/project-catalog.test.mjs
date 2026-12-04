@@ -6,7 +6,7 @@ import test from 'node:test';
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('.ets') && specifier === '../core/SessionNaming') {
+    if (context.parentURL?.endsWith('.ets') && (specifier === '../core/SessionNaming' || specifier === '../core/OutboundSenders')) {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
     if (context.parentURL?.endsWith('.ets') && ['./Wire','./ProjectCatalog','./SessionSpace','./AgentRepositoryPlace','./InteractionDecision','./AgentViews','./AgentViewWire'].includes(specifier)) {

@@ -95,6 +95,50 @@ import {
   normalizeInboxFolderPath,
   parseInboxFoldersState
 } from '../core/InboxFolders';
+import type {
+  OutboundMention,
+  OutboundSendersSnapshot,
+  OutboundSenderState,
+  RawMentionInput
+} from '../core/OutboundSenders';
+import {
+  buildInboxSendersPath,
+  buildMessagingOutboundBody,
+  buildMessagingOutboundPath,
+  buildMessagingSendersPath,
+  EMPTY_SENDERS_SNAPSHOT,
+  extractDeliveredState,
+  isAlternateMessagingSender,
+  isDeliveredUnknown,
+  isEligibleInboxSenderDetail,
+  isEligibleSenderSource,
+  outboundSenderErrorKey,
+  OutboundSendersCache,
+  parseOutboundMentions,
+  pickAvailableSenderKey,
+  resolveOutboundSenderState,
+  sanitizeOutboundMentions,
+  shouldInvalidateInboxSenders,
+  shouldInvalidateMessagingSenders
+} from '../core/OutboundSenders';
+
+interface ActiveSenderTarget {
+  readonly kind: 'inbox' | 'messaging';
+  readonly key: string;
+  readonly path: string;
+  readonly prefix: string;
+}
+
+function wireMentionsPayload(mentions: readonly OutboundMention[]): Record<string, Object>[] {
+  const out: Record<string, Object>[] = [];
+  for (let i = 0; i < mentions.length; i++) {
+    const entry: Record<string, Object> = {};
+    entry['ref'] = mentions[i].ref;
+    entry['name'] = mentions[i].name;
+    out.push(entry);
+  }
+  return out;
+}
 
 function inboxJsonNull(): Object { return Wire.parse('{"value":null}')['value']; }
 
@@ -502,6 +546,17 @@ export class InboxWorkspace {
   @Trace lastBulkUndoIds: string[] = [];
   @Trace lastMergeUndoId: string = '';
   @Trace lastTodoUndoItems: InboxTodoMadeRef[] = [];
+  @Trace outboundSenders: OutboundSendersSnapshot = EMPTY_SENDERS_SNAPSHOT;
+  @Trace outboundSendersLoading: boolean = false;
+  @Trace outboundSendersFailed: boolean = false;
+  @Trace outboundSendersResolved: boolean = false;
+  @Trace outboundSendersKey: string = '';
+  @Trace outboundSenderChoice: string = '';
+  @Trace replyMentions: OutboundMention[] = [];
+  @Trace connectorThreadWriteState: string = '';
+  @Trace connectorThreadReplyTo: string = '';
+  @Trace connectorThreadOpen: boolean = false;
+  @Trace private uncertainRevision: number = 0;
 
   private client: ClientModel | undefined;
   private boundRepo: HubRepository | undefined;
@@ -534,6 +589,14 @@ export class InboxWorkspace {
   private connectorThreadSeq: number = 0;
   private connectorThreadSendSeq: number = 0;
   private connectorThreadActiveKey: string = '';
+  private sendersCache: OutboundSendersCache;
+  private sendersSeq: number = 0;
+  private sendersCacheScope: string = '';
+  private uncertainClientIds: Map<string, string> = new Map();
+
+  constructor(now: () => number = (): number => Date.now()) {
+    this.sendersCache = new OutboundSendersCache(now);
+  }
 
   setSearch(value:string):void {
     const previous = !!this.search.trim(), next = !!value.trim();
@@ -755,6 +818,7 @@ export class InboxWorkspace {
   capability(name: string): boolean { return this.sourceCapabilities.includes(name); }
   hasConversation(): boolean { return !!this.currentConversation && !!this.currentSource && (!this.isThreadReference() || this.referenceThreadLoaded); }
   canWrite(): boolean {
+    if (this.hasUncertainGenericSend() || this.hasUncertainInboxReply()) return false;
     return !this.handoffBusy && !this.attachmentBusy && !this.retryBusy && !['sending', 'saving', 'pending', 'unknown'].includes(this.writeState);
   }
   canRetryHandling(): boolean {
@@ -763,15 +827,287 @@ export class InboxWorkspace {
     const handling = Wire.object(this.detail, 'handling');
     return Wire.text(this.detail, 'now') === 'failed' || Wire.text(handling, 'state') === 'failed';
   }
-  canSendGeneric(): boolean {
+  private sendersScopeKey(client: ClientModel): string {
+    return client.scope() + '#' + String(client.connectionGeneration());
+  }
+
+  private currentGenericOpKey(): string {
+    if (!this.client || !this.currentIsGeneric || !this.currentSource || !this.currentConversation) return '';
+    const manager = this.selected.manager || this.client.profile.manager;
+    return JSON.stringify(['msg', this.client.scope(), manager, this.currentSource, this.currentConversation, this.currentAccount]);
+  }
+
+  private currentInboxOpKey(row: ResourceRow = this.selected): string {
+    if (!this.client || this.referenceMode || !row.id) return '';
+    const manager = row.manager || this.client.profile.manager;
+    return JSON.stringify(['inbox', this.client.scope(), manager, row.id]);
+  }
+
+  private currentConnectorOpKey(): string {
+    if (!this.client || !this.hasConnectorThread()) return '';
+    const manager = this.selected.manager || this.client.profile.manager;
+    return JSON.stringify(['connector', this.client.scope(), manager, this.connectorSourceId(), this.connectorThreadId()]);
+  }
+
+  hasUncertainGenericSend(): boolean {
+    const _rev = this.uncertainRevision;
+    void _rev;
+    const key = this.currentGenericOpKey();
+    return !!key && this.uncertainClientIds.has(key);
+  }
+
+  hasUncertainInboxReply(row: ResourceRow = this.selected): boolean {
+    const _rev = this.uncertainRevision;
+    void _rev;
+    const key = this.currentInboxOpKey(row);
+    return !!key && this.uncertainClientIds.has(key);
+  }
+
+  hasUncertainConnectorReply(): boolean {
+    const _rev = this.uncertainRevision;
+    void _rev;
+    const key = this.currentConnectorOpKey();
+    return !!key && this.uncertainClientIds.has(key);
+  }
+
+  private setUncertainClientId(opKey: string, clientId: string): void {
+    this.uncertainClientIds.set(opKey, clientId);
+    this.uncertainRevision++;
+  }
+
+  private clearUncertainClientId(opKey: string): void {
+    if (this.uncertainClientIds.delete(opKey)) this.uncertainRevision++;
+  }
+
+  private clearAllUncertainClientIds(): void {
+    if (this.uncertainClientIds.size > 0) {
+      this.uncertainClientIds.clear();
+      this.uncertainRevision++;
+    }
+  }
+
+  setConnectorThreadOpen(open: boolean): void {
+    const next = !!open;
+    if (this.connectorThreadOpen === next) return;
+    this.connectorThreadOpen = next;
+    if (!next) {
+      this.connectorThreadReplyTo = '';
+    }
+    if (this.active && this.client && this.selectedKey) {
+      void this.syncOutboundSenders();
+    }
+  }
+
+  setConnectorThreadReplyTo(messageId: string): void {
+    const next = (messageId || '').trim();
+    if (this.connectorThreadReplyTo === next) return;
+    this.connectorThreadReplyTo = next;
+    if (this.connectorThreadOpen && this.hasConnectorThread() && isEligibleSenderSource(this.connectorSourceId())) {
+      void this.syncOutboundSenders();
+    }
+  }
+
+  private activeSenderTarget(): ActiveSenderTarget | undefined {
+    if (!this.active || !this.client || !this.selectedKey) return undefined;
+    const scope = this.sendersScopeKey(this.client);
+    const manager = this.selected.manager || this.client.profile.manager;
+    if (this.connectorThreadOpen && this.hasConnectorThread()) {
+      const source = this.connectorSourceId();
+      if (!isEligibleSenderSource(source)) return undefined;
+      if (this.connectorThreadChat && !this.connectorThreadChat.reply) return undefined;
+      const threadId = this.connectorThreadId();
+      const account = this.connectorAccountId();
+      const cleanReplyTo = this.connectorThreadReplyTo.trim();
+      return {
+        kind: 'messaging',
+        key: OutboundSendersCache.messagingKey(scope, manager, source, threadId, account, cleanReplyTo, false),
+        path: buildMessagingSendersPath(source, threadId, manager, account, cleanReplyTo, false),
+        prefix: OutboundSendersCache.messagingPrefix(scope, manager, source, threadId)
+      };
+    }
+    if (this.currentIsGeneric && this.currentSource && this.currentConversation) {
+      if (!isEligibleSenderSource(this.currentSource)) return undefined;
+      const cleanReplyTo = this.threadReplyTo.trim();
+      const effectiveThread = !!cleanReplyTo && this.threadReply;
+      return {
+        kind: 'messaging',
+        key: OutboundSendersCache.messagingKey(scope, manager, this.currentSource, this.currentConversation, this.currentAccount, cleanReplyTo, effectiveThread),
+        path: buildMessagingSendersPath(this.currentSource, this.currentConversation, manager, this.currentAccount, cleanReplyTo, effectiveThread),
+        prefix: OutboundSendersCache.messagingPrefix(scope, manager, this.currentSource, this.currentConversation)
+      };
+    }
+    if (!this.referenceMode && this.selected.id && isEligibleInboxSenderDetail(this.detail, this.isHandled())) {
+      const rawVer = this.detail['version'];
+      let version: number | undefined = undefined;
+      if (typeof rawVer === 'number' && Number.isInteger(rawVer) && rawVer >= 0) version = rawVer as number;
+      else if (typeof rawVer === 'string' && /^\d+$/.test(rawVer as string)) version = Number(rawVer as string);
+      return {
+        kind: 'inbox',
+        key: OutboundSendersCache.inboxKey(scope, manager, this.selected.id, version),
+        path: buildInboxSendersPath(this.selected.id, manager, version),
+        prefix: OutboundSendersCache.inboxPrefix(scope, manager, this.selected.id)
+      };
+    }
+    return undefined;
+  }
+
+  /**
+   * Synchronous frame-1 sender state:
+   * - Returns fresh cached options immediately when available (including 404/405 fail-open snapshots).
+   * - Reports `loading: true` (`canSend: false`) on an uncached eligible target before `/senders` returns.
+   * - Reports `loadFailed: true` (`canSend: false`, `loading: false`) when a cold `/senders` request fails
+   *   with 5xx/network so users can retry without blind-sending or spinning forever.
+   * - Retains a prior non-empty snapshot across transient 5xx refreshes.
+   */
+  outboundSenderState(): OutboundSenderState {
+    const target = this.activeSenderTarget();
+    if (!target) return resolveOutboundSenderState([], '', '', false, '', false);
+    const cached = this.sendersCache.peek(target.key);
+    if (cached !== null) {
+      const reloading = this.outboundSendersLoading && this.outboundSendersKey === target.key;
+      const explicit = this.outboundSendersKey === target.key ? this.outboundSenderChoice : '';
+      return resolveOutboundSenderState(cached.options, cached.defaultSender, explicit, reloading, target.key, false);
+    }
+    if (this.outboundSendersKey === target.key) {
+      if (this.outboundSendersLoading) {
+        return resolveOutboundSenderState(
+          this.outboundSenders.options,
+          this.outboundSenders.defaultSender,
+          this.outboundSenderChoice,
+          true,
+          target.key,
+          false
+        );
+      }
+      if (this.outboundSendersFailed) {
+        return resolveOutboundSenderState([], '', '', false, target.key, true);
+      }
+      if (this.outboundSendersResolved) {
+        return resolveOutboundSenderState(
+          this.outboundSenders.options,
+          this.outboundSenders.defaultSender,
+          this.outboundSenderChoice,
+          false,
+          target.key,
+          false
+        );
+      }
+    }
+    return resolveOutboundSenderState([], '', '', true, target.key, false);
+  }
+
+  selectOutboundSender(key: string): void {
+    const state = this.outboundSenderState();
+    const picked = pickAvailableSenderKey(state.options, key);
+    if (!picked) return;
+    if (state.scopeKey) this.outboundSendersKey = state.scopeKey;
+    this.outboundSenderChoice = picked;
+  }
+
+  setReplyMentions(mentions: readonly RawMentionInput[]): void {
+    this.replyMentions = sanitizeOutboundMentions(mentions);
+  }
+
+  clearReplyMentions(): void {
+    this.replyMentions = [];
+  }
+
+  async syncOutboundSenders(force: boolean = false): Promise<OutboundSenderState> {
+    const target = this.activeSenderTarget();
+    if (!target) {
+      this.sendersSeq++;
+      this.outboundSendersKey = '';
+      this.outboundSenders = EMPTY_SENDERS_SNAPSHOT;
+      this.outboundSendersLoading = false;
+      this.outboundSendersFailed = false;
+      this.outboundSendersResolved = false;
+      this.outboundSenderChoice = '';
+      return this.outboundSenderState();
+    }
+    let owner: OwnerSnapshot;
+    try { owner = this.capture(); } catch (_) { return this.outboundSenderState(); }
+    const ownerScopeKey = this.sendersScopeKey(owner.client);
+    if (this.sendersCacheScope !== ownerScopeKey) {
+      this.sendersCache.clear();
+      this.sendersCacheScope = ownerScopeKey;
+    }
+    if (!force) {
+      const hit = this.sendersCache.peek(target.key);
+      if (hit !== null) {
+        if (this.outboundSendersKey !== target.key) {
+          this.outboundSenderChoice = '';
+        }
+        this.outboundSendersKey = target.key;
+        this.outboundSenders = hit;
+        this.outboundSendersLoading = false;
+        this.outboundSendersFailed = false;
+        this.outboundSendersResolved = true;
+        return this.outboundSenderState();
+      }
+    }
+    const sameKey = this.outboundSendersKey === target.key;
+    if (!sameKey) {
+      this.outboundSenders = EMPTY_SENDERS_SNAPSHOT;
+      this.outboundSenderChoice = '';
+      this.outboundSendersResolved = false;
+    }
+    this.outboundSendersKey = target.key;
+    this.outboundSendersLoading = true;
+    this.outboundSendersFailed = false;
+    const seq = ++this.sendersSeq;
+    const isUnsupported = (error: Object): boolean =>
+      error instanceof HttpFailure && (error.status === 404 || error.status === 405);
+    try {
+      const loaded = await this.sendersCache.load(
+        target.key,
+        (): Promise<Record<string, Object>> => owner.repo.call(target.path),
+        isUnsupported,
+        force
+      );
+      if (seq !== this.sendersSeq || !this.owns(owner)) return this.outboundSenderState();
+      const latestTarget = this.activeSenderTarget();
+      if (!latestTarget || latestTarget.key !== target.key) return this.outboundSenderState();
+      if (loaded === null) {
+        this.outboundSenders = EMPTY_SENDERS_SNAPSHOT;
+        this.outboundSenderChoice = '';
+      } else {
+        this.outboundSenders = loaded;
+        this.outboundSenderChoice = pickAvailableSenderKey(loaded.options, this.outboundSenderChoice);
+      }
+      this.outboundSendersResolved = true;
+      this.outboundSendersFailed = false;
+      this.outboundSendersLoading = false;
+    } catch (_) {
+      // Transient 5xx/network failure retains any prior resolved snapshot for the same target;
+      // on a cold load with no snapshot, surface loadFailed to block blind sends and allow retry.
+      if (seq === this.sendersSeq && this.owns(owner)) {
+        this.outboundSendersLoading = false;
+        this.outboundSendersFailed = !this.outboundSendersResolved;
+      }
+    }
+    return this.outboundSenderState();
+  }
+
+  private genericChannelReady(): boolean {
     const threadTargetReady = !this.isThreadReference() || this.referenceThreadLoaded && !!this.currentThreadRootMessage &&
       this.currentThreadCanReply && this.threadReply && this.threadReplyTo === this.currentThreadRootMessage;
     return this.canWrite() && !!this.client?.connected && !!this.boundRepo && threadTargetReady && (!this.referenceMode || !this.replyTargetChanged) &&
       this.currentIsGeneric && !!Wire.text(this.sourceMe, 'user_id') && Wire.bool(this.sourceStatus, 'configured') &&
       Wire.bool(this.sourceStatus, 'connected') && Wire.bool(this.sourceStatus, 'signed_in');
   }
+  canSendGeneric(): boolean {
+    const senderState = this.outboundSenderState();
+    if (!senderState.canSend) return false;
+    if (isAlternateMessagingSender(senderState, this.currentSource)) {
+      const threadTargetReady = !this.isThreadReference() || this.referenceThreadLoaded && !!this.currentThreadRootMessage &&
+        this.currentThreadCanReply && this.threadReply && this.threadReplyTo === this.currentThreadRootMessage;
+      return this.canWrite() && !!this.client?.connected && !!this.boundRepo && threadTargetReady &&
+        (!this.referenceMode || !this.replyTargetChanged) && this.currentIsGeneric;
+    }
+    return this.genericChannelReady();
+  }
   canReplyToMessage(message: InboxMessage): boolean {
-    return this.currentIsGeneric && this.canSendGeneric() && Wire.bool(message.data(), 'can_reply', true);
+    return this.genericChannelReady() && Wire.bool(message.data(), 'can_reply', true);
   }
   canReact(message: InboxMessage): boolean { return this.currentIsGeneric ? this.capability('reactions') && Wire.bool(message.data(), 'can_react', true) : this.isLark() && Wire.bool(message.data(), 'can_react', true); }
   mailRecipient(): string {
@@ -804,6 +1140,10 @@ export class InboxWorkspace {
     const client = this.client;
     const base: Object[] = [client ? client.scope() : '', this.selected.manager, itemSource(this.selected, this.detail), this.replyAccountLabel(),
       this.replyRecipient(), this.replyTargetSnapshot(), this.threadReplyTo, this.threadReply, text];
+    const senderState = this.outboundSenderState();
+    if (senderState.hasOptions) {
+      base.push(senderState.effectiveKey);
+    }
     if (this.pendingReplyChanges.length > 0) {
       base.push(this.pendingReplyChanges.map((c: InboxDocChange) => [c.ref, c.field, c.value]));
     }
@@ -840,6 +1180,7 @@ export class InboxWorkspace {
 
   async open(client: ClientModel, row?: ResourceRow): Promise<void> {
     this.revision++; this.active = true; this.client = client; this.boundRepo = undefined;
+    this.sendersCache.clear(); this.sendersCacheScope = ''; this.clearAllUncertainClientIds();
     this.pendingRow = row ? this.cloneRow(row) : undefined;
     this.selected = new ResourceRow(); this.selectedKey = ''; this.detail = {}; this.items = [];
     this.error = ''; this.writeState = ''; this.sourceFilter = 'all'; this.accountFilter = 'all'; this.kindFilter=''; this.folderFilter = ''; this.foldersEnabled = false; this.folderRules = ''; this.folders = []; this.foldersSupported = false; this.foldersBusy = false; this.foldersError = ''; this.filterAddresses={}; this.statusFilter = 'action'; this.search = ''; this.beforeSearch = '';
@@ -860,6 +1201,7 @@ export class InboxWorkspace {
     this.visibleReadTarget = ''; this.visibleReadOwner = undefined; this.visibleReadIds = []; this.visibleReadPositions = {}; this.visibleReadBadges = {};
     this.client = undefined; this.boundRepo = undefined; this.pendingRow = undefined; this.selected = new ResourceRow(); this.selectedKey = '';
     this.detail = {}; this.feedMessages = []; this.mailMessages = []; this.attachment = undefined;
+    this.sendersCache.clear(); this.sendersCacheScope = ''; this.clearAllUncertainClientIds();
     this.clearDetailState();
   }
 
@@ -938,6 +1280,8 @@ export class InboxWorkspace {
       }
       if (!draftWasReady) await this.restoreDraft(owner, rowSnapshot);
       if (!this.owns(owner)) return;
+      await this.syncOutboundSenders();
+      if (!this.owns(owner)) return;
       const currentTarget = targetRevision(this.selected, this.detail);
       if (draftWasReady) this.replyDraft = draft;
       const expectedTarget = this.detailTargetRevision || previousDraftTarget || (draftWasReady ? previousTarget : '');
@@ -974,6 +1318,14 @@ export class InboxWorkspace {
     this.itemTree = null; this.itemTreeLoading = false; this.itemTreeError = '';
     this.draftReplyLoading = false; this.draftReplyError = ''; this.draftReplyAgent = {}; this.draftReplyChanges = [];
     this.pendingReplyChanges = [];
+    this.sendersSeq++;
+    this.outboundSenders = EMPTY_SENDERS_SNAPSHOT; this.outboundSendersLoading = false;
+    this.outboundSendersFailed = false; this.outboundSendersResolved = false;
+    this.outboundSendersKey = ''; this.outboundSenderChoice = '';
+    this.replyMentions = [];
+    this.connectorThreadWriteState = '';
+    this.connectorThreadReplyTo = '';
+    this.connectorThreadOpen = false;
   }
 
   private capture(row: ResourceRow | undefined = this.selected): OwnerSnapshot {
@@ -1067,7 +1419,17 @@ export class InboxWorkspace {
     }
     await this.restoreDraft(owner, next);
     if (!this.owns(owner)) return;
-    if (!this.referenceMode) await this.loadDetail(owner, next);
+    if (this.referenceMode) {
+      await this.syncOutboundSenders();
+      if (!this.owns(owner)) return;
+    }
+    if (!this.referenceMode) {
+      await this.loadDetail(owner, next);
+      if (!this.owns(owner)) return;
+    }
+    if (this.hasUncertainGenericSend() || this.hasUncertainInboxReply()) {
+      this.writeState = 'unknown';
+    }
   }
 
   private draftStorageKey(owner: OwnerSnapshot, row: ResourceRow): string {
@@ -1090,6 +1452,7 @@ export class InboxWorkspace {
       if (saved) {
         const record = Wire.parse(saved);
         this.replyDraft = Wire.text(record, 'text');
+        this.replyMentions = parseOutboundMentions(record['mentions']);
         this.detailTargetRevision = Wire.text(record, 'target_revision');
         this.replyTargetChanged = !!this.detailTargetRevision && this.detailTargetRevision !== targetRevision(this.selected, this.detail);
         const savedReplyTo = Wire.text(record, 'reply_to'), savedThread = Wire.bool(record, 'thread');
@@ -1188,6 +1551,7 @@ export class InboxWorkspace {
         } else {
           await this.openThread(new InboxMessage(Wire.payload(['id'], [rootMessageId])));
         }
+        if (this.owns(owner)) await this.syncOutboundSenders();
         return;
       }
 
@@ -1202,6 +1566,7 @@ export class InboxWorkspace {
       }
       if (this.currentIsGeneric) await this.loadGenericMessages(owner, conversationId, this.currentAccount, start, false);
       else await this.loadLegacyLarkMessages(owner, conversationId, this.currentAccount, start, false);
+      if (this.owns(owner)) await this.syncOutboundSenders();
     } catch (error) { if (this.owns(owner)) this.error = this.errorCode(error as Error); }
     finally { if (this.owns(owner)) this.detailLoading = false; }
   }
@@ -1233,9 +1598,12 @@ export class InboxWorkspace {
     try { owner = this.capture(); } catch (_) { return; }
     const text = value, target = targetRevision(this.selected, this.detail), replyTo = this.threadReplyTo, thread = this.threadReply;
     const threadRoot = this.referenceMode ? this.threadRoot : '', key = this.draftStorageKey(owner, this.selected);
+    const mentions = this.replyMentions.slice();
     this.draftWrite = this.draftWrite.catch(() => {}).then(async () => {
       if (!this.ownsScope(owner)) return;
-      await owner.client.saveView(key, JSON.stringify(Wire.payload(['text', 'target_revision', 'reply_to', 'thread', 'thread_root'], [text, target, replyTo, thread, threadRoot])));
+      const payload = Wire.payload(['text', 'target_revision', 'reply_to', 'thread', 'thread_root'], [text, target, replyTo, thread, threadRoot]);
+      if (mentions.length > 0) payload['mentions'] = wireMentionsPayload(mentions);
+      await owner.client.saveView(key, JSON.stringify(payload));
       if (this.owns(owner)) this.detailTargetRevision = target;
     }).catch(() => { if (this.owns(owner)) this.error = 'draft_save_failed'; });
   }
@@ -1243,7 +1611,9 @@ export class InboxWorkspace {
   private async persistDraft(owner: OwnerSnapshot, row: ResourceRow, text: string): Promise<void> {
     if (!this.owns(owner)) return;
     const key = this.draftStorageKey(owner, row), target = targetRevision(row, this.detail), threadRoot = this.referenceMode ? this.threadRoot : '';
-    await owner.client.saveView(key, JSON.stringify(Wire.payload(['text', 'target_revision', 'reply_to', 'thread', 'thread_root'], [text, target, this.threadReplyTo, this.threadReply, threadRoot])));
+    const payload = Wire.payload(['text', 'target_revision', 'reply_to', 'thread', 'thread_root'], [text, target, this.threadReplyTo, this.threadReply, threadRoot]);
+    if (text && this.replyMentions.length > 0) payload['mentions'] = wireMentionsPayload(this.replyMentions);
+    await owner.client.saveView(key, JSON.stringify(payload));
     if (!this.owns(owner)) return;
     this.detailTargetRevision = target;
   }
@@ -1275,6 +1645,7 @@ export class InboxWorkspace {
         else this.mailMessages = [];
       }
       else if (Object.keys(genericConversation(data, updated)).length || Object.keys(Wire.object(data, 'lark')).length) await this.loadConversation(owner, updated, data);
+      if (this.owns(owner)) await this.syncOutboundSenders();
     } catch (error) { if (this.owns(owner)) this.error = this.errorCode(error as Error); }
     finally { if (this.owns(owner)) this.detailLoading = false; }
   }
@@ -1507,6 +1878,7 @@ export class InboxWorkspace {
       this.threadReply = !!this.threadReplyTo;
       this.feedHasOlder = Wire.bool(result, 'has_older'); this.feedBefore = Wire.text(result, 'older_cursor');
       if (this.isThreadReference()) this.referenceThreadLoaded = true;
+      await this.syncOutboundSenders();
     } catch (error) {
       if (this.owns(owner)) {
         this.error = this.errorCode(error as Error);
@@ -1524,6 +1896,7 @@ export class InboxWorkspace {
     if (this.currentIsGeneric) await this.loadGenericMessages(owner, conversation, account, start, false);
     else await this.loadLegacyLarkMessages(owner, conversation, account, start, false);
     if (!this.owns(owner)) return;
+    await this.syncOutboundSenders();
   }
 
   async markMessageVisible(message: InboxMessage): Promise<void> {
@@ -1609,36 +1982,91 @@ export class InboxWorkspace {
     }
     this.threadReplyTo = replyTo; this.threadReply = !!replyTo && thread;
     if (this.draftReady) this.setReplyDraft(this.replyDraft);
+    void this.syncOutboundSenders();
   }
 
-  async sendConversation(text: string, replyTo: string = this.threadReplyTo, thread: boolean = this.threadReply): Promise<boolean> {
+  async sendConversation(
+    text: string,
+    replyTo: string = this.threadReplyTo,
+    thread: boolean = this.threadReply,
+    mentionsOverride?: readonly RawMentionInput[]
+  ): Promise<boolean> {
     const value = text.trim();
-    if (this.isThreadReference() && (replyTo !== this.currentThreadRootMessage || !thread)) { this.error = 'write_unsupported'; return false; }
+    const cleanReplyTo = (replyTo || '').trim();
+    const effectiveThread = !!cleanReplyTo && thread;
+    if (this.hasUncertainGenericSend() || this.writeState === 'unknown') {
+      this.writeState = 'unknown';
+      this.error = 'result_unknown';
+      return false;
+    }
+    if (this.isThreadReference() && (cleanReplyTo !== this.currentThreadRootMessage || !effectiveThread)) { this.error = 'write_unsupported'; return false; }
+    const senderState = this.outboundSenderState();
+    if (senderState.loading || !senderState.canSend) {
+      this.error = senderState.loading ? 'outbound_sender_loading' : senderState.loadFailed ? 'outbound_sender_load_failed' : 'invalid_sender_selection';
+      return false;
+    }
     if (!value || !this.canSendGeneric() || !this.currentConversation) { this.error = 'write_unsupported'; return false; }
     const owner = this.capture(), source = this.currentSource, conversation = this.currentConversation, account = this.currentAccount;
-    const clientId = util.generateRandomUUID();
+    const opKey = JSON.stringify(['msg', owner.scope, owner.managerId, source, conversation, account]);
+    const clientId = this.uncertainClientIds.get(opKey) || util.generateRandomUUID();
+    const cleanMentions = mentionsOverride !== undefined ? sanitizeOutboundMentions(mentionsOverride) : this.replyMentions.slice();
+    const useOutbound = isAlternateMessagingSender(senderState, source);
+    const senderTarget = this.activeSenderTarget();
     this.writeOutbound = false; this.writeState = 'sending'; this.error = '';
-    let me: Record<string, Object>;
-    try { me = await this.readCurrentMe(owner); }
-    catch (error) { if (this.owns(owner)) { this.error = this.errorCode(error as Error); this.writeState = 'failed'; } return false; }
-    if (!this.owns(owner)) return false;
-    const body: Record<string, Object> = Wire.payload(['client_id', 'text', 'expect_user'], [clientId, value, Wire.text(me, 'user_id')]);
-    if (replyTo) body['reply_to'] = replyTo;
-    if (thread) body['thread'] = true;
-    const path = '/api/v1/messaging/' + segment(source) + '/conversations/' + segment(conversation) + '/messages' + managerQuery(owner.managerId, Wire.payload(['account'], [account]));
+    let path = '';
+    let body: Record<string, Object> = {};
+    if (useOutbound) {
+      path = buildMessagingOutboundPath(source, conversation, owner.managerId);
+      body = buildMessagingOutboundBody(clientId, value, senderState.effectiveKey, cleanReplyTo, effectiveThread, cleanMentions, account);
+    } else {
+      let me: Record<string, Object>;
+      try { me = await this.readCurrentMe(owner); }
+      catch (error) { if (this.owns(owner)) { this.error = this.errorCode(error as Error); this.writeState = 'failed'; } return false; }
+      if (!this.owns(owner)) return false;
+      body = Wire.payload(['client_id', 'text', 'expect_user'], [clientId, value, Wire.text(me, 'user_id')]);
+      if (cleanReplyTo) {
+        body['reply_to'] = cleanReplyTo;
+        if (effectiveThread) body['thread'] = true;
+      }
+      if (cleanMentions.length > 0) body['mentions'] = wireMentionsPayload(cleanMentions);
+      path = '/api/v1/messaging/' + segment(source) + '/conversations/' + segment(conversation) + '/messages' + managerQuery(owner.managerId, Wire.payload(['account'], [account]));
+    }
     this.writeState = 'sending'; this.error = '';
     let acknowledged = false;
     try {
       await owner.repo.call(path, 'POST', body, clientId, () => this.admitWrite(owner));
       if (!this.owns(owner)) return false;
       acknowledged = true;
-      this.replyDraft = ''; this.threadReplyTo = ''; this.threadReply = false; this.writeState = 'sent';
+      this.clearUncertainClientId(opKey);
+      this.replyDraft = ''; this.replyMentions = []; this.threadReplyTo = ''; this.threadReply = false; this.writeState = 'sent';
       if (this.draftReady) await this.persistDraft(owner, this.selected, '');
       if (!this.owns(owner)) return false;
-      await this.refreshConversation(); return this.owns(owner);
+      await this.refreshConversation();
+      if (this.owns(owner)) await this.syncOutboundSenders();
+      return this.owns(owner);
     } catch (error) {
       if (acknowledged) { if (this.owns(owner)) this.error = this.errorCode(error as Error); return this.owns(owner); }
-      if (this.owns(owner)) { this.writeState = this.writeFailureState(error as Error); this.error = this.errorCode(error as Error); }
+      if (this.owns(owner)) {
+        const failure = error as Error;
+        const rawBody = failure instanceof HttpFailure ? failure.rawBody : '';
+        const delivered = extractDeliveredState(rawBody);
+        const ambiguous = isDeliveredUnknown(rawBody, failure instanceof HttpFailure && failure.resultUnknown);
+        if (ambiguous) {
+          this.setUncertainClientId(opKey, clientId);
+          this.writeState = 'unknown';
+          this.error = 'result_unknown';
+        } else {
+          this.writeState = this.writeFailureState(failure);
+          this.error = this.errorCode(failure);
+          const status = failure instanceof HttpFailure ? failure.status : 0;
+          const code = failure instanceof HttpFailure ? failure.code : '';
+          if (senderTarget && shouldInvalidateMessagingSenders(code, delivered, status, !!senderState.effectiveKey)) {
+            this.sendersCache.invalidatePrefix(senderTarget.prefix);
+            this.outboundSendersResolved = false;
+            void this.syncOutboundSenders(true);
+          }
+        }
+      }
       return false;
     }
   }
@@ -1683,17 +2111,38 @@ export class InboxWorkspace {
     };
   }
 
-  async replyInbox(text: string, confirmation: string, changesOverride?: InboxDocChange[]): Promise<boolean> {
+  async replyInbox(
+    text: string,
+    confirmation: string,
+    changesOverride?: InboxDocChange[],
+    mentionsOverride?: readonly RawMentionInput[]
+  ): Promise<boolean> {
+    if (this.hasUncertainInboxReply() || this.writeState === 'unknown') {
+      this.writeState = 'unknown';
+      this.error = 'result_unknown';
+      return false;
+    }
     if (!this.canWrite()) return false;
     if (this.referenceMode) return false;
+    const senderState = this.outboundSenderState();
+    if (senderState.loading || !senderState.canSend) {
+      this.error = senderState.loading ? 'outbound_sender_loading' : senderState.loadFailed ? 'outbound_sender_load_failed' : 'invalid_sender_selection';
+      return false;
+    }
     const value = text.trim();
     const changesToSend = changesOverride !== undefined ? changesOverride : this.pendingReplyChanges;
     const wireChanges = buildReplyDocChangesPayload(changesToSend);
+    const cleanMentions = mentionsOverride !== undefined ? sanitizeOutboundMentions(mentionsOverride) : this.replyMentions.slice();
     if ((!value && !wireChanges.length) || !this.canReplyToItem()) { this.error = 'reply_unsupported'; return false; }
     if (!confirmation || confirmation !== this.replyConfirmationSnapshot(value)) { this.error = 'confirmation_required'; return false; }
-    const row = this.selected, detail = this.detail, owner = this.capture(row), clientId = util.generateRandomUUID();
+    const row = this.selected, detail = this.detail, owner = this.capture(row);
+    const opKey = JSON.stringify(['inbox', owner.scope, owner.managerId, row.id]);
+    const clientId = this.uncertainClientIds.get(opKey) || util.generateRandomUUID();
+    const senderTarget = this.activeSenderTarget();
     const body: Record<string, Object> = Wire.payload(['text', 'client_id'], [value, clientId]);
+    if (senderState.effectiveKey) body['selected_sender'] = senderState.effectiveKey;
     if (wireChanges.length > 0) body['changes'] = wireChanges as Object;
+    if (cleanMentions.length > 0) body['mentions'] = wireMentionsPayload(cleanMentions);
     const source = itemSource(row, detail), target = Wire.object(detail, 'reply_target');
     if (source === 'mail') {
       const uid = Wire.number(target, 'uid'), version = Wire.text(target, 'version');
@@ -1707,18 +2156,37 @@ export class InboxWorkspace {
       const result = await owner.repo.call(path, 'POST', body, clientId, () => this.admitWrite(owner), false,
         this.acknowledgeEntry(row));
       if (!this.owns(owner)) return false;
+      this.clearUncertainClientId(opKey);
       const data = this.receiptEntry(result);
       const updated = this.detailRow(data, row); this.selected = updated; this.selectedKey = updated.key(); this.detail = data;
       this.items = updateResourceList(this.items, updated);
-      this.replyDraft = ''; this.pendingReplyChanges = []; this.writeState = 'sent'; acknowledged = true;
+      this.replyDraft = ''; this.replyMentions = []; this.pendingReplyChanges = []; this.writeState = 'sent'; acknowledged = true;
       if (this.draftReady) await this.persistDraft(owner, row, '');
       if (!this.owns(owner)) return false;
-      return true;
+      await this.syncOutboundSenders();
+      return this.owns(owner);
     } catch (error) {
       if (acknowledged) { if (this.owns(owner)) this.error = this.errorCode(error as Error); return this.owns(owner); }
       if (!this.owns(owner)) return false;
-      this.writeState = this.writeFailureState(error as Error);
-      this.error = this.errorCode(error as Error);
+      const failure = error as Error;
+      const rawBody = failure instanceof HttpFailure ? failure.rawBody : '';
+      const delivered = extractDeliveredState(rawBody);
+      const ambiguous = isDeliveredUnknown(rawBody, failure instanceof HttpFailure && failure.resultUnknown);
+      if (ambiguous) {
+        this.setUncertainClientId(opKey, clientId);
+        this.writeState = 'unknown';
+        this.error = 'result_unknown';
+        return false;
+      }
+      this.writeState = this.writeFailureState(failure);
+      this.error = this.errorCode(failure);
+      const status = failure instanceof HttpFailure ? failure.status : 0;
+      const code = failure instanceof HttpFailure ? failure.code : '';
+      if (senderTarget && shouldInvalidateInboxSenders(code, delivered, status, !!senderState.effectiveKey)) {
+        this.sendersCache.invalidatePrefix(senderTarget.prefix);
+        this.outboundSendersResolved = false;
+        void this.syncOutboundSenders(true);
+      }
       if (error instanceof HttpFailure && error.code === 'mail_reply_target_changed') {
         // A stale target is reread, but the retained text never gets submitted again without a new confirmation.
         await this.refreshDetail();
@@ -1742,7 +2210,9 @@ export class InboxWorkspace {
       if (this.selected.key() === row.key()) { this.selected = updated; this.selectedKey = updated.key(); this.detail = data; }
       this.items = updateResourceList(this.items, updated);
       this.doneItems = done(updated) ? updateResourceList(this.doneItems, updated) : this.doneItems.filter((item: ResourceRow) => item.key() !== updated.key());
-      this.writeState = ''; return true;
+      this.writeState = '';
+      if (this.selected.key() === row.key()) await this.syncOutboundSenders();
+      return true;
     } catch (error) { if (this.owns(owner, false)) { this.writeState = this.writeFailureState(error as Error); this.error = this.errorCode(error as Error); } return false; }
   }
 
@@ -1758,7 +2228,9 @@ export class InboxWorkspace {
       const data = this.receiptEntry(result), updated = this.detailRow(data, row);
       this.selected = updated; this.selectedKey = updated.key(); this.detail = data; this.items = updateResourceList(this.items, updated);
       this.doneItems = done(updated) ? updateResourceList(this.doneItems,updated) : this.doneItems.filter((row:ResourceRow) => row.key() !== updated.key());
-      this.writeState = ''; return true;
+      this.writeState = '';
+      await this.syncOutboundSenders();
+      return true;
     } catch (error) { if (this.owns(owner)) { this.writeState = this.writeFailureState(error as Error); this.error = this.errorCode(error as Error); } return false; }
   }
 
@@ -2019,7 +2491,13 @@ export class InboxWorkspace {
     this.attachment = value; this.error = '';
   }
   removeAttachment(): void { if (this.canWrite()) this.attachment = undefined; }
-  canSendAttachment(): boolean { return !!this.attachment && this.canSendGeneric() && this.capability('attachments') && this.hasConversation(); }
+  canAttachInConversation(): boolean {
+    if (isAlternateMessagingSender(this.outboundSenderState(), this.currentSource)) return false;
+    return this.canSendGeneric() && this.capability('attachments') && this.hasConversation();
+  }
+  canSendAttachment(): boolean {
+    return !!this.attachment && this.canAttachInConversation();
+  }
 
   async sendAttachment(): Promise<boolean> {
     const attachment = this.attachment, row = this.selected;
@@ -2075,7 +2553,9 @@ export class InboxWorkspace {
   private errorCode(error: Error): string {
     if (error instanceof HttpFailure) {
       if (error.resultPending) return 'pending';
-      if (error.resultUnknown) return 'result_unknown';
+      if (error.resultUnknown || isDeliveredUnknown(error.rawBody, false)) return 'result_unknown';
+      const senderKey = outboundSenderErrorKey(error.status, error.code, error.rawBody, error.message);
+      if (senderKey) return senderKey;
       if (error.code === 'mail_reply_target_changed') return 'mail_reply_target_changed';
       if (error.code === 'account_changed') return 'account_changed';
       if (error.status === 404 || error.status === 405) return 'unsupported';
@@ -2093,6 +2573,10 @@ export class InboxWorkspace {
     return Wire.text(this.detail, 'source', Wire.text(this.selected.data(), 'source'));
   }
 
+  connectorAccountId(): string {
+    return this.currentAccount || Wire.text(this.detail, 'account', Wire.text(this.selected.data(), 'account'));
+  }
+
   hasConnectorThread(): boolean {
     return !!this.connectorThreadId() && !!this.connectorSourceId();
   }
@@ -2101,6 +2585,7 @@ export class InboxWorkspace {
     const expectedConnector = this.connectorSourceId();
     const expectedThread = this.connectorThreadId();
     if (!expectedConnector || !expectedThread) return;
+    this.connectorThreadOpen = true;
     let owner: OwnerSnapshot;
     try { owner = this.capture(); } catch (error) {
       this.connectorThreadError = error instanceof Error ? error.message : 'offline';
@@ -2123,6 +2608,12 @@ export class InboxWorkspace {
       this.connectorThreadMessages = page.messages;
       this.connectorThreadBefore = page.before;
       this.connectorThreadUnavailable = false;
+      if (this.hasUncertainConnectorReply()) {
+        this.connectorThreadWriteState = 'unknown';
+      }
+      if (isEligibleSenderSource(expectedConnector)) {
+        await this.syncOutboundSenders();
+      }
     } catch (error) {
       if (seq !== this.connectorThreadSeq || !this.ownsConnector(owner, expectedConnector, expectedThread)) return;
       const httpError = error as HttpFailure;
@@ -2168,32 +2659,88 @@ export class InboxWorkspace {
     }
   }
 
-  async replyConnectorThread(text: string, quote?: ThreadMessage): Promise<boolean> {
+  async replyConnectorThread(text: string, quote?: ThreadMessage, mentionsOverride?: readonly RawMentionInput[]): Promise<boolean> {
     const expectedConnector = this.connectorSourceId();
     const expectedThread = this.connectorThreadId();
     const action = this.connectorThreadChat?.reply || '';
     const trimmed = text.trim();
+    if (this.connectorThreadWriteState === 'unknown' || this.hasUncertainConnectorReply()) {
+      this.connectorThreadWriteState = 'unknown';
+      this.connectorThreadError = 'result_unknown';
+      return false;
+    }
     if (!expectedConnector || !expectedThread || !action || !trimmed || this.connectorThreadSending) return false;
+    const eligibleSender = isEligibleSenderSource(expectedConnector);
+    const senderState = eligibleSender ? this.outboundSenderState() : resolveOutboundSenderState([], '', '', false, '', false);
+    if (eligibleSender && (senderState.loading || !senderState.canSend)) {
+      this.connectorThreadError = senderState.loading ? 'outbound_sender_loading' : senderState.loadFailed ? 'outbound_sender_load_failed' : 'invalid_sender_selection';
+      return false;
+    }
     let owner: OwnerSnapshot;
     try { owner = this.capture(); } catch (error) {
       this.connectorThreadError = error instanceof Error ? error.message : 'offline';
       return false;
     }
+    const opKey = JSON.stringify(['connector', owner.scope, owner.managerId, expectedConnector, expectedThread]);
+    const clientId = this.uncertainClientIds.get(opKey) || util.generateRandomUUID();
+    const senderTarget = eligibleSender ? this.activeSenderTarget() : undefined;
     const sendSeq = ++this.connectorThreadSendSeq;
     const loadSeq = this.connectorThreadSeq;
     const isGitHub = this.connectorThreadChat ? isGitHubThreadKind(this.connectorThreadChat.kind) : false;
     const outboundText = isGitHub ? formatGitHubQuoteReply(quote, trimmed) : trimmed;
-    const replyToId = isGitHub ? '' : (quote?.id || '');
+    const replyToId = isGitHub ? '' : (quote?.id || '').trim();
+    const cleanMentions = mentionsOverride !== undefined ? sanitizeOutboundMentions(mentionsOverride) : this.replyMentions.slice();
+    const useOutbound = eligibleSender && senderState.hasOptions && !!senderState.effectiveKey;
     this.connectorThreadSending = true;
     this.connectorThreadError = '';
     try {
-      const replyPath = buildConnectorThreadReplyPath(expectedConnector, owner.managerId);
-      const body = buildConnectorThreadReplyBody(expectedThread, action, outboundText, replyToId);
-      await owner.repo.call(replyPath, 'POST', body);
+      if (useOutbound) {
+        const outboundPath = buildMessagingOutboundPath(expectedConnector, expectedThread, owner.managerId);
+        const body = buildMessagingOutboundBody(
+          clientId,
+          outboundText,
+          senderState.effectiveKey,
+          replyToId,
+          false,
+          cleanMentions,
+          this.connectorAccountId()
+        );
+        await owner.repo.call(outboundPath, 'POST', body, clientId);
+      } else {
+        const replyPath = buildConnectorThreadReplyPath(expectedConnector, owner.managerId);
+        const body = buildConnectorThreadReplyBody(expectedThread, action, outboundText, replyToId);
+        await owner.repo.call(replyPath, 'POST', body, clientId);
+      }
       if (sendSeq !== this.connectorThreadSendSeq || !this.ownsConnector(owner, expectedConnector, expectedThread)) return false;
+      this.clearUncertainClientId(opKey);
+      this.connectorThreadWriteState = 'sent';
+      this.replyMentions = [];
+      this.connectorThreadReplyTo = '';
     } catch (error) {
       if (sendSeq === this.connectorThreadSendSeq && this.ownsConnector(owner, expectedConnector, expectedThread)) {
-        this.connectorThreadError = this.errorCode(error as Error);
+        const failure = error as Error;
+        const rawBody = failure instanceof HttpFailure ? failure.rawBody : '';
+        const delivered = extractDeliveredState(rawBody);
+        const ambiguous = isDeliveredUnknown(rawBody, failure instanceof HttpFailure && failure.resultUnknown);
+        if (ambiguous) {
+          this.setUncertainClientId(opKey, clientId);
+          this.connectorThreadWriteState = 'unknown';
+          this.connectorThreadError = 'result_unknown';
+        } else {
+          this.connectorThreadError = this.errorCode(failure);
+          const status = failure instanceof HttpFailure ? failure.status : 0;
+          const code = failure instanceof HttpFailure ? failure.code : '';
+          const shouldInvalidate = senderTarget
+            ? (senderTarget.kind === 'inbox'
+              ? shouldInvalidateInboxSenders(code, delivered, status, !!senderState.effectiveKey)
+              : shouldInvalidateMessagingSenders(code, delivered, status, !!senderState.effectiveKey))
+            : false;
+          if (senderTarget && shouldInvalidate) {
+            this.sendersCache.invalidatePrefix(senderTarget.prefix);
+            this.outboundSendersResolved = false;
+            void this.syncOutboundSenders(true);
+          }
+        }
       }
       return false;
     } finally {
@@ -2208,6 +2755,9 @@ export class InboxWorkspace {
       this.connectorThreadChat = refreshed.chat;
       this.connectorThreadBefore = refreshed.before || this.connectorThreadBefore;
     } catch (_) { /* Keep reply success even if follow-up refresh fails. */ }
+    if (this.ownsConnector(owner, expectedConnector, expectedThread)) {
+      await this.syncOutboundSenders();
+    }
     return true;
   }
 
@@ -2654,6 +3204,8 @@ export class InboxWorkspace {
       const changes = parseAgentDocChanges(nextDetail);
       this.draftReplyChanges = changes;
       this.draftReplyAgent = agent;
+      const draftMentions = parseOutboundMentions(raw['mentions'] || agent['mentions'] || data['mentions']);
+      if (draftMentions.length > 0) this.replyMentions = draftMentions;
       if (draft && !this.replyDraft.trim()) this.setReplyDraft(draft);
       return {
         draft,

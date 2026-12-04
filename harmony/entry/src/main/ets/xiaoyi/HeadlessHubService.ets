@@ -243,6 +243,8 @@ function decodeInteractions(rows: Record<string, Object>[]): XiaoYiInteraction[]
     const data = Object.keys(nested).length > 0 ? nested : row;
     const fields = Wire.rows(data, 'fields');
     const hasRequiredFields = fields.some((f: Record<string, Object>): boolean => !Wire.bool(f, 'optional'));
+    const hasSenderOptions = Wire.rows(data, 'sender_options').length > 0;
+    const hasEditableText = Wire.has(data, 'editable_text') && typeof data['editable_text'] === 'string';
     return {
       id: Wire.text(data, 'id', Wire.text(row, 'id')),
       machineId: Wire.text(data, 'machine_id', Wire.text(row, 'machine_id')),
@@ -256,7 +258,9 @@ function decodeInteractions(rows: Record<string, Object>[]): XiaoYiInteraction[]
       muted: Wire.bool(data, 'muted') || Wire.bool(row, 'muted'),
       quiet: Wire.bool(data, 'quiet') || Wire.bool(row, 'quiet'),
       planThen: Wire.text(data, 'plan_then'),
-      hasRequiredFields: hasRequiredFields
+      hasRequiredFields: hasRequiredFields,
+      hasSenderOptions: hasSenderOptions,
+      hasEditableText: hasEditableText
     };
   });
 }

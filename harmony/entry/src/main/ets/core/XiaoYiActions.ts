@@ -37,6 +37,8 @@ export interface XiaoYiInteraction {
   quiet: boolean;
   planThen: string;
   hasRequiredFields: boolean;
+  hasSenderOptions?: boolean;
+  hasEditableText?: boolean;
 }
 
 export interface XiaoYiMuteRules {
@@ -240,6 +242,9 @@ export function buildApprovalPayload(decision: XiaoYiInteraction): XiaoYiApprova
   if (decision.kind === 'permission') {
     if (decision.hasRequiredFields || decision.toolName === 'secret_run' || decision.toolName === 'secret_handoff') {
       return { kind: 'needs_screen', reason: 'secret_fields' };
+    }
+    if (decision.hasSenderOptions || decision.hasEditableText) {
+      return { kind: 'needs_screen', reason: 'outbound_review_required' };
     }
     const body: Record<string, Object> = {};
     body['allow'] = true;

@@ -4,6 +4,7 @@ import { PhoneOutlineIcon } from '../design/PhoneOutlineIcon';
 import { Symbols } from '../design/Symbols';
 import { AgentDecisionQueue, AgentDecisionCard } from '../models/AgentDecisionQueue';
 import { InteractionDecisionForm } from './InteractionDecisionForm';
+import { OutboundSenderPicker } from './OutboundSenderPicker';
 import { RuleSuggestionBar } from './RuleSuggestionBar';
 import { util } from '@kit.ArkTS';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
@@ -1711,6 +1712,18 @@ export struct AssistantCards {
           .onChange((value: string) => this.feed.setMessageDraft(this.messageId(item), value)).id('assistant-feed.draft.' + this.messageId(item))
       }
       if (this.messageState(item) === 'open') {
+        if (this.feed.messageSenderState(item).hasOptions || this.feed.messageSenderState(item).loading || this.feed.messageSenderState(item).loadFailed) {
+          OutboundSenderPicker({
+            state: this.feed.messageSenderState(item),
+            forApproval: false,
+            disabled: this.feed.busyKeys.includes('message:' + this.messageId(item)),
+            compact: this.environment.isCompactSlab,
+            canRetry: true,
+            identityPrefix: 'assistant.message.sender.' + this.messageId(item),
+            onSelect: (key: string) => this.feed.selectMessageSender(this.messageId(item), key),
+            onRetry: () => { void this.feed.loadMessageSenders(item, true); }
+          })
+        }
         Row({ space: Tokens.gap }) {
           Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_send')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_send', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('assistant_feed_send')).bindTips(tr('assistant_feed_send')).enabled(this.feed.messageCanSend(item)).onClick(() => this.confirmSend(item))
           Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('assistant_feed_dismiss')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('assistant_feed_dismiss', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('assistant_feed_dismiss')).bindTips(tr('assistant_feed_dismiss')).enabled(this.feed.messageCanDismiss(item))
@@ -1745,8 +1758,11 @@ export struct AssistantCards {
 
   private confirmSend(item: Record<string, Object>): void {
     const id = Wire.text(item, 'id'), body = Wire.object(item, 'body'), draft = this.feed.messageDraft(item);
+    const senderState = this.feed.messageSenderState(item);
+    if (!this.feed.messageCanSend(item) || !senderState.canSend) return;
+    const senderLine = senderState.effectiveSelected ? tr('outbound_send_as') + ': ' + senderState.effectiveSelected.label : '';
     const destination = [Wire.text(body, 'source'), Wire.text(body, 'sender'), Wire.text(body, 'chat')].filter((value: string) => !!value).join(' · ');
-    const details = [destination, Wire.text(body, 'text'), draft].filter((value: string) => !!value).join('\n\n');
+    const details = [destination, senderLine, Wire.text(body, 'text'), draft].filter((value: string) => !!value).join('\n\n');
     this.getUIContext().showAlertDialog({ title: tr('assistant_feed_confirm_send'), message: details,
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: { value: tr('assistant_feed_send'), action: () => this.feed.sendMessage(id, draft) } });

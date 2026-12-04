@@ -24,6 +24,7 @@ import { toastCenter } from '../models/ToastCenter';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { MarkdownText } from './MarkdownText';
+import { OutboundSenderPicker } from './OutboundSenderPicker';
 
 /**
  * Full connector conversation / GitHub PR & Issue thread sheet aligned with
@@ -41,7 +42,12 @@ export struct ConnectorThreadSheet {
   @Local private env: NativeEnvironment = nativeEnvironment;
 
   aboutToAppear(): void {
+    this.workspace.setConnectorThreadOpen(true);
     void this.workspace.loadConnectorThread();
+  }
+
+  aboutToDisappear(): void {
+    this.workspace.setConnectorThreadOpen(false);
   }
 
   private headerTitle(): string {
@@ -127,11 +133,14 @@ export struct ConnectorThreadSheet {
 
   private async submitReply(): Promise<void> {
     const text = this.replyText.trim();
-    if (!text || this.workspace.connectorThreadSending) return;
+    const senderState = this.workspace.outboundSenderState();
+    if (!text || this.workspace.connectorThreadSending || this.workspace.connectorThreadWriteState === 'unknown' ||
+      this.workspace.hasUncertainConnectorReply() || !senderState.canSend) return;
     const sent = await this.workspace.replyConnectorThread(text, this.quotedMessage);
     if (sent) {
       this.replyText = '';
       this.quotedMessage = undefined;
+      this.workspace.setConnectorThreadReplyTo('');
       Haptics.success();
     } else {
       Haptics.error();
@@ -287,6 +296,8 @@ export struct ConnectorThreadSheet {
         .onClick(() => {
           Haptics.selection();
           this.quotedMessage = message;
+          const isGitHub = this.workspace.connectorThreadChat ? isGitHubThreadKind(this.workspace.connectorThreadChat.kind) : false;
+          this.workspace.setConnectorThreadReplyTo(isGitHub ? '' : message.id);
         })
         .id('connector.thread.quote.' + message.id)
       }
@@ -683,6 +694,19 @@ export struct ConnectorThreadSheet {
 
       if (this.workspace.connectorThreadChat && this.workspace.connectorThreadChat.reply) {
         Column({ space: Tokens.spaceS }) {
+          if (this.workspace.outboundSenderState().hasOptions || this.workspace.outboundSenderState().loading || this.workspace.outboundSenderState().loadFailed) {
+            OutboundSenderPicker({
+              state: this.workspace.outboundSenderState(),
+              forApproval: false,
+              disabled: this.workspace.connectorThreadSending || this.workspace.connectorThreadWriteState === 'unknown' || this.workspace.hasUncertainConnectorReply(),
+              compact: this.env.isCompactSlab,
+              canRetry: true,
+              identityPrefix: 'connector.thread.sender',
+              onSelect: (key: string) => this.workspace.selectOutboundSender(key),
+              onRetry: () => { void this.workspace.syncOutboundSenders(true); }
+            })
+          }
+
           if (this.quotedMessage) {
             Row({ space: Tokens.spaceS }) {
               Column({ space: Tokens.spaceXxs }) {
@@ -713,6 +737,7 @@ export struct ConnectorThreadSheet {
               .onClick(() => {
                 Haptics.tap();
                 this.quotedMessage = undefined;
+                this.workspace.setConnectorThreadReplyTo('');
               })
               .id('connector.thread.quote.cancel')
             }
@@ -753,7 +778,13 @@ export struct ConnectorThreadSheet {
             }
             .attributeModifier(ButtonStyles.iconPrimary)
             .accessibilityText(tr('send'))
-            .enabled(!!this.replyText.trim() && !this.workspace.connectorThreadSending)
+            .enabled(
+              !!this.replyText.trim() &&
+              !this.workspace.connectorThreadSending &&
+              this.workspace.connectorThreadWriteState !== 'unknown' &&
+              !this.workspace.hasUncertainConnectorReply() &&
+              this.workspace.outboundSenderState().canSend
+            )
             .onClick(() => { void this.submitReply(); })
             .id('connector.thread.send')
           }

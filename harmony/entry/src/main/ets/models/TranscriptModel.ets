@@ -11,6 +11,27 @@ import { ResourceRow, Wire } from './Wire';
 import { LocalStore } from '../platform/LocalStore';
 import { boundedTranscriptCache } from '../core/TranscriptCache';
 import { DELTA_PACER_WINDOW_MS, DeltaPacer } from '../core/DeltaPacer';
+import type { ItemsLoadFailure } from '../core/ItemsLoadRecovery';
+import {
+  classifyItemsError,
+  FALLBACK_ITEMS_FAILURE,
+  ITEMS_AUTO_RETRY_DELAYS_MS,
+  itemsAutoRetryDelayMs
+} from '../core/ItemsLoadRecovery';
+
+export interface TranscriptLoadState {
+  readonly anchored: boolean;
+  readonly partial: boolean;
+  readonly pageError: ItemsLoadFailure | null;
+  readonly retrying: boolean;
+  readonly autoRetryPending: boolean;
+}
+
+export interface TranscriptModelOptions {
+  readonly onLoadState?: (state: TranscriptLoadState) => void;
+  readonly autoRetry?: boolean;
+  readonly retryDelaysMs?: readonly number[];
+}
 
 // One full provider snapshot. The Hub transport's own connection state is tracked separately.
 class ToolActivityFrame {
@@ -117,12 +138,135 @@ export class TranscriptModel {
   private readonly publish: (items: readonly TranscriptItem[], hasMore: boolean, historyReady: boolean) => void;
   private readonly failure: (error: Error) => void;
   private readonly preview: (text: string) => void;
+  private readonly onLoadState?: (state: TranscriptLoadState) => void;
+  private readonly autoRetryEnabled: boolean;
+  private readonly retryDelaysMs: readonly number[];
+  private _anchored: boolean = false;
+  private rewritingAnchoredHistory: boolean = false;
+  private _partial: boolean = false;
+  private _pageError: ItemsLoadFailure | null = null;
+  private _retrying: boolean = false;
+  private _autoRetryPending: boolean = false;
+  private autoRetryAttempts: number = 0;
+  private autoRetryTimer: number = -1;
+
+  get anchored(): boolean { return this._anchored; }
+  get partial(): boolean { return this._partial; }
+  get pageError(): ItemsLoadFailure | null { return this._pageError; }
+  get retrying(): boolean { return this._retrying; }
+  get autoRetryPending(): boolean { return this._autoRetryPending; }
+  get hasPendingAutoRetryTimer(): boolean { return this.autoRetryTimer !== -1; }
 
   constructor(row: ResourceRow, repository: HubRepository, local: LocalStore, key: string,
     publish: (items: readonly TranscriptItem[], hasMore: boolean, historyReady: boolean) => void, failure: (error: Error) => void,
-    preview: (text: string) => void = (_text: string): void => {}, toolsChanged: () => void = (): void => {}, liveSubscription: boolean = true) {
+    preview: (text: string) => void = (_text: string): void => {}, toolsChanged: () => void = (): void => {},
+    liveSubscription: boolean = true, options?: TranscriptModelOptions) {
     this.row = row; this.repository = repository; this.local = local; this.key = key; this.publish = publish; this.failure = failure; this.preview = preview; this.toolsChanged = toolsChanged;
     this.liveSubscription = liveSubscription;
+    this.onLoadState = options?.onLoadState;
+    this.autoRetryEnabled = options?.autoRetry ?? true;
+    this.retryDelaysMs = options?.retryDelaysMs ?? ITEMS_AUTO_RETRY_DELAYS_MS;
+  }
+  loadState(): TranscriptLoadState {
+    return {
+      anchored: this._anchored,
+      partial: this._partial,
+      pageError: this._pageError,
+      retrying: this._retrying,
+      autoRetryPending: this._autoRetryPending
+    };
+  }
+  private emitLoadState(): void {
+    if (this.onLoadState) this.onLoadState(this.loadState());
+  }
+  private clearAutoRetryTimer(): void {
+    if (this.autoRetryTimer !== -1) {
+      clearTimeout(this.autoRetryTimer);
+      this.autoRetryTimer = -1;
+    }
+  }
+  private markAuthoritativeAnchored(): void {
+    this.clearAutoRetryTimer();
+    this._anchored = true;
+    this.rewritingAnchoredHistory = false;
+    this._partial = false;
+    this._pageError = null;
+    this._autoRetryPending = false;
+    this.autoRetryAttempts = 0;
+    this.emitLoadState();
+  }
+  private scheduleAutoRetry(): void {
+    if (!this.active || !this.autoRetryEnabled || (this._anchored && !this._partial)) {
+      this.clearAutoRetryTimer();
+      this._autoRetryPending = false;
+      this.emitLoadState();
+      return;
+    }
+    if (this._pageError && !this._pageError.retryable) {
+      this.clearAutoRetryTimer();
+      this._autoRetryPending = false;
+      this.emitLoadState();
+      return;
+    }
+    if (this.autoRetryTimer !== -1) return;
+    const delay = itemsAutoRetryDelayMs(this.autoRetryAttempts, this.retryDelaysMs);
+    if (delay === null) {
+      this._autoRetryPending = false;
+      this.emitLoadState();
+      return;
+    }
+    const owner = this.sync;
+    this._autoRetryPending = true;
+    this.emitLoadState();
+    this.autoRetryTimer = setTimeout(() => {
+      this.autoRetryTimer = -1;
+      if (!this.active || owner !== this.sync || (this._anchored && !this._partial)) {
+        this._autoRetryPending = false;
+        this.emitLoadState();
+        return;
+      }
+      this.autoRetryAttempts++;
+      this._autoRetryPending = false;
+      this.emitLoadState();
+      void this.latest();
+    }, delay);
+  }
+  pauseAutoRetry(): void {
+    this.clearAutoRetryTimer();
+    if (this._autoRetryPending) {
+      this._autoRetryPending = false;
+      this.emitLoadState();
+    }
+  }
+  async retryNow(): Promise<void> {
+    if (!this.active) return;
+    this.clearAutoRetryTimer();
+    this.autoRetryAttempts = 0;
+    this._autoRetryPending = false;
+    this._retrying = true;
+    this.emitLoadState();
+    try {
+      await this.latest();
+    } finally {
+      if (this.active) {
+        this._retrying = false;
+        this.emitLoadState();
+      }
+    }
+  }
+  async onSocketReconnected(): Promise<void> {
+    if (!this.active) return;
+    if (this.liveSubscription) {
+      await this.drive(this.sync.reconnect(this._anchored));
+    }
+    if (!this.active) return;
+    if (!this._anchored && (!this._pageError || this._pageError.retryable)) {
+      this.clearAutoRetryTimer();
+      this.autoRetryAttempts = 0;
+      this._autoRetryPending = false;
+      this.emitLoadState();
+      await this.latest();
+    }
   }
   // A historical viewport can finish a gesture without rebuilding its live tail.
   // The reducer continues accepting every event. Explicit history reads still publish immediately.
@@ -268,6 +412,12 @@ export class TranscriptModel {
     this.fillRunning = false;
     this.fillRequested = false;
     this.historyReady = false;
+    this._anchored = false;
+    this.rewritingAnchoredHistory = false;
+    this._partial = false;
+    this.clearAutoRetryTimer();
+    this._autoRetryPending = false;
+    this.autoRetryAttempts = 0;
     return true;
   }
   private observeTailBranches(data: Record<string, Object>, authoritative: boolean): void {
@@ -281,10 +431,11 @@ export class TranscriptModel {
   }
   private currentRead(owner: TranscriptSync): boolean { return this.active && owner === this.sync; }
   private cursorWasReplaced(batch: TranscriptBatch): boolean {
+    if (!this.reducer.history || !batch.history || batch.history === this.reducer.history) return false;
     if (!this.observeHistory(batch.history)) return false;
     // The cursor named a position in the old file. Clear its cache before attempting the replacement read.
     this.reducer.restore({ items: [], history: batch.history ?? null, covered: 0, hasMore: null, loadedOnce: false });
-    this.emit();
+    this.emit(true, true);
     return true;
   }
   private batch(data: Record<string, Object>): TranscriptBatch {
@@ -297,6 +448,7 @@ export class TranscriptModel {
     if (Wire.has(data, 'backlog')) canonical['backlog'] = Wire.bool(data, 'backlog');
     if (Wire.has(data, 'has_more')) canonical['hasMore'] = Wire.bool(data, 'has_more');
     if (Wire.has(data, 'more_after')) canonical['moreAfter'] = Wire.bool(data, 'more_after');
+    if (Wire.has(data, 'fallback')) canonical['fallback'] = Wire.bool(data, 'fallback');
     return canonical as Object as TranscriptBatch;
   }
   async open(): Promise<void> {
@@ -314,7 +466,7 @@ export class TranscriptModel {
           this.emit();
         } catch (_) {}
       }
-      if (this.liveSubscription) await this.drive(this.sync.reconnect());
+      if (this.liveSubscription) await this.drive(this.sync.reconnect(this._anchored));
       await this.latest();
     } finally { this.opening = false; }
   }
@@ -332,18 +484,47 @@ export class TranscriptModel {
       // An unscoped latest page can still be current if a push established the same history in the meantime.
       if (owner !== this.sync && Wire.text(data, 'history') !== this.reducer.history) { this.refreshAgain = true; return; }
       const batch = this.batch(data);
+      if (batch.fallback === true) {
+        // Degraded fallback page: display items without anchoring, without clearing pageError,
+        // without locking loadEarlier (`hasMore`), and without writing to local disk cache.
+        this.reducer.mergeUnanchored(batch.items, batch.hasMore ?? null);
+        this._partial = true;
+        this._pageError = this._pageError ?? FALLBACK_ITEMS_FAILURE;
+        this.emit(false);
+        this.emitLoadState();
+        this.scheduleAutoRetry();
+        return;
+      }
       this.observeHistory(batch.history);
       this.observeTailBranches(data, true);
       owner = this.sync;
       await this.drive(owner.settle(this.reducer.latest(batch)));
-      if (this.currentRead(owner)) { this.lastVerifiedHistory = Date.now(); this.historyReady = Wire.has(data, 'has_more'); this.emit(); }
+      if (this.currentRead(owner)) {
+        this.lastVerifiedHistory = Date.now();
+        this.historyReady = Wire.has(data, 'has_more');
+        this.markAuthoritativeAnchored();
+        this.emit();
+      }
     } catch (error) {
-      if (this.currentRead(owner)) this.failure(error as Error);
-      else this.refreshAgain = this.active;
+      if (this.currentRead(owner)) {
+        const classified = classifyItemsError(error as Object);
+        this._pageError = classified;
+        if (!classified.retryable) {
+          this.clearAutoRetryTimer();
+          this._autoRetryPending = false;
+        }
+        this.emitLoadState();
+        this.failure(error as Error);
+        if (classified.retryable) {
+          this.scheduleAutoRetry();
+        }
+      } else {
+        this.refreshAgain = this.active;
+      }
     } finally {
       this.refreshing = false;
-      // A push may overtake this latest page. Resume its fill through the normal paged reader.
-      if (this.currentRead(owner) && !this.fillRunning) {
+      // A push may overtake this latest page. Resume its fill only once anchored.
+      if (this.currentRead(owner) && !this.fillRunning && this._anchored) {
         owner.finishFill();
         if (owner.behind || this.fillRequested || this.reducer.items.some((item) => item.seq > this.reducer.covered)) {
           this.fillRequested = false;
@@ -372,16 +553,45 @@ export class TranscriptModel {
       return;
     }
     const batch = this.batch(data), previouslyCovered = this.reducer.covered;
+    if (batch.fallback === true) {
+      this.reducer.mergeUnanchored(batch.items, batch.hasMore ?? null);
+      this._partial = true;
+      this._pageError = this._pageError ?? FALLBACK_ITEMS_FAILURE;
+      if (this.historyReaders > 0) this.pendingItems = true;
+      else this.emit(false);
+      this.emitLoadState();
+      this.scheduleAutoRetry();
+      return;
+    }
+    const isReplace = Wire.text(data, 'type') === 'items_replace';
+    const authoritativeReplay = isReplace || ((batch.backlog === true || batch.fromSeq === 0) && batch.moreAfter !== true);
+    if (!this._anchored && !authoritativeReplay) {
+      // Unanchored incremental WS push (whether cold or over cached history): display items without
+      // clearing pageError, without stopping auto-retry, without advancing covered/loadedOnce,
+      // without triggering fetch_after gap fill, and without disk persistence.
+      this.reducer.mergeUnanchored(batch.items);
+      if (this.historyReaders > 0) this.pendingItems = true;
+      else this.emit(false);
+      return;
+    }
+    const wasAnchored = this._anchored;
     const rewritten = this.observeHistory(batch.history);
     if (rewritten) this.historyReady = batch.fromSeq === 0 || (batch.backlog === true && batch.hasMore !== undefined);
-    this.observeTailBranches(data, Wire.text(data, 'type') === 'items_replace');
-    if (Wire.text(data, 'type') === 'items_replace') {
+    if (wasAnchored && rewritten && batch.fromSeq === 0 && batch.moreAfter === true) {
+      this.rewritingAnchoredHistory = true;
+    }
+    this.observeTailBranches(data, isReplace);
+    if (isReplace) {
       this.bufferedOlder = undefined; this.warmedBefore = -1;
       this.sync.reload(batch.items, batch.history || null, batch.toSeq || null, batch.hasMore === true);
+      this.markAuthoritativeAnchored();
     }
     else {
       const gap = this.reducer.apply(batch);
       if (gap === 'fill') this.fillRequested = true;
+      if (authoritativeReplay && gap === 'none') {
+        this.markAuthoritativeAnchored();
+      }
       this.drive(this.sync.settle(gap)).catch((error: Error) => this.failure(error));
     }
     if ((this.toolActivity.hasActivity() || this.paneThinking || this.paneCompacting) && !batch.backlog &&
@@ -392,8 +602,8 @@ export class TranscriptModel {
         this.replaceLiveTools(new ToolActivityFrame(), false);
       }
     }
-    if (this.historyReaders > 0 && !rewritten && Wire.text(data, 'type') !== 'items_replace') this.pendingItems = true;
-    else this.emit(rewritten || Wire.text(data, 'type') === 'items_replace');
+    if (this.historyReaders > 0 && !rewritten && !isReplace) this.pendingItems = true;
+    else this.emit(rewritten || isReplace);
   }
   /** Recover a summary-only plan without unfolding work or moving the chat's history cursor. */
   async readPlanDetails(wanted: ConversationPlan, stillOpen: () => boolean): Promise<ConversationPlan | undefined> {
@@ -478,6 +688,9 @@ export class TranscriptModel {
             const batch = this.batch(data);
             if (this.cursorWasReplaced(batch)) { await this.latest(); return; }
             const result = owner.after(batch);
+            if (this.rewritingAnchoredHistory && result.gap === 'none' && result.actions.length === 0 && batch.fallback !== true) {
+              this.markAuthoritativeAnchored();
+            }
             this.emit(false);
             await this.drive(result.actions.filter((candidate) => candidate.kind !== 'fetch_after'));
             const following = result.actions.find((candidate) => candidate.kind === 'fetch_after');
@@ -486,6 +699,7 @@ export class TranscriptModel {
           if (this.currentRead(owner)) this.flush().catch((error: Error) => { if (this.active) this.failure(error); });
         } catch (error) {
           if (!this.currentRead(owner)) return;
+          this.rewritingAnchoredHistory = false;
           owner.finishFill();
           if (error instanceof Error) throw error;
           throw new Error('failed');
@@ -493,7 +707,7 @@ export class TranscriptModel {
       } else if (action.kind === 'subscribe') {
         if (!this.liveSubscription) continue;
         const payload: Record<string, Object> = Wire.payload(['type', 'machine_id', 'session_id'], ['subscribe', this.row.machine, this.row.session || this.row.id]);
-        if (action.sinceSeq !== undefined) payload['since_seq'] = action.sinceSeq;
+        if (this._anchored && action.sinceSeq !== undefined) payload['since_seq'] = action.sinceSeq;
         this.repository.transport.send(JSON.stringify(payload));
       } else if (action.kind === 'fetch_latest') {
         await this.pendingFetches;
@@ -567,7 +781,7 @@ export class TranscriptModel {
     this.pendingPersist = operation;
     return operation;
   }
-  private emit(immediate: boolean = true): void {
+  private emit(immediate: boolean = true, allowUnanchoredPersist: boolean = false): void {
     if (!this.active) return;
     this.pendingItems = false;
     if (this.publishedVersion !== this.reducer.contentVersion) {
@@ -577,6 +791,7 @@ export class TranscriptModel {
     if ((this.liveText || this.pacer.pendingText(this.deltaPacerKey()) !== undefined) && this.previewLanded()) this.clearPreview();
     this.publish(this.publishedItems, this.reducer.hasMore === true, this.historyReady);
     if (!this.liveSubscription) return; // The visible chat owns its cache and WebSocket subscription.
+    if ((!this._anchored || this._partial) && !allowUnanchoredPersist) return; // Never persist unanchored or fallback views.
     // Serialize the snapshot only when what it would hold changed, and write it at most every throttle period.
     const stamp = JSON.stringify([this.publishedVersion, this.reducer.history, this.reducer.covered, this.reducer.hasMore, this.reducer.loadedOnce]);
     if (stamp === this.cachedStamp && !this.persistDirty) return;
@@ -592,19 +807,23 @@ export class TranscriptModel {
       const delay = Math.max(100, TranscriptModel.PERSIST_THROTTLE_MS - elapsed);
       this.persistTimer = setTimeout(() => {
         this.persistTimer = -1;
-        if (this.active && this.persistDirty) this.persistSnapshot().catch(() => {});
+        if (this.active && this.persistDirty && this._anchored && !this._partial) this.persistSnapshot().catch(() => {});
       }, delay);
     }
   }
   flush(): Promise<void> {
     this.clearPersistTimer();
     if (!this.liveSubscription) return Promise.resolve();
+    if (!this._anchored || this._partial) return this.pendingPersist;
     if (!this.persistDirty) return this.pendingPersist;
     return this.persistSnapshot();
   }
   close(): Promise<void> {
     if (!this.active) return this.pendingPersist;
-    if (this.liveSubscription && this.pendingItems) this.persistDirty = true;
+    this.clearAutoRetryTimer();
+    this._autoRetryPending = false;
+    this._retrying = false;
+    if (this.liveSubscription && this.pendingItems && this._anchored && !this._partial) this.persistDirty = true;
     const flushed = this.flush().catch(() => {});
     this.active = false; this.clearLive(); this.publishedItems = []; this.bufferedOlder = undefined;
     if (!this.liveSubscription) return flushed;

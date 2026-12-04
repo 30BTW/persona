@@ -32,6 +32,7 @@ import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { OutboundSenderPicker } from './OutboundSenderPicker';
 
 /**
  * Triage Banner & Unread Sources Notice from `GET /api/v1/inbox` (`triage`).
@@ -648,6 +649,18 @@ export struct InboxDraftReplySheet {
               .minFontScale(Tokens.typeMinScale('secondary'))
               .maxFontScale(Tokens.typeMaxScale('secondary'))
               .fontColor(Colors.danger)
+          }
+          if (this.workspace.outboundSenderState().hasOptions || this.workspace.outboundSenderState().loading || this.workspace.outboundSenderState().loadFailed) {
+            OutboundSenderPicker({
+              state: this.workspace.outboundSenderState(),
+              forApproval: false,
+              disabled: !this.workspace.canWrite(),
+              compact: this.env.isCompactSlab,
+              canRetry: true,
+              identityPrefix: 'inbox.draft.sender',
+              onSelect: (key: string) => this.workspace.selectOutboundSender(key),
+              onRetry: () => { void this.workspace.syncOutboundSenders(true); }
+            })
           }
           TextArea({ text: this.draftText })
             .fontSize(Tokens.typeSize('bodyReading', this.env.isCompactSlab))

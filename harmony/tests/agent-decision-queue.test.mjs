@@ -5,6 +5,8 @@ import test from 'node:test';
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (context.parentURL?.endsWith('.ets') && specifier === '../core/OutboundSenders')
+      return { url:new URL(specifier+'.ts',context.parentURL).href, shortCircuit:true };
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('./'))
       return { url:new URL(specifier+'.ets',context.parentURL).href, shortCircuit:true };
     return next(specifier,context);

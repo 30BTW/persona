@@ -5,7 +5,9 @@ import {
   interactionCanSubmit,
   interactionIsOpen,
   interactionRequiresCardInput,
-  interactionSupervisorHeld
+  interactionResolution,
+  interactionSupervisorHeld,
+  outboundSenderErrorKey
 } from './InteractionDecision';
 
 // A runtime can host several providers. Its own name alone does not identify which one is asking.
@@ -198,8 +200,15 @@ export class AgentDecisionQueue {
       }
       const dispatch=():boolean => current() && this.cards.some((pending:AgentDecisionCard) =>
         pending.key===card.key && pending.request.raw===actual.request.raw && interactionCanSubmit(pending.request));
-      await repo.resolve(actual.request,option,values,op,dispatch,fromCard);
+      let submittedResolution: Record<string, Object> | undefined = undefined;
+      try { submittedResolution = interactionResolution(actual.request, option, values); } catch (_) {}
+      const resolveResult = await repo.resolve(actual.request,option,values,op,dispatch,fromCard);
       if (current()) {
+        const resObj = resolveResult ? Wire.object(resolveResult, 'resolution') : {};
+        const authoritative = resolveResult && resolveResult['already'] === true && Object.keys(resObj).length > 0
+          ? resObj
+          : submittedResolution;
+        if (authoritative) card.request.resolution = authoritative;
         this.acknowledged.set(card.key,card.request.raw);
         card.request.status='resolved';
         this.cards=this.cards.filter((value:AgentDecisionCard) => value.key!==card.key);
@@ -208,8 +217,13 @@ export class AgentDecisionQueue {
       if (current()) {
         const data=failure as Object as Record<string,Object>;
         const errCode=Wire.text(data,'code');
+        const errStatus=Wire.number(data,'status',0);
+        const errBody=Wire.text(data,'rawBody');
+        const errMsg=failure instanceof Error ? failure.message : '';
+        const senderErr=outboundSenderErrorKey(errStatus, errCode, errBody, errMsg);
         this.error=Wire.bool(data,'resultUnknown') ? 'result_unknown' : Wire.bool(data,'resultPending') ? 'pending' :
-          ['secret_handoff_elsewhere','secret_run_env_elsewhere','secret_run_card_only','secret_handoff_card_only'].includes(errCode) ? errCode : 'failed';
+          senderErr ? senderErr :
+          ['secret_handoff_elsewhere','secret_run_env_elsewhere','secret_run_card_only','secret_handoff_card_only','outbound_card_only'].includes(errCode) ? errCode : 'failed';
       }
     } finally {
       if (this.generation===generation) {

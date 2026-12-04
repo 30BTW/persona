@@ -1,10 +1,29 @@
 import { Decision, DecisionField, Wire } from './Wire';
 import type {
+  OutboundSenderState,
+  PermissionAnsweredEcho,
+  SenderOption
+} from '../core/OutboundSenders';
+import {
+  canUsePermissionOwnerPhrase,
+  isPermissionEditedTextBlank,
+  isPermissionTextEdited,
+  MAX_DENY_REASON_LENGTH,
+  outboundSenderErrorKey,
+  parseSenderOptions,
+  permissionAnsweredEcho,
+  permissionOccurrenceKey,
+  permissionOffersAlways,
+  resolveOutboundSenderState
+} from '../core/OutboundSenders';
+import type {
   DelegatedQuestion,
   DelegatedQuestionOption,
   InteractionReansweredPayload,
   InteractionResolutionInfo
 } from '../core/DelegateDecisions';
+
+export { outboundSenderErrorKey };
 
 export const SECRET_HANDOFF_TOOL: string = 'secret_handoff';
 export const SECRET_RUN_TOOL: string = 'secret_run';
@@ -182,10 +201,72 @@ export function interactionIsSecretRun(request: Decision): boolean {
   return request.kind === 'permission' && interactionToolName(request) === SECRET_RUN_TOOL;
 }
 
+export function interactionSenderOptions(request: Decision): SenderOption[] {
+  if (request.kind !== 'permission') return [];
+  return parseSenderOptions(rawInteraction(request)['sender_options']);
+}
+
+export function interactionHasSenderOptions(request: Decision): boolean {
+  return interactionSenderOptions(request).length > 0;
+}
+
+export function interactionDefaultSender(request: Decision): string {
+  if (request.kind !== 'permission') return '';
+  return Wire.text(rawInteraction(request), 'default_sender').trim();
+}
+
+export function interactionHasEditableText(request: Decision): boolean {
+  if (request.kind !== 'permission') return false;
+  const data = rawInteraction(request);
+  return Wire.has(data, 'editable_text') && typeof data['editable_text'] === 'string';
+}
+
+export function interactionEditableText(request: Decision): string {
+  if (!interactionHasEditableText(request)) return '';
+  return Wire.text(rawInteraction(request), 'editable_text');
+}
+
+export function interactionCreatedAt(request: Decision): string {
+  const outer = rawRecord(request);
+  const inner = Wire.object(outer, 'interaction');
+  return Wire.text(inner, 'created_at', Wire.text(outer, 'created_at'));
+}
+
+export function interactionOccurrenceKey(request: Decision): string {
+  const data = rawInteraction(request);
+  const machine = request.machine || Wire.text(data, 'machine_id');
+  const session = request.session || Wire.text(data, 'session_id');
+  return permissionOccurrenceKey(
+    machine,
+    session,
+    request.id,
+    interactionCreatedAt(request),
+    interactionSenderOptions(request),
+    interactionDefaultSender(request),
+    interactionHasEditableText(request),
+    interactionEditableText(request)
+  );
+}
+
+export function interactionSenderState(
+  request: Decision,
+  explicitKey: string = '',
+  loading: boolean = false
+): OutboundSenderState {
+  return resolveOutboundSenderState(
+    interactionSenderOptions(request),
+    interactionDefaultSender(request),
+    explicitKey,
+    loading,
+    interactionOccurrenceKey(request)
+  );
+}
+
 export function interactionRequiresCardInput(request: Decision): boolean {
   const data = rawInteraction(request);
   const tool = Wire.text(data, 'tool_name');
   if (tool === SECRET_HANDOFF_TOOL || tool === SECRET_RUN_TOOL || Wire.bool(data, 'requires_input')) return true;
+  if (request.kind === 'permission' && (interactionHasSenderOptions(request) || interactionHasEditableText(request))) return true;
   return request.kind === 'permission' && request.fields.some((field: DecisionField) => field.required);
 }
 
@@ -307,9 +388,62 @@ export function interactionPermissionSubject(request:Decision):string {
 export function interactionSessionAllowance(request:Decision):boolean {
   const data=rawInteraction(request), agent=Wire.text(data,'agent');
   if (request.kind!=='permission' || ['secret_run','secret_handoff'].includes(Wire.text(data,'tool_name'))) return false;
+  if (interactionHasSenderOptions(request) || interactionHasEditableText(request)) return false;
   if (Wire.has(data,'always_honored')) return Wire.bool(data,'always_honored');
   if (agent && agent!=='claude') return !!Wire.text(data,'always_label').trim();
   return !!request.session;
+}
+
+export function interactionPermissionOffersAlways(
+  request: Decision,
+  editedText: string | undefined = undefined,
+  denyReason: string = ''
+): boolean {
+  const hasSenders = interactionHasSenderOptions(request);
+  const hasEditable = interactionHasEditableText(request);
+  const textEdited = isPermissionTextEdited(hasEditable, interactionEditableText(request), editedText);
+  return permissionOffersAlways(
+    hasSenders,
+    hasEditable,
+    textEdited,
+    denyReason.trim().length > 0,
+    interactionSessionAllowance(request)
+  );
+}
+
+export function interactionCanUseOwnerApprovalPhrase(
+  request: Decision,
+  selectedSender: string = '',
+  editedText: string | undefined = undefined,
+  denyReason: string = ''
+): boolean {
+  const phrase = interactionOwnerApprovalPhrase(request);
+  if (!phrase) return false;
+  const hasSenders = interactionHasSenderOptions(request);
+  const hasEditable = interactionHasEditableText(request);
+  const originalEditable = interactionEditableText(request);
+  const textEdited = isPermissionTextEdited(hasEditable, originalEditable, editedText);
+  const blankEdit = isPermissionEditedTextBlank(hasEditable, originalEditable, editedText);
+  const state = interactionSenderState(request, selectedSender);
+  const canAllow = state.canSend && !blankEdit && denyReason.trim().length === 0;
+  return canUsePermissionOwnerPhrase(
+    phrase,
+    canAllow,
+    hasSenders,
+    interactionDefaultSender(request),
+    state.selectedKey,
+    textEdited
+  );
+}
+
+export function interactionPermissionAnsweredEcho(request: Decision): PermissionAnsweredEcho | undefined {
+  if (request.kind !== 'permission') return undefined;
+  const resolution = interactionHistoryResolution(request);
+  return permissionAnsweredEcho(
+    interactionSenderOptions(request),
+    interactionDefaultSender(request),
+    resolution
+  );
 }
 
 // A host-provided scope is literal text. Built-in scopes use the same descriptions as the iPhone.
@@ -883,6 +1017,9 @@ function convertedValue(field: InteractionSchemaField, value: Object): Object | 
 }
 
 function historyResolution(request: Decision): Record<string, Object> {
+  if (request.resolution && Object.keys(request.resolution).length > 0) {
+    return request.resolution;
+  }
   return Wire.object(rawRecord(request), 'resolution');
 }
 
@@ -1090,8 +1227,22 @@ export function interactionResolution(request: Decision, action: string, values:
       if (alwaysHandoff) body['always'] = true;
       return body;
     }
+    const senderOptions = interactionSenderOptions(request);
+    const hasSenders = senderOptions.length > 0;
+    const defaultSender = interactionDefaultSender(request);
+    const hasEditable = interactionHasEditableText(request);
+    const originalEditable = interactionEditableText(request);
+    const rawEditedText = typeof values['edited_text'] === 'string' ? (values['edited_text'] as string) : undefined;
+    const textEdited = isPermissionTextEdited(hasEditable, originalEditable, rawEditedText);
+    const rawSelectedSender = typeof values['selected_sender'] === 'string' ? (values['selected_sender'] as string).trim() : '';
+
     const sessionAllowance=action==='allow_session';
-    if (sessionAllowance && !interactionSessionAllowance(request)) throw new Error('unsupported');
+    if (sessionAllowance) {
+      if (!interactionSessionAllowance(request) || hasSenders || hasEditable || textEdited || !!rawSelectedSender ||
+        (!hasEditable && values['edited_text'] !== undefined)) {
+        throw new Error('unsupported');
+      }
+    }
     if (!sessionAllowance && action !== 'allow' && action !== 'approve' && action !== 'deny') throw new Error('unsupported');
     const allowed = sessionAllowance || action === 'allow' || action === 'approve';
     const body = Wire.payload(['allow'], [allowed]);
@@ -1105,8 +1256,30 @@ export function interactionResolution(request: Decision, action: string, values:
       });
       if (tool === 'secret_run' && fields.length === 0) throw new Error('required');
       if (fields.length > 0) body['values'] = filled;
+      if (!sessionAllowance) {
+        if (hasSenders) {
+          const candidateKey = Wire.has(values, 'selected_sender') ? rawSelectedSender : defaultSender;
+          if (!candidateKey) throw new Error('invalid_sender_selection');
+          const matched = senderOptions.find((opt: SenderOption) => opt.key === candidateKey);
+          if (!matched || matched.disabled) throw new Error('invalid_sender_selection');
+          body['selected_sender'] = matched.key;
+        } else if (rawSelectedSender) {
+          throw new Error('unsupported');
+        }
+        if (hasEditable) {
+          if (textEdited) {
+            if (fields.length > 0) throw new Error('unsupported');
+            const editedCandidate = rawEditedText || '';
+            if (!editedCandidate.trim()) throw new Error('required');
+            body['edited_text'] = editedCandidate;
+          }
+        } else if (values['edited_text'] !== undefined) {
+          throw new Error('unsupported');
+        }
+      }
     } else if (tool !== 'secret_run') {
       const reason = (Wire.text(values, 'message') || Wire.text(values, 'feedback')).trim();
+      if (reason.length > MAX_DENY_REASON_LENGTH) throw new Error('invalid_deny_reason');
       if (reason) body['message'] = reason;
     }
     return body;
@@ -1172,6 +1345,13 @@ export function interactionHistoryResolution(request: Decision): Record<string, 
     if (Wire.text(result, 'feedback')) safe['feedback'] = Wire.text(result, 'feedback');
   } else if (request.kind === 'permission') {
     if (Wire.has(result, 'allow')) safe['allow'] = result['allow'];
+    if (result['always'] === true) safe['always'] = true;
+    const selectedSender = Wire.text(result, 'selected_sender');
+    if (selectedSender) safe['selected_sender'] = selectedSender;
+    const editedText = Wire.text(result, 'edited_text');
+    if (editedText) safe['edited_text'] = editedText;
+    const message = Wire.text(result, 'message') || Wire.text(result, 'feedback');
+    if (message) safe['message'] = message;
   } else if (request.kind === 'screen') {
     const key = Wire.text(result, 'option'), choice = interactionScreenOptions(request).find((item: InteractionChoice) => item.key === key);
     if (choice) safe['option_label'] = choice.label;

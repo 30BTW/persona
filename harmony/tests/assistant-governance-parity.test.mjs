@@ -37,6 +37,9 @@ registerHooks({
     if (specifier === './MutationStore') return { url: 'gov-stub:mutation-store', shortCircuit: true };
     if (specifier === '@kit.ArkTS') return { url: 'gov-stub:arkts', shortCircuit: true };
     if (specifier === '../core/DemoRichMediaFixtures') return { url: new URL('../core/DemoRichMediaFixtures.ts', context.parentURL).href, shortCircuit: true };
+    if (context.parentURL?.endsWith('.ets') && specifier === '../core/OutboundSenders') {
+      return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+    }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
       return { url: new URL(specifier.endsWith('.ets') ? specifier : specifier + '.ets', context.parentURL).href, shortCircuit: true };
     }

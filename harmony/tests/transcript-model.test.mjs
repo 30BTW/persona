@@ -75,11 +75,28 @@ test('a gap heard during a pending latest page is fetched after it completes', a
 });
 
 test('a failed latest page releases the fill gate for a later gap', async () => {
-  const {model,calls,gate} = fixture();
-  model.reducer.restore({items:[{id:'1#0',seq:1,role:'assistant',kind:'text',text:'cached'}],covered:1,history:'h',hasMore:false,loadedOnce:true});
-  const initial = model.latest();
+  const calls = [];
+  let reads = 0;
+  const gate = {};
+  gate.promise = new Promise((resolve, reject) => { gate.resolve = resolve; gate.reject = reject; });
+  const repository = {
+    async call(path) {
+      calls.push(path);
+      if (path.includes('after_seq=')) {
+        const after = Number(new URLSearchParams(path.split('?')[1]).get('after_seq'));
+        return {items:[{id:`${after + 1}#0`,seq:after + 1,role:'assistant',kind:'text',text:'filled'}],history:'h',from_seq:after,to_seq:after + 1};
+      }
+      if (++reads === 1) return {items:[{id:'1#0',seq:1,role:'assistant',kind:'text',text:'anchored'}],history:'h',to_seq:1,has_more:false};
+      return gate.promise;
+    },
+    transport: {send() {}},
+  };
+  const model = new TranscriptModel({machine:'machine-one',session:'session-one',id:'session-one'}, repository,
+    {async get(){return '';},async put(){return true;}}, 'test', () => {}, error => { throw error; });
+  await model.latest();
+  const refresh = model.latest();
   gate.reject(new Error('synthetic offline'));
-  await assert.rejects(initial);
+  await assert.rejects(refresh);
   model.receive({type:'items',machine_id:'machine-one',session_id:'session-one',items:[{id:'4#0',seq:4,role:'assistant',kind:'text',text:'later'}],history:'h',from_seq:3,to_seq:4});
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(calls.some(path => path.includes('after_seq=')));

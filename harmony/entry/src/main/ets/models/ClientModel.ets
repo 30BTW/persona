@@ -45,8 +45,11 @@ import {
   extractOwnerApprovalPhrase,
   firstBlockingDecision,
   interactionCanSubmit,
+  interactionCanUseOwnerApprovalPhrase,
   interactionRawData,
+  interactionResolution,
   isPersonaAskUserQuestion,
+  outboundSenderErrorKey,
   parseDelegatedQuestions,
   parseInteractionReansweredEvent,
   parseResolutionInfo,
@@ -76,6 +79,8 @@ import { tr, Strings } from '../design/Strings';
 import { withSourceContext, messageDisplay } from './Compatibility';
 import { MutationRecord, MutationStore } from './MutationStore';
 import { TranscriptModel } from './TranscriptModel';
+import type { TranscriptLoadState } from './TranscriptModel';
+import type { ItemsErrorKind } from '../core/ItemsLoadRecovery';
 import { Pairing, PairingTarget } from '../platform/Pairing';
 import { ConversationPlanReplay } from '../core/ConversationPlan';
 import type { ConversationPlan } from '../core/ConversationPlan';
@@ -338,7 +343,7 @@ export class ClientModel {
     const root = this.directoryParent || this;
     if (root.profile.id === id) {
       root.stopReconnect(); root.reconnectAttempt = 0; root.generation++; root.selectionGeneration++; root.connected = false;
-      root.transcript?.clearLive(); root.clearPendingDecisions();
+      root.transcript?.clearLive(); root.transcript?.pauseAutoRetry(); root.clearPendingDecisions();
       root.ssh.stop(); root.repository?.close(); root.repository = undefined;
       root.releaseTerminal();
       root.scheduleReconnect();
@@ -943,6 +948,13 @@ export class ClientModel {
   setWorkspace(workspace: SessionWorkspace | undefined): void { if (this.workspace && this.workspace !== workspace) this.workspace.hide(); this.workspace = workspace; }
   selectWorkspaceTab(index: number): void { this.workspace?.selectTab(index); }
   @Trace transcriptHistoryReady: boolean = false;
+  @Trace itemsPageError: string = '';
+  @Trace itemsPageErrorKind: ItemsErrorKind | '' = '';
+  @Trace itemsPageErrorDetail: string = '';
+  @Trace itemsAnchored: boolean = false;
+  @Trace itemsPartial: boolean = false;
+  @Trace itemsRetrying: boolean = false;
+  @Trace itemsAutoRetryPending: boolean = false;
   @Trace tailBranches: TailBranchSummary[] = [];
   viewerRole: ViewerRole = 'full';
   private revisionHistory: string = '';
@@ -1624,8 +1636,12 @@ export class ClientModel {
     if (!this.connected && this.reconnectPaused && this.error &&
       !(error instanceof HttpFailure && (error.resultUnknown || error.resultPending))) return;
     if (error instanceof HttpFailure) {
-      if (['secret_handoff_elsewhere', 'secret_run_env_elsewhere', 'secret_run_card_only', 'secret_handoff_card_only'].includes(error.code)) {
+      if (['secret_handoff_elsewhere', 'secret_run_env_elsewhere', 'secret_run_card_only', 'secret_handoff_card_only', 'outbound_card_only'].includes(error.code)) {
         this.error = error.userMessage || error.code; return;
+      }
+      const senderErr = outboundSenderErrorKey(error.status, error.code, error.rawBody, error.message);
+      if (senderErr) {
+        this.error = senderErr; return;
       }
       if (error.code === 'cloudflare_access_required' || error.code === 'cloudflare_access_rejected') {
         this.stopReconnect(); this.error = error.resultUnknown ? 'result_unknown' : error.code; return;
@@ -1896,12 +1912,21 @@ export class ClientModel {
         closeHandled = true; this.helloGeneration = -1; this.hubCompat = 'ok';
         // The upgrade can succeed just before the initial snapshot fails. Keep backing off across short-lived sockets.
         if (onlineSince && Date.now() - onlineSince >= 30000) this.reconnectAttempt = 0;
-        this.transcript?.clearLive(); this.clearPendingDecisions(); this.releaseTerminal();
+        this.transcript?.clearLive(); this.transcript?.pauseAutoRetry(); this.clearPendingDecisions(); this.releaseTerminal();
         this.connectionFailure(cause || new Error('offline'));
       }
       else if (this.connected && this.isChat() && (this.chatVisible || this.decisionsVisible)) {
         const row = this.selected;
-        if (this.chatVisible) this.loadChat(row).catch((error: Error) => this.failure(error));
+        if (this.chatVisible) {
+          if (this.transcript && this.transcriptKey === this.target(row) && !this.transcript.anchored) {
+            this.transcript.onSocketReconnected().catch((error: Error) => {
+              if (!this.itemsPageError) this.failure(error);
+            });
+            this.refreshDecisions().catch(() => {});
+          } else {
+            this.loadChat(row).catch((error: Error) => this.failure(error));
+          }
+        }
         else this.refreshDecisions().catch((error: Error) => this.failure(error));
       }
       this.publishDirectory();
@@ -3613,6 +3638,13 @@ export class ClientModel {
       );
       this.hasMoreMessages = false;
       this.transcriptHistoryReady = true;
+      this.itemsAnchored = true;
+      this.itemsPartial = false;
+      this.itemsPageError = '';
+      this.itemsPageErrorKind = '';
+      this.itemsPageErrorDetail = '';
+      this.itemsRetrying = false;
+      this.itemsAutoRetryPending = false;
       void this.acknowledgeVisibleSession(row);
       void this.loadQuestionReads(row);
       await this.refreshDecisions();
@@ -3639,7 +3671,16 @@ export class ClientModel {
         if (!this.owns(generation, scope) || this.target() !== target) return;
         this.hasMoreMessages = hasMore; this.transcriptHistoryReady = historyReady; this.publishTranscript(items, this.turnWorking(), !hasMore, true);
         if (historyReady) void this.acknowledgeVisibleSession(row);
-      }, (error: Error) => { if (this.owns(generation, scope) && this.target() === target) this.failure(error); },
+      }, (error: Error) => {
+        if (!this.owns(generation, scope) || this.target() !== target) return;
+        const isAuthOrConnection = error instanceof HttpFailure && (
+          error.status === 401 ||
+          error.status === 403 ||
+          error.code === 'cloudflare_access_required' ||
+          error.code === 'cloudflare_access_rejected'
+        );
+        if (isAuthOrConnection || !this.itemsPageError) this.failure(error);
+      },
       (text: string) => {
         if (!this.owns(generation, scope) || this.target() !== target) return;
         this.liveTranscriptText = text; this.publishMessages();
@@ -3647,6 +3688,10 @@ export class ClientModel {
         if (!this.owns(generation, scope) || this.target() !== target) return;
         this.renderedMessages = this.projectMessages(this.revisionItems, this.turnWorking());
         this.publishMessages();
+      }, true, {
+        onLoadState: (state: TranscriptLoadState): void => {
+          if (this.owns(generation, scope) && this.target() === target) this.applyTranscriptLoadState(state);
+        }
       });
       await this.transcript.open();
     } else await this.transcript.latest();
@@ -3779,9 +3824,40 @@ export class ClientModel {
     const value = item['ts']; const parsed = typeof value === 'string' ? Date.parse(value) : 0;
     return Number.isFinite(parsed) ? parsed : 0;
   }
+  private applyTranscriptLoadState(state: TranscriptLoadState): void {
+    this.itemsAnchored = state.anchored;
+    this.itemsPartial = state.partial;
+    this.itemsPageError = state.pageError ? state.pageError.headlineKey : '';
+    this.itemsPageErrorKind = state.pageError ? state.pageError.kind : '';
+    this.itemsPageErrorDetail = state.pageError ? state.pageError.detail : '';
+    this.itemsRetrying = state.retrying;
+    this.itemsAutoRetryPending = state.autoRetryPending;
+  }
+  private resetTranscriptLoadState(): void {
+    this.itemsAnchored = false;
+    this.itemsPartial = false;
+    this.itemsPageError = '';
+    this.itemsPageErrorKind = '';
+    this.itemsPageErrorDetail = '';
+    this.itemsRetrying = false;
+    this.itemsAutoRetryPending = false;
+  }
+  async retryTranscriptLoad(): Promise<void> {
+    if (this.transcript && this.transcriptKey === this.target()) {
+      await this.transcript.retryNow();
+      return;
+    }
+    if (this.isChat() && this.chatVisible) {
+      await this.loadChat(this.selected);
+    }
+  }
+  pauseTranscriptAutoRetry(): void {
+    this.transcript?.pauseAutoRetry();
+  }
   private closeTranscript(): Promise<void> {
     this.expandedAttachments.clear();
     this.transcriptHistoryReady = false;
+    this.resetTranscriptLoadState();
     const closing = this.transcript ? Promise.resolve(this.transcript.close()).catch(() => {}) : Promise.resolve();
     this.liveTranscriptText = '';
     this.transcript = undefined;
@@ -4273,6 +4349,10 @@ export class ClientModel {
     if (!this.connected || !interactionCanSubmit(decision)) return false;
     const rawData = interactionRawData(decision);
     const phrase = extractOwnerApprovalPhrase(rawData);
+    if (!interactionCanUseOwnerApprovalPhrase(decision)) {
+      this.error = 'request_updated';
+      return false;
+    }
     const machine = decision.machine || Wire.text(rawData, 'machine_id') || this.selected.machine;
     const session = decision.session || Wire.text(rawData, 'session_id') ||
       (this.selected.kind === 'session' ? (this.selected.session || this.selected.id) : '');
@@ -4350,7 +4430,11 @@ export class ClientModel {
       const requestedPhrase = Wire.text(values, 'phrase');
       const targetMachine = decision.machine || Wire.text(rawData, 'machine_id') || row.machine;
       const targetSession = decision.session || Wire.text(rawData, 'session_id') || session;
-      if (!phrase || (requestedPhrase && requestedPhrase !== phrase) || !targetMachine || !targetSession) {
+      const selectedSender = typeof values['selected_sender'] === 'string' ? (values['selected_sender'] as string) : '';
+      const editedText = typeof values['edited_text'] === 'string' ? (values['edited_text'] as string) : undefined;
+      const denyReason = Wire.text(values, 'message') || Wire.text(values, 'feedback');
+      if (!phrase || !interactionCanUseOwnerApprovalPhrase(decision, selectedSender, editedText, denyReason) ||
+        (requestedPhrase && requestedPhrase !== phrase) || !targetMachine || !targetSession) {
         this.error = 'request_updated';
         return;
       }
@@ -4386,6 +4470,8 @@ export class ClientModel {
       try { await this.loadChat(row); } catch (error) { if (this.owns(generation, scope) && this.target() === target) this.failure(error as Error); }
       return;
     }
+    let submittedResolution: Record<string, Object> | undefined = undefined;
+    try { submittedResolution = interactionResolution(request, option, values); } catch (_) {}
     decision.status = 'pending';
     if (!personaQuestion) this.operationState = 'pending';
     let resolveResult: Record<string, Object> = {};
@@ -4413,7 +4499,16 @@ export class ClientModel {
         this.keepDelegatedAnswer(decision, resInfo.answered_by, resInfo.reason, resInfo.answers);
       }
     }
+    const serverResolution = Wire.object(resolveResult, 'resolution');
+    const authoritativeResolution = resolveResult['already'] === true && Object.keys(serverResolution).length > 0
+      ? serverResolution
+      : submittedResolution;
+    if (authoritativeResolution) {
+      decision.resolution = authoritativeResolution;
+      if (expected && expected !== decision) expected.resolution = authoritativeResolution;
+    }
     decision.status = 'resolved';
+    if (expected && expected !== decision) expected.status = 'resolved';
     if (!personaQuestion) this.operationState = 'done';
     if (this.demo && this.demoRepository === repo) this.refreshDemo();
     // A refresh failure cannot turn an acknowledged approval into another sendable decision.
