@@ -1,6 +1,7 @@
 // Mounted once from the app root. This file stays on the first screen, so it only reads the hub's feature list:
-// the listener loads once the hub says `text_lookup`, and the card only once a word is clicked.
+// the listener loads after first messages if the hub says `text_lookup`, and the card only once a word is clicked.
 import { lazy, Suspense, useEffect, useState } from "react";
+import { afterFirstMessages } from "../lib/first-screen-gate";
 import { getState, onHubEvent, useStore } from "../lib/store";
 import type { LookupOpen } from "./listen";
 
@@ -16,7 +17,9 @@ export function TextLookupHost() {
     if (!on) return;
     let stop = () => {};
     let live = true;
-    void Promise.all([import("./listen"), import("./client")]).then(([{ startTextLookup }, { textLookupApi }]) => {
+    void afterFirstMessages().then(async () => {
+      if (!live) return;
+      const [{ startTextLookup }, { textLookupApi }] = await Promise.all([import("./listen"), import("./client")]);
       if (!live) return;
       const open = (next: LookupOpen) => {
         void import("./popover");

@@ -51,7 +51,7 @@ import { OverlayBoundary } from "../LazyOverlay";
 import type { PlanMode } from "./PermissionPicker";
 import { useSendHistory } from "./useSendHistory";
 import { permissionsCommand, PERMISSIONS_COMMAND, requestPermissionPicker } from "../../lib/permissions-command";
-import { hasSlashSkillQuery, openPickerCommand, rankCommands } from "../../lib/composer-commands";
+import { hasSlashSkillQuery, openPickerCommand, rankCommands, SLASH_LIMIT } from "../../lib/composer-commands";
 import { escapeCountsForEdit, upStartsEdit, type EditLastBox } from "../../lib/edit-last-key";
 import { t } from "../../i18n";
 import type { ComposerAction } from "../../core/module-host";
@@ -645,7 +645,7 @@ export const Composer = memo(function Composer({
     el.setSelectionRange(a, b);
   }, [expanded]);
 
-  const quickPrompts = useQuickPrompts();
+  const quickPrompts = useQuickPrompts(draft.startsWith("/"));
   // your saved prompts (#7329) after the chat's own commands, read once a box has the focus or a "/"
   const savedPrompts = useSavedPromptRows(focused || draft.startsWith("/"));
   const allCommands = useMemo(() => [...commands, ...savedPrompts, ...promptCommands(quickPrompts)], [commands, savedPrompts, quickPrompts]);
@@ -658,8 +658,30 @@ export const Composer = memo(function Composer({
   const menusShown = useRef({ slash: false, at: false });
   const slashOpen = !disabled && query !== null && (allCommands.length > 0 || slashSkillActive) && (!ime.composing || menusShown.current.slash);
   const closeSlash = useCallback(() => setDismissed(true), []);
-  const rows = useMemo(() => (slashOpen ? rankCommands(allCommands, query) : []), [slashOpen, query, allCommands]);
-  useEffect(() => setActive(0), [query]);
+  const [heldSlashRow, setHeldSlashRow] = useState<{ query: string; row: Command }>();
+  const rows = useMemo(() => {
+    const ranked = slashOpen ? rankCommands(allCommands, query) : [];
+    if (heldSlashRow?.query === query && ranked.length === SLASH_LIMIT && allCommands.includes(heldSlashRow.row) && !ranked.includes(heldSlashRow.row)) {
+      ranked[SLASH_LIMIT - 1] = heldSlashRow.row;
+    }
+    return ranked;
+  }, [slashOpen, query, allCommands, heldSlashRow]);
+  useEffect(() => { setActive(0); setHeldSlashRow(undefined); }, [query, draftKey]);
+  const [previousSlash, setPreviousSlash] = useState({ query, rows, quickPrompts });
+  if (rows !== previousSlash.rows) {
+    setPreviousSlash({ query, rows, quickPrompts });
+    // Keep the command selected before the command or skill palette sees the new ranking.
+    const selected = query === previousSlash.query && quickPrompts !== previousSlash.quickPrompts ? previousSlash.rows[active] : undefined;
+    if (selected) {
+      const index = rows.findIndex((row) => (row.key ?? row.word) === (selected.key ?? selected.word));
+      if (index >= 0 && index !== active) setActive(index);
+      // A late match can push the selected command past the cap.
+      if (index < 0 && query !== null && rows.length === SLASH_LIMIT && allCommands.includes(selected)) {
+        setHeldSlashRow({ query, row: selected });
+        setActive(SLASH_LIMIT - 1);
+      }
+    }
+  }
 
   // @: the token just before the caret (lib/mentions.ts)
   const atToken = !disabled && mention && focused && !dismissed && !recall && query === null && caret >= 0 && caret <= draft.length ? mentionAt(draft, caret) : null;
