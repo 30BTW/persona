@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -233,4 +234,75 @@ func TestNodePrivacyEnv(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPluginHandoffCallHandoffLockedExpiry is the regression for the data race found after #22643 (Refs #16271):
+// callHandoff read pluginRun.expired without ph.mu while expireLeases writes it under ph.mu, so a stale read could
+// call a package that is being stopped instead of falling back to the built-in reader. The run and the flag must be
+// snapshotted under ph.mu. Run with `go test -race`: readers call callHandoff in a tight loop while the expirer
+// re-arms the flag under ph.mu and runs the real expireLeases writer. On the unlocked code the race detector reports
+// the read at plugins_run.go's callHandoff against the locked expiry writes; the locked snapshot is clean.
+func TestPluginHandoffCallHandoffLockedExpiry(t *testing.T) {
+	n, events := pluginTestNode(t)
+	ph := n.plugins()
+	t.Cleanup(func() { ph.stop(imessagewire.ID) })
+
+	prog, pkg := handoffPackage(t, "1.0.0")
+	if err := put(t, n, prog, pkg); err != nil {
+		t.Fatal(err)
+	}
+	st, err := ph.start(context.Background(), handoffStart("1.0.0", "imessage"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "running" {
+		t.Fatalf("imessage package start: %+v", st)
+	}
+	waitWithin(t, 30*time.Second, "the hand-off package's ready event", func() bool {
+		return strings.Contains(events(), `plugin.node.event {"id":"imessage","event":"imessage.ready"`)
+	})
+
+	const readers = 8
+	const expiryRounds = 1000
+	stop := make(chan struct{})
+	rctx, rcancel := context.WithCancel(context.Background())
+	defer rcancel()
+	var readerWG sync.WaitGroup
+	for range readers {
+		readerWG.Add(1)
+		go func() {
+			defer readerWG.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				// Errors are expected while the lease expires and the package is stopped; the race is the target.
+				_, _, _ = ph.callHandoff(rctx, imessagewire.ID, "connector.list", nil)
+			}
+		}()
+	}
+
+	expirerDone := make(chan struct{})
+	go func() {
+		defer close(expirerDone)
+		// A clock two hours ahead makes the run due on every expireLeases pass; the flag is re-armed under ph.mu so
+		// the production writer performs the locked expired=true write repeatedly against the readers.
+		future := time.Now().Add(2 * time.Hour)
+		ph.now = func() time.Time { return future }
+		for range expiryRounds {
+			ph.mu.Lock()
+			if r := ph.running[imessagewire.ID]; r != nil {
+				r.expired = false
+			}
+			ph.mu.Unlock()
+			ph.expireLeases()
+		}
+		ph.now = time.Now
+		close(stop)
+	}()
+	<-expirerDone
+	rcancel()
+	readerWG.Wait()
 }

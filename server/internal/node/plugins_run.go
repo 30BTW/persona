@@ -260,8 +260,12 @@ func (ph *pluginHost) status() proto.PluginNodeStates {
 func (ph *pluginHost) callHandoff(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, bool, error) {
 	ph.mu.Lock()
 	r := ph.running[id]
+	// Snapshot the expiration flag under the same lock expireLeases writes it under; reading it after unlocking is a
+	// data race and can call a package that is being stopped instead of falling back to the built-in reader (#22643
+	// follow-up, Refs #16271).
+	expired := r == nil || r.expired
 	ph.mu.Unlock()
-	if r == nil || r.expired {
+	if expired {
 		return nil, false, nil
 	}
 	var out json.RawMessage
