@@ -27,6 +27,12 @@ export function planTaskOf(todo: Todo, plans: Record<string, TaskPlan>): PlanTas
   return undefined;
 }
 
+/** The manager's description of the plan's current dispatch wait. */
+export function taskPlacementWait(task?: PlanTask): string | undefined {
+  const q = task?.queue;
+  return q?.key === "pending_placement" || q?.key === "machine_reconnect" && !q.claimed ? q.reason : undefined;
+}
+
 /** A failed start's coded refusal, as its plan task carries it (`error_code`, `error_args`). */
 export interface StartFailureCode {
   error_code?: string;

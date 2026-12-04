@@ -27,7 +27,6 @@ import {
   setRoute,
   useFeed,
   type FeedItem,
-  type PlanTask,
   type QuickResult,
   type TaskPlan,
   type TodayBody,
@@ -61,7 +60,7 @@ export const NeedsYouPart = lazy(() => import("./TaskDecision"));
 const ruleLine = (of: RuleCard) => (of.suggestion || underCard.made?.has(of.id!)) && <Suspense fallback={null}><NeedsYouPart rule={of} /></Suspense>;
 underCard.line = ruleLine;
 import { SentLine } from "./Sent";
-import { feedWake, HandoffCard, HandoffCards, InboxForwardFeedLine, isInboxAutoForward, planTaskTodo, TASK_LINE_SLACK_MS, taskHandoffs } from "./Handoff";
+import { feedWake, HandoffCard, HandoffCards, InboxForwardFeedLine, isInboxAutoForward, TASK_LINE_SLACK_MS, taskHandoffs } from "./Handoff";
 import {  useShownManager } from "../../lib/manager-choice";
 import { underCard } from "../chat/under-card";
 import type { RuleCard } from "../../lib/rule-suggestion";
@@ -75,6 +74,7 @@ import { interactionAsk } from "../../lib/inbox";
 import { answeredLookup, answeredSessions } from "./answered-lookup";
 import { lazyPage } from "../../lib/lazy-page";
 const AssistantPlanCard = lazyPage(() => import("./AssistantPlanCard").then((m) => m.PlanCardView));
+const PlanHandoffs = lazyPage(() => import("./HandoffGroup").then((m) => m.PlanHandoffs));
 const LoadedTodayCard = lazyPage(() => import("./TodayCard").then((m) => m.TodayCardView));
 // "All" opens it: its code and its lib/task-board load then, not with the first screen (#4656)
 const TaskBoard = lazyPage(() => import("./TaskBoard").then((m) => m.TaskBoard));
@@ -286,7 +286,7 @@ export const FeedLineView = memo(function FeedLineView({ item, simplified = fals
     if (item.kind === "plan") {
       const shown = plan ?? itemPlan(item);
       if (!shown) return null;
-      return shown.state === "started" ? <PlanHandoffs plan={shown} since={item.at} groupKey={item.id} /> : <PlanCard plan={shown} />;
+      return shown.state === "started" ? <Suspense fallback={null}><PlanHandoffs plan={shown} since={item.at} groupKey={item.id} /></Suspense> : <PlanCard plan={shown} />;
     }
     if (item.kind === "task") return planned ? null : <TaskHandoffs item={item} />;
     if (item.kind === "message" && !cardSent(item) && !cardFiled(item)) return null;
@@ -490,27 +490,6 @@ export type AssistantTray = "needs" | "verify" | "running" | "parked" | "review"
 const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-status-needs", verify: "bg-orange", running: "bg-accent", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green" };
 const EMPTY_FEED: FeedItem[] = [];
 const EMPTY_CARDS: TaskCardMetadata[] = [];
-
-export function taskPlacementWait(task?: PlanTask): string | undefined {
-  return task?.queue?.key === "pending_placement" ? task.queue.reason : undefined;
-}
-
-/** A started plan's tasks in the conversation (#3700, #5096): a hand-off card for each Agent they started (one per task
- *  while its Agent is starting, or says why it did not start), in plan order; live to-do titles over the plan's. `since`:
- *  the plan line's time, so each card keeps the Agents this plan started (#11854). */
-function PlanHandoffs({ plan, since, groupKey }: { plan: TaskPlan; since?: string; groupKey?: string }) {
-  const plans = useFeed((s) => s.plans);
-  const handoffs = useStoreRows((s) =>
-    plan.tasks.flatMap((task, i) => {
-      if (task.skipped) return [];
-      const id = planTaskTodo(plan, i, s.todos);
-      // a later plan that continued the to-do holds it now; this plan's todo_id was cleared then (tasks_start.go)
-      const superseded = Boolean(id && !task.todo_id && Object.values(plans).some((p) => p.id !== plan.id && p.tasks.some((x) => x.todo_id === id)));
-      return taskHandoffs(id ? s.todos.find((x) => x.id === id) : undefined, { key: `${plan.id}/${i}`, title: task.title, error: task.error, todoId: id, superseded, placementWait: taskPlacementWait(task), quotaNote: task.dispatch?.quota_note }, task.continues ? "continuation" : "started", plans, s.todosLoaded, since);
-    }),
-  );
-  return <HandoffCards handoffs={handoffs} groupKey={groupKey ?? plan.id} />;
-}
 
 /** A task the conversation dispatched on its own (agent_start), or one made of an Agent already running
  *  (`body.wake` "active": agent_supervise, agent_send with a task): its Agents' hand-off cards. */

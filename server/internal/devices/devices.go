@@ -90,7 +90,9 @@ type Options struct {
 	// OnEvent sees each of the node's events before the hub does (handled: not passed on).
 	Own         func(ctx context.Context, machine string) map[string]json.RawMessage
 	OnConnected func(machine string)
-	OnEvent     func(machine, event string, params json.RawMessage) (handled bool)
+	// OnResumed is told when a previously lost transport becomes usable again.
+	OnResumed func(machine string)
+	OnEvent   func(machine, event string, params json.RawMessage) (handled bool)
 	// DialNode replaces every way to a machine's node with a connection to an in-process one (tests; nil for a
 	// machine: its own ways).
 	DialNode func(machine string) func(context.Context) (net.Conn, error)

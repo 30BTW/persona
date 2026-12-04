@@ -181,6 +181,9 @@ func codedStartRefusal(err error) (string, map[string]string) {
 // user's language for a coded refusal (a launcher the new terminal tab cannot run, #1642), else err's own text.
 func (s *Service) startFailureText(ctx context.Context, machine string, err error) string {
 	code, args := codedStartRefusal(err)
+	if code == proto.CodeStartOutcomeUnknown || code == proto.CodeStartIdempotencyExpired {
+		return i18n.T(s.lang(ctx), "assistant-tasks.start_outcome_unknown")
+	}
 	var checkout taskCheckoutRefusal
 	if code == proto.CodeCheckoutDirty && errors.As(err, &checkout) {
 		return checkout.Text(s.lang(ctx))

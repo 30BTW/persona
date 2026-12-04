@@ -293,7 +293,7 @@ func (s *Service) autoRetryStart(ctx context.Context, t *PlanTask, retry bool, m
 		}
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), t.planStartTimeout())
 		*cancels = append(*cancels, rcancel)
-		if startResultUnknown(err) || taskStartUnconfirmed(err) || t.StartOpID != "" {
+		if t.startAttempt == nil && (startResultUnknown(err) || taskStartUnconfirmed(err) || t.StartOpID != "") {
 			m, session, found, pending, listed := s.startedMeanwhile(rctx, *t)
 			if found {
 				s.logf("task %s: the unknown start made session %s/%s; taken as its start", t.TodoID, m, session)

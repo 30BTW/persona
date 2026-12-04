@@ -128,6 +128,7 @@ export interface TaskResultReport {
 }
 
 export interface Todo {
+  start_waiting?: boolean;
   /** Server-classified goal review; null clears it after a formal scope change. Older hubs omit it. */
   goal_review?: TodoGoalReview | null;
   category_id?: string;

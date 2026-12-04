@@ -77,6 +77,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		populateTodoItemTypes(list, reposByTodo)
 	}
 	targets := s.populateTodoReadiness(ctx, list, states, v2, bounded)
+	s.populateTodoStartWaits(ctx, list, states, now, bounded)
 	facts := s.todoFactsOf(ctx, list, zoneOf(cfg.Timezone))
 	p := todoProjection{facts: facts, repos: reposByTodo,
 		views: make([]assistantwire.TodoSummary, len(list)), waits: make([]*assistantwire.TodoWait, len(list)),
@@ -160,6 +161,41 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		populateTodoChildSummaries(list, p.views)
 	}
 	return p
+}
+
+func (s *Service) populateTodoStartWaits(ctx context.Context, rows []listedTodo, states map[string]assistantwire.TodoDisplayState, now time.Time, bounded bool) {
+	var queued map[string]*PlanTask
+	for i := range rows {
+		row := &rows[i]
+		state := states[row.ID].ExecutionState
+		if !todoWaitsForStart(row.Todo, now) || state != "" && state != "queued" {
+			continue
+		}
+		var task *PlanTask
+		if bounded {
+			pt, err := s.readinessPlan(ctx, row.Todo)
+			if err != nil {
+				continue
+			}
+			task = &pt
+		} else {
+			if queued == nil {
+				var err error
+				queued, err = s.queuedTodoTasks(ctx)
+				if err != nil {
+					s.logf("todo projection: read reconnect waits: %v", err)
+					return
+				}
+			}
+			task = queued[row.ID]
+		}
+		if !reconnectStartPending(row.Todo, task) {
+			continue
+		}
+		row.StartWaiting = true
+		row.startWait = &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindExternalEvent,
+			Reason: task.Queue.Reason, Since: task.Queue.QueuedAt}
+	}
 }
 
 // addTaskRepositoryMembers reads saved bindings for the remaining task candidates when the legacy repo gates are off.
@@ -933,6 +969,7 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 		DueAt: t.DueAt, DueDate: t.DueDate, Priority: t.Priority, Project: t.Project, Kind: t.Kind, SeenAt: t.SeenAt,
 		PartOf: t.PartOf, After: slices.Clone(t.After), ExternalRun: cloneExternalRun(t.ExternalRun), Loc: loc}
 	f.RepoGate = repoGateProjection(t.RepoGate)
+	f.StartWait = t.startWait
 	f.ActiveBlockers = t.ActiveBlockers
 	f.BlockerWaits = t.readinessWaits
 	f.BlockerReadFailed = t.blockerReadFailed

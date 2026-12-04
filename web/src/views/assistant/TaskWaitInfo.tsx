@@ -13,6 +13,7 @@ import { Button, copyText, cx, Dialog, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 
 const TaskWatchInfo = lazyPage(() => import("./TaskWatchInfo").then((m) => m.TaskWatchInfo));
+const ReconnectStartWait = lazyPage(() => import("./ReconnectStartWait").then((m) => m.default));
 
 function elapsed(since: number | undefined, now: number, request: boolean): string {
   if (since === undefined) return t("task-wait.age_unknown");
@@ -42,6 +43,13 @@ function sourceLabel(source: string, todo: Todo): string {
 
 /** One projection for rows and task details. This reads recorded evidence; it does not watch events or send messages. */
 export function TaskWaitInfo({ todo, merges: legacyMerges = [], expanded = false }: { todo: Todo; merges?: readonly PRFacts[]; expanded?: boolean }) {
+  if (todo.start_waiting && todo.wait?.reason && !todo.done_at) {
+    return <Suspense fallback={<span>{todo.wait.reason}</span>}><ReconnectStartWait todo={todo} reason={todo.wait.reason} /></Suspense>;
+  }
+  return <RecordedWaitInfo todo={todo} merges={legacyMerges} expanded={expanded} />;
+}
+
+function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo; merges: readonly PRFacts[]; expanded: boolean }) {
   const now = useNow(60_000);
   const merges = todo.wait == null ? legacyMerges : [];
   const info = taskWait(todo, now, merges);

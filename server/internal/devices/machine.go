@@ -622,6 +622,9 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 		launchersReady = m.launchersReady
 		m.mu.Unlock()
 	}
+	if p != nil && devicewire.IsSessionStart(method) && !nodeHas(info, nodeproto.StartIdempotency) && proto.KeyOfStart(params) != "" {
+		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(i18n.From(ctx), "assistant-tasks.start_replay_requires_update")}
+	}
 	if info.Version != "" && info.EngineHosts == nil && devicewire.IsSessionStart(method) && proto.StartHost(params) != "" {
 		// An older node ignores host and would start in its engine instead (#2576): refused, nothing started.
 		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(i18n.From(ctx), "hub-machine.node_no_engine_hosts")}

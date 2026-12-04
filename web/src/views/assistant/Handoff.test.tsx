@@ -82,16 +82,19 @@ async function show(item: FeedItem, todos: Todo[], sessions: Session[]) {
 }
 
 describe("hand-off cards", () => {
-  it("shows the placement wait in the same card and clears it when the Agent starts", async () => {
+  it.each([
+    ["pending_placement", "Example computer: directory missing"],
+    ["machine_reconnect", "Waiting for the computer to come online. The task will start automatically."],
+  ])("shows a %s wait in its hand-off card until the Agent starts", async (key, reason) => {
     const plan: TaskPlan = { id: "queued-plan", conversation, state: "started", created_at: at, tasks: [{
       title: "Queued task", prompt: "Check the files", machine: "", cwd: "/example", todo_id: "queued-task",
-      queue: { key: "pending_placement", reason: "Example computer: directory missing" },
+      queue: { key, reason },
     }] };
     const item: FeedItem = { id: "queued-plan-event", conversation, at, kind: "plan", ref: plan.id };
     getFeedState().plans[plan.id] = plan;
     await show(item, [linked("queued-task", "Queued task", [])], []);
     expect(cards()).toHaveLength(1);
-    expect(cards()[0]?.textContent).toContain("Example computer: directory missing");
+    expect(cards()[0]?.textContent).toContain(reason);
     expect(cards()[0]?.textContent).not.toContain(t("assistant-tasks.starting_agent"));
 
     const { queue: _queue, ...placed } = plan.tasks[0]!;
@@ -99,7 +102,7 @@ describe("hand-off cards", () => {
     await show(item, [linked("queued-task", "Queued task", [agent])], [agent]);
     expect(cards()).toHaveLength(1);
     expect(cards()[0]?.textContent).toContain("Example Agent");
-    expect(cards()[0]?.textContent).not.toContain("directory missing");
+    expect(cards()[0]?.textContent).not.toContain(reason);
   });
 
   it("one dispatched task: its Agent's card, New, opening the Agent in the side panel, or its page with the way back set to Full page, not the In progress tray", async () => {

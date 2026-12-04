@@ -49,6 +49,22 @@ afterEach(async () => {
 });
 
 describe("task wait information", () => {
+  it("shows the computer wait with a manual retry and a reversible close", async () => {
+    const reason = "Waiting for the computer to come online. The task will start automatically.";
+    const todo = makeTodo(undefined, { supervision: undefined, start_waiting: true, wait: { kind: "external_event", reason } });
+    fetchMock.mockImplementation((_url, request?: RequestInit) => Promise.resolve(Response.json({
+      todo: request?.method === "PATCH" ? { ...todo, done_at: new Date(NOW).toISOString() } : todo, todos: [],
+    })));
+    await render(todo);
+    expect(text('[role="status"]')).toBe(reason);
+    const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+    await act(async () => button(t("assistant-tasks.retry"))!.click());
+    expect(fetchMock.mock.calls.some(([url, request]) => String(url).endsWith("/todos/wait-1/retry") && request.method === "POST")).toBe(true);
+    await act(async () => button(t("assistant-tasks.cancel_start"))!.click());
+    expect(fetchMock.mock.calls.some(([url, request]) => String(url).endsWith("/todos/wait-1") &&
+      request.method === "PATCH" && request.body === JSON.stringify({ done: true }))).toBe(true);
+  });
+
   it("shows both confirmed handoffs in the tray and the same receiving to-do in the detail", async () => {
     const at = new Date(NOW - 61 * 60_000).toISOString();
     const until = new Date(NOW + 60 * 60_000).toISOString();

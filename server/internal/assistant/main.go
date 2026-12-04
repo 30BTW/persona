@@ -417,6 +417,11 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 				svc.NodeConnected(ctx, machine)
 			}
 		},
+		OnResumed: func(machine string) {
+			if svc != nil {
+				svc.startNodeReachable(ctx, machine)
+			}
+		},
 		OnEvent: func(machine, event string, params json.RawMessage) bool { return ext.NodeEvent(machine, event, params) },
 		// The messages held for a machine's Agents changed (devices held.go): its rows again, nothing else of a list.
 		HeldChanged: func(machine string) { svc.publishSessions(machine) },

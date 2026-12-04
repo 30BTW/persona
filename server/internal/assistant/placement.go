@@ -619,7 +619,7 @@ func (s *Service) placePlanStart(ctx context.Context, t *PlanTask, own startPick
 		t.admissionRelease = nil
 		t.admissionClaimMachine = ""
 	}
-	if t.admissionRelease == nil {
+	if t.admissionRelease == nil && !s.startAlreadyReceived(ctx, m, *t) {
 		release, err := s.admitTaskStart(ctx, t)
 		if err != nil {
 			return Device{}, err

@@ -2374,17 +2374,26 @@ func (s *Service) linkTodoAgentWithSource(ctx context.Context, todoID, mid, sid,
 // linkTodoAgentWithSourceAllowingDone links the agent, refusing a todo that is done (db.ErrTodoCompleted) unless
 // allowDone: agents of done tasks stay linked (tasks_close.go retires them), new ones are not attached by hand.
 func (s *Service) linkTodoAgentWithSourceAllowingDone(ctx context.Context, todoID, mid, sid, title, cwd, agent, startError, source, via string, allowDone bool, runs ...*db.TodoRun) error {
+	return s.linkTodoAgentMembership(ctx, todoID, mid, sid, title, cwd, agent, startError, source, via, todoAgentLinkMode{allowDone: allowDone}, runs...)
+}
+
+type todoAgentLinkMode struct {
+	allowDone bool
+	recovered *proto.Session // A recovered Agent must still be unlinked when the link commits.
+}
+
+func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid, title, cwd, agent, startError, source, via string, mode todoAgentLinkMode, runs ...*db.TodoRun) error {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}
-	if !allowDone {
+	if !mode.allowDone {
 		if err := s.lockTodoWritingWithIdleFence(ctx, mid, sid); err != nil {
 			return err
 		}
 	} else {
 		s.todos.writing.Lock()
 	}
-	err := s.writeTodoAgentLink(ctx, todoID, mid, sid, title, cwd, agent, startError, source, via, allowDone, runs...)
+	err := s.writeTodoAgentMembership(ctx, todoID, mid, sid, title, cwd, agent, startError, source, via, mode, runs...)
 	s.todos.writing.Unlock()
 	if err != nil {
 		return err
@@ -2392,7 +2401,7 @@ func (s *Service) linkTodoAgentWithSourceAllowingDone(ctx context.Context, todoI
 	s.linksChanged(ctx)
 	s.todosChanged(ctx)
 	s.noteTodoCustody(ctx, todoID, mid, sid, source)
-	if !allowDone && startError == "" {
+	if !mode.allowDone && startError == "" {
 		if todo, ok := s.todoNow(todoID); ok {
 			s.reconcileOpenPlansForTodo(ctx, todo)
 			s.scheduleOpenPlanSuspectedRefresh(todo.Origin)
@@ -2431,7 +2440,17 @@ func (s *Service) linkTodoSpaceAgent(ctx context.Context, todoID, mid, key strin
 // writeTodoAgentLink writes and publishes a membership with todoBook.writing held.
 // Callers release it before notifying the hub or contacting nodes.
 func (s *Service) writeTodoAgentLink(ctx context.Context, todoID, mid, sid, title, cwd, agent, startError, source, via string, allowDone bool, runs ...*db.TodoRun) error {
+	return s.writeTodoAgentMembership(ctx, todoID, mid, sid, title, cwd, agent, startError, source, via, todoAgentLinkMode{allowDone: allowDone}, runs...)
+}
+
+func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid, title, cwd, agent, startError, source, via string, mode todoAgentLinkMode, runs ...*db.TodoRun) error {
 	now := time.Now().UTC()
+	if mode.recovered != nil {
+		linked, ok := s.openTodoSessionIDs(ctx, mid)
+		if !ok || sessionLinkedToOpenTodo(linked, *mode.recovered) {
+			return i18n.Err("assistant-tasks.start_outcome_unknown")
+		}
+	}
 	// A link keeps a directory in a space (identity.InSpace): a run's directory follows its shell's cd, and where it
 	// worked tells the to-do's history as the space's for good (todosHidden, #10941).
 	if cwd != "" && !identity.InSpace(cwd) {
@@ -2447,20 +2466,39 @@ func (s *Service) writeTodoAgentLink(ctx context.Context, todoID, mid, sid, titl
 	}
 
 	if st := s.todoDB(); st != nil {
-		link := st.LinkTodoAgentWithSource
-		if allowDone {
-			link = st.LinkTodoAgentOfDoneTask
-		}
-		if _, err := link(ctx, todoID, mid, sid, title, cwd, agent, startError, source, via, now, runs...); err != nil {
-			return err
+		if mode.recovered != nil {
+			var run *db.TodoRun
+			if len(runs) > 0 {
+				run = runs[0]
+			}
+			inserted, _, err := st.AutoLinkUnlinkedTodoAgent(ctx, todoID, mid, sid, title, cwd, agent, startError, source, via, now, run)
+			if err != nil {
+				return err
+			}
+			if !inserted {
+				return i18n.Err("assistant-tasks.start_outcome_unknown")
+			}
+		} else {
+			link := st.LinkTodoAgentWithSource
+			if mode.allowDone {
+				link = st.LinkTodoAgentOfDoneTask
+			}
+			if _, err := link(ctx, todoID, mid, sid, title, cwd, agent, startError, source, via, now, runs...); err != nil {
+				return err
+			}
 		}
 	} else {
 		t, ok := s.todoNow(todoID)
 		if !ok {
 			return db.ErrTodoNotFound
 		}
-		if t.DoneAt != nil && !allowDone {
+		if t.DoneAt != nil && !mode.allowDone {
 			return db.ErrTodoCompleted
+		}
+		if mode.recovered != nil && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
+			return a.MachineID == mid && sessionNamesID(*mode.recovered, a.SessionID)
+		}) {
+			return i18n.Err("assistant-tasks.start_outcome_unknown")
 		}
 	}
 

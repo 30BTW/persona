@@ -126,7 +126,7 @@ func (d *DB) StartedTaskPlansForTodo(ctx context.Context, todoID string) ([]Task
 func (d *DB) TaskPlansQueued(ctx context.Context, since time.Time) ([]TaskPlanRow, error) {
 	rows, err := d.pool.Query(ctx, `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans
 		WHERE state IN ('started', 'dismissed')
-		AND (updated_at >= $1 OR jsonb_path_exists(tasks, '$[*].queue')) ORDER BY updated_at, id`, since)
+		AND (updated_at >= $1 OR jsonb_path_exists(tasks, '$[*].queue ? (@.type() == "object")')) ORDER BY updated_at, id`, since)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func (d *DB) TaskPlansQueued(ctx context.Context, since time.Time) ([]TaskPlanRo
 // TaskPlansQueuedForTodo reads the started plans with a queue for this exact execution binding.
 func (d *DB) TaskPlansQueuedForTodo(ctx context.Context, todoID string) ([]TaskPlanRow, error) {
 	rows, err := d.pool.Query(ctx, `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans
-		WHERE state = 'started' AND jsonb_path_exists(tasks, '$[*] ? (@.todo_id == $id && exists(@.queue))',
+		WHERE state = 'started' AND jsonb_path_exists(tasks, '$[*] ? (@.todo_id == $id && @.queue.type() == "object")',
 			jsonb_build_object('id', $1::text))`, todoID)
 	if err != nil {
 		return nil, err
@@ -223,7 +223,7 @@ func (d *DB) EditStartedPlanTask(ctx context.Context, id string, index int, edit
 const compareTaskQueueSQL = `UPDATE task_plans SET tasks = jsonb_set(tasks, ARRAY[$2::integer::text],
 	(tasks->$2::integer) || jsonb_build_object('queue', $5::jsonb) ||
 	CASE WHEN $7::jsonb IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('placement',$7::jsonb) END), updated_at = $6
-	WHERE id = $1 AND state = 'started' AND tasks->$2::integer->>'todo_id' = $3 AND tasks->$2::integer->'queue' = $4::jsonb`
+	WHERE id = $1 AND state = 'started' AND tasks->$2::integer->>'todo_id' = $3 AND COALESCE(tasks->$2::integer->'queue', 'null'::jsonb) = $4::jsonb`
 
 // CompareTaskQueue changes a queued start only if both its queue and run still match.
 // A dispatch claim checks the current gate under the same transaction as the CAS.

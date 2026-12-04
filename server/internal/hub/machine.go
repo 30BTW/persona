@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/streams"
@@ -324,6 +325,10 @@ func (m *Machine) call(ctx context.Context, method string, params any, out any) 
 	}
 	if p == nil {
 		return fmt.Errorf("%s: %w", m.name(), errOffline)
+	}
+	if devicewire.IsSessionStart(method) && (info.Protocol == 0 || !slices.Contains(info.Capabilities, nodeproto.StartIdempotency)) &&
+		proto.KeyOfStart(params) != "" {
+		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(m.hub.contextLang(ctx), "assistant-tasks.start_replay_requires_update")}
 	}
 	select {
 	case <-p.Done(): // closed, a new connection on its way: nothing was sent

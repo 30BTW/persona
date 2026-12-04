@@ -66,12 +66,13 @@ type TaskQueue struct {
 	// Retry: the start this record holds was itself a retry (the owner's Retry of a failed start, or task_retry), so
 	// its first failure was told already. The queue loop starts it again as the same kind of start; a first start
 	// that waited here and then fails is told as a first start's failure would be.
-	Retry     bool               `json:"retry,omitempty"`
-	Claimed   bool               `json:"claimed,omitempty"`
-	Blockers  []string           `json:"blockers,omitempty"`
-	Gateway   *taskGatewayWait   `json:"gateway_wait,omitempty"`
-	Workspace *taskWorkspaceWait `json:"workspace_wait,omitempty"`
-	Placement *taskPlacementWait `json:"placement_wait,omitempty"`
+	Retry            bool               `json:"retry,omitempty"`
+	Claimed          bool               `json:"claimed,omitempty"`
+	Blockers         []string           `json:"blockers,omitempty"`
+	Gateway          *taskGatewayWait   `json:"gateway_wait,omitempty"`
+	Workspace        *taskWorkspaceWait `json:"workspace_wait,omitempty"`
+	Placement        *taskPlacementWait `json:"placement_wait,omitempty"`
+	ReconnectMachine string             `json:"reconnect_machine,omitempty"`
 }
 
 // queueAdmissionRefusal parks a task the admission gate refused instead of failing it. The claim held by the start
@@ -272,11 +273,17 @@ func (s *Service) recoverAdmissionQueueClaimsIn(ctx context.Context, plans []*Ta
 				s.replaceTaskQueue(ctx, pt, nil, queueCAS)
 				continue
 			}
+			if pt.reconnectQueued() && pt.startAttempt == nil {
+				// No durable key means a legacy node may have received the
+				// claimed launch. A restart must not send that launch again.
+				s.failQueuedStart(ctx, p, i, pt, q)
+				continue
+			}
 			released := *q
 			released.Claimed = false
 			// Legacy in-flight claims pushed NextAt out by admissionQueueMaxWait; pull such stale deadlines back to
 			// now so the next sweep resumes retrying or expiring the entry instead of stalling up to max wait.
-			if released.NextAt.After(now) && (q.Key == blockerWaitQueueKey || released.NextAt.After(now.Add(admissionQueueInterval))) {
+			if !pt.reconnectQueued() && released.NextAt.After(now) && (q.Key == blockerWaitQueueKey || released.NextAt.After(now.Add(admissionQueueInterval))) {
 				released.NextAt = now
 			}
 			if s.replaceTaskQueue(ctx, pt, &released, queueCAS) {
@@ -305,6 +312,10 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 			pt := p.Tasks[i]
 			q := pt.Queue
 			if q == nil {
+				continue
+			}
+			if pt.reconnectQueued() {
+				s.sweepReconnectStart(cctx, p, i, pt, now)
 				continue
 			}
 			if q.Key == workspaceQueueKey || q.Key == pendingPlacementQueueKey {
@@ -484,7 +495,7 @@ func (s *Service) releaseOrphanedQueueClaim(pt PlanTask, prev TaskQueue, launchA
 // start failed for another reason.
 func (s *Service) clearAdmissionQueue(ctx context.Context, planID string, i int, todoID string) {
 	if err := s.patchPlanTask(ctx, planID, i, func(t *PlanTask) {
-		if t.Queue != nil {
+		if t.TodoID == todoID && t.Queue != nil {
 			t.Queue = nil
 		}
 	}); err != nil {
@@ -498,6 +509,12 @@ func (s *Service) clearAdmissionQueue(ctx context.Context, planID string, i int,
 func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt PlanTask, q *TaskQueue) {
 	reason := i18n.T(s.lang(ctx), "assistant-tasks.admission_queue_timeout", i18n.Args{
 		"limit": admissionQueueMaxWait.Round(time.Minute).String(), "reason": q.Reason})
+	if q.Key == reconnectStartQueue {
+		reason = i18n.T(s.lang(ctx), "assistant-tasks.start_reconnect_expired")
+		if q.Claimed && time.Now().Before(q.NextAt) {
+			reason = i18n.T(s.lang(ctx), "assistant-tasks.start_interrupted")
+		}
+	}
 	remedied := pt.Start != nil && pt.Start.State == remedying
 	observed := pt.run
 	err := s.queuePlanTodo(ctx, &pt)

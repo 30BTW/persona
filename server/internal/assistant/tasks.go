@@ -258,7 +258,10 @@ type PlanTask struct {
 	// StartOpID is the durable idempotency key for this planned task's in-flight/latest session.start RPC,
 	// persisted before dispatch so automatic retries and manual task_retry reconcile via start.status (#21106).
 	// Hub-owned; incoming tool arguments and plan edits clear or ignore it.
-	StartOpID string `json:"start_op_id,omitempty"`
+	StartOpID       string `json:"start_op_id,omitempty"`
+	startAttempt    *taskStartAttempt
+	reconnectReplay bool
+	startSince      time.Time
 	// preStartSessionIDs and startAttemptAt capture the pre-start session snapshot and start time once on the
 	// first attempt so late-arriving sessions can still be identified across automatic retries (#21106). Never serialized.
 	preStartSessionIDs map[string]bool
@@ -623,8 +626,9 @@ func (s *Service) conversationPlans(ctx context.Context, conversation string) ([
 // storedPlanTask keeps the dispatch guard and admission failure provenance out of client plans.
 type storedPlanTask struct {
 	PlanTask
-	Run                  *db.TodoRun `json:"todo_run,omitempty"`
-	AutomaticStartFailed bool        `json:"automatic_start_failed,omitempty"`
+	Run                  *db.TodoRun       `json:"todo_run,omitempty"`
+	AutomaticStartFailed bool              `json:"automatic_start_failed,omitempty"`
+	StartAttempt         *taskStartAttempt `json:"start_attempt,omitempty"`
 }
 
 func marshalPlanTasks(tasks []PlanTask) json.RawMessage {
@@ -632,7 +636,7 @@ func marshalPlanTasks(tasks []PlanTask) json.RawMessage {
 	if tasks != nil {
 		stored = make([]storedPlanTask, len(tasks))
 		for i, task := range tasks {
-			stored[i] = storedPlanTask{PlanTask: task, Run: task.run, AutomaticStartFailed: task.automaticStartFailed}
+			stored[i] = storedPlanTask{PlanTask: task, Run: task.run, AutomaticStartFailed: task.automaticStartFailed, StartAttempt: task.startAttempt}
 		}
 	}
 	raw, _ := json.Marshal(stored)
@@ -649,6 +653,7 @@ func planFromRow(row db.TaskPlanRow) *TaskPlan {
 			p.Tasks[i] = task.PlanTask
 			p.Tasks[i].run = task.Run
 			p.Tasks[i].automaticStartFailed = task.AutomaticStartFailed
+			p.Tasks[i].startAttempt = task.StartAttempt
 		}
 	}
 	p.Resolution = planResolution(p)
@@ -717,8 +722,10 @@ func (s *Service) patchPlanTask(ctx context.Context, planID string, i int, chang
 				return nil, err
 			}
 			task.run = task.Run
+			task.startAttempt = task.StartAttempt
 			change(&task.PlanTask)
 			task.Run = task.run
+			task.StartAttempt = task.startAttempt
 			return json.Marshal(task)
 		})
 		if errors.Is(err, db.ErrTaskPlanNotFound) {

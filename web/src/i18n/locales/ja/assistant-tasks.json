@@ -106,6 +106,7 @@
   "close_confirm": "完了にしますか？",
   "closing": "処理中…",
   "closed_task": "「{title}」を完了にしました",
+  "cancel_start": "起動をキャンセル",
   "close_failed": "完了にできませんでした：{error}",
   "undo_close": "元に戻す",
   "close_undone": "未完了に戻しました",

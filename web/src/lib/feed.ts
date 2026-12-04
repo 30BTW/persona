@@ -73,7 +73,7 @@ export interface PlanTask {
   continues?: string;
   reuse_todo?: string;
   error?: string;
-  queue?: { key?: string; reason: string };
+  queue?: { key?: string; reason: string; claimed?: boolean };
   /** The failed start's coded refusal and its details (as a session's start_error_code / start_error_args). */
   error_code?: string;
   error_args?: Record<string, string>;

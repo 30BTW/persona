@@ -112,6 +112,7 @@
   "close_confirm": "Confirm mark done?",
   "closing": "Closing…",
   "closed_task": "Marked “{title}” done",
+  "cancel_start": "Cancel start",
   "close_failed": "Couldn’t mark done: {error}",
   "undo_close": "Undo",
   "close_undone": "Reopened task",

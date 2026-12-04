@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -341,6 +342,14 @@ func appendDeferredPromptSection(prompt, section string) string {
 // and answers the machine's id and the session's: the machine it reached is the one the agent is linked to (looking it
 // up again after the start could find another, or none). A failed start counts against the launcher there.
 func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (mid, sid string, err error) {
+	if t.startAttempt != nil || t.reconnectReplay {
+		policy := t.MachinePolicy
+		t.MachinePolicy = machineFixed
+		if t.startAttempt != nil {
+			t.Machine = t.startAttempt.Machine
+		}
+		defer func() { t.MachinePolicy = policy }()
+	}
 	p := newPlacement(t.Machine, "enforce")
 	if prev := t.Placement; prev != nil && prev.isPending() && (prev.TaskID == "" && t.Reroute != nil || prev.ReasonKey == placementReasonExtension || prev.ReasonKey == placementReasonFallback) {
 		// Start on the landing shown on the plan card or chosen by automatic placement, retaining its audit evidence.
@@ -488,6 +497,14 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}()
 	if err != nil {
 		return "", "", err
+	}
+	if (t.startAttempt != nil || t.reconnectReplay) && !s.supportsStartIdempotency(m) {
+		return "", "", &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(s.lang(ctx), "assistant-tasks.start_replay_requires_update")}
+	}
+	if t.reconnectReplay {
+		if todo, ok := s.todoNow(t.TodoID); !ok || !todoWaitsForStart(todo, t.Queue.QueuedAt) {
+			return "", "", db.ErrTodoCompleted
+		}
 	}
 	if tierSlot.pick != nil {
 		if m.ID != tierSlot.machine {
@@ -804,10 +821,21 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		Instead *proto.StartInstead `json:"instead"`
 	}
 	picked, _ := params["launcher"].(string)
+	if t.canWaitForReconnect() && (t.startAttempt != nil || t.StartOpID == "" && s.supportsStartIdempotency(m)) {
+		if err := s.ensureStartAttempt(ctx, t, m.ID); err != nil {
+			return "", "", err
+		}
+		params["idempotency_key"] = t.startAttempt.Key
+		params["op_id"] = t.StartOpID // older managers can still reconcile this launch
+	}
 	t.TerminalTarget = taskTerminalTarget{}
 	terminalToken := ""
 	if t.CloseTabOnAccept && !retry && t.inPane == "" {
-		terminalToken = newStartSessionID()
+		if t.startAttempt != nil {
+			terminalToken = t.startAttempt.TerminalToken
+		} else {
+			terminalToken = newStartSessionID()
+		}
 		params["task_terminal_token"] = terminalToken
 	}
 	// Remember the sessions already there, so a start whose answer never comes back can adopt only the session it
@@ -826,7 +854,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	// Assign a durable op_id before dispatching session.start so retries and manual task_retry can reconcile via
 	// start.status(op_id) and node-side beginStartOp deduplication (#21106).
-	if _, hasOp := params["op_id"]; !hasOp && t.TodoID != "" {
+	if _, hasOp := params["op_id"]; !hasOp && t.TodoID != "" && t.startAttempt == nil {
 		if t.StartOpID == "" {
 			t.StartOpID = "op_" + randomHex(12)
 			if t.planID != "" {
@@ -864,7 +892,11 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if companionTarget && (t.Role == roleLeader || t.Parent != "") && (deferredText != "" || len(deferredImages) > 0) {
 		params["defer_mcp"] = true
 		if id, _ := params["client_msg_id"].(string); id == "" {
-			params["client_msg_id"] = "task-start:" + newStartSessionID() // once-only task-start identity, never mistaken for owner input
+			if t.startAttempt != nil {
+				params["client_msg_id"] = "task-start:" + string(t.startAttempt.Key)
+			} else {
+				params["client_msg_id"] = "task-start:" + newStartSessionID()
+			}
 		}
 	}
 	noteDeferredStart := func(session proto.Session) {
@@ -887,6 +919,11 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		if err := s.checkTodoDispatch(ctx, *t); err != nil {
 			return err
+		}
+		if t.reconnectReplay {
+			if err := s.checkReconnectTodo(ctx, *t); err != nil {
+				return err
+			}
 		}
 		bindCtx := context.WithValue(ctx, placementBindKey{}, p)
 		if !t.usesPreparedWorkspace() {
@@ -946,6 +983,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			return "", "", err
 		}
 		s.recordStartFailure(ctx, m.ID, s.startLauncher(ctx, picked), err)
+		if t.startAttempt != nil && (startAttemptUnconfirmed(err) || s.reconnectStartError(ctx, *t, err)) {
+			return "", "", err // only replay the saved key on its original computer
+		}
 		if refusedWith(err, proto.CodeWorkspaceSessionActive) && t.hasDedicatedTaskWorkspace() {
 			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartListTimeout)
 			rm, rsid, found, _, _ := s.startedMeanwhile(rctx, *t)

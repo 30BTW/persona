@@ -1328,6 +1328,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		decision.TaskID = task.ID
 		params["creation_id"], params["incarnation"] = task.ID, "start_"+randomHex(8)
 		params["op_id"] = "op_" + randomHex(12)
+		if hand == nil && s.supportsStartIdempotency(am) {
+			params["idempotency_key"] = proto.NewStartIdempotencyKey(time.Now())
+		}
 		// The to-do is there before the start, so the Agent's model requests name it from their first one: the headers are
 		// fixed when the Agent starts, and linking it to the to-do afterwards does not reach them.
 		params["model_source"] = planModelSource(PlanTask{TodoID: task.ID})
@@ -1499,7 +1502,8 @@ func startResultUnknown(err error) bool {
 	}
 	var re *rpc.Error
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, rpc.ErrClosed) || errors.As(err, &re) && re.Message == rpc.ErrClosed.Error()
+		errors.Is(err, rpc.ErrClosed) || errors.As(err, &re) &&
+		(re.Message == rpc.ErrClosed.Error() || re.Code == proto.CodeStartOutcomeUnknown)
 }
 
 // linkStartedAgentTask attaches a confirmed session to its prepared task. If the user closed that card while the start
