@@ -16,8 +16,10 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
@@ -334,6 +336,12 @@ func reservedCoreToolNames() map[string]bool {
 	}
 	for _, name := range append(slices.Clone(toolNames), ownerActionPrepareTool, "todo_split", "todo_merge", "todo_external_run", "health_intake", "health_strength", "urgent_call", knowledgeSearchTool, knowledgeReadTool, spaceStateTool, externalSourcesReadTool, externalSourcesWriteTool,
 		"resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel", expandEventTool) {
+		out[name] = true
+	}
+	// Names a provider seam serves are not a kernel module's to take: the knowledge-history module's four
+	// kb_history_* tools are declared in its module.json mcp_tools and listed through knowledgeuihost.Tools. In a
+	// build without the seam the list is empty.
+	for _, name := range knowledgeuihost.Tools(moduleswitch.Set{}) {
 		out[name] = true
 	}
 	return out

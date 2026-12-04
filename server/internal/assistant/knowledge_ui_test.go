@@ -31,6 +31,10 @@ func needsKnowledgeUIModule(t testing.TB) {
 	}
 }
 
+// wantHistoryTools are the four tools the knowledge-history module declares in its module.json mcp_tools and lists
+// through knowledgeuihost.Tools, in that order.
+var wantHistoryTools = []string{"kb_history_plan", "kb_history_status", "kb_history_stop", "kb_history_resume"}
+
 // The history import's files as the core's tests read them from the knowledge base's directory (the module's
 // kbhistory/files.go, plan.go and status.go write them): its plans, its STOP and its status.
 
@@ -192,7 +196,7 @@ func TestKnowledgeUIFollowsItsModule(t *testing.T) {
 			for _, tool := range s.Tools(context.Background()) {
 				names = append(names, tool.Name)
 			}
-			for _, name := range historyToolNames {
+			for _, name := range wantHistoryTools {
 				if slices.Contains(names, name) != c.on {
 					t.Errorf("tool %s offered: %v (module on: %v)", name, !c.on, c.on)
 				}
@@ -245,7 +249,7 @@ func TestKnowledgeUIToolsFollowTheModuleSwitchBeforeTheLayerStarts(t *testing.T)
 			for _, tool := range s.Tools(context.Background()) {
 				names = append(names, tool.Name)
 			}
-			for _, name := range historyToolNames {
+			for _, name := range wantHistoryTools {
 				if slices.Contains(names, name) != c.on {
 					t.Errorf("tool %s offered before the layer starts: %v (module on: %v)", name, !c.on, c.on)
 				}

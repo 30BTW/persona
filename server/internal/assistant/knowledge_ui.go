@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/kbsent"
@@ -13,21 +12,20 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // The knowledge history import's module (internal/modules/knowledge-history, docs/architecture/core-and-modules.md
 // "Knowledge history import"): the import of the connectors' older chat history (the kb_history_* tools, its loop's
-// rounds and the selection page's chat lists). The core reaches it only through internal/knowledgeuihost; s.ui is nil
-// when the module is left out of the build (persona_without_knowledge_history, persona_core_only) or switched off (the
-// modules row, as knowledge-history or as knowledge-ui, modapi.ImpliedOff), and then the core offers no kb_history_*
-// tool, runs no import, answers the selection page's chat list as a source without history and refuses an installed
-// provider's kb.import_checkpoint and kb.sent_markers (kb_provider.go: there is no importer to report on). The
-// knowledge base itself stays in the core, and so do the marks of what the owner sent from Persona on a knowledge base
-// day (internal/assistant/kbsent).
-
-// historyToolNames are the module's assistant tools, in the order toolNames lists them.
-var historyToolNames = []string{"kb_history_plan", "kb_history_status", "kb_history_stop", "kb_history_resume"}
+// rounds and the selection page's chat lists). The four tools are declared in the module's module.json mcp_tools and
+// the core lists and routes them through the provider seam's knowledgeuihost.Tools (tools.go): static per build and
+// switch, so discovery before the layer is built lists them exactly as the switch says. The core reaches the module's
+// layer only through internal/knowledgeuihost; s.ui is nil when the module is left out of the build
+// (persona_without_knowledge_history, persona_without_knowledge_ui, persona_core_only) or switched off (the modules
+// row, as knowledge-history or as knowledge-ui, modapi.ImpliedOff), and then knowledgeuihost.Tools is empty, the core
+// offers no kb_history_* tool, the call answers unknown tool, no import runs, the selection page's chat list answers as
+// a source without history and an installed provider's kb.import_checkpoint and kb.sent_markers are refused
+// (kb_provider.go: there is no importer to report on). The knowledge base itself stays in the core, and so do the
+// marks of what the owner sent from Persona on a knowledge base day (internal/assistant/kbsent).
 
 // loadKnowledgeUI makes the module's layer when the build has the module and the modules row does not switch it off
 // (the port asks the switch, moduleswitch, as every provider seam does).
@@ -37,22 +35,9 @@ func (s *Service) loadKnowledgeUI() {
 	}
 }
 
-// withKnowledgeUI is names without the module's tools when svc has no history import layer (none yet: when the build
-// has no such module), in their order.
-func withKnowledgeUI(names []string, svc *Service) []string {
-	on := knowledgeuihost.InBuild(moduleswitch.Set{}) // no service yet: as the build has it
-	if svc != nil {
-		// A connected assistant can answer tool discovery before New has built the layer. Its switch, not that transient
-		// nil field, decides whether the tools exist; core-only has no module to discover them through either.
-		on = knowledgeuihost.InBuild(svc.moduleSwitch)
-	}
-	if on {
-		return names
-	}
-	return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(historyToolNames, n) })
-}
-
-// historyTool runs one of the module's tools; without it the tool is unknown.
+// historyTool runs one of the module's tools; without it the tool is unknown. The caller (runTool) only reaches this
+// for a name knowledgeuihost.Tools lists for the service's switch, so a nil layer here means the layer failed to
+// build after discovery listed the tool.
 func (s *Service) historyTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	if s.ui == nil {
 		return "", errors.New("unknown tool " + name)

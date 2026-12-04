@@ -4,5 +4,6 @@
   "api": 1,
   "origin": "builtin",
   "title": "Knowledge history import",
-  "feature": "module.knowledge-history"
+  "feature": "module.knowledge-history",
+  "mcp_tools": ["kb_history_plan", "kb_history_status", "kb_history_stop", "kb_history_resume"]
 }

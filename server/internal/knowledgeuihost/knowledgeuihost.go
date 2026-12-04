@@ -14,6 +14,7 @@ package knowledgeuihost
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -81,11 +82,31 @@ type Host interface {
 
 var port = moduleswitch.NewPort[func(Host) Layer]("knowledgeuihost")
 
-// Provide provides the module under its id: new makes its layer for one manager's host (init only; twice panics).
-func Provide(module string, new func(Host) Layer) { port.Provide(module, new) }
+// tools are the provider's assistant tool names, the mcp_tools list of the knowledge-history module's module.json
+// (server/internal/modules/knowledge-history/module.json), passed to Provide by the composition root. They are static
+// per build and switch: the core lists and routes them through Tools without building the layer, so tool discovery
+// before New finishes lists them exactly as the switch says and there is no discovery race.
+var tools []string
+
+// Provide provides the module under its id: new makes its layer for one manager's host (init only; twice panics), and
+// names are the module's mcp_tools, the assistant tools this seam answers (Tools).
+func Provide(module string, new func(Host) Layer, names ...string) {
+	tools = slices.Clone(names)
+	port.Provide(module, new)
+}
 
 // InBuild says whether the module is in this build and s has it on.
 func InBuild(s moduleswitch.Set) bool { return port.On(s) }
+
+// Tools are the assistant tool names the layer answers (the module.json mcp_tools Provide stored), known without making
+// one: nil when the module is not in this build (nothing provided) or s switches it off. The core appends their
+// definitions from prompts/mcp and routes calls to the layer through historyTool.
+func Tools(s moduleswitch.Set) []string {
+	if !port.On(s) {
+		return nil
+	}
+	return slices.Clone(tools)
+}
 
 // New is the module's layer for h; false when the module is not in this build or s switched it off (the `modules`
 // setting the manager started with), so it is absent exactly as one built out.

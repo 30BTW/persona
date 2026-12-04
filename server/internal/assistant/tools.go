@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -37,10 +38,15 @@ import (
 // that app (AppTool).
 
 // toolNames are the tools only assistant conversations get; their descriptions and schemas are in prompts/mcp
-// (docs/assistant/prompts.md).
+// (docs/assistant/prompts.md). The literal takes no new name: the archguard central list assistant_tool_names freezes
+// it (server/internal/archguard/central_lists_assistant_test.go, testdata/central_lists/assistant_tool_names.txt). A
+// new assistant tool goes to its module's mcp_tools (declared in the module's module.json and served with
+// modapi.Host.AddMCPTool, or listed through the module's provider seam as knowledgeuihost.Tools does for the
+// knowledge-history module's kb_history_* tools) or to an extension's contributes.mcp_tools
+// (docs/architecture/core-and-modules.md "Slots").
 var toolNames = []string{"resource_status", "ask_user", "ask_user_withdraw", "notify_user", "supervision_finish", "schedule_followup", "schedule_routine", "schedule_state_set", "schedule_run_quiet", "delete_routine", "list_followups",
 	"cancel_followup", "list_places", "save_place", "machines_list", "machine_redeploy", "agents_list", "agent_read", "agent_send", "agent_modes", "agent_switch", "agents_switch", "agent_interrupt", "agent_start", "agent_supervise", "agent_transfer", "agent_archive", "agent_unarchive", "agent_autoname", "agent_autoname_receipt", "interaction_answer", "ask_escalate", "inbox_suggest", "inbox_draft",
-	"inbox_folders", "inbox_move", "inbox_post", "inbox_replay", "message_send", "kb_search", "kb_list", "kb_get", "kb_update", "kb_history_plan", "kb_history_status", "kb_history_stop", "kb_history_resume", "persona_settings", "secret_run", "skill_import",
+	"inbox_folders", "inbox_move", "inbox_post", "inbox_replay", "message_send", "kb_search", "kb_list", "kb_get", "kb_update", "persona_settings", "secret_run", "skill_import",
 	"model_profiles_list", "model_profile_get", "model_profile_switch", "model_profile_rollback", "model_profile_capture",
 	"model_profile_deactivate", "model_profile_clear", "model_probe", "launcher_import",
 	"repositories_list", "repository_get", "repository_add", "view_show", "view_update", "view_get", pageToolName,
@@ -52,7 +58,11 @@ var toolNames = []string{"resource_status", "ask_user", "ask_user_withdraw", "no
 
 // Tools are the assistant's tools (assistant.tools).
 func (s *Service) Tools(ctx context.Context) []proto.Tool {
-	tools := toolsNamed(withKnowledgeUI(toolNames, s))
+	tools := toolsNamed(toolNames)
+	// The knowledge-history module's four kb_history_* tools are declared in its module.json mcp_tools and listed
+	// through its provider seam (knowledgeuihost.Tools, knowledge_ui.go): static per build and switch, so discovery
+	// before the layer is built lists them exactly as the switch says.
+	tools = append(tools, toolsNamed(knowledgeuihost.Tools(s.moduleSwitch))...)
 	// A bare Service has no settings store and is used by registry tests. With no
 	// store the opt-in is false; do not call the nil store function just to hide it.
 	if s.storeFn.Load() != nil && ownerReplyApprovalOn(s.settings(ctx)) {
@@ -181,6 +191,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", errors.New("this space doesn't write the knowledge base: what is said here stays in its conversations and memory")
 		}
 	}
+	// The knowledge-history module's four tools are declared in its module.json mcp_tools and routed through its
+	// provider seam (knowledge_ui.go); the NoKBWrite guard above still refuses the three writes before this. When the
+	// module is built out or switched off, Tools is empty and the name falls through to the unknown-tool error.
+	if slices.Contains(knowledgeuihost.Tools(s.moduleSwitch), name) {
+		return s.historyTool(ctx, name, args) // the knowledge-history module (knowledge_ui.go)
+	}
 	switch name {
 	case "decision_record", "decisions_query":
 		return s.toolEntries(ctx, machine, self, name, args)
@@ -278,8 +294,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return nil
 		})
 		return s.toolKB(ctx, name, args)
-	case "kb_history_plan", "kb_history_status", "kb_history_stop", "kb_history_resume":
-		return s.historyTool(ctx, name, args) // the knowledge-history module (knowledge_ui.go)
 	case "interaction_answer":
 		return s.toolInteractionAnswer(ctx, self, args)
 	case "ask_escalate":
