@@ -6,10 +6,19 @@ import { t } from "../../../i18n";
 import { Button, cx } from "../../../ui/atoms";
 import { keepRecording, type Recording } from "./recorder";
 
+/** How long it has recorded, in hours once it is an hour or more ("3 hours", "2 h 30 min"). */
+export function reminderDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return t("recording.meet_duration_minutes", { count: m });
+  if (m === 0) return t("recording.meet_duration_hours", { count: h });
+  return t("recording.meet_duration_hours_minutes", { hours: h, minutes: m });
+}
+
 export function MeetingReminder({ rec, onEnd, compact }: { rec: Recording; onEnd: () => void; compact?: boolean }) {
   const r = rec.reminder;
   if (!r) return null;
-  const words = t(r.reason === "quiet" ? "recording.meet_reminder_quiet" : "recording.meet_reminder_long", { minutes: r.minutes });
+  const words = r.reason === "quiet" ? t("recording.meet_reminder_quiet", { minutes: r.minutes }) : t("recording.meet_reminder_long", { duration: reminderDuration(r.minutes) });
   return (
     <div role="alert" data-testid="meeting-reminder" data-reason={r.reason} className={cx("flex flex-col gap-2 rounded-control bg-orange-tint text-ink", compact ? "p-2 text-label" : "px-3 py-2.5 text-meta")}>
       <p className="leading-relaxed">{words}</p>

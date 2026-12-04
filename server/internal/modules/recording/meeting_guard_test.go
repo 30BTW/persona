@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 func keepPath(id string) string { return "/api/v1/recordings/" + id + "/keep" }
@@ -188,4 +189,20 @@ func TestGuardKeepRefusals(t *testing.T) {
 	h.do("POST", keepPath(meetingRec), "answer", map[string]any{"reason": "quiet"}, http.StatusForbidden)
 	wantCode(t, h.do("POST", keepPath(meetingRec), "", map[string]any{"reason": "loud"}, http.StatusBadRequest), codeBadReminder)
 	wantCode(t, h.do("POST", keepPath(meetingOther), "", map[string]any{"reason": "quiet"}, http.StatusNotFound), codeRecordingNotFound)
+}
+
+// The long reminder says how long in hours once it is an hour or more, as the apps do.
+func TestReminderDurationInHours(t *testing.T) {
+	for _, c := range []struct {
+		l       i18n.Lang
+		minutes int
+		want    string
+	}{
+		{i18n.En, 45, "45 minutes"}, {i18n.En, 60, "1 hour"}, {i18n.En, 180, "3 hours"}, {i18n.En, 150, "2 h 30 min"},
+		{i18n.ZhHans, 180, "3 小时"}, {i18n.ZhHans, 150, "2 小时 30 分钟"}, {i18n.Ja, 120, "2 時間"},
+	} {
+		if got := reminderDuration(c.l, c.minutes); got != c.want {
+			t.Errorf("%s %d: %q, want %q", c.l, c.minutes, got, c.want)
+		}
+	}
 }

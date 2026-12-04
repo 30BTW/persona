@@ -93,3 +93,10 @@ describe("the live panel", () => {
     expect(state.to).toEqual([]);
   });
 });
+
+describe("the reminder's duration (#22603)", () => {
+  it("is said in hours once it is an hour or more", async () => {
+    const { reminderDuration } = await import("./MeetingReminder");
+    expect([45, 60, 180, 150].map(reminderDuration)).toEqual(["45 分钟", "1 小时", "3 小时", "2 小时 30 分钟"]);
+  });
+});

@@ -142,13 +142,29 @@ func (s *Recordings) remindPush(ctx context.Context, id string, d reminder) {
 	}
 	l := s.lang(ctx)
 	set := s.settings(ctx)
-	body := i18n.T(l, "assistant-meeting.reminder_"+d.reason, i18n.Args{"name": name, "minutes": d.minutes})
+	body := i18n.T(l, "assistant-meeting.reminder_quiet", i18n.Args{"name": name, "minutes": d.minutes})
+	if d.reason == reminderLong {
+		body = i18n.T(l, "assistant-meeting.reminder_long", i18n.Args{"name": name, "duration": reminderDuration(l, d.minutes)})
+	}
 	n := Notification{ID: "ntf_meeting_" + d.reason + "_" + id + "_" + strconv.FormatInt(time.Now().Unix(), 10), Kind: NotifyPush,
 		Title: i18n.T(l, "assistant-meeting.reminder_title"), Body: body, DeviceID: set.MachineID, SessionID: set.Main,
 		RecordingID: id, Link: "/meetings", Level: assistantwire.LevelP1, RelatedKey: "meeting-reminder:" + id + ":" + d.reason}
 	if err := s.h.Notify(ctx, n); err != nil {
 		s.logf("recording %s: reminder push: %v", id, err)
 	}
+}
+
+// reminderDuration is how long a meeting has recorded, said in hours once it is an hour or more ("3 hours",
+// "2 h 30 min"), as the apps say it.
+func reminderDuration(l i18n.Lang, minutes int) string {
+	h, m := minutes/60, minutes%60
+	switch {
+	case h == 0:
+		return i18n.T(l, "assistant-meeting.reminder_duration_minutes", i18n.Args{"count": m})
+	case m == 0:
+		return i18n.T(l, "assistant-meeting.reminder_duration_hours", i18n.Args{"count": h})
+	}
+	return i18n.T(l, "assistant-meeting.reminder_duration_hours_minutes", i18n.Args{"hours": h, "minutes": m})
 }
 
 // keepRoute is POST /api/v1/recordings/{id}/keep {"reason": "quiet" | "long"}: Keep Recording. → {"kept": bool}
