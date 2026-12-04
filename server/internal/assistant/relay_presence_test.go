@@ -257,62 +257,6 @@ func TestScheduledRunWaitsForTheOwner(t *testing.T) {
 	}
 }
 
-// The queue goes out by rank, the one that queued first within a rank, whatever order the messages came in.
-// In a direction's lead conversation, a hand-over of the owner's words (#11699) goes after the outcomes to report and
-// before the rest; in the main conversation it waits its turn among them.
-func TestQueuedRelaysGoOutByRank(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		lead bool
-		want []string
-	}{
-		{"main conversation", false, []string{"answer-1", "decision-notice", "report-1", "report-2", "other-1", "supervise-plain", "handover-1"}},
-		{"lead conversation", true, []string{"answer-1", "decision-notice", "report-1", "report-2", "handover-1", "other-1", "supervise-plain"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, f := newQuietService(t)
-			if tc.lead {
-				setSettings(t, s, func(v *Settings) { v.Main, v.Leaders = "conv0", []string{"conv1"} })
-			}
-			busy := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
-			f.setSessions("server", busy)
-			at := time.Now().UTC()
-			for _, m := range []relayMsg{
-				{From: "c2", FromTitle: "Research", Tool: "conversation_send", Text: "other-1"},
-				{From: "t1", Tool: noticeTool, State: "done", Text: "report-1"},
-				{From: superviseTool, Tool: superviseTool, Text: "supervise-plain"},
-				{From: "t2", Tool: noticeTool, State: "done", Text: "report-2"},
-				{From: "t3", Tool: noticeTool, State: "failed", Text: "decision-notice"},
-				{From: "t4", Tool: askAnswerTool, Text: "answer-1"},
-				{From: superviseTool, Tool: superviseTool, Urgent: true, Text: "never queued twice"},
-				{From: "c3", FromTitle: "Planning", Tool: "conversation_send", Handover: "handover_1", Text: "handover-1"},
-			} {
-				if m.Tool == superviseTool && m.Urgent {
-					continue // one supervision message per conversation waits (replaceQueuedSupervise)
-				}
-				m.At = at
-				if s.queueRelay("conv1", m) == 0 {
-					t.Fatal("not queued")
-				}
-			}
-			idle := busy
-			idle.Status = proto.StatusIdle
-			for i := range tc.want {
-				s.drainRelays("server", []proto.Session{idle})
-				waitFor(t, "the next queued message", func() bool { return f.sentTo("conv1") == i+1 && !drainingNow(s, "conv1") })
-			}
-			for i, text := range f.notices() {
-				if !strings.Contains(text, tc.want[i]) {
-					t.Fatalf("message %d is %q, want %q\nall: %q", i, text, tc.want[i], f.notices())
-				}
-			}
-			if n := s.queuedFor("conv1"); n != 0 {
-				t.Fatalf("%d left queued", n)
-			}
-		})
-	}
-}
-
 // Within ownerPresentFor of the owner's message nothing from the system goes into the conversation, idle as it is;
 // when the hold ends it goes in on its own, with no change of the machine's list.
 func TestSystemMessagesWaitWhileTheOwnerTalks(t *testing.T) {

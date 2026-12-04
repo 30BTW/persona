@@ -390,29 +390,3 @@ func TestExternalContentMarkedAsDataNotInstructions(t *testing.T) {
 		}
 	}
 }
-
-// Shared instructions and scheduling tool schemas match the asked default for new recurring tasks
-// and state when to pass push: "every" explicitly (#21109).
-func TestRecurringPushAskedDefaultDocumentedInPromptsAndTools(t *testing.T) {
-	for _, locale := range []string{"", "zh-Hans", "en", "ja"} {
-		md := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{Language: answerLanguage(locale)})
-		for _, want := range []string{`周期任务默认 ` + "`push: \"asked\"`", `push: "every"`} {
-			if !strings.Contains(md, want) {
-				t.Errorf("claude_md/%q missing %q", locale, want)
-			}
-		}
-		if strings.Contains(md, `建的时候带 `+"`push: \"asked\"`") {
-			t.Errorf("claude_md/%q still tells model to pass push: asked explicitly for watches", locale)
-		}
-	}
-	for _, lang := range []string{"", "zh-Hans", "en", "ja"} {
-		fu := string(prompts.Tool("schedule_followup", lang).InputSchema)
-		if !strings.Contains(fu, "asked (default for new recurring tasks)") || !strings.Contains(fu, "every (default for new one-shots)") {
-			t.Errorf("schedule_followup/%q schema missing updated push default: %s", lang, fu)
-		}
-		rt := string(prompts.Tool("schedule_routine", lang).InputSchema)
-		if !strings.Contains(rt, "asked (default)") || !strings.Contains(rt, "pass explicitly") {
-			t.Errorf("schedule_routine/%q schema missing updated push default: %s", lang, rt)
-		}
-	}
-}

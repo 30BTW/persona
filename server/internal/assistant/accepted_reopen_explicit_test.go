@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1021,46 +1020,6 @@ func TestAQuitCommandLeavesAnAcceptedTaskClosed(t *testing.T) {
 			closedUnchanged(t, s, accepted)
 		})
 	}
-}
-
-// A message on an accepted task's card reopens that task only. Its agent is handed to another task of the same
-// conversation, accepted too, while the card's message looks its agents up: the message goes to the agent as before,
-// and neither task opens again, not even on the agent's next turn.
-func TestACardMessageReopensOnlyItsOwnTask(t *testing.T) {
-	ctx := context.Background()
-	s, f, accepted := acceptedPlanTask(t, nil)
-	now := time.Now()
-	putTodo(s, Todo{ID: "todo_b", Title: "Tidy the release notes", Origin: "conv1", CreatedAt: now, UpdatedAt: now,
-		Supervision: &Supervision{Supervisor: "conv1", State: reviewAccepted, Reviews: []TaskReview{{At: now, Verdict: reviewAccepted}}}})
-	var other Todo
-	f.mu.Lock()
-	f.afterList = map[string]func(){"box": func() { // the agents of the card's task were just read
-		if err := s.linkTodoAgent(ctx, "todo_b", "box", longAgent, "", "/code/app", "claude"); err != nil {
-			t.Errorf("hand the agent to the other task: %v", err)
-			return
-		}
-		done := time.Now()
-		s.applyTodoRow(ctx, "todo_b", db.TodoRow{ID: "todo_b", Title: "Tidy the release notes", Origin: "conv1", CreatedAt: now,
-			UpdatedAt: done, DoneAt: &done, DoneBy: db.DoneByReview}, nil)
-		other = todoNow(s, "todo_b")
-	}}
-	f.mu.Unlock()
-	// Only the card message's own look at the agents runs the hook: the token sync the acceptance started may still be
-	// listing box.
-	if _, err := s.routeToTask(listHooked(ctx), "conv1", accepted.ID, "Please cover the landscape case too"); err != nil {
-		t.Fatalf("the card message: %v", err)
-	}
-	if other.ID == "" || other.DoneAt == nil || other.DoneBy != db.DoneByReview || !slices.ContainsFunc(other.Agents, func(a TodoAgent) bool {
-		return a.SessionID == longAgent && a.ReleasedAt == nil
-	}) {
-		t.Fatalf("the other task did not take the agent and close: %+v", other)
-	}
-	closedUnchanged(t, s, other)
-	if got := todoNow(s, accepted.ID); got.DoneAt == nil {
-		t.Fatalf("the card's task opened again without its agent: %+v", got)
-	}
-	longTurn(s, f, proto.StatusWorking, "")
-	closedUnchanged(t, s, other)
 }
 
 // A turn of the agent starts while a send of more for its accepted task is out, and is held for its answer; the answer

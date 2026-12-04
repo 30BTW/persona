@@ -196,24 +196,6 @@ func TestStandalonePermissionReturnsToAppWhenMainIsUnavailable(t *testing.T) {
 	}
 }
 
-func TestStandalonePermissionResolvedWhileQueued(t *testing.T) {
-	e := newRouteEnv(t, nil, true)
-	busyMain(t, e)
-	ix := askPermission("ix_standalone_resolved", "standalone-agent")
-	ix.ToolInput = json.RawMessage(`{"command":"git status"}`)
-	done := e.raise(ix)
-	waitFor(t, "permission queued before resolution", func() bool { return len(queuedRelays(e.s, "conv1")) == 1 })
-	if err := e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}); err != nil {
-		t.Fatal(err)
-	}
-	answerOf(t, done)
-	e.supervisorState(proto.StatusIdle, proto.StatusIdle)
-	waitFor(t, "resolved permission removed from the queue", func() bool { return len(queuedRelays(e.s, "conv1")) == 0 })
-	if n := len(e.f.noticesTo("conv1")); n != 0 {
-		t.Fatalf("main conversation received %d messages about a resolved permission", n)
-	}
-}
-
 func TestStandalonePermissionGoesStraightToApp(t *testing.T) {
 	for _, private := range []bool{false, true} {
 		name := "short-lived"

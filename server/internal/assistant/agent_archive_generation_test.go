@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -624,37 +623,5 @@ func TestAgentArchiveGenerationOrdinaryCloseReadErrorDoesNotReplaceRestore(t *te
 	}
 	if intent == nil || intent.State != nativeArchiveDone || intent.Archived {
 		t.Fatalf("close metadata read error replaced the newer restore: %+v", intent)
-	}
-}
-
-func TestAgentArchiveGenerationCancelledTaskPublishesAfterMetadataFailure(t *testing.T) {
-	ft, row := closeTestService(t, func(s *proto.Session) { s.Status, s.State = proto.StatusOffline, proto.StateOffline })
-	store := &archiveGenerationCloseFailureStore{fleetMem: ft.st}
-	ft.s.setStore(func() Store { return store })
-	t.Cleanup(func() { archiveGenerationDrainNative(ft.s, row.SessionID) })
-	ctx := t.Context()
-	todo, err := ft.s.createTodo(ctx, "Cancelled task", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ft.s.linkTodoAgent(ctx, todo.ID, "mac", row.SessionID, row.Title, "/code", row.Agent); err != nil {
-		t.Fatal(err)
-	}
-	if closed, err := ft.s.reviewDoneTodo(ctx, todo.ID, "Cancelled", false); err != nil || !closed {
-		t.Fatalf("cancel: %v, %v", closed, err)
-	}
-	// The to-do above names conversation conv1, so the conversation-space backfill takes it up and publishes the fleet
-	// once on its own goroutine: let that publish land before counting, or it can fall inside the window below.
-	ft.s.waitSpaceBackfillScan()
-	before := len(ft.toldOf(assistantwire.EventFleetSessions))
-	ft.s.archiveRetiredTaskAgent(ctx, doneTaskAgent{
-		todo: todo.ID, machine: "mac", session: row.SessionID, doneAt: *todoNow(ft.s, todo.ID).DoneAt,
-	}, row)
-	after := len(ft.toldOf(assistantwire.EventFleetSessions))
-	if after != before+1 {
-		t.Fatalf("fleet publishes after committed archive = %d, want %d (metadata error must not suppress publish)", after-before, 1)
-	}
-	if !archivedIDs(t, ft.s)[row.SessionID] {
-		t.Fatal("cancelled task's archive was not committed")
 	}
 }

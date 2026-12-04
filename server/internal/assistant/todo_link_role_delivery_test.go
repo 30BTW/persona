@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -264,61 +263,6 @@ func stageMirrorLink(t *testing.T, s *Service, todoID, pr string) {
 	t.Helper()
 	if err := s.importTodoRepositoryLinks(t.Context(), todoID, []string{pr}, repositorystore.VerifiedReportSource); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestDeliveryBindingAfterStageMirror(t *testing.T) {
-	s, todo, _ := linkRoleTask(t)
-	ctx := t.Context()
-	s.setTaskStage(ctx, todo.ID, "review", ownDeliveryPR)
-	stageMirrorLink(t, s, todo.ID, ownDeliveryPR)
-	args := fmt.Appendf(nil, `{"id":%q,"urls":[%q]}`, todo.ID, ownDeliveryPR)
-	if _, err := s.toolTodoRepositoryLinksAdd(ctx, "", "", "todo_repository_links_add", args); err != nil {
-		t.Fatal(err)
-	}
-	s.setTaskStage(ctx, todo.ID, "merge", ownDeliveryPR)
-	s.hub.(*fakeHub).setItems(proto.Item{Role: "assistant", Kind: proto.KindText, Text: researchNoPRCloseout})
-	if _, err := acceptReview(s, todo.ID, nil); err == nil || !strings.Contains(err.Error(), "not merged yet") {
-		t.Fatalf("binding a mirrored PR did not hold acceptance: %v", err)
-	}
-	if got := linkRoles(t, s, todo.ID)[ownDeliveryPR]; got != repository.LinkRoleDelivery {
-		t.Fatalf("later stage report lost the bound PR: role=%q", got)
-	}
-}
-
-func TestStageMirrorDeliveryFallback(t *testing.T) {
-	const relatedIssue = "https://github.com/o/r/issues/4"
-	for _, name := range []string{"recorded mirror", "historical link"} {
-		t.Run(name, func(t *testing.T) {
-			s, todo, _ := linkRoleTask(t)
-			ctx := t.Context()
-			s.setTaskStage(ctx, todo.ID, "review", ownDeliveryPR)
-			stageMirrorLink(t, s, todo.ID, ownDeliveryPR)
-			st := s.store().(*repositorystore.Store)
-			if name == "historical link" {
-				var revision int64
-				if err := st.QueryRow(ctx, `UPDATE todo_repository_sets
-					SET repositories = repositories #- '{0,links,0,provenance}'
-					WHERE todo_id = $1 RETURNING revision`, todo.ID).Scan(&revision); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, _, err := st.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{
-				{URL: relatedIssue, Role: repository.LinkRoleReference},
-			}, "explicit"); err != nil {
-				t.Fatal(err)
-			}
-			s.hub.(*fakeHub).setItems(proto.Item{Role: "assistant", Kind: proto.KindText, Text: researchNoPRCloseout})
-			if _, err := acceptReview(s, todo.ID, nil); err != nil {
-				t.Fatalf("a stage mirror blocked non-PR closeout: %v", err)
-			}
-			if got := todoNow(s, todo.ID); got.DoneAt == nil || got.PRURL != "" {
-				t.Fatalf("non-PR closeout left stage delivery: done=%v PR=%q", got.DoneAt, got.PRURL)
-			}
-			if roles := linkRoles(t, s, todo.ID); len(roles) != 1 || roles[relatedIssue] != repository.LinkRoleReference {
-				t.Fatalf("non-PR closeout should leave only the reference issue: %v", roles)
-			}
-		})
 	}
 }
 

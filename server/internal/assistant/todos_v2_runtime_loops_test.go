@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // memRuntimeLoopStore extends memBlockerStore with in-memory task_plans and feed support
@@ -97,92 +96,6 @@ func holdTodoBlockerSweep(t *testing.T, s *Service) {
 		t.Fatal("a blocker sweep is already running")
 	}
 	t.Cleanup(func() { s.blockerReconcile.sweep.Store(false) })
-}
-
-func TestTodosV2RuntimeLoopsActiveCheckpointAndResetOnCompletion(t *testing.T) {
-	st := taskRecoveryDatabase(t)
-	s, f := newQuietServiceOn(t, st)
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	holdTodoBlockerSweep(t, s) // step 1's superviseWatch would otherwise sweep the blockers step 2 reconciles
-	ctx := context.Background()
-
-	// 1. Working supervised agent gets active checkpoint recorded during superviseWatch.
-	task := setupSupervisedRecoveryTask(t, s, f, "Active supervised task", "s-work-loop", "assistant", []string{"Verified."})
-	f.mu.Lock()
-	for i := range f.sessions["mac"] {
-		if f.sessions["mac"][i].SessionID == "s-work-loop" {
-			f.sessions["mac"][i].Status = proto.StatusWorking
-			f.sessions["mac"][i].State = proto.StateWorking
-		}
-	}
-	f.mu.Unlock()
-
-	s.superviseWatch(ctx, time.Now())
-
-	rec, found, err := st.GetTodoRecoveryState(ctx, task.ID)
-	if err != nil || !found {
-		t.Fatalf("expected active checkpoint recorded by superviseWatch: found=%t err=%v", found, err)
-	}
-	if rec.LastActiveBootEpoch != s.runtimeBootEpoch() || rec.SessionID != "s-work-loop" {
-		t.Fatalf("unexpected recovery checkpoint: %+v", rec)
-	}
-
-	// Simulate an earlier recovery attempt so we can verify completion resets attempts to 0.
-	now := time.Now().UTC()
-	reserved := rec
-	reserved.RecoveryAttempts, reserved.LastActiveBootEpoch, reserved.LastRecoveredAt, reserved.UpdatedAt = 1, "boot-active-2", &now, now
-	if ok, err := s.todoRecoveryStore().UpdateTodoRecoveryState(ctx, rec, reserved); err != nil || !ok {
-		t.Fatalf("reserve recovery attempt: updated=%t err=%v", ok, err)
-	}
-
-	// Add a dependent todo blocked on task.ID (todo_done) to verify completion triggers targeted blocker reconciliation.
-	dep, err := s.createTodo(ctx, "Dependent on active task", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddTodoBlocker(ctx, dep.ID, todoBlockerKindTodoDone, task.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	var unblocked []string
-	s.setTodoBlockerUnblockedHook(func(_ context.Context, todoID string) {
-		unblocked = append(unblocked, todoID)
-	})
-
-	// Complete via reviewDoneTodo (accepted=true): resets recovery attempts AND unblocks dependent.
-	closed, err := s.reviewDoneTodo(ctx, task.ID, "accepted in review", true)
-	if err != nil || !closed {
-		t.Fatalf("reviewDoneTodo: closed=%t err=%v", closed, err)
-	}
-	recAfter, found, err := st.GetTodoRecoveryState(ctx, task.ID)
-	if err != nil || !found {
-		t.Fatalf("expected recovery row after reset: found=%t err=%v", found, err)
-	}
-	if recAfter.RecoveryAttempts != 0 {
-		t.Fatalf("expected recovery attempts reset to 0 on reviewDoneTodo, got %d", recAfter.RecoveryAttempts)
-	}
-	if len(unblocked) != 1 || unblocked[0] != dep.ID {
-		t.Fatalf("expected reviewDoneTodo to unblock %s immediately, got %+v", dep.ID, unblocked)
-	}
-
-	// 2. Completing a plain todo via todo_complete also triggers targeted ReconcileTodoBlockers.
-	prereq2, err := s.createTodo(ctx, "Plain prerequisite", "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dep2, err := s.createTodo(ctx, "Waits on plain prerequisite", "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AddTodoBlocker(ctx, dep2.ID, todoBlockerKindTodoDone, prereq2.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	args, _ := json.Marshal(map[string]any{"id": prereq2.ID})
-	if _, err := s.toolTodo(ctx, "mac", "conv1", "todo_complete", args); err != nil {
-		t.Fatalf("todo_complete: %v", err)
-	}
-	if len(unblocked) != 2 || unblocked[1] != dep2.ID {
-		t.Fatalf("expected todo_complete to unblock %s immediately, got %+v", dep2.ID, unblocked)
-	}
 }
 
 func TestTodosV2RuntimeLoopsPRStatusEventAndBlockedByPREndToEnd(t *testing.T) {

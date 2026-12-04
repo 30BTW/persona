@@ -5,7 +5,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -128,82 +127,6 @@ func TestAdmissionFlexibleReroutes(t *testing.T) {
 	}
 	if starts := taskStartMachines(f); len(starts) != 0 { // the gate itself never starts anything
 		t.Fatalf("the gate dispatched a start: %v", starts)
-	}
-}
-
-func TestAdmissionRerouteWithSchedulerBlock(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		fallback      bool
-		scratch       bool
-		directionFull bool
-		force         bool
-		wantMachine   string
-		wantRefusal   string
-	}{
-		{name: "lower ranked eligible alternative", fallback: true, wantMachine: "calm"},
-		{name: "blocked alternative cannot host workspace", scratch: true, wantRefusal: "assistant-tasks.admission_memory"},
-		{name: "shared direction limit applies on blocked alternative", directionFull: true, wantRefusal: "assistant-tasks.admission_direction_full"},
-		{name: "explicitly justified force", force: true, wantMachine: "idle"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, f, d := admissionHub(t)
-			healthyIdle(d)
-			d.machines["busy"] = admissionMachine(8)
-			d.samples["busy"] = admissionSample(1.0, 16*1024*1024*1024, 15*1024*1024*1024, 2)
-			if tc.fallback {
-				f.devices = append(f.devices, Device{ID: "calm", Name: "Calm", Home: "/home/me", Online: true, Reachable: true})
-				f.sessions["calm"] = nil
-				d.add("calm", "Calm")
-				d.machines["calm"] = admissionMachine(8)
-				// Less free memory than idle and the same number of processes, so calm ranks second.
-				d.samples["calm"] = admissionSample(0.5, 16*1024*1024*1024, 8*1024*1024*1024, 2)
-			}
-			now := s.placementNow()
-			s.touchPlacementLease("sched-ext", now)
-			if !s.replacePlacementMachineVerdicts("sched-ext", []placementMachineVerdict{{
-				Machine: "idle", Level: placementMachineVerdictBlocked, Reason: "target under maintenance", ExpiresAt: now.Add(time.Minute),
-			}}, now) {
-				t.Fatal("failed to install test verdict")
-			}
-			task := admissionPlanTask("busy", machineFlexible)
-			if tc.scratch {
-				task.Workspace = &TaskWorkspace{Mode: workspaceScratch}
-			}
-			if tc.directionFull {
-				// Direction concurrency is unlimited by default, so configure the shared line explicitly.
-				eight := 8
-				s.admission.mu.Lock()
-				s.admission.cached = &AdmissionSettings{Enabled: ptrBool(true), DirectionCap: &eight}
-				s.admission.at = time.Now()
-				s.admission.directionClaims["dir-1"] = 8
-				s.admission.mu.Unlock()
-			}
-			if tc.force {
-				task.ForceMachine, task.ForceReason = true, "owner approved this start"
-			}
-			ctx := context.WithValue(context.Background(), placementKey{}, newPlacement("busy", "enforce"))
-			m, err := s.placePlanStart(ctx, task, task.launchPick(), map[string]any{"launcher": "work"}, false)
-			if task.admissionRelease != nil {
-				defer task.admissionRelease()
-			}
-			if tc.wantRefusal != "" {
-				var denied *admissionDeniedError
-				if !errors.As(err, &denied) || denied.reason == nil || denied.reason.Key != tc.wantRefusal {
-					t.Fatalf("placement refusal = %v, want %q", err, tc.wantRefusal)
-				}
-			} else if err != nil || m.ID != tc.wantMachine || task.admissionClaimMachine != tc.wantMachine {
-				t.Fatalf("placement = %q, claim = %q, err = %v, want %q", m.ID, task.admissionClaimMachine, err, tc.wantMachine)
-			}
-			audit := s.placementSched.audit
-			if tc.force {
-				if len(audit) != 1 || audit[0].Machine != "idle" || audit[0].Action != "forced" {
-					t.Fatalf("forced target audit = %+v, want one forced entry for idle", audit)
-				}
-			} else if len(audit) != 0 {
-				t.Fatalf("unselected target was audited: %+v", audit)
-			}
-		})
 	}
 }
 

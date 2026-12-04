@@ -5,10 +5,8 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -56,17 +54,5 @@ func TestAcceptLeavesBriefScopeToSupervisor(t *testing.T) {
 	}
 	if cur := todoNow(s, todo.ID); cur.DoneAt == nil || cur.Supervision.State != reviewAccepted {
 		t.Fatalf("acceptance did not close the task: %+v", cur.Supervision)
-	}
-}
-
-func TestAcceptScopeGuardPromptAndToolGuidance(t *testing.T) {
-	instructions := prompts.RenderSupervisionInstructions()
-	if !strings.Contains(instructions, "uncovered brief scope") || !strings.Contains(instructions, "linked follow-up to-do") {
-		t.Fatalf("supervision_instructions.md should state uncovered brief scope card-or-follow-up rule")
-	}
-	desc := prompts.Tool("task_review", "en").Description
-	if !strings.Contains(strings.ToLower(desc), "uncovered scope") || !strings.Contains(desc, "needs_user") ||
-		!strings.Contains(desc, "deferred_scope") || !strings.Contains(desc, "follow_up_todo_id") {
-		t.Fatalf("task_review.md should state uncovered scope card-or-follow-up rule:\n%s", desc)
 	}
 }

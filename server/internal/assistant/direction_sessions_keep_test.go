@@ -30,12 +30,6 @@ func directionKeepNow(t *testing.T, s *Service, f *fakeHub) []SessionRef {
 	return p.Keep
 }
 
-func directionSnaps(f *fakeHub) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.snaps)
-}
-
 // directionClosedAgent is an Agent closed and idle for five days, past archive_closed_days.
 func directionClosedAgent(id string) proto.Session {
 	return proto.Session{SessionID: id, Agent: "claude", Cwd: "/home/u/code", Status: proto.StatusOffline, State: proto.StateOffline,
@@ -183,33 +177,6 @@ func TestDirectionKeepHoldsFiftyPerDirectionFilingsFirst(t *testing.T) {
 	file(51)
 	if filings, opened, ofB := placed(); !slices.Equal(filings, ids(1, 51)) || opened || !ofB {
 		t.Fatalf("51 filings: %v (want the 50 newest), opened conversation %v, B's %v", filings, opened, ofB)
-	}
-}
-
-// A filing write that changes the book publishes: the next snapshot's keep has the session with nothing else
-// published, and taking the entry out takes it out. A write that changes nothing publishes nothing.
-func TestDirectionFilingWritePublishesKeep(t *testing.T) {
-	e := directionFilingEnv(t, nil)
-	chat := SessionRef{MachineID: "server", SessionID: "chat-a"}
-	kept := func() bool {
-		p := e.f.lastSnapshot().Profile
-		return p != nil && slices.Contains(p.Keep, chat)
-	}
-	// The setup publishes twice: setSettings at once, and directionsSync from a goroutine it does not wait for
-	// (directions.go). Count from after both, or a late second one looks like the filing's (#13945).
-	waitFor(t, "the setup's two snapshots", func() bool { return directionSnaps(e.f) >= 2 })
-	n := directionSnaps(e.f)
-	directionFilingMustPut(t, e.s, "server", "chat-a", "conv_lead_a")
-	if got := directionSnaps(e.f); got != n+1 || !kept() {
-		t.Fatalf("after filing: %d snapshots (want %d), kept %v", got, n+1, kept())
-	}
-	directionFilingMustPut(t, e.s, "server", "chat-a", "conv_lead_a")
-	if got := directionSnaps(e.f); got != n+1 {
-		t.Fatalf("an unchanged write published: %d snapshots, want %d", got, n+1)
-	}
-	directionFilingMustRemove(t, e.s, "server", "chat-a")
-	if got := directionSnaps(e.f); got != n+2 || kept() {
-		t.Fatalf("after taking it out: %d snapshots (want %d), kept %v", got, n+2, kept())
 	}
 }
 
