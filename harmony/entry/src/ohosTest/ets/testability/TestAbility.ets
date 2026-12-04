@@ -17,6 +17,7 @@ import nativeXiaoYiTests, { nativeXiaoYiHubE2ETests, nativeXiaoYiPreviewHold } f
 import nativeUiSmokeTests from '../test/NativeUiSmoke.test';
 import performanceAndLeaksTests from '../test/PerformanceAndLeaks.test';
 import wave30FlagshipE2ETests from '../test/Wave30FlagshipE2E.test';
+import nativeScreenVideoTests from '../test/NativeScreenVideo.test';
 import { bindNativeTestContext } from '../test/NativeContext';
 
 function rewriteClassFilter(parameters: Record<string, string>, targetSuite: string): void {
@@ -86,8 +87,9 @@ export default class TestAbility extends UIAbility {
       else if (fixtureArgument('xiaoYiCheck') === '1') nativeXiaoYiTests();
       else if (fixtureArgument('uiSmoke') === '1') nativeUiSmokeTests();
       else if (fixtureArgument('perfBench') === '1' || classArg === 'PerformanceAndLeaks' || classArg === 'PerformanceAndLeaksTest') performanceAndLeaksTests();
+      else if (fixtureArgument('screenVideoCheck') === '1' || classArg === 'NativeScreenVideo' || classArg === 'NativeScreenVideoTest') nativeScreenVideoTests();
       else if (fixtureArgument('wave30E2E') === '1' || classArg === 'Wave30FlagshipE2ETest') wave30FlagshipE2ETests();
-      else { nativeStorageTests(); nativeXiaoYiTests(); nativeRFBTests(); wave30FlagshipE2ETests(); if (fixtureArgument('fixtureAddress')) nativeTransportTests(); if (fixtureArgument('previewCheck')) nativePreviewTests(); }
+      else { nativeStorageTests(); nativeXiaoYiTests(); nativeRFBTests(); nativeScreenVideoTests(); wave30FlagshipE2ETests(); if (fixtureArgument('fixtureAddress')) nativeTransportTests(); if (fixtureArgument('previewCheck')) nativePreviewTests(); }
     });
   }
 
