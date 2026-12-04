@@ -694,7 +694,7 @@ func packExtension(ctx context.Context, dir string, opts map[string]string, stdo
 }
 
 // tarball packs the manifest, the programs of these platforms and the package's own files (skills, assistant,
-// assets, translations, README, LICENSE) under one top directory; source code and the SDK copy stay out.
+// assets, Web pages, translations, README, LICENSE) under one top directory; source code and the SDK copy stay out.
 func (p *devProject) tarball(platforms []string) ([]byte, error) {
 	// The manifest goes in under both names, without its tags (extension.PackagedManifest): hubs from before the
 	// rename (#1844) read only persona-plugin.json, and hubs from before tags refuse a manifest with them.
@@ -760,6 +760,11 @@ func (p *devProject) tarball(platforms []string) ([]byte, error) {
 			return nil
 		}); err != nil {
 			return nil, err
+		}
+	}
+	for _, u := range p.manifest.WebBundleItems() {
+		for _, f := range u.WebBundle.Files {
+			paths = append(paths, filepath.FromSlash(u.WebBundleDir()+"/"+f.Path))
 		}
 	}
 	slices.Sort(paths)

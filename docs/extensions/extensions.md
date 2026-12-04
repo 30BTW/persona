@@ -3276,8 +3276,7 @@ Limits: at most 300 items per page, at most 2000 characters per string; a `tone`
 ## UI slots
 
 The places where an extension can draw are called **slots**: the hub has a table of allowed slots (`extension.UISlots`, `server/internal/extension/ui.go`), and the extension says where it plugs in with `contributes.ui[].placement` in its manifest;
-positions not in the table fail to install. Extensions still do not run code in the app: every slot draws the declarative View above, and each client draws it with its own design system; what an extension changes in these places is only the
-**entry** (one more item in navigation), **badge**, **card** and the button **actions**; it cannot change the app's own pages or behavior. (#1451)
+positions not in the table fail to install. Each client draws the declarative View with its own design system. Extension contributions supply navigation entries, badges, cards and button actions. (#1451)
 
 ### Slot table
 
@@ -3325,6 +3324,16 @@ In the manifest:
   so they could only go into a menu, which is of little value; the actions act on an Agent's session, so an extension would need to read the session and drive the Agent to be useful, and those permissions (reading sessions, `agents.control`) do not exist yet.
   To react to what Agents do, use "Events" (`agent.finished`, `agent.needs_you`) plus your own `nav_page` first.
 - An Agent detail section (`agent_section`): clients have no unified "Agent details" (on iOS it is the chat page's info panel, on the web the right-side panel), and it too would hand the session to the extension; it waits until there is a permission to read sessions.
+
+### Packaged Web pages
+
+Extension authors can declare a `web_bundle` on a `nav_page`, `extension_page` or its legacy name `plugin_page`. The declaration is accepted for package verification. These pages are withheld from active UI contributions until there is a host that can serve approved snapshots. [#22675](https://github.com/nwverse/persona/issues/22675)
+
+- Put every asset under `web/static/<page_id>/` for `tier: "static"`, or `web/privileged/<page_id>/` for `tier: "privileged"`. A manifest whose UI consists solely of static pages can omit the backend RPC runtime. Privileged pages can include `allowed_actions`, an array of distinct action names. Its order has no effect.
+- Set `entry` to a listed `.html` or `.htm` path relative to the page directory. List every regular file in `files` by ascending `path`, with its lowercase `sha256` and integer `bytes`. Use URL-unreserved characters and slash separators. Segments ending in a dot, case aliases, links and unlisted files are rejected. The scanner rejects recognizable cross-page references in HTML, CSS and JavaScript. `personad extension pack` includes the listed files.
+- Persona scans the extracted package on install and when switching an installed package on. Executable HTML, JavaScript, WebAssembly and scripted SVG outside a declared scope cause verification to fail. This includes scripted SVG supplied as artwork. The separately verified Deno backend artifact and the files within a declared Web Shell retain their existing host contracts. A Web Shell cannot overlap a custom page directory.
+- Findings on verified page bytes include scripts, dynamic code, external endpoints, credential fields, and a heuristic for dense, high-entropy script. A privileged bridge marker such as `persona.callAction` or `personaBridge` blocks a static page. Findings describe what the scanner recognized and feed later review.
+- The manager seals verified bytes in a snapshot with exact-path lookup. Its SHA-256 page digest binds the tier, entry, ordered file records and sorted action names. Extension metadata and files outside the page do not enter the digest. A privileged page can additionally bind a verified backend artifact digest. Upgrade previews use the verified snapshots to report added, modified and removed files and added and removed action names.
 
 ### Context
 

@@ -1245,6 +1245,46 @@ type UIItem struct {
 	// nav_page only: the sidebar group the page goes in unless the user put it elsewhere (#9071). Title translated in
 	// l10n's groups.
 	Group *UIGroup `json:"group,omitempty"`
+	// An optional custom Web page for a full-page placement. A static-only page needs no RPC runtime.
+	WebBundle *WebBundle `json:"web_bundle,omitempty"`
+}
+
+// WebBundleTier: static pages have no action bridge. Privileged pages may declare named extension actions.
+// A value this side does not know keeps its raw string and is not Valid.
+type WebBundleTier string
+
+const (
+	WebBundleTierStatic     WebBundleTier = "static"
+	WebBundleTierPrivileged WebBundleTier = "privileged"
+)
+
+// WebBundleTiers are the values of WebBundleTier, in order.
+var WebBundleTiers = []WebBundleTier{WebBundleTierStatic, WebBundleTierPrivileged}
+
+// Valid reports whether v is one of WebBundleTiers.
+func (v WebBundleTier) Valid() bool {
+	switch v {
+	case WebBundleTierStatic, WebBundleTierPrivileged:
+		return true
+	}
+	return false
+}
+
+// WebBundle: verified files for a full page, contained in web/<tier>/<page id>/ within the extension package.
+type WebBundle struct {
+	Tier WebBundleTier `json:"tier"`
+	// A listed .html or .htm entry relative to the page directory.
+	Entry string `json:"entry"`
+	// Every file in the page directory, in ascending path order with each path listed once.
+	Files []WebBundleFile `json:"files"`
+	// Privileged only. Exact extension action names that the page may request.
+	AllowedActions []string `json:"allowed_actions,omitempty"`
+}
+
+type WebBundleFile struct {
+	Path   string `json:"path"`
+	Sha256 string `json:"sha256"`
+	Bytes  int64  `json:"bytes"`
 }
 
 // UIGroup: A sidebar group a nav_page names (docs "UI slots"): pages of any extension naming the same id share it.
@@ -10665,6 +10705,8 @@ var newDef = map[string]func() any{
 	"MCPServerItem":                  func() any { return new(MCPServerItem) },
 	"MCPToolItem":                    func() any { return new(MCPToolItem) },
 	"UIItem":                         func() any { return new(UIItem) },
+	"WebBundle":                      func() any { return new(WebBundle) },
+	"WebBundleFile":                  func() any { return new(WebBundleFile) },
 	"UIGroup":                        func() any { return new(UIGroup) },
 	"AgentSourceItem":                func() any { return new(AgentSourceItem) },
 	"ChannelItem":                    func() any { return new(ChannelItem) },

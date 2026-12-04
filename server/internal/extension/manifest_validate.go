@@ -109,7 +109,7 @@ func (m *Manifest) Validate() error {
 			}
 			seen[id] = true
 		}
-		if p.NeedsRPC && !m.Runtime.SpeaksRPC() {
+		if p.NeedsRPC && !m.Runtime.SpeaksRPC() && (name != "ui" || !m.hasOnlyStaticUI()) {
 			bad("contributes.%s needs a runtime that speaks the protocol", name)
 		}
 		if p.NeedsHTTP && (m.Runtime == nil || !m.Runtime.HTTP) {

@@ -59,9 +59,20 @@ func (r *Registry) CheckEnable(ctx context.Context, id string, on bool) error {
 		return held.why
 	}
 	if !p.Record.Enabled {
-		return r.canEnable(ctx, p.Record.Source, p.Manifest)
+		_, err := r.prepareEnable(ctx, p)
+		return err
 	}
 	return nil
+}
+
+func (r *Registry) prepareEnable(ctx context.Context, p *Extension) (webBundleSnapshots, error) {
+	if err := r.canEnable(ctx, p.Record.Source, p.Manifest); err != nil {
+		return nil, err
+	}
+	if p.Record.Source == SourceInstalled && p.Dir != "" {
+		return verifyWebPackage(ctx, p.Full, p.Dir)
+	}
+	return p.webBundles, nil
 }
 
 // SetEnabled switches a plugin on or off; on only when CanEnable lets it.
@@ -96,8 +107,9 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 	if on && held != nil {
 		return held.why
 	}
+	sealed := p.webBundles
 	if on && !p.Record.Enabled {
-		if err := r.canEnable(ctx, p.Record.Source, p.Manifest); err != nil {
+		if sealed, err = r.prepareEnable(ctx, p); err != nil {
 			return err
 		}
 	}
@@ -119,6 +131,7 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 	}
 	r.mu.Lock()
 	p.Record.Enabled = on
+	p.webBundles = sealed
 	p.Record.PackOff = row.PackOff
 	p.Record.UpdatedAt = revision
 	if held != nil {

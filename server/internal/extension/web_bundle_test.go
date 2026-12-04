@@ -1,0 +1,516 @@
+package extension
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/i18n"
+)
+
+func TestWebBundleManifestContract(t *testing.T) {
+	file := webFileDeclaration("index.html", "<main>Example</main>")
+	for _, tc := range []struct {
+		name, placement, bundle string
+		rpc, badSchema, badGo   bool
+	}{
+		{name: "static without RPC", placement: "nav_page", bundle: webBundleDeclaration("static", "index.html", file)},
+		{name: "legacy full page placement", placement: "plugin_page", bundle: webBundleDeclaration("static", "index.html", file)},
+		{name: "privileged with RPC", placement: "extension_page", bundle: webBundleDeclaration("privileged", "index.html", file, "open", "save"), rpc: true},
+		{name: "privileged without RPC", placement: "extension_page", bundle: webBundleDeclaration("privileged", "index.html", file), badGo: true},
+		{name: "declarative without RPC", placement: "nav_page", badGo: true},
+		{name: "compact placement", placement: "overview_card", bundle: webBundleDeclaration("static", "index.html", file), badSchema: true, badGo: true},
+		{name: "null bundle", placement: "nav_page", bundle: "null", badSchema: true, badGo: true},
+		{name: "empty files", placement: "nav_page", bundle: webBundleDeclaration("static", "index.html", ""), badSchema: true, badGo: true},
+		{name: "static with empty actions", placement: "nav_page", bundle: webBundleDeclaration("static", "index.html", file, []string{}...), badSchema: true, badGo: true},
+		{name: "static with actions", placement: "nav_page", bundle: webBundleDeclaration("static", "index.html", file, "save"), badSchema: true, badGo: true},
+		{name: "duplicate actions", placement: "nav_page", bundle: webBundleDeclaration("privileged", "index.html", file, "open", "open"), rpc: true, badSchema: true, badGo: true},
+		{name: "entry traversal", placement: "nav_page", bundle: webBundleDeclaration("static", "../index.html", file), badSchema: true, badGo: true},
+		{name: "entry unlisted", placement: "nav_page", bundle: webBundleDeclaration("static", "other.html", file), badGo: true},
+		{name: "entry must be HTML", placement: "nav_page", bundle: webBundleDeclaration("static", "app.js", webFileDeclaration("app.js", "")), badSchema: true, badGo: true},
+		{name: "missing bytes", placement: "nav_page", bundle: webBundleDeclaration("static", "index.html", fmt.Sprintf(`{"path":"index.html","sha256":"%x"}`, sha256.Sum256(nil))), badSchema: true, badGo: true},
+		{name: "duplicate path", placement: "nav_page", bundle: webBundleDeclaration("static", "index.html", file+","+webFileDeclaration("index.html", "")), badGo: true},
+		{name: "unsorted", placement: "nav_page", bundle: webBundleDeclaration("static", "index.html", file+","+webFileDeclaration("app.js", "")), badGo: true},
+		{name: "aliases by case", placement: "nav_page", bundle: webBundleDeclaration("static", "index.html", webFileDeclaration("Assets/a.js", "")+","+webFileDeclaration("assets/b.js", "")+","+file), badGo: true},
+		{name: "aliases by URL escape", placement: "nav_page", bundle: webBundleDeclaration("static", "index.html", webFileDeclaration("%69ndex.html", "")+","+file), badSchema: true, badGo: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := webUIItem(tc.placement, tc.bundle)
+			if err := wire.ValidateJSON("UIItem", []byte(item)); (err != nil) != tc.badSchema {
+				t.Errorf("schema error = %v, want error %t", err, tc.badSchema)
+			}
+			if _, err := Parse([]byte(webTestManifest("1.0.0", item, tc.rpc))); (err != nil) != tc.badGo {
+				t.Errorf("manifest error = %v, want error %t", err, tc.badGo)
+			}
+		})
+	}
+}
+
+func webFileDeclaration(path, content string) string {
+	return fmt.Sprintf(`{"path":%q,"sha256":"%x","bytes":%d}`, path, sha256.Sum256([]byte(content)), len(content))
+}
+
+func webBundleDeclaration(tier, entry, files string, actions ...string) string {
+	actionField := ""
+	if actions != nil {
+		encoded, _ := json.Marshal(actions)
+		actionField = `,"allowed_actions":` + string(encoded)
+	}
+	return fmt.Sprintf(`{"tier":%q,"entry":%q,"files":[%s]%s}`, tier, entry, files, actionField)
+}
+
+func webUIItem(placement, bundle string) string {
+	field := ""
+	if bundle != "" {
+		field = `,"web_bundle":` + bundle
+	}
+	return fmt.Sprintf(`{"id":"page","title":"Example","placement":%q%s}`, placement, field)
+}
+
+func webTestManifest(version, item string, rpc bool) string {
+	runtime := ""
+	if rpc {
+		runtime = fmt.Sprintf(`,"engines":{"extension_protocol":%d},"runtime":{"command":"example"}`, Protocol)
+	}
+	return fmt.Sprintf(`{"id":"example-web","name":"Example Web","manifest_version":1,"version":%q,"contributes":{"ui":[%s]}%s}`, version, item, runtime)
+}
+
+func writeWebTestFile(t *testing.T, root, name, body string) string {
+	t.Helper()
+	dst := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
+func webPackageFixture(t *testing.T, version, tier string, files map[string]string, actions ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	var entries []string
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		body := files[name]
+		entries = append(entries, webFileDeclaration(name, body))
+		writeWebTestFile(t, root, "web/"+tier+"/page/"+name, body)
+	}
+	rpc := tier == "privileged"
+	if rpc {
+		file := writeWebTestFile(t, root, "example", "#!/bin/sh\n")
+		if err := os.Chmod(file, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item := webUIItem("nav_page", webBundleDeclaration(tier, "index.html", strings.Join(entries, ","), actions...))
+	writeWebTestFile(t, root, ManifestFile, webTestManifest(version, item, rpc))
+	return root
+}
+
+func requireWebError(t *testing.T, err error, key, path string) {
+	t.Helper()
+	var msg *i18n.Message
+	if !errors.As(err, &msg) || msg.Key != "extension-web."+key || !strings.Contains(err.Error(), path) {
+		t.Fatalf("error = %v, want %s for %s", err, key, path)
+	}
+}
+
+func installWebFixture(t *testing.T, r *Registry, dir string) (*Extension, *Preview) {
+	t.Helper()
+	pv, err := r.Preview(t.Context(), dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext, err := r.Install(t.Context(), pv.ID, pv.Digest, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ext, pv
+}
+
+func TestWebBundleSnapshotInstallEnableAndReload(t *testing.T) {
+	reg, store, _ := newTestRegistry(t)
+	const original = "<main>One</main>"
+	root := webPackageFixture(t, "1.0.0", "static", map[string]string{"index.html": original})
+	ext, pv := installWebFixture(t, reg, root)
+	snapshot := ext.WebBundleSnapshot("page")
+	if snapshot == nil || snapshot != pv.WebBundleSnapshot("page") || snapshot.Entry() != "index.html" || !ValidSHA256(snapshot.Digest()) {
+		t.Fatalf("install lost the verified preview snapshot: %+v", snapshot)
+	}
+	if _, err := snapshot.WithBackendArtifactDigest(strings.Repeat("a", 64)); err == nil {
+		t.Fatal("static page accepted a backend artifact binding")
+	}
+	if len(ext.Manifest.UIs()) != 0 || len(ext.Full.UIs()) != 1 || ext.Manifest.Runtime != nil || !ext.Record.Enabled {
+		t.Fatal("static pages should be staged and retained without an RPC runtime or active UI")
+	}
+	for _, miss := range []string{"", ".", "index.htm", "INDEX.HTML", "missing/path", "./index.html", "a/../index.html", "%69ndex.html"} {
+		if _, ok := snapshot.Open(miss); ok {
+			t.Fatalf("resolved path alias or fallback %q", miss)
+		}
+	}
+	snapshot.Files()[0].Path = "mutated"
+	writeWebTestFile(t, ext.Dir, "web/static/page/index.html", "<main>Two</main>")
+	reader, ok := snapshot.Open("index.html")
+	if !ok {
+		t.Fatal("sealed path went missing")
+	}
+	if body, err := io.ReadAll(reader); err != nil || string(body) != original {
+		t.Fatalf("sealed bytes changed: %q, %v", body, err)
+	}
+	if err := reg.SetEnabled(t.Context(), ext.Record.ID, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	requireWebError(t, reg.CheckEnable(t.Context(), ext.Record.ID, true), "file_integrity", "index.html")
+	requireWebError(t, reg.SetEnabled(t.Context(), ext.Record.ID, true, "test"), "file_integrity", "index.html")
+	if reg.Snapshot(ext.Record.ID).Record.Enabled {
+		t.Fatal("tampered extension was enabled")
+	}
+	writeWebTestFile(t, ext.Dir, "web/static/page/index.html", original)
+	if err := reg.SetEnabled(t.Context(), ext.Record.ID, true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewRegistry(reg.dir, store, rot13{}, reg.build)
+	if err := restarted.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	loaded := restarted.Snapshot(ext.Record.ID)
+	if loaded == nil || loaded.WebBundleSnapshot("page") == nil || loaded.WebBundleSnapshot("page").Digest() != snapshot.Digest() || len(loaded.Manifest.UIs()) != 0 {
+		t.Fatal("reload lost snapshot identity or exposed an active page")
+	}
+}
+
+func TestWebBundleIsolation(t *testing.T) {
+	const entry = "<main>Example</main>"
+	for _, tc := range []struct {
+		name, key string
+		change    func(*testing.T, string, string)
+	}{
+		{"single-byte edit", "file_integrity", func(t *testing.T, root, _ string) {
+			writeWebTestFile(t, root, "web/static/page/index.html", "<main>example</main>")
+		}},
+		{"unlisted file", "unlisted_file", func(t *testing.T, root, _ string) {
+			writeWebTestFile(t, root, "web/static/page/extra.css", "")
+		}},
+		{"undeclared other tier", "unlisted_file", func(t *testing.T, root, _ string) {
+			writeWebTestFile(t, root, "web/privileged/page/extra.css", "")
+		}},
+		{"wrong tier placement", "missing_file", func(t *testing.T, root, _ string) {
+			if err := os.Rename(filepath.Join(root, "web", "static"), filepath.Join(root, "web", "privileged")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"case alias", "unlisted_file", func(t *testing.T, _, file string) {
+			if err := os.Rename(file, filepath.Join(filepath.Dir(file), "INDEX.HTML")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"symlink file", "invalid_path", func(t *testing.T, root, file string) {
+			writeWebTestFile(t, root, "assets/copy.txt", entry)
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../../../assets/copy.txt", file); err != nil {
+				t.Skipf("symbolic links unavailable: %v", err)
+			}
+		}},
+		{"symlink tier", "invalid_path", func(t *testing.T, root, _ string) {
+			tier := filepath.Join(root, "web", "static")
+			if err := os.Rename(tier, filepath.Join(root, "web", "alternate")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("alternate", tier); err != nil {
+				t.Skipf("symbolic links unavailable: %v", err)
+			}
+		}},
+		{"hardlink from a directory install", "invalid_path", func(t *testing.T, root, file string) {
+			other := writeWebTestFile(t, root, "assets/copy.txt", entry)
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(other, file); err != nil {
+				t.Skipf("hard links unavailable: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg, _, _ := newTestRegistry(t)
+			root := webPackageFixture(t, "1.0.0", "static", map[string]string{"index.html": entry})
+			tc.change(t, root, filepath.Join(root, "web", "static", "page", "index.html"))
+			_, err := reg.Preview(t.Context(), root, "")
+			requireWebError(t, err, tc.key, "web/")
+		})
+	}
+}
+
+func TestWebBundleCommitRejectsStagedHardlink(t *testing.T) {
+	reg, _, _ := newTestRegistry(t)
+	const entry = "<main>Example</main>"
+	dir := webPackageFixture(t, "1.0.0", "static", map[string]string{"index.html": entry})
+	pv, err := reg.Preview(t.Context(), dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(pv.root, "web", "static", "page", "index.html")
+	if err := os.Remove(staged); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(writeWebTestFile(t, t.TempDir(), "alias", entry), staged); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	_, err = reg.Install(t.Context(), pv.ID, pv.Digest, "test")
+	requireWebError(t, err, "invalid_path", "index.html")
+	if reg.Snapshot(pv.Manifest.ID) != nil {
+		t.Fatal("staged hard link was committed")
+	}
+}
+
+func TestWebBundleRejectsUndeclaredAssetsFromUpload(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"manual/page.html", "plain text with an executable extension"},
+		{"manual/extra.HTM", ""},
+		{"assets/app.js", ""},
+		{"assets/app.mjs", ""},
+		{"assets/app.cjs", ""},
+		{"extras/module.wasm", ""},
+		{"extras/module.data", "\x00asm\x01\x00\x00\x00"},
+		{"assets/icon.png", "\ufeff<!-- gallery --><!DOCTYPE html><main>Example</main>"},
+		{"misc/extensionless", "\n\nconst example = () => 1;"},
+		{"misc/program.dat", "/* example */ window.example = true;"},
+		{"assets/scripted.svg", `<svg><script>void 0</script></svg>`},
+		{"assets/disguised.data", `<?xml version="1.0"?><svg ONload="void 0"/>`},
+		{"assets/uri.svg", `<svg><a xlink:href="java&#x09;script:0"/></svg>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg, _, _ := newTestRegistry(t)
+			dir := webPackageFixture(t, "1.0.0", "static", map[string]string{"index.html": "<main>Example</main>"})
+			manifest, err := os.ReadFile(filepath.Join(dir, ManifestFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data bytes.Buffer
+			z := zip.NewWriter(&data)
+			for name, body := range map[string]string{ManifestFile: string(manifest), "web/static/page/index.html": "<main>Example</main>", tc.name: tc.body} {
+				entry, err := z.Create(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.WriteString(entry, body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := z.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, err = reg.PreviewUpload(t.Context(), "fixture.zip", &data, "")
+			requireWebError(t, err, "undeclared_asset", tc.name)
+		})
+	}
+}
+
+func TestWebBundleScanFindings(t *testing.T) {
+	const index = `<!doctype html><html><head><script src="/app.js"></script></head>
+<body onload="eval('1')"><a href="Java&#x09;Script:void 0">Example</a>
+<!-- <script src="this-is-a-comment"></script> -->
+<form action="//example.com"><input type=PASSWORD autocomplete="section-payment cc-number"></form></body></html>`
+	const art = `<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>`
+	const app = `new Function("return 0"); WebAssembly.validate(data); fetch("wss://example.com");`
+	highEntropy := `const encoded="` + strings.Repeat("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", 16) + `";`
+	files := map[string]string{
+		"app.js": app, "art.svg": art, "index.html": index, "min.mjs": highEntropy,
+		"module.wasm": "\x00asm\x01\x00\x00\x00", "style.css": `@import "https://example.com/default.css";`,
+	}
+	root := webPackageFixture(t, "1.0.0", "static", files)
+	reg, _, _ := newTestRegistry(t)
+	ext, _ := installWebFixture(t, reg, root)
+	snapshot := ext.WebBundleSnapshot("page")
+	want := []StaticScanFinding{
+		{"app.js", StaticDynamicCode}, {"app.js", StaticExternalURL}, {"app.js", StaticScriptFile},
+		{"index.html", StaticCredentialAutocomplete}, {"index.html", StaticDynamicCode}, {"index.html", StaticEventHandler},
+		{"index.html", StaticExternalURL}, {"index.html", StaticForm}, {"index.html", StaticScriptURL},
+		{"index.html", StaticPasswordField}, {"index.html", StaticScriptElement},
+		{"min.mjs", StaticObfuscatedScript}, {"min.mjs", StaticScriptFile},
+		{"module.wasm", StaticDynamicCode}, {"style.css", StaticExternalURL},
+	}
+	report := snapshot.StaticScan()
+	if !reflect.DeepEqual(report.Findings, want) {
+		t.Fatalf("scan findings = %+v\nwant          = %+v", report.Findings, want)
+	}
+	report.Findings[0].Path = "changed"
+	if got := snapshot.StaticScan().Findings; !reflect.DeepEqual(got, want) {
+		t.Fatalf("report can mutate snapshot: %+v", got)
+	}
+}
+
+func TestWebBundleRejectsCrossPageAndStaticBridge(t *testing.T) {
+	for _, tc := range []struct{ file, body, key string }{
+		{"index.html", `<script src="../../privileged/page/app.js"></script>`, "cross_bundle"},
+		{"index.html", `<script src="/%77eb/privileged/page/app.js"></script>`, "cross_bundle"},
+		{"index.html", `<img src="/web/static/other/img.png">`, "cross_bundle"},
+		{"site.css", `body{background:url(../../privileged/page/private.png)}`, "cross_bundle"},
+		{"app.js", `import '../../privileged/page/app.js';`, "cross_bundle"},
+		{"app.js", `window.personaBridge.callAction('save');`, "static_bridge"},
+		{"index.html", `<button onclick="persona['invokeAction']('save')">Save</button>`, "static_bridge"},
+		{"index.html", `<script src="data:text/javascript,persona.callAction('save')"></script>`, "static_bridge"},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			reg, _, _ := newTestRegistry(t)
+			files := map[string]string{"index.html": "<main>Example</main>"}
+			files[tc.file] = tc.body
+			_, err := reg.Preview(t.Context(), webPackageFixture(t, "1.0.0", "static", files), "")
+			requireWebError(t, err, tc.key, tc.file)
+		})
+	}
+}
+
+func TestWebBundleDigestAndUpgradeDiff(t *testing.T) {
+	reg, _, _ := newTestRegistry(t)
+	const entry = "<main>Example</main>"
+	original := map[string]string{"index.html": entry, "remove.txt": "remove", "styles.css": "a {color:red}"}
+	first, _ := installWebFixture(t, reg, webPackageFixture(t, "1.0.0", "privileged", original, "save", "open"))
+	prior := first.WebBundleSnapshot("page")
+	metadata := webPackageFixture(t, "1.1.0", "privileged", original, "open", "save")
+	writeWebTestFile(t, metadata, "README.md", "Changed unrelated package file.\n")
+	pv, err := reg.Preview(t.Context(), metadata, first.Record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next := pv.WebBundleSnapshot("page"); next.Digest() != prior.Digest() || !reflect.DeepEqual(pv.WebBundleDiff("page"), WebBundleDiff{}) {
+		t.Fatal("metadata or order of action declarations changed the page")
+	}
+	changed := map[string]string{"index.html": entry, "add.txt": "add", "styles.css": "a {color:tan}"}
+	nextDir := webPackageFixture(t, "2.0.0", "privileged", changed, "publish", "open")
+	nextPreview, err := reg.Preview(t.Context(), nextDir, first.Record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := reg.Upgrade(t.Context(), first.Record.ID, nextPreview.ID, nextPreview.Digest, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := updated.WebBundleSnapshot("page")
+	want := WebBundleDiff{
+		Added:          []wire.WebBundleFile{{Path: "add.txt", Sha256: fmt.Sprintf("%x", sha256.Sum256([]byte("add"))), Bytes: 3}},
+		Modified:       []WebBundleFileChange{{Before: prior.Files()[2], After: next.Files()[2]}},
+		Removed:        []wire.WebBundleFile{{Path: "remove.txt", Sha256: fmt.Sprintf("%x", sha256.Sum256([]byte("remove"))), Bytes: 6}},
+		AddedActions:   []string{"publish"},
+		RemovedActions: []string{"save"},
+	}
+	if next.Digest() == prior.Digest() || !reflect.DeepEqual(nextPreview.WebBundleDiff("page"), want) {
+		t.Fatalf("upgrade diff = %+v, want %+v", nextPreview.WebBundleDiff("page"), want)
+	}
+	if got := DiffWebBundles(nil, next); !slices.Equal(got.Added, next.Files()) || !slices.Equal(got.AddedActions, next.AllowedActions()) {
+		t.Fatalf("added page diff = %+v", got)
+	}
+	if got := DiffWebBundles(next, nil); !slices.Equal(got.Removed, next.Files()) || !slices.Equal(got.RemovedActions, next.AllowedActions()) {
+		t.Fatalf("removed page diff = %+v", got)
+	}
+	backend := strings.Repeat("a", 64)
+	a, err := next.WithBackendArtifactDigest(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := next.WithBackendArtifactDigest(strings.Repeat("b", 64))
+	if err != nil || a.Digest() == b.Digest() || a.Digest() == next.Digest() {
+		t.Fatalf("backend changes were not bound: %v", err)
+	}
+	writeWebTestFile(t, first.Dir, "web/privileged/page/styles.css", "a {color:tan}")
+	_, err = reg.Rollback(t.Context(), first.Record.ID, "test")
+	requireWebError(t, err, "file_integrity", "styles.css")
+	writeWebTestFile(t, first.Dir, "web/privileged/page/styles.css", original["styles.css"])
+	if rolled, err := reg.Rollback(t.Context(), first.Record.ID, "test"); err != nil || rolled.WebBundleSnapshot("page").Digest() != prior.Digest() {
+		t.Fatalf("rollback did not restore the verified page: %v", err)
+	}
+}
+
+func TestWebBundleKeepsTierZeroDeclarativeExtensions(t *testing.T) {
+	reg, _, _ := newTestRegistry(t)
+	pkg := t.TempDir()
+	writePackage(t, pkg, nil)
+	writeWebTestFile(t, pkg, "README.md", "<!-- Package note -->\n# Example notes\n")
+	writeWebTestFile(t, pkg, "assets/icon.png", "\x89PNG\r\n\x1a\n")
+	writeWebTestFile(t, pkg, "assets/graphic.svg", `<svg xmlns="http://www.w3.org/2000/svg"><rect width="20"/></svg>`)
+	writeWebTestFile(t, pkg, "bin/helper", "\x7fELF\x00\x00native data")
+	ext, _ := installWebFixture(t, reg, pkg)
+	if ext.Manifest.Runtime == nil || !reflect.DeepEqual(ext.Manifest.UIs(), ext.Full.UIs()) || ext.WebBundleSnapshot("page") != nil {
+		t.Fatal("declarative extension behavior changed")
+	}
+	if err := reg.SetEnabled(t.Context(), ext.Record.ID, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	path := writeWebTestFile(t, ext.Dir, "assets/after-install.bin", "\x00asm\x01\x00\x00\x00")
+	requireWebError(t, reg.SetEnabled(t.Context(), ext.Record.ID, true, "test"), "undeclared_asset", "after-install.bin")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetEnabled(t.Context(), ext.Record.ID, true, "test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWebBundleKeepsDeclarativeUIInMixedPackage(t *testing.T) {
+	reg, _, _ := newTestRegistry(t)
+	const entry = `<button onclick="persona.callAction('open')">Open</button>`
+	pkg := webPackageFixture(t, "1.0.0", "privileged", map[string]string{"index.html": entry}, "open")
+	custom := webUIItem("nav_page", webBundleDeclaration("privileged", "index.html", webFileDeclaration("index.html", entry), "open"))
+	ordinary := `{"id":"ordinary","title":"Ordinary page","placement":"nav_page"}`
+	writeWebTestFile(t, pkg, ManifestFile, webTestManifest("1.0.0", custom+","+ordinary, true))
+	ext, _ := installWebFixture(t, reg, pkg)
+	active := ext.Manifest.UIs()
+	if len(active) != 1 || active[0].ID != "ordinary" || len(ext.Full.UIs()) != 2 {
+		t.Fatalf("active UI = %+v, want the declarative page", active)
+	}
+	snapshot := ext.WebBundleSnapshot("page")
+	want := StaticScanFinding{Path: "index.html", Kind: StaticPrivilegedBridge}
+	if snapshot == nil || !slices.Contains(snapshot.StaticScan().Findings, want) {
+		t.Fatal("the privileged bundle did not retain its verified bridge finding")
+	}
+}
+
+func TestWebBundlePackageScanHonorsIndependentContributions(t *testing.T) {
+	const legacy = `{"manifest_version":1,"id":"legacy-web","name":"Legacy Web","version":"1.0.0","contributes":{"web_shells":[{"id":"shell","name":"Example","dir":"shell"}]}}`
+	reg, _, _ := newTestRegistry(t)
+	pkg := t.TempDir()
+	writeWebTestFile(t, pkg, ManifestFile, legacy)
+	writeWebTestFile(t, pkg, "shell/index.html", `<script src="app.js"></script>`)
+	writeWebTestFile(t, pkg, "shell/app.js", "console.log('example');")
+	ext, _ := installWebFixture(t, reg, pkg)
+	if len(ext.Manifest.WebShells()) != 1 {
+		t.Fatal("legacy Web Shell was withheld")
+	}
+	writeWebTestFile(t, pkg, "unrelated/extra.js", "console.log('example');")
+	_, err := reg.Preview(t.Context(), pkg, ext.Record.ID)
+	requireWebError(t, err, "undeclared_asset", "unrelated/extra.js")
+
+	if runtime.GOOS != "linux" {
+		return
+	}
+	const backend = "export default {};"
+	root := t.TempDir()
+	writeWebTestFile(t, root, "backend/main.mjs", backend)
+	deno := fmt.Sprintf(`{"manifest_version":1,"id":"deno-web","name":"Example","version":"1.0.0","engines":{"extension_protocol":%d},"runtime":{"mode":"deno","source":{"entry":"src/main.ts","bundle":"backend/main.mjs","sha256":"%x"}},"contributes":{"ui":[{"id":"page","title":"Example","placement":"nav_page"}]}}`, Protocol, sha256.Sum256([]byte(backend)))
+	m, err := Parse([]byte(deno))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshots, err := verifyWebPackage(context.Background(), m, root); err != nil || len(snapshots) != 0 {
+		t.Fatalf("the isolated backend path was treated as Web UI: %v", err)
+	}
+	writeWebTestFile(t, root, "backend/extra.mjs", backend)
+	_, err = verifyWebPackage(t.Context(), m, root)
+	requireWebError(t, err, "undeclared_asset", "backend/extra.mjs")
+}

@@ -147,6 +147,10 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 	if m.ID != previousID || m.Version != prev {
 		return nil, ErrIdentity
 	}
+	sealed, err := verifyWebPackage(ctx, m, r.installedDir(old.Record.StorageKey(), prev))
+	if err != nil {
+		return nil, err
+	}
 	var p *Extension
 	mutation := r.settingsWrite(id)
 	defer mutation.finish()
@@ -218,6 +222,7 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 			return err
 		}
 		p = r.fromRow(row)
+		p.webBundles = sealed
 		delete(r.extensions, id)
 		r.extensions[row.ID] = p
 		r.prune(row.StorageKey(), prev)

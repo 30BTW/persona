@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/extension"
 )
 
 // new → test → pack, on each template: what `personad extension …` does for someone writing an extension.
@@ -257,6 +260,37 @@ func TestPackExtensionRejectsInvalidWebShellBundle(t *testing.T) {
 	}
 	if _, err := p.tarball(nil); err == nil {
 		t.Fatal("expected tarball to fail when declared web_shell dir is missing")
+	}
+}
+
+func TestPackExtensionIncludesStaticWebBundle(t *testing.T) {
+	dir := t.TempDir()
+	const body = "<main>Example</main>"
+	const entry = "web/static/page/nested/index.html"
+	manifest := fmt.Sprintf(`{
+  "manifest_version":1,"id":"static-web","name":"Example","version":"1.0.0",
+  "contributes":{"ui":[{"id":"page","title":"Example","placement":"nav_page","web_bundle":{
+    "tier":"static","entry":"nested/index.html","files":[{"path":"nested/index.html","sha256":"%x","bytes":%d}]
+  }}]}
+}`, sha256.Sum256([]byte(body)), len(body))
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, entry)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{entry: body, extension.ManifestFile: manifest} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := t.TempDir()
+	if err := packExtension(t.Context(), dir, map[string]string{"out": out}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	root, err := extension.Stage(t.Context(), extension.Source{Kind: "file", Path: filepath.Join(out, "static-web-1.0.0.tar.gz")}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, entry)); err != nil || string(got) != body {
+		t.Fatalf("packed entry = %q, %v", got, err)
 	}
 }
 

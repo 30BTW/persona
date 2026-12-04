@@ -815,6 +815,9 @@ var Points = map[string]Point{
 			}
 			return u.ID, fmt.Errorf("ui %s: placement is one of %s", u.ID, strings.Join(names, ", "))
 		}
+		if u.WebBundle.Tier != "" && !FullPage(u.Placement) {
+			return u.ID, fmt.Errorf("ui %s: web_bundle requires a full-page placement", u.ID)
+		}
 		if u.Placement != "launcher_section" && len(u.Hosts) > 0 {
 			return u.ID, fmt.Errorf("ui %s: only a launcher_section has hosts", u.ID)
 		}

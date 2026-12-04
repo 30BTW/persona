@@ -3279,8 +3279,10 @@ public nonisolated struct ExtensionUIItem: Codable, Hashable, Sendable {
     /// nav_page only: the sidebar group the page goes in unless the user put it elsewhere (#9071). Title translated
     /// in l10n's groups.
     public var group: ExtensionUIGroup?
+    /// An optional custom Web page for a full-page placement. A static-only page needs no RPC runtime.
+    public var webBundle: ExtensionWebBundle?
 
-    public init(id: String = "", title: String = "", placement: String = "", hosts: [String]? = nil, icon: String? = nil, iconColor: String? = nil, opens: String? = nil, connector: String? = nil, families: [String]? = nil, refreshMinutes: Int? = nil, group: ExtensionUIGroup? = nil) {
+    public init(id: String = "", title: String = "", placement: String = "", hosts: [String]? = nil, icon: String? = nil, iconColor: String? = nil, opens: String? = nil, connector: String? = nil, families: [String]? = nil, refreshMinutes: Int? = nil, group: ExtensionUIGroup? = nil, webBundle: ExtensionWebBundle? = nil) {
         self.id = id
         self.title = title
         self.placement = placement
@@ -3292,6 +3294,7 @@ public nonisolated struct ExtensionUIItem: Codable, Hashable, Sendable {
         self.families = families
         self.refreshMinutes = refreshMinutes
         self.group = group
+        self.webBundle = webBundle
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3306,6 +3309,7 @@ public nonisolated struct ExtensionUIItem: Codable, Hashable, Sendable {
         case families
         case refreshMinutes = "refresh_minutes"
         case group
+        case webBundle = "web_bundle"
     }
 
     public init(from decoder: Decoder) throws {
@@ -3321,6 +3325,102 @@ public nonisolated struct ExtensionUIItem: Codable, Hashable, Sendable {
         self.families = try? c.decodeIfPresent([String].self, forKey: .families)
         self.refreshMinutes = try? c.decodeIfPresent(Int.self, forKey: .refreshMinutes)
         self.group = try? c.decodeIfPresent(ExtensionUIGroup.self, forKey: .group)
+        self.webBundle = try? c.decodeIfPresent(ExtensionWebBundle.self, forKey: .webBundle)
+    }
+}
+
+/// Static pages have no action bridge. Privileged pages may declare named extension actions.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum ExtensionWebBundleTier: Codable, Hashable, Sendable {
+    case `static`
+    case privileged
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [ExtensionWebBundleTier] = [.`static`, .privileged]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "static": self = .`static`
+        case "privileged": self = .privileged
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .`static`: "static"
+        case .privileged: "privileged"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// Verified files for a full page, contained in web/<tier>/<page id>/ within the extension package.
+public nonisolated struct ExtensionWebBundle: Codable, Hashable, Sendable {
+    public var tier: ExtensionWebBundleTier
+    /// A listed .html or .htm entry relative to the page directory.
+    public var entry: String
+    /// Every file in the page directory, in ascending path order with each path listed once.
+    public var files: [ExtensionWebBundleFile]
+    /// Privileged only. Exact extension action names that the page may request.
+    public var allowedActions: [String]?
+
+    public init(tier: ExtensionWebBundleTier = .unknown(""), entry: String = "", files: [ExtensionWebBundleFile] = [], allowedActions: [String]? = nil) {
+        self.tier = tier
+        self.entry = entry
+        self.files = files
+        self.allowedActions = allowedActions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case tier
+        case entry
+        case files
+        case allowedActions = "allowed_actions"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.tier = (try? c.decodeIfPresent(ExtensionWebBundleTier.self, forKey: .tier)) ?? .unknown("")
+        self.entry = (try? c.decodeIfPresent(String.self, forKey: .entry)) ?? ""
+        self.files = (try? c.decodeIfPresent([ExtensionWebBundleFile].self, forKey: .files)) ?? []
+        self.allowedActions = try? c.decodeIfPresent([String].self, forKey: .allowedActions)
+    }
+}
+
+public nonisolated struct ExtensionWebBundleFile: Codable, Hashable, Sendable {
+    public var path: String
+    public var sha256: String
+    public var bytes: Int64
+
+    public init(path: String = "", sha256: String = "", bytes: Int64 = 0) {
+        self.path = path
+        self.sha256 = sha256
+        self.bytes = bytes
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path
+        case sha256
+        case bytes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
+        self.sha256 = (try? c.decodeIfPresent(String.self, forKey: .sha256)) ?? ""
+        self.bytes = (try? c.decodeIfPresent(Int64.self, forKey: .bytes)) ?? 0
     }
 }
 

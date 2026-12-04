@@ -36,6 +36,14 @@ func (r *Registry) AddDevContext(ctx context.Context, dir string, config json.Ra
 	if err := r.checkPackageContext(ctx, m, dir); err != nil {
 		return nil, err
 	}
+	shells, err := checkedWebShellDirs(m, dir)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := sealWebBundles(ctx, m, dir, shells)
+	if err != nil {
+		return nil, err
+	}
 	if err := CheckTriageRules(m); err != nil {
 		return nil, err
 	}
@@ -79,7 +87,7 @@ func (r *Registry) AddDevContext(ctx context.Context, dir string, config json.Ra
 	now := r.now()
 	p := &Extension{Record: Record{ID: m.ID, Source: SourceDev, Origin: "dev:" + dir, Version: m.Version, Manifest: raw,
 		Granted: m.Permissions, GrantedDigest: Digest(m), Enabled: true, Config: config, InstalledAt: now, UpdatedAt: now},
-		Manifest: m, Full: m, Schema: schema, Dir: dir, Warnings: m.Lint()}
+		Manifest: m.Without(nil), Full: m, Schema: schema, Dir: dir, Warnings: m.Lint(), webBundles: sealed}
 	p.L10n = translations
 	p.Warnings = append(p.Warnings, l10nWarnings...)
 	if r.devSecrets == nil {

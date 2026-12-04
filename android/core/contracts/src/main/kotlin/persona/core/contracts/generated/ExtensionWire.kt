@@ -1826,6 +1826,76 @@ data class ExtensionUIItem(
      * l10n's groups.
      */
     val group: ExtensionUIGroup? = null,
+    /**
+     * An optional custom Web page for a full-page placement. A static-only page needs no RPC runtime.
+     */
+    @SerialName("web_bundle") val webBundle: ExtensionWebBundle? = null,
+)
+
+/**
+ * Static pages have no action bridge. Privileged pages may declare named extension actions. A value this app does not
+ * know decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionWebBundleTierSerializer::class)
+sealed interface ExtensionWebBundleTier {
+    val raw: String
+
+    data object Static : ExtensionWebBundleTier { override val raw: String = "static" }
+    data object Privileged : ExtensionWebBundleTier { override val raw: String = "privileged" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionWebBundleTier
+
+    companion object {
+        val ALL: List<ExtensionWebBundleTier> = listOf(ExtensionWebBundleTier.Static, ExtensionWebBundleTier.Privileged)
+
+        fun of(raw: String): ExtensionWebBundleTier = when (raw) {
+            "static" -> ExtensionWebBundleTier.Static
+            "privileged" -> ExtensionWebBundleTier.Privileged
+            else -> ExtensionWebBundleTier.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionWebBundleTierSerializer : KSerializer<ExtensionWebBundleTier> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionWebBundleTier", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionWebBundleTier {
+        val raw = decoder.decodeString()
+        val value = ExtensionWebBundleTier.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionWebBundleTier) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * Verified files for a full page, contained in web/<tier>/<page id>/ within the extension package.
+ */
+@Serializable
+data class ExtensionWebBundle(
+    val tier: ExtensionWebBundleTier = ExtensionWebBundleTier.Unknown(""),
+    /**
+     * A listed .html or .htm entry relative to the page directory.
+     */
+    val entry: String = "",
+    /**
+     * Every file in the page directory, in ascending path order with each path listed once.
+     */
+    val files: List<ExtensionWebBundleFile> = emptyList(),
+    /**
+     * Privileged only. Exact extension action names that the page may request.
+     */
+    @SerialName("allowed_actions") val allowedActions: List<String>? = null,
+)
+
+@Serializable
+data class ExtensionWebBundleFile(
+    val path: String = "",
+    val sha256: String = "",
+    val bytes: Long = 0L,
 )
 
 /**

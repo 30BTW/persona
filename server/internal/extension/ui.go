@@ -45,7 +45,8 @@ type UIItem struct {
 	RefreshMinutes int      `json:"refresh_minutes,omitempty"`
 	// Group is the sidebar group a nav_page goes in unless the user put it elsewhere (#9071, docs/extensions/extensions.md
 	// "UI slots"): pages of any extension naming the same id share it. Its title is translated in l10n's groups.
-	Group *UIGroup `json:"group,omitempty"`
+	Group     *UIGroup      `json:"group,omitempty"`
+	WebBundle WebBundleSpec `json:"web_bundle,omitzero"`
 }
 
 // UIGroup is a sidebar group a nav_page names: its id (a-z, 0-9, -) and its title in the manifest's language.
