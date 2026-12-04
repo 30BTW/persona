@@ -671,6 +671,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     setQuery("");
     overviewApi.current?.go(g.tab, () => setScrollAnchor(g.anchor));
   };
+  const overviewAnchor = scrollAnchor ?? at.section ?? (rawHashAnchor && /^[A-Za-z0-9_-]+$/.test(rawHashAnchor) ? rawHashAnchor : null);
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
@@ -708,7 +709,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               <SettingsList shown={shown} onPick={pick} />
             </div>
           ) : overview ? (
-            <SettingsOverview api={overviewApi} scrollerRef={scroller} groups={overviewGroups} target={tab} render={(k) => <Fragment key={pageKeyOf(k)}>{bodyFor(k, k === tab)}</Fragment>} onSpy={onSpy} />
+            <SettingsOverview api={overviewApi} scrollerRef={scroller} groups={overviewGroups} target={tab} activeAnchor={overviewAnchor} render={(k) => <Fragment key={pageKeyOf(k)}>{bodyFor(k, k === tab)}</Fragment>} onSpy={onSpy} />
           ) : useTocLayout ? (
             <SettingsTocLayout key={pageKey} scrollerRef={scroller} activeAnchor={scrollAnchor} contentStyle={pageAnimation}>
               {tabBody}

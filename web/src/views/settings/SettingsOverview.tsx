@@ -60,12 +60,25 @@ function detailOf(el: Element): Detail | null {
   };
 }
 
-export function SettingsOverview({ api, scrollerRef, groups, target, render, onSpy }: {
+type JumpState = { el: HTMLElement; cap: number; settled: boolean; scrollTop: number; scrollHeight: number };
+
+function sectionOffset(el: HTMLElement, box: HTMLElement): number {
+  return el.getBoundingClientRect().top - box.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0);
+}
+
+function sectionAligned(off: number, box: HTMLElement): boolean {
+  const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
+  return Math.abs(off) <= 2 || (off > 0 && atEnd);
+}
+
+export function SettingsOverview({ api, scrollerRef, groups, target, activeAnchor, render, onSpy }: {
   api: Ref<OverviewApi>;
   scrollerRef: RefObject<HTMLDivElement | null>;
   groups: OverviewGroup[];
   /** The category the address names: its section is mounted and brought to the top when the page opens. */
   target: Tab;
+  /** Active search or #hash anchor from Settings: releases any section-top jump settle so the anchor keeps its spot. */
+  activeAnchor?: string | null;
   render: (k: Tab) => ReactNode;
   /** The section being read changed (the scroll, or a jump). */
   onSpy: (k: Tab) => void;
@@ -97,9 +110,17 @@ export function SettingsOverview({ api, scrollerRef, groups, target, render, onS
 
   const mount = (k: Tab) => setMounted((m) => (m.has(k) ? m : new Set([...m, k])));
   // A jump's place: the sections it passes are drawn as it goes and grow, which moves the place down. Once the scroll
-  // rests (and again as the content grows) it is put back at the top, until the reader scrolls or a few seconds pass.
-  const jump = useRef<{ el: HTMLElement; cap: number } | null>(null);
+  // rests (and again as the content grows) it is put back at the top, until the reader scrolls, an anchor takes over,
+  // or a few seconds pass.
+  const jump = useRef<JumpState | null>(null);
+  const restTimer = useRef(0);
   const lastScroll = useRef(0);
+  const releaseJump = () => {
+    hold.current = { until: 0, cap: 0 };
+    jump.current = null;
+    clearTimeout(restTimer.current);
+    restTimer.current = 0;
+  };
   const settleJump = () => {
     const j = jump.current;
     const box = scrollerRef.current;
@@ -108,18 +129,29 @@ export function SettingsOverview({ api, scrollerRef, groups, target, render, onS
       jump.current = null;
       return;
     }
-    const off = j.el.getBoundingClientRect().top - box.getBoundingClientRect().top - (parseFloat(getComputedStyle(j.el).scrollMarginTop) || 0);
-    const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
-    if (Math.abs(off) > 2 && !(off > 0 && atEnd)) j.el.scrollIntoView?.({ block: "start" });
+    const off = sectionOffset(j.el, box);
+    if (!sectionAligned(off, box)) j.el.scrollIntoView?.({ block: "start" });
+    j.settled = true;
+    j.scrollTop = box.scrollTop;
+    j.scrollHeight = box.scrollHeight;
   };
   const jumpTo = (el: HTMLElement, smooth: boolean, settle = true) => {
     const now = performance.now();
     // the sidebar names the section asked for while the scroll runs; a short last section never reaches the line
     hold.current = { until: now + 400, cap: now + 3000 };
-    jump.current = settle ? { el, cap: now + 3000 } : null;
+    clearTimeout(restTimer.current);
+    restTimer.current = 0;
     // Every scripted smooth scroll goes through scrollBehavior() so reduced-motion users get "auto"
     // (the scroll-motion guard owns the only smooth literal; #21450).
-    el.scrollIntoView?.({ block: "start", behavior: smooth ? scrollBehavior() : "auto" });
+    const behavior = smooth ? scrollBehavior() : "auto";
+    el.scrollIntoView?.({ block: "start", behavior });
+    const box = scrollerRef.current;
+    if (!settle || !box) {
+      jump.current = null;
+      return;
+    }
+    const settled = behavior === "auto" || sectionAligned(sectionOffset(el, box), box);
+    jump.current = { el, cap: now + 3000, settled, scrollTop: box.scrollTop, scrollHeight: box.scrollHeight };
   };
   const reached = (k: Tab, smooth: boolean, settle = true) => {
     const el = sections.current.get(k);
@@ -138,7 +170,7 @@ export function SettingsOverview({ api, scrollerRef, groups, target, render, onS
     go(k, then) {
       after.current = { k, then };
       if (mounted.has(k)) {
-        reached(k, true);
+        reached(k, !then, !then);
         after.current = null;
         then?.();
       } else mount(k);
@@ -149,9 +181,14 @@ export function SettingsOverview({ api, scrollerRef, groups, target, render, onS
     const next = after.current;
     if (!next || !mounted.has(next.k)) return;
     after.current = null;
-    reached(next.k, true);
+    reached(next.k, !next.then, !next.then);
     next.then?.();
   });
+  // An active search or #hash anchor owns scrolling inside its section: yield any pending section-top settle.
+  useLayoutEffect(() => {
+    if (!activeAnchor) return;
+    releaseJump();
+  }, [activeAnchor]);
   // the page opens on the category its address names
   useLayoutEffect(() => {
     publish(target);
@@ -159,7 +196,7 @@ export function SettingsOverview({ api, scrollerRef, groups, target, render, onS
     // the first section is the top (the scroller may still be where an item's page left it); Back / Forward lands where
     // the reader was instead (Settings' scroll memory, after this), so nothing holds the section's top then
     const box = scrollerRef.current;
-    if (target !== order[0]) reached(target, false, !peekReturn());
+    if (target !== order[0]) reached(target, false, !peekReturn() && !activeAnchor);
     else if (box?.scrollTop) box.scrollTop = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -215,13 +252,31 @@ export function SettingsOverview({ api, scrollerRef, groups, target, render, onS
       } else publish(spied.current);
     };
     let settle = 0;
-    let rest = 0;
     const onScroll = () => {
       const now = performance.now();
       lastScroll.current = now;
-      if (jump.current) {
-        clearTimeout(rest);
-        rest = window.setTimeout(settleJump, 160);
+      const j = jump.current;
+      if (j) {
+        if (j.settled) {
+          const off = sectionOffset(j.el, box);
+          if (box.scrollHeight === j.scrollHeight) {
+            // Once settled, a scroll away at unchanged height comes from outside this jump (scrollbar drag, find,
+            // focus or a scripted scrollIntoView): release instead of pulling back to the section top.
+            if (Math.abs(box.scrollTop - j.scrollTop) > 2 && !sectionAligned(off, box)) {
+              releaseJump();
+            } else {
+              j.scrollTop = box.scrollTop;
+            }
+          } else {
+            j.scrollHeight = box.scrollHeight;
+            j.scrollTop = box.scrollTop;
+            clearTimeout(restTimer.current);
+            restTimer.current = window.setTimeout(settleJump, 160);
+          }
+        } else {
+          clearTimeout(restTimer.current);
+          restTimer.current = window.setTimeout(settleJump, 160);
+        }
       }
       // a jump's own scroll keeps its hold a little longer, and the section is read again once it ends
       if (now < hold.current.until) {
@@ -232,10 +287,7 @@ export function SettingsOverview({ api, scrollerRef, groups, target, render, onS
       if (!frame) frame = requestAnimationFrame(measure);
     };
     // the reader's own scroll (a wheel, a finger, a key, the scroll bar) ends a jump's hold at once
-    const release = () => {
-      hold.current = { until: 0, cap: 0 };
-      jump.current = null;
-    };
+    const release = () => releaseJump();
     const grown = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       if (jump.current && performance.now() - lastScroll.current > 160) settleJump();
     });
@@ -247,7 +299,8 @@ export function SettingsOverview({ api, scrollerRef, groups, target, render, onS
       for (const e of ["wheel", "touchstart", "keydown", "pointerdown"] as const) box.removeEventListener(e, release);
       cancelAnimationFrame(frame);
       clearTimeout(settle);
-      clearTimeout(rest);
+      clearTimeout(restTimer.current);
+      restTimer.current = 0;
       grown?.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

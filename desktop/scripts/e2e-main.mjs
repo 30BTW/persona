@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, nativeTheme, Notification, powerMonitor, shell, Tray } from "electron";
+import { buildViewportProbeScript, waitForTargetInViewport } from "./e2e-viewport.mjs";
 
 /**
  * Development-only end-to-end acceptance smoke for the desktop shell (#6770).
@@ -284,9 +285,14 @@ async function rootScenario() {
     await go("/settings");
     await until("desktop options entry", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"] button')"));
     const before = localSettings.length;
-    const entry = "document.querySelector('[data-settings-group=\"desktop-options\"]')";
-    await page(`${entry}.scrollIntoView({block: 'center'}); true`);
-    await until("settings entry in the captured viewport", () => page(`(() => { const r = ${entry}.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`));
+    await waitForTargetInViewport({
+      label: "settings entry in the captured viewport",
+      probe: ({ scroll }) => page(buildViewportProbeScript({
+        targetSelector: '[data-settings-group="desktop-options"]',
+        controlSelector: "button",
+        scroll,
+      })),
+    });
     await page("document.querySelector('[data-settings-group=\"desktop-options\"] button').click(); true");
     const options = await until("local options window", () => localSettings[before]);
     options.show();
