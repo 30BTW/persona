@@ -39,6 +39,9 @@ type Host interface {
 	WebBase(ctx context.Context) string
 	MainSession(ctx context.Context) (machine, session string)
 	MeetingGlossary(ctx context.Context) []string
+	// MeetingGuard is the owner's reminders while a meeting records (meeting_guard.go, #22603): after quiet with no
+	// speech, at limit of recording (0: never), and whether a quiet meeting nobody answered ends by itself.
+	MeetingGuard(ctx context.Context) (quiet, limit time.Duration, autoEnd bool)
 
 	// The knowledge base the manager has open.
 	KB(ctx context.Context) (*kb.Engine, error)

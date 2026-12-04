@@ -13,6 +13,7 @@ import { navigate, useRoute } from "../../../lib/router";
 import { Button, Dialog } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { finishKeptMeetings, pauseRecording, stopRecording } from "./recorder";
+import { MeetingReminder } from "./MeetingReminder";
 import { liveClock } from "./meeting-parts";
 import { useRecording } from "./MeetingsPage";
 
@@ -88,6 +89,7 @@ export function LiveRecording({ place }: { place: ShellLivePlace }) {
           <span className="min-w-0 truncate font-semibold text-ink">{rec.title || t("recording.meet_meeting_now")}</span>
           <span className="ml-auto shrink-0 text-ink-2 tabular-nums">{liveClock(rec.seconds * 1000)}</span>
         </div>
+        <MeetingReminder rec={rec} compact onEnd={() => setAsking(true)} />
         <div className="flex items-center gap-1.5">
           <button
             type="button"

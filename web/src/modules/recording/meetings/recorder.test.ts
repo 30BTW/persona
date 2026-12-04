@@ -62,6 +62,7 @@ function harness(transcription = "hub") {
       return { gaps: [] as [number, number][] };
     }),
     locks: null,
+    keep: vi.fn(async (_id: string, _reason: string) => ({ kept: true })),
     now: () => 1_764_000_000_000,
     uuid: () => "0d3c2b1a-0000-4000-8000-000000000001",
     setTimer: (f: () => void, ms: number) => timers.push({ f, ms }),
@@ -443,6 +444,21 @@ describe("ended elsewhere through the hub", () => {
     other.postMessage({ type: "end", id: "0d3c2b1a-0000-4000-8000-000000000001" });
     other.close();
     await vi.waitFor(() => expect(r.recording()).toMatchObject({ phase: "ended", endedElsewhere: true }));
+  });
+
+  it("shows the hub's reminder until Keep Recording tells the hub, and drops it when it ends (#22603)", async () => {
+    const h = harness();
+    const { r, s } = await recording(h);
+    h.say(s, { type: "reminder", reason: "quiet", minutes: 20 });
+    expect(r.recording()?.reminder).toEqual({ reason: "quiet", minutes: 20 });
+    h.say(s, { type: "reminder", reason: "loud", minutes: 5 }); // a reason this page does not know: none
+    expect(r.recording()?.reminder).toEqual({ reason: "quiet", minutes: 20 });
+    r.keepRecording();
+    expect(r.recording()?.reminder).toBeNull();
+    expect(h.deps.keep).toHaveBeenCalledWith("0d3c2b1a-0000-4000-8000-000000000001", "quiet");
+    h.say(s, { type: "reminder", reason: "long", minutes: 180 });
+    await r.stopRecording();
+    expect(r.recording()?.reminder).toBeNull();
   });
 
   it("holds the page's own reload for a new build while it records, and lets go once it ends", async () => {

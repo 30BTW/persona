@@ -23,6 +23,8 @@ let host: HTMLDivElement;
 let roles: Record<string, string | undefined>;
 /** The hub's meeting transcription settings, when it has them (phase 5). */
 let transcription: { meeting_transcription_extension: string; meeting_glossary: string[] } | undefined;
+/** The hub's reminders while a meeting records, when it has them (#22603). */
+let guard: { meeting_quiet_minutes: number; meeting_limit_minutes: number; meeting_quiet_auto_end: boolean } | undefined;
 let writes: { manager: string; body: Record<string, unknown> }[];
 /** What a PUT answers instead of the stored state, when set. */
 let answer: ((manager: string, body: Record<string, unknown>) => Response) | undefined;
@@ -33,14 +35,14 @@ async function choose(node: HTMLSelectElement, value: string) {
   await act(async () => { node.value = value; node.dispatchEvent(new Event("change", { bubbles: true })); });
   await flush();
 }
-const state = (manager: string) => ({ manager, notes: "", ...(roles[manager] === undefined ? {} : { meeting_attendance_default: roles[manager] }), ...(transcription ?? {}) });
+const state = (manager: string) => ({ manager, notes: "", ...(roles[manager] === undefined ? {} : { meeting_attendance_default: roles[manager] }), ...(transcription ?? {}), ...(guard ?? {}) });
 beforeEach(async () => {
   await initI18n("en");
   history.replaceState(null, "", "/settings?tab=persona");
   resetManagerChoice(); setRosterDefault("assistant");
   vi.mocked(toast).mockClear();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  roles = { assistant: "off", work: undefined }; writes = []; answer = undefined; transcription = undefined;
+  roles = { assistant: "off", work: undefined }; writes = []; answer = undefined; transcription = undefined; guard = undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split("?")[0];
     const manager = new Headers(init?.headers).get("X-Persona-Manager")!;
@@ -48,6 +50,10 @@ beforeEach(async () => {
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body)); writes.push({ manager, body });
         if (answer) return answer(manager, body);
+        if (guard && ["meeting_quiet_minutes", "meeting_limit_minutes", "meeting_quiet_auto_end"].some((k) => k in body)) {
+          guard = { ...guard, ...body };
+          return json(state(manager));
+        }
         if (transcription && Array.isArray(body.meeting_glossary)) {
           transcription = { ...transcription, meeting_glossary: [...new Set((body.meeting_glossary as string[]).map((x) => x.trim()))] };
           return json(state(manager));
@@ -155,4 +161,25 @@ it("has no transcription rows on a hub without them", async () => {
   await render();
   expect(host.querySelector('[data-testid="meeting-service"]')).toBeNull();
   expect(host.querySelector('[data-testid="meeting-glossary-count"]')).toBeNull();
+});
+
+// #22603: the reminders while a meeting records, where the hub has them; each change saved as the hub echoes it.
+it("shows the meeting reminders where the hub has them and saves a change confirmed by the echo", async () => {
+  await render();
+  expect(host.querySelector('select[aria-label="No one speaking"]')).toBeNull();
+  act(() => root.unmount()); host.replaceChildren(); root = createRoot(host);
+  guard = { meeting_quiet_minutes: 20, meeting_limit_minutes: 180, meeting_quiet_auto_end: false };
+  await render();
+  const quiet = host.querySelector<HTMLSelectElement>('select[aria-label="No one speaking"]')!;
+  const limit = host.querySelector<HTMLSelectElement>('select[aria-label="Long meeting"]')!;
+  expect(quiet.value).toBe("20");
+  expect([...limit.options].map((o) => o.textContent)).toEqual(["Off", "After 1 h", "After 2 h", "After 3 h", "After 4 h", "After 6 h"]);
+  await choose(quiet, "30");
+  expect(writes.at(-1)).toEqual({ manager: "assistant", body: { meeting_quiet_minutes: 30 } });
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="No one speaking"]')!.value).toBe("30");
+  const autoEnd = host.querySelector<HTMLElement>('[aria-label="End by itself when quiet"]')!;
+  await act(async () => autoEnd.click());
+  await flush();
+  expect(writes.at(-1)).toEqual({ manager: "assistant", body: { meeting_quiet_auto_end: true } });
+  expect(toast).not.toHaveBeenCalled();
 });

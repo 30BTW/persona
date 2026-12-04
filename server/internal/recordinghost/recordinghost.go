@@ -99,6 +99,7 @@ type Host interface {
 	WebBase(ctx context.Context) string
 	MainSession(ctx context.Context) (machine, session string)
 	MeetingGlossary(ctx context.Context) []string
+	MeetingGuard(ctx context.Context) (quiet, limit time.Duration, autoEnd bool)
 
 	KB(ctx context.Context) (*kb.Engine, error)
 	KBOff(err error) bool

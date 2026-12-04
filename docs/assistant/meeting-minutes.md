@@ -1488,6 +1488,7 @@ Hub → phone:
 | `{"type": "problem", "code": "upstream_forbidden"}` | Transcription is degraded (an open set: `upstream_forbidden`, `upstream_busy`, `upstream_unavailable`, `upstream_failed`, `no_interim`; "Problems" below); audio is still stored |
 | `{"type": "problem", "code": null}` | Transcription is back: the hub's `line` frames go on from the next position |
 | `{"type": "stop"}` | The owner asked to stop this meeting from another device or tab: stop as after the recorder's own Stop ("Stopping a meeting from anywhere" below) |
+| `{"type": "reminder", "reason": "quiet", "minutes": 20}` | Nobody has spoken for `minutes` (`quiet`), or the meeting has recorded `minutes` (`long`): ask the owner to end it or keep recording ("Reminders while a meeting records" below) |
 | `{"type": "error", "code": "replaced", "fatal": true}` | The socket closes after a fatal one ("Errors" below) |
 
 - **Handshake and positions.** The phone sends no binary frame until `ready`; after it, the audio starts at `ready.from` unless a `seek` comes first. A `seek` past what the hub holds leaves the span between as a gap; audio the hub already holds is ignored, so a `seek` back is harmless. Audio behind the live edge (a hole filled late) is stored for the final pass and not transcribed live. Times are recording seconds, rounded to a sample (1/16000 s).
@@ -1523,6 +1524,19 @@ A meeting's state lives where it is recorded, so until #22551 only that device, 
 - **After the hub ended it.** A new audio socket is refused with `recording_stopped`, and `PUT …/audio` takes nothing past the end (`409 recording_stopped` when it starts there; a body that runs past it is cut). An upload still lands (a title, bookmarks, the recorder's own text) but counts as complete, ended when the hub ended it unless it says when, and its `200` carries `"stop": true`: a recorder that missed the frame stops then. The meeting no longer counts as recorded now (`GET /api/v1/recordings?now=1`).
 - **Already over.** A meeting that is complete, has `ended_at` or was stopped answers `200 {"state": "ended"}` and changes nothing, so asking twice, or from two devices, is harmless.
 - The grace is held in memory: a manager restarted during it leaves the meeting recording, and asking again ends it at once (no socket after a restart until the recorder reconnects, and then the frame again).
+
+#### Reminders while a meeting records
+
+Hub transcription bills by the second, so a meeting nobody ended (its recorder out of reach, or simply forgotten) billed hours of room noise; in one case about two hours and 44 minutes after the meeting was over (#22603). While a hub-transcribed meeting records, its live run looks every 5 seconds at two reminders, both settings of the owner's:
+
+- **Quiet:** no speech heard for `meeting_quiet_minutes` of audio (20 by default). Speech is a hub sentence that is not Persona's echo, or a caption (counted up to the live edge when it comes).
+- **Long:** the meeting has recorded `meeting_limit_minutes` (180 by default). Calendar items carry no end yet, so a calendar-matched meeting is reminded at the limit too; once the calendar connectors give an end, a matched meeting is reminded at its end plus 30 minutes instead (a follow-up).
+
+Each reminds once per recording. The recorder's socket gets `{"type": "reminder", "reason": "quiet" | "long", "minutes": n}` (the minutes it is about), and the owner a push through the normal grading, never around quiet hours: level `P1`, `related_key` `meeting-reminder:<id>:<reason>`, `recording_id`, and `link` `/meetings` (the Meetings page, where any of the owner's devices ends it). `POST /api/v1/recordings/{id}/keep {"reason": "quiet" | "long"}` (**Keep Recording**, full credentials) silences that reason for an hour and, for quiet, counts the silence again from there; after the hour the reason may remind again. It answers `{"kept": true}`, or `false` when no live run records it here; `400 bad_reminder` for another reason, and the other meeting routes' refusals.
+
+With `meeting_quiet_auto_end` on (off by default, the owner's decision), a quiet reminder that nobody answered, with no Keep Recording and no speech since, ends the meeting 10 minutes later as "Stopping a meeting from anywhere" does: billing stops, the minutes come. What was reminded is held by the live run, in memory: a manager restarted mid-meeting may remind again once. Device-mode meetings are not reminded (nothing is billed).
+
+Settings in `GET` / `PUT /api/v1/assistant`: `meeting_quiet_minutes` (0 for never, or 5–240), `meeting_limit_minutes` (0 for never, or 30–720), `meeting_quiet_auto_end` (a boolean); out of bounds is `400 bad_meeting_guard`, and the whole `PUT` is refused. Changing them takes full credentials.
 
 #### Gaps and the final pass
 

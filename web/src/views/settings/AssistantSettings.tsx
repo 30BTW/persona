@@ -91,6 +91,10 @@ interface AssistantState extends AgentAutoNamingState {
   meeting_transcription_extension?: string;
   meeting_glossary?: string[];
   meeting_transcription_ready?: boolean;
+  /** The reminders while a meeting records (#22603): minutes (0: never) and the auto-end; only from a hub that has them. */
+  meeting_quiet_minutes?: number;
+  meeting_limit_minutes?: number;
+  meeting_quiet_auto_end?: boolean;
   /** How many days recordings stay (#3235), in effect; the phone drops its own older ones too. From a hub with
    *  `recording_audio_days` it is that value's old name. */
   recording_days?: number;
@@ -174,6 +178,15 @@ const MAX_IDLE_HOURS = 8760;
 
 /** `memory_extension_standing_bytes`' values (bytes), in the picker's order; the hub refuses any other. */
 const STANDING_MEMORY_BYTES = [4096, 8192, 16384] as const;
+
+/** The reminder choices while a meeting records (#22603), in minutes; 0 is never. A value set elsewhere shows as it is. */
+const MEETING_QUIET_CHOICES = [0, 10, 20, 30, 60];
+const MEETING_LIMIT_CHOICES = [0, 60, 120, 180, 240, 360];
+const withValue = (choices: number[], v: number) => (choices.includes(v) ? choices : [...choices, v].sort((a, b) => a - b));
+const reminderWords = (m: number) =>
+  m === 0 ? t("settings-assistantsettings.meeting_reminder_off")
+    : m % 60 === 0 ? t("settings-assistantsettings.meeting_reminder_hours", { hours: m / 60 })
+      : t("settings-assistantsettings.meeting_reminder_minutes", { minutes: m });
 
 /** `meeting_attendance_default`'s values, in the picker's order. */
 const MEETING_ROLES = ["off", "listener", "participant"] as const;
@@ -427,6 +440,21 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
     } catch (e) {
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally { setSupervisionTriageBusy(false); }
+  };
+
+  const [guardBusy, setGuardBusy] = useState(false);
+  // The meeting reminders (#22603), confirmed by the hub's echo as the other meeting settings.
+  const saveMeetingGuard = async (patch: { meeting_quiet_minutes?: number; meeting_limit_minutes?: number; meeting_quiet_auto_end?: boolean }) => {
+    setGuardBusy(true);
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: patch });
+      if (r.manager !== manager || Object.entries(patch).some(([k, v]) => r[k as keyof typeof patch] !== v)) {
+        throw new Error(t("settings-assistantsettings.meeting_attendance_unconfirmed"));
+      }
+      setInfo((i) => i ? { ...i, meeting_quiet_minutes: r.meeting_quiet_minutes, meeting_limit_minutes: r.meeting_limit_minutes, meeting_quiet_auto_end: r.meeting_quiet_auto_end } : i);
+    } catch (e) {
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally { setGuardBusy(false); }
   };
 
   const [meetingBusy, setMeetingBusy] = useState(false);
@@ -1211,6 +1239,27 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
               {Array.isArray(info?.meeting_glossary) && (
                 <MeetingGlossaryRow terms={info.meeting_glossary} disabled={info.manager !== manager || meetingTxBusy} onSave={(terms) => saveMeetingTranscription({ meeting_glossary: terms })} />
               )}
+            </Group>
+          )}
+          {/* the reminders while a meeting records (#22603): hub transcription bills by the second */}
+          {typeof info?.meeting_quiet_minutes === "number" && typeof info.meeting_limit_minutes === "number" && (
+            <Group anchor="meeting-reminders" title={t("settings-assistantsettings.meeting_reminders_title")} footer={t("settings-assistantsettings.meeting_reminders_footer")}>
+              <Row label={t("settings-assistantsettings.meeting_quiet_reminder")}>
+                <select aria-label={t("settings-assistantsettings.meeting_quiet_reminder")} className={settingsFieldClass} value={info.meeting_quiet_minutes}
+                  disabled={info.manager !== manager || guardBusy} onChange={(e) => void saveMeetingGuard({ meeting_quiet_minutes: Number(e.target.value) })}>
+                  {withValue(MEETING_QUIET_CHOICES, info.meeting_quiet_minutes).map((m) => <option key={m} value={m}>{reminderWords(m)}</option>)}
+                </select>
+              </Row>
+              <Row label={t("settings-assistantsettings.meeting_limit_reminder")}>
+                <select aria-label={t("settings-assistantsettings.meeting_limit_reminder")} className={settingsFieldClass} value={info.meeting_limit_minutes}
+                  disabled={info.manager !== manager || guardBusy} onChange={(e) => void saveMeetingGuard({ meeting_limit_minutes: Number(e.target.value) })}>
+                  {withValue(MEETING_LIMIT_CHOICES, info.meeting_limit_minutes).map((m) => <option key={m} value={m}>{reminderWords(m)}</option>)}
+                </select>
+              </Row>
+              <Row label={t("settings-assistantsettings.meeting_quiet_auto_end")}>
+                <Switch on={info.meeting_quiet_auto_end === true} onChange={(on) => void saveMeetingGuard({ meeting_quiet_auto_end: on })}
+                  disabled={info.manager !== manager || guardBusy || info.meeting_quiet_minutes === 0} label={t("settings-assistantsettings.meeting_quiet_auto_end")} />
+              </Row>
             </Group>
           )}
 

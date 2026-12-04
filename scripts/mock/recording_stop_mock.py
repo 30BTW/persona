@@ -6,6 +6,12 @@ and the answer is {"state": "stopping"}; it ends itself, or the hub ends it MOCK
 default). With no socket the hub ends it at once: {"state": "ended"}. A meeting the hub ended is complete, takes no
 new audio socket (recording_stopped), and every later upload counts as complete and answers "stop": true. A meeting
 already over answers ended.
+
+The reminders while a meeting records (#22603, meeting_guard.go): the assistant's settings `meeting_quiet_minutes` (20),
+`meeting_limit_minutes` (180) and `meeting_quiet_auto_end` (false), checked as the hub checks them (400
+bad_meeting_guard); POST /api/v1/recordings/{id}/keep {"reason"} → {"kept"} (Keep Recording); and, the mock's own,
+POST /mock/meeting_reminder {"id"?, "reason", "minutes"} sends the reminder frame on a recording's audio socket (the only
+one open when no id) → {"sent": bool}.
 """
 import json
 import os
@@ -13,6 +19,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 HELP = "MOCK_STOP_GRACE=<seconds>  how long a recorder told to stop has before the hub ends it (default 30)"
+GUARD = {"meeting_quiet_minutes": (5, 240, 20), "meeting_limit_minutes": (30, 720, 180)}  # (min, max, default); 0 is off
+KEPT = {}  # recording id -> reasons kept
 HUB = None  # mock_hub.py's globals (mock_domains.Hub), from register
 STOPPED = {}  # recording id -> when the hub ended it (ISO)
 
@@ -107,8 +115,66 @@ def upload(h, req):
         h.send_json = plain
 
 
+def guard_settings(h, req):
+    """PUT /api/v1/assistant: the reminder settings, checked and kept; the rest goes on to mock_hub.py."""
+    try:
+        body = json.loads(h.last_body or b"{}")
+    except ValueError:
+        return False
+    if not isinstance(body, dict) or not any(k in body for k in (*GUARD, "meeting_quiet_auto_end")):
+        return False
+    for key, (low, high, _) in GUARD.items():
+        if key in body and (type(body[key]) is not int or not (body[key] == 0 or low <= body[key] <= high)):
+            return h.send_json({"code": "bad_meeting_guard", "error": "%s must be 0 or %d–%d" % (key, low, high)}, 400) or True
+    if "meeting_quiet_auto_end" in body and type(body["meeting_quiet_auto_end"]) is not bool:
+        return h.send_json({"code": "bad_meeting_guard", "error": "meeting_quiet_auto_end must be true or false"}, 400) or True
+    if HUB.transcription_forbidden(h):
+        return h.send_json({"code": "forbidden", "error": "forbidden"}, 403) or True
+    for key in (*GUARD, "meeting_quiet_auto_end"):
+        if key in body:
+            HUB.ASSISTANT_CONFIG[key] = body.pop(key)
+    h.last_body = json.dumps(body).encode()
+    return False
+
+
+def keep(h, req):
+    rid = req.match[1].lower()
+    if HUB.transcription_forbidden(h):
+        return h.send_json({"code": "forbidden", "error": "forbidden"}, 403) or True
+    if rid not in HUB.RECORDINGS:
+        return h.send_json({"code": "recording_not_found"}, 404) or True
+    try:
+        reason = json.loads(h.last_body or b"{}").get("reason")
+    except (ValueError, AttributeError):
+        reason = None
+    if reason not in ("quiet", "long"):
+        return h.send_json({"code": "bad_reminder"}, 400) or True
+    sock = (HUB.TRANSCRIPTIONS.get(rid) or {}).get("socket")
+    kept = bool(sock and sock.get("open") and rid not in STOPPED)
+    if kept:
+        KEPT.setdefault(rid, set()).add(reason)
+    return h.send_json({"kept": kept}) or True
+
+
+def remind(h, req):
+    """POST /mock/meeting_reminder: the reminder frame on a recording's audio socket, for the clients' tests and shots."""
+    try:
+        body = json.loads(h.last_body or b"{}")
+    except ValueError:
+        body = {}
+    reason, minutes = body.get("reason", "quiet"), body.get("minutes", 20)
+    with HUB.RECORDINGS_LOCK:
+        open_ = {rid: t["socket"] for rid, t in HUB.TRANSCRIPTIONS.items() if t.get("socket") and t["socket"].get("open")}
+        rid = str(body.get("id") or (next(iter(open_)) if len(open_) == 1 else "")).lower()
+        sock = open_.get(rid)
+        if sock:
+            sock["send"]({"type": "reminder", "reason": reason, "minutes": minutes})
+    return h.send_json({"sent": bool(sock), "id": rid}) or True
+
+
 def reset():
     STOPPED.clear()
+    KEPT.clear()
 
 
 def register(d):
@@ -117,6 +183,12 @@ def register(d):
     d.help(HELP)
     d.route("POST", r"/api/v1/recordings/([^/]+)/stop", stop)
     d.route("PUT", r"/api/v1/recordings/([^/]+)", upload)
+    d.route("POST", r"/api/v1/recordings/([^/]+)/keep", keep)
+    d.route("PUT", r"/api/v1/assistant", guard_settings)
+    d.route("POST", r"/mock/meeting_reminder", remind)
+    for key, (_, _, default) in GUARD.items():
+        HUB.ASSISTANT_CONFIG.setdefault(key, default)
+    HUB.ASSISTANT_CONFIG.setdefault("meeting_quiet_auto_end", False)
     d.on_reset(reset)
     # A stopped meeting's audio socket (a new one, and the next frame on one still open) is refused with
     # recording_stopped, as the hub's: the mock's refusals come as the first frame after the upgrade.

@@ -19,6 +19,7 @@ import {
 import { liveClock, sourceSupport, sourceWords } from "./meeting-parts";
 import { ElsewhereConfirm, ElsewhereRows, useRecordingsElsewhere, type RecordingNow } from "./Elsewhere";
 import { LiveAsk, useJustMeOn } from "./LiveAsk";
+import { MeetingReminder } from "./MeetingReminder";
 import { PhotoButton, PhotoStrip, usePhotosOn } from "./LivePhotos";
 
 const SOURCE_KEY = "persona.meetings.source";
@@ -298,6 +299,7 @@ function LiveMeeting({ rec }: { rec: Recording }) {
         {/* what the microphone hears, the dictation bar's wave: a level, never a progress bar */}
         <DictationWave level={meterLevel} paused={paused || rec.phase === "starting"} />
       </div>
+      <MeetingReminder rec={rec} onEnd={() => setEnding(true)} />
       <div data-testid="meeting-captions" className="flex min-h-24 flex-col gap-1.5">
         {shown.length === 0 ? (
           <p className="text-meta text-ink-3">{t("recording.meet_live_empty")}</p>

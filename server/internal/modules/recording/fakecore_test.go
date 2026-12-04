@@ -46,6 +46,9 @@ type Settings struct {
 	OwnerName                       string
 	MeetingTranscriptionDefaultHub  bool
 	MeetingTranscriptionUnavailable bool // the chosen contribution cannot transcribe live (readiness)
+	// The reminders while a meeting records (Host.MeetingGuard): none unless a test sets them.
+	MeetingQuiet, MeetingLimit time.Duration
+	MeetingQuietAutoEnd        bool
 }
 
 // transcribers is the extensions' transcription contributions (the core's meeting_transcribe_ext.go).
@@ -267,6 +270,11 @@ func (s *Service) MainSession(context.Context) (string, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.set.MachineID, s.set.Main
+}
+func (s *Service) MeetingGuard(context.Context) (time.Duration, time.Duration, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.set.MeetingQuiet, s.set.MeetingLimit, s.set.MeetingQuietAutoEnd
 }
 func (s *Service) MeetingGlossary(context.Context) []string {
 	s.mu.Lock()

@@ -314,6 +314,8 @@
   "meet_end_old_hub": "ハブがまだ更新されていないため、ここからは終了できません。録音しているデバイスで終了してください。",
   "meet_update_waits": "新しいバージョンがあります。録音が終わってから読み込みます。",
   "meet_ended_elsewhere": "別のデバイスまたはタブで終了しました。",
+  "meet_reminder_quiet": "{minutes} 分間だれも話していません。録音を続けますか？",
+  "meet_reminder_long": "{minutes} 分間録音しています。録音を続けますか？",
   "meet_now_confirm_title": "{device}で録音しています",
   "meet_now_confirm_body": "{device}で「{name}」を録音中です。このコンピュータでも録音すると、同じ会議の録音がもう1つできます。",
   "meet_now_start_anyway": "それでも開始",

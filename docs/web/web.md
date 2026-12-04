@@ -3812,6 +3812,13 @@ the work; the page says so, and the first meeting on a computer asks once, `pers
   /api/v1/recordings/{id}/stop`, #22551). The socket's `stop`, its fatal `recording_stopped` (the hub ended it) and an
   upload's `"stop": true` end it here as **End** does (sound the hub takes no more past the end is dropped, not kept), and
   the ended card says it was ended from another device or tab.
+- **Reminders** (#22603, `meetings/MeetingReminder.tsx`): the hub's `reminder` frame (nobody has spoken for a while, or
+  the meeting has run long; docs/assistant/meeting-minutes.md "Reminders while a meeting records") shows on the live
+  card and in the sidebar's live panel: the minutes it is about, **End** (asked first) and **Keep Recording** (`POST
+  …/keep`, which silences that reminder for an hour; the prompt goes at once). The owner's push opens the Meetings page.
+  Settings › Meetings & Recordings › **Reminders while recording** (`views/settings/AssistantSettings.tsx`, only from a
+  hub that has them): No one speaking (Off, 10, 20, 30, 60 minutes), Long meeting (Off, 1–6 hours) and End by itself
+  when quiet (off by default; disabled while the quiet reminder is off), each saved as the hub echoes it.
 - **New builds wait** (#22594): while it records, a new web build or a language picked in another tab does not reload
   the page by itself (`holdReload`, "New versions"), since the reload would end the meeting behind the owner's back; the
   toast says the new version loads once the recording ends.

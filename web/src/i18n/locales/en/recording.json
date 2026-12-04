@@ -320,6 +320,8 @@
   "meet_end_old_hub": "The hub hasn’t been updated yet, so it can’t end this from here. End it on the device that’s recording.",
   "meet_update_waits": "A new version is ready. It loads once the recording ends.",
   "meet_ended_elsewhere": "Ended from another device or tab.",
+  "meet_reminder_quiet": "No one has spoken for {minutes} minutes. Keep recording?",
+  "meet_reminder_long": "This meeting has recorded {minutes} minutes. Keep recording?",
   "meet_now_confirm_title": "Already recording on {device}",
   "meet_now_confirm_body": "{device} is recording “{name}”. Recording here too makes a second copy of the meeting.",
   "meet_now_start_anyway": "Start Anyway",

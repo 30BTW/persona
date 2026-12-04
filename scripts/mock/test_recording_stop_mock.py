@@ -83,6 +83,25 @@ class RecordingStopMockTests(Transcription, unittest.TestCase):
         self.assertEqual(self.stop(note, 409)["code"], "not_meeting")
         self.assertIn(rid, self.now_ids())
 
+    def test_reminders(self):
+        cfg = self.call("GET", "/api/v1/assistant")[1]
+        self.assertEqual((cfg["meeting_quiet_minutes"], cfg["meeting_limit_minutes"], cfg["meeting_quiet_auto_end"]), (20, 180, False))
+        for body in ({"meeting_quiet_minutes": 4}, {"meeting_limit_minutes": 721}, {"meeting_quiet_auto_end": "yes"}):
+            status, out = self.call("PUT", "/api/v1/assistant", body)
+            self.assertEqual((status, out.get("code")), (400, "bad_meeting_guard"), body)
+        status, _ = self.call("PUT", "/api/v1/assistant", {"meeting_quiet_minutes": 0, "meeting_quiet_auto_end": True})
+        self.assertEqual(status, 200)
+        cfg = self.call("GET", "/api/v1/assistant")[1]
+        self.assertEqual((cfg["meeting_quiet_minutes"], cfg["meeting_quiet_auto_end"]), (0, True))
+        self.call("PUT", "/api/v1/assistant", {"meeting_quiet_minutes": 20, "meeting_quiet_auto_end": False})
+        rid = self.recording()
+        ws = self.socket(rid)
+        status, out = self.call("POST", "/mock/meeting_reminder", {"id": rid, "reason": "quiet", "minutes": 20})
+        self.assertTrue(out["sent"])
+        self.assertEqual(ws("reminder"), {"type": "reminder", "reason": "quiet", "minutes": 20})
+        self.assertEqual(self.call("POST", f"/api/v1/recordings/{rid}/keep", {"reason": "quiet"})[1], {"kept": True})
+        self.assertEqual(self.call("POST", f"/api/v1/recordings/{rid}/keep", {"reason": "loud"})[0], 400)
+
 
 if __name__ == "__main__":
     unittest.main()

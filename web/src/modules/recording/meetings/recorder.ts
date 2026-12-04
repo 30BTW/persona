@@ -18,6 +18,10 @@
 // fatal `recording_stopped` (the hub ended it) and an upload's `"stop": true` end it here as the page's End does, and the
 // ended card says it was ended elsewhere. While it records, a new web build does not reload the page by itself
 // (lib/new-version.ts holdReload): the reload would cut the meeting short.
+//
+// The hub reminds while it records (#22603): the socket's `reminder` (nobody has spoken for a while, or it has run
+// long) shows on the page and the shell's panel with End and Keep Recording; Keep Recording tells the hub (POST
+// …/keep), which silences that reminder for an hour.
 import { t } from "../../../i18n";
 import { api, getToken } from "../../../lib/api";
 import { BASE } from "../../../lib/base";
@@ -71,6 +75,15 @@ export interface Recording {
   bookmarks: number[];
   /** Ended from another device or tab through the hub (#22551), not by this page's End. */
   endedElsewhere?: boolean;
+  /** The hub's reminder standing now (#22603): nobody has spoken for `minutes` (quiet), or it has recorded `minutes`
+   *  (long). */
+  reminder?: MeetingReminder | null;
+}
+
+/** A reminder of the hub's while the meeting records (#22603). */
+export interface MeetingReminder {
+  reason: "quiet" | "long";
+  minutes: number;
 }
 
 interface Socket {
@@ -91,6 +104,8 @@ export interface RecorderDeps {
   openSocket: (url: string) => Socket;
   /** `stop`: the hub ended this meeting (#22551): it ends here too. */
   upload: (id: string, body: Record<string, unknown>, opts?: { keepalive?: boolean }) => Promise<{ transcription?: string; transcription_problem?: string; stop?: boolean }>;
+  /** `POST /api/v1/recordings/{id}/keep`: Keep Recording after a reminder (#22603). */
+  keep: (id: string, reason: string) => Promise<unknown>;
   /** `POST /api/v1/recordings/{id}/live`: device-mode finalized sentences. */
   postLive: (id: string, body: { from: number; segments: LiveSegment[] }) => Promise<DeviceLiveResponse>;
   now: () => number;
@@ -122,6 +137,7 @@ const browserDeps: RecorderDeps = {
   openSocket: (url) => new WebSocket(url) as unknown as Socket,
   upload: (id, body, opts) => api(`/recordings/${id}`, { method: "PUT", json: body, keepalive: opts?.keepalive }),
   postLive: (id, body) => api(`/recordings/${id}/live`, { method: "POST", json: body }),
+  keep: (id, reason) => api(`/recordings/${id}/keep`, { method: "POST", json: { reason } }),
   now: () => Date.now(),
   uuid: () => crypto.randomUUID(),
   setTimer: (f, ms) => setTimeout(f, ms),
@@ -398,6 +414,9 @@ function onMessage(ws: Socket, m: Record<string, unknown>) {
     case "stop": // the owner ended it from another device or tab (#22551)
       endedElsewhere();
       return;
+    case "reminder": // nobody has spoken for a while, or it has run long (#22603)
+      if (m.reason === "quiet" || m.reason === "long") set({ reminder: { reason: m.reason, minutes: Number(m.minutes) || 0 } });
+      return;
     case "error":
       if (m.fatal) {
         socket = null;
@@ -566,7 +585,7 @@ export async function stopRecording(): Promise<void> {
   deps.clearTimer(uploadTimer);
   deps.clearTimer(retryTimer);
   meterLevel.current = 0;
-  set({ phase: "ending" });
+  set({ phase: "ending", reminder: null });
   keepChunk();
   const m = snapshot(true);
   void keep(() => deps.kept.save(m));
@@ -599,6 +618,15 @@ function endedElsewhere(): void {
   if (!current || (current.phase !== "recording" && current.phase !== "paused")) return;
   set({ endedElsewhere: true });
   void stopRecording();
+}
+
+/** Keep Recording after the hub's reminder (#22603): the reminder goes at once, and the hub silences it for an hour. */
+export function keepRecording(): void {
+  const r = current;
+  if (!r?.reminder || (r.phase !== "recording" && r.phase !== "paused")) return;
+  const reason = r.reminder.reason;
+  set({ reminder: null });
+  void deps.keep(r.id, reason).catch(() => {});
 }
 
 /** Cancels a device meeting still in its starting phase (first-run asset download / engine setup). */

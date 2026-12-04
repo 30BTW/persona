@@ -160,6 +160,10 @@ func (h recordingHost) MainSession(ctx context.Context) (machine, session string
 func (h recordingHost) MeetingGlossary(ctx context.Context) []string {
 	return meetingGlossaryOf(h.s.settings(ctx))
 }
+func (h recordingHost) MeetingGuard(ctx context.Context) (quiet, limit time.Duration, autoEnd bool) {
+	v := h.s.settings(ctx)
+	return time.Duration(meetingQuietMinutesOf(v)) * time.Minute, time.Duration(meetingLimitMinutesOf(v)) * time.Minute, meetingQuietAutoEndOf(v)
+}
 
 func (h recordingHost) KB(ctx context.Context) (*kb.Engine, error) { return h.s.knowledge.Get(ctx) }
 func (h recordingHost) KBOff(err error) bool                       { return errors.Is(err, knowledge.ErrKBOff) }

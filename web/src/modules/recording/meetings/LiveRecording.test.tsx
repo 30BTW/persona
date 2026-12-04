@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Recording } from "./recorder";
 
-const state = vi.hoisted(() => ({ on: true, stops: 0, to: [] as string[] }));
+const state = vi.hoisted(() => ({ on: true, stops: 0, keeps: 0, to: [] as string[] }));
 vi.mock("../../../core/module-host", async (orig) => ({
   ...(await orig<typeof import("../../../core/module-host")>()),
   moduleOn: () => state.on,
@@ -18,7 +18,7 @@ vi.mock("../../../lib/router", async (orig) => ({
   navigate: (to: string) => void state.to.push(to),
   useRoute: () => ({ name: "session" }),
 }));
-vi.mock("./recorder", () => ({ finishKeptMeetings: async () => {}, pauseRecording: () => {}, stopRecording: async () => void state.stops++ }));
+vi.mock("./recorder", () => ({ finishKeptMeetings: async () => {}, pauseRecording: () => {}, stopRecording: async () => void state.stops++, keepRecording: () => void state.keeps++ }));
 const rec: Recording = {
   phase: "recording", id: "rec-1", title: "Design review", source: "mic", shared: false, screen: false, startedAt: 0, seconds: 754,
   lines: [], interim: null, link: "live", problem: null, error: null, bookmarks: [],
@@ -36,6 +36,8 @@ beforeEach(() => {
   root = createRoot(host);
   state.on = true;
   state.stops = 0;
+  state.keeps = 0;
+  rec.reminder = null;
   state.to = [];
 });
 
@@ -63,6 +65,19 @@ describe("the live panel", () => {
     await draw("sidebar");
     act(() => (host.querySelector('[data-testid="meeting-live-end"]') as HTMLElement).click());
     expect(state.to).toEqual([]);
+    expect(state.stops).toBe(0);
+    await act(async () => (document.querySelector('[data-testid="meeting-live-end-confirm"]') as HTMLElement).click());
+    expect(state.stops).toBe(1);
+  });
+
+  it("shows the hub's reminder with End (asked first) and Keep Recording (#22603)", async () => {
+    rec.reminder = { reason: "quiet", minutes: 20 };
+    await draw("sidebar");
+    const prompt = host.querySelector('[data-testid="meeting-reminder"]');
+    expect(prompt?.textContent).toContain("20");
+    act(() => (host.querySelector('[data-testid="meeting-reminder-keep"]') as HTMLElement).click());
+    expect(state.keeps).toBe(1);
+    act(() => (host.querySelector('[data-testid="meeting-reminder-end"]') as HTMLElement).click());
     expect(state.stops).toBe(0);
     await act(async () => (document.querySelector('[data-testid="meeting-live-end-confirm"]') as HTMLElement).click());
     expect(state.stops).toBe(1);

@@ -216,9 +216,15 @@ type Settings struct {
 	MeetingAttendanceDefault *string `json:"meeting_attendance_default,omitempty"`
 	// Meeting transcription stays on the device until the user chooses the hub. A nil glossary is empty;
 	// a nil or empty extension reference selects the built-in transcription contribution.
-	MeetingTranscriptionDefault   *string   `json:"meeting_transcription_default,omitempty"`
-	MeetingGlossary               *[]string `json:"meeting_glossary,omitempty"`
-	MeetingTranscriptionExtension *string   `json:"meeting_transcription_extension,omitempty"`
+	MeetingTranscriptionDefault *string   `json:"meeting_transcription_default,omitempty"`
+	MeetingGlossary             *[]string `json:"meeting_glossary,omitempty"`
+	// The reminders while a meeting records (#22603, meeting_guard_settings.go): after MeetingQuietMinutes with no speech
+	// (nil: 20, 0: never), at MeetingLimitMinutes of recording (nil: 180, 0: never); MeetingQuietAutoEnd ends a quiet
+	// meeting whose reminder nobody answered (nil: off, the owner's default).
+	MeetingQuietMinutes           *int    `json:"meeting_quiet_minutes,omitempty"`
+	MeetingLimitMinutes           *int    `json:"meeting_limit_minutes,omitempty"`
+	MeetingQuietAutoEnd           *bool   `json:"meeting_quiet_auto_end,omitempty"`
+	MeetingTranscriptionExtension *string `json:"meeting_transcription_extension,omitempty"`
 	// MeetingTranscriptionInstall pins MeetingTranscriptionExtension to the installation the owner named
 	// (transcribers.TranscriptionInstall): set with it on every PUT, never by the apps, never shown. Nil for the
 	// built-in contribution (or a choice stored before pins were kept).
@@ -1185,14 +1191,18 @@ type assistantView struct {
 	// MemoryExtensionStandingBytes is in effect: 4096, 8192 or 16384.
 	MemoryExtensionStandingBytes int `json:"memory_extension_standing_bytes"`
 	// MeetingAttendanceDefault is in effect (off until changed).
-	MeetingAttendanceDefault        string   `json:"meeting_attendance_default"`
-	MeetingTranscriptionDefault     string   `json:"meeting_transcription_default"`
-	MeetingGlossary                 []string `json:"meeting_glossary"`
-	MeetingTranscriptionExtension   string   `json:"meeting_transcription_extension"`
-	MeetingTranscriptionReady       bool     `json:"meeting_transcription_ready"`
-	DictationTranscriptionMode      string   `json:"dictation_transcription_mode"`
-	DictationTranscriptionExtension string   `json:"dictation_transcription_extension"`
-	DictationTranscriptionReady     bool     `json:"dictation_transcription_ready"`
+	MeetingAttendanceDefault      string   `json:"meeting_attendance_default"`
+	MeetingTranscriptionDefault   string   `json:"meeting_transcription_default"`
+	MeetingGlossary               []string `json:"meeting_glossary"`
+	MeetingTranscriptionExtension string   `json:"meeting_transcription_extension"`
+	MeetingTranscriptionReady     bool     `json:"meeting_transcription_ready"`
+	// The meeting reminders in effect (#22603): minutes (0: never) and the auto-end.
+	MeetingQuietMinutes             int    `json:"meeting_quiet_minutes"`
+	MeetingLimitMinutes             int    `json:"meeting_limit_minutes"`
+	MeetingQuietAutoEnd             bool   `json:"meeting_quiet_auto_end"`
+	DictationTranscriptionMode      string `json:"dictation_transcription_mode"`
+	DictationTranscriptionExtension string `json:"dictation_transcription_extension"`
+	DictationTranscriptionReady     bool   `json:"dictation_transcription_ready"`
 	// IdleCloseHours is in effect (0: off).
 	IdleCloseHours int `json:"idle_close_hours"`
 	// ArchiveClosedDays is in effect (0: off).
@@ -1287,6 +1297,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		Dashboards:                  v.Dashboards != nil && *v.Dashboards,
 		MeetingTranscriptionDefault: meetingTranscriptionDefaultOf(v), MeetingGlossary: meetingGlossaryOf(v),
 		MeetingTranscriptionExtension: meetingTranscriptionExtensionOf(v), MeetingTranscriptionReady: s.transcriptionReadyCached(),
+		MeetingQuietMinutes: meetingQuietMinutesOf(v), MeetingLimitMinutes: meetingLimitMinutesOf(v), MeetingQuietAutoEnd: meetingQuietAutoEndOf(v),
 		DictationTranscriptionMode: dictationModeOf(v), DictationTranscriptionExtension: dictationExtensionOf(v), DictationTranscriptionReady: dictationReady,
 		TaskWorkspacePreference:      s.taskWorkspacePreference(ctx),
 		ReadonlyMode:                 readonlyModeOf(v),
