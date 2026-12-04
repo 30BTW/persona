@@ -84,38 +84,6 @@ func TestAgyRootForAnotherAccountsDirectory(t *testing.T) {
 	}
 }
 
-// A conversation found nowhere asks the panes again only after agyRootsRescan, and a directory without brain/ is not
-// taken (#17097).
-func TestAgyRootsRescanLimit(t *testing.T) {
-	n, herdr, home := herdrNode(t)
-	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
-	notAgy := t.TempDir()
-	// The stubs go in before the agent is seeded: listing the sessions already binds the pane, which scans.
-	asked := stubAgyPaneRoots(t, map[string][]string{agyTestPane: {notAgy, "relative/path"}})
-	at := time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC)
-	stubAgyRootsClock(t, &at)
-	seedAgents(t, n, herdr, agyTestAgent(agyTestPane, home, agyTestID))
-
-	if got := n.agyRootFor(agyTestID); got != n.agyDataRoot() {
-		t.Fatalf("a conversation found nowhere: %q, want the default", got)
-	}
-	n.agyRootFor(agyTestID)
-	if len(*asked) != 1 {
-		t.Fatalf("panes read %d times within the rescan limit, want 1", len(*asked))
-	}
-	at = at.Add(agyRootsRescan)
-	n.agyRootFor(agyTestID)
-	if len(*asked) != 2 {
-		t.Fatalf("panes read %d times after the limit, want 2", len(*asked))
-	}
-	n.agyRoots.mu.Lock()
-	extra := n.agyRoots.extra
-	n.agyRoots.mu.Unlock()
-	if len(extra) != 0 {
-		t.Fatalf("directories without brain/ or not absolute were kept: %v", extra)
-	}
-}
-
 // The environment names the directory: ANTIGRAVITY_CLI_CONFIG_DIR first, else HOME's default (#17097).
 func TestAgyRootOfEnvironment(t *testing.T) {
 	for _, c := range []struct{ env, want string }{

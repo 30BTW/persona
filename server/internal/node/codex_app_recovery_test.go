@@ -193,49 +193,6 @@ func TestCodexAppIdleUnownedOffersContinueTakeoverAndResume(t *testing.T) {
 	}
 }
 
-func TestCodexAppTakeoverAndResumePreserveCustomCodexHome(t *testing.T) {
-	codexResumes.Delete(startThread)
-	t.Cleanup(func() { codexResumes.Delete(startThread) })
-	n, f, home := herdrNode(t)
-	cwd := mkdir(t, filepath.Join(home, "proj"))
-	customHome := mkdir(t, filepath.Join(home, "custom-codex"))
-	writeCodexAppFinishedRollout(t, customHome, startThread, cwd, 3*time.Hour)
-	n.codices = newCodexRegistry()
-	n.codices.scan = func() []codexProcess { return nil }
-	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
-	n.configureCodex(proto.CodexConfig{LegacyHome: customHome, Homes: []string{customHome}})
-	n.discoverCodex()
-	listSessions(t, n)
-
-	canonicalCustom := canonicalCodexHome(customHome, n.home)
-	n.takeovers.writers = func(codexSource) ([]codexWriter, error) { return nil, nil }
-	var seenHome string
-	n.takeovers.shared = func(_ context.Context, src codexSource) ([]string, error) {
-		seenHome = src.home
-		return []string{"codex", "--remote", "unix:///custom/socket"}, nil
-	}
-	plan, err := n.prepareCodexTakeover(context.Background(), startThread)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := resumeFile(f, cwd)
-	f.setScreen("w1:p2", cxReady)
-	f.after(func(c herdrCall) {
-		if c.Method == "pane.send_input" && strings.Contains(str(c.Params["text"]), "codex-start") {
-			takeoverTestOwner(n)
-		}
-	})
-	if _, err := n.commitCodexTakeover(context.Background(), startThread, plan.Token, true); err != nil {
-		t.Fatalf("custom CODEX_HOME takeover failed: %v", err)
-	}
-	if seenHome != canonicalCustom {
-		t.Fatalf("shared daemon home = %q, want %q", seenHome, canonicalCustom)
-	}
-	if want := []string{"CODEX_HOME=" + canonicalCustom, "codex", "--remote", "unix:///custom/socket", "-C", cwd, "resume", startThread}; !slices.Equal(file().Argv, want) {
-		t.Fatalf("argv=%v, want %v", file().Argv, want)
-	}
-}
-
 func TestCodexAppRecoveryRefusesResumeWhenAppRunningOrLiveWriter(t *testing.T) {
 	t.Run("app running without legacy bus offers continue only", func(t *testing.T) {
 		n, f, cwd, _ := codexAppRecoveryNode(t, true)

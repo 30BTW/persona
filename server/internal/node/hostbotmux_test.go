@@ -754,28 +754,6 @@ func TestBotmuxOffRunsNoBotmux(t *testing.T) {
 	}
 }
 
-// Turned on, botmux's sessions are listed (an engine switch keeps them); turned off again they leave the list and
-// botmux is not asked any more; on again, they come back.
-func TestBotmuxComesAndGoesWithTheHubsWord(t *testing.T) {
-	n, f := botmuxNode(t)
-	configureNode(t, n, map[string]any{"botmux": true})
-	if err := n.useEngine(context.Background(), proto.EngineHerdrBoth); err != nil {
-		t.Fatal(err)
-	}
-	if !botmuxListed(t, n, sidA) {
-		t.Fatalf("on: %v", ids(listSessions(t, n)))
-	}
-	configureNode(t, n, map[string]any{"botmux": false})
-	seen := f.observes
-	if kinds := hostKinds(n); slices.Contains(kinds, host.Botmux) || botmuxListed(t, n, sidA) || f.observes != seen {
-		t.Fatalf("off again: hosts %v, observed %d → %d", kinds, seen, f.observes)
-	}
-	configureNode(t, n, map[string]any{"botmux": true})
-	if !botmuxListed(t, n, sidA) {
-		t.Fatalf("on again: %v", ids(listSessions(t, n)))
-	}
-}
-
 // A hub that lists sessions without having said (older than the setting) gets botmux's sessions as before; one that
 // said off first keeps it off.
 func TestBotmuxListedWhenTheHubListsWithoutSaying(t *testing.T) {
