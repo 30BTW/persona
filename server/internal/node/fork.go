@@ -413,6 +413,8 @@ func forkTitle(title, first string) string {
 // end of the turn the line with uuid is in: the line before the next prompt the user typed. An empty uuid copies every
 // line. A title adds a custom-title line, the name /rename would give it. whole: the copy ran to the end of src (the
 // turn may still be going on). Lines are copied as they are, only the id swapped, so nothing else in them changes.
+// Input queued after the turn's last reply that nothing answered (a /rename's reminder…) is the next interaction's,
+// not the branch's: the copy ends before it (queuedAfterReply).
 func copyTranscriptUntil(src, dst, oldID, newID, uuid, title string, snapshot os.FileInfo, settledOnly bool) (whole bool, err error) {
 	in, err := os.Open(src)
 	if err != nil {
@@ -446,6 +448,8 @@ func copyTranscriptUntil(src, dst, oldID, newID, uuid, title string, snapshot os
 	found := uuid == ""
 	var offset, settled, targetEnd int64
 	var hasPrompt bool
+	// queued: where meta input written after the turn's last reply starts, -1 while there is none (#23005)
+	queued, replied := int64(-1), false
 	oldKey := regexp.MustCompile(`("sessionId"[ \t]*:[ \t]*)"` + regexp.QuoteMeta(oldID) + `"`)
 	newKey := []byte(`${1}"` + newID + `"`)
 	whole = true
@@ -476,11 +480,13 @@ func copyTranscriptUntil(src, dst, oldID, newID, uuid, title string, snapshot os
 			}
 			hasPrompt = true
 		}
+		before := offset
 		n, err := w.Write(oldKey.ReplaceAll(line, newKey))
 		if err != nil {
 			return false, err
 		}
 		offset += int64(n)
+		queued, replied = queuedAfterReply(e, before, queued, replied)
 		if match {
 			targetEnd = offset
 		}
@@ -494,20 +500,26 @@ func copyTranscriptUntil(src, dst, oldID, newID, uuid, title string, snapshot os
 	if offset == 0 {
 		return false, errors.New("the conversation is empty")
 	}
+	cut := offset
 	if settledOnly && whole && settled < offset {
 		if settled == 0 || targetEnd > settled {
 			return false, refusal("fork_turn_running", i18n.Err("claude-takeover.fork_turn_running").Error(), nil)
 		}
+		cut, whole = settled, false
+	}
+	if queued > 0 && queued >= targetEnd && queued < cut {
+		cut = queued
+	}
+	if cut < offset {
 		if err := w.Flush(); err != nil {
 			return false, err
 		}
-		if err := out.Truncate(settled); err != nil {
+		if err := out.Truncate(cut); err != nil {
 			return false, err
 		}
-		if _, err := out.Seek(settled, io.SeekStart); err != nil {
+		if _, err := out.Seek(cut, io.SeekStart); err != nil {
 			return false, err
 		}
-		whole = false
 	}
 	if title != "" {
 		b, _ := json.Marshal(map[string]string{"type": "custom-title", "customTitle": title, "sessionId": newID})
@@ -523,6 +535,31 @@ func copyTranscriptUntil(src, dst, oldID, newID, uuid, title string, snapshot os
 	}
 	ok = true
 	return whole, nil
+}
+
+// queuedAfterReply follows the copy line by line (e, written at offset at): queued is where meta input that came after
+// the last reply starts (-1: none), replied whether a reply is the last thing said. A conversation copied up to such
+// input ends on a user line, and Claude Code, resuming it, writes a reply of its own ("No response requested.",
+// model <synthetic>) in the branch before anything the user sends there (#23005). That input (the reminder a /rename
+// queued during the turn leaves, and the bookkeeping chained after it) was queued for the next interaction, which
+// the branch does not have. Meta input before the reply is the prompt's context and stays; so does anything after a
+// prompt or a tool's result, which a reply would answer.
+func queuedAfterReply(e map[string]json.RawMessage, at, queued int64, replied bool) (int64, bool) {
+	if string(e["isSidechain"]) == "true" {
+		return queued, replied
+	}
+	switch string(e["type"]) {
+	case `"assistant"`:
+		return -1, true
+	case `"user"`:
+		if string(e["isMeta"]) != "true" {
+			return -1, false
+		}
+		if replied && queued < 0 {
+			return at, true
+		}
+	}
+	return queued, replied
 }
 
 func claudeForkTurnClosed(e map[string]json.RawMessage) bool {

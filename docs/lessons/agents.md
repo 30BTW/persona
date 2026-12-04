@@ -2403,3 +2403,8 @@ Mac). When such a start fails, return a coded refusal with the reason: an uncode
   later message depends on goes into `sessionState` and the hub's `node_sessions` (a new key in `PutNodeSession`'s
   JSON and in `nodeModel`), and is cleared where the node sees the session run (`recordRunning`), not only on the
   path that usually starts it.
+- Claude Code writes "No response requested." (model `<synthetic>`, zero usage) itself when a conversation it resumes
+  ends on a user line, a meta one included: a branch copied up to a reminder queued during the turn showed it before
+  the user's first message (#23005). End such a copy on the reply. Don't hide the line in the transcript reader: the
+  same placeholder text is a signal for a supervised turn that ended with only a placeholder (#18675) and for a
+  channel asking again.
