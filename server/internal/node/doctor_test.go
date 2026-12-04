@@ -351,6 +351,9 @@ func TestSplitBinaryDoctorResolvesPersonaNode(t *testing.T) {
 
 	// Serve node.sock as persona-node (with bin reported in ping).
 	sock := nodeclient.SocketPath()
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)

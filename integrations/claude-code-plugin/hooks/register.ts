@@ -33,7 +33,7 @@ import {
   readPermissionAnswer,
   readPoll,
   recordPreTool,
-  socketPath,
+  socketPaths,
   takePreTool,
   toolCallKey,
   verdict,
@@ -534,8 +534,9 @@ async function run(
   updatePermissionAuth: (sock: string, session: string, answer: PollAnswer, now: number | undefined) => void,
 ): Promise<void> {
   const home = homeDir(await $.env.get('USERPROFILE'), await $.env.get('HOME'))
-  const sock = socketPath(home, await $.env.get('PERSONA_HOME'))
-  if (sock === undefined) return
+  const socks = socketPaths(home, await $.env.get('PERSONA_HOME'))
+  const primarySock = socks[0]
+  if (primarySock === undefined) return
   const pluginVersion = await manifestVersion($)
   const engineVersion = await $.session
     .version()
@@ -554,20 +555,26 @@ async function run(
       reset = at > 0 ? { at_ms: at, reset: true } : undefined
     }
     const revision = wakeRevision
-    let answer: PollAnswer
-    try {
-      const res = await $.http.fetch(`${BASE}/poll`, post(sock, {
-        session_id: session,
-        plugin_version: pluginVersion,
-        engine_version: engineVersion,
-        capabilities: CAPABILITIES,
-        observed_effort: observedEffort(session) ?? reset,
-        ...(classicPassedOver() ? { classic_passed_over: true } : {}),
-        wait_ms: waitMs,
-      }))
-      answer = readPoll(res.status, res.text)
-    } catch {
-      answer = { kind: 'unavailable' }
+    const payload = {
+      session_id: session,
+      plugin_version: pluginVersion,
+      engine_version: engineVersion,
+      capabilities: CAPABILITIES,
+      observed_effort: observedEffort(session) ?? reset,
+      ...(classicPassedOver() ? { classic_passed_over: true } : {}),
+      wait_ms: waitMs,
+    }
+    let sock = primarySock
+    let answer: PollAnswer = { kind: 'unavailable' }
+    for (const candidate of socks) {
+      sock = candidate
+      try {
+        const res = await $.http.fetch(`${BASE}/poll`, post(candidate, payload))
+        answer = readPoll(res.status, res.text)
+        break
+      } catch {
+        answer = { kind: 'unavailable' }
+      }
     }
     const receivedAt = await $.clock.now().catch(() => undefined)
     if (!current()) return
@@ -631,19 +638,20 @@ async function notifyPermissionDone($: Engine, sock: string, body: Record<string
 }
 
 async function reportCompaction($: Engine, phase: 'start' | 'end', trigger: CompactionTrigger): Promise<void> {
-  const sock = socketPath(
+  const socks = socketPaths(
     homeDir(await $.env.get('USERPROFILE'), await $.env.get('HOME')),
     await $.env.get('PERSONA_HOME'),
   )
   const session = await $.session.id().catch(() => '')
-  if (sock === undefined || session === '') return
-  try {
-    await $.http.fetch(
-      `${BASE}/compact`,
-      post(sock, buildCompactionPayload(session, phase, trigger), COMPACTION_REPORT_TIMEOUT_MS),
-    )
-  } catch {
-    // The compaction itself neither waits for this report nor fails with it.
+  if (socks.length === 0 || session === '') return
+  const payload = buildCompactionPayload(session, phase, trigger)
+  for (const sock of socks) {
+    try {
+      await $.http.fetch(`${BASE}/compact`, post(sock, payload, COMPACTION_REPORT_TIMEOUT_MS))
+      return
+    } catch {
+      // Try the next candidate (Windows legacy fallback) or ignore: compaction never waits for this report.
+    }
   }
 }
 

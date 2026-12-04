@@ -236,7 +236,7 @@ func ReportHook(ctx context.Context, input json.RawMessage, pane string) {
 	if pane == "" {
 		return
 	}
-	if _, err := os.Stat(SocketPath()); err != nil {
+	if !hasNodeSocket() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
@@ -271,7 +271,7 @@ func isDisplay(input json.RawMessage) bool {
 // the hook prints would replace the lines on the terminal. No node, or one that does not answer in displayWait: the
 // lines are not streamed, nothing else changes.
 func Display(ctx context.Context, input json.RawMessage) {
-	if _, err := os.Stat(SocketPath()); err != nil {
+	if !hasNodeSocket() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, displayWait)

@@ -107,7 +107,7 @@ func RunAgyHook(ctx context.Context, args []string, stdin io.Reader, stdout io.W
 	if pane == "" {
 		return
 	}
-	if _, err := os.Stat(SocketPath()); err != nil {
+	if !hasNodeSocket() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, agyHookWait)

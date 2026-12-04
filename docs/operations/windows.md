@@ -150,6 +150,33 @@ The hub updates a Windows node the way it updates any other ([node-update.md](no
 
 The first update needs a supervisor that passes `--supervised`: install once with a persona-link and personad from this change on. The hub sends the `personad-windows-<arch>.exe` it finds among its node builds (`~/.persona/bin/nodes`, "Node packages" in [node-update.md](node-update.md)), or the same program's `.exe.gz` from the immutable versioned release manifest. A Windows node's downloaded filename keeps `.exe`, including in the manager's cache.
 
+### Hot handover and safe supervisor replacement
+
+Windows nodes use the same `persona.handover/v2` state machine (`server/internal/sessionhost/handover`) as Unix nodes, with a Spawn adapter in place of `syscall.Exec`:
+
+- **Job Object breakaway prerequisite**: session hosts start with `CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NO_WINDOW` (`server/internal/osproc/runner_windows.go`) and fail closed when the enclosing Job Object lacks `JOB_OBJECT_LIMIT_BREAKAWAY_OK` (`osproc.CheckRunnerBreakaway`, `osproc.StartRunnerCommand`). The scheduled-task supervisor (`server/cmd/persona-link/supervise_windows.go`) sets and verifies `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK` (`0x2800`), so normal children still exit with the supervisor while detached session hosts survive node updates and supervisor restarts.
+- **Exit code 75 Spawn handover**: before exiting on Windows (`server/internal/nodeupdate/os_windows.go`, `server/internal/nodecmd/handover_spawn.go`, `server/internal/nodecmd/handover_windows.go`), the outgoing node checks Job breakaway capability, writes the `node-restarting` marker, records its active runtime named pipe under `run/handover/runtime-pipe.json`, cleanly closes its runtime pipe listener and attach transport/lock (which `os.Exit` skips in `defer`), sweeps stale AF_UNIX socket files, and exits with `nodeproto.RestartExitCode` (`75`). The supervisor restarts the replacement process immediately (typically 1–4 s, inside the 15 s MCP retry window) instead of waiting the 10 s non-75 delay. On startup, the replacement validates the pending generation in `run/handover`, reclaims the runtime pipe, rebuilds `node.sock`, and resumes or rolls back via exit `75` so the restored binary can take sessions back from the same snapshot.
+- **Safe `persona-link-service.exe` replacement and rollback**: older Windows installs whose `persona-link-service.exe` predates `JOB_OBJECT_LIMIT_BREAKAWAY_OK` (`LimitFlags=0x2000`) must upgrade the supervisor before enabling Windows hot handover. Use `scripts/operations/windows_link_service_upgrade.py`:
+
+  ```powershell
+  # 1. Rehearse backup, health check, breakaway check, reconnect check, and rollback in an isolated temp folder
+  python scripts/operations/windows_link_service_upgrade.py --drill --work-dir D:\temp\persona-drill
+
+  # 2. Validate candidate PE architecture and subsystem without stopping the live service
+  python scripts/operations/windows_link_service_upgrade.py --dry-run `
+    --target "$env:USERPROFILE\.persona\bin\persona-link-service.exe" `
+    --candidate D:\staging\persona-link.exe --convert-gui `
+    --backup-dir D:\backups\persona-link
+
+  # 3. Execute guarded live replacement (backs up first, verifies health + reconnect, rolls back automatically on failure)
+  python scripts/operations/windows_link_service_upgrade.py --confirm-live `
+    --target "$env:USERPROFILE\.persona\bin\persona-link-service.exe" `
+    --candidate D:\staging\persona-link.exe --convert-gui `
+    --backup-dir D:\backups\persona-link
+  ```
+
+  The script enforces four operational safety invariants in code: it backs up and SHA-256-verifies the existing `persona-link-service.exe` before stopping the scheduled task; it automatically restores the verified backup and confirms old-service recovery and node reconnection if startup, Job breakaway verification, or reconnection fails (manual rollback is also available via `--rollback --journal <path>`); it keeps backups and staging off `C:\` by default (refusing large writes to `C:\`); and it blocks any reboot (`shutdown`, `Restart-Computer`), WSL shutdown/termination (`wsl --shutdown`, `wsl -t`), or credential file read.
+
 ## Tray
 
 The tray icon is the Windows counterpart of the Mac menu bar App ([link.md](link.md), "Tray and menu bar App"): it shows the link's state and does what the App's menu does, item for item.
@@ -247,19 +274,24 @@ herdr has a native Windows build since 0.9.5 (ConPTY panes, [official notes](htt
   `claude` manually once on that computer to finish onboarding, or set `"hasCompletedOnboarding": true` in `%USERPROFILE%\.claude.json`.
 ## Local sockets
 
-The node's `node.sock`, `runtime.sock` and `node-attach.sock` are still AF_UNIX socket files on Windows (available since Windows 10 1803), under `%USERPROFILE%\.persona\`.
-They weren't switched to named pipes: Go's `net` supports them directly, so the hooks, persona-link and `--stdio` forwarding code didn't change a line. Listening, connecting, half-close (`CloseWrite`) and replacing a leftover socket file were verified on a real Windows 11 machine.
-Limits: the path can't exceed 108 bytes (a very deep `%USERPROFILE%` gives `bind: invalid argument`); permission bits like `0600` mean nothing on Windows, so it relies on the user directory's own ACL.
+The node's `runtime.sock` and `node-attach.sock` live under `%USERPROFILE%\.persona\`, and on Windows `node.sock` lives inside the DACL-isolated subdirectory `%USERPROFILE%\.persona\run\sock\node.sock` (`server/internal/nodeclient/socket_windows.go`, `server/internal/node/socket_windows.go`).
+All three remain AF_UNIX socket files (available since Windows 10 1803): Go's `net` supports them directly, and listening, connecting, half-close (`CloseWrite`), and replacing leftover socket files work natively.
+Because Windows ignores POSIX mode bits such as `0600` and top-level user directories can carry inherited group ACEs (such as sandbox user groups), the node creates `%USERPROFILE%\.persona\run\sock` and `%USERPROFILE%\.persona\run\handover` before calling `bind()` and locks each directory to a protected DACL granting full inheritable access exclusively to the current user and `NT AUTHORITY\SYSTEM` (`D:P(A;OICI;FA;;;<user>)(A;OICI;FA;;;SY)`). Every socket file bound inside `run\sock` inherits only those two ACEs with no bind-to-DACL race window, and both `Node.listenOnce` (`server/internal/node/hooks.go`) and standby (`server/internal/node/spool_standby.go`) fail closed if any other SID is present.
+`launch.key` and `node-restarting` remain directly under `%USERPROFILE%\.persona\`, and `nodeclient.Dial` falls back to `%USERPROFILE%\.persona\node.sock` during N/N-1 rolling upgrades if the isolated socket is not yet listening.
+Limits: the socket path still cannot exceed 108 bytes (a very deep `%USERPROFILE%` gives `bind: invalid argument`).
 
 **Runtimes on Node.js use a named pipe.** Node.js on Windows treats every `net.connect` path as a named pipe and cannot
 reach an AF_UNIX socket (`connect EACCES`), so the built-in Antigravity, opencode and Paseo companions never connected to
 `runtime.sock`: agy stayed the plain CLI launcher, which can start Agents but not the main chat. The node therefore also
 listens on `\\.\pipe\persona-runtime-<random>` and passes that path to the companions it starts (`--socket` and
-`PERSONA_RUNTIME_SOCKET`; `server/internal/node/runtimepipe_windows.go`). The name is new on every start and handed only
-to processes the node starts, after the node owns the pipe, so nobody can create it first. Its DACL allows only the
-node's account, remote clients are refused, and its handles are not inheritable. As on the socket, the node does not know
-the connecting process. If the pipe cannot be created, the node logs `runtime pipe:` and passes `runtime.sock` as before.
-A runtime started by hand on Windows still defaults to `runtime.sock` and cannot connect.
+`PERSONA_RUNTIME_SOCKET`; `server/internal/node/runtimepipe_windows.go`). The name is random on every fresh start and handed only
+to processes the node starts, after the node owns the pipe, so nobody can create it first. Across a Windows Spawn handover, the
+outgoing node saves its active pipe name inside the protected `run\handover` directory and waits for its pipe listener to close
+before exiting with code `75`; the replacement node reclaims that exact pipe exclusively (`FILE_FLAG_FIRST_PIPE_INSTANCE`, retrying
+briefly while the old kernel handle releases) so surviving companion processes reconnect without interruption, falling back to a fresh
+random pipe name if reclaim fails. Its DACL allows only the node's account, remote clients are refused, and its handles are not
+inheritable. As on the socket, the node does not know the connecting process. If the pipe cannot be created, the node logs
+`runtime pipe:` and passes `runtime.sock` as before. A runtime started by hand on Windows still defaults to `runtime.sock` and cannot connect.
 
 ## Orca
 

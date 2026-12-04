@@ -70,13 +70,13 @@ export function isEffortChoice(effort: unknown): effort is EffortChoice {
   return typeof effort === 'string' && EFFORTS.has(effort)
 }
 
-/**
- * The node's socket, as the node resolves it: `$PERSONA_HOME/node.sock` when that is set (`~`, `~/…` and a relative
- * path are taken from the home directory), else `<home>/.persona/node.sock`. `undefined` without a home directory.
- */
-export function socketPath(home: string | undefined, personaHome: string | undefined): string | undefined {
+function resolvePersonaRoot(
+  home: string | undefined,
+  personaHome: string | undefined,
+): { root: string; sep: string; isWindows: boolean } | undefined {
   if (!home) return undefined
-  const sep = /^[A-Za-z]:[\\/]/.test(home) || home.includes('\\') ? '\\' : '/'
+  const isWindows = /^[A-Za-z]:[\\/]/.test(home) || home.includes('\\')
+  const sep = isWindows ? '\\' : '/'
   const join = (a: string, b: string) => (a.endsWith('/') || a.endsWith('\\') ? a + b : a + sep + b)
   let root = join(home, '.persona')
   const p = personaHome?.trim()
@@ -86,7 +86,49 @@ export function socketPath(home: string | undefined, personaHome: string | undef
     else if (p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\')) root = p
     else root = join(home, p)
   }
-  return join(root, 'node.sock')
+  return { root, sep, isWindows }
+}
+
+function joinPath(base: string, sep: string, ...parts: string[]): string {
+  let out = base
+  for (const part of parts) {
+    out = out.endsWith('/') || out.endsWith('\\') ? out + part : out + sep + part
+  }
+  return out
+}
+
+/**
+ * The node's socket, as the node resolves it:
+ * - On Unix: `$PERSONA_HOME/node.sock` when set (`~`, `~/…` and relative paths are taken from home),
+ *   else `<home>/.persona/node.sock`.
+ * - On Windows: `<root>\run\sock\node.sock` inside the DACL-isolated socket subdirectory.
+ * `undefined` without a home directory.
+ */
+export function socketPath(home: string | undefined, personaHome: string | undefined): string | undefined {
+  const resolved = resolvePersonaRoot(home, personaHome)
+  if (!resolved) return undefined
+  if (resolved.isWindows) {
+    return joinPath(resolved.root, resolved.sep, 'run', 'sock', 'node.sock')
+  }
+  return joinPath(resolved.root, resolved.sep, 'node.sock')
+}
+
+/**
+ * Legacy pre-isolation Windows socket path (`<root>\node.sock`) for rolling-upgrade compatibility;
+ * `undefined` on Unix or without a home directory.
+ */
+export function legacySocketPath(home: string | undefined, personaHome: string | undefined): string | undefined {
+  const resolved = resolvePersonaRoot(home, personaHome)
+  if (!resolved || !resolved.isWindows) return undefined
+  return joinPath(resolved.root, resolved.sep, 'node.sock')
+}
+
+/** Ordered candidate socket paths to probe: primary isolated socket first, then Windows legacy fallback. */
+export function socketPaths(home: string | undefined, personaHome: string | undefined): string[] {
+  const primary = socketPath(home, personaHome)
+  if (!primary) return []
+  const legacy = legacySocketPath(home, personaHome)
+  return legacy && legacy !== primary ? [primary, legacy] : [primary]
 }
 
 /** The home directory: `USERPROFILE` on Windows (what the node's Go reads there), else `HOME`. */

@@ -44,7 +44,7 @@ Try it in one session without installing anything: `claude --plugin-dir integrat
 
 The plugin talks HTTP/1.1 to the node's own socket, the one hooks and `personad ask` use: `$PERSONA_HOME/node.sock`
 when `PERSONA_HOME` is set (resolved as the node resolves it), else `~/.persona/node.sock`
-(`%USERPROFILE%\.persona\node.sock` on Windows). The node tells HTTP from its JSON-line requests by the first line.
+(`%USERPROFILE%\.persona\run\sock\node.sock` on Windows, inside the DACL-isolated socket directory, falling back to `%USERPROFILE%\.persona\node.sock` during N/N-1 rolling upgrades). The node tells HTTP from its JSON-line requests by the first line.
 Every request carries the session id from `$.session.id()`. The node answers only the claude process that has that
 session open: it asks the system for the process id at the socket's other end (`SO_PEERCRED`, `LOCAL_PEERPID`,
 `SIO_AF_UNIX_GETPEERPID`) and looks it up in Claude Code's `sessions/<pid>.json`. Any other process, or a request for

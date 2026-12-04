@@ -566,7 +566,7 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 		}
 	}
 	var argv, env []string
-	nodeDir := filepath.Dir(nodeclient.SocketPath())
+	nodeDir := nodeclient.DataDir()
 	if agent == "claude" {
 		if len(resp.Clear) == 0 {
 			resp.Clear = legacyEnvClear
@@ -682,7 +682,7 @@ func LaunchWithSecrets(ctx context.Context, ticket string, shell bool, argv []st
 		return errors.New("personad launch " + argv[0] + ": " + err.Error())
 	}
 	env := append(withoutEnv(os.Environ(), envNames(secrets)), secrets...)
-	env = withOpGuardEnv(env, filepath.Dir(nodeclient.SocketPath()))
+	env = withOpGuardEnv(env, nodeclient.DataDir())
 	return osproc.Exec(exe, argv, env)
 }
 

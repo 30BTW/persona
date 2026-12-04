@@ -146,6 +146,11 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 	stop := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	home, _ := os.UserHomeDir()
+	dataDir := identity.DataDir(home)
+	if err := prepareResidentSocketDirs(dataDir); err != nil {
+		return err
+	}
 	if node.SocketHandoverSupported {
 		node.RetainSockets() // node.sock and runtime.sock stay listening between owners and through an exec (sockkeep.go)
 	}
@@ -184,8 +189,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 			return err
 		}
 		if files == nil {
-			markRestart(log.Default())
-			return nodeupdate.Restart(updater.Executable())
+			return spawnResidentReplacement(updater.Executable(), dataDir, transport, nil, log.Default())
 		}
 		defer files.Close()
 		return files.Exec(updater.Executable(), os.Args, os.Environ())
@@ -196,6 +200,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 	// over (with PERSONA_NODE_RUNNER_HOST=1), and whatever else a crashed, killed or rolled-back node left is reclaimed,
 	// or it would hold its conversation (node/runner_handover.go AdoptOrReclaimRunners).
 	node.AdoptOrReclaimRunners(ctx, b.Version, logger.Printf)
+	handoverPipe := adoptWindowsHandoverStartup(dataDir, logger)
 	node.StartClaudePlugin(ctx, logger) // keeps the Persona plugin for Claude Code installed (node/claudeplugin.go)
 	tctx, tstop := context.WithCancel(context.Background())
 	defer tstop()
@@ -250,6 +255,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 		}
 	}()
 	runtimeHost := node.NewRuntimeHost(b.Version, "")
+	configureResidentRuntimeHost(runtimeHost, handoverPipe)
 	runtimeHost.EnableAutoCompanions()
 	err = node.AttachWithTransport(ctx, func() (*node.Node, error) {
 		n, err := node.New(b.Version)
@@ -283,8 +289,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 		}
 		if ho.files == nil {
 			logger.Printf("restarting on %s", updater.Executable())
-			markRestart(logger)
-			restartErr := nodeupdate.Restart(updater.Executable())
+			restartErr := spawnResidentReplacement(updater.Executable(), dataDir, transport, runtimeHost, logger)
 			if restartErr != nil && ho.updateID != "" {
 				_ = updater.RollbackKeepCurrent(ho.updateID)
 			}

@@ -283,16 +283,23 @@ func (e *env) restartNodeService(file string) error {
 // program when program is ""), and says what answered last; it gives up when ctx ends. The ping changes nothing and
 // does not touch the hub's connection (it is not the attach socket).
 var nodeAnswers = func(ctx context.Context, e *env, program string, wait time.Duration) (bool, string) {
-	sock := filepath.Join(identity.SocketDir(e.home), "node.sock")
+	dir := identity.SocketDir(e.home)
+	socks := []string{filepath.Join(dir, "node.sock")}
+	if e.goos == "windows" {
+		socks = []string{filepath.Join(dir, "run", "sock", "node.sock"), filepath.Join(dir, "node.sock")}
+	}
 	deadline := e.now().Add(wait)
-	last := "no answer on " + sock
+	last := "no answer on " + socks[0]
 	for {
-		if got, err := pingNode(sock); err != nil {
-			last = err.Error()
-		} else {
-			last = "it answers as " + got
-			if got == program || program == "" {
-				return true, last
+		for _, sock := range socks {
+			if got, err := pingNode(sock); err != nil {
+				last = err.Error()
+			} else {
+				last = "it answers as " + got
+				if got == program || program == "" {
+					return true, last
+				}
+				break
 			}
 		}
 		if !e.now().Before(deadline) || ctx.Err() != nil {

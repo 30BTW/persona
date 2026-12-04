@@ -47,7 +47,7 @@ func fakeNodes(t *testing.T, replies ...map[string]any) chan sockRequest {
 	t.Setenv("PERSONA_HOME", "")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
-	_ = os.MkdirAll(filepath.Join(home, ".persona"), 0o700)
+	_ = os.MkdirAll(filepath.Dir(nodeclient.SocketPath()), 0o700)
 	ln, err := net.Listen("unix", nodeclient.SocketPath())
 	if err != nil {
 		t.Fatal(err)
