@@ -155,6 +155,7 @@ func (s *Service) nameAgentNow(ctx context.Context, machine, sid string) (agentN
 	}
 	r.Machine, r.Session = machine, sid
 	r.Title, r.RawTitle = title, current.Title
+	r.ReplacesManualTitle = false
 	// An automatic name from now on, whatever it was. The background's change count is its own: this neither spends
 	// nor resets it. Its failures and their cooldown are over, since the model just named this session.
 	r.Manual, r.Requested = false, true

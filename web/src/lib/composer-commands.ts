@@ -18,12 +18,27 @@ export function openPickerCommand(draftKey: string, text: string, images = 0): b
 /** Rows the "/" palette lists at most (cindy's filterSlashCommands). */
 export const SLASH_LIMIT = 25;
 
-/** Claude Code in a herdr pane: it takes `/model` and `/clear` typed into its terminal (Codex, a compatible CLI, the assistant
- *  and the read-only sources have no such commands here). */
+export const SESSION_CLEAR_FEATURE = "session_clear";
+
+const CLEARABLE_TERMINAL_AGENTS = new Set(["claude", "codex", "agy"]);
+
+/** Claude Code in a herdr pane: it takes `/model` and legacy literal `/clear` typed into its terminal (Codex, a
+ *  compatible CLI, the assistant and the read-only sources have no such commands here). */
 export function paneClaude(s: Session | undefined): boolean {
   if (!s || s.assistant || s.source_kind || !s.pane_id) return false;
   if (s.agent && s.agent !== "claude") return false;
   return sessionCan(s, "send") && sessionCan(s, "terminal");
+}
+
+/** Terminal Agent eligible for the hub's structured `session_clear` endpoint (#22891): an idle Claude Code, Codex, or
+ *  Antigravity Agent in a writable terminal pane (never the assistant, archived, or read-only sources). */
+export function canClearTerminalSession(s: Session | undefined, features?: readonly string[]): boolean {
+  if (!features?.includes(SESSION_CLEAR_FEATURE)) return false;
+  if (!s || s.assistant || s.archived || s.source_kind || s.read_only_reason || !s.pane_id) return false;
+  if (s.agent && !CLEARABLE_TERMINAL_AGENTS.has(s.agent)) return false;
+  if (!sessionCan(s, "send") || !sessionCan(s, "terminal")) return false;
+  const st = activityOf(s);
+  return st !== "working" && st !== "needs_you" && st !== "offline";
 }
 
 /** Claude Code's own commands typed into its terminal (`/context`): not a runtime's session or the assistant, which take
@@ -46,13 +61,19 @@ function takesTypedCommands(s: Session | undefined): boolean {
 
 /** The agent commands the "/" list shows for `s`: /model wherever the model can switch (the same rule as the model pill,
  *  any runtime that says so included), /compact and /context only where something reads them as commands, /permissions
- *  where the permission picker is (lib/permissions-command.ts), /clear for pane Claude while it
- *  neither works nor waits for you, /loop and /workflows (its Background tasks panel, #5421) for Claude Code Agents. The
- *  agent's own slash commands (`agent`) are labelled with its name, the source the palette shows on their row. */
-export function agentCommands<C extends { text: string; agent?: boolean; source?: string }>(all: C[], s: Session | undefined): C[] {
+ *  where the permission picker is (lib/permissions-command.ts), /clear for eligible idle terminal Agents when the hub
+ *  advertises `session_clear` (or legacy pane Claude while idle), /loop and /workflows (its Background tasks panel,
+ *  #5421) for Claude Code Agents. The agent's own slash commands (`agent`) are labelled with its name, the source the
+ *  palette shows on their row. */
+export function agentCommands<C extends { text: string; agent?: boolean; source?: string }>(
+  all: C[],
+  s: Session | undefined,
+  features?: readonly string[],
+): C[] {
   const st = s ? activityOf(s) : "offline";
   const who = s ? sessionAgent(s) : undefined;
   const name = agentName(who?.agent, who?.label);
+  const hasSessionClear = Boolean(features?.includes(SESSION_CLEAR_FEATURE));
   return all
     .filter((c) => {
       const word = c.text.trim();
@@ -60,7 +81,10 @@ export function agentCommands<C extends { text: string; agent?: boolean; source?
       if (word === "/compact") return takesTypedCommands(s);
       if (word === "/context") return claudeTerminal(s);
       if (word === PERMISSIONS_COMMAND) return canPickPermissions(s);
-      if (word === "/clear") return paneClaude(s) && st !== "working" && st !== "needs_you";
+      if (word === "/clear") {
+        if (hasSessionClear) return canClearTerminalSession(s, features);
+        return paneClaude(s) && st !== "working" && st !== "needs_you" && st !== "offline";
+      }
       if (c.text === LOOP_TEXT) return hasLoop(s);
       if (word === WORKFLOWS_COMMAND) return hasLoop(s) && !s?.assistant;
       return true;

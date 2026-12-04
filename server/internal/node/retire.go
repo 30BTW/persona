@@ -623,8 +623,13 @@ func (n *Node) quitAgent(ctx context.Context, id, pane string) (bool, error) {
 }
 
 func (n *Node) quitAgentChecked(ctx context.Context, id, pane string, before func() error) (bool, error) {
+	return n.quitAgentRounds(ctx, id, pane, nil, before)
+}
+
+// quitAgentRounds uses a fresh snapshot of only the named host when one is supplied.
+func (n *Node) quitAgentRounds(ctx context.Context, id, pane string, only host.Host, before func() error) (bool, error) {
 	for range stopRounds {
-		stopped, err := n.quitAgentRound(ctx, id, pane, nil, false, before)
+		stopped, err := n.quitAgentRound(ctx, id, pane, only, only != nil, before)
 		if err != nil {
 			return false, err
 		}

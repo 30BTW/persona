@@ -33,6 +33,7 @@
   "draft_title": "The input on the computer has unsent text",
   "not_now": "Not now",
   "clear_and_send": "Clear and send",
+  "clear_session_confirm_title": "Clear context?",
   "draft_detail": "Nothing was typed, so your message wouldn't get mixed into it.",
   "draft_multiline": "It spans several lines, so handle it on the computer.",
   "open_in_lark": "Open in Lark",

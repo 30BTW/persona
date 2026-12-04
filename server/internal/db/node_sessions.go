@@ -41,6 +41,7 @@ type NodeSession struct {
 	Model            string          `json:"model,omitempty"`
 	ModelFingerprint string          `json:"model_fingerprint,omitempty"`
 	ModelEffort      string          `json:"model_effort,omitempty"`
+	InheritedTitle   string          `json:"inherited_title,omitempty"`
 	Origin           string          `json:"origin,omitempty"`       // manager-recorded conversation source, for model-call authorization
 	OriginKnown      bool            `json:"origin_known,omitempty"` // explicit manager decision; false on pre-upgrade records
 	ConfigDir        string          `json:"config_dir,omitempty"`   // the assistant's explicit Claude profile
@@ -192,7 +193,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 			'app_mode_at', $45::bigint, 'agy_idle_compacted', $46::jsonb, 'is_subagent', $47::boolean,
 			'parent_session_id', $48::text, 'parent_machine_id', $49::text, 'subagent_origin', $50::text,
 			'guest_room_id', $51::text, 'segment_operation', $52::text, 'automatic_compacts', $53::jsonb,
-			'fresh_fork', $54::boolean), now() FROM saved
+			'fresh_fork', $54::boolean, 'inherited_title', $55::text), now() FROM saved
 		ON CONFLICT (key) DO UPDATE SET value = (CASE
 			WHEN COALESCE((settings.value->>'stop_cause_at')::bigint, 0) > $26
 				OR (COALESCE((settings.value->>'stop_cause_at')::bigint, 0) = $26
@@ -214,7 +215,8 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 				'parent_machine_id', COALESCE(NULLIF(settings.value->>'parent_machine_id', ''), $49::text),
 				'subagent_origin', COALESCE(NULLIF(settings.value->>'subagent_origin', ''), $50::text),
 				'segment_operation', COALESCE(NULLIF(settings.value->>'segment_operation', ''), $52::text),
-				'automatic_compacts', COALESCE($53::jsonb, settings.value->'automatic_compacts'))
+				'automatic_compacts', COALESCE($53::jsonb, settings.value->'automatic_compacts'),
+				'inherited_title', COALESCE(NULLIF($55::text, ''), settings.value->>'inherited_title', ''))
 			-- start_op_id is immutable once recorded: any later update keeps the original op id.
 			|| CASE WHEN COALESCE(settings.value->>'start_op_id', '') <> ''
 				THEN jsonb_build_object('start_op_id', settings.value->'start_op_id')
@@ -250,7 +252,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		s.EngineRuntime, jsonOrNil(s.ModelSource), s.DesktopPendingModel, s.DesktopPendingEffort, s.AppModeExplicit, s.RanAt, s.StartOpID, s.RemoteAgent,
 		jsonOrNil(segmentInputs), jsonOrNil(s.OrcaTerminal), s.RuntimeAssistant, jsonOrNil(s.AgyIdleUncompactable), s.ExternalResume, s.LaunchTranscript, s.AppModeAt,
 		jsonOrNil(s.AgyIdleCompacted), s.IsSubagent, s.ParentSessionID, s.ParentMachineID, s.SubagentOrigin, s.GuestRoomID, s.SegmentOperation, s.AutomaticCompacts,
-		s.FreshFork)
+		s.FreshFork, s.InheritedTitle)
 	return err
 }
 
@@ -269,6 +271,7 @@ type nodeModel struct {
 	Model                string          `json:"model"`
 	ModelFingerprint     string          `json:"model_fingerprint"`
 	ModelEffort          string          `json:"model_effort"`
+	InheritedTitle       string          `json:"inherited_title"`
 	Origin               string          `json:"origin"`
 	OriginKnown          bool            `json:"origin_known"`
 	AppMode              string          `json:"app_mode"`
@@ -343,6 +346,7 @@ func (d *DB) NodeSessions(ctx context.Context, machine string) (map[string]NodeS
 			return nil, err
 		}
 		s.Model, s.ModelFingerprint, s.ModelEffort, s.AppMode, s.AppEffort = m.Model, m.ModelFingerprint, m.ModelEffort, m.AppMode, m.AppEffort
+		s.InheritedTitle = m.InheritedTitle
 		s.AppModeExplicit = m.AppModeExplicit
 		s.AppModeAt = m.AppModeAt
 		s.DesktopPendingModel, s.DesktopPendingEffort = m.DesktopPendingModel, m.DesktopPendingEffort

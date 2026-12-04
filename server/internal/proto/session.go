@@ -787,6 +787,15 @@ const (
 	CodeSwitchBusy = "switch_busy"
 )
 
+// Refusals from session.clear.
+const (
+	CodeClearUnsupported   = "clear_unsupported"
+	CodeClearBusy          = "clear_busy"
+	CodeClearNotStopped    = "clear_not_stopped"
+	CodeClearFailed        = "clear_failed"
+	CodeClearFailedStopped = "clear_failed_stopped"
+)
+
 // TodoRef names a session's associated todo; Session.Todo is active, CompletedTodo() is display-only history.
 type TodoRef struct {
 	ID         string `json:"id"`

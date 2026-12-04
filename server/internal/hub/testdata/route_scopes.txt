@@ -958,6 +958,7 @@ agents.control       POST /api/v1/sessions
 agents.archive_idle  POST /api/v1/sessions/{mid}/{sid}/archive-idle
 -                    POST /api/v1/sessions/{mid}/{sid}/attach
 -                    POST /api/v1/sessions/{mid}/{sid}/autoname
+-                    POST /api/v1/sessions/{mid}/{sid}/clear
 -                    POST /api/v1/sessions/{mid}/{sid}/close
 -                    POST /api/v1/sessions/{mid}/{sid}/continue-in-new-chat
 -                    POST /api/v1/sessions/{mid}/{sid}/fork

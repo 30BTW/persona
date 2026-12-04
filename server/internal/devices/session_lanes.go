@@ -104,7 +104,7 @@ func laneForMethod(method string) sessionLane {
 	case "session.interrupt", "codex.answer", "session.modes", "session.speed", "session.ultracode",
 		"session.rewind", "session.keys", "session.rename":
 		return sessionLaneControl
-	case "session.close", "session.archive", "session.unarchive", "session.retire", "session.retire_guarded",
+	case "session.close", nodeproto.MethodSessionClear, "session.archive", "session.unarchive", "session.retire", "session.retire_guarded",
 		"session.stop", nodeproto.StopIfIdle, "session.attach", "session.a2a.wake":
 		return sessionLaneLifecycle
 	default:

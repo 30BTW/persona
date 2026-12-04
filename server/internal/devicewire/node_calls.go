@@ -51,6 +51,19 @@ type SessionWatchParams struct {
 	SinceSeq  int               `json:"since_seq"`
 }
 
+// SessionClearParams identifies the terminal Agent and carries the user's custom title when known.
+type SessionClearParams struct {
+	SessionID wireids.SessionID `json:"session_id"`
+	Title     string            `json:"title,omitempty"`
+}
+
+// SessionClearResult identifies the fresh conversation and the row it replaced.
+type SessionClearResult struct {
+	OK                bool              `json:"ok"`
+	SessionID         wireids.SessionID `json:"session_id"`
+	PreviousSessionID wireids.SessionID `json:"previous_session_id"`
+}
+
 // EngineUseParams carries the single engine for older nodes and the host set with its default.
 // Send an empty set with a non-nil Hosts slice so it encodes as [].
 type EngineUseParams struct {

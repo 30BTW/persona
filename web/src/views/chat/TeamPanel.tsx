@@ -71,7 +71,7 @@ export function TeamPanel({ mid, sid, worker, at, onClose }: { mid: string; sid:
     >
       {shown ? (
         // the worker's conversation: its own chat, keyed by it, so switching pills starts it at its latest message
-        <ChatView key={`${mid}/${shown.session_id}`} mid={mid} sid={shown.session_id} embedded landAt={shown.session_id === worker ? at : undefined} />
+        <ChatView key={`${mid}/${shown.session_id}`} mid={mid} sid={shown.session_id} embedded embeddedPanel="team" landAt={shown.session_id === worker ? at : undefined} />
       ) : !kids.loaded ? (
         <div className="flex flex-1 items-center justify-center"><Loading /></div>
       ) : (
@@ -105,7 +105,7 @@ export function SidesPanel({ mid, sid, side, at, onClose }: { mid: string; sid: 
     >
       {shown ? (
         // the side's own conversation (its composer, its cards, Stop); a link's landing only on the side it asked for
-        <ChatView key={`${mid}/${shown.session_id}`} mid={mid} sid={shown.session_id} embedded assistant={shown.assistant || undefined} landAt={shown.session_id === side ? at : undefined} />
+        <ChatView key={`${mid}/${shown.session_id}`} mid={mid} sid={shown.session_id} embedded embeddedPanel="sides" assistant={shown.assistant || undefined} landAt={shown.session_id === side ? at : undefined} />
       ) : !kids.loaded ? (
         <div className="flex flex-1 items-center justify-center"><Loading /></div>
       ) : (

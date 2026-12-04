@@ -290,10 +290,12 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			}
 			instructionChannel = "claude"
 		default:
-			previous, _ := n.state.get(resume)
-			prompt, err = taskResumeFallback(ctx, prompt, execution.TaskInstructions, resume != "", previous.TaskInstructionChannel)
-			if err != nil {
-				return nil, err
+			if clearingSession(ctx) == nil {
+				previous, _ := n.state.get(resume)
+				prompt, err = taskResumeFallback(ctx, prompt, execution.TaskInstructions, resume != "", previous.TaskInstructionChannel)
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
 	}

@@ -129,6 +129,7 @@ func (n *Node) putAgentState(ctx context.Context, launch host.Launcher, id strin
 		state.OrcaTerminal = h.claimTerminalOwner(state.Pane, id)
 		state.OrcaBackendWorkspace = backendLaunchFrom(ctx) != nil
 	}
+	keepClearMetadata(ctx, &state)
 	n.state.put(id, state)
 }
 

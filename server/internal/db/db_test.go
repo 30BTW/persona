@@ -1081,6 +1081,24 @@ func TestNodeSessionsModelRow(t *testing.T) {
 	}
 }
 
+func TestNodeSessionClearTitleRoundTrip(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	initial := NodeSession{Launcher: "claude", Cwd: "/work", InheritedTitle: "My Agent"}
+	if err := d.PutNodeSession(ctx, "computer", "session", initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutNodeSession(ctx, "computer", "session", NodeSession{AppMode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.NodeSessions(ctx, "computer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows["session"].InheritedTitle; got != initial.InheritedTitle {
+		t.Fatalf("got title %q, want %q", got, initial.InheritedTitle)
+	}
+}
+
 // NodeSessions reaches each session's node_model row through settings_pkey, planned for its machine and as the
 // generic plan a cached statement may switch to. settings keeps a row for every session ever started, so a plan that
 // joins on the computed key and hashes the whole table instead must not come back.

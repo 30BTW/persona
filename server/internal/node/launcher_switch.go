@@ -353,6 +353,12 @@ func (n *Node) switchSession(ctx context.Context, id string, engine bool) (host.
 	if engine {
 		unsupported = engineUnsupported
 	}
+	return n.switchTerminalSession(ctx, id, engine, unsupported)
+}
+
+func (n *Node) switchTerminalSession(ctx context.Context, id string, engine bool, unsupported func(string) error) (host.Agent, host.Host, host.PaneRef, error) {
+	var a host.Agent
+	var ref host.PaneRef
 	switch {
 	case n.isAssistantSession(id) || n.runtimeAssistant(id):
 		return a, nil, ref, unsupported("an assistant conversation switches in its own chip")
@@ -1240,6 +1246,10 @@ func (n *Node) quitStillOpen(id, engine string) error {
 // running (stopped on a sign-in or another screen of its own) is quit with Ctrl+C, as quitAgent does, then as
 // shellAfterQuit.
 func (n *Node) clearPane(ctx context.Context, id string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error) {
+	return n.clearPaneFor(ctx, id, "claude", a, h, ref)
+}
+
+func (n *Node) clearPaneFor(ctx context.Context, id, engine string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error) {
 	f, ok := h.(host.ForegroundNamer)
 	if !ok {
 		return nil, "", fmt.Errorf("%s cannot say what runs in %s", h.Kind(), a.PaneID)
@@ -1257,5 +1267,5 @@ func (n *Node) clearPane(ctx context.Context, id string, a host.Agent, h host.Ho
 		}
 	}
 	_ = n.refreshHosts(ctx)
-	return n.shellAfterQuit(ctx, id, "claude", a, h, ref)
+	return n.shellAfterQuit(ctx, id, engine, a, h, ref)
 }

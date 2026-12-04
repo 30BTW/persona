@@ -386,7 +386,7 @@ describe("SubagentPanel default compatibility", () => {
     expect(mocks.useSharedTranscript).toHaveBeenCalledWith("host-a", "parent-1");
     expect(mocks.useSidePanelBack).toHaveBeenCalled();
     expect(mocks.useBackgroundChat).toHaveBeenCalledWith("host-a", "parent-1");
-    expect(mocks.chatView).toHaveBeenCalledWith({ mid: "host-b", sid: "child-1", embedded: true });
+    expect(mocks.chatView).toHaveBeenCalledWith({ mid: "host-b", sid: "child-1", embedded: true, embeddedPanel: "subagent" });
 
     const backBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("sidepanel.back")}"]`)!;
     act(() => backBtn.click());

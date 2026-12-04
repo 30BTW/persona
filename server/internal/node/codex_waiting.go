@@ -58,6 +58,8 @@ type codexWait struct {
 	// herdr is the thread herdr's codex integration names for the pane, titled the one its title names (setAgentsAt,
 	// codexTitleThread); "" for none.
 	herdr, titled string
+	// excluded is the previous thread of a pane restarted by Clear Context.
+	excluded string
 	// judged counts the looks each new thread in the directory went through without being attached: after
 	// codexJudgeLooks it no longer makes every look scan the processes (one Codex outside herdr in the same repository
 	// would have it scan every second for as long as the row waits).
@@ -176,11 +178,20 @@ func codexSkipUpdateKeys(text string) []string {
 // openCodexWait makes the waiting row of a Codex the start opened with no message and answers with it.
 func (n *Node) openCodexWait(ctx context.Context, pane, cwd, launcher, mode string, execution modelExecution, began time.Time) *proto.Session {
 	w := &codexWait{id: codexWaitID(), pane: pane, cwd: cwd, began: began}
+	if id, ok := ctx.Value(clearRestoreWaitKey{}).(string); ok {
+		w.id = id
+	}
+	if p := clearingSession(ctx); p != nil {
+		w.excluded = p.id
+	}
 	st := sessionState{Pane: pane, Launcher: launcher, Cwd: cwd, StartedAt: began.UTC(), Model: execution.Model, ModelEffort: execution.Effort, CodexStartTier: execution.ServiceTier}
 	st.OrcaBackendWorkspace = backendLaunchFrom(ctx) != nil && host.ParsePane(pane).Kind == host.Orca
+	st.AppMode = mode
 	if codexModeIsReadOnly(mode) { // as a start with a message keeps it (codex_start.go), for the thread to take
 		st.AppMode = proto.ModePlan
+		st.PlanThen = proto.PlanAfterMode(execution.PlanThen)
 	}
+	keepClearMetadata(ctx, &st)
 	n.state.put(w.id, st)
 	n.mu.Lock()
 	previous := n.codexWaiting[pane]
@@ -192,6 +203,15 @@ func (n *Node) openCodexWait(ctx context.Context, pane, cwd, launcher, mode stri
 	}
 	n.logf("codex %s: open with no first message, row %s", pane, w.id)
 	_ = n.refreshHosts(ctx)
+	if w.excluded != "" {
+		// Some Codex versions already report the new native thread. A lazy thread stays on its empty waiting row.
+		if thread, how := n.codexWaitThread(w, n.codexHeldThreads()); thread != "" {
+			n.attachCodexWait(ctx, w, thread, how)
+		}
+		if thread := n.codexAttachedThread(w.id); thread != "" {
+			return n.sessionFor(thread, n.codexStartAgent(ctx, thread, pane, cwd, proto.StatusIdle))
+		}
+	}
 	a := n.codexStartAgent(ctx, w.id, pane, cwd, proto.StatusIdle)
 	s := n.sessionFor(w.id, a)
 	codexWaitRow(s, a)
@@ -695,6 +715,9 @@ func (n *Node) codexWaitNote(w *codexWait, note string) {
 // attachCodexWait binds w's pane to the thread and forwards requests that still name the waiting row. An app
 // start's record follows its thread. A manually opened tab stays the user's.
 func (n *Node) attachCodexWait(ctx context.Context, w *codexWait, thread, how string) bool {
+	if thread == w.excluded {
+		return false
+	}
 	n.mu.Lock()
 	waits := n.codexWaiting[w.pane] == w
 	n.mu.Unlock()
@@ -707,7 +730,10 @@ func (n *Node) attachCodexWait(ctx context.Context, w *codexWait, thread, how st
 		st, _ := n.state.get(w.id)
 		n.state.put(thread, sessionState{Pane: w.pane, Launcher: st.Launcher, Cwd: st.Cwd, Model: st.Model, ModelEffort: st.ModelEffort, CodexStartTier: st.CodexStartTier,
 			StartedAt: st.StartedAt, AppMode: st.AppMode, AppModeExplicit: st.AppModeExplicit, CreationID: st.CreationID, Incarnation: st.Incarnation,
-			OrcaBackendWorkspace: st.OrcaBackendWorkspace})
+			OrcaBackendWorkspace: st.OrcaBackendWorkspace, PersonaTab: st.PersonaTab, PlanThen: st.PlanThen,
+			InheritedTitle: st.InheritedTitle, TaskID: st.TaskID, WorkspaceID: st.WorkspaceID, WorkspaceHost: st.WorkspaceHost,
+			WorkspaceLabel: st.WorkspaceLabel, SideOf: st.SideOf, IsSubagent: st.IsSubagent, ParentSessionID: st.ParentSessionID,
+			ParentMachineID: st.ParentMachineID, SubagentOrigin: st.SubagentOrigin})
 	}
 	n.mu.Lock()
 	occupied := n.agents[thread].PaneID
@@ -739,6 +765,19 @@ func (n *Node) attachCodexWait(ctx context.Context, w *codexWait, thread, how st
 	n.logf("codex %s: thread %s attached to row %s (%s)", w.pane, thread, w.id, how)
 	if !w.manual {
 		n.namePersonaTab(ctx, w.pane, thread)
+		if w.excluded != "" {
+			n.mu.Lock()
+			a := n.agents[w.id]
+			mark := n.personaTabLocked(a)
+			n.mu.Unlock()
+			if mark == w.id {
+				if h, ref, err := n.paneHost(w.pane); err == nil {
+					if launch, ok := h.(host.Launcher); ok {
+						n.markPersonaTab(ctx, launch, ref, thread)
+					}
+				}
+			}
+		}
 	}
 	_ = n.refreshHosts(ctx)
 	n.notifySessions()

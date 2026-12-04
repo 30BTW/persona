@@ -48,6 +48,8 @@ type agentNameRecord struct {
 	Failures        int       `json:"failures,omitempty"`
 	LastFailure     string    `json:"last_failure,omitempty"`
 	NextAttempt     time.Time `json:"next_attempt,omitempty"`
+	// ReplacesManualTitle says RawTitle was a manual title when the rename in the app succeeded.
+	ReplacesManualTitle bool `json:"replaces_manual_title,omitempty"`
 	// NoDialogue* record the session activity observed when naming found no dialogue yet, so background naming
 	// waits for new transcript activity instead of burning permanent Failures or repeating logs (#22224).
 	NoDialogueRev       int64     `json:"no_dialogue_rev,omitempty"`
@@ -649,35 +651,39 @@ func (s *Service) agentDisplayName(machine string, c proto.Session) string {
 	return title
 }
 
-// agentDisplay is the manager's name for the row ("" for none) and whether the user asked for it as an automatic
-// name: that one stands over a custom title too, so the row's provenance is then the manager's to state.
-func (s *Service) agentDisplay(machine string, c proto.Session) (title string, requested bool) {
+// agentDisplay is the manager's name for the row and its provenance when it comes from an explicit user action.
+func (s *Service) agentDisplay(machine string, c proto.Session) (string, proto.TitleSource) {
 	if c.Assistant {
-		return "", false
+		return "", proto.TitleSourceUnknown
 	}
 	b := &s.agentNames
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.agentNamesLocked(context.Background()) {
-		return "", false
+		return "", proto.TitleSourceUnknown
 	}
 	r := b.display[[2]string{machine, c.SessionID}]
 	if r.Requested && !r.Manual {
 		if !sameAgentNamingTitle(r.RawTitle, c) {
-			return "", false // the native title changed since: it wins
+			return "", proto.TitleSourceUnknown // the native title changed since: it wins
 		}
-		return r.Title, r.Title != ""
+		return r.Title, proto.TitleSourceAuto
 	}
-	if c.TitleManual || c.TitleSource.String() == "manual" {
-		return "", false
+	// Use the successful app rename while the node still reports the manual title it replaced.
+	if (c.TitleManual || c.TitleSource == proto.TitleSourceManual) &&
+		(!r.Manual || !r.ReplacesManualTitle || r.RawTitle != c.Title) {
+		return "", proto.TitleSourceUnknown
 	}
 	if r.Title == "" && r.InitialTitle != "" {
-		return r.InitialTitle, false
+		return r.InitialTitle, proto.TitleSourceUnknown
 	}
 	if !r.Manual && (!knownAgentTitle(c) || !sameAgentNamingTitle(r.RawTitle, c)) {
-		return "", false
+		return "", proto.TitleSourceUnknown
 	}
-	return r.Title, false
+	if r.Manual {
+		return r.Title, proto.TitleSourceManual
+	}
+	return r.Title, proto.TitleSourceUnknown
 }
 
 func (s *Service) putInitialAgentTitle(ctx context.Context, machine, id, title string) error {
@@ -697,14 +703,27 @@ func (s *Service) putInitialAgentTitle(ctx context.Context, machine, id, title s
 // nameAgentRow puts the manager's name on a row the apps get. A name the user asked for is an automatic one whatever
 // the native title's provenance was.
 func (s *Service) nameAgentRow(machine string, c *proto.Session) {
-	title, requested := s.agentDisplay(machine, *c)
+	title, source := s.agentDisplay(machine, *c)
 	if title == "" {
 		return
 	}
 	c.Title = title
-	if requested {
-		c.TitleSource, c.TitleManual = proto.TitleSourceAuto, false
+	if source != proto.TitleSourceUnknown {
+		c.TitleSource, c.TitleManual = source, source == proto.TitleSourceManual
 	}
+}
+
+// agentManualTitle reads the user-set name from the same projection the apps see.
+func (s *Service) agentManualTitle(ctx context.Context, p assistantwire.SessionRef) string {
+	row, ok := s.rawAgentForNaming(ctx, p.MachineID, p.SessionID)
+	if !ok || row.Assistant {
+		return ""
+	}
+	s.nameAgentRow(p.MachineID, &row)
+	if row.TitleManual || row.TitleSource == proto.TitleSourceManual {
+		return row.Title
+	}
+	return ""
 }
 
 // Manual intent is recorded before contacting the node. A refused/uncertain rename
@@ -714,6 +733,13 @@ func (s *Service) renameAgent(ctx context.Context, p RenameParams, c proto.Sessi
 	tab, _ := p.Params["tab_name"].(string)
 	manualTitle := strings.TrimSpace(title) != ""
 	manualTab := strings.TrimSpace(tab) != "" && c.HerdrTabName() != ""
+	raw := c
+	if manualTitle && s.fleetOn() {
+		// The app's row can already show an earlier ledger rename while the node still reports the old title.
+		if row, ok := s.rawAgentForNaming(ctx, p.MachineID, p.SessionID); ok {
+			raw = row
+		}
+	}
 	key := agentNameKey(p.MachineID, p.SessionID)
 	b := &s.agentNames
 	if manualTitle || manualTab {
@@ -746,7 +772,8 @@ func (s *Service) renameAgent(ctx context.Context, p RenameParams, c proto.Sessi
 		b.mu.Lock()
 		r := b.records[key]
 		r.Title = title
-		r.RawTitle = c.Title
+		r.RawTitle = raw.Title
+		r.ReplacesManualTitle = raw.TitleManual || raw.TitleSource == proto.TitleSourceManual
 		r.Manual, r.Requested = true, false // also when a requested name landed while the node was renaming
 		err := s.putAgentNameLocked(ctx, key, r)
 		b.mu.Unlock()

@@ -81,6 +81,14 @@ func (n *Node) agyReportedLocked(a host.Agent) string {
 	}
 	herdr := reportedAgyConversation(a)
 	hook := n.agyReports[a.PaneID].conversation
+	if old := n.agyCleared[a.PaneID]; old != "" {
+		if herdr == old {
+			herdr = ""
+		}
+		if hook == old {
+			hook = ""
+		}
+	}
 	if herdr != "" && hook != "" && herdr != hook {
 		return ""
 	}

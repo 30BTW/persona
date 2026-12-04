@@ -386,7 +386,7 @@ func (n *Node) codexSessionIDForRoute(id string, route proto.SessionRouteRef) st
 // The caller has already checked the lease epoch. An app-server lease can carry chat,
 // but only this pane can take its screen's keys or close its terminal.
 func (n *Node) codexTerminalControlRoute(method, id string) proto.SessionRouteRef {
-	if method != "session.keys" && method != "session.close" {
+	if method != "session.keys" && method != "session.close" && method != nodeproto.MethodSessionClear {
 		return proto.SessionRouteRef{}
 	}
 	a, ok := n.agent(id)

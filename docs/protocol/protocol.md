@@ -351,6 +351,7 @@ The authenticated WS `hello.features` always lists server capabilities; trusted 
 - Message receipt transport (`proto.Features`): `message_send_state` (hub-received message feedback, "Message feedback (#5258)") and `todo_send_state` (the same for a to-do's message or answer sent with an op id, #10465, its "To-do writes"). Their feature strings are informational; the dedicated current-socket hello versions establish receipt authority.
 - Terminal Agent sends (`agent_terminal_send`) confirm the exact listed Agent before the terminal client uses the full-device message receipt route (see [Send an Agent message and check its receipt](../server/server.md#send-an-agent-message-and-check-its-receipt)).
 - In `proto.Features`, by area:
+  - Terminal Agents: `session_clear` (`POST /api/v1/sessions/{mid}/{sid}/clear`, see "Clearing a terminal Agent's context").
   - Connection and errors: `persona_contracts_v1` (the Persona naming contract: both sides read the old and the new names, and a client keeps sending the old ones to a hub without the flag, [rolling-upgrade-compatibility.md](rolling-upgrade-compatibility.md)), `tls` (the optional TLS listener and SPKI pin), `endpoints` (`GET /api/v1/endpoints`, see "Candidate addresses" below), `client_hello`, `heartbeat`, `app_ping` (see "Client capabilities and heartbeat"), `error_codes` (a stable `code` in error bodies, see "Error body"), `request_id` (`X-Request-Id`, see "Authentication" above), `client_ops` (see "Operation receipts"), `locale` (honors `Accept-Language`, `client_hello.locale` and the device's `locale`; human-readable text follows the language, [i18n.md](i18n.md)).
   - Devices: `ws_notify` (alerts over the WebSocket, see "Notifications over the persistent connection"), `lock_test` (see "Lock screen test"), `android_update` (see "Android packages"), `browser_qr_login` (a signed-in device approves a browser's sign-in code, see "Browser QR sign-in"), `browser_qr_match` (the approving device shows a number the browser types, `POST …/browser-login/confirm`; same section), `desktops` (desktop client registration: `register_desktop`, the `desktops` event, "Mute phone" `NotifyPrefs.mute_while_desktop`), `desktop_unregister` (`unregister_desktop` withdraws this connection's registration without closing the socket; without it, the desktop closes the socket and reconnects before it can register again), `desktops_link` (a client that lists `desktops_link` in `?features=` or `client_hello` also gets Persona Link desktops in the `desktops` event), `runtime_cli` (`POST /api/v1/phone/runtime-cli`, and `phone_runtime_cli` kept out of the phone's tools, [runtime-cli.md](../operations/runtime-cli.md) "Reaching a real device through the hub").
   - Sessions and questions: `agent_view` (each listed session's `view`: its phase, reason, whether it counts in the Agents list's Needs you, and its rank, computed by the manager; a row without one, from an older manager, falls back to `state`; [agent-states.md](agent-states.md) "Five phases", #15397), `client_msg_id` (`session.send` dedupes retries), `agent_message_hold` (a message to an Agent whose computer is away is held and sent when it is back: 202 `{"delivered":"later"}`, the row's `undelivered` with `computer`, Retry / Delete on `…/held/{msg}`; see "Sending messages", #10661), `agent_start_hold` (a new Agent's `POST /api/v1/sessions` to an offline computer with `X-Persona-Op-Id` is held and started once the computer is back: 202 `{"delivered":"later","held_start":{…}}`, `GET /api/v1/machines/{mid}/held-starts`, Retry / Delete on `…/held-starts/{op}`, and `held_start` WebSocket events; #10674), `send_refusals` (409 `dialog_open` / `input_draft`, `clear_draft`, see "Sending messages"), `screen_dialog` (`interaction.dialog`, `Resolution.option`, 409 `prompt_changed`) and `secret_prompts` (`secret` on a password prompt), both in "Terminal dialogs", `resumable_interactions` (see "Interactions survive restarts"), `elicitation` (MCP forms and links, see "MCP elicitation"), `sessions_delta` (see "Session deltas"), `ultracode` (see below), `start_continue` (`POST /api/v1/sessions/{mid}/{sid}/start/continue`: answer the question a start's new tab stopped on, see "Answering a start's question"), `session_review` (`POST/GET /api/v1/sessions/{mid}/{sid}/review`: an explicitly started independent read-only reviewer, #1808; see "Reviewing a session's work" below), `session_side` (`side` on `POST /api/v1/sessions/{mid}/{sid}/fork`: a side chat of an Agent session that shares its context and tools and folds under it, #19005; see "Side chats"; clients offer "Ask on the side…" only when the hub lists it).
@@ -681,6 +682,7 @@ Once the server declares `client_ops`, clients may send `X-Persona-Op-Id: <UUID>
 | `clarify` | `POST /api/v1/interactions/{id}/clarify`: one that never reached a manager (`assistant_offline`), was cut off on the way (`assistant_in_doubt`) or that its computer got nothing of (`delivered: "none"`, `retryable: true`, #13360) keeps no receipt, so the unchanged retry (the same `client_msg_id`) asks again |
 | `choose` | `POST /api/v1/interactions/{id}/choose` (also accepts a body `client_id`; see "Answering a question from its notification") |
 | `interrupt` / `close` / `rename` / `modes` | `POST /api/v1/sessions/{mid}/{sid}/interrupt`, `/close`, `/rename`, `/modes` |
+| `clear` | `POST /api/v1/sessions/{mid}/{sid}/clear` |
 | `rewind` / `restore_model` / `fork` | `POST /api/v1/sessions/{mid}/{sid}/rewind`, `/restore-model`, `/fork` |
 | `keys` / `send_now` | `POST /api/v1/sessions/{mid}/{sid}/keys` (keys pressed in the Agent's terminal) and `/queue/send-now` (#12532): a repeat is answered from the receipt instead of pressing the keys or sending the queued message again |
 | `worktree_create` | `POST /api/v1/machines/{mid}/worktree/create` |
@@ -955,6 +957,28 @@ A new Codex start takes the goal as Codex's own `/goal <objective>`, typed once 
 confirms it), the node falls back to delivering the same condition as an ordinary message, read back from the rollout's
 user messages — never when the command may still sit in the input box, and never a fabricated native goal
 ([Agent goals](../integrations/agent-goal.md), "Codex"). Neither outcome fails the start.
+
+## Clearing a terminal Agent's context
+
+`POST /api/v1/sessions/{mid}/{sid}/clear` takes no body or an empty JSON object. A full device can call it
+when the hub advertises `session_clear`. The hub forwards the session ID and any known user-set title to the computer's
+`session.clear` RPC. If the hub's session list has no manual title, it asks the owning manager's naming ledger.
+The running Claude Code, Codex, or Antigravity Agent must be idle and have a known launcher in a terminal that
+Persona can restart. The restart reuses the pane, tab, workspace, working directory and launch settings.
+The new conversation starts without a first message or handoff.
+
+HTTP 200 returns `{"ok":true,"session_id":"<current row ID>","previous_session_id":"<requested row ID>"}`.
+After `sessions.changed`, follow `session_id` and reload its items. A lazy Codex thread initially returns its empty
+waiting row ID. That row binds to the native thread when Codex creates it. Antigravity keeps the pane's row ID and
+resets its watched history. The previous engine transcript remains available in the engine's history.
+
+HTTP 409 uses `clear_unsupported` for an ineligible session and `clear_busy` for an active or starting Agent.
+`modes_not_running`, `modes_on_computer`, `input_draft`, `dialog_open`, `not_delivered` (for example,
+`reason: "screen_unreadable"`), and existing `switch_launcher_missing`,
+`switch_other_agent`, `switch_model_locked`, and `switch_config_dir` refusals can also occur before the quit.
+`clear_not_stopped` means the quit failed. `clear_failed` means the fresh start failed and the previous conversation
+resumed. `clear_failed_stopped` means recovery did not bring it back. An older node returns `node_outdated`.
+Invalid request bodies return HTTP 400 `bad_request`. A device lacking full access receives HTTP 403 `forbidden`.
 
 ## Switching a running Agent to another provider (`launcher_switch`, #5035)
 
@@ -6361,6 +6385,7 @@ The assistant's dedicated one-way events `kb.changed {kind,id,what}` and `kb.for
   The `session.turn_started`, `session.turn_ended` triage uses were already sent. When the user answers one of its questions or cards and it doesn't accept (not connected, or returned an error other than `gone`), the hub records the answer
   and sends `manager.action` again after its next snapshot (immediately if it wasn't connected, after 10 seconds if it returned an error), until it accepts, returns `gone` (this card / question no longer exists: answered, withdrawn, expired; no need to give it again), or the card would have expired anyway.
   Before `agents.start_params` / `agents.resume_params` the hub waits for it to connect (up to 60 seconds after the hub starts, 10 seconds after it disconnects); if it doesn't, the hub applies **Model configuration › Agents** itself.
+  `agents.manual_title {machine_id, session_id}` → `{title}` reads the user-set title for terminal Agent Clear Context. The title is empty for an automatically named Agent. The hub can still clear when an older manager does not answer this call.
   If the version it reports at handshake differs from the hub's (dev builds excepted), the hub logs a line: the two sides may disagree about who owns triage.
 - **Models** (moved from the hub into the manager 2026-11-05, `docs/assistant/model-config.md` ("Who owns models"), types in `assistantwire/models.go`):
   `/api/v1/model-config…`, `/api/v1/launchers…` (including quota `…/quota`) and `/api/v1/machines/{mid}/launchers…` are its routes, forwarded by the hub;

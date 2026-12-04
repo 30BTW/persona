@@ -33,6 +33,7 @@
   "draft_title": "コンピューターの入力欄に未送信のテキストがあります",
   "not_now": "今は送信しない",
   "clear_and_send": "クリアして送信",
+  "clear_session_confirm_title": "コンテキストをクリアしますか？",
   "draft_detail": "メッセージが混ざらないよう、何も入力していません。",
   "draft_multiline": "複数行あるため、コンピューターで対応してください。",
   "open_in_lark": "Larkで開く",

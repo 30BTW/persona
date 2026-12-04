@@ -715,6 +715,11 @@ var rpcFailureKeys = map[string]string{
 	proto.CodeSwitchFailed:          "rpc-errors.switch_failed",
 	proto.CodeSwitchFailedStopped:   "rpc-errors.switch_failed_stopped",
 	proto.CodeSwitchBusy:            "rpc-errors.switch_busy",
+	proto.CodeClearUnsupported:      "rpc-errors.clear_unsupported",
+	proto.CodeClearBusy:             "rpc-errors.clear_busy",
+	proto.CodeClearNotStopped:       "rpc-errors.clear_not_stopped",
+	proto.CodeClearFailed:           "rpc-errors.clear_failed",
+	proto.CodeClearFailedStopped:    "rpc-errors.clear_failed_stopped",
 	// a start Orca could not place: no project open there, or the chosen workspace gone (node/hostorca_launch.go)
 	"orca_not_registered":        "rpc-errors.orca_not_registered",
 	"orca_workspace_unavailable": "rpc-errors.orca_workspace_unavailable",

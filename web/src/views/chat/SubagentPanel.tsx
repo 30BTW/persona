@@ -493,7 +493,7 @@ function SubagentPanelView({
         {renderChat ? (
           renderChat({ mid, sid, embedded: true })
         ) : (
-          <ChatView key={`${mid}/${sid}`} mid={mid} sid={sid} embedded />
+          <ChatView key={`${mid}/${sid}`} mid={mid} sid={sid} embedded embeddedPanel="subagent" />
         )}
       </div>
     </div>

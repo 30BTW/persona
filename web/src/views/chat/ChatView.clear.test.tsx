@@ -22,7 +22,8 @@ vi.mock("./Composer", async (importOriginal) => ({
     return null;
   },
 }));
-vi.mock("./useTranscript", () => ({ useTranscript: () => ({ items: [], loading: false, error: "", hasMore: false, streaming: "" }) }));
+const transcriptReload = vi.hoisted(() => vi.fn());
+vi.mock("./useTranscript", () => ({ useTranscript: () => ({ items: [], loading: false, error: "", hasMore: false, streaming: "", reload: transcriptReload }) }));
 vi.mock("../../lib/store", async (importOriginal) => {
   const store = await importOriginal<typeof import("../../lib/store")>();
   return {
@@ -38,7 +39,8 @@ vi.mock("../../lib/store", async (importOriginal) => {
   };
 });
 vi.mock("../../lib/panel", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/panel")>(), usePanel: () => null }));
-vi.mock("../../ui/atoms", async (importOriginal) => ({ ...await importOriginal<typeof import("../../ui/atoms")>(), toast: vi.fn() }));
+const toastMock = vi.hoisted(() => vi.fn());
+vi.mock("../../ui/atoms", async (importOriginal) => ({ ...await importOriginal<typeof import("../../ui/atoms")>(), toast: toastMock }));
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/router", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../lib/router")>(),
@@ -72,7 +74,10 @@ function render(sid = "c1", assistant = true) {
 let fetcher: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   captured.state = { main: "c1", features: ["assistant_main_clear"] };
+  captured.session = { machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code", status: "idle", assistant: true } as Session;
   navigate.mockClear();
+  toastMock.mockClear();
+  transcriptReload.mockClear();
   vi.stubGlobal("localStorage", { getItem: () => "", setItem: vi.fn(), removeItem: vi.fn() });
   fetcher = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => "{}" });
   vi.stubGlobal("fetch", fetcher);
@@ -125,5 +130,94 @@ describe("/clear in the main conversation", () => {
     expect(await send({ text: "/clear", images: [] })).toBe(true);
     expect(paths()).toEqual([`POST /api/v1/sessions/hub/${sid}/messages`]);
     captured.session = { ...captured.session, session_id: "c1" };
+  });
+});
+
+describe("/clear in terminal Agent sessions (#22891)", () => {
+  const agentSession = (o: Partial<Session> = {}): Session => ({
+    machine_id: "hub",
+    session_id: "s1",
+    title: "Agent",
+    cwd: "/code",
+    status: "idle",
+    state: "idle",
+    pane_id: "w1:p1",
+    agent: "claude",
+    ...o,
+  } as Session);
+
+  it.each(["claude", "codex", "agy"] as const)(
+    "lists /clear with confirmation for idle %s when hub advertises session_clear",
+    (agent) => {
+      captured.state = { main: "c1", features: ["session_clear"] };
+      captured.session = agentSession({ agent });
+      const { commands } = render("s1", false);
+      const clearCmd = commands.find((c) => c.word === "/clear");
+      expect(clearCmd).toBeDefined();
+      expect(clearCmd?.confirm).toBeTruthy();
+    },
+  );
+
+  it("calls POST /api/v1/sessions/{mid}/{sid}/clear and navigates to the new session ID for Claude/Codex", async () => {
+    captured.state = { main: "c1", features: ["session_clear"] };
+    captured.session = agentSession({ agent: "codex" });
+    fetcher.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/sessions/hub/s1/clear") {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, session_id: "s2", previous_session_id: "s1" }) };
+      }
+      return { ok: true, status: 200, text: async () => "{}" };
+    });
+    const { send } = render("s1", false);
+    expect(await send({ text: "/clear", images: [] })).toBe(true);
+    expect(paths()).toContain("POST /api/v1/sessions/hub/s1/clear");
+    expect(paths()).not.toContain("POST /api/v1/sessions/hub/s1/messages");
+    expect(navigate).toHaveBeenCalledWith({ name: "session", mid: "hub", sid: "s2" }, true);
+    expect(transcriptReload).not.toHaveBeenCalled();
+  });
+
+  it("refreshes in place without navigating when Antigravity returns the same session ID", async () => {
+    captured.state = { main: "c1", features: ["session_clear"] };
+    captured.session = agentSession({ agent: "agy", session_id: "agy-pane-1" });
+    fetcher.mockImplementation(async (url: string) => {
+      if (url === "/api/v1/sessions/hub/agy-pane-1/clear") {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, session_id: "agy-pane-1", previous_session_id: "agy-pane-1" }) };
+      }
+      return { ok: true, status: 200, text: async () => "{}" };
+    });
+    const { send } = render("agy-pane-1", false);
+    expect(await send({ text: "/clear", images: [] })).toBe(true);
+    expect(paths()).toContain("POST /api/v1/sessions/hub/agy-pane-1/clear");
+    expect(navigate).not.toHaveBeenCalled();
+    expect(transcriptReload).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces the server's localized error via toast and returns false on failure", async () => {
+    captured.state = { main: "c1", features: ["session_clear"] };
+    captured.session = agentSession({ agent: "claude" });
+    fetcher.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      headers: new Headers({ "Content-Type": "application/json" }),
+      text: async () => JSON.stringify({ code: "clear_busy", error: "The agent is currently busy." }),
+    });
+    const { send } = render("s1", false);
+    expect(await send({ text: "/clear", images: [] })).toBe(false);
+    expect(toastMock).toHaveBeenCalledWith("The agent is currently busy.", "error");
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("falls back to literal /messages for Claude when hub lacks session_clear, and never intercepts edits or images", async () => {
+    captured.state = { main: "c1", features: [] };
+    captured.session = agentSession({ agent: "claude" });
+    const legacy = render("s1", false);
+    expect(legacy.commands.some((c) => c.word === "/clear")).toBe(true);
+    expect(await legacy.send({ text: "/clear", images: [] })).toBe(true);
+    expect(paths()).toEqual(["POST /api/v1/sessions/hub/s1/messages"]);
+
+    fetcher.mockClear();
+    captured.state = { main: "c1", features: ["session_clear"] };
+    const withFlag = render("s1", false);
+    expect(await withFlag.send({ text: "/clear", images: [], edit: { clearDraft: "" } })).toBe(true);
+    expect(paths()).toEqual(["POST /api/v1/sessions/hub/s1/messages"]);
   });
 });

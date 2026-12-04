@@ -13,6 +13,7 @@ vi.hoisted(() => {
 import { t } from "../../i18n";
 import { closePanel, getPanel, openPanel, popPanel, type Panel } from "../../lib/panel";
 import { href } from "../../lib/router";
+import { navigateClearedSession } from "../../lib/session-clear";
 import { handoffFrom } from "../../lib/handoff";
 import { applyCompleteSessions, getState, refreshTodos, reset } from "../../lib/store";
 import { TODO_STATUS_INFO, type Todo } from "../../lib/todos";
@@ -188,6 +189,28 @@ describe("Agent panel new-window destination", () => {
     await settle();
     await clickMenu(second.title);
     await expectSessionWindow(second);
+  });
+
+  it("shows the cleared Agent's replacement in the same task before and after the task link arrives", async () => {
+    await open({ kind: "task", todo: "example-task" }, task([first, second]), [first, second]);
+    act(() => host.querySelector<HTMLButtonElement>(`aside button[aria-label="${t("assistant-taskpanel.switch_agent")}"]`)!.click());
+    await settle();
+    await clickMenu(second.title);
+
+    const before = location.href;
+    const fresh = { ...second, session_id: "fresh-agent", title: "Fresh Agent" };
+    await act(async () => navigateClearedSession(second.machine_id, second.session_id, fresh.session_id, getPanel()));
+
+    expect(location.href).toBe(before);
+    expect(host.querySelector("aside header h1")?.textContent).toBe("Example task");
+    await expectSessionWindow(fresh);
+
+    servedTodo = task([first, second, fresh]);
+    await act(async () => {
+      applyCompleteSessions([first, second, fresh]);
+      await refreshTodos();
+    });
+    await expectSessionWindow(fresh);
   });
 
   it("keeps Open in new window first before and after the linked Agent loads", async () => {

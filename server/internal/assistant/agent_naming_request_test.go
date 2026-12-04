@@ -54,6 +54,44 @@ func putAgentNameRecord(t *testing.T, s *Service, rec agentNameRecord) {
 	}
 }
 
+func TestAgentNameRenameAfterClear(t *testing.T) {
+	for _, agent := range []string{"codex", "claude", "agy"} {
+		t.Run(agent, func(t *testing.T) {
+			ft := newFleetTest(t)
+			ft.f.setSessions("mac") // the fake hub relays the native rename while the fleet keeps the raw row
+			row := proto.Session{SessionID: "cleared", Agent: agent, Title: "Inherited title", TitleManual: true, TitleSource: proto.TitleSourceManual}
+			ft.d.setSessions("mac", []proto.Session{row})
+			checkTitle := func(want string) {
+				t.Helper()
+				got, ok := ft.s.session(t.Context(), "mac", row.SessionID)
+				if !ok || got.Title != want || !got.TitleManual || got.TitleSource != proto.TitleSourceManual {
+					t.Fatalf("title = %q (%v, manual=%v), want manual title %q", got.Title, got.TitleSource, got.TitleManual, want)
+				}
+			}
+			checkTitle("Inherited title")
+			for _, title := range []string{"New title", "Latest title"} {
+				p := RenameParams{MachineID: "mac", SessionID: row.SessionID, Params: map[string]any{"title": title}}
+				if _, err := ft.s.Rename(t.Context(), p); err != nil {
+					t.Fatal(err)
+				}
+				if rec := agentNameRecordOf(ft.s, "mac", row.SessionID); rec.Title != title || !rec.Manual {
+					t.Fatalf("rename not recorded: %+v", rec)
+				}
+				checkTitle(title) // the node still publishes the inherited title
+				if list := ft.lastList("mac"); len(list) != 1 || list[0].Title != title || list[0].TitleSource != proto.TitleSourceManual {
+					t.Fatalf("published sessions = %+v, want manual title %q", list, title)
+				}
+			}
+			row.Title = "Latest title"
+			ft.d.setSessions("mac", []proto.Session{row})
+			checkTitle(row.Title)
+			row.Title = "Later native manual title"
+			ft.d.setSessions("mac", []proto.Session{row})
+			checkTitle(row.Title)
+		})
+	}
+}
+
 // The request is the background naming's own call: the Sorting model, the same prompt, input and output bound. It is
 // not held back by the background's guards: the switch is off and the one background change is spent.
 func TestRequestedAgentNameIgnoresBackgroundLimits(t *testing.T) {

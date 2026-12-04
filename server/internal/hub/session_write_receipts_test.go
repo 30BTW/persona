@@ -27,6 +27,7 @@ var sessionWritesWithReceipts = []string{
 	"POST /api/v1/sessions/{mid}/{sid}/continue-in-new-chat",
 	"POST /api/v1/sessions/{mid}/{sid}/fork",
 	"POST /api/v1/sessions/{mid}/{sid}/close",
+	"POST /api/v1/sessions/{mid}/{sid}/clear",
 	"POST /api/v1/sessions/{mid}/{sid}/queue/send-now",
 	"POST /api/v1/sessions/{mid}/{sid}/rename",
 	"POST /api/v1/sessions/{mid}/{sid}/modes",

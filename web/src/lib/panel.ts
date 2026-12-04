@@ -58,6 +58,9 @@ export interface ReviewSpot {
   file?: boolean;
 }
 
+/** A task panel's selected Agent. Clear Context can return its replacement before the task lists the new link. */
+export type TaskPanelAgent = { mid: string; sid: string; awaitingLink?: boolean };
+
 export type Panel =
   /** `path`: the folder to open at; `file`: a file open in it (a panel brought back, lib/panel-memory.ts); `highlight`: a name
    *  in the folder to mark (the viewer's Show in Files, #5827). */
@@ -75,7 +78,7 @@ export type Panel =
   | { kind: "link"; url: string; title?: string; manager?: string }
   /** A task of a conversation, opened from it while Agents open in the side panel (lib/agent-open.ts, #5424): its
    *  Agent's chat (docs/assistant/unified-entry.md "Task details"). */
-  | { kind: "task"; todo: string }
+  | { kind: "task"; todo: string; agent?: TaskPanelAgent }
   | { kind: "conversation-tasks"; mid: string; sid: string; manager: string }
   /** An Agent opened from a conversation while Agents open in the side panel (#5424), one no task stands for (#1113)
    *  included: its chat. */
@@ -197,7 +200,7 @@ export function openPanel(p: Panel | null, options?: OpenPanelOptions) {
   // what had the focus when the panel opened (its header button): closing gives the focus back to it (#5155). Called
   // from the click, before the panel renders, so it is never something inside the panel; a panel replacing another keeps
   // the first one's, except an overview detail, which returns to the overview row that opened it.
-  if (p && (!current || ((p.kind === "background" || p.kind === "subagent") && p.from === "overview")))
+  if (p && (!current || (!options?.replace && (p.kind === "background" || p.kind === "subagent") && p.from === "overview")))
     opener = typeof document === "undefined" ? null : document.activeElement;
   if (!p) {
     history = [];

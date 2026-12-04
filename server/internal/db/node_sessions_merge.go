@@ -20,6 +20,7 @@ func MergeNodeSession(newer *NodeSession, older NodeSession) {
 	newer.StartOpID = firstNonEmpty(newer.StartOpID, older.StartOpID)
 	newer.Cwd = lastNonEmpty(newer.Cwd, older.Cwd)
 	newer.Launcher = lastNonEmpty(newer.Launcher, older.Launcher)
+	newer.InheritedTitle = lastNonEmpty(newer.InheritedTitle, older.InheritedTitle)
 
 	// started_at_unknown is derived from the pair (StartedAt, UltracodeProcess). A legacy observation has both StartedAt
 	// zero and an UltracodeProcess; a newer complete state with no start but no process payload still must keep the
