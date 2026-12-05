@@ -6,15 +6,17 @@ extension EnvironmentValues {
     @Entry var replyUsage: [String: ReplyUsageView] = [:]
 }
 
-/// The label under one finished reply, and the lines a tap opens (#5470, the web's reply bar).
+/// The label under one finished reply, and the card a tap opens (#5470, the web's reply bar; one card for an Agent's turn
+/// and a Persona reply, #22903): what it draws and its lines, which VoiceOver reads.
 struct ReplyUsageView: Equatable {
     var label: String
+    var detail: ReplyUsageDetail
     var lines: [String]
     var actionLabel: String
 }
 
 /// Under a finished exchange's last reply: Translate (#20662) with the menu beside it while a translation shows, then
-/// the clock and the cost or the token count. A tap on the cost opens the same lines the web's card shows. A reply the
+/// the clock and the cost or the token count. A tap on the cost opens the web's card (`ReplyUsageCardView`). A reply the
 /// hub says is already in the interface language has Translate in its long-press menu instead, and the button only
 /// while a translation of it runs or shows (#21695).
 struct ReplyUsageFooter: View {
@@ -71,7 +73,7 @@ struct ReplyUsageFooter: View {
             #endif
         }
         .sheet(isPresented: $open) {
-            ReplyUsageDetails(lines: view.lines)
+            ReplyUsageDetails(detail: view.detail, lines: view.lines)
         }
     }
 }
@@ -108,21 +110,15 @@ extension ReplyTranslations {
     }
 }
 
-/// The card's lines, one under the other. They may wrap; the label above them does not.
+/// The card in a sheet a tap on the cost opens.
 private struct ReplyUsageDetails: View {
+    var detail: ReplyUsageDetail
     var lines: [String]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.s) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(Theme.Font.body)
-                        .foregroundStyle(Theme.primaryText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .padding(Theme.Space.page)
+            ReplyUsageCardView(detail: detail, lines: lines)
+                .padding(Theme.Space.page)
         }
         .themedGroupedPage()
         .presentationDetents([.medium, .large])
@@ -258,12 +254,11 @@ enum ReplyUsageText {
             if !ids.isEmpty, !box.book.ready(ids) { continue }
             let cost = ids.isEmpty ? nil : turnCost(summary.models) { box.book.priceOf($0) }
             guard let label = replyLabel(persona: box.persona, usage: summary, cost: cost) else { continue }
-            let priced = cost.flatMap { $0.total > 0 ? $0 : nil }
-            let lines = box.persona && priced != nil ? personaLines(priced!) : agentLines(usageCard(summary, cost: cost, ms: durations[answer], text: box.durationText))
-            let action = box.persona
-                ? String(localized: "Estimated cost of this reply")
-                : String(localized: "Request details")
-            out[answer] = ReplyUsageView(label: labelText(label), lines: lines, actionLabel: action)
+            // One card in both chats (#22903): a Persona reply's value is an estimate at list prices, and says so.
+            let card = usageCard(summary, cost: cost, ms: durations[answer], text: box.durationText)
+            let detail = ReplyUsageDetail.make(summary, card: card, cost: cost, estimate: box.persona)
+            out[answer] = ReplyUsageView(label: labelText(label), detail: detail, lines: lines(card, estimate: box.persona, tokens: detail.tokens != nil),
+                                         actionLabel: String(localized: "Request details"))
         }
         return out
     }
@@ -276,22 +271,26 @@ enum ReplyUsageText {
         }
     }
 
-    /// The Agent card, in the web's order.
-    private static func agentLines(_ card: ReplyUsageCard) -> [String] {
+    /// The card's lines, in the web's order (`usageLines`): what VoiceOver reads. A Persona reply's value is an estimate
+    /// (`estimate`); without `tokens` (the exchange reported none) there is no token or cache line.
+    static func lines(_ card: ReplyUsageCard, estimate: Bool, tokens: Bool) -> [String] {
         var lines: [String] = []
         if let cost = card.cost {
             lines.append(String(localized: "Request details"))
-            lines.append(String(localized: "Token value this turn: \(cost)"))
+            lines.append(estimate ? String(localized: "About \(cost) for this reply, estimated at list prices")
+                                  : String(localized: "Token value this turn: \(cost)"))
         }
         if !card.modelCosts.isEmpty {
             lines.append(String(localized: "By model:"))
             for (name, share) in card.modelCosts { lines.append(String(localized: "· \(name) \(share)")) }
         }
-        lines.append(String(localized: "Tokens: \(card.total) total · input \(card.input) · output \(card.output)"))
-        if let rate = card.rate {
-            lines.append(String(localized: "Cache breakdown: read \(card.cacheRead) · write \(card.cacheWrite) · hit rate \(rate)"))
-        } else {
-            lines.append(String(localized: "Cache breakdown: read \(card.cacheRead) · write \(card.cacheWrite)"))
+        if tokens {
+            lines.append(String(localized: "Tokens: \(card.total) total · input \(card.input) · output \(card.output)"))
+            if let rate = card.rate {
+                lines.append(String(localized: "Cache breakdown: read \(card.cacheRead) · write \(card.cacheWrite) · hit rate \(rate)"))
+            } else {
+                lines.append(String(localized: "Cache breakdown: read \(card.cacheRead) · write \(card.cacheWrite)"))
+            }
         }
         if let duration = card.duration { lines.append(String(localized: "Time \(duration)")) }
         if let name = card.singleModel { lines.append(String(localized: "Model: \(name)")) }
@@ -300,16 +299,6 @@ enum ReplyUsageText {
             lines.append(String(localized: "Suggestion: \(String(localized: "Cache hit rate is low; more context was billed again this turn"))"))
         }
         if card.cost == nil { lines.append(String(localized: "Cost unavailable for this turn; showing usage only")) }
-        return lines
-    }
-
-    /// A Persona conversation: the cost in plain words, and each model's share when there were several.
-    private static func personaLines(_ cost: TurnCost) -> [String] {
-        var lines = [String(localized: "About \(formatCost(cost.total)) for this reply, estimated at list prices")]
-        if cost.models.count >= 2 {
-            lines.append(String(localized: "By model:"))
-            for m in cost.models { lines.append(String(localized: "· \(replyModelName(m.model)) \(formatCost(m.cost))")) }
-        }
         return lines
     }
 }

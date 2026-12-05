@@ -241,6 +241,9 @@ struct SegmentedShareBar: View {
     }
 
     var shares: [Share]
+    /// The narrowest a share above zero is drawn; 0 (the default): its part of the width, however small. A reply's cost
+    /// card keeps a sliver for a kind of token with any count (#22903, the web's `minWidth: 3`).
+    var least: CGFloat = 0
 
     /// Zero shares draw no segment (the same rule as the web and Android bars); ids keep the series index, so the
     /// legend above still lines up with the colors.
@@ -250,16 +253,36 @@ struct SegmentedShareBar: View {
         GeometryReader { g in
             let gap = Theme.Size.rule
             let gaps = gap * CGFloat(max(visible.count - 1, 0))
+            let widths = Self.widths(visible.map(\.ratio), in: max(g.size.width - gaps, 0), least: least)
             HStack(spacing: gap) {
-                ForEach(visible) { share in
+                ForEach(Array(visible.enumerated()), id: \.element.id) { i, share in
                     Rectangle()
                         .fill(share.color)
-                        .frame(width: max(g.size.width - gaps, 0) * share.ratio)
+                        .frame(width: widths[i])
                 }
             }
         }
         .scaledFrame(height: Theme.Size.meter)
         .clipShape(.capsule)
         .accessibilityHidden(true) // the rows below say what each share is
+    }
+
+    /// Each share's width in `width`: its ratio's part, or `least` when that is narrower, the rest of the width shared
+    /// among the others by their ratios (again, until none of them falls under `least`).
+    nonisolated static func widths(_ ratios: [Double], in width: CGFloat, least: CGFloat) -> [CGFloat] {
+        guard least > 0 else { return ratios.map { width * CGFloat($0) } }
+        var held = Set<Int>()
+        while true {
+            let free = ratios.indices.filter { !held.contains($0) }
+            let room = max(0, width - least * CGFloat(held.count))
+            let sum = free.reduce(0.0) { $0 + ratios[$1] }
+            var out = [CGFloat](repeating: least, count: ratios.count)
+            var more = false
+            for i in free {
+                let w = sum > 0 ? room * CGFloat(ratios[i] / sum) : 0
+                if w < least { held.insert(i); more = true } else { out[i] = w }
+            }
+            if !more || held.count == ratios.count { return out }
+        }
     }
 }

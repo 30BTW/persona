@@ -797,7 +797,7 @@ on-demand model panel, not the everyday Assistant home (#6887).
   stays while it is open), or without a cost "23.4k tokens" with their lines in the dark tooltip (`--tooltip-bg`,
   13 px, at most 420 px, 500 ms into a hover, never pinned by a pointer). A Persona conversation's bar says "≈ $0.12"
   and nothing without a cost; its card is the Agent's, the value marked "Estimated at list prices" (#22903, the
-  owner, 2026-12-05: one card in both chats; the token detail is in the card, opened only on demand, super rule 4). On touch screens the text ends the copy + ⋯
+  owner, 2026-12-05: one card in both chats; the token detail is in the card, opened only on demand, super rule 4). The iPhone draws the same card in the sheet a tap on the cost under a reply opens (`ReplyUsageCardView`, #22903): the value in `Theme.Font.title` with "Estimated at list prices" or "token value this turn" beside it, the token bar the design system's `SegmentedShareBar` (a kind with any token keeps a 3 pt sliver), the cache hits as a 16 pt ring, the legend two to a row, the time and the model with their marks; VoiceOver reads its lines. On touch screens the text ends the copy + ⋯
   row: a tap holds the card or the tooltip, and a second tap on the text or a press elsewhere closes it.
   Translate (#8650) loads a hub-paged reply's full text before requesting its translation: the original and its
   full-text loading/retry control stay visible until the complete translation succeeds. Show original restores

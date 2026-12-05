@@ -1,6 +1,30 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ cache hits": {
+      "comment": "A reply's cost card (#22903): the cache hits' share of all input, e.g. \"99.3% cache hits\".",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ cache hits"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャッシュヒット %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存命中 %@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "%@ fills these into the app “%@”:": {
       "comment": "An app fill card's lead: the computer, then the app's name.",
       "localizations": {
@@ -131,6 +155,54 @@
         }
       }
     },
+    "Cache reads": {
+      "comment": "A reply's cost card (#22903): the legend of the tokens read from the prompt cache.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache reads"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャッシュ読み取り"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存读取"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Cache writes": {
+      "comment": "A reply's cost card (#22903): the legend of the tokens written to the prompt cache.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache writes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャッシュ書き込み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存写入"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Changed files after each reply": {
       "comment": "Settings › Agent switch: whether each finished Agent reply ends with the Changed files card",
       "extractionState": "manual",
@@ -177,6 +249,30 @@
           }
         }
       }
+    },
+    "Estimated at list prices": {
+      "comment": "Beside a Persona reply's value on its cost card (#22903): the value is an estimate at the models' list prices.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated at list prices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開価格での概算"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按公开价格估算"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Every program the computer's user runs, Agents and their tools included, counts toward a limit set for that user (or for the service Persona runs as). At the limit nothing new can start: Agents fail to start, and commands inside them fail.": {
       "extractionState": "manual",
@@ -318,6 +414,30 @@
         }
       }
     },
+    "Input [Reply Usage]": {
+      "comment": "A reply's cost card (#22903): the legend of the input tokens.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "入力"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Nothing here is waiting on you. [Notifications]": {
       "extractionState": "manual",
       "localizations": {
@@ -340,6 +460,30 @@
           }
         }
       }
+    },
+    "Output [Reply Usage]": {
+      "comment": "A reply's cost card (#22903): the legend of the output tokens.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Output"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "出力"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输出"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Persona doesn't start new Agents here until this is resolved.": {
       "extractionState": "manual",
@@ -1823,6 +1967,54 @@
           }
         }
       }
+    },
+    "token value this turn": {
+      "comment": "Beside an Agent turn's value on its cost card (#22903), after the amount: \"$0.12 token value this turn\".",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "token value this turn"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このターンのトークン価値"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本轮 token 价值"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Tokens · %@": {
+      "comment": "A reply's cost card (#22903): all the tokens of the exchange, e.g. \"Tokens · 1.21M\".",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tokens · %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "トークン · 合計 %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tokens · 共 %@"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Too many open files": {
       "extractionState": "manual",
@@ -82227,29 +82419,6 @@
           }
         }
       }
-    },
-    "Estimated cost of this reply": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Estimated cost of this reply"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この返信の概算費用"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这条回复的估算费用"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Evening": {
       "extractionState": "manual",
