@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/agentdays"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"slices"
 	"strings"
@@ -55,35 +56,10 @@ func (p weeklyReviewPort) OwnerWords(ctx context.Context, from, to time.Time, li
 	}, limit), err
 }
 
-// AgentLines reads the triage's turn events (session_work_events, kept 30 days): one line each, the Agent named as its
-// session is now. Assistant conversations and every space's sessions (Health among them) are left out.
+// AgentLines reads what the Agents did from their own conversations (agentdays, #23224), not the per-turn triage's
+// lines: the day digest condenses them in its one model call a day.
 func (p weeklyReviewPort) AgentLines(ctx context.Context, from, to time.Time, limit int) ([]modapi.WeeklyReviewAgentLine, error) {
-	st := p.s.workDB()
-	if st == nil {
-		return nil, errors.New("no database on this hub")
-	}
-	events, err := st.WorkEvents(ctx, from)
-	if err != nil {
-		return nil, err
-	}
-	var out []modapi.WeeklyReviewAgentLine
-	for _, e := range events {
-		if e.Kind != "triaged" || e.At.Before(from) || !e.At.Before(to) {
-			continue
-		}
-		line, _ := e.Detail["line"].(string)
-		if line = strings.TrimSpace(line); line == "" {
-			continue
-		}
-		if title, dir, ok := p.agent(e.MachineID, e.SessionID); ok {
-			out = append(out, modapi.WeeklyReviewAgentLine{At: e.At, Agent: title, Dir: dir, Line: textfmt.Clip(line, source.WordsMax)})
-		}
-	}
-	slices.SortStableFunc(out, func(a, b modapi.WeeklyReviewAgentLine) int { return a.At.Compare(b.At) })
-	if len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
+	return agentdays.New(ownerWordsHost{p.s}).Lines(ctx, from, to, limit), nil
 }
 
 // OwnerAgentWords reads the owner's own messages to their Agents off the work events (source.OwnerInputEvent, kept 30

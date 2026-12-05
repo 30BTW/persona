@@ -55,13 +55,14 @@ func contentOf(s assistantwire.WeeklyReviewSettingsSources) contentOn {
 
 func (o contentOn) any() bool { return o.conversations || o.agents || o.chats || o.knowledge }
 
-// key is the switches as kept with a digest ("cagk"), so a day read with other switches is read again.
+// key is the switches as kept with a digest ("cAgk"), so a day read with other switches is read again. The Agents' is
+// "A" since they are read from their conversations (#23224); a day kept with "a" read only the triage's lines.
 func (o contentOn) key() string {
 	var b strings.Builder
 	for _, s := range []struct {
 		on bool
 		c  byte
-	}{{o.conversations, 'c'}, {o.agents, 'a'}, {o.chats, 'g'}, {o.knowledge, 'k'}} {
+	}{{o.conversations, 'c'}, {o.agents, 'A'}, {o.chats, 'g'}, {o.knowledge, 'k'}} {
 		if s.on {
 			b.WriteByte(s.c)
 		}

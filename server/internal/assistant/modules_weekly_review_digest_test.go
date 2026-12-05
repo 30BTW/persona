@@ -40,9 +40,9 @@ func (st *weeklyReviewDigestStore) WorkEvents(_ context.Context, since time.Time
 	return slices.DeleteFunc(slices.Clone(st.events), func(e db.WorkEvent) bool { return e.At.Before(since) }), nil
 }
 
-// TestWeeklyReviewDigestReading: the day digests read the owner's own words and the Agents' turn lines in the window,
-// never a Health conversation or session, an Assistant conversation's turns, a slash command, or a conversation no
-// longer listed; a knowledge base switched off reads as empty.
+// TestWeeklyReviewDigestReading: the day digests read the owner's own words in the window, to Persona and to their
+// Agents, never a Health conversation or session, an Assistant conversation, a slash command, or a conversation no
+// longer listed; a knowledge base switched off reads as empty. The Agents' turns are agentdays' (its own tests).
 func TestWeeklyReviewDigestReading(t *testing.T) {
 	ctx := context.Background()
 	day := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
@@ -58,9 +58,6 @@ func TestWeeklyReviewDigestReading(t *testing.T) {
 	user := func(session string, hour int, body string) db.SearchHitRow {
 		return db.SearchHitRow{MachineID: "server", SessionID: session, Role: "user", TS: at(hour), Body: body}
 	}
-	triaged := func(machine, session string, when time.Time, line string) db.WorkEvent {
-		return db.WorkEvent{At: when, MachineID: machine, SessionID: session, Kind: "triaged", Detail: map[string]any{"line": line}}
-	}
 	told := func(machine, session string, when time.Time, text string) db.WorkEvent {
 		return db.WorkEvent{At: when, MachineID: machine, SessionID: session, Kind: source.OwnerInputEvent, Detail: map[string]any{"text": text}}
 	}
@@ -74,12 +71,7 @@ func TestWeeklyReviewDigestReading(t *testing.T) {
 			user("c-trip", 25, "Tomorrow's words"),
 		},
 		events: []db.WorkEvent{
-			triaged("mbp", "a-app", at(15), "Finished the sign-in redesign; tests pass."),
-			triaged("mbp", "a-health", at(16), "Logged a workout."),
-			triaged("server", "c-trip", at(17), "An Assistant conversation's turn."),
-			triaged("mbp", "a-app", at(-1), "Yesterday's turn."),
 			{At: at(14), MachineID: "mbp", SessionID: "a-app", Kind: replyWaitEvent},
-			triaged("mbp", "a-app", at(13), "Started the sign-in redesign."),
 			told("mbp", "a-app", at(12), "Make the sign-in button obvious."),
 			told("mbp", "a-health", at(12), "Log today's run."),
 			told("server", "c-trip", at(12), "A message to an Assistant conversation."),
@@ -102,7 +94,7 @@ func TestWeeklyReviewDigestReading(t *testing.T) {
 	withDevs.devs = devs
 	mbp, _ := withDevs.fleetMachine("mbp")
 	devs.setSessions("mbp", append(slices.Clone(agents), proto.Session{SessionID: "c-mbp", Cwd: mbp.assistantCwd(), Status: proto.StatusIdle}))
-	st.events = append(st.events, triaged("mbp", "c-mbp", at(18), "The assistant's own turn on the MacBook."))
+	st.events = append(st.events, told("mbp", "c-mbp", at(18), "To the assistant's own conversation on the MacBook."))
 	devs.add("server", "Server")
 	devs.setSessions("server", slices.Clone(conversations))
 	withDevs.devs = devs
@@ -116,15 +108,6 @@ func TestWeeklyReviewDigestReading(t *testing.T) {
 		t.Fatalf("limit 1: %+v", one)
 	}
 
-	lines, err := agentPort.AgentLines(ctx, day, day.AddDate(0, 0, 1), 10)
-	if err != nil || len(lines) != 2 || lines[0].Line != "Started the sign-in redesign." || lines[1].Agent != "app sign-in" ||
-		lines[1].Dir != "/home/u/src/app" {
-		t.Fatalf("agent lines %+v %v", lines, err)
-	}
-	if one, _ := agentPort.AgentLines(ctx, day, day.AddDate(0, 0, 1), 1); len(one) != 1 || one[0].Line != "Started the sign-in redesign." {
-		t.Fatalf("limit 1: %+v", one)
-	}
-
 	// What the owner told their Agents: the Health space, the assistant's own conversations (marked or known by their
 	// directory) and other days are left out, and a blank message is not one (#22076).
 	told2, err := agentPort.OwnerAgentWords(ctx, day, day.AddDate(0, 0, 1), 10)
@@ -133,7 +116,7 @@ func TestWeeklyReviewDigestReading(t *testing.T) {
 		told2[1].Text != "And another thing: check the dark mode." {
 		t.Fatalf("owner words to Agents %+v %v", told2, err)
 	}
-	// The limit keeps the newest, as AgentLines' does.
+	// The limit keeps the newest.
 	if one, _ := agentPort.OwnerAgentWords(ctx, day, day.AddDate(0, 0, 1), 1); len(one) != 1 ||
 		one[0].Text != "And another thing: check the dark mode." {
 		t.Fatalf("limit 1: %+v", one)

@@ -204,6 +204,23 @@ func TestDigestDaily(t *testing.T) {
 	if port.reads != reads || len(port.asked("digest")) != 1 {
 		t.Fatal("read again after a restart")
 	}
+	// A day kept with the Agents' older reading ("a": only the triage's lines, before #23224) is read again, once.
+	var kept map[string]any
+	if err := json.Unmarshal(port.rows[digestKey+"2026-12-01"], &kept); err != nil || kept["read"] != "cAgk" {
+		t.Fatalf("kept %v %v", kept, err)
+	}
+	kept["read"] = "cagk"
+	port.rows[digestKey+"2026-12-01"], _ = json.Marshal(kept)
+	s3 := newService(port, t.Logf)
+	s3.now = s.now
+	s3.digestDaily(ctx)
+	if port.reads == reads || len(port.asked("digest")) != 2 {
+		t.Fatal("a day kept with the older Agents reading was not read again")
+	}
+	s3.digestDaily(ctx)
+	if len(port.asked("digest")) != 2 {
+		t.Fatal("read again after the new reading was kept")
+	}
 
 	// A failure waits an hour.
 	port.readErr = errors.New("down")

@@ -50,8 +50,16 @@ Each source has its own switch in the settings, all on by default:
   conversation hidden from extensions (a health one among them) and the Health space are left out, and so is what
   Persona delivered there for someone else (another conversation, a notice, A2A, an extension; the index keeps none of
   it, #22046).
-- `agents`: the one line the triage writes at the end of each Agent turn (`session_work_events`, kept 30 days), with the
-  Agent's name and directory; the assistant's own conversations and every space's sessions are left out.
+- `agents`: what each Agent did, read from its own conversation (`server/internal/assistant/agentdays`, #23224), not
+  from the per-turn triage, which is off unless the owner turns it on: every turn an Agent ended that day (the
+  transcript's turn-end marker, from Claude Code and Codex alike; for another runtime, the next typed line) and the
+  last reply it wrote in that turn, or its closeout's account (`did`, with the status when not done). A day keeps the
+  latest four turns of each Agent, taken one round at a time across the Agents so every Agent that worked appears,
+  each line clipped to 300 characters and the day's lines to 150 and 24 KB; the day digest condenses them in the one
+  model call it makes a day. The Agent's name and directory come with each line; the assistant's own conversations,
+  subagents, deleted sessions and every space's sessions are left out, and a computer that cannot be reached is not
+  read. A day kept before this reading (its key's Agents letter `a` instead of `A`) is read again once. Beside them,
+  the owner's own app messages to their Agents (#22076).
 - `chats`: the knowledge base's chats and mail threads with messages on the window's dates.
 - `knowledge`: the knowledge base's project timeline lines and the minutes of meetings recorded in the window.
 
