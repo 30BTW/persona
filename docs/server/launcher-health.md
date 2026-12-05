@@ -361,6 +361,18 @@ a pinned task with a healthy recommended computer, the task's supervisor receive
 reason and recommendation. The queue keeps retrying. After 10 refusals or 30 minutes the start fails with the last
 reason. A refused `agent_start` tool call is answered immediately.
 
+A start that a runtime refuses because it has no room right now waits in the same queue (#23413,
+`server/internal/assistant/runtime_busy_queue.go`). These are the Antigravity companion's `agy_pool_full` (its shared
+worker pool is at `PERSONA_AGY_SHARED_MAX`), `agy_upgrading` and `agy_cold_start_timeout`, and any other coded
+`session.start` refusal whose data says both `"delivered": "none"` and `"retryable": true` (a cancelled start is not
+one). Nothing ran on the computer, so a later start cannot open a second Agent. The task stays open, its card reads
+as waiting with the reason, its supervisor is not woken and the stuck watch treats it as starting. The queue loop starts
+it again on the next minute sweep until it starts. The admission queue's 10 attempts and 30 minutes do not apply: the
+wait is bounded by `runtime_busy_max_wait_minutes` in `assistant.admission` (one hour by default, a positive number of
+minutes, changed through the same approval card), counted from the first busy refusal. Only past that bound does the
+start fail, with the ordinary receipt, supervisor signal and escalation. A non-retryable refusal such as
+`agy_incompatible` still fails at once.
+
 **Launcher groups** (#9674) cap tasks across launchers that draw on one shared resource, such as one subscription account pool behind several
 Claude Code compatible launchers, while other launchers stay free. Off by default: without `launcher_groups` no launcher line applies. Each
 group names its launchers exactly (an agent kind cannot tell a pooled launcher from a compatible one that is not) and one cap; a launcher

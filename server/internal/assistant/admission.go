@@ -100,6 +100,9 @@ type AdmissionSettings struct {
 	// LauncherGroups caps tasks across launchers that draw on one shared resource (one subscription account pool behind
 	// several launchers, say). Empty, the default: no launcher line at all.
 	LauncherGroups []LauncherGroup `json:"launcher_groups,omitempty"`
+	// RuntimeBusyMaxWaitMinutes bounds how long a task whose start a busy runtime refused (agy_pool_full and its kind)
+	// waits in the queue before its start fails (runtime_busy_queue.go); nil means one hour.
+	RuntimeBusyMaxWaitMinutes *int `json:"runtime_busy_max_wait_minutes,omitempty"`
 }
 
 // LauncherGroup is a set of launchers, by name, that share one budget, and the most tasks that may run on them at once
@@ -1041,6 +1044,9 @@ func (cfg AdmissionSettings) validate() error {
 	}
 	if cfg.HubMaxClaudeProcs != nil && *cfg.HubMaxClaudeProcs <= 0 {
 		return bad("hub_max_claude_procs")
+	}
+	if cfg.RuntimeBusyMaxWaitMinutes != nil && *cfg.RuntimeBusyMaxWaitMinutes <= 0 {
+		return bad("runtime_busy_max_wait_minutes")
 	}
 	for k, cap := range cfg.DirectionCapByDirection {
 		if strings.TrimSpace(k) == "" || cap <= 0 {

@@ -199,6 +199,7 @@
   "admission_working": "Agents working at once, every computer",
   "admission_hub_memory": "Free memory an Agent’s start needs, the hub’s computer",
   "admission_hub_working": "Agents working at once, the hub’s computer",
+  "admission_runtime_busy_wait": "Longest wait for a busy Agent runtime, in minutes",
   "admission_machine_memory": "Free memory an Agent’s start needs, {machine}",
   "admission_machine_working": "Agents working at once, {machine}",
   "admission_machine_load": "Load per core, {machine}",

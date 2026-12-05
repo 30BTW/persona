@@ -199,6 +199,7 @@
   "admission_working": "同时工作的 Agent 数，所有电脑",
   "admission_hub_memory": "启动 Agent 需要的可用内存，hub 所在的电脑",
   "admission_hub_working": "同时工作的 Agent 数，hub 所在的电脑",
+  "admission_runtime_busy_wait": "等待繁忙 Agent 运行时的最长时间（分钟）",
   "admission_machine_memory": "启动 Agent 需要的可用内存，{machine}",
   "admission_machine_working": "同时工作的 Agent 数，{machine}",
   "admission_machine_load": "每核负载上限，{machine}",

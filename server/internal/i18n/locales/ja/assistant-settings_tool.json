@@ -199,6 +199,7 @@
   "admission_working": "同時に作業するエージェント数、すべてのコンピューター",
   "admission_hub_memory": "エージェントの開始に必要な空きメモリー、ハブのコンピューター",
   "admission_hub_working": "同時に作業するエージェント数、ハブのコンピューター",
+  "admission_runtime_busy_wait": "混雑した Agent ランタイムを待つ最長時間（分）",
   "admission_machine_memory": "エージェントの開始に必要な空きメモリー、{machine}",
   "admission_machine_working": "同時に作業するエージェント数、{machine}",
   "admission_machine_load": "コアあたりの負荷の上限、{machine}",
