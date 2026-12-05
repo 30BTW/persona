@@ -1,39 +1,34 @@
 // Category content renderer for Settings v2 (#23352):
 // Polished Appearance & Shortcuts pages plus seamless real Persona components across all 14 other categories
 // and in-place Modules subpages (zero blank pages, lazy loading for heavy tabs).
-import { Suspense, useSyncExternalStore } from "react";
+import { Suspense } from "react";
 import { moduleFeaturesSource } from "../../core/module-features";
 import { ModuleSettingsPage } from "../../core/ModuleSettingsPage";
 import { t } from "../../i18n";
-import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { lazyPage } from "../../lib/lazy-page";
 import type { IntegrationsRoute, IntegrationView } from "../../lib/settings-href";
 import { settingsPrefill } from "../../lib/settings-prefill";
 import { Loading } from "../../ui/atoms";
 import { HubList } from "../Hubs";
-import { PageBoundary } from "../PageBoundary";
-import { About, AgentPreferences, AgentSections, Devices, Models } from "../SettingsLegacy";
+import { About, Devices } from "../SettingsLegacy";
 import { AgentGroup } from "../settings/AgentGroup";
-import { AgentsDisplayRow } from "../settings/AgentsDisplayRow";
 import { AssistantSettings } from "../settings/AssistantSettings";
-import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { DevModeRows } from "../settings/DevModeSettings";
-import { HerdrSessions } from "../settings/HerdrSessions";
-import { HiddenAgentDirs } from "../settings/HiddenAgentDirs";
 import { HubSettings } from "../settings/HubSettings";
 import { decodeIntegrationsRoute } from "../settings/integrations/compat/legacy-routes";
 import type { ModelsPage } from "../settings/models-pages";
-import { ModelsSettings } from "../settings/ModelsSettings";
-import { AGENT_KINDS, type AgentTab, type SettingsSection } from "../settings/nav";
+import type { SettingsSection } from "../settings/nav";
 import { RecoverySettings } from "../settings/RecoverySettings";
 import { Group, Row } from "../settings/SettingsParts";
 import { ShortcutSettings } from "../settings/ShortcutSettings";
+import { AgentsPage } from "./AgentsPage";
 import { AppearancePage } from "./AppearancePage";
 import { AssistantPage } from "./AssistantPage";
 import { AutomationPage } from "./AutomationPage";
 import { GeneralPage } from "./GeneralPage";
 import { KnowledgePage } from "./KnowledgePage";
 import { MemoryPage } from "./MemoryPage";
+import { ModelsPageV2 } from "./ModelsPageV2";
 import { NotificationsPage } from "./NotificationsPage";
 import { PermissionsPage } from "./PermissionsPage";
 import { enabledModuleSubpages, type V2CategoryId, type V2ModuleSubpageMeta } from "./registry";
@@ -41,7 +36,6 @@ import { enabledModuleSubpages, type V2CategoryId, type V2ModuleSubpageMeta } fr
 const Integrations = lazyPage(() => import("../settings/Integrations").then((m) => m.Integrations));
 const LabsSettings = lazyPage(() => import("../settings/Labs").then((m) => m.LabsSettings));
 const ModuleFeaturesForm = lazyPage(() => import("../settings/configuration/ConfigurationForm").then((m) => m.ConfigurationForm));
-const Repositories = lazyPage(() => import("../settings/Repositories").then((m) => m.Repositories));
 
 export interface CategoryContentProps {
   category: V2CategoryId;
@@ -118,28 +112,16 @@ export function CategoryContent({
       return <PermissionsPage manager={linkedManager} />;
     case "models":
       return (
-        <ModelsSettings
+        <ModelsPageV2
           requested={modelsPage}
-          onPage={(view) => onNavigate("models", { view })}
           manager={manager}
-          providers={<Models />}
+          linkedManager={linkedManager}
           purpose={sub}
-          onPurpose={(id) => onNavigate("models", id ? { sub: id } : { view: "uses" })}
-          onProviders={() => onNavigate("models", { view: "connections", anchor: "settings-providers" })}
-          onJump={(target) => {
-            if (target === "providers") onNavigate("models", { view: "connections", anchor: "settings-providers" });
-            else if (target.startsWith("purpose:")) onNavigate("models", { sub: target.slice("purpose:".length) });
-            else if (target.startsWith("agent:")) {
-              const ag = target.slice("agent:".length);
-              if ((AGENT_KINDS as readonly string[]).includes(ag)) {
-                onNavigate("agents", { anchor: `settings-${ag as AgentTab}` });
-              }
-            }
-          }}
+          onNavigate={onNavigate}
         />
       );
     case "agents":
-      return <AgentsV2 section={agentSection} manager={linkedManager} />;
+      return <AgentsPage section={agentSection} manager={linkedManager} />;
     case "integrations": {
       const route = integration ?? decodeIntegrationsRoute("integrations", null);
       return (
@@ -204,30 +186,6 @@ export function CategoryContent({
     default:
       return null;
   }
-}
-
-function AgentsV2({ section, manager }: { section: SettingsSection | null; manager?: string }) {
-  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
-  return (
-    <>
-      <AgentPreferences />
-      <Group title={t("settings-v2.section_list_display")} anchor="agents-display">
-        <AgentsDisplayRow />
-      </Group>
-      <HiddenAgentDirs />
-      <HerdrSessions />
-      <ConfigurationManager manager={manager}>
-        {(target) => (
-          <PageBoundary page="repositories">
-            <Suspense fallback={<Group title={t("settings-repositories.title")}><Loading /></Group>}>
-              <Repositories key={`${target}:${owner}`} manager={target} owner={owner} defaultExpanded />
-            </Suspense>
-          </PageBoundary>
-        )}
-      </ConfigurationManager>
-      <AgentSections section={section} />
-    </>
-  );
 }
 
 function ModulesV2({ onOpenModule }: { onOpenModule: (moduleId: string) => void }) {
