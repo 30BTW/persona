@@ -783,8 +783,9 @@ private fun ChatPage(inputs: ChatPageInputs) {
     val pageModeChanges = rememberChatPageModeChanges(
         key, repository, scope, session, renderStyle, pageAwait.timeline, pageAwait.timelineVersion, pageProjection.projection,
     )
+    // The lines present the snapshot window the projection was built from (atomic pairing, see rememberChatPageProjection).
     val pageLines = rememberChatPageLines(
-        key, renderStyle, viewSnapshot, session, pageTrays.foldsBackground, pageTrays.supervisingConversation,
+        key, renderStyle, pageProjection.projectedSnapshot, session, pageTrays.foldsBackground, pageTrays.supervisingConversation,
         pageRequests.tasks, pageRequests.taskTodos.value, pageHeaderFold.search, pageHeaderFold.openWork,
         pageProjection.projection, rewindEdit.displayedFeed, rewindEdit.taskPlans, rewindEdit.taskCards,
         childCards.list, modeChanges = pageModeChanges.changes, modeChangesUntil = pageModeChanges.until,

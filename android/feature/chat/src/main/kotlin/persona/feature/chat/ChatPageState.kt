@@ -374,7 +374,9 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
     val modelChanges = PersonaTheme.style == AppStyle.Glass
     val childPlaces = remember(key) { persona.core.domain.lines.ChildSessionPlaces() }
     val places = remember(children) { childPlaces.places(children) }
-    val earliest = remember(snapshot.hasOlder, snapshot.items) { loadedEarliest(snapshot.items, snapshot.hasOlder) }
+    val earliest = remember(snapshot.hasOlder, snapshot.olderBoundaryKnown, snapshot.loading, snapshot.items) {
+        loadedEarliest(snapshot.items, snapshot.hasOlder, snapshot.olderBoundaryKnown, snapshot.loading)
+    }
     val baseLines = remember(assistantPresentation, search.selected, resolvedJumpItem, feed, tasks, taskPlans, taskTodos,
         taskCardProjection, renderStyle, inlineRecords, nestedSubagents, viewedStrips, modelChanges, places, snapshot.hasOlder, earliest, openWork) {
         searchVisibleLines(assistantPresentation.foreground, search.selected?.itemId ?: resolvedJumpItem)
@@ -409,14 +411,36 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
 }
 
 /**
+ * A timeline projection paired atomically with the snapshot window it was built from, so
+ * [rememberChatPageLines] never mixes an older projection's line IDs with a newer snapshot's items
+ * or pagination boundary while `Dispatchers.Default` computes the next projection.
+ */
+internal data class ProjectedTimeline(
+    val snapshot: persona.core.domain.lines.ChatSnapshot =
+        persona.core.domain.lines.ChatSnapshot(emptyList(), emptyList(), persona.core.domain.lines.TaskIndex()),
+    val items: List<Item>? = null,
+    val hasOlder: Boolean = false,
+    val olderBoundaryKnown: Boolean = false,
+    val loading: Boolean = true,
+)
+
+/**
  * When the oldest loaded transcript item happened while older pages remain unloaded (web `loadedFrom`,
  * `ModeChanges` `earliest`): holds back older feed items, task cards and mode changes until those pages load.
- * Returns [java.time.Instant.MAX] when [hasOlder] is true but no loaded item carries a timestamp yet, so older
- * history never floods an empty or untimed partial page.
+ * Also holds back timed history while the initial transcript page is still loading or its older-history
+ * boundary is unknown, and returns [java.time.Instant.MAX] when no loaded item carries a timestamp yet, so
+ * older feed items never flood an empty, loading, or untimed partial page.
  */
-internal fun loadedEarliest(items: List<Item>, hasOlder: Boolean): java.time.Instant? =
-    if (!hasOlder) null
-    else items.firstNotNullOfOrNull { item -> persona.core.contracts.parseTime(item.ts) } ?: java.time.Instant.MAX
+internal fun loadedEarliest(
+    items: List<Item>,
+    hasOlder: Boolean,
+    olderBoundaryKnown: Boolean = true,
+    loading: Boolean = false,
+): java.time.Instant? = when {
+    loading && items.isEmpty() -> java.time.Instant.MAX
+    !hasOlder && olderBoundaryKnown -> null
+    else -> items.firstNotNullOfOrNull { item -> persona.core.contracts.parseTime(item.ts) } ?: java.time.Instant.MAX
+}
 
 /** What [rememberChatPageLines] hands back to ChatPage: plain values, and the state objects ChatPage reads and writes. */
 internal class ChatPageLines(
@@ -1146,22 +1170,38 @@ internal fun rememberChatPageProjection(
         streaming = snapshot.streamingItemIds.isNotEmpty(),
     )
     val currentEmptyGuards = rememberUpdatedState(emptyGuards)
-    val projection by produceState(persona.core.domain.lines.ChatSnapshot(emptyList(), emptyList(), persona.core.domain.lines.TaskIndex()),
-        items, live, openWork, emptyGuards, projectionVersion) {
-        value = withContext(Dispatchers.Default) {
+    // Pair the async projection atomically with the snapshot window it was built from, so folding and feed clipping
+    // never mix an older projection's line IDs with a newer snapshot's items or pagination boundary (#23181 keeps
+    // display IDs stable; canonicalItemIds stays the newest map, a superset for the paired items).
+    val hasOlder = snapshot.hasOlder
+    val olderBoundaryKnown = snapshot.olderBoundaryKnown
+    val loading = snapshot.loading
+    val projected by produceState(ProjectedTimeline(),
+        items, hasOlder, olderBoundaryKnown, loading, live, openWork, emptyGuards, projectionVersion) {
+        val lines = withContext(Dispatchers.Default) {
             timeline.lines(items, live, openWork.toSet(), emptyGuards)
         }
+        value = ProjectedTimeline(lines, items, hasOlder, olderBoundaryKnown, loading)
         projectedFrom.value = items
+    }
+    val projection = projected.snapshot
+    val projectedSnapshot = remember(snapshot, projected) {
+        projected.items?.let { built ->
+            snapshot.copy(items = built, hasOlder = projected.hasOlder,
+                olderBoundaryKnown = projected.olderBoundaryKnown, loading = projected.loading)
+        } ?: snapshot.copy(items = emptyList(), hasOlder = false, olderBoundaryKnown = false, loading = true)
     }
     // Where the header counts "Working 22 min" from: the start of the turn that runs now (iOS `Turn.startedAt`).
     val runningSince = remember(projection) { projection.liveTurnId?.let { id -> projection.turns.firstOrNull { it.id == id }?.start } }
     val liveWorkLines = remember(projection) { liveWorkIds(projection.lines) }
-    return ChatPageProjection(projection, runningSince, liveWorkLines, emptyGuards, currentEmptyGuards)
+    return ChatPageProjection(projection, projectedSnapshot, runningSince, liveWorkLines, emptyGuards, currentEmptyGuards)
 }
 
 /** What [rememberChatPageProjection] hands back to ChatPage. */
 internal class ChatPageProjection(
     val projection: persona.core.domain.lines.ChatSnapshot,
+    /** The snapshot window [projection] was built from: what [rememberChatPageLines] presents alongside it. */
+    val projectedSnapshot: persona.core.contracts.api.ChatSnapshot,
     val runningSince: java.time.Instant?,
     val liveWorkLines: Set<String>,
     val emptyGuards: EmptyResponseGuards,
