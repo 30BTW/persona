@@ -79,8 +79,11 @@ describe("startupMatcher", () => {
 
   it("keeps the Inbox's task and personal to-do copy in the lazy catalog for all three languages", () => {
     const configured = startupMatcher(startup);
-    for (const key of ["linked_task", "legacy_linked_task", "linked_personal_todo", "following_task",
-      "unlink_task", "stop_following", "unlink_task_failed", "refresh_links_failed"] as const) {
+    for (const key of [
+      "linked_task", "suggested_task", "legacy_linked_task", "linked_personal_todo", "following_task",
+      "confirm_task_link", "dismiss_task_link", "rebind_task_link", "unlink_task", "stop_following",
+      "confirmed_task_toast", "confirm_task_failed", "dismiss_task_failed", "unlink_task_failed", "refresh_links_failed",
+    ] as const) {
       expect(configured(`inbox-inboxdetail.${key}`), key).toBe(false);
       for (const catalog of [inboxDetailEn, inboxDetailJa, inboxDetailZh]) expect(catalog[key], key).toMatch(/\S/);
     }
@@ -89,11 +92,15 @@ describe("startupMatcher", () => {
       for (const catalog of [inboxLineEn, inboxLineJa, inboxLineZh]) expect(catalog[key], key).toMatch(/\S/);
     }
     expect(inboxDetailZh.linked_task).toBe("关联任务");
+    expect(inboxDetailZh.suggested_task).toBe("可能相关");
     expect(inboxDetailZh.linked_personal_todo).toBe("已加入待办");
     for (const key of Object.keys(inboxTaskLinkEn)) {
       expect(configured(`inbox-task-link.${key}`), key).toBe(false);
     }
-    for (const key of ["action_short", "menu_link_existing", "menu_create_task", "route_agent_if_live", "route_supervisor_first"] as const) {
+    for (const key of [
+      "action_short", "menu_link_existing", "menu_create_task", "route_agent_if_live", "route_supervisor_first",
+      "rebind_title", "rebind_from_notice", "rebind_current", "submit_rebind", "rebound_toast", "rebind_failed", "no_other_active_tasks",
+    ] as const) {
       for (const catalog of [inboxTaskLinkEn, inboxTaskLinkJa, inboxTaskLinkZh]) expect(catalog[key], key).toMatch(/\S/);
     }
   });

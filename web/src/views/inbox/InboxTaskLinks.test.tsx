@@ -7,9 +7,11 @@ import { loadRoutedItem, resetInboxForTests, useInbox, type InboxItem } from "..
 import type { Todo } from "../../lib/todos";
 import { settleRosterDefault } from "../../lib/manager-choice";
 import { setRoster } from "../../lib/managers";
-import { taskID } from "../../lib/task-core-wire";
+import { taskID, taskManagerID } from "../../lib/task-core-wire";
 import { inboxWorkRoster, publishInboxWorkRoster } from "../../test/inbox-work-fixture";
+import { Toasts } from "../../ui/atoms";
 import { InboxDetail } from "./InboxDetail";
+import { closeInboxTaskDialogs, InboxTaskDialogsHost } from "./InboxTaskDialogsHost";
 import { InboxTaskLinks } from "./InboxTaskLinks";
 
 let todos: Todo[] = [];
@@ -38,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  closeInboxTaskDialogs();
   setRoster(null);
   resetInboxForTests();
   vi.unstubAllGlobals();
@@ -198,7 +201,8 @@ it("prefers the manager's projection and distinguishes task links, following and
     ["已加入待办Save the notes", "/personal-todos/items/todo-personal?manager=assistant"],
   ]);
   expect(section.textContent).toContain("持续跟进中");
-  expect([...section.querySelectorAll("button")].map((x) => x.textContent)).toEqual(["停止跟进"]);
+  expect([...section.querySelectorAll('[data-inbox-task-link="task-followed"] button')].map((x) => x.textContent)).toEqual(["停止跟进"]);
+  expect([...section.querySelectorAll('[data-inbox-task-link="task-reported"] button')].map((x) => x.textContent)).toEqual(["改绑", "解除关联"]);
   expect(section.textContent).not.toMatch(/Current investigation|Investigate the report/);
 });
 
@@ -263,4 +267,420 @@ it("unlinks static and entity associations on the owning assistant and refreshes
     "DELETE /api/v1/tasks/entity/inbox-items/example%3Aevent work",
     "GET /api/v1/inbox/example:event work",
   ]);
+});
+
+it.each([
+  ["en", "Possibly related", "Linked task", "Confirm", "Rebind", "Not this", "Unlink"],
+  ["zh-Hans", "可能相关", "关联任务", "确认关联", "改绑", "不是这个", "解除关联"],
+  ["ja", "関連候補", "関連するタスク", "関連付けを確定", "付け替え", "対象外", "関連付けを解除"],
+] as const)(
+  "distinguishes suggested vs confirmed links in %s, treats omitted link_state as confirmed, and hides controls when tasksInbox is off",
+  async (lang, suggestedLabel, confirmedLabel, confirmLabel, rebindLabel, dismissLabel, unlinkLabel) => {
+    await initI18n(lang);
+    try {
+      publishInboxWorkRoster();
+      draw({
+        ...item,
+        agent: undefined,
+        linked_tasks: [
+          { id: taskID("task-a-suggested"), title: "Candidate task", phase: "working", via: "link", link_id: "lnk_1", link_state: "suggested", source_kind: "judge", confidence: "medium" },
+          { id: taskID("task-b-legacy"), title: "Legacy confirmed task", phase: "idle", via: "agent" },
+          { id: taskID("task-c-confirmed"), title: "Confirmed forward task", phase: "working", via: "forward", link_state: "confirmed", source_kind: "forward" },
+        ],
+      });
+
+      const rows = [...host.querySelectorAll<HTMLElement>("[data-inbox-task-link]")];
+      // Confirmed links appear ahead of suggested candidates; legacy omitted link_state is treated as confirmed.
+      expect(rows.map((r) => [r.dataset.inboxTaskLink, r.dataset.linkState, r.dataset.linkVia])).toEqual([
+        ["task-b-legacy", "confirmed", "agent"],
+        ["task-c-confirmed", "confirmed", "forward"],
+        ["task-a-suggested", "suggested", "link"],
+      ]);
+
+      expect(rows[0]!.textContent).toContain(confirmedLabel);
+      expect(rows[0]!.textContent).not.toContain(suggestedLabel);
+      expect([...rows[0]!.querySelectorAll("button")].map((b) => b.textContent)).toEqual([rebindLabel, unlinkLabel]);
+
+      expect(rows[1]!.textContent).toContain(confirmedLabel);
+      expect([...rows[1]!.querySelectorAll("button")].map((b) => b.textContent)).toEqual([rebindLabel, unlinkLabel]);
+
+      expect(rows[2]!.textContent).toContain(suggestedLabel);
+      expect(rows[2]!.textContent).not.toContain(confirmedLabel);
+      expect([...rows[2]!.querySelectorAll("button")].map((b) => b.textContent)).toEqual([confirmLabel, rebindLabel, dismissLabel]);
+
+      // Older manager without tasks_inbox_v1: still distinguishes suggested visually, hides governance buttons.
+      draw({
+        ...item,
+        manager: "older",
+        agent: undefined,
+        linked_tasks: [
+          { id: taskID("task-a-suggested"), title: "Candidate task", phase: "working", via: "link", link_state: "suggested" },
+        ],
+      });
+      const olderRow = host.querySelector<HTMLElement>('[data-inbox-task-link="task-a-suggested"]')!;
+      expect(olderRow.dataset.linkState).toBe("suggested");
+      expect(olderRow.textContent).toContain(suggestedLabel);
+      expect(olderRow.textContent).not.toContain(confirmedLabel);
+      expect(olderRow.querySelectorAll("button")).toHaveLength(0);
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  },
+);
+
+it("confirms and dismisses suggested links, unlinks via=agent/forward, and handles failures with friendly errorText", async () => {
+  let current: InboxItem = {
+    ...item,
+    manager: "work",
+    agent: undefined,
+    linked_tasks: [
+      { id: taskID("task-sugg"), title: "Suggested task", phase: "working", via: "link", link_id: "lnk_sugg", link_state: "suggested", source_kind: "judge", confidence: "high" },
+      { id: taskID("task-sugg-2"), title: "Wrong candidate", phase: "idle", via: "link", link_id: "lnk_wrong", link_state: "suggested", source_kind: "judge", confidence: "low" },
+      { id: taskID("task-agent"), title: "Agent task", phase: "working", via: "agent", link_state: "confirmed", source_kind: "handoff" },
+    ],
+  };
+  let failNextConfirm = true;
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === "/api/v1/managers") return Response.json(inboxWorkRoster);
+    const method = init?.method ?? "GET";
+    requests.push(`${method} ${path} ${new Headers(init?.headers).get("X-Persona-Manager")}`);
+    if (method === "POST" && path.endsWith("/confirm")) {
+      if (failNextConfirm) {
+        failNextConfirm = false;
+        return Response.json({ error: "task link already archived" }, { status: 409 });
+      }
+      current = {
+        ...current,
+        linked_tasks: current.linked_tasks?.map((l) =>
+          path.includes(`/tasks/${l.id}/`) ? { ...l, link_state: "confirmed", source_kind: "manual" } : l,
+        ),
+      };
+      return Response.json({ link: { id: "lnk_sugg", kind: "inbox_item", external_ref: `inbox:${current.id}`, role: "context", created_at: "", updated_at: "" } });
+    }
+    if (method === "DELETE" && path.includes("/tasks/")) {
+      current = {
+        ...current,
+        linked_tasks: current.linked_tasks?.filter((l) => !path.includes(`/tasks/${l.id}/`)),
+      };
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({ ...current, manager: undefined, linked_tasks: current.linked_tasks?.length ? current.linked_tasks : undefined });
+  }));
+
+  publishInboxWorkRoster();
+  function LiveLinks() {
+    const row = useInbox((s) => s.history[0]);
+    return (
+      <>
+        {row ? <InboxTaskLinks item={row} /> : null}
+        <Toasts />
+      </>
+    );
+  }
+  await act(async () => loadRoutedItem(current.id, current.manager));
+  await act(async () => root.render(<LiveLinks />));
+  requests.length = 0;
+
+  // 1. Confirm failure shows friendly errorText and keeps suggested state intact.
+  const confirmBtn = host.querySelector<HTMLButtonElement>('[data-inbox-task-link="task-sugg"] [data-task-action="confirm"]')!;
+  await act(async () => confirmBtn.click());
+  expect(document.body.textContent).toContain("无法确认任务关联。task link already archived");
+  expect(host.querySelector<HTMLElement>('[data-inbox-task-link="task-sugg"]')?.dataset.linkState).toBe("suggested");
+
+  // 2. Retry confirm succeeds -> transitions to confirmed and shows ok toast.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-inbox-task-link="task-sugg"] [data-task-action="confirm"]')!.click());
+  expect(host.querySelector<HTMLElement>('[data-inbox-task-link="task-sugg"]')?.dataset.linkState).toBe("confirmed");
+  expect(document.body.textContent).toContain("已确认关联到「Suggested task」");
+
+  // 3. Dismiss second suggested candidate -> calls DELETE tombstone and removes it.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-inbox-task-link="task-sugg-2"] [data-task-action="dismiss"]')!.click());
+  expect(host.querySelector('[data-inbox-task-link="task-sugg-2"]')).toBeNull();
+
+  // 4. Unlink via="agent" -> calls DELETE tombstone and removes it.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-inbox-task-link="task-agent"] [data-task-action="unlink"]')!.click());
+  expect(host.querySelector('[data-inbox-task-link="task-agent"]')).toBeNull();
+
+  expect(requests).toEqual([
+    "POST /api/v1/tasks/task-sugg/inbox-items/example%3Aevent/confirm work",
+    "GET /api/v1/inbox/example:event work",
+    "POST /api/v1/tasks/task-sugg/inbox-items/example%3Aevent/confirm work",
+    "GET /api/v1/inbox/example:event work",
+    "DELETE /api/v1/tasks/task-sugg-2/inbox-items/example%3Aevent work",
+    "GET /api/v1/inbox/example:event work",
+    "DELETE /api/v1/tasks/task-agent/inbox-items/example%3Aevent work",
+    "GET /api/v1/inbox/example:event work",
+  ]);
+});
+
+it("disables all row actions and blocks synchronous double-clicks while a mutation is in flight", async () => {
+  let resolveConfirm!: () => void;
+  let confirmCalls = 0;
+  const current: InboxItem = {
+    ...item,
+    manager: "work",
+    agent: undefined,
+    linked_tasks: [
+      { id: taskID("task-sugg"), title: "Candidate task", phase: "working", via: "link", link_state: "suggested" },
+      { id: taskID("task-other"), title: "Other linked task", phase: "idle", via: "forward", link_state: "confirmed" },
+    ],
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === "/api/v1/managers") return Response.json(inboxWorkRoster);
+    if (init?.method === "POST" && path.endsWith("/confirm")) {
+      confirmCalls += 1;
+      await new Promise<void>((r) => { resolveConfirm = r; });
+      return Response.json({ link: { id: "lnk_1", kind: "inbox_item", external_ref: `inbox:${current.id}`, role: "context", created_at: "", updated_at: "" } });
+    }
+    return Response.json({ ...current, manager: undefined });
+  }));
+
+  publishInboxWorkRoster();
+  draw(current);
+
+  const confirmBtn = host.querySelector<HTMLButtonElement>('[data-inbox-task-link="task-sugg"] [data-task-action="confirm"]')!;
+  const allButtons = () => [...host.querySelectorAll<HTMLButtonElement>("[data-inbox-task-links] button")];
+
+  // Synchronous double-click before state updates only sends one request.
+  act(() => {
+    confirmBtn.click();
+    confirmBtn.click();
+  });
+  expect(confirmCalls).toBe(1);
+  expect(allButtons().every((b) => b.disabled)).toBe(true);
+  expect(confirmBtn.getAttribute("aria-busy")).toBe("true");
+
+  await act(async () => {
+    resolveConfirm();
+    await Promise.resolve();
+  });
+  expect(allButtons().every((b) => !b.disabled)).toBe(true);
+});
+
+it("opens the lazy Rebind dialog from InboxTaskLinks, submits rebind, and refreshes the item", async () => {
+  let current: InboxItem = {
+    ...item,
+    manager: "work",
+    agent: undefined,
+    linked_tasks: [
+      { id: taskID("task-old"), title: "Old forward task", phase: "working", via: "forward", link_state: "confirmed" },
+    ],
+  };
+  const calls: { method: string; path: string; manager: string | null; body?: unknown }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === "/api/v1/managers") return Response.json(inboxWorkRoster);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ method, path, manager: new Headers(init?.headers).get("X-Persona-Manager"), body });
+    if (path === "/api/v1/tasks") {
+      return Response.json({
+        tasks: [
+          { id: taskID("task-old"), manager: taskManagerID("work"), title: "Old forward task", phase: "working", updated_at: "" },
+          { id: taskID("task-new"), manager: taskManagerID("work"), title: "New target task", phase: "needs_you", updated_at: "" },
+        ],
+        counts: { open: 2, closed: 0, needs_you: 1 },
+      });
+    }
+    if (method === "POST" && path.endsWith("/rebind")) {
+      current = {
+        ...current,
+        linked_tasks: [{ id: taskID("task-new"), title: "New target task", phase: "needs_you", via: "link", link_state: "confirmed", source_kind: "manual" }],
+      };
+      return Response.json({ link: { id: "lnk_rebound", kind: "inbox_item", external_ref: `inbox:${current.id}`, role: "context", created_at: "", updated_at: "" } });
+    }
+    return Response.json({ ...current, manager: undefined });
+  }));
+
+  publishInboxWorkRoster();
+  function LiveWithHost() {
+    const row = useInbox((s) => s.history[0]);
+    return (
+      <>
+        {row ? <InboxTaskLinks item={row} /> : null}
+        <InboxTaskDialogsHost />
+        <Toasts />
+      </>
+    );
+  }
+  await act(async () => loadRoutedItem(current.id, current.manager));
+  await act(async () => root.render(<LiveWithHost />));
+  calls.length = 0;
+
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-inbox-task-link="task-old"] [data-task-action="rebind"]')!.click());
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-testid="inbox-link-task-option"][data-task-id="task-old"]')).not.toBeNull();
+  });
+
+  const oldOpt = document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"][data-task-id="task-old"]')!;
+  const newOpt = document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"][data-task-id="task-new"]')!;
+  expect(oldOpt.disabled).toBe(true);
+  expect(newOpt.disabled).toBe(false);
+
+  act(() => newOpt.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')!.click());
+  await vi.waitFor(() => {
+    expect(host.querySelector('[data-inbox-task-link="task-new"]')).not.toBeNull();
+  });
+
+  expect(calls.find((c) => c.method === "POST" && c.path.endsWith("/rebind"))).toEqual({
+    method: "POST",
+    path: "/api/v1/tasks/task-old/inbox-items/example%3Aevent/rebind",
+    manager: "work",
+    body: { to_task_id: "task-new" },
+  });
+  expect(host.querySelector('[data-inbox-task-link="task-old"]')).toBeNull();
+  expect(host.querySelector('[data-inbox-task-link="task-new"]')?.textContent).toContain("New target task");
+  expect(document.body.textContent).toContain("已改绑到「New target task」");
+});
+
+it("surfaces dismiss and refresh failures via friendly errorText toasts without raw stacks", async () => {
+  const current: InboxItem = {
+    ...item,
+    manager: "work",
+    agent: undefined,
+    linked_tasks: [
+      { id: taskID("task-sugg"), title: "Candidate task", phase: "working", via: "link", link_state: "suggested" },
+    ],
+  };
+  let failRefresh = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === "/api/v1/managers") return Response.json(inboxWorkRoster);
+    if (init?.method === "DELETE") {
+      return Response.json({ error: "permission denied" }, { status: 403 });
+    }
+    if (init?.method === "POST" && path.endsWith("/confirm")) {
+      failRefresh = true;
+      return Response.json({ link: { id: "lnk_1", kind: "inbox_item", external_ref: `inbox:${current.id}`, role: "context", created_at: "", updated_at: "" } });
+    }
+    if (failRefresh) {
+      return Response.json({ error: "temporary timeout" }, { status: 503 });
+    }
+    return Response.json({ ...current, manager: undefined });
+  }));
+
+  publishInboxWorkRoster();
+  act(() => {
+    root.render(
+      <>
+        <InboxTaskLinks item={current} />
+        <Toasts />
+      </>,
+    );
+  });
+
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-task-action="dismiss"]')!.click());
+  expect(document.body.textContent).toContain("无法忽略此关联建议。permission denied");
+  expect(document.body.textContent).not.toMatch(/at\s+\w+\s*\(/);
+
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')!.click());
+  expect(document.body.textContent).toContain("无法刷新关联内容。");
+  expect(document.body.textContent).toContain("temporary timeout");
+});
+
+it("keeps per-item pending state isolated across item switches and manager-stamp normalization", async () => {
+  let resolveA!: () => void;
+  let resolveB!: () => void;
+  let confirmCallsA = 0;
+  let confirmCallsB = 0;
+  const itemA: InboxItem = {
+    ...item,
+    id: "example:item-a",
+    manager: undefined,
+    agent: undefined,
+    linked_tasks: [
+      { id: taskID("task-a"), title: "Task A", phase: "working", via: "link", link_state: "suggested" },
+    ],
+  };
+  const itemB: InboxItem = {
+    ...item,
+    id: "example:item-b",
+    manager: "assistant",
+    agent: undefined,
+    linked_tasks: [
+      { id: taskID("task-b"), title: "Task B", phase: "working", via: "link", link_state: "suggested" },
+    ],
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path === "/api/v1/managers") return Response.json(inboxWorkRoster);
+    if (init?.method === "POST" && path.includes("/tasks/task-a/")) {
+      confirmCallsA += 1;
+      await new Promise<void>((r) => { resolveA = r; });
+      return Response.json({ link: { id: "lnk_a", kind: "inbox_item", external_ref: `inbox:${itemA.id}`, role: "context", created_at: "", updated_at: "" } });
+    }
+    if (init?.method === "POST" && path.includes("/tasks/task-b/")) {
+      confirmCallsB += 1;
+      await new Promise<void>((r) => { resolveB = r; });
+      return Response.json({ link: { id: "lnk_b", kind: "inbox_item", external_ref: `inbox:${itemB.id}`, role: "context", created_at: "", updated_at: "" } });
+    }
+    return Response.json({ ...(path.includes("item-b") ? itemB : itemA), manager: undefined });
+  }));
+
+  publishInboxWorkRoster();
+  // Render same InboxTaskLinks instance across itemA -> itemB -> itemA (stamped).
+  act(() => root.render(<InboxTaskLinks item={itemA} />));
+  act(() => host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')!.click());
+  expect(confirmCallsA).toBe(1);
+  expect(host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')?.disabled).toBe(true);
+  expect(host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')?.getAttribute("aria-busy")).toBe("true");
+
+  // Switch to itemB on same instance -> itemB is NOT blocked by itemA, triggers its own in-flight confirm.
+  act(() => root.render(<InboxTaskLinks item={itemB} />));
+  const confirmB = host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')!;
+  expect(confirmB.disabled).toBe(false);
+  act(() => confirmB.click());
+  expect(confirmCallsB).toBe(1);
+  expect(host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')?.disabled).toBe(true);
+
+  // Switch back to itemA (now stamped with manager="assistant") -> STILL shows disabled + aria-busy and blocks re-click.
+  act(() => root.render(<InboxTaskLinks item={{ ...itemA, manager: "assistant" }} />));
+  const confirmA = host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')!;
+  expect(confirmA.disabled).toBe(true);
+  expect(confirmA.getAttribute("aria-busy")).toBe("true");
+  act(() => confirmA.click());
+  expect(confirmCallsA).toBe(1);
+
+  // Resolve itemA -> itemA unlocks while itemB stays in-flight; then resolve itemB.
+  await act(async () => {
+    resolveA();
+    await Promise.resolve();
+  });
+  expect(host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')?.disabled).toBe(false);
+
+  act(() => root.render(<InboxTaskLinks item={itemB} />));
+  expect(host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')?.disabled).toBe(true);
+  await act(async () => {
+    resolveB();
+    await Promise.resolve();
+  });
+  expect(host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')?.disabled).toBe(false);
+});
+
+it("omits governance buttons for via=entity without binding_id, treats entity links as confirmed defensively, and labels task groups", () => {
+  publishInboxWorkRoster();
+  draw({
+    ...item,
+    agent: undefined,
+    linked_tasks: [
+      { id: taskID("task-entity-nobind"), title: "Entity without binding", phase: "working", via: "entity" },
+      { id: taskID("task-entity-weird"), title: "Entity with suggested flag", phase: "working", via: "entity", binding_id: "b_1", following: true, link_state: "suggested" },
+    ],
+  });
+
+  const noBindRow = host.querySelector<HTMLElement>('[data-inbox-task-link="task-entity-nobind"]')!;
+  expect(noBindRow.getAttribute("role")).toBe("group");
+  expect(noBindRow.getAttribute("aria-label")).toBe("Entity without binding");
+  expect(noBindRow.querySelectorAll("button")).toHaveLength(0);
+
+  const weirdRow = host.querySelector<HTMLElement>('[data-inbox-task-link="task-entity-weird"]')!;
+  expect(weirdRow.getAttribute("role")).toBe("group");
+  expect(weirdRow.getAttribute("aria-label")).toBe("Entity with suggested flag");
+  expect(weirdRow.dataset.linkState).toBe("confirmed");
+  expect(weirdRow.textContent).toContain("持续跟进中");
+  expect(weirdRow.textContent).not.toContain("可能相关");
+  expect([...weirdRow.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["停止跟进"]);
 });

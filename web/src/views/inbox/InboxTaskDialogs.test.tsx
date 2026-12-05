@@ -14,7 +14,7 @@ import { InboxCreateTaskDialog } from "./InboxCreateTaskDialog";
 import { InboxDetail } from "./InboxDetail";
 import { InboxLinkTaskDialog } from "./InboxLinkTaskDialog";
 import { InboxList } from "./InboxList";
-import { closeInboxTaskDialogs, InboxTaskDialogsHost } from "./InboxTaskDialogsHost";
+import { closeInboxTaskDialogs, InboxTaskDialogsHost, openLinkTaskDialog, openRebindTaskDialog } from "./InboxTaskDialogsHost";
 import { dueMenu, TodoDialog } from "./InboxTodoDialog";
 
 vi.hoisted(() => {
@@ -469,6 +469,367 @@ describe("InboxLinkTaskDialog (#22810 P4-20d)", () => {
     await flush();
     expect(document.querySelector('[data-testid="inbox-link-batch-notice"]')?.textContent).toContain("2");
     expect(document.querySelector('[data-testid="inbox-link-mode-section"]')).toBeNull();
+  });
+
+  it("renders suggested links as Possibly related instead of Already linked in Link mode", async () => {
+    publishWorkspaceRoster(true);
+    const suggestedItem: InboxItem = {
+      ...chatItem,
+      linked_tasks: [
+        { id: taskID("task_existing_1"), title: "Existing linked task", phase: "working", via: "link", link_state: "suggested", source_kind: "judge", confidence: "medium" },
+        { id: taskID("task_target_2"), title: "Ship release checklist", phase: "needs_you", via: "link", link_state: "confirmed", source_kind: "manual" },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const path = new URL(input, location.origin).pathname;
+        if (path === "/api/v1/tasks") return Response.json({ tasks: activeTasks, counts: { open: 2, closed: 0, needs_you: 1 } });
+        return Response.json({});
+      }),
+    );
+
+    act(() => root.render(<InboxLinkTaskDialog open items={[suggestedItem]} onClose={() => {}} />));
+    await flush();
+
+    const options = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="inbox-link-task-option"]')];
+    expect(options).toHaveLength(2);
+    expect(options[0]!.textContent).toContain("可能相关");
+    expect(options[0]!.textContent).not.toContain("已关联");
+    expect(options[1]!.textContent).toContain("已关联");
+    expect(options[1]!.textContent).not.toContain("可能相关");
+  });
+
+  it("supports lazy Rebind mode via InboxTaskDialogsHost: disables source task, filters, handles error + success toast, and guards double-submit", async () => {
+    publishWorkspaceRoster(true);
+    const fromTask = { id: taskID("task_existing_1"), title: "Existing linked task", phase: "working" as const, via: "link" as const, link_state: "confirmed" as const };
+    const calls: RecordedCall[] = [];
+    let failFirst = true;
+    let resolveSecond!: () => void;
+    let rebindCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const path = new URL(input, location.origin).pathname;
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ method: init?.method ?? "GET", path, manager: new Headers(init?.headers).get("X-Persona-Manager"), body });
+        if (path === "/api/v1/tasks") return Response.json({ tasks: activeTasks, counts: { open: 2, closed: 0, needs_you: 1 } });
+        if (path.endsWith("/rebind")) {
+          rebindCount += 1;
+          if (failFirst) {
+            failFirst = false;
+            return Response.json({ error: "target task not found" }, { status: 404 });
+          }
+          await new Promise<void>((r) => { resolveSecond = r; });
+          return Response.json({ link: { id: "link_rebound", kind: "inbox_item", external_ref: `inbox:${prItem.id}`, role: "context", created_at: "", updated_at: "" } });
+        }
+        if (path.startsWith("/api/v1/inbox/")) return Response.json(prItem);
+        return Response.json({});
+      }),
+    );
+
+    act(() => {
+      root.render(
+        <>
+          <InboxTaskDialogsHost />
+          <Toasts />
+        </>,
+      );
+    });
+    expect(document.querySelector('[data-testid="inbox-link-task-dialog"]')).toBeNull();
+
+    const onDone = vi.fn();
+    act(() => openRebindTaskDialog(prItem, fromTask, { manager: "assistant", done: onDone }));
+    await flush(12);
+
+    const dialog = document.querySelector('[data-testid="inbox-link-task-dialog"]');
+    expect(dialog?.getAttribute("data-dialog-mode")).toBe("rebind");
+    expect(document.querySelector('[data-testid="inbox-rebind-source-notice"]')?.textContent).toContain("Existing linked task");
+    // Static/entity mode selector and mark_done/forward_once toggles are hidden in rebind mode.
+    expect(document.querySelector('[data-testid="inbox-link-mode-section"]')).toBeNull();
+    expect(document.querySelector('[data-testid="inbox-link-mark-done"]')).toBeNull();
+    expect(document.querySelector('[data-testid="inbox-link-forward-once"]')).toBeNull();
+
+    const options = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="inbox-link-task-option"]')];
+    expect(options[0]!.dataset.rebindCurrent).toBe("true");
+    expect(options[0]!.disabled).toBe(true);
+    expect(options[0]!.textContent).toContain("当前关联");
+    const submitBtn = document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')!;
+    expect(submitBtn.disabled).toBe(true);
+
+    // Clicking disabled current task does not enable submit.
+    act(() => options[0]!.click());
+    expect(submitBtn.disabled).toBe(true);
+
+    // Search filters to target task; pick target task.
+    act(() => setInputValue(document.querySelector<HTMLInputElement>('[data-testid="inbox-link-task-search"]')!, "Ship"));
+    await flush();
+    const filtered = document.querySelectorAll<HTMLButtonElement>('[data-testid="inbox-link-task-option"]');
+    expect(filtered).toHaveLength(1);
+    act(() => filtered[0]!.click());
+    await flush();
+    expect(submitBtn.disabled).toBe(false);
+
+    // First submit fails -> shows inline error + failure toast, dialog stays open.
+    await act(async () => submitBtn.click());
+    await flush();
+    expect(document.querySelector('[data-testid="inbox-link-error"]')?.textContent).toContain("target task not found");
+    expect(document.body.textContent).toContain("无法改绑任务关联。");
+    expect(document.body.textContent).toContain("target task not found");
+    expect(onDone).not.toHaveBeenCalled();
+
+    // Second submit with synchronous double-click only sends one request, refreshes item, shows ok toast, closes dialog.
+    act(() => {
+      submitBtn.click();
+      submitBtn.click();
+    });
+    expect(rebindCount).toBe(2);
+    await act(async () => {
+      resolveSecond();
+      await Promise.resolve();
+    });
+    await flush();
+
+    const rebindCalls = calls.filter((c) => c.method === "POST" && c.path.endsWith("/rebind"));
+    expect(rebindCalls).toHaveLength(2);
+    expect(rebindCalls[1]).toEqual({
+      method: "POST",
+      path: "/api/v1/tasks/task_existing_1/inbox-items/github%3Anwverse%2Fpersona%2322810/rebind",
+      manager: "assistant",
+      body: { to_task_id: "task_target_2" },
+    });
+    expect(calls.some((c) => c.method === "GET" && c.path === "/api/v1/inbox/github:nwverse%2Fpersona%2322810")).toBe(true);
+    expect(document.body.textContent).toContain("已改绑到「Ship release checklist」");
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no-other-active-tasks hint in Rebind mode when only the source task is active", async () => {
+    publishWorkspaceRoster(true);
+    const fromTask = { id: taskID("task_existing_1"), title: "Existing linked task", phase: "working" as const, via: "link" as const, link_state: "suggested" as const };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const path = new URL(input, location.origin).pathname;
+        if (path === "/api/v1/tasks") return Response.json({ tasks: [activeTasks[0]], counts: { open: 1, closed: 0, needs_you: 0 } });
+        return Response.json({});
+      }),
+    );
+
+    act(() => root.render(<InboxLinkTaskDialog open items={[prItem]} rebindFrom={fromTask} onClose={() => {}} />));
+    await flush();
+
+    const option = document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"]')!;
+    expect(option.disabled).toBe(true);
+    // When rebinding away from a suggested link, pill says "可能相关" rather than "当前关联".
+    expect(option.textContent).toContain("可能相关");
+    expect(document.querySelector('[data-testid="inbox-rebind-no-other-tasks"]')?.textContent).toContain("暂无其他可改绑的活跃任务");
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')?.disabled).toBe(true);
+  });
+
+  it("resets dialog state when switching Link <-> Rebind and closing/reopening on the same host", async () => {
+    publishWorkspaceRoster(true);
+    const fromTask = { id: taskID("task_existing_1"), title: "Existing linked task", phase: "working" as const, via: "link" as const, link_state: "confirmed" as const };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const path = new URL(input, location.origin).pathname;
+        if (path === "/api/v1/tasks") return Response.json({ tasks: activeTasks, counts: { open: 2, closed: 0, needs_you: 1 } });
+        return Response.json({});
+      }),
+    );
+
+    act(() => root.render(<InboxTaskDialogsHost />));
+    act(() => openLinkTaskDialog([prItem]));
+    await flush(10);
+    expect(document.querySelector('[data-testid="inbox-link-task-dialog"]')?.getAttribute("data-dialog-mode")).toBe("link");
+
+    // Enter query and select task in Link mode.
+    act(() => setInputValue(document.querySelector<HTMLInputElement>('[data-testid="inbox-link-task-search"]')!, "Ship"));
+    await flush();
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"]')!.click());
+    await flush();
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')?.disabled).toBe(false);
+
+    // Switch directly to Rebind mode on the same host -> query and selection reset.
+    const staleOnDone = vi.fn();
+    act(() => openRebindTaskDialog(prItem, fromTask, { manager: "assistant", done: staleOnDone }));
+    await flush(10);
+    expect(document.querySelector('[data-testid="inbox-link-task-dialog"]')?.getAttribute("data-dialog-mode")).toBe("rebind");
+    expect(document.querySelector<HTMLInputElement>('[data-testid="inbox-link-task-search"]')?.value).toBe("");
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')?.disabled).toBe(true);
+
+    // Close and reopen in Link mode -> clean initial state again.
+    act(() => closeInboxTaskDialogs());
+    await flush();
+    act(() => openLinkTaskDialog([chatItem]));
+    await flush(10);
+    expect(document.querySelector('[data-testid="inbox-link-task-dialog"]')?.getAttribute("data-dialog-mode")).toBe("link");
+    expect(document.querySelector<HTMLInputElement>('[data-testid="inbox-link-task-search"]')?.value).toBe("");
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')?.disabled).toBe(true);
+  });
+
+  it("shows refresh_links_failed toast, runs onDone, and closes when Rebind commits but refreshInboxItem fails", async () => {
+    publishWorkspaceRoster(true);
+    const fromTask = { id: taskID("task_existing_1"), title: "Existing linked task", phase: "working" as const, via: "link" as const, link_state: "confirmed" as const };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const path = new URL(input, location.origin).pathname;
+        if (path === "/api/v1/tasks") return Response.json({ tasks: activeTasks, counts: { open: 2, closed: 0, needs_you: 1 } });
+        if (init?.method === "POST" && path.endsWith("/rebind")) {
+          return Response.json({ link: { id: "lnk_rebound", kind: "inbox_item", external_ref: `inbox:${prItem.id}`, role: "context", created_at: "", updated_at: "" } });
+        }
+        if (path.startsWith("/api/v1/inbox/")) {
+          return Response.json({ error: "hub reload failed" }, { status: 503 });
+        }
+        return Response.json({});
+      }),
+    );
+
+    const onDone = vi.fn();
+    const onClose = vi.fn();
+    act(() => {
+      root.render(
+        <>
+          <InboxLinkTaskDialog open items={[prItem]} rebindFrom={fromTask} onDone={onDone} onClose={onClose} />
+          <Toasts />
+        </>,
+      );
+    });
+    await flush();
+
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"][data-task-id="task_target_2"]')!.click());
+    await flush();
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')!.click());
+    await flush();
+
+    expect(document.body.textContent).toContain("无法刷新关联内容。");
+    expect(document.body.textContent).toContain("hub reload failed");
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not close or pollute a newly switched dialog when an older in-flight Rebind finishes", async () => {
+    publishWorkspaceRoster(true);
+    const fromTask = { id: taskID("task_existing_1"), title: "Existing linked task", phase: "working" as const, via: "link" as const, link_state: "confirmed" as const };
+    let resolveStaleRebind!: () => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const path = new URL(input, location.origin).pathname;
+        if (path === "/api/v1/tasks") return Response.json({ tasks: activeTasks, counts: { open: 2, closed: 0, needs_you: 1 } });
+        if (init?.method === "POST" && path.endsWith("/rebind")) {
+          await new Promise<void>((r) => { resolveStaleRebind = r; });
+          return Response.json({ link: { id: "lnk_stale", kind: "inbox_item", external_ref: `inbox:${prItem.id}`, role: "context", created_at: "", updated_at: "" } });
+        }
+        if (path.startsWith("/api/v1/inbox/")) return Response.json(prItem);
+        return Response.json({});
+      }),
+    );
+
+    act(() => {
+      root.render(
+        <>
+          <InboxTaskDialogsHost />
+          <Toasts />
+        </>,
+      );
+    });
+    const staleOnDone = vi.fn();
+    act(() => openRebindTaskDialog(prItem, fromTask, { manager: "assistant", done: staleOnDone }));
+    await flush(10);
+
+    // Start in-flight Rebind on prItem.
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"][data-task-id="task_target_2"]')!.click());
+    await flush();
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')!.click());
+    await flush();
+
+    // Imperatively switch host to a new Link dialog for chatItem while stale Rebind is still in flight.
+    act(() => openLinkTaskDialog([chatItem]));
+    await flush(10);
+    expect(document.querySelector('[data-testid="inbox-link-task-dialog"]')?.getAttribute("data-dialog-mode")).toBe("link");
+
+    // Stale Rebind completes -> must NOT close the newly opened chatItem dialog or set stale errors/busy.
+    await act(async () => {
+      resolveStaleRebind();
+      await Promise.resolve();
+    });
+    await flush(10);
+    const liveDialog = document.querySelector('[data-testid="inbox-link-task-dialog"]');
+    expect(liveDialog).not.toBeNull();
+    expect(liveDialog?.getAttribute("data-dialog-mode")).toBe("link");
+    expect(staleOnDone).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="inbox-link-error"]')).toBeNull();
+    // New dialog remains interactive (can select task and enable submit).
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"][data-task-id="task_target_2"]')!.click());
+    await flush();
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')?.disabled).toBe(false);
+  });
+
+  it("allows rebinding onto a task carrying a suggested/confirmed pill and disables submit when search hides the selection", async () => {
+    publishWorkspaceRoster(true);
+    const multiTasks = [
+      ...activeTasks,
+      { id: taskID("task_confirmed_3"), manager: taskManagerID("assistant"), title: "Confirmed sibling task", phase: "idle", updated_at: "2026-12-05T00:00:00Z" },
+    ];
+    const multiLinkItem: InboxItem = {
+      ...prItem,
+      linked_tasks: [
+        { id: taskID("task_existing_1"), title: "Existing linked task", phase: "working", via: "link", link_state: "confirmed" },
+        { id: taskID("task_target_2"), title: "Ship release checklist", phase: "needs_you", via: "link", link_state: "suggested" },
+        { id: taskID("task_confirmed_3"), title: "Confirmed sibling task", phase: "idle", via: "link", link_state: "confirmed" },
+      ],
+    };
+    const fromTask = multiLinkItem.linked_tasks![0]!;
+    const calls: RecordedCall[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const path = new URL(input, location.origin).pathname;
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ method: init?.method ?? "GET", path, manager: new Headers(init?.headers).get("X-Persona-Manager"), body });
+        if (path === "/api/v1/tasks") return Response.json({ tasks: multiTasks, counts: { open: 3, closed: 0, needs_you: 1 } });
+        if (init?.method === "POST" && path.endsWith("/rebind")) {
+          return Response.json({ link: { id: "lnk_rebound", kind: "inbox_item", external_ref: `inbox:${multiLinkItem.id}`, role: "context", created_at: "", updated_at: "" } });
+        }
+        if (path.startsWith("/api/v1/inbox/")) return Response.json(multiLinkItem);
+        return Response.json({});
+      }),
+    );
+
+    const onClose = vi.fn();
+    act(() => root.render(<InboxLinkTaskDialog open items={[multiLinkItem]} rebindFrom={fromTask} onClose={onClose} />));
+    await flush();
+
+    const suggestedOpt = document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"][data-task-id="task_target_2"]')!;
+    const confirmedOpt = document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"][data-task-id="task_confirmed_3"]')!;
+    expect(suggestedOpt.textContent).toContain("可能相关");
+    expect(confirmedOpt.textContent).toContain("已关联");
+
+    // Pick task_target_2 -> submit enabled.
+    act(() => suggestedOpt.click());
+    await flush();
+    const submitBtn = document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')!;
+    expect(submitBtn.disabled).toBe(false);
+
+    // Search filters out task_target_2 -> submit MUST disable so hidden selection cannot be submitted.
+    const search = document.querySelector<HTMLInputElement>('[data-testid="inbox-link-task-search"]')!;
+    act(() => setInputValue(search, "Confirmed sibling"));
+    await flush();
+    expect(submitBtn.disabled).toBe(true);
+
+    // Pick visible confirmed sibling task -> submit enabled and succeeds.
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"][data-task-id="task_confirmed_3"]')!.click());
+    await flush();
+    expect(submitBtn.disabled).toBe(false);
+    await act(async () => submitBtn.click());
+    await flush();
+
+    expect(calls.find((c) => c.method === "POST" && c.path.endsWith("/rebind"))?.body).toEqual({
+      to_task_id: "task_confirmed_3",
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

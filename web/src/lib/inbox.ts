@@ -105,6 +105,10 @@ export interface InboxTodoForward {
   forwarded_at?: string;
 }
 
+export type TaskLinkState = "suggested" | "confirmed";
+export type TaskLinkSourceKind = "manual" | "url" | "judge" | "forward" | "handoff" | "plan" | "binding";
+export type TaskLinkConfidence = "high" | "medium" | "low";
+
 export interface InboxLinkedTask {
   id: TaskID;
   title: TaskTitle;
@@ -112,6 +116,10 @@ export interface InboxLinkedTask {
   via: "link" | "entity" | "forward" | "agent";
   binding_id?: string;
   following?: boolean;
+  link_id?: string;
+  link_state?: TaskLinkState | (string & {});
+  source_kind?: TaskLinkSourceKind | (string & {});
+  confidence?: TaskLinkConfidence | (string & {});
 }
 
 export interface InboxLinkedPersonalTodo {

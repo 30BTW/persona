@@ -2,7 +2,7 @@
 // Both dialogs load on demand via `lazyDialog` so FIRST_SCREEN_BUDGET stays untouched.
 import { useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import type { InboxItem } from "../../lib/inbox";
+import type { InboxItem, InboxLinkedTask } from "../../lib/inbox";
 import type { MenuItem } from "../../ui/atoms";
 import { lazyDialog } from "../LazyOverlay";
 
@@ -15,6 +15,14 @@ const InboxCreateTaskDialog = lazyDialog(() =>
 
 type Opening =
   | { kind: "link"; items: InboxItem[]; done?: () => void }
+  | {
+      kind: "rebind";
+      item: InboxItem;
+      fromTask: InboxLinkedTask;
+      manager?: string;
+      done?: () => void;
+      onRefresh?: () => void | Promise<void>;
+    }
   | { kind: "create"; items: InboxItem[]; done?: () => void };
 
 let opening: Opening | null = null;
@@ -29,6 +37,28 @@ const snapshot = () => opening;
 export function openLinkTaskDialog(items: InboxItem[], done?: () => void): void {
   if (!items.length) return;
   opening = { kind: "link", items, done };
+  emit();
+}
+
+export interface RebindTaskDialogOptions {
+  manager?: string;
+  done?: () => void;
+  onRefresh?: () => void | Promise<void>;
+}
+
+export function openRebindTaskDialog(
+  item: InboxItem,
+  fromTask: InboxLinkedTask,
+  options?: RebindTaskDialogOptions,
+): void {
+  opening = {
+    kind: "rebind",
+    item,
+    fromTask,
+    manager: options?.manager,
+    done: options?.done,
+    onRefresh: options?.onRefresh,
+  };
   emit();
 }
 
@@ -70,14 +100,17 @@ export function taskActionMenu(items: InboxItem[], onDone?: () => void): MenuIte
 /** Mounted once on the Inbox page (and in isolated tests) to render lazy Task-linking dialogs. */
 export function InboxTaskDialogsHost() {
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
-  const linkItems = current?.kind === "link" ? current.items : [];
+  const linkItems = current?.kind === "link" ? current.items : current?.kind === "rebind" ? [current.item] : [];
   const createItems = current?.kind === "create" ? current.items : [];
   return (
     <>
       <InboxLinkTaskDialog
-        open={current?.kind === "link"}
+        open={current?.kind === "link" || current?.kind === "rebind"}
         items={linkItems}
-        onDone={current?.kind === "link" ? current.done : undefined}
+        rebindFrom={current?.kind === "rebind" ? current.fromTask : undefined}
+        managerOverride={current?.kind === "rebind" ? current.manager : undefined}
+        onRefresh={current?.kind === "rebind" ? current.onRefresh : undefined}
+        onDone={current?.kind === "link" || current?.kind === "rebind" ? current.done : undefined}
         onClose={closeInboxTaskDialogs}
       />
       <InboxCreateTaskDialog

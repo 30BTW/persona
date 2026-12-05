@@ -33,6 +33,7 @@ import type {
   TaskInboxFiling,
   TaskInboxLinkInput,
   TaskInboxLinkReply,
+  TaskInboxRebindInput,
   TaskInboxUndo,
   TaskLinkInput,
   TaskLinkRecord,
@@ -526,6 +527,26 @@ export function linkInboxItemsToTask(id: string, input: TaskInboxLinkInput, mana
 
 export function unlinkInboxItemFromTask(id: string, inboxId: string, manager?: string): Promise<void> {
   return api(`/tasks/${enc(id)}/inbox-items/${enc(inboxId)}`, { method: "DELETE", headers: managerHeaders(manager) });
+}
+
+export function confirmInboxItemTaskLink(id: string, inboxId: string, manager?: string): Promise<TaskLinkReply> {
+  return api<TaskLinkReply>(`/tasks/${enc(id)}/inbox-items/${enc(inboxId)}/confirm`, {
+    method: "POST",
+    headers: managerHeaders(manager),
+  });
+}
+
+export function rebindInboxItemTaskLink(
+  id: string,
+  inboxId: string,
+  input: TaskInboxRebindInput,
+  manager?: string,
+): Promise<TaskLinkReply> {
+  return api<TaskLinkReply>(`/tasks/${enc(id)}/inbox-items/${enc(inboxId)}/rebind`, {
+    method: "POST",
+    json: input,
+    headers: managerHeaders(manager),
+  });
 }
 
 export function undoTaskInboxFiling(id: string, input: TaskInboxUndo, manager?: string): Promise<TaskInboxFiling> {

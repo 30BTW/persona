@@ -11,6 +11,7 @@ import {
   applyTaskWrittenToCache,
   clearTaskCache,
   clearTaskExternalRun,
+  confirmInboxItemTaskLink,
   createTask,
   createTaskFromInbox,
   deleteTask,
@@ -32,6 +33,7 @@ import {
   putTaskExternalRun,
   readTaskDetail,
   readTaskTimeline,
+  rebindInboxItemTaskLink,
   recordTaskDecision,
   removeTaskGate,
   removeTaskLink,
@@ -198,11 +200,14 @@ describe("Core Task Kernel API client & capability negotiation", () => {
     const link = { items: [item], mark_done: true, forward_once: true };
     const create = { items: [item], direction_id: "direction", part_of: "parent", bind_entity: ref };
     const binding = { external_ref: ref, policy: { delivery_route: "supervisor_first" as const } };
+    const rebind = { to_task_id: "todo/b" };
     const calls: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
       const path = new URL(input, location.origin).pathname;
       calls.push([init?.method, path, new Headers(init?.headers).get(MANAGER_HEADER), init?.body && JSON.parse(String(init.body))]);
       if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      if (path.endsWith("/confirm")) return jsonRes({ link: { id: "link_confirmed", kind: "inbox_item", external_ref: `inbox:${item.id}`, role: "context", created_at: "", updated_at: "" } });
+      if (path.endsWith("/rebind")) return jsonRes({ link: { id: "link_rebound", kind: "inbox_item", external_ref: `inbox:${item.id}`, role: "context", created_at: "", updated_at: "" } });
       if (path.endsWith("/undo")) return jsonRes({ changed: [item.id] });
       if (path.endsWith("/from-inbox")) return jsonRes({ task: { id: "new-task" }, links: [] }, 201);
       if (path.endsWith("/inbox-entity-binding")) return jsonRes({ binding: { id: "binding" }, link: { id: "link" } }, 201);
@@ -213,12 +218,16 @@ describe("Core Task Kernel API client & capability negotiation", () => {
     expect(result).toMatchObject({ forward_scheduled: [item.id], undo });
     await expect(undoTaskInboxFiling(task, result.undo!, manager)).resolves.toEqual({ changed: [item.id] });
     await unlinkInboxItemFromTask(task, item.id, manager);
+    await expect(confirmInboxItemTaskLink(task, item.id, manager)).resolves.toMatchObject({ link: { id: "link_confirmed" } });
+    await expect(rebindInboxItemTaskLink(task, item.id, rebind, manager)).resolves.toMatchObject({ link: { id: "link_rebound" } });
     await expect(createTaskFromInbox(create, manager)).resolves.toMatchObject({ task: { id: "new-task" } });
     await expect(bindInboxEntityToTask(task, binding, manager)).resolves.toMatchObject({ binding: { id: "binding" } });
     expect(calls).toEqual([
       ["POST", "/api/v1/tasks/todo%2Fa/inbox-items", manager, link],
       ["POST", "/api/v1/tasks/todo%2Fa/inbox-items/undo", manager, undo],
       ["DELETE", "/api/v1/tasks/todo%2Fa/inbox-items/mail%3Athread%2F42", manager, undefined],
+      ["POST", "/api/v1/tasks/todo%2Fa/inbox-items/mail%3Athread%2F42/confirm", manager, undefined],
+      ["POST", "/api/v1/tasks/todo%2Fa/inbox-items/mail%3Athread%2F42/rebind", manager, rebind],
       ["POST", "/api/v1/tasks/from-inbox", manager, create],
       ["POST", "/api/v1/tasks/todo%2Fa/inbox-entity-binding", manager, binding],
     ]);

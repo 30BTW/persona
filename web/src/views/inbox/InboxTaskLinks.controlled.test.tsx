@@ -6,7 +6,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { InboxItem } from "../../lib/inbox";
 import type { Route } from "../../lib/router";
+import { taskID, taskManagerID } from "../../lib/task-core-wire";
 import type { Todo } from "../../lib/todos";
+import { closeInboxTaskDialogs, InboxTaskDialogsHost } from "./InboxTaskDialogsHost";
 import type { InboxTaskLinksProps } from "./InboxTaskLinks";
 
 const mocks = vi.hoisted(() => ({
@@ -81,6 +83,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  closeInboxTaskDialogs();
+  vi.unstubAllGlobals();
 });
 
 describe("InboxTaskLinks with controlled data and navigation", () => {
@@ -111,6 +115,122 @@ describe("InboxTaskLinks with controlled data and navigation", () => {
     act(() => links()[1].click());
     expect(onRouteClick).toHaveBeenCalledWith(expect.any(Object), { name: "session", mid: "worker", sid: "current" });
     expect(mocks.onLinkClick).not.toHaveBeenCalled();
+  });
+
+  it("supports controlled refresh and rebind callbacks for projected links without calling store singletons", async () => {
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
+    const onRebind = vi.fn();
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const path = new URL(input, location.origin).pathname;
+      calls.push(`${init?.method ?? "GET"} ${path}`);
+      return Response.json({ link: { id: "lnk_1", kind: "inbox_item", external_ref: `inbox:${item.id}`, role: "context", created_at: "", updated_at: "" } });
+    }));
+    const suggestedTask = { id: taskID("task-suggested"), title: "Candidate controlled task", phase: "working" as const, via: "link" as const, link_state: "suggested" as const };
+    await mount({
+      item: { ...item, agent: undefined, linked_tasks: [suggestedTask] },
+      todos: [],
+      defaultManager: "assistant",
+      resolveHref,
+      onRouteClick,
+      scope: { manager: "assistant", tasksKernel: true, tasksInbox: true, personalTodos: false },
+      onRefresh,
+      onRebind,
+    });
+
+    const rebindBtn = host.querySelector<HTMLButtonElement>('[data-task-action="rebind"]')!;
+    act(() => rebindBtn.click());
+    expect(onRebind).toHaveBeenCalledWith(suggestedTask);
+
+    const confirmBtn = host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')!;
+    await act(async () => confirmBtn.click());
+    expect(calls).toEqual(["POST /api/v1/tasks/task-suggested/inbox-items/event-controlled/confirm"]);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(mocks.useStore).not.toHaveBeenCalled();
+    expect(mocks.useKnownDefault).not.toHaveBeenCalled();
+  });
+
+  it("uses item.manager when controlled scope omits optional manager across confirm, unlink, rebind, and refresh", async () => {
+    const calls: { method: string; path: string; manager: string | null }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const path = new URL(input, location.origin).pathname;
+      const method = init?.method ?? "GET";
+      calls.push({ method, path, manager: new Headers(init?.headers).get("X-Persona-Manager") });
+      if (path === "/api/v1/tasks") {
+        return Response.json({
+          tasks: [
+            { id: taskID("task-work-sugg"), manager: taskManagerID("work"), title: "Work candidate", phase: "working", updated_at: "" },
+            { id: taskID("task-work-target"), manager: taskManagerID("work"), title: "Work target", phase: "idle", updated_at: "" },
+          ],
+          counts: { open: 2, closed: 0, needs_you: 0 },
+        });
+      }
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      if (method === "POST") {
+        return Response.json({ link: { id: "lnk_w", kind: "inbox_item", external_ref: `inbox:${item.id}`, role: "context", created_at: "", updated_at: "" } });
+      }
+      return Response.json({ ...item, manager: undefined });
+    }));
+
+    const workItem: InboxItem = {
+      ...item,
+      manager: "work",
+      agent: undefined,
+      linked_tasks: [
+        { id: taskID("task-work-sugg"), title: "Work candidate", phase: "working", via: "link", link_state: "suggested" },
+      ],
+    };
+    const controlledProps: InboxTaskLinksProps = {
+      item: workItem,
+      todos: [],
+      defaultManager: "assistant",
+      resolveHref,
+      onRouteClick,
+      scope: { tasksKernel: true, tasksInbox: true, personalTodos: false },
+    };
+
+    // Confirm + dismiss in controlled InboxTaskLinks work without calling store singletons and carry item.manager="work".
+    await act(async () => {
+      root.render(<InboxTaskLinks {...controlledProps} />);
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-task-action="confirm"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-task-action="dismiss"]')!.click());
+    expect(mocks.useStore).not.toHaveBeenCalled();
+    expect(mocks.useKnownDefault).not.toHaveBeenCalled();
+
+    // Now mount InboxTaskDialogsHost (which reads useInboxWorkScope inside the lazy dialog) and verify
+    // rebind forwards item.manager="work" through managerOverride to listTasks, POST /rebind, and refreshInboxItem.
+    mocks.useKnownDefault.mockReturnValue("assistant");
+    mocks.useStore.mockImplementation(<T,>(selector: (state: { features: string[]; assistant?: undefined }) => T) =>
+      selector({ features: [] }),
+    );
+    await act(async () => {
+      root.render(
+        <>
+          <InboxTaskLinks {...controlledProps} />
+          <InboxTaskDialogsHost />
+        </>,
+      );
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-task-action="rebind"]')!.click());
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-testid="inbox-link-task-option"][data-task-id="task-work-target"]')).not.toBeNull();
+    });
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"][data-task-id="task-work-target"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')!.click());
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/rebind"))).toBe(true);
+    });
+
+    expect(calls).toEqual([
+      { method: "POST", path: "/api/v1/tasks/task-work-sugg/inbox-items/event-controlled/confirm", manager: "work" },
+      { method: "GET", path: "/api/v1/inbox/event-controlled", manager: "work" },
+      { method: "DELETE", path: "/api/v1/tasks/task-work-sugg/inbox-items/event-controlled", manager: "work" },
+      { method: "GET", path: "/api/v1/inbox/event-controlled", manager: "work" },
+      { method: "GET", path: "/api/v1/tasks", manager: "work" },
+      { method: "POST", path: "/api/v1/tasks/task-work-sugg/inbox-items/event-controlled/rebind", manager: "work" },
+      { method: "GET", path: "/api/v1/inbox/event-controlled", manager: "work" },
+    ]);
   });
 });
 

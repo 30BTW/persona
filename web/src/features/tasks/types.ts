@@ -208,6 +208,10 @@ export interface TaskInboxUndo {
   items: { id: string; version: string; archive_id: string }[];
 }
 
+export interface TaskInboxRebindInput {
+  to_task_id: string;
+}
+
 export interface TaskInboxFiling {
   changed?: string[];
   skipped?: string[];
