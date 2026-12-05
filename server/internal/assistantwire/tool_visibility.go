@@ -134,6 +134,7 @@ type MCPToolsReply struct {
 	Tools          []proto.Tool            `json:"tools,omitzero"`
 	Revision       string                  `json:"revision,omitempty"`
 	Unchanged      bool                    `json:"unchanged,omitempty"`
+	OpIDDedup      bool                    `json:"op_id_dedup,omitempty"`
 	Error          MCPDiscoveryFailure     `json:"error,omitempty"`
 	ToolVisibility *ToolVisibilityDecision `json:"tool_visibility,omitempty"`
 }

@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // ---- the nodes' events and requests ----
@@ -450,13 +450,14 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 				}
 				return out, true, nil
 			}
-			out := map[string]any{"tools": decision.Filter(s.runtimeLeaderTools(ctx, machine, session, p.Guest), compat.MCPToolIdentity)}
+			out := map[string]any{"tools": decision.Filter(s.runtimeLeaderTools(ctx, machine, session, p.Guest), compat.MCPToolIdentity), "op_id_dedup": true}
 			if p.WithVisibility && (session != "" || decision.Mode != assistantwire.ToolVisibilityOpen) {
 				out["tool_visibility"] = decision
 			}
 			return out, true, nil
 		}
 		out := s.sessionMCPToolsSince(ctx, machine, session, p.Assistant, p.Guest, p.Revision)
+		out["op_id_dedup"] = true
 		if !p.WithVisibility {
 			delete(out, "tool_visibility")
 		}
@@ -469,80 +470,64 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		}
 		return out, true, nil
 	case "mcp.call":
-		var p struct {
-			Name             string                 `json:"name"`
-			Args             json.RawMessage        `json:"args"`
-			SessionID        string                 `json:"session_id"`
-			CallerCwd        string                 `json:"caller_cwd"`
-			Origin           string                 `json:"origin"` // the node's attested origin, including during assistant startup
-			Assistant        bool                   `json:"assistant"`
-			Guest            bool                   `json:"guest"`
-			WaitUpdates      bool                   `json:"wait_updates"`
-			CallID           json.RawMessage        `json:"call_id"`
-			SourcePermission proto.SourcePermission `json:"source_permission"`
-			// A pane-derived caller can scope policy while preserving the connector's existing dispatch context.
-			VisibilitySessionID    wireids.SessionID `json:"visibility_session_id"`
-			VisibilityUnattributed bool              `json:"visibility_unattributed"`
-			VerifiedEventCaller    bool              `json:"verified_event_caller"`
-		}
-		if err := json.Unmarshal(params, &p); err != nil {
+		p, err := mcpdedup.DecodeRequest(params)
+		if err != nil {
 			return nil, true, err
 		}
-		ctx = withNodeCallerCwd(ctx, machine, p.SessionID, p.CallerCwd)
+		ctx = withNodeCallerCwd(ctx, machine, p.SessionID(), p.CallerCwd())
 		ctx = devicewire.WithSourcePermission(ctx, proto.SourcePermission{})
-		if p.SourcePermission.Matches(p.SessionID, p.Name, p.Args) {
-			ctx = devicewire.WithSourcePermission(ctx, p.SourcePermission)
+		if sp := p.SourcePermission(); sp.Matches(p.SessionID(), p.Name(), p.Args()) {
+			ctx = devicewire.WithSourcePermission(ctx, sp)
 		}
-		p.Name = compat.MCPToolIdentity(p.Name)
-		if p.Name == expandEventTool {
-			if !p.VerifiedEventCaller || p.VisibilityUnattributed || p.SessionID == "" || p.Guest {
+		p = p.WithName(compat.MCPToolIdentity(p.Name()))
+		if p.Name() == expandEventTool {
+			if !p.VerifiedEventCaller() || p.VisibilityUnattributed() || p.SessionID() == "" || p.Guest() {
 				return proto.TextResult("expand_event requires a verified conversation", true), true, nil
 			}
 			ctx = context.WithValue(ctx, verifiedEventCallerKey{}, true)
 		}
-		visibilityMachine, visibilitySession := machine, p.SessionID
-		if p.VisibilityUnattributed {
+		visibilityMachine, visibilitySession := machine, p.SessionID()
+		if p.VisibilityUnattributed() {
 			visibilitySession = ""
-		} else if visibilitySession == "" && p.VisibilitySessionID != "" {
+		} else if visibilitySession == "" && p.VisibilitySessionID() != "" {
 			var err error
-			visibilityMachine, visibilitySession, _, err = s.logicalCaller(ctx, machine, p.VisibilitySessionID.String())
+			visibilityMachine, visibilitySession, _, err = s.logicalCaller(ctx, machine, p.VisibilitySessionID().String())
 			if err != nil {
 				return nil, true, err
 			}
 		}
-		if err := s.toolVisibilityRefusal(ctx, visibilityMachine, visibilitySession, p.Name); err != nil {
+		if err := s.toolVisibilityRefusal(ctx, visibilityMachine, visibilitySession, p.Name()); err != nil {
 			return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true), true, nil
 		}
-		var callID string
-		_ = json.Unmarshal(p.CallID, &callID)
-		ctx = s.mcpWaitContext(ctx, machine, callID, p.WaitUpdates)
+		ctx = s.mcpWaitContext(ctx, machine, p.CallIDString(), p.WaitUpdates())
 		defer s.endMCPWait(ctx)
-		if res, refused := s.guestRefuses(ctx, machine, p.SessionID, p.Name, p.Guest); refused {
+		if res, refused := s.guestRefuses(ctx, machine, p.SessionID(), p.Name(), p.Guest()); refused {
 			return res, true, nil
 		}
-		// A proxy reply's one tool is answered here, before a meeting room's (bot_handoff.go).
-		if id, handoff, err := s.handoffOf(ctx, machine, p.SessionID); err == nil && handoff {
-			return s.larkModule().HandoffToolCall(ctx, id, p.Name, p.Args), true, nil
-		}
-		// A group guest's reply tool is answered here; its other tools run with a sanitized step (bot_guest.go).
-		if key, group, err := s.groupGuestOf(ctx, machine, p.SessionID); err == nil && group {
-			lark := s.larkModule()
-			if res, own := lark.GuestToolCall(ctx, key, p.SessionID, p.Name, p.Args); own {
-				return res, true, nil
+		res, err := s.fleet.mcpOps.Do(ctx, mcpdedup.StoreOf(s.store()), machine, p, func(ctx context.Context) mcpdedup.Outcome {
+			if id, handoff, err := s.handoffOf(ctx, machine, p.SessionID()); err == nil && handoff {
+				return mcpdedup.ClassifyResult(s.larkModule().HandoffToolCall(ctx, id, p.Name(), p.Args()))
 			}
-			done := lark.GuestToolStep(ctx, key, p.Name)
-			res := s.mcpCallWithOrigin(ctx, machine, p.SessionID, p.Name, p.Args, false, p.Origin)
-			done(res.IsError)
-			return res, true, nil
-		}
-		if rec, room, err := s.roomOf(ctx, machine, p.SessionID); err == nil && room {
-			return s.roomToolCall(ctx, rec, p.Name, p.Args), true, nil // bound to its own recording
-		}
-		res := s.mcpCallWithOrigin(ctx, machine, p.SessionID, p.Name, p.Args, p.Assistant, p.Origin)
-		if p.Assistant {
-			res = s.a2aAttachInTurn(ctx, p.SessionID, res) // a child's report kept while this turn runs (a2a_inturn.go)
-		}
-		return res, true, nil
+			if key, group, err := s.groupGuestOf(ctx, machine, p.SessionID()); err == nil && group {
+				lark := s.larkModule()
+				if res, own := lark.GuestToolCall(ctx, key, p.SessionID(), p.Name(), p.Args()); own {
+					return mcpdedup.ClassifyResult(res)
+				}
+				done := lark.GuestToolStep(ctx, key, p.Name())
+				res := s.mcpCallWithOrigin(ctx, machine, p.SessionID(), p.Name(), p.Args(), false, p.Origin())
+				done(res.IsError)
+				return mcpdedup.ClassifyResult(res)
+			}
+			if rec, room, err := s.roomOf(ctx, machine, p.SessionID()); err == nil && room {
+				return mcpdedup.ClassifyResult(s.roomToolCall(ctx, rec, p.Name(), p.Args()))
+			}
+			res := s.mcpCallWithOrigin(ctx, machine, p.SessionID(), p.Name(), p.Args(), p.Assistant(), p.Origin())
+			if p.Assistant() {
+				res = s.a2aAttachInTurn(ctx, p.SessionID(), res)
+			}
+			return mcpdedup.ClassifyResult(res)
+		})
+		return res, true, err
 	}
 	return nil, false, nil
 }

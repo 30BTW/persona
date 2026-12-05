@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
@@ -72,6 +73,7 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 		wg        sync.WaitGroup
 		werr      error
 		watching  bool
+		opIDDedup atomic.Bool
 		onCleanup = afterInflightCleanup
 	)
 	writeNotificationFor := func(nctx context.Context) func(notification) {
@@ -132,7 +134,11 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 			}
 			stopProgress := keepAlive(rctx, token, writeNotificationFor(rctx))
 			var listed *toolSnapshot
-			rctx = context.WithValue(rctx, toolsListedKey{}, func(snapshot toolSnapshot) { listed = &snapshot })
+			rctx = withOpIDDedup(rctx, &opIDDedup)
+			rctx = context.WithValue(rctx, toolsListedKey{}, func(snapshot toolSnapshot) {
+				listed = &snapshot
+				opIDDedup.Store(snapshot.OpIDDedup)
+			})
 			res, rerr := handle(rctx, version, req)
 			stopProgress() // no progress line after the answer
 			if onCleanup != nil {
@@ -169,7 +175,9 @@ func Serve(ctx context.Context, version string, in io.Reader, out io.Writer) err
 				wg.Add(1)
 				go func(snapshot toolSnapshot) {
 					defer wg.Done()
-					watchTools(ctx, snapshot, writeNotificationFor(ctx))
+					watchTools(ctx, snapshot, writeNotificationFor(ctx), func(next toolSnapshot) {
+						opIDDedup.Store(next.OpIDDedup)
+					})
 				}(*listed)
 			}
 		}()
@@ -366,6 +374,9 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		if err != nil {
 			return nil, &rpcError{Code: -32603, Message: "Persona tools are unavailable: " + err.Error()}
 		}
+		if flag, ok := ctx.Value(opIDDedupKey{}).(*atomic.Bool); ok && flag != nil {
+			flag.Store(snapshot.OpIDDedup)
+		}
 		if listed, ok := ctx.Value(toolsListedKey{}).(func(toolSnapshot)); ok {
 			listed(snapshot)
 		}
@@ -476,15 +487,39 @@ var (
 	afterInflightCleanup func(key string)
 )
 
-// callNode is dialNode for a tool call, tried again only while no node listens (nothing was sent): a resident node's
-// socket belongs to the Node serving the hub's connection, so it is gone while a hub restart or a slot switch behind
-// the hub edge replaces that connection (docs/operations/hub-restart.md "Chats not interrupted: hosting by the
-// resident node"), and the call waits for it instead of failing. A call that reached the node is never sent twice.
+type opIDDedupKey struct{}
+
+func withOpIDDedup(ctx context.Context, flag *atomic.Bool) context.Context {
+	return context.WithValue(ctx, opIDDedupKey{}, flag)
+}
+
+func opIDDedupEnabled(ctx context.Context) bool {
+	flag, ok := ctx.Value(opIDDedupKey{}).(*atomic.Bool)
+	return ok && flag != nil && flag.Load()
+}
+
+func hasCallOpID(req any) bool {
+	m, ok := req.(map[string]any)
+	if !ok {
+		return false
+	}
+	id, _ := m["op_id"].(string)
+	return strings.TrimSpace(id) != ""
+}
+
+// callNode sends a tool call to the local node, waiting up to callRedialFor across a hub switch or node restart.
+// While no node listens (ErrNoNode), nothing was sent so every peer can retry. When the manager announced receiver-side
+// op_id deduplication (opIDDedupEnabled) and the request carries an op_id, a transport drop after sending is also
+// retried with the same op_id; older managers without that announcement keep the send-once guard.
 func callNode(ctx context.Context, req any) ([]byte, error) {
 	deadline := time.Now().Add(callRedialFor)
+	canResend := opIDDedupEnabled(ctx) && hasCallOpID(req)
 	for {
 		line, err := dialNode(ctx, req)
-		if err == nil || !errors.Is(err, nodeclient.ErrNoNode) || time.Now().After(deadline) {
+		if err == nil || ctx.Err() != nil || time.Now().After(deadline) {
+			return line, err
+		}
+		if !errors.Is(err, nodeclient.ErrNoNode) && !canResend {
 			return line, err
 		}
 		select {
@@ -560,7 +595,7 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 		return toolSnapshot{}, fmt.Errorf("Persona node could not list tools: %s", res.Error)
 	}
 	if res.Unchanged {
-		previous.Revision, previous.Session = res.Revision, res.Session.String()
+		previous.Revision, previous.Session, previous.OpIDDedup = res.Revision, res.Session.String(), res.OpIDDedup
 		return previous, nil
 	}
 	tools := []map[string]any{}
@@ -607,7 +642,7 @@ func listToolsOnce(ctx context.Context, previous toolSnapshot) (toolSnapshot, er
 			tools = append(tools, workSearchTool)
 		}
 	}
-	return toolSnapshot{Tools: tools, WorkGuide: work, Revision: res.Revision, Session: res.Session.String()}, nil
+	return toolSnapshot{Tools: tools, WorkGuide: work, Revision: res.Revision, Session: res.Session.String(), OpIDDedup: res.OpIDDedup}, nil
 }
 
 // The assistant's processes start this server with PERSONA_ASSISTANT / PERSONA_SESSION_ID (node/assistant.go): it

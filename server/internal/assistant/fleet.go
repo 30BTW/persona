@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
+	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -184,6 +185,7 @@ type fleetBook struct {
 	follows  map[[2]string]bool // the conversations the channels follow (fleet_follow.go)
 	// unsettled: follows the devices did not take (fleet_follow.go): the next follow asks them again
 	unsettled map[[2]string]bool
+	mcpOps    mcpdedup.Deduper
 }
 
 // fleetReport is what the session lists are decorated with from the assistant's snapshot.
