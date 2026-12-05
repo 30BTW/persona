@@ -16,15 +16,16 @@ import (
 )
 
 type fakeRex struct {
-	mu      sync.Mutex
-	ls      string
-	views   map[string]string
-	procs   map[string]string
-	titles  map[string]string
-	clients map[string]string
-	capture string
-	errs    map[string]error
-	calls   []fakeRexCall
+	mu       sync.Mutex
+	ls       string
+	views    map[string]string
+	procs    map[string]string
+	titles   map[string]string
+	statuses map[string]string
+	clients  map[string]string
+	capture  string
+	errs     map[string]error
+	calls    []fakeRexCall
 }
 
 type fakeRexCall struct {
@@ -87,6 +88,11 @@ func (f *fakeRex) run(_ context.Context, _ string, stdin []byte, args ...string)
 				return []byte(t), nil
 			}
 			return []byte(`{"title":""}`), nil
+		case "program_status":
+			if statuses, ok := f.statuses[bid]; ok {
+				return []byte(statuses), nil
+			}
+			return []byte(`{"records":[]}`), nil
 		}
 	case "api":
 		// api call [-s S] METHOD [-]

@@ -174,6 +174,12 @@ Before continuing an approved plan, confirm that its completed turn is still the
   retain its matching snapshot and recheck competing task ownership before admission. Explicit source selection is
   a separate contract.
 
+## Rex status records can outlive their foreground process (#22900)
+
+Rex keeps a completed OSC 7501 record after the shell regains the foreground. Compare both the record owner's PID
+and process name to the current foreground before using a report. A status event can raise refresh priority while
+the new snapshot decides whether the record still belongs to the pane's Agent.
+
 ## Persona's own agy hooks: report only, own one key, prove the pane (#13729)
 
 - A herdr-core OSC 7501 blocked can outlive an AGY turn. Heal it only when matching hooks, an idle summary without

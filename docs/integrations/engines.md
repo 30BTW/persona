@@ -514,15 +514,18 @@ unexpectedly.
   panes stored as `rex:<block id>` (where `<block id>` is Rex's full `block:<uuid>`, matching the `REX_BLOCK`
   environment variable Rex sets in block processes and Persona hooks read via `nodeclient.HookPane`). Non-terminal
   blocks (such as onboarding) are skipped.
-- **Agents**: Rex does not report which Agent runs in a block, so each refresh calls `block call process` (up to four
-  in parallel) and identifies `claude`, `codex` (including behind `node`/`bun`), and `traex` from the foreground
-  process while ignoring shells and nested classic `herdr`. Claude Code state is read from `sessions/<pid>.json`,
-  transcripts, hooks, and screen dialogs, using the same path as Tern.
+- **Agents**: Each refresh reads `block call process` (up to four blocks in parallel). With a live non-shell foreground
+  outside nested classic `herdr`, `block call program_status` supplies [OSC 7501 program reports](https://www.superlogical.com/rex/docs/build/program-status).
+  A report must match the foreground's PID and process name. Rex can retain a finished program's report at the shell
+  prompt. A blocked child record for the same Agent can take priority over its root record. When no usable record is
+  available, Persona identifies the Agent from the foreground and uses the same Claude Code session file, transcript,
+  hook and screen checks as Tern.
 - **Changes**: `rex --autostart=false events --all --json` streams server, session and block events (block events
   come only with `--all`). Every `rex` command is a client of its own, so the `client_*` server events and the
   `client_connected` / `client_disconnected` session events the node's own calls raise are ignored, or each refresh
   would set off the next. Sessions, windows, blocks and labels changing, and the terminal events `process_changed`,
-  `child_exited`, `title_changed` and `pwd_changed`, trigger a refresh; `bell` and `desktop_notification` an urgent one.
+  `child_exited`, `title_changed`, `pwd_changed`, `program_status_changed` and `program_status_removed` trigger a
+  refresh. Entering or leaving `blocked`, a bell, or a desktop notification raises refresh priority.
 - **Screens and input**: `rex capture --format=vt --trim` reads colored screens (and `--unwrap` for unwrapped recent
   reads). `Prompt` verifies an Agent is in front, sends a `block.event` paste (neutralizing escapes), pauses, rechecks
   foreground, and presses `enter` via `rex send-key`. `SendText` writes to `rex send` over stdin.

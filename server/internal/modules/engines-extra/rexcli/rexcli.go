@@ -730,11 +730,27 @@ func (c *Client) ListClients(ctx context.Context, sessionID string) (int, error)
 
 // Event is one line of `rex events --all --json`, flattened from the server's envelope.
 type Event struct {
-	typ       string
-	sessionID string
-	kind      string
-	blockID   string
-	name      string
+	typ           string
+	sessionID     string
+	kind          string
+	blockID       string
+	name          string
+	programStatus *programStatusEvent
+}
+
+const (
+	// ProgramStatusChanged is Rex's block event for a new or replaced status record.
+	ProgramStatusChanged = "program_status_changed"
+	// ProgramStatusRemoved is Rex's block event for one or more removed status records.
+	ProgramStatusRemoved = "program_status_removed"
+)
+
+type programStatusEvent struct {
+	ID     *StatusRecordID `json:"id"`
+	Record *struct {
+		State ProgramState `json:"state"`
+	} `json:"record"`
+	IDs []StatusRecordID `json:"ids"`
 }
 
 // NewEvent constructs an Event value (used in host unit tests).
@@ -748,6 +764,22 @@ func (e Event) Kind() string      { return e.kind }
 func (e Event) BlockID() string   { return e.blockID }
 func (e Event) Name() string      { return e.name }
 
+// ProgramStatusChange returns the replaced record's ID and state. An empty ID is valid for the root.
+func (e Event) ProgramStatusChange() (StatusRecordID, ProgramState, bool) {
+	if p := e.programStatus; e.name == ProgramStatusChanged && p != nil && p.ID != nil && p.Record != nil {
+		return *p.ID, p.Record.State, true
+	}
+	return StatusRecordID{}, ProgramState{}, false
+}
+
+// RemovedProgramStatuses returns the IDs that a status removal event cleared.
+func (e Event) RemovedProgramStatuses() []StatusRecordID {
+	if e.name == ProgramStatusRemoved && e.programStatus != nil {
+		return e.programStatus.IDs
+	}
+	return nil
+}
+
 // parseEvent reads one line of `rex events --json`; ok is false for a line that is not an event. Parts of the
 // envelope that do not decode are left empty rather than dropping the event.
 func parseEvent(line []byte) (Event, bool) {
@@ -759,7 +791,7 @@ func parseEvent(line []byte) (Event, bool) {
 		return Event{}, false
 	}
 	ev := Event{typ: outer.Type}
-	if outer.Type != "session_event" {
+	if outer.Type != "session_event" && outer.Type != "session_destroyed" {
 		return ev, true
 	}
 	var session struct {
@@ -778,15 +810,24 @@ func parseEvent(line []byte) (Event, bool) {
 		return ev, true
 	}
 	ev.kind = inner.Type
-	if inner.Type != "block_event" {
+	if inner.Type != "block_event" && inner.Type != "block_closed" {
 		return ev, true
 	}
 	var block struct {
-		BlockID string `json:"block_id"`
-		Name    string `json:"name"`
+		BlockID string          `json:"block_id"`
+		Name    string          `json:"name"`
+		Payload json.RawMessage `json:"payload"`
 	}
-	if json.Unmarshal(inner.Payload, &block) == nil {
-		ev.blockID, ev.name = block.BlockID, block.Name
+	if json.Unmarshal(inner.Payload, &block) != nil {
+		return ev, true
+	}
+	ev.blockID, ev.name = block.BlockID, block.Name
+	switch ev.name {
+	case ProgramStatusChanged, ProgramStatusRemoved:
+		var status programStatusEvent
+		if json.Unmarshal(block.Payload, &status) == nil {
+			ev.programStatus = &status
+		}
 	}
 	return ev, true
 }
