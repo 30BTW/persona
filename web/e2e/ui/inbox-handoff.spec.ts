@@ -39,9 +39,15 @@ for (const { size, width, mobile } of [
               conversations: all ? conversations : conversations.slice(0, 3), more_conversations: all ? 0 : 2,
             } } });
           });
-          await page.route(/\/api\/v1\/(?:sessions\/[^/]+\/conversation-[^/]+\/messages|inbox\/mail-1\/handoff)$/, (route) => {
-            if (route.request().method() === "POST") writes.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
-            return route.fulfill({ json: {} });
+          // A current hub takes the hand-off on its queue route and answers with the turn's receipt (#22192); the
+          // older two-write route (the message, then the handoff record) is recorded too, so falling back to it fails.
+          await page.route(/\/api\/v1\/(?:sessions\/[^/]+\/conversation-[^/]+\/messages|inbox\/mail-1\/handoff(?:\/queue)?)$/, (route) => {
+            const path = new URL(route.request().url()).pathname;
+            if (route.request().method() !== "POST") return route.fulfill({ json: {} });
+            const body = route.request().postDataJSON();
+            writes.push({ path, body });
+            if (!path.endsWith("/handoff/queue")) return route.fulfill({ json: {} });
+            return route.fulfill({ json: { operation_id: body.client_id, state: "done", session: body.session } });
           });
           await page.locator(`[data-item="${item.id}"] a`).click();
           if (textSize === "large") await expect(page.locator("html")).toHaveAttribute("data-text-size", "large");
@@ -77,16 +83,15 @@ for (const { size, width, mobile } of [
           await expectNoHorizontalOverflow(page, '[role="dialog"]');
           await shot("dialog");
 
+          // Send closes the dialog and opens the chosen conversation once the hub has accepted the turn (#22192),
+          // instead of a "Handed to" toast with View.
           await dialog.getByRole("button", { name: "Send", exact: true }).click();
-          const result = page.locator('[data-handoff-toast="sent"]');
-          await expect(result).toContainText("Handed to Newsletter planning");
-          expect(writes.map((r) => r.path)).toEqual([`/api/v1/sessions/${MACHINE.id}/conversation-4/messages`, "/api/v1/inbox/mail-1/handoff"]);
-          expect(writes[0].body.text).toContain("Check the event dates.");
-          expect(writes[1].body).toMatchObject({ kind: "conversation", title: "Newsletter planning", session: { machine_id: MACHINE.id, session_id: "conversation-4" } });
-          await expectInsideViewport(result);
-          await shot("sent");
-          await result.getByRole("button", { name: "View", exact: true }).click();
+          await expect(dialog).toBeHidden();
           await expect(page).toHaveURL(/\/persona\/conversation-4\?machine=demo$/);
+          expect(writes.map((r) => r.path)).toEqual(["/api/v1/inbox/mail-1/handoff/queue"]);
+          expect(writes[0].body.text).toContain("Check the event dates.");
+          expect(writes[0].body).toMatchObject({ title: "Newsletter planning", session: { machine_id: MACHINE.id, session_id: "conversation-4" } });
+          await shot("sent");
         });
 
         test(`${theme}, ${textSize} text`, async ({ openApp, page }) => {
@@ -146,9 +151,11 @@ for (const { size, width, mobile } of [
 
           let finish!: () => void;
           const handoffResponse = new Promise<void>((resolve) => { finish = resolve; });
-          await page.route(`**/api/v1/inbox/${item.id}/handoff`, async (route) => {
+          // the hub's receipt for the queued hand-off (#22192), held back so the sending toast can be looked at
+          await page.route(`**/api/v1/inbox/${item.id}/handoff/queue`, async (route) => {
+            const body = route.request().postDataJSON();
             await handoffResponse;
-            await route.fulfill({ json: { session: { machine_id: MACHINE.id, session_id: MAIN_ID } } });
+            await route.fulfill({ json: { operation_id: body.client_id, state: "done", session: { machine_id: MACHINE.id, session_id: MAIN_ID } } });
           });
           try {
             await send.click();
