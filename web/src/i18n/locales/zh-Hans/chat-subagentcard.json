@@ -3,8 +3,6 @@
   "untitled_task": "子 Agent 任务",
   "expand_details": "展开子 Agent 详情",
   "collapse_details": "收起子 Agent 详情",
-  "show_full_result": "展开完整结果",
-  "hide_full_result": "收起结果",
   "harness_workflow": "Workflow",
   "status_running": "进行中",
   "status_completed": "已完成",

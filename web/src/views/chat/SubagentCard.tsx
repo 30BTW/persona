@@ -17,6 +17,7 @@ import type { Item, Subagent, TaskNote } from "../../lib/types";
 import { tsMs, workDuration, type AgentStatus, type ToolStep, type WorkLineStyle } from "../../lib/work-groups";
 import { agentName } from "../../lib/agent-kind";
 import { Collapse, cx, Spinner } from "../../ui/atoms";
+import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 import { useClamped } from "../../ui/use-clamped";
 import { useChatContext } from "./chat-context";
@@ -403,9 +404,7 @@ function SubagentResultView({ item, fallback, fullText, fullMore }: { item: Item
     <div className="mb-1" data-subagent-summary data-items={item?.id}>
       <p ref={clamp.ref} className={cx("whitespace-pre-wrap [overflow-wrap:anywhere]", !whole && "line-clamp-4")}>{text}</p>
       {(clamp.cut || whole) && (
-        <button type="button" aria-expanded={whole} onClick={() => setWhole((w) => !w)} className="rounded-full text-[12px] text-accent-ink hover:underline">
-          {whole ? t("chat-subagentcard.hide_full_result") : t("chat-subagentcard.show_full_result")}
-        </button>
+        <DisclosureButton kind="full" open={whole} onToggle={() => setWhole((w) => !w)} className="-ml-2 self-start" />
       )}
       {fullMore}
     </div>

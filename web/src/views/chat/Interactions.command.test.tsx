@@ -90,7 +90,7 @@ describe("a command's permission prompt", () => {
     expect(host.querySelector("[data-screen-command]")?.textContent).toBe("cd ./dist && ls");
     expect(host.querySelector("[data-screen-risk]")?.textContent).toBe(t("chat-commandask.risk_delete"));
     expect(host.textContent).not.toContain("Dangerous rm operation");
-    act(() => button(t("chat-commandask.show_original")).click());
+    act(() => button(t("ui-disclosure.raw")).click());
     expect(host.textContent).toContain("Dangerous rm operation not ruled out");
     expect(host.textContent).toContain("will automatically block this request in 1:44");
     // No numbered Yes / No rows: Deny and Allow.

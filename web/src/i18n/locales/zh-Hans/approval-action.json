@@ -2,8 +2,6 @@
   "sentence": "{actions}。",
   "local_read": "本地查看",
   "local_change": "本地更改",
-  "show_details": "查看原始详情",
-  "hide_details": "收起原始详情",
   "ai_label": "AI 辅助解读（请以原始命令为准）",
   "setting_title": "AI 辅助解读审批",
   "setting_hint": "对于难以概括的审批，将工具名称和参数发给你配置的分拣模型辅助解读。",

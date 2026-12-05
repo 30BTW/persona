@@ -127,7 +127,7 @@ describe("CommandScreenCard with controlled props", () => {
     expect(host.querySelector("[data-screen-risk]")?.textContent).toBe(t("chat-commandask.risk_delete"));
     expect(host.querySelector("[data-default-close-blocked]")).toBeNull();
 
-    act(() => buttonByText(t("chat-commandask.show_original"))!.click());
+    act(() => buttonByText(t("ui-disclosure.raw"))!.click());
     expect(host.textContent).toContain("Dangerous rm operation not ruled out");
 
     const allowTrigger = buttonByText(t("chat-interactions.allow"))!;

@@ -12,6 +12,7 @@ import type { TapGuardHandle } from "../../lib/tap-guard";
 import type { Interaction } from "../../lib/types";
 import { BUSY_MOTION, spinStyle } from "../../lib/busy-motion";
 import { Button, cx, Kbd } from "../../ui/atoms";
+import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 import { declinesCommand } from "../../lib/approval-impact";
 import { RowConfirm } from "../settings/SettingsParts";
@@ -207,7 +208,6 @@ function CommandAskBody({ ask }: { ask: CommandAsk }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [ask.command, all]);
-  const toggle = "touch-hit mt-1 self-start text-[11.5px] font-medium whitespace-nowrap text-ink-3 transition-colors hover:text-ink";
   return (
     <div className="mb-1 flex flex-col gap-2">
       {ask.description && <p className="text-[13px] leading-relaxed whitespace-pre-wrap text-ink">{ask.description}</p>}
@@ -217,9 +217,7 @@ function CommandAskBody({ ask }: { ask: CommandAsk }) {
           <pre ref={box} data-screen-command className={cx(COMMAND_TEXT, all ? "max-h-72 overflow-auto" : "line-clamp-4")}>{ask.command}</pre>
         </div>
         {(cut || all) && (
-          <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className={toggle}>
-            {t(all ? "chat-interactions.collapse" : "chat-commandask.show_all")}
-          </button>
+          <DisclosureButton kind="full" open={all} onToggle={() => setAll((v) => !v)} className="-ml-2 mt-1 self-start" />
         )}
       </div>
       {riskLine(ask) && (
@@ -229,9 +227,7 @@ function CommandAskBody({ ask }: { ask: CommandAsk }) {
             {riskLine(ask)}
           </p>
           {originalWords(ask) && (
-            <button type="button" aria-expanded={original} onClick={() => setOriginal((v) => !v)} className={toggle}>
-              {t(original ? "chat-commandask.hide_original" : "chat-commandask.show_original")}
-            </button>
+            <DisclosureButton kind="raw" open={original} onToggle={() => setOriginal((v) => !v)} className="-ml-2 mt-1 self-start" />
           )}
           {original && <p className="mt-1 text-[12px] leading-relaxed whitespace-pre-wrap text-ink-3">{originalWords(ask)}</p>}
         </div>

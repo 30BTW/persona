@@ -208,6 +208,8 @@ export function Button({
   "aria-controls"?: string;
   /** A fuller name for screen readers, starting with the visible words, as "Show 2 more in Export". */
   "aria-label"?: string;
+  /** The caller's own data-* attributes (a test's or a style's hook), kept on the button. */
+  [key: `data-${string}`]: string | boolean | undefined;
   /** `data-testid`, for the tests and screenshot scripts that press it. */
   testId?: string;
   /** "sm": 28 px tall (a row of actions inside a card, as the error notice's). A height in `className` does not win

@@ -2,8 +2,6 @@
   "sentence": "{actions}.",
   "local_read": "Local inspection",
   "local_change": "Local change",
-  "show_details": "Show original details",
-  "hide_details": "Hide original details",
   "ai_label": "AI explanation (verify the original details)",
   "setting_title": "AI explanations for approvals",
   "setting_hint": "For requests that are hard to summarize, send the tool name and arguments to your Sorting model for an explanation.",

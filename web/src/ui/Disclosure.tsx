@@ -25,11 +25,14 @@ export function DisclosureChevron({ open, size = 12, className }: { open: boolea
   return <Icon name="chevronRight" size={size} stroke={2.2} className={cx("transition-transform", className)} style={{ transform: open ? "rotate(90deg)" : undefined }} />;
 }
 
+/** A caller's own data-* attributes, kept on the fold's outer box (a test's or a style's hook). */
+export type DataAttributes = { [key: `data-${string}`]: string | boolean | undefined };
+
 /** The button alone, for a caller that grows its own content (a clamped text, a list's hidden rows) or lays the button
  *  out in a row of actions with the content further down (ErrorNotice). */
-export function DisclosureButton({ kind = "details", open, onToggle, count, controls, className, testId }: { kind?: DisclosureKind; open: boolean; onToggle: () => void; count?: number; controls?: string; className?: string; testId?: string }) {
+export function DisclosureButton({ kind = "details", open, onToggle, count, controls, className, testId, ...data }: { kind?: DisclosureKind; open: boolean; onToggle: () => void; count?: number; controls?: string; className?: string; testId?: string } & DataAttributes) {
   return (
-    <Button tone="quiet" size="sm" expanded={open} aria-controls={controls} testId={testId} onClick={onToggle} className={cx("touch-hit", open && "bg-hover text-ink", className)}>
+    <Button tone="quiet" size="sm" expanded={open} aria-controls={controls} testId={testId} onClick={onToggle} className={cx("touch-hit", open && "bg-hover text-ink", className)} {...data}>
       <DisclosureChevron open={open} />
       {disclosureLabel(kind, open, count)}
     </Button>
@@ -47,9 +50,6 @@ export function DisclosurePanel({ open, children, className, id }: { open: boole
     </Collapse>
   );
 }
-
-/** A caller's own data-* attributes, kept on the fold's outer box (a test's or a style's hook). */
-export type DataAttributes = { [key: `data-${string}`]: string | boolean | undefined };
 
 /** A button and what it unfolds under it, folded at first. */
 export function Disclosure({ kind = "details", children, className, panelClassName, testId, ...data }: { kind?: DisclosureKind; children: ReactNode; className?: string; panelClassName?: string; testId?: string } & DataAttributes) {

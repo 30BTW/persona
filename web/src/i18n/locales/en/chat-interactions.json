@@ -196,8 +196,6 @@
   "show_card": "Show the whole request",
   "field_before": "Before",
   "field_after": "After",
-  "show_full_change": "Show full before & after",
-  "hide_full_change": "Hide full before & after",
   "empty_value": "(empty)",
   "diff_truncated": "Preview shortened for size; the full text is still checked when approved.",
   "answer_wait_checking": "Checking how to deliver the answer.",

@@ -89,7 +89,7 @@ describe("gated command permission card", () => {
     expect(host.textContent).not.toContain(claim);
 
     const toggle = host.querySelector<HTMLButtonElement>("button[aria-controls]")!;
-    expect(toggle.textContent).toBe(t("approval-action.show_details"));
+    expect(toggle.textContent).toBe(t("ui-disclosure.details"));
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     act(() => toggle.click());
     expect(toggle.getAttribute("aria-expanded")).toBe("true");

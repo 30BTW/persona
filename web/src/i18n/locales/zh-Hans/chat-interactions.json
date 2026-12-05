@@ -189,8 +189,6 @@
   "show_card": "查看完整请求",
   "field_before": "修改前",
   "field_after": "修改后",
-  "show_full_change": "查看完整修改前后内容",
-  "hide_full_change": "收起完整修改前后内容",
   "empty_value": "（空）",
   "diff_truncated": "内容较长，此处仅展示前部预览；批准时仍会校验完整内容。",
   "answer_wait_checking": "正在检查回答投递方式。",
