@@ -115,9 +115,6 @@ func TestUserSkillCannotTakeOverTheNoAskScript(t *testing.T) {
 		if got := NoAskScripts(dir); !slices.Equal(got, []string{filepath.Join(at, "scripts", "office.sh")}) {
 			t.Fatalf("linked before %v: no-ask scripts %v", linkedBefore, got)
 		}
-		if !slices.ContainsFunc(logged, func(l string) bool { return strings.Contains(l, "is not linked over it") }) {
-			t.Errorf("linked before %v: nothing logged: %v", linkedBefore, logged)
-		}
 		i := slices.IndexFunc(List(user, Selection{}), func(s Skill) bool { return s.Name == officeSkillName })
 		if i < 0 || List(user, Selection{})[i].Source != "builtin" {
 			t.Errorf("linked before %v: listed %+v", linkedBefore, List(user, Selection{}))

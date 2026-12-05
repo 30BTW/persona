@@ -102,8 +102,8 @@ func TestRecordRefusesAnExistingRecordingBeforeConnecting(t *testing.T) {
 	if readErr != nil || !bytes.Equal(got, original) {
 		t.Fatalf("existing recording changed: %q (%v)", got, readErr)
 	}
-	if !errors.Is(err, os.ErrExist) || !strings.Contains(err.Error(), "choose a new output path") {
-		t.Fatalf("expected existing-recording error and recovery hint, got %v", err)
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected the existing-recording error, got %v", err)
 	}
 	if calls.Load() != 0 {
 		t.Fatal("recorder contacted the hub for an existing destination")

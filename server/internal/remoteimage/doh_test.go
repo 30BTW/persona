@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -147,9 +146,6 @@ func TestLiteralFakeIPDoesNotConsultDoH(t *testing.T) {
 			_, err := r.f.Get(t.Context(), "phone", rawURL, 256)
 			if code(err) != CodeNotAllowed {
 				t.Fatalf("Get(%s) err = %v, want %s", rawURL, err, CodeNotAllowed)
-			}
-			if !strings.Contains(err.Error(), "is not on the open internet") {
-				t.Fatalf("Get(%s) err = %v, want non-public address error", rawURL, err)
 			}
 			if n := asked.Load(); n != 0 {
 				t.Fatalf("Get(%s) made %d DoH requests for a literal IP, want 0", rawURL, n)

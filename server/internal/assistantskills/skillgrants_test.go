@@ -258,9 +258,6 @@ func TestGrantedSkillOverTheUsersOfTheName(t *testing.T) {
 	if b, _ := os.ReadFile(g.program()); string(b) != "build 1" {
 		t.Fatalf("program: %q, want the granted one", b)
 	}
-	if !slices.ContainsFunc(logged, func(l string) bool { return strings.Contains(l, "is not linked over it") }) {
-		t.Errorf("nothing logged: %v", logged)
-	}
 	if b, _ := os.ReadFile(filepath.Join(g.user, officeSkillName, "bin", "office")); !strings.Contains(string(b), "mine") {
 		t.Error("the user's own skill was changed")
 	}

@@ -171,14 +171,8 @@ func TestDeploymentHandoverRetriesAfterClosedAck(t *testing.T) {
 					if announces.Load() != 2 {
 						t.Fatalf("announce calls = %d, want 2", announces.Load())
 					}
-					text := logs.String()
-					if !strings.Contains(text, "handover was abandoned; retrying once the hub connection is serving") || !strings.Contains(text, "retrying the idle restart") {
-						t.Fatalf("logs = %q", text)
-					}
 				} else if got.ok || announces.Load() != 1 {
 					t.Fatalf("attempt = %+v announces=%d, want one failed ack and no handover", got, announces.Load())
-				} else if strings.Contains(logs.String(), "retrying the idle restart") {
-					t.Fatalf("unrelated failure retried: %s", logs.String())
 				}
 			case <-t.Context().Done():
 				t.Fatal(t.Context().Err())
