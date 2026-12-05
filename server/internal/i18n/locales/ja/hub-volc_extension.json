@@ -28,5 +28,22 @@
   "manifest_voice_zh_female_xiaohe_uranus_bigtts": "小何（女性）",
   "manifest_voice_zh_male_m191_uranus_bigtts": "雲舟（男性）",
   "manifest_voice_zh_male_taocheng_uranus_bigtts": "小天（男性）",
-  "setup_key": "Volcengine の API Key"
+  "setup_action_key": "API Key を入力",
+  "setup_action_use": "オンにする",
+  "setup_key": "Volcengine の API Key",
+  "setup_meetings_note": "会議の音声は録音しながら Volcengine に送られ、議事録ができたら hub が削除します。Volcengine 音声の設定でオフにできます。",
+  "setup_meetings_summary": "Volcengine の API Key を 1 つ入れるだけで、会議の文字起こしがより正確に。中国語と英語が混ざっても聞き取れます。新規アカウントは無料で試せます。",
+  "setup_meetings_title": "Volcengine で会議を文字起こし",
+  "setup_meetings_use_summary": "Volcengine は設定済みです。オンにすると会議の文字起こしに使えます。",
+  "setup_needs_key": "先に API Key を貼り付けてください。",
+  "setup_starting": "Volcengine 音声はまだ起動中です。少し待ってからもう一度お試しください。",
+  "setup_step_key_description": "API Key のページで既定のキーをコピー。",
+  "setup_step_key_link": "開く",
+  "setup_step_key_title": "API Key をコピー",
+  "setup_step_paste_description": "キーを貼り付けて保存すると、会議の文字起こしも一緒にオンになり、会議の音声は録音しながら Volcengine に送られます。",
+  "setup_step_paste_title": "Persona に貼り付ける",
+  "setup_step_service_description": "Doubao Speech コンソールにサインインして本人確認を済ませ、概要ページで「一键开通」をクリック。",
+  "setup_step_service_link": "コンソールを開く",
+  "setup_step_service_title": "音声サービスを有効にする",
+  "setup_unavailable": "この hub には Volcengine 音声がありません。"
 }

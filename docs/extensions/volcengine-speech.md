@@ -83,6 +83,28 @@ owner turns everything on in one place and the switch can never disagree with Re
 - `meeting.transcription_choice` (`assistantwire.MeetingTranscriptionChoose`) is the manager's call to the assistant in its process,
   not on the extensions' allowlist.
 
+## Recommending it
+
+Where meetings are started without a speech service (#23457), the web and the iPhone recommend this extension with three short
+steps and one button. The hub decides it (`server/internal/extmgr/speech_setup.go`, full credentials only; the wire shape is
+`schema/wire/speech-setup.schema.json`, fixtures in `spec/fixtures/speech-setup`):
+
+- `GET /api/v1/extensions/-/speech-setup` answers `SpeechSetup`. `meetings.ready` is the assistant's `meeting_transcription_ready`,
+  read over `meeting.transcription_choice` (its `ready`). `calls.ready`: a voice extension runs with an upstream; calls have no offer
+  until a voice upstream takes this key ("Relation to #1229").
+- `meetings.offer`, only while not ready. With no key saved: the steps (turn the speech service on in the console, copy the API key,
+  paste it), the first two with the console page they happen on, a button that asks for the key (`asks_key`, `key_title`), and a
+  `note` saying where the audio goes. With a key saved and meetings on another service: no steps and a button that asks for nothing.
+  Nothing once meetings use this extension with a key (then it is set up but failing, and the meeting's own words say why), and
+  nothing in a build without it.
+- The button posts `POST /api/v1/extensions/-/speech-setup/meetings` `{key?}`, which turns the extension on when it is off, waits for
+  the program to run (at most 30 s), saves the key with the same check as Settings (a refused key is not saved: `check_failed` with
+  what to do), and turns on **Use for Meeting Transcription** ("One switch"), then answers `SpeechSetup` again (after waiting at most
+  5 s for the assistant to find the hub ready). Saving the key from the meeting's steps means using it for meetings, so the steps
+  and the note say so instead of a second confirmation; the switch in the extension's settings turns it off again.
+- The words come in the request's language (`hub-volc_extension.setup_*`). The console links open Volcengine's pages directly, so the
+  steps do not depend on its menu names.
+
 ## Connection test
 
 - **Saving a key or the settings** runs `settings.check` on the settings about to be saved: one recognition session given 0.6 s of
@@ -231,5 +253,9 @@ a quota gateway's key reaches the voice extension today, so the owner enters it 
   and handed over, the transcription's `/info`, speech through the apps' forward, the page's title in the request's language, the switch
   and the assistant's choice.
 - `server/internal/assistant` `TestMeetingTranscriptionChoice`.
+- `server/internal/extmgr` `TestSpeechSetupMeetingsOffer`, `TestSpeechSetupWithoutAssistantAndForExtensions`: the offer as the
+  extension and the choice change, in the request's language; the button's route (no key, a refused key, a key, turning it on
+  for meetings); both routes refused to extension tokens; `server/internal/extwire`
+  `TestSpeechSetupRoundTrip`: the fixtures.
 - Nothing here calls the real service. A real check (latency, errors, which contribution transcribed) is done on a device once the owner
   has saved a key.

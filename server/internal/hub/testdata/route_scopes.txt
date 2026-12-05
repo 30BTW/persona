@@ -320,6 +320,7 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/extensions/-/operations/{op}
 -                    GET /api/v1/extensions/-/prompts
 -                    GET /api/v1/extensions/-/shortcuts
+-                    GET /api/v1/extensions/-/speech-setup
 -                    GET /api/v1/extensions/-/theme-tokens
 -                    GET /api/v1/extensions/-/themes
 -                    GET /api/v1/extensions/-/triage-templates
@@ -785,6 +786,7 @@ agents.control       POST /api/v1/execution/pools/resolve
 -                    POST /api/v1/extensions/-/operations/{op}/retry
 -                    POST /api/v1/extensions/-/preview
 market.refresh_own   POST /api/v1/extensions/-/self/market/refresh
+-                    POST /api/v1/extensions/-/speech-setup/meetings
 -                    POST /api/v1/extensions/{id}/-/assistant-data/apply
 -                    POST /api/v1/extensions/{id}/-/attach
 -                    POST /api/v1/extensions/{id}/-/auth/logout

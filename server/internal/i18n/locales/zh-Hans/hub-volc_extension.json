@@ -28,5 +28,22 @@
   "manifest_voice_zh_female_xiaohe_uranus_bigtts": "小何（女声）",
   "manifest_voice_zh_male_m191_uranus_bigtts": "云舟（男声）",
   "manifest_voice_zh_male_taocheng_uranus_bigtts": "小天（男声）",
-  "setup_key": "火山引擎的 API Key"
+  "setup_action_key": "填写 API Key",
+  "setup_action_use": "去打开",
+  "setup_key": "火山引擎的 API Key",
+  "setup_meetings_note": "会议录音会实时发给火山引擎转写，纪要写好后 hub 删除音频。可以在火山语音的设置里关掉。",
+  "setup_meetings_summary": "填一把火山引擎的 API Key，会议转写更准，中英文混着说也认得出。新账号可以免费试用。",
+  "setup_meetings_title": "用火山引擎转写会议",
+  "setup_meetings_use_summary": "火山引擎已经配好，打开就能用它转写会议。",
+  "setup_needs_key": "请先粘贴 API Key。",
+  "setup_starting": "火山语音还在启动，稍等一下再试。",
+  "setup_step_key_description": "在 API Key 页面复制默认的那把 Key。",
+  "setup_step_key_link": "打开",
+  "setup_step_key_title": "复制 API Key",
+  "setup_step_paste_description": "粘贴 Key 并保存，会议转录会一起打开；之后会议录音会实时发给火山引擎转写。",
+  "setup_step_paste_title": "粘贴到 Persona",
+  "setup_step_service_description": "登录豆包语音控制台，完成实名认证，在概览页点「一键开通」。",
+  "setup_step_service_link": "打开控制台",
+  "setup_step_service_title": "开通语音服务",
+  "setup_unavailable": "这个 hub 上没有火山语音。"
 }

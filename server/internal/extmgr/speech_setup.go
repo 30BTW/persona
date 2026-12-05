@@ -1,0 +1,189 @@
+package extmgr
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/wireids"
+)
+
+// Speech setup (#23457, docs/extensions/volcengine-speech.md "Recommending it"): whether the hub can do the speech
+// meetings and calls need, and, when it cannot, the service it recommends with a few steps, so the web and the phone
+// say so where speech is turned on without deciding it themselves; and the offer's one button, which sets it up here.
+// Meetings: the assistant's readiness (meeting_transcription_ready); the offer is the built-in Volcengine extension,
+// which needs one key. Calls: a voice extension runs with an upstream; nothing is offered for them until a voice
+// upstream takes that key (#1229).
+
+// Volcengine's console pages the steps open (docs/extensions/volcengine-speech.md "Setting it up").
+const (
+	volcConsoleURL = "https://console.volcengine.com/speech/new"
+	volcKeysURL    = "https://console.volcengine.com/speech/new/setting/apikeys?projectName=default"
+)
+
+// How long the meetings setup waits for the program it just turned on (its key is checked by the running program), and
+// then for the assistant to find the hub ready with it.
+var (
+	speechSetupStartWait = 30 * time.Second
+	speechSetupReadyWait = 5 * time.Second
+)
+
+// speechSetupRoutes registers the routes on the manager's API mux. The patterns are literals so the hub's route-scope
+// scan reads them; their scope is "-" (full credentials only). Neither is a kept route: while the manager is away,
+// clients show what they showed before (no offer).
+func (h *Manager) speechSetupRoutes(api *http.ServeMux) {
+	api.HandleFunc("GET /api/v1/extensions/-/speech-setup", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, h.speechSetup(r.Context(), h.requestLang(r)))
+	})
+	api.HandleFunc("POST /api/v1/extensions/-/speech-setup/meetings", h.setUpMeetingsSpeech)
+}
+
+// speechSetup is the answer in language l.
+func (h *Manager) speechSetup(ctx context.Context, l i18n.Lang) extwire.SpeechSetup {
+	out := extwire.SpeechSetup{}
+	ps := h.extensions
+	if ps == nil || ps.reg == nil {
+		return out
+	}
+	ctx = i18n.With(ctx, l)
+	for _, p := range ps.reg.List() {
+		if !p.Record.Enabled || p.Full == nil {
+			continue
+		}
+		if v := ps.summaryView(ctx, p); v.Kind == "voice" && (v.Status == host.StateRunning || v.Status == host.StateStopped) {
+			out.Calls.Ready = true
+			break
+		}
+	}
+	choice, known := h.meetingChoice(ctx)
+	out.Meetings.Ready = known && choice.Ready
+	if !out.Meetings.Ready && known {
+		out.Meetings.Offer = h.volcMeetingsOffer(ctx, choice, l)
+	}
+	return out
+}
+
+// meetingChoice is the assistant's meeting transcription choice and whether it transcribes now; not known while the
+// assistant does not answer.
+func (h *Manager) meetingChoice(ctx context.Context) (assistantwire.MeetingTranscriptionChoice, bool) {
+	res, err := buswire.Call(ctx, assistantCaller(h.callAssistant), assistantwire.MeetingTranscriptionChoiceMethod, assistantwire.MeetingTranscriptionChoose{})
+	return res, err == nil
+}
+
+// volcMeetingsOffer is what the built-in Volcengine extension offers meetings the hub cannot transcribe now: the steps
+// and a key while it has none, a button that turns it on for meetings while it has a key and meetings use another
+// service, and nothing once meetings use it with a key (then it is set up but failing, and the meeting's own words say
+// why) or without the extension in this build.
+func (h *Manager) volcMeetingsOffer(ctx context.Context, choice assistantwire.MeetingTranscriptionChoice, l i18n.Lang) *extwire.SpeechSetupOffer {
+	ps := h.extensions
+	p := ps.reg.Get(volcID(ps.modules()))
+	if !isVolc(ps.modules(), p) || p.Problem != "" {
+		return nil
+	}
+	keyed := ps.reg.SecretsSet(ctx, p)[volcSecretKey(ps.modules())]
+	if keyed && p.Record.Enabled && choice.Extension == volcRef(ps.modules()) {
+		return nil
+	}
+	t := func(key string) string { return i18n.T(l, "hub-volc_extension.setup_"+key) }
+	offer := &extwire.SpeechSetupOffer{Extension: wireids.ExtensionID(p.Record.ID), Name: volcName(p, l), Title: t("meetings_title"),
+		Note: t("meetings_note"), Steps: []extwire.SpeechSetupStep{}}
+	if keyed {
+		offer.Summary, offer.Action = t("meetings_use_summary"), t("action_use")
+		return offer
+	}
+	offer.Summary, offer.Action, offer.AsksKey, offer.KeyTitle = t("meetings_summary"), t("action_key"), true, t("key")
+	offer.Steps = []extwire.SpeechSetupStep{
+		{Title: t("step_service_title"), Description: t("step_service_description"), URL: volcConsoleURL, LinkLabel: t("step_service_link")},
+		{Title: t("step_key_title"), Description: t("step_key_description"), URL: volcKeysURL, LinkLabel: t("step_key_link")},
+		{Title: t("step_paste_title"), Description: t("step_paste_description")},
+	}
+	return offer
+}
+
+// volcName is the extension's name in l.
+func volcName(p *extension.Extension, l i18n.Lang) string {
+	return p.L10n.Name(l, p.Full.Name)
+}
+
+// setUpMeetingsSpeech answers POST /api/v1/extensions/-/speech-setup/meetings {key?}: the offer's button. It turns the
+// built-in Volcengine extension on when it is off, saves the key when one is given (checked on the service first, as
+// Settings saves it: a refused key is not saved, and the words say what to do), and makes it the meeting transcription
+// choice (new meetings transcribe on the hub). The offer said so in its note, so this asks nothing more; the
+// extension's Use for Meeting Transcription switch turns it off again. It answers SpeechSetup as it then is.
+func (h *Manager) setUpMeetingsSpeech(w http.ResponseWriter, r *http.Request) {
+	if principalOf(r.Context()).Role != roleFull {
+		writeExtensionResponseErr(w, r, http.StatusForbidden, i18n.ErrEnglish("extension-status.read_only_device"))
+		return
+	}
+	var in struct {
+		Key string `json:"key"`
+	}
+	if !readExtensionJSON(w, r, &in) {
+		return
+	}
+	ctx := r.Context()
+	ps := h.extensions
+	var p *extension.Extension
+	if ps != nil && ps.reg != nil {
+		p = ps.reg.Get(volcID(ps.modules()))
+	}
+	if ps == nil || !isVolc(ps.modules(), p) || p.Problem != "" {
+		writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", i18n.Err("hub-volc_extension.setup_unavailable"))
+		return
+	}
+	secret := volcSecretKey(ps.modules())
+	if in.Key == "" && !ps.reg.SecretsSet(ctx, p)[secret] {
+		writeExtensionResponseError(w, r, http.StatusBadRequest, "needs_key", i18n.Err("hub-volc_extension.setup_needs_key"))
+		return
+	}
+	if !p.Record.Enabled {
+		if _, ok := h.switchExtension(w, r, p, true, false, actor(r)); !ok {
+			return
+		}
+	}
+	if in.Key != "" {
+		if !h.waitHealthy(ctx, p.Record.ID, speechSetupStartWait) {
+			writeExtensionResponseError(w, r, http.StatusServiceUnavailable, "starting", i18n.Err("hub-volc_extension.setup_starting"))
+			return
+		}
+		if err := ps.reg.SetSecret(ctx, p.Record.ID, secret, in.Key, actor(r)); err != nil {
+			if writeSettingsCheckError(w, r, err) {
+				return
+			}
+			writeExtensionResponseError(w, r, http.StatusBadRequest, "invalid_secret", err)
+			return
+		}
+	}
+	on := true
+	if err := h.setVolcMeetings(ctx, ps.reg.Get(p.Record.ID), &on); err != nil {
+		writeExtensionResponseError(w, r, http.StatusServiceUnavailable, "assistant_unavailable", err)
+		return
+	}
+	h.logf("plugin %s: set up for meetings by %s", p.Record.ID, actor(r))
+	for end := time.Now().Add(speechSetupReadyWait); time.Now().Before(end); {
+		if c, ok := h.meetingChoice(ctx); ok && c.Ready || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	writeJSON(w, h.speechSetup(ctx, h.requestLang(r)))
+}
+
+// waitHealthy waits up to d for extension id's program to run and answer.
+func (h *Manager) waitHealthy(ctx context.Context, id string, d time.Duration) bool {
+	for end := time.Now().Add(d); ; {
+		if hp := h.extensions.get(id); hp != nil && hp.proc != nil && hp.healthy(ctx) {
+			return true
+		}
+		if time.Now().After(end) || ctx.Err() != nil {
+			return false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}

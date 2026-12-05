@@ -57,5 +57,5 @@ func (s *Service) meetingTranscriptionChoice(ctx context.Context, p assistantwir
 		}
 	}
 	v := s.settings(ctx)
-	return assistantwire.MeetingTranscriptionChoice{Extension: meetingTranscriptionExtensionOf(v), Default: meetingTranscriptionDefaultOf(v)}, nil
+	return assistantwire.MeetingTranscriptionChoice{Extension: meetingTranscriptionExtensionOf(v), Default: meetingTranscriptionDefaultOf(v), Ready: s.transcriptionReadyCached()}, nil
 }
