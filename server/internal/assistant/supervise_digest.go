@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -872,32 +872,37 @@ func (s *Service) queueDigest(to string, msg relayMsg, kept []superviseSignal, a
 	return false
 }
 
+// mergeTwoSignals merges a newer signal g over an older signal cur with the same id().
+func mergeTwoSignals(cur, g superviseSignal) superviseSignal {
+	if g.Kind == sigReport && cur.Key != g.Key {
+		g = joinReports(cur, g)
+	}
+	if g.Kind == sigInbox && cur.Key != g.Key {
+		g = joinInbox(cur, g)
+	}
+	if g.Kind == sigOutageRecovery {
+		g = joinOutageRecovery(cur, g)
+	}
+	if g.Recipient == "" && cur.Recipient != "" && cur.Key == g.Key &&
+		(g.To == "" || g.To == cur.Recipient) &&
+		(cur.To == "" || g.To == "" || cur.To == g.To) {
+		g.Recipient = cur.Recipient
+	}
+	g = preserveIdleHandoff(cur, g)
+	if g.DriftCheck == "" && cur.DriftCheck != "" && g.Key == cur.Key {
+		g.DriftCheck = cur.DriftCheck
+		g.DriftCheckRound = cur.DriftCheckRound
+		g.DriftCheckReopenedAt = cur.DriftCheckReopenedAt
+	}
+	return g
+}
+
 // mergeSignals is a with b's signals over its own (one per task and kind), in a's order then b's.
 func mergeSignals(a, b []superviseSignal) []superviseSignal {
 	out := slices.Clone(a)
 	for _, g := range b {
 		if i := slices.IndexFunc(out, func(x superviseSignal) bool { return x.id() == g.id() }); i >= 0 {
-			if g.Kind == sigReport && out[i].Key != g.Key {
-				g = joinReports(out[i], g)
-			}
-			if g.Kind == sigInbox && out[i].Key != g.Key {
-				g = joinInbox(out[i], g)
-			}
-			if g.Kind == sigOutageRecovery {
-				g = joinOutageRecovery(out[i], g)
-			}
-			if g.Recipient == "" && out[i].Recipient != "" && out[i].Key == g.Key &&
-				(g.To == "" || g.To == out[i].Recipient) &&
-				(out[i].To == "" || g.To == "" || out[i].To == g.To) {
-				g.Recipient = out[i].Recipient
-			}
-			g = preserveIdleHandoff(out[i], g)
-			if g.DriftCheck == "" && out[i].DriftCheck != "" && g.Key == out[i].Key {
-				g.DriftCheck = out[i].DriftCheck
-				g.DriftCheckRound = out[i].DriftCheckRound
-				g.DriftCheckReopenedAt = out[i].DriftCheckReopenedAt
-			}
-			out[i] = g
+			out[i] = mergeTwoSignals(out[i], g)
 		} else {
 			out = append(out, g)
 		}
@@ -1109,7 +1114,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	acceptedFeedback := g.Kind == sigInbox && g.Inbox != nil && g.Inbox.AfterAcceptance
 	stuckKind := g.Kind == sigStuck || g.Kind == sigStuckEscalated // a failed start's is stored done (#1077)
 	if !ok || t.Supervision == nil && g.Kind != sigFailed && g.Kind != sigReport ||
-		t.DoneAt != nil && g.Kind != sigFailed && !acceptedFeedback && !stuckKind {
+		(t.DoneAt != nil || t.Cancelled()) && g.Kind != sigFailed && !acceptedFeedback && !stuckKind {
 		return prompts.SuperviseEntry{}, false
 	}
 	v := t.Supervision
@@ -1636,53 +1641,14 @@ func (s *Service) agentSendRepliesDigestEntry(ctx context.Context, g superviseSi
 	return e, true
 }
 
-func agentSendReplyCovered(kind string) bool {
-	switch kind {
-	case sigReview, sigIdle, sigUnjudged, sigInterrupted, sigHandoffResult:
-		return true
-	}
-	return false
-}
+func agentSendReplyCovered(kind string) bool { return supervisequeue.AgentSendReplyCovered(kind) }
 
-// Coalesce only entries that survived revalidation and deduplication for this recipient. Both signals keep their
-// delivery receipts, so a later digest can't issue the reply wake that this turn end already covered.
 func coalesceAgentSendReplyEntries(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
-	if !slices.ContainsFunc(list, func(e prompts.SuperviseEntry) bool { return e.Kind == sigAgentSendReplies && e.ID != "" }) {
-		return list
-	}
-	covered := map[string]bool{}
-	for _, e := range list {
-		if e.ID != "" && agentSendReplyCovered(e.Kind) {
-			covered[e.ID] = true
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(list), func(e prompts.SuperviseEntry) bool {
-		return e.Kind == sigAgentSendReplies && covered[e.ID]
-	})
+	return supervisequeue.CoalesceAgentSendReplyEntries(list)
 }
 
-// sortEntries puts what waits on a decision first.
 func sortEntries(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
-	rank := map[string]int{sigNeedsYou: 0, sigAsk: 0, sigEscalated: 0, sigStuckEscalated: 0, sigStuck: 1, sigAdmissionWait: 1, sigDecide: 0, sigOwnerCannot: 0, sigUndecidable: 1, sigDeliveryHold: 1, sigRecheck: 1, sigCardlessWait: 1, sigNeedsUserExternalInfo: 1, sigEstimateDue: 2, sigParkedDue: 2, sigParkDecided: 2, sigIdle: 2, sigUnjudged: 2, sigAllStopped: 2, sigFailed: 3, sigStarted: 3, sigTodoReady: 3, sigPRMerged: 3, sigParentCloseout: 3, sigInterrupted: 4, sigOutageRecovery: 4, sigOrphaned: 4, sigRecovered: 4, sigTimedOut: 4, sigReview: 5, sigReviewNudge: 5, sigStalled: 6, sigNoProgress: 6, sigLoopNoop: 6, sigLeaderStuck: 6, sigOverdue: 6, sigInbox: 6, sigReport: 7}
-	rank[sigBlockersUnblocked], rank[sigWriteConflict] = 3, 3
-	rank[sigAgentSendReplies] = 2
-	rank[sigForegroundStalled] = rank[sigStalled]
-	at := func(e prompts.SuperviseEntry) int {
-		switch {
-		case e.Kind == sigCheck && e.Report == checkDecidedReport: // the owner's answer
-			return rank[sigOwnerCannot]
-		case e.Kind == sigCheck:
-			return rank[sigStalled]
-		case e.Kind != sigReport:
-		case e.Report == upReportQuestion || e.Report == upReportBlocked: // waits on a decision too
-			return 1
-		case e.Report == upReportDone: // with the work waiting for review
-			return rank[sigReview]
-		}
-		return rank[e.Kind]
-	}
-	sort.SliceStable(list, func(i, j int) bool { return at(list[i]) < at(list[j]) })
-	return list
+	return supervisequeue.SortEntries(list)
 }
 
 // originDisplayName returns the human-readable title of conversation id (live session title, direction name, saved
