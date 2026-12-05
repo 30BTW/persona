@@ -53,15 +53,18 @@ func (s *Service) inboxRoutes() {
 		if !s.inboxUp(w, r) {
 			return
 		}
-		if id := r.URL.Query().Get("scope"); id != "" { // only an extension's scope (inbox_scope.go); never a delta
-			s.writeInboxScoped(w, r, r.URL.Query().Get("sources") == "all", id)
+		q := r.URL.Query()
+		all := q.Get("sources") == "all"
+		if id := q.Get("scope"); id != "" { // always a whole scope (inbox_scope.go)
+			s.writeInboxScoped(w, r, all, id)
 			return
 		}
-		if q := r.URL.Query(); q.Has("since") { // only what changed since a list it had (inbox_delta.go)
-			s.writeInboxSince(w, r, inboxShape{all: q.Get("sources") == "all", lean: q.Get("chain") == "last"}, q.Get("since"))
+		omitFolded := q.Get("folded") == "omit"
+		if q.Has("since") { // only what changed since a list it had (inbox_delta.go)
+			s.writeInboxSince(w, r, inboxShape{all: all, lean: q.Get("chain") == "last", omitFolded: omitFolded}, q.Get("since"))
 			return
 		}
-		s.writeInboxList(w, r, r.URL.Query().Get("sources") == "all")
+		s.writeInboxList(w, r, all, omitFolded)
 	})
 	s.handle("GET /api/v1/inbox/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !s.inboxUp(w, r) {
@@ -318,7 +321,7 @@ func (s *Service) inboxRoutes() {
 				"error": i18n.T(l, "assistant-inbox.refresh_failed"), "detail": i18n.Localize(err, l), "retryable": true})
 			return
 		}
-		s.writeInboxList(w, r, r.URL.Query().Get("sources") == "all")
+		s.writeInboxList(w, r, r.URL.Query().Get("sources") == "all", false)
 	})
 }
 
@@ -483,7 +486,7 @@ func (s *Service) inboxListWhere(all bool, keep func(*InboxItem) bool) ([]InboxI
 		out = append(out, item)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		return inboxListOrder(out[i].UpdatedAt, out[i].ID, out[j].UpdatedAt, out[j].ID) < 0
+		return inboxview.CompareListRows(out[i].UpdatedAt, out[i].ID, out[j].UpdatedAt, out[j].ID) < 0
 	})
 	return out, now
 }

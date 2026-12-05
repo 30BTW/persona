@@ -5,10 +5,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
+
+// CompareListRows orders rows newest first and breaks ties by ID, so repeated lists have the same order.
+func CompareListRows(at1 time.Time, id1 string, at2 time.Time, id2 string) int {
+	if c := at2.Compare(at1); c != 0 {
+		return c
+	}
+	return strings.Compare(id1, id2)
+}
 
 // WriteList writes the answer using the prepared item and triage JSON. It returns false before writing if as_of
 // or stored sources fail to encode.

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -18,9 +19,21 @@ import (
 
 const inboxCursorPrefix = "m1."
 
-// inboxCursors reads a merged cursor: each manager's own by manager id; nil for "" and for anything else.
-func inboxCursors(s string) map[string]string {
-	rest, ok := strings.CutPrefix(s, inboxCursorPrefix)
+func inboxOmitsFolded(q url.Values) bool {
+	return q.Get("scope") == "" && q.Get("folded") == "omit"
+}
+
+func inboxCursorHead(omitFolded bool) string {
+	if omitFolded {
+		// A dot cannot occur in the old base64 payload. Bind the shape even if a manager ignores folded.
+		return inboxCursorPrefix + "folded-omit."
+	}
+	return inboxCursorPrefix
+}
+
+// inboxCursors reads each manager's part of a merged cursor; nil for an invalid cursor or another shape.
+func inboxCursors(s string, omitFolded bool) map[string]string {
+	rest, ok := strings.CutPrefix(s, inboxCursorHead(omitFolded))
 	if !ok {
 		return nil
 	}
@@ -40,13 +53,13 @@ func inboxCursors(s string) map[string]string {
 }
 
 // inboxCursor is the merged cursor of the managers' cursors, in the managers' order.
-func inboxCursor(ids, cursors []string) string {
+func inboxCursor(ids, cursors []string, omitFolded bool) string {
 	pairs := make([][2]string, len(ids))
 	for i := range ids {
 		pairs[i] = [2]string{ids[i], cursors[i]}
 	}
 	raw, _ := json.Marshal(pairs)
-	return inboxCursorPrefix + base64.RawURLEncoding.EncodeToString(raw)
+	return inboxCursorHead(omitFolded) + base64.RawURLEncoding.EncodeToString(raw)
 }
 
 // inboxSinceHead is what a manager's answer to `since` says besides its items.
@@ -88,7 +101,9 @@ func sinceSet(r *http.Request, since *string) *http.Request {
 // answerSince writes the merged answer of ids to r; false, having written nothing, when it is to be answered as
 // without `since` (a manager failed, or knows no cursors).
 func answerSince(w http.ResponseWriter, r *http.Request, key string, ids []string, ask func(w http.ResponseWriter, r *http.Request, id string)) bool {
-	held := inboxCursors(r.URL.Query().Get("since"))
+	q := r.URL.Query()
+	omitFolded := inboxOmitsFolded(q)
+	held := inboxCursors(q.Get("since"), omitFolded)
 	askOne := func(id, since string) (listAnswer, inboxSinceHead, bool) {
 		bw := newBufferedWriter()
 		ask(bw, sinceSet(r, &since), id)
@@ -132,7 +147,7 @@ func answerSince(w http.ResponseWriter, r *http.Request, key string, ids []strin
 	for i := range heads {
 		cursors[i] = heads[i].Cursor
 	}
-	top["cursor"], _ = json.Marshal(inboxCursor(ids, cursors))
+	top["cursor"], _ = json.Marshal(inboxCursor(ids, cursors, omitFolded))
 	delete(top, "delta")
 	delete(top, "removed")
 	if delta {

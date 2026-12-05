@@ -163,13 +163,18 @@ func projectItem(lang i18n.Lang, item Item, links []db.InboxTodoLink,
 	return out
 }
 
-// AppendJSON attaches the projection to a freshly written or memoized Inbox JSON object.
-func AppendJSON(raw []byte, projection assistantwire.InboxItemProjection) []byte {
-	if empty(projection) {
-		return raw
+// AppendProjections attaches live projections to the listed JSON objects, leaving the memoized bytes alone.
+func AppendProjections(raws [][]byte, ids []string, projections map[string]assistantwire.InboxItemProjection) {
+	if len(projections) == 0 {
+		return
 	}
-	fields, _ := json.Marshal(projection) // The projection contains only strings, bools, and their records and slices.
-	return slices.Concat(raw[:len(raw)-1], []byte{','}, fields[1:])
+	for i, id := range ids {
+		if projection, ok := projections[id]; ok && !empty(projection) {
+			fields, _ := json.Marshal(projection) // Contains only strings, bools, and their records and slices.
+			raw := raws[i]
+			raws[i] = slices.Concat(raw[:len(raw)-1], []byte{','}, fields[1:])
+		}
+	}
 }
 
 func empty(projection assistantwire.InboxItemProjection) bool {
