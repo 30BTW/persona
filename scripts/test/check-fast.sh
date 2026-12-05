@@ -584,7 +584,7 @@ GO_GUARD_TEST_PKGS=(./internal/hub ./internal/assistant ./internal/update ./cmd/
   ./cmd/persona-node)
 GO_GUARD_TESTS='^(TestHubAnswersOnlyItsOwnRoutes|TestHubDoesNotImportTheManager|TestHubCallsNoModel|TestHubStoreStaysSmall'\
 '|TestTheHubOpensNoneOfTheManagersFiles|TestStoresTouchTheirOwnTables|TestSettingsKeysAreOneSidesOwn'\
-'|TestTheLaunchersSealedFieldsAreReSealed|TestPlacesThatSealAreKnown'\
+'|TestTheLaunchersSealedFieldsAreReSealed'\
 '|TestOneBuild|TestPersonaHubDoesNotLinkTheManager|TestPersonaManagerDoesNotLinkTheHub'\
 '|TestPersonaNodeDoesNotLinkTheHubOrTheManager'\
 '|TestGolden.*|TestNoWholeListMCPToolGoldens|TestWireSamples|TestRouteScopes|TestEveryExtensionRouteIsBounded'\

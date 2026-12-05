@@ -3137,12 +3137,12 @@ computer every 2 s): the manager allocated 555 MB and used about 2.1 s of CPU a 
 
 ## A seal anywhere in the server is counted by the key rotation guard (2026-11-15, #7984)
 
-`internal/assistant`'s `TestPlacesThatSealAreKnown` (`keyrotate_guard_test.go`) counts every `.Seal(`, `sealKey(`,
+`internal/archguard`'s `TestPlacesThatSealAreKnown` (`seal_locations_test.go`) counts every `.Seal(`, `sealKey(`,
 `.encrypt(`, `SealWith(` and `secretkey.New` per file under `internal/` and `cmd/`, so nothing new seals with the
 manager's `secret.key` without the key rotation re-sealing it. It counts AEADs with keys of their own too, in packages
 that have nothing to do with the assistant: #7954 sealed the live screen's UDP packets in `internal/modules/screen-share/screenlink`, its
 tests and its importers passed, and the hub deploy failed on this guard. When code under `internal/` or `cmd/` seals,
-run `go test -run TestPlacesThatSealAreKnown ./internal/assistant` (no database needed) and record the file there:
+run `go test -run TestPlacesThatSealAreKnown ./internal/archguard` (no database needed) and record the file there:
 with `secret.key`, after putting where it keeps the sealed value into `db.sealedTables` or `db.sealedSettings`; with
 any other key, under "other keys" with where the key comes from. Never loosen the guard.
 
