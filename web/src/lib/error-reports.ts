@@ -7,7 +7,7 @@
 // Reporting never throws and never reports itself.
 
 import type { ErrorBreadcrumb, ErrorException, ErrorFrame, ErrorLevel, ErrorReport } from "./extension-wire";
-import { reportError, setErrorSink } from "./error-hook";
+import { listenForWindowErrors, setErrorSink, type ErrorSink } from "./error-hook";
 
 export const ERROR_REPORTS_FEATURE = "error_reports";
 export const QUEUE_KEY = "persona.errorReports";
@@ -476,8 +476,8 @@ function safeString(v: unknown): string {
 let reporter: ErrorReporter | null = null;
 
 // The page's calls (lib/error-hook.ts, which the first screen carries instead of this module, #23420): they reach the
-// reporter once this module has loaded, and do nothing while no reporter has started.
-setErrorSink({
+// reporter once it has started and can take the errors buffered during startup.
+const pageSink: ErrorSink = {
   navigation(name) {
     reporter?.breadcrumb("navigation", name);
   },
@@ -494,7 +494,7 @@ setErrorSink({
   error(error, mechanism) {
     reporter?.capture(error, { mechanism });
   },
-});
+};
 export { navigationCrumb, reportBoundary, reportError, requestCrumb } from "./error-hook";
 
 /** A frozen page, through the page's reporter. `false` when reporting is off or nothing was queued. */
@@ -532,16 +532,9 @@ export function startErrorReports(opts: {
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
   });
-  window.addEventListener("error", (e: ErrorEvent) => {
-    // "Script error." with no error: another origin's script, nothing to say
-    if (!e.error && /^Script error\.?$/.test(e.message ?? "")) return;
-    reportError(e.error ?? { name: "Error", message: e.message ?? "", stack: e.filename ? `@${e.filename}:${e.lineno}:${e.colno}` : undefined }, "onerror");
-  });
-  window.addEventListener("unhandledrejection", (e: PromiseRejectionEvent) => {
-    const r = e.reason;
-    if (r instanceof DOMException && r.name === "AbortError") return;
-    reportError(r, "unhandledrejection");
-  });
+  // The sink takes over from the temporary listeners before the permanent ones are attached.
+  setErrorSink(pageSink);
+  listenForWindowErrors();
   // The features a hello brings (each hello sets a new array): on or off from there on.
   let seen: readonly string[] | null = null;
   const check = () => {
@@ -557,4 +550,5 @@ export function startErrorReports(opts: {
 /** For tests: the page's reporter. */
 export function setReporterForTest(r: ErrorReporter | null) {
   reporter = r;
+  setErrorSink(r ? pageSink : null);
 }

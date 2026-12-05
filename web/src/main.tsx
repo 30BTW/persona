@@ -6,6 +6,7 @@ import { initI18n, startI18n } from "./i18n";
 import "./styles.css";
 import { applyLook } from "./ui/look";
 import { logCaughtError } from "./lib/caught-error";
+import { bufferEarlyErrors, discardEarlyErrors } from "./lib/error-hook";
 import { recoverStartup } from "./lib/startup-recovery";
 import { deferMainRestCatalog } from "./lib/first-screen-gate";
 
@@ -62,14 +63,24 @@ try {
     const { NativePasswordLogin } = await import("./views/PasswordLogin");
     root.render(await wrapRoot(createElement(NativePasswordLogin)));
   } else {
-    // Error reports (docs/web/web.md "Error reports") start with the app: they go out only if the hub's hello has the feature.
-    // Non-critical startup hooks must never abort mounting the application shell.
-    const [{ ExtensionThemeProvider }, { App }] = await Promise.all([
+    // Match devModeSince() without pulling the Developing Persona probe onto the first screen.
+    let developing = false;
+    try {
+      developing = Boolean(localStorage.getItem("persona.devMode"));
+    } catch {
+      // Storage may be blocked.
+    }
+    const shell = Promise.all([
       import("./ui/extension-theme-provider"),
       import("./App"),
-      import("./lib/error-reports-start").catch(() => {}),
     ]);
-    root.render(await wrapRoot(createElement(ExtensionThemeProvider, null, createElement(App))));
+    const diagnostics = import("./lib/error-reports-start").then((m) => m.startDiagnostics()).catch(() => {});
+    const [{ ExtensionThemeProvider }, { App }] = await shell;
+    if (developing) await diagnostics; // Wrap WebSocket before App opens the first connection.
+    const tree = await wrapRoot(createElement(ExtensionThemeProvider, null, createElement(App)));
+    bufferEarlyErrors();
+    void diagnostics.then(discardEarlyErrors); // A failed import has no reporter to take the buffer.
+    root.render(tree);
     void import("./app-after-render").catch(() => {});
   }
 } catch (error) {
