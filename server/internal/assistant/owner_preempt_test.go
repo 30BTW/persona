@@ -76,7 +76,7 @@ func TestBackgroundRoundKind(t *testing.T) {
 		{"wake", wake, prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: wake}), ""},
 		{"backup launcher", fallback, prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: fallback}), ""},
 	} {
-		if got := backgroundRoundKind(tt.text, tt.source); got != tt.want {
+		if got := prompts.BackgroundRoundKind(tt.text, tt.source); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
 		}
 	}

@@ -1190,6 +1190,13 @@ func (msg relayMsg) source() *proto.MessageSource {
 		return &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: msg.From, Title: msg.FromTitle}
 	case superviseTool:
 		return &proto.MessageSource{Kind: proto.SourceSupervision}
+	case noticeTool:
+		return &proto.MessageSource{Kind: proto.SourceNotice, Title: cmp.Or(strings.TrimSpace(msg.FromTitle), "Persona")}
+	case askAnswerTool:
+		// Detached approvals and late card results have dedicated transcript hints.
+		if msg.ApprovalResultMarker == "" && !strings.HasPrefix(msg.From, approvalResultFrom) && prompts.ParseInjected(msg.Text) == nil {
+			return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
+		}
 	case prFollowupTool, taskEndTool, relayRefusedTool, keptwatch.Tool, pushDeliveryFailedTool, spawnNoticeTool, chatReplyTool, cardAgentPermission:
 		return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
 	case extensionEventTool:
@@ -1199,9 +1206,8 @@ func (msg relayMsg) source() *proto.MessageSource {
 			return &proto.MessageSource{Kind: proto.SourceExtension, Title: msg.FromTitle}
 		}
 		return &proto.MessageSource{Kind: proto.SourceNotice, Title: msg.FromTitle}
-	default:
-		return nil
 	}
+	return nil
 }
 
 // deliverRelay sends one message into an assistant conversation and notes the hop it is working on. A quiet task's

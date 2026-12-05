@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { initI18n } from "../../i18n";
 import { loadRoutedItem, resetInboxForTests, useInbox, type InboxItem } from "../../lib/inbox";
 import type { Todo } from "../../lib/todos";
 import { settleRosterDefault } from "../../lib/manager-choice";
@@ -144,6 +145,39 @@ it("renders compact auto-forward badge, linked to-do fallback title, and fallbac
   expect(links).toHaveLength(1);
   expect(links[0].getAttribute("href")).toBe("/todos?id=todo_fwd_1");
   expect(links[0].textContent).toContain("Fix PR #42");
+});
+
+it.each([
+  ["en", "Routed to supervisor", "Forward failed", "The task is on hold", "No Agent is linked to this task", "No linked Agent is available", "The linked Agent has stopped", "The Agent's computer is offline"],
+  ["zh-Hans", "已转给督办对话", "自动转发失败", "任务搁置等待中", "此任务尚未关联 Agent", "没有可用的关联 Agent", "关联的 Agent 已停止", "Agent 所在的电脑已离线"],
+  ["ja", "監督チャットに転送", "自動転送に失敗", "タスクは保留中です", "このタスクにエージェントが紐づいていません", "利用できるエージェントがいません", "紐づいているエージェントが停止しています", "エージェントのコンピューターがオフラインです"],
+] as const)("renders routing feedback in %s and keeps diagnostics legible", async (lang, fallback, failed, parked, unlinked, unavailable, stopped, offline) => {
+  await initI18n(lang);
+  const renderForward = (status: "fallback" | "failed", reason: string) => {
+    draw({ ...item, todo_forward: { status, reason, todo_id: todo.id } });
+    return host.querySelector(`[data-inbox-todo-forward="${status}"]`)!;
+  };
+  try {
+    for (const [reason, label] of [
+      ["parked", parked], ["no bound agent on to-do", unlinked], ["no usable bound agent", unavailable],
+      ["no_live_agent", unavailable], ["the bound Agent is stopped", stopped], ["stopped", stopped], ["offline", offline],
+    ]) {
+      const [badge, detail] = renderForward("fallback", reason).children;
+      expect(badge.textContent).toBe(fallback);
+      expect(badge.classList.contains("text-ink-2")).toBe(true);
+      expect(badge.classList.contains("text-red")).toBe(false);
+      expect(detail.textContent).toBe(label);
+      expect(detail.getAttribute("title")).toBe(label);
+    }
+    const diagnostic = "parked (supervisor delivery failed)";
+    const [badge, detail] = renderForward("failed", diagnostic).children;
+    expect(badge.textContent).toBe(failed);
+    expect(badge.classList.contains("text-red")).toBe(true);
+    expect(detail.textContent).toBe(diagnostic);
+    expect(renderForward("failed", "managed_<unknown>").lastElementChild?.textContent).toBe("managed_<unknown>");
+  } finally {
+    await initI18n("zh-Hans");
+  }
 });
 
 it("prefers the manager's projection and distinguishes task links, following and personal to-dos", () => {

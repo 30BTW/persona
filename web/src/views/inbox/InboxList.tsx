@@ -1163,7 +1163,7 @@ const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdi
             {working && <AgentWorking it={it} />}
             {mark}
             {forward && (
-              <p className={cx("flex min-w-0 items-center gap-1.5 text-submeta", forward.status === "fallback" || forward.status === "failed" ? "text-attention" : "text-ink-2")} data-inbox-forward-badge={forward.status}>
+              <p className={cx("flex min-w-0 items-center gap-1.5 text-submeta", forward.status === "failed" ? "text-red" : "text-ink-2")} data-inbox-forward-badge={forward.status}>
                 <Icon name="todo" size={12} className="shrink-0" />
                 <span className="truncate">{todoForwardLabel(forward.status)}</span>
               </p>

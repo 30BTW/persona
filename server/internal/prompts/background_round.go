@@ -7,9 +7,16 @@ import "github.com/nwverse/persona/server/internal/proto"
 // continuing the owner's own work (a usage limit that reset or moved it to a backup launcher, a wake for what it waits
 // on: ContinuesOwnWork) is not one, as it is no background round in the apps ("Background rounds").
 func BackgroundRoundKind(text string, source *proto.MessageSource) string {
-	if source == nil {
-		if in := ParseInjected(text); in != nil && in.Kind == proto.InjectedTaskNotice {
-			return proto.SourceNotice
+	if source == nil || source.Kind == proto.SourceNotice {
+		// Task notices and reports to a reporting conversation keep their
+		// preemption behavior when the relay supplies explicit provenance.
+		if in := ParseInjected(text); in != nil {
+			if in.Kind == proto.InjectedTaskNotice {
+				return proto.SourceNotice
+			}
+			if source != nil && in.Kind == proto.InjectedSystem && in.State == "supervise" {
+				return proto.SourceSupervision
+			}
 		}
 		return ""
 	}

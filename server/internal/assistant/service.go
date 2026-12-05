@@ -959,7 +959,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			if source == nil {
 				source = prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: text})
 			}
-			roundKind = backgroundRoundKind(text, source)
+			roundKind = prompts.BackgroundRoundKind(text, source)
 			if source != nil {
 				p["message_source"] = source
 				p["text"] = prompts.MessageSourceText(text, source)

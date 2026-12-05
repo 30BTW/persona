@@ -324,7 +324,7 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
       if (injected) {
         // The line stands for the input; the complete original remains available in the supervision trace.
         cur = open(`seg:${it.id}`);
-        cur.user = { id: it.id, text: injected.line, images: [], ts: it.ts, contexts: [], injected, source: sourceOf(it, injected), rawInput: [it] };
+        cur.user = { id: it.id, text: injected.line, images: [], ts: it.ts, contexts: [], injected, source: turnSource(it, injected), rawInput: [it] };
         cur.start = it.ts;
         lastUserEntry = entry;
         continue;
@@ -417,6 +417,7 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
   }
 
   // the answer: the last thing the agent said in the segment
+  let previous: string | undefined;
   for (const s of out) {
     for (let i = s.steps.length - 1; i >= 0; i--) {
       const st = s.steps[i];
@@ -427,23 +428,18 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
       }
     }
     s.replies = s.steps.filter((x) => x.kind === "text").length;
+    previous = continueSourceLabel(s, previous);
   }
-  return groupSourceLabels(out);
+  return out;
 }
 
 /** Keep consecutive provenance labels quiet without hiding any individual message. */
-function groupSourceLabels(segs: Segment[]): Segment[] {
-  let previous: string | undefined;
-  for (const seg of segs) {
-    const source = seg.user?.source;
-    if (source && seg.user) {
-      const key = sourceKey(source);
-      seg.user.continuedSource = previous === key;
-      previous = key;
-    } else previous = undefined;
-    if (seg.steps.length || seg.answer) previous = undefined;
-  }
-  return segs;
+function continueSourceLabel(seg: Segment, previous: string | undefined): string | undefined {
+  const user = seg.user;
+  if (!user?.source) return;
+  const key = sourceKey(user.source);
+  user.continuedSource = previous === key;
+  return seg.steps.length || seg.answer ? undefined : key;
 }
 
 /** The agent's words in a pushed batch that the chat did not have yet: they just came in (their words fade in once). */
@@ -849,20 +845,19 @@ function hasBackgroundReply(items: Item[], quiet: boolean, attentionReply?: stri
   return !quiet || last.id === attentionReply || parseAPIError(last.text) !== null;
 }
 
-/** Message sources whose rounds fold in the main conversation while `assistant.main_background_folded` is on
- *  (docs/assistant/assistant.md "Background rounds"). */
-const BACKGROUND_SOURCES: ReadonlySet<string> = new Set(["conversation", "followup", "patrol", "notice"]);
+/** Injected task notices keep their dedicated row. Raw input retains its wire provenance. */
+function turnSource(item: Item, injected: Injected | null): MessageSource | undefined {
+  return injected?.kind === "task_notice" ? undefined : sourceOf(item, injected);
+}
 
-/** The input's source when it starts a background round. A `followup` is one only as a scheduled follow-up (the hub
- *  titles those): Persona continuing the user's own work after a usage limit reset (`limit_continue`) or waking the chat
- *  for what it said it waits on (`wake`) carries the same source, and folding it would hide the answer to the user. */
+/** The input's source when its round folds in the main conversation. Only scheduled follow-ups start such a round. */
 export function backgroundSource(it: Item): MessageSource | undefined {
   if (!isUserInput(it) || it.kind !== "text") return undefined;
   const injected = injectedOf(it);
-  const source = sourceOf(it, injected);
-  if (!source || !BACKGROUND_SOURCES.has(source.kind)) return undefined;
-  if (source.kind === "followup" && (injected?.state === "limit_continue" || injected?.state === "wake" || !source.title?.trim())) return undefined;
-  return source;
+  const source = turnSource(it, injected);
+  const kind = source?.kind;
+  if (kind === "followup" && (!source?.title?.trim() || injected?.state === "limit_continue" || injected?.state === "wake")) return undefined;
+  if (kind === "conversation" || kind === "patrol" || kind === "notice" || kind === "followup") return source;
 }
 
 function isSupervisionInput(item: Item): boolean {
@@ -1158,12 +1153,14 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   let previous: string | undefined;
   for (const line of lines) {
     if (line.kind === "supervision") {
-      groupSourceLabels(line.lines.filter((child): child is Extract<ChatLine, { kind: "segment" }> => child.kind === "segment").map((child) => child.seg));
+      let traceSource: string | undefined;
+      for (const child of line.lines) {
+        if (child.kind === "segment") traceSource = continueSourceLabel(child.seg, traceSource);
+      }
     }
-    if (line.kind !== "segment" || !line.seg.user?.source || line.seg.user.injected?.kind === "extension_event") { previous = undefined; continue; }
-    const key = sourceKey(line.seg.user.source);
-    line.seg.user.continuedSource = previous === key;
-    previous = line.seg.steps.length || line.seg.answer ? undefined : key;
+    previous = line.kind === "segment" && line.seg.user?.injected?.kind !== "extension_event"
+      ? continueSourceLabel(line.seg, previous)
+      : undefined;
   }
   return lines;
 }

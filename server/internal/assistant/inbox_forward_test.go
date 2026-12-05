@@ -1037,10 +1037,9 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 
 	t.Run("default config (inbox_signals=false) and owner-waiting task still deliver fallback", func(t *testing.T) {
 		f := newFakeHub().withMachine()
+		f.settings = &Settings{MachineID: "server", Main: "conv1"}
+		f.known["conv1"] = true
 		s := newServiceOn(t, f, &memStore{})
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.Main = "conv1"; return nil }); err != nil {
-			t.Fatal(err)
-		}
 		if s.inboxSignalsOn(ctx) {
 			t.Fatal("expected assistant.inbox_signals to default to false")
 		}
@@ -1052,8 +1051,8 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		turnInboxTodoForwardOn(t, s)
 
 		// Put conv1 live as assistant session so fallback delivers directly via DeviceAssistantSend.
-		f.setSessions("box", proto.Session{
-			SessionID: "conv1", MachineID: "box", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now(),
+		f.setSessions("server", proto.Session{
+			SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now(),
 		})
 
 		todo := supervisedTodo(t, s, "Owner-waiting PR task")
@@ -1075,10 +1074,12 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback {
 			t.Fatalf("expected accepted mandatory fallback, got %+v", it.TodoForward)
 		}
-		if !hasFallbackDelivery(s, f, "conv1", it.ID) {
-			t.Fatal("expected mandatory fallback to reach conv1 even with inbox_signals=false and reviewNeedsUser")
+		assertSentSource(t, f, &proto.MessageSource{Kind: proto.SourceNotice, Title: "Task " + todo.Title})
+		send := f.lastSend(t)
+		wantID := namedClientID("inbox-todo-forward-fallback\n" + it.ID + "\n" + todo.ID + "\n" + it.Last)
+		if send["session_id"] != "conv1" || send["once_id"] != wantID {
+			t.Fatalf("fallback destination/identity = %v/%v, want conv1/%s", send["session_id"], send["once_id"], wantID)
 		}
-		// Must NOT rely on setting-gated sigInbox.
 		if _, ok := pendingInbox(s, todo.ID); ok {
 			t.Fatal("mandatory fallback must not reuse setting-gated sigInbox")
 		}

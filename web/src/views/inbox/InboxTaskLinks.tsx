@@ -27,6 +27,25 @@ export function todoForwardLabel(status: InboxTodoForward["status"]): string {
   }
 }
 
+function todoForwardReason(reason: string): string {
+  switch (reason) {
+    case "parked":
+      return t("inbox-inboxdetail.forward_reason_parked");
+    case "no bound agent on to-do":
+      return t("inbox-inboxdetail.forward_reason_unlinked");
+    case "no_live_agent":
+    case "no usable bound agent":
+      return t("inbox-inboxdetail.forward_reason_unavailable");
+    case "stopped":
+    case "the bound Agent is stopped":
+      return t("inbox-inboxdetail.forward_reason_stopped");
+    case "offline":
+      return t("inbox-inboxdetail.forward_reason_offline");
+    default:
+      return reason;
+  }
+}
+
 export type InboxRouteClick = (event: ReactMouseEvent, route: Route) => void;
 
 export interface InboxTaskLinksProps {
@@ -129,15 +148,15 @@ function InboxTaskLinksView({ item, todos, defaultManager, resolveHref, onRouteC
   };
   const layout = "flex min-w-0 max-w-full items-center gap-1.5 rounded-control text-xs";
   const link = cx(layout, "text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent");
-  const warn = fwd?.status === "fallback" || fwd?.status === "failed";
+  const reason = fwd?.reason && todoForwardReason(fwd.reason);
   return (
     <div className="mt-3 flex flex-col items-start gap-1.5" data-inbox-task-links>
       {fwd && (
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 text-xs" data-inbox-todo-forward={fwd.status}>
-          <span className={cx("shrink-0 rounded-chip px-1.5 py-0.5 text-submeta font-medium", warn ? "bg-field text-red" : "bg-field text-ink-2")}>
+          <span className={cx("shrink-0 rounded-chip bg-field px-1.5 py-0.5 text-submeta font-medium", fwd.status === "failed" ? "text-red" : "text-ink-2")}>
             {todoForwardLabel(fwd.status)}
           </span>
-          {fwd.reason && <span className="min-w-0 truncate text-ink-3" title={fwd.reason}>{fwd.reason}</span>}
+          {reason && <span className="min-w-0 break-words text-ink-3" title={reason}>{reason}</span>}
         </div>
       )}
       {links.map(({ id, kind, title, todo, task }) => {

@@ -25,7 +25,10 @@ func TestBackgroundRoundsFollowATranscript(t *testing.T) {
 		{proto.Item{Role: "user", Kind: proto.KindText, Text: "run the check", Source: &proto.MessageSource{Kind: proto.SourcePatrol}}, true},
 		{proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Checked."}, true},
 		{proto.Item{Role: "user", Kind: proto.KindText, Text: notice}, true},
+		{proto.Item{Role: "user", Kind: proto.KindText, Text: notice, Source: &proto.MessageSource{Kind: proto.SourceNotice}}, true},
+		{proto.Item{Role: "user", Kind: proto.KindText, Text: RenderSupervise(Supervise{}), Source: &proto.MessageSource{Kind: proto.SourceNotice}}, true},
 		{proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Noted."}, true},
+		{proto.Item{Role: "user", Kind: proto.KindText, Text: "Inbox notice", Source: &proto.MessageSource{Kind: proto.SourceNotice}}, false},
 		{proto.Item{Role: "user", Kind: proto.KindText, Text: "and tomorrow?", ClientMsgID: "m2"}, false},
 		{proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Rain."}, false},
 		{proto.Item{Role: "user", Kind: proto.KindText, Text: limit}, false}, // going on with the owner's own work

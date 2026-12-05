@@ -67,13 +67,20 @@ func TestMessageSourcesInternalRelayNotices(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.known["receiver"] = true
 	s := newTestService(t, f)
-	for _, tool := range []string{prFollowupTool, taskEndTool, relayRefusedTool, keptwatch.Tool, spawnNoticeTool, chatReplyTool} {
+	want := &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
+	for _, tool := range []string{prFollowupTool, taskEndTool, relayRefusedTool, keptwatch.Tool, spawnNoticeTool, chatReplyTool, pushDeliveryFailedTool, noticeTool, askAnswerTool} {
 		t.Run(tool, func(t *testing.T) {
-			msg := relayMsg{From: "origin", FromTitle: "Example", Tool: tool, Text: "An update from Persona", At: time.Now().UTC()}
+			msg := relayMsg{From: "origin", FromTitle: " Example ", Tool: tool, Text: "An update from Persona", At: time.Now().UTC()}
+			if tool == noticeTool {
+				msg.FromTitle = " "
+			}
+			if got := msg.source(); !reflect.DeepEqual(got, want) {
+				t.Fatalf("source = %+v, want %+v", got, want)
+			}
 			if err := s.deliverRelay(t.Context(), "server", "receiver", msg); err != nil {
 				t.Fatal(err)
 			}
-			assertSentSource(t, f, &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"})
+			assertSentSource(t, f, want)
 			if text, _ := f.lastSend(t)["text"].(string); relayWords(text) != msg.Text {
 				t.Fatalf("marked relay changed its text: %q", text)
 			}
@@ -147,32 +154,24 @@ func TestMessageSourcesUserEntryAndFilters(t *testing.T) {
 	assertSentSource(t, f, source)
 }
 
-// A relay into the main conversation carries is_main, or the node starts it (or restarts it when idle, is_main being
-// part of what a process runs) on the ordinary compaction limits (#3028). Another conversation's relay is not main,
-// and an is_main a sender set is not overridden.
+// The node uses is_main to pick compaction limits (#3028). Respect the destination and an explicit sender value.
 func TestRelayCarriesIsMain(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFakeHub().withMachine()
 	f.settings = &Settings{MachineID: "server", Main: "main-conv"}
 	f.known["main-conv"], f.known["other-conv"] = true, true
 	s := newTestService(t, f)
-	for _, tt := range []struct {
-		machine, to string
-		want        bool
-	}{
-		{"server", "main-conv", true},
-		{"server", "other-conv", false},
-	} {
+	for _, to := range []string{"main-conv", "other-conv"} {
 		for _, msg := range []relayMsg{
 			{From: "conversation-1", Tool: "conversation_send", Text: "Read the result.", Hop: 1, At: time.Now().UTC()},
 			{Tool: superviseTool, Text: "A supervision prompt."},
 			{Tool: noticeTool, Text: "A task finished."},
 		} {
-			if err := s.deliverRelay(ctx, tt.machine, tt.to, msg); err != nil {
+			if err := s.deliverRelay(ctx, "server", to, msg); err != nil {
 				t.Fatal(err)
 			}
-			if got := f.lastSend(t)["is_main"]; got != tt.want {
-				t.Fatalf("%s on %s, %s: is_main %v, want %v", tt.to, tt.machine, msg.Tool, got, tt.want)
+			if want, got := to == "main-conv", f.lastSend(t)["is_main"]; got != want {
+				t.Fatalf("%s, %s: is_main %v, want %v", to, msg.Tool, got, want)
 			}
 		}
 	}
