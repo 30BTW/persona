@@ -23,6 +23,7 @@ import { subscriptionsHref, useInboxSourcesShown, useSubscriptionsShown } from "
 import { type Manager } from "../../lib/managers";
 import { scoped, useScope, useScoped } from "../../lib/current-assistant";
 import { useStore, useLarkOn } from "../../lib/store";
+import { browserStorage } from "../../lib/compatibility";
 import { hubServes, moduleFeature, useModuleStates } from "../../core/module-host";
 import { inboxSourceVisibility, visibleInboxKinds } from "../../lib/inbox-source-availability";
 import { directoryVisibleCards } from "../../lib/sessions";
@@ -63,11 +64,17 @@ import { groupClear, type GroupClear } from "./group-clear";
 import { OfflineState, useShownOffline } from "../ManagerParts";
 
 function useStored(key: string): [string, (v: string) => void] {
-  const [v, setV] = useState(() => localStorage.getItem(key) ?? "");
+  const [v, setV] = useState(() => {
+    try { return browserStorage()?.getItem(key) ?? ""; } catch { return ""; }
+  });
   return [v, (x: string) => {
     setV(x);
-    if (x) localStorage.setItem(key, x);
-    else localStorage.removeItem(key);
+    try {
+      const s = browserStorage();
+      if (!s) return;
+      if (x) s.setItem(key, x);
+      else s.removeItem(key);
+    } catch { /* storage blocked or full */ }
   }];
 }
 

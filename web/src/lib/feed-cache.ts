@@ -222,7 +222,12 @@ export function readFeedCache(scope: string | null = feedCacheScope()): FeedCach
 }
 
 export function containsCredential(raw: string): boolean {
-  const token = localStorage.getItem("persona.token") ?? "";
+  let token = "";
+  try {
+    token = localStorage.getItem("persona.token") ?? "";
+  } catch {
+    return false;
+  }
   return !!token && [token, encodeURIComponent(token), JSON.stringify(token).slice(1, -1)].some((value) => raw.includes(value));
 }
 

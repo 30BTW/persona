@@ -274,7 +274,9 @@ export function App() {
       {joining ? (
         <Joining />
       ) : authed ? (
-        <Shell onSignIn={exitReadOnlyView} />
+        <PageBoundary page="shell">
+          <Shell onSignIn={exitReadOnlyView} />
+        </PageBoundary>
       ) : (
         <PageBoundary page="login">
           <Suspense fallback={<PageLoading />}>

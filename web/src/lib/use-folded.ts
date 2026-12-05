@@ -1,5 +1,6 @@
 // A fold kept per browser (`fold:<key>` is "1" or "0"): the sidebar's sections and the "Terminal" page's tree share it.
 import { createContext, useContext, useEffect, useState } from "react";
+import { browserStorage } from "./compatibility";
 import { foldedNow } from "./fold";
 import { foldDecided, FoldMissed, missedFoldAll } from "./fold-all";
 import { onFoldAll } from "./sidebar-api";
@@ -20,12 +21,18 @@ export function useFolded(key: string, initial = false, { follow = false, holds 
   const around = useContext(FoldScope);
   const within = scope ?? around;
   const region = useContext(FoldMissed);
+  const readStored = (k: string): string | null => {
+    try { return browserStorage()?.getItem(`fold:${k}`) ?? null; } catch { return null; }
+  };
+  const writeStored = (k: string, next: string) => {
+    try { browserStorage()?.setItem(`fold:${k}`, next); } catch { /* storage blocked or full */ }
+  };
   // what is kept, or the fold-all this group missed while it was not drawn, kept from now on as if it had been here
   const read = (k: string) => {
     const missed = all ? missedFoldAll(k, within, region.since) : undefined;
-    if (missed === undefined) return localStorage.getItem(`fold:${k}`);
+    if (missed === undefined) return readStored(k);
     const next = missed ? "1" : "0";
-    localStorage.setItem(`fold:${k}`, next);
+    writeStored(k, next);
     return next;
   };
   const [stored, setStored] = useState(() => read(key));
@@ -49,7 +56,7 @@ export function useFolded(key: string, initial = false, { follow = false, holds 
   // "Collapse / expand all" (the keyboard shortcut, lib/sidebar-api.ts)
   useEffect(() => all ? onFoldAll((folded) => {
     const next = folded ? "1" : "0";
-    localStorage.setItem(`fold:${key}`, next);
+    writeStored(key, next);
     foldDecided(key);
     setStored(next);
     setOpened(false);
@@ -58,7 +65,7 @@ export function useFolded(key: string, initial = false, { follow = false, holds 
     folded,
     () => {
       const next = folded ? "0" : "1";
-      localStorage.setItem(`fold:${key}`, next);
+      writeStored(key, next);
       foldDecided(key);
       setStored(next);
       setOpened(false);

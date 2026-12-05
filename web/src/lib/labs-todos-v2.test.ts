@@ -15,8 +15,8 @@ import {
 import { t } from "../i18n";
 
 vi.mock("./api", async (original) => ({ ...await original<typeof import("./api")>(), api: vi.fn() }));
-vi.mock("./store", async (original) => ({
-  ...await original<typeof import("./store")>(),
+vi.mock("./store", () => ({
+  onHubEvent: vi.fn(() => () => {}),
   patchAssistant: vi.fn(),
   refreshTodos: vi.fn(),
 }));

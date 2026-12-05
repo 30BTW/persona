@@ -24,18 +24,37 @@ export function canonicalStorageKey(key: string): string {
   return REVERSE_STORAGE_ALIASES[key] ?? key;
 }
 
+/** The browser's localStorage, or null where unavailable or blocked (SSR, Safari strict privacy, sandboxed frames). */
+export function browserStorage(): Storage | null {
+  try {
+    return (typeof localStorage === "undefined" ? null : localStorage) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** The browser's token and the id of its device token at the hub. "persona.tokenId" is where this browser keeps that id,
  *  to revoke it on signing out and to have it replaced when it signs in again. */
-export function storedCredentials(store: Storage = localStorage): { token: string; tokenId: string } {
-  const token = store.getItem("persona.token");
-  const id = store.getItem("persona.tokenId");
-  const oldToken = store.getItem(STORAGE_ALIASES["persona.token"]);
-  const oldId = store.getItem(STORAGE_ALIASES["persona.tokenId"]);
+export function storedCredentials(store?: Storage): { token: string; tokenId: string } {
+  const s = store ?? browserStorage();
+  if (!s) return { token: "", tokenId: "" };
+  let token: string | null;
+  let id: string | null;
+  let oldToken: string | null;
+  let oldId: string | null;
+  try {
+    token = s.getItem("persona.token");
+    id = s.getItem("persona.tokenId");
+    oldToken = s.getItem(STORAGE_ALIASES["persona.token"]);
+    oldId = s.getItem(STORAGE_ALIASES["persona.tokenId"]);
+  } catch {
+    return { token: "", tokenId: "" };
+  }
   // An orphan canonical id is not evidence it belongs to the legacy token.
   if (token === null && id === null && oldToken !== null) {
     try {
-      store.setItem("persona.token", oldToken);
-      if (oldToken && oldId !== null) store.setItem("persona.tokenId", oldId);
+      s.setItem("persona.token", oldToken);
+      if (oldToken && oldId !== null) s.setItem("persona.tokenId", oldId);
     } catch {
       // A full or blocked store cannot stop using the legacy pair that was already read.
     }
@@ -43,7 +62,7 @@ export function storedCredentials(store: Storage = localStorage): { token: strin
   }
   if (token && token === oldToken && id === null && oldId !== null) {
     try {
-      store.setItem("persona.tokenId", oldId);
+      s.setItem("persona.tokenId", oldId);
     } catch {
       // Keep the legacy device id paired with this same token.
     }
@@ -52,22 +71,36 @@ export function storedCredentials(store: Storage = localStorage): { token: strin
   return { token: token ?? "", tokenId: token ? id ?? "" : "" };
 }
 
-export function storedValue(key: string, store: Storage = localStorage): string | null {
+export function storedValue(key: string, store?: Storage): string | null {
+  const s = store ?? browserStorage();
+  if (!s) return null;
   if (key === "persona.token" || key === "persona.tokenId") {
-    const credentials = storedCredentials(store);
-    const current = store.getItem(key);
-    const old = store.getItem(STORAGE_ALIASES[key]);
+    const credentials = storedCredentials(s);
+    let current: string | null;
+    let old: string | null;
+    try {
+      current = s.getItem(key);
+      old = s.getItem(STORAGE_ALIASES[key]);
+    } catch {
+      return null;
+    }
     const restored = key === "persona.token" ? credentials.token : credentials.tokenId;
     // A failed migration write leaves no canonical value; keep the legacy value only when the credential reader
     // actually accepted it, never for an orphan canonical id or a credential belonging to another token.
     return current ?? (old !== null && restored === old ? old : current);
   }
-  const current = store.getItem(key);
-  if (current !== null || !STORAGE_ALIASES[key]) return current;
-  const old = store.getItem(STORAGE_ALIASES[key]);
+  let current: string | null;
+  let old: string | null;
+  try {
+    current = s.getItem(key);
+    if (current !== null || !STORAGE_ALIASES[key]) return current;
+    old = s.getItem(STORAGE_ALIASES[key]);
+  } catch {
+    return null;
+  }
   if (old !== null) {
     try {
-      store.setItem(key, old);
+      s.setItem(key, old);
     } catch {
       // storage is full or blocked: keep serving the legacy value and never throw into the caller's render
     }
@@ -75,27 +108,24 @@ export function storedValue(key: string, store: Storage = localStorage): string 
   return old;
 }
 
-export function storeValue(key: string, value: string, store: Storage = localStorage) {
-  store.setItem(key, value);
-  if (STORAGE_ALIASES[key]) store.setItem(STORAGE_ALIASES[key], value);
+export function storeValue(key: string, value: string, store?: Storage) {
+  const s = store ?? browserStorage();
+  if (!s) return;
+  s.setItem(key, value);
+  if (STORAGE_ALIASES[key]) s.setItem(STORAGE_ALIASES[key], value);
 }
 
-export function removeStoredValue(key: string, store: Storage = localStorage) {
-  store.removeItem(key);
-  if (STORAGE_ALIASES[key]) store.removeItem(STORAGE_ALIASES[key]);
+export function removeStoredValue(key: string, store?: Storage) {
+  const s = store ?? browserStorage();
+  if (!s) return;
+  s.removeItem(key);
+  if (STORAGE_ALIASES[key]) s.removeItem(STORAGE_ALIASES[key]);
 }
 
 /** Credentials are written as one logical pair; changing the token cannot inherit an unrelated token id. */
 export function storeCredentials(token: string, tokenId?: string, store?: Storage) {
   if (!token) {
-    let s: Storage | null = store ?? null;
-    if (!s) {
-      try {
-        s = (typeof localStorage === "undefined" ? null : localStorage) ?? null;
-      } catch {
-        return;
-      }
-    }
+    const s = store ?? browserStorage();
     if (!s) return;
     for (const key of ["persona.token", STORAGE_ALIASES["persona.token"], "persona.tokenId", STORAGE_ALIASES["persona.tokenId"]]) {
       try {
@@ -106,7 +136,8 @@ export function storeCredentials(token: string, tokenId?: string, store?: Storag
     }
     return;
   }
-  const s = store ?? localStorage;
+  const s = store ?? browserStorage();
+  if (!s) return;
   const previous = storedCredentials(s);
   const knownId = tokenId ?? (previous.token === token ? s.getItem("persona.tokenId") : null);
   if (knownId === null) removeStoredValue("persona.tokenId", s);

@@ -291,10 +291,20 @@ export { hubNoticeText } from "./hub-notice-text";
 
 const DISMISSED_KEY = "persona.hubNotice.dismissed";
 
-/** The lines the user closed, the last few (like the app's `hubNotice.dismissed`). */
-export function dismissedHubNotices(store: Pick<Storage, "getItem"> = localStorage): string[] {
+function defaultNoticeStore(): Storage | null {
   try {
-    const v: unknown = JSON.parse(store.getItem(DISMISSED_KEY) ?? "[]");
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** The lines the user closed, the last few (like the app's `hubNotice.dismissed`). */
+export function dismissedHubNotices(store?: Pick<Storage, "getItem">): string[] {
+  const s = store ?? defaultNoticeStore();
+  if (!s) return [];
+  try {
+    const v: unknown = JSON.parse(s.getItem(DISMISSED_KEY) ?? "[]");
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
@@ -302,8 +312,13 @@ export function dismissedHubNotices(store: Pick<Storage, "getItem"> = localStora
 }
 
 /** Remembers `key` as closed and returns the new list (the last 8). */
-export function dismissHubNotice(key: string, store: Pick<Storage, "getItem" | "setItem"> = localStorage): string[] {
-  const next = [...dismissedHubNotices(store).filter((k) => k !== key), key].slice(-8);
-  store.setItem(DISMISSED_KEY, JSON.stringify(next));
+export function dismissHubNotice(key: string, store?: Pick<Storage, "getItem" | "setItem">): string[] {
+  const s = store ?? defaultNoticeStore();
+  const next = [...dismissedHubNotices(s ?? undefined).filter((k) => k !== key), key].slice(-8);
+  try {
+    s?.setItem(DISMISSED_KEY, JSON.stringify(next));
+  } catch {
+    // storage blocked or full
+  }
   return next;
 }

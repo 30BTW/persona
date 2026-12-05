@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isShell, mustFollow, shellResponse, type ShellDeps } from "./sw-shell";
+import { assetsIn } from "./sw-routes";
+import { dropShellIfMissingAsset, isShell, keepCompleteShell, mustFollow, shellResponse, trimAssetCache, verifiedCachedShell, type CacheLike, type ShellDeps } from "./sw-shell";
 
 const html = (body = "<html>new</html>", status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
 // What a navigation fetch (redirect: "manual") returns for a redirect: status 0, type "opaqueredirect"; not constructible.
@@ -144,5 +145,118 @@ describe("service worker page loads", () => {
     await Promise.all(waits);
     expect(kept).toHaveLength(0);
     expect(dropped).toBe(1);
+  });
+});
+
+function memoryCache(initial: [string, Response][] = []): CacheLike & { store: Map<string, Response>; matchOpts: (CacheQueryOptions | undefined)[] } {
+  const store = new Map<string, Response>(initial);
+  const matchOpts: (CacheQueryOptions | undefined)[] = [];
+  const keyOf = (req: RequestInfo | URL) => (typeof req === "string" ? req : req instanceof URL ? req.pathname : new URL(req.url, "http://x").pathname);
+  return {
+    store,
+    matchOpts,
+    async match(req, opts) {
+      matchOpts.push(opts);
+      const hit = store.get(keyOf(req));
+      return hit ? hit.clone() : undefined;
+    },
+    async put(req, res) {
+      store.set(keyOf(req), res.clone());
+    },
+    async delete(req) {
+      return store.delete(keyOf(req));
+    },
+    async keys() {
+      return [...store.keys()].map((k) => new Request(`https://hub.example.com${k}`));
+    },
+  };
+}
+
+const shellWithDynamicChunks = (tag: string) =>
+  `<!doctype html><html><head><script type="module" src="./assets/main-${tag}.js"></script>` +
+  `<script>var s={shared:["assets/client-${tag}.js"],app:["assets/App-${tag}.js","assets/back-close-${tag}.js"]};</script>` +
+  `</head><body><div id="root"></div></body></html>`;
+
+describe("service worker atomic shell cache and self-healing", () => {
+  it("commits the shell only when every startup asset caches cleanly and queries with ignoreVary", async () => {
+    const shells = memoryCache();
+    const assets = memoryCache();
+    const ok = await keepCompleteShell(
+      html(shellWithDynamicChunks("a")),
+      shells,
+      assets,
+      async () => new Response("export {};", { status: 200, headers: { "Content-Type": "text/javascript", Vary: "Cookie" } }),
+      400,
+      assetsIn,
+    );
+    expect(ok).toBe(true);
+    expect(shells.store.has("/")).toBe(true);
+    expect([...assets.store.keys()].sort()).toEqual([
+      "/assets/App-a.js",
+      "/assets/back-close-a.js",
+      "/assets/client-a.js",
+      "/assets/main-a.js",
+    ]);
+    expect(assets.matchOpts.every((o) => o?.ignoreVary === true)).toBe(true);
+  });
+
+  it("refuses to overwrite the cached shell when any dynamic startup chunk fails to fetch", async () => {
+    const shells = memoryCache([["/", html(shellWithDynamicChunks("old"))]]);
+    const assets = memoryCache();
+    const ok = await keepCompleteShell(
+      html(shellWithDynamicChunks("new")),
+      shells,
+      assets,
+      async (u) => (u.includes("back-close") ? new Response("404", { status: 404 }) : new Response("export {};", { status: 200, headers: { "Content-Type": "text/javascript" } })),
+      400,
+      assetsIn,
+    );
+    expect(ok).toBe(false);
+    expect(await shells.store.get("/")?.text()).toContain("main-old.js");
+  });
+
+  it("drops an incomplete cached shell so navigation never boots into missing startup chunks", async () => {
+    const shells = memoryCache([["/", html(shellWithDynamicChunks("old"))]]);
+    const assets = memoryCache([["/assets/main-old.js", new Response("export {};", { status: 200 })]]);
+    expect(await verifiedCachedShell(shells, assets, assetsIn)).toBeUndefined();
+    expect(shells.store.has("/")).toBe(false);
+
+    // A cached non-app page with no extracted assets is also dropped instead of served as the shell.
+    const poisoned = memoryCache([["/", html("<html><body>sign in</body></html>")]]);
+    expect(await verifiedCachedShell(poisoned, assets, assetsIn)).toBeUndefined();
+    expect(poisoned.store.has("/")).toBe(false);
+  });
+
+  it("returns the cached shell when every referenced startup asset is present in ASSET_CACHE", async () => {
+    const shells = memoryCache([["/", html(shellWithDynamicChunks("ok"))]]);
+    const assets = memoryCache([
+      ["/assets/main-ok.js", new Response("export {};")],
+      ["/assets/client-ok.js", new Response("export {};")],
+      ["/assets/App-ok.js", new Response("export {};")],
+      ["/assets/back-close-ok.js", new Response("export {};")],
+    ]);
+    const hit = await verifiedCachedShell(shells, assets, assetsIn);
+    expect(hit).toBeDefined();
+    expect(await hit?.text()).toContain("main-ok.js");
+    expect(shells.matchOpts.every((o) => o?.ignoreVary === true)).toBe(true);
+  });
+
+  it("evicts only unreferenced older assets and never drops the active shell's startup chunks", async () => {
+    const assets = memoryCache([
+      ["/assets/main-cur.js", new Response("1")],
+      ["/assets/old-1.js", new Response("2")],
+      ["/assets/old-2.js", new Response("3")],
+      ["/assets/App-cur.js", new Response("4")],
+    ]);
+    await trimAssetCache(assets, 2, new Set(["/assets/main-cur.js", "/assets/App-cur.js"]));
+    expect([...assets.store.keys()].sort()).toEqual(["/assets/App-cur.js", "/assets/main-cur.js"]);
+  });
+
+  it("invalidates the cached shell when one of its hashed assets returns 404, leaving unrelated shells intact", async () => {
+    const shells = memoryCache([["/", html(shellWithDynamicChunks("v1"))]]);
+    expect(await dropShellIfMissingAsset(shells, "/assets/other-v0.js", assetsIn)).toBe(false);
+    expect(shells.store.has("/")).toBe(true);
+    expect(await dropShellIfMissingAsset(shells, "/assets/back-close-v1.js", assetsIn)).toBe(true);
+    expect(shells.store.has("/")).toBe(false);
   });
 });

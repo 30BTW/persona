@@ -105,7 +105,9 @@ function restore(images: StoredImage[]): Attachment[] {
 export async function readImageDraft(key: string, current: () => boolean): Promise<Attachment[]> {
   const owner = imageDraftOwner();
   if (!owner) return [];
-  const indexed = () => localStorage.getItem(imageDraftMarker(key)) === owner;
+  const indexed = () => {
+    try { return localStorage.getItem(imageDraftMarker(key)) === owner; } catch { return false; }
+  };
   if (!indexed()) return [];
   const db = await database();
   if (!current()) return [];

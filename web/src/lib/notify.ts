@@ -142,7 +142,7 @@ export async function saveManagerPush(manager: string, on: boolean): Promise<voi
   });
 }
 
-let prefs: NotifyPrefs = typeof localStorage === "undefined" ? DEFAULT_PREFS : readCached();
+let prefs: NotifyPrefs = readCached();
 const listeners = new Set<() => void>();
 type PrefsPatch = Partial<Pick<NotifyPrefs, "input" | "done" | "quiet" | "muted_managers">>;
 type PrefsChange = (current: NotifyPrefs) => PrefsPatch;

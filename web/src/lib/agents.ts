@@ -664,7 +664,7 @@ const readLocal = (): AgentPrefs => {
     return emptyPrefs();
   }
 };
-let prefs: AgentPrefs = typeof localStorage === "undefined" ? emptyPrefs() : readLocal();
+let prefs: AgentPrefs = readLocal();
 let hubPrefs = true;
 const prefListeners = new Set<() => void>();
 const emitPrefs = (p: AgentPrefs) => {

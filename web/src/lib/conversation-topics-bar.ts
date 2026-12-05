@@ -14,8 +14,8 @@ const subscribe = (l: () => void) => {
 };
 
 export function conversationTopicsBarShown(): boolean {
-  if (typeof localStorage === "undefined") return fallback;
   try {
+    if (typeof localStorage === "undefined") return fallback;
     const raw = localStorage.getItem(KEY);
     return raw !== "false" && raw !== "0";
   } catch {
@@ -25,13 +25,13 @@ export function conversationTopicsBarShown(): boolean {
 
 export function setConversationTopicsBarShown(shown: boolean) {
   fallback = shown;
-  if (typeof localStorage !== "undefined") {
-    try {
+  try {
+    if (typeof localStorage !== "undefined") {
       if (shown) localStorage.removeItem(KEY);
       else localStorage.setItem(KEY, "false");
-    } catch {
-      // Keep fallback in memory when storage is unavailable.
     }
+  } catch {
+    // Keep fallback in memory when storage is unavailable.
   }
   notify();
 }

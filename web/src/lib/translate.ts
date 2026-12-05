@@ -7,6 +7,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { api, credentialOwner, enc, onCredentialChange } from "./api";
+import { browserStorage } from "./compatibility";
 import { itemHeaders } from "./manager-choice";
 
 // ── settings ─────────────────────────────────────────────
@@ -56,13 +57,19 @@ export function parseChats(raw: string | null): TranslateChat[] {
 }
 
 function readPrefs(): TranslatePrefs {
-  const target = localStorage.getItem(KEYS.target);
-  return {
-    enabled: localStorage.getItem(KEYS.enabled) === "1",
-    target: target && LANGUAGES.some((l) => l.code === target) ? target : DEFAULT_TARGET,
-    mail: localStorage.getItem(KEYS.mail) !== "0",
-    chats: parseChats(localStorage.getItem(KEYS.chats)),
-  };
+  const s = browserStorage();
+  if (!s) return { enabled: false, target: DEFAULT_TARGET, mail: true, chats: [] };
+  try {
+    const target = s.getItem(KEYS.target);
+    return {
+      enabled: s.getItem(KEYS.enabled) === "1",
+      target: target && LANGUAGES.some((l) => l.code === target) ? target : DEFAULT_TARGET,
+      mail: s.getItem(KEYS.mail) !== "0",
+      chats: parseChats(s.getItem(KEYS.chats)),
+    };
+  } catch {
+    return { enabled: false, target: DEFAULT_TARGET, mail: true, chats: [] };
+  }
 }
 
 let prefs: TranslatePrefs | null = null;
@@ -75,11 +82,18 @@ export function getTranslatePrefs(): TranslatePrefs {
 export function setTranslatePrefs(patch: Partial<TranslatePrefs>) {
   const next = { ...getTranslatePrefs(), ...patch };
   prefs = next;
-  localStorage.setItem(KEYS.enabled, next.enabled ? "1" : "0");
-  localStorage.setItem(KEYS.target, next.target);
-  localStorage.setItem(KEYS.mail, next.mail ? "1" : "0");
-  if (next.chats.length) localStorage.setItem(KEYS.chats, JSON.stringify(next.chats));
-  else localStorage.removeItem(KEYS.chats);
+  const s = browserStorage();
+  if (s) {
+    try {
+      s.setItem(KEYS.enabled, next.enabled ? "1" : "0");
+      s.setItem(KEYS.target, next.target);
+      s.setItem(KEYS.mail, next.mail ? "1" : "0");
+      if (next.chats.length) s.setItem(KEYS.chats, JSON.stringify(next.chats));
+      else s.removeItem(KEYS.chats);
+    } catch {
+      // storage blocked or full: keep preference for this page only
+    }
+  }
   prefListeners.forEach((l) => l());
 }
 

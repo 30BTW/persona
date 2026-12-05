@@ -370,7 +370,7 @@ function load(): ShortcutPrefs {
 
 const isEmpty = (p: ShortcutPrefs) => !Object.keys(p.overrides).length && !p.disabled.length && !p.off;
 
-let prefs: ShortcutPrefs = typeof localStorage === "undefined" ? { ...EMPTY_PREFS } : load();
+let prefs: ShortcutPrefs = load();
 let configured: Bindings = bindingsOf(prefs.overrides);
 let snapshot: Bindings = activeBindings(prefs);
 const subscribers = new Set<() => void>();

@@ -22,6 +22,102 @@ export function isShell(r: Response): boolean {
   return r.ok && !r.redirected && !isCustomShell(r) && (r.headers.get("Content-Type") ?? "").startsWith("text/html");
 }
 
+/** A file worth keeping: a real, unredirected answer that is not a page or a custom web_shell asset. */
+export function isCacheableAsset(r: Response): boolean {
+  return r.ok && !r.redirected && !isCustomShell(r) && !(r.headers.get("Content-Type") ?? "").startsWith("text/html");
+}
+
+export interface CacheLike {
+  match(req: RequestInfo | URL, opts?: CacheQueryOptions): Promise<Response | undefined>;
+  put(req: RequestInfo | URL, res: Response): Promise<void>;
+  delete(req: RequestInfo | URL, opts?: CacheQueryOptions): Promise<boolean>;
+  keys(): Promise<readonly Request[]>;
+}
+
+/** Evicts the oldest cached assets beyond `limit`, never dropping assets required by the kept shell. */
+export async function trimAssetCache(cache: CacheLike, limit: number, keep?: ReadonlySet<string>): Promise<void> {
+  const keys = await cache.keys();
+  let excess = keys.length - limit;
+  if (excess <= 0) return;
+  const doomed: Request[] = [];
+  for (const key of keys) {
+    if (excess <= 0) break;
+    if (keep?.has(new URL(key.url, "http://x").pathname)) continue;
+    doomed.push(key);
+    excess--;
+  }
+  await Promise.all(doomed.map((k) => cache.delete(k)));
+}
+
+/**
+ * Keeps a fresh shell only after every startup asset it references is present in `assetCache`.
+ * Prevents committing a half-cached shell whose dynamic startup imports would 404 or fail offline.
+ */
+export async function keepCompleteShell(
+  res: Response,
+  shellCache: CacheLike,
+  assetCache: CacheLike,
+  fetcher: (url: string) => Promise<Response>,
+  limit: number,
+  extractAssets: (html: string) => string[],
+): Promise<boolean> {
+  const html = await res.clone().text();
+  const urls = extractAssets(html);
+  if (urls.length === 0) return false;
+  let complete = true;
+  await Promise.all(
+    urls.map(async (u) => {
+      if (await assetCache.match(u, { ignoreVary: true })) return;
+      try {
+        const r = await fetcher(u);
+        if (isCacheableAsset(r)) await assetCache.put(u, r);
+        else complete = false;
+      } catch {
+        complete = false;
+      }
+    }),
+  );
+  if (complete) await shellCache.put("/", res);
+  await trimAssetCache(assetCache, limit, complete ? new Set(urls) : undefined);
+  return complete;
+}
+
+/**
+ * Returns the cached shell only when every startup asset it needs is still present in `assetCache`.
+ * An incomplete cached shell (e.g. written before startup-preload caching or after eviction) is dropped
+ * so navigation waits for a fresh shell from the hub instead of booting into a blank page.
+ */
+export async function verifiedCachedShell(
+  shellCache: CacheLike,
+  assetCache: CacheLike,
+  extractAssets: (html: string) => string[],
+): Promise<Response | undefined> {
+  const saved = await shellCache.match("/", { ignoreVary: true });
+  if (!saved) return undefined;
+  const urls = extractAssets(await saved.clone().text());
+  if (urls.length === 0) {
+    await shellCache.delete("/", { ignoreVary: true }).catch(() => {});
+    return undefined;
+  }
+  const present = await Promise.all(urls.map((u) => assetCache.match(u, { ignoreVary: true })));
+  if (present.every(Boolean)) return saved;
+  await shellCache.delete("/", { ignoreVary: true }).catch(() => {});
+  return undefined;
+}
+
+/** Drops the cached shell when a hashed asset it depends on is confirmed missing (404) on the hub. */
+export async function dropShellIfMissingAsset(
+  shellCache: CacheLike,
+  pathname: string,
+  extractAssets: (html: string) => string[],
+): Promise<boolean> {
+  const saved = await shellCache.match("/", { ignoreVary: true });
+  if (!saved) return false;
+  const urls = extractAssets(await saved.clone().text());
+  if (!urls.includes(pathname)) return false;
+  return shellCache.delete("/", { ignoreVary: true });
+}
+
 /** What to hand the browser for a response mustFollow accepted. A followed redirect can't answer a navigation (its
  * redirect mode is "manual"), so the browser is sent to where it ended up instead. */
 export function toBrowser(r: Response): Response {

@@ -8,6 +8,7 @@
 // refresh_after is drawn again while it is on screen. Logic in lib/extension-ui.ts.
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ApiError, credentialOwner, errorText, getToken, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
+import { browserStorage } from "../../lib/compatibility";
 import { BASE } from "../../lib/base";
 import type { ScopedAssistantClient } from "../../lib/scoped-assistant-api";
 import { extIdOf } from "../../lib/extension-api";
@@ -260,7 +261,7 @@ function ExtensionView({ remember, target, partition, ...props }: ExtensionUIPro
   const httpLocked = useRef(false);
   const lockedHttp = httpLocked.current;
   const http = lockedHttp || !supported || httpOnly || knownHttp;
-  const waitingHello = !lockedHttp && !knownHttp && !managerPage && !props.embedded && !props.compact && typeof localStorage !== "undefined" && !!getToken() && !ready && !negotiated.current;
+  const waitingHello = !lockedHttp && !knownHttp && !managerPage && !props.embedded && !props.compact && browserStorage() !== null && !!getToken() && !ready && !negotiated.current;
   useEffect(() => {
     if (!waitingHello || legacyNegotiation) return;
     const timer = setTimeout(() => setLegacyNegotiation(true), HELLO_NEGOTIATION_MS);
@@ -417,7 +418,7 @@ export function LegacyExtensionUI({
   const poppingRef = useRef<number | null>(null);
   const linkOwner = useLinkManager();
   const defaultId = useKnownDefault();
-  const owner = typeof localStorage === "undefined" ? "offline" : credentialOwner();
+  const owner = browserStorage() === null ? "offline" : credentialOwner();
   const top = stack[stack.length - 1];
   const depth = stack.length;
   const pageKey = `${top.id}\n${depth}\n${top.ui}`;

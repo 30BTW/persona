@@ -55,6 +55,31 @@ describe("service worker routes", () => {
       <link rel="modulepreload" crossorigin href="./assets/react-2.js"><link rel="icon" href="app-icon-64.png">`;
     expect(assetsIn(html)).toEqual(["/assets/main-1.js", "/assets/react-2.js"]);
   });
+
+  it("extracts startup-preload dynamic chunks from <head> while skipping deferred <body> imports and non-shell pages", () => {
+    const html = `<!doctype html><html><head>
+      <script type="module" crossorigin src="./assets/main-1.js"></script>
+      <link rel="stylesheet" crossorigin href="./assets/styles-2.css">
+      <script>(function(){var s={shared:["assets/client-3.js","assets/pwa-4.js"],app:["assets/App-5.js","assets/back-close-6.js","assets/LazyOverlay-7.css"],standalone:{screen:{module:"screen-share",files:["assets/standalone-8.js"]}},catalogs:{en:"assets/_meta.json-9.js","zh-Hans":"assets/_meta.json-10.js"}};})();</script>
+    </head><body>
+      <div id="root"></div>
+      <script>import("./assets/fonts-99.js");</script>
+    </body></html>`;
+    expect(assetsIn(html)).toEqual([
+      "/assets/main-1.js",
+      "/assets/styles-2.css",
+      "/assets/client-3.js",
+      "/assets/pwa-4.js",
+      "/assets/App-5.js",
+      "/assets/back-close-6.js",
+      "/assets/LazyOverlay-7.css",
+      "/assets/standalone-8.js",
+      "/assets/_meta.json-9.js",
+      "/assets/_meta.json-10.js",
+    ]);
+    // A proxy sign-in page with no Vite static tags must never be treated as the app shell.
+    expect(assetsIn(`<html><head><script>var s=["assets/fake-1.js"];</script></head><body>login</body></html>`)).toEqual([]);
+  });
 });
 
 // public/manifest.webmanifest: what Chrome needs to install it, and every icon it names is there at its size.

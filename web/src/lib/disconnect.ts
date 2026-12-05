@@ -28,6 +28,8 @@ export type Revoke =
 export async function revokeThisBrowser(): Promise<Revoke> {
   let id = "";
   try {
+    // Surface blocked browser storage directly instead of falling through to /auth/tokens with an empty token id.
+    if (typeof localStorage !== "undefined") localStorage.getItem("persona.tokenId");
     id = storedCredentials().tokenId;
     if (!id) {
       const r = await api<{ current?: string }>("/auth/tokens", { timeout: REVOKE_TIMEOUT_MS }).catch((e: unknown): { current?: string } => {

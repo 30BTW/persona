@@ -43,7 +43,11 @@ interface Job {
 const lists = new Map<string, ComposerFile[]>();
 const jobs = new Map<string, Job>();
 const owners = new Map<string, string>();
-const currentOwner = () => JSON.stringify([typeof localStorage === "undefined" ? "" : credentialOwner(), conversationDeletionScope()]);
+const currentOwner = () => {
+  let owner = "";
+  try { owner = typeof localStorage === "undefined" ? "" : credentialOwner(); } catch { owner = ""; }
+  return JSON.stringify([owner, conversationDeletionScope()]);
+};
 const listeners = new Set<() => void>();
 const EMPTY: ComposerFile[] = [];
 let seq = 0;
