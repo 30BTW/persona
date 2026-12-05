@@ -204,7 +204,7 @@ describe("startupMatcher", () => {
     expect(configured("chat-composer.dictate")).toBe(true);
     for (const key of [
       "assistant-tasks.tray_finished",
-      "assistant-tasks.tray_needs_you",
+      "lib-state-labels.needs_you",
       "assistant-tasks.tray_review",
       "assistant-tasks.tray_running",
       "assistant-tasks.tray_verify",
@@ -286,7 +286,7 @@ describe("startupMatcher", () => {
       expect(configured(`conversation-menu.${key}`), key).toBe(false);
     }
 
-    for (const key of ["tray_needs_you", "today_failed_n", "start_cause_", "handoff_wake_"]) {
+    for (const key of ["today_failed_n", "start_cause_", "handoff_wake_"]) {
       expect(configured(`assistant-tasks.${key}`), key).toBe(true);
     }
     for (const key of ["plan_start", "plan_waiting", "today_title", "workspace", "perm_default", "dispatch_reason_first", "review_title"]) {

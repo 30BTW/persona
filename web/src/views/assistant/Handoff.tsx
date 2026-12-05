@@ -163,6 +163,9 @@ export function HandoffCard({ handoff, row }: { handoff: Handoff; row?: boolean 
     else if (todo) openTask(todo);
   };
   const state = session ? stateOf(session) : undefined;
+  const reason = todoItem?.view?.reason;
+  const queued = reason === "queued";
+  const placement = handoff.placementWait;
   const closedFallback = !session && closed;
   // a turn the model service cut off, while the task is open: the card says so with why (the row in Needs you continues it)
   const cut = !closed ? interruption(session) : undefined;
@@ -206,10 +209,12 @@ export function HandoffCard({ handoff, row }: { handoff: Handoff; row?: boolean 
     </span>
   ) : handoff.ended ? (
     <span className="truncate text-[12px] leading-4 text-ink-3">{todo ? t("assistant-tasks.handoff_closed") : t("assistant-tasks.handoff_gone")}</span>
-  ) : handoff.placementWait ? (
-    <span className="min-w-0 break-words text-xs text-ink-2">{handoff.placementWait}</span>
+  ) : queued || placement ? (
+    <span data-handoff-state={queued ? "queued" : undefined} className="min-w-0 break-words text-xs text-ink-2">
+      {queued ? stateName("queued") : placement}{queued && placement && ` · ${placement}`}
+    </span>
   ) : (
-    <span className="truncate text-[12px] leading-4 text-ink-3">{t("assistant-tasks.starting_agent")}</span>
+    <span className="truncate text-[12px] leading-4 text-ink-3">{reason === "rest" ? stateName("not_started") : t("assistant-tasks.starting_agent")}</span>
   );
   const body = (
     <>

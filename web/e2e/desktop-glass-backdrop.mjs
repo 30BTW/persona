@@ -165,7 +165,7 @@ async function createAppContext({ theme, surfaceStyle, desktopBridge }) {
 }
 
 async function openSplitPanelAgent(page) {
-  await page.getByRole("button", { name: /In progress/ }).click();
+  await page.getByRole("button", { name: /^Progress/ }).click();
   const agentRow = page.locator(`[data-running-agent="${MACHINE.id}/${AGENT_ID}"]`);
   await agentRow.waitFor();
   await agentRow.click();

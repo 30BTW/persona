@@ -49,7 +49,7 @@ describe("the Agent session's state words (cindy's, #5312)", () => {
     expect(agent(tool("Agent"))).toBe("Agent 运行中…");
     expect(agent(tool("Bash"))).toBe("Bash 运行中…");
     expect(agent(tool("mcp__github__create_issue"))).toBe("GitHub · Create issue 运行中…");
-    expect(agent({ kind: "after" })).toBe("正在工作…");
+    expect(agent({ kind: "after" })).toBe("进行中");
   });
 
   it("takes the status line's thinking and compacting over the steps, compacting with its own mark", () => {

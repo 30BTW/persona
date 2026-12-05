@@ -21,7 +21,7 @@ func TestCanonicalPlacementIgnoresConflictingRuntimeFacts(t *testing.T) {
 		phase   assistantwire.TodoPhase
 	}{
 		{stateadapt.Record{Lifecycle: "open", ExecutionState: "idle"}, "todo", "todo"},
-		{stateadapt.Record{Lifecycle: "open", ExecutionState: "queued"}, "working", "working"},
+		{stateadapt.Record{Lifecycle: "open", ExecutionState: "queued"}, "todo", "todo"},
 		{stateadapt.Record{Lifecycle: "open", ExecutionState: "running"}, "working", "working"},
 		{stateadapt.Record{Lifecycle: "open", ExecutionState: "waiting_agent_input", AskID: "card", WaitActor: "supervisor"}, "working", "working"},
 		{stateadapt.Record{Lifecycle: "open", ExecutionState: "waiting_agent_input", AskID: "card", WaitActor: "owner"}, "needs_you", "needs_you"},
@@ -53,6 +53,10 @@ func TestCanonicalPlacementIgnoresConflictingRuntimeFacts(t *testing.T) {
 			placement := place(&f, now)
 			if placement.boardSection != tc.section || view[0].Phase != tc.phase || len(view[0].Asks) != 0 {
 				t.Fatalf("board section = %q, view = %+v, want %q/%q with no stale action", placement.boardSection, view[0], tc.section, tc.phase)
+			}
+			if tc.record.Lifecycle == "open" && tc.record.ExecutionState == "queued" &&
+				(view[0].Reason != assistantwire.TodoReasonQueued || view[0].Section != assistantwire.TodoListSectionTodo || !view[0].Inactive.IsZero()) {
+				t.Fatalf("queued work must be distinct from idle and running: %+v", view[0])
 			}
 		})
 	}

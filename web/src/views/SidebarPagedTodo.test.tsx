@@ -150,9 +150,9 @@ describe("the sidebar's paged Agents by to-do", () => {
     localStorage.setItem("persona.agentFilter", "working");
     const fetch = await render(["sessions_list", "sessions_lookup", "sessions_agents_only", "sessions_todo", "sessions_quick_filters"]);
     const chips = () => [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="快速筛选"] button')];
-    expect(chips().map((b) => b.getAttribute("aria-label"))).toEqual(["全部", "需要你 1", "工作中 1", "后台等待中 1", "飞书群 1"]); // In a tab is no longer offered
+    expect(chips().map((b) => b.getAttribute("aria-label"))).toEqual(["全部", "需要你 1", "进行中 1", "后台等待中 1", "飞书群 1"]); // In a tab is no longer offered
     // the choice the complete list keeps: Working, without the one waiting in the background
-    expect(chips().find((b) => b.getAttribute("aria-checked") === "true")!.textContent).toMatch(/^工作中/);
+    expect(chips().find((b) => b.getAttribute("aria-checked") === "true")!.textContent).toMatch(/^进行中/);
     const reads = () => paths(fetch).map((u) => u.searchParams);
     expect(reads().some((q) => q.get("state") === "working" && q.get("waiting") === "0")).toBe(true);
     await act(async () => chips().find((b) => b.textContent!.startsWith("飞书群"))!.click());

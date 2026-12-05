@@ -3055,6 +3055,12 @@ would push it off a narrow row. iOS follows; Android after it, as #17115 does.
 
 The task cards follow `docs/design/task-cards.md`, which holds the state tables and the reasons.
 
+The Web task panel (#23130) shows the to-do's notes, acceptance criteria, links, timing and actions below any startup
+error and its retry when an Agent is unavailable. With an Agent, the header's **To-do details** button reveals the
+same scrollable details above the conversation and keeps the transcript and draft in place. Both paths load the shared
+detail components on demand. The list, direction tree, panel and overview distinguish queued work from work that
+has not started and from active execution.
+
 An automatically approved plan enters the conversation as a hand-off. When it cannot start before a task is created,
 the hand-off shows the reason in plain words. An admitted retry of the same failed task updates that card in place.
 Start, Edit, Dismiss and the trust checkbox belong to plans waiting for the owner. A stale Start on an admitted or

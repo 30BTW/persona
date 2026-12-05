@@ -149,6 +149,9 @@ export const TodoListItem = memo(function TodoListItem({
   const thread = useStore((s) => todoThreadsOn(s.features)) ? boundThread(todo) : undefined;
   // a failed start still waiting on the owner reads open, not done, with why it did not start (#3713), in every grouping
   const open = checksAsOpen(todo, effectiveSection);
+  const executionLabel = open && !hasRestStatus && (status === "queued" || status === "not_started" || status === "working")
+    ? <span data-testid="todo-status" className="shrink-0 whitespace-nowrap">{look.label}</span>
+    : null;
   const completeLabel = todo.kind === "concern" ? t("todos.report_concern_action") : t("todos.complete_todo");
   const failedOpen = open && Boolean(todo.start_error);
   // Selecting several (2026-12-01): a check box in place of the tick ring, and a click, Space or Shift+click picks the
@@ -298,6 +301,7 @@ export const TodoListItem = memo(function TodoListItem({
             )}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 text-submeta text-ink-3 tabular-nums">
+            {executionLabel}
             {highPriority && (
               <span
                 data-testid="todo-priority-subtle"
@@ -539,7 +543,7 @@ export const TodoListItem = memo(function TodoListItem({
         <div className="min-w-0 flex-1">
           {/* Line 1: status dot + truncated title + compact right anchor */}
           <div className="flex min-w-0 items-center gap-1.5" data-testid="todo-slim-line1">
-            {open && <StatusMark state={dotState} size="sm" />}
+            {open && <StatusMark state={dotState} size="sm" label={!executionLabel} />}
             <span
               title={todo.title}
               className={cx(
@@ -553,6 +557,7 @@ export const TodoListItem = memo(function TodoListItem({
             </span>
             {view.ultracode && <UltraMark size={11} />}
             <span className="flex shrink-0 items-center gap-1.5 text-submeta text-ink-3 tabular-nums">
+              {executionLabel}
               {highPriority && (
                 <span
                   data-testid="todo-priority-subtle"
@@ -682,7 +687,7 @@ export const TodoListItem = memo(function TodoListItem({
   const overdue = open && isOverdue(todo);
   const high = todo.priority === "high" && !todo.done_at;
   const remind = Boolean(todo.remind_at && !todo.reminded_at && !todo.done_at);
-  const stateShown = open && !parkedRow && look.tone !== "off";
+  const stateShown = open && !parkedRow && (look.tone !== "off" || (status === "not_started" && todo.view?.reason === "rest"));
   // bold where the row asks for the user: the sidebar's To-dos badge counts it, it needs them, its work is unread
   const emphasis = open && (Boolean(view.owner) || dotState === "needs_you" || dotState === "unread");
   const urgent = view.urgentLine && !parkedRow && todo.wait == null;

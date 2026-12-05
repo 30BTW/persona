@@ -16,10 +16,11 @@ import { href } from "../../lib/router";
 import { navigateClearedSession } from "../../lib/session-clear";
 import { handoffFrom } from "../../lib/handoff";
 import { applyCompleteSessions, getState, refreshTodos, reset } from "../../lib/store";
-import { TODO_STATUS_INFO, type Todo } from "../../lib/todos";
+import { TODO_STATUS_INFO, isOverdue, todoDueText, type Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { later, loadFeed, type TaskPlan } from "../../lib/feed";
 import { decisionLaterKey } from "../../lib/assistant-entries";
+import { defaultManager } from "../../lib/manager-choice";
 import { SidePanel } from "../SidePanel";
 import { Toasts } from "../../ui/atoms";
 
@@ -50,13 +51,18 @@ beforeEach(() => {
   servedPlans = {};
   servedListRow = undefined;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (servedTodo.pr_url && String(url).endsWith(`/todos/${servedTodo.id}/repositories`)) {
+      return new Response("not found", { status: 404 });
+    }
     if (init?.method === "PATCH" && String(url).endsWith(`/todos/${servedTodo.id}`)) {
       const patch = JSON.parse(String(init.body)) as { done?: boolean };
       servedTodo = { ...servedTodo, done_at: patch.done ? at : null };
       return new Response(JSON.stringify({ todo: servedTodo }), { headers: { "Content-Type": "application/json" } });
     }
     return new Response(JSON.stringify(
-      String(url).endsWith(`/todos/${servedTodo.id}`) ? { todo: servedTodo }
+      String(url).endsWith(`/todos/${servedTodo.id}/repositories`)
+        ? { schema_version: 1, manager: defaultManager(), todo_id: servedTodo.id, revision: 0, repositories: [] }
+        : String(url).endsWith(`/todos/${servedTodo.id}`) ? { todo: servedTodo }
         : String(url).includes("/todos") ? { todos: [servedListRow ?? servedTodo] }
         : String(url).includes("/feed") ? { items: [], plans: servedPlans }
           : String(url).includes("/items") ? { items: [], to_seq: 0 } : {},
@@ -117,6 +123,45 @@ async function expectSessionWindow(s = first) {
   expect(newWindow).toHaveBeenLastCalledWith(href({ name: "session", mid: s.machine_id, sid: s.session_id }), "_blank", "noopener");
   expect(newWindow.mock.calls.at(-1)?.[0]).not.toContain("/todos");
 }
+
+it("renders notes, acceptance criteria, links, a deadline and quick actions with no Agent", async () => {
+  const todo: Todo = {
+    ...task([]), due_date: "2026-12-03", pr_url: "https://github.com/example/demo/pull/42",
+    notes: "Rollout steps and [reference](https://example.org/reference).\n\nSee [issue 12](https://github.com/example/demo/issues/12).",
+    supervision: { supervisor: "example-conversation", done_when: ["The restored window keeps its selection"] },
+    wait: { kind: "external_event", waiting_on: "Release window", reason: "Wait for the release notice", until: at },
+  };
+  servedListRow = { ...todo, notes: undefined, notes_preview: "Rollout steps" };
+  await open({ kind: "task", todo: todo.id }, todo, []);
+  const details = () => host.querySelector('[data-testid="task-panel-details"]');
+  await expect.poll(() => details()?.textContent, { timeout: 5_000 }).toContain("The restored window keeps its selection");
+  expect(details()?.textContent).toContain(t(isOverdue(todo) ? "todos.was_due" : "todos.due", { when: todoDueText(todo)! }));
+  expect(details()?.querySelector("[data-wait-reason]")?.textContent).toContain("Wait for the release notice");
+  expect(details()?.querySelector('a[href="https://example.org/reference"]')).not.toBeNull();
+  expect(details()?.querySelector('a[href="https://github.com/example/demo/issues/12"]')).not.toBeNull();
+  await expect.poll(() => details()?.querySelector('a[href="https://github.com/example/demo/pull/42"]'), { timeout: 5_000 }).not.toBeNull();
+  const done = [...details()!.querySelectorAll("button")].find((button) => button.textContent === t("todos.complete"));
+  expect(done).toBeDefined();
+  await act(async () => done!.click());
+  expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url).endsWith(`/todos/${todo.id}`) && init?.method === "PATCH")).toBe(true);
+});
+
+it("opens and closes to-do details without replacing the Agent transcript", async () => {
+  const todo = { ...task(), notes: "Release checklist for the worker" };
+  await open({ kind: "task", todo: todo.id }, todo);
+  const chat = host.querySelector("aside [data-chat-scroll]");
+  const button = [...host.querySelectorAll<HTMLButtonElement>("aside header button")].find((el) => el.textContent === t("assistant-taskpanel.details"))!;
+  expect(chat).not.toBeNull();
+  expect(host.querySelector("aside [data-task-panel-status]")?.textContent).toBe(TODO_STATUS_INFO.working.label);
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector('[data-testid="task-panel-details"]')).toBeNull();
+  await act(async () => button.click());
+  await expect.poll(() => host.querySelector('[data-testid="task-panel-details"]')?.textContent, { timeout: 5_000 }).toContain(todo.notes);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => button.click());
+  expect(host.querySelector('[data-testid="task-panel-details"]')).toBeNull();
+  expect(host.querySelector("aside [data-chat-scroll]")).toBe(chat);
+});
 
 it("answers a rolled-up step's decision from its task panel", async () => {
   const step: Todo = {
@@ -400,10 +445,7 @@ describe("task panel dispatch feedback (#7552)", () => {
     tasks: [{ title: todo.title, prompt: "Synthetic task", machine: "example-computer", cwd: "/example", todo_id: todo.id, error }],
   });
   const panelText = () => host.querySelector("aside")?.textContent ?? "";
-  const expectNeutral = () => {
-    expect(panelText()).toContain(t("assistant-taskpanel.no_agent"));
-    expect(panelText()).not.toContain(t("assistant-taskpanel.starting"));
-  };
+  const expectNeutral = () => expect(panelText()).not.toContain(t("assistant-tasks.status_starting"));
 
   it.each([undefined, "example-conversation"])("does not claim a never-dispatched to-do is starting (origin %s)", async (origin) => {
     const todo = emptyTask(`unstarted-${origin ? "conversation" : "personal"}`, { origin });
@@ -415,8 +457,6 @@ describe("task panel dispatch feedback (#7552)", () => {
   it("keeps Starting while a plan-created task has not received its plan yet", async () => {
     const todo = emptyTask("unloaded-plan-task", { plan_id: "not-loaded-plan" });
     await open({ kind: "task", todo: todo.id }, todo, []);
-    expect(panelText()).toContain(t("assistant-taskpanel.starting"));
-    expect(panelText()).not.toContain(t("assistant-taskpanel.no_agent"));
     expect(host.querySelector("aside header")?.textContent).toContain(t("assistant-tasks.status_starting"));
   });
 
@@ -424,8 +464,6 @@ describe("task panel dispatch feedback (#7552)", () => {
     const todo = emptyTask(`takeover-${state}`);
     const plan = planFor(todo, state);
     await open({ kind: "task", todo: todo.id }, todo, [], { [plan.id]: plan });
-    expect(panelText()).toContain(t("assistant-taskpanel.starting"));
-    expect(panelText()).not.toContain(t("assistant-taskpanel.no_agent"));
     expect(host.querySelector("aside header")?.textContent).toContain(t("assistant-tasks.status_starting"));
   });
 
@@ -433,7 +471,7 @@ describe("task panel dispatch feedback (#7552)", () => {
     const todo = emptyTask("dismissed-takeover");
     const plan = planFor(todo, "started");
     await open({ kind: "task", todo: todo.id }, todo, [], { [plan.id]: plan });
-    expect(panelText()).toContain(t("assistant-taskpanel.starting"));
+    expect(panelText()).toContain(t("assistant-tasks.status_starting"));
     servedPlans = { [plan.id]: { ...plan, state: "dismissed" } };
     await act(async () => { await loadFeed("example-conversation"); });
     expect(host.querySelector("aside header")?.textContent).toContain(TODO_STATUS_INFO.not_started.label);
@@ -447,13 +485,11 @@ describe("task panel dispatch feedback (#7552)", () => {
     const plan = planFor(todo, "open");
     servedPlans = { [plan.id]: plan };
     await act(async () => { await loadFeed("example-conversation"); });
-    expect(panelText()).toContain(t("assistant-taskpanel.starting"));
-    expect(panelText()).not.toContain(t("assistant-taskpanel.no_agent"));
     expect(host.querySelector("aside header")?.textContent).toContain(t("assistant-tasks.status_starting"));
   });
 
   it.each(["todo", "legacy-plan"] as const)("keeps the %s start failure and retry action", async (source) => {
-    const todo = emptyTask(`failed-${source}`);
+    const todo = emptyTask(`failed-${source}`, { notes: "The original brief stays visible" });
     const plan = planFor(todo, "started", "Synthetic start failure");
     if (source === "todo") todo.start_error = "Synthetic start failure";
     else todo.plan_id = plan.id;
@@ -461,8 +497,8 @@ describe("task panel dispatch feedback (#7552)", () => {
     expect(panelText()).toContain(t("assistant-taskpanel.start_failed"));
     expect(panelText()).toContain("Synthetic start failure");
     expect(panelText()).toContain(t("assistant-taskpanel.retry"));
-    expect(panelText()).not.toContain(t("assistant-taskpanel.starting"));
-    expect(panelText()).not.toContain(t("assistant-taskpanel.no_agent"));
+    expectNeutral();
+    await expect.poll(() => host.querySelector('[data-testid="task-panel-details"]')?.textContent, { timeout: 5_000 }).toContain(todo.notes);
   });
 
   it("offers the computer's other launcher before Retry when its own can't start there, where the hub takes it (#10365)", async () => {

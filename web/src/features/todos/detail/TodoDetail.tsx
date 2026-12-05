@@ -25,8 +25,6 @@ import { boundThread, todoThreadsOn } from "../../../lib/todo-thread";
 import { openMergePRs, triage, type TriageSection } from "../../../lib/todo-triage";
 import { todoLook, waitOf } from "../../../lib/todo-wait-reason";
 import {
-  addTodoExternalPRBlocker,
-  cancelTodoBlocker,
   isAutoDone,
   isCancelled,
   isOverdue,
@@ -64,6 +62,7 @@ import { useTodoField } from "../../../views/use-todo-field";
 import { ExternalSourcesEntry } from "../../external-sources/ExternalSourcesEntry";
 import { boardRowStatus } from "../board-row-status";
 import { repoGatePRLook } from "../repo-gate";
+import { addTodoExternalPRBlocker, cancelTodoBlocker } from "../todo-actions";
 import { TodoCausalTraceSection } from "../TodoCausalTraceSection";
 
 import { askText, ownerCard } from "../ask-text";

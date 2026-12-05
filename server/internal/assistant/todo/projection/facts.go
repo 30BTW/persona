@@ -32,6 +32,7 @@ type Facts struct {
 	Canonical         *assistantwire.TodoDisplayState `json:"-"`
 	CanonicalWaitTodo *BlockerTodo                    `json:"-"`
 	StartWait         *assistantwire.TodoWait         `json:"-"`
+	StartQueuedAt     time.Time                       `json:"-"`
 	ID                string                          `json:"id"`
 	Title             string                          `json:"title"`
 	DoneAt            *time.Time                      `json:"done_at"`

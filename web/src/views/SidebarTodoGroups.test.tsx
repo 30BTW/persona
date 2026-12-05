@@ -80,7 +80,7 @@ describe("By to-do's rows (#6458)", () => {
     // the only rows above the agents are these: no folder row names a repository (an agent's own line still may)
     expect([...host.querySelectorAll("[data-tree-branch-row]")].map((el) => el.textContent).join(" ")).not.toMatch(/weather|report/);
     // count, then state: the to-do's in the To-dos page's word, a group's the most urgent of its agents'
-    expect(row("todo:ship").textContent).toMatch(/2 个 Agent工作中$/);
+    expect(row("todo:ship").textContent).toMatch(/2 个 Agent进行中$/);
     // a waiting one says what it waits on, in the neutral tone: nothing is the owner's (#11090)
     expect(row("todo:ci").textContent).toMatch(/1 个 Agent等外部$/);
     expect(row("todo:ci").querySelector("[data-tree-state]")!.className).toContain("text-ink-2");

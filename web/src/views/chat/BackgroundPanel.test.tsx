@@ -120,7 +120,7 @@ describe("the list", () => {
     });
     draw();
     const headings = all("h3");
-    expect(headings.map((h) => h.textContent)).toEqual(["运行中", "已完成"]);
+    expect(headings.map((h) => h.textContent)).toEqual(["进行中", "已完成"]);
     expect(headings[0]!.className).toContain("uppercase");
     expect(all("section").map((s) => s.getAttribute("aria-labelledby"))).toEqual(headings.map((h) => h.id));
     expect(rows()).toEqual(["loop", "w-old", "w-new", "b1", "b2", "w-late", "w-early"]);
@@ -152,7 +152,7 @@ describe("the list", () => {
     expect(live.querySelector("[data-bg-kind]")!.getAttribute("data-bg-kind")).toBe("workflow");
     expect(live.querySelector("[data-bg-status]")!.getAttribute("data-bg-status")).toBe("running");
     expect(live.querySelector("button")!.textContent).toContain("run-w1");
-    expect(meta('[data-bg-run="w1"]')).toBe("运行中 · 4/5 Agent · 10 分钟 · 12.3K tokens · 7 次工具调用");
+    expect(meta('[data-bg-run="w1"]')).toBe("进行中 · 4/5 Agent · 10 分钟 · 12.3K tokens · 7 次工具调用");
     const failed = q('[data-bg-run="w2"] [data-bg-status]')!;
     expect(failed.getAttribute("data-bg-status")).toBe("failed");
     expect(failed.className).toContain("text-red");
@@ -236,7 +236,7 @@ describe("a background task", () => {
     draw(opened);
     const row = q('[data-bg-task="b1"]')!;
     expect(row.querySelector("[data-bg-kind]")!.getAttribute("data-bg-kind")).toBe("terminal");
-    expect(meta('[data-bg-task="b1"]')).toBe("运行中 · 1 分 5 秒");
+    expect(meta('[data-bg-task="b1"]')).toBe("进行中 · 1 分 5 秒");
     const cmd = row.querySelector<HTMLElement>("[data-bg-command]")!;
     expect(cmd.title).toBe("npm test -- --watch=false");
     const copy = row.querySelector<HTMLElement>('button[aria-label="复制命令"]')!;
@@ -281,7 +281,7 @@ describe("a background task", () => {
     act(() => row.querySelector<HTMLElement>("[data-bg-row-button]")!.click()); await flush();
     expect(getPanel()).toEqual({ ...opened, task: "b3" });
     const detail = q('[data-bg-command-detail="b3"]')!;
-    expect(detail.querySelector('[role="status"]')!.textContent).toBe("运行中");
+    expect(detail.querySelector('[role="status"]')!.textContent).toBe("进行中");
     expect(q("[data-command-runtime]")!.textContent).toBe("20 秒");
     expect(q("[data-command-full]")!.textContent).toBe(monitor.command);
     expect(q("[data-command-output]")!.textContent).toBe("暂无输出。");

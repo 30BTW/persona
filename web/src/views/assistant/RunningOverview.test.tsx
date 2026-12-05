@@ -303,7 +303,6 @@ describe("AssistantTrayContents Overview / Details toggle", () => {
       "overview_open_agent_label",
       "overview_open_task_label",
       "overview_standalone_agents",
-      "overview_status_queued",
       "overview_summary_queued_one",
       "overview_summary_queued_other",
       "overview_queued_group",
@@ -464,7 +463,7 @@ describe("AssistantTrayContents Overview / Details toggle", () => {
 
     const group = host.querySelector("[data-overview-group='queued-plain']")!;
     expect(group).not.toBeNull();
-    const queuedLabel = t("assistant-tasks.overview_status_queued");
+    const queuedLabel = t("lib-state-labels.queued");
     expect(group.querySelector("[data-overview-queued-badge]")?.textContent).toBe(queuedLabel);
     expect(group.querySelector("[data-overview-group-summary]")).toBeNull();
     expect((group.textContent ?? "").split(queuedLabel).length - 1).toBe(1);

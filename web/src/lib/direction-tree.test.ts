@@ -141,10 +141,10 @@ describe("direction tree", () => {
   });
 
   it("says the words of the contract", () => {
-    expect(directionStateName("needs_you")).toBe("等你");
+    expect(directionStateName("needs_you")).toBe("需要你");
     expect(directionStateName("review")).toBe("待验收");
     expect(directionStateName("stuck")).toBe("卡住");
-    expect(directionStateName("working")).toBe("在做");
+    expect(directionStateName("working")).toBe("进行中");
     expect(directionStateName("planned")).toBe("未开始");
     expect(DIRECTION_STATE_TONE.planned).toBe("text-ink-3");
     expect(directionTitle(TREE.directions[2])).toBe("书记官");

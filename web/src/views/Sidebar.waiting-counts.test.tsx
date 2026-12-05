@@ -112,7 +112,7 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
 
     const badge = () => host.querySelector("[data-main-waiting]");
     const needs = host.querySelector<HTMLButtonElement>('[data-assistant-actionbar] [data-tray-entry="needs"]')!;
-    const needsLabel = t("assistant-tasks.tray_needs_you");
+    const needsLabel = t("lib-state-labels.needs_you");
     expect(badge()?.textContent).toBe(`${t("sidebar.main_chat")}1`); // the main chat row: its label, then the count
     expect(needs.textContent).toBe(`${needsLabel}1`);
 

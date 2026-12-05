@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDate, t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { safeWebURL } from "../../lib/format";
-import { fetchTodoCausalTrace, type TodoCausalTraceEvent } from "../../lib/todos";
+import type { TodoCausalTraceEvent } from "../../lib/todos";
+import { fetchTodoCausalTrace } from "./detail/todo-history";
 import { Button, cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 

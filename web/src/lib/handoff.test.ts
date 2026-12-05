@@ -358,6 +358,7 @@ describe("where a task opens", () => {
     expect(taskRoute("t1", with_(todo([{ machine_id: "m1", session_id: "s1", linked_at: at, released_at: at }])))).toEqual({ name: "todos", id: "t1" });
     expect(taskRoute("t1", with_(todo([])))).toEqual({ name: "todos", id: "t1" });
     expect(taskRoute("t1", with_(todo([{ machine_id: "m1", session_id: "s1", linked_at: at, start_error: "launcher missing" }])))).toEqual({ name: "todos", id: "t1" });
+    expect(taskRoute("t1", with_({ ...todo([{ machine_id: "m1", session_id: "s1", linked_at: at, dismissed_at: at }]), manager: "mgr-b" }))).toEqual({ name: "todos", id: "t1", manager: "mgr-b" });
     expect(taskRoute("unknown")).toEqual({ name: "todos", id: "unknown" });
   });
 

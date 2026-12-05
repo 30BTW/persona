@@ -93,7 +93,7 @@ function StepRow({ step }: { step: OverviewStep }) {
       </button>
       {step.state === "queued" && (
         <span data-overview-step-queued className="shrink-0 rounded-full bg-field px-1.5 py-0.5 text-submeta font-medium text-ink-2">
-          {t("assistant-tasks.overview_status_queued")}
+          {stateName("queued")}
         </span>
       )}
       {step.agent && (
@@ -207,7 +207,7 @@ function OverviewGroupRow({
   const headerBody = (
     <>
       <span className="mt-1 flex w-4 shrink-0 justify-center">
-        <StatusMark state={group.hasActiveAgent ? "working" : "idle"} size="sm" />
+        <StatusMark state={group.hasActiveAgent ? "working" : "idle"} size="sm" label={!group.hasActiveAgent && !group.queued} />
       </span>
       <div className="@container/task-row min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
@@ -216,9 +216,9 @@ function OverviewGroupRow({
             {group.title}
           </span>
           {sourceTodo && <TaskSourceLabel todo={sourceTodo} conversation={conversation} className={SOURCE_INLINE} />}
-          {group.queued && (
-            <span data-overview-queued-badge className="shrink-0 rounded-full bg-field px-1.5 py-0.5 text-submeta font-medium text-ink-2">
-              {t("assistant-tasks.overview_status_queued")}
+          {(group.queued || group.hasActiveAgent) && (
+            <span data-overview-queued-badge={group.queued || undefined} className="shrink-0 rounded-full bg-field px-1.5 py-0.5 text-submeta font-medium text-ink-2">
+              {stateName(group.queued ? "queued" : "working")}
             </span>
           )}
           {progressLabel && (

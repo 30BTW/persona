@@ -191,7 +191,7 @@ describe("while the agent works", () => {
     const [g] = groups(b);
     expect(g.live).toBe(true);
     expect(g.startedAt).toBe(T0);
-    expect(groupTitle(g)).toBe("正在工作…");
+    expect(groupTitle(g)).toBe("进行中");
   });
 
   it("new text replaces earlier text while subsequent tools remain in the same summary", () => {
@@ -276,7 +276,7 @@ describe("the timeline inside a summary", () => {
     expect(groups(more)[0].children.map(shape)).toEqual([["th1", "t1"], "n1", ["t2", "th2", "t3"], ["t4"]]);
     expect(inner(more).map((g) => g.live)).toEqual([false, false, true]);
     expect(inner(more)[2].startedAt).toBe(T0 + 9500);
-    expect(groupTitle(inner(more)[2])).toBe("正在工作…");
+    expect(groupTitle(inner(more)[2])).toBe("进行中");
   });
 
   it("keeps the same chronological boundaries live and after reload, even before a newer reply arrives (#7606)", () => {

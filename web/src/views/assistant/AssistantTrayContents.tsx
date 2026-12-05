@@ -257,7 +257,7 @@ function QueuedTaskRow({ entry }: { entry: QueuedRunningTask }) {
         {detail && <p data-task-queued-detail className="truncate text-xs text-ink-2" title={detail}>{detail}</p>}
       </div>
       <span data-task-status="queued" className="max-w-[40%] shrink-0 truncate text-right text-xs text-ink-2">
-        {t("assistant-tasks.overview_status_queued")}
+        {stateName("queued")}
       </span>
       <span className="flex w-4 shrink-0 justify-center">
         <Icon name="chevronRight" className="text-ink-3" />

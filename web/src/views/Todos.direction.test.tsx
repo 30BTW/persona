@@ -111,7 +111,7 @@ describe("To-dos grouped by 常驻", () => {
     // no "在做 N" beside it (one meaning, one expression)
     expect(infra.querySelector("[data-direction-counts] [data-shape=\"arc\"][data-state=\"working\"]")).not.toBeNull();
     expect(infra.querySelector("[data-direction-counts]")!.textContent).toBe("");
-    expect(infra.querySelector("button")!.textContent).not.toContain("在做");
+    expect(infra.querySelector("button")!.textContent).not.toContain("进行中");
     const text = product.textContent ?? "";
     expect(text.indexOf("Ask")).toBeGreaterThan(-1);
     expect(text.indexOf("Ask")).toBeLessThan(text.indexOf("Card"));

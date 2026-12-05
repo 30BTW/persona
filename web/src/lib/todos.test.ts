@@ -1,10 +1,9 @@
+import { DECISIONS_FIRST, shownDecisions } from "../features/todos/detail/todo-history";
 import { describe, expect, it } from "vitest";
 import { repoGatePRLook } from "../features/todos/repo-gate";
 import { hasRequestPieces } from "./request-pieces";
 import type { Interaction, Machine, Session } from "./types";
 import {
-  DECISIONS_FIRST,
-  shownDecisions,
   heldDelivery,
   isCancelled,
   isAutoDone,
@@ -311,6 +310,7 @@ describe("待办列表排序 (sortTodos)", () => {
       { id: "stopped", title: "", created_at: at, updated_at: "", agents: on("s-idle") },
       { id: "unread", title: "", created_at: at, updated_at: "", agents: on("s-unread") },
       { id: "not-started", title: "", created_at: at, updated_at: "", agents: [] },
+      { id: "queued", title: "", created_at: at, updated_at: "", view: { phase: "todo", section: "todo", reason: "queued", rank: 0 } },
       { id: "working", title: "", created_at: at, updated_at: "", agents: on("s-work") },
       { id: "failed", title: "", created_at: at, updated_at: "", done_at: at, start_error: "spawn failed" },
       { id: "review-unread", title: "", created_at: at, updated_at: "", agents: on("s-unread"), supervision: review },
@@ -319,7 +319,7 @@ describe("待办列表排序 (sortTodos)", () => {
       { id: "needs", title: "", created_at: at, updated_at: "", agents: on("s-needs") },
     ];
     const sorted = sortTodos(todos, lookup);
-    expect(sorted.map((t) => t.id)).toEqual(["needs", "interrupted", "review-stopped", "review-unread", "failed", "working", "not-started", "unread", "stopped", "done", "cancelled"]);
+    expect(sorted.map((t) => t.id)).toEqual(["needs", "interrupted", "review-stopped", "review-unread", "failed", "working", "queued", "not-started", "unread", "stopped", "done", "cancelled"]);
     // the same order as the board's sections
     const sections = sorted.map((t) => BOARD_ORDER.indexOf(boardSectionOf({ todo: t, status: todoStatus(t, lookup) })));
     expect(sections).toEqual([...sections].sort((a, b) => a - b));
@@ -787,9 +787,9 @@ describe("交付与等待处理的状态标签 (#5732)", () => {
     expect(shownStatus(concern, "not_started")).toBe("unread");
   });
 
-  it("needs_user 复用待处理标签，而不是普通的需要你", () => {
+  it("uses the shared Needs you label for an owner decision", () => {
     const waiting = { ...base, supervision: { supervisor: "main", state: "needs_user" as const } };
-    expect(todoStatusLabel(waiting, "follow_up")).toBe("待处理");
+    expect(todoStatusLabel(waiting, "follow_up")).toBe("需要你");
     expect(shownStatus(waiting, "follow_up")).toBe("needs_you");
   });
 
@@ -1298,7 +1298,7 @@ describe("open PR, parked, and concern status labels when no active agent runs",
   it("uses Tracking for open concerns without an active agent and preserves higher-priority states", () => {
     const concern: Todo = { ...base, kind: "concern" };
     expect(todoStatusLabel(concern, "not_started", now)).toBe("跟进中");
-    expect(todoStatusLabel(concern, "working", now)).toBe("工作中");
+    expect(todoStatusLabel(concern, "working", now)).toBe("进行中");
     expect(todoStatusLabel(concern, "needs_you", now)).toBe("需要你");
     expect(todoStatusLabel({ ...concern, done_at: fresh }, "done", now)).toBe("已完成");
     const concernWithPR: Todo = {
@@ -1307,7 +1307,7 @@ describe("open PR, parked, and concern status labels when no active agent runs",
       pr_status: { url: "https://github.com/org/repo/pull/20", state: "open", draft: false, review: "approved", checks: "success", conflicts: false, checked_at: fresh },
     };
     expect(todoStatusLabel(concernWithPR, "not_started", now)).toBe("待合入");
-    expect(todoStatusLabel({ ...concernWithPR, supervision: { supervisor: "main", state: "needs_user" } }, "not_started", now)).toBe("待处理");
+    expect(todoStatusLabel({ ...concernWithPR, supervision: { supervisor: "main", state: "needs_user" } }, "not_started", now)).toBe("需要你");
     const parked: Todo = {
       ...base,
       supervision: { supervisor: "main", state: "parked", parked: { reason: "Waiting on release", until: "2026-11-27T00:00:00Z", waiting_on: "external_event", count: 1 } },

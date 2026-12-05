@@ -419,7 +419,7 @@ describe("cards the chat's own turn waits on", () => {
     expect(above()?.querySelector("[data-scroll-box]")?.className).toContain("overflow-y-auto");
     // answerable in place, and not counted or listed behind the capsule as well
     expect(card(question.id)!.querySelector("button")).not.toBeNull();
-    expect(needs.textContent).toBe(t("assistant-tasks.tray_needs_you"));
+    expect(needs.textContent).toBe(t("lib-state-labels.needs_you"));
     expect(nextOwn()).toBeNull();
     act(() => needs.click());
     expect(host.querySelector(`[data-own-ask="${bash.id}"]`)).toBeNull();

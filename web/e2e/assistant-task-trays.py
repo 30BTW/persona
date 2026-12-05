@@ -143,7 +143,7 @@ def run(args):
                     running_entry = bar.locator('[data-tray-entry="running"]')
                     finished_entry = bar.locator('[data-tray-entry="finished"]')
                     expect(needs_entry).to_have_text("Needs you4")
-                    expect(running_entry).to_have_text("In progress5")
+                    expect(running_entry).to_have_text("Progress5")
                     # #10922: the accepted task, finished ten minutes ago, is Finished's; its number is not open work
                     expect(finished_entry).to_have_text("Finished1")
                     boxes = entries.evaluate_all("""es => es.map(e => { const box = e.getBoundingClientRect(); const style = getComputedStyle(e);
@@ -215,7 +215,7 @@ def run(args):
                     # Acceptance moves the row to Finished without counting it as open work (#10922): new there, as
                     # Just finished, above the accepted task opened before (the same moment: by id), which reads Accepted.
                     expect(row).to_have_count(0)
-                    expect(running_entry).to_have_text("In progress4")
+                    expect(running_entry).to_have_text("Progress4")
                     expect(finished_entry).to_have_text("Finished2")
                     expect(bar.locator("[data-progress-closed]")).to_have_count(0)
                     capture("accepted-live")

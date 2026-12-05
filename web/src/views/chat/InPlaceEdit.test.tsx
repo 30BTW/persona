@@ -360,7 +360,7 @@ describe("in-place bubble editing (#18238)", () => {
     const editMenuItem = menuItems.find((el) => el.textContent?.includes("编辑") && !el.textContent?.includes("编辑并重发"));
     expect(editMenuItem).toBeDefined();
     expect(editMenuItem?.disabled).toBe(true);
-    expect(editMenuItem?.textContent).toContain("工作中");
+    expect(editMenuItem?.textContent).toContain("进行中");
   });
 
   it("supports ↑ in empty composer to open in-place editor on the last editable Assistant message", async () => {
@@ -486,8 +486,8 @@ describe("in-place bubble editing (#18238)", () => {
       await flush();
     };
 
-    await checkBlocked({ state: "working", status: "working", view: { phase: "working", reason: { kind: "turn" }, rank: 30 } }, "工作中");
-    await checkBlocked({ starting: true }, "工作中");
+    await checkBlocked({ state: "working", status: "working", view: { phase: "working", reason: { kind: "turn" }, rank: 30 } }, "进行中");
+    await checkBlocked({ starting: true }, "进行中");
     await checkBlocked({ state: "needs_you", status: "blocked", view: { phase: "needs_you", reason: { kind: "terminal_dialog" }, rank: 11 } }, "需要你");
     await checkBlocked({ pending_interactions: 1 }, "需要你");
     await checkBlocked({ queued: ["queued next"] }, "排队中");

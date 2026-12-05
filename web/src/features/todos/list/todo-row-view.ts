@@ -67,6 +67,7 @@ const DOT_STATE: Record<TodoStatus, StatusMarkState> = {
   follow_up: "idle",
   done: "offline",
   not_started: "offline",
+  queued: "idle",
   failed: "error",
 };
 

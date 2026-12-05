@@ -113,7 +113,7 @@ describe("To verify (user_check) visual layering and one-click Pass", () => {
     act(() => root.render(<StrictMode><AssistantActionBar conversation={conversation} /></StrictMode>));
 
     // Red Needs you has 0 items; To verify has 2 items in calm non-attention styling.
-    expect(entry("needs")?.textContent).toBe(t("assistant-tasks.tray_needs_you"));
+    expect(entry("needs")?.textContent).toBe(t("lib-state-labels.needs_you"));
     const verifyBtn = entry("verify");
     expect(verifyBtn).not.toBeNull();
     expect(verifyBtn!.textContent).toBe(`${t("assistant-tasks.tray_verify")}2`);

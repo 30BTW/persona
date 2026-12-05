@@ -201,7 +201,7 @@ describe("the sidebar's lists by to-do and by state (#6662)", () => {
   it("has Just finished before Seen on a hub that lists those rows apart, Seen's number without them (#9751)", () => {
     const by = counts({ state: { idle: 5, working: 2 }, just_finished: 2 });
     expect(countGroups(by, "state", { justFinished: true }).map((g) => [g.key, g.name, g.count, g.filters])).toEqual([
-      ["working", "工作中", 2, { state: "working" }],
+      ["working", "进行中", 2, { state: "working" }],
       ["just_finished", "刚做完待看", 2, { state: "idle", just_finished: "1" }],
       ["idle", "已看", 3, { state: "idle", just_finished: "0" }],
     ]);

@@ -1,6 +1,6 @@
 {
   "state_looking": "AI 正在查看",
-  "state_agent": "Agent 处理中",
+  "state_agent": "Agent 进行中",
   "state_waiting": "等待对方回复",
   "kind_reply": "建议回复",
   "kind_agent": "建议启动 Agent",

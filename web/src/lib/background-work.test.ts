@@ -95,7 +95,7 @@ describe("backgroundStall (#13744)", () => {
     expect(backgroundStall(base, at(12))?.text).toBe("后台命令已 12 分钟无活动");
     expect(backgroundStall(base, at(185))?.text).toBe("后台命令已 3 小时无活动");
     expect(backgroundStall(base, at(60 * 24 * 3))?.text).toBe("后台命令已 3 天无活动");
-    expect(backgroundStall(base, at(12))?.title).toContain("当前状态仍计为「工作中」");
+    expect(backgroundStall(base, at(12))?.title).toContain("当前状态仍计为「进行中」");
   });
   it("shows nothing without a stall, or for a session that is not Working in the background", () => {
     expect(backgroundStall({ ...base, background_stalled_since: undefined }, at(12))).toBeNull();

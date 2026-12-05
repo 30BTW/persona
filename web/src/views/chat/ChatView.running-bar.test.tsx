@@ -299,7 +299,7 @@ describe("Agent chats never render duplicate competing Working… timers (#12380
     expect(dockBar()).not.toBeNull();
     expect(dockBar()?.querySelector("[data-running-verb]")).toBeNull();
     expect(dockClocks()).toHaveLength(0);
-    expect(liveWorkLine()?.textContent).toContain("正在工作…");
+    expect(liveWorkLine()?.textContent).toContain("进行中");
     expect(liveWorkLine()?.querySelector<HTMLButtonElement>(":scope > button")?.getAttribute("aria-expanded")).toBe("false");
     expect(workClocks()).toHaveLength(1);
   });
@@ -653,7 +653,7 @@ describe("foreground Stop and Esc are hidden when only background work remains",
     expect(live?.querySelector(".chat-shimmer")).not.toBeNull();
     expect(live?.textContent).not.toContain("读取 1 个文件");
     expect(live?.textContent).not.toContain("运行 1 条命令");
-    expect(live?.textContent).not.toContain("正在工作…");
+    expect(live?.textContent).not.toContain("进行中");
     expect(live?.querySelector("[data-work-elapsed]")).not.toBeNull();
     expect(live?.querySelector("[data-work-steps]")?.textContent).toBe("已完成 1 步");
   });

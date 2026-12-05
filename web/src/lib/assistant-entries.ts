@@ -140,14 +140,14 @@ export function unmetPrerequisiteIds(todo: Todo, byId: ReadonlyMap<string, Todo>
 }
 
 /** An untouched personal to-do can be folded once live work, projected waits and legacy dispatch signals are ruled out. */
-export function isNotStartedPersonalTask(item: RunningTask, byId: ReadonlyMap<string, Todo>, plans?: Record<string, TaskPlan>): boolean {
+export function isNotStartedTask(item: RunningTask, byId: ReadonlyMap<string, Todo>, plans?: Record<string, TaskPlan>): boolean {
   const todo = byId.get(item.todo.id) ?? item.todo;
-  if (item.status !== "not_started" || item.activity || isClosedTodo(todo) || isAgentTask(todo)) return false;
+  if (item.status !== "not_started" || item.activity || isClosedTodo(todo) || (!todo.view && isAgentTask(todo))) return false;
   if (todo.kind === "concern" || todo.item_type === "concern" || (todo.view && todo.view.reason !== "rest")) return false;
   if (todo.wait || todo.primary_wait || todo.result_report || todo.check || todo.supervision?.parked || reviewState(todo)) return false;
   if (todo.repo_gate || todo.pr_status || todo.other_prs?.length) return false;
   return !todo.agents?.some((agent) => !agent.released_at && !agent.dismissed_at) &&
-    !todo.active_blockers?.length && unmetPrerequisiteIds(todo, byId).length === 0 && !startInFlight(todo, plans ?? {});
+    !todo.active_blockers?.length && unmetPrerequisiteIds(todo, byId).length === 0 && (Boolean(todo.view) || !startInFlight(todo, plans ?? {}));
 }
 
 /**
@@ -466,7 +466,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
       heldDelivery(item.todo)?.unblock === "user" || WAITS_ON_YOU.has(item.status);
   });
   const running = [...open.sort(newest).map((row) => row.item), ...agentsRunning];
-  const runningCount = running.filter((item) => item.kind === "agent" || (item.countsOpen && !isNotStartedPersonalTask(item, byTodo, plans))).length;
+  const runningCount = running.filter((item) => item.kind === "agent" || (item.countsOpen && !isNotStartedTask(item, byTodo, plans))).length;
   return {
     needsYou,
     verify: verify.sort(newest).map((row) => row.item),

@@ -121,6 +121,9 @@ func (r *reading) canonicalPlace() placement {
 			p.NextChangeAt = utc(p.back)
 		}
 	case "todo":
+		if state.ExecutionState == "queued" || !f.StartQueuedAt.IsZero() {
+			return r.queued(p)
+		}
 		if r.canonicalStepRollup(&p) {
 			return p
 		}
@@ -240,8 +243,6 @@ func (r *reading) canonicalAttention(p *placement) {
 func (r *reading) canonicalWork(p *placement) {
 	f, state := r.f, r.f.Canonical
 	switch state.ExecutionState {
-	case "queued":
-		p.Reason, p.Line = assistantwire.TodoReasonStarting, line(assistantwire.TodoLineKeyStarting)
 	case "waiting_agent_input":
 		p.Reason, p.Line = assistantwire.TodoReasonPersonaWorking, line(assistantwire.TodoLineKeyPersonaWorking)
 	case "idle", "running":

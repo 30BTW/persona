@@ -31,11 +31,11 @@ describe("drawnFromView", () => {
   });
 
   it("splits related rows: a viewed member stands alone, the rest stay together under their own lead", () => {
-    // the same title makes the three one merged row in today's triage
+    // The same title merges the rows under the working member before the view splits it out.
     const same = { title: "Book the museum tickets" };
     const list = [todo("todo_a", same), todo("todo_b", { ...same, view: view("working", "agent_running", { phase: "working" }) }), todo("todo_c", same)];
     const local = triageTodos(list, undefined, NOW);
-    expect(ids(local)).toEqual({ other: [["todo_a", "todo_b", "todo_c"]] });
+    expect(ids(local)).toEqual({ working: [["todo_b", "todo_a", "todo_c"]] });
     expect(ids(drawnFromView(local, NOW))).toEqual({ working: [["todo_b"]], other: [["todo_a", "todo_c"]] });
   });
 

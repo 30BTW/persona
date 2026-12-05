@@ -193,7 +193,7 @@ func TestSections(t *testing.T) {
 		section state.DisplaySection
 	}{
 		{"idle", state.ExecutionStateIdle(), state.DisplaySectionTodo()},
-		{"queued", state.ExecutionStateQueued(), state.DisplaySectionWorking()},
+		{"queued", state.ExecutionStateQueued(), state.DisplaySectionTodo()},
 		{"running", state.ExecutionStateRunning(), state.DisplaySectionWorking()},
 		{"supervisor ask", agentInput(t, ask, state.WaitActorSupervisor()), state.DisplaySectionWorking()},
 		{"agent asks owner", agentInput(t, ask, state.WaitActorOwner()), state.DisplaySectionNeedsYou()},

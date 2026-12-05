@@ -7,7 +7,7 @@
   "spawning_agent": "正在启动子 Agent…",
   "running_tool": "{tool} 运行中…",
   "compacting": "正在压缩上下文…",
-  "working": "正在工作…",
+  "working": "进行中",
   "done": "已完成",
   "replying": "正在回复…",
   "reading_files": "正在读取文件…",

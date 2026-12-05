@@ -1,8 +1,9 @@
 import { useCallback, useRef } from "react";
 import { t } from "../../i18n";
-import { credentialOwner, errorText } from "../../lib/api";
-import { noteItemManager, sameManager } from "../../lib/manager-choice";
+import { api, credentialOwner, enc, errorText } from "../../lib/api";
+import { currentHeaders, noteItemManager, sameManager } from "../../lib/manager-choice";
 import { getState, putTodo, refreshTodos, updateTodoCache } from "../../lib/store";
+import type { TodoActiveBlocker } from "../../lib/todo-board-wire";
 import { updateTodo, type Todo, type TodoPatch } from "../../lib/todos";
 import { toast } from "../../ui/atoms";
 
@@ -18,12 +19,12 @@ export function dropTodo(id: string, manager?: string) {
   }, true);
 }
 
-export function useTodoCompletion(owner: string, setReportingConcern: (todo: Todo) => void) {
+export function useTodoCompletion(owner: string, setReportingConcern?: (todo: Todo) => void) {
   // `open`: the row's checkbox shows it open (`checksAsOpen`): a failed start waiting on the owner is ticked to close it
   const completing = useRef(new Set<string>());
   const toggleDone = useCallback(async function toggle(todo: Todo, open = !todo.done_at, offerUndo = true) {
     if (open && todo.kind === "concern") {
-      setReportingConcern(todo);
+      setReportingConcern?.(todo);
       return;
     }
     const key = JSON.stringify([todo.manager, todo.id]);
@@ -75,4 +76,22 @@ export async function savePlan(id: string, patch: TodoPatch): Promise<boolean> {
     toast(t("todos.save_plan_failed", { error: errorText(e) }), "error");
     return false;
   }
+}
+
+/** Adds an external PR blocker edge to an open to-do under todos_v2 (#16198, #16199). */
+export async function addTodoExternalPRBlocker(id: string, targetRef: string): Promise<TodoActiveBlocker> {
+  const r = await api<{ blocker: TodoActiveBlocker }>(`/todos/${enc(id)}/blockers`, {
+    method: "POST",
+    headers: currentHeaders(),
+    json: { kind: "external_pr", target_ref: targetRef.trim() },
+  });
+  return r.blocker;
+}
+
+/** Cancels an active blocker edge on a to-do under todos_v2 (#16198, #16199). */
+export async function cancelTodoBlocker(id: string, blockerId: string): Promise<void> {
+  await api<{ ok?: boolean }>(`/todos/${enc(id)}/blockers/${enc(blockerId)}`, {
+    method: "DELETE",
+    headers: currentHeaders(),
+  });
 }

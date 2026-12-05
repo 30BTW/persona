@@ -10,7 +10,7 @@
   "dismissed_not_sent": "已设为不处理，草稿未发送",
   "dismiss_failed": "无法设为不处理：{error}",
   "undo_dismiss": "撤销",
-  "dismiss_undone": "草稿已放回「待你处理」",
+  "dismiss_undone": "草稿已放回「需要你」",
   "undo_dismiss_failed": "无法恢复草稿：{error}",
   "filed_not_sent": "该事项此前已处理，未发送任何消息",
   "filed_title": "已处理",

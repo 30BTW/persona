@@ -53,7 +53,7 @@ func View(f Facts, now time.Time) assistantwire.TodoSummary {
 // place is f's placement at now, next_change_at included.
 func place(f *Facts, now time.Time) placement {
 	p := read(f, now).place()
-	if f.Canonical == nil {
+	if f.Canonical == nil && p.Reason != assistantwire.TodoReasonQueued {
 		p.NextChangeAt = nextChange(f, now, p.TodoSummary)
 	}
 	return p
@@ -97,9 +97,22 @@ func (r *reading) legacyPlace() placement {
 			p.blocker = &r.f.ActiveBlockers[0]
 		}
 	default:
+		if p.Reason == assistantwire.TodoReasonRest && !r.f.StartQueuedAt.IsZero() {
+			return r.queued(p)
+		}
 		return p
 	}
 	p.Phase, p.Section, p.Inactive = assistantwire.TodoPhaseWaiting, assistantwire.TodoListSectionWaiting, time.Time{}
+	return p
+}
+
+func (r *reading) queued(p placement) placement {
+	p.Reason = assistantwire.TodoReasonQueued
+	p.Since = utc(r.f.StartQueuedAt)
+	if p.Since.IsZero() {
+		p.Since = utc(r.f.UpdatedAt)
+	}
+	p.Inactive = time.Time{}
 	return p
 }
 
@@ -586,7 +599,7 @@ func (r *reading) canWait() (placement, bool) {
 
 // working: Persona or an Agent works on it now, else a run starts, else one works in the background or the hub
 // retries its moment's model failure; within each kind the first such run in the list's order (the newest link first)
-// decides. queued needs the start's admission queue, which the plan keeps and the list does not carry yet.
+// decides. The admission queue is handled by legacyPlace.
 func (r *reading) working() (placement, bool) {
 	if externalRunActive(r.f) {
 		p := r.at(assistantwire.TodoPhaseWorking, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning)

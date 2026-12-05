@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import { isInternalPrerequisiteHandoff, isNotStartedPersonalTask, unmetPrerequisiteIds, type RunningItem, type RunningTask } from "./assistant-entries";
+import { isInternalPrerequisiteHandoff, isNotStartedTask, unmetPrerequisiteIds, type RunningItem, type RunningTask } from "./assistant-entries";
 import { backgroundWorkLine, type BackgroundWork } from "./background-work";
 import { startInFlight, type TaskPlan } from "./feed";
 import { activityOf } from "./format";
@@ -240,6 +240,7 @@ function liveLeadSession(todo: Todo, lookup: SessionLookup): Session | undefined
 
 function todoHasActiveAgent(todo: Todo, runningItem: Extract<RunningItem, { kind: "task" }> | undefined, lookup: SessionLookup): boolean {
   if (isTodoDone(todo) || isCancelled(todo)) return false;
+  if (todo.view?.reason === "queued") return false;
   if (runningItem?.activity) return true;
   if (runningItem?.status === "working") return true;
   for (const agent of todo.agents ?? []) {
@@ -345,7 +346,7 @@ function planTaskQueue(todo: Todo, plans?: Record<string, TaskPlan>): { key?: st
   const matchInPlan = (plan: TaskPlan | undefined) => {
     if (!plan || plan.state !== "started") return undefined;
     for (const task of plan.tasks) {
-      if (task.todo_id !== todo.id || task.error || !task.queue) continue;
+      if (task.todo_id !== todo.id || task.error || !task.queue || task.queue.claimed) continue;
       if (task.queue.reason?.trim() || task.queue.key?.trim()) return task.queue;
     }
     return undefined;
@@ -386,7 +387,7 @@ function isExternallyWaitingTodo(
   lookup?: SessionLookup,
   now = Date.now(),
 ): boolean {
-  if (isTodoDone(todo) || isCancelled(todo)) return false;
+  if (isTodoDone(todo) || isCancelled(todo) || todo.view?.reason === "queued") return false;
   if (hasLegacyExternalAgentBlock(todo, lookup)) return true;
   if (todo.supervision?.state === "parked" || Boolean(todo.supervision?.parked)) return true;
   if (todo.supervision?.state === "pending_review") return true;
@@ -396,7 +397,7 @@ function isExternallyWaitingTodo(
   if (todo.view?.section === "can_wait") return true;
   if (isInternalPrerequisiteHandoff(todo, byId)) return false;
   if (todo.wait && EXTERNAL_WAIT_KINDS.has(todo.wait.kind)) return true;
-  if (todo.view?.section === "waiting" && todo.view?.reason !== "queued") return true;
+  if (todo.view?.section === "waiting") return true;
   if (todo.wait == null && lookup && todoStatus(todo, lookup) === "waiting" && waitReason(todo, lookup, undefined, now) === "external") {
     return true;
   }
@@ -526,7 +527,7 @@ export function partitionRunningDetails({ running, shelved, todos, sessions, pla
         waitingOnTitles,
         waitingAfter: formatWaitingAfter(waitingOnTitles),
       });
-    } else if (isNotStartedPersonalTask(item, byId, plans)) {
+    } else if (isNotStartedTask(item, byId, plans)) {
       notStarted.push(item);
     } else {
       working.push(item);
@@ -565,7 +566,7 @@ export function buildRunningOverview({ running, shelved, todos, sessions, plans,
   }
   const lookup = makeSessionLookup([...sessions]);
 
-  const notStarted = taskItems.filter((item) => isNotStartedPersonalTask(item, byId, plans));
+  const notStarted = taskItems.filter((item) => isNotStartedTask(item, byId, plans));
   const notStartedIds = new Set(notStarted.map((item) => item.todo.id));
 
   // Index all non-cancelled descendant todos under their top-level open goal,

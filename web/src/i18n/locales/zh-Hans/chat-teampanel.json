@@ -1,6 +1,6 @@
 {
   "strip_label": "子 Agent",
-  "summary": "共 {count} 个子 Agent · {running} 个运行中",
+  "summary": "共 {count} 个子 Agent · {running} 个进行中",
   "waiting": "等待子 Agent",
   "scroll_left": "滚动至更早的子 Agent",
   "scroll_right": "滚动至更多子 Agent",

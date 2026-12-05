@@ -214,7 +214,7 @@ describe("agents by space", () => {
     expect(groups[1].sessions.map((s) => s.session_id)).toEqual(["b1", "b2"]);
     expect(groups[0].sessions.map((s) => s.session_id)).toEqual(["a1"]);
     expect(groups[0].counts).toEqual({ needs: 1, working: 0, unread: 0 });
-    expect(countsText(groups[1].counts)).toBe("1 个工作中");
+    expect(countsText(groups[1].counts)).toBe("1 个进行中");
     expect(countsText({ needs: 0, working: 0, unread: 0 })).toBe("");
   });
 

@@ -190,7 +190,7 @@ describe("a to-do's responsible party (#12712)", () => {
 
     await open("t-both");
     const row = document.querySelector<HTMLElement>("[data-todo=t-both]");
-    expect(row!.querySelector("[data-testid=todo-status]")?.textContent).toBe("工作中");
+    expect(row!.querySelector("[data-testid=todo-status]")?.textContent).toBe("进行中");
     expect(row!.querySelector("[data-testid=todo-responsible]")?.textContent).toContain("Alex");
   });
 });

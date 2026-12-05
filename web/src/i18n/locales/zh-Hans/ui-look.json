@@ -99,7 +99,7 @@
   "agent_engine_badge_hint": "在 Agent 图标右下角显示所属运行环境角标（如 Orca、herdr、Paseo、T3 Code）。仅保存在当前浏览器。",
   "turn_loading": "处理与工作状态",
   "turn_loading_icon": "左侧加载图标",
-  "turn_loading_icon_hint": "自定义对话处理中与工作中左侧显示的动态图标。「自动」在 Persona 对话中显示形象头像，在 Agent 会话中显示琥珀弧。仅保存在当前浏览器。",
+  "turn_loading_icon_hint": "自定义「处理中」与「进行中」左侧显示的动态图标。「自动」在 Persona 对话中显示形象头像，在 Agent 会话中显示琥珀弧。仅保存在当前浏览器。",
   "turn_loading_icon_auto": "自动",
   "turn_loading_icon_persona": "形象",
   "turn_loading_icon_arc": "琥珀弧",

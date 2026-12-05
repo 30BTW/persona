@@ -112,7 +112,7 @@ describe("a working assistant conversation's sidebar mark", () => {
     expect(mark()).not.toBeNull();
     expect(mark()!.getAttribute("data-shape")).toBe("arc");
     expect(mark()!.getAttribute("style")).toContain("var(--status-working)");
-    expect(mark()!.getAttribute("aria-label")).toBe("工作中");
+    expect(mark()!.getAttribute("aria-label")).toBe("进行中");
     expect(row().textContent).toBe(text);
     expect(row().className).toBe(classes);
     expect(row().querySelector("[data-agent-mark]")).toBeNull();

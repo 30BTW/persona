@@ -23,22 +23,12 @@ import (
 // To-dos page's direction grouping and the Agents page's direction tree on every client read this one tree
 // (GET /api/v1/assistant/directions/tree): no client works out the grouping or a task's state itself.
 //
-//   - Which tasks: the ones the To-dos page counts open (triageCountsAsOpen, the hub's copy of the SOP, quiet tasks
-//     included as the page includes them), so the four counts of every group add up to the page's open count; a
-//     worker task nested under its leader's Agent is the one exception (it is not listed or counted on its own).
-//   - Whose: the task's supervisor. A current leader's tasks are its direction's; the main conversation's, no
-//     supervisor's, an ended or unknown conversation's are the secretary's. A worker task (its supervisor a task
-//     leader's Agent, task_leader.go) puts its Agents under that leader Agent inside the leader's task; when the
-//     leader's task is not listed it is a task of the conversation above the leader (supervisorAboveTask).
-//   - Its state, first match wins: needs_you (the SOP's Waiting on you), review (waits for acceptance, nothing of it
-//     running), planned (no agent has ever worked on it and it is not a concern: a piece of a direction a leader
-//     recorded with todo_create, a Lark topic's to-do, a to-do the user made; #5846), stuck (taskStuck, the leader
-//     reports' rule), working. A direction lists them needs_you, review, stuck, working, planned.
-//   - Running: whether anything under a direction is at work right now, an Agent of one of its listed tasks or one
-//     under it whose session is working (the state its row shows), whatever the task's state. Not the working count:
-//     a working task may have every Agent stopped, and one that needs the user may still have another Agent at work.
-//     It is the one rule for a direction row's activity mark on every client (#6626); the leader conversation's own
-//     turn is its own row's state, which the clients have.
+//   - Include the To-dos page's open tasks, including quiet tasks. A worker nested under its leader's Agent
+//     is only shown and counted through the leader. If the leader is absent, use supervisorAboveTask.
+//   - File each task under its supervisor's direction, or under the secretary if there is no current direction.
+//   - Order rows by needs_you, review, stuck, working, planned. Queued tasks keep the planned bucket and carry
+//     the projection's queued reason so clients can distinguish them from work that has never been dispatched.
+//   - A direction's activity mark follows the working sessions under it, regardless of task state (#6626).
 //
 // The apps are told {"type":"directions"} whenever the tree's content changes (directionTreeSync), and read the tree
 // again then.
@@ -108,12 +98,13 @@ func (c *treeCounts) add(state string) {
 
 // treeTask is one open task of a direction.
 type treeTask struct {
-	ID          string           `json:"id"`
-	Title       string           `json:"title"`
-	State       string           `json:"state"`
-	Agents      []treeAgent      `json:"agents"`
-	Responsible *TodoResponsible `json:"responsible,omitempty"`
-	last        time.Time        // its latest activity (the SOP's), for the order
+	ID          string                   `json:"id"`
+	Title       string                   `json:"title"`
+	State       string                   `json:"state"`
+	Reason      assistantwire.TodoReason `json:"reason,omitempty"`
+	Agents      []treeAgent              `json:"agents"`
+	Responsible *TodoResponsible         `json:"responsible,omitempty"`
+	last        time.Time                // its latest activity (the SOP's), for the order
 }
 
 // treeAgent is one Agent of a task, or one under another Agent: State is the session's state as the apps get it on
@@ -531,9 +522,13 @@ func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeB
 	if reviewErr != nil {
 		s.logf("direction tree decision reviews: %v", reviewErr)
 	}
+	var states map[string]assistantwire.TodoDisplayState
+	var stateErr error
 	if cfg.todosV2On() {
-		s.populateTodoActiveBlockers(ctx, all)
+		states, stateErr = s.readTodoDisplays(ctx, all, now)
+		s.populateTodoReadiness(ctx, all, states, true, false)
 	}
+	s.populateTodoStartWaits(ctx, all, states, now, false)
 	asks := s.todoAsks(ctx) // once the to-dos are let go: it reads them itself
 	var undone []Todo
 	wantCards := map[string]map[string]bool{}
@@ -562,10 +557,10 @@ func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeB
 	cards := s.todoRunCards(wantCards)
 	heldOnly := s.heldOnlySessions()
 	loc := zoneOf(cfg.Timezone)
-	tb := newTreeBuild(s, cfg.Main, leads, all, lists, cards, heldOnly, reached, now, loc, cfg)
+	tb := newTreeBuild(s, cfg.Main, leads, all, lists, cards, heldOnly, reached, now, loc, cfg, states)
 	tb.loc = loc
 	tb.result = directionTreeResult{projects: projects, names: projectNames, namesOK: namesOK,
-		partial: !settingsOK || leadersErr != nil || reviewErr != nil}
+		partial: !settingsOK || leadersErr != nil || reviewErr != nil || stateErr != nil}
 	if cfg.todosV2On() {
 		tb.effectiveDirs = tb.resolveEffectiveDirections(all, s.todoDirectionLabels(ctx, cfg))
 	}
@@ -714,7 +709,7 @@ type treeAttach struct {
 }
 
 func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lists map[string][]proto.Session,
-	cards map[[2]string][]proto.Interaction, heldOnly map[[2]string]bool, reached map[string]bool, now time.Time, loc *time.Location, cfg Settings) *treeBuild {
+	cards map[[2]string][]proto.Interaction, heldOnly map[[2]string]bool, reached map[string]bool, now time.Time, loc *time.Location, cfg Settings, states map[string]assistantwire.TodoDisplayState) *treeBuild {
 	tb := &treeBuild{s: s, main: main, leads: leads, todosV2: cfg.todosV2On(), todos: map[string]listedTodo{}, views: map[string]assistantwire.TodoSummary{},
 		carried: map[string]bool{}, heldOnly: heldOnly, reached: reached, now: now,
 		sessions: map[[2]string]proto.Session{}, lists: lists, listed: map[string]bool{}, codexKid: map[[2]string][]proto.Session{},
@@ -741,6 +736,9 @@ func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lis
 	for i := range all {
 		f := projectionFacts(all[i], tb.sessions, loc)
 		applyTodosV2FactsConfig(&f, cfg)
+		if canonical, ok := states[f.ID]; ok {
+			f.Canonical = &canonical
+		}
 		if all[i].DoneAt == nil || all[i].StartError != "" {
 			f.Unreached = !reached[all[i].ID]
 			linked := hasParkInteractionLink(all[i].Supervision)
@@ -756,26 +754,18 @@ func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lis
 	projViews := projection.Views(facts, now)
 	if cfg.todosV2On() {
 		tb.placed = make(map[string]todoTriage, len(all))
-		for i := range all {
-			tb.views[all[i].ID] = projViews[i]
-			tb.placed[all[i].ID] = todoTriageFromProjectionView(all[i], projViews[i], look)
-		}
-		for i, t := range all {
-			tb.index(t)
-			if projectionViewCountsAsOpen(projViews[i]) {
-				tb.open = append(tb.open, t.ID)
-			}
-		}
 	} else {
 		tb.placed = triagePlace(all, look, now, loc)
-		for i := range all {
-			tb.views[all[i].ID] = projViews[i]
+	}
+	for i, t := range all {
+		v := projViews[i]
+		tb.views[t.ID] = v
+		tb.index(t)
+		if cfg.todosV2On() {
+			tb.placed[t.ID] = todoTriageFromProjectionView(t, v, look)
 		}
-		for _, t := range all {
-			tb.index(t)
-			if triageCountsAsOpen(t.Todo, tb.placed[t.ID]) {
-				tb.open = append(tb.open, t.ID)
-			}
+		if cfg.todosV2On() && projectionViewCountsAsOpen(v) || !cfg.todosV2On() && triageCountsAsOpen(t.Todo, tb.placed[t.ID]) {
+			tb.open = append(tb.open, t.ID)
 		}
 	}
 	for _, id := range tb.open {
@@ -935,6 +925,8 @@ func (tb *treeBuild) state(t listedTodo) string {
 		return treeNeedsYou
 	case isUserCheck(t):
 		return treeReview
+	case v.Reason == assistantwire.TodoReasonQueued:
+		return treePlanned
 	case tr.Section != triageWorking && (t.Supervision.state(t.Todo) == reviewPending || verifyAsk):
 		return treeReview
 	case notStarted(t.Todo) && !(hasView && v.Section == assistantwire.TodoListSectionWorking):
@@ -969,7 +961,11 @@ func (tb *treeBuild) tree(names map[string]string) directionTree {
 		}
 		agents := tb.agents(t.ID, map[[2]string]bool{})
 		g.Running = g.Running || treeRunning(agents)
-		g.Tasks = append(g.Tasks, treeTask{ID: t.ID, Title: t.Title, State: state, Agents: agents,
+		var reason assistantwire.TodoReason
+		if state == treePlanned && tb.views[id].Reason == assistantwire.TodoReasonQueued {
+			reason = assistantwire.TodoReasonQueued
+		}
+		g.Tasks = append(g.Tasks, treeTask{ID: t.ID, Title: t.Title, State: state, Reason: reason, Agents: agents,
 			Responsible: cloneResponsible(t.Responsible), last: tb.placed[id].Last})
 	}
 	for _, g := range append(slicesOf(groups, tb.leads), sec) {

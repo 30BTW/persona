@@ -405,7 +405,7 @@ export function heldForSupervisor(todo: Todo): boolean {
   return heldDelivery(todo)?.unblock === "supervisor";
 }
 
-export type TodoStatus = "done" | "needs_you" | "interrupted" | "usage_limit" | "unread" | "working" | "waiting" | "follow_up" | "not_started" | "failed";
+export type TodoStatus = "done" | "needs_you" | "interrupted" | "usage_limit" | "unread" | "working" | "waiting" | "follow_up" | "not_started" | "queued" | "failed";
 
 /** Where a status sorts, as the task board orders its sections (lib/task-board.ts): what the user must act on first —
  *  Needs you, Awaiting review (rank 2, see todoRank), Failed to start — then Working, Finished, Stopped, Done (#4896). */
@@ -416,6 +416,7 @@ export const TODO_STATUS_RANK: Record<TodoStatus, number> = {
   failed: 3,
   working: 4,
   waiting: 4.5, // under way like Working, its agent between rounds (#3274)
+  queued: 4.75,
   not_started: 5,
   unread: 6,
   follow_up: 7,
@@ -462,6 +463,7 @@ export const TODO_STATUS_INFO: Record<TodoStatus, { label: string; tone: TodoTon
   waiting: { label: waitName("unknown"), tone: "idle" },
   follow_up: { label: stateName("follow_up"), tone: "idle" },
   not_started: { label: stateName("not_started"), tone: "off" },
+  queued: { label: stateName("queued"), tone: "idle" },
   failed: { label: stateName("failed"), tone: "red" },
 };
 
@@ -599,7 +601,7 @@ export function todoStatusLabel(todo: Todo, status: TodoStatus, now = Date.now()
   if (isCancelled(todo)) return t("lib-todos.review_cancelled");
   if (!todo.done_at && todo.supervision?.state === "user_check") return t("assistant-tasks.review_user_check");
   if (acceptedAtRest(todo, status)) return t("lib-todos.review_done");
-  if (waitsForOwner(todo)) return t("work-entry.pending");
+  if (waitsForOwner(todo)) return stateName("needs_you");
   if (awaitsReview(todo, status)) return t("assistant-tasks.review_pending");
   if (status === "done" && isReviewDone(todo)) return todo.supervision?.state === "cancelled" ? t("lib-todos.review_cancelled") : t("lib-todos.review_done");
   if (!todo.done_at && todo.wait != null && (status === "not_started" || status === "follow_up")) {
@@ -709,11 +711,12 @@ export function todoStatus(todo: Todo, lookup?: SessionLookup): TodoStatus {
   if (linked) return "needs_you";
   // With no pending-card list, use the manager's view; a supplied list, including an empty one after resolution, wins.
   if (linkedID && !lookup?.interaction && ownerAsk) return "needs_you";
+  if (todo.view?.reason === "queued") return "queued";
   const active = (todo.agents ?? []).filter((a) => !a.released_at);
   if (active.length === 0) {
     if (todo.child_summary && todo.child_summary.working > 0) return "working";
+    if (todo.view?.section === "working" && todo.view.reason !== "starting") return "working";
     if (todo.view?.steps && todo.view.steps.total > 0) {
-      if (todo.view.section === "working" || todo.view.phase === "working") return "working";
       if (todo.view.section === "waiting" || todo.view.phase === "waiting") return "waiting";
     }
     return responsibleOf(todo) ? "follow_up" : "not_started";
@@ -1068,57 +1071,6 @@ export interface TodoDecision {
   phase_completed_at?: string;
 }
 
-/** How a to-do's Decisions list is shown (#6447, docs/assistant/todos.md "Decision records"): the first few, the
- *  default each time a to-do opens; every one; or none, folded under its title. */
-export type DecisionsView = "first" | "all" | "folded";
-/** How many decisions the list shows before Show all. */
-export const DECISIONS_FIRST = 5;
-
-/** What `view` shows of `list` (the current decisions, or the full history), in its order. */
-export function shownDecisions<T>(list: readonly T[], view: DecisionsView): T[] {
-  if (view === "folded") return [];
-  return view === "first" ? list.slice(0, DECISIONS_FIRST) : [...list];
-}
-
-/** The decisions d may be marked as replacing: earlier ones (list order) that are in effect, not d itself. */
-export function supersedeCandidates(d: TodoDecision, all: TodoDecision[]): TodoDecision[] {
-  const at = all.findIndex((x) => x.id === d.id);
-  return all.slice(0, Math.max(at, 0)).filter((x) => !x.superseded_by && x.id !== d.supersedes_id);
-}
-
-/** Every decision of a todo, oldest first, superseded ones included (`superseded_by` set). */
-export async function fetchTodoDecisions(todoId: string): Promise<TodoDecision[]> {
-  const r = await api<{ decisions: TodoDecision[] }>(`/todos/${enc(todoId)}/decisions?all=1`);
-  return r.decisions ?? [];
-}
-
-export async function addTodoDecision(
-  todoId: string,
-  d: { question: string; choice: string; reason?: string; supersedes_id?: string },
-): Promise<TodoDecision> {
-  const r = await api<{ decision: TodoDecision }>(`/todos/${enc(todoId)}/decisions`, {
-    method: "POST",
-    json: { question: d.question.trim(), choice: d.choice.trim(), reason: d.reason?.trim() || undefined, supersedes_id: d.supersedes_id || undefined },
-  });
-  return r.decision;
-}
-
-export function reportConcern(todoId: string, report: string): Promise<{ todo: Todo; closed: boolean }> {
-  return api(`/todos/${enc(todoId)}/decisions`, {
-    method: "POST",
-    json: { source: "reported", choice: report.trim() },
-  });
-}
-
-/** Marks decision `id` as replacing the earlier `supersedesId` ("" undoes it). */
-export async function setDecisionSupersedes(todoId: string, id: string, supersedesId: string): Promise<TodoDecision> {
-  const r = await api<{ decision: TodoDecision }>(`/todos/${enc(todoId)}/decisions/${enc(id)}`, {
-    method: "PATCH",
-    json: { supersedes_id: supersedesId },
-  });
-  return r.decision;
-}
-
 /** One explicit item sent to POST /api/v1/todos/decisions/batch (#15698). */
 export interface TodoDecisionBatchItem {
   todo_id: string;
@@ -1207,21 +1159,6 @@ export interface TodoCausalTraceResponse {
   title: string;
   events: TodoCausalTraceEvent[];
   count: number;
-}
-
-/** Fetch on-demand read-only causal audit trace for a to-do; only call when todos_v2 === true (#16433). */
-export async function fetchTodoCausalTrace(id: string, signal?: AbortSignal): Promise<TodoCausalTraceResponse> {
-  const res = await api<TodoCausalTraceResponse>(`/todos/${enc(id)}/trace`, {
-    headers: currentHeaders(),
-    signal,
-  });
-  const events = Array.isArray(res?.events) ? res.events : [];
-  return {
-    todo_id: typeof res?.todo_id === "string" ? res.todo_id : id,
-    title: typeof res?.title === "string" ? res.title : "",
-    events,
-    count: typeof res?.count === "number" ? res.count : events.length,
-  };
 }
 
 // ── API helpers ──────────────────────────────────────────────
@@ -1318,24 +1255,6 @@ export async function unseeTodo(id: string, manager?: string): Promise<Todo | un
     headers: manager ? stampedHeaders(manager) : currentHeaders(),
   });
   return confirmedTodoWrite(r, owner, manager);
-}
-
-/** Adds an external PR blocker edge to an open to-do under todos_v2 (#16198, #16199). */
-export async function addTodoExternalPRBlocker(id: string, targetRef: string): Promise<TodoActiveBlocker> {
-  const r = await api<{ blocker: TodoActiveBlocker }>(`/todos/${enc(id)}/blockers`, {
-    method: "POST",
-    headers: currentHeaders(),
-    json: { kind: "external_pr", target_ref: targetRef.trim() },
-  });
-  return r.blocker;
-}
-
-/** Cancels an active blocker edge on a to-do under todos_v2 (#16198, #16199). */
-export async function cancelTodoBlocker(id: string, blockerId: string): Promise<void> {
-  await api<{ ok?: boolean }>(`/todos/${enc(id)}/blockers/${enc(blockerId)}`, {
-    method: "DELETE",
-    headers: currentHeaders(),
-  });
 }
 
 export async function deleteTodo(id: string, manager?: string): Promise<void> {

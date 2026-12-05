@@ -49,7 +49,7 @@ describe("SubagentCard: the two lines", () => {
     expect(h).toContain(">正在协调任务<");
     expect(h).not.toContain("Checkout regression");
     expect(h).toContain('data-task-status="running"');
-    expect(h).toContain("运行中");
+    expect(h).toContain("进行中");
     expect(h).toContain(">Claude Code<");
     expect(h).toMatch(/data-task-model[^>]*>Haiku 4\.5</);
     expect(h).toContain(">23.5K tokens<");

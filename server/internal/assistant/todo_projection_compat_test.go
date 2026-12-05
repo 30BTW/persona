@@ -20,7 +20,12 @@ import (
 // See issue #14541.
 
 func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
-	e := treeEnv(t)
+	e := newTodoEventEnv(t, newMemBlockerQueueStore())
+	mustDo(t, e.s.ensureTodosLoaded(context.Background()))
+	setSettings(t, e.s, func(v *Settings) { v.Main = treeMain })
+	e.title("conv_lead_a", "Example direction")
+	e.leaders("conv_lead_a")
+	e.syncLeaders()
 	setTodosV2Enabled(t, e.s, false)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -63,14 +68,12 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 		}
 	}
 
-	// 1. Active agent ask -> projection needs_you/agent_asks <-> tree needs_you
 	idAgentAsk := e.task("Agent asks", lead(withAgent("mac", "s-ask")))
-	// 2. Owner decision -> projection needs_you/owner_decides <-> tree needs_you
 	idOwnerDecide := e.task("Owner decides", lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
 		td.Supervision.State = reviewNeedsUser
 		td.Supervision.Reviews = []TaskReview{{At: recent, Verdict: reviewNeedsUser, Reason: "Choose A or B"}}
 	}))
-	// 3. can_wait deferred decision -> projection can_wait/can_wait <-> tree working (not urgent needs_you)
+	// can_wait deferred decision -> projection can_wait/can_wait <-> tree working (not urgent needs_you)
 	deadline := now.Add(24 * time.Hour)
 	reversible := true
 	canWaitOptions := []DecisionOption{{Label: "Option A", LeadsTo: "Fast"}, {Label: "Option B", LeadsTo: "Slow"}}
@@ -81,26 +84,21 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 			Options: canWaitOptions, Deadline: &deadline, Reversible: &reversible,
 		}}
 	}))
-	// 4. Supervisor-held ask (delegating) -> projection working/persona_working <-> tree working (aligned with projection)
 	idSupHeld := e.task("Supervisor held ask", lead(withAgent("mac", "s-held")))
-	// 5. Pending review (idle agent) -> projection just_finished/finished_unseen <-> tree review
 	idReview := e.task("Pending review", lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
 		td.Supervision.State = reviewPending
 		td.Supervision.PendingSince = &recent
 	}))
-	// 6. Pending review with running agent -> projection working/agent_running <-> tree working
 	idReviewRunning := e.task("Pending review still working", lead(withAgent("mac", "s-run"), func(td *Todo) {
 		td.Supervision.State = reviewPending
 	}))
-	// 7. Working agent -> projection working/agent_running <-> tree working
 	idWorking := e.task("Working run", lead(withAgent("mac", "s-run")))
-	// 8. Parked (future until, recent) -> projection waiting/parked <-> tree working
 	idParkedActive := e.task("Parked recent", lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
 		td.Supervision.State = reviewParked
 		td.Supervision.Parked = &Parked{Reason: "Waiting on vendor", Until: now.Add(2 * time.Hour), WaitingOn: parkExternalEvent}
 		td.Supervision.Reviews = []TaskReview{{At: recent, Verdict: reviewParked}}
 	}))
-	// 9. Parked (expired until, idle > 2h) -> projection waiting/parked <-> tree stuck
+	// Parked (expired until, idle > 2h) -> projection waiting/parked <-> tree stuck
 	idParkedExpired := e.task("Parked expired stale", lead(withAgent("mac", "s-idle-old"), func(td *Todo) {
 		td.CreatedAt, td.UpdatedAt = old, old
 		td.Supervision.UpdatedAt = old
@@ -108,32 +106,32 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 		td.Supervision.Parked = &Parked{Reason: "Waiting on vendor", Until: expired, WaitingOn: parkExternalEvent}
 		td.Supervision.Reviews = []TaskReview{{At: old, Verdict: reviewParked}}
 	}))
-	// 10. Parked with real wake (agent running) -> projection working/agent_running <-> tree working
 	idParkedWake := e.task("Parked real wake", lead(withAgent("mac", "s-run"), func(td *Todo) {
 		td.Supervision.State = reviewParked
 		td.Supervision.Parked = &Parked{Reason: "Waiting on vendor", Until: expired, WaitingOn: parkExternalEvent}
 		td.Supervision.Reviews = []TaskReview{{At: old, Verdict: reviewParked}}
 	}))
-	// 11. Delivery merged (not live, idle > 2h) -> projection todo/rest <-> tree stuck
+	// Delivery merged (not live, idle > 2h) -> projection todo/rest <-> tree stuck
 	idMergedStale := e.task("Delivery merged stale", lead(withAgent("mac", "s-idle-old"), func(td *Todo) {
 		td.CreatedAt, td.UpdatedAt = old, old
 		td.Supervision.UpdatedAt = old
 		td.Delivery = &TodoDelivery{State: deliveryMerged, At: expired}
 	}))
-	// 12. Delivery live (unseen, idle) -> projection just_finished/finished_unseen <-> tree working
 	idLive := e.task("Delivery live", lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
 		td.Delivery = &TodoDelivery{State: deliveryLive, At: recent}
 	}))
-	// 13. Planned (not started: no agents) -> projection todo/rest <-> tree planned
 	idPlanned := e.task("Planned not started", lead())
-	// 14. Stale PR open (> 2h silence) -> projection waiting/pr_open <-> tree stuck
+	idQueued := e.task("Queued for an execution slot", lead(func(td *Todo) { td.Origin = treeMain }))
+	if err := e.s.savePlan(ctx, &TaskPlan{ID: "plan_queued", State: planStarted, Tasks: []PlanTask{{TodoID: idQueued, Queue: &TaskQueue{QueuedAt: recent}}}}); err != nil {
+		t.Fatal(err)
+	}
 	idStalePR := e.task("Stale open PR", lead(withAgent("mac", "s-idle-old"), func(td *Todo) {
 		td.CreatedAt, td.UpdatedAt = old, old
 		td.Supervision.UpdatedAt = old
 		td.PRURL = "https://github.com/example/app/pull/99"
 		td.PRStatus = &TodoPRStatus{URL: td.PRURL, State: "open", CheckedAt: now}
 	}))
-	// 15. Unreached machine with stale task -> projection todo/rest (no inactive mark) <-> tree working (not stuck)
+	// Unreached machine with stale task -> projection todo/rest (no inactive mark) <-> tree working (not stuck)
 	idUnreached := e.task("Unreached machine", lead(withAgent("gone", "s-x"), func(td *Todo) {
 		td.CreatedAt, td.UpdatedAt = old, old
 		td.Supervision.UpdatedAt = old
@@ -176,9 +174,9 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 
 	proj := e.s.todoProjectionOf(ctx, listed, now).byID()
 	tree := e.s.directionTree(ctx, now)
-	treeState := map[string]string{}
+	treeTasks := map[string]treeTask{}
 	for _, tk := range tree.Directions[0].Tasks {
-		treeState[tk.ID] = tk.State
+		treeTasks[tk.ID] = tk
 	}
 
 	cases := []struct {
@@ -201,6 +199,7 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 		{"delivery_merged_stale", idMergedStale, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonRest, treeStuck},
 		{"delivery_live", idLive, assistantwire.TodoListSectionJustFinished, assistantwire.TodoReasonFinishedUnseen, treeWorking},
 		{"planned", idPlanned, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonRest, treePlanned},
+		{"queued", idQueued, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonQueued, treePlanned},
 		{"stale_pr_open", idStalePR, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonPrOpen, treeStuck},
 		{"unreached_machine", idUnreached, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonRest, treeWorking},
 	}
@@ -214,8 +213,8 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 			if v.Section != tc.wantSection || v.Reason != tc.wantReason {
 				t.Errorf("projection: got %s/%s, want %s/%s", v.Section, v.Reason, tc.wantSection, tc.wantReason)
 			}
-			if gotTree := treeState[tc.id]; gotTree != tc.wantTree {
-				t.Errorf("direction tree: got %q, want %q", gotTree, tc.wantTree)
+			if got := treeTasks[tc.id]; got.State != tc.wantTree || (got.Reason == assistantwire.TodoReasonQueued) != (tc.wantReason == assistantwire.TodoReasonQueued) {
+				t.Errorf("direction tree: got %q/%q, want %q with projection reason %q", got.State, got.Reason, tc.wantTree, tc.wantReason)
 			}
 		})
 	}

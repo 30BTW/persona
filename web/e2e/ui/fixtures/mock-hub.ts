@@ -258,7 +258,7 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
 });
 
 export async function openSplitPanelAgent(page: Page): Promise<void> {
-  const inProgress = page.locator('[data-tray-entry="running"]').or(page.getByRole("button", { name: /In progress/ })).first();
+  const inProgress = page.locator('[data-tray-entry="running"]').or(page.getByRole("button", { name: /^Progress/ })).first();
   await inProgress.waitFor({ state: "visible" });
   if ((await inProgress.getAttribute("aria-expanded")) !== "true") {
     await inProgress.click();

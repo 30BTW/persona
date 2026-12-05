@@ -45,8 +45,8 @@ describe("rewindBlock", () => {
     expect(rewindBlock(session({ agent: "codex" }), false)).toBe("不支持回退");
     expect(rewindBlock(session({ source_kind: "claude_bg" }), false)).toBe("不支持回退");
     expect(rewindBlock(session({ assistant: true }), false)).toBe("不支持回退");
-    expect(rewindBlock(session({ state: "working" }), false)).toBe("工作中");
-    expect(rewindBlock(session(), true)).toBe("工作中");
+    expect(rewindBlock(session({ state: "working" }), false)).toBe("进行中");
+    expect(rewindBlock(session(), true)).toBe("进行中");
     expect(rewindBlock(session({ state: "needs_you" }), false)).toBe("需要你");
     expect(rewindBlock(session({ status: "offline" }), false)).toBe("未运行");
     expect(rewindBlock(undefined, false)).toBe("不支持回退");
@@ -127,7 +127,7 @@ describe("native rewind capabilities", () => {
   it.each(["codex", "agy"])("enables conversation rewind for %s with explicit support", (agent) => {
     const native = session({ agent, source_kind: agent === "codex" ? "codex_app_server" : "runtime", capabilities: { rewind: true, rewind_code: false } });
     expect(rewindBlock(native, false)).toBe("");
-    expect(rewindBlock(native, true)).toBe("工作中");
+    expect(rewindBlock(native, true)).toBe("进行中");
     expect(rewindBlock({ ...native, pending_interactions: 1 }, false)).toBe("需要你");
     expect(rewindBlock({ ...native, status: "offline", state: "offline" }, false)).toBe("未运行");
   });
@@ -156,10 +156,10 @@ describe("assistant idle/offline rewind eligibility (#22457)", () => {
   });
 
   it("still blocks assistant conversations when busy, starting, compacting, waiting, switching, or queued", () => {
-    expect(rewindBlock(assistantSession({ state: "working", status: "working", view: undefined }), false)).toBe("工作中");
-    expect(rewindBlock(assistantSession(), true)).toBe("工作中");
-    expect(rewindBlock(assistantSession({ starting: true }), false)).toBe("工作中");
-    expect(rewindBlock(assistantSession({ compaction: { state: "running", started_at: "2026-12-04T00:00:00Z" } }), false)).toBe("工作中");
+    expect(rewindBlock(assistantSession({ state: "working", status: "working", view: undefined }), false)).toBe("进行中");
+    expect(rewindBlock(assistantSession(), true)).toBe("进行中");
+    expect(rewindBlock(assistantSession({ starting: true }), false)).toBe("进行中");
+    expect(rewindBlock(assistantSession({ compaction: { state: "running", started_at: "2026-12-04T00:00:00Z" } }), false)).toBe("进行中");
     expect(rewindBlock(assistantSession({ state: "needs_you", view: undefined }), false)).toBe("需要你");
     expect(rewindBlock(assistantSession({ pending_interactions: 1 }), false)).toBe("需要你");
     expect(rewindBlock(assistantSession({ queued: ["later"] }), false)).toBe("排队中");

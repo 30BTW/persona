@@ -9,15 +9,15 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { api, ApiError } from "./api";
+import { stateName } from "./state-labels";
 import type { TodoResponsible } from "./todos";
 
 export const DIRECTION_TREE_PATH = "/assistant/directions/tree";
 
-/** A task's state in the tree, as the hub decides it (one rule, in this precedence). planned: no agent has worked on
- *  it yet, such as a piece of a direction a leader recorded and has not handed out (#5846). */
-export type DirectionTaskState = "needs_you" | "review" | "stuck" | "working" | "planned";
+/** A task's state in the tree. The hub sends queued as planned with an explicit reason for older clients. */
+export type DirectionTaskState = "needs_you" | "review" | "stuck" | "working" | "planned" | "queued";
 
-export const DIRECTION_TASK_STATES: readonly DirectionTaskState[] = ["needs_you", "review", "stuck", "working", "planned"];
+export const DIRECTION_TASK_STATES: readonly DirectionTaskState[] = ["needs_you", "review", "stuck", "working", "planned", "queued"];
 
 export interface DirectionCounts {
   working: number;
@@ -142,7 +142,8 @@ export function normalizeTree(raw: unknown): DirectionTree {
               return {
                 id: td.id,
                 title: td.title ?? "",
-                state: DIRECTION_TASK_STATES.includes(td.state) ? td.state : "working",
+                state: td.state === "planned" && (td as { reason?: unknown }).reason === "queued"
+                  ? "queued" : DIRECTION_TASK_STATES.includes(td.state) ? td.state : "working",
                 agents: (Array.isArray(td.agents) ? td.agents : []).filter(validAgent).map(agent),
                 ...(responsible ? { responsible } : {}),
               };
@@ -204,25 +205,22 @@ export function directionTitle(d: Direction, fallback?: string): string {
   return d.name || fallback || d.id;
 }
 
-/** A task state's word (在做 / 等你 / 卡住 / 待验收 / 未开始). */
 export function directionStateName(s: DirectionTaskState): string {
   switch (s) {
-    case "needs_you":
-      return t("lib-state-labels.direction_needs_you");
     case "review":
       return t("assistant-tasks.review_pending");
     case "stuck":
       return t("lib-state-labels.direction_stuck");
     case "planned":
-      return t("lib-state-labels.direction_planned");
+      return stateName("not_started");
     default:
-      return t("lib-state-labels.direction_working");
+      return stateName(s);
   }
 }
 
 /** A task state's text color: needs-you, working, caution for stuck and review, and quiet for not started (Tailwind
  *  token classes). */
-export const DIRECTION_STATE_TONE: Record<DirectionTaskState, string> = { needs_you: "text-status-needs-ink", working: "text-orange", stuck: "text-orange", review: "text-orange", planned: "text-ink-3" };
+export const DIRECTION_STATE_TONE: Record<DirectionTaskState, string> = { needs_you: "text-status-needs-ink", working: "text-orange", stuck: "text-orange", review: "text-orange", planned: "text-ink-3", queued: "text-ink-3" };
 
 /** Every agent of a task, its children included, depth first. */
 export function taskAgents(td: DirectionTask): DirectionAgent[] {

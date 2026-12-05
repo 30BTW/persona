@@ -61,7 +61,7 @@ describe("SidesPanel", () => {
     act(() => root.render(<SidesPanel mid="mac" sid="review" onClose={() => {}} />));
     expect(pills().map((p) => p.textContent)).toEqual(["btw: can it merge", "Deeper", "Side chat", "Why is CI slow"]);
     // the state is said in each pill's hover text and spoken name: no engine or model name
-    expect(pills().map((p) => p.getAttribute("aria-label"))).toEqual(["btw: can it merge · 需要你", "Deeper · 工作中", "Side chat · 已看", "Why is CI slow · 未运行"]);
+    expect(pills().map((p) => p.getAttribute("aria-label"))).toEqual(["btw: can it merge · 需要你", "Deeper · 进行中", "Side chat · 已看", "Why is CI slow · 未运行"]);
     expect(pills()[0]!.getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector("[role=tablist]")?.getAttribute("aria-label")).toBe("分支会话");
     expect(shown).toEqual({ sid: "btw", embedded: true, landAt: undefined });

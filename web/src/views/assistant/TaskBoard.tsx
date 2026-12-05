@@ -27,6 +27,8 @@ const BOARD_TITLE: Record<BoardSectionKey, string> = {
   waiting: stateName("needs_you"),
   review: t("assistant-tasks.review_pending"),
   working: stateName("working"),
+  queued: stateName("queued"),
+  not_started: stateName("not_started"),
   parked: t("todos.section_parked"),
   unread: stateName("unread"),
   stopped: stateName("follow_up"),

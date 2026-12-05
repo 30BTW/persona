@@ -511,7 +511,7 @@
   "decision_queue_cause_same_pr": "同一 PR",
   "decision_queue_group_other": "其他决策",
   "decision_queue_select_group": "勾选「{label}」中的全部决策",
-  "child_summary_working": "{count} 项工作中",
+  "child_summary_working": "{count} 项进行中",
   "mergetrain_position_badge": "第 {position} 位 · {state}",
   "mergetrain_detail_title": "合流排队",
   "mergetrain_ahead_pr": "前方 PR",

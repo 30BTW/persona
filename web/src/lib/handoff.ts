@@ -14,7 +14,7 @@ import { openPanel, type Panel } from "./panel";
 import { navigate, routeAt, type Route } from "./router";
 import { getState, taskSessionLookup, type State } from "./store";
 import { reviewState } from "./supervision";
-import { mostUrgentAgent } from "./todos";
+import { mostUrgentAgent, type Todo } from "./todos";
 
 const FROM = "handoff";
 const PLACE = "chatPlace";
@@ -159,12 +159,17 @@ export function chatPlaceOf(sc: HTMLElement): ChatPlace {
   return { end: false, ...firstLineInView(sc) };
 }
 
+/** Workers that can open a task conversation. Failed, dismissed and released runs stay in the to-do's history. */
+export function taskChatAgents(todo: Todo) {
+  return (todo.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at && !a.start_error && a.machine_id && a.session_id);
+}
+
 /** Full-page hand-off: the owner reviews a personal verification on the task page. Other tasks open their active worker when available. */
 export function taskRoute(id: string, s: State = getState()): Route {
   const todo = s.todos.find((x) => x.id === id);
-  if (todo && reviewState(todo) === "user_check") return { name: "todos", id, manager: todo.manager };
-  const lead = todo ? mostUrgentAgent({ ...todo, agents: todo.agents?.filter((a) => !a.start_error) }, taskSessionLookup(s))?.agent : undefined;
-  return lead ? { name: "session", mid: lead.machine_id, sid: lead.session_id } : { name: "todos", id };
+  const lead = todo && reviewState(todo) !== "user_check"
+    ? mostUrgentAgent({ ...todo, agents: taskChatAgents(todo) }, taskSessionLookup(s))?.agent : undefined;
+  return lead ? { name: "session", mid: lead.machine_id, sid: lead.session_id } : { name: "todos", id, manager: todo?.manager };
 }
 
 /** Opens a task from a conversation: in the side panel (its Agent's chat, TaskPanel), or as a page, its most pressing

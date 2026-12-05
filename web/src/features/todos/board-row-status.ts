@@ -26,6 +26,7 @@ export function boardSectionToTriageSection(key: string): TriageSection {
 
 /** Translate the server's placement to the status used by the existing row and detail controls. */
 export function boardRowStatus(todo: Todo, section?: TriageSection): TodoStatus | undefined {
+  if (todo.view?.reason === "queued") return "queued";
   switch (section) {
     case "waiting":
       if (todo.view?.reason === "failed_start") return "failed";

@@ -2,7 +2,7 @@
   "read_files_other": "读取 {count} 个文件",
   "searches_other": "搜索 {count} 次",
   "listings_other": "列出目录 {count} 次",
-  "working": "正在工作…",
+  "working": "进行中",
   "worked_for": "已工作 {duration}",
   "work": "工作过程",
   "dur_seconds": "{s} 秒",

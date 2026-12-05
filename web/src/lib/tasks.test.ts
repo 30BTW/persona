@@ -42,7 +42,7 @@ describe("buildTaskIndex", () => {
   });
 
   it("badges a call still running, with its events", () => {
-    expect(taskBadge([]).text).toBe("后台 · 运行中");
+    expect(taskBadge([]).text).toBe("后台 · 进行中");
     expect(taskBadge([{ kind: "monitor", status: "event" }, { kind: "monitor", status: "event" }]).text).toBe("后台 · 2 个事件");
     expect(taskBadge([{ kind: "shell", status: "failed", exit_code: 1 }])).toEqual({ text: "后台 · 失败", failed: true });
   });
@@ -108,7 +108,7 @@ describe("a subagent call's card", () => {
     const result: Item = { ...res("Interim detail"), task: { kind: "agent", status: "future-status", tool_use_id: "c" } };
     expect(agentStatus(result, meta(false), false)).toBe("running");
     expect(terminalCalls([result]).has("c")).toBe(false);
-    expect(taskBadge([result.task!]).text).toBe("后台 · 运行中");
+    expect(taskBadge([result.task!]).text).toBe("后台 · 进行中");
   });
 
   it("does not flip a finished call back to running when the list still says running (#5602)", () => {

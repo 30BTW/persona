@@ -3,7 +3,8 @@ import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import { refresh, refreshTodos } from "../../../lib/store";
 import { dayKey, parseDayKey } from "../../../lib/todo-calendar";
-import { addTodoDecision, reportConcern, type Todo, type TodoDecision, type TodoPatch } from "../../../lib/todos";
+import type { Todo, TodoDecision, TodoPatch } from "../../../lib/todos";
+import { addTodoDecision, reportConcern } from "../detail/todo-history";
 import { Button, cx, Dialog, toast } from "../../../ui/atoms";
 import { dueOn, duePatch } from "../../../views/todo-row-menu";
 

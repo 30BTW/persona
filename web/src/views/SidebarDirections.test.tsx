@@ -111,7 +111,7 @@ describe("the 常驻 rows' disclosure", () => {
     expect(lead.querySelector('a[href="/persona/lead-a"]')!.textContent).toContain("Product");
     // its tasks waiting on you in words, what runs under it as the arc alone (#6626)
     expect(lead.querySelector('a[href="/persona/lead-a"]')!.textContent).toContain("待处理 1");
-    expect(lead.querySelector('a[href="/persona/lead-a"]')!.textContent).not.toContain("在做");
+    expect(lead.querySelector('a[href="/persona/lead-a"]')!.textContent).not.toContain("进行中");
     expect(lead.querySelector('a[href="/persona/lead-a"] [data-shape="arc"][data-state="working"]')).not.toBeNull();
     expect(host.textContent).not.toContain("书记官");
     expect(disclosure("lead-a").getAttribute("aria-expanded")).toBe("false");
@@ -134,7 +134,7 @@ describe("the 常驻 rows' disclosure", () => {
     expect(localStorage.getItem("fold:direction:lead-a")).toBe("0");
     const open = direction("lead-a")!;
     expect([...open.querySelectorAll('a[href^="/todos?id="]')].map((a) => a.getAttribute("href"))).toEqual(["/todos?id=t-ask", "/todos?id=t-run"]);
-    expect([...open.querySelectorAll("[data-task-state]")].map((el) => el.textContent)).toEqual(["等你", "在做"]);
+    expect([...open.querySelectorAll("[data-task-state]")].map((el) => el.textContent)).toEqual(["需要你", "进行中"]);
     // the task's fold says it opens the agents, apart from the link to the to-do of the same name
     const task = open.querySelector<HTMLButtonElement>(`button[aria-label="${t("sidebar.task_agents", { name: "Pick the icon" })}"]`)!;
     expect(task.getAttribute("aria-expanded")).toBe("false");

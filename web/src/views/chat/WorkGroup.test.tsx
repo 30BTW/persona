@@ -96,7 +96,7 @@ describe("WorkGroup", () => {
     const six = [...five, tool("t6", "Bash", { command: "echo 6" })];
     const html = renderToStaticMarkup(<WorkGroup g={group(six, true)} p={props} />);
     expect(html).not.toMatch(/^<div[^>]*><button[^>]*disabled/);
-    expect(html).toContain(">正在工作…<");
+    expect(html).toContain(">进行中<");
     expect(html).not.toContain("echo 1");
     expect(html).not.toContain("echo 6");
   });

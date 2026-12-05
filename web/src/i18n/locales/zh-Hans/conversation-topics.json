@@ -39,7 +39,7 @@
   "deleted_toast": "已删除该议题",
   "restored_toast": "已恢复该议题",
   "conflict_toast": "这份回顾刚刚在其他地方更新，已刷新到最新版本。",
-  "todo_needs_you": "等你定",
+  "todo_needs_you": "需要你",
   "todo_working": "进行中",
   "todo_waiting": "等待中",
   "todo_done": "已完成",

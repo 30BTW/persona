@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { t } from "../i18n";
+import { initI18n, t } from "../i18n";
+import { boardRowStatus } from "../features/todos/board-row-status";
 import { assistantEntries, type RunningItem } from "./assistant-entries";
 import type { TodoID } from "./ids-wire";
 import {
@@ -16,7 +17,10 @@ import {
   unmetPrerequisiteTitles,
 } from "./assistant-overview";
 import type { TaskPlan } from "./feed";
-import { makeSessionLookup, type Todo } from "./todos";
+import { directionStateName, normalizeTree } from "./direction-tree";
+import { stateName } from "./state-labels";
+import { statusWord, todoLook } from "./todo-wait-reason";
+import { makeSessionLookup, todoStatus, type Todo } from "./todos";
 import type { Session } from "./types";
 
 function makeTodo(overrides: Partial<Todo> & { id: string; title: string }): Todo {
@@ -55,6 +59,34 @@ describe("assistant-overview", () => {
   afterEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+  });
+
+  it("uses one task state in the To-dos row, direction row, task panel and Overview", async () => {
+    await initI18n("zh-Hans");
+    try {
+      const unstarted = makeTodo({ id: "idle", title: "Idle", view: { phase: "todo", section: "todo", reason: "rest", rank: 0 } });
+      const queued = makeTodo({ id: "queued", title: "Queued", view: { phase: "todo", section: "todo", reason: "queued", rank: 0 } });
+      const working = makeTodo({ id: "working", title: "Working", view: { phase: "working", section: "working", reason: "agent_running", rank: 0 } });
+      const todos = [unstarted, queued, working];
+      const tree = normalizeTree({ directions: [{ id: "team", tasks: [
+        { id: unstarted.id, state: "planned" }, { id: queued.id, state: "planned", reason: "queued" }, { id: working.id, state: "working" },
+      ] }] });
+      const labels = ["未开始", "排队中", "进行中"];
+      expect(tree.directions[0].tasks?.map((task) => directionStateName(task.state))).toEqual(labels);
+      expect(todos.map((todo) => todoLook(todo, boardRowStatus(todo, todo === working ? "working" : "todo")!).label)).toEqual(labels);
+      expect(todos.map((todo) => statusWord(todoStatus(todo)))).toEqual(labels);
+      const olderQueue = { ...queued, wait: { kind: "external_event" as const }, view: { ...queued.view!, phase: "waiting" as const, section: "waiting" as const } };
+      expect(todoLook(olderQueue, boardRowStatus(olderQueue, "parked")!).label).toBe(labels[1]);
+      const overview = buildRunningOverview({
+        running: todos.map((todo) => makeRunningTask(todo, { status: todoStatus(todo) })),
+        todos, sessions: [], now: Date.parse(working.created_at),
+      });
+      expect(overview.notStarted.map((item) => item.todo.id)).toEqual([unstarted.id]);
+      expect(overview.queued.map((item) => [item.todoId, stateName("queued")])).toEqual([[queued.id, labels[1]]]);
+      expect(overview.active.map((item) => [item.todoId, stateName("working")])).toEqual([[working.id, labels[2]]]);
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 
   describe("localStorage mode persistence", () => {

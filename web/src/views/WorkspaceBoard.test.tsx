@@ -145,7 +145,7 @@ describe("the workflow board with many cards and Agents", () => {
     setAgents(rows);
     expect(inLane("需要你", "c0")).toBe(true);
     expect(inLane("待验收", "c0")).toBe(false);
-    expect(inLane("工作中", "c1")).toBe(true);
+    expect(inLane("进行中", "c1")).toBe(true);
     expect(lane("待验收")?.querySelectorAll("article[data-card-id]").length ?? 0).toBe(0);
     expect(lane("空闲")?.querySelectorAll("article[data-card-id]").length).toBe(CARDS - 2);
     expect(host.textContent).toContain("打开会话");
@@ -205,7 +205,7 @@ describe("the workflow board with many cards and Agents", () => {
     expect(workInLane("待验收", "todo:accepted")).toBe(false);
     expect(workInLane("待验收", "todo:closed")).toBe(false);
     expect(laneBadge("需要你")).toBe("3");
-    expect(laneBadge("工作中")).toBe("2");
+    expect(laneBadge("进行中")).toBe("2");
     expect(laneBadge("待办")).toBe("1");
 
     rows[0] = { ...rows[0], state: "unread" };

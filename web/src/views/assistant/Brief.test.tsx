@@ -130,7 +130,7 @@ describe("a brief item", () => {
   it("draws the sections: what waits, the last hours (failed first), what is to be verified", () => {
     draw(item());
     const text = host.textContent ?? "";
-    for (const want of ["早报", "待你处理（1）", "先发预发还是直接上线？", "已等待 1 小时 20 分", "已催促", "过去 12 小时：已完成 4 · 未成功 2", "修登录崩溃", "未能启动", "machine offline", "巡检", "已跳过", "整理周报", "待验收（1）", "改设置页", "设置页多了一个开关"]) {
+    for (const want of ["早报", "需要你（1）", "先发预发还是直接上线？", "已等待 1 小时 20 分", "已催促", "过去 12 小时：已完成 4 · 未成功 2", "修登录崩溃", "未能启动", "machine offline", "巡检", "已跳过", "整理周报", "待验收（1）", "改设置页", "设置页多了一个开关"]) {
       expect(text, want).toContain(want);
     }
     expect(text.indexOf("修登录崩溃")).toBeLessThan(text.indexOf("整理周报"));
@@ -166,12 +166,12 @@ describe("a brief item", () => {
 
   it("says so when nothing is there, and does not say that nothing waits when the cards were not read", () => {
     draw(item(body({ waiting: [], failed: [], failed_total: 0, done: [], done_total: 0, accept: [] })));
-    expect(host.textContent).toContain("待你处理（0）");
+    expect(host.textContent).toContain("需要你（0）");
     expect(host.querySelectorAll("[data-brief-section]")).toHaveLength(3);
     expect(host.textContent).not.toContain("还有");
     draw(item(body({ waiting: [], waiting_unknown: true })));
     expect(host.textContent).toContain("暂未读取待你处理的卡片");
-    expect(host.textContent).not.toContain("待你处理（0）");
+    expect(host.textContent).not.toContain("需要你（0）");
   });
 
   it("draws the questions that can wait after what is to be verified and before what is in progress, with how many more", () => {

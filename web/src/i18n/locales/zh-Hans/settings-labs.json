@@ -35,7 +35,7 @@
   "todos_v2_auto_seen_subtasks": "仅子任务",
   "todos_v2_auto_seen_all_autonomous": "全部自主任务",
   "todos_v2_pending_review_sla_label": "待验收静默时长",
-  "todos_v2_pending_review_sla_hint": "任务待验收时停留在「工作中」的静默时长，超时后将自动进入「需要你」。",
+  "todos_v2_pending_review_sla_hint": "任务待验收时停留在「进行中」的静默时长，超时后将自动进入「需要你」。",
   "todos_v2_pending_review_sla_off": "关闭（立即进入「需要你」）",
   "todos_v2_can_wait_sla_label": "非紧急决策延后时长",
   "todos_v2_can_wait_sla_hint": "低优先级决策延后等待的时长，超时后会自动升级至「需要你」。",

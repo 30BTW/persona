@@ -86,7 +86,7 @@
   "auto_empty_idle": "暂无空闲的工作空间。",
   "auto_open_session": "打开会话",
   "auto_promo": "当前模式下卡片需手动拖动。切换至自动模式，即可按 Agent 实时状态自动流转 →",
-  "auto_hint": "各列会根据 Agent 实时状态自动更新：需要你 → 工作中 → 待验收 → 空闲。验收完成后可归档卡片以将其移出，手动视图中的列不受影响。",
+  "auto_hint": "各列会根据 Agent 实时状态自动更新：需要你 → 进行中 → 待验收 → 空闲。验收完成后可归档卡片以将其移出，手动视图中的列不受影响。",
   "auto_lane_planned": "待办",
   "auto_empty_planned": "暂无待办事项。",
   "work_todo": "待办",

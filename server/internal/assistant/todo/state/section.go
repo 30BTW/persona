@@ -31,7 +31,7 @@ func SectionOf(lifecycle TodoLifecycle, execution ExecutionState) DisplaySection
 	}
 	table := [...]DisplaySection{
 		executionIdle:            DisplaySectionTodo(),
-		executionQueued:          DisplaySectionWorking(),
+		executionQueued:          DisplaySectionTodo(),
 		executionRunning:         DisplaySectionWorking(),
 		executionWaitingExternal: DisplaySectionWaiting(),
 		executionNeedsReview:     DisplaySectionPendingReview(),
