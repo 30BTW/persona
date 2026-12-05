@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -26,7 +27,7 @@ func TokenGone(code int) bool { return code == 99991663 || code == 99991664 || c
 // the chat or not allowed to reach the user, the app missing a permission); sending it again cannot help.
 func Refused(err error) bool {
 	switch ErrorCode(err) {
-	case 230099, 230025, 200621, 200830, 230002, 230006, 230013, 99991672, 99991679:
+	case 230099, 230025, 200621, 200830, 230002, 230006, 230013, 99991672, 99991679, codeSensitiveAudit:
 		return true
 	}
 	return false
@@ -101,7 +102,7 @@ func nonContentAPIError(e *APIError) bool {
 		return true
 	}
 	switch e.Code {
-	case 230006, 230013, 230027, 99991672, 99991679:
+	case 230006, 230013, 230027, 99991672, 99991679, codeSensitiveAudit:
 		return true
 	}
 	return false
@@ -158,4 +159,40 @@ func PostRejected(err error) bool {
 		return !isNonContentInvalidParam(lowerMsg)
 	}
 	return strings.Contains(lowerMsg, "post") || strings.Contains(lowerMsg, "markdown")
+}
+
+// codeSensitiveAudit is Feishu's content-audit rejection: the message/card does not pass the
+// audit because it contains sensitive data (the observed 2026-12-03 digest/board storm carried
+// "ext=contain sensitive data: EMAIL_ADDRESS"). The same body is refused on every retry and even
+// on the rich-text/plain fallbacks (they carry the same text), so callers must switch to a fixed
+// content-free fallback card instead of retrying or re-sending the original body.
+const codeSensitiveAudit = 230028
+
+// sensitiveCodeBoundary matches 230028 as a standalone code in non-canonical wrapped text
+// ("code: 230028", "code=230028", "feishu ... 230028 ..."). Word boundaries keep an occurrence
+// inside an opaque id such as "om_xxx230028xxx" or "om_230028_abc" from matching (underscores and
+// alphanumerics are word characters), so a message/request id that merely contains the digits
+// never triggers the sensitive fallback.
+var sensitiveCodeBoundary = regexp.MustCompile(`\b230028\b`)
+
+// SensitiveContentRejected reports whether err is the 230028 content-audit / PII rejection class,
+// recognized from a structured APIError code or the canonical "feishu <op>: 230028 ..." text
+// (ErrorCode parses both), plus a word-boundary code match for other wrappers. The detector
+// markers EMAIL_ADDRESS / "sensitive data" / "do not pass the audit" are matched
+// case-insensitively so a future audit subtype with the same shape is still caught. A bare
+// substring "230028" is intentionally NOT matched: message_id/request_id values can contain it.
+func SensitiveContentRejected(err error) bool {
+	if err == nil {
+		return false
+	}
+	if ErrorCode(err) == codeSensitiveAudit {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	if sensitiveCodeBoundary.MatchString(msg) {
+		return true
+	}
+	return strings.Contains(msg, "email_address") ||
+		strings.Contains(msg, "contain sensitive data") ||
+		strings.Contains(msg, "do not pass the audit")
 }

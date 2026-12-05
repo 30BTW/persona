@@ -107,9 +107,10 @@ func botTargetOf(r *channel.Run) botTarget {
 
 // ---- the transport, over the host's ----
 
-// botPost posts a card into the owner's chat, or as a reply to replyTo.
+// botPost posts a card into the owner's chat, or as a reply to replyTo. It goes through
+// botPostTo so the 230028 sensitive-content guard applies to every owner-DM card send.
 func (s core) botPost(ctx context.Context, replyTo string, card *botcard.Card, fallback string) (string, error) {
-	return s.h.Post(ctx, feishuTarget{}, replyTo, card, fallback, "")
+	return s.botPostTo(ctx, feishuTarget{}, replyTo, card, fallback, "")
 }
 
 // botNote writes a line of text under a message of the owner's chat.

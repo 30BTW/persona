@@ -324,10 +324,11 @@ func taskDigestKey(to assistantwire.SessionRef) string {
 // taskDigestEntry is one routine task result retained in a task window.
 type taskDigestEntry struct {
 	to     assistantwire.SessionRef
-	label  string // the localized task/source label (first-card header and thread title)
-	head   string // one-line row title (the turn's short question, else the label)
-	text   string // the full answer Markdown (the first card renders it whole; summary rows clip it)
-	turnID string // turn.Turn occurrence id, for same-turn replay dedup
+	label  string    // the localized task/source label (first-card header and thread title)
+	head   string    // one-line row title (the turn's short question, else the label)
+	text   string    // the full answer Markdown (the first card renders it whole; summary panels carry it folded)
+	turnID string    // turn.Turn occurrence id, for same-turn replay dedup
+	at     time.Time // arrival time (the table's machine·time cell and the metric age)
 }
 
 // TaskDigestMirror coalesces one routine scheduled-task result turn into the per-conversation digest
@@ -359,6 +360,7 @@ func (l *Layer) TaskDigestMirror(ctx context.Context, to assistantwire.LarkMirro
 		head:   clip(head, 80),
 		text:   turn.Answer,
 		turnID: turn.Turn,
+		at:     s.h.PostNow(),
 	}
 	l.tasks.Add(ctx, taskDigestKey(to.SessionRef), entry)
 }
@@ -456,48 +458,55 @@ func (d taskDigestDriver) flushAllowed(ctx context.Context) bool {
 	return ready && f.Pushes
 }
 
-// taskDigestCard renders a per-conversation task digest and its plain-text fallback: the shared
-// latest-8 rows with total count, one-line title, task label, a clipped summary and a PageBtn deep
-// link per recent row. The richer taskResultCard template (status marks, machine·time, folded full
-// answer and inline decision buttons) is Feishu-PR3/PR4; this card delivers the PR1 coalescing.
+// taskDigestCard renders a per-conversation task digest through the Feishu-PR3a semantic
+// taskResultCard: a priority-color header + tag, the metric header (total/runs/errors/age), a
+// root-level native table of the latest runs (colored status options, lark_md title+deep link,
+// machine·time, page_size≤10), the FULL answer in one folded panel per row (email-masked, with a
+// budget-driven shorten/drop degradation) and a separated action row (a switch-to-conversation
+// primary callback plus the PageBtn deep link). The coalescer uses this from the second arrival
+// on; the window's first arrival keeps renderFirst's full Mirror-style answer card (F1).
 func taskDigestCard(l i18n.Lang, s core, ctx context.Context, entries []taskDigestEntry, total int) (*botcard.Card, string) {
-	title := i18n.T(l, "assistant-feishu_cards.task_digest_title")
-	head := title + " · " + strconv.Itoa(total)
-	subtitle := i18n.T(l, "assistant-feishu_cards.task_digest_note", i18n.Args{"count": total})
-	if len(entries) > 0 && entries[0].label != "" {
-		subtitle = entries[0].label + " · " + subtitle
+	title := i18n.T(l, "assistant-feishu_cards.task_digest_title") + " · " + strconv.Itoa(total)
+	now := s.h.PostNow()
+
+	// Every entry in one window shares the window key (machine+session), so the conversation
+	// deep link and the switch callback are the same for the whole card.
+	var link string
+	var primary, page botcard.Button
+	if len(entries) > 0 {
+		first := entries[0]
+		if u := digestButtonURL(s.openButton(ctx, first.to.MachineID, first.to.SessionID)); u != "" {
+			link = u
+			page = botcard.PageBtn(i18n.T(l, "assistant-feishu_cards.link_conversation"), u)
+		}
+		primary = botcard.Btn(i18n.T(l, "assistant-feishu_cards.task_result_continue"), botcard.Primary, map[string]any{
+			"a": "switch", "k": targetPersona,
+			"m": first.to.MachineID, "s": first.to.SessionID,
+			// The callback value is part of the card JSON audited by Feishu: mask any email in
+			// the task label so an address in the name cannot trigger 230028 EMAIL_ADDRESS.
+			"t": clip(oneLine(maskEmails(first.label)), 30),
+		})
 	}
-	card := botcard.NewCard(head, botcard.Blue, head).Subtitle(subtitle)
-	var fb strings.Builder
-	fb.WriteString(head + "\n")
-	for i, e := range entries {
-		if i > 0 {
-			card.HR()
-		}
-		rowHead := clip(oneLine(e.head), 80)
-		line := "**" + botcard.EscapeMarkdown(rowHead) + "**"
-		if e.label != "" {
-			line += " · " + botcard.EscapeMarkdown(clip(oneLine(e.label), 40))
-		}
-		card.Markdown(line)
-		text := clip(sanitizeAgentDoneBody(oneLine(e.text)), 240)
-		if text != "" {
-			card.Markdown(botcard.CardMarkdown(text))
-		}
-		fb.WriteString("· " + rowHead + "\n")
-		if text != "" {
-			fb.WriteString(text + "\n")
-		}
-		if i < 4 {
-			if u := digestButtonURL(s.openButton(ctx, e.to.MachineID, e.to.SessionID)); u != "" {
-				card.AppendToLinks(botcard.PageBtn(clip(rowHead, 18), u))
-			}
-		}
+
+	rows := make([]taskResultEntry, 0, len(entries))
+	for _, e := range entries {
+		rows = append(rows, taskResultEntry{
+			level:   taskResultLevel(e.text),
+			title:   e.head,
+			link:    link,
+			machine: e.to.MachineID,
+			at:      e.at,
+			answer:  e.text,
+		})
 	}
-	if total > len(entries) {
-		more := i18n.T(l, "assistant-feishu_cards.task_digest_more", i18n.Args{"more": total - len(entries)})
-		card.Note(more)
-		fb.WriteString(more + "\n")
-	}
-	return card, strings.TrimSpace(fb.String())
+	return taskResultCard(taskResultInput{
+		lang:    l,
+		now:     now,
+		title:   title,
+		tag:     i18n.T(l, "assistant-feishu_cards.task_result_tag"),
+		total:   total,
+		entries: rows,
+		primary: primary,
+		page:    page,
+	})
 }

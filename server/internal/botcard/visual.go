@@ -114,28 +114,149 @@ func ImageBlock(imgKey, alt string) map[string]any {
 	}
 }
 
-// TableColumn defines one column of a Feishu Card JSON 2.0 table component.
+// TableColumn defines one column of a Feishu Card JSON 2.0 table component. All fields are
+// unexported: columns are built with NewTableColumn / NewTableColumnWith and configured with
+// Option functions, so the package's exported-record ratchet stays flat.
 type TableColumn struct {
 	name        string
 	displayName string
 	align       string // optional: "left", "center", "right"
+	dataType    string // ""/"lark_md" (default, escaped cells) or "options" (colored tag cells)
 }
 
-// NewTableColumn constructs a TableColumn for TableBlock.
+// NewTableColumn constructs a default lark_md TableColumn for TableBlock.
 func NewTableColumn(name, displayName string) TableColumn {
 	return TableColumn{name: name, displayName: displayName}
 }
 
-// TableBlock builds a compact documented Feishu Card JSON 2.0 table component whose lark_md
-// cells are strictly escaped against Markdown/pipe/link injection. Returns nil when columns or
-// rows are empty.
+// TableColumnOption customizes a TableColumn built with NewTableColumnWith.
+type TableColumnOption func(*TableColumn)
+
+// NewTableColumnWith constructs a TableColumn and applies options (data type, alignment).
+func NewTableColumnWith(name, displayName string, opts ...TableColumnOption) TableColumn {
+	c := NewTableColumn(name, displayName)
+	for _, o := range opts {
+		if o != nil {
+			o(&c)
+		}
+	}
+	return c
+}
+
+// WithTableColumnDataType sets the Feishu table column data_type. Only "options" changes the
+// default escaped lark_md column (its cells are colored {text,color} tags); every other value
+// (including "" and "lark_md") keeps the safe escaped Markdown path.
+func WithTableColumnDataType(dataType string) TableColumnOption {
+	return func(c *TableColumn) { c.dataType = normalizeTableColumnDataType(dataType) }
+}
+
+func normalizeTableColumnDataType(dataType string) string {
+	if strings.EqualFold(strings.TrimSpace(dataType), "options") {
+		return "options"
+	}
+	return "lark_md"
+}
+
+// tableOptionColors is the documented Feishu Card 2.0 table options-cell color set. It is a
+// strict subset of the header text_tag palette: emitting an unsupported color can make Feishu
+// reject the whole table/card, so any other value is normalized to grey.
+var tableOptionColors = map[string]bool{
+	"red": true, "orange": true, "yellow": true, "green": true,
+	"blue": true, "purple": true, "grey": true,
+}
+
+// SafeTableOptionColor reports color as a legal table options tag color, mapping the header
+// palette aliases (gray/neutral -> grey, wathet -> blue) and unknown/empty values to grey.
+func SafeTableOptionColor(color string) string {
+	c := strings.ToLower(strings.TrimSpace(color))
+	if tableOptionColors[c] {
+		return c
+	}
+	switch c {
+	case "gray", "neutral":
+		return "grey"
+	case "wathet":
+		return "blue"
+	default:
+		return "grey"
+	}
+}
+
+// TableCell is one rich table cell. Plain string row values keep the strictly escaped lark_md
+// path; construct a TableCell for a colored options tag (NewTableOptionCell) or a validated
+// deep-link title (NewTableLinkCell). It carries only unexported fields, so it is a
+// constructor-only value and adds no exported record to the domain ratchet.
+type TableCell struct {
+	text  string
+	url   string // non-empty: render as a safe [title](url) lark_md link
+	color string // non-empty: render as an options tag {text,color} (or inline tag in lark_md)
+}
+
+// NewTableOptionCell builds a cell for an data_type:"options" column: a one-line bounded label
+// and a whitelisted color (unknown colors degrade to grey).
+func NewTableOptionCell(text, color string) TableCell {
+	return TableCell{
+		text:  clipRunes(oneLine(text), answerMaxCell),
+		color: SafeTableOptionColor(color),
+	}
+}
+
+// NewTableLinkCell builds a lark_md cell whose title is escaped and whose http(s) URL is
+// validated and normalized with the same strict validator as LinkBtn/NormalizeVisualURL (control
+// chars, non-http(s), hostless and over-long URLs are rejected). An invalid URL degrades to the
+// escaped plain title, so untrusted text can never inject a link or break the table.
+func NewTableLinkCell(title, rawURL string) TableCell {
+	t := clipRunes(oneLine(title), answerMaxCell)
+	norm, ok := NormalizeVisualURL(rawURL)
+	if !ok {
+		return TableCell{text: t}
+	}
+	return TableCell{text: t, url: norm}
+}
+
+// TableOption configures a TableBlock beyond its columns and rows.
+type TableOption func(*tableConfig)
+
+// tableConfig is the unexported per-table options bag.
+type tableConfig struct {
+	pageSize int // 0 means the Feishu default of 5
+}
+
+// WithTablePageSize sets the table's page_size. Feishu allows 1..10 (default 5); values outside
+// the range are clamped rather than emitted (an out-of-range page_size would reject the card).
+func WithTablePageSize(n int) TableOption {
+	return func(cfg *tableConfig) { cfg.pageSize = n }
+}
+
+func clampTablePageSize(n int) int {
+	switch {
+	case n < 1:
+		return 1
+	case n > 10:
+		return 10
+	default:
+		return n
+	}
+}
+
+// TableBlock builds a compact documented Feishu Card JSON 2.0 table component. String cells are
+// strictly escaped against Markdown/pipe/link injection; TableCell values add colored options
+// tags (for data_type:"options" columns) or validated safe deep links. Returns nil when columns
+// or rows are empty.
 // Note: Feishu Card JSON 2.0 allows table ONLY as a top-level card body element (never nested
 // inside collapsible_panel, column_set, form, or interactive_container). For metrics inside a
 // collapsible_panel, use MetricColumnsRow instead.
-func TableBlock(columns []TableColumn, rows []map[string]string) map[string]any {
+func TableBlock(columns []TableColumn, rows []map[string]any, opts ...TableOption) map[string]any {
 	if len(columns) == 0 || len(rows) == 0 {
 		return nil
 	}
+	cfg := tableConfig{pageSize: 5}
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
+	}
+	pageSize := clampTablePageSize(cfg.pageSize)
 	cols := make([]any, 0, len(columns))
 	for _, col := range columns {
 		if strings.TrimSpace(col.name) == "" {
@@ -148,7 +269,7 @@ func TableBlock(columns []TableColumn, rows []map[string]string) map[string]any 
 		c := map[string]any{
 			"name":         col.name,
 			"display_name": clipRunes(display, 40),
-			"data_type":    "lark_md",
+			"data_type":    normalizeTableColumnDataType(col.dataType),
 			"width":        "auto",
 		}
 		switch col.align {
@@ -167,13 +288,13 @@ func TableBlock(columns []TableColumn, rows []map[string]string) map[string]any 
 			if strings.TrimSpace(col.name) == "" {
 				continue
 			}
-			rowObj[col.name] = EscapeMarkdownSafe(clipRunes(oneLine(r[col.name]), answerMaxCell))
+			rowObj[col.name] = renderTableCell(col, r[col.name])
 		}
 		rowEls = append(rowEls, rowObj)
 	}
 	return map[string]any{
 		"tag":        "table",
-		"page_size":  min(10, len(rowEls)),
+		"page_size":  pageSize,
 		"row_height": "low",
 		"header_style": map[string]any{
 			"text_align":       "left",
@@ -185,6 +306,80 @@ func TableBlock(columns []TableColumn, rows []map[string]string) map[string]any 
 		"columns": cols,
 		"rows":    rowEls,
 	}
+}
+
+// renderTableCell renders one row value for its column's data type.
+func renderTableCell(col TableColumn, v any) any {
+	optionsCol := normalizeTableColumnDataType(col.dataType) == "options"
+	switch cell := v.(type) {
+	case TableCell:
+		return renderRichTableCell(col, cell)
+	case string:
+		if optionsCol {
+			// Options tag labels are plain text, not Markdown: no HTML-entity escaping.
+			return optionsTagCell(plainTagText(cell, answerMaxCell), "grey")
+		}
+		return EscapeMarkdownSafe(clipRunes(oneLine(cell), answerMaxCell))
+	case nil:
+		if optionsCol {
+			return optionsTagCell("—", "grey")
+		}
+		return ""
+	default:
+		if optionsCol {
+			return optionsTagCell(plainTagText(fmt.Sprint(v), answerMaxCell), "grey")
+		}
+		return EscapeMarkdownSafe(clipRunes(oneLine(fmt.Sprint(v)), answerMaxCell))
+	}
+}
+
+// renderRichTableCell renders a TableCell according to the column type.
+func renderRichTableCell(col TableColumn, cell TableCell) any {
+	if normalizeTableColumnDataType(col.dataType) == "options" {
+		text := plainTagText(cell.text, answerMaxCell)
+		if strings.TrimSpace(text) == "" {
+			text = "—"
+		}
+		return optionsTagCell(text, cell.color)
+	}
+	// Default lark_md column.
+	if cell.url != "" {
+		label := EscapeMarkdownSafe(cell.text)
+		if label == "" {
+			label = cell.url
+		}
+		return "[" + label + "](" + cell.url + ")"
+	}
+	if cell.color != "" {
+		// An options-style cell supplied to a markdown column renders as an inline colored tag.
+		return InlineTag(cell.text, cell.color)
+	}
+	return EscapeMarkdownSafe(clipRunes(oneLine(cell.text), answerMaxCell))
+}
+
+// plainTagText flattens untrusted options-tag label text to a single control-char-free line and
+// rune-clips it, WITHOUT Markdown/HTML entity replacement. A table options cell's text is a
+// plain tag label (Feishu renders it verbatim), so EscapeMarkdownSafe's entities (&#95; &#40; …)
+// would show up as literal text inside the tag.
+func plainTagText(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	return clipRunes(oneLine(s), n)
+}
+
+// optionsTagCell is the Feishu table data_type:"options" cell value: an array of colored tag
+// objects [{"text":...,"color":...}] per the official table spec (a bare object is schema-
+// rejected and would degrade the whole card). The label is plain text and the color is
+// whitelisted.
+func optionsTagCell(text, color string) []map[string]any {
+	return []map[string]any{{"text": text, "color": SafeTableOptionColor(color)}}
 }
 
 // MetricColumnsRow builds a compact weighted column_set row legal inside Feishu Card JSON 2.0

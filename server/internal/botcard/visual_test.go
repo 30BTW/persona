@@ -98,7 +98,7 @@ func TestPanelElementsImageMetricRowsAndStripImages(t *testing.T) {
 	// Attempting to nest a table or form inside PanelElements must be filtered out automatically.
 	forbiddenTbl := TableBlock(
 		[]TableColumn{NewTableColumn("metric", "Metric"), NewTableColumn("after", "After")},
-		[]map[string]string{{"metric": "LCP", "after": "1.4s"}},
+		[]map[string]any{{"metric": "LCP", "after": "1.4s"}},
 	)
 	c.PanelElements("Visual evidence & details", false, forbiddenTbl, hdrRow, dataRow, img, ImageBlock("bad_key", "ignored"))
 
@@ -173,7 +173,7 @@ func TestValidateCardNestingAndStripImagesEmptyContainers(t *testing.T) {
 	topTableCard := NewCard("Top table", Blue, "Top table")
 	topTableCard.Body.Elements = append(topTableCard.Body.Elements, TableBlock(
 		[]TableColumn{NewTableColumn("metric", "Metric"), NewTableColumn("after", "After")},
-		[]map[string]string{{"metric": "LCP", "after": "1.1s"}},
+		[]map[string]any{{"metric": "LCP", "after": "1.1s"}},
 	))
 	if err := ValidateCardNesting(topTableCard.JSON()); err != nil {
 		t.Fatalf("top-level table should be valid: %v", err)

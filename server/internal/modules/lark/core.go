@@ -92,7 +92,27 @@ func (s core) appCall(ctx context.Context, method string, params, out any) error
 }
 
 func (s core) botPostTo(ctx context.Context, to feishuTarget, replyTo string, card *botcard.Card, fallback, key string) (string, error) {
-	return s.h.Post(ctx, to, replyTo, card, fallback, key)
+	mid, err := s.h.Post(ctx, to, replyTo, card, fallback, key)
+	if err == nil || !botcard.SensitiveContentRejected(err) {
+		return mid, err
+	}
+	// Feishu 230028 content audit / EMAIL_ADDRESS: the same body is refused on every retry and
+	// its rich-text/plain fallbacks carry the same text, so re-sending them cannot help. Send the
+	// fixed content-free sensitive fallback card with the App deep link instead (card_design.go).
+	lang := s.botLang(ctx)
+	safeCard, safeFallback := sensitiveFallbackCard(lang, s.sensitiveAppLink(ctx))
+	safeKey := key
+	if safeKey != "" {
+		safeKey = safeKey + ":sensitive"
+	}
+	smid, serr := s.h.Post(ctx, to, replyTo, safeCard, safeFallback, safeKey)
+	if serr != nil {
+		s.logf("bots: sensitive-content fallback failed (code=%d: %v); original rejection: %v",
+			botcard.ErrorCode(serr), serr, err)
+		return mid, err
+	}
+	s.logf("bots: card refused by content audit (code=%d); sent sensitive-content fallback", botcard.ErrorCode(err))
+	return smid, nil
 }
 
 func (s core) botPostContent(ctx context.Context, to feishuTarget, replyTo, content, fallback, key string) (string, error) {
