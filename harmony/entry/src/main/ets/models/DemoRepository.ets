@@ -315,14 +315,19 @@ function parsePath(path: string): DemoPath {
   const query: Record<string, string> = {};
   const repeatedPaths: string[] = [];
   const allowMultiPath = decoded[0] === 'machines' && decoded[2] === 'git' && decoded[3] === 'review';
+  const allowMultiPreview = decoded[0] === 'sessions' && decoded[3] === 'items';
   if (queryAt >= 0 && queryAt < path.length - 1) {
     for (const component of path.slice(queryAt + 1).split('&')) {
       if (!component) continue;
       const equals = component.indexOf('='), key = queryDecode(equals < 0 ? component : component.slice(0, equals));
       const value = queryDecode(equals < 0 ? '' : component.slice(equals + 1));
-      if (!key || (!(allowMultiPath && key === 'path') && Object.keys(query).includes(key))) throw new HttpFailure(400, 'demo_invalid_path');
+      if (!key || (!(allowMultiPath && key === 'path') && !(allowMultiPreview && key === 'preview') && Object.keys(query).includes(key))) {
+        throw new HttpFailure(400, 'demo_invalid_path');
+      }
       query[key] = value;
-      if (allowMultiPath && key === 'path' && value) repeatedPaths.push(value);
+      if (((allowMultiPath && key === 'path') || (allowMultiPreview && key === 'preview')) && value) {
+        repeatedPaths.push(value);
+      }
     }
   }
   return { parts: decoded, query: query, paths: repeatedPaths };
@@ -413,6 +418,7 @@ export class DemoRepository extends HubRepository {
   private nextSuggestionsEnabled: boolean = true;
   private todosV2Flag: boolean = true;
   private integrationsV2Flag: boolean = true;
+  private timelineHighlightsFlag: boolean = false;
   private tasksKernelFlag: boolean = false;
   private demoChannelsData: Map<string, DemoRecord> = new Map();
   private demoInboxFoldersEnabled: boolean = true;
@@ -538,6 +544,7 @@ export class DemoRepository extends HubRepository {
     this.nextSuggestionsEnabled = true; this.settledRuleSuggestions = new Set(); this.todoDecisionsData = new Map();
     this.todosV2Flag = true;
     this.integrationsV2Flag = true;
+    this.timelineHighlightsFlag = false;
     this.tasksKernelFlag = false;
     this.demoInboxFoldersEnabled = true;
     this.demoInboxFolderRules = 'File release alerts under work/alerts and design notes under work/design.';
@@ -1789,6 +1796,7 @@ export class DemoRepository extends HubRepository {
 
   todosV2Enabled(): boolean { return this.todosV2Flag; }
   integrationsV2Enabled(): boolean { return this.integrationsV2Flag; }
+  timelineHighlightsEnabled(): boolean { return this.timelineHighlightsFlag; }
   tasksKernelEnabled(): boolean { return this.tasksKernelFlag; }
   todosV2PrefsSnapshot(): DemoTodosV2AttentionPrefs {
     return {
@@ -1834,7 +1842,7 @@ export class DemoRepository extends HubRepository {
     if (resource === 'metrics') return this.allMetricsRoute(verb);
     if (resource === 'usage') return this.usageRoute(parts, query, verb);
     if (resource === 'agents') return this.agentsRoute(parts, verb, input);
-    if (resource === 'sessions') return this.sessionsRoute(parts, verb, input, operationId);
+    if (resource === 'sessions') return this.sessionsRoute(parts, query, verb, input, operationId, request.paths);
     if (resource === 'extensions') return this.extensionsRoute(parts, query, verb, input);
     if (resource === 'channels') return this.channelsRoute(parts, verb, input);
     if (resource === 'interactions') return this.interactions(parts, query, verb, input, extraHeaders);
@@ -2194,6 +2202,8 @@ export class DemoRepository extends HubRepository {
         'expected_todos_v2',
         'integrations_v2',
         'expected_integrations_v2',
+        'timeline_highlights',
+        'expected_timeline_highlights',
         'tasks_kernel',
         'expected_tasks_kernel',
         'todos_v2_auto_seen',
@@ -2226,6 +2236,14 @@ export class DemoRepository extends HubRepository {
       if (Wire.has(body, 'integrations_v2')) {
         if (typeof body['integrations_v2'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
         this.integrationsV2Flag = body['integrations_v2'] === true;
+      }
+      if (Wire.has(body, 'expected_timeline_highlights')) {
+        if (typeof body['expected_timeline_highlights'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
+        if (body['expected_timeline_highlights'] !== this.timelineHighlightsFlag) throw new HttpFailure(409, 'configuration_conflict');
+      }
+      if (Wire.has(body, 'timeline_highlights')) {
+        if (typeof body['timeline_highlights'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
+        this.timelineHighlightsFlag = body['timeline_highlights'] === true;
       }
       if (Wire.has(body, 'expected_tasks_kernel')) {
         if (typeof body['expected_tasks_kernel'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
@@ -2345,6 +2363,7 @@ export class DemoRepository extends HubRepository {
           'owner_reply_approval_phrases',
           'todos_v2',
           'integrations_v2',
+          'timeline_highlights',
           'tasks_kernel',
           'todos_v2_auto_seen',
           'todos_v2_pending_review_sla_hours',
@@ -2372,6 +2391,7 @@ export class DemoRepository extends HubRepository {
           this.ownerReplyApprovalPhrases.slice(),
           this.todosV2Flag,
           this.integrationsV2Flag,
+          this.timelineHighlightsFlag,
           this.tasksKernelFlag,
           this.todosV2AutoSeenMode,
           this.todosV2PendingReviewSLAHours,
@@ -5512,7 +5532,7 @@ export class DemoRepository extends HubRepository {
     return undefined;
   }
 
-  private sessionsRoute(parts: string[], method: string, body: DemoRecord, operationId: string): DemoRecord {
+  private sessionsRoute(parts: string[], query: Record<string, string>, method: string, body: DemoRecord, operationId: string, repeatedPaths: string[] = []): DemoRecord {
     if (parts.length === 1 && method === 'GET') return demoRecord(['sessions'], [cloneRecords(this.activeSessions())]);
     if (parts.length === 2 && parts[1] === 'archived' && method === 'GET')
       return demoRecord(['sessions'], [cloneRecords(this.sessionsData.filter((item: DemoRecord) => Wire.bool(item, 'archived')))]);
@@ -5555,7 +5575,16 @@ export class DemoRepository extends HubRepository {
     if (action === 'info' && parts.length === 4 && method === 'GET') {
       return this.demoSessionInfo(record, sessionId);
     }
-    if (action === 'items' && method === 'GET') return this.transcript(record, sessionId);
+    if (action === 'items' && method === 'GET') {
+      if (query['user_inputs'] === '1') {
+        return this.demoUserInputsIndex(record, sessionId, query['highlights'] === '1', query['meta_only'] === '1');
+      }
+      if (repeatedPaths.length > 0 || query['preview']) {
+        const rawSelectors = repeatedPaths.length > 0 ? repeatedPaths : [query['preview']];
+        return this.demoUserInputPreviews(record, sessionId, rawSelectors);
+      }
+      return this.transcript(record, sessionId);
+    }
     if (action === 'messages' && method === 'POST') {
       if (Wire.has(body, 'images') || Wire.has(body, 'files')) throw new HttpFailure(501, 'demo_unsupported');
       const text = nonEmpty(Wire.text(body, 'text'), MAX_TEXT_BYTES), clientId = nonEmpty(Wire.text(body, 'client_msg_id', operationId), 200);
@@ -5889,6 +5918,106 @@ export class DemoRepository extends HubRepository {
     const last = items.length ? Wire.number(items[items.length - 1], 'seq') : 0;
     return demoRecord(['items', 'from_seq', 'to_seq', 'has_more', 'more_after', 'backlog'],
       [items, items.length ? Wire.number(items[0], 'seq') : 0, last, false, false, false]);
+  }
+
+  private demoUserInputsIndex(record: DemoRecord, sessionId: string, highlights: boolean, metaOnly: boolean): DemoRecord {
+    const machine = Wire.text(record, 'machine_id', DEMO_MACHINE);
+    const items = this.transcripts.get(this.transcriptKey(machine, sessionId)) || [];
+    const history = this.transcriptHistory.get(this.transcriptKey(machine, sessionId)) || 'demo-history-1';
+    const starredIds = new Set<string>();
+    for (const s of this.starredData) {
+      if (Wire.text(s, 'machine_id') === machine && Wire.text(s, 'session_id') === sessionId) {
+        const itemId = Wire.text(s, 'item_id');
+        if (itemId) starredIds.add(itemId);
+      }
+    }
+    const openNeedsYou = highlights && this.interactionsData.some((ix: DemoRecord) => {
+      if (Wire.text(ix, 'status') !== 'open') return false;
+      const inner = Wire.object(ix, 'interaction');
+      const m = Wire.text(ix, 'machine_id', Wire.text(inner, 'machine_id'));
+      const s = Wire.text(ix, 'session_id', Wire.text(inner, 'session_id'));
+      return m === machine && s === sessionId;
+    });
+    const encodedInputs: DemoRecord[] = [];
+    const userIndices: number[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (Wire.text(it, 'role') === 'user' && (Wire.text(it, 'kind') === 'text' || Wire.text(it, 'kind') === 'image') && !Wire.text(it, 'from')) {
+        const text = Wire.text(it, 'text').trim();
+        if (!text.startsWith('/loop') && (text.length > 0 || Wire.text(it, 'kind') === 'image')) {
+          userIndices.push(i);
+        }
+      }
+    }
+    for (let u = 0; u < userIndices.length; u++) {
+      const start = userIndices[u];
+      const end = u + 1 < userIndices.length ? userIndices[u + 1] : items.length;
+      const it = items[start];
+      const id = Wire.text(it, 'id');
+      const seq = Wire.number(it, 'seq');
+      const keys = ['id', 'seq'];
+      const vals: Object[] = [id, seq];
+      if (!metaOnly) {
+        const text = Wire.text(it, 'text').trim();
+        if (text) {
+          keys.push('preview');
+          vals.push(text.slice(0, 100));
+        }
+      }
+      if (highlights) {
+        const marks: string[] = [];
+        if (openNeedsYou && u === userIndices.length - 1) marks.push('needs_you');
+        let hasStar = false;
+        for (let k = start; k < end; k++) {
+          if (starredIds.has(Wire.text(items[k], 'id'))) { hasStar = true; break; }
+        }
+        if (hasStar) marks.push('starred');
+        if (marks.length > 0) {
+          keys.push('marks');
+          vals.push(marks);
+        }
+      }
+      encodedInputs.push(demoRecord(keys, vals));
+    }
+    return demoRecord(['total', 'inputs', 'history'], [encodedInputs.length, encodedInputs, history]);
+  }
+
+  private demoUserInputPreviews(record: DemoRecord, sessionId: string, selectors: string[]): DemoRecord {
+    const machine = Wire.text(record, 'machine_id', DEMO_MACHINE);
+    const items = this.transcripts.get(this.transcriptKey(machine, sessionId)) || [];
+    const history = this.transcriptHistory.get(this.transcriptKey(machine, sessionId)) || 'demo-history-1';
+    const wanted = new Map<string, number>();
+    for (const sel of selectors) {
+      const colon = sel.indexOf(':');
+      if (colon <= 0) continue;
+      const seq = Number(sel.slice(0, colon));
+      const id = sel.slice(colon + 1);
+      if (Number.isSafeInteger(seq) && seq > 0 && id) wanted.set(id, seq);
+    }
+    const inputs: DemoRecord[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const id = Wire.text(it, 'id');
+      const seq = Wire.number(it, 'seq');
+      if (!wanted.has(id) || wanted.get(id) !== seq) continue;
+      let answer = '';
+      for (let j = i + 1; j < items.length; j++) {
+        const next = items[j];
+        if (Wire.text(next, 'role') === 'user' && Wire.text(next, 'kind') === 'text') break;
+        if (Wire.text(next, 'role') === 'assistant' && Wire.text(next, 'kind') === 'text') {
+          answer = Wire.text(next, 'text').trim().slice(0, 180);
+          break;
+        }
+      }
+      const keys = ['id', 'seq', 'preview'];
+      const vals: Object[] = [id, seq, Wire.text(it, 'text').trim().slice(0, 100)];
+      if (answer) {
+        keys.push('answer');
+        vals.push(answer);
+      }
+      inputs.push(demoRecord(keys, vals));
+    }
+    return demoRecord(['inputs', 'history'], [inputs, history]);
   }
 
   private createAgentRecord(body: DemoRecord): DemoRecord {

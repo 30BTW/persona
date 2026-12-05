@@ -281,6 +281,7 @@ struct Index {
   @Local chatMenuRevision: number = 0;
   @Local askSideRequest: number = 0;
   @Local assistantModelRequest: number = 0;
+  @Local importantTurnsRequest: number = 0;
   @Local private phoneHeaderHeight: number = 0;
   private routeRevision: number = 0;
   @Local stack: NavPathStack = new NavPathStack();
@@ -4513,6 +4514,9 @@ struct Index {
         }
       });
     }
+    if (owner.isChat() && owner.timelineHighlights) {
+      sheets.push({ title: tr('important_turns_title'), identity: 'chat.actions.important_turns', group: 'chat', symbol: Symbols.spaces, action: () => { if (valid()) { this.importantTurnsRequest++; } } });
+    }
     if (owner.isChat() && owner.messages.length > 0) {
       sheets.push({ title: tr('export_chat'), identity: 'chat.actions.export', group:'chat', symbol:$r('sys.symbol.share'), action: () => { if (valid()) this.openChatExport(); } });
     }
@@ -6538,7 +6542,7 @@ struct Index {
           const child = this.childKey(name, param);
           if (floating && this.activeChild === child && this.targetReady(name, param)) this.longDraftIdentity = child;
           else if (!floating && this.longDraftIdentity === child) this.longDraftIdentity = '';
-        }, onPrimaryStop: (shown: boolean) => { if (this.activeChild === this.childKey(name, param) && this.targetReady(name, param)) this.inlineStopIdentity = shown ? JSON.stringify([this.detailModel.scope(), this.detailModel.connectionGeneration(), this.detailModel.target()]) : ''; }, onShowActions: () => this.showChatActions(name, param), actionItems: this.chatMenuActions, actionsVisible: this.chatBodyMenuVisible && this.activeChild === this.childKey(name, param), actionsRequest: this.chatMenuRevision, askSideRequest: this.askSideRequest, assistantModelRequest: this.assistantModelRequest, onHideActions: (request: number) => this.closeChatActions(request) })
+        }, onPrimaryStop: (shown: boolean) => { if (this.activeChild === this.childKey(name, param) && this.targetReady(name, param)) this.inlineStopIdentity = shown ? JSON.stringify([this.detailModel.scope(), this.detailModel.connectionGeneration(), this.detailModel.target()]) : ''; }, onShowActions: () => this.showChatActions(name, param), actionItems: this.chatMenuActions, actionsVisible: this.chatBodyMenuVisible && this.activeChild === this.childKey(name, param), actionsRequest: this.chatMenuRevision, askSideRequest: this.askSideRequest, assistantModelRequest: this.assistantModelRequest, importantTurnsRequest: this.importantTurnsRequest, onHideActions: (request: number) => this.closeChatActions(request) })
         else this.targetLoading(name, param)
       } else if (name === 'history') {
         if (this.targetReady(name, param)) InteractionHistoryPage({ model: this.detailModel, active: this.activeChild === this.childKey(name, param), onLink: (address: string) => this.openReader(address) })

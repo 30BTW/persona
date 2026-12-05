@@ -133,6 +133,9 @@ import type { BubbleFoldDecision } from '../core/BubbleFold';
 import { buildEdgeScrubMarks } from '../core/EdgeScrub';
 import type { EdgeScrubMark, EdgeScrubSourceLine } from '../core/EdgeScrub';
 import { ChatEdgeScrubOverlay } from './ChatEdgeScrubOverlay';
+import { ImportantTurnsSheet } from './ImportantTurnsSheet';
+import type { HighlightTurnItem } from '../core/TimelineHighlights';
+import { TimelineHighlightsStore, type HighlightJumpHost } from '../models/TimelineHighlightsStore';
 import { canMutateQueueIndex, extractComposerQueue, mergeQueuedTakeBackDraft, queueKeepSwapped, queueKeepWithout } from '../core/ComposerQueue';
 import type { ComposerQueueState } from '../core/ComposerQueue';
 import { ComposerTopStrip } from './ComposerTopStrip';
@@ -406,6 +409,7 @@ export struct Conversation {
   @Event onHideActions: (request: number) => void = () => {};
   @Param askSideRequest: number = 0;
   @Param assistantModelRequest: number = 0;
+  @Param importantTurnsRequest: number = 0;
   @Local private engineStretches: EngineStretchesLoader = new EngineStretchesLoader();
   @Local private askSideOpen: boolean = false;
   @Local private sideListOpen: boolean = false;
@@ -414,10 +418,13 @@ export struct Conversation {
   @Local private pendingSideRow: ResourceRow | undefined = undefined;
   @Local private assistantModelSheetOpen: boolean = false;
   @Local private assistantModelSwitchMode: boolean = false;
+  @Local private importantTurnsOpen: boolean = false;
+  @Local private highlightsStore: TimelineHighlightsStore = new TimelineHighlightsStore();
   @Local private modeMenuRequest: number = 0;
   private sideContextTarget: string = '';
   private handledAskSideRequest: number = 0;
   private handledAssistantModelRequest: number = 0;
+  private handledImportantTurnsRequest: number = 0;
   @Event admission: () => boolean = (): boolean => true;
   @Event onOpenCard: (itemId: string, kind: string) => void = () => {};
   @Event onLongDraftHeader: (floating: boolean) => void = () => {};
@@ -1857,6 +1864,21 @@ export struct Conversation {
       }
     }
   }
+  @Monitor('importantTurnsRequest') importantTurnsTriggered(): void {
+    if (this.importantTurnsRequest <= this.handledImportantTurnsRequest) return;
+    this.handledImportantTurnsRequest = this.importantTurnsRequest;
+    if (this.active && this.model.isChat() && this.model.timelineHighlights === true) { this.importantTurnsOpen = true; this.highlightsStore.refresh(this.model, () => this.active, () => this.mounted, true); }
+  }
+  @Monitor('active', 'model.selected', 'model.connected', 'model.timelineHighlights') timelineHighlightsScopeChanged(): void {
+    if (this.model.timelineHighlights !== true && this.importantTurnsOpen) this.importantTurnsOpen = false;
+    this.highlightsStore.refresh(this.model, () => this.active, () => this.mounted, false);
+  }
+  @Monitor('model.starredRevision') timelineHighlightsStarredChanged(): void { this.highlightsStore.refresh(this.model, () => this.active, () => this.mounted, true); }
+  @Monitor('model.timelineHighlightsRevision') timelineHighlightsServerEvent(): void {
+    const conv = this.model.timelineHighlightsEventConversation, sid = this.model.selected.session || this.model.selected.id;
+    if (!conv || conv === sid) this.highlightsStore.refresh(this.model, () => this.active, () => this.mounted, true);
+  }
+  @Monitor('model.messages', 'model.pendingDecisions') timelineHighlightsActivityChanged(): void { this.highlightsStore.onActivityChanged(this.model, () => this.active, () => this.mounted); }
   @Monitor('model.sideLanding')
   sideLandingChanged(): void {
     this.consumeSideLanding();
@@ -2682,6 +2704,7 @@ export struct Conversation {
       ? tr('chat_lift_me')
       : (this.composerAgentName() || tr(this.model.selected.kind === 'conversation' ? 'persona' : 'assistant'));
     const writtenAt = message.at > 0 ? new Date(message.at).toISOString() : undefined;
+    const itemSeq = this.model.transcriptItems().find((it: TranscriptItem) => it.id === source.item_id)?.seq;
     const draft: StarredSnapshot = {
       id: '',
       machine_id: source.machine_id,
@@ -2689,6 +2712,7 @@ export struct Conversation {
       item_id: source.item_id,
       conversation: source.conversation,
       source_fingerprint: source.source_fingerprint,
+      seq: itemSeq,
       role: message.role,
       title: this.model.selected.title || tr('conversation'),
       speaker: speaker,
@@ -3091,8 +3115,10 @@ export struct Conversation {
     this.syncHarmonyShare();
     this.syncWork();
     this.syncSpaceCategories();
+    this.highlightsStore.refresh(this.model, () => this.active, () => this.mounted, false);
   }
   aboutToDisappear(): void {
+    this.highlightsStore.dispose();
     this.setComposerTextInputFocus(false, false);
     this.setComposerTextInputFocus(true, false);
     this.voiceHost.cancelFieldHold();
@@ -4349,33 +4375,32 @@ export struct Conversation {
     return 'other';
   }
 
+  @Computed get highlightTurns(): HighlightTurnItem[] { return this.highlightsStore.buildHighlightTurns(this.model, this.starred, this.lines); }
   @Computed get edgeScrubMarks(): EdgeScrubMark[] {
+    if (this.model.timelineHighlights === true) return this.highlightsStore.toEdgeScrubMarks(this.highlightTurns);
     const sources: EdgeScrubSourceLine[] = [];
     for (let i = 0; i < this.lines.length; i++) {
       const msg = this.lines[i].message;
-      if (!msg) continue;
-      sources.push({
-        id: this.lines[i].id,
-        role: msg.role,
-        text: msg.text,
-        hasImages: msg.imagePaths.length > 0 || !!msg.imageId || msg.localImageCount > 0
-      });
+      if (msg) sources.push({ id: this.lines[i].id, role: msg.role, text: msg.text, hasImages: msg.imagePaths.length > 0 || !!msg.imageId || msg.localImageCount > 0 });
     }
     return buildEdgeScrubMarks(sources);
   }
-
-  private jumpToEdgeMark(mark: EdgeScrubMark): void {
-    Haptics.tap();
-    try {
-      this.scroller.scrollToIndex(this.readingPrefix() + mark.lineIndex, !this.environment.reduceMotion, ScrollAlign.START);
-    } catch (_) {}
-    const line = mark.lineIndex >= 0 && mark.lineIndex < this.lines.length ? this.lines[mark.lineIndex] : undefined;
-    const rawKey = line?.message?.itemId || line?.message?.id || '';
-    const qKey = rawKey ? questionEntryKey(rawKey) : '';
-    if (qKey && this.model.isChat()) {
-      void this.model.markQuestionAnswersRead([qKey], this.model.selected);
-    }
+  private jumpHost(): HighlightJumpHost {
+    return { model: this.model, isActive: () => this.active, isMounted: () => this.mounted, lines: this.lines, syncTimeline: () => this.syncTimeline(),
+      scrollToLine: (idx: number, lineId: string) => this.getUIContext().postFrameCallback(new ConversationFrame(() => {
+        if (!this.mounted || !this.active || idx < 0 || idx >= this.lines.length) return;
+        try {
+          this.atEnd = false;
+          this.scroller.scrollToIndex(this.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.START);
+          if (this.model.timelineHighlights === true) {
+            this.clearSearchHighlight(); this.highlightedLine = lineId;
+            this.searchHighlightTimer = setTimeout(() => { this.highlightedLine = ''; this.searchHighlightTimer = -1; }, 2200);
+          }
+        } catch (_) {}
+      })) };
   }
+  private jumpToEdgeMark(mark: EdgeScrubMark): void { void this.highlightsStore.jumpToTurn(this.jumpHost(), mark.itemId || mark.id, mark.lineIndex, mark.seq || 0); }
+  private jumpToImportantTurn(turn: HighlightTurnItem): void { this.importantTurnsOpen = false; void this.highlightsStore.jumpToTurn(this.jumpHost(), turn.id, turn.lineIndex ?? -1, turn.seq); }
   private markVisibleQuestionsInViewport(start: number, end: number): void {
     if (!this.active || !this.model.isChat()) return;
     const prefix = this.readingPrefix();
@@ -5436,12 +5461,10 @@ export struct Conversation {
       Stack({ alignContent: this.handPref.effectiveSide === 'left' ? Alignment.BottomStart : Alignment.BottomEnd }) {
         this.transcriptList()
         if (this.active && this.edgeScrubMarks.length >= 2) {
-          ChatEdgeScrubOverlay({
-            marks: this.edgeScrubMarks,
-            viewportHeight: this.transcriptHeight,
-            side: this.handPref.effectiveSide,
-            onJump: (mark: EdgeScrubMark) => this.jumpToEdgeMark(mark)
-          })
+          ChatEdgeScrubOverlay({ marks: this.edgeScrubMarks, viewportHeight: this.transcriptHeight, side: this.handPref.effectiveSide,
+            timelineHighlightsEnabled: this.model.timelineHighlights, activeLineIndex: Math.max(-1, this.firstVisibleIndex - this.readingPrefix()),
+            onJump: (mark: EdgeScrubMark) => this.jumpToEdgeMark(mark),
+            onPreviewMark: (mark: EdgeScrubMark) => { if (this.model.timelineHighlights === true && mark.loadPreview && mark.itemId && mark.seq) this.highlightsStore.requestPreviewFor(this.model, () => this.active, () => this.mounted, mark.itemId, mark.seq); } })
         }
         if (!this.legacyInterface && !Colors.stylePage) {
           Row()
@@ -6885,6 +6908,8 @@ export struct Conversation {
     })
   }
 
+  @Builder importantTurnsSheetContent() { ImportantTurnsSheet({ turns: this.highlightTurns, pending: this.highlightsStore.pending, jumpingTurnId: this.highlightsStore.jumpingTurnId, onSelectTurn: (turn: HighlightTurnItem) => this.jumpToImportantTurn(turn), onRequestPreview: (turn: HighlightTurnItem) => { if (this.model.timelineHighlights === true && turn.loadPreview && turn.seq > 0) this.highlightsStore.requestPreviewFor(this.model, () => this.active, () => this.mounted, turn.id, turn.seq); }, onClose: () => { this.importantTurnsOpen = false; } }) }
+
   build() {
     Column() {
       Row() {
@@ -6990,6 +7015,7 @@ export struct Conversation {
         .bindSheet($$this.docScannerSheet, this.docScannerContent(), { title: { title: tr('vision_scan_document') }, height: SheetSize.LARGE, showClose: true, onDisappear: () => { this.docScannerSheet = false; } })
       Column().width(0).height(0)
         .bindSheet($$this.branchPickerOpen, this.branchHistorySheetContent(), { height: SheetSize.MEDIUM, showClose: false, dragBar: true, backgroundColor: Colors.sheetBackground, onDisappear: () => { this.branchPickerOpen = false; this.branchPickerGroup = undefined; } })
+      Column().width(0).height(0).bindSheet($$this.importantTurnsOpen, this.importantTurnsSheetContent(), { height: SheetSize.LARGE, detents: [SheetSize.MEDIUM, SheetSize.LARGE], preferType: this.availableWidth >= 600 ? SheetType.CENTER : SheetType.BOTTOM, dragBar: true, showClose: false, backgroundColor: Colors.sheetBackground, onDisappear: (): void => { this.importantTurnsOpen = false; } })
       Column().width(0).height(0).bindSheet($$this.turnReviewOpen, this.turnReviewSheetContent(), {
         height: SheetSize.LARGE,
         preferType: this.availableWidth >= 600 ? SheetType.CENTER : SheetType.BOTTOM,

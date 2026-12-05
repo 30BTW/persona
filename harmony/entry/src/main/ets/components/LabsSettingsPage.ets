@@ -3,6 +3,7 @@ import {
   buildTodosV2AttentionPatchPayload,
   isValidTodosV2QuietHours,
   LAB_ID_TASKS_KERNEL,
+  LAB_ID_TIMELINE_HIGHLIGHTS,
   LAB_ID_TODOS_V2,
   TODOS_V2_AUTO_SEEN_OPTIONS,
   TODOS_V2_CAN_WAIT_SLA_OPTIONS,
@@ -88,6 +89,7 @@ export struct LabsSettingsPage {
       if (owner.todosV2Supported) seenToMark.push(LAB_ID_TODOS_V2);
       if (owner.tasksKernelSupported) seenToMark.push(LAB_ID_TASKS_KERNEL);
       if (owner.integrationsV2Supported) seenToMark.push(LAB_ID_INTEGRATIONS_V2);
+      if (owner.timelineHighlightsSupported) seenToMark.push(LAB_ID_TIMELINE_HIGHLIGHTS);
       if (seenToMark.length > 0) {
         owner.markLabsSeen(seenToMark).catch(() => undefined);
       }
@@ -119,6 +121,18 @@ export struct LabsSettingsPage {
       toastCenter.success(tr('labs_integrations_v2_saved'));
     } else if (!this.model.integrationsV2Conflict) {
       toastCenter.error(trError(this.model.integrationsV2Error || 'failed'));
+    }
+  }
+
+  private async toggleTimelineHighlights(nextValue: boolean): Promise<void> {
+    if (!this.model.timelineHighlightsSupported || this.model.timelineHighlightsSaving || nextValue === this.model.timelineHighlights) return;
+    Haptics.tap();
+    const ok = await this.model.setTimelineHighlights(nextValue);
+    if (!this.mounted) return;
+    if (ok) {
+      toastCenter.success(tr('labs_timeline_highlights_saved'));
+    } else if (!this.model.timelineHighlightsConflict) {
+      toastCenter.error(trError(this.model.timelineHighlightsError || 'failed'));
     }
   }
 
@@ -308,7 +322,8 @@ export struct LabsSettingsPage {
           .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs })
       }
 
-      if (this.model.todosV2Conflict || this.model.integrationsV2Conflict || this.model.tasksKernelConflict) {
+      if (this.model.todosV2Conflict || this.model.integrationsV2Conflict ||
+        this.model.timelineHighlightsConflict || this.model.tasksKernelConflict) {
         ListItem() {
           Column({ space: Tokens.spaceS }) {
             Row({ space: Tokens.spaceS }) {
@@ -339,6 +354,7 @@ export struct LabsSettingsPage {
                   Haptics.tap();
                   this.model.clearTodosV2Conflict();
                   this.model.clearIntegrationsV2Conflict();
+                  this.model.clearTimelineHighlightsConflict();
                   this.model.clearTasksKernelConflict();
                   this.loadAndMarkSeen();
                 })
@@ -356,6 +372,7 @@ export struct LabsSettingsPage {
                   Haptics.selection();
                   this.model.clearTodosV2Conflict();
                   this.model.clearIntegrationsV2Conflict();
+                  this.model.clearTimelineHighlightsConflict();
                   this.model.clearTasksKernelConflict();
                 })
                 .id('settings.labs.conflict.dismiss')
@@ -370,14 +387,20 @@ export struct LabsSettingsPage {
         }
       }
 
-      if ((this.model.todosV2Error && !this.model.todosV2Conflict) || (this.model.tasksKernelError && !this.model.tasksKernelConflict)) {
+      if ((this.model.todosV2Error && !this.model.todosV2Conflict) ||
+        (this.model.timelineHighlightsError && !this.model.timelineHighlightsConflict) ||
+        (this.model.tasksKernelError && !this.model.tasksKernelConflict)) {
         ListItem() {
           Row({ space: Tokens.spaceS }) {
             SymbolGlyph($r('sys.symbol.exclamationmark_circle_fill'))
               .fontSize('18vp')
               .fontColor([Colors.danger])
               .accessibilityLevel('no')
-            Text(trError(this.model.tasksKernelError && !this.model.tasksKernelConflict ? this.model.tasksKernelError : this.model.todosV2Error))
+            Text(trError(
+              (!this.model.todosV2Conflict && this.model.todosV2Error) ||
+              (!this.model.timelineHighlightsConflict && this.model.timelineHighlightsError) ||
+              this.model.tasksKernelError
+            ))
               .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('secondary'))
               .maxFontScale(Tokens.typeMaxScale('secondary'))
@@ -848,6 +871,94 @@ export struct LabsSettingsPage {
               this.detailLine(tr('labs_scope_label'), tr('labs_tasks_kernel_scope'))
               this.detailLine(tr('labs_activation_label'), tr('labs_tasks_kernel_activation'))
               this.detailLine(tr('labs_rollback_label'), tr('labs_tasks_kernel_rollback'))
+            }
+            .width('100%')
+            .padding(Tokens.spaceL)
+          }
+          .width('100%')
+          .backgroundColor(Colors.surface)
+          .borderRadius(PhoneStyle.cardRadius)
+          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
+          .shadow(PhoneStyle.cardElevation(this.env.dark))
+        }
+        .width('100%')
+      }
+
+      ListItem() {
+        Column({ space: 0 }) {
+          PersonaSectionLabel({ text: tr('important_turns_title') })
+          Column({ space: 0 }) {
+            Row({ space: Tokens.spaceM }) {
+              Column({ space: Tokens.spaceXxs }) {
+                Row({ space: Tokens.spaceS }) {
+                  Text(tr('labs_timeline_highlights_title'))
+                    .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('cardTitle'))
+                    .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                    .fontWeight(600)
+                    .fontColor(Colors.ink)
+                  if (this.model.timelineHighlightsSupported && this.model.labsSeen !== null && !this.model.labsSeen.includes(LAB_ID_TIMELINE_HIGHLIGHTS)) {
+                    Text(tr('labs_new_badge'))
+                      .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('badge'))
+                      .maxFontScale(Tokens.typeMaxScale('badge'))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Colors.ai)
+                      .padding({ left: Tokens.spaceSm, right: Tokens.spaceSm, top: 2, bottom: 2 })
+                      .backgroundColor(Colors.aiWash)
+                      .borderRadius(Tokens.radiusCapsule)
+                  }
+                }
+                Text(tr('labs_timeline_highlights_hint'))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              if (this.loading && !this.model.timelineHighlightsSupported) {
+                LoadingProgress().width(24).height(24)
+              } else {
+                Toggle({ type: ToggleType.Switch, isOn: this.model.timelineHighlights })
+                  .selectedColor(Colors.positive)
+                  .enabled(this.model.timelineHighlightsSupported && !this.model.timelineHighlightsSaving)
+                  .accessibilityText(tr('labs_timeline_highlights_title'))
+                  .onChange((isOn: boolean) => {
+                    void this.toggleTimelineHighlights(isOn);
+                  })
+                  .id('settings.labs.timeline_highlights')
+              }
+            }
+            .width('100%')
+            .constraintSize({ minHeight: Tokens.controlBar })
+            .padding(Tokens.spaceL)
+
+            if (!this.model.timelineHighlightsSupported && !this.loading) {
+              Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
+              Row({ space: Tokens.spaceS }) {
+                SymbolGlyph($r('sys.symbol.info_circle'))
+                  .fontSize('15vp')
+                  .fontColor([Colors.secondary])
+                  .accessibilityLevel('no')
+                Text(tr('labs_timeline_highlights_unsupported'))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceM, bottom: Tokens.spaceM })
+              .id('settings.labs.timeline_highlights.unsupported')
+            }
+
+            Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
+            Column({ space: Tokens.spaceS }) {
+              this.detailLine(tr('labs_scope_label'), tr('labs_timeline_highlights_scope'))
+              this.detailLine(tr('labs_activation_label'), tr('labs_timeline_highlights_activation'))
+              this.detailLine(tr('labs_rollback_label'), tr('labs_timeline_highlights_rollback'))
             }
             .width('100%')
             .padding(Tokens.spaceL)
