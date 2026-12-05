@@ -18,19 +18,22 @@ import { HubProfile, ResourceRow, Wire } from '../models/Wire';
 import { DashboardPoint, MachineAgent, MachineAlert, MachineReading, formatGpuPercent, formatGpuSummaryText, formatGpuVramUsage, formatMachineLoad, machineAgents, machineAlerts, machineBytes,
   machineConcern, machineAgentTimeBeside, machineGpus, machineKey, machineOnline, machinePending, machinePercent, machineTokens, machineTokenTotal,
   dashboardLabelTicks, dashboardTickLeft, machineTrace, machineAvatarSymbol, osFamily, percentOf } from '../models/MachineDashboard';
-import type { MachineGpuReading } from '../models/MachineDashboard';
+import type { MachineGpuReading, MachineProblem } from '../models/MachineDashboard';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { MachineChart } from './MachineChart';
+import { MachineLimitSheet } from './MachineLimitSheet';
 import { MachineSubscriptionUsage,SubscriptionAccount } from '../models/MachineSubscriptionUsage';
 import { MachineSubscriptionCards } from './MachineSubscriptionCards';
 import { parseCoreUsages } from '../core/MachineOps';
 import {
+  MachineAlertChips,
   MachineClipboardSection,
   MachineComputerControlSection,
   MachineCoreBarsCard,
   MachineDesktopSection,
   MachineEngineSection,
-  MachineNodeDoctorSection
+  MachineNodeDoctorSection,
+  machineAlertDisplayLabel
 } from './MachineOpsSections';
 
 const MARKS: Record<string,Resource> = {
@@ -113,7 +116,7 @@ class ComputerCard {
     this.needs = this.agents.filter((a:MachineAgent) => a.counted === 'needs_you').length;
     this.working = this.agents.filter((a:MachineAgent) => a.counted === 'working').length;
     this.idle = this.agents.length - this.needs - this.working;
-    this.priority = machineConcern(this.raw,this.online,this.alerts,this.needs);
+    this.priority = machineConcern(this.raw,this.online,this.alerts,this.needs,sample?.latest);
     this.tokens = sample ? machineTokenTotal(Wire.object(sample.usage,'today')) : 0;
     this.stamp = JSON.stringify([this.key,row.raw,sample?.latest,sample?.usage,this.needs,this.working,this.idle]);
   }
@@ -182,6 +185,11 @@ export struct MachineDirectory {
   @Local private range: number = 0;
   @Local private shownRange: number = 0;
   @Local private inspected: number = 0;
+  @Local private limitSheetOpen: boolean = false;
+  @Local private limitSheetMachineKey: string = '';
+  @Local private limitSheetMachineName: string = '';
+  @Local private limitSheetKind: 'processes' | 'open_files' = 'processes';
+  @Local private limitSheetFallback: MachineProblem | undefined = undefined;
   private revision: number = 0;
   private timer: number = -1;
   private bound: string = '';
@@ -379,12 +387,30 @@ export struct MachineDirectory {
       Text(label).fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontColor(Colors.secondary).maxLines(1)
     }.constraintSize({minWidth:'30%'}).flexGrow(1).flexShrink(0)
   }
-  @Builder tag(a:MachineAlert) {
-    Row({space:Tokens.spaceXs}) {
-      SymbolGlyph(a.severity === 2 ? $r('sys.symbol.exclamationmark_circle_fill') : $r('sys.symbol.exclamationmark_triangle_fill')).fontSize('12vp').fontColor([a.severity === 2 ? Colors.danger : Colors.working])
-      Text(tr(a.key)).fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontWeight(FontWeight.Medium).fontColor(Colors.ink)
-    }.padding({left:Tokens.spaceS,right:Tokens.spaceS,top:Tokens.spaceXs,bottom:Tokens.spaceXs}).borderRadius(Tokens.radiusCapsule)
-      .backgroundColor(a.severity === 2 ? Colors.dangerWash : Colors.workingWash)
+  private openLimitSheet(card: ComputerCard, alert: MachineAlert): void {
+    if (!alert.problem || (alert.kind !== 'processes' && alert.kind !== 'open_files')) return;
+    this.limitSheetMachineKey = card.key;
+    this.limitSheetMachineName = card.row.title && card.row.title !== card.row.id ? card.row.title : (card.row.title || card.row.id || tr('machine'));
+    this.limitSheetKind = alert.kind === 'open_files' ? 'open_files' : 'processes';
+    this.limitSheetFallback = alert.problem;
+    this.limitSheetOpen = true;
+  }
+
+  private liveLimitSample(): Record<string, Object> | undefined {
+    if (this.selected) return this.detailSample?.latest;
+    return this.readings.get(this.limitSheetMachineKey)?.latest;
+  }
+
+  @Builder limitSheetBuilder() {
+    if (this.limitSheetFallback) {
+      MachineLimitSheet({
+        machineName: this.limitSheetMachineName,
+        kind: this.limitSheetKind,
+        fallbackProblem: this.limitSheetFallback,
+        liveSample: this.liveLimitSample(),
+        onClose: () => { this.limitSheetOpen = false; }
+      })
+    }
   }
   private canViewScreen(row: ResourceRow): boolean {
     const owner = this.model.directoryOwnerFor(row);
@@ -433,9 +459,16 @@ export struct MachineDirectory {
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').alignItems(VerticalAlign.Top)
-      if (c.alerts.length > 0) Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{main:LengthMetrics.vp(6),cross:LengthMetrics.vp(3)}}) {
-        ForEach(c.alerts,(a:MachineAlert) => { this.tag(a) },(a:MachineAlert) => a.key+String(a.severity))
-      }.width('100%')
+      if (c.alerts.length > 0) {
+        MachineAlertChips({
+          alerts: c.alerts,
+          compact: this.isCompact,
+          machineId: c.row.id,
+          hasStorageMap: true,
+          onSelectLimit: (a: MachineAlert) => this.openLimitSheet(c, a),
+          onSelectDisk: () => this.onStorageMap(c.row)
+        })
+      }
       if (c.online) Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{main:LengthMetrics.vp(8),cross:LengthMetrics.vp(4)}}) {
         this.count(tr('needs_you'),c.needs,Colors.needs,Colors.needsMark)
         this.count(tr('working'),c.working,Colors.working,Colors.workingMark)
@@ -482,7 +515,7 @@ export struct MachineDirectory {
       .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
       .onClick(() => { Haptics.tap(); if (selected) this.onDetails(c.row); else this.onMachine(c.row); })
       .accessibilityGroup(true).accessibilityText([c.row.title,this.status(c),this.hardware(c),c.online ? [c.needs+' '+tr('needs_you'),c.working+' '+tr('working'),c.idle+' '+tr('machine_agent_idle')].join(' · ') : this.reason(c),
-        ...c.alerts.map((a:MachineAlert) => tr(a.key))].filter((v:string) => !!v).join(' · ')).id(selected ? 'machines.selected' : 'machines.row')
+        ...c.alerts.map((a:MachineAlert) => machineAlertDisplayLabel(a))].filter((v:string) => !!v).join(' · ')).id(selected ? 'machines.selected' : 'machines.row')
   }
 
   private ageLabel(stamp: number): string {
@@ -787,7 +820,7 @@ export struct MachineDirectory {
       Row({space:5}) {
         Text(tile.title).fontSize(Tokens.typeSize('caption', this.isCompact)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary).maxLines(2).flexShrink(1)
         if (alert) SymbolGlyph($r('sys.symbol.exclamationmark_circle_fill')).fontSize('13vp')
-          .fontColor([alert.severity === 2 ? Colors.danger : Colors.working]).accessibilityText(tr(alert.key))
+          .fontColor([alert.severity === 2 ? Colors.danger : Colors.working]).accessibilityText(machineAlertDisplayLabel(alert))
       }
       Text(tile.value).fontSize(Tokens.typeSize('pageTitle', this.isCompact)).minFontScale(Tokens.typeMinScale('pageTitle')).maxFontScale(Tokens.typeMaxScale('pageTitle')).fontFeature(Tokens.tabularNumerals).minFontSize(16).maxFontSize(22).maxLines(1).fontWeight(FontWeight.Bold).fontColor(Colors.ink)
       Text(tile.detail || ' ').fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontFeature(Tokens.tabularNumerals).minFontSize(9).maxFontSize(12)
@@ -1059,6 +1092,7 @@ export struct MachineDirectory {
       .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark))
   }
   build() {
+    Stack() {
     Refresh({refreshing:$$this.refreshing}) {
       List({space:Tokens.inset}) {
         if (this.selected) {
@@ -1175,5 +1209,14 @@ export struct MachineDirectory {
       this.sync(true); this.refreshing=this.active && this.model.connected;
     }).width('100%').height('100%').backgroundColor(Colors.listGroup(this.selected !== undefined))
       .onAreaChange((_:Area,area:Area)=>{ const w=Number(area.width); if (Number.isFinite(w) && w>0 && Math.abs(w-this.paneWidth)>0.5) this.paneWidth=w; })
+    Column() {}.width(0).height(0)
+      .bindSheet($$this.limitSheetOpen, this.limitSheetBuilder(), {
+        height: SheetSize.LARGE,
+        showClose: false,
+        dragBar: true,
+        backgroundColor: Colors.sheetBackground,
+        onDisappear: () => { this.limitSheetOpen = false; }
+      })
+    }.width('100%').height('100%')
   }
 }

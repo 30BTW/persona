@@ -7117,6 +7117,10 @@ struct Index {
         onToggleCodeDetach: () => this.handleCodeDetachToggle(),
         onPopOutCodeWindow: () => { void this.togglePopOutWindow('code'); },
         onPopOutScreenWindow: (machine?: ResourceRow) => { void this.togglePopOutWindow('screen', machine); },
+        onOpenStorageMap: (machine: ResourceRow) => {
+          this.storageUsageRow = machine;
+          this.storageUsageSheetShown = true;
+        },
         onToggleFloatPulse: () => { void this.toggleFloatPulseWindow(); },
         onOpenShortcutsHud: () => this.toggleShortcutHud(),
         onFocusPane: () => { this.focusedPane = 'workbench'; }

@@ -47,6 +47,60 @@ export class HubRepository {
     this.transport = transport || new HubTransport(config); this.owner = config.managerId; this.changed = changed; this.defaultOwner = defaultOwner;
     if (local) this.mutations = MutationStore.shared(local, JSON.stringify([config.hubId, config.managerId]));
   }
+  private propagateCallFailure(error: Object): Error {
+    if (error instanceof HttpFailure) {
+      if (error.status !== 409) return error;
+      if (error.rawBody) {
+        const parsed = Wire.parse(error.rawBody);
+        const bodyMsg = Wire.text(parsed, 'user_message') || Wire.text(parsed, 'error') || Wire.text(parsed, 'message');
+        if (!error.userMessage && bodyMsg) {
+          return new HttpFailure(error.status, error.code, error.resultUnknown, error.resultPending, bodyMsg,
+            error.requestId, error.todoId, error.todoTitle, error.todoUrl, error.rawBody);
+        }
+        return error;
+      }
+      const errRec = error as Object as Record<string, Object>;
+      const flatKeys: string[] = [];
+      const flatVals: Object[] = [];
+      for (const k of ['code', 'reason', 'message', 'occupant', 'program', 'title', 'occupant_session_id', 'working', 'close_token']) {
+        if (errRec[k] !== undefined) {
+          flatKeys.push(k);
+          flatVals.push(errRec[k]);
+        }
+      }
+      if (flatKeys.length > 0) {
+        const synthesizedBody = JSON.stringify(Wire.payload(flatKeys, flatVals));
+        const msg = error.userMessage || Wire.text(errRec, 'message');
+        return new HttpFailure(409, error.code, error.resultUnknown, error.resultPending, msg,
+          error.requestId, error.todoId, error.todoTitle, error.todoUrl, synthesizedBody);
+      }
+      return error;
+    }
+    const rec = error as Record<string, Object>;
+    if (rec && Wire.number(rec, 'status') === 409) {
+      const code = Wire.text(rec, 'code', 'agent_busy');
+      const rawBody = Wire.text(rec, 'rawBody');
+      const msg = Wire.text(rec, 'userMessage', Wire.text(rec, 'user_message', Wire.text(rec, 'error', Wire.text(rec, 'message'))));
+      if (rawBody) {
+        return new HttpFailure(409, code, false, false, msg, '', '', '', '', rawBody);
+      }
+      const keys: string[] = ['code'];
+      const vals: Object[] = [code];
+      for (const k of ['reason', 'occupant', 'program', 'title', 'occupant_session_id', 'working', 'close_token']) {
+        if (rec[k] !== undefined) {
+          keys.push(k);
+          vals.push(rec[k]);
+        }
+      }
+      if (msg) {
+        keys.push('message');
+        vals.push(msg);
+      }
+      return new HttpFailure(409, code, false, false, msg, '', '', '', '', JSON.stringify(Wire.payload(keys, vals)));
+    }
+    return new HttpFailure(0, 'result_unknown', true);
+  }
+
   async call(path: string, method: string = 'GET', body: Record<string, Object> = {}, op: string = '', admit?: () => boolean, completedAsAck: boolean = false,
     acknowledged?: (result: Record<string, Object>) => boolean, emptyRequest: boolean = false,
     messageRequestBytes?: number, extraHeaders?: Record<string, string>, customTimeout?: number): Promise<Record<string, Object>> {
@@ -60,7 +114,17 @@ export class HubRepository {
       : method === 'POST' && path.endsWith('/fork') ? 100000 : undefined;
     if (method === 'GET' || !this.mutations) {
       if (admit && !admit()) throw new HttpFailure(0, 'request_updated', false);
-      const result = Wire.parse(await this.transport.request(path, method, payload, op, messageRequestBytes, timeout, extraHeaders));
+      let result: Record<string, Object>;
+      try {
+        result = Wire.parse(await this.transport.request(path, method, payload, op, messageRequestBytes, timeout, extraHeaders));
+      } catch (error) {
+        if (error instanceof HttpFailure && error.status !== 409) throw error;
+        const normalized = this.propagateCallFailure(error as Object);
+        if (normalized instanceof HttpFailure && normalized.code === 'result_unknown' && !(error instanceof HttpFailure)) {
+          throw error as Error;
+        }
+        throw normalized;
+      }
       if (method !== 'GET') {
         const state = Wire.text(result, 'state');
         if (state === 'pending' || state === 'unknown' || Wire.text(result, 'delivered') === 'unknown') {
@@ -86,8 +150,7 @@ export class HubRepository {
       if (completedAsAck && record.state === 'done') return Wire.payload(['state'], ['done']);
       if (record.state === 'pending' && !pendingReceipt) await this.mutations.finish(record, error instanceof HttpFailure && error.resultPending ? 'pending' : error instanceof HttpFailure && !error.resultUnknown ? 'failed' : 'unknown');
       if (completedAsAck && record.state === 'done') return Wire.payload(['state'], ['done']);
-      if (error instanceof HttpFailure) throw error;
-      throw new HttpFailure(0, 'result_unknown', true);
+      throw this.propagateCallFailure(error as Object);
     } finally { this.changed(); }
   }
   async callWithHeaders(
@@ -326,6 +389,16 @@ export class HubRepository {
   }
 
   async stop(row: ResourceRow, admit?: () => boolean): Promise<void> { await this.call('/api/v1/sessions/' + segment(row.machine) + '/' + segment(row.session || row.id) + '/interrupt', 'POST', {}, '', admit); }
+  async closeSession(
+    machineId: string,
+    sessionId: string,
+    terminalToken: string = '',
+    admit?: () => boolean
+  ): Promise<Record<string, Object>> {
+    const cleanToken = (terminalToken || '').trim();
+    const body = cleanToken ? Wire.payload(['terminal_token'], [cleanToken]) : Wire.payload([], []);
+    return this.call('/api/v1/sessions/' + segment(machineId) + '/' + segment(sessionId) + '/close', 'POST', body, '', admit);
+  }
   async decisions(): Promise<Record<string, Object>[]> {
     const result = await this.call('/api/v1/interactions'); return Wire.rows(result, 'interactions');
   }

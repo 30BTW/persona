@@ -56,6 +56,12 @@ import type {
   NodeHealthFeature
 } from '../core/MachineOps';
 import { ClientModel } from '../models/ClientModel';
+import {
+  MachineAlert,
+  formatMachineAlertLabel,
+  machineBytes,
+  opensLimitSheetKind
+} from '../models/MachineDashboard';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { HttpFailure } from '../platform/HubTransport';
@@ -65,6 +71,134 @@ import { ScreenCredentialStore } from '../platform/ScreenCredentialStore';
 
 function machineOwner(model: ClientModel, row: ResourceRow): ClientModel | undefined {
   return model.directoryOwnerFor(row) || (model.connected || model.demo ? model : undefined);
+}
+
+export function machineAlertDisplayLabel(alert: MachineAlert): string {
+  if (alert.kind === 'processes' || alert.kind === 'open_files' || (alert.kind === 'disk' && alert.problem)) {
+    return formatMachineAlertLabel(
+      {
+        key: alert.key,
+        severity: alert.severity,
+        kind: alert.kind,
+        problem: alert.problem
+      },
+      {
+        processesTitle: tr('machine_problem_processes'),
+        openFilesTitle: tr('machine_problem_open_files'),
+        cpuTitle: tr('machine_high_cpu'),
+        memoryTitle: tr('machine_low_memory'),
+        diskTitle: tr('machine_full_disk'),
+        loadTitle: tr('machine_high_load'),
+        ofLimitTemplate: tr('machine_of_limit'),
+        alertWithValueTemplate: tr('machine_alert_with_value'),
+        diskFreeTemplate: tr('machine_alert_disk_free'),
+        formatBytes: machineBytes
+      }
+    );
+  }
+  return tr(alert.key);
+}
+
+/** Tappable alert/problem chips: processes & open_files open MachineLimitSheet; disk opens Storage Usage Map. */
+@ComponentV2
+export struct MachineAlertChips {
+  @Require @Param alerts: MachineAlert[];
+  @Param compact: boolean = false;
+  @Param machineId: string = '';
+  @Param hasStorageMap: boolean = true;
+  @Event onSelectLimit: (alert: MachineAlert) => void = (_alert: MachineAlert): void => {};
+  @Event onSelectDisk: () => void = (): void => {};
+
+  private alertId(alert: MachineAlert): string {
+    const suffix = this.machineId ? '.' + this.machineId : '';
+    return 'machine.alert.' + alert.kind + suffix;
+  }
+
+  private isLimitAlert(alert: MachineAlert): boolean {
+    return opensLimitSheetKind(alert.kind) && !!alert.problem;
+  }
+
+  private isDiskTapAlert(alert: MachineAlert): boolean {
+    return alert.kind === 'disk' && this.hasStorageMap;
+  }
+
+  @Builder chipContent(alert: MachineAlert, interactive: boolean) {
+    Row({ space: Tokens.spaceXs }) {
+      SymbolGlyph(
+        alert.severity === 2
+          ? $r('sys.symbol.exclamationmark_circle_fill')
+          : $r('sys.symbol.exclamationmark_triangle_fill')
+      )
+        .fontSize('12vp')
+        .fontColor([alert.severity === 2 ? Colors.danger : Colors.working])
+      Text(machineAlertDisplayLabel(alert))
+        .fontSize(Tokens.typeSize('label', this.compact))
+        .minFontScale(Tokens.typeMinScale('label'))
+        .maxFontScale(Tokens.typeMaxScale('label'))
+        .fontFeature(Tokens.tabularNumerals)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Colors.ink)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .flexShrink(1)
+      if (interactive) {
+        SymbolGlyph(Symbols.expand)
+          .fontSize('10vp')
+          .fontColor([Colors.tertiary])
+      }
+    }
+    .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+    .borderRadius(Tokens.radiusCapsule)
+    .backgroundColor(alert.severity === 2 ? Colors.dangerWash : Colors.workingWash)
+  }
+
+  build() {
+    if (this.alerts.length > 0) {
+      Flex({
+        wrap: FlexWrap.Wrap,
+        alignItems: ItemAlign.Center,
+        alignContent: FlexAlign.Center,
+        space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(3) }
+      }) {
+        ForEach(this.alerts, (alert: MachineAlert) => {
+          if (this.isLimitAlert(alert)) {
+            Button({ type: ButtonType.Normal }) {
+              this.chipContent(alert, true)
+            }
+            .padding(0)
+            .backgroundColor(Color.Transparent)
+            .borderRadius(Tokens.radiusCapsule)
+            .responseRegion(ButtonStyles.barTouchRegion(24))
+            .accessibilityText(machineAlertDisplayLabel(alert) + ' · ' + tr('machine_limit_open'))
+            .id(this.alertId(alert))
+            .onClick(() => {
+              Haptics.tap();
+              this.onSelectLimit(alert);
+            })
+          } else if (this.isDiskTapAlert(alert)) {
+            Button({ type: ButtonType.Normal }) {
+              this.chipContent(alert, true)
+            }
+            .padding(0)
+            .backgroundColor(Color.Transparent)
+            .borderRadius(Tokens.radiusCapsule)
+            .responseRegion(ButtonStyles.barTouchRegion(24))
+            .accessibilityText(machineAlertDisplayLabel(alert) + ' · ' + tr('machine_problem_open_storage'))
+            .id(this.alertId(alert))
+            .onClick(() => {
+              Haptics.tap();
+              this.onSelectDisk();
+            })
+          } else {
+            this.chipContent(alert, false)
+          }
+        }, (alert: MachineAlert) =>
+          alert.kind + ':' + alert.key + ':' + String(alert.severity) + ':' +
+          (alert.problem ? String(alert.problem.used) + '/' + String(alert.problem.limit) : '')
+        )
+      }.width('100%')
+    }
+  }
 }
 
 /** Per-core CPU utilization bars (`latest.cores`) for multi-core computers. */

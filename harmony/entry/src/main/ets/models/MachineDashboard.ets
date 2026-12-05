@@ -9,9 +9,55 @@ import {
   formatGpuVramUsage,
   parseMachineGpus
 } from '../core/SupervisionFleet';
+import type {
+  MachineAlertDescriptor,
+  MachineAlertKind,
+  MachineAlertLabelTemplates,
+  MachineLimitSheetModel,
+  MachineProblem,
+  MachineProblemKind,
+  MachineProblemSeverity
+} from '../core/MachineProblems';
+import {
+  buildMachineLimitSheetModel,
+  deduplicateMachineProblems,
+  deriveMachineAlerts,
+  formatMachineAlertLabel,
+  formatOfLimit,
+  machineConcernWithProblems,
+  opensLimitSheetKind,
+  parseMachineProblems,
+  problemFreeBytes,
+  problemShare,
+  resolveLiveMachineProblem
+} from '../core/MachineProblems';
 
-export { formatGpuMemoryMbGb, formatGpuPercent, formatGpuSummaryText, formatGpuVramUsage, parseMachineGpus };
-export type { MachineGpuReading };
+export {
+  buildMachineLimitSheetModel,
+  deduplicateMachineProblems,
+  formatGpuMemoryMbGb,
+  formatGpuPercent,
+  formatGpuSummaryText,
+  formatGpuVramUsage,
+  formatMachineAlertLabel,
+  formatOfLimit,
+  opensLimitSheetKind,
+  parseMachineGpus,
+  parseMachineProblems,
+  problemFreeBytes,
+  problemShare,
+  resolveLiveMachineProblem
+};
+export type {
+  MachineAlertDescriptor,
+  MachineAlertKind,
+  MachineAlertLabelTemplates,
+  MachineGpuReading,
+  MachineLimitSheetModel,
+  MachineProblem,
+  MachineProblemKind,
+  MachineProblemSeverity
+};
 
 export class MachineReading {
   system: Record<string,Object>;
@@ -35,7 +81,19 @@ export function machineGpus(reading: MachineReading | undefined): MachineGpuRead
 export class MachineAlert {
   readonly key: string;
   readonly severity: number;
-  constructor(key: string, severity: number) { this.key = key; this.severity = severity; }
+  readonly kind: MachineAlertKind;
+  readonly problem?: MachineProblem;
+  constructor(
+    key: string,
+    severity: number,
+    kind: MachineAlertKind = 'other',
+    problem?: MachineProblem
+  ) {
+    this.key = key;
+    this.severity = severity;
+    this.kind = kind;
+    this.problem = problem;
+  }
 }
 
 export class DashboardPoint {
@@ -108,20 +166,26 @@ export function machineAlerts(reading: MachineReading | undefined, system: Recor
   const cpu = Wire.number(data,'cpu',-1), load = Wire.number(data,'load',-1), cores = Wire.number(system,'cores');
   const memory = percentOf(Wire.number(data,'mem_used',-1), Wire.number(data,'mem_total'));
   const disk = percentOf(Wire.number(data,'disk_used',-1), Wire.number(data,'disk_total'));
-  const result: MachineAlert[] = [];
-  const add = (key:string, v:number, warning:number, critical:number):void => {
-    if (v >= warning) result.push(new MachineAlert(key, v >= critical ? 2 : 1));
-  };
-  add('machine_high_cpu', cpu, 75, 90); add('machine_low_memory', memory, 80, 90);
-  add('machine_full_disk', disk, 80, 90); if (cores > 0) add('machine_high_load', load / cores, 1, 2);
-  return result.sort((a: MachineAlert,b: MachineAlert) => b.severity - a.severity);
+  const descriptors = deriveMachineAlerts(data, {
+    cpu,
+    memoryPercent: memory,
+    diskPercent: disk,
+    load,
+    cores
+  });
+  return descriptors.map((d: MachineAlertDescriptor): MachineAlert =>
+    new MachineAlert(d.key, d.severity, d.kind, d.problem)
+  );
 }
-export function machineConcern(data: Record<string,Object>, online: boolean, alerts: MachineAlert[], waiting: number): number {
-  if (machinePending(data)) return 0;
-  if (!online) return 1;
-  if (alerts.length) return alerts[0].severity === 2 ? 2 : 3;
-  if (waiting) return 4;
-  return Wire.bool(data,'node_mismatch') || Wire.bool(data,'deploying') ? 5 : 6;
+export function machineConcern(data: Record<string,Object>, online: boolean, alerts: MachineAlert[], waiting: number, sample?: Object | null): number {
+  return machineConcernWithProblems(
+    machinePending(data),
+    online,
+    alerts,
+    waiting,
+    Wire.bool(data,'node_mismatch') || Wire.bool(data,'deploying'),
+    sample
+  );
 }
 
 // Match the iPhone session row: short words can keep the time beside them at any size.

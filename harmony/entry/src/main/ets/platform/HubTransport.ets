@@ -13,6 +13,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { i18n } from '@kit.LocalizationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AGENT_MESSAGE_HOLD, CLOSEOUT_MARKDOWN_FEATURE, isAgentMessagePost, heldReceipt202, hubUserMessage, planOverlapRef, publicMutationError, resolveHttpFeaturesHeader, writeResultUnknown } from '../core/TransportPolicy';
+import { extractFlatConflictFields } from '../core/OccupiedTerminalClose';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { cert } from '@kit.DeviceCertificateKit';
 import { connection, socket } from '@kit.NetworkKit';
@@ -110,6 +111,13 @@ export class HttpFailure extends Error {
   readonly todoTitle: string;
   readonly todoUrl: string;
   readonly rawBody: string;
+  readonly fields: Record<string, Object>;
+  readonly occupant: string;
+  readonly program: string;
+  readonly title: string;
+  readonly occupant_session_id: string;
+  readonly working: boolean;
+  readonly close_token: string;
   constructor(status: number, code: string, resultUnknown: boolean = false, resultPending: boolean = false, userMessage: string = '', requestId: string = '',
     todoId: string = '', todoTitle: string = '', todoUrl: string = '', rawBody: string = '') {
     super(code || 'request_failed');
@@ -118,12 +126,21 @@ export class HttpFailure extends Error {
     this.code = code || 'request_failed';
     this.resultUnknown = resultUnknown;
     this.resultPending = resultPending;
-    this.userMessage = userMessage;
     this.requestId = requestId;
     this.todoId = todoId;
     this.todoTitle = todoTitle;
     this.todoUrl = todoUrl;
     this.rawBody = rawBody;
+    const parsed: Record<string, Object> = extractFlatConflictFields(rawBody);
+    this.fields = parsed;
+    const parsedMsg = typeof parsed['message'] === 'string' ? (parsed['message'] as string) : '';
+    this.userMessage = userMessage || (status === 409 ? parsedMsg : '');
+    this.occupant = typeof parsed['occupant'] === 'string' ? (parsed['occupant'] as string) : '';
+    this.program = typeof parsed['program'] === 'string' ? (parsed['program'] as string) : '';
+    this.title = typeof parsed['title'] === 'string' ? (parsed['title'] as string) : '';
+    this.occupant_session_id = typeof parsed['occupant_session_id'] === 'string' ? (parsed['occupant_session_id'] as string) : '';
+    this.working = parsed['working'] === true;
+    this.close_token = typeof parsed['close_token'] === 'string' ? (parsed['close_token'] as string) : '';
   }
 }
 

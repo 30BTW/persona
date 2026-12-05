@@ -5267,9 +5267,13 @@ export class DemoRepository extends HubRepository {
     }
     const system = demoRecord(['os', 'distro', 'name', 'version', 'cores', 'memory'],
       ['darwin', 'macos', 'macOS Sequoia', '15.6', 12, 38654705664]);
-    const latest = demoRecord(['cpu', 'cores', 'load', 'mem_used', 'mem_total', 'disk_used', 'disk_total', 'net_rx', 'net_tx', 'gpus'],
+    const latest = demoRecord(['cpu', 'cores', 'load', 'mem_used', 'mem_total', 'disk_used', 'disk_total', 'net_rx', 'net_tx', 'gpus', 'problems'],
       [28.4, [24, 38, 15, 62, 19, 44, 28, 31, 12, 18, 22, 16], 2.4, 19327352832, 38654705664, 412316860416, 1000204886016, 485000, 142000,
-        [demoRecord(['index', 'name', 'utilization_percent', 'memory_used_bytes', 'memory_total_bytes', 'temp_c'], [0, 'NVIDIA RTX 4090', 38.5, 8589934592, 25769803776, 54])]]);
+        [demoRecord(['index', 'name', 'utilization_percent', 'memory_used_bytes', 'memory_total_bytes', 'temp_c'], [0, 'NVIDIA RTX 4090', 38.5, 8589934592, 25769803776, 54])],
+        [
+          demoRecord(['kind', 'severity', 'used', 'limit', 'culprit', 'culprit_count'], ['processes', 'warning', 2410, 2666, 'ExampleHelper', 312]),
+          demoRecord(['kind', 'severity', 'used', 'limit'], ['open_files', 'warning', 9310, 10240])
+        ]]);
     const today = demoRecord(['in', 'out', 'cache_write', 'cache_read'], [184000, 62000, 41000, 980000]);
     const usage = demoRecord(['per_minute', 'today', 'recent'], [12400, today, [8200, 9600, 11200, 10800, 13400, 12900, 11800, 12400]]);
     return demoRecord(['machine_id', 'system', 'latest', 'points', 'usage'], [DEMO_MACHINE, system, latest, points, usage]);

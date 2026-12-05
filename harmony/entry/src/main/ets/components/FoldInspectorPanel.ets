@@ -9,8 +9,10 @@ import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
 import { ClientModel } from '../models/ClientModel';
-import { MachineReading, formatGpuSummaryText, machineGpus, machineKey, machineOnline, machinePercent, osFamily } from '../models/MachineDashboard';
-import type { MachineGpuReading } from '../models/MachineDashboard';
+import { MachineAlert, MachineReading, formatGpuSummaryText, machineAlerts, machineConcern, machineGpus, machineKey, machineOnline, machinePercent, osFamily } from '../models/MachineDashboard';
+import type { MachineGpuReading, MachineProblem } from '../models/MachineDashboard';
+import { MachineAlertChips } from './MachineOpsSections';
+import { MachineLimitSheet } from './MachineLimitSheet';
 import { SubscriptionAccount, SubscriptionWindow, usageProviderTitle } from '../models/MachineSubscriptionUsage';
 import { SessionWorkspace } from '../models/SessionWorkspace';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -90,6 +92,7 @@ export struct FoldInspectorPanel {
   @Event onToggleCodeDetach: () => void = () => {};
   @Event onPopOutCodeWindow: () => void = () => {};
   @Event onPopOutScreenWindow: (machine?: ResourceRow) => void = (_machine?: ResourceRow) => {};
+  @Event onOpenStorageMap: (machine: ResourceRow) => void = (_machine: ResourceRow) => {};
   @Event onToggleFloatPulse: () => void = () => {};
   @Event onOpenShortcutsHud: () => void = () => {};
   @Event onFocusPane: () => void = () => {};
@@ -108,6 +111,11 @@ export struct FoldInspectorPanel {
   private dragStartWidth: number = 288;
   private lastDragWidth: number = 288;
   @Local private pressedActionId: string = '';
+  @Local private limitSheetOpen: boolean = false;
+  @Local private limitSheetMachineKey: string = '';
+  @Local private limitSheetMachineName: string = '';
+  @Local private limitSheetKind: 'processes' | 'open_files' = 'processes';
+  @Local private limitSheetFallback: MachineProblem | undefined = undefined;
   private telemetryRevision: number = 0;
 
   aboutToAppear(): void {
@@ -395,6 +403,69 @@ export struct FoldInspectorPanel {
     if (!machineOnline(machine)) return [];
     const key = machineKey(machine.group, machine.manager, machine.id);
     return machineGpus(this.machineReadings.get(key));
+  }
+
+  private machineAlertsFor(machine: ResourceRow): MachineAlert[] {
+    if (!machineOnline(machine)) return [];
+    const key = machineKey(machine.group, machine.manager, machine.id);
+    const reading = this.machineReadings.get(key);
+    const sys = reading && Object.keys(reading.system).length ? reading.system : Wire.object(machine.data(), 'system');
+    return machineAlerts(reading, sys);
+  }
+
+  private orderedMachineRows(): ResourceRow[] {
+    return this.machineRows().slice().sort((a: ResourceRow, b: ResourceRow): number => {
+      const aAlerts = this.machineAlertsFor(a);
+      const bAlerts = this.machineAlertsFor(b);
+      const aKey = machineKey(a.group, a.manager, a.id);
+      const bKey = machineKey(b.group, b.manager, b.id);
+      const aPriority = machineConcern(a.data(), machineOnline(a), aAlerts, this.machineSummary(a).needsYou, this.machineReadings.get(aKey)?.latest);
+      const bPriority = machineConcern(b.data(), machineOnline(b), bAlerts, this.machineSummary(b).needsYou, this.machineReadings.get(bKey)?.latest);
+      return aPriority - bPriority;
+    });
+  }
+
+  private openLimitSheetFor(machine: ResourceRow, alert: MachineAlert): void {
+    if (!alert.problem || (alert.kind !== 'processes' && alert.kind !== 'open_files')) return;
+    this.limitSheetMachineKey = machineKey(machine.group, machine.manager, machine.id);
+    this.limitSheetMachineName = machine.title || machine.id || tr('machine');
+    this.limitSheetKind = alert.kind === 'open_files' ? 'open_files' : 'processes';
+    this.limitSheetFallback = alert.problem;
+    this.limitSheetOpen = true;
+  }
+
+  private liveLimitSample(): Record<string, Object> | undefined {
+    return this.machineReadings.get(this.limitSheetMachineKey)?.latest;
+  }
+
+  @Builder limitSheetBuilder() {
+    if (this.limitSheetFallback) {
+      MachineLimitSheet({
+        machineName: this.limitSheetMachineName,
+        kind: this.limitSheetKind,
+        fallbackProblem: this.limitSheetFallback,
+        liveSample: this.liveLimitSample(),
+        onClose: () => { this.limitSheetOpen = false; }
+      })
+    }
+  }
+
+  private machineCardKey(machine: ResourceRow): string {
+    const key = machineKey(machine.group, machine.manager, machine.id);
+    const reading = this.machineReadings.get(key);
+    const alerts = this.machineAlertsFor(machine);
+    const alertSig = alerts.map((a: MachineAlert): string =>
+      a.kind + ':' + String(a.severity) + ':' +
+      (a.problem ? String(a.problem.used) + '/' + String(a.problem.limit) + ':' + a.problem.culprit : '')
+    ).join('|');
+    const summary = this.machineSummary(machine);
+    const cpu = reading ? String(Wire.number(reading.latest, 'cpu', -1)) : '-';
+    const load = reading ? String(Wire.number(reading.latest, 'load', -1)) : '-';
+    const gpus = this.machineGpuList(machine).map((g: MachineGpuReading): string =>
+      String(g.index) + ':' + String(g.utilizationPercent) + ':' + String(g.memoryUsedBytes) + ':' + String(g.tempC)
+    ).join(',');
+    return machine.key() + ':' + machine.raw + ':' + String(summary.needsYou) + ':' + String(summary.working) +
+      ':' + cpu + ':' + load + ':' + alertSig + ':' + gpus;
   }
 
   private machineHardwareCaption(machine: ResourceRow): string {
@@ -1329,7 +1400,7 @@ export struct FoldInspectorPanel {
             })
           } else {
             Column({ space: Tokens.spaceS }) {
-              ForEach(this.machineRows(), (machine: ResourceRow) => {
+              ForEach(this.orderedMachineRows(), (machine: ResourceRow) => {
                 Column({ space: Tokens.spaceXs }) {
                   Row({ space: Tokens.spaceS }) {
                     Circle()
@@ -1386,6 +1457,16 @@ export struct FoldInspectorPanel {
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .width('100%')
+                  }
+                  if (this.machineAlertsFor(machine).length > 0) {
+                    MachineAlertChips({
+                      alerts: this.machineAlertsFor(machine),
+                      compact: this.isCompactPane,
+                      machineId: machine.id,
+                      hasStorageMap: true,
+                      onSelectLimit: (a: MachineAlert) => this.openLimitSheetFor(machine, a),
+                      onSelectDisk: () => this.onOpenStorageMap(machine)
+                    })
                   }
                   if (this.formatLoadSummary(machine)) {
                     Text(this.formatLoadSummary(machine))
@@ -1454,7 +1535,7 @@ export struct FoldInspectorPanel {
                 .backgroundColor(Colors.control)
                 .borderRadius(Tokens.radiusControl)
                 .id('fold.workbench.machine.' + machine.id)
-              }, (machine: ResourceRow) => machine.key() + ':' + machine.raw)
+              }, (machine: ResourceRow) => this.machineCardKey(machine))
             }.width('100%')
           }
         }
@@ -1690,6 +1771,14 @@ export struct FoldInspectorPanel {
         }
       }.height('100%').layoutWeight(1).backgroundColor(Colors.grouped)
         .onClick(() => this.onFocusPane())
+      Column() {}.width(0).height(0)
+        .bindSheet($$this.limitSheetOpen, this.limitSheetBuilder(), {
+          height: SheetSize.LARGE,
+          showClose: false,
+          dragBar: true,
+          backgroundColor: Colors.sheetBackground,
+          onDisappear: () => { this.limitSheetOpen = false; }
+        })
     }
     .width(this.panelWidth)
     .height('100%')

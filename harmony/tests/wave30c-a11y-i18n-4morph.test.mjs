@@ -30,6 +30,7 @@ const WAVE_26_29_FILES = [
   'components/ComputerScreenPipOverlay.ets',
   'components/MachineOpsSections.ets',
   'components/StorageUsageSheet.ets',
+  'components/MachineLimitSheet.ets',
   'components/VoiceBar.ets',
   'components/CallReturnPill.ets',
   'components/UrgentCallScreen.ets',
