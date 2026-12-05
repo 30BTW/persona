@@ -1,9 +1,19 @@
-"""Validate docs/feature-map.md without introducing a second metadata format."""
+"""Validate docs/feature-map.md without introducing a second metadata format.
+
+A doc is cited by its section, `docs/x.md` ("Section"), resolved as scripts/test/test_doc_sections.py resolves quoted
+section names; never by line number. Line numbers in the large docs moved every day while the map kept them: on
+2026-12-06, 70 of the map's 127 doc anchors pointed at other text, and this test only noticed the one that fell on a
+blank line.
+"""
 import ast
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_doc_sections  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs/feature-map.md"
@@ -21,6 +31,16 @@ STATUS = {
 
 def cells(line):
     return [part.strip() for part in line.strip().strip("|").split("|")]
+
+
+# A doc section, as the map writes it: `docs/x.md` ("Section").
+DOC_SECTION = re.compile(r'`([A-Za-z0-9_+@./-]+\.md)` \("([^"]+)"\)')
+# A doc cited by line, in backticks or in prose ("docs/x.md:19-21"): refused (name its section).
+DOC_LINE = re.compile(r"(?<![A-Za-z0-9_+@./-])([A-Za-z0-9_+@./-]+\.md):(\d+(?:-\d+)?)")
+
+
+def doc_sections(text):
+    return DOC_SECTION.findall(text)
 
 
 def references(text):
@@ -82,14 +102,28 @@ def validate(root, doc):
                 errors.append(f"{where}: {HEADER[index]} has invalid status {status!r}")
         if not any(anchor.isdecimal() for _, anchor in references(row[4])):
             errors.append(f"{where}: Code needs a `file:line` reference")
-        if not list(references(row[5])):
+        if not list(references(row[5])) and not doc_sections(row[5]):
             errors.append(f"{where}: Test evidence needs a `file:line` or `file.py:Class.test_method` reference")
         if number == header + 2 and len(cells(lines[header])) != len(HEADER):
             errors.append(f"{where}: malformed table delimiter")
     checked = set()
     for number, line in enumerate(lines, 1):
+        for path, line_number in DOC_LINE.findall(line):
+            errors.append(f"docs/feature-map.md:{number}: {path}:{line_number} cites a doc by line, which moves; "
+                          f"name its section: `{path}` (\"Section\")")
+        for path, name in doc_sections(line):
+            if (path, name) in checked:
+                continue
+            checked.add((path, name))
+            source = root / path
+            if path.startswith("/") or ".." in Path(path).parts or not source.is_file():
+                errors.append(f"docs/feature-map.md:{number}: missing doc {path}")
+                continue
+            names, leads = test_doc_sections.targets(source.read_text(encoding="utf-8", errors="replace"))
+            if not test_doc_sections.resolves(test_doc_sections.normalize(name), names, leads):
+                errors.append(f"docs/feature-map.md:{number}: {path} has no section \"{name}\"")
         for path, anchor in references(line):
-            if (path, anchor) in checked:
+            if (path, anchor) in checked or path.endswith(".md"):  # a doc's line number is refused above
                 continue
             checked.add((path, anchor))
             if path.startswith("/") or ".." in Path(path).parts:
@@ -160,6 +194,35 @@ class FeatureMapTests(unittest.TestCase):
             self.assertTrue(any("outside 1..2" in error for error in validate(root, doc)))
             doc.write_text(header + row.replace("server/pair.go:1", "/tmp/pair.go:1"), encoding="utf-8")
             self.assertTrue(any("not repository-relative" in error for error in validate(root, doc)))
+
+    def test_a_doc_is_cited_by_section_not_line(self):
+        header = "| " + " | ".join(HEADER) + " |\n" + "| " + " | ".join(["---"] * len(HEADER)) + " |\n"
+        row = ("| Hub | Pairing | Pair | merged — code.<br>Guide: GUIDE | `server/pair.go:1` | "
+               "NOT_RUN — `server/pair_test.go:2` | NOT_RUN — no environment | GAP | Next |\n")
+        guide = "# Hub\n\nIntro.\n\n## Pairing (#12)\n\nA code is good for five minutes.\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "server").mkdir()
+            (root / "server/pair.go").write_text("func Pair() {}\n", encoding="utf-8")
+            (root / "server/pair_test.go").write_text("package hub\nfunc TestPair() {}\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs/hub.md").write_text(guide, encoding="utf-8")
+            doc = root / "feature-map.md"
+
+            def check(guide_ref, gap="Gap"):
+                doc.write_text(header + row.replace("GUIDE", guide_ref).replace("GAP", gap), encoding="utf-8")
+                return validate(root, doc)
+
+            self.assertEqual([], check('`docs/hub.md` ("Pairing")'))
+            # The section survives lines added above it; a line number would not.
+            (root / "docs/hub.md").write_text("# Hub\n\nMore intro.\n" + guide[5:], encoding="utf-8")
+            self.assertEqual([], check('`docs/hub.md` ("Pairing")'))
+            self.assertEqual(['docs/feature-map.md:3: docs/hub.md has no section "Unpairing"'],
+                             check('`docs/hub.md` ("Unpairing")'))
+            for cited, line in (("`docs/hub.md:7`", "7"), ("docs/hub.md:6-7", "6-7")):
+                errors = check('`docs/hub.md` ("Pairing")', gap=f"See {cited}")
+                self.assertEqual(1, len(errors), errors)
+                self.assertIn(f"docs/hub.md:{line} cites a doc by line", errors[0])
 
 
 if __name__ == "__main__":
