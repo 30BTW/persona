@@ -112,28 +112,38 @@ async function connectHub(lines: Item[]) {
 }
 
 /** Opens the main chat on a reload: the cached page holds the question and its work, not the reply. */
-async function reload(lines: Item[], onFirstItemsRead?: () => void) {
+async function reload(lines: Item[], onFirstItemsRead?: () => void, onNewestItemsRequested?: () => void) {
   await connectHub(lines);
   const scope = feedCacheScope()!;
   expect(writeFeedCache(scope, { machineID: MID, sessionID: SID, items: [question, search, found], hasMore: false, history: "h1" })).toBe(true);
   hub.hold("/items"); // the hub answers the newest page only at the release
   root = createRoot(host);
-  await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant mainCache={{ scope }} onFirstItemsRead={onFirstItemsRead} />));
+  await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant mainCache={{ scope }} onFirstItemsRead={onFirstItemsRead} onNewestItemsRequested={onNewestItemsRequested} />));
   await settle(100);
 }
 
 const noReply = () => host.textContent?.includes(t("chat-empty-response.no_response")) ?? false;
 const retry = () => [...host.querySelectorAll("button")].find((b) => b.textContent === t("chat-lines.retry"));
 const shown = () => project(host, []).messages;
+// The lazy input index can also read /items, outside transcript paging.
+const transcriptReads = () => vi.mocked(fetch).mock.calls.map(([input]) =>
+  new URL(input instanceof Request ? input.url : String(input), location.origin),
+).filter((url) => url.pathname.endsWith("/items") && !url.searchParams.has("user_inputs"));
 
 describe("opening the first-screen gate", () => {
   it("waits for the first read even with a visible cached message", async () => {
     const onFirstItemsRead = vi.fn();
+    const onNewestItemsRequested = vi.fn(transcriptReads);
     const older = [
       { ...question, id: "older-1#0", seq: 1, ts: "2026-01-02T02:58:00Z" },
       { ...question, id: "older-2#0", seq: 2, ts: "2026-01-02T02:59:00Z" },
     ];
-    await reload([...older, question, search, found, reply], onFirstItemsRead);
+    await reload([...older, question, search, found, reply], onFirstItemsRead, onNewestItemsRequested);
+    expect(onNewestItemsRequested).toHaveBeenCalledOnce();
+    const requestsAtSignal = onNewestItemsRequested.mock.results[0].value;
+    expect(requestsAtSignal).toHaveLength(1);
+    expect(requestsAtSignal[0].searchParams.has("before_seq")).toBe(false);
+    expect(requestsAtSignal[0].searchParams.has("after_seq")).toBe(false);
     expect(shown()).toHaveLength(1);
     expect(onFirstItemsRead).not.toHaveBeenCalled();
     expect(hub.truth.latest(2).has_more).toBe(true);
@@ -141,13 +151,7 @@ describe("opening the first-screen gate", () => {
     await act(async () => hub.release("/items"));
     await settle();
     expect(onFirstItemsRead).toHaveBeenCalledOnce();
-    // The lazy input index can also read /items. Only transcript requests can satisfy this gate or page earlier.
-    const transcriptReads = vi.mocked(fetch).mock.calls.map(([input]) =>
-      new URL(input instanceof Request ? input.url : String(input), location.origin),
-    ).filter((url) => url.pathname.endsWith("/items") && !url.searchParams.has("user_inputs"));
-    expect(transcriptReads).toHaveLength(1);
-    expect(transcriptReads[0].searchParams.has("before_seq")).toBe(false);
-    expect(transcriptReads[0].searchParams.has("after_seq")).toBe(false);
+    expect(transcriptReads()).toEqual(requestsAtSignal);
   });
 
   it.each(["work steps", "background round", "work steps with an error banner"])("waits for an older message after folded %s", async (kind) => {
@@ -177,11 +181,13 @@ describe("opening the first-screen gate", () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(200);
     const onFirstItemsRead = vi.fn(shown);
+    const onNewestItemsRequested = vi.fn();
     root = createRoot(host);
-    await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant mainCache={{ scope: feedCacheScope()! }} onFirstItemsRead={onFirstItemsRead} />));
+    await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant mainCache={{ scope: feedCacheScope()! }} onFirstItemsRead={onFirstItemsRead} onNewestItemsRequested={onNewestItemsRequested} />));
     expect(shown()).toEqual([]);
     if (newest.includes(error)) expect(host.querySelector("[data-error-banner]")).not.toBeNull();
     expect(pageEarlier).toHaveBeenCalledOnce();
+    expect(onNewestItemsRequested).toHaveBeenCalledOnce();
     expect(onFirstItemsRead).not.toHaveBeenCalled();
 
     await act(async () => resolveEarlier(Response.json({ items: [question, reply], history: "h1", has_more: true })));

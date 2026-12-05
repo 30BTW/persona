@@ -71,14 +71,15 @@ describe("usage on the first screen", () => {
     await import("../i18n/test-setup");
   });
 
-  it.each(["first messages", "the cap"])("shows the sidebar bar after %s", async (release) => {
+  it.each(["first messages", "the items cap", "the absolute cap"])("shows the sidebar bar after %s", async (release) => {
     const { SidebarUsage } = await import("../views/UsageBars");
     vi.useFakeTimers();
     gate.openFirstScreenGateForRoute({ name: "persona" });
     act(() => root!.render(<SidebarUsage />));
     expect(calls).toHaveLength(0);
     backToFront();
-    await vi.advanceTimersByTimeAsync(3_999);
+    if (release === "the items cap") gate.startFirstScreenItemsCap();
+    await vi.advanceTimersByTimeAsync(release === "the absolute cap" ? 9_999 : 3_999);
     expect(calls).toHaveLength(0);
     expect(host.querySelector("[data-usage-bars]")).toBeNull();
 

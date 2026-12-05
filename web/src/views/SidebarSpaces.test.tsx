@@ -137,7 +137,7 @@ afterEach(() => {
 });
 
 describe("SidebarSpaces", () => {
-  it.each(["first messages", "the cap"])("shows tracks after %s, including a cold hello", async (release) => {
+  it.each(["first messages", "the items cap", "the absolute cap"])("shows tracks after %s, including a cold hello", async (release) => {
     const store = await import("../lib/store");
     const subscribed = vi.spyOn(store, "onHubEvent");
     const hello = () => act(() => {
@@ -153,7 +153,8 @@ describe("SidebarSpaces", () => {
     expect(hub.trackReads).toBe(0);
     hello();
     act(() => document.dispatchEvent(new Event("visibilitychange")));
-    await vi.advanceTimersByTimeAsync(3_999);
+    if (release === "the items cap") gate.startFirstScreenItemsCap();
+    await vi.advanceTimersByTimeAsync(release === "the absolute cap" ? 9_999 : 3_999);
     expect(hub.trackReads).toBe(0);
     expect(host.querySelector("[data-sidebar-spaces]")).toBeNull();
 

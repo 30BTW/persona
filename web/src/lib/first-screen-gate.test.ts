@@ -13,13 +13,17 @@ afterEach(() => {
 });
 
 it("waits on the main conversation and stays open after the first items read", async () => {
-  const { afterFirstMessages, deferMainRestCatalog, isFirstScreenGateOpen, openFirstScreenGate, openFirstScreenGateForRoute } = await import("./first-screen-gate");
+  const {
+    afterFirstMessages, deferMainRestCatalog, isFirstScreenGateOpen, openFirstScreenGate,
+    openFirstScreenGateForRoute, startFirstScreenItemsCap,
+  } = await import("./first-screen-gate");
   const catalogReady = vi.fn();
   const catalog = deferMainRestCatalog()!.then(catalogReady);
   openFirstScreenGateForRoute({ name: "persona" });
   expect(isFirstScreenGateOpen()).toBe(false);
   const ready = vi.fn();
   const pending = afterFirstMessages().then(ready);
+  startFirstScreenItemsCap();
   await Promise.resolve();
   expect(ready).not.toHaveBeenCalled();
   expect(catalogReady).not.toHaveBeenCalled();
@@ -33,9 +37,11 @@ it("waits on the main conversation and stays open after the first items read", a
   expect(vi.getTimerCount()).toBe(0);
 
   openFirstScreenGateForRoute({ name: "persona" });
+  startFirstScreenItemsCap();
   void afterFirstMessages().then(ready);
   await Promise.resolve();
   expect(ready).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it.each([
@@ -57,18 +63,28 @@ it.each([
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("gives the transcript ten seconds after startup even when the sidebar's four seconds run out", async () => {
+it("gives the rest catalog ten seconds after startup when the sidebar's items cap expires", async () => {
   history.replaceState(null, "", "/persona");
-  const { afterFirstMessages, deferMainRestCatalog } = await import("./first-screen-gate");
-  const ready = vi.fn();
-  void deferMainRestCatalog()!.then(ready);
-  const sidebar = afterFirstMessages();
-  await vi.advanceTimersByTimeAsync(4_000);
-  await sidebar;
-  await vi.advanceTimersByTimeAsync(5_999);
-  expect(ready).not.toHaveBeenCalled();
+  const { afterFirstMessages, deferMainRestCatalog, startFirstScreenItemsCap } = await import("./first-screen-gate");
+  const catalogReady = vi.fn();
+  void deferMainRestCatalog()!.then(catalogReady);
+  const sidebarReady = vi.fn();
+  const lateSubscriberReady = vi.fn();
+  void afterFirstMessages().then(sidebarReady);
+  await vi.advanceTimersByTimeAsync(1_000);
+  startFirstScreenItemsCap();
+  await vi.advanceTimersByTimeAsync(3_999);
+  void afterFirstMessages().then(lateSubscriberReady);
+  expect(sidebarReady).not.toHaveBeenCalled();
+  expect(catalogReady).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  expect(ready).toHaveBeenCalledOnce();
+  expect(sidebarReady).toHaveBeenCalledOnce();
+  expect(lateSubscriberReady).toHaveBeenCalledOnce();
+  expect(catalogReady).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(catalogReady).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(catalogReady).toHaveBeenCalledOnce();
 });
 
 it.each(["pointerdown", "keydown"])("fetches the rest on %s without releasing the sidebar", async (event) => {
@@ -96,15 +112,55 @@ it("defers under a reverse-proxy subpath", async () => {
   }
 });
 
-it("limits the wait to four seconds even if another subscriber arrives later", async () => {
-  const { afterFirstMessages } = await import("./first-screen-gate");
-  const first = vi.fn();
-  const later = vi.fn();
-  void afterFirstMessages().then(first);
-  await vi.advanceTimersByTimeAsync(3_999);
-  void afterFirstMessages().then(later);
-  expect(first).not.toHaveBeenCalled();
+it("starts the four-second cap at the first newest-page request and keeps it on retry", async () => {
+  const { afterFirstMessages, isFirstScreenGateOpen, startFirstScreenItemsCap } = await import("./first-screen-gate");
+  const waiting = afterFirstMessages();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(isFirstScreenGateOpen()).toBe(false);
+
+  startFirstScreenItemsCap();
+  await vi.advanceTimersByTimeAsync(2_000);
+  startFirstScreenItemsCap(); // the first attempt was superseded
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(isFirstScreenGateOpen()).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
-  expect(first).toHaveBeenCalledOnce();
-  expect(later).toHaveBeenCalledOnce();
+  expect(isFirstScreenGateOpen()).toBe(true);
+  await waiting;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("counts a request that starts before any subscriber arrives", async () => {
+  const { afterFirstMessages, isFirstScreenGateOpen, startFirstScreenItemsCap } = await import("./first-screen-gate");
+  startFirstScreenItemsCap();
+  await vi.advanceTimersByTimeAsync(2_000);
+  void afterFirstMessages();
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(isFirstScreenGateOpen()).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(isFirstScreenGateOpen()).toBe(true);
+});
+
+it.each([false, true])("releases the sidebar at its absolute cap and the rest catalog at its own deadline (late request and retry: %s)", async (lateRequest) => {
+  const { afterFirstMessages, deferMainRestCatalog, isFirstScreenGateOpen, startFirstScreenItemsCap } = await import("./first-screen-gate");
+  await vi.advanceTimersByTimeAsync(2_000);
+  const waiting = afterFirstMessages();
+  await vi.advanceTimersByTimeAsync(1_000);
+  const catalogReady = vi.fn();
+  void deferMainRestCatalog()!.then(catalogReady);
+  await vi.advanceTimersByTimeAsync(7_000);
+  if (lateRequest) startFirstScreenItemsCap();
+  await vi.advanceTimersByTimeAsync(1_000);
+  if (lateRequest) startFirstScreenItemsCap();
+  expect(afterFirstMessages()).toBe(waiting);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(isFirstScreenGateOpen()).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(isFirstScreenGateOpen()).toBe(true);
+  await waiting;
+  expect(catalogReady).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(catalogReady).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(catalogReady).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });

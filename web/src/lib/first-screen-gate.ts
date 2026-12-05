@@ -1,11 +1,14 @@
 import type { Route } from "./router";
 import { stripBase } from "./base";
 
-// Leave room for several slow round trips without starving sidebar reads if the main transcript stalls.
-const MAX_WAIT_MS = 4_000;
+// Give the newest page time after fetch takes it, even if the browser queues it for a connection.
+const ITEMS_WAIT_MS = 4_000;
+// Bound sidebar starvation even if assistant startup never gets as far as requesting items.
+const MAX_WAIT_MS = 10_000;
 let release: (() => void) | undefined;
 const firstMessages = new Promise<void>((resolve) => { release = resolve; });
-let timer: ReturnType<typeof setTimeout> | undefined;
+let itemsTimer: ReturnType<typeof setTimeout> | undefined;
+let absoluteTimer: ReturnType<typeof setTimeout> | undefined;
 
 // A throttled transcript can outlast the sidebar's four seconds. Give it up to ten seconds after startup
 // strings arrive, while bounding the wait for background lazy code if the hub never answers.
@@ -41,8 +44,12 @@ export function isFirstScreenGateOpen(): boolean {
 }
 
 export function afterFirstMessages(): Promise<void> {
-  if (release) timer ??= setTimeout(releaseSidebar, MAX_WAIT_MS);
+  if (release) absoluteTimer ??= setTimeout(releaseSidebar, MAX_WAIT_MS);
   return firstMessages;
+}
+
+export function startFirstScreenItemsCap(): void {
+  if (release) itemsTimer ??= setTimeout(releaseSidebar, ITEMS_WAIT_MS);
 }
 
 export function openFirstScreenGate(): void {
@@ -52,7 +59,8 @@ export function openFirstScreenGate(): void {
 
 function releaseSidebar(): void {
   if (!release) return;
-  clearTimeout(timer);
+  clearTimeout(itemsTimer);
+  clearTimeout(absoluteTimer);
   release();
   release = undefined;
 }

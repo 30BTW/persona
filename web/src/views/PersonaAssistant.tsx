@@ -7,7 +7,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import type { MentionSource } from "./chat/ComposerPanel";
 import { startConversation, type StartRetry } from "../lib/assistant-start";
 import { feedCacheScope, mainConversationMachine, readFeedCache } from "../lib/feed-cache";
-import { openFirstScreenGate } from "../lib/first-screen-gate";
+import { openFirstScreenGate, startFirstScreenItemsCap } from "../lib/first-screen-gate";
 import { startOfDay } from "../lib/feed";
 import { uuid } from "../lib/format";
 import { codedFailure, helpTopic, passesBySelf, refreshReadiness, type CodedFailure } from "../lib/readiness";
@@ -214,6 +214,7 @@ export function PersonaAssistant({ sid, fresh, routed, at, onToggleSidebar }: { 
         onToggleSidebar={onToggleSidebar}
         topCenter={topCenter}
         mainCache={id === main && scope ? { scope, manager } : undefined}
+        onNewestItemsRequested={mainPage ? startFirstScreenItemsCap : undefined}
         onFirstItemsRead={mainPage ? openFirstScreenGate : undefined}
         refreshError={id === main ? assistantError ?? undefined : undefined}
         onRefresh={id === main ? () => void refreshAssistant().catch(() => {}) : undefined}

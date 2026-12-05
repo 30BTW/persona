@@ -3,10 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setToken } from "../lib/api";
-import { feedCacheScope, writeFeedCache } from "../lib/feed-cache";
-import { deferMainRestCatalog, openFirstScreenGate } from "../lib/first-screen-gate";
+import { clearFeedCache, feedCacheScope, writeFeedCache } from "../lib/feed-cache";
+import {
+  afterFirstMessages, deferMainRestCatalog, isFirstScreenGateOpen, openFirstScreenGate, startFirstScreenItemsCap,
+} from "../lib/first-screen-gate";
 import { chooseManager, resetManagerChoice } from "../lib/manager-choice";
-import { getState, reset } from "../lib/store";
+import { getState, refreshAssistant, reset } from "../lib/store";
 import { PersonaAssistant } from "./PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,7 +20,12 @@ vi.hoisted(() => {
   });
 });
 vi.mock("./chat/ChatView", () => ({
-  ChatView: (p: { mid: string; sid: string; mainCache?: unknown; onFirstItemsRead?: () => void; refreshError?: string; onRefresh?: () => void }) => <div data-chat={`${p.mid}/${p.sid}`} data-cache={Boolean(p.mainCache)} data-first-read={Boolean(p.onFirstItemsRead)}>{p.refreshError}<button onClick={p.onRefresh}>Reload</button></div>,
+  ChatView: (p: { mid: string; sid: string; mainCache?: unknown; onNewestItemsRequested?: () => void; onFirstItemsRead?: () => void; refreshError?: string; onRefresh?: () => void }) => (
+    <div data-chat={`${p.mid}/${p.sid}`} data-cache={Boolean(p.mainCache)} data-first-read={Boolean(p.onFirstItemsRead)}
+      data-items-cap={p.onNewestItemsRequested === startFirstScreenItemsCap}>
+      {p.refreshError}<button onClick={p.onRefresh}>Reload</button>
+    </div>
+  ),
 }));
 vi.mock("../lib/first-screen-gate", { spy: true });
 vi.mock("./assistant/Readiness", () => ({
@@ -37,15 +44,55 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); reset(); resetManagerChoice(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); reset(); resetManagerChoice(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it("renders the cached main conversation before any hub response", () => {
   render();
   const chat = host.querySelector('[data-chat="hub/cached-main"]');
   expect(chat?.getAttribute("data-cache")).toBe("true");
   expect(chat?.getAttribute("data-first-read")).toBe("true");
+  expect(chat?.getAttribute("data-items-cap")).toBe("true");
   expect(openFirstScreenGate).not.toHaveBeenCalled();
   expect(getState().assistant).toBeNull();
+});
+
+it("releases the sidebar at the absolute cap and the rest catalog when the main conversation becomes empty", async () => {
+  clearFeedCache();
+  vi.useFakeTimers();
+  let resolveAssistant!: (response: Response) => void;
+  const assistant = new Promise<Response>((resolve) => { resolveAssistant = resolve; });
+  const fetcher = vi.fn((_input: RequestInfo | URL) => assistant);
+  vi.stubGlobal("fetch", fetcher);
+  const waiting = afterFirstMessages();
+  const reading = refreshAssistant();
+  render();
+
+  await act(async () => vi.advanceTimersByTimeAsync(1_000));
+  const catalogReady = vi.fn();
+  void deferMainRestCatalog()!.then(catalogReady);
+  await act(async () => vi.advanceTimersByTimeAsync(8_999));
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/v1/assistant"]);
+  expect(host.querySelector("[data-chat]")).toBeNull();
+  expect(openFirstScreenGate).not.toHaveBeenCalled();
+  expect(isFirstScreenGateOpen()).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(isFirstScreenGateOpen()).toBe(true);
+  await waiting;
+  expect(catalogReady).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveAssistant(Response.json({ machine_id: "new-hub", main: "new-main", conversations: [] }));
+    await reading;
+  });
+  expect(host.querySelector('[data-chat="new-hub/new-main"]')).not.toBeNull();
+  expect(catalogReady).not.toHaveBeenCalled();
+
+  Object.assign(getState(), { assistant: { machine_id: "hub", main: "", conversations: [] } });
+  render();
+  await Promise.resolve();
+  expect(host.querySelector('[data-chat]')).toBeNull();
+  expect(openFirstScreenGate).toHaveBeenCalledOnce();
+  expect(catalogReady).toHaveBeenCalledOnce();
 });
 
 it("keeps the cached main on failure and retries the assistant read", async () => {
@@ -58,26 +105,12 @@ it("keeps the cached main on failure and retries the assistant read", async () =
   expect(host.querySelector('[data-chat="new-hub/new-main"]')).not.toBeNull();
 });
 
-it("uses the hub's main reference while other reads are pending and releases rest for an empty conversation", async () => {
-  const ready = vi.fn();
-  void deferMainRestCatalog()!.then(ready);
-  Object.assign(getState(), { assistant: { machine_id: "new-hub", main: "new-main", conversations: [] } });
-  render();
-  expect(host.querySelector('[data-chat="new-hub/new-main"]')).not.toBeNull();
-  await Promise.resolve();
-  expect(ready).not.toHaveBeenCalled();
-  Object.assign(getState(), { assistant: { machine_id: "hub", main: "", conversations: [] } });
-  render();
-  await Promise.resolve();
-  expect(host.querySelector('[data-chat]')).toBeNull();
-  expect(openFirstScreenGate).toHaveBeenCalledOnce();
-  expect(ready).toHaveBeenCalledOnce();
-});
-
 it("does not attach the first-screen signal when the main conversation is opened by its explicit link", () => {
   Object.assign(getState(), { assistant: { machine_id: "hub", main: "main-chat", conversations: [] } });
   render({ sid: "main-chat" });
-  expect(host.querySelector('[data-chat="hub/main-chat"]')?.getAttribute("data-first-read")).toBe("false");
+  const chat = host.querySelector('[data-chat="hub/main-chat"]');
+  expect(chat?.getAttribute("data-first-read")).toBe("false");
+  expect(chat?.getAttribute("data-items-cap")).toBe("false");
 });
 
 it("loads an explicit conversation over HTTP before the socket reconnects", async () => {

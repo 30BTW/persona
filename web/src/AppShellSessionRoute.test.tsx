@@ -40,7 +40,10 @@ vi.mock("./views/NewWorktreeHost", () => ({ NewWorktreeHost: () => null }));
 vi.mock("./views/SidePanel", () => ({ SidePanel: () => null }));
 vi.mock("./views/ShortcutHelp", () => ({ ShortcutHelp: () => null }));
 vi.mock("./lib/store", async (load) => ({ ...(await load<typeof import("./lib/store")>()), connect: () => {}, disconnect: () => {} }));
+vi.mock("./lib/first-screen-gate", { spy: true });
 import { getState, refresh, reset, upsertSession } from "./lib/store";
+import { openFirstScreenGate, openFirstScreenGateForRoute } from "./lib/first-screen-gate";
+import { navigate } from "./lib/router";
 import { doneSubagentPanelAsk, useSubagentPanelAsk, type SubagentPanelAsk } from "./lib/subagent-link";
 import { doneTeamAsk, useTeamAsk } from "./lib/team";
 import { doneSideAsk, useSideAsk } from "./lib/side-panel";
@@ -135,6 +138,22 @@ afterEach(() => {
   reset();
   setModuleSwitchedOff("health", false);
   vi.unstubAllGlobals();
+});
+
+describe("first-screen gate route effects", () => {
+  it("signals the new route immediately when leaving the main conversation", async () => {
+    await openCold("/");
+    vi.mocked(openFirstScreenGateForRoute).mockClear();
+    await act(async () => navigate(`/s/mac/${PREFIX_ID}`));
+    expect(openFirstScreenGateForRoute).toHaveBeenCalledWith({ name: "session", mid: "mac", sid: PREFIX_ID });
+  });
+
+  it("opens on a cold offline main conversation", async () => {
+    vi.mocked(openFirstScreenGate).mockClear();
+    Object.assign(getState(), { loaded: false, conn: "offline" });
+    await openCold("/");
+    expect(openFirstScreenGate).toHaveBeenCalled();
+  });
 });
 
 describe("a Health conversation opened at a message with the module off", () => {
