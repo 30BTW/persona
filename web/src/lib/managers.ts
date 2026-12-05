@@ -41,6 +41,8 @@ export interface Manager {
   pending_restart?: boolean;
   /** This connected assistant publishes a canonical counts view. Absent on older assistants. */
   counts_view?: boolean;
+  /** This connected assistant supports reading a conversation's feed from its newest end. */
+  feed_tail?: boolean;
   /** Its open inbox items that need the user (the inbox page's badge). Absent: not known (offline, installing, an
    *  older hub), counted as none. The hub pushes `managers` when it changes. */
   inbox_needs_you?: number;
@@ -251,6 +253,11 @@ function rosterFailed(e: unknown) {
 /** The roster as last read, or null until (and unless) the hub has one; for code outside React (useRoster in a view). */
 export function currentRoster(): ManagerList | null {
   return roster;
+}
+
+/** The initial roster read, if already started. Joining it does not queue another read. */
+export function initialRosterRead(): Promise<void> | null {
+  return roster ? null : rosterLoad;
 }
 
 /** Forgets the roster and any read waiting to be tried again (tests). */

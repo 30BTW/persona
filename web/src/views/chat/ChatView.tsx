@@ -167,7 +167,7 @@ import { codedFailure, knownAction, refreshReadiness, type CodedFailure } from "
 import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../lib/model-fallback";
 import { BASE } from "../../lib/base";
 import { usageLimitLabel } from "../../lib/usage-limit";
-import { displayLines, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
+import { displayLines, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { CardConversation } from "../../ui/AssistantCard";
 import { sessionMarkName } from "../../ui/AgentMark";
@@ -2372,7 +2372,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   );
   lastLines.current = allLines;
   // The timeline split and the assistant display use the same history boundary: one feed walk per items change.
-  const historyFrom = useMemo(() => (tr.hasMore ? loadedFrom(displayItems) : undefined), [tr.hasMore, displayItems]);
+  const oldestLoadedTime = useMemo(() => loadedFrom(displayItems), [displayItems]);
+  const historyFrom = tr.hasMore ? oldestLoadedTime : undefined;
+  // Scrolling, search and jump windows all project into these items. The layout effect below anchors added feed rows.
+  useEarlierFeed(assistant && live.firstRead && !live.beforeClear ? sid : undefined, oldestLoadedTime);
   // While an Assistant transcript is still loading its first page, tr.items is empty and historyFrom is undefined:
   // hold unanchored timelineFeed cards until items arrive or the first read settles so they do not push the centered <Loading /> out of view.
   const holdUnanchoredFeed = Boolean(assistant && tr.loading && !tr.firstRead && !displayItems.length);

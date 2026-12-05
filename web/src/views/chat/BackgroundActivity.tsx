@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { buildTaskIndex } from "../../lib/tasks";
 import { chatLines } from "../../lib/turns";
-import { loadFeed, loadedFrom, useFeed, type FeedItem } from "../../lib/feed";
+import { loadFeed, loadedFrom, useEarlierFeed, useFeed, type FeedItem } from "../../lib/feed";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { useStore } from "../../lib/store";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
@@ -39,9 +39,11 @@ function ActivityBody({ mid, sid, updatedAt, rev, live }: { mid: string; sid: st
   const feed = useFeed((s) => s.feeds[sid] ?? NO_FEED);
   const needsYou = useStore((s) => s.interactions.some((ix) => ix.machine_id === mid && ix.session_id === sid));
   useEffect(() => { void loadFeed(sid); }, [sid]);
+  const oldest = useMemo(() => loadedFrom(tr.items), [tr.items]);
+  useEarlierFeed(tr.firstRead ? sid : undefined, oldest);
   const activity = useMemo(
-    () => splitBackgroundActivity(chatLines(tr.items, { background: true, main: true, live, needsYou }), feed, tr.hasMore ? loadedFrom(tr.items) : undefined).activity,
-    [tr.items, tr.hasMore, feed, live, needsYou],
+    () => splitBackgroundActivity(chatLines(tr.items, { background: true, main: true, live, needsYou }), feed, tr.hasMore ? oldest : undefined).activity,
+    [tr.items, tr.hasMore, oldest, feed, live, needsYou],
   );
   const tasks = useMemo(() => buildTaskIndex(tr.items), [tr.items]);
   const ctx = useMemo<ChatContextValue>(() => ({ tasks, subagents: NO_SUBAGENTS, scope: `${mid}/${sid}:background:`, workflowCalls: NO_WORKFLOW_CALLS }), [tasks, mid, sid]);

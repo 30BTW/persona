@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { jumpWhenOpen } from "../../lib/forward";
+import { getFeedState } from "../../lib/feed";
+import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, reset } from "../../lib/store";
 import type { Item, Session } from "../../lib/types";
 import { forgetExpanded } from "./expanded";
@@ -73,6 +75,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   reset();
+  resetRoster();
   forgetExpanded();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   scrolled.mockClear();
@@ -80,6 +83,46 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("fills the feed when scrolling prepends an older assistant transcript page", async () => {
+  const sid = "paged-assistant-feed";
+  const at = (minute: string) => `2026-11-10T08:${minute}:00Z`;
+  const recent = { ...latest, ts: at("50") };
+  const older = { ...question, ts: at("25") };
+  transcript.items = [recent];
+  transcript.hasMore = true;
+  setRoster({ default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true, feed_tail: true }] });
+  const queries: string[] = [];
+  const card = (id: string, minute: string) => ({ id, at: at(minute), conversation: sid, kind: "notice" });
+  vi.stubGlobal("fetch", vi.fn(async (input) => {
+    const url = new URL(String(input), "http://localhost");
+    if (!url.pathname.endsWith("/feed")) return Response.json({});
+    queries.push(url.search);
+    if (url.searchParams.has("tail")) return Response.json({ items: [card("tail", "40")], watermark: at("55"), older_cursor: "one" });
+    if (url.searchParams.get("older_cursor") === "one") return Response.json({ items: [card("middle", "30")], older_cursor: "two" });
+    return Response.json({ items: [card("older", "20")], older_cursor: "unused" });
+  }));
+  const paint = () => root.render(<ChatView mid="m" sid={sid} assistant inPage />);
+  transcript.loadEarlier.mockImplementationOnce(async () => {
+    transcript.items = [older, recent];
+    transcript.hasMore = false;
+    paint();
+    return Symbol();
+  });
+  await act(async () => paint());
+  expect(queries).toEqual(["?tail=200"]);
+  await act(async () => {
+    const el = scroller();
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+    el.scrollTop = 100;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  expect(transcript.loadEarlier).toHaveBeenCalledOnce();
+  await act(async () => {
+    await vi.waitFor(() => expect(getFeedState().feeds[sid].map((item) => item.id)).toEqual(["older", "middle", "tail"]));
+  });
+  expect(queries).toEqual(["?tail=200", "?older_cursor=one", "?older_cursor=two"]);
 });
 
 async function pickFoldedHit() {
