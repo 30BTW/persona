@@ -20,7 +20,8 @@ import (
 // as ol (larkgate.go). lark-cli tells which commands write: every command's --help prints "Risk: read", "Risk: write"
 // or "Risk: high-risk-write". Reads run at once; writes, and commands whose risk cannot be read, are confirmed on the
 // phone with the whole command on the card. A command lark-cli does not have runs too: it changes nothing, and lark-cli
-// itself tells the assistant so. Logging in and out, switching apps or profiles, and updating lark-cli are the user's
+// itself tells the assistant so. `auth qrcode` only draws a URL as a QR code here, so it runs like a local download
+// (#23263). Logging in and out, switching apps or profiles, and updating lark-cli are the user's
 // to do: refused.
 
 // larkRisk asks lark-cli for a command's risk level ("" when it cannot say, larkCLIMissing when lark-cli has no such
@@ -147,6 +148,14 @@ func parseLarkCLIWithOpts(args []string, risk larkRisk, opts larkDownloadOpts) (
 			c.Risk = "read"
 			return c, "", true
 		}
+		if len(words) > 1 && words[1] == "qrcode" {
+			// Draws a URL as a QR code on this machine: no login, no token, nothing sent (#23263).
+			c.Path, c.Risk = "/auth/qrcode", "write"
+			if larkCLIQRCodeLocal(words[2:], flags, opts) {
+				c.Risk = "read"
+			}
+			return c, "", true
+		}
 		return c, "lark-cli 的登录、退出和授权由他自己在 hub 所在的机器上做（lark-cli auth login），不要替他运行。", false
 	case words[0] == "config" || words[0] == "profile" || words[0] == "update":
 		return c, "不要改 lark-cli 的配置、配置档或版本：这些由他自己做。", false
@@ -188,6 +197,81 @@ func parseLarkCLIWithOpts(args []string, risk larkRisk, opts larkDownloadOpts) (
 		}
 	}
 	return c, "", true
+}
+
+// larkCLIQRCodeFlags are the flags of `auth qrcode` (lark-cli 1.0.94 --help), true for those that take a value.
+var larkCLIQRCodeFlags = map[string]bool{"--output": true, "-o": true, "--size": true, "--ascii": false}
+
+// larkCLIQRCodeLocal says `lark-cli auth qrcode <url>` only prints a QR code or saves it where a local download may
+// go: one URL, known flags, and every --output (pflag uses the last) a .png that passes the download path checks.
+// Anything else, a remote runtime's output included, is confirmed instead (#23263).
+func larkCLIQRCodeLocal(positional, flags []string, opts larkDownloadOpts) bool {
+	var outputs []string
+	for i := 0; i < len(flags); i++ {
+		key, val, inline := strings.Cut(flags[i], "=")
+		if !strings.HasPrefix(key, "-") {
+			positional = append(positional, flags[i])
+			continue
+		}
+		takesValue, known := larkCLIQRCodeFlags[key]
+		if !known {
+			return false
+		}
+		if !takesValue {
+			if inline {
+				if _, err := strconv.ParseBool(val); err != nil {
+					return false
+				}
+			}
+			continue
+		}
+		if !inline {
+			if i+1 == len(flags) {
+				return false
+			}
+			i++
+			val = flags[i]
+		}
+		if key == "--output" || key == "-o" {
+			outputs = append(outputs, val)
+		}
+	}
+	if len(positional) != 1 {
+		return false
+	}
+	for _, out := range outputs {
+		if !larkCLIQRCodeOutputSafe(out, opts) {
+			return false
+		}
+	}
+	return true
+}
+
+// larkCLIQRCodeOutputSafe: a .png in /tmp (directly, or in a private directory there) on this machine, or, with the
+// operator's allow_local_download_paths, wherever a local download may go.
+func larkCLIQRCodeOutputSafe(out string, opts larkDownloadOpts) bool {
+	if opts.remote || !strings.EqualFold(filepath.Ext(out), ".png") || strings.Contains(out, "..") {
+		return false
+	}
+	if opts.relaxedPath && safeRelaxedLarkDownloadOutput(out, opts) {
+		return true
+	}
+	if !strings.HasPrefix(out, "/tmp/") || strings.ContainsAny(out, "$`*?[]{}\\") || filepath.Clean(out) != out {
+		return false
+	}
+	if filepath.Dir(out) == "/tmp" {
+		// The shared directory itself: only a new file, or a regular file of this user's.
+		info, err := os.Lstat(out)
+		if os.IsNotExist(err) {
+			return true
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+		owner := fileInfoSys(info, out)
+		return owner.ok && owner.uid == os.Geteuid()
+	}
+	return filepath.Dir(filepath.Dir(out)) == "/tmp" && safeLarkCLITempOutput(out)
 }
 
 // larkCLINamedRead says a lark-cli command's name marks it a read (larkCLIReadVerbs), for when lark-cli gives no risk
