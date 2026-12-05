@@ -8,7 +8,7 @@ import { brotliCompressSync, brotliDecompressSync, constants, gzipSync } from "n
 import { LANG_MATCHES, LANGS, preferredLanguage } from "./i18n";
 import { rememberHubModules } from "./core/module-hub-storage";
 import {
-  brotliCopies, BROTLI_MIN_SIZE, EXPORT_NAME_PLACEHOLDER, FIRST_SCREEN_LOW_ROOM, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes,
+  brotliCopies, BROTLI_MIN_SIZE, earlyCatalogBytes, EARLY_CATALOG_BUDGET, EXPORT_NAME_PLACEHOLDER, FIRST_SCREEN_LOW_ROOM, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes,
   HASH_PLACEHOLDER, idleImports, localeDirs, nameHashes, placeholderExportNames, placeholderHashes, preloadAfterBase, preloadScript, standalonePages, startupGaps, startupSurplus,
 } from "./startup-preload";
 
@@ -498,6 +498,21 @@ describe("startup catalog check", () => {
 
   it("passes a string that only looks like a key", () => {
     expect(startupGaps(['y("settings.json");z("unread.")'], keys, ["unread"])).toEqual([]);
+  });
+});
+
+describe("early catalog budget", () => {
+  it("measures each language's Brotli copy or its original file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "early-catalog-"));
+    try {
+      const catalogs: [string, string][] = [["en", "early-en.js"], ["ja", "early-ja.js"]];
+      writeFileSync(join(dir, "early-en.js"), "x".repeat(EARLY_CATALOG_BUDGET + 1));
+      writeFileSync(join(dir, "early-ja.js"), "x".repeat(EARLY_CATALOG_BUDGET));
+      const compressed = await brotliCopies(dir, ["early-en.js"]);
+      expect(await earlyCatalogBytes(dir, catalogs)).toEqual([["en", compressed.after], ["ja", 14_700]]);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 });
 

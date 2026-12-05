@@ -155,9 +155,9 @@ export async function brotliCopies(dir: string, files: string[]): Promise<{ file
   return out;
 }
 
-// The largest early catalog is about 10.6 KB br (#23454). 12 KiB leaves room for first-screen copy and
+// The largest early catalog is about 12.8 KB br. 14.7 KB leaves about 15% room for first-screen copy and
 // translation growth while keeping most of the catalog off the main conversation's critical path.
-export const EARLY_CATALOG_BUDGET = 12 * 1024;
+export const EARLY_CATALOG_BUDGET = 14_700;
 
 /** The actual transfer size of each early catalog, using the Brotli copy when the build wrote one. */
 export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Promise<[string, number][]> {

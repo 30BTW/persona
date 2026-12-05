@@ -2,7 +2,6 @@
   "features/todos/board-reads.ts",
   "features/todos/board-sidebar-tree.ts",
   "lib/agent-repos.ts",
-  "lib/app-after-render.ts",
   "lib/attention-signals-runtime.ts",
   "lib/extension-logo.ts",
   "lib/saved-prompts.ts",
