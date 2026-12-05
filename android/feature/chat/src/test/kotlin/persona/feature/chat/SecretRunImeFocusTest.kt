@@ -8,6 +8,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -220,6 +223,43 @@ class SecretRunImeFocusTest {
         field().assertIsFocused()
         assertEquals(7, typedLength())
         rule.onNodeWithText("Run").performClick()
+        assertEquals(listOf(Resolution(allow = true, values = mapOf("password" to "hunter2"))), sent)
+    }
+
+    @Test fun interactionPanelFullPageSheetKeepsSecretRunFieldFocusedAndTypedWhenKeyboardShrinksHeight() {
+        var height by mutableStateOf(400.dp)
+        var keyboard by mutableStateOf(false)
+        val sent = mutableListOf<Resolution>()
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                InteractionPanel(
+                    requests = listOf(secretRun), machine = null, maxHeight = height,
+                    busyId = null, uncertainIds = emptySet(),
+                    onResolve = { _, resolution -> sent += resolution },
+                    onTerminal = null, onOverlay = {}, keyboard = keyboard,
+                )
+            }
+        }
+        rule.onNodeWithContentDescription("Open full page").performClick()
+        rule.waitForIdle()
+        // Only the sheet's copy of the form is mounted while the full page is open.
+        rule.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).assertExists()
+        field().requestFocus()
+        field().performTextInput("hunter2")
+        rule.waitForIdle()
+        field().assertIsFocused()
+        assertEquals(7, typedLength())
+
+        // The keyboard rises and falls behind the sheet: the dock below resizes, the sheet's field keeps focus and text.
+        for (step in listOf(true to 180.dp, true to 120.dp, false to 400.dp)) {
+            keyboard = step.first
+            height = step.second
+            rule.waitForIdle()
+            field().assertIsFocused()
+            assertEquals(7, typedLength())
+            assertTrue("Expected visible password field in the sheet, got ${visibleFieldHeightPx()}px", visibleFieldHeightPx() > 0f)
+        }
+        rule.onNode(hasAnyAncestor(isDialog()) and androidx.compose.ui.test.hasText("Run")).performClick()
         assertEquals(listOf(Resolution(allow = true, values = mapOf("password" to "hunter2"))), sent)
     }
 }

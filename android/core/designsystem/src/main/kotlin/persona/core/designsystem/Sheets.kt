@@ -99,6 +99,7 @@ fun JSheet(
     })
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val shortcutHelpOwner = androidx.compose.runtime.remember { Any() }
+    val settle = androidx.compose.runtime.remember { SheetSettle() }
     val densities = currentTextDensities()
     ModalBottomSheet(
         onDismissRequest = { if (canDismiss) onDismiss() }, modifier = modifier,
@@ -121,9 +122,13 @@ fun JSheet(
             if (canDismiss) onDismiss() else blocked?.invoke()
         }, shortcutHelpOwner).dismissKeyboardOnBlankTap(onClearFocus)
             // Content that grows once the sheet is open ("Session info" after it loads) would stay where the opening left the
-            // sheet, its rest below the screen and out of reach: settle the sheet again at its new height.
+            // sheet, its rest below the screen and out of reach: settle the sheet again at its new height. Only growth past
+            // the tallest height so far counts (SheetSettle): the keyboard and the sheet's own offset resize the content on
+            // every animation frame, and re-expanding on each of them would fight the keyboard under a focused field.
             .onSizeChanged {
-                if (skipPartiallyExpanded && sheetState.targetValue == SheetValue.Expanded) scope.launch { sheetState.expand() }
+                if (settle.grew(it.height) && skipPartiallyExpanded && sheetState.targetValue == SheetValue.Expanded) {
+                    scope.launch { sheetState.expand() }
+                }
             }
             .then(if (scrollable) Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier).padding(horizontal = contentPadding ?: pagePadding).padding(bottom = bottomPadding ?: 16.dp.dense)) {
             title?.let {
@@ -137,6 +142,23 @@ fun JSheet(
         }
     }
     HardwareShortcutHelp(shortcutHelpOwner)
+}
+
+/**
+ * When [JSheet] settles again after its content changes height. Material's sheet pads its whole window by the keyboard
+ * and feeds its own offset back as consumed insets, so while the keyboard slides in or out (and while the sheet moves)
+ * the content shrinks and regrows on every frame; settling on each of those frames restarts the sheet's animation and a
+ * focused field jumps with it. Only content taller than it has been since the sheet opened (it loaded more) settles it.
+ */
+internal class SheetSettle {
+    private var tallest = 0
+
+    /** True once for each height above every height before it. */
+    fun grew(height: Int): Boolean {
+        if (height <= tallest) return false
+        tallest = height
+        return true
+    }
 }
 
 /**
