@@ -16,6 +16,7 @@ import { Markdown } from "../../ui/Markdown";
 import { isCommandInput, permissionDetail, permissionReason, summaryExtra } from "../../lib/tool-detail";
 import { DIFF_TOOLS, DiffBlocks, diffStats, editDiffs, lineDiff } from "./ActionRow";
 import { useChatCardTapGuard } from "./card-tap-guard";
+import { useDecisionEditor } from "./decision-card";
 import { CommandInputCard } from "./CommandInputCard";
 import { RowConfirm } from "../settings/SettingsParts";
 import { Card, CODE_BOX, permissionFrom, resolve, useCardKeys } from "./Interactions";
@@ -39,7 +40,9 @@ type SourceLink = { sourceLabel?: string; sourceHref?: string; onOpenSource?: ()
 function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix: Interaction } & SourceLink) {
   const [busy, setBusy] = useState<"allow" | "always" | "deny" | "deny-inline" | "dismiss" | null>(null);
   const [replyBusy, setReplyBusy] = useState(false);
-  const [questionOpen, setQuestionOpen] = useState(false);
+  const question = useDecisionEditor(ix.created_at ?? "");
+  const questionOpen = Boolean(ix.can_clarify && question.value.open);
+  const closeQuestion = () => question.change();
   const sending = useRef(false);
   const replyAttempt = useRef<{ target: string; id: string } | null>(null);
   const anyBusy = busy !== null || replyBusy;
@@ -168,9 +171,9 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
           {!confirming && ix.can_clarify && (
             <Button
               tone="quiet"
-              disabled={anyBusy}
+              disabled={anyBusy || question.value.sending}
               aria-expanded={questionOpen}
-              onClick={() => setQuestionOpen((v) => !v)}
+              onClick={() => questionOpen ? closeQuestion() : question.change({ ...question.value, open: true })}
               className="-ml-2 rounded-[9px] px-2 text-ink-3 enabled:hover:text-ink"
             >
               {t("chat-interactions.have_question")}
@@ -211,7 +214,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
       <PermissionBody ix={ix} complex={action.complex} sourceLabel={sourceLabel} sourceHref={sourceHref} onOpenSource={onOpenSource} />
       {sender.renderPicker(tone)}
       {editable.editor}
-      {questionOpen && <Suspense fallback={null}><ApprovalQuestion ix={ix} busy={anyBusy} onClose={() => setQuestionOpen(false)} /></Suspense>}
+      {questionOpen && <Suspense fallback={null}><ApprovalQuestion ix={ix} busy={anyBusy} onClose={closeQuestion} editor={question} /></Suspense>}
       {!review.impact && !sender.hasOptions && alwaysScope(ix) && <p className="mt-2 text-label leading-relaxed text-ink-3">{alwaysScope(ix)}</p>}
     </Card>
   );

@@ -43,8 +43,6 @@
   "pr_blocker_checks_pending": "检查进行中",
   "pr_blocker_conflicts": "存在冲突",
   "pr_blocker_waiting_maintainer": "等待维护者处理",
-  "tray_expand": "展开",
-  "tray_restore": "还原",
   "background_tasks_running": "有 {count} 个后台任务正在运行",
   "subagents_count_running": "有 {count} 个子 Agent 正在运行",
   "background_running": "后台任务正在运行",

@@ -29,8 +29,6 @@
   "acceptance_failed": "Could not review: {error}",
   "acceptance_current": "Checking: {criterion}",
   "acceptance_open_detail": "Open full details",
-  "acceptance_decisions": "Your decisions",
-  "acceptance_verifications": "Your acceptance review",
   "acceptance_return_reason": "Return reason: {reason}",
   "acceptance_pass_task": "Pass the whole task",
   "goal_return_title": "Return this task",

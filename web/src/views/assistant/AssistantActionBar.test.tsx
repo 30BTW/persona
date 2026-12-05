@@ -356,6 +356,22 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(section!.querySelector(".text-green")).toBeNull();
   });
 
+  it("counts a parent and its parked child as one visible group", async () => {
+    const held: Todo = {
+      id: "parent-wait", title: "Wait for the outside review", origin: conversation, created_at: at, updated_at: at,
+      supervision: { supervisor: conversation, state: "parked", parked: { reason: "Awaiting review", until: at, waiting_on: "someone_else", count: 1 } },
+    };
+    moreTodos = [held, { ...held, id: "child-wait", title: "Wait for the schedule", part_of: held.id }];
+    await act(async () => refreshTodos());
+    expect(entry("parked").textContent).toBe(`${label.parked}1`);
+    await act(async () => entry("parked").click());
+    expect(host.querySelectorAll("[data-parked-group]")).toHaveLength(1);
+    expect(host.querySelector('[data-parked-task-row="child-wait"]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>(`[data-parked-subtasks-toggle="${held.id}"]`)!.click());
+    expect(host.querySelector('[data-parked-task-row="child-wait"]')).not.toBeNull();
+    expect(entry("parked").textContent).toBe(`${label.parked}1`);
+  });
+
   it("Parked grouping: keeps an emptied wait tray stable while live work moves back to In progress", () => {
     const held: Todo = {
       ...todo, agents: [{ machine_id: "demo", session_id: "idle-worker", linked_at: at }],
@@ -825,7 +841,7 @@ describe("Assistant Needs you / In progress trays", () => {
     ];
     await act(async () => refreshTodos());
     expect(entries().map((b) => b.dataset.trayEntry)).toEqual(["needs", "running", "finished"]);
-    expect(entry("finished").textContent).toBe(`${label.finished}2`);
+    expect(entry("finished").textContent).toBe(`${label.finished}1`);
     expect(entry("finished").className).toContain("text-ink-2");
     expect(entry("finished").querySelector(".bg-green")).not.toBeNull();
     expect(entry("running").textContent).toBe(`${label.running}1`);
@@ -846,7 +862,7 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(writes.filter((path) => path.includes("/seen"))).toEqual([expect.stringMatching(/^PUT .*\/todos\/f-new\/seen$/)]);
     expect(rows().map((row) => row.dataset.taskSlot)).toEqual(["task:f-new", "task:f-seen"]);
     expect(rows().map((row) => row.querySelector("[data-task-status]")!.getAttribute("data-task-status"))).toEqual(["done", "done"]);
-    expect(entry("finished").textContent).toBe(`${label.finished}2`);
+    expect(entry("finished").textContent).toBe(label.finished);
   });
 
   it("takes a Finished row off the list with its ×, without touching the to-do, and Undo brings it back (#20873)", async () => {
@@ -884,6 +900,38 @@ describe("Assistant Needs you / In progress trays", () => {
       expect(writes).toEqual([]);
     } finally {
       act(() => toastsRoot.unmount());
+      toastsHost.remove();
+      localStorage.clear();
+      resetClearedFinishedCache();
+    }
+  });
+
+  it("clears only seen completions locally and restores them with Undo", async () => {
+    const done = (id: string): Todo => ({ id, title: id, origin: conversation, created_at: at, updated_at: at, done_at: at, agents: [] });
+    moreTodos = [done("fresh"), { ...done("seen"), seen_at: now.toISOString(), supervision: { supervisor: conversation, state: "accepted" } }];
+    await act(async () => refreshTodos());
+    const toastsHost = document.createElement("div");
+    document.body.append(toastsHost);
+    const toasts = createRoot(toastsHost);
+    await act(async () => { toasts.render(<Toasts />); entry("finished").click(); });
+    try {
+      const rows = () => [...host.querySelectorAll<HTMLElement>("[data-tray-finished] [data-task-slot]")];
+      const clear = () => [...host.querySelectorAll("button")].find((b) => b.textContent === t("assistant-finishedtaskrows.clear_seen"));
+      const seen = rows().find((row) => row.dataset.taskSlot === "task:seen")!;
+      expect(seen.querySelector('[data-task-mark="done"]')).not.toBeNull();
+      expect(seen.querySelector("[data-task-todo-state]")).toBeNull();
+      expect(seen.lastElementChild?.querySelector("svg")).not.toBeNull();
+      act(() => clear()!.click());
+      expect(rows().map((row) => row.dataset.taskSlot)).toEqual(["task:fresh"]);
+      expect(clear()).toBeUndefined();
+      expect(document.activeElement).toBe(host.querySelector(".assistant-action-tray h2"));
+      expect(entry("finished").textContent).toBe(`${label.finished}1`);
+      const undo = [...document.querySelectorAll("button")].find((b) => b.textContent === t("assistant-finishedtaskrows.undo") && b.previousElementSibling?.textContent === t("assistant-finishedtaskrows.cleared_seen"));
+      act(() => undo!.click());
+      expect(rows().map((row) => row.dataset.taskSlot).sort()).toEqual(["task:fresh", "task:seen"]);
+      expect(writes).toEqual([]);
+    } finally {
+      act(() => toasts.unmount());
       toastsHost.remove();
       localStorage.clear();
       resetClearedFinishedCache();
@@ -1317,6 +1365,7 @@ describe("Assistant Needs you / In progress trays", () => {
     await openRows();
     const row = host.querySelector<HTMLElement>(`[data-needs-row="${kind === "task" ? "task:tray-task" : "agent:demo/by-hand-asks"}"]`)!;
     const titleButton = [...row.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === title)!;
+    expect(row.querySelectorAll("[data-needs-open-entry]")).toHaveLength(kind === "agent" ? 0 : 1);
     act(() => titleButton.click());
     expect(getPanel()).toEqual({ kind: "agent", mid: "demo", sid });
     expect(row.hasAttribute("data-needs-open")).toBe(true);
@@ -1464,6 +1513,23 @@ describe("Assistant Needs you / In progress trays", () => {
     }
   });
 
+  it.each(["menu", "dialog", "alertdialog"])("ignores an outside press while a %s is open", (role) => {
+    const overlay = document.createElement("div");
+    overlay.setAttribute("role", role);
+    const pressOutside = () => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    try {
+      act(() => entry("running").click());
+      document.body.append(overlay);
+      act(pressOutside);
+      expect(entry("running").getAttribute("aria-expanded")).toBe("true");
+      overlay.remove();
+      act(pressOutside);
+      expect(entry("running").getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      overlay.remove();
+    }
+  });
+
   it("leaves Esc in a tray card to the card: the tray stays open and an answer being typed is kept", async () => {
     moreSessions = [{ machine_id: "demo", session_id: "worker", title: "Demo agent", cwd: "/demo", state: "needs_you", status: "blocked", updated_at: at, pending_interactions: 1 } as Session];
     moreInteractions = [{ id: "ix-1", machine_id: "demo", session_id: "worker", kind: "question", created_at: at, questions: [{ question: "Which port?", options: [{ label: "8080" }, { label: "9090" }] }] } as Interaction];
@@ -1487,6 +1553,8 @@ describe("Assistant Needs you / In progress trays", () => {
       act(() => typed.focus());
       esc(typed);
       expect(host.querySelector("section")).not.toBeNull();
+      expect(field()?.value).toBe("8081");
+      act(() => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
       expect(field()?.value).toBe("8081");
       // the card's own Esc took it: on to neither the tray nor the window (the chat's interrupt)
       expect(windowEsc).not.toHaveBeenCalled();
@@ -2015,5 +2083,15 @@ describe("Task rows opened by another conversation (#18618)", () => {
       expect(pill?.textContent).toBe("Release Pip…");
       expect(pill?.getAttribute("title")).toBe("Release Pipeline");
     }
+  });
+
+  it("opens cross-direction work from All in the main conversation", async () => {
+    mainChat = conversation;
+    moreTodos = [{ id: "outside-task", origin: "dir-release", title: "Publish the other direction's update", created_at: at, updated_at: at }];
+    await act(async () => { await refresh(); await refreshTodos(); });
+    await act(async () => entry("running").click());
+    const all = [...host.querySelectorAll<HTMLButtonElement>(".assistant-action-tray button")].find((b) => b.textContent === t("assistant-tasks.all"))!;
+    await act(async () => all.click());
+    expect(document.querySelector('[data-testid="task-board"]')?.textContent).toContain(moreTodos[0].title);
   });
 });

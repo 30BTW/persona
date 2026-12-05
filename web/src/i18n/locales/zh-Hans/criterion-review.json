@@ -29,8 +29,6 @@
   "acceptance_failed": "验收失败：{error}",
   "acceptance_current": "当前核对：{criterion}",
   "acceptance_open_detail": "展开全文",
-  "acceptance_decisions": "待你决定",
-  "acceptance_verifications": "待你验收",
   "acceptance_return_reason": "打回原因：{reason}",
   "acceptance_pass_task": "通过整个待办",
   "goal_return_title": "打回这项任务",

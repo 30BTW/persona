@@ -2148,6 +2148,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
 
   const onSend = async (out: Outgoing): Promise<boolean> => {
     cancelCompactResend();
+    if (assistant) dockAbove.current?.dispatchEvent(new Event("persona:composer-send"));
     return sendMessage(out);
   };
   // the composer is memoized: one function, running the latest onSend
@@ -2286,12 +2287,25 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       // a worker's conversation in a Team panel, and an Agent's in a task's or an Agent's side panel, leave Esc to the
       // panel (it closes it) and to the page beside it
       if (embedded || inPanel) return;
-      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229) {
-        if (e.target instanceof Element && e.target.closest("[data-session-overview]")) return;
-        if (foregroundWorking && view !== "term" && !document.querySelector('[role=dialog],[role=menu],[data-queue-wait-inspector="open"]')) {
-          e.preventDefault();
-          void interrupt();
-          return;
+      if (e.key === "Escape" && !e.repeat && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229) {
+        const target = e.target instanceof Element ? e.target : null;
+        if (target?.closest("[data-session-overview]")) return;
+        if (!document.querySelector('[role=dialog],[role=menu],[role=alertdialog],[data-queue-wait-inspector="open"]')) {
+          // While the tray chunk loads, its capsule can already close it; Escape must never stop the turn instead.
+          const tray = target?.closest("[data-chat-pane]")?.querySelector<HTMLButtonElement>("[data-tray-entry][aria-expanded=true]");
+          if (tray) {
+            if (target?.matches("[data-composer-input]")) {
+              e.preventDefault();
+              tray.click();
+              tray.focus({ preventScroll: true });
+            }
+            return;
+          }
+          if (foregroundWorking && view !== "term") {
+            e.preventDefault();
+            void interrupt();
+            return;
+          }
         }
       }
       // Type-anywhere auto-focus into composer (inspired by Moshi-Web)
@@ -3961,10 +3975,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
 
       <div
         data-chat-dock
-        // What sits over the composer gives up its height first (#5375) and scrolls in
-        // its own box, the chat above shrinks by what the dock takes and is never drawn over. Should the composer alone
-        // need more (a keyboard leaving little room), it grows up over the chat (justify-end) instead of down off the screen.
-        className="mx-auto flex max-h-(--dock-max) w-full max-w-[880px] flex-col justify-end gap-2 px-4 pb-4 sm:px-7 [@media(max-height:500px)]:pb-2"
+        // The dock stays in normal flow: the upper box shrinks and scrolls before the composer; neither draws over the chat.
+        className="mx-auto flex min-h-0 max-h-(--dock-max) w-full max-w-[880px] flex-col gap-2 px-4 pb-4 sm:px-7 [@media(max-height:500px)]:pb-2"
         style={{ "--dock-max": compactDock && commandInSlot ? COMMAND_DOCK_MAX : DOCK_MAX } as React.CSSProperties}
         onInput={pendingRecap ? dismissRecap : undefined}
         onFocus={onDockFocus}

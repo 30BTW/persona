@@ -126,18 +126,13 @@ action wins over an older read. Each open plan counts as one decision, however m
 add those decisions to their existing needs-you count, and the Persona chats heading keeps the aggregate visible even
 when recent chats or the whole section are collapsed. Managers' plans are counted separately.
 
-**The open tray's room (#4656).** An open Needs you / In progress tray follows the viewport instead of the old
-`min(20rem, 40dvh)` box: while it is open, `styles.css` lets the chat dock (`DOCK_MAX`, 55% of the visible height otherwise)
-take up to `--assistant-dock-open-max` (82% of `--kb-h`), the conversation above giving up the room, and the tray fills only
-what its cards need. The tray is a column: its header (title, **All**, **Expand**, close) stays and only `[data-tray-list]`
-scrolls, so a plan card's sticky Start row (`data-plan-actions`, with a hairline in the tray) sticks to the list's bottom edge
-and never under the header. **Expand** (`data-expanded`) gives the dock the whole chat column (the conversation's scroller
-goes to zero height, the composer and the entries stay); **Restore size**, closing the tray or switching entries gives the
-room back. **All** opens the task board from its own chunk (`views/assistant/TaskBoard.tsx`), loaded when it opens, so neither
-it nor `lib/task-board.ts` is part of the first screen. `python3 web/e2e/assistant-tray-room.py <preview URL> --shots <output directory>`
-checks it against synthetic data with two plans waiting (five tasks with briefs), two asking Agents, a draft and 14 running
-Agents, wide (1280×900) and phone (390×844), light and dark: the tray's height against the viewport, the header fixed while
-the list scrolls, Start in reach, the composer on screen, expand and restore, and the board.
+**The open tray's room.** An open tray and the composer share the chat dock. With enough content, the dock takes about half
+of the visible viewport without covering the conversation. The tray header (title, **All**, close) stays while only
+`[data-tray-list]` scrolls, so a plan card's sticky Start row stays at the list's bottom edge, not under the header.
+**All** opens the task board from its own chunk (`views/assistant/TaskBoard.tsx`), loaded on demand.
+`python3 web/e2e/assistant-tray-room.py <preview URL> --shots <output directory>` checks synthetic data at wide (1280×900)
+and phone (390×844) widths, in light and dark: half-height dock, separate chat and tray, pinned header, reachable approval
+and Start, dismissal from the composer and outside the tray, and the task board.
 
 `python3 web/e2e/assistant-task-trays.py <preview URL> --shots <output directory>` runs the production-built client against
 synthetic HTTP/WebSocket data in wide and phone widths, light/dark, including the entries' measured capsule height and

@@ -62,7 +62,7 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
       )}
       {card.taskTitle && <p className="shrink-0 truncate px-1 text-label text-ink-3">{card.taskTitle}</p>}
       <div className="min-h-0 shrink overflow-y-auto overscroll-contain p-1" data-scroll-box>
-        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, navigation, onCollapse: collapseAction, skipHint }}>
+        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, editor: pager.editor, edit: pager.edit, navigation, onCollapse: collapseAction, skipHint }}>
           <InteractionCard ix={card.interaction} />
         </DecisionCardContext.Provider>
       </div>

@@ -118,6 +118,22 @@ describe("the Persona conversation says its foreground turn exactly once (#6230)
     expect(host.querySelector('[data-answer="streaming"]')?.textContent).toContain(transcript.streaming);
   });
 
+  it("closes the task tray before Escape can interrupt a foreground turn", async () => {
+    captured.session = { ...captured.session, status: "working", state: "working", capabilities: { send: true, interrupt: true } };
+    act(() => root.render(<ChatView mid="hub" sid="c1" assistant />));
+    await flush();
+    const entry = host.querySelector<HTMLButtonElement>('[data-tray-entry="needs"]')!;
+    const composer = host.querySelector<HTMLElement>("[data-composer-input]")!;
+    const escape = (target: EventTarget, repeat = false) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, repeat }));
+    act(() => entry.click());
+    await flush();
+    act(() => { composer.focus(); escape(composer); });
+    expect(entry.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(entry);
+    act(() => { escape(entry, true); });
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(false);
+  });
+
   it("hides the dock bar across the whole working turn, keeping one in-stream indicator", async () => {
     captured.session = { machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code", status: "working", state: "working", state_since: "2026-11-13T01:00:01Z" } as Session;
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant />));

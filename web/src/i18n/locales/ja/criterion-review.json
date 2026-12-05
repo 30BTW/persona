@@ -29,8 +29,6 @@
   "acceptance_failed": "確認できませんでした：{error}",
   "acceptance_current": "確認中：{criterion}",
   "acceptance_open_detail": "全文を開く",
-  "acceptance_decisions": "あなたの判断待ち",
-  "acceptance_verifications": "あなたの検収待ち",
   "acceptance_return_reason": "差戻し理由：{reason}",
   "acceptance_pass_task": "タスク全体を承認",
   "goal_return_title": "このタスクを差し戻す",

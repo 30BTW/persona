@@ -65,8 +65,6 @@ describe("AssistantTrayContents Overview / Details toggle", () => {
           tray="running"
           id="tray-running"
           label="In progress"
-          expanded={false}
-          toggleExpanded={() => {}}
           openBoard={() => {}}
           close={() => {}}
           conversation="main"

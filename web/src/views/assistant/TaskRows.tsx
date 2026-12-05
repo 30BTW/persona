@@ -121,7 +121,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, subt
   const parked = todo?.wait != null || active || finished || state === "cancelled" ? undefined : parkedLine(todo);
   // the status column is the Agent's own state, drawn with the Agents' marks; the to-do's own state is its chip (#6492)
   const agentKey = reporting ? "waiting" : agentRowKey({ live: !!liveWork, status: state, lead: task?.lead, todo: !!todo, starting });
-  const rowIsFinished = !countsOpen && finished;
+  const rowIsFinished = !!inFinished || finished;
   // a Finished row nobody has opened since it finished (#10922): Just finished's mark and word in the unread green, as the
   // To-dos page and the Agents list name it, whatever it ended as (its chip says that); once seen, the finished row's own
   const isNew = fresh && !countsOpen;
@@ -165,6 +165,10 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, subt
     : conclusion ?? limit ?? subtaskLine ?? liveLine ?? parked ?? waits ?? nobody ?? stopped ?? progressText ?? ask ?? task?.lead?.plan?.current ?? progressOf(task?.lead)?.text ?? (report && field(report, "text"));
   const sourceTodo = todo && taskSourceId(todo, conversation) ? todo : undefined;
   const subtitle = !reporting && (todo?.wait == null || liveWork || activeSubtask) && <Suspense fallback={null}><TaskActivityDetail activity={liveWork} detail={detail} pr={prNumber ? t("assistant-tasks.progress_pr", { number: prNumber }) : undefined} todo={todo?.wait == null && active && todo?.supervision?.parked?.waiting_on === "date" ? todo : undefined} /></Suspense>;
+  const stateLabel = isNew ? stateName("just_finished") : rowIsFinished
+    ? accepted ? t("assistant-tasks.review_accepted") : state === "cancelled" ? t("assistant-tasks.review_cancelled") : stateName("done")
+    : reporting ? stateName("waiting") : reviewing ? t("assistant-tasks.review_supervisor") : task?.supervisorLabel ??
+      (placementWait && agentKey === "waiting" ? stateName("waiting") : agentKey === "not_started" && todo ? todoLook(todo, "not_started", task?.wait).label : agentRowLabel(agentKey, task?.wait));
   const row = (
     <button type="button" data-task-slot={card.id} data-counts-open={countsOpen ? "true" : "false"} disabled={!todo && !card.plan_id} onClick={() => {
       onOpen?.();
@@ -178,7 +182,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, subt
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="min-w-0 truncate text-sm font-semibold" title={title}>{title}</span>
           {sourceTodo && <Suspense fallback={null}><TaskSourceLabel todo={sourceTodo} conversation={conversation} className={SOURCE_INLINE} /></Suspense>}
-          {chip && <span data-task-todo-state className="max-w-1/2 shrink-0 truncate rounded-full bg-field px-1.5 text-xs text-ink-2">{todoChipLabel(chip)}</span>}
+          {chip && (!rowIsFinished || chip !== stateLabel) && <span data-task-todo-state className="max-w-1/2 shrink-0 truncate rounded-full bg-field px-1.5 text-xs text-ink-2">{todoChipLabel(chip)}</span>}
         </div>
         {/* too narrow for it beside the title, the source label leads the subtitle line instead (#18618) */}
         {sourceTodo ? <div className="flex min-w-0 items-start gap-1.5">
@@ -188,12 +192,12 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, subt
         {!finished && state !== "cancelled" && meter && <TaskProgressMeter meter={meter} blocked={blocked} title={title} />}
       </div>
       {/* the status in its own right-aligned column (the rows' states scan down it), then the row's end: › where it opens
-          something, ✓ once finished, ⓘ for a usage limit (#5569) */}
+          something, ⓘ for a usage limit (#5569) */}
       <span data-task-status={isNew ? "just_finished" : rowIsFinished ? "done" : reviewing ? "review" : agentKey} data-task-wait={!isNew && agentKey === "waiting" ? task?.wait ?? "unknown" : undefined} className={cx("max-w-[40%] shrink-0 truncate text-right text-xs", isNew ? "text-green" : rowIsFinished || reviewing ? "text-ink-2" : agentRowTone(agentKey, task?.wait))}>
-        {isNew ? stateName("just_finished") : rowIsFinished ? (accepted ? t("assistant-tasks.review_accepted") : TODO_STATUS_INFO.done.label) : reporting ? stateName("waiting") : reviewing ? t("assistant-tasks.review_supervisor") : task?.supervisorLabel ?? (placementWait && agentKey === "waiting" ? stateName("waiting") : agentKey === "not_started" && todo ? todoLook(todo, "not_started", task?.wait).label : agentRowLabel(agentKey, task?.wait))}
+        {stateLabel}
       </span>
       <span className="flex w-4 shrink-0 justify-center">
-        {finished ? <Icon name="check" className="text-green" /> : state === "usage_limit" ? <Icon name="info" className="text-orange" /> : <Icon name="chevronRight" className="text-ink-3" />}
+        {!rowIsFinished && state === "usage_limit" ? <Icon name="info" className="text-orange" /> : <Icon name="chevronRight" className="text-ink-3" />}
       </span>
     </button>
   );
@@ -314,7 +318,7 @@ export function NeedsYouBody({ item, nested = false, calmVerify = false, onOpenC
     return <div data-needs-row={rowKey} {...taskOpenAttr}>
       {!nested && <button type="button" onClick={open} className="block max-w-full truncate px-1 text-left text-sm font-semibold hover:underline">{title}</button>}
       {item.asks.map((ix) => <InteractionCard key={ix.id} ix={ix} />)}
-      {nested && <OpenEntry title={title} onOpen={open} />}
+      {nested && item.kind === "task" && <OpenEntry title={title} onOpen={open} />}
     </div>;
   }
   if (item.kind === "agent") {

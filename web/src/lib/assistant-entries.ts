@@ -268,6 +268,14 @@ export function taskRequestRouting(todos: readonly Todo[], interactions: readonl
   return { asksOf, requestsFor };
 }
 
+/** A visible parent carries its waiting steps even when they were dispatched from another conversation. */
+export function visibleWaitingParent(step: Todo, slotIds: ReadonlySet<string | undefined>, byTodo: ReadonlyMap<string, Todo>, open: ReturnType<typeof openByView>): string | undefined {
+  const id = step.part_of;
+  if (!id || id === step.id || !slotIds.has(id) || step.view?.section !== "needs_you" || step.id.startsWith("todo_od_")) return;
+  const parent = byTodo.get(id);
+  if (parent?.view?.steps && hubNeedsYou(parent, open)) return id;
+}
+
 export function assistantEntries(input: AssistantEntriesInput): AssistantEntries {
   const { conversation, main, backgroundSupervisor, feed } = input;
   const owns = (owner: string | undefined) => !input.manager || sameManager(owner, input.manager);
@@ -296,15 +304,14 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
   const slots = taskCardSlots(conversation, input.cards ?? [], feed, plans, todos, isMain);
   const openOf = openByView(todos);
   // The hub counts the parent once. Include its waiting steps even if a different conversation dispatched them.
-  const slotIds = new Set(slots.map((card) => card.todo_id));
   const carried = new Map<string, RankedTask[]>();
   const stepRows = new Map<string, RankedTask[]>();
+  const slotIds = new Set(slots.map((card) => card.todo_id));
   for (const step of todos) {
-    const parent = step.part_of ? byTodo.get(step.part_of) : undefined;
-    if (!parent || parent === step || !slotIds.has(parent.id) || !parent.view?.steps ||
-        !hubNeedsYou(parent, openOf) || step.view?.section !== "needs_you" || step.id.startsWith("todo_od_")) continue;
-    const rows = stepRows.get(parent.id) ?? [];
-    stepRows.set(parent.id, rows);
+    const parentId = visibleWaitingParent(step, slotIds, byTodo, openOf);
+    if (!parentId) continue;
+    const rows = stepRows.get(parentId) ?? [];
+    stepRows.set(parentId, rows);
     carried.set(step.id, rows);
     if (!slotIds.has(step.id)) {
       slots.push({ id: `task:${step.id}`, todo_id: step.id, at: step.created_at, updated_at: step.updated_at, state: "not_started" });

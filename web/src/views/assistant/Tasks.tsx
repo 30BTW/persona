@@ -9,6 +9,7 @@ import { assistantEntries, entryStatus } from "../../lib/assistant-entries";
 import {  type TaskCardMetadata } from "../../lib/task-cards";
 import { directUserInteraction, directUserWaiting, projectDirectWaiting, takeDirectWaitingRequest } from "../../lib/direct-waiting";
 import { useRestoredTodos } from "../../lib/todo-restore";
+import { parkedTaskRoots } from "../../lib/parked-task-roots";
 import { useClearedFinished } from "../../lib/finished-cleared";
 import {
   answeredItems,
@@ -88,7 +89,6 @@ import type { DecisionScroll } from "./decision-scroll";
 import { requestHome, requestHomeMachine } from "../../lib/child-sessions";
 import type { WaitReason } from "../../lib/state-labels";
 import { waitOf } from "../../lib/todo-wait-reason";
-import { EDITABLE } from "../../lib/shortcuts";
 
 /** A card chunk that cannot load gets its own Retry instead of reaching the route's PageBoundary. The stateful card
  *  wrappers stay outside this boundary, so retrying keeps their local choices. */
@@ -501,23 +501,19 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   decisionScroll?: React.RefObject<DecisionScroll | null>; jump?: ReactNode;
 }) {
   const [tray, setTrayNow] = useState<AssistantTray | null>(null);
-  // the open tray filling the chat column (#4656), for going through many cards; closing or switching trays undoes it
-  const [expanded, setExpanded] = useState(false);
   // the Needs you rows opened in place (#5569), by key; every row is folded again when the tray changes
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
   const bar = useRef<HTMLDivElement>(null);
   const lastOwn = useRef<string | null>(null);
   const clearTray = useCallback(() => {
     setTrayNow(null);
-    setExpanded(false);
     setOpenRows(new Set());
   }, []);
   const setTray = (next: AssistantTray | null) => {
     if (!next) { clearTray(); return; }
     setTrayNow(next);
-    setExpanded(false);
     setOpenRows(new Set());
-    entryButtons.current[next]?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    bar.current?.querySelector(`[data-tray-entry="${next}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   };
   const toggleRow = (key: string) => setOpenRows((rows) => {
     const next = new Set(rows);
@@ -538,7 +534,6 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const metadata = useFeed((s) => s.taskCards[conversation] ?? EMPTY_CARDS);
   const deferred = useFeed((s) => s.later);
   const todos = useStore((s) => s.todos);
-  const criterionReview = useStore((s) => s.features.includes("todo_criterion_review"));
   const sessionRows = useStoreRows<Session>((s) => s.features.includes("sessions_list") ? s.sessionSummaries : Object.values(s.sessions).flat());
   const interactions = useStore((s) => s.interactions);
   const answered = useStore((s) => s.answered);
@@ -572,8 +567,8 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   // Other trays keep the existing To-dos open-work rule (#3331).
   const badgeOf = (items: { kind: string; countsOpen?: boolean }[]) =>
     items.reduce((n, item) => n + (item.kind === "task" ? (item.countsOpen ? 1 : 0) : 1), 0);
-  // Finished counts its rows (#10922): finished work, never open work, so no To-dos count to agree with
-  const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: entries.runningCount, parked: badgeOf(entries.parked), review: badgeOf(entries.review), finished: entries.finished.length };
+  const parkedCount = useMemo(() => new Set(parkedTaskRoots(entries.parked, todos).values()).size, [entries.parked, todos]);
+  const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: entries.runningCount, parked: parkedCount, review: badgeOf(entries.review), finished: entries.finished.filter((item) => item.fresh).length };
   const openOwn = (id: string, keepBar = false) => {
     setTray(null);
     if (revealDecision.current?.(id)) return;
@@ -612,26 +607,10 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   // (`user_check`) sits beside In progress as a calm non-attention entry while present. Finished comes last, as what
   // just finished comes after the unfinished work on the To-dos page (#10922).
   const entryKeys: AssistantTray[] = ["needs", "running", ...(entries.verify.length > 0 || tray === "verify" ? ["verify" as const] : []), ...(entries.parked.length > 0 || tray === "parked" ? ["parked" as const] : []), ...(entries.review.length > 0 || tray === "review" ? ["review" as const] : []), ...(entries.finished.length > 0 || tray === "finished" ? ["finished" as const] : [])];
-  const entryButtons = useRef<Partial<Record<AssistantTray, HTMLButtonElement | null>>>({});
-  // Esc closes the open tray from its entry, its header and its rows, and hands the focus back to the entry; it stops
-  // there, never on to the window, where the chat's Esc would stop a working turn. Not while a menu or dialog is open
-  // over it (theirs), and not from a field being typed in or a waiting card in the tray: a card's Esc goes back to the
-  // composer (lib/card-keys.ts) and closing the tray under it would throw away an answer being written.
-  const onTrayKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "Escape" || !tray || e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !e.currentTarget.contains(e.target as Node)) return;
-    if ([...document.querySelectorAll("[role=dialog],[role=menu],[role=alertdialog]")].some((el) => !el.closest("[data-closing],[inert]"))) return;
-    const target = e.target instanceof HTMLElement ? e.target : null;
-    if (target && (target.isContentEditable || target.closest(`${EDITABLE}, [data-card-keys]`))) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const entry = entryButtons.current[tray];
-    setTray(null);
-    entry?.focus();
-  };
   const trayPanel = tray && (
     <Suspense fallback={<Loading />}>
-      <LazyAssistantTray tray={tray} id={trayId} label={tray === "verify" && criterionReview ? labels.needs : labels[tray]} expanded={expanded}
-        toggleExpanded={() => setExpanded((value) => !value)} openBoard={() => setBoard(true)} close={() => setTray(null)}
+      <LazyAssistantTray tray={tray} id={trayId} label={labels[tray]}
+        openBoard={() => setBoard(true)} close={clearTray}
         conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting}
         needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}
         openOwn={openOwn} showShelved={showShelved} toggleShelved={() => setShowShelved((value) => !value)} />
@@ -652,7 +631,6 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
         return (
           <button
             key={key}
-            ref={(el) => void (entryButtons.current[key] = el)}
             type="button"
             data-tray-entry={key}
             aria-expanded={open}
@@ -685,7 +663,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     // shrinks with the dock (ChatView's DOCK_MAX): an open tray or decision pager gives up its height and scrolls
     // inside, instead of standing taller than the dock and leaving its bottom (a card's answer row) and the entries
     // under the composer; closed it is the capsules alone, which never give way to the cards over them (#10347, #11794)
-    <div ref={bar} className={cx("flex min-h-0 flex-col gap-2", !tray && !(hasDecisions && pagerShown) ? "shrink-0" : "shrink")} data-assistant-actionbar onKeyDownCapture={onTrayKey}>
+    <div ref={bar} className={cx("flex min-h-0 flex-col gap-2", !tray && !(hasDecisions && pagerShown) ? "shrink-0" : "shrink")} data-assistant-actionbar>
       {hasDecisions && (
         <Suspense fallback={null}>
           <LazyDecisionDock turnAsks={turnAsks} taskDecisions={taskDecisions} focusDecision={focusDecision} clearTray={clearTray} decisionId={decisionId}

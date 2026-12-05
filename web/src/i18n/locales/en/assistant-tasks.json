@@ -43,8 +43,6 @@
   "pr_blocker_checks_pending": "Checks pending",
   "pr_blocker_conflicts": "Conflicts",
   "pr_blocker_waiting_maintainer": "Waiting for maintainer",
-  "tray_expand": "Expand",
-  "tray_restore": "Restore size",
   "background_tasks_running": "Background tasks running: {count}",
   "subagents_count_running": "Subagents running: {count}",
   "background_running": "Background work is running",

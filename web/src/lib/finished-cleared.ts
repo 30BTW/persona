@@ -36,10 +36,22 @@ function write(next: Map<string, number>): void {
 
 /** Takes to-do id, which finished at `finishedAt` (ms), off Finished. */
 export function clearFinished(id: string, finishedAt: number, now = Date.now()): void {
+  clearFinishedBatch([[id, finishedAt]], now);
+}
+
+export function clearFinishedBatch(entries: readonly (readonly [string, number])[], now = Date.now()): void {
   const next = new Map<string, number>();
   for (const [k, at] of read()) if (now - at < JUST_DONE_MS) next.set(k, at);
-  next.set(id, finishedAt);
+  for (const [id, at] of entries) next.set(id, at);
   write(next);
+}
+
+/** Undo only the completions this action cleared, not a later completion of the same to-do. */
+export function unclearFinishedBatch(entries: readonly (readonly [string, number])[]): void {
+  const next = new Map(read());
+  const size = next.size;
+  for (const [id, at] of entries) if (next.get(id) === at) next.delete(id);
+  if (next.size !== size) write(next);
 }
 
 /** Undo: puts to-do id back in Finished. */

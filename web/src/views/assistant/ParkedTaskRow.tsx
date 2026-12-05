@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { openTask } from "../../lib/handoff";
 import type { RunningItem, RunningTask } from "../../lib/assistant-entries";
+import { parkedTaskRoots } from "../../lib/parked-task-roots";
 import { compareWaitAge } from "../../lib/task-wait";
 import { openMergePRs } from "../../lib/todo-triage";
 import type { Todo } from "../../lib/todos";
@@ -30,101 +31,24 @@ export function groupParkedTasks(
     .filter((item): item is RunningTask => item.kind === "task")
     .sort((a, b) => compareWaitAge(a.todo, b.todo, now));
 
-  const parkedById = new Map<string, RunningTask>();
-  for (const item of sorted) {
-    if (!parkedById.has(item.todo.id)) parkedById.set(item.todo.id, item);
-  }
-  const allById = new Map<string, Todo>();
-  if (allTodos) {
-    for (const todo of allTodos) allById.set(todo.id, todo);
-  }
-  for (const [id, item] of parkedById) {
-    if (!allById.has(id)) allById.set(id, item.todo);
-  }
-
-  const rootCache = new Map<string, string>();
-  const resolveRoot = (startId: string): string => {
-    const cached = rootCache.get(startId);
-    if (cached !== undefined) return cached;
-
-    const path: string[] = [];
-    const seen = new Map<string, number>();
-    let curr: string | undefined = startId;
-    let cycleAt = -1;
-    while (curr) {
-      const hit = seen.get(curr);
-      if (hit !== undefined) {
-        cycleAt = hit;
-        break;
-      }
-      seen.set(curr, path.length);
-      path.push(curr);
-      const parentId: string | undefined = allById.get(curr)?.part_of?.trim();
-      curr = parentId && allById.has(parentId) ? parentId : undefined;
-    }
-
-    let root = startId;
-    if (cycleAt === 0) {
-      // Self-reference or cycle member: keep top-level so neither member hides the other.
-      root = startId;
-    } else if (cycleAt > 0) {
-      // Tail into a cycle: attach to the first parked cycle member (guaranteed top-level), or highest parked node before the cycle.
-      let found: string | undefined;
-      for (let i = cycleAt; i < path.length; i++) {
-        if (parkedById.has(path[i])) {
-          found = path[i];
-          break;
-        }
-      }
-      if (!found) {
-        for (let i = cycleAt - 1; i >= 0; i--) {
-          if (parkedById.has(path[i])) {
-            found = path[i];
-            break;
-          }
-        }
-      }
-      root = found ?? startId;
-    } else {
-      for (let i = path.length - 1; i >= 0; i--) {
-        if (parkedById.has(path[i])) {
-          root = path[i];
-          break;
-        }
-      }
-    }
-
-    rootCache.set(startId, root);
-    return root;
-  };
-
-  const groupsById = new Map<string, ParkedTaskGroup>();
-  const groups: ParkedTaskGroup[] = [];
-  const deferredChildren: { rootId: string; item: RunningTask }[] = [];
-
+  const roots = parkedTaskRoots(sorted, allTodos);
+  const groups = new Map<string, ParkedTaskGroup>();
   for (const item of sorted) {
     const id = item.todo.id;
-    if (parkedById.get(id) !== item) continue;
-    const rootId = resolveRoot(id);
-    if (rootId === id) {
-      const group: ParkedTaskGroup = { item, subtasks: [] };
-      groupsById.set(id, group);
-      groups.push(group);
-    } else {
-      deferredChildren.push({ rootId, item });
-    }
+    if (roots.get(id) === id && !groups.has(id)) groups.set(id, { item, subtasks: [] });
   }
-
-  for (const { rootId, item } of deferredChildren) {
-    const parentGroup = groupsById.get(rootId);
-    if (parentGroup) parentGroup.subtasks.push(item);
-    else groups.push({ item, subtasks: [] });
+  const seen = new Set<string>();
+  for (const item of sorted) {
+    const id = item.todo.id;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const root = roots.get(id)!;
+    if (root !== id) groups.get(root)!.subtasks.push(item);
   }
-
-  return groups;
+  return [...groups.values()];
 }
 
-/** The tray already loads waiting rows on demand; keep their ordering and parent-child folding on that same lazy boundary. */
+/** The tray loads row rendering and wait-age ordering only when opened. */
 export function ParkedTaskRows({ items, todos }: { items: readonly RunningItem[]; todos?: readonly Todo[] }) {
   const now = useNow(60_000);
   const groups = useMemo(() => groupParkedTasks(items, now, todos), [items, now, todos]);

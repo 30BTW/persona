@@ -2,7 +2,9 @@
 // (#4656), so neither it nor lib/task-board is part of the first screen.
 import { useMemo, useState } from "react";
 import { boardSections, type BoardSectionKey } from "../../lib/task-board";
-import { startFailure, useFeed } from "../../lib/feed";
+import { visibleWaitingParent } from "../../lib/assistant-entries";
+import { startFailure, useFeed, type FeedItem } from "../../lib/feed";
+import { taskCardSlots, type TaskCardMetadata } from "../../lib/task-cards";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { getState, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
@@ -10,7 +12,7 @@ import { dockAgents, isRemovable, mostUrgentAgent, openAsk, todoSupervisorLabel,
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { sessionTitle } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
-import { openMergePRs, triage } from "../../lib/todo-triage";
+import { openByView, openMergePRs, triage } from "../../lib/todo-triage";
 import { t } from "../../i18n";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 import { Dialog, IconButton, Menu } from "../../ui/atoms";
@@ -22,6 +24,9 @@ import { openAgent, openTask } from "../../lib/handoff";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
 import { place, progressOf, statusOf, TaskMark, taskAsk, taskInteraction, useTaskLookup } from "./Tasks";
 import { removeTaskNow } from "./TaskRows";
+
+const NO_FEED: FeedItem[] = [];
+const NO_CARDS: TaskCardMetadata[] = [];
 
 const BOARD_TITLE: Record<BoardSectionKey, string> = {
   waiting: stateName("needs_you"),
@@ -58,6 +63,8 @@ export function TaskBoard({ open, conversation, onClose }: { open: boolean; conv
   const main = useStore((s) => s.assistant?.main);
   const lookup = useTaskLookup();
   const plans = useFeed((s) => s.plans);
+  const feed = useFeed((s) => s.feeds[conversation] ?? NO_FEED);
+  const cards = useFeed((s) => s.taskCards[conversation] ?? NO_CARDS);
   const interactions = useStore((s) => s.interactions);
   const answered = useStore((s) => s.answered);
   const [menuFor, setMenuFor] = useState<{ todo: Todo; el: HTMLElement } | null>(null);
@@ -67,9 +74,16 @@ export function TaskBoard({ open, conversation, onClose }: { open: boolean; conv
     const scopedTodos = todos.filter((td) => sameManager(td.manager, manager));
     const scopedSessions = Object.values(sessions).flat().filter((s) => sameManager(s.manager, manager));
     const scopedInteractions = interactions.filter((ix) => sameManager(ix.manager, manager));
-    const rows = scopedTodos.filter((td) => td.origin === conversation).map((todo) => ({ todo, status: statusOf(todo, lookup, plans), parked: triage(todo, lookup, now).section === "parked" }));
+    const scopedPlans = Object.fromEntries(Object.entries(plans).filter(([, plan]) => sameManager(plan.manager, manager)));
+    const slots = taskCardSlots(conversation, cards, feed, scopedPlans, scopedTodos, main === conversation);
+    const ids = new Set(slots.map((card) => card.todo_id));
+    const byTodo = new Map(scopedTodos.map((todo) => [todo.id, todo]));
+    const openOf = openByView(scopedTodos);
+    const carried = scopedTodos.filter((step) => visibleWaitingParent(step, ids, byTodo, openOf));
+    for (const step of carried) ids.add(step.id);
+    const rows = scopedTodos.filter((td) => ids.has(td.id)).map((todo) => ({ todo, status: statusOf(todo, lookup, plans), parked: triage(todo, lookup, now).section === "parked" }));
     return boardSections(rows, dockAgents(answeredSessions(scopedSessions, scopedInteractions, answered), scopedTodos, conversation, main));
-  }, [open, manager, todos, sessions, conversation, main, lookup, plans, interactions, answered]);
+  }, [open, manager, todos, sessions, conversation, main, lookup, plans, feed, cards, interactions, answered]);
   const subtitle = (todo: Todo, status: TodoStatus) => {
     const lead = mostUrgentAgent(todo, lookup)?.session;
     const where = place(todo, lead);

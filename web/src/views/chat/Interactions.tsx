@@ -54,7 +54,7 @@ import { useChatCardTapGuard, useChatTapGuardView } from "./card-tap-guard";
 import { decisionKey } from "../../lib/decision-pager";
 import { isConversationReplyCard } from "../../lib/decision-details";
 import { ApprovalHostChat } from "./chat-context";
-import { DecisionCardContext } from "./decision-card";
+import { DecisionCardContext, useDecisionEditor } from "./decision-card";
 import { underCard } from "./under-card";
 
 /** Answers a card: the chat's cards and the overview's quick answers (Home, #4090) send through this. */
@@ -700,14 +700,16 @@ const MODES = [
 
 function PlanCard({ ix }: { ix: Interaction }) {
   const ime = useComposition();
-  const [feedback, setFeedback] = useState("");
-  const [rejecting, setRejecting] = useState(false);
+  const { value: draft, change } = useDecisionEditor(ix.plan ?? "");
+  const { text: feedback, open: rejecting } = draft;
+  const setFeedback = (text: string) => change({ ...draft, text });
+  const setRejecting = (open: boolean) => change({ ...draft, open });
   const [busy, setBusy] = useState(false);
   const menu = useMenu();
   const planThen = ix.plan_then && ix.plan_then !== "plan" && PERMISSION_MODES.some((m) => m.id === ix.plan_then) ? ix.plan_then : undefined;
   const go = async (body: Record<string, unknown>) => {
     setBusy(true);
-    await resolve(ix, body);
+    if (await resolve(ix, body)) change(undefined, draft);
     setBusy(false);
   };
   // Enter approves in the recorded following mode, else with edits (the Approve button); rejecting's Enter is its field's

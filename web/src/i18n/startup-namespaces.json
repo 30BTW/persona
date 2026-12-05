@@ -42,7 +42,6 @@
   "assistant-persona.load_failed",
   "assistant-readiness.action_retry",
   "assistant-readiness.chat_only",
-  "assistant-readiness.copy_details",
   "assistant-readiness.one_more_step",
   "assistant-readiness.probe_",
   "assistant-readiness.request_id",

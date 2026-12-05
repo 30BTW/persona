@@ -92,14 +92,8 @@
   mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
 }
 
-/* Assistant trays (#4656): an open one lets the dock (ChatView's DOCK_MAX) take most of what is visible, the chat above
-   giving up the room, and fills only what it needs; expanded, it fills the chat column and the chat steps aside. Count
-   meters use the small line token. */
+/* An open Assistant tray and the composer share at most half the visible viewport. */
 [data-chat-dock]:has(.assistant-action-tray) { max-height: var(--assistant-dock-open-max); }
-[data-chat-dock]:has(.assistant-action-tray[data-expanded]) { height: var(--kb-h); max-height: none; min-height: 0; }
-[data-chat-dock]:has(.assistant-action-tray[data-expanded]) > [data-chat-dock-above],
-[data-assistant-actionbar]:has(> .assistant-action-tray[data-expanded]),
-.assistant-action-tray[data-expanded] { flex-grow: 1; }
 /* a plan card's Start row, stuck to the tray's bottom edge, keeps a hairline over what scrolls under it */
 .assistant-action-tray [data-plan-actions] { box-shadow: 0 -1px 0 var(--line); }
 .task-count-meter { height: var(--task-count-meter-height); }
@@ -112,7 +106,7 @@
    down (`data-kb`, lib/viewport.ts) or the focus is elsewhere: DOCK_MAX again. Taller than the room, it shrinks to it
    (min-height) and the card scrolls in its box, the composer kept on screen. */
 @media (max-width: 1023px) and (pointer: coarse) {
-  :root[data-kb] [data-chat-dock]:has([data-chat-dock-above] [data-pending-card] :is(input, textarea):focus) { max-height: var(--kb-h); min-height: 0; }
+  :root[data-kb] [data-chat-dock]:has([data-chat-dock-above] [data-pending-card] :is(input, textarea):focus) { max-height: 80%; min-height: 0; }
 }
 
 /* Design tokens, keyframes and component grammar from Beautiful UI (https://www.beautifului.dev/, MIT,
@@ -122,7 +116,7 @@
  * (lib/terminal-appearance.ts). It goes before the page's selector, which the token readers (page-tokens.ts, the
  * contrast tests) find by a regular expression that ends at the opening brace. */
 [data-terminal-scheme="light"], :root {
-  --assistant-dock-open-max: calc(var(--kb-h) * 0.82);
+  --assistant-dock-open-max: min(calc(var(--kb-h) * 0.5), 65%);
   --task-count-meter-height: 0.25rem;
   --page: #f7f7f9;
   --canvas: #f1f1f4;

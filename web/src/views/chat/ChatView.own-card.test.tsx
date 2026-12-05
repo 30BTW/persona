@@ -458,7 +458,7 @@ describe("the Assistant decision pager while reading the transcript", () => {
   const field = () => panel()?.querySelector<HTMLInputElement>("input") ?? null;
   const draw = () => act(() => root.render(<ChatView mid="hub" sid="c1" assistant onToggleSidebar={() => {}} />));
 
-  async function chat() {
+  async function chat(interactions: Interaction[] = [question]) {
     let resizeView: () => void = () => {};
     vi.stubGlobal("ResizeObserver", class {
       constructor(private readonly callback: ResizeObserverCallback) {}
@@ -471,7 +471,7 @@ describe("the Assistant decision pager while reading the transcript", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)", addEventListener() {}, removeEventListener() {},
     }));
-    Object.assign(getState(), { interactions: [question] });
+    Object.assign(getState(), { interactions });
     draw();
     await flush();
     expect(panel()).not.toBeNull();
@@ -558,8 +558,68 @@ describe("the Assistant decision pager while reading the transcript", () => {
     expect(panel()).not.toBeNull();
   });
 
-  it("ignores the fold's own clamping, and counts new cards until the next downward gesture", async () => {
-    const { view, maxTop, wheel, resize } = await chat();
+  it("keeps plan feedback across paging and folding, but not for a replacement plan", async () => {
+    const plan = { ...bash, id: "ix_plan", kind: "plan", plan: "First proposal" } as Interaction;
+    await chat([plan, question]);
+    const navigate = (direction: "next" | "previous") => act(() => panel()!.querySelector<HTMLButtonElement>(`[aria-label="${t(`assistant-tasks.${direction}_decision`)}"]`)!.click());
+    const feedback = () => panel()?.querySelector<HTMLInputElement>(`input[placeholder="${t("chat-interactions.feedback_placeholder")}"]`);
+    act(() => button(t("chat-interactions.request_changes"))!.click());
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feedback(), "Keep the simpler proposal");
+      feedback()!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    navigate("next");
+    expect(feedback()).toBeNull();
+    navigate("previous");
+    expect(feedback()?.value).toBe("Keep the simpler proposal");
+    act(() => capsule().click());
+    expect(panel()).toBeNull();
+    act(() => capsule().click());
+    expect(feedback()?.value).toBe("Keep the simpler proposal");
+    Object.assign(getState(), { interactions: [{ ...plan, plan: "Replacement proposal" }, question] });
+    draw();
+    await flush();
+    expect(feedback()).toBeNull();
+    act(() => button(t("chat-interactions.request_changes"))!.click());
+    expect(feedback()?.value).toBe("");
+  });
+
+  it("keeps a permission question and its retry ID when paging, then clears it on success while folded", async () => {
+    const permission = { ...bash, can_clarify: true };
+    await chat([permission, question]);
+    const area = () => panel()?.querySelector<HTMLTextAreaElement>("[data-approval-question] textarea");
+    const haveQuestion = () => button(t("chat-interactions.have_question"))!.click();
+    await act(async () => { haveQuestion(); await import("./ApprovalQuestion"); });
+    await flush();
+    const text = "  Why run that check?  ";
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area(), text);
+      area()!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    fetcher.mockResolvedValueOnce(new Response("{}", { status: 400 }));
+    act(() => button(t("approval-question.send"))!.click());
+    await flush();
+    act(() => panel()!.querySelector<HTMLButtonElement>(`[aria-label="${t("assistant-tasks.next_decision")}"]`)!.click());
+    expect(area()).toBeNull();
+    act(() => panel()!.querySelector<HTMLButtonElement>(`[aria-label="${t("assistant-tasks.previous_decision")}"]`)!.click());
+    expect(area()?.value).toBe(text);
+    let finish!: (response: Response) => void;
+    fetcher.mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
+    act(() => button(t("approval-question.send"))!.click());
+    act(() => capsule().click());
+    expect(panel()).toBeNull();
+    await act(async () => finish(new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } })));
+    act(() => capsule().click());
+    expect(area()).toBeNull();
+    const attempts = fetcher.mock.calls.filter(([url]) => String(url).endsWith(`/interactions/${permission.id}/clarify`));
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1][1].body).toEqual(attempts[0][1].body);
+    await act(async () => haveQuestion());
+    expect(area()?.value).toBe("");
+  });
+
+  it("ignores the fold's own clamping, and counts only new cards until the next downward gesture", async () => {
+    const { view, maxTop, wheel, resize } = await chat([question, skippableQuestion]);
     wheel(-26);
     expect(panel()).not.toBeNull();
     expect(jump().closest("[data-chat-dock]")).not.toBeNull();
@@ -567,7 +627,8 @@ describe("the Assistant decision pager while reading the transcript", () => {
     resize();
     expect(view.scrollTop).toBe(maxTop());
     expect(panel()).toBeNull();
-    Object.assign(getState(), { interactions: [question, skippableQuestion] });
+    expect(capsule().textContent).not.toContain("+");
+    Object.assign(getState(), { interactions: [bash, question, skippableQuestion] });
     draw();
     await flush();
     expect(capsule().textContent).toContain("+1");

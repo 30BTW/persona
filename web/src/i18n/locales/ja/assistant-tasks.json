@@ -43,8 +43,6 @@
   "pr_blocker_checks_pending": "チェック中",
   "pr_blocker_conflicts": "競合あり",
   "pr_blocker_waiting_maintainer": "メンテナーの対応待ち",
-  "tray_expand": "拡大",
-  "tray_restore": "元のサイズ",
   "background_tasks_running": "バックグラウンドタスク {count} 件が実行中",
   "subagents_count_running": "サブエージェント {count} 件が実行中",
   "background_running": "バックグラウンドで作業中",

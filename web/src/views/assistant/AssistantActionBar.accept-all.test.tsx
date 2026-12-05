@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { initI18n, t } from "../../i18n";
 import { getFeedState, loadFeed, type TaskPlan } from "../../lib/feed";
 import { loadPages } from "../../lib/lazy-page";
-import { reset, refresh, refreshTodos } from "../../lib/store";
+import { getState, reset, refresh, refreshTodos } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { ConfirmRequest } from "../../ui/confirm";
 import { AssistantActionBar } from "./Tasks";
@@ -117,7 +117,21 @@ describe("Accept all in the main conversation's To verify tray (#21863)", () => 
       verification("uc-cannot", { outcome: "cannot", verdict: "Could not finish", asked_at: at }),
       decision,
     ];
+    getState().features = ["todo_criterion_review"];
     await openVerifyTray();
+    const section = () => host.querySelector(".assistant-action-tray")!;
+    const needs = host.querySelector<HTMLButtonElement>('[data-tray-entry="needs"]')!;
+    const verify = host.querySelector<HTMLButtonElement>('[data-tray-entry="verify"]')!;
+    expect(needs.textContent).toBe(`${t("lib-state-labels.needs_you")}1`);
+    expect(verify.textContent).toBe(`${t("assistant-tasks.tray_verify")}3`);
+    expect(section().querySelector("h2")?.textContent).toBe(t("assistant-tasks.tray_verify"));
+    expect(section().querySelector("[data-tray-decisions]")).toBeNull();
+    act(() => needs.click());
+    expect(section().querySelector("h2")?.textContent).toBe(t("lib-state-labels.needs_you"));
+    expect(section().textContent).toContain(decision.title);
+    expect(section().querySelector("[data-tray-verify]")).toBeNull();
+    expect(acceptAll()).toBeNull();
+    act(() => verify.click());
     const button = acceptAll();
     expect(button?.textContent).toBe(t("assistant-tasks.accept_all", { count: 2 }));
 

@@ -248,8 +248,6 @@ describe("startupMatcher", () => {
       "assistant-tasks.tray_empty_progress",
       "assistant-tasks.tray_empty_review",
       "assistant-tasks.tray_empty_verify",
-      "assistant-tasks.tray_expand",
-      "assistant-tasks.tray_restore",
       "assistant-tasks.tray_shelved_hint",
       "assistant-tasks.tray_shelved_one",
       "assistant-tasks.tray_shelved_other",

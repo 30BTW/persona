@@ -2,11 +2,10 @@
 """Verify the Assistant trays' room with many things waiting (#4656), using only synthetic HTTP/WS data.
 
 Build web first. Run with a loopback production preview URL and --shots <directory>.
-Wide and narrow, light and dark: with two plans waiting for Start (five tasks, briefs), an Agent's permission card, a
-hand-opened Agent's question and a draft, the open Needs you tray takes most of the visible height instead of a fixed
-short box; its header stays while only its list scrolls; the first plan's Start is in reach; the composer stays on
-screen. Expanded, the tray fills the chat column (the conversation steps aside) and Restore gives the room back. In
-progress with many running Agents scrolls the same way, and All opens the task board from its own chunk.
+Wide and narrow, light and dark: two plans wait for Start alongside a permission, a question and a draft. The
+open tray and composer share about half the viewport without covering the conversation. Its header stays while
+its list scrolls, Start remains reachable, and the composer can close an idle tray without answering a card.
+In progress scrolls the same way, and All opens the task board from its own chunk.
 """
 import argparse
 import json
@@ -53,7 +52,7 @@ SESSIONS += [{"machine_id": "demo", "session_id": "ask-permission", "title": "Ru
 WORKING = [f"Example job {i + 1}" for i in range(14)]
 SESSIONS += [{"machine_id": "demo", "session_id": f"work-{i}", "title": title, "state": "working", "status": "working", "cwd": "/demo/project", "updated_at": AT, "agent": "claude", "activity": "Running the synthetic checks"} for i, title in enumerate(WORKING)]
 INTERACTIONS = [
-    {"id": "demo-permission", "machine_id": "demo", "session_id": "ask-permission", "kind": "permission", "agent": "claude", "tool_name": "Bash", "tool_input": {"command": "npm test", "description": "Run the synthetic checks"}, "created_at": AT},
+    {"id": "demo-permission", "machine_id": "demo", "session_id": "ask-permission", "kind": "permission", "agent": "claude", "detachable": True, "tool_name": "Bash", "tool_input": {"command": "npm test", "description": "Run the synthetic checks"}, "created_at": AT},
     {"id": "demo-question", "machine_id": "demo", "session_id": "ask-question", "kind": "question", "agent": "claude", "created_at": AT, "questions": [{"question": "Remove the old example logs?", "options": [{"label": "Remove them"}, {"label": "Keep them"}]}]},
 ]
 ITEMS = [{"id": "demo-user", "seq": 1, "role": "user", "kind": "text", "text": "Split the work and start it.", "ts": AT}, {"id": "demo-answer", "seq": 2, "role": "assistant", "kind": "text", "text": "Two plans wait for Start in Needs you.", "ts": AT}]
@@ -142,27 +141,40 @@ def run(args):
                     head = tray.locator("> div").first
                     lst = tray.locator("[data-tray-list]")
                     expect(tray.get_by_text("Fix the web first-screen budget")).to_be_visible()
-                    expect(tray.get_by_text("Clean up the example build cache")).to_be_attached()
-                    expect(tray.locator("[data-workspace-path] [role=alert]")).to_have_count(0)
-                    expect(tray.locator("[data-workspace-path]").first).to_have_text("/demo/project")
-                    expect(tray.locator("[data-plan-brief]")).to_have_count(2)
-                    expect(tray.get_by_role("button", name="Allow", exact=True)).to_be_attached()
-                    expect(tray.locator('[data-testid="message-card"]')).to_have_count(1)
+                    expect(tray.get_by_text("Update the example release notes")).to_be_visible()
+                    permission = tray.locator('button[data-needs-row="agent:demo/ask-permission"]')
+                    permission.click()
+                    allow = tray.get_by_role("button", name="Allow", exact=True)
+                    allow.scroll_into_view_if_needed()
+                    expect(allow).to_be_in_viewport()
                     page.evaluate(FRAME)
+                    dock = page.locator("[data-chat-dock]").first
+                    transcript = page.locator("[data-chat-scroll]").first
+                    header = page.locator("header").filter(has=page.locator("[data-chat-title-row]")).first
+
+                    def assert_room():
+                        expect(header).to_be_visible()
+                        d, chat, top = dock.evaluate(BOX), transcript.evaluate(BOX), header.evaluate(BOX)
+                        assert 0.48 <= d["height"] / height <= 0.52, f"the dock uses half the window: {d} of {height}"
+                        assert chat["height"] > 40 and top["bottom"] <= chat["top"] + 1, (top, chat)
+                        assert chat["bottom"] <= d["top"] + 1, (chat, d)
+                        print(f"  {tag}: dock {d['height']:.0f}/{height} px; transcript {chat['height']:.0f} px", flush=True)
+
+                    assert_room()
                     t = tray.evaluate(BOX)
                     entry = needs.evaluate(BOX)
-                    # #4656: the tray follows the viewport, not a 20rem / 40dvh box: most of what is visible
-                    assert t["height"] >= 0.45 * height, f"the open tray takes most of the visible height: {t} of {height}"
                     assert t["bottom"] <= entry["top"], f"the tray sits over its entries: {t} {entry}"
                     h = head.evaluate(BOX)
                     l = lst.evaluate(BOX)
-                    print(f"  {tag}: tray {round(t['height'])} px of {height} (was at most 320)", flush=True)
                     capture("needs")
                     # the first plan (under the two Agents asking): scrolled to its top, its Start is in reach, under the
                     # header and inside the list, sticking to the list's bottom when the card is taller
                     # a plan is folded to a line until opened (#5569)
                     tray.locator('button[data-needs-row^="plan:"][aria-expanded="false"]').first.click()
                     plan = tray.locator("[data-plan-actions]").first.locator("xpath=..")
+                    expect(tray.locator("[data-workspace-path] [role=alert]")).to_have_count(0)
+                    expect(tray.locator("[data-workspace-path]").first).to_have_text("/demo/project")
+                    expect(tray.locator("[data-plan-brief]")).to_have_count(2)
                     plan.evaluate("e => { const list = e.closest('[data-tray-list]'); list.scrollTop += e.getBoundingClientRect().top - list.getBoundingClientRect().top - 8; }")
                     page.evaluate(FRAME)
                     start = tray.get_by_role("button", name="Start 2 tasks", exact=True)
@@ -170,39 +182,31 @@ def run(args):
                     assert s["top"] >= h["bottom"] and s["bottom"] <= l["bottom"] + 0.5, f"Start is in reach: {s} head {h} list {l}"
                     assert abs(head.evaluate(BOX)["top"] - h["top"]) < 0.5, "the header stays while the list scrolls"
                     capture("needs-plan")
-                    # only the list scrolls; the header (All, Expand, Close) stays
+                    # Only the list scrolls; the header (All, Close) stays.
                     assert lst.evaluate("e => e.scrollHeight > e.clientHeight"), "many things: the list scrolls"
                     lst.evaluate("e => e.scrollTo(0, e.scrollHeight)")
                     page.evaluate(FRAME)
                     assert lst.evaluate("e => e.scrollTop") > 0
                     assert abs(head.evaluate(BOX)["top"] - h["top"]) < 0.5, "the header stays while the list scrolls"
-                    expect(tray.get_by_role("button", name="Start 3 tasks", exact=True)).to_be_in_viewport()
+                    expect(tray.get_by_text("When are the checks ready?", exact=True)).to_be_in_viewport()
                     capture("needs-scrolled")
-                    lst.evaluate("e => e.scrollTo(0, 0)")
-                    # expanded: the tray fills the chat column, the conversation steps aside, the composer stays
-                    tray.get_by_role("button", name="Expand", exact=True).click()
-                    expect(tray).to_have_attribute("data-expanded", "true")
-                    page.evaluate(FRAME)
-                    big = tray.evaluate(BOX)
-                    chat = page.locator("[data-chat-scroll]").first.evaluate("e => e.clientHeight")
-                    assert big["height"] > t["height"] + 40 or t["height"] >= 0.7 * height, f"expanding gives the tray more room: {t} -> {big}"
-                    assert chat <= 2, f"the conversation steps aside while the tray is expanded: {chat}"
-                    assert big["bottom"] <= needs.evaluate(BOX)["top"], "still over its entries"
-                    print(f"  {tag}: expanded {round(big['height'])} px", flush=True)
-                    capture("needs-expanded")
-                    tray.get_by_role("button", name="Restore size", exact=True).click()
-                    expect(tray).not_to_have_attribute("data-expanded", "true")
-                    page.evaluate(FRAME)
-                    assert abs(tray.evaluate(BOX)["height"] - t["height"]) < 1, "Restore gives the room back"
-                    assert page.locator("[data-chat-scroll]").first.evaluate("e => e.clientHeight") > 40, "the conversation is back"
+                    expect(tray.get_by_role("button", name="Expand", exact=True)).to_have_count(0)
+                    expect(tray.get_by_role("button", name="Restore size", exact=True)).to_have_count(0)
+                    composer.focus()
+                    composer.press("Escape")
+                    expect(tray).to_have_count(0)
+                    expect(needs).to_be_focused()
+                    needs.click()
+                    expect(tray).to_be_visible()
+                    transcript.click(position={"x": 8, "y": 8})
+                    expect(tray).to_have_count(0)
                     # In progress: many running Agents, the same fixed header and scrolling list
                     running = bar.locator('[data-tray-entry="running"]')
                     running.click()
                     expect(running).to_have_attribute("aria-expanded", "true")
                     expect(tray.locator("[data-running-agent]")).to_have_count(len(WORKING))
-                    expect(tray).not_to_have_attribute("data-expanded", "true")
                     page.evaluate(FRAME)
-                    assert tray.evaluate(BOX)["height"] >= 0.45 * height, "In progress gets the same room"
+                    assert_room()
                     capture("running")
                     # All: the task board, now a chunk loaded when it opens
                     tray.get_by_role("button", name="All", exact=True).click()
@@ -212,8 +216,15 @@ def run(args):
                     capture("board")
                     page.keyboard.press("Escape")
                     expect(dialog).to_have_count(0)
-                    assert not writes, f"nothing was sent: {writes}"
-                    print(f"PASS {tag}: the tray follows the viewport, its header stays, Start in reach, expand and restore, board loads", flush=True)
+                    assert not writes, f"nothing was sent while inspecting the trays: {writes}"
+                    if running.get_attribute("aria-expanded") == "false":
+                        running.click()
+                    expect(tray).to_be_visible()
+                    composer.fill("Synthetic follow-up")
+                    composer.press("Enter")
+                    expect(tray).to_have_count(0)
+                    assert writes == [f"/sessions/demo/{MAIN}/messages"], writes
+                    print(f"PASS {tag}: half-height dock, readable transcript, reachable approval, Escape focus, outside and send dismissal, and All", flush=True)
                     context.close()
         finally:
             browser.close()
