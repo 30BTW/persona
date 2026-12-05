@@ -254,7 +254,7 @@ internal class HtmlBridgePolicy {
         fun string(name: String) = (o[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
         val request = when (string("kind")) {
             "reply" -> string("text")?.takeIf { it.isNotBlank() && it.codePointCount(0, it.length) <= AssistantCards.ReplyMost }?.let { HtmlBridgeRequest.Reply(it) }
-            "open" -> string("url")?.takeIf { it.length <= 2048 && AssistantOpen.target(it) != null }?.let { HtmlBridgeRequest.Open(it) }
+            "open" -> string("url")?.takeIf { it.length <= AssistantOpen.HtmlMaxUrlLength && AssistantOpen.target(it) != null }?.let { HtmlBridgeRequest.Open(it) }
             else -> null
         } ?: return null
         asking = true

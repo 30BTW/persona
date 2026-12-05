@@ -111,7 +111,7 @@ class ShellHubLinksTest {
     }
 
     @Test fun knowledgeKindOpensTheFilteredListAndColdKnowledgeUsesTheShellResolver() {
-        for (link in listOf("$hub/kb/people", "persona://open/kb/people")) {
+        for (link in listOf("$hub/kb/people", "persona://open/kb/people", "persona://kb/people")) {
             assertOpens(link, KnowledgeKindRoute(KnowledgeKind.People))
         }
         val router = Router(hubLink = { link -> resolveHubRoute(link, listOf(hub), null, emptyList(), assistant) })
