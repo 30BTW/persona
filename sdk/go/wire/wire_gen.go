@@ -351,6 +351,7 @@ type Contributes struct {
 	Assistant              []AssistantItem            `json:"assistant,omitempty"`
 	McpServers             []MCPServerItem            `json:"mcp_servers,omitempty"`
 	McpTools               []MCPToolItem              `json:"mcp_tools,omitempty"`
+	PromptSections         []PromptSectionItem        `json:"prompt_sections,omitempty"`
 	UI                     []UIItem                   `json:"ui,omitempty"`
 	TrackKinds             []TrackKindItem            `json:"track_kinds,omitempty"`
 	AgentSources           []AgentSourceItem          `json:"agent_sources,omitempty"`
@@ -389,7 +390,7 @@ func (v *Contributes) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	declared := map[string]json.RawMessage{}
-	for _, key := range []string{"connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"} {
+	for _, key := range []string{"connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"} {
 		if value, ok := extra[key]; ok {
 			declared[key] = value
 			delete(extra, key)
@@ -421,7 +422,7 @@ func (v Contributes) MarshalJSON() ([]byte, error) {
 	}
 	for key, value := range v.AdditionalProperties {
 		switch key {
-		case "connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging":
+		case "connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging":
 			continue
 		}
 		fields[key] = value
@@ -1292,6 +1293,26 @@ type MCPToolItem struct {
 	// The coding Agents Persona starts get the tool too; honoured only for a package from the official marketplace or
 	// one under extension dev. Without it only the assistant's conversations get it.
 	Agents bool `json:"agents,omitempty"`
+}
+
+// PromptSectionContributionID: identifies one prompt section within its extension.
+type PromptSectionContributionID string
+
+// String returns the ID as it is on the wire.
+func (v PromptSectionContributionID) String() string { return string(v) }
+
+// PromptSectionItem: A section of the assistant's instructions, static Markdown in one package file per language
+// (docs/extensions/extensions.md "Assistant prompt sections (`prompt_sections`, #13401)"). At most 3 per extension;
+// the manifest and its files are checked at install, and rendering into the assistant's instructions comes in a
+// following #13401 PR.
+type PromptSectionItem struct {
+	ID PromptSectionContributionID `json:"id"`
+	// The section's .md file in the package by language (zh-Hans, en, ja); zh-Hans or en is required. Each file is a
+	// regular UTF-8 file inside the package and at most 6 KB.
+	Files map[string]string `json:"files"`
+	// Tools of this extension's mcp_tools the section is about: the section is included only while all of them are
+	// switched on. Every name must be one of this manifest's mcp_tools.
+	Tools []MCPToolName `json:"tools,omitempty"`
 }
 
 // UIItem: A place in the apps the extension draws (docs "UI slots").
@@ -10886,6 +10907,7 @@ var newDef = map[string]func() any{
 	"AssistantItem":                  func() any { return new(AssistantItem) },
 	"MCPServerItem":                  func() any { return new(MCPServerItem) },
 	"MCPToolItem":                    func() any { return new(MCPToolItem) },
+	"PromptSectionItem":              func() any { return new(PromptSectionItem) },
 	"UIItem":                         func() any { return new(UIItem) },
 	"WebBundle":                      func() any { return new(WebBundle) },
 	"WebBundleActionMetadata":        func() any { return new(WebBundleActionMetadata) },

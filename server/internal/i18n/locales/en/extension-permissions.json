@@ -171,6 +171,8 @@
   "mcp_tools_agents_title": "Let the Agents on your computers use tools too",
   "mcp_tools_agents_more_title": "Let the Agents on your computers use more tools",
   "mcp_tools_agents_detail": "{tools}. Only a package from the official marketplace gives tools to Agents",
+  "prompt_sections_title": "Add to your assistant's instructions",
+  "prompt_sections_detail": "While it is on, a few short notes from it go into what your assistant reads",
   "schedules_title": "Runs on a schedule",
   "schedules_more_title": "Runs on a new schedule",
   "schedule_item": "{title} ({rule})",

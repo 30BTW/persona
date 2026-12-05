@@ -171,6 +171,8 @@
   "mcp_tools_agents_title": "コンピュータの Agent にもツールを使わせる",
   "mcp_tools_agents_more_title": "コンピュータの Agent が使えるツールを追加",
   "mcp_tools_agents_detail": "{tools}。Agent にツールを渡すのは公式マーケットのパッケージだけです",
+  "prompt_sections_title": "アシスタントの指示に追加",
+  "prompt_sections_detail": "オンの間、短いメモがいくつかアシスタントの読む内容に加わります",
   "schedules_title": "スケジュールに沿って自動実行",
   "schedules_more_title": "新しいスケジュールで自動実行",
   "schedule_item": "{title}（{rule}）",

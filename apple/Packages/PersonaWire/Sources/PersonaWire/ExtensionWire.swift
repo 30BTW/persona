@@ -979,6 +979,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
     public var assistant: [ExtensionAssistantItem]?
     public var mcpServers: [ExtensionMCPServerItem]?
     public var mcpTools: [ExtensionMCPToolItem]?
+    public var promptSections: [ExtensionPromptSectionItem]?
     public var ui: [ExtensionUIItem]?
     public var trackKinds: [ExtensionTrackKindItem]?
     public var agentSources: [ExtensionAgentSourceItem]?
@@ -1010,7 +1011,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
     /// Extra keys stay at this object's level on the wire; declared fields always win.
     public var additionalProperties: [String: JSONValue]
 
-    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, mcpTools: [ExtensionMCPToolItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, schedules: [ExtensionScheduleItem]? = nil, notificationCategories: [ExtensionNotificationCategoryItem]? = nil, inboxScopes: [ExtensionInboxScopeItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, codeIntelligence: [ExtensionCodeIntelligenceItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
+    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, mcpTools: [ExtensionMCPToolItem]? = nil, promptSections: [ExtensionPromptSectionItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, schedules: [ExtensionScheduleItem]? = nil, notificationCategories: [ExtensionNotificationCategoryItem]? = nil, inboxScopes: [ExtensionInboxScopeItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, codeIntelligence: [ExtensionCodeIntelligenceItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
         self.connectors = connectors
         self.voice = voice
         self.transcription = transcription
@@ -1026,6 +1027,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.assistant = assistant
         self.mcpServers = mcpServers
         self.mcpTools = mcpTools
+        self.promptSections = promptSections
         self.ui = ui
         self.trackKinds = trackKinds
         self.agentSources = agentSources
@@ -1073,6 +1075,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         case assistant
         case mcpServers = "mcp_servers"
         case mcpTools = "mcp_tools"
+        case promptSections = "prompt_sections"
         case ui
         case trackKinds = "track_kinds"
         case agentSources = "agent_sources"
@@ -1120,6 +1123,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.assistant = ExtensionWireJSON.decode([ExtensionAssistantItem].self, from: raw["assistant"])
         self.mcpServers = ExtensionWireJSON.decode([ExtensionMCPServerItem].self, from: raw["mcp_servers"])
         self.mcpTools = ExtensionWireJSON.decode([ExtensionMCPToolItem].self, from: raw["mcp_tools"])
+        self.promptSections = ExtensionWireJSON.decode([ExtensionPromptSectionItem].self, from: raw["prompt_sections"])
         self.ui = ExtensionWireJSON.decode([ExtensionUIItem].self, from: raw["ui"])
         self.trackKinds = ExtensionWireJSON.decode([ExtensionTrackKindItem].self, from: raw["track_kinds"])
         self.agentSources = ExtensionWireJSON.decode([ExtensionAgentSourceItem].self, from: raw["agent_sources"])
@@ -1148,12 +1152,12 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.cloudHosts = ExtensionWireJSON.decode([ExtensionCloudHostItem].self, from: raw["cloud_hosts"])
         self.codeIntelligence = ExtensionWireJSON.decode([ExtensionCodeIntelligenceItem].self, from: raw["code_intelligence"])
         self.messaging = ExtensionWireJSON.decode([ExtensionMessagingItem].self, from: raw["messaging"])
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
         additionalProperties = raw.filter { !known.contains($0.key) }
     }
 
     public func encode(to encoder: Encoder) throws {
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
         var fields = additionalProperties.filter { !known.contains($0.key) }
         if let value = connectors { fields["connectors"] = try ExtensionWireJSON.encode(value) }
         if let value = voice { fields["voice"] = try ExtensionWireJSON.encode(value) }
@@ -1170,6 +1174,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         if let value = assistant { fields["assistant"] = try ExtensionWireJSON.encode(value) }
         if let value = mcpServers { fields["mcp_servers"] = try ExtensionWireJSON.encode(value) }
         if let value = mcpTools { fields["mcp_tools"] = try ExtensionWireJSON.encode(value) }
+        if let value = promptSections { fields["prompt_sections"] = try ExtensionWireJSON.encode(value) }
         if let value = ui { fields["ui"] = try ExtensionWireJSON.encode(value) }
         if let value = trackKinds { fields["track_kinds"] = try ExtensionWireJSON.encode(value) }
         if let value = agentSources { fields["agent_sources"] = try ExtensionWireJSON.encode(value) }
@@ -3434,6 +3439,64 @@ public nonisolated struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
         self.inputSchema = (try? c.decodeIfPresent(ExtensionMCPToolInputSchema.self, forKey: .inputSchema)) ?? .null
         self.access = (try? c.decodeIfPresent(String.self, forKey: .access)) ?? ""
         self.agents = try? c.decodeIfPresent(Bool.self, forKey: .agents)
+    }
+}
+
+/// Identifies one prompt section within its extension.
+/// It encodes as the bare string.
+public nonisolated struct ExtensionPromptSectionContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A section of the assistant's instructions, static Markdown in one package file per language
+/// (docs/extensions/extensions.md "Assistant prompt sections (`prompt_sections`, #13401)"). At most 3 per extension;
+/// the manifest and its files are checked at install, and rendering into the assistant's instructions comes in a
+/// following #13401 PR.
+public nonisolated struct ExtensionPromptSectionItem: Codable, Hashable, Sendable {
+    public var id: ExtensionPromptSectionContributionID
+    /// The section's .md file in the package by language (zh-Hans, en, ja); zh-Hans or en is required. Each file is a
+    /// regular UTF-8 file inside the package and at most 6 KB.
+    public var files: [String: String]
+    /// Tools of this extension's mcp_tools the section is about: the section is included only while all of them are
+    /// switched on. Every name must be one of this manifest's mcp_tools.
+    public var tools: [ExtensionMCPToolName]?
+
+    public init(id: ExtensionPromptSectionContributionID = ExtensionPromptSectionContributionID(""), files: [String: String] = [:], tools: [ExtensionMCPToolName]? = nil) {
+        self.id = id
+        self.files = files
+        self.tools = tools
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case files
+        case tools
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(ExtensionPromptSectionContributionID.self, forKey: .id)) ?? ExtensionPromptSectionContributionID("")
+        self.files = (try? c.decodeIfPresent([String: String].self, forKey: .files)) ?? [:]
+        self.tools = try? c.decodeIfPresent([ExtensionMCPToolName].self, forKey: .tools)
     }
 }
 

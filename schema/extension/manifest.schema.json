@@ -425,6 +425,7 @@
         "assistant": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/AssistantItem"}},
         "mcp_servers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/MCPServerItem"}},
         "mcp_tools": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/MCPToolItem"}},
+        "prompt_sections": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"$ref": "#/$defs/PromptSectionItem"}},
         "ui": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/UIItem"}},
         "track_kinds": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/TrackKindItem"}},
         "agent_sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/AgentSourceItem"}},
@@ -1229,6 +1230,35 @@
         "agents": {"type": "boolean", "description": "The coding Agents Persona starts get the tool too; honoured only for a package from the official marketplace or one under extension dev. Without it only the assistant's conversations get it."}
       },
       "required": ["id", "description", "input_schema", "access"]
+    },
+    "PromptSectionContributionID": {
+      "type": "string",
+      "x-id": "PromptSectionContributionID",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+      "description": "Identifies one prompt section within its extension."
+    },
+    "PromptSectionItem": {
+      "description": "A section of the assistant's instructions, static Markdown in one package file per language (docs/extensions/extensions.md \"Assistant prompt sections (`prompt_sections`, #13401)\"). At most 3 per extension; the manifest and its files are checked at install, and rendering into the assistant's instructions comes in a following #13401 PR.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/PromptSectionContributionID"},
+        "files": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"type": "string", "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$"},
+          "additionalProperties": {"type": "string", "pattern": "\\.md$"},
+          "description": "The section's .md file in the package by language (zh-Hans, en, ja); zh-Hans or en is required. Each file is a regular UTF-8 file inside the package and at most 6 KB."
+        },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/MCPToolName"},
+          "description": "Tools of this extension's mcp_tools the section is about: the section is included only while all of them are switched on. Every name must be one of this manifest's mcp_tools."
+        }
+      },
+      "required": ["id", "files"]
     },
     "UIItem": {
       "description": "A place in the apps the extension draws (docs \"UI slots\").",

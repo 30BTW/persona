@@ -472,6 +472,9 @@ func (r *Registry) checkPackageFiles(ctx context.Context, m *Manifest, root stri
 			}
 		}
 	}
+	if err := checkPromptSectionFiles(m, root); err != nil {
+		return err
+	}
 	for _, l := range m.Looks() {
 		if err := CheckLookFiles(l, root); err != nil {
 			return err

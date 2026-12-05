@@ -725,6 +725,11 @@ func explainWith(l i18n.Lang, m *Manifest, config json.RawMessage, ts Translatio
 		}
 	}
 	out = append(out, mcpToolLines(l, m.MCPTools(), agentMCPTools, false)...)
+	if sections := m.PromptSections(); len(sections) > 0 {
+		out = append(out, PermissionLine{Key: "prompt_sections",
+			Title:  permissionText(l, "prompt_sections_title"),
+			Detail: permissionText(l, "prompt_sections_detail")})
+	}
 	if jobs := m.Schedules(); len(jobs) > 0 {
 		out = append(out, schedulesLine(l, ts, permissionText(l, "schedules_title"), jobs))
 	}
