@@ -36,7 +36,7 @@ All of these are extension points of the extension host, which is part of Core (
 | A card on Overview, a section on a computer's page, an Inbox item's body, a widget | `ui`, other placements | Not listed |
 | A stored value | The extension's data directory (`data_dir`), or the knowledge base through `kb.*` | Kept, untouched |
 | Settings and secrets the owner fills in | `configuration`, `secrets` | Kept, hidden with the extension |
-| Something for the assistant: a tool, a skill, instructions | A connector's `agent_tools`, `assistant` (skills, a gated command and its `tool`), `mcp_servers`, `skills`, `prompts` | Gone at the assistant's next start |
+| Something for the assistant: a tool, a skill, instructions | A connector's `agent_tools`, `mcp_tools` (a read or write tool every runtime calls), `prompt_sections` (a Markdown section in the assistant's instructions), `assistant` (skills, a gated command and its `tool`), `mcp_servers`, `skills`, `prompts` | Gone at the assistant's next start |
 | To hear what happens on the hub | `events` | Not delivered |
 
 Beyond these extension points, granted Hub HTTP scopes already let an extension call selected Core routes: for example
@@ -48,7 +48,7 @@ What it cannot add is under "What you cannot do yet" below.
 
 ## The sample: Quick notes
 
-`sdk/examples/quicknotes` is a complete extension in about 400 lines of Go:
+`sdk/examples/quicknotes` is a complete extension of a few hundred lines of Go:
 
 | Part | Where | What it shows |
 | --- | --- | --- |
@@ -56,7 +56,9 @@ What it cannot add is under "What you cannot do yet" below.
 | A hub flag | `persona-extension.json`: `"features": ["quicknotes"]` | Announced only while the extension is on |
 | A visible entry | `persona-extension.json`: a `nav_page`; `page.go` draws it | The web sidebar shows **Quick notes**; the page's words come in en, zh-Hans and ja (`text.go`, `l10n/`) |
 | A stored value | `notes.go`: `notes.json` in the data directory | Written whole (temporary file, then rename); read back unchanged by a new process |
-| Typed values | `notes.go`, `text.go` | `NoteID` is a named type only the book mints; `Mark`, `Lang` and `Text` are closed sets with a parser that refuses anything else; no `map[string]any`, no bare string for a state |
+| An assistant read tool | `persona-extension.json`: `mcp_tools` (`quicknotes_find`, `access: "read"`); `tools.go` | Finds notes containing every given word, case-insensitively, at most 20 newest first; answers `mcp_tools.call` through the generic namespace handler; `exttest.CheckMCPTools` holds it to the protocol |
+| An assistant prompt section | `persona-extension.json`: `prompt_sections` (`notes`); `assistant/notes.en.md`, `assistant/notes.zh-Hans.md`, `assistant/notes.ja.md` | Three sentences per language tell the assistant when to call the tool, to quote the result and to name Quick notes; the section is tied to `quicknotes_find` and rendered only while it is on |
+| Typed values | `notes.go`, `text.go`, `tools.go` | `NoteID` is a named type only the book mints; `Mark`, `Lang` and `Text` are closed sets with a parser that refuses anything else; the tool's parameters decode into a strict struct; no `map[string]any`, no bare string for a state |
 
 Keep to the same typing rule in anything you hand to Core or to a client: closed sets, named id types, strict decoding.
 
@@ -112,20 +114,32 @@ to the same target. `scripts/ci/core-sample.py` does both, and one of its steps 
 
    To run the sample as it is, work in `sdk/examples/quicknotes` of a checkout (it builds against `sdk/go` beside it).
 
-2. **Declare what you add** in `persona-extension.json`. The sample's whole contribution:
+2. **Declare what you add** in `persona-extension.json`. The sample's contribution, with the assistant points added
+   in 0.2.0:
 
    ```json
    "runtime": {"command": {"linux-amd64": "bin/quicknotes-linux-amd64"}, "http": true},
    "activation_events": ["on_startup"],
    "contributes": {
      "ui":  [{"id": "quicknotes", "title": "Quick notes", "placement": "nav_page", "icon": "doc"}],
-     "api": [{"id": "quicknotes", "prefix": "quicknotes", "features": ["quicknotes"]}]
+     "api": [{"id": "quicknotes", "prefix": "quicknotes", "features": ["quicknotes"]}],
+     "mcp_tools": [{"id": "quicknotes_find", "access": "read",
+       "description": "Find the owner's quick notes whose text has every given word (case does not matter); returns at most 20, newest first.",
+       "input_schema": {"type": "object",
+         "properties": {"words": {"type": "string", "description": "Words to look for, separated by spaces."}},
+         "required": ["words"], "additionalProperties": false}}],
+     "prompt_sections": [{"id": "notes",
+       "files": {"en": "assistant/notes.en.md", "zh-Hans": "assistant/notes.zh-Hans.md", "ja": "assistant/notes.ja.md"},
+       "tools": ["quicknotes_find"]}]
    }
    ```
 
    The hub never gives an extension a prefix it owns itself, and never publishes an extension's flag in the `module.`
-   namespace. Translate the name and the page's
-   title in `l10n/en.json`, `l10n/zh-Hans.json` and `l10n/ja.json` (`docs/extensions/extensions.md`, "Translations").
+   namespace. A tool's name starts with the extension id without `-` followed by `_` (`quicknotes` → `quicknotes_find`);
+   the hub refuses a name it reserves for its own tools. Translate the name and the page's
+   title in `l10n/en.json`, `l10n/zh-Hans.json` and `l10n/ja.json` (`docs/extensions/extensions.md`, "Translations");
+   the tool's description is translated under `l10n/<lang>.json`'s `mcp_tools.<name>.description`, and the section
+   bodies are the three `assistant/notes.*.md` files.
 
 3. **Write the program.** `ext.Main(ext.Program{…})` with `UI` (the page: `Render` and `Action`), `HTTP` (the route's
    handler) and `Init` (open your store in `init.Info().DataDir`). Draw text in `UIRequest.Locale`'s language.
@@ -142,7 +156,7 @@ to the same target. `scripts/ci/core-sample.py` does both, and one of its steps 
    ```sh
    sand extension pack                      # builds each platform of the manifest, writes dist/<id>-<version>.tar.gz
    sand extension list                      # read-only: verify the printed sandbox home and hub first
-   sandw extension install "$PWD/dist/quicknotes-0.1.0.tar.gz" --yes   # bound to $TEST_HOME/.persona and $TEST_HUB
+   sandw extension install "$PWD/dist/quicknotes-0.2.0.tar.gz" --yes   # bound to $TEST_HOME/.persona and $TEST_HUB
    ```
 
    Give `install` an absolute path: the hub opens the file, not the command. Without `--yes` it shows what the
@@ -154,7 +168,7 @@ to the same target. `scripts/ci/core-sample.py` does both, and one of its steps 
 
    ```sh
    env -i HOME="$TEST_HOME" PERSONA_HOME="$TEST_HOME/.persona" PATH="$PATH" "$PERSONAD" \
-     extension install "$PWD/dist/quicknotes-0.1.0.tar.gz" --yes \
+     extension install "$PWD/dist/quicknotes-0.2.0.tar.gz" --yes \
      --expect-home /not/this/sandbox --expect-hub "$TEST_HUB"    # refused: "PERSONA_HOME is …, not the expected …"
    sand extension list                                           # unchanged: nothing was installed
    ```
@@ -224,8 +238,8 @@ and searchable without you.
 
 ## Checks
 
-- `go test ./...` in the extension: `TestConformance` (the protocol and every page's View), the route, the stored
-  file, the closed sets and the three languages.
+- `go test ./...` in the extension: `TestConformance` (the protocol and every page's View), `CheckMCPTools` (the
+  declared `quicknotes_find` tool), the route, the stored file, the closed sets and the three languages.
 - `python3 scripts/ci/core-sample.py`: builds the core-only programs, starts a hub in a temporary home on a disposable
   Postgres container and runs steps 4 to 8 with `sdk/examples/quicknotes`: absent, a refused wrong `--expect-home`,
   installed, off, on again and uninstalled. Every hub write carries `--expect-home` and `--expect-hub` for the sandbox,
@@ -239,11 +253,9 @@ Each of these needs a Core change today; none is worked around by the sample (#1
 
 1. **Be a module to the clients.** An extension has no `module.<id>` flag and no place in the module registry: the
    kernel loads only built-in manifests, and an extension's report may not publish the `module.` namespace.
-2. **A typed assistant tool** like a module's `modapi.Host.AddMCPTool`. An extension reaches the assistant through a
-   connector's `agent_tools`, a gated command or an `mcp_servers` command.
-3. **Native client code**: a native screen, a chat card kind, a composer action, a settings category. An extension
+2. **Native client code**: a native screen, a chat card kind, a composer action, a settings category. An extension
    draws declarative Views in the slots of "UI slots". The shipped `contributes.web_shells` point (#15396, #15535;
    `docs/extensions/extensions.md` "Web shells") does not change this: a declarative extension packages an opt-in
    static Web/Desktop frontend shell served by the hub, and native mobile clients ignore it, so it is not native
    client code.
-4. **Have Core show your own stored data while you are off** (above).
+3. **Have Core show your own stored data while you are off** (above).
