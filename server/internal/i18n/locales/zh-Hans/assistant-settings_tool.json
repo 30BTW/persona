@@ -20,6 +20,8 @@
   "change_workspace_digest": "将后续常规通知的汇总窗口从 {before} 分钟改为 {after} 分钟。设为 0 可关闭汇总。",
   "workspace_calling_conversation": "请在 Persona 对话中请求更改工作区配置。",
   "title_notes": "关于我",
+  "label_notes_path": "设置 › 助手 › 关于我",
+  "label_plan_start": "开始",
   "title_direction_prompt": "方向说明：{name}",
   "title_main_tasks_quiet": "主对话派的任务只在主对话里通知",
   "title_approval_mirror_main": "在主对话里显示审批",

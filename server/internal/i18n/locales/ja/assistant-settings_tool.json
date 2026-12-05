@@ -20,6 +20,8 @@
   "change_workspace_digest": "後続の通常通知をまとめる時間を {before} 分から {after} 分に変更します。0 分にするとまとめません。",
   "workspace_calling_conversation": "ワークスペース設定の変更は Persona のチャットから依頼してください。",
   "title_notes": "自分について",
+  "label_notes_path": "設定 › アシスタント › 自分について",
+  "label_plan_start": "開始",
   "title_direction_prompt": "方向メモ：{name}",
   "title_main_tasks_quiet": "メインチャットのタスクはメインチャットだけで通知",
   "title_approval_mirror_main": "承認をメインチャットに表示",

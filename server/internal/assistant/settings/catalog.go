@@ -43,12 +43,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Value: "{revision, authorizations: [{id?, machine_id, directory, actions, conditions, quote, source, reversible, messages?}]}; messages: {channel: larkcli, target: exact oc_ chat or empty for all chats, scenario: inbox_reply or assistant_message, identity: bot or user}; message grants require actions [send], reversible true, empty conditions/computer/directory. Get first; retain existing entries unchanged or remove them; omit id for new grants; granted_at is set by the server",
 		},
 		"assistant.notes": {
-			Title: "关于我",
-			About: "what Persona knows about the user (设置 › 助手 › 关于我), Markdown appended to the assistant's instructions; new conversations read it",
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_notes"),
+			About: "what Persona knows about the user (" + i18n.T(i18n.Default, "assistant-settings_tool.label_notes_path") + "), Markdown appended to the assistant's instructions; new conversations read it",
 			Value: "a string (Markdown; the whole text)",
 		},
 		"assistant.main_tasks_quiet": {
-			Title: "主对话派的任务只在主对话里通知",
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_main_tasks_quiet"),
 			About: "on (the default): tasks the main conversation opens (task_plan, agent_start) send no pushes, stay off the Live Activity and " +
 				"task badges, and the main conversation is told when one is done, waits for the user or fails instead; off: they notify like any agent. " +
 				"Applies to tasks opened from now on",
@@ -66,9 +66,9 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Value: "true or false",
 		},
 		"assistant.start_requested_tasks": {
-			Title: "我在对话里说过的，直接开始",
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_start_requested_tasks"),
 			About: "on (the default): task_plan tasks marked user_requested (the user asked for that very task in this turn) start at once " +
-				"instead of waiting for 开始 on the plan card; off: only read-only tasks and remembered kinds start without asking",
+				"instead of waiting for " + i18n.T(i18n.Default, "assistant-settings_tool.label_plan_start") + " on the plan card; off: only read-only tasks and remembered kinds start without asking",
 			Value: "true or false",
 		},
 		"assistant.supervised_tasks_quiet_unread": {
@@ -265,7 +265,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Value: "off, merged or live",
 		},
 		"assistant.done_needs_delivery": {
-			Title: "上线并实测才算做完",
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_done_needs_delivery"),
 			About: "legacy boolean alias for assistant.delivery_gate: true sets delivery_gate to live (close only once live and " +
 				"checked, and hand the delivery standard to the agent); false sets delivery_gate to off (no delivery gate). " +
 				"Prefer assistant.delivery_gate (off / merged / live). Either way the judge never closes a supervised task: delivery " +
@@ -512,7 +512,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Value: "true or false",
 		},
 		"assistant.launcher": {
-			Title: "Persona 的启动器",
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_launcher"),
 			About: "which launcher (model) new Persona conversations start with by default",
 			Value: "a launcher name from this setting's get",
 		},
