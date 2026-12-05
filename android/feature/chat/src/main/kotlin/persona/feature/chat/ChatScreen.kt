@@ -1147,14 +1147,18 @@ private fun ChatPagePendingCards(
             }
         }
     }
-    val resize = if (canResize && resizeRange != null) {
-        CardResize(
-            id = lone.id,
-            height = { with(density) { flags.stackHeight.intValue.toDp() } },
-            range = resizeRange!!,
-            store = cardHeight,
-        )
-    } else null
+    // Keep the same CardResize while the lone card, its range and store hold, so the grabber's pointer input is not
+    // restarted mid-drag every time the stack's measured height changes.
+    val resize = remember(canResize, lone?.id, resizeRange, cardHeight, density) {
+        if (canResize && lone != null && resizeRange != null) {
+            CardResize(
+                id = lone.id,
+                height = { with(density) { flags.stackHeight.intValue.toDp() } },
+                range = resizeRange!!,
+                store = cardHeight,
+            )
+        } else null
+    }
     val cap = if (cards.isEmpty()) Tokens.Space.flush else {
         val computedCap by remember(keyboard, density, above, windowHeightPx, resize, cardHeight) {
             derivedStateOf {
