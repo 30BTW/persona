@@ -151,7 +151,13 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
     ]
     : another;
   const fallback = defaultLine(ask);
-  const question = ask.question || ask.verdict;
+  // The hub sends the question in pieces (#23329): the headline is the one sentence the card leads with, detail the rest
+  // of it. An older manager sends neither and keeps everything glued in question, which is then what the card draws —
+  // never both, or the card would say the opening twice (the headline ends in "…", detail starts the sentence again).
+  const headline = ask.headline?.trim();
+  const question = headline || ask.question || ask.verdict;
+  const detail = headline ? ask.detail?.trim() : "";
+  const followUp = ask.follow_up_preview?.trim();
   const [expanded, setExpanded] = useState(false);
   // the custom answer opens on request (#23364) and stays open for the round, so nothing typed is ever put away
   const [writing, setWriting] = useState(false);
@@ -160,7 +166,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
     setWriting(false);
   }, [todo.id, ask.asked_at]);
   const questionClamp = useClamped<HTMLParagraphElement>(expanded, "y", question);
-  const canExpand = expanded || questionClamp.cut || Boolean(ask.background);
+  const canExpand = expanded || questionClamp.cut || Boolean(detail || ask.background || followUp);
   // what makes it the owner's call, in the decision queue's words (todos.decision_queue_*)
   const mark = ask.why_owner === "irreversible" ? t("assistant-decisionrow.irreversible") : ask.why_owner === "visible_to_others" ? t("assistant-decisionrow.visible_to_others") : "";
 
@@ -181,10 +187,25 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
       <p ref={questionClamp.ref} data-decision-question className={`text-card-title leading-snug font-semibold select-text whitespace-pre-wrap [overflow-wrap:anywhere]${expanded ? "" : " line-clamp-2"}`}>
         {question}
       </p>
+      {expanded && detail && (
+        <p data-decision-detail className="text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
+          {detail}
+        </p>
+      )}
       {expanded && ask.background && (
         <p data-decision-background className="text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
           {ask.background}
         </p>
+      )}
+      {/* what an option would post to a group, and where: the very thing the "visible to others" chip warns about */}
+      {expanded && followUp && (
+        <div data-decision-follow-up className="flex min-w-0 flex-col gap-0.5 rounded-control bg-inset px-2.5 py-2 shadow-hairline">
+          <span className="flex items-center gap-1.5 text-submeta font-medium text-ink-3">
+            <Icon name="send" size={11} className="shrink-0" />
+            {t("assistant-decisionrow.follow_up_head")}
+          </span>
+          <span className="text-label leading-snug whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{followUp}</span>
+        </div>
       )}
       {(ask.link || mark || canExpand) && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

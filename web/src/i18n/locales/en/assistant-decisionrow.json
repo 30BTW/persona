@@ -41,5 +41,6 @@
   "menu_aside": "Put it aside",
   "menu_another": "Answer another way",
   "ask_in_main_detail": "Talk it over with Persona in the main chat first",
-  "write_another": "Write another answer"
+  "write_another": "Write another answer",
+  "follow_up_head": "If you choose this, it sends"
 }

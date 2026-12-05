@@ -350,6 +350,34 @@ describe("a decision in the Needs you tray", () => {
     expect(posts).toEqual([]);
   });
 
+  it("leads with the hub's headline and keeps the rest under Details, never drawing question as well (#23462)", async () => {
+    ask = {
+      ...decision,
+      headline: "Release to everyone now, or to 10% first…",
+      detail: "Release to everyone now, or to 10% first? The canary has been green for two hours.",
+      follow_up_preview: "Sends to the release channel: “Rolling out to 10% first.”",
+    };
+    await mount();
+    expect(row().querySelector("[data-decision-question]")!.textContent).toBe(ask.headline);
+    // the glued question is never drawn beside the pieces
+    expect(row().textContent).not.toContain(decision.question);
+    expect(row().querySelector("[data-decision-detail]")).toBeNull();
+    act(() => row().querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!.click());
+    expect(row().querySelector("[data-decision-detail]")!.textContent).toBe(ask.detail);
+    expect(row().querySelector("[data-decision-background]")!.textContent).toBe(decision.background);
+    expect(row().querySelector("[data-decision-follow-up]")!.textContent).toContain(ask.follow_up_preview!);
+    expect(row().querySelector("[data-decision-follow-up]")!.textContent).toContain(t("assistant-decisionrow.follow_up_head"));
+  });
+
+  it("keeps drawing the glued question on a manager that sends no headline (#23462)", async () => {
+    await mount();
+    expect(row().querySelector("[data-decision-question]")!.textContent).toBe(decision.question);
+    expect(row().querySelector("[data-decision-detail]")).toBeNull();
+    act(() => row().querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!.click());
+    expect(row().querySelector("[data-decision-detail]")).toBeNull();
+    expect(row().querySelector("[data-decision-background]")!.textContent).toBe(decision.background);
+  });
+
   it("says an irreversible decision is never taken by default", async () => {
     ask = { ...decision, why_owner: "irreversible", default: "never", deadline: undefined };
     await mount();
