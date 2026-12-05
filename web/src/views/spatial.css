@@ -116,7 +116,8 @@
   font-weight: 500;
 }
 
-:is(html.is-spatial, html[data-spatial="true"]) [data-card-actions] > span {
+:is(html.is-spatial, html[data-spatial="true"]) [data-card-actions] > span,
+:is(html.is-spatial, html[data-spatial="true"]) [data-card-footer] > span {
   gap: var(--sp-gap-min);
 }
 

@@ -143,10 +143,7 @@ const StackCount = createContext(0);
 const QueueSlot = createContext<{ position: number; total: number; open: boolean; onToggle: () => void } | null>(null);
 
 /** What the card asks of the reader, in the header: its icon and word in the kind's own tone, as a decision says it
- *  (DecisionRow.tsx, #23243). A card that passes one keeps its secondary actions (Skip, View in Chat) in its own ⋯ in
- *  its footer (CardMore), so Card draws neither, only what must stay in view: why it can't be skipped, a failed skip.
- *  Hand back stays in its header (#23385) wherever the hub offers it (`no_hand_back`, #23250). The kinds that do not
- *  pass one yet keep the old kicker line. */
+ *  (DecisionRow.tsx, #23243). The kinds that do not pass one yet keep the old kicker line. */
 export type CardKind = {
   icon: IconName; word: string; tone: "needs" | "attention" | "green" | "quiet";
   /** After the kind when the card names no source (AskedFrom): what it is about, as a question's own header says it. */
@@ -154,7 +151,14 @@ export type CardKind = {
 };
 const KIND_TONE: Record<CardKind["tone"], string> = { needs: "text-status-needs-ink", attention: "text-attention", green: "text-green", quiet: "text-ink-2" };
 
-export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind, onDismiss, headerHandBack = false, skip, busy, children, footer, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; kicker: string; kind?: CardKind; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
+/**
+ * A card's secondary actions — Skip, View in Chat — are in a ⋯ at the end of its footer (CardMore), as a decision keeps
+ * its own (#23243, #23278, #23279); why it can't be skipped, and a Skip that failed, stay in view under its body. In To
+ * decide its header also carries where the card stands in the run ("‹ 2 / 5 ›") and the task it is for, as its source.
+ * Hand back stays in a question's header (#23385) wherever the hub offers it (`no_hand_back`, #23250), and under the
+ * body on the other kinds. `viewSource`: the card's own way to the conversation it came from, outside To decide.
+ */
+export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind, onDismiss, headerHandBack = false, skip, viewSource, busy, children, footer, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; kicker: string; kind?: CardKind; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; viewSource?: () => void; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
   const marks = useContext(CardMarks);
   const sending = useContext(SendingAnswer);
   const from = useContext(AskedFrom);
@@ -184,9 +188,9 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
   const queue = useContext(QueueSlot);
   const decision = useContext(DecisionCardContext);
   const noSkip = decision?.skipHint;
-  const bottomHandBack = !decision || (decision.task && decision.interaction.kind === "question");
-  const decisionHandBack = Boolean(decision) && !skip && !bottomHandBack;
-  const handBackInHeader = headerHandBack && !compact && Boolean(onDismiss) && (Boolean(kind) || bottomHandBack || decisionHandBack);
+  // the task a card in To decide is for: its header's source (#23279)
+  const source = decision?.source;
+  const handBackInHeader = headerHandBack && !compact && Boolean(onDismiss);
   const handBackHint = handBackInHeader ? t("chat-interactions.hand_back_hint") : undefined;
   // Hand back leaves the request to the computer's terminal.
   const handBack = onDismiss && (
@@ -206,13 +210,22 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
       {t("chat-interactions.hand_back")}
     </button>
   );
-  const handBackInDecisionActions = decisionHandBack && !handBackInHeader;
-  const hasDecisionActions = !kind && Boolean(decision && (decision.navigation || (handBackInDecisionActions && handBack) || skip || noSkip));
+  const toSource = viewSource ?? decision?.viewSource;
+  const more: MenuItem[] = [
+    ...(skip ? [{ key: "skip", label: t("chat-interactions.decision_skip_label"), disabled: busy, onSelect: skip.run }] : []),
+    ...(toSource ? [{ key: "source", label: t("chat-interactions.decision_view_source"), onSelect: toSource }] : []),
+  ];
   const dotClass = dotTone === "warm" ? "bg-attention" : "bg-status-needs";
   const kickerLine = (
     <div className={cx("flex min-w-0 items-center gap-1.5 text-[11px] font-medium", !handBackInHeader && "mb-0.5", looking ? "text-ink-3" : "text-status-needs-ink")}>
       <StatusMark state={looking ? "working" : "needs_you"} size="sm" label={false} />
-      {kicker}
+      <span className="shrink-0">{kicker}</span>
+      {source && (
+        <>
+          <span aria-hidden className="shrink-0 text-ink-3">·</span>
+          <span data-card-source title={source} className="min-w-0 truncate font-normal text-ink-2">{source}</span>
+        </>
+      )}
       {marks}
     </div>
   );
@@ -238,6 +251,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
           {queue.open ? t("chat-interactions.first_only") : t("chat-interactions.queue_position", { position: queue.position, total: queue.total })}
         </button>
       )}
+      {decision?.position}
       {decision?.onCollapse && (
         <IconButton
           icon="chevron"
@@ -250,6 +264,19 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
       )}
     </>
   );
+  const answersLayout = cx("flex items-center justify-between gap-2", (sending || says) && "flex-wrap", says && "[&>:last-child]:order-2");
+  const answersRow = (
+    <>
+      {says && (
+        <button type="button" data-card-answers onClick={reveal} title={answers} aria-label={`${t("chat-interactions.show_card")}: ${answers}`} className="touch-hit order-1 flex min-w-0 flex-1 basis-40 items-center gap-1.5 text-left text-xs text-ink-2 transition-colors hover:text-ink max-sm:order-first max-sm:basis-full">
+          <Icon name="unfold" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
+          <span className="min-w-0 truncate">{answers}</span>
+        </button>
+      )}
+      {sending && <p data-card-pending role="status" className="basis-full truncate text-[12px] text-ink-2">{sending}</p>}
+      {footer}
+    </>
+  );
   return (
     <div {...(cardKeys?.root ?? { tabIndex: -1 })} ref={tapGuard ? mergeRefs(tapGuard.ref, cardKeys?.root?.ref) : cardKeys?.root?.ref} data-pending-card aria-label={title} className="shrink-0 overflow-clip rounded-card bg-surface shadow-card outline-none focus-visible:ring-2 focus-visible:ring-accent" style={{ animation: `fade-up 350ms ${EASE} both` }}>
       <div className={compact ? "px-3.5 pt-3 pb-2" : "px-3.5 pt-3 pb-2.5"}>
@@ -257,6 +284,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
           <div className="min-w-0 flex-1">
             {compact ? (
               <>
+                {source && <p data-card-source title={source} className="mb-1 truncate pl-3.5 text-label text-ink-3">{source}</p>}
                 <div ref={head} className="flex items-center gap-2 text-[14px] font-medium leading-snug text-ink">
                   <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", dotClass)} />
                   <span className="min-w-0">{titleContent ?? title}</span>
@@ -273,15 +301,17 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
                 {/* what it asks of you, then where it comes from: the kind is the header, never the card's own topic;
                     a hand back the card keeps in its header (#23385) sits at the row's end with the header's controls */}
                 <div data-card-kicker-row={handBackInHeader ? "" : undefined} className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5 text-label text-ink-2">
+                  {/* basis-24: on a narrow card the controls take a line of their own before the source shrinks to nothing */}
+                  <div className="flex min-w-0 flex-1 basis-24 items-center gap-1.5 text-label text-ink-2">
                     <span className={cx("flex shrink-0 items-center gap-1 font-semibold", looking ? "text-ink-3" : KIND_TONE[kind.tone])}>
                       <Icon name={kind.icon} size={13} className="shrink-0" />
                       {kind.word}
                     </span>
-                    {(from || kind.detail) && (
+                    {/* in To decide the task leads (a subagent that asks then says so in the body), else who asks */}
+                    {(source || from || kind.detail) && (
                       <>
                         <span aria-hidden className="shrink-0 text-ink-3">·</span>
-                        <span data-permission-from={Boolean(from) || undefined} title={from || kind.detail} className="min-w-0 flex-1 truncate">{from || kind.detail}</span>
+                        <span data-permission-from={(!source && Boolean(from)) || undefined} data-card-source={source ? "" : undefined} title={source || from || kind.detail} className="min-w-0 flex-1 truncate">{source || from || kind.detail}</span>
                       </>
                     )}
                     {marks}
@@ -312,63 +342,39 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, kind
           </div>
           {!handBackInHeader && <div className="flex shrink-0 items-center gap-1.5">{headerControls}</div>}
         </div>
-        {hasDecisionActions && decision && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-label text-ink-2" data-decision-actions>
-            {decision.navigation}
-            {handBackInDecisionActions && handBack}
-            {skip && <button type="button" data-card-answer="" disabled={busy}
-              onClick={skip.run} className="touch-hit enabled:hover:text-ink disabled:opacity-45">{t(skip.error ? "assistant-tasks.retry" : "chat-interactions.decision_skip_label")}</button>}
-            {noSkip && <span className="basis-full text-ink-3">{noSkip}</span>}
-            {skip?.error && <span role="alert" className="basis-full text-attention">{skip.error}</span>}
-          </div>
-        )}
         <div className={compact ? "mt-2.5" : "mt-2"}>
-          {from && !kind && <p data-permission-from title={from} className="mb-2 truncate text-[12px] leading-snug text-ink-3">{from}</p>}
+          {from && (!kind || source) && <p data-permission-from title={from} className="mb-2 truncate text-[12px] leading-snug text-ink-3">{from}</p>}
           {children}
         </div>
-        {/* Skip sits in the card's own ⋯: why it can't be skipped, and a skip that failed, stay in view under its answers */}
-        {kind && (noSkip || skip?.error) && (
+        {/* Skip sits in the card's ⋯: why it can't be skipped, and a skip that failed, stay in view under its answers */}
+        {(noSkip || skip?.error) && (
           <div data-card-notes className="mt-2 flex flex-col gap-1 text-label">
             {noSkip && <span className="text-ink-3">{noSkip}</span>}
             {skip?.error && <span role="alert" className="text-attention">{skip.error}</span>}
           </div>
         )}
-        {/* out of To decide (where the decision actions row says it), Skip sits beside Hand back, drawn the same way */}
-        {((handBack && bottomHandBack && !handBackInHeader) || (skip && !decision && !kind)) && (
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {bottomHandBack && !handBackInHeader && handBack}
-            {skip && !decision && !kind && (
-              <button type="button" data-card-answer="" data-card-skip="" disabled={busy} onClick={skip.run}
-                className="touch-hit -ml-1.5 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-40">
-                {t(skip.error ? "assistant-tasks.retry" : "chat-interactions.decision_skip_label")}
-              </button>
-            )}
-            {skip?.error && !decision && !kind && <span role="alert" className="basis-full text-label text-attention">{skip.error}</span>}
-          </div>
-        )}
+        {handBack && !handBackInHeader && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">{handBack}</div>}
         <div ref={end} aria-hidden className="h-0" />
       </div>
-      {/* When cut, the preview goes before the main answers, fitting on their row when there is room. */}
+      {/* When cut, the preview goes before the main answers, fitting on their row when there is room. With a ⋯, the
+          answers keep that row's layout in a box of their own and the ⋯ ends the row. */}
       <div
         ref={row}
         data-card-actions
         className={cx(
-          "sticky -bottom-1 flex items-center justify-between gap-2",
+          "sticky -bottom-1",
           compact
             ? cx("bg-surface px-3.5 pt-1 pb-3", cut && "border-t border-line pt-2")
             : cx("border-t border-line bg-inset px-3", headerHandBack ? "py-1" : "py-2"),
-          (sending || says) && "flex-wrap",
-          says && "[&>:last-child]:order-2",
+          more.length ? "flex items-center gap-1" : answersLayout,
         )}
       >
-        {says && (
-          <button type="button" data-card-answers onClick={reveal} title={answers} aria-label={`${t("chat-interactions.show_card")}: ${answers}`} className="touch-hit order-1 flex min-w-0 flex-1 basis-40 items-center gap-1.5 text-left text-xs text-ink-2 transition-colors hover:text-ink max-sm:order-first max-sm:basis-full">
-            <Icon name="unfold" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
-            <span className="min-w-0 truncate">{answers}</span>
-          </button>
-        )}
-        {sending && <p data-card-pending role="status" className="basis-full truncate text-[12px] text-ink-2">{sending}</p>}
-        {footer}
+        {more.length ? (
+          <>
+            <div data-card-footer className={cx("min-w-0 flex-1", answersLayout)}>{answersRow}</div>
+            <CardMore items={more} disabled={busy} />
+          </>
+        ) : answersRow}
       </div>
     </div>
   );
@@ -733,12 +739,6 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
   toggleRef.current = toggle;
   const singleChoiceAutoSubmit = qs.length === 1 && !q.multi_select && Boolean(q.options?.length) && !localOnly;
   const showSendArrow = !singleChoiceAutoSubmit || answered(qi) || busy;
-  // the conversation it came from: To decide says where (DecisionPager), a reply card in the dock finds it itself
-  const viewSource = decision?.viewSource ?? (fallbackSourceRoute && (() => navigate(fallbackSourceRoute)));
-  const more: MenuItem[] = [
-    ...(canSkip ? [{ key: "skip", label: t("chat-interactions.decision_skip_label"), disabled: busy, onSelect: () => void skip() }] : []),
-    ...(viewSource ? [{ key: "source", label: t("chat-interactions.decision_view_source"), onSelect: viewSource }] : []),
-  ];
   const card = (
     <Card
       kicker={q.header || t("chat-interactions.question")}
@@ -753,7 +753,9 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
         clearSlide();
         void resolve(ix, { dismiss: true });
       }}
-      skip={canSkip ? { run: skip, error: skipError } : undefined}
+      skip={canSkip ? { run: () => void skip(), error: skipError } : undefined}
+      // the conversation a reply card came from, in the dock (To decide says it itself, DecisionPager)
+      viewSource={fallbackSourceRoute && (() => navigate(fallbackSourceRoute))}
       busy={busy}
       footer={
         <>
@@ -762,10 +764,7 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
             {q.multi_select && <span className="text-submeta text-ink-3">{t("chat-interactions.multi_select")}</span>}
             {!showSendArrow && <span data-single-choice-hint className="text-submeta text-ink-3">{t("chat-interactions.single_choice_hint")}</span>}
           </span>
-          <span className="flex shrink-0 items-center gap-1">
-            {showSendArrow && <SendArrow ready={last ? all : answered(qi) && allowed(qi)} busy={busy} kbd={keys.focused} label={last ? t("chat-interactions.send_answer") : t("chat-interactions.next_question")} onClick={() => (last ? void send() : advance())} />}
-            <CardMore items={more} disabled={busy} />
-          </span>
+          {showSendArrow && <SendArrow ready={last ? all : answered(qi) && allowed(qi)} busy={busy} kbd={keys.focused} label={last ? t("chat-interactions.send_answer") : t("chat-interactions.next_question")} onClick={() => (last ? void send() : advance())} />}
         </>
       }
     >
@@ -1491,7 +1490,11 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
   // what it asks in one line, as the folded cards' line says it (the command of a tool approval, a question)
   const about = plainMarkdown(cardLine(ix)).replace(/\s+/g, " ").trim();
   const disabled = pending || (!canApprove && !managerWork);
-  const separateNavigation = decision && (disabled || Boolean(renderer && ix.kind === "screen"));
+  // drawn by a module (the last branch above): no Card, so no header or ⋯ to carry the pager's controls
+  const moduleDrawn = Boolean(renderer) && !held && !isSessionReview(ix) && !["question", "plan", "permission", "elicitation"].includes(ix.kind) && !isSecretRun(ix) && !isSecretHandoff(ix);
+  // To decide's controls go over the card when it has no header for them, or when it cannot be answered here (its
+  // fieldset turns off everything in it, and paging away must still work)
+  const separateNavigation = decision && (disabled || moduleDrawn);
   // data-card: which card this is, for the sync scenarios (spec/fixtures/sync); `contents` keeps the layout as it was.
   // The fieldset is always there (switching it in would remount the card): disabled, it stops every answer and the
   // card's keys (lib/card-keys.ts) while the session can't be approved here or an answer is on its way. A manager work
@@ -1503,9 +1506,11 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
           <AskedFrom.Provider value={from}>
             <CardAbout.Provider value={about}>
             {/* a question a supervisor passed up may carry a suggested rule: its line goes under the card (#5802) */}
-            {separateNavigation && (decision.navigation || decision.onCollapse) && (
-              <div className="mb-1 flex items-center gap-3 px-1 text-label text-ink-2">
+            {separateNavigation && (decision.navigation || decision.onCollapse || decision.position || (moduleDrawn && decision.source)) && (
+              <div data-decision-over className="mb-1 flex items-center gap-3 px-1 text-label text-ink-2">
                 {decision.navigation}
+                <span className="min-w-0 flex-1 truncate text-ink-3">{moduleDrawn && decision.source}</span>
+                {decision.position}
                 {decision.onCollapse && (
                   <button type="button" onClick={decision.onCollapse} className="touch-hit hover:text-ink">
                     {t("chat-interactions.decision_collapse")}
@@ -1513,7 +1518,7 @@ export function InteractionCard({ ix }: { ix: Interaction }) {
                 )}
               </div>
             )}
-            <DecisionCardContext.Provider value={separateNavigation ? { ...decision, navigation: undefined, viewSource: undefined, onCollapse: undefined } : decision}>
+            <DecisionCardContext.Provider value={separateNavigation ? { ...decision, navigation: undefined, viewSource: undefined, position: undefined, onCollapse: undefined } : decision}>
               <fieldset disabled={disabled} className={canApprove ? "contents" : undefined}>{card}</fieldset>
             </DecisionCardContext.Provider>
             {!held && canApprove && ix.answer_delivery === "queued" && ix.can_interrupt_answer && <QueuedAnswerAction ix={ix} />}

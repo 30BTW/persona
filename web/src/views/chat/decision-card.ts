@@ -20,8 +20,13 @@ export const DecisionCardContext = createContext<{
   editor?: EditorDraft;
   edit: EditorChange;
   navigation?: ReactNode;
-  /** What `navigation` does, for a card that lists it in its ⋯ menu instead of drawing the button (a question, #23278). */
+  /** What `navigation` does: the cards list it in their ⋯ (#23278, #23279); `navigation` is the button for a card that
+   *  cannot take it (one drawn by a module, or one that cannot be answered here: its ⋯ is off with its answers). */
   viewSource?: () => void;
+  /** Where the card stands in the run, "‹ 2 / 5 ›" with its arrows, for the card's header (#23279). */
+  position?: ReactNode;
+  /** The task the card is for, as its header's source (#23279). */
+  source?: string;
   onCollapse?: () => void;
   skipHint?: string;
 } | null>(null);

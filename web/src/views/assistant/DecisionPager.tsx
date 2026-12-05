@@ -4,7 +4,7 @@ import { t } from "../../i18n";
 import { blockedDecisionSkip, decisionSource } from "../../lib/decision-details";
 import { decisionCards, decisionDots, type DecisionCard } from "../../lib/decision-pager";
 import type { Interaction, Item } from "../../lib/types";
-import { cx, IconButton } from "../../ui/atoms";
+import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { InteractionCard } from "../chat/Interactions";
 import { DecisionCardContext } from "../chat/decision-card";
@@ -26,6 +26,20 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
   const viewSource = (task || target || otherConversation) ? () => openSource(card, target) : undefined;
   const navigation = viewSource && <button type="button" onClick={viewSource} className="touch-hit hover:text-ink">{t("chat-interactions.decision_view_source")}</button>;
   const collapseAction = !inCall ? onCollapse : undefined;
+  // where the card stands in the run, in its header (#23279): one chip, its arrows paging as a sideways swipe does
+  const position = pager.count > 1 ? (
+    <span data-decision-pages className="flex shrink-0 items-center rounded-full bg-inset text-submeta font-medium whitespace-nowrap text-ink-2 tabular-nums shadow-hairline">
+      <button type="button" aria-label={t("assistant-tasks.previous_decision")} disabled={pager.at === 0} onClick={() => pager.go(pager.at - 1)}
+        className="touch-hit flex size-6 items-center justify-center rounded-full enabled:hover:text-ink disabled:opacity-35">
+        <Icon name="chevronLeft" size={12} stroke={2.2} />
+      </button>
+      <span data-decision-position aria-live="polite">{pager.at + 1} / {pager.count}</span>
+      <button type="button" aria-label={t("assistant-tasks.next_decision")} disabled={pager.at === pager.count - 1} onClick={() => pager.go(pager.at + 1)}
+        className="touch-hit flex size-6 items-center justify-center rounded-full enabled:hover:text-ink disabled:opacity-35">
+        <Icon name="chevronRight" size={12} stroke={2.2} />
+      </button>
+    </span>
+  ) : undefined;
   return (
     <section ref={panelRef} id={id} aria-label={t("assistant-tasks.to_decide")} data-decision-pager data-decision-swipe={pager.count > 1 || undefined}
       className="flex min-h-0 shrink touch-pan-y flex-col gap-1"
@@ -46,22 +60,16 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
         const y = touch.clientY - before.y;
         if (Math.abs(x) >= 48 && Math.abs(x) > 2 * Math.abs(y)) pager.go(pager.at + (x < 0 ? 1 : -1));
       }}>
+      {/* the dots stay over the card for now: whether they go, now the header says "2 / 5", is the owner's call */}
       {pager.count > 1 && (
-        <div className="flex shrink-0 items-center gap-2 px-1 text-label text-ink-2">
-          <span aria-hidden className="flex shrink-0 items-center gap-1">
-            {decisionDots(pager.count, pager.at).map((dot) => (
-              <span key={dot} className={cx("h-1.5 rounded-full", dot === pager.at ? "w-3 bg-accent" : "w-1.5 bg-ink-3 opacity-40")} />
-            ))}
-          </span>
-          <span className="tabular-nums" data-decision-position aria-live="polite">{pager.at + 1} / {pager.count}</span>
-          <span className="flex-1" />
-          <IconButton icon="chevronLeft" label={t("assistant-tasks.previous_decision")} disabled={pager.at === 0} onClick={() => pager.go(pager.at - 1)} />
-          <IconButton icon="chevronRight" label={t("assistant-tasks.next_decision")} disabled={pager.at === pager.count - 1} onClick={() => pager.go(pager.at + 1)} />
+        <div data-decision-dots aria-hidden className="flex shrink-0 items-center gap-1 px-1 py-1">
+          {decisionDots(pager.count, pager.at).map((dot) => (
+            <span key={dot} className={cx("h-1.5 rounded-full", dot === pager.at ? "w-3 bg-accent" : "w-1.5 bg-ink-3 opacity-40")} />
+          ))}
         </div>
       )}
-      {card.taskTitle && <p className="shrink-0 truncate px-1 text-label text-ink-3">{card.taskTitle}</p>}
       <div className="min-h-0 shrink overflow-y-auto overscroll-contain p-1" data-scroll-box>
-        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, editor: pager.editor, edit: pager.edit, navigation, viewSource, onCollapse: collapseAction, skipHint }}>
+        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, editor: pager.editor, edit: pager.edit, navigation, viewSource, position, source: card.taskTitle, onCollapse: collapseAction, skipHint }}>
           <InteractionCard ix={card.interaction} />
         </DecisionCardContext.Provider>
       </div>
