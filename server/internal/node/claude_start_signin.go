@@ -7,6 +7,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// claudeStartAuthOf is how the start gate asks whether a start's launcher and profile are signed in (tests replace
+// it: the probe runs whatever Claude Code the machine's login shell finds, so what a test expects would depend on
+// whether one is installed there and signed in, #23212).
+var claudeStartAuthOf = (*Node).claudeAuthStatusWith
+
 // claudeStartSignInRefusal enforces the pre-start signed-in gate for terminal
 // Claude launches. The probe is the same zero-model `claude auth status --json`
 // check used by launcher health, resolved with the start's launcher and pinned
@@ -25,7 +30,7 @@ func (n *Node) claudeStartSignInRefusal(
 	if execution.ConfigDir != "" {
 		opts.configDir = execution.ConfigDir
 	}
-	status, err := n.claudeAuthStatusWith(ctx, launcher, opts)
+	status, err := claudeStartAuthOf(n, ctx, launcher, opts)
 	if err != nil || status.State != proto.ClaudeNotLoggedIn {
 		return nil
 	}

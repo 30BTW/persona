@@ -2,7 +2,11 @@ package node
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +17,55 @@ import (
 // answer is loggedIn:false. It is intentionally distinct from a turn's generic not_logged_in: the start never opened
 // a pane or delivered the first message, and the client can offer sign-in or another signed-in launcher.
 const claudeStartNotLoggedInCode = "claude_not_logged_in"
+
+// Tests start Claude with its sign-in not known, which the gate lets through, unless one answers the gate itself
+// (fakeClaudeStartAuth). The probe would otherwise ask whatever Claude Code the machine's login shell finds (a login
+// profile can put it ahead of a test's fake CLI), and under herdrNode's empty CLAUDE_CONFIG_DIR that one reads a
+// profile of its own that is never signed in: every start was refused on a machine with Claude Code installed and let
+// through on one without (#23212). What the probe answers for each CLI state is claudeauth_test.go's.
+func init() {
+	claudeStartAuthOf = func(*Node, context.Context, string, claudeAuthOpts) (proto.ClaudeAuthStatus, error) {
+		return proto.ClaudeAuthStatus{State: proto.ClaudeAuthUnknown}, nil
+	}
+}
+
+// claudeStartAuthAsk is one question the start gate asked: the launcher, and the profile the start pinned.
+type claudeStartAuthAsk struct {
+	launcher  string
+	configDir string
+}
+
+// claudeSignedOut is the probe's authoritative signed-out answer.
+var claudeSignedOut = proto.ClaudeAuthStatus{State: proto.ClaudeNotLoggedIn, AuthMethod: "none", APIProvider: "firstParty"}
+
+// fakeClaudeStartAuth answers the start gate's sign-in questions with st and err for this test; asked returns what
+// the gate asked so far.
+func fakeClaudeStartAuth(t *testing.T, st proto.ClaudeAuthStatus, err error) (asked func() []claudeStartAuthAsk) {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []claudeStartAuthAsk
+	old := claudeStartAuthOf
+	claudeStartAuthOf = func(_ *Node, _ context.Context, launcher string, o claudeAuthOpts) (proto.ClaudeAuthStatus, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen = append(seen, claudeStartAuthAsk{launcher: launcher, configDir: o.configDir})
+		return st, err
+	}
+	t.Cleanup(func() { claudeStartAuthOf = old })
+	return func() []claudeStartAuthAsk {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(seen)
+	}
+}
+
+// wantClaudeStartAsked fails t unless the gate asked about launcher, with no pinned profile.
+func wantClaudeStartAsked(t *testing.T, asked func() []claudeStartAuthAsk, launcher string) {
+	t.Helper()
+	if got := asked(); len(got) == 0 || got[0] != (claudeStartAuthAsk{launcher: launcher}) {
+		t.Fatalf("the gate asked %+v, want launcher %q with no pinned profile first", got, launcher)
+	}
+}
 
 // useSignedInClaudeProbe isolates restart tests from the developer machine's Claude login and CLI version.
 func useSignedInClaudeProbe(t *testing.T) {
@@ -27,6 +80,7 @@ esac
 // A plain default Claude profile that is signed out must be refused before the start opens a tab, types the launch
 // command, or sends the first prompt. The probe is the same zero-model status command the launcher health check uses.
 func TestClaudeStartSignedOutGateBeforeTabAndFirstPrompt(t *testing.T) {
+	asked := fakeClaudeStartAuth(t, claudeSignedOut, nil)
 	fakeClaudeHomeBash(t, `case " $* " in
   *" auth status "*) echo '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'; exit 1 ;;
   *" --version"*) echo '2.1.308' ;;
@@ -50,6 +104,7 @@ esac
 	if err == nil {
 		t.Fatal("session.start accepted a signed-out Claude launcher")
 	}
+	wantClaudeStartAsked(t, asked, "claude")
 	code, data := refusalOf(t, err)
 	if code != claudeStartNotLoggedInCode {
 		t.Fatalf("refusal code = %q, want %q (error: %v)", code, claudeStartNotLoggedInCode, err)
@@ -72,6 +127,7 @@ esac
 // --permission-mode bypassPermissions. A signed-out profile must be refused before that quit, so the
 // existing session is not destroyed and the resumed process never receives the queued first message.
 func TestClaudeStartSignedOutGateBlocksAllowAllRestartBeforeQuit(t *testing.T) {
+	asked := fakeClaudeStartAuth(t, claudeSignedOut, nil)
 	fakeClaudeHomeBash(t, `case " $* " in
   *" auth status "*) echo '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'; exit 1 ;;
   *" --version"*) echo '2.1.308' ;;
@@ -85,6 +141,7 @@ esac
 	if err == nil {
 		t.Fatal("Allow All restart accepted a signed-out Claude profile")
 	}
+	wantClaudeStartAsked(t, asked, "claude")
 	code, data := refusalOf(t, err)
 	if code != claudeStartNotLoggedInCode {
 		t.Fatalf("restart refusal code = %q, want %q (error: %v)", code, claudeStartNotLoggedInCode, err)
@@ -113,6 +170,7 @@ esac
 // session.modes with the structured sign-in refusal synchronously, before the restart is queued: no waiting restart
 // row, no BypassPending row, no Ctrl+C and no resumed command. The later async restart gate stays as a race defense.
 func TestClaudeStartSignedOutGateBlocksAllowAllPickBeforeQueue(t *testing.T) {
+	asked := fakeClaudeStartAuth(t, claudeSignedOut, nil)
 	fakeClaudeHomeBash(t, `case " $* " in
   *" auth status "*) echo '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'; exit 1 ;;
   *" --version"*) echo '2.1.308' ;;
@@ -129,6 +187,7 @@ esac
 	if err == nil {
 		t.Fatal("Allow All pick accepted a signed-out Claude profile")
 	}
+	wantClaudeStartAsked(t, asked, "claude")
 	code, data := refusalOf(t, err)
 	if code != claudeStartNotLoggedInCode {
 		t.Fatalf("refusal code = %q, want %q (error: %v)", code, claudeStartNotLoggedInCode, err)
@@ -156,76 +215,54 @@ esac
 	}
 }
 
-// Only an authoritative loggedIn:false answer closes the gate. A healthy login, unreadable JSON,
-// an old CLI without auth status, a timeout and any other unknown probe state must fail open so an
-// auth-probe problem cannot block a start that the terminal readiness path can still handle.
+// Only an authoritative loggedIn:false answer closes the gate. A healthy login, unreadable JSON or no loggedIn field,
+// an old CLI without auth status, a timeout, a launcher that is not Claude Code and a probe that fails must fail open
+// so an auth-probe problem cannot block a start that the terminal readiness path can still handle. Which answer the
+// probe gives for each of these CLI states is pinned by claudeauth_test.go; this is what the gate does with it.
 func TestClaudeStartSignInGateFailsOpenOnUncertainProbe(t *testing.T) {
+	unknown := func(reason string) proto.ClaudeAuthStatus {
+		return proto.ClaudeAuthStatus{State: proto.ClaudeAuthUnknown, Reason: reason, Version: "2.1.308"}
+	}
 	tests := []struct {
-		name    string
-		version string
-		timeout time.Duration
-		script  string
+		name string
+		st   proto.ClaudeAuthStatus
+		err  error
 	}{
-		{
-			name:    "signed in",
-			version: "2.1.308",
-			script: fakeClaudeSignedIn + `  *" --version"*) echo '2.1.308' ;;
-esac
-`,
-		},
-		{
-			name:    "unreadable output",
-			version: "2.1.308",
-			script: `case " $* " in
-  *" auth status "*) printf 'banner\nnot-json\n'; exit 0 ;;
-  *" --version"*) echo '2.1.308' ;;
-esac
-`,
-		},
-		{
-			name:    "missing loggedIn field",
-			version: "2.1.308",
-			script: `case " $* " in
-  *" auth status "*) echo '{"authMethod":"none"}'; exit 0 ;;
-  *" --version"*) echo '2.1.308' ;;
-esac
-`,
-		},
-		{
-			name:    "old cli without auth status",
-			version: "2.1.30",
-			script: `case " $* " in
-  *" auth status "*) echo 'unsupported' ;;
-  *" --version"*) echo '2.1.30' ;;
-esac
-`,
-		},
-		{
-			name:    "probe timeout",
-			version: "2.1.308",
-			timeout: 20 * time.Millisecond,
-			script: `case " $* " in
-  *" auth status "*) sleep 1 ;;
-  *" --version"*) echo '2.1.308' ;;
-esac
-`,
-		},
+		{name: "signed in", st: proto.ClaudeAuthStatus{State: proto.ClaudeLoggedIn, AuthMethod: "api_key_helper", Version: "2.1.308"}},
+		{name: "unreadable output or no loggedIn field", st: unknown(proto.ClaudeAuthUnreadable)},
+		{name: "old cli without auth status", st: proto.ClaudeAuthStatus{State: proto.ClaudeAuthUnknown, Reason: proto.ClaudeAuthOld, Version: "2.1.30"}},
+		{name: "probe timeout", st: unknown(proto.ClaudeAuthTimeout)},
+		{name: "not a claude launcher", st: unknown(proto.ClaudeAuthNotClaude)},
+		{name: "unknown state", st: proto.ClaudeAuthStatus{State: proto.ClaudeAuthUnknown}},
+		{name: "probe error", err: errors.New("unknown launcher")},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			fakeClaudeHomeBash(t, tc.script)
+			asked := fakeClaudeStartAuth(t, tc.st, tc.err)
 			n, _, _ := herdrNode(t)
-			n.claudeV.set(tc.version)
-			oldTimeout := claudeAuthTimeout
-			if tc.timeout != 0 {
-				claudeAuthTimeout = tc.timeout
-			}
-			t.Cleanup(func() { claudeAuthTimeout = oldTimeout })
-
 			if err := n.claudeStartSignInRefusal(context.Background(), "claude", modelExecution{}); err != nil {
 				t.Fatalf("the gate refused an uncertain or healthy probe: %v", err)
 			}
+			wantClaudeStartAsked(t, asked, "claude")
 		})
+	}
+}
+
+// The gate asks about the start's own launcher and the profile the start pinned, and names that profile when it refuses.
+func TestClaudeStartSignInGateAsksTheStartsLauncherAndProfile(t *testing.T) {
+	asked := fakeClaudeStartAuth(t, claudeSignedOut, nil)
+	n, _, home := herdrNode(t)
+	profile := filepath.Join(home, "profiles", "work")
+	err := n.claudeStartSignInRefusal(context.Background(), "claude-work", modelExecution{ConfigDir: profile})
+	if err == nil {
+		t.Fatal("the gate let a signed-out pinned profile through")
+	}
+	if got := asked(); len(got) != 1 || got[0] != (claudeStartAuthAsk{launcher: "claude-work", configDir: profile}) {
+		t.Fatalf("the gate asked %+v, want launcher claude-work in %s", got, profile)
+	}
+	code, data := refusalOf(t, err)
+	if code != claudeStartNotLoggedInCode || data["launcher"] != "claude-work" || data["config_dir"] != profile {
+		t.Fatalf("refusal = %q %#v, want %q naming launcher claude-work and config_dir %s", code, data, claudeStartNotLoggedInCode, profile)
 	}
 }
