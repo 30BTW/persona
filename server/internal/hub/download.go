@@ -158,7 +158,7 @@ func safeThumbMime(raw string) (string, bool) {
 		return "", false
 	}
 	switch mt {
-	case "image/png", "image/jpeg", "image/webp", "image/gif", "image/avif":
+	case "image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/bmp", "image/tiff":
 		return mt, true
 	default:
 		return "", false

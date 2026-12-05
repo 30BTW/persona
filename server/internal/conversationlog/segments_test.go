@@ -66,12 +66,13 @@ func TestSegmentSpanPastTheSourceEndIsEmptyAtTheEnd(t *testing.T) {
 }
 
 func TestSegmentProjectionRewritesReferencesWithoutMutatingSource(t *testing.T) {
-	s := Segment{ID: "second", Ordinal: 2, Offset: 100}
+	s := Segment{ID: "second", Ordinal: 2, Offset: 100, MachineID: "physical"}
 	lat, lon := 39.9, 116.3
 	view := wire.View{Fallback: "Route", Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentMap, Markers: []wire.MapMarker{{ID: "p1", Lat: &lat, Lon: &lon, Label: "A"}}}}}}}
 	it := proto.Item{ID: "tool", Seq: 2, Stored: &proto.StoredItem{MachineID: "physical", SessionID: "private", History: "source", ItemID: "tool"},
-		ToolViews: []wire.View{view},
+		ToolViews: []wire.View{view}, Image: &proto.Image{Lazy: true, Version: "first"},
 		Fold: &proto.Fold{ThroughSeq: 5, ThroughID: "last", LatestThinking: &proto.Item{ID: "thought", Seq: 3},
+			Images:    []proto.FoldImage{{ItemID: "picture", Machine: "camera", Version: "second"}},
 			ToolViews: []proto.FoldToolView{{ItemID: "res1", ToolUseID: "use1", Tool: "amap_route", View: view}}}}
 	before, _ := json.Marshal(it)
 	got, ok, err := s.Project(it, "logical-machine", "logical-chat", "logical-history")
@@ -86,6 +87,11 @@ func TestSegmentProjectionRewritesReferencesWithoutMutatingSource(t *testing.T) 
 	}
 	if len(got.Fold.ToolViews) != 1 || got.Fold.ToolViews[0].ItemID != s.ItemID("res1") || got.Fold.ToolViews[0].ToolUseID != s.ItemID("use1") {
 		t.Fatalf("fold tool views not projected: %+v", got.Fold.ToolViews)
+	}
+	if got.Image.SourceMachine != "physical" || got.Image.Version != "first" ||
+		got.Fold.Images[0].ItemID != s.ItemID("picture") || got.Fold.Images[0].SourceMachine != "physical" ||
+		got.Fold.Images[0].Machine != "camera" || got.Fold.Images[0].Version != "second" {
+		t.Fatalf("image sources not projected: %+v, %+v", got.Image, got.Fold.Images)
 	}
 	got.ToolViews[0].Fallback = "Mutated"
 	got.Fold.ToolViews[0].Tool = "mutated"

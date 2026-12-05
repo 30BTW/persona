@@ -1018,6 +1018,9 @@ func (n *Node) handle(ctx context.Context, method string, params json.RawMessage
 			defer done()
 		}
 	}
+	if method == "session.image" {
+		return n.handleSessionImage(ctx, params)
+	}
 	result, resultErr = n.handleMethod(ctx, method, params)
 	if resultErr == nil {
 		n.markHubServing(method)

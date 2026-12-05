@@ -282,6 +282,7 @@ func (s *Service) historyEligible(ctx context.Context, machine, sid string) bool
 type historyParams struct {
 	SessionID          string   `json:"session_id"`
 	ItemID             string   `json:"item_id"`
+	Preview            int      `json:"preview"`
 	IncludeBeforeClear bool     `json:"include_before_clear"`
 	Before             *int     `json:"before_seq"`
 	After              *int     `json:"after_seq"`
@@ -379,7 +380,7 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 		}
 	}
 	if method == "session.item" || method == "session.image" {
-		if h == nil {
+		if h == nil || (method == "session.image" && p.Preview != 0) {
 			return nil, false, nil
 		}
 		if listed && (c.Rev == 0 || c.Rev != h.Revision || s.historyDirty(searchKey{machine, p.SessionID})) {

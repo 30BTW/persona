@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,6 +24,7 @@ type segmentTestDevices struct {
 	*mirrorDevices
 	rows       map[string][]proto.Session
 	clearReads *atomic.Int64
+	imageCall  func(machine, method string, raw json.RawMessage) (json.RawMessage, error)
 }
 
 func (d *segmentTestDevices) Has(machine string) bool { _, ok := d.rows[machine]; return ok }
@@ -65,6 +68,9 @@ func (d *segmentTestDevices) Request(ctx context.Context, method string, raw jso
 	return out, true, err
 }
 func (d *segmentTestDevices) CallNode(_ context.Context, machine, method string, raw json.RawMessage) (json.RawMessage, error) {
+	if d.imageCall != nil && (method == "session.item" || method == "session.image") {
+		return d.imageCall(machine, method, raw)
+	}
 	var p struct {
 		Session string `json:"session_id"`
 		After   *int   `json:"after_seq"`
@@ -105,6 +111,103 @@ func (d *segmentTestDevices) CallNode(_ context.Context, machine, method string,
 		return json.Marshal(map[string]any{"items": items, "history": history, "from_seq": from, "to_seq": 1, "has_more": false})
 	}
 	return json.RawMessage(`{"ok":true}`), nil
+}
+
+func TestLogicalSessionImagePreviewOwnership(t *testing.T) {
+	const (
+		conversationID  = "image-chat"
+		sourceSegmentID = "image-first"
+		targetSegmentID = "image-second"
+		targetSessionID = "image-physical-target"
+		switchID        = "image-switch"
+	)
+	h, srv, _ := newBusHub(t)
+	database := managerDB(t, h)
+	ctx := t.Context()
+	h.cfg.Machines = []MachineConfig{{ID: "root", Name: "Root"}, {ID: "target", Name: "Target"}}
+	for _, cfg := range h.cfg.Machines {
+		registerMachine(h, newManagedMachineForSegmentTest(h, cfg))
+	}
+	var imageReads atomic.Int64
+	raw := &segmentTestDevices{mirrorDevices: newMirrorDevices(h), rows: map[string][]proto.Session{
+		"root":   {{SessionID: conversationID, Assistant: true, Agent: "claude", Status: proto.StatusIdle}},
+		"target": {{SessionID: targetSessionID, Assistant: true, Agent: "claude", Status: proto.StatusIdle}},
+	}}
+	raw.imageCall = func(machine, method string, raw json.RawMessage) (json.RawMessage, error) {
+		var p struct {
+			SessionID string `json:"session_id"`
+			ItemID    string `json:"item_id"`
+			Preview   int    `json:"preview"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if method == "session.item" {
+			seq := 1
+			if p.ItemID == "late#0" {
+				seq = 2
+			}
+			return json.Marshal(proto.Item{ID: p.ItemID, Seq: seq, Role: "user", Kind: proto.KindImage})
+		}
+		imageReads.Add(1)
+		if machine != "target" || p.SessionID != targetSessionID || p.ItemID != "line1#0" || p.Preview != 800 {
+			t.Errorf("unexpected source image request on %s: %s", machine, raw)
+		}
+		return json.Marshal(proto.Image{Mime: "image/png", Data: "eA==", Preview: p.Preview, Version: "source-version"})
+	}
+	if err := database.AdoptConversation(ctx, "root", conversationID, sourceSegmentID, "claude", "source-history"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.BeginConversationSwitch(ctx, "root", conversationID, db.ConversationSwitch{OperationID: switchID, ExpectedEpoch: 1, SourceSegment: sourceSegmentID, Request: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	var target conversationlog.Segment
+	target.ID = targetSegmentID
+	target.MachineID = "target"
+	target.SessionID = targetSessionID
+	target.Engine = "claude"
+	target.SourceHistory = "target-history"
+	if err := database.PrepareConversationSegment(ctx, "root", conversationID, switchID, target, db.SegmentRoute{}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.ActivateConversationSegment(ctx, "root", conversationID, switchID, 1); err != nil {
+		t.Fatal(err)
+	}
+	dialAssistantWithStore(t, h, srv.URL, false, database, func(o *assistant.BusOptions) { o.Devices = raw; o.Logf = func(string, ...any) {} })
+	h.applyDeviceStatesFrom(devicesOwner, devicewire.States{Machines: []devicewire.State{
+		{Machine: proto.Machine{ID: "root", Online: true}, Info: proto.NodeInfo{Home: "/home/example"}, Connected: true},
+		{Machine: proto.Machine{ID: "target", Online: true}, Info: proto.NodeInfo{Home: "/home/example", Protocol: nodeproto.Version, Capabilities: []string{nodeproto.SessionImagePreview}}, Connected: true},
+	}})
+	if h.machineByID("root").snapshot().SessionImagePreview || !h.machineByID("target").snapshot().SessionImagePreview {
+		t.Fatal("the machine snapshots lost the source node capability")
+	}
+	get := func(path string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/sessions/"+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(body)
+	}
+	const logicalItems = "root/" + conversationID + "/items/"
+	if status, body := get(logicalItems + "segment:" + targetSegmentID + ":line1%230/image?preview=800"); status != http.StatusOK || body != "x" || imageReads.Load() != 1 {
+		t.Fatalf("visible preview status=%d body=%q source calls=%d", status, body, imageReads.Load())
+	}
+	for _, path := range []string{logicalItems + "late%230", logicalItems + "segment:image-other:line1%230", "target/" + targetSessionID + "/items/line1%230"} {
+		if status, body := get(path + "/image?preview=800"); status < 400 || imageReads.Load() != 1 {
+			t.Fatalf("private image %s status=%d body=%q source calls=%d", path, status, body, imageReads.Load())
+		}
+	}
 }
 
 func TestLogicalSegmentWebSocketSubscriptionLiveAndReconnect(t *testing.T) {

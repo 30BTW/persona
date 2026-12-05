@@ -40,6 +40,8 @@ type Machine struct {
 	// protocol, or a required capability missing: update the node) or node_protocol_new (it needs a newer manager).
 	NodeProtocol     int    `json:"node_protocol,omitempty"`
 	NodeIncompatible string `json:"node_incompatible,omitempty"`
+	// SessionImagePreview is available through this hub on nodes that announced it.
+	SessionImagePreview bool `json:"session_image_preview,omitempty"`
 	// Deploying: the hub is installing its own node build there (POST …/deploy); DeployError: why the last one failed.
 	Deploying   bool   `json:"deploying,omitempty"`
 	DeployError string `json:"deploy_error,omitempty"`

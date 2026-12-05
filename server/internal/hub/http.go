@@ -811,11 +811,35 @@ func (h *Hub) sessionItemFull(w http.ResponseWriter, r *http.Request, m *Machine
 	writeItemsJSON(w, full)
 }
 
-// sessionImage serves one item's image as raw bytes. An item's image never changes, so the app may cache it forever.
+// sessionImage serves an item's original or its explicitly requested preview as raw bytes.
 func (h *Hub) sessionImage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	defer h.enterForegroundRead(m)()
+	query := r.URL.Query()
+	params := map[string]any{"session_id": r.PathValue("sid"), "item_id": r.PathValue("iid")}
+	var preview int
+	if query.Has("preview") {
+		preview = atoi(query.Get("preview"))
+		if preview <= 0 || preview > proto.ThumbMax {
+			writeErr(w, http.StatusBadRequest, errors.New("invalid image preview size"))
+			return
+		}
+		params["preview"] = preview
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
 	var img proto.Image
-	if !readSessionItem(w, r, m, "session.image", false, &img) {
+	if err := m.call(ctx, "session.image", params, &img); err != nil {
+		callErr(w, r, err)
+		return
+	}
+	if preview != 0 && (img.Preview != preview || img.Version == "") {
+		// An older peer ignored the preview request. Keep the original on its own URL.
+		query.Del("preview")
+		query.Del("v")
+		w.Header().Set("Cache-Control", "private, no-store")
+		u := *r.URL
+		u.RawQuery = query.Encode()
+		http.Redirect(w, r, u.RequestURI(), http.StatusFound)
 		return
 	}
 	data, err := base64.StdEncoding.DecodeString(img.Data)
@@ -823,10 +847,33 @@ func (h *Hub) sessionImage(w http.ResponseWriter, r *http.Request, m *Machine) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	if img.Mime != "" {
-		w.Header().Set("Content-Type", img.Mime)
+	mime := img.Mime
+	cache := "private, max-age=31536000, immutable"
+	var tag string
+	if preview != 0 {
+		var ok bool
+		if mime, ok = safeThumbMime(img.Mime); !ok {
+			writeErr(w, http.StatusBadGateway, errors.New("invalid image preview"))
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		tag = fmt.Sprintf("%q", fmt.Sprintf("preview-%d-%s", preview, img.Version))
+		if query.Get("v") != img.Version {
+			cache = "private, no-cache"
+		}
+	} else {
+		tag = fmt.Sprintf(`"original-%s"`, img.ContentVersion())
 	}
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.Header().Set("Cache-Control", cache)
+	w.Header().Set("ETag", tag)
+	if tagMatches(r.Header.Values("If-None-Match"), tag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if mime != "" {
+		w.Header().Set("Content-Type", mime)
+	}
 	_, _ = w.Write(data)
 }
 

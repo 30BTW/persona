@@ -42,6 +42,7 @@ func ViewedImages(run []proto.Item, uses map[string]proto.Item) []proto.FoldImag
 			im.ItemID, im.ToolUseID = it.ID, it.ToolUseID
 			ph := it.Image.Placeholder()
 			im.Mime, im.Size, im.Width, im.Height = ph.Mime, ph.Size, ph.Width, ph.Height
+			im.Version, im.SourceMachine = ph.Version, ph.SourceMachine
 			add(im)
 		case it.Kind == proto.KindToolUse && !carried[it.ToolUseID] && done[it.ToolUseID]:
 			if im := viewedFrom(it); im.Path != "" && pictureExts[strings.ToLower(filepath.Ext(im.Path))] {

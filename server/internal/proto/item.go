@@ -1,6 +1,7 @@
 package proto
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"image"
@@ -100,16 +101,18 @@ type FoldChange struct {
 // carried (ItemID, fetched from GET …/items/{item id}/image), or a picture file Read opened whose result carried none
 // (only Path; the file's thumbnail is GET /machines/{mid}/file/thumb).
 type FoldImage struct {
-	ItemID    string `json:"item_id,omitempty"`
-	ToolUseID string `json:"tool_use_id"`
-	Tool      string `json:"tool"`              // the call's tool as written (Read, mcp__persona__computer_state)
-	Source    string `json:"source"`            // read, screenshot (computer_*), browser (browser_*), mcp (another MCP tool), tool
-	Path      string `json:"path,omitempty"`    // the picture file Read opened (a Codex view_image too)
-	Machine   string `json:"machine,omitempty"` // screenshot / browser: the machine the call named (an id or a name)
-	Mime      string `json:"mime,omitempty"`
-	Size      int    `json:"size,omitempty"` // bytes, about (the base64's length × 3 / 4, like Image.Placeholder)
-	Width     int    `json:"width,omitempty"`
-	Height    int    `json:"height,omitempty"`
+	ItemID        string `json:"item_id,omitempty"`
+	ToolUseID     string `json:"tool_use_id"`
+	Tool          string `json:"tool"`              // the call's tool as written (Read, mcp__persona__computer_state)
+	Source        string `json:"source"`            // read, screenshot (computer_*), browser (browser_*), mcp (another MCP tool), tool
+	Path          string `json:"path,omitempty"`    // the picture file Read opened (a Codex view_image too)
+	Machine       string `json:"machine,omitempty"` // screenshot / browser: the machine the call named (an id or a name)
+	Mime          string `json:"mime,omitempty"`
+	Size          int    `json:"size,omitempty"` // bytes, about (the base64's length × 3 / 4, like Image.Placeholder)
+	Width         int    `json:"width,omitempty"`
+	Height        int    `json:"height,omitempty"`
+	Version       string `json:"version,omitempty"`
+	SourceMachine string `json:"source_machine,omitempty"` // transcript owner for ItemID
 }
 
 // FoldToolViewsMax bounds Fold.ToolViews.
@@ -147,10 +150,19 @@ type Image struct {
 	// Lazy: the hub left Data out (clients that asked for lazy_images); fetch it from
 	// GET /api/v1/sessions/{mid}/{sid}/items/{item id}/image when the image is shown. Size is the byte count.
 	// Width / Height (pixels) let the app reserve the image's space before the bytes arrive.
-	Lazy   bool `json:"lazy,omitempty"`
-	Size   int  `json:"size,omitempty"`
-	Width  int  `json:"width,omitempty"`
-	Height int  `json:"height,omitempty"`
+	Lazy          bool   `json:"lazy,omitempty"`
+	Size          int    `json:"size,omitempty"`
+	Width         int    `json:"width,omitempty"`
+	Height        int    `json:"height,omitempty"`
+	Version       string `json:"version,omitempty"`        // content version of the original
+	SourceMachine string `json:"source_machine,omitempty"` // physical owner in a logical conversation
+	Preview       int    `json:"preview,omitempty"`        // response-only: the long edge requested by session.image
+}
+
+// ContentVersion identifies the source bytes, before any preview processing.
+func (img *Image) ContentVersion() string {
+	sum := sha256.Sum256([]byte(img.Data))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // Placeholder is the image without its data: what a page carries, fetched on demand when shown.
@@ -158,7 +170,7 @@ func (img *Image) Placeholder() *Image {
 	if img.Data == "" {
 		return img
 	}
-	lazy := &Image{Mime: img.Mime, Lazy: true, Size: len(img.Data) * 3 / 4}
+	lazy := &Image{Mime: img.Mime, Lazy: true, Size: len(img.Data) * 3 / 4, SourceMachine: img.SourceMachine, Version: img.ContentVersion()}
 	// Only the header is read: the decoder stops once it knows the size.
 	if c, _, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(img.Data))); err == nil {
 		lazy.Width, lazy.Height = c.Width, c.Height
