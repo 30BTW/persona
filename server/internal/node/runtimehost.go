@@ -809,11 +809,13 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		// runtime with caps.modes; resume: a runtime with caps.resume that is the machine's engine is asked to take
 		// sessions over (runtimecontrol.go). workspaces: runtime.workspaces is kept and, for a runtime with
 		// caps.workspaces that is the machine's engine, listed as its catalog and asked to make worktrees
-		// (runtimeworkspaces.go). codex_claims: hello's codex_claims name Codex app-server instances the node leaves
+		// (runtimeworkspaces.go). runtime_pools: a runtime on the socket's runtime.pools is kept and sent with the metrics
+		// (runtime_pools.go); a daemon's pools are another computer's.
+		// codex_claims: hello's codex_claims name Codex app-server instances the node leaves
 		// to the runtime (codex_instance_claims.go), a runtime on the socket's only.
 		features := []string{"prefer_running", "resume_argv", "handover", "transcript", "launchers", "start_params", "modes", "resume", "codex_thread", "unlisted_transcripts", "workspaces", "usage", "session_live"}
 		if !h.isDaemon() {
-			features = append(features, "usage_windows", "leader_tools", "supervision_policy", "a2a_mcp", "remote_agent", "memory_tools", "codex_claims", "input")
+			features = append(features, "usage_windows", "leader_tools", "supervision_policy", "a2a_mcp", "remote_agent", "memory_tools", "codex_claims", "input", "runtime_pools")
 			if hello.Caps.Assistant {
 				features = append(features, "assistant_pids")
 				if hello.Caps.AssistantEnvironment && !hello.Caps.RemoteAgent {
@@ -1079,6 +1081,15 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		}
 		if json.Unmarshal(params, &p) == nil && p.SessionID != "" {
 			rh.reg.settleCompaction(h, p.SessionID, p.Error)
+		}
+		return
+	}
+	if event == "runtime.pools" { // its worker pools' limit and occupancy (runtime_pools.go)
+		var p struct {
+			Pools []runtimePoolReport `json:"pools"`
+		}
+		if !h.isDaemon() && json.Unmarshal(params, &p) == nil {
+			h.setPools(cleanRuntimePools(p.Pools))
 		}
 		return
 	}

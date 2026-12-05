@@ -215,6 +215,8 @@ type runtimeConn struct {
 	// workspacesSaid: it said them on this connection (a workspace missing from them is gone).
 	workspaces     []runtimeWorkspace
 	workspacesSaid bool
+	// pools are its worker pools as its last runtime.pools said (runtime_pools.go).
+	pools []runtimePoolReport
 	// daemon is its id in daemons.json when the node dialed it (daemons.go), "" for a runtime on the socket.
 	daemon string
 	// builtinAgy is true only when RuntimeHost.registerRuntime verified this connection matches the built-in

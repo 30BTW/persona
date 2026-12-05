@@ -35,10 +35,17 @@ func runtimeBusyRefused(err error) bool {
 	return ok
 }
 
+// runtimeBusyWaitKey reports whether a queue record waits for room in a runtime: refused by the runtime itself
+// (runtimeBusyQueueKey) or held back by the gate because the runtime reported its pool full
+// (admissionRuntimePoolFullKey). Both share one stretch and the runtime_busy_max_wait_minutes budget.
+func runtimeBusyWaitKey(key string) bool {
+	return key == runtimeBusyQueueKey || key == admissionRuntimePoolFullKey
+}
+
 // runtimeBusyExpired reports whether q waited for a busy runtime past its budget. Every path that can start a queued
 // task checks it, the request gate's included, since the generic bounds (queueExpired) leave this wait out.
 func (s *Service) runtimeBusyExpired(ctx context.Context, q *TaskQueue, now time.Time) bool {
-	return q != nil && q.Key == runtimeBusyQueueKey && now.Sub(q.QueuedAt) >= s.runtimeBusyMaxWait(ctx)
+	return q != nil && runtimeBusyWaitKey(q.Key) && now.Sub(q.QueuedAt) >= s.runtimeBusyMaxWait(ctx)
 }
 
 // runtimeBusyMaxWait is the longest a task waits for a busy runtime before its start fails.
@@ -77,7 +84,7 @@ func (s *Service) runtimeBusyReason(ctx context.Context, machine, code string) s
 func runtimeBusyQueueEntry(now time.Time, reason string, retry bool, before *TaskQueue) TaskQueue {
 	q := TaskQueue{Reason: reason, Key: runtimeBusyQueueKey, Attempt: 1, QueuedAt: now,
 		NextAt: now.Add(runtimeBusyRetryInterval), Retry: retry}
-	if before != nil && before.Key == runtimeBusyQueueKey {
+	if before != nil && runtimeBusyWaitKey(before.Key) {
 		q.QueuedAt, q.Attempt, q.Retry = before.QueuedAt, before.Attempt+1, before.Retry
 	}
 	return q

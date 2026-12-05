@@ -120,6 +120,7 @@ Call the SDK when things happen:
 | `rt.append(id, {items, fromSeq, toSeq, history, update})` | New content was persisted (when no one is watching, the SDK just has the list refresh `rev`). `items` can be empty: content not shown in the chat must still advance seq. Set `update: true` to replace existing items by id without advancing seq; a batch keeps the flag if any append sets it. This flag stays inside the runtime-to-node protocol: App `items` events omit it because clients already merge by id and reserve `update` for the hub-update object |
 | `rt.stream(id, text)` / `rt.streamEnd(id)` | The full text being generated / that segment ended (the SDK throttles to at most once every 120 ms) |
 | `rt.workspacesChanged(list)` | Its workspaces changed (one made, renamed or archived, a branch moved): the whole list, which the SDK also tells every node it connects to later. Only with `createWorkspace` and `prepareWorkspace` ("Workspaces" below) |
+| `rt.poolsChanged(list)` | A bounded pool of workers changed its limit or occupancy: the whole list `[{name, limit, busy, waiting}]`, which the SDK says again to every node it connects to and sends only to a node offering `runtime_pools`. The hub then waits before starting a task on the runtime's launchers while a pool is full (#23413) |
 | `rt.ask(interaction, {signal})` | A person must decide: the card goes to the phone and waits for an answer. Returns a `Resolution`; `{dismiss: true}` = handed back to the computer (tapped on the phone, expired, no hub), for the runtime's own UI. Meanwhile the session shows "Needs you" automatically |
 | `rt.phoneFirst(id)` | Whether to ask the phone or the local UI first |
 | `rt.tools()` / `rt.callTool({name, args, session_id})` | The hub's tools (the phone's `phone_*`, `mail_*`) for your own Agent: list them and register as your own tools; calls go through node to the hub (`createRuntime`'s `onHub` is called after hello and whenever the hub comes and goes, which is the right time to fetch tools) |
@@ -1040,7 +1041,8 @@ persisted closed, and retired if its shared worker is otherwise idle. Existing t
 proceeds even if work remains: this reduces agy restart-revival collisions but cannot guarantee mutual exclusion.
 External CLI starts and other companions still require an upstream live-process lock. Shared Agent workers retain their
 existing five-minute idle deadline, scale their default cap `PERSONA_AGY_SHARED_MAX` from available system memory
-(1 worker per 2 GiB, clamped to 1–64, fallback 4), fail fast with `agy_pool_full` after `PERSONA_AGY_SHARED_ADMISSION_WAIT_MS`
+and CPU (the smaller of 1 worker per 2 GiB and 2 per usable core, clamped to 1–64, fallback 4; #23413), report the
+pool's limit and occupancy to the node (`runtime.pools`) so the hub's admission gate waits while it is full, fail fast with `agy_pool_full` after `PERSONA_AGY_SHARED_ADMISSION_WAIT_MS`
 (default 5 seconds) when all slots stay busy, and cut over live to an updated `agy` binary (`runtime.binary_update`)
 while active turns finish on their existing workers.
 

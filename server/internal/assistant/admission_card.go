@@ -133,7 +133,7 @@ func admissionLoadSide(v *float64, fallback admissionSide) admissionSide {
 
 func admissionLoadText(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
-// admissionSwapSide is the swap line; like percentOr, a value outside (0, 100] is not the setting's own.
+// admissionSwapSide is the swap line; like admissionline.PercentOr, a value outside (0, 100] is not the setting's own.
 func admissionSwapSide(v *float64, fallback admissionSide) admissionSide {
 	if v != nil && *v > 0 && *v <= 100 {
 		return admissionOwn(admissionSwapText(*v))

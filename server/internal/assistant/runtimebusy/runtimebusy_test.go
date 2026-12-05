@@ -47,3 +47,22 @@ func TestRefusal(t *testing.T) {
 		})
 	}
 }
+
+func TestFullPool(t *testing.T) {
+	pools := []proto.RuntimePool{{Runtime: "agy", Name: "shared", Launchers: []string{"agy"}, Limit: 2, Busy: 1, Waiting: 1}}
+	if busy, limit, full := FullPool(pools, "agy"); !full || busy != 2 || limit != 2 {
+		t.Fatalf("a full pool must hold its launcher back: %d/%d %v", busy, limit, full)
+	}
+	for _, launcher := range []string{"claude", ""} {
+		if _, _, full := FullPool(pools, launcher); full {
+			t.Fatalf("a pool must not hold back %q", launcher)
+		}
+	}
+	pools[0].Waiting = 0
+	if _, _, full := FullPool(pools, "agy"); full {
+		t.Fatal("a pool with a free slot must admit")
+	}
+	if _, _, full := FullPool(nil, "agy"); full {
+		t.Fatal("an older node reports no pools and must admit")
+	}
+}

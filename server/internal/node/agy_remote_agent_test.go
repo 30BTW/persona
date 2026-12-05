@@ -47,7 +47,7 @@ func TestAgyRemoteRuntimeIsExternalAndLatchesRemote(t *testing.T) {
 	host := dialRuntime(t, n, agyRemoteHello())
 
 	features := helloFeatures(t, host)
-	for _, want := range []string{"remote_agent", "memory_tools", "assistant_pids"} {
+	for _, want := range []string{"remote_agent", "memory_tools", "assistant_pids", "runtime_pools"} {
 		if !slices.Contains(features, want) {
 			t.Fatalf("hello features %v lack %q", features, want)
 		}

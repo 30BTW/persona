@@ -122,6 +122,27 @@ func TestRuntimeBusyMaxWaitSettingAndStretch(t *testing.T) {
 	}
 }
 
+// The gate holds a start back while the launcher's runtime pool is full; the first sweep with a free slot starts it.
+func TestAdmissionWaitsForFullRuntimePool(t *testing.T) {
+	s, f, d := admissionHub(t)
+	busyHealthy(d)
+	d.samples["busy"].RuntimePools = []proto.RuntimePool{{Name: "shared", Launchers: []string{"work"}, Limit: 2, Busy: 2}}
+	p, _ := queuedStart(t, s, "busy")
+	if q := p.Tasks[0].Queue; q == nil || q.Key != admissionRuntimePoolFullKey || len(taskStartMachines(f)) != 0 || queueExpired(q, q.QueuedAt.Add(2*time.Hour)) {
+		t.Fatalf("a full pool must queue the task at the gate, outside the generic bounds: %+v", q)
+	}
+	s.sweepAdmissionQueue(context.Background())
+	d.samples["busy"].RuntimePools[0].Busy = 1
+	s.sweepAdmissionQueue(context.Background())
+	queueSettle(t, s)
+	if starts := taskStartMachines(f); len(starts) != 1 || loadedQueue(t, s, p.ID) != nil {
+		t.Fatalf("the freed slot must start the task once: %v", starts)
+	}
+	if !s.runtimeBusyExpired(context.Background(), &TaskQueue{Key: admissionRuntimePoolFullKey, QueuedAt: time.Now().Add(-2 * time.Hour)}, time.Now()) {
+		t.Fatal("a full pool's wait is bounded by the busy budget on every start path, the request gate's too")
+	}
+}
+
 // A request-gated task parked on a busy runtime is held to the same budget, by the sweep and by a direct start: the
 // gate's retry path must not keep it waiting for ever.
 func TestRuntimeBusyQueueBoundsRequestGatedTask(t *testing.T) {

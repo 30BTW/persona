@@ -1,5 +1,5 @@
 import { readFileSync as fsReadFileSync } from "node:fs";
-import { freemem as osFreemem, totalmem as osTotalmem } from "node:os";
+import { availableParallelism as osAvailableParallelism, cpus as osCpus, freemem as osFreemem, totalmem as osTotalmem } from "node:os";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -7,6 +7,9 @@ export const SHARED_ACP_MIN = 1;
 export const SHARED_ACP_MAX = 64;
 export const SHARED_ACP_FALLBACK = 4;
 export const SHARED_ACP_BYTES_PER_WORKER = 2 * 1024 * 1024 * 1024;
+// SHARED_ACP_WORKERS_PER_CORE bounds the default cap by CPU as well as memory (#23413): a worker mostly waits on the
+// model, so two per core keep a computer with plenty of memory and few cores responsive.
+export const SHARED_ACP_WORKERS_PER_CORE = 2;
 export const DEFAULT_COLD_START_GATE_MS = 3_000;
 export const MAX_COLD_START_GATE_MS = 15_000;
 export const DEFAULT_SHARED_ADMISSION_WAIT_MS = 5_000;
@@ -24,12 +27,22 @@ export interface ResolveSharedAcpMaxOptions {
   env?: string;
   availableBytes?: number;
   readAvailable?: () => number;
+  cores?: number;
+  readCores?: () => number;
 }
 
 export interface SharedAcpMaxResolution {
   limit: number;
-  source: "option" | "env" | "memory" | "fallback";
+  source: "option" | "env" | "memory" | "cpu" | "fallback";
   availableBytes: number;
+  cores: number;
+}
+
+export interface ReadCpuCoresOptions {
+  platform?: string;
+  readFileSync?: (path: string, encoding: BufferEncoding) => string;
+  availableParallelism?: () => number;
+  cpus?: () => unknown[];
 }
 
 export interface WaitForColdStartOptions {
@@ -142,11 +155,52 @@ export function estimateSharedAcpMax(availableBytes: number): number {
   );
 }
 
+// readCpuCores is the CPUs this process may use: the scheduler's parallelism (CPU affinity), narrowed on Linux by a
+// cgroup v2 CPU quota (cpu.max "<quota> <period>", rounded up) such as a container's --cpus. NaN when unknown.
+export function readCpuCores({
+  platform = process.platform,
+  readFileSync = fsReadFileSync as (path: string, encoding: BufferEncoding) => string,
+  availableParallelism = osAvailableParallelism,
+  cpus = osCpus,
+}: ReadCpuCoresOptions = {}): number {
+  let cores = NaN;
+  try {
+    const n = Number(availableParallelism());
+    if (Number.isFinite(n) && n > 0) cores = Math.floor(n);
+  } catch {}
+  if (!(cores > 0)) {
+    try {
+      const n = cpus().length;
+      if (n > 0) cores = n;
+    } catch {}
+  }
+  if (platform === "linux") {
+    try {
+      const [quota, period] = String(readFileSync("/sys/fs/cgroup/cpu.max", "utf8")).trim().split(/\s+/);
+      const q = Number(quota), p = Number(period);
+      if (quota !== "max" && Number.isFinite(q) && q > 0 && Number.isFinite(p) && p > 0) {
+        const limit = Math.max(1, Math.ceil(q / p));
+        cores = cores > 0 ? Math.min(cores, limit) : limit;
+      }
+    } catch {}
+  }
+  return cores > 0 ? cores : NaN;
+}
+
+// estimateSharedAcpCpuMax is the CPU side of the default cap: SHARED_ACP_WORKERS_PER_CORE per usable core, clamped to
+// 1..64; NaN when the core count is unknown (the CPU side then imposes nothing).
+export function estimateSharedAcpCpuMax(cores: number): number {
+  if (!Number.isFinite(cores) || cores <= 0) return NaN;
+  return Math.max(SHARED_ACP_MIN, Math.min(SHARED_ACP_MAX, Math.floor(cores) * SHARED_ACP_WORKERS_PER_CORE));
+}
+
 export function resolveSharedAcpMax({
   option,
   env,
   availableBytes,
   readAvailable = readAvailableMemoryBytes,
+  cores,
+  readCores = readCpuCores,
 }: ResolveSharedAcpMaxOptions = {}): SharedAcpMaxResolution {
   const hasOption = option !== undefined && option !== "";
   const raw = hasOption ? option : env;
@@ -157,15 +211,24 @@ export function resolveSharedAcpMax({
         limit: Math.max(SHARED_ACP_MIN, Math.min(SHARED_ACP_MAX, Math.floor(n))),
         source: hasOption ? "option" : "env",
         availableBytes: NaN,
+        cores: NaN,
       };
     }
   }
+  // The default is the smaller of the memory estimate (one worker per 2 GiB available, 4 when unknown) and the CPU
+  // estimate (two per core); PERSONA_AGY_SHARED_MAX above always overrides both (#23413).
   const bytes = availableBytes !== undefined ? availableBytes : readAvailable();
   const known = Number.isFinite(bytes) && bytes > 0;
+  const cpuCount = cores !== undefined ? cores : readCores();
+  const knownCores = Number.isFinite(cpuCount) && cpuCount > 0;
+  const memoryLimit = estimateSharedAcpMax(bytes);
+  const cpuLimit = estimateSharedAcpCpuMax(cpuCount);
+  const cpuBound = Number.isFinite(cpuLimit) && cpuLimit < memoryLimit;
   return {
-    limit: estimateSharedAcpMax(bytes),
-    source: known ? "memory" : "fallback",
+    limit: cpuBound ? cpuLimit : memoryLimit,
+    source: cpuBound ? "cpu" : known ? "memory" : "fallback",
     availableBytes: known ? bytes : NaN,
+    cores: knownCores ? Math.floor(cpuCount) : NaN,
   };
 }
 

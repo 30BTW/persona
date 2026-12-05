@@ -28,7 +28,25 @@ type MetricSample struct {
 	// problems"): empty when nothing does, and from nodes older than #20496, which do not read them.
 	Problems []MachineProblem `json:"problems,omitempty"`
 	GPUs     []GPUMetric      `json:"gpus,omitempty"` // the latest sample only, not kept
+	// RuntimePools are the bounded worker pools the computer's runtimes reported (runtime.pools), such as the
+	// Antigravity companion's shared worker pool: the admission gate waits instead of starting a task on a launcher
+	// whose pool is full (#23413). Empty from older nodes and runtimes; the latest sample only, not kept.
+	RuntimePools []RuntimePool `json:"runtime_pools,omitempty"`
 }
+
+// RuntimePool is one runtime's bounded pool of workers on a computer: at most Limit run at once, Busy hold a slot now
+// and Waiting starts wait for one. Launchers are the launchers whose starts take a slot from it.
+type RuntimePool struct {
+	Runtime   string   `json:"runtime"`
+	Name      string   `json:"name"`
+	Launchers []string `json:"launchers,omitempty"`
+	Limit     int      `json:"limit"`
+	Busy      int      `json:"busy"`
+	Waiting   int      `json:"waiting,omitempty"`
+}
+
+// Full reports whether a new start on the pool would have to wait for a slot.
+func (p RuntimePool) Full() bool { return p.Limit > 0 && p.Busy+p.Waiting >= p.Limit }
 
 // GPUMetric is a reading from one GPU. A nil value means the driver did not report the metric.
 type GPUMetric struct {

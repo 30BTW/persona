@@ -2071,6 +2071,31 @@ test('session.start strips timeout_ms, clamps huge values, and fires deadline Ab
   }
 })
 
+test('poolsChanged reports worker pools to a node that takes them, again after every connect, and never to one that does not', async (t) => {
+  const n = await startFakeNode(t, { features: ['runtime_pools'] })
+  const rt = createRuntime(minimal(), { runtime: 'pooled', socketPath: n.path, retryMs: 20, refreshMs: 0 })
+  t.after(() => rt.stop())
+  const full = [{ name: 'shared', limit: 2, busy: 2, waiting: 1 }]
+  rt.poolsChanged(full) // before any node: said once one is there
+  rt.start()
+  await n.ready
+  await until('the pools after hello', () => n.last('runtime.pools'))
+  assert.deepEqual(n.last('runtime.pools'), { pools: full })
+  rt.poolsChanged([{ name: 'shared', limit: 2, busy: 1, waiting: 0 }])
+  await until('the freed slot', () => n.last('runtime.pools')?.pools[0].busy === 1)
+
+  const old = await startFakeNode(t) // a node without runtime_pools hears nothing of them
+  const rt2 = createRuntime(minimal(), { runtime: 'pooled-old', socketPath: old.path, retryMs: 20, refreshMs: 0 })
+  t.after(() => rt2.stop())
+  rt2.poolsChanged(full)
+  rt2.start()
+  await old.ready
+  rt2.poolsChanged(full)
+  await rt2.sessionsChanged(0)
+  await until('a sessions push', () => old.last('runtime.sessions'))
+  assert.equal(old.last('runtime.pools'), undefined)
+})
+
 test('append and recent accept null arrays without throwing', async (t) => {
   const n = await startFakeNode(t)
   const rt = createRuntime(minimal(), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5 })

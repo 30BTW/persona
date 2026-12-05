@@ -127,7 +127,9 @@ func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *
 	if before != nil && before.Key != requestGateKey && before.Key != workspaceQueueKey && before.Key != pendingPlacementQueueKey && before.Key != blockerWaitQueueKey {
 		q.QueuedAt, q.Attempt, q.Retry, q.Gateway = before.QueuedAt, before.Attempt+1, before.Retry, before.Gateway
 		// Group and quota waits have separate budgets. A new resource refusal starts a new stretch.
-		if before.Key == gatewayQuotaWaitKey || before.Key == runtimeBusyQueueKey || before.Key == admissionGroupFullKey && key != admissionGroupFullKey {
+		// A busy runtime's wait goes on as one stretch whether the runtime or the gate holds it back.
+		if before.Key == gatewayQuotaWaitKey || runtimeBusyWaitKey(before.Key) != runtimeBusyWaitKey(key) ||
+			before.Key == admissionGroupFullKey && key != admissionGroupFullKey {
 			q.QueuedAt, q.Attempt = now, 1
 		}
 	}
@@ -406,6 +408,16 @@ func (s *Service) admissionLineClear(ctx context.Context, pt PlanTask, q *TaskQu
 			s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, launcher),
 			pt.Pool, launcher)
 		return s.groupViolation(lim) == nil
+	case admissionRuntimePoolFullKey:
+		if gateOff {
+			return true
+		}
+		launcher, err := s.fallbackTaskLauncher(ctx, pt, pt.Machine)
+		if err != nil {
+			return false
+		}
+		lim := s.limitsFor(ctx, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, s.startLauncher(ctx, launcher))
+		return s.machineViolation(ctx, pt.Machine, lim) == nil
 	case "assistant-tasks.admission_direction_full":
 		if gateOff || direction == "" {
 			return true
@@ -442,7 +454,7 @@ func directionLineClear(inFlight, limit int) bool {
 // blocker and busy-runtime waits manage their own.
 func queueBounded(q *TaskQueue) bool {
 	return q.Key != admissionGroupFullKey && q.Key != requestGateKey && q.Key != gatewayQuotaWaitKey && q.Key != workspaceQueueKey &&
-		q.Key != pendingPlacementQueueKey && q.Key != blockerWaitQueueKey && q.Key != runtimeBusyQueueKey
+		q.Key != pendingPlacementQueueKey && q.Key != blockerWaitQueueKey && !runtimeBusyWaitKey(q.Key)
 }
 
 func queueExpired(q *TaskQueue, now time.Time) bool {
@@ -516,7 +528,7 @@ func (s *Service) clearAdmissionQueue(ctx context.Context, planID string, i int,
 // as the other failed starts give it up: its start reads failed, so a later task_retry reopens the task in a new tab.
 func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt PlanTask, q *TaskQueue) {
 	limit := admissionQueueMaxWait
-	if q.Key == runtimeBusyQueueKey {
+	if runtimeBusyWaitKey(q.Key) {
 		limit = s.runtimeBusyMaxWait(ctx)
 	}
 	reason := i18n.T(s.lang(ctx), "assistant-tasks.admission_queue_timeout", i18n.Args{

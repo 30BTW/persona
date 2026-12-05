@@ -42,3 +42,19 @@ func Refusal(err error) (code string, ok bool) {
 	}
 	return "", false
 }
+
+// FullPool reports whether a start on launcher would have to wait for a slot in one of the worker pools the computer's
+// runtimes reported (proto.MetricSample.RuntimePools, #23413): a pool that names the launcher and has
+// busy + waiting >= limit. busy and limit are that pool's numbers. An empty launcher, or no pool that names it, is
+// never full.
+func FullPool(pools []proto.RuntimePool, launcher string) (busy, limit int, full bool) {
+	if launcher == "" {
+		return 0, 0, false
+	}
+	for _, p := range pools {
+		if slices.Contains(p.Launchers, launcher) && p.Full() {
+			return p.Busy + p.Waiting, p.Limit, true
+		}
+	}
+	return 0, 0, false
+}
