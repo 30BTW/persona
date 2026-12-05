@@ -156,12 +156,12 @@ func TestClearCarriesTheMainPick(t *testing.T) {
 	if _, err := s.clearMain(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	// The start's effort (iOS sends its last one with every start) is the first message's; the pick keeps its own.
+	// An effort without a launcher or model does not change the carried pick, even on its first turn.
 	code, sess := startConv(t, s, `{"prompt":"hi","main":true,"effort":"low"}`)
 	if code != 200 || sess.ModelPick == nil || *sess.ModelPick != (proto.ModelPick{Launcher: "cx", Model: "gpt-5", Effort: "high"}) {
 		t.Fatalf("after /clear: %d %+v", code, sess.ModelPick)
 	}
-	if p := f.lastSend(t); p["launcher"] != "cx" || p["model"] != "gpt-5" || p["effort"] != "low" {
+	if p := f.lastSend(t); p["launcher"] != "cx" || p["model"] != "gpt-5" || p["effort"] != "high" {
 		t.Fatalf("first message after /clear: %v", p)
 	}
 	// Carried once: the next new main conversation does not get it again.

@@ -938,11 +938,7 @@ func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Ses
 			}
 			return proto.Session{}, err
 		}
-		// The start's own effort (iOS sends its last one with every start) is the first message's; the pick keeps its.
-		p.Launcher, p.Model = carried.Launcher, carried.Model
-		if p.Effort == "" {
-			p.Effort = carried.Effort
-		}
+		p.Launcher, p.Model, p.Effort = carried.Launcher, carried.Model, carried.Effort
 	}
 	sess, err := s.startConversationOn(ctx, p, true)
 	if err != nil {
