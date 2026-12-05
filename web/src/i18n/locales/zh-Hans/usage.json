@@ -3,7 +3,6 @@
   "settings_hint": "查看全部账号和用量窗口；侧栏卡片隐藏时也可以从这里打开。",
   "view_all": "查看用量",
   "edit_alias": "编辑「{name}」的别名",
-  "alias_prompt": "给「{name}」起个别名，最多 {limit} 个字符。留空可恢复原名。",
   "alias_too_long": "别名最多可用 {limit} 个字符。",
   "stale_title": "数据已过期",
   "stale_age": "已过期 · {age}",

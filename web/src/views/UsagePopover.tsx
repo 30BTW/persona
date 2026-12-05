@@ -1,6 +1,6 @@
 // The account windows and error details behind a click on the sidebar's usage bars (#10082): these are not needed
 // for the cold first screen, so the overlay, its CSS transitions, and its long strings load on intent.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { formatDate, t as tr } from "../i18n";
 import { api, credentialOwner, subscribeCredentialOwner } from "../lib/api";
@@ -38,7 +38,8 @@ import { isWindowPaused, unifiedTimeline, type TimelineLane, type UnifiedTimelin
 import { canAliasUsageAccount, canonicalUsageProvider, isBalanceAccount, isPinnableUsageAccount, liveAccounts, protectReserve, remainingPercent, remainingTone, resetLabel, resetPinnedUsageAccounts, sampleAge, selectSidebarUsageItems, sourceNames, togglePinnedUsageAccount, usageCanRefresh, usageWindowPinId, usePinnedUsageAccounts, useUsageWindows, windowKey, type UnconnectedProvider, type UsageAccount, type UsageWindow } from "../lib/usage-windows";
 import { mediaMatches, NARROW } from "../lib/viewport";
 import { AgentMark } from "../ui/AgentMark";
-import { Collapse, cx, IconButton, toast } from "../ui/atoms";
+import { Collapse, cx, IconButton } from "../ui/atoms";
+import { InlineRename } from "../ui/InlineRename";
 import { DisclosureSection } from "../ui/DisclosureSection";
 import { Icon } from "../ui/icons";
 import { reducedMotion } from "../ui/motion";
@@ -710,15 +711,7 @@ export function UsagePopover({
   const manager = useShownManager();
   const aliasStore = useMemo(() => createUsageAliasStore(hub, manager), [hub, manager]);
   const aliases = aliasStore.useValue();
-  const editAlias = (a: PopoverAccount) => {
-    const value = window.prompt(tr("usage.alias_prompt", { name: a.name, limit: USAGE_ALIAS_MAX_LENGTH }), a.alias ?? "");
-    if (value === null) return;
-    if (Array.from(value.trim()).length > USAGE_ALIAS_MAX_LENGTH) {
-      toast(tr("usage.alias_too_long", { limit: USAGE_ALIAS_MAX_LENGTH }), "error");
-      return;
-    }
-    aliasStore.setAlias(a.id, value);
-  };
+  const [aliasEdit, editAlias] = useAliasEdit(aliasStore);
   const groups = useMemo(() => groupByProvider(accounts, aliases), [accounts, aliases]);
   const hasAnyWindows = groups.some((g) => g.accounts.some((a) => a.windows.length > 0));
   const pinnedIds = usePinnedUsageAccounts();
@@ -974,7 +967,8 @@ export function UsagePopover({
     </div>
   );
 
-  return anchor && typeof document !== "undefined" ? createPortal(dialog, document.body) : dialog;
+  const tree = <AliasEditContext.Provider value={aliasEdit}>{dialog}</AliasEditContext.Provider>;
+  return anchor && typeof document !== "undefined" ? createPortal(tree, document.body) : tree;
 }
 
 const EMPTY_PANEL_UNCONNECTED: readonly UnconnectedProvider[] = [];
@@ -1064,7 +1058,7 @@ function ProviderCard({
       <header className="relative flex items-center gap-1.5">
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <AgentMark agent={g.provider} label={title} size={14} decorative className="text-ink" />
-          <h3 className="truncate text-meta font-semibold text-ink">{title}</h3>
+          <AliasName account={singleAcct} name={title}><h3 className="truncate text-meta font-semibold text-ink">{title}</h3></AliasName>
           {mergedSingle && singlePlan && (
             <span data-usage-plan className="max-w-36 shrink-0 truncate whitespace-nowrap rounded-chip bg-inset px-1.5 py-px text-submeta font-medium text-ink-2" title={singlePlan}>
               {singlePlan}
@@ -1183,15 +1177,7 @@ export function UsagePanel({
   const manager = useShownManager();
   const aliasStore = useMemo(() => createUsageAliasStore(hub, manager), [hub, manager]);
   const aliases = aliasStore.useValue();
-  const editAlias = (a: PopoverAccount) => {
-    const value = window.prompt(tr("usage.alias_prompt", { name: a.name, limit: USAGE_ALIAS_MAX_LENGTH }), a.alias ?? "");
-    if (value === null) return;
-    if (Array.from(value.trim()).length > USAGE_ALIAS_MAX_LENGTH) {
-      toast(tr("usage.alias_too_long", { limit: USAGE_ALIAS_MAX_LENGTH }), "error");
-      return;
-    }
-    aliasStore.setAlias(a.id, value);
-  };
+  const [aliasEdit, editAlias] = useAliasEdit(aliasStore);
 
   const groups = useMemo(() => groupByProvider(accounts, aliases), [accounts, aliases]);
   const hasAnyWindows = groups.some((g) => g.accounts.some((a) => a.windows.length > 0));
@@ -1216,6 +1202,7 @@ export function UsagePanel({
   const effectiveViewMode: UsageViewMode = accounts.length > 0 ? viewMode : "cards";
 
   return (
+    <AliasEditContext.Provider value={aliasEdit}>
     <div data-usage-panel data-view={effectiveViewMode} data-in-page={inPage || undefined} className={inPage ? undefined : "flex min-h-0 flex-1 flex-col bg-surface"}>
       {controlledUnconnected === undefined && (
         <UsageUnconnectedLoader accounts={controlledAccounts ?? storeAccounts} onChange={setLoadedUnconnected} />
@@ -1295,6 +1282,7 @@ export function UsagePanel({
         </div>
       </div>
     </div>
+    </AliasEditContext.Provider>
   );
 }
 
@@ -1315,6 +1303,46 @@ function windowPinLabel(name: string, w: UsageWindow, pinned: boolean): string {
       : tr("usage.pin_window_model", { name, window: w.label, model: scope });
   }
   return pinned ? tr("usage.unpin_window", { name, window: w.label }) : tr("usage.pin_window", { name, window: w.label });
+}
+
+/** Which account's alias is being edited where its name is shown (#23695), and how that ends. */
+interface AliasEdit {
+  editing: string | null;
+  save: (a: PopoverAccount, alias: string) => void;
+  done: () => void;
+}
+const AliasEditContext = createContext<AliasEdit | null>(null);
+
+/** The pencil starts editing an account's alias in place; saving writes it (an empty one clears it). */
+function useAliasEdit(aliasStore: { setAlias: (id: string, value: string) => void }): [AliasEdit, (a: PopoverAccount) => void] {
+  const [editing, setEditing] = useState<string | null>(null);
+  const edit = useMemo<AliasEdit>(() => ({
+    editing,
+    save: (a, alias) => {
+      aliasStore.setAlias(a.id, alias);
+      setEditing(null);
+    },
+    done: () => setEditing(null),
+  }), [editing, aliasStore]);
+  return [edit, (a) => setEditing(a.id)];
+}
+
+/** An account's name as drawn (`children`), or the alias's inline field while that account is being edited. */
+function AliasName({ account, name, children }: { account?: PopoverAccount; name: string; children: ReactNode }) {
+  const edit = useContext(AliasEditContext);
+  if (!account || !edit || edit.editing !== account.id) return <>{children}</>;
+  return (
+    <InlineRename
+      value={account.alias ?? ""}
+      placeholder={account.name}
+      label={tr("usage.edit_alias", { name })}
+      validate={(text) => (Array.from(text.trim()).length > USAGE_ALIAS_MAX_LENGTH ? tr("usage.alias_too_long", { limit: USAGE_ALIAS_MAX_LENGTH }) : "")}
+      onCommit={(alias) => edit.save(account, alias)}
+      onCancel={edit.done}
+      // room for the row's pencil and pin, drawn over its end while the row has focus (usage-popover.css)
+      className="min-w-0 flex-1 pr-11"
+    />
+  );
 }
 
 function AliasButton({
@@ -1504,24 +1532,26 @@ function AccountSection({
     return (
       <section aria-label={name} data-usage-stale="true" data-usage-stale-overlap={staleOverlapOpen ? "expanded" : "collapsed"} className="flex flex-col gap-1">
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            data-usage-stale-overlap-toggle
-            aria-expanded={staleOverlapOpen}
-            aria-label={staleOverlapOpen ? tr("usage.overlap_stale_hide", { name }) : tr("usage.overlap_stale_show", { name })}
-            title={fullTip}
-            onClick={() => setStaleOverlapOpen((v) => !v)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-control px-1 py-0.5 text-left text-submeta text-ink-3 transition-colors hover:bg-hover/60"
-          >
-            <Icon name="info" size={11} className="shrink-0" />
-            <span className="max-w-[42%] shrink-0 truncate font-medium text-ink-2">{name}</span>
-            <span data-usage-overlap-hint className="min-w-0 flex-1 truncate text-ink-3">
-              {staleSummary}
-            </span>
-            <span aria-hidden className={cx("inline-flex shrink-0 items-center transition-transform", staleOverlapOpen ? "rotate-180" : "-rotate-90")}>
-              <Icon name="chevron" size={10} />
-            </span>
-          </button>
+          <AliasName account={a} name={name}>
+            <button
+              type="button"
+              data-usage-stale-overlap-toggle
+              aria-expanded={staleOverlapOpen}
+              aria-label={staleOverlapOpen ? tr("usage.overlap_stale_hide", { name }) : tr("usage.overlap_stale_show", { name })}
+              title={fullTip}
+              onClick={() => setStaleOverlapOpen((v) => !v)}
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-control px-1 py-0.5 text-left text-submeta text-ink-3 transition-colors hover:bg-hover/60"
+            >
+              <Icon name="info" size={11} className="shrink-0" />
+              <span className="max-w-[42%] shrink-0 truncate font-medium text-ink-2">{name}</span>
+              <span data-usage-overlap-hint className="min-w-0 flex-1 truncate text-ink-3">
+                {staleSummary}
+              </span>
+              <span aria-hidden className={cx("inline-flex shrink-0 items-center transition-transform", staleOverlapOpen ? "rotate-180" : "-rotate-90")}>
+                <Icon name="chevron" size={10} />
+              </span>
+            </button>
+          </AliasName>
           <AliasButton account={a} onEdit={onEditAlias} />
           {pinned && (
             <PinToggle
@@ -1581,9 +1611,11 @@ function AccountSection({
         <header className="flex flex-col gap-0.5">
           {!mergedHeader && (
             <div className="relative flex items-center gap-1.5">
-              <h3 className={cx("min-w-0 flex-1 truncate text-label font-medium", a.stale ? "text-ink-2" : "text-ink")} title={name}>
-                {name}
-              </h3>
+              <AliasName account={a} name={name}>
+                <h3 className={cx("min-w-0 flex-1 truncate text-label font-medium", a.stale ? "text-ink-2" : "text-ink")} title={name}>
+                  {name}
+                </h3>
+              </AliasName>
               {plan && (
                 <span data-usage-plan className="max-w-36 shrink-0 truncate whitespace-nowrap rounded-chip bg-inset px-1.5 py-px text-submeta font-medium text-ink-2" title={plan}>
                   {plan}
@@ -1785,9 +1817,11 @@ function UsageTable({
                     <span aria-hidden data-provider-dot={provider} className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: providerHue(provider) }} />
                     <div className="min-w-0 flex-1">
                       <div className="relative flex min-w-0 items-center gap-1">
-                        <span className={cx("min-w-0 flex-1 truncate text-label font-medium", a.stale ? "text-ink-2" : "text-ink")} title={name}>
-                          {name}
-                        </span>
+                        <AliasName account={a} name={name}>
+                          <span className={cx("min-w-0 flex-1 truncate text-label font-medium", a.stale ? "text-ink-2" : "text-ink")} title={name}>
+                            {name}
+                          </span>
+                        </AliasName>
                         {(showPin || canAliasUsageAccount(a)) && (
                           <div className="usage-acct-actions flex shrink-0 items-center gap-0.5" data-has-pinned={pinnedSet.has(a.id) ? "true" : "false"}>
                             <AliasButton account={a} onEdit={onEditAlias} size={20} iconSize={11} className="usage-row-action" />

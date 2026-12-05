@@ -1,7 +1,7 @@
 /// <reference types="node" />
-// Keep the browser's own dialogs out of the web app: confirm() (#18014), and prompt() / alert() (#23646), which a
-// page answers with askConfirm, a Menu row's own input (MenuItem.rename) or a Dialog. Locally scoped functions and
-// callbacks are allowed. The prompts still left are listed in LEFT, which only shrinks.
+// Keep the browser's own dialogs out of the web app: confirm() (#18014), and prompt() / alert() (#23646, #23695),
+// which a page answers with askConfirm, a Menu row's own input (MenuItem.rename), an inline field (ui/InlineRename.tsx)
+// or a Dialog. Locally scoped functions and callbacks are allowed.
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,8 +11,6 @@ import { describe, expect, it } from "vitest";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const globals = new Set(["window", "globalThis", "self"]);
 const DIALOGS = new Set(["confirm", "prompt", "alert"]);
-/** Browser dialogs still in a file (a usage account's alias), by file and call: each goes when its place moves. */
-const LEFT: Record<string, string[]> = { "views/UsagePopover.tsx": ["prompt", "prompt"] };
 
 function unwrap(expression: ts.Expression): ts.Expression {
   return ts.isParenthesizedExpression(expression) ? unwrap(expression.expression) : expression;
@@ -57,8 +55,8 @@ describe("no browser-native dialog under web/src", () => {
   const files = ts.sys.readDirectory(root, [".ts", ".tsx", ".js", ".jsx", ".mjs"], ["**/*.test.*", "**/*.spec.*", "**/*.d.ts"]);
   const found = byFile(nativeConfirms(files.filter((file) => /\b(confirm|prompt|alert)\b/.test(readFileSync(file, "utf8")))));
 
-  it("finds no browser-native confirm, prompt or alert beyond the ones left", () => {
-    expect(found).toEqual(LEFT);
+  it("finds no browser-native confirm, prompt or alert", () => {
+    expect(found).toEqual({});
   });
 
   it("finds a bare call even when another scope binds the same name", () => {
