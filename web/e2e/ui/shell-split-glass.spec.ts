@@ -57,14 +57,15 @@ test.describe("Shell split pane & Frosted Glass invariants", () => {
       await expectSingleLineButtons(main.locator("header").first());
       await expectSingleLineButtons(aside.locator("header").first());
 
+      // The Agents grouping lives in the list's ⋯ (#22709), so the title row reads "Agent list options".
       await expect(sidebar).toMatchAriaSnapshot(`
         - complementary:
+          - link /Inbox/
+          - button "Persona chats" [expanded]
           - link "Main chat":
             - /url: /
-          - button "Pages" [expanded]
-          - link /Inbox/
           - button "Agents" [expanded]
-          - radiogroup "Group agents by"
+          - button "Agent list options"
       `);
     });
   }
