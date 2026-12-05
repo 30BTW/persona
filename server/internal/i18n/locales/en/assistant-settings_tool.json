@@ -1,4 +1,10 @@
 {
+  "list_summary": "Settings you can read or request to change.",
+  "list_categories": "Categories:",
+  "list_no_matches": "No settings matched in the available catalogs.",
+  "list_truncated": "Some results were omitted. Use a category or more specific search words.",
+  "list_hub_unavailable": "Hub settings are unavailable.",
+  "list_extensions_unavailable": "Extension settings are unavailable.",
   "title_dashboards": "Let Persona make dashboards",
   "title_modules": "Built-in modules",
   "change_modules": "Built-in modules: {before} → {after}. Applies at the next manager start; the running process is unchanged.",

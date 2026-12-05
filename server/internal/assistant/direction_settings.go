@@ -9,27 +9,13 @@ import (
 	"strings"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// directionPromptSettingPrefix exposes the existing direction notes through persona_settings. "prompt" is the
-// assistant-facing name; the stored value and its delivery remain direction_notes.go's single source of truth.
-const (
-	directionPromptSettingPrefix = "direction."
-	directionPromptSettingSuffix = ".prompt"
-)
+func directionPromptSettingKey(id string) string { return settings.DirectionPromptKey(id) }
 
-func directionPromptSettingKey(id string) string {
-	return directionPromptSettingPrefix + id + directionPromptSettingSuffix
-}
-
-func directionPromptSettingID(key string) (string, bool) {
-	if !strings.HasPrefix(key, directionPromptSettingPrefix) || !strings.HasSuffix(key, directionPromptSettingSuffix) {
-		return "", false
-	}
-	id := strings.TrimSuffix(strings.TrimPrefix(key, directionPromptSettingPrefix), directionPromptSettingSuffix)
-	return id, id != ""
-}
+func directionPromptSettingID(key string) (string, bool) { return settings.DirectionPromptID(key) }
 
 // directionOwnSettings adds the current directions to the ordinary settings catalog. Reads stay available to every
 // assistant conversation; toolPersonaSettings enforces the main-only write boundary before dispatch.

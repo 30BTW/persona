@@ -81,11 +81,19 @@ func TestToolLoadingMarksAssistantTools(t *testing.T) {
 		got := map[string]bool{}
 		for _, tool := range res.Tools {
 			got[tool.Name] = tool.DeferLoading
+			if tool.Name == "persona_settings" && session == "o1" {
+				eagerBytes := 0
+				if !tool.DeferLoading {
+					eagerBytes = len(tool.Description) + len(tool.InputSchema)
+				}
+				t.Logf("persona_settings deferred=%t: %d eager definition bytes (~%d tokens at 4 bytes/token)",
+					tool.DeferLoading, eagerBytes, (eagerBytes+3)/4)
+			}
 		}
 		return got
 	}
 	got := list("o1", true, false)
-	for name, deferred := range map[string]bool{"agent_read": false, "ask_user": false, "lark_chats": false, "task_plan": false,
+	for name, deferred := range map[string]bool{"agent_read": false, "ask_user": false, "lark_chats": false, "task_plan": false, "persona_settings": false,
 		"inbox_move": true, "view_show": true, "task_plan_withdraw": true, "lark_agent_reply": true, "computer_run": true,
 		"conn_read": true} {
 		if d, ok := got[name]; !ok || d != deferred {
@@ -111,6 +119,11 @@ func TestToolLoadingMarksAssistantTools(t *testing.T) {
 	none("a guest", list("g1", true, true))
 	none("a guest the node did not name", list("g1", true, false))
 	none("an agent", list("a1", false, false))
+	setSettings(t, s, func(v *Settings) { v.SettingsV2.state = labsOn })
+	if enabled := list("o1", true, false); !enabled["persona_settings"] || enabled["ask_user"] {
+		t.Fatal("Settings v2 should defer persona_settings and keep ask_user eager")
+	}
+	t.Log("settings_v2 off: persona_settings eager; on: deferred and discoverable")
 	setSettings(t, s, func(v *Settings) { on := true; v.LoadAllTools = &on })
 	none("load_all_tools on", list("o1", true, false))
 }

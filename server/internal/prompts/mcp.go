@@ -26,7 +26,10 @@ var mcpEnglish = sync.OnceValue(func() map[string]MCPTool { return loadMCP("en")
 var mcpJapanese = sync.OnceValue(func() map[string]MCPTool { return loadMCP("ja") })
 
 // MCPData carries the owner language, never request text or source content.
-type MCPData struct{ Lang string }
+type MCPData struct {
+	Lang       string
+	SettingsV2 bool
+}
 
 func mcpForLanguage(lang string) map[string]MCPTool {
 	switch lang {
@@ -47,27 +50,44 @@ func loadMCP(lang string) map[string]MCPTool {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		raw := render(strings.TrimSuffix(p, ".md"), MCPData{Lang: lang}) + "\n"
-		desc, rest, ok := strings.Cut(raw, schemaFence)
-		schema, ok2 := strings.CutSuffix(rest, "\n```\n")
-		if !ok || !ok2 || desc == "" {
-			return fmt.Errorf("%s: want the description, an empty line and a ```json block with the input schema", p)
-		}
-		var b bytes.Buffer
-		if err := json.Compact(&b, []byte(schema)); err != nil {
-			return fmt.Errorf("%s: input schema: %w", p, err)
-		}
 		name := strings.TrimSuffix(path.Base(p), ".md")
 		if _, dup := out[name]; dup {
 			return fmt.Errorf("%s: tool %s defined twice", p, name)
 		}
-		out[name] = MCPTool{Name: name, Description: desc, InputSchema: b.Bytes()}
+		tool, err := renderMCPTool(name, strings.TrimSuffix(p, ".md"), MCPData{Lang: lang})
+		if err != nil {
+			return err
+		}
+		out[name] = tool
 		return nil
 	})
 	if err != nil {
 		panic("prompts: " + err.Error())
 	}
 	return out
+}
+
+func renderMCPTool(name, p string, data MCPData) (MCPTool, error) {
+	raw := render(p, data) + "\n"
+	desc, rest, ok := strings.Cut(raw, schemaFence)
+	schema, ok2 := strings.CutSuffix(rest, "\n```\n")
+	if !ok || !ok2 || desc == "" {
+		return MCPTool{}, fmt.Errorf("%s: want the description, an empty line and a ```json block with the input schema", p)
+	}
+	var b bytes.Buffer
+	if err := json.Compact(&b, []byte(schema)); err != nil {
+		return MCPTool{}, fmt.Errorf("%s: input schema: %w", p, err)
+	}
+	return MCPTool{Name: name, Description: desc, InputSchema: b.Bytes()}, nil
+}
+
+// SettingsV2Tool renders the opted-in persona_settings definition with its optional list filters.
+func SettingsV2Tool(lang string) MCPTool {
+	tool, err := renderMCPTool("persona_settings", "mcp/assistant/persona_settings", MCPData{Lang: lang, SettingsV2: true})
+	if err != nil {
+		panic(err)
+	}
+	return tool
 }
 
 // ToolNames is the name of every built-in MCP tool (mcp/<scene>/<name>.md), sorted: the names extmgr reserves so no

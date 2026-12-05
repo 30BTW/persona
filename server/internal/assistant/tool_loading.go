@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -58,11 +59,11 @@ var workGuideTools = []string{
 // all but coreTools (plus leaderCoreTools for leaders) are deferred, unless assistant.load_all_tools is on; otherwise (a guest, an agent) none is. A copy:
 // the list it is given may be shared.
 func (s *Service) withToolLoading(ctx context.Context, self string, tools []proto.Tool, deferring bool) []proto.Tool {
-	settings := s.settings(ctx)
-	taskKernel := settings.tasksKernelOn()
-	guide := deferring && settings.workGuideOn() && toolSetOf(ctx) == ""
+	cfg := s.settings(ctx)
+	taskKernel := cfg.tasksKernelOn()
+	guide := deferring && cfg.workGuideOn() && toolSetOf(ctx) == ""
 	cleanRound := guide && s.cleanRoundSession(self)
-	deferring = deferring && !(settings.LoadAllTools != nil && *settings.LoadAllTools)
+	deferring = deferring && !(cfg.LoadAllTools != nil && *cfg.LoadAllTools)
 	leader := deferring && s.isLeader(ctx, self)
 	pageRoutine := deferring && s.isPageRoutineSession(ctx, self)
 	out := slices.Clone(tools)
@@ -74,6 +75,9 @@ func (s *Service) withToolLoading(ctx context.Context, self string, tools []prot
 			!(cleanRound && (name == "task_plan" || grantSafeTools[name]))
 		eager := slices.Contains(coreTools, name) || (leader && slices.Contains(leaderCoreTools, name)) ||
 			(pageRoutine && name == pageToolName)
+		if name == settings.ToolName && cfg.SettingsV2.enabled() {
+			eager = false
+		}
 		if deferring && taskKernel {
 			// Load the small, frequent task operations up front. The rest stay discoverable.
 			switch name {

@@ -356,6 +356,7 @@ go server/internal/sessionhost/handover core
 go server/internal/sessionlist core
 go server/internal/sessionorigin core
 go server/internal/sessionsearch core
+go server/internal/settingscatalog core
 go server/internal/shareproof core
 go server/internal/shareproxy core
 go server/internal/shellcmd core

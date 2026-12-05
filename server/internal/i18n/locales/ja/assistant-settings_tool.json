@@ -1,4 +1,10 @@
 {
+  "list_summary": "確認や変更の依頼ができる設定です。",
+  "list_categories": "カテゴリ：",
+  "list_no_matches": "利用可能な設定に一致する項目がありません。",
+  "list_truncated": "一部の結果を省略しました。カテゴリを指定するか、検索語を絞ってください。",
+  "list_hub_unavailable": "ハブの設定を取得できません。",
+  "list_extensions_unavailable": "拡張機能の設定を取得できません。",
   "title_dashboards": "Persona にダッシュボードを作らせる",
   "title_modules": "内蔵モジュール",
   "change_modules": "内蔵モジュール：{before} → {after}。次回の manager 起動時に適用され、実行中のプロセスは変わりません。",

@@ -143,7 +143,16 @@ func TestSettingsV2ProfileLifecycle(t *testing.T) {
 
 	check(s, http.MethodGet, "", "false")
 	checkStored("")
+	cursor, changed := s.mcpChanges.Snapshot()
 	check(s, http.MethodPut, `{"settings_v2":true}`, "true")
+	select {
+	case <-changed:
+	default:
+		t.Fatal("enabling settings_v2 did not wake tool discovery")
+	}
+	if next, _ := s.mcpChanges.Snapshot(); next == cursor {
+		t.Fatal("enabling settings_v2 kept the old discovery cursor")
+	}
 	checkStored("true")
 	if !slices.Contains(hub.events, string(assistantwire.SettingsChangedEventType)) {
 		t.Fatal("enabling settings_v2 did not broadcast a settings change")

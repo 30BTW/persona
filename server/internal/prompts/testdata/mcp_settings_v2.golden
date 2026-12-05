@@ -1,0 +1,32 @@
+{
+  "en": {
+    "category": {
+      "type": "string",
+      "description": "list only: a category name shown in the list. Omit to search all categories."
+    },
+    "query": {
+      "type": "string",
+      "description": "list only: search by setting key, title, or description. Use more specific words to narrow a long list."
+    }
+  },
+  "ja": {
+    "category": {
+      "type": "string",
+      "description": "list のみ: 一覧に表示されたカテゴリ名。省略すると全カテゴリを検索します。"
+    },
+    "query": {
+      "type": "string",
+      "description": "list のみ: 設定キーや名前、説明を検索するキーワード。結果が多いときはキーワードを追加してください。"
+    }
+  },
+  "zh-Hans": {
+    "category": {
+      "type": "string",
+      "description": "仅用于 list：使用列表中显示的分类名。省略时搜索所有分类。"
+    },
+    "query": {
+      "type": "string",
+      "description": "仅用于 list：按设置的键、名称或说明搜索。结果过多时可增加关键词。"
+    }
+  }
+}

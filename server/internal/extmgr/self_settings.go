@@ -15,11 +15,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/settingscatalog"
 )
 
 // The manager's part of persona_settings (docs/assistant/assistant.md "Current structure", Control Persona itself): the settings of what moved here
@@ -90,6 +92,20 @@ func (h *Manager) settingsList(ctx context.Context) []extwire.Setting {
 		out = append(out, extwire.Setting{Key: s.key, Title: s.title, About: s.about, Value: s.value, Actions: s.actions()})
 	}
 	return out
+}
+
+// ListExtensionSettings serves the assistant directly, including when its link to the hub is down.
+func (h *Manager) ListExtensionSettings(ctx context.Context, filter assistantwire.SettingsFilter) (assistantwire.SettingsCatalog, error) {
+	if !h.ready(ctx) {
+		return assistantwire.SettingsCatalog{}, errAssistantOffline
+	}
+	return settingscatalog.Filter(filter, func(yield func(assistantwire.Setting) bool) {
+		for _, s := range h.selfSettings(ctx) {
+			if !yield(assistantwire.Setting{Key: s.key, Title: s.title, About: s.about, Value: s.value, Actions: s.actions()}) {
+				return
+			}
+		}
+	}), nil
 }
 
 // selfSetting is one thing Persona may change. A value setting has set; a list has add / remove.

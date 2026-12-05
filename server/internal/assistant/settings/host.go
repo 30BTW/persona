@@ -10,12 +10,24 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Host supplies the assistant's profile transactions and launcher inventory.
+// Host supplies the settings tool's owners, profile transactions and launcher inventory.
 type Host interface {
 	labsHost
 	tierHost
+	toolHost
+	approvalHost
+}
+
+type toolHost interface {
+	platform.Base
+	SettingsV2Enabled(context.Context) bool
+	ManagerSettings(context.Context) iter.Seq[assistantwire.Setting]
+	ListExtensionSettings(context.Context, assistantwire.SettingsFilter) (assistantwire.SettingsCatalog, error)
+	SkipLegacySetting(key string) bool
+	RunHubSetting(context.Context, assistantwire.ToolCall) proto.ToolResult
 }
 
 type labsHost interface {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/settingscatalog"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -23,15 +24,27 @@ func (h *Hub) assistantAppCall(ctx context.Context, from string, p assistantwire
 	var out any
 	var err error
 	switch p.AppID + " " + p.Method {
+	case assistantwire.AppSettings + " " + assistantwire.SettingsListFiltered:
+		var filter assistantwire.SettingsFilter
+		if err := json.Unmarshal(p.Params, &filter); err != nil {
+			return nil, true, err
+		}
+		out = settingscatalog.Filter(filter, func(yield func(assistantwire.Setting) bool) {
+			for _, s := range h.selfSettings() {
+				if !yield(s.catalogEntry()) {
+					return
+				}
+			}
+		})
 	case assistantwire.AppSettings + " " + assistantwire.SettingsList:
 		list := []assistantwire.Setting{}
 		for _, s := range h.selfSettings() {
-			list = append(list, assistantwire.Setting{Key: s.key, Title: s.title, About: s.about, Value: s.value, Actions: s.actions()})
+			list = append(list, s.catalogEntry())
 		}
 		for _, s := range h.managerSettings(ctx, from) { // the mail accounts, the sources' own rules (the caller's)
 			list = append(list, assistantwire.Setting{Key: s.Key, Title: s.Title, About: s.About, Value: s.Value, Actions: s.Actions})
 		}
-		out = map[string]any{"settings": list}
+		out = assistantwire.SettingsCatalog{Settings: list}
 	case assistantwire.AppNotify + " " + assistantwire.NotifyQuietGet:
 		out = map[string]bool{"quiet": h.push.quietNow()}
 	case assistantwire.AppDevices + " " + assistantwire.DevicesDescribeMethod:

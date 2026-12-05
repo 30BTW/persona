@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -30,6 +31,10 @@ type selfSetting struct {
 	set               func(ctx context.Context, v json.RawMessage) (*selfChange, error)
 	add               func(ctx context.Context, v json.RawMessage) (*selfChange, error)
 	remove            func(ctx context.Context, id string) (*selfChange, error)
+}
+
+func (s selfSetting) catalogEntry() assistantwire.Setting {
+	return assistantwire.Setting{Key: s.key, Title: s.title, About: s.about, Value: s.value, Actions: s.actions()}
 }
 
 // selfChange is a change waiting for the phone: what the card says, what it asks for, and how it is made.

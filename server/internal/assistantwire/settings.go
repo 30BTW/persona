@@ -314,6 +314,8 @@ const (
 	// SettingsList: {} → {settings: [Setting]}: the hub's own settings persona_settings offers; app.tool persona_settings
 	// runs get / set / add / remove on them (a change waits for the user's approval on the phone).
 	SettingsList = "settings.list"
+	// SettingsListFiltered lists only the hub's catalog. The assistant asks its local owners separately.
+	SettingsListFiltered = "settings.list_filtered"
 )
 
 // Setting is one of the hub's settings persona_settings offers.
@@ -323,4 +325,19 @@ type Setting struct {
 	About   string   `json:"about"`
 	Value   string   `json:"value,omitempty"` // what set / add take, for the model
 	Actions []string `json:"actions"`
+	// Category is the owner's open category for filtered discovery. Legacy catalogs omit it.
+	Category string `json:"category,omitempty"`
+}
+
+// SettingsFilter selects entries in an owner's catalog by category and search text.
+type SettingsFilter struct {
+	Category string `json:"category,omitempty"`
+	Query    string `json:"query,omitempty"`
+}
+
+// SettingsCatalog is one owner's answer. Categories includes the matching categories even when entries were capped.
+type SettingsCatalog struct {
+	Settings   []Setting `json:"settings"`
+	Categories []string  `json:"categories,omitempty"`
+	Truncated  bool      `json:"truncated,omitempty"`
 }

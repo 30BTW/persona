@@ -1,4 +1,10 @@
 {
+  "list_summary": "可以查看或请求更改的设置。",
+  "list_categories": "分类：",
+  "list_no_matches": "可用的设置目录中没有匹配项。",
+  "list_truncated": "部分结果已省略。请指定分类或使用更具体的关键词。",
+  "list_hub_unavailable": "中枢设置暂时无法读取。",
+  "list_extensions_unavailable": "扩展设置暂时无法读取。",
   "title_dashboards": "让 Persona 做仪表盘",
   "title_modules": "内置模块",
   "change_modules": "内置模块：{before} → {after}。下次 manager 启动时生效，当前进程不变。",
