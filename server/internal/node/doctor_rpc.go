@@ -31,6 +31,9 @@ func (n *Node) doctorOptions() DoctorOptions {
 		SessionRoutes: n.sessionRoutesCheckIn,
 		CodexHooks:    n.codexHooksCheckIn,
 		ClaudePlugin:  doctorClaudePluginReadOnly,
+		// The in-node doctor shares the live hub-capability snapshot with Agent starts, so its mcp.json check and
+		// --fix narrow or retain the same namespace set the starts use.
+		MCPContracts: n.hubSupportsPersonaContracts(),
 	}
 	if n.agyInstalled() {
 		opts.AgyHooksFile = n.agyHooksFile()

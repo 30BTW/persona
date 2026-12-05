@@ -997,7 +997,12 @@ func (n *Node) recoverAssistantSend(ctx context.Context, id, text string) error 
 }
 
 // writeClaudeConfig writes the files the sessions Persona starts load (hooks, MCP, skills; generatedFiles).
-func (n *Node) writeClaudeConfig() error { return writeGeneratedConfig(n.dir, n.bin) }
+// The shared mcp.json follows the connection's current hub-capability snapshot: until the authenticated hub's
+// features arrive (and for an old hub that does not announce persona_contracts_v1) it keeps the dual legacy
+// registration, exactly as agentAllowedToolsWith reads the same snapshot for the Agent --allowedTools list.
+func (n *Node) writeClaudeConfig() error {
+	return writeGeneratedConfig(n.dir, n.bin, !n.hubSupportsPersonaContracts())
+}
 
 // hubSupportsPersonaContracts snapshots the hub capability for one process start.
 // Until the authenticated hub's configuration arrives, keep the legacy MCP alias.
@@ -1879,6 +1884,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if c.HubFeatures != nil || c.MachineID != "" {
 			n.hubPersonaContracts.Store(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.PersonaContracts))
 			n.hubMCPWait.Store(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.MCPWait))
+			// Node startup wrote the dual legacy mcp.json before the handshake. Once the capability snapshot is
+			// known, narrow (or restore) just that shared file so a herdr resume or the Paseo bridge that reads it
+			// before the next startOnce sees the same namespace policy as the --allowedTools lists. A write
+			// failure is logged and never blocks applying the configuration.
+			if err := n.writeAgentMCPConfig(); err != nil {
+				n.logf("write agent mcp config after hub features: %v", err)
+			}
 		}
 		if c.ManagerFeatures != nil || c.MachineID != "" {
 			n.managerOwnerLines.Store(c.ManagerFeatures != nil && slices.Contains(*c.ManagerFeatures, assistantwire.ManagerFeatureOwnerLines))

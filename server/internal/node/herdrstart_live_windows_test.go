@@ -148,7 +148,7 @@ func TestLiveWindowsHerdrStart(t *testing.T) {
 			n.firstWait.Wait()
 		})
 		t.Cleanup(n.starts.close)
-		if err := writeGeneratedConfig(dir, bin); err != nil {
+		if err := writeGeneratedConfig(dir, bin, true); err != nil {
 			t.Fatal(err)
 		}
 		return n

@@ -156,7 +156,7 @@ func TestAgentAllowsOnlyItsOwnPersonaTools(t *testing.T) {
 		t.Errorf("with no plugin written, a no-ask rule: %s", with)
 	}
 
-	if err := writeGeneratedConfig(n.dir, n.bin); err != nil {
+	if err := writeGeneratedConfig(n.dir, n.bin, !n.hubSupportsPersonaContracts()); err != nil {
 		t.Fatal(err)
 	}
 	office := filepath.Join(n.pluginDir(), "skills", "persona-office", "scripts", "office.sh")

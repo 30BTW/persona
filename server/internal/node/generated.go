@@ -115,7 +115,13 @@ func displayHooks(bin, dir string) []any {
 // settings file for one that does not (hooksplugin.go). The hooks and the MCP server are told dir, as PERSONA_HOME.
 // The Agents' live replies plugin is part of their hooks (claude-hooks), written whatever the setting says: a start
 // loads it or not (liveRepliesPlugin).
-func generatedFiles(bin, dir string) ([]generatedFile, error) {
+//
+// legacy selects the namespace policy of the shared mcp.json: true keeps both the canonical "persona" namespace and
+// the historical "jarvis" alias (an old hub, an unknown hub, or a connection whose hub capabilities have not arrived
+// yet); false registers only "persona" after the hub announced persona_contracts_v1. Callers pass the same
+// connection snapshot Node.hubSupportsPersonaContracts uses for the Agent --allowedTools list, so the registered
+// namespaces and the permission list never diverge (MCP tool folding, ST3a; issue #23568).
+func generatedFiles(bin, dir string, legacy bool) ([]generatedFile, error) {
 	var out []generatedFile
 	for _, kind := range []string{"claude", "assistant"} {
 		settings := hookSettings(bin, dir, kind == "assistant")
@@ -142,24 +148,56 @@ func generatedFiles(bin, dir string) ([]generatedFile, error) {
 			out = append(out, generatedFile{Group: kind + "-hooks", Rel: filepath.Join(liveRepliesDir, rel), Content: live[rel]})
 		}
 	}
+	mcpFile, err := agentMCPGeneratedFile(bin, dir, legacy)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, mcpFile), nil
+}
+
+// agentMCPGeneratedFile builds the shared mcp.json the Claude Agent start and herdr resume commands pass with
+// --mcp-config (Node.agentMCPConfig), and the same file the Paseo bridge reads beside the runtime socket. The
+// namespace set follows the negotiated snapshot: a capable hub gets the single canonical persona registration;
+// the legacy policy keeps the identical built-in handler under both persona and jarvis so old hubs and automatic
+// resumes stay compatible. The file path is unchanged by the policy.
+func agentMCPGeneratedFile(bin, dir string, legacy bool) (generatedFile, error) {
 	server := map[string]any{"command": bin, "args": []string{"mcp"}}
 	if dir != "" {
 		server["env"] = map[string]string{"PERSONA_HOME": dir}
 	}
-	// This shared file also serves automatic Agent resumes, before any hub handshake.
-	// Keep both namespaces here so historical tool calls remain available. Assistant
-	// starts choose their own per-process registration after capability negotiation.
-	mcp, err := marshalJSON(map[string]any{"mcpServers": compat.MCPRegistrationServers(map[string]any{"persona": server}, true)})
+	mcp, err := marshalJSON(map[string]any{"mcpServers": compat.MCPRegistrationServers(map[string]any{"persona": server}, legacy)})
 	if err != nil {
-		return nil, err
+		return generatedFile{}, err
 	}
-	return append(out, generatedFile{Group: "mcp.json", Rel: "mcp.json", Content: mcp}), nil
+	return generatedFile{Group: "mcp.json", Rel: "mcp.json", Content: mcp}, nil
+}
+
+// writeAgentMCPConfig rewrites only the shared mcp.json from the node's current hub-capability snapshot. Every
+// Claude Agent start and resume command builds call it at the command boundary, so the file Claude Code loads and
+// the permission list in the same command line then agree on one namespace policy; the hub-feature configuration
+// handler also calls it when the snapshot arrives. It deliberately does not rewrite the reusable settings, hooks
+// or the skills plugin, which node startup (writeClaudeConfig) and doctor own. A Node without an absolute
+// directory is a test-only command-line fixture and has no shared file to write.
+func (n *Node) writeAgentMCPConfig() error {
+	if n.dir == "" || !filepath.IsAbs(n.dir) {
+		return nil
+	}
+	f, err := agentMCPGeneratedFile(n.bin, n.dir, !n.hubSupportsPersonaContracts())
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(n.dir, f.Rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, f.Content)
 }
 
 // writeGeneratedConfig writes the hooks, MCP config and skills plugin that sessions Persona starts load into dir,
 // for a claude whose hook program is bin: what the node does at each start, and what `node doctor --fix` does.
-func writeGeneratedConfig(dir, bin string) error {
-	files, err := generatedFiles(bin, dir)
+// legacy is the MCP namespace policy passed to generatedFiles (see its doc).
+func writeGeneratedConfig(dir, bin string, legacy bool) error {
+	files, err := generatedFiles(bin, dir, legacy)
 	if err != nil {
 		return err
 	}

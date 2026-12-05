@@ -152,28 +152,52 @@ func mcpFlag(t *testing.T, flags []string, key string) string {
 	return flags[i+1]
 }
 
-func TestDoctorMCPRetainsAliasesForAutomaticResume(t *testing.T) {
-	e := newDoctorEnv(t)
-	e.n.hubPersonaContracts.Store(true)
-	if err := e.n.writeClaudeConfig(); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(e.opts.Dir, "mcp.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config struct {
-		Servers map[string]any `json:"mcpServers"`
-	}
-	if err := json.Unmarshal(raw, &config); err != nil {
-		t.Fatal(err)
-	}
-	if len(config.Servers) != 2 || config.Servers["persona"] == nil || config.Servers[compat.MCPServer] == nil {
-		t.Fatalf("shared resume config lost aliases: %s", raw)
-	}
-	for _, check := range checkGenerated(e.opts) {
-		if check.Name == "mcp.json" && (check.Status != DoctorOK || check.State != "current") {
-			t.Fatalf("doctor disagrees with generated config: %+v", check)
+// The shared Agent mcp.json follows the same hub-capability snapshot as the Agent --allowedTools list and the
+// in-node doctor check: a hub that announced persona_contracts_v1 yields the single persona namespace, while an
+// old or unknown hub keeps both persona and jarvis. The doctor's expected file uses the same policy
+// (DoctorOptions.MCPContracts, wired from the live snapshot in Node.doctorOptions), so the mcp.json check stays
+// "current" after writeClaudeConfig in either mode.
+func TestDoctorMCPRegistrationFollowsContractsSnapshot(t *testing.T) {
+	for _, contracts := range []bool{false, true} {
+		name := "legacy-dual"
+		if contracts {
+			name = "negotiated-single"
 		}
+		t.Run(name, func(t *testing.T) {
+			e := newDoctorEnv(t)
+			e.n.hubPersonaContracts.Store(contracts)
+			e.opts.MCPContracts = contracts // Node.doctorOptions sets this from hubSupportsPersonaContracts
+			if err := e.n.writeClaudeConfig(); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(e.opts.Dir, "mcp.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config struct {
+				Servers map[string]any `json:"mcpServers"`
+			}
+			if err := json.Unmarshal(raw, &config); err != nil {
+				t.Fatal(err)
+			}
+			if config.Servers["persona"] == nil {
+				t.Fatalf("mcp.json lost the canonical persona server: %s", raw)
+			}
+			if gotLegacy := config.Servers[compat.MCPServer] != nil; gotLegacy == contracts {
+				t.Fatalf("legacy alias presence = %v, contracts = %v; servers: %s", gotLegacy, contracts, raw)
+			}
+			wantCount := 1
+			if !contracts {
+				wantCount = 2
+			}
+			if len(config.Servers) != wantCount {
+				t.Fatalf("server count = %d, want %d: %s", len(config.Servers), wantCount, raw)
+			}
+			for _, check := range checkGenerated(e.opts) {
+				if check.Name == "mcp.json" && (check.Status != DoctorOK || check.State != "current") {
+					t.Fatalf("doctor disagrees with the generated mcp.json (contracts=%v): %+v", contracts, check)
+				}
+			}
+		})
 	}
 }

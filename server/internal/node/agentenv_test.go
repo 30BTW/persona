@@ -61,7 +61,7 @@ func TestGeneratedConfigNamesTheNodesDirectory(t *testing.T) {
 	}
 	bin := filepath.Join(home, "bin dir", "personad") // quoted in the hook commands
 	fakeProgram(t, bin, `printf '%s' "${PERSONA_HOME-unset}"`)
-	if err := writeGeneratedConfig(dir, bin); err != nil {
+	if err := writeGeneratedConfig(dir, bin, true); err != nil {
 		t.Fatal(err)
 	}
 

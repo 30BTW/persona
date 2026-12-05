@@ -511,8 +511,11 @@ starting a second copy of the same built-in handler. Old or unknown hubs keep th
 2.1.322 resume verified that a transcript containing `mcp__jarvis__*` tool calls can continue with only `persona` offered;
 existing transcript readers, hooks and read-only-worker supervision continue recognizing both names. The generated
 assistant instructions map old names in stored routines to `mcp__persona__*`. Only `persona_settings` is advertised;
-the legacy `jarvis_settings` call is still normalized and runs. The shared `mcp.json` for ordinary Agent launches and
-automatic resumes remains dual-namespace.
+the legacy `jarvis_settings` call is still normalized and runs. The shared `mcp.json` for ordinary Claude Code Agent
+launches and herdr resumes uses the same negotiation: each Agent start rewrites it from the node's current
+`persona_contracts_v1` snapshot and its `--allowedTools` uses the identical selection, so a capable hub registers one
+`persona` namespace while an old or unknown hub keeps the dual `persona` + `jarvis` file and allow list; node startup
+and the standalone doctor still default to the dual file before a snapshot exists.
 See [rolling-upgrade-compatibility.md](../protocol/rolling-upgrade-compatibility.md) ("MCP namespace / tools") for the
 negotiation boundary. Extension permissions, guest tool restrictions and tool-specific confirmation gates remain in force.
 

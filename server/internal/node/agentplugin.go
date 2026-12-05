@@ -58,10 +58,12 @@ func noAskRules(skills string) []string {
 }
 
 // agentAllowedTools is the --allowedTools of a Claude Agent Persona starts or resumes (claudeCommandLine): its own
-// Persona tools (assistantwire.AgentOwnTools, #4966) under both names the node's mcp.json registers them by, and with
-// the plugin its built-in skills' no-ask scripts and the granted programs of a granted extension skill. Like those rules it is Claude Code's own rule for that process only:
-// sessions the user starts themselves, the machine's Claude settings and every other tool or MCP server are left as
-// they are, and a deny rule of the user's still wins. The phone's tools, the connectors' and dispatch keep their card.
+// Persona tools (assistantwire.AgentOwnTools, #4966) under the namespace(s) the node's shared mcp.json registers
+// for the current hub negotiation (the same hubSupportsPersonaContracts snapshot writeClaudeConfig uses), and with
+// the plugin its built-in skills' no-ask scripts and the granted programs of a granted extension skill. Like those
+// rules it is Claude Code's own rule for that process only: sessions the user starts themselves, the machine's
+// Claude settings and every other tool or MCP server are left as they are, and a deny rule of the user's still
+// wins. The phone's tools, the connectors' and dispatch keep their card.
 func (n *Node) agentAllowedTools(plugins bool) string {
 	dir := ""
 	if plugins {
@@ -72,8 +74,12 @@ func (n *Node) agentAllowedTools(plugins bool) string {
 
 // agentAllowedToolsWith is agentAllowedTools for the plugin version at dir ("" for none): a start reads the version
 // once and names the same one in --allowedTools and --plugin-dir, though a new version may be written meanwhile.
+// The MCP names use the connection snapshot: with persona_contracts_v1 negotiated only mcp__persona__<tool> is
+// permitted, matching the single persona entry in the generated mcp.json; otherwise both the canonical and the
+// legacy jarvis names are listed, matching the dual registration for old or not-yet-negotiated hubs.
 func (n *Node) agentAllowedToolsWith(plugin string) string {
-	tools := compat.MCPAllowedToolNames(assistantwire.AgentOwnTools, true)
+	legacyMCP := !n.hubSupportsPersonaContracts()
+	tools := compat.MCPAllowedToolNames(assistantwire.AgentOwnTools, legacyMCP)
 	if plugin != "" {
 		tools = append(tools, noAskRules(filepath.Join(plugin, "skills"))...)
 		for _, p := range assistantskills.NoAskPluginPrograms(plugin) {

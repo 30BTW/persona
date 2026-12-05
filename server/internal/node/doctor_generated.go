@@ -18,9 +18,10 @@ import (
 )
 
 // checkGenerated compares each generated file with what this binary would write: current, stale (differs, or part
-// of a plugin is missing) or missing.
+// of a plugin is missing) or missing. The mcp.json namespace policy follows opts.MCPContracts, the same snapshot
+// the in-node doctor and the Agent start boundary use.
 func checkGenerated(opts DoctorOptions) []DoctorCheck {
-	files, err := generatedFiles(opts.Bin, opts.Dir)
+	files, err := generatedFiles(opts.Bin, opts.Dir, !opts.MCPContracts)
 	if err != nil {
 		return []DoctorCheck{{Name: "generated-files", Status: DoctorFail, Detail: err.Error(), Items: []string{}}}
 	}

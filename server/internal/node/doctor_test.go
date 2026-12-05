@@ -139,7 +139,7 @@ func TestDoctorStaleAndMissingFiles(t *testing.T) {
 	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeGeneratedConfig(e.opts.Dir, other); err != nil {
+	if err := writeGeneratedConfig(e.opts.Dir, other, !e.opts.MCPContracts); err != nil {
 		t.Fatal(err)
 	}
 	rep := RunDoctor(context.Background(), e.opts)
