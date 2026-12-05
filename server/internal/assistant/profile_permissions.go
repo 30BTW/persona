@@ -2,11 +2,9 @@ package assistant
 
 import (
 	"net/http"
-	"strings"
 
-	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -24,25 +22,7 @@ func (s *Service) explicitSettingsTarget(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Service) settingsTarget(w http.ResponseWriter, r *http.Request, required bool) bool {
-	header := strings.TrimSpace(r.Header.Get(assistantwire.ManagerHeader))
-	query := strings.TrimSpace(r.URL.Query().Get(assistantwire.ManagerQuery))
-	if header != "" && query != "" && header != query {
-		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.manager_conflict"))
-		return false
-	}
-	target := assistantwire.NamedManager(r)
-	if target == "" {
-		if !required {
-			return true
-		}
-		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.manager_required"))
-		return false
-	}
-	if target != s.managerIdentity() {
-		apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-profile.other_manager"))
-		return false
-	}
-	return true
+	return settings.RequireManager(w, r, s.managerIdentity(), required)
 }
 
 // permissionDefaults describes this manager's implemented scoped persistence and new-session

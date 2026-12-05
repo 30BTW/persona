@@ -64,6 +64,9 @@ var taskSettleDelay = func(c NotifyConfig) time.Duration { return c.doneDelay() 
 func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 	for _, pattern := range assistantwire.Routes {
 		switch pattern {
+		case assistantwire.RouteSettingsCopyPreview, assistantwire.RouteSettingsCopy:
+			api.HandleFunc(pattern, h.forwardSettingsCopy)
+			continue
 		case assistantwire.RouteTaskList:
 			api.HandleFunc(pattern, h.mergeTaskList)
 			continue

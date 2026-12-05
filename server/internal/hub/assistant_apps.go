@@ -24,6 +24,12 @@ func (h *Hub) assistantAppCall(ctx context.Context, from string, p assistantwire
 	var out any
 	var err error
 	switch p.AppID + " " + p.Method {
+	case assistantwire.AppSettings + " " + assistantwire.AppSettingsCopyTarget:
+		var req assistantwire.SettingsCopyRelay
+		if err := json.Unmarshal(p.Params, &req); err != nil {
+			return nil, true, err
+		}
+		out = h.forwardSettingsCopyTarget(ctx, from, req)
 	case assistantwire.AppSettings + " " + assistantwire.SettingsListFiltered:
 		var filter assistantwire.SettingsFilter
 		if err := json.Unmarshal(p.Params, &filter); err != nil {

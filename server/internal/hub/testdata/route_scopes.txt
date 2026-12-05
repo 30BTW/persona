@@ -720,6 +720,8 @@ tasks.schedule       POST /api/v1/assistant/placement/{todo_id}/defer
 -                    POST /api/v1/assistant/rule-suggestions/{id}/always
 -                    POST /api/v1/assistant/rule-suggestions/{id}/not-now
 -                    POST /api/v1/assistant/saved-prompts
+-                    POST /api/v1/assistant/settings/copy
+-                    POST /api/v1/assistant/settings/copy/preview
 -                    POST /api/v1/assistant/starred
 -                    POST /api/v1/assistant/starred/import
 -                    POST /api/v1/assistant/starred/import/preview

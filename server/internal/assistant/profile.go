@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -589,41 +590,20 @@ func (v Settings) timelineHighlightsOn() bool {
 type labsPreference struct{ state uint8 }
 
 const (
-	labsUnset uint8 = iota
-	labsOff
-	labsOn
+	labsUnset = settings.LabsUnset
+	labsOff   = settings.LabsOff
+	labsOn    = settings.LabsOn
 )
 
 func (v labsPreference) isSet() bool   { return v.state != labsUnset }
 func (v labsPreference) enabled() bool { return v.state == labsOn }
 
 func (v labsPreference) MarshalJSON() ([]byte, error) {
-	switch v.state {
-	case labsUnset:
-		return []byte("null"), nil
-	case labsOff:
-		return []byte("false"), nil
-	case labsOn:
-		return []byte("true"), nil
-	default:
-		return nil, fmt.Errorf("invalid Labs preference %d", v.state)
-	}
+	return settings.MarshalLabsPreference(v.state)
 }
 
 func (v *labsPreference) UnmarshalJSON(data []byte) error {
-	var enabled *bool
-	if err := json.Unmarshal(data, &enabled); err != nil {
-		return err
-	}
-	switch {
-	case enabled == nil:
-		v.state = labsUnset
-	case *enabled:
-		v.state = labsOn
-	default:
-		v.state = labsOff
-	}
-	return nil
+	return settings.UnmarshalLabsPreference(data, &v.state)
 }
 
 func (v Settings) todosV2AutoSeenMode() string {
@@ -1521,6 +1501,7 @@ func (s *Service) profileRoutes() {
 		apierr.WriteJSON(w, out)
 	})
 	s.handle("PUT /api/v1/assistant", s.putSettings)
+	settings.CopyRoutes(s.handle, settingsHost{s})
 	s.approvalExplanationRoute()
 	// warm: the app opened the chat tab; get a process ready so the first message skips claude's startup, and say what
 	// the main conversation still needs.
