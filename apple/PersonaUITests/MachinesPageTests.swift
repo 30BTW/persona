@@ -120,7 +120,7 @@ final class MachinesPageTests: XCTestCase {
 
         let server = card(app, "服务器"), macBook = card(app, "MacBook")
         XCTAssertTrue(server.waitForExistence(timeout: 10), "no machines:\n\(app.debugDescription)")
-        XCTAssertTrue(app.navigationBars["机器"].exists, "titled 机器")
+        XCTAssertTrue(app.navigationBars["资源"].exists, "titled 资源")
         XCTAssertTrue(macBook.exists)
         XCTAssertTrue(app.staticTexts["3/4 台在线"].exists, "the offline NAS should not count")
         XCTAssertTrue(anything(app, "CPU 高").waitForExistence(timeout: 10), "the busy server is not called out")

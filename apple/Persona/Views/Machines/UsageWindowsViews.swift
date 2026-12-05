@@ -329,35 +329,47 @@ struct UsageAccountsList: View {
     }
 }
 
-/// Machines' Subscription Usage (docs/server/usage-windows.md「UI」): the accounts' 5h / 7d windows under the machines' cards. Not drawn while
-/// the hubs have none.
+/// Resources' Subscription Quotas section (docs/server/usage-windows.md「UI」, #21802): the accounts' 5h / 7d windows
+/// below the computers' cards. Not drawn while the hubs have none.
 struct UsageWindowsCard: View {
     var store = UsageWindowsStore.shared
     var filter = UsageProviderFilter.shared
+    var prominentHeader = false
 
     var body: some View {
         let live = UsageWindows.live(store.accounts)
         if !live.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                HStack {
-                    Text("Subscription Usage").font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: Theme.Space.s)
-                    Menu {
-                        ForEach(UsageWindows.providers(live), id: \.self) { p in
-                            Toggle(UsageWindows.providerTitle(p), isOn: Binding(get: { !filter.hidden.contains(p) }, set: { filter.setShown($0, provider: p) }))
-                        }
-                    } label: {
-                        ThemedIcon(filter.hidden.isEmpty ? Theme.Icon.filter : Theme.Icon.filterActive)
+                if prominentHeader {
+                    ResourcesSectionHeading(String(localized: "resources.quotas.title", defaultValue: "Subscription Quotas", comment: "Resources section & card title for subscription rate-limit windows")) {
+                        filterMenu(live)
                     }
-                    .accessibilityLabel(String(localized: "Account types shown"))
-                    .accessibilityIdentifier("machines.usage.filter")
+                } else {
+                    HStack {
+                        Text(String(localized: "resources.quotas.title", defaultValue: "Subscription Quotas", comment: "Resources section & card title for subscription rate-limit windows"))
+                            .font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: Theme.Space.s)
+                        filterMenu(live)
+                    }
+                    .padding(.horizontal, Theme.Space.xs)
                 }
-                .padding(.horizontal, Theme.Space.xs)
                 UsageAccountsList(accounts: store.accounts, hidden: filter.hidden)
             }
-            .padding(.top, Theme.Space.s)
+            .padding(.top, prominentHeader ? Theme.Space.flush : Theme.Space.s)
             .accessibilityIdentifier("machines.usage")
         }
+    }
+
+    private func filterMenu(_ live: [UsageAccount]) -> some View {
+        Menu {
+            ForEach(UsageWindows.providers(live), id: \.self) { p in
+                Toggle(UsageWindows.providerTitle(p), isOn: Binding(get: { !filter.hidden.contains(p) }, set: { filter.setShown($0, provider: p) }))
+            }
+        } label: {
+            ThemedIcon(filter.hidden.isEmpty ? Theme.Icon.filter : Theme.Icon.filterActive)
+        }
+        .accessibilityLabel(String(localized: "Account types shown"))
+        .accessibilityIdentifier("machines.usage.filter")
     }
 }

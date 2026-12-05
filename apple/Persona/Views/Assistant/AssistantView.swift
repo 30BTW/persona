@@ -310,6 +310,7 @@ struct AssistantView: View {
                 ShellHome(pending: shownStart, error: shownFailure?.reason, cleared: showsClearedMain, launcher: $starterLauncher,
                           launcherModel: $starterModel, mode: $starterMode,
                           effort: $starterEffort, openInbox: openFromOutside,
+                          onTokenUsage: { navPath.wrappedValue.append(MachineListRoute(section: .tokens)) },
                           resend: { resend(shownFailure) }, delete: { deleteFailed(shownFailure) }) { text, images in
                     Task { await start(text, images) }
                 }
@@ -323,6 +324,7 @@ struct AssistantView: View {
                 AssistantHome(pending: shownStart, error: shownFailure?.reason, cleared: showsClearedMain, launcher: $starterLauncher,
                               launcherModel: $starterModel, mode: $starterMode,
                               effort: $starterEffort,
+                              onTokenUsage: { navPath.wrappedValue.append(MachineListRoute(section: .tokens)) },
                               resend: { resend(shownFailure) }, delete: { deleteFailed(shownFailure) }) { text, images in
                     Task { await start(text, images) }
                 }
@@ -1311,6 +1313,7 @@ struct AssistantHome: View {
     @Binding var launcherModel: String?
     @Binding var mode: String
     @Binding var effort: String
+    var onTokenUsage: (() -> Void)? = nil
     var resend: () -> Void = {}
     var delete: () -> Void = {}
     var send: (String, [ImagePayload]) -> Void
@@ -1348,7 +1351,7 @@ struct AssistantHome: View {
                     .accessibilityIdentifier("main-cleared")
             } else {
                 VStack(alignment: .leading, spacing: Theme.Space.xl) {
-                    AssistantWelcome(send: sendChecked, openHelp: { route = .help($0, machine: nil) })
+                    AssistantWelcome(send: sendChecked, openHelp: { route = .help($0, machine: nil) }, onTokenUsage: onTokenUsage)
                 }
                 .padding(.horizontal, Theme.Space.xl)
                 .padding(.bottom, Theme.Space.xl)
@@ -1443,12 +1446,17 @@ struct AssistantWelcome: View {
     var send: (String, [ImagePayload]) -> Void
     /// Opens local help for a readiness example question that is `local` (never sent to the model).
     var openHelp: ((String) -> Void)? = nil
+    /// Opens Resources scrolled to the Token Usage section (#21802), pushed by value on the host stack.
+    var onTokenUsage: (() -> Void)? = nil
     /// The cards' rows at most (the shell: two, the page ends at their bottom, with no third row peeking out under the
     /// fade over Needs You, #5648); every suggestion when nil.
     var cardRows: Int? = nil
     /// The token calendar's days (#9506) and its page.
     @State private var usage = TokenUsageModel()
     @State private var showUsage = false
+    #if DEBUG
+    @State private var openedTokenUsageForShot = false
+    #endif
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     /// A thing to ask: sent as `prompt`, or (`local`) opening help on this device; `needs`: the phone data it reads.
@@ -1520,9 +1528,14 @@ struct AssistantWelcome: View {
         .tabActiveTask(id: sizeClass == .regular) {
             await usage.loadDays(sizeClass == .regular ? TokenUsageModel.yearDays : TokenUsageModel.phoneDays)
         }
-        .navigationDestination(isPresented: $showUsage) { TokenUsagePage() }
+        .navigationDestination(isPresented: $showUsage) { MachinesView(initialSection: .tokens) }
         #if DEBUG
-        .onAppear { if UserDefaults.standard.bool(forKey: "openTokenUsage") { showUsage = true } } // screenshots
+        .onAppear {
+            if !openedTokenUsageForShot, UserDefaults.standard.bool(forKey: "openTokenUsage") {
+                openedTokenUsageForShot = true
+                if let onTokenUsage { onTokenUsage() } else { showUsage = true }
+            }
+        } // screenshots
         #endif
     }
 
@@ -1593,7 +1606,9 @@ struct AssistantWelcome: View {
             // Tokens a day (#9506), where the computers' chips were: labels that did nothing (the connection is in the
             // title). Only once the hub has history with usage in it: an older hub, or one with no computers, shows none.
             if usage.hasUsage, let days = usage.days {
-                TokenCalendarCard(days: days) { showUsage = true }
+                TokenCalendarCard(days: days) {
+                    if let onTokenUsage { onTokenUsage() } else { showUsage = true }
+                }
             }
         }
     }
@@ -2597,6 +2612,9 @@ private struct ClassicDestinations: ViewModifier {
                 .navigationDestination(for: AssistantProfileRootRoute.self) { _ in AssistantProfileView() }
                 .navigationDestination(for: AssistantProfileRoute.self) { $0.destination }
                 .navigationDestination(for: TodoDetailRoute.self) { r in TodoDetailView(todoID: r.id, openDetail: { (route: TodoDetailRoute) in path.append(route) }) }
+                .navigationDestination(for: MachineListRoute.self) { r in MachinesView(initialSection: r.section) }
+                .navigationDestination(for: MachineDetailRoute.self) { r in MachineDetailView(ref: r.ref) }
+                .navigationDestination(for: MachineUsageMapRoute.self) { r in UsageMapView(route: r) }
                 .navigationDestination(for: SessionKey.self) { key in ChatView(key: key).id(key) }
         } else {
             content

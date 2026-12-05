@@ -1148,8 +1148,10 @@ final class DemoHub {
     private func usageHours(_ n: Int) -> JSONValue {
         let cal = Calendar.current
         let start = cal.date(byAdding: .day, value: -(n - 1), to: cal.startOfDay(for: .now)) ?? .now
+        let todayKey = TokenCalendarLayout.key(.now, cal)
         var hours: [JSONValue] = []
         var total = UsageTokens()
+        var todayTotal: Int64 = 0
         var t = start
         while t <= .now {
             let hour = cal.component(.hour, from: t)
@@ -1160,9 +1162,11 @@ final class DemoHub {
                                   cacheRead: Int64(Double(w.cacheRead) * f), output: Int64(Double(w.output) * f),
                                   requests: Int(Double(w.requests) * f))
             total = total + row
+            let dateKey = TokenCalendarLayout.key(t, cal)
+            if dateKey == todayKey { todayTotal += row.total }
             var o = Self.json(row)
             o["t"] = .number(t.timeIntervalSince1970)
-            o["date"] = .string(TokenCalendarLayout.key(t, cal))
+            o["date"] = .string(dateKey)
             o["hour"] = .number(Double(hour))
             hours.append(.object(o))
             t = t.addingTimeInterval(3600)
@@ -1187,8 +1191,28 @@ final class DemoHub {
             o["agent"] = .string(agent)
             return .object(o)
         }
+        var usualHours = Array(repeating: 0.0, count: 24)
+        let todaySample = Self.usageDay(cal.startOfDay(for: .now))
+        for h in 0..<24 {
+            let shape = (8...23).contains(h) ? max(0, sin(Double.pi * Double(h - 8) / 16)) : 0.03
+            usualHours[h] = Double(todaySample.total) * shape / 11
+        }
+        let nowHour = cal.component(.hour, from: .now)
+        let nowFrac = Double(cal.component(.minute, from: .now)) / 60.0
+        let usualDay = usualHours.reduce(0, +)
+        let usualBefore = usualHours.prefix(nowHour).reduce(0, +)
+        let usualByNow = usualBefore + (nowHour < 24 ? usualHours[nowHour] * nowFrac : 0)
+        let projected = usualByNow > 0 ? Int64((Double(todayTotal) * usualDay / usualByNow).rounded()) : todayTotal
+        let pace: JSONValue = [
+            "today": .number(Double(todayTotal)),
+            "usual_by_now": .number(usualByNow.rounded()),
+            "usual_day": .number(usualDay.rounded()),
+            "projected": .number(Double(projected)),
+            "days": .number(14),
+            "usual_hours": .array(usualHours.map { .number($0.rounded()) }),
+        ]
         return ["usage": ["zone": .string(TimeZone.current.identifier), "hours": .array(hours), "machines": .array(shares),
-                          "agents": .array(agents), "total": .object(Self.json(total)), "stored": true]]
+                          "agents": .array(agents), "total": .object(Self.json(total)), "pace": pace, "stored": true]]
     }
 
     /// The agents' shares of the demo's usage, largest first.

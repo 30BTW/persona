@@ -20,7 +20,7 @@ final class DeployButtonTests: XCTestCase {
         deploy.tap()
         XCTAssertTrue(app.buttons["正在部署"].waitForExistence(timeout: 5), "no progress after the tap:\n\(app.debugDescription)")
         try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/deploy-during.png"))
-        XCTAssertTrue(app.navigationBars["机器"].exists || app.staticTexts["机器"].exists, "the tap opened the machine instead")
+        XCTAssertTrue(app.navigationBars["资源"].exists || app.staticTexts["资源"].exists, "the tap opened the machine instead")
         let warning = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "不是同一次部署")).firstMatch
         XCTAssertTrue(app.buttons["正在部署"].waitForNonExistence(timeout: 15), "still deploying")
         XCTAssertFalse(warning.exists, "the warning stayed after the deploy")

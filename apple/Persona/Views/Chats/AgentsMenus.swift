@@ -202,7 +202,7 @@ struct AgentsListMenu: View {
             }
             Section {
                 Button { actions.machinesPage() } label: {
-                    Label("Machines", systemImage: Theme.Icon.machines)
+                    Label(String(localized: "Resources"), systemImage: Theme.Icon.machines)
                 }
                 // Every terminal on the computers, plain ones too (#4754): watch, type, close.
                 Button { actions.terminalsPage() } label: {

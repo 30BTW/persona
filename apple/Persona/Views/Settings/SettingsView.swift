@@ -475,7 +475,7 @@ private struct SettingsDestinations: ViewModifier {
         content
             .navigationDestination(for: SettingsPage.self) { destination($0).splitDetailPage() }
             .navigationDestination(for: AssistantProfileRoute.self) { $0.destination.splitDetailPage() }
-            .navigationDestination(for: MachineListRoute.self) { _ in MachinesView(settingsScope: true).splitDetailPage() }
+            .navigationDestination(for: MachineListRoute.self) { r in MachinesView(settingsScope: true, initialSection: r.section).splitDetailPage() }
             .navigationDestination(for: ModelLaunchersRoute.self) { r in ModelLaunchersView(route: r).splitDetailPage() }
             .navigationDestination(for: ModelPurposeRoute.self) { r in ModelPurposeEditorView(purposeID: r.id).splitDetailPage() }
             .navigationDestination(for: ModelLauncherRoute.self) { r in ModelLauncherDetailView(name: r.name).splitDetailPage() }
@@ -1498,7 +1498,7 @@ struct MachinesSettingsRow: View {
     @State private var summary = ""
 
     var body: some View {
-        SettingsRow(title: String(localized: "Machines"), symbol: Theme.Icon.machines, tint: Theme.Hue.blue, value: summary)
+        SettingsRow(title: String(localized: "Resources"), symbol: Theme.Icon.machines, tint: Theme.Hue.blue, value: summary)
             .task { update() }
             .onChange(of: model.machines) { update() }
             .onChange(of: model.assistantManagerID) { update() }

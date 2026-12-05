@@ -160,7 +160,7 @@ struct SidebarAgentsRootPage: View {
         case let key as SessionKey: ChatView(key: key).id(key)
         case let r as SpaceRoute: SpaceView(spaceKey: r.id)
         case let r as MachineRoute: MachineSpacesView(ref: r.ref)
-        case is MachineListRoute: MachinesView()
+        case let r as MachineListRoute: MachinesView(initialSection: r.section)
         case let r as TerminalsRoute: TerminalsView(only: r.machine)
         case let r as MachineDetailRoute: MachineDetailView(ref: r.ref)
         case let r as MachineUsageMapRoute: UsageMapView(route: r)

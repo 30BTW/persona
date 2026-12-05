@@ -269,6 +269,29 @@ public nonisolated enum UsageWindows {
         return .calm
     }
 
+    /// Remaining percentage of a window, clamped to 0...100 (matching the web's `remainingPercent`).
+    public static func remainingPercent(_ usedPercent: Double) -> Double {
+        min(100, max(0, 100 - usedPercent))
+    }
+
+    /// How one window's remaining bar reads on the Resources overview card (matching the web's `remainingTone`).
+    public static func windowTone(_ w: UsageWindow) -> Tone {
+        let room = headroom(w)
+        if room < remainingWarnHeadroom { return .danger }
+        if room < remainingOKHeadroom || isWarn(w.usedPercent) { return .caution }
+        return .calm
+    }
+
+    /// Accounts ordered with the tightest remaining headroom first, preserving original order on ties.
+    public static func sortedByTightest(_ accounts: [UsageAccount]) -> [UsageAccount] {
+        accounts.enumerated()
+            .sorted { l, r in
+                let (hl, hr) = (headroom(l.element), headroom(r.element))
+                return hl != hr ? hl < hr : l.offset < r.offset
+            }
+            .map(\.element)
+    }
+
     /// Where an account was seen, for people: the computers that read it by name (an older hub only says "a computer"),
     /// then the gateways'. Never "this device": the numbers were read on a node, not on the device in hand (#1907).
     public static func sourceNames(_ a: UsageAccount) -> [String] {

@@ -172,7 +172,7 @@ enum SettingsCatalog {
                               page: .alarms, aliases: String(localized: "settings.search.alarms")))
         }
         #endif
-        rows.append(.init(id: "computers", title: String(localized: "Machines"), symbol: Theme.Icon.machines, group: .assistant, page: .computers,
+        rows.append(.init(id: "computers", title: String(localized: "Resources"), symbol: Theme.Icon.machines, group: .assistant, page: .computers,
                           aliases: String(localized: "settings.search.computers"), row: "settings-machines"))
         return rows
     }()

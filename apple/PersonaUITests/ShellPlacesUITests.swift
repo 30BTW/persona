@@ -82,7 +82,7 @@ final class ShellPlacesUITests: XCTestCase {
         trace.last { $0.contains(text) }.flatMap { Int($0.split(separator: " ").first ?? "") }
     }
 
-    @MainActor private var machines: XCUIElement { app.navigationBars["机器"] }
+    @MainActor private var machines: XCUIElement { app.navigationBars["资源"] }
     @MainActor private var knowledge: XCUIElement { app.navigationBars["知识库"] }
 
     /// Machines → a machine → Back: a place root has only ☰, a sub-page only Back. The place's path preservation
