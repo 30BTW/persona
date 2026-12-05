@@ -143,6 +143,54 @@
       },
       "extractionState": "manual"
     },
+    "Add a to-do for you [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a to-do for you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ToDo を追加する"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "给你加一个待办"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Add an event to your calendar [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add an event to your calendar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カレンダーに予定を追加する"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在你的日历上加一个日程"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "All %lld runs done [History]": {
       "comment": "Inbox History rows (#23228)",
       "localizations": {
@@ -198,6 +246,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Allow the Agent to run %@ [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow the Agent to run %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent に %@ の実行を許可"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 Agent 运行 %@"
           }
         }
       },
@@ -364,6 +436,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "卡片"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Change one of your to-dos [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change one of your to-dos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ToDo を変更する"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改你的一个待办"
           }
         }
       },
@@ -1570,6 +1666,30 @@
         }
       }
     },
+    "Mark a to-do done [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark a to-do done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ToDo を完了にする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把一个待办标记完成"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "No one has spoken for %lld minutes. Keep recording?": {
       "localizations": {
         "en": {
@@ -2374,6 +2494,54 @@
       },
       "extractionState": "manual"
     },
+    "Send a message for you [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send a message for you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メッセージを代わりに送る"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替你发一条消息"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Send an email for you [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send an email for you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メールを代わりに送る"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替你发一封邮件"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Sent for rework [History]": {
       "comment": "Inbox History: answered cards and decisions (#23025)",
       "localizations": {
@@ -2393,6 +2561,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "已打回修改"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Set a reminder for you [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a reminder for you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リマインダーを設定する"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "给你设一个提醒"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Set up a scheduled task [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up a scheduled task"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定期タスクを設定する"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设一个定时任务"
           }
         }
       },
@@ -4257,6 +4473,30 @@
           }
         }
       }
+    },
+    "Write to your knowledge base [Permission Title]": {
+      "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write to your knowledge base"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ナレッジベースに書き込む"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写进你的知识库"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "You missed Persona's call at %@. Have Persona call now, or pick another time.": {
       "comment": "Weekly review presenter: the booked meeting's time, whose call went unanswered (#19127).",

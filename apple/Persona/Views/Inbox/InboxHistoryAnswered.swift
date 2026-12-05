@@ -102,7 +102,15 @@ nonisolated enum InboxHistoryAnswered {
             let header = name(q)
             return (header, question.isEmpty || question == header ? nil : question)
         }
-        // A permission: what it did (the hub's summary, else the command, path or address), not the tool's name.
+        // A permission: words written for the card win (the hub's sentence, #20160); else the shared table's, in the
+        // owner's words (#23884: Persona's own actions by what they do, anything else "Allow the Agent to run …");
+        // else what it acts on (a path, an address), and the tool's name last.
+        if let summary = ix.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            return (summary, nil)
+        }
+        if let title = PermissionTitle.text(toolName: ix.toolName, command: ix.toolInput?.object?["command"]?.string) {
+            return (title, nil)
+        }
         if let target = ix.permissionTarget?.trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty {
             return (target, nil)
         }

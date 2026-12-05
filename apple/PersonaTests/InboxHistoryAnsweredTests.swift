@@ -47,7 +47,9 @@ struct InboxHistoryAnsweredTests {
         let answers = InboxHistoryAnswered.answers(rows, pending: ["still-pending-here"])
         #expect(answers.map(\.id) == ["ix:allowed", "ix:declined", "ix:expired", "ix:cancelled", "ix:dismissed"])
         #expect(answers.map(\.outcome) == [.allowed, .declined, .expired, .cancelled, .dismissed])
-        #expect(answers[0].title == "npm run build")
+        // A plain command, from the shared table's fallback (#23884): "Allow the Agent to run npm run build".
+        #expect(answers[0].title == PermissionTitle.text(toolName: "Bash", command: "npm run build"))
+        #expect(answers[0].title.contains("npm run build"))
         #expect(answers[0].summary == nil)
         #expect(answers[0].destination == .conversation(machineID: "studio", sessionID: "s1"))
         #expect(answers[0].date == now - 600)
@@ -123,6 +125,24 @@ struct InboxHistoryAnsweredTests {
         let permission = try #require(InboxHistoryAnswered.answers([try record("p", resolution: ["allow": true])], pending: []).first)
         #expect(permission.pairs.isEmpty)
         #expect(permission.raw == "Bash\n{\"command\":\"npm run build\"}")
+    }
+
+    /// A permission card's title (#23884): the hub's sentence for the card wins, then the shared table (one of Persona's
+    /// own actions by what it does), then what the card acts on.
+    @Test func aPermissionIsTitledInTheOwnersWords() throws {
+        func ix(_ tool: String, _ input: [String: Any], summary: String? = nil) throws -> Interaction {
+            var j: [String: Any] = ["id": "p", "machine_id": "m", "session_id": "s", "kind": "permission", "created_at": iso(1),
+                                    "tool_name": tool, "tool_input": input]
+            if let summary { j["summary"] = summary }
+            return try decode(j)
+        }
+        let calendar = try ix("Bash", ["command": "ol POST /calendar/events '{\"summary\":\"Weekly sync\"}'"])
+        #expect(InboxHistoryAnswered.text(calendar).title == PermissionTitle.text(PermissionTitle.Pick(key: "permission_calendar_event_add")))
+        #expect(!InboxHistoryAnswered.text(calendar).title.contains("ol POST"))
+        let own = try ix("personal_todo_complete", ["id": "td_42"])
+        #expect(InboxHistoryAnswered.text(own).title == PermissionTitle.text(PermissionTitle.Pick(key: "permission_todo_complete")))
+        let said = try ix("Bash", ["command": "ol POST /calendar/events '{}'"], summary: "Book the weekly sync")
+        #expect(InboxHistoryAnswered.text(said).title == "Book the weekly sync")
     }
 
     /// Where it was answered only when that says something: a named device, an extension, a channel.
