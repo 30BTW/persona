@@ -311,13 +311,17 @@ func (n *Node) zipPaths(ctx context.Context, paths []string, cwd, dir, name stri
 		if err != nil {
 			return nil // gone meanwhile
 		}
+		if !info.IsDir() && info.Mode()&fs.ModeSymlink == 0 && !info.Mode().IsRegular() {
+			return nil // sockets, devices, pipes are skipped by add
+		}
 		if scanFiles++; scanFiles > maxZipFiles {
 			return &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("more than %d files to zip", maxZipFiles)}
 		}
 		if info.Mode().IsRegular() {
-			if scanBytes += info.Size(); scanBytes > maxZipBytes {
+			if info.Size() > maxZipBytes-scanBytes {
 				return &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("more than %d GB to zip", maxZipBytes>>30)}
 			}
+			scanBytes += info.Size()
 		}
 		return nil
 	}
@@ -348,6 +352,7 @@ func (n *Node) zipPaths(ctx context.Context, paths []string, cwd, dir, name stri
 	report.totals(scanFiles, scanBytes)
 
 	var outDir, shown string
+	tempOutDir := false
 	if strings.TrimSpace(dir) == "" {
 		base := filepath.Join(os.TempDir(), "persona-zips")
 		cleanOldZips(base)
@@ -358,6 +363,7 @@ func (n *Node) zipPaths(ctx context.Context, paths []string, cwd, dir, name stri
 		if outDir, err = os.MkdirTemp(base, "z-"); err != nil {
 			return nil, err
 		}
+		tempOutDir = true
 		shown = outDir
 	} else {
 		var err error
@@ -365,24 +371,90 @@ func (n *Node) zipPaths(ctx context.Context, paths []string, cwd, dir, name stri
 			return nil, err
 		}
 	}
-	target, err := reserveNumbered(outDir, name, true)
-	if err != nil {
-		return nil, err
-	}
 	ok := false
+	var target, tmpPath string
+	var tmp *os.File
 	defer func() {
+		// Close tmp before removing files/dirs so Windows does not fail removal with sharing violations.
+		if tmp != nil {
+			_ = tmp.Close()
+		}
 		if !ok {
-			_ = os.Remove(target)
+			if tmpPath != "" {
+				_ = os.Remove(tmpPath)
+			}
+			if target != "" {
+				_ = os.Remove(target)
+			}
+			if tempOutDir && outDir != "" {
+				_ = os.RemoveAll(outDir)
+			}
 		}
 	}()
-	tmp, err := os.CreateTemp(outDir, ".persona-zip-*")
+	var err error
+	target, err = reserveNumbered(outDir, name, true)
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(tmp.Name())
+	tmp, err = os.CreateTemp(outDir, ".persona-zip-*")
+	if err != nil {
+		return nil, err
+	}
+	tmpPath = tmp.Name()
+	targetInfo, err := os.Lstat(target)
+	if err != nil {
+		return nil, err
+	}
+	tmpInfo, err := tmp.Stat()
+	if err != nil {
+		return nil, err
+	}
+	var outDirInfo os.FileInfo
+	if tempOutDir {
+		outDirInfo, _ = os.Lstat(outDir)
+	}
+	normSelfPath := func(p string) string {
+		if runtime.GOOS == "windows" {
+			return filepath.Clean(longPath(p))
+		}
+		return filepath.Clean(p)
+	}
+	sameSelfPath := func(a, b string) bool {
+		if runtime.GOOS == "windows" {
+			return strings.EqualFold(a, b)
+		}
+		return a == b
+	}
+	targetClean := normSelfPath(target)
+	tmpClean := normSelfPath(tmpPath)
+	outDirClean := ""
+	if tempOutDir {
+		outDirClean = normSelfPath(outDir)
+	}
+	isSelfDir := func(real string, info os.FileInfo) bool {
+		if !tempOutDir {
+			return false
+		}
+		if sameSelfPath(normSelfPath(real), outDirClean) {
+			return true
+		}
+		return info != nil && outDirInfo != nil && os.SameFile(info, outDirInfo)
+	}
+	isSelf := func(real string, info os.FileInfo) bool {
+		clean := normSelfPath(real)
+		if sameSelfPath(clean, targetClean) || sameSelfPath(clean, tmpClean) {
+			return true
+		}
+		if info != nil {
+			if os.SameFile(info, targetInfo) || os.SameFile(info, tmpInfo) {
+				return true
+			}
+		}
+		return false
+	}
 	zw := zip.NewWriter(tmp)
 	files, total := 0, int64(0)
-	add := func(real, inZip string, d fs.DirEntry) (err error) {
+	add := func(real, inZip string, d fs.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -392,66 +464,106 @@ func (n *Node) zipPaths(ctx context.Context, paths []string, cwd, dir, name stri
 			}
 			return nil
 		}
-		defer func() {
-			if err == nil {
-				report.fileDone()
-			}
-		}()
 		info, err := os.Lstat(real)
 		if err != nil {
 			return nil // gone meanwhile
 		}
+		if isSelfDir(real, info) {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if isSelf(real, info) {
+			return nil
+		}
+		switch {
+		case info.IsDir():
+			if files++; files > maxZipFiles {
+				return &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("more than %d files to zip", maxZipFiles)}
+			}
+			h, err := zip.FileInfoHeader(info)
+			if err != nil {
+				return err
+			}
+			h.Name = filepath.ToSlash(inZip) + "/"
+			if _, err = zw.CreateHeader(h); err != nil {
+				return err
+			}
+			report.fileDone()
+			return nil
+		case info.Mode()&fs.ModeSymlink != 0:
+			linkTarget, err := os.Readlink(real)
+			if err != nil {
+				return nil
+			}
+			if files++; files > maxZipFiles {
+				return &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("more than %d files to zip", maxZipFiles)}
+			}
+			h, err := zip.FileInfoHeader(info)
+			if err != nil {
+				return err
+			}
+			h.Name = filepath.ToSlash(inZip)
+			w, err := zw.CreateHeader(h)
+			if err != nil {
+				return err
+			}
+			if _, err = io.WriteString(w, linkTarget); err != nil {
+				return err
+			}
+			report.fileDone()
+			return nil
+		case !info.Mode().IsRegular():
+			return nil // sockets, devices, pipes
+		}
+		// Open without blocking or following symlinks before emitting a zip header so unreadable,
+		// FIFO-swapped, or symlink-swapped entries neither hang nor leave bogus empty entries,
+		// and stream through a strict LimitReader for maxZipBytes.
+		f, err := openNoBlock(real)
+		if err != nil {
+			return nil // unreadable or swapped to symlink: left out
+		}
+		defer f.Close()
+		fst, err := f.Stat()
+		if err != nil || !fst.Mode().IsRegular() || !os.SameFile(info, fst) || isSelf(real, fst) {
+			return nil
+		}
+		remaining := maxZipBytes - total
+		if remaining < 0 || fst.Size() > remaining {
+			return &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("more than %d GB to zip", maxZipBytes>>30)}
+		}
 		if files++; files > maxZipFiles {
 			return &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("more than %d files to zip", maxZipFiles)}
 		}
-		h, err := zip.FileInfoHeader(info)
+		h, err := zip.FileInfoHeader(fst)
 		if err != nil {
 			return err
 		}
 		h.Name = filepath.ToSlash(inZip)
-		switch {
-		case info.IsDir():
-			h.Name += "/"
-			_, err = zw.CreateHeader(h)
-			return err
-		case info.Mode()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(real)
-			if err != nil {
-				return nil
-			}
-			w, err := zw.CreateHeader(h)
-			if err == nil {
-				_, err = io.WriteString(w, target)
-			}
-			return err
-		case !info.Mode().IsRegular():
-			return nil // sockets, devices, pipes
-		}
-		if total += info.Size(); total > maxZipBytes {
-			return &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("more than %d GB to zip", maxZipBytes>>30)}
-		}
 		h.Method = zip.Deflate
 		w, err := zw.CreateHeader(h)
 		if err != nil {
 			return err
 		}
-		f, err := os.Open(real)
+		written, err := copyFileContents(ctx, w, io.LimitReader(f, remaining+1), report)
 		if err != nil {
-			return nil // unreadable: left out
+			return err
 		}
-		defer f.Close()
-		_, err = copyFileContents(ctx, w, f, report)
-		return err
+		if written > remaining {
+			return &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("more than %d GB to zip", maxZipBytes>>30)}
+		}
+		total += written
+		report.fileDone()
+		return nil
 	}
 	for _, it := range items {
 		info, err := os.Lstat(it.real)
 		if err != nil {
-			_ = tmp.Close()
 			return nil, err
 		}
 		if !info.IsDir() {
 			if err := add(it.real, it.name, nil); err != nil {
-				_ = tmp.Close()
 				return nil, err
 			}
 			continue
@@ -467,25 +579,25 @@ func (n *Node) zipPaths(ctx context.Context, paths []string, cwd, dir, name stri
 			return add(path, filepath.Join(it.name, rel), d)
 		})
 		if err != nil {
-			_ = tmp.Close()
 			return nil, err
 		}
 	}
 	if err := zw.Close(); err != nil {
-		_ = tmp.Close()
 		return nil, err
 	}
 	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
 		return nil, err
 	}
 	if err := tmp.Close(); err != nil {
+		tmp = nil
 		return nil, err
 	}
-	if err := os.Rename(tmp.Name(), target); err != nil {
+	tmp = nil
+	if err := os.Rename(tmpPath, target); err != nil {
 		return nil, err
 	}
 	ok = true
+	report.totals(files, total)
 	st, err := os.Stat(target)
 	if err != nil {
 		return nil, err
