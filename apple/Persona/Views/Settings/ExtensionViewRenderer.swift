@@ -39,11 +39,14 @@ struct ExtensionViewRenderer: View {
                     // web); each row's button is its own (borderless), and a swipe would move them all.
                     ForEach(ExtensionPartsBlock.of(g.items, columns: g.columns)) { block in
                         switch block.content {
-                        case .one(let item): ExtensionItemRow(item: item.component, model: model, link: $link)
+                        case .one(let item):
+                            ExtensionItemRow(item: item.component, model: model, link: $link)
+                                .environment(\.extensionItemLocation, ExtensionV14ItemLocation(page: "", sectionIndex: item.sectionIndex, itemIndex: item.itemIndex))
                         case .rows(let items):
                             ExtensionColumnsLayout(most: g.columns, minimum: ExtensionColumns.minimum(typeSize)) {
                                 ForEach(items) { item in
                                     ExtensionItemRow(item: item.component, model: model, link: $link)
+                                        .environment(\.extensionItemLocation, ExtensionV14ItemLocation(page: "", sectionIndex: item.sectionIndex, itemIndex: item.itemIndex))
                                         .fixedSize(horizontal: false, vertical: true)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
@@ -55,6 +58,7 @@ struct ExtensionViewRenderer: View {
                 } else {
                     ForEach(g.items) { item in
                         ExtensionItemRow(item: item.component, model: model, link: $link)
+                            .environment(\.extensionItemLocation, ExtensionV14ItemLocation(page: "", sectionIndex: item.sectionIndex, itemIndex: item.itemIndex))
                     }
                 }
                 if let more = g.more, let model { ExtensionMoreRow(more: more, model: model, link: $link) }
@@ -84,6 +88,8 @@ struct ExtensionParts: Identifiable {
     struct Item: Identifiable {
         var id: String
         var component: ExtensionComponent
+        var sectionIndex: Int = 0
+        var itemIndex: Int = 0
 
         /// A component's identity in its View: its key, else its place (`index` in section `section`).
         nonisolated static func id(_ c: ExtensionComponent, section: Int, index: Int) -> String {
@@ -112,13 +118,18 @@ struct ExtensionParts: Identifiable {
                 // receive the assistant sandbox context).
                 if case .unknown = c { leftOut = true; continue }
                 #if !os(iOS)
-                // Only iPhone and iPad draw UI version 11's 3D scene (#12544) and UI version 12's interactive map;
-                // older surfaces leave an assistant card's raw scene/map out rather than framing an empty section.
+                // Only iPhone and iPad draw UI version 11's 3D scene (#12544), UI version 12's interactive map,
+                // and UI version 14's reactive visualization primitives.
                 if case .scene = c { leftOut = true; continue }
                 if case .map = c { leftOut = true; continue }
+                if case .cellStrip = c { leftOut = true; continue }
+                if case .matrixGrid = c { leftOut = true; continue }
+                if case .diagram = c { leftOut = true; continue }
+                if case .formula = c { leftOut = true; continue }
+                if case .controlBar = c { leftOut = true; continue }
                 #endif
                 if case .html = c, !includeHTML { leftOut = true; continue }
-                parts[parts.count - 1].append(Item(id: Item.id(c, section: i, index: j), component: c))
+                parts[parts.count - 1].append(Item(id: Item.id(c, section: i, index: j), component: c, sectionIndex: i, itemIndex: j))
             }
             parts = parts.filter { !$0.isEmpty }
             if parts.isEmpty {
@@ -300,13 +311,16 @@ struct ExtensionItemRow: View {
     var item: ExtensionComponent
     @Environment(\.assistantHTMLRendering) private var htmlContext
     @Environment(\.extensionPicture) private var picture
+    @Environment(\.extensionV14Runtime) private var v14Runtime
+    @Environment(\.extensionItemLocation) private var itemLocation
     var model: (any ExtensionViewControlling)?
     @Binding var link: LinkTarget?
 
     var body: some View {
         switch item {
         case .text(let t):
-            Text(t.text)
+            let resolvedText = v14Runtime?.boundString(literal: t.text, componentKey: t.key, location: itemLocation, field: "text") ?? t.text
+            Text(resolvedText)
                 .font(ExtensionUIStyle.font(t.style))
                 .foregroundStyle(t.style == "secondary" || t.style == "caption" ? Color.secondary : Color.primary)
                 .textSelection(.enabled)
@@ -315,36 +329,73 @@ struct ExtensionItemRow: View {
         case .metric(let m): metric(m)
         case .progress(let p): progress(p)
         case .row(let r):
+            let resolvedRow = resolveRow(r)
             Group {
-                if let control = r.control, control.drawable, picture {
+                if let control = resolvedRow.control, control.drawable, picture {
                     // In a picture its control as it looks (`ExtensionPictureControl`).
-                    ExtensionComponentRowLabel(row: r, model: model, chevron: false) { ExtensionPictureControl(control: control) }
-                } else if let control = r.control, control.drawable {
+                    ExtensionComponentRowLabel(row: resolvedRow, model: model, chevron: false) { ExtensionPictureControl(control: control) }
+                } else if let control = resolvedRow.control, control.drawable {
                     // UI version 6: a switch, a slider or a stepper in the row (`ExtensionControlRow`).
-                    ExtensionControlRow(row: r, control: control, model: model, link: $link)
-                } else if let action = r.action, let model {
-                    ExtensionActionButton(action: action, title: r.title, model: model, link: $link) { ExtensionComponentRowLabel(row: r, model: model, chevron: true) }
+                    ExtensionControlRow(row: resolvedRow, control: control, model: model, link: $link)
+                } else if let action = resolvedRow.action, let model {
+                    ExtensionActionButton(action: action, title: resolvedRow.title, model: model, link: $link) { ExtensionComponentRowLabel(row: resolvedRow, model: model, chevron: true) }
                         .foregroundStyle(Color.primary)
                 } else {
                     // In a picture a row the chat lets you tap keeps its chevron.
-                    ExtensionComponentRowLabel(row: r, model: model, chevron: picture && r.action != nil)
+                    ExtensionComponentRowLabel(row: resolvedRow, model: model, chevron: picture && resolvedRow.action != nil)
                 }
             }
             // UI version 6: its extra actions (`ExtensionRowActions.swift`).
-            .extensionRowActions(r.actions, model: model, link: $link)
+            .extensionRowActions(resolvedRow.actions, model: model, link: $link)
         case .button(let b):
             if let model {
-                ExtensionActionButton(action: b.action, title: b.title, destructive: b.role == "destructive", model: model, link: $link) {
-                    HStack(spacing: Theme.Space.s) {
-                        if model.selected(b.action.id) {
-                            ThemedIcon(Theme.Icon.success).foregroundStyle(Theme.positive).accessibilityLabel("Selected [Extension Components 7ecf1c]")
+                if v14Runtime != nil {
+                    ExtensionActionButton(action: b.action, title: b.title, destructive: b.role == "destructive", model: model, link: $link) {
+                        HStack(spacing: Theme.Space.s) {
+                            if model.selected(b.action.id) {
+                                ThemedIcon(Theme.Icon.success).foregroundStyle(EditorialV35.botanicalSage).accessibilityLabel("Selected [Extension Components 7ecf1c]")
+                            }
+                            Text(b.title)
+                                .font(Theme.Font.captionStrong)
+                                .foregroundStyle(b.role == "destructive" ? EditorialV35.terracotta : EditorialV35.inkInverse)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            if model.running == b.action.id { ProgressView().controlSize(.small) }
                         }
-                        Text(b.title).lineLimit(1).minimumScaleFactor(0.8)
-                        if model.running == b.action.id { ProgressView().controlSize(.small) }
+                        .padding(.horizontal, EditorialV35.ctaPadH)
+                        .padding(.vertical, EditorialV35.ctaPadV)
+                        .background(
+                            b.role == "destructive" ? EditorialV35.terracotta.opacity(0.12) : EditorialV35.ink,
+                            in: .capsule
+                        )
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    ExtensionActionButton(action: b.action, title: b.title, destructive: b.role == "destructive", model: model, link: $link) {
+                        HStack(spacing: Theme.Space.s) {
+                            if model.selected(b.action.id) {
+                                ThemedIcon(Theme.Icon.success).foregroundStyle(Theme.positive).accessibilityLabel("Selected [Extension Components 7ecf1c]")
+                            }
+                            Text(b.title).lineLimit(1).minimumScaleFactor(0.8)
+                            if model.running == b.action.id { ProgressView().controlSize(.small) }
+                        }
                     }
                 }
             } else if picture {
-                ExtensionPictureButton(title: b.title, destructive: b.role == "destructive")
+                if v14Runtime != nil {
+                    Text(b.title)
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(b.role == "destructive" ? EditorialV35.terracotta : EditorialV35.inkInverse)
+                        .lineLimit(1)
+                        .padding(.horizontal, EditorialV35.ctaPadH)
+                        .padding(.vertical, EditorialV35.ctaPadV)
+                        .background(
+                            b.role == "destructive" ? EditorialV35.terracotta.opacity(0.12) : EditorialV35.ink,
+                            in: .capsule
+                        )
+                } else {
+                    ExtensionPictureButton(title: b.title, destructive: b.role == "destructive")
+                }
             }
         case .link(let l):
             if let url = URL(string: l.url), url.scheme == "https" {
@@ -356,7 +407,7 @@ struct ExtensionItemRow: View {
         case .field(let f):
             if let model { ExtensionFieldItem(field: f, model: model) } else if picture { ExtensionPictureField(field: f) }
         case .chart(let c): ExtensionChartItem(item: c)
-        case .statGrid(let g): ExtensionStatGrid(stats: g.stats)
+        case .statGrid(let g): ExtensionStatGrid(stats: g.stats, componentKey: g.key)
         case .segmented(let s):
             if let model { ExtensionSegmented(item: s, model: model, link: $link) } else if picture { ExtensionPictureSegmented(item: s) }
         case .table(let t): ExtensionTable(table: t)
@@ -373,6 +424,8 @@ struct ExtensionItemRow: View {
                 AssistantHTMLCard(title: html.title, html: html.html, height: html.height, fallback: context.fallback,
                     answered: context.answered, enabled: context.enabled, onReply: { _ in false }, onOpen: { _ in },
                     version: context.version, bridgeEnabled: context.bridgeAvailable && html.key?.isEmpty == false,
+                    seamless: context.intelligentUIV1, density: context.density,
+                    displayMode: AssistantCardDisplayMode.parse(context.displayMode), isStreaming: context.isStreaming,
                     onConfirmedRequest: { request, version in
                         guard let key = html.key else { return false }
                         return await context.onRequest(request, key, version)
@@ -418,7 +471,38 @@ struct ExtensionItemRow: View {
             #else
             EmptyView()
             #endif
-        case .divider, .unknown, .cellStrip, .matrixGrid, .diagram, .formula, .controlBar: EmptyView()
+        // UI version 14 native reactive primitives (`ExtensionV14Components.swift`).
+        case .cellStrip(let strip):
+            #if os(iOS)
+            ExtensionCellStripView(component: strip)
+            #else
+            EmptyView()
+            #endif
+        case .matrixGrid(let matrix):
+            #if os(iOS)
+            ExtensionMatrixGridView(component: matrix)
+            #else
+            EmptyView()
+            #endif
+        case .diagram(let diagram):
+            #if os(iOS)
+            ExtensionDiagramView(component: diagram)
+            #else
+            EmptyView()
+            #endif
+        case .formula(let formula):
+            #if os(iOS)
+            ExtensionFormulaView(component: formula)
+            #else
+            EmptyView()
+            #endif
+        case .controlBar(let controlBar):
+            #if os(iOS)
+            ExtensionControlBarView(component: controlBar)
+            #else
+            EmptyView()
+            #endif
+        case .divider, .unknown: EmptyView()
         // UI version 4–5's code-hosting components: a whole page with them is drawn by the code page (`ExtensionCodePage`,
         // #2961); a card or a section says what they say (`ExtensionCodeSummary`).
         case .header, .breadcrumb, .fileTree, .code, .diff, .commentThread, .composer:
@@ -426,42 +510,66 @@ struct ExtensionItemRow: View {
         }
     }
 
+    private func resolveRow(_ r: ExtensionRowComponent) -> ExtensionRowComponent {
+        guard let v14Runtime, !v14Runtime.bindings.isEmpty else { return r }
+        var out = r
+        out.title = v14Runtime.boundString(literal: r.title, componentKey: r.key, location: itemLocation, field: "title")
+        out.subtitle = v14Runtime.boundOptionalString(literal: r.subtitle, componentKey: r.key, location: itemLocation, field: "subtitle")
+        out.value = v14Runtime.boundOptionalString(literal: r.value, componentKey: r.key, location: itemLocation, field: "value")
+        if var b = r.badge {
+            b.text = v14Runtime.boundString(literal: b.text, componentKey: r.key, location: itemLocation, field: "badge.text")
+            b.tone = v14Runtime.boundTone(literal: b.tone, componentKey: r.key, location: itemLocation, field: "badge.tone")
+            b.color = v14Runtime.boundColor(literal: b.color, componentKey: r.key, location: itemLocation, field: "badge.color")
+            out.badge = b
+        }
+        return out
+    }
+
     private func metric(_ m: ExtensionMetricComponent) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+        let label = v14Runtime?.boundString(literal: m.label, componentKey: m.key, location: itemLocation, field: "label") ?? m.label
+        let value = v14Runtime?.boundString(literal: m.value, componentKey: m.key, location: itemLocation, field: "value") ?? m.value
+        let detail = v14Runtime?.boundOptionalString(literal: m.detail, componentKey: m.key, location: itemLocation, field: "detail") ?? m.detail
+        let tone = v14Runtime?.boundTone(literal: m.tone, componentKey: m.key, location: itemLocation, field: "tone") ?? m.tone
+        let iconColor = v14Runtime?.boundColor(literal: m.iconColor, componentKey: m.key, location: itemLocation, field: "icon_color") ?? m.iconColor
+        return VStack(alignment: .leading, spacing: Theme.Space.xxs) {
             HStack(spacing: Theme.Space.xs) {
                 // UI version 6: an icon before the label, in its named color (else the quiet ink).
                 if let i = m.icon, !i.isEmpty {
-                    ThemedIcon(ExtensionUIStyle.icon(i)).foregroundStyle(ExtensionUIStyle.color(m.iconColor) ?? Color.secondary)
+                    ThemedIcon(ExtensionUIStyle.icon(i)).foregroundStyle(ExtensionUIStyle.color(iconColor) ?? Color.secondary)
                         .accessibilityHidden(true)
                 }
-                Text(m.label).lineLimit(1)
+                Text(label).lineLimit(1)
             }
             .font(Theme.Font.label).foregroundStyle(.secondary)
-            ExtensionChangingText(m.value).font(Theme.Font.title.monospacedDigit()).foregroundStyle(ExtensionUIStyle.ink(m.tone)).lineLimit(1)
+            ExtensionChangingText(value).font(Theme.Font.title.monospacedDigit()).foregroundStyle(ExtensionUIStyle.ink(tone)).lineLimit(1)
                 .minimumScaleFactor(0.6)
             // UI version 6: its trend under the number, as wide as the metric.
             if let spark = m.spark { ExtensionSparkLine(spark: spark, width: nil).frame(maxWidth: .infinity) }
-            if let d = m.detail, !d.isEmpty { Text(d).font(Theme.Font.label).foregroundStyle(.secondary) }
+            if let d = detail, !d.isEmpty { Text(d).font(Theme.Font.label).foregroundStyle(.secondary) }
         }
         .padding(.vertical, Theme.Space.xxs)
         .accessibilityElement(children: .combine)
     }
 
     private func progress(_ p: ExtensionProgressComponent) -> some View {
-        let ratio = min(max(p.ratio, 0), 1)
+        let label = v14Runtime?.boundString(literal: p.label, componentKey: p.key, location: itemLocation, field: "label") ?? p.label
+        let rawRatio = v14Runtime?.boundNumber(literal: p.ratio, componentKey: p.key, location: itemLocation, field: "ratio") ?? p.ratio
+        let detail = v14Runtime?.boundOptionalString(literal: p.detail, componentKey: p.key, location: itemLocation, field: "detail") ?? p.detail
+        let tone = v14Runtime?.boundTone(literal: p.tone, componentKey: p.key, location: itemLocation, field: "tone") ?? p.tone
+        let ratio = min(max(rawRatio, 0), 1)
         return VStack(alignment: .leading, spacing: Theme.Space.xs) {
             HStack(spacing: Theme.Space.sm) {
-                Text(p.label).font(Theme.Font.caption).lineLimit(1)
+                Text(label).font(Theme.Font.caption).lineLimit(1)
                 Spacer(minLength: Theme.Space.s)
                 Text("\(Int((ratio * 100).rounded()))%").font(Theme.Font.caption.monospacedDigit())
-                    .foregroundStyle(p.tone == nil || p.tone == "neutral" ? Color.secondary : ExtensionUIStyle.tone(p.tone)).lineLimit(1)
+                    .foregroundStyle(tone == nil || tone == "neutral" ? Color.secondary : ExtensionUIStyle.tone(tone)).lineLimit(1)
             }
             if picture {
-                ExtensionPictureBar(ratio: ratio, tint: ExtensionUIStyle.bar(p.tone))
+                ExtensionPictureBar(ratio: ratio, tint: ExtensionUIStyle.bar(tone))
             } else {
-                ProgressView(value: ratio).tint(ExtensionUIStyle.bar(p.tone))
+                ProgressView(value: ratio).tint(ExtensionUIStyle.bar(tone))
             }
-            if let d = p.detail, !d.isEmpty { Text(d).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2) }
+            if let d = detail, !d.isEmpty { Text(d).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2) }
         }
         .padding(.vertical, Theme.Space.xxs)
         .accessibilityElement(children: .combine)
@@ -496,6 +604,7 @@ struct ExtensionViewStack: View {
 
     @Environment(\.assistantHTMLRendering) private var htmlContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.extensionV14Runtime) private var v14Runtime
     var view: ExtensionView
     var model: (any ExtensionViewControlling)?
     /// The first section's heading when it has none of its own.
@@ -507,7 +616,7 @@ struct ExtensionViewStack: View {
     @Binding var link: LinkTarget?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: cards ? Theme.Space.l : Theme.Space.m) {
+        VStack(alignment: .leading, spacing: v14Runtime != nil ? EditorialV35.sectionGap : (cards ? Theme.Space.l : Theme.Space.m)) {
             if let search = view.search, let model, model.managesConfirmation {
                 ExtensionSearchRow(search: search, model: model, link: $link)
             }
@@ -549,6 +658,11 @@ struct ExtensionViewStack: View {
         #if !os(iOS)
         if case .scene = c { return true }
         if case .map = c { return true }
+        if case .cellStrip = c { return true }
+        if case .matrixGrid = c { return true }
+        if case .diagram = c { return true }
+        if case .formula = c { return true }
+        if case .controlBar = c { return true }
         #endif
         if case .html = c, !html { return true }
         return false

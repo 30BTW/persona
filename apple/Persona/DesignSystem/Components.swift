@@ -582,6 +582,13 @@ extension View {
                 .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Theme.cardStroke, lineWidth: 0.5))
         }
     }
+
+    /// v3.5 Editorial Borderless Seamless Flat card surface: `20pt` continuous corner radius, calm tonal fill
+    /// (`#F6F6F4` light / `#18181B` dark), zero outer stroke, zero shadow.
+    func editorialCard(padding: CGFloat = EditorialV35.cardPadding, radius: CGFloat = EditorialV35.cardRadius) -> some View {
+        self.padding(padding)
+            .background(EditorialV35.card, in: .rect(cornerRadius: radius, style: .continuous))
+    }
 }
 
 /// Asks before closing an agent: quitting Claude and closing its herdr tab on a computer can't be undone.

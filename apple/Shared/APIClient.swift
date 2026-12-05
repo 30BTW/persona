@@ -1995,6 +1995,10 @@ nonisolated struct APIClient: Sendable {
         var agentsHighlights: Bool?
         /// Follow-up messages sent while the assistant is replying (#3278, #23266): false = queue (default), true = send immediately; nil from an older hub.
         var interjectBackground: Bool?
+        /// Visual card presentation density (`"auto"`, `"compact"`, or `"text_only"`).
+        var visualAnswersDensity: String?
+        /// Phase 1 borderless HTML container + semantic theme token injection Lab switch.
+        var intelligentUIV1: Bool?
         enum CodingKeys: String, CodingKey {
             case launcher, cwd, conversations, timezone, main, leaders, manager, dashboards
             case defaultPermissionMode = "default_permission_mode"
@@ -2018,6 +2022,8 @@ nonisolated struct APIClient: Sendable {
             case orchestrationPolicy = "orchestration_policy"
             case agentsHighlights = "agents_highlights"
             case interjectBackground = "interject_background"
+            case visualAnswersDensity = "visual_answers_density"
+            case intelligentUIV1 = "intelligent_ui_v1"
         }
 
         /// Whether conversation `id` is the built-in background supervisor (#5083): listed with the scheduled tasks'
@@ -2183,6 +2189,10 @@ nonisolated struct APIClient: Sendable {
         var expectedAgentsHighlights: Bool?
         /// Follow-up messages sent while the assistant is replying (#3278, #23266): false = queue (default), true = send immediately.
         var interjectBackground: Bool?
+        /// Visual card presentation density (`"auto"`, `"compact"`, or `"text_only"`).
+        var visualAnswersDensity: String?
+        /// Phase 1 borderless HTML container + semantic theme token injection Lab switch.
+        var intelligentUIV1: Bool?
         enum CodingKeys: String, CodingKey {
             case launcher, timezone, notes, dashboards
             case machineID = "machine_id", mainTasksQuiet = "main_tasks_quiet", meetingAttendanceDefault = "meeting_attendance_default"
@@ -2205,6 +2215,8 @@ nonisolated struct APIClient: Sendable {
             case agentsHighlights = "agents_highlights"
             case expectedAgentsHighlights = "expected_agents_highlights"
             case interjectBackground = "interject_background"
+            case visualAnswersDensity = "visual_answers_density"
+            case intelligentUIV1 = "intelligent_ui_v1"
         }
     }
     /// Server-ranked Agents Highlights projection (`GET /api/v1/agents/highlights`, #18803, #18885).

@@ -30,13 +30,14 @@ nonisolated extension ExtensionUIContext {
     #if os(iOS)
     /// The UI version a whole page of the app draws (`ExtensionPageView`): 8's columns (#9158), 9's gauge rings
     /// (`ExtensionTiles.swift`), 10's native graph canvas (`ExtensionGraph.swift`, #9727), 11's 3D scene
-    /// (`ExtensionScene.swift`, #12544) and 12's interactive map (`ExtensionMap.swift`).
-    static let pageVersion = 12
+    /// (`ExtensionScene.swift`, #12544), 12's interactive map (`ExtensionMap.swift`), 13's code navigate,
+    /// and 14's native reactive engine (`cell_strip`, `matrix_grid`, `diagram`, `formula`, `control_bar`, `$expr`).
+    static let pageVersion = 14
 
     /// The UI version the app's cards and sections draw: the same components, with code components read-only and a
     /// graph, 3D scene or map as a still preview which opens full screen. Widgets, the watch and the system extensions
     /// keep `version` (Shared, 3): they draw none of it.
-    static let cardVersion = 12
+    static let cardVersion = 14
     #else
     /// Other older surfaces keep the version they can actually draw.
     static let pageVersion = 8

@@ -22,6 +22,8 @@ struct InteractiveAssistantViewCard: View {
     @State private var openedFile: FileRef?
     @State private var openedKnowledge: KBEntry?
     @State private var openedWeb: LinkTarget?
+    @State private var compactExpanded = false
+    @State private var fullscreenPresented = false
     @Environment(AppModel.self) private var app
     @Environment(\.openLink) private var openLink
     /// The conversation's stack: an Agent a card links to is pushed on it, with Back to the card (#12006).
@@ -36,51 +38,153 @@ struct InteractiveAssistantViewCard: View {
     private var link: Binding<LinkTarget?> {
         Binding(get: { nil }, set: { if let url = $0?.url { openCardURL(url) } })
     }
+    private var hasRichVisuals: Bool {
+        model.view.sections.flatMap(\.items).contains { item in
+            switch item {
+            case .cellStrip, .matrixGrid, .diagram, .formula, .controlBar, .chart, .graph, .scene, .map, .html:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+    private var allowsFullscreen: Bool {
+        let mode = AssistantCardDisplayMode.parse(model.root.displayMode)
+        return mode != .inline || model.root.model != nil || hasRichVisuals
+    }
+    private var htmlRenderingContext: AssistantHTMLRenderingContext {
+        AssistantHTMLRenderingContext(
+            version: model.version,
+            fallback: model.root.fallback,
+            answered: model.record != nil || model.attempt != nil,
+            enabled: AssistantHTMLSafety.executionVerified && app.features(location.scope.group).contains("assistant_html_bridge"),
+            bridgeAvailable: model.registered && app.features(location.scope.group).contains("assistant_html_bridge"),
+            displayMode: model.root.displayMode,
+            density: app.visualAnswersDensity,
+            intelligentUIV1: app.intelligentUIV1Enabled,
+            isStreaming: !model.complete,
+            onRequest: { request, component, expectedVersion in
+                let result = await model.html(request, component: component, expectedVersion: expectedVersion)
+                ExtensionOutcome.show(result, app: app, link: link)
+                if case .reply = request { return model.record != nil }
+                return result.url != nil
+            }
+        )
+    }
+    /// True when the card hosts a single seamless HTML component with no outer chrome (sub-page, reply record, or retry),
+    /// allowing `AssistantHTMLCard` to own a single borderless surface without nested padding.
+    nonisolated static func usesBareHTMLSurface(
+        view: ExtensionView,
+        intelligentUIV1: Bool,
+        density: VisualAnswersDensity,
+        onSubPage: Bool,
+        hasRecord: Bool,
+        hasAttempt: Bool
+    ) -> Bool {
+        guard intelligentUIV1, !onSubPage, !hasRecord, !hasAttempt, density != .textOnly else { return false }
+        let items = view.sections.flatMap(\.items)
+        guard items.count == 1, case .html = items[0] else { return false }
+        return true
+    }
+
+    private var isStandaloneSeamlessHTML: Bool {
+        Self.usesBareHTMLSurface(
+            view: model.view,
+            intelligentUIV1: app.intelligentUIV1Enabled,
+            density: app.visualAnswersDensity,
+            onSubPage: model.page != nil,
+            hasRecord: model.record != nil,
+            hasAttempt: model.attempt != nil
+        )
+    }
     var body: some View {
         let supported = AssistantRichMarkdown.supports(model.root)
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
-            if let title = model.view.title, !title.isEmpty {
+        let density = app.visualAnswersDensity
+        let textOnly = density == .textOnly
+        let standaloneHTML = supported && isStandaloneSeamlessHTML
+        let compactCollapsed = !standaloneHTML && density == .compact && hasRichVisuals && !compactExpanded
+        let useEditorialV35 = app.intelligentUIV1Enabled || hasRichVisuals || model.root.model != nil
+        VStack(alignment: .leading, spacing: useEditorialV35 ? EditorialV35.sectionGap : Theme.Space.m) {
+            if !standaloneHTML, let title = model.view.title, !title.isEmpty {
                 HStack(spacing: Theme.Space.s) {
                     if model.page != nil {
                         Button { model.back() } label: { ThemedIcon(Theme.Icon.back) }
                             .themedButton().accessibilityLabel("Back to the card's previous page")
                     }
-                    Text(title).font(Theme.Font.heading).accessibilityAddTraits(.isHeader)
+                    Text(title)
+                        .font(useEditorialV35 ? EditorialV35.cardTitleFont : Theme.Font.heading)
+                        .foregroundStyle(useEditorialV35 ? EditorialV35.ink : Color.primary)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: Theme.Space.xs)
+                    if supported && !textOnly && !compactCollapsed && allowsFullscreen {
+                        if useEditorialV35 {
+                            Button { fullscreenPresented = true } label: {
+                                ThemedIcon(Theme.Icon.expandMessage)
+                                    .font(Theme.Font.captionStrong)
+                                    .foregroundStyle(EditorialV35.ink3)
+                                    .frame(width: EditorialV35.microButtonSize, height: EditorialV35.microButtonSize)
+                                    .background(EditorialV35.inset, in: .circle)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Expand"))
+                            .accessibilityIdentifier("assistant-view-expand")
+                        } else {
+                            Button { fullscreenPresented = true } label: { ThemedIcon(Theme.Icon.expandMessage) }
+                                .themedButton()
+                                .accessibilityLabel(String(localized: "Expand"))
+                                .accessibilityIdentifier("assistant-view-expand")
+                        }
+                    }
                 }
             } else if model.page != nil {
                 Button { model.back() } label: { Label("Back [Task Sheets 572cf4]", systemImage: Theme.Icon.back).lineLimit(1) }
                     .themedButton()
             }
-            if supported {
+            if supported && !textOnly && !compactCollapsed {
                 ExtensionViewStack(view: model.view, model: model, cards: false, titles: true, link: link)
                     .environment(\.pluginUICompact, true)
-                    .environment(\.assistantHTMLRendering, AssistantHTMLRenderingContext(version: model.version, fallback: model.root.fallback,
-                        answered: model.record != nil || model.attempt != nil,
-                        enabled: AssistantHTMLSafety.executionVerified && app.features(location.scope.group).contains("assistant_html_bridge"),
-                        bridgeAvailable: model.registered && app.features(location.scope.group).contains("assistant_html_bridge"),
-                        onRequest: { request, component, expectedVersion in
-                            let result = await model.html(request, component: component, expectedVersion: expectedVersion)
-                            ExtensionOutcome.show(result, app: app, link: link)
-                            if case .reply = request { return model.record != nil }
-                            return result.url != nil
-                        }))
+                    .environment(\.extensionV14Runtime, model.v14Runtime)
+                    .environment(\.assistantHTMLRendering, htmlRenderingContext)
+            } else if compactCollapsed {
+                HStack(spacing: Theme.Space.s) {
+                    if let fallback = model.view.fallback ?? model.root.fallback {
+                        Text(fallback).font(Theme.Font.secondary).foregroundStyle(EditorialV35.ink2).lineLimit(2)
+                    }
+                    Spacer(minLength: Theme.Space.s)
+                    Button {
+                        compactExpanded = true
+                        if AssistantCardDisplayMode.parse(model.root.displayMode).iosPresentationMode == .fullscreen {
+                            fullscreenPresented = true
+                        }
+                    } label: {
+                        Label(String(localized: "Expand"), systemImage: Theme.Icon.expandMessage)
+                            .font(Theme.Font.captionStrong)
+                            .foregroundStyle(EditorialV35.inkInverse)
+                            .lineLimit(1)
+                            .padding(.horizontal, EditorialV35.ctaPadH)
+                            .padding(.vertical, EditorialV35.pillPadV)
+                            .background(EditorialV35.ink, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("assistant-view-compact-expand")
+                }
             }
-            if !supported || model.view.sections.flatMap(\.items).isEmpty, let fallback = model.view.fallback ?? model.root.fallback {
+            if !supported || textOnly || model.view.sections.flatMap(\.items).isEmpty, let fallback = model.view.fallback ?? model.root.fallback {
                 Text(fallback).font(Theme.Font.body).textSelection(.enabled)
             }
             if let record = model.record {
                 HStack(spacing: Theme.Space.s) {
-                    ThemedIcon(Theme.Icon.success).foregroundStyle(Theme.positive)
-                    Text(status(record)).font(Theme.Font.caption).foregroundStyle(.secondary)
+                    ThemedIcon(Theme.Icon.success).foregroundStyle(useEditorialV35 ? EditorialV35.botanicalSage : Theme.positive)
+                    Text(status(record)).font(Theme.Font.caption).foregroundStyle(useEditorialV35 ? EditorialV35.ink2 : Color.secondary)
                         .accessibilityIdentifier("assistant-view-answer")
                 }
-                if let error = record.error, !error.isEmpty { Text(error).font(Theme.Font.caption).foregroundStyle(Theme.danger) }
+                if let error = record.error, !error.isEmpty { Text(error).font(Theme.Font.caption).foregroundStyle(useEditorialV35 ? EditorialV35.terracotta : Theme.danger) }
                 if let text = record.text, !text.isEmpty { Text(text).font(Theme.Font.secondary).textSelection(.enabled) }
                 ForEach((record.values ?? [:]).keys.sorted(), id: \.self) { name in
                     Text("\(name): \(record.values?[name] ?? "")").font(Theme.Font.secondary).textSelection(.enabled)
                 }
             } else if let attempt = model.attempt, !attempt.sending {
-                Text("The submission isn't confirmed yet; it won't change the choice or send twice.").font(Theme.Font.caption).foregroundStyle(Theme.caution)
+                Text("The submission isn't confirmed yet; it won't change the choice or send twice.").font(Theme.Font.caption).foregroundStyle(useEditorialV35 ? EditorialV35.ochreSand : Theme.caution)
                 Button { Task { ExtensionOutcome.show(await model.retry(), app: app, link: link) } } label: {
                     Label("Retry Original Choice", systemImage: Theme.Icon.retry).lineLimit(1)
                 }
@@ -88,7 +192,7 @@ struct InteractiveAssistantViewCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(padding: Theme.Space.m)
+        .modifier(AssistantCardSurface(editorial: useEditorialV35, bare: standaloneHTML))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("assistant-view-card")
         .accessibilityValue(model.pending != nil ? String(localized: "Waiting for confirmation") : model.record != nil ? String(localized: "Selected [Interactive Assistant View Card 3f4ebc]") : String(localized: "Ready [Interactive Assistant View Card 1ee890]"))
@@ -107,6 +211,27 @@ struct InteractiveAssistantViewCard: View {
         .sheet(item: $openedFile) { FileViewer(ref: $0) }
         .sheet(item: $openedKnowledge) { entry in
             NavigationStack { KnowledgeDetailView(entry: entry).toolbar { SheetClose { openedKnowledge = nil } } }
+        }
+        .fullScreenCover(isPresented: $fullscreenPresented) {
+            NavigationStack {
+                ScrollView {
+                    ExtensionViewStack(view: model.view, model: model, cards: false, titles: true, link: link)
+                        .environment(\.pluginUICompact, false)
+                        .environment(\.extensionV14Runtime, model.v14Runtime)
+                        .environment(\.assistantHTMLRendering, htmlRenderingContext)
+                        .padding(Theme.Space.page)
+                }
+                .navigationTitle(model.view.title ?? "")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { fullscreenPresented = false } label: { ThemedIcon(Theme.Icon.close) }
+                            .accessibilityLabel(String(localized: "Close"))
+                            .accessibilityIdentifier("assistant-view-fullscreen-close")
+                    }
+                }
+            }
+            .accessibilityIdentifier("assistant-view-fullscreen")
         }
         .onAppear { model.update(source, version: version, complete: complete); model.registered = registered }
         .onDisappear { model.decline() }
@@ -156,6 +281,21 @@ struct InteractiveAssistantViewCard: View {
         case "sent": String(localized: "Selected · Sent")
         case "failed": String(localized: "Selected · Send failed")
         default: String(localized: "Selected · Syncing status")
+        }
+    }
+}
+
+private struct AssistantCardSurface: ViewModifier {
+    var editorial: Bool
+    var bare = false
+
+    func body(content: Content) -> some View {
+        if bare {
+            content
+        } else if editorial {
+            content.editorialCard()
+        } else {
+            content.card(padding: Theme.Space.m)
         }
     }
 }

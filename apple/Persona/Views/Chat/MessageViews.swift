@@ -838,19 +838,25 @@ struct AssistantText: View, Equatable {
     @Environment(\.rowMemoScope) private var memoScope
     /// The new conversation layout (#1666, `ChatLayout`): Persona's answer in its pale gray box.
     @Environment(\.chatLayout) private var layout
+    @Environment(\.assistantCardConversation) private var cardConversation
 
     /// In the new layout's box (not the words between an agent's steps).
     private var boxed: Bool { layout.on && !quiet }
+    /// Keep inline `persona-view` cards directly on the chat canvas instead of nesting them inside the prose box.
+    private var splitsCardsOutOfBox: Bool {
+        boxed && cardConversation != nil && !AssistantViewBlocks.parse(item.text ?? "").isEmpty
+    }
 
     /// The answer's words, in their box when there is one (also what a long press lifts).
     private func answer(_ d: AssistantRowText) -> some View {
         let key = RowMemo.key(memoScope, item.id)
         let translation = ReplyTranslations.shared.row(key)
+        let splitBox = splitsCardsOutOfBox && translation.shown(for: item.text ?? "") == nil
         // Its translation in its place, or under its blocks, while one shows (#20662).
         return ReplyTranslationSwitch(row: translation, text: item.text ?? "") { entry in
             ReplyTranslationWords(entry: entry, itemID: item.id, memoKey: key)
         } original: {
-            AssistantRichMarkdown(text: item.text ?? "", itemID: item.id, memo: d, memoKey: key)
+            AssistantRichMarkdown(text: item.text ?? "", itemID: item.id, memo: d, memoKey: key, boxed: splitBox)
         }
             // Inside the theme (applied first), or the theme's text style wins (docs/lessons/ios.md).
             .modifier(QuietMarkdown(on: quiet))
@@ -859,7 +865,7 @@ struct AssistantText: View, Equatable {
             .environment(\.replyKey, RowMemo.key(memoScope, item.id)) // its quotes' folds, the lifted copy's too
             .selectableInLift(item.text ?? "", as: .reply(quiet: quiet), translation: translation) // #603; what shows, #21598
             .frame(maxWidth: .infinity, alignment: .leading)
-            .chatBoxed(Theme.ChatBox.persona, on: boxed)
+            .chatBoxed(Theme.ChatBox.persona, on: boxed && !splitBox)
     }
 
     var body: some View {

@@ -117,6 +117,7 @@ nonisolated enum ServerEvent: Sendable {
     case assistantView(ExtensionAssistantView)
     case assistantViewAction(conversation: String, action: ExtensionViewAction)
     case assistantViewBlock(conversation: String, key: String)
+    case assistantSurfaceStream(ExtensionSurfaceStreamEnvelope, rawFrame: Data?)
     case taskPlan(TaskPlan)
     case terminal(SessionKey, TerminalEvent)
     /// Folders a Files / Git pane watches (`fs_watch`) changed on the computer, or the Git status of `cwd` did (#2439,
@@ -397,6 +398,15 @@ nonisolated enum ServerEvent: Sendable {
                   !action.key.isEmpty, !action.action.isEmpty, !action.clientMsgId.isEmpty, !action.status.isEmpty,
                   action.revision.map({ $0 > 0 }) ?? true else { return nil }
             return .assistantViewAction(conversation: conversation, action: action)
+        case "assistant_surface_stream":
+            guard let envelope = try? JSON.decoder.decode(ExtensionSurfaceStreamEnvelope.self, from: data),
+                  !envelope.conversation.isEmpty, !envelope.surfaceId.rawValue.isEmpty, envelope.frame != nil else { return nil }
+            var rawFrame: Data?
+            if let root = try? JSON.decoder.decode(JSONValue.self, from: data),
+               case .object(let obj) = root, let frameVal = obj["frame"] {
+                rawFrame = try? JSON.encoder.encode(frameVal)
+            }
+            return .assistantSurfaceStream(envelope, rawFrame: rawFrame)
         case "task_plan": return e.plan.map { .taskPlan($0) }
         case "fleet": return e.fleet.map { .fleet($0) }
         case "desktops": return .desktops(e.desktops ?? [])
@@ -455,7 +465,7 @@ nonisolated extension ServerEvent {
             return .sessionsDelta(machineID: machine, upsert: upsert.map { var s = $0; s.group = group; return s }, remove: remove)
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
         case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
-             .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .taskPlan, .pluginBadge,
+             .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
              .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings,
              .conversationTopics, .textLookupChanged, .navigation: return self
         }

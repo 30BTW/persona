@@ -735,11 +735,19 @@ final class AppModel {
                     UserDefaults.standard.set(false, forKey: AgentHighlightsTab.storedSelectionKey)
                 }
             }
+            let nextDensity = VisualAnswersDensity.parse(assistantConfig?.visualAnswersDensity)
+            if visualAnswersDensity != nextDensity { visualAnswersDensity = nextDensity }
+            let nextIntelligentUI = assistantConfig?.intelligentUIV1 == true
+            if intelligentUIV1Enabled != nextIntelligentUI { intelligentUIV1Enabled = nextIntelligentUI }
             saveSnapshot()
         }
     }
     /// Narrow switch read by `AgentsList` so unrelated `assistantConfig` refreshes do not redraw the Agents list (P5).
     private(set) var agentsHighlightsEnabled = false
+    /// Narrow visual card density read by assistant cards (`auto` | `compact` | `text_only`, P5).
+    private(set) var visualAnswersDensity: VisualAnswersDensity = .auto
+    /// Narrow Phase 1 seamless HTML container Lab flag (`intelligent_ui_v1`, P5).
+    private(set) var intelligentUIV1Enabled = false
     /// Bumped when `assistant_settings` arrives for the shown assistant so open settings pages (such as Labs) reload.
     private(set) var assistantSettingsRevision = 0
     /// Moves on each `assistant_watches` push from the hub-level group's hub (#21594), naming the assistant whose watches
@@ -4498,6 +4506,8 @@ final class AppModel {
             AssistantViewsStore.shared.receiveBlocks([key], conversation: conversation, group: group)
         case .assistantViewAction(let conversation, let action):
             AssistantViewsStore.shared.receive(action, conversation: conversation, group: group)
+        case .assistantSurfaceStream(let envelope, let rawFrame):
+            AssistantViewsStore.shared.receiveSurface(envelope, rawFrame: rawFrame, group: group)
         case .taskPlan(let plan):
             if isHub { TasksStore.shared.received(plan) }
         case .fleet(let state):
@@ -4724,6 +4734,7 @@ final class AppModel {
         case .assistantView: "assistant_view"
         case .assistantViewAction: "assistant_view_action"
         case .assistantViewBlock: "assistant_view_block"
+        case .assistantSurfaceStream: "assistant_surface_stream"
         case .taskPlan: "task_plan"
         case .fleet: "fleet"
         case .hubUpdate: "hub_update"
