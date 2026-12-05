@@ -90,8 +90,17 @@ private struct ExtensionRowLabel: View {
     private var auth: ExtensionAuth? { ExtensionAuthStore.shared.auth(plugin.id, manager: manager, else: plugin.auth) }
 
     var body: some View {
+        let clientSupport = ExtensionClientSupportPresentation(clients: plugin.clients)
         if AppStyle.current.usesBeautifulUI {
-            SettingsRow(title: plugin.name, symbol: Theme.Icon.plugins, tint: ExtensionStateDot.tone(plugin), value: ExtensionText.summary(plugin, auth: auth), iconURL: plugin.iconURL)
+            if clientSupport.badgeText != nil {
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    SettingsRow(title: plugin.name, symbol: Theme.Icon.plugins, tint: ExtensionStateDot.tone(plugin), value: ExtensionText.summary(plugin, auth: auth), iconURL: plugin.iconURL)
+                    ExtensionClientSupportView(presentation: clientSupport, compact: true)
+                        .padding(.bottom, Theme.Space.xs)
+                }
+            } else {
+                SettingsRow(title: plugin.name, symbol: Theme.Icon.plugins, tint: ExtensionStateDot.tone(plugin), value: ExtensionText.summary(plugin, auth: auth), iconURL: plugin.iconURL)
+            }
         } else {
             LabeledContent {
                 HStack(spacing: Theme.Space.sm) {
@@ -100,7 +109,12 @@ private struct ExtensionRowLabel: View {
                 }
             } label: {
                 Label {
-                    Text(plugin.name).lineLimit(1)
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                        Text(plugin.name).lineLimit(1)
+                        if clientSupport.badgeText != nil {
+                            ExtensionClientSupportView(presentation: clientSupport, compact: true)
+                        }
+                    }
                 } icon: {
                     if ExtensionImageCache.url(plugin.iconURL) != nil {
                         ExtensionLogo(url: plugin.iconURL, side: Theme.Size.iconL)
@@ -359,11 +373,15 @@ struct ExtensionDetailView: View {
             }
             .padding(.vertical, Theme.Space.xs)
             let text = page.detail?.plugin.description ?? ""
+            let clientSupport = ExtensionClientSupportPresentation(clients: page.detail?.plugin.clients)
             let note = page.detail.flatMap { ExtensionText.runNote($0.plugin) }
-            if !text.isEmpty || note != nil {
+            if !text.isEmpty || clientSupport.hasContent || note != nil {
                 // Whether it runs right now is small print under what it is, in the same row (#1684).
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
                     if !text.isEmpty { Text(text).font(Theme.Font.secondary).foregroundStyle(.secondary) }
+                    if clientSupport.hasContent {
+                        ExtensionClientSupportView(presentation: clientSupport)
+                    }
                     if let note {
                         Text(note).font(Theme.Font.label).foregroundStyle(.secondary)
                             .accessibilityIdentifier("plugin-run-note")

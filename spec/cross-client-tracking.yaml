@@ -546,8 +546,8 @@ items:
         status: shipped
         note: The marketplace and installed details show supported clients, and direct links display the hub's unsupported-device notice.
       ios:
-        status: gap
-        note: Existing iOS request metadata enables server-side filtering and fallback. The native marketplace does not show platform badges yet.
+        status: shipped
+        note: "`ExtensionClientSupport.swift`, `ExtensionMarketModel.swift`, `ExtensionMarketViews.swift`, `ExtensionsModel.swift`, and `ExtensionsViews.swift` decode declared `clients` in canonical `ExtensionPlatform` order, render localized platform badges in marketplace and installed rows/details/previews, and display the unsupported-device notice while preserving all install and management actions."
       android:
         status: gap
         note: Existing Android request metadata enables server-side filtering and fallback. The native marketplace does not show platform badges yet.
@@ -557,12 +557,18 @@ items:
     desktop_note: The desktop shell uses the Web platform. The contract accepts mac for native Mac renderer requests.
     exit_bar: Native clients display platform support while preserving their existing install and management actions.
     evidence:
-      issues: [22675]
+      issues: [22675, 23620]
       paths:
         - schema/extension/manifest.schema.json
         - server/internal/extmgr/extension_ui.go
         - server/internal/extmgr/extension_market_catalog.go
         - web/src/views/settings/ExtensionClientSupport.tsx
+        - apple/Persona/Views/Settings/ExtensionClientSupport.swift
+        - apple/Persona/Views/Settings/ExtensionMarketModel.swift
+        - apple/Persona/Views/Settings/ExtensionMarketViews.swift
+        - apple/Persona/Views/Settings/ExtensionsModel.swift
+        - apple/Persona/Views/Settings/ExtensionsViews.swift
+        - apple/PersonaTests/ExtensionClientSupportTests.swift
         - docs/extensions/extensions.md
 
   - id: extension-compose-handoff

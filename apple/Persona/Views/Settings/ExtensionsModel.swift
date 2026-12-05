@@ -21,6 +21,8 @@ nonisolated struct HubExtension: Codable, Hashable, Sendable, Identifiable {
     var source: String?
     var enabled: Bool?
     var description: String?
+    /// Declared client platforms this extension's UI supports; omitted means all platforms.
+    var clients: [String]? = nil
     /// The extension points it contributes to, with the ids.
     var contributes: [String: [String]]?
     /// What it still needs before it runs, in words.
@@ -56,7 +58,7 @@ nonisolated struct HubExtension: Codable, Hashable, Sendable, Identifiable {
     var downloadsUpdatedAt: Date?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, kind, status, error, version, source, enabled, description, contributes, warnings, market, upgrade, nodes, auth, tools, manager, attached, sandbox, downloads
+        case id, name, kind, status, error, version, source, enabled, description, clients, contributes, warnings, market, upgrade, nodes, auth, tools, manager, attached, sandbox, downloads
         case iconURL = "icon_url", downloadsUpdatedAt = "downloads_updated_at", nodeStatus = "node_status"
         case needsSetup = "needs_setup", autoUpgrade = "auto_upgrade", autoUpgradePaused = "auto_upgrade_paused", upgradeNote = "upgrade_note"
     }

@@ -153,11 +153,19 @@ private struct MarketExtensionRow: View {
             if let d = item.description, !d.isEmpty {
                 Text(d).font(Theme.Font.secondary).foregroundStyle(.secondary).lineLimit(2)
             }
-            let tags = (showsMarket ? [item.marketName ?? ""] : []) + (item.tags ?? [])
-            if tags.contains(where: { !$0.isEmpty }) {
+            let clientSupport = ExtensionClientSupportPresentation(clients: item.clients)
+            let marketLabel = showsMarket ? item.marketName?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            let tagList = (item.tags ?? []).filter { !$0.isEmpty }
+            if marketLabel?.isEmpty == false || clientSupport.badgeText != nil || !tagList.isEmpty {
                 FlowLayoutRow {
-                    ForEach(Array(tags.filter { !$0.isEmpty }.enumerated()), id: \.offset) { i, t in
-                        Chip(text: t, symbol: showsMarket && i == 0 ? Theme.Icon.pluginMarket : nil, look: showsMarket && i == 0 ? .outline : .neutral)
+                    if let marketLabel, !marketLabel.isEmpty {
+                        Chip(text: marketLabel, symbol: Theme.Icon.pluginMarket, look: .outline)
+                    }
+                    if clientSupport.badgeText != nil {
+                        ExtensionClientSupportView(presentation: clientSupport, compact: true)
+                    }
+                    ForEach(Array(tagList.enumerated()), id: \.offset) { _, tag in
+                        Chip(text: tag, look: .neutral)
                     }
                 }
             }
@@ -321,6 +329,10 @@ struct MarketExtensionDetailView: View {
             }
             .padding(.vertical, Theme.Space.xs)
             if let d = p.description, !d.isEmpty { Text(d).font(Theme.Font.secondary).foregroundStyle(.secondary) }
+            let clientSupport = ExtensionClientSupportPresentation(clients: p.clients)
+            if clientSupport.hasContent {
+                ExtensionClientSupportView(presentation: clientSupport)
+            }
             if let tags = p.tags, !tags.isEmpty {
                 FlowLayoutRow { ForEach(tags, id: \.self) { Chip(text: $0) } }
             }
@@ -488,6 +500,10 @@ struct ExtensionInstallSheet: View {
                     LabeledContent(upgrade ? String(localized: "Update [Extension Market Views 94996c]") : String(localized: "Version"),
                                    value: upgrade ? "\(preview.from ?? "") → \(preview.manifest.version ?? "")" : preview.manifest.version ?? "")
                     if let d = preview.manifest.description, !d.isEmpty { Text(d).font(Theme.Font.secondary).foregroundStyle(.secondary) }
+                    let clientSupport = ExtensionClientSupportPresentation(clients: preview.manifest.clients)
+                    if clientSupport.hasContent {
+                        ExtensionClientSupportView(presentation: clientSupport)
+                    }
                 }
                 if let dependencies = preview.depends, !dependencies.isEmpty {
                     Section {
