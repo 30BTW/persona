@@ -1,7 +1,7 @@
 // Category content renderer for Settings v2 (#23352):
 // Polished Appearance & Shortcuts pages plus seamless real Persona components across all 14 other categories
 // and in-place Modules subpages (zero blank pages, lazy loading for heavy tabs).
-import { Suspense, useCallback, useState, useSyncExternalStore } from "react";
+import { Suspense, useSyncExternalStore } from "react";
 import { moduleFeaturesSource } from "../../core/module-features";
 import { ModuleSettingsPage } from "../../core/ModuleSettingsPage";
 import { t } from "../../i18n";
@@ -12,7 +12,7 @@ import { settingsPrefill } from "../../lib/settings-prefill";
 import { Loading } from "../../ui/atoms";
 import { HubList } from "../Hubs";
 import { PageBoundary } from "../PageBoundary";
-import { About, AgentPreferences, AgentSections, Devices, LocalApprovalSettings, Models } from "../SettingsLegacy";
+import { About, AgentPreferences, AgentSections, Devices, Models } from "../SettingsLegacy";
 import { AgentGroup } from "../settings/AgentGroup";
 import { AgentsDisplayRow } from "../settings/AgentsDisplayRow";
 import { AssistantSettings } from "../settings/AssistantSettings";
@@ -26,25 +26,22 @@ import type { ModelsPage } from "../settings/models-pages";
 import { ModelsSettings } from "../settings/ModelsSettings";
 import { AGENT_KINDS, type AgentTab, type SettingsSection } from "../settings/nav";
 import { RecoverySettings } from "../settings/RecoverySettings";
-import { SafetyApprovalsSettings } from "../settings/SafetyApprovalsSettings";
 import { Group, Row } from "../settings/SettingsParts";
 import { ShortcutSettings } from "../settings/ShortcutSettings";
-import { TriageSettings } from "../settings/TriageSettings";
 import { AppearancePage } from "./AppearancePage";
 import { AssistantPage } from "./AssistantPage";
+import { AutomationPage } from "./AutomationPage";
 import { GeneralPage } from "./GeneralPage";
 import { KnowledgePage } from "./KnowledgePage";
 import { MemoryPage } from "./MemoryPage";
 import { NotificationsPage } from "./NotificationsPage";
+import { PermissionsPage } from "./PermissionsPage";
 import { enabledModuleSubpages, type V2CategoryId, type V2ModuleSubpageMeta } from "./registry";
 
 const Integrations = lazyPage(() => import("../settings/Integrations").then((m) => m.Integrations));
 const LabsSettings = lazyPage(() => import("../settings/Labs").then((m) => m.LabsSettings));
 const ModuleFeaturesForm = lazyPage(() => import("../settings/configuration/ConfigurationForm").then((m) => m.ConfigurationForm));
 const Repositories = lazyPage(() => import("../settings/Repositories").then((m) => m.Repositories));
-const InboxTwinSettings = lazyPage(() => import("../settings/InboxTwinSettings").then((m) => m.InboxTwinSettings));
-const OutboundMessages = lazyPage(() => import("../settings/OutboundMessages").then((m) => m.OutboundMessages));
-const StandingAuthorizations = lazyPage(() => import("../settings/StandingAuthorizations").then((m) => m.StandingAuthorizations));
 
 export interface CategoryContentProps {
   category: V2CategoryId;
@@ -111,14 +108,14 @@ export function CategoryContent({
       return <KnowledgePage manager={linkedManager} />;
     case "automation":
       return (
-        <AutomationV2
+        <AutomationPage
           manager={linkedManager}
-          revealAnchor={scrollAnchor}
           onTriageModel={() => onNavigate("models", { sub: "agent.triage", view: "uses" })}
+          onOpenTaskWorkspace={() => onNavigate("modules", { sub: "task-workspace" })}
         />
       );
     case "safety":
-      return <SafetyV2 manager={linkedManager} />;
+      return <PermissionsPage manager={linkedManager} />;
     case "models":
       return (
         <ModelsSettings
@@ -207,58 +204,6 @@ export function CategoryContent({
     default:
       return null;
   }
-}
-
-function AutomationV2({
-  manager,
-  revealAnchor,
-  onTriageModel,
-}: {
-  manager?: string;
-  revealAnchor?: string | null;
-  onTriageModel: () => void;
-}) {
-  return (
-    <>
-      <ConfigurationManager manager={manager}>
-        {(target) => (
-          <Suspense fallback={<Loading />}>
-            <InboxTwinSettings manager={target} />
-          </Suspense>
-        )}
-      </ConfigurationManager>
-      <TriageSettings onModel={onTriageModel} />
-      <AssistantSettings bare manager={manager} revealAnchor={revealAnchor} />
-    </>
-  );
-}
-
-function SafetyV2({ manager }: { manager?: string }) {
-  const [outboundRevision, setOutboundRevision] = useState(0);
-  const changed = useCallback(() => setOutboundRevision((n) => n + 1), []);
-
-  return (
-    <>
-      <LocalApprovalSettings />
-      <SafetyApprovalsSettings manager={manager} />
-      <ConfigurationManager manager={manager}>
-        {(target) => (
-          <>
-            <PageBoundary page="outbound-messages">
-              <Suspense fallback={<Loading />}>
-                <OutboundMessages manager={target} changed={changed} />
-              </Suspense>
-            </PageBoundary>
-            <PageBoundary page="standing-authorizations">
-              <Suspense fallback={<Loading />}>
-                <StandingAuthorizations key={`${target}:${outboundRevision}`} manager={target} />
-              </Suspense>
-            </PageBoundary>
-          </>
-        )}
-      </ConfigurationManager>
-    </>
-  );
 }
 
 function AgentsV2({ section, manager }: { section: SettingsSection | null; manager?: string }) {
