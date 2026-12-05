@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
+import { AgyAcpClient } from '../lib/acp.js'
 import { toAgyId } from '../lib/map.js'
 import { createAgyRuntime } from '../lib/runtime.js'
 import '../lib/prompt-order.js'
@@ -732,4 +733,41 @@ test('promptInactivityMs immediately recycles a wedged Assistant ACP process wit
     try { process.kill(stuckPid, 0); return false } catch (error) { return error.code === 'ESRCH' }
   })
   await until('recycled assistant PID cleared', () => !pids()[assistant])
+})
+
+test('prompt-order forwards opts (signal, cancelled, expectedProc, onSent) on every acp.prompt call', async () => {
+  const client = new AgyAcpClient({ bin: 'agy' })
+  const seen = []
+  client.call = (method, params, timeout, opts) => {
+    seen.push({ method, params, timeout, opts })
+    opts?.onSent?.()
+    return Promise.resolve({ stopReason: 'end_turn' })
+  }
+
+  const ac = new AbortController()
+  const cancelled = () => false
+  const expectedProc = { pid: 4242 }
+  let onSentCount = 0
+  const opts = { signal: ac.signal, cancelled, expectedProc, onSent: () => { onSentCount++ } }
+
+  // 1. Workflow command with leading resource block (reordered path).
+  await client.prompt('sess-wf', [
+    { type: 'resource', resource: { uri: 'persona-context:///snapshot.txt', mimeType: 'text/plain', text: 'ctx' } },
+    { type: 'text', text: '  /plan ship it' },
+  ], opts)
+  assert.equal(seen.length, 1)
+  assert.deepEqual(seen[0].params.prompt.map((b) => b.type), ['text', 'resource'])
+  assert.equal(seen[0].params.prompt[0].text, '/plan ship it')
+  assert.equal(seen[0].opts, opts)
+  assert.equal(seen[0].opts?.signal, ac.signal)
+  assert.equal(seen[0].opts?.cancelled, cancelled)
+  assert.equal(seen[0].opts?.expectedProc, expectedProc)
+  assert.equal(onSentCount, 1)
+
+  // 2. Normal prompt / steer call (non-reordered path).
+  const steerOpts = { signal: ac.signal, cancelled, expectedProc, onSent: () => { onSentCount++ } }
+  await client.prompt('sess-steer', [{ type: 'text', text: 'follow up' }], steerOpts)
+  assert.equal(seen.length, 2)
+  assert.equal(seen[1].opts, steerOpts)
+  assert.equal(onSentCount, 2)
 })

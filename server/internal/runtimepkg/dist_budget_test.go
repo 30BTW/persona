@@ -223,7 +223,8 @@ func TestDistBudget(t *testing.T) {
 	// Including media items during Antigravity target_item_id rewind lookup, aligning rewind step/history with modeNotices,
 	// pruning stale auto-refusal notices on rewind, and clearing stale read flights (#23709) add 248 B (413,208 B -> 413,456 B).
 	// Guarding optional array defaults against null across Antigravity Desktop, ACP, DSH, OpenCode, Paseo, Pi, and runtime-sdk (#23821) adds 193 B (413,456 B -> 413,649 B).
-	const budget = 413_649
+	// Forwarding trailing opts (signal, cancelled, expectedProc, onSent) through Antigravity prompt-order.js (#23877) adds 8 B (413,649 B -> 413,657 B).
+	const budget = 413_657
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
