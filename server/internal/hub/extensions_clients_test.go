@@ -1,11 +1,14 @@
 package hub
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -81,5 +84,165 @@ func TestExtensionUIKeptAnswersByPlatform(t *testing.T) {
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.want) {
 			t.Errorf("%s from %q -> %d %q, want %d %q", tc.path, tc.client, w.Code, w.Body, tc.status, tc.want)
 		}
+	}
+}
+
+func TestKeptRoutePrimedThroughGzipServesValidOfflineResponses(t *testing.T) {
+	payload, err := json.Marshal(map[string]any{
+		"items": []string{strings.Repeat("kept-ui-entry-", 128)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) < gzipMinSize {
+		t.Fatalf("fixture payload too small for gzip threshold: %d < %d", len(payload), gzipMinSize)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		wrapGzip     bool
+		upstreamGzip bool
+	}{
+		{name: "upstream_gzip_via_routes", wrapGzip: false, upstreamGzip: true},
+		{name: "gzip_writer_over_kept_recorder", wrapGzip: true, upstreamGzip: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Vary", "Accept-Language")
+				if tc.upstreamGzip && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+					w.Header().Set("Content-Encoding", "gzip")
+					w.WriteHeader(http.StatusOK)
+					gz := gzip.NewWriter(w)
+					_, _ = gz.Write(payload)
+					_ = gz.Close()
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(payload)
+			})
+			h, _, srv := relayTestHubServing(t, handler)
+			targetURL := srv.URL + "/api/v1/extensions/-/ui"
+			if tc.wrapGzip {
+				// Exercise keptRecorder directly beneath gzipResponses + logRequests (as any non-longLived route sees).
+				wrapped := gzipResponses(h.logf, logRequests(h, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					r2 := r.Clone(r.Context())
+					r2.URL.Path = "/api/v1/extensions/-/ui"
+					h.relayTo(w, r2, false, devicesOwner)
+				})))
+				gzSrv := httptest.NewServer(wrapped)
+				t.Cleanup(gzSrv.Close)
+				targetURL = gzSrv.URL + "/kept-probe"
+			}
+			rawClient := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+			t.Cleanup(rawClient.CloseIdleConnections)
+
+			fetch := func(acceptEncoding string) (*http.Response, []byte) {
+				t.Helper()
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, targetURL, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+				if acceptEncoding != "" {
+					req.Header.Set("Accept-Encoding", acceptEncoding)
+				}
+				res, err := rawClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := io.ReadAll(res.Body)
+				res.Body.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res, body
+			}
+
+			decode := func(res *http.Response, raw []byte) []byte {
+				t.Helper()
+				if res.Header.Get("Content-Encoding") == "gzip" {
+					gr, err := gzip.NewReader(strings.NewReader(string(raw)))
+					if err != nil {
+						t.Fatalf("Content-Encoding=gzip with invalid gzip body: %v", err)
+					}
+					decoded, err := io.ReadAll(gr)
+					_ = gr.Close()
+					if err != nil {
+						t.Fatalf("gunzip body: %v", err)
+					}
+					return decoded
+				}
+				return raw
+			}
+
+			// 1. Prime kept cache online with a gzip-capable client.
+			res, raw := fetch("gzip")
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("online status = %d", res.StatusCode)
+			}
+			onlineReqID := res.Header.Get("X-Request-Id")
+			if got := decode(res, raw); string(got) != string(payload) {
+				t.Fatalf("online decoded mismatch: len=%d want=%d", len(got), len(payload))
+			}
+
+			// 2. Take the manager offline so subsequent requests are served from writeKept.
+			h.bus.mu.Lock()
+			delete(h.bus.current, devicesOwner)
+			h.bus.mu.Unlock()
+
+			// 3. Offline identity client must receive plain JSON without Content-Encoding: gzip.
+			resID, rawID := fetch("identity")
+			if resID.StatusCode != http.StatusOK {
+				t.Fatalf("offline identity status = %d", resID.StatusCode)
+			}
+			if ce := resID.Header.Get("Content-Encoding"); ce != "" {
+				t.Fatalf("offline identity got unexpected Content-Encoding %q", ce)
+			}
+			if string(rawID) != string(payload) {
+				t.Fatalf("offline identity body mismatch: len=%d want=%d", len(rawID), len(payload))
+			}
+			if got := resID.Header.Get("X-Request-Id"); got == "" || got == onlineReqID {
+				t.Fatalf("offline identity X-Request-Id = %q, must not reuse online %q", got, onlineReqID)
+			}
+
+			// 4. Offline gzip client must receive valid gzip/plain JSON and a fresh X-Request-Id.
+			resGzip, rawGzip := fetch("gzip")
+			if resGzip.StatusCode != http.StatusOK {
+				t.Fatalf("offline gzip status = %d", resGzip.StatusCode)
+			}
+			if got := decode(resGzip, rawGzip); string(got) != string(payload) {
+				t.Fatalf("offline gzip decoded mismatch: len=%d want=%d", len(got), len(payload))
+			}
+			if got := resGzip.Header.Get("X-Request-Id"); got == "" || got == onlineReqID {
+				t.Fatalf("offline gzip X-Request-Id = %q, must not reuse online %q", got, onlineReqID)
+			}
+
+			// 5. Concurrent offline gzip and identity reads must not race on cached header slices.
+			var wg sync.WaitGroup
+			for i := range 8 {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					enc := "gzip"
+					if i%2 == 1 {
+						enc = "identity"
+					}
+					r, b := fetch(enc)
+					if r.StatusCode != http.StatusOK {
+						t.Errorf("concurrent %s status = %d", enc, r.StatusCode)
+						return
+					}
+					if enc == "identity" && r.Header.Get("Content-Encoding") != "" {
+						t.Errorf("concurrent identity got Content-Encoding=%q", r.Header.Get("Content-Encoding"))
+						return
+					}
+					if string(decode(r, b)) != string(payload) {
+						t.Errorf("concurrent %s body mismatch", enc)
+					}
+				}(i)
+			}
+			wg.Wait()
+		})
 	}
 }

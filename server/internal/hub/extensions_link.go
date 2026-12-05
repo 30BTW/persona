@@ -696,6 +696,10 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 			}
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("Cookie")
+			if keep {
+				// Kept replies are replayed to both gzip and identity clients; let Transport negotiate and decode gzip into identity bytes.
+				pr.Out.Header.Del("Accept-Encoding")
+			}
 			if q := pr.Out.URL.Query(); q.Has("token") { // a WebSocket's credential in the query: the hub's too
 				q.Del("token")
 				pr.Out.URL.RawQuery = q.Encode()
@@ -732,12 +736,12 @@ func (h *Hub) relayTo(w http.ResponseWriter, r *http.Request, admin bool, id str
 		},
 	}
 	proxy.ServeHTTP(w, r)
-	if rec != nil && rec.status == http.StatusOK && !rec.over {
+	if rec != nil && rec.wroteHeader && rec.status == http.StatusOK && !rec.over && rec.header.Get("Content-Encoding") == "" {
 		h.ext.keptMu.Lock()
 		if h.ext.kept == nil {
 			h.ext.kept = map[string]keptAnswer{}
 		}
-		h.ext.kept[key] = keptAnswer{header: rec.Header().Clone(), body: rec.body}
+		h.ext.kept[key] = keptAnswer{header: rec.header, body: rec.body}
 		h.ext.keptMu.Unlock()
 	}
 }
@@ -780,7 +784,10 @@ func (h *Hub) writeKept(w http.ResponseWriter, key string) bool {
 		return false
 	}
 	for name, v := range k.header {
-		w.Header()[name] = v
+		if http.CanonicalHeaderKey(name) == "X-Request-Id" {
+			continue
+		}
+		w.Header()[name] = slices.Clone(v)
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(k.body)
@@ -790,14 +797,30 @@ func (h *Hub) writeKept(w http.ResponseWriter, key string) bool {
 // keptRecorder copies what it writes, to keep it.
 type keptRecorder struct {
 	http.ResponseWriter
-	status int
-	body   []byte
-	over   bool
+	status      int
+	header      http.Header
+	wroteHeader bool
+	body        []byte
+	over        bool
 }
 
-func (k *keptRecorder) WriteHeader(code int) { k.status = code; k.ResponseWriter.WriteHeader(code) }
+func (k *keptRecorder) captureHeader(code int) {
+	if k.wroteHeader || code < 200 {
+		return
+	}
+	k.wroteHeader = true
+	k.status = code
+	k.header = k.Header().Clone()
+	k.header.Del("X-Request-Id")
+}
+
+func (k *keptRecorder) WriteHeader(code int) {
+	k.captureHeader(code)
+	k.ResponseWriter.WriteHeader(code)
+}
 
 func (k *keptRecorder) Write(p []byte) (int, error) {
+	k.captureHeader(http.StatusOK)
 	if !k.over {
 		if len(k.body)+len(p) > keptMost {
 			k.over, k.body = true, nil
