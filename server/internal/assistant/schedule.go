@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
+	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -3962,21 +3963,6 @@ func (s *Service) waitTurnEndOnReady(ctx context.Context, machine, sid string, o
 	return s.waitTurnEndTracked(ctx, machine, sid, onReady, false)
 }
 
-// itemShowsTurnEnded reports whether it is a terminal turn item (turn_duration or assistant text reply),
-// as opposed to an in-progress step such as tool_use, thinking, tool_result, user prompt, or startup system notice.
-func itemShowsTurnEnded(it proto.Item) bool {
-	if it.TurnDuration != nil || it.Kind == turnDurationKind {
-		return true
-	}
-	return it.Role == "assistant" && (it.Kind == "" || it.Kind == proto.KindText)
-}
-
-// itemShowsMidTurnWork reports whether it proves the turn is still mid-execution (a tool call or thinking step)
-// even when cached session status has not caught up to working yet.
-func itemShowsMidTurnWork(it proto.Item) bool {
-	return it.Role == "assistant" && (it.Kind == proto.KindToolUse || it.Kind == proto.KindThinking)
-}
-
 func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, onReady func(), rebuilt bool) (ended, ran bool) {
 	poll := turnPollInterval
 	if s.turnPoll > 0 {
@@ -3985,6 +3971,26 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 	before, beforeOK := s.lastItemID(ctx, machine, sid)
 	if onReady != nil {
 		onReady()
+	}
+	midTurn := func(it proto.Item, hasLast bool) bool {
+		if !hasLast {
+			return false
+		}
+		if schedulewatch.ItemShowsMidTurnWork(it) {
+			return true
+		}
+		if !schedulewatch.IsCompactionNotice(it) {
+			return false
+		}
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		var res struct {
+			Items []proto.Item `json:"items"`
+		}
+		if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "limit": 8, "lazy_images": true}, &res); err != nil {
+			return false
+		}
+		return schedulewatch.TailShowsMidTurnWork(res.Items, turnDurationKind)
 	}
 	idle := 0
 	preIdleID := ""
@@ -4013,21 +4019,19 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 			}
 			continue
 		}
-		if c.Starting {
+		if schedulewatch.SessionInProgress(c) {
 			idle, preIdleID = 0, ""
 			continue
 		}
 		if !ran {
-			// A newly landed user prompt, startup system item, or mid-turn tool_use/thinking/tool_result means
-			// the turn is starting or still executing, not finished. Only a TurnError, a turn_duration item, or
-			// an assistant text reply that remains the last item across two idle polls proves it ended before
-			// the first working poll.
+			// A newly landed user prompt, startup system item, compaction notice, or mid-turn
+			// tool_use/thinking/tool_result means the turn is starting or still executing, not finished.
 			it, hasLast := s.lastItem(ctx, machine, sid)
 			if hasLast && beforeOK && it.ID != before {
 				if c.TurnError != "" || it.TurnDuration != nil || it.Kind == turnDurationKind {
 					return true, false
 				}
-				if itemShowsTurnEnded(it) {
+				if schedulewatch.ItemShowsTurnEnded(it, turnDurationKind) {
 					if it.ID == preIdleID {
 						if idle++; idle >= 2 {
 							return true, false
@@ -4042,7 +4046,7 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 			}
 			preIdleID = ""
 			if rebuilt {
-				if hasLast && itemShowsMidTurnWork(it) {
+				if !schedulewatch.SessionHardStopped(c) && midTurn(it, hasLast) {
 					idle = 0
 					continue
 				}
@@ -4053,6 +4057,12 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 				idle = 0
 			}
 			continue
+		}
+		if !schedulewatch.SessionHardStopped(c) {
+			if it, hasLast := s.lastItem(ctx, machine, sid); midTurn(it, hasLast) {
+				idle = 0
+				continue
+			}
 		}
 		if idle++; idle >= 2 {
 			return true, true
@@ -4089,8 +4099,8 @@ func (s *Service) stillEnded(ctx context.Context, machine, sid string, items []p
 	if len(items) == 0 {
 		return false
 	}
-	c, ok := s.session(ctx, machine, sid)
-	if !ok || c.Status == proto.StatusWorking || c.State == proto.StateWorking || c.Starting {
+	c, ok := s.ownSession(ctx, machine, sid)
+	if !ok || schedulewatch.SessionInProgress(c) {
 		return false
 	}
 	id, ok := s.lastItemID(ctx, machine, sid)
