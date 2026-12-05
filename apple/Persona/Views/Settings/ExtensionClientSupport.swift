@@ -54,13 +54,9 @@ nonisolated struct ExtensionClientSupportPresentation: Equatable, Hashable, Send
             : String(localized: "Open the extension’s pages on a supported device. You can still manage it here.")
     }
 
-    /// Current client platform matching `ExtensionUIContext.platform` (or `mac` on macOS).
+    /// Current client platform: `ExtensionUIContext.platform`.
     static var currentPlatform: String {
-        #if os(macOS)
-        ExtensionPlatform.mac
-        #else
         ExtensionUIContext.platform
-        #endif
     }
 
     /// Canonical known platforms in `ExtensionPlatform.all` order, omitting unknown and empty entries.

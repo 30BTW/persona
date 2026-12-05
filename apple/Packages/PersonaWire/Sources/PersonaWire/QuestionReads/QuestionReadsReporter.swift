@@ -46,7 +46,7 @@ public actor QuestionReadsReporter {
     /// A new opening refreshes the Hub's marks before posting any locally pending IDs.
     public func open(_ conversation: Conversation, isActive: Bool, at time: Date = .now) {
         if current == conversation {
-            setActive(isActive, for: conversation)
+            setConversationActive(isActive, for: conversation)
             return
         }
         current = conversation
@@ -57,7 +57,7 @@ public actor QuestionReadsReporter {
         scheduleSync(conversation.session, book)
     }
 
-    public func setActive(_ active: Bool, for conversation: Conversation) {
+    public func setConversationActive(_ active: Bool, for conversation: Conversation) {
         guard current == conversation, isActive != active, let book = books[conversation.session] else { return }
         isActive = active
         scheduleSync(conversation.session, book)

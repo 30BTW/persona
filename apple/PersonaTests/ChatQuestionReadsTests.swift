@@ -147,7 +147,7 @@ final class ChatQuestionReadsTests: XCTestCase {
         pairing.config.token = "replacement"
         link.updateQuestionReadPairings([pairing])
         XCTAssertNotEqual(link.questionReads?.id, first.id)
-        first.setActive(true, for: opening)
+        first.setConversationActive(true, for: opening)
         XCTAssertFalse(first.needsObservation(target, in: opening))
         link.updateQuestionReadPairings([])
         XCTAssertNil(link.questionReads)

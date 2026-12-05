@@ -46,7 +46,6 @@ struct OverviewView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var overview = OverviewModel()
 
     private var activeTaskID: String {
@@ -56,10 +55,9 @@ struct OverviewView: View {
     }
 
     private var gridColumns: [GridItem] {
-        let count = dynamicTypeSize.isAccessibilitySize ? 1 : 2
-        return Array(
+        Array(
             repeating: GridItem(.flexible(), spacing: Theme.Space.m, alignment: .top),
-            count: count
+            count: 2
         )
     }
 

@@ -87,10 +87,10 @@ extension ChatLine {
         return conversation
     }
 
-    func setActive(_ active: Bool, for conversation: Conversation) {
+    func setConversationActive(_ active: Bool, for conversation: Conversation) {
         guard current == conversation, active != self.active else { return }
         self.active = active
-        enqueue { await $0.setActive(active, for: conversation) }
+        enqueue { await $0.setConversationActive(active, for: conversation) }
     }
 
     func close(_ conversation: Conversation) {
@@ -159,7 +159,7 @@ extension ChatLine {
             self.key = key
             conversation = hub?.open(key, isActive: isActive)
         } else if let conversation {
-            hub?.setActive(isActive, for: conversation)
+            hub?.setConversationActive(isActive, for: conversation)
         }
     }
 
