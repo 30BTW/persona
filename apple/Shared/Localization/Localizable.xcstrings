@@ -95,6 +95,54 @@
         }
       }
     },
+    "%@: %@ [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@：%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@：%2$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Accepted [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accepted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已采纳"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "All %lld runs done [History]": {
       "comment": "Inbox History rows (#23228)",
       "localizations": {
@@ -131,6 +179,78 @@
       },
       "extractionState": "manual"
     },
+    "All [History]": {
+      "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Allowed [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允许"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Answered [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answered"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已答复"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Apple Watch [Meeting Device]": {
       "localizations": {
         "en": {
@@ -152,6 +272,102 @@
           }
         }
       }
+    },
+    "Assistant answered [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant answered"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントが回答"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手已代答"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "By the extension %@ [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By the extension %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拡張機能 %@ で"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由扩展「%@」"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Cancelled [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Cards [History]": {
+      "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cards"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カード"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡片"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Computer [Meeting Device]": {
       "localizations": {
@@ -639,6 +855,54 @@
       },
       "extractionState": "manual"
     },
+    "Decisions [History]": {
+      "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decisions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "判断"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "决定"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Declined [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Declined"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拒否済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已拒绝"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Delete %lld To-dos?": {
       "comment": "Selecting several to-dos in the To-dos list (#23288): Asked before deleting the picked to-dos.",
       "localizations": {
@@ -697,6 +961,30 @@
           }
         }
       }
+    },
+    "Dismissed [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismissed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "却下済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已忽略"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Done [History]": {
       "comment": "Inbox History rows (#23228)",
@@ -953,6 +1241,30 @@
         }
       }
     },
+    "Expired [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expired"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "期限切れ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已过期"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Failed [History]": {
       "comment": "Inbox History rows (#23228)",
       "localizations": {
@@ -1119,6 +1431,78 @@
         }
       }
     },
+    "In %@ [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ で"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在%@里"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "In Lark [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Lark"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lark で"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在飞书里"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "In progress [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In progress"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進行中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进行中"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Inbox or History [Inbox]": {
       "extractionState": "manual",
       "localizations": {
@@ -1251,6 +1635,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "下周"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Nothing of This Kind [History]": {
+      "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing of This Kind"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この種類の記録はありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这一类还没有记录"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Nothing of this kind is in History yet. [History]": {
+      "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing of this kind is in History yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この種類はまだ記録にありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记录里还没有这一类。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Notifications [History]": {
+      "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主动通知"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "On %@ [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ で"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「%@」上"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Open Conversation [History]": {
+      "comment": "Inbox History: open where a line came from (#23025, the web's words)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Conversation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元の会話を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开原对话"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Open To-do [History]": {
+      "comment": "Inbox History: open where a line came from (#23025, the web's words)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open To-do"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のToDoを開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看原待办"
           }
         }
       },
@@ -1462,6 +1990,30 @@
           }
         }
       }
+    },
+    "Resolved [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解決済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已处理"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "resources.quotas.none": {
       "comment": "Resources Subscription Quotas section: no account has reported a usage window",
@@ -1797,6 +2349,102 @@
           }
         }
       }
+    },
+    "Scheduled Tasks [History]": {
+      "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduled Tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定期タスク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时任务"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Sent for rework [History]": {
+      "comment": "Inbox History: answered cards and decisions (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent for rework"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差し戻し"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已打回修改"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Show [History]": {
+      "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Show All [History]": {
+      "comment": "Inbox History's kind menu (the History redesign's P4, #23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示全部"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Shows why and what to do": {
       "extractionState": "manual",
@@ -3562,6 +4210,30 @@
           }
         }
       }
+    },
+    "Where [History]": {
+      "comment": "Inbox History details: where a card was answered (#23025)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Where"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答した場所"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在哪答的"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Why [Machine Limits]": {
       "extractionState": "manual",
@@ -260417,52 +261089,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "通知"
-          }
-        }
-      }
-    },
-    "Open Chat [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Chat"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "会話を開く"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开对话"
-          }
-        }
-      }
-    },
-    "Open To-do [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open To-do"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ToDoを開く"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开待办"
           }
         }
       }

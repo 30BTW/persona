@@ -24,6 +24,8 @@ struct InboxHistoryRowsTests {
             switch $0 {
             case .record(let entry): entry.id
             case .runs(let runs): "\(runs.title)×" + runs.entries.map(\.id).joined(separator: "+")
+            case .answer(let answer): answer.id
+            case .decision(let decision): decision.id
             }
         }
     }

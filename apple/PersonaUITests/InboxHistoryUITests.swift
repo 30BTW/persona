@@ -103,6 +103,35 @@ final class InboxHistoryUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
     }
 
+    /// An answered card (#23025, MOCK_ANSWERED_VIA=1) is among the records; its details keep the call under Original; the
+    /// "All ⌄" menu (the redesign's P4) shows cards alone.
+    @MainActor func testAnAnsweredCardAndTheKindMenu() async throws {
+        var r = URLRequest(url: try XCTUnwrap(URL(string: hub + "/api/v1/interactions/history?limit=5")))
+        r.setValue("Bearer mock", forHTTPHeaderField: "Authorization")
+        let (data, _) = try await URLSession.shared.data(for: r)
+        guard String(decoding: data, as: UTF8.self).contains("ix_via_web") else {
+            throw XCTSkip("this mock hub lists no answered cards (MOCK_ANSWERED_VIA=1)")
+        }
+        let app = launch()
+        let card = element(app, "notifications.answer.ix_via_web")
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "no answered card:\n\(app.debugDescription)")
+        card.tap()
+        let raw = element(app, "notifications.details.raw")
+        XCTAssertTrue(raw.waitForExistence(timeout: 5), "no Original in the card's details:\n\(app.debugDescription)")
+        try shot(app, "card-details")
+        app.buttons["sheet-close"].firstMatch.tap()
+
+        let menu = app.buttons["inbox.history.kind"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "no kind menu:\n\(app.debugDescription)")
+        menu.tap()
+        let cards = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@ OR label == %@", "Cards", "卡片", "カード")).firstMatch
+        XCTAssertTrue(cards.waitForExistence(timeout: 5), "no Cards in the menu:\n\(app.debugDescription)")
+        cards.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "notifications.row.ntf_mock_flight").exists, "a notification shows under Cards")
+        try shot(app, "kind-cards")
+    }
+
     /// The pushed result and the run of one task, next to each other, are one line until it is opened.
     @MainActor func testSuccessesInARowFoldAndOpenInPlace() async throws {
         // The mock dates its records hours before now: in the hour after 2 a.m. the two runs fall on two days, and a

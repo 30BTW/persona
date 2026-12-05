@@ -2793,6 +2793,18 @@ nonisolated struct APIClient: Sendable {
         }
     }
 
+    /// The cards of every session and how they ended (GET /api/v1/interactions/history without a session), newest
+    /// first, for the Inbox's History (#23025); a row this app can't read is left out.
+    func interactionHistory(limit: Int) async throws -> [InteractionRecord] {
+        struct Body: Decodable { var interactions: [Lossy<InteractionRecord>]? }
+        let rows = try await get("/api/v1/interactions/history", query: ["limit": String(limit)], as: Body.self)
+        return (rows.interactions ?? []).compactMap(\.value).map {
+            var r = $0
+            r.interaction.group = group
+            return r
+        }
+    }
+
     /// Change Answer (#544): the user's answers to a question the assistant answered go to the agent as a message.
     /// `manager`: the card's; the question is no longer pending, so the hub routes by the manager named.
     func reanswer(_ id: String, answers: [String: String], manager: String? = nil) async throws {

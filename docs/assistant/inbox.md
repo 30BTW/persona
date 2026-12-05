@@ -1229,10 +1229,13 @@ where something needs you.
   the time on the first and the state word and the summary on the second, which makes the row about 56 px. Why a tint and not a solid
   fill: six solid marks down a list read as six warnings, which a record that went fine is not. The owner approved this design in the
   Persona main chat on 2026-12-06.
-- **On the iPhone (#23228)**: the same rows in an inset grouped list, about 60 pt, the state word in its tile's color. Tapping a row
-  opens its details in a sheet (the exact time, where it came from, its whole text, a button to its conversation, to-do or link); the
-  long press shows the exact time and opens the same place. VoiceOver reads the title, the line under it and the exact time. The
-  iPhone's own marking code went with Mark handled / Reopen; the hub's state and its `POST …/ack` are unchanged.
+- **On the iPhone (#23228, #23025)**: the same rows in an inset grouped list, about 60 pt, the state word in its tile's color, the
+  kind menu at the top trailing corner. Tapping a row opens its details in a sheet; the long press shows the exact time and opens the
+  same place. VoiceOver reads the title, the line under it and the exact time. The iPhone's own marking code went with Mark handled /
+  Reopen; the hub's state and its `POST …/ack` are unchanged. A card you answered is titled by what it asked (several questions: all
+  of them, listed) or what it did, its second line how it ended, the answer and where it was answered (only when the hub recorded a
+  device name, an extension or a channel); a decision you made is titled by its to-do, its second line how it went and the note it
+  was asked with.
 - **Filters**: one "All ⌄" menu at the end of the filter row (#23839), whose trigger says the kind on show: All ·
   Notifications · Decisions · Cards · Scheduled tasks, the same words as iPhone's (#23025).
 - **A card says what it is about (#23839)**: a permission card's row and its details say the action in the owner's words -- "Add an

@@ -7,7 +7,8 @@ import SwiftUI
 /// two-line row each (#23228, the History redesign approved 2026-12-06): a soft tile whose color says the kind and
 /// outcome, the title, the outcome word and summary under it, and, on today's rows only, how long ago (`WhenText`).
 /// Silent and held notifications are listed even when push grading is off, with the plain-words reason each did not
-/// ring. Tapping a row opens its details in a sheet, with the way to its conversation; its long-press shows the exact
+/// ring. Among them, by time, the cards you answered and the to-do decisions you made (#23025, as the web lists them):
+/// one still waiting is Needs you's, not History's. Tapping a row opens its details in a sheet, with the way to its conversation; its long-press shows the exact
 /// time and opens it. Successes of one scheduled task in a row fold into one line that opens in place. History is a
 /// record: it has no handled state, no filter by it and counts nothing (what needs you is in Needs you; a count of it
 /// comes from the hub). `focus`: a record a link named, scrolled to and picked out once it is listed.
@@ -68,6 +69,14 @@ struct InboxHistoryList: View {
                                 if opened.contains(runs.id) {
                                     ForEach(runs.entries) { row($0, timed: day.isToday, folded: true) }
                                 }
+                            case .answer(let answer):
+                                InboxHistoryAnswerRow(answer: answer, timed: day.isToday, show: { shown = item }, open: open)
+                                    .listRowBackground(shown?.id == item.id ? Theme.accentTint : nil)
+                                    .id(answer.id)
+                            case .decision(let decision):
+                                InboxHistoryDecisionRow(decision: decision, timed: day.isToday, show: { shown = item }, open: open)
+                                    .listRowBackground(shown?.id == item.id ? Theme.accentTint : nil)
+                                    .id(decision.id)
                             }
                         }
                     } header: {
@@ -109,6 +118,10 @@ struct InboxHistoryList: View {
         .onChange(of: TasksStore.shared.todos.count) { _, _ in
             store.refreshDestinations()
         }
+        // A card still waiting is Needs you's (one home per request, #23025); one that stopped waiting is read again.
+        .onChange(of: model.interactions.count, initial: true) { _, _ in
+            store.setPending(Set(model.aggregatePendingInteractions.map(\.id)))
+        }
         // Midnight (or a new time zone): yesterday's lines leave Today.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             store.regroup()
@@ -117,7 +130,8 @@ struct InboxHistoryList: View {
     }
 
     private func row(_ entry: AssistantNotificationEntry, timed: Bool, folded: Bool = false) -> some View {
-        InboxHistoryRow(entry: entry, timed: timed, folded: folded, focused: entry.id == landed,
+        // Picked out: the record a link landed on, and the line whose details are open (as the web marks it).
+        InboxHistoryRow(entry: entry, timed: timed, folded: folded, focused: entry.id == landed || shown?.id == entry.id,
                         show: { shown = .record(entry) }, open: open)
             .id(entry.id)
     }
@@ -145,6 +159,24 @@ struct InboxHistoryList: View {
     }
 
     @ViewBuilder private var emptyState: some View {
+        if store.kind != .all, !store.items.isEmpty {
+            // Lines there are, none of the kind picked.
+            ContentUnavailableView {
+                Label(String(localized: "Nothing of This Kind [History]"), systemImage: Theme.Icon.notification)
+            } description: {
+                Text("Nothing of this kind is in History yet. [History]")
+            } actions: {
+                Button(String(localized: "Show All [History]")) { store.show(.all) }
+                    .lineLimit(1)
+                    .themedButton()
+            }
+            .accessibilityIdentifier("notifications-kind-empty")
+        } else {
+            stateView
+        }
+    }
+
+    @ViewBuilder private var stateView: some View {
         switch store.state {
         case .idle, .loading:
             ProgressView()
@@ -175,6 +207,44 @@ struct InboxHistoryList: View {
                 systemImage: Theme.Icon.notification,
                 description: Text("Alerts and silent notifications from Persona will appear here. [Notifications]")
             )
+        }
+    }
+}
+
+/// History's "All ⌄" menu (the History redesign's P4): which kind of line it shows, named on the button.
+struct InboxHistoryKindMenu: View {
+    private var store: AssistantNotificationsStore { .shared }
+
+    var body: some View {
+        Menu {
+            Picker(String(localized: "Show [History]"), selection: Binding(get: { store.kind }, set: { store.show($0) })) {
+                ForEach(InboxHistoryKind.allCases) { kind in
+                    Text(kind.title).tag(kind)
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Space.xxs) {
+                Text(store.kind.title)
+                ThemedIcon(Theme.Icon.expand)
+                    .font(Theme.Font.captionStrong)
+                    .accessibilityHidden(true)
+            }
+            .lineLimit(1)
+        }
+        .accessibilityLabel(String(localized: "Show [History]"))
+        .accessibilityValue(store.kind.title)
+        .accessibilityIdentifier("inbox.history.kind")
+    }
+}
+
+extension InboxHistoryKind {
+    var title: String {
+        switch self {
+        case .all: String(localized: "All [History]")
+        case .notifications: String(localized: "Notifications [History]")
+        case .decisions: String(localized: "Decisions [History]")
+        case .cards: String(localized: "Cards [History]")
+        case .scheduled: String(localized: "Scheduled Tasks [History]")
         }
     }
 }
@@ -219,8 +289,8 @@ extension InboxHistoryLook.Status {
 enum InboxHistoryOpen {
     static func label(for destination: AssistantNotificationDestination) -> String {
         switch destination {
-        case .conversation, .session: String(localized: "Open Chat [Notifications]")
-        case .todo: String(localized: "Open To-do [Notifications]")
+        case .conversation, .session: String(localized: "Open Conversation [History]")
+        case .todo: String(localized: "Open To-do [History]")
         case .url: String(localized: "Open Link [Notifications]")
         }
     }
@@ -419,8 +489,11 @@ private struct InboxHistoryDetails: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.l) {
-                    if case .record(let entry) = item {
-                        InboxHistoryRecordDetails(entry: entry)
+                    switch item {
+                    case .record(let entry): InboxHistoryRecordDetails(entry: entry)
+                    case .answer(let answer): InboxHistoryAnswerDetails(answer: answer)
+                    case .decision(let decision): InboxHistoryDecisionDetails(decision: decision)
+                    case .runs: EmptyView()
                     }
                 }
                 .padding(.horizontal, Theme.Space.page)
@@ -456,6 +529,8 @@ private struct InboxHistoryDetails: View {
     private var destination: AssistantNotificationDestination? {
         switch item {
         case .record(let entry): entry.destination
+        case .answer(let answer): answer.destination
+        case .decision(let decision): .todo(decision.todoID)
         case .runs: nil
         }
     }
@@ -497,7 +572,233 @@ private struct InboxHistoryRecordDetails: View {
     }
 }
 
-/// The top of a line's details: its tile, its whole title and its outcome word.
+/// A card's outcome in words, its color and where it was answered (#23025).
+extension InboxHistoryAnswer {
+    var icon: String { isQuestion ? Theme.Icon.question : Theme.Icon.permissions }
+
+    var statusText: String {
+        switch outcome {
+        case .answered: String(localized: "Answered [History]")
+        case .answeredByAssistant: String(localized: "Assistant answered [History]")
+        case .allowed: String(localized: "Allowed [History]")
+        case .declined: String(localized: "Declined [History]")
+        case .resolved: String(localized: "Resolved [History]")
+        case .expired: String(localized: "Expired [History]")
+        case .cancelled: String(localized: "Cancelled [History]")
+        case .dismissed: String(localized: "Dismissed [History]")
+        }
+    }
+
+    var viaText: String? {
+        switch via {
+        case .device(let name): String(localized: "On \(name) [History]")
+        case .extensionNamed(let name): String(localized: "By the extension \(name) [History]")
+        case .channel(let channel): String(localized: "In \(channel) [History]")
+        case .lark: String(localized: "In Lark [History]")
+        case nil: nil
+        }
+    }
+
+    /// A card answered or allowed is a success; one declined, put away or that ran out is quiet, not a failure.
+    var tone: InboxHistoryLook.Tone {
+        switch outcome {
+        case .answered, .answeredByAssistant, .allowed: .positive
+        case .declined, .resolved, .expired, .cancelled, .dismissed: .quiet
+        }
+    }
+
+    /// The second line after the outcome word: the answer, where it was answered.
+    var rest: String? {
+        let parts = [answer, viaText].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: InboxHistoryRows.dot)
+    }
+}
+
+/// A decision's outcome in words and its color (#23025).
+extension InboxHistoryDecision {
+    var statusText: String {
+        switch outcome {
+        case .accepted: String(localized: "Accepted [History]")
+        case .rework: String(localized: "Sent for rework [History]")
+        case .done: String(localized: "Done [History]")
+        case .cancelled: String(localized: "Cancelled [History]")
+        case .dismissed: String(localized: "Dismissed [History]")
+        case .ongoing: String(localized: "In progress [History]")
+        case .resolved: String(localized: "Resolved [History]")
+        }
+    }
+
+    var tone: InboxHistoryLook.Tone {
+        switch outcome {
+        case .accepted, .done: .positive
+        case .ongoing, .rework: .info
+        case .cancelled, .dismissed, .resolved: .quiet
+        }
+    }
+}
+
+/// A card answered (#23025): tile · what it asked over how it ended, the answer and where · time (today only).
+/// Tapping shows its details; the long-press shows the exact time and opens its conversation.
+private struct InboxHistoryAnswerRow: View {
+    let answer: InboxHistoryAnswer
+    let timed: Bool
+    let show: () -> Void
+    let open: (AssistantNotificationDestination) -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            show()
+        } label: {
+            InboxHistoryLine(icon: answer.icon, tone: answer.tone, title: answer.title, word: answer.statusText,
+                             rest: answer.rest, date: answer.date, timed: timed)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if let date = answer.date { Text(WhenText.exact(date)) }
+            if let destination = answer.destination {
+                Button { open(destination) } label: {
+                    Label(InboxHistoryOpen.label(for: destination), systemImage: InboxHistoryOpen.icon(for: destination))
+                }
+            }
+        }
+        .accessibilityIdentifier("notifications.answer.\(answer.interactionID)")
+    }
+}
+
+/// A decision made (#23025): tile · the to-do over how it went and why it was asked · time (today only). Tapping shows
+/// its details; the long-press shows the exact time and opens the to-do.
+private struct InboxHistoryDecisionRow: View {
+    let decision: InboxHistoryDecision
+    let timed: Bool
+    let show: () -> Void
+    let open: (AssistantNotificationDestination) -> Void
+
+    var body: some View {
+        let destination = AssistantNotificationDestination.todo(decision.todoID)
+        Button {
+            Haptics.tap()
+            show()
+        } label: {
+            InboxHistoryLine(icon: Theme.Icon.decision, tone: decision.tone, title: decision.title,
+                             word: decision.statusText, rest: decision.summary, date: decision.date, timed: timed)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if let date = decision.date { Text(WhenText.exact(date)) }
+            Button { open(destination) } label: {
+                Label(InboxHistoryOpen.label(for: destination), systemImage: InboxHistoryOpen.icon(for: destination))
+            }
+        }
+        .accessibilityIdentifier("notifications.decision.\(decision.todoID)")
+    }
+}
+
+/// A card's details (#23025): what it asked and how it ended; when exactly and where it was answered; each question
+/// with its answer; a permission's call as made under Original, folded, to copy.
+private struct InboxHistoryAnswerDetails: View {
+    @Environment(AppModel.self) private var model
+    let answer: InboxHistoryAnswer
+    /// Open at first, as the mockup draws it: the details are where a permission's call is read.
+    @State private var rawOpen = true
+
+    var body: some View {
+        InboxHistoryDetailsHeader(icon: answer.icon, tone: answer.tone, title: answer.title, word: answer.statusText)
+        InboxHistoryFacts(facts: [
+            (String(localized: "When [History]"), answer.date.map { WhenText.exact($0) }),
+            (String(localized: "Where [History]"), answer.viaText),
+            (String(localized: "From [History]"), from),
+            (String(localized: "Outcome"), answer.isQuestion ? nil : answer.statusText),
+        ])
+        ForEach(Array(answer.pairs.enumerated()), id: \.offset) { _, pair in
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Text(pair.question)
+                    .font(Theme.Font.secondary)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Label {
+                    Text(pair.answer)
+                        .font(Theme.Font.bodyStrong)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } icon: {
+                    ThemedIcon(Theme.Icon.success)
+                        .foregroundStyle(Theme.positive)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+        if answer.pairs.isEmpty, let words = answer.answer {
+            Text(words)
+                .font(Theme.Font.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        if let raw = answer.raw {
+            DisclosureGroup(isExpanded: $rawOpen) {
+                HStack(alignment: .top, spacing: Theme.Space.s) {
+                    Text(raw)
+                        .font(Theme.Font.code)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        Haptics.tap()
+                        UIPasteboard.general.string = raw
+                    } label: {
+                        ThemedIcon(Theme.Icon.copy)
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: Theme.Size.tapTarget, minHeight: Theme.Size.tapTarget, alignment: .topTrailing)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Copy"))
+                }
+                .padding(Theme.Space.sm)
+                .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
+            } label: {
+                Text("Original")
+                    .font(Theme.Font.secondaryMedium)
+            }
+            .accessibilityIdentifier("notifications.details.raw")
+        }
+    }
+}
+
+extension InboxHistoryAnswerDetails {
+    /// Where the card came from, as the web's History names it: the main chat as Main Chat, else its session's title
+    /// (the app's, then the one the hub recorded), else its computer's name; nothing when none is known.
+    fileprivate var from: String? {
+        guard case .conversation(let machineID, let sessionID)? = answer.destination else { return nil }
+        let key = SessionKey(group: model.hub?.group ?? "", machineID: machineID, sessionID: sessionID)
+        if key == model.assistantMain { return String(localized: "Main Chat") }
+        let untitled: Set<String> = ["", "assistant", "Claude Code"]
+        for title in [model.session(key)?.title, answer.sessionTitle] {
+            if let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !untitled.contains(t) { return t }
+        }
+        let machine = model.machines.first { $0.id == machineID }?.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return machine?.isEmpty == false ? machine : nil
+    }
+}
+
+/// A decision's details (#23025): the to-do and how it went; when exactly; the note it was asked with.
+private struct InboxHistoryDecisionDetails: View {
+    let decision: InboxHistoryDecision
+
+    var body: some View {
+        InboxHistoryDetailsHeader(icon: Theme.Icon.decision, tone: decision.tone, title: decision.title,
+                                  word: decision.statusText)
+        InboxHistoryFacts(facts: [(String(localized: "When [History]"), decision.date.map { WhenText.exact($0) })])
+        if let note = decision.summary {
+            Text(note)
+                .font(Theme.Font.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// The top of a line's details: its tile, its whole title and its outcome word in a chip.
 struct InboxHistoryDetailsHeader: View {
     let icon: String
     let tone: InboxHistoryLook.Tone
@@ -508,16 +809,13 @@ struct InboxHistoryDetailsHeader: View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
             InboxHistoryTile(icon: icon, tone: tone)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] }
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Text(title)
-                    .font(Theme.Font.heading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                if let word {
-                    Text(word)
-                        .font(Theme.Font.secondaryMedium)
-                        .foregroundStyle(tone.word)
-                }
+            Text(title)
+                .font(Theme.Font.heading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            if let word {
+                Chip(text: word, look: tone == .positive || tone == .danger ? .tint(tone.word) : .neutral)
             }
         }
     }

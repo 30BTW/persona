@@ -7,19 +7,28 @@ import PersonaWire
 nonisolated enum InboxHistoryItem: Identifiable, Equatable, Sendable {
     case record(AssistantNotificationEntry)
     case runs(InboxHistoryRuns)
+    /// A card answered (#23025).
+    case answer(InboxHistoryAnswer)
+    /// A to-do decision made (#23025).
+    case decision(InboxHistoryDecision)
 
     var id: String {
         switch self {
         case .record(let entry): entry.id
         case .runs(let runs): runs.id
+        case .answer(let answer): answer.id
+        case .decision(let decision): decision.id
         }
     }
 
-    /// When it happened: the record's time, a folded line's newest run's.
+    /// When it happened: the record's time, a folded line's newest run's, when the card was answered or the decision
+    /// made.
     var date: Date? {
         switch self {
         case .record(let entry): entry.date
         case .runs(let runs): runs.date
+        case .answer(let answer): answer.date
+        case .decision(let decision): decision.date
         }
     }
 }
@@ -46,6 +55,26 @@ nonisolated struct InboxHistoryDay: Identifiable, Equatable, Sendable {
     var id: String { "day:\(Int(day.timeIntervalSince1970))" }
 }
 
+/// What the History list shows, picked in its "All ⌄" menu (the History redesign's P4, approved 2026-12-06): every
+/// line, or one kind: Persona's notifications (held ones too), decisions made, cards answered, scheduled tasks' runs.
+nonisolated enum InboxHistoryKind: String, CaseIterable, Identifiable, Sendable {
+    case all, notifications, decisions, cards, scheduled
+
+    var id: String { rawValue }
+
+    func shows(_ item: InboxHistoryItem) -> Bool {
+        switch (self, item) {
+        case (.all, _): true
+        case (.notifications, .record(let entry)): !entry.isRoutine
+        case (.scheduled, .record(let entry)): entry.isRoutine
+        case (.scheduled, .runs): true
+        case (.cards, .answer): true
+        case (.decisions, .decision): true
+        default: false
+        }
+    }
+}
+
 /// What a History line looks like (the redesign's P2): its tile (the record's kind and outcome in one color: success
 /// green, failure red, a reminder blue, anything else gray) and the outcome word its second line starts with.
 nonisolated struct InboxHistoryLook: Equatable, Sendable {
@@ -58,9 +87,14 @@ nonisolated struct InboxHistoryLook: Equatable, Sendable {
 }
 
 nonisolated enum InboxHistoryRows {
-    /// The list's lines, in the records' order: each record its own line, except that two or more successes of one
-    /// scheduled task in a row on one day fold into one (a fold never reaches across midnight: each day has a heading).
-    static func items(_ entries: [AssistantNotificationEntry], calendar: Calendar = .autoupdatingCurrent) -> [InboxHistoryItem] {
+    /// The list's lines, newest first: the records (in their order, which the store already sorts), the cards answered
+    /// and the decisions made, each its own line, except that two or more successes of one scheduled task in a row on
+    /// one day fold into one (a fold never reaches across midnight: each day has a heading). A tie keeps the records
+    /// first (the sort is stable).
+    static func items(_ entries: [AssistantNotificationEntry], answers: [InboxHistoryAnswer] = [],
+                      decisions: [InboxHistoryDecision] = [], calendar: Calendar = .autoupdatingCurrent) -> [InboxHistoryItem] {
+        let merged = (entries.map(InboxHistoryItem.record) + answers.map(InboxHistoryItem.answer)
+            + decisions.map(InboxHistoryItem.decision)).sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
         var out: [InboxHistoryItem] = []
         var run: [AssistantNotificationEntry] = []
         var runKey: String?
@@ -79,10 +113,10 @@ nonisolated enum InboxHistoryRows {
             runDay = nil
         }
 
-        for entry in entries {
-            guard let key = foldKey(entry) else {
+        for item in merged {
+            guard case .record(let entry) = item, let key = foldKey(entry) else {
                 flush()
-                out.append(.record(entry))
+                out.append(item)
                 continue
             }
             let day = entry.date.map { calendar.startOfDay(for: $0) }
