@@ -321,7 +321,7 @@ func (s *Service) handleRecoveredInbox(ctx context.Context, moves []inboxMove) {
 // round's (those it names as failed; a round without mail keeps them, and they go with mail itself). It says whether
 // that changed.
 func (b *inboxBook) recordReads(r assistantwire.InboxRound) bool {
-	next, changed := inboxview.SourceReadErrors(b.readErrs, r)
+	next, changed := inboxview.ReadErrorsAfterRound(b.readErrs, r)
 	b.readErrs = next
 	mailChanged := b.recordMailReads(r)
 	return changed || mailChanged

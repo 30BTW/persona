@@ -121,9 +121,9 @@ func ThingTag(tags []connector.Tag, key string) string {
 	return ""
 }
 
-// SourceReadErrors retains the read errors still applicable after a collection
+// ReadErrorsAfterRound retains the read errors still applicable after a collection
 // round and reports whether the set changed. Mail account errors are tracked separately.
-func SourceReadErrors(previous map[string]string, r assistantwire.InboxRound) (map[string]string, bool) {
+func ReadErrorsAfterRound(previous map[string]string, r assistantwire.InboxRound) (map[string]string, bool) {
 	next := map[string]string{}
 	for id, code := range previous {
 		if _, there := r.Names[id]; r.Names == nil || there {
