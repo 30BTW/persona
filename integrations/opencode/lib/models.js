@@ -357,14 +357,15 @@ export function resolveModel(input, catalog = []) {
 
 /** Build the runtime launcher entry for `runtime.hello` / `runtime.launchers`. */
 export function buildLauncher({ name = 'opencode', displayName = 'opencode', models = [], defaultModel = '' } = {}) {
-  const selected = models.find((m) => m.default)
+  const list = Array.isArray(models) ? models : []
+  const selected = list.find((m) => m.default)
   const model = selected?.id || defaultModel || ''
   return {
     name,
     agent: 'opencode',
     display_name: displayName || name,
     ...(model ? { model } : {}),
-    models,
+    models: list,
   }
 }
 

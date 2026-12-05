@@ -188,7 +188,8 @@ export function launchersOf(entries = [], roots = {}) {
  * one it offers; undefined when it offers none of Persona's (its own default applies). Persona's order is EFFORTS.
  */
 export function effortFor(asked, options = []) {
-  const offered = EFFORTS.filter((e) => options.includes(e))
+  const list = Array.isArray(options) ? options : []
+  const offered = EFFORTS.filter((e) => list.includes(e))
   if (offered.includes(asked)) return asked
   const rank = EFFORTS.indexOf(asked)
   return offered.filter((e) => EFFORTS.indexOf(e) < rank).at(-1) ?? offered[0]

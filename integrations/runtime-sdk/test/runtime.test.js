@@ -2070,3 +2070,16 @@ test('session.start strips timeout_ms, clamps huge values, and fires deadline Ab
     process.off('warning', onWarning)
   }
 })
+
+test('append and recent accept null arrays without throwing', async (t) => {
+  const n = await startFakeNode(t)
+  const rt = createRuntime(minimal(), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5 })
+  t.after(() => rt.stop())
+  rt.start()
+  await n.ready
+  assert.deepEqual(rt.recent(null), [])
+  await n.peer.call('session.watch', { session_id: 's1' })
+  assert.equal(rt.append('s1', { items: null, toSeq: 1, history: 'h' }), true)
+  await until('session.items pushed', () => n.last('session.items')?.to_seq === 1)
+  assert.deepEqual(n.last('session.items').items, [])
+})

@@ -143,6 +143,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		compactToken = ""
 	}
 	if err != nil {
+		n.logRuntimeSendErr(host, "session.send", id, err)
 		n.finishRuntimeCompaction(id, compaction, err.Error())
 		return nil, err
 	}

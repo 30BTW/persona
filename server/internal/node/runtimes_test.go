@@ -1398,3 +1398,124 @@ func TestRuntimeAskAlwaysKeysOnlyWhenAsked(t *testing.T) {
 		})
 	}
 }
+
+func TestRuntimeSendOmitsEmptyImagesOnWire(t *testing.T) {
+	n, _ := runtimeNode(t)
+	hello := map[string]any{
+		"runtime": agyDesktopRuntimeID,
+		"agent":   agyDesktopRuntimeID,
+		"name":    "Antigravity Desktop",
+		"version": "test",
+		"caps":    map[string]any{"send": true, "queue_edit": true},
+	}
+	host := dialRuntime(t, n, hello)
+	const sid = "desktop-agy-11111111-2222-4333-8444-555555555555"
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": sid, "cwd": "/w/app"}}})
+	waitFor(t, "listed", func() bool { _, ok := listed(t, n)[sid]; return ok })
+
+	for _, tc := range []struct {
+		name   string
+		params map[string]any
+	}{
+		{"omitted images", map[string]any{"session_id": sid, "text": "hello"}},
+		{"null images", map[string]any{"session_id": sid, "text": "hello again", "images": nil}},
+		{"empty images", map[string]any{"session_id": sid, "text": "hello empty", "images": []proto.Image{}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(host.got("session.send"))
+			if _, err := nodeCall(t, n, "session.send", tc.params); err != nil {
+				t.Fatalf("session.send: %v", err)
+			}
+			calls := host.got("session.send")
+			if len(calls) != before+1 {
+				t.Fatalf("got %d sends, want %d", len(calls), before+1)
+			}
+			raw := calls[len(calls)-1]
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				t.Fatalf("unmarshal wire send: %v", err)
+			}
+			if v, ok := obj["images"]; ok {
+				t.Fatalf("wire session.send unexpectedly included images=%s (full=%s)", v, raw)
+			}
+		})
+	}
+
+	// Non-empty images are still forwarded intact.
+	imgs := []proto.Image{{Mime: "image/png", Data: "aW1hZ2U="}}
+	if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": sid, "text": "with pic", "images": imgs}); err != nil {
+		t.Fatalf("session.send with images: %v", err)
+	}
+	var withImg struct {
+		Images []proto.Image `json:"images"`
+	}
+	calls := host.got("session.send")
+	if err := json.Unmarshal(calls[len(calls)-1], &withImg); err != nil || !slices.Equal(withImg.Images, imgs) {
+		t.Fatalf("wire images mismatch: got=%s err=%v", calls[len(calls)-1], err)
+	}
+
+	// session.queue.edit without keep omits null on the wire.
+	if _, err := nodeCall(t, n, "session.queue.edit", map[string]any{"session_id": sid}); err != nil {
+		t.Fatalf("session.queue.edit: %v", err)
+	}
+	editCalls := host.got("session.queue.edit")
+	var editObj map[string]json.RawMessage
+	if len(editCalls) != 1 || json.Unmarshal(editCalls[0], &editObj) != nil {
+		t.Fatalf("queue edit calls: %s", editCalls)
+	}
+	if v, ok := editObj["keep"]; ok {
+		t.Fatalf("wire session.queue.edit unexpectedly included keep=%s", v)
+	}
+}
+
+func TestRuntimeSendLogsUnexpectedCompanionError(t *testing.T) {
+	n, _ := runtimeNode(t)
+	var logs lockedLogBuffer
+	n.logger = log.New(&logs, "", 0)
+	hello := map[string]any{
+		"runtime": agyDesktopRuntimeID,
+		"agent":   agyDesktopRuntimeID,
+		"name":    "Antigravity Desktop",
+		"version": "test",
+		"caps":    map[string]any{"send": true},
+	}
+	host := dialRuntime(t, n, hello)
+	const sid = "desktop-agy-11111111-2222-4333-8444-555555555555"
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": sid, "cwd": "/w/app"}}})
+	waitFor(t, "listed", func() bool { _, ok := listed(t, n)[sid]; return ok })
+
+	var nextErr error
+	host.mu.Lock()
+	host.answer = func(method string, _ json.RawMessage) (any, error) {
+		if method == "session.send" {
+			return nil, nextErr
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	host.mu.Unlock()
+
+	// Coded refusal should not be logged as an unexpected companion exception.
+	nextErr = &rpc.Error{Code: "busy", Message: "session is busy"}
+	if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": sid, "text": "one"}); err == nil {
+		t.Fatal("expected busy error")
+	}
+	if got := logs.String(); got != "" {
+		t.Fatalf("unexpected log for coded refusal: %q", got)
+	}
+
+	// Uncoded companion exception must be logged with runtime, method, session, and redacted error text.
+	const fakeSecret = "superSecretValue1234567890"
+	nextErr = &rpc.Error{Message: "Cannot read properties of null (reading 'map') Authorization: Bearer " + fakeSecret}
+	if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": sid, "text": "two"}); err == nil {
+		t.Fatal("expected companion exception")
+	}
+	got := logs.String()
+	for _, want := range []string{agyDesktopRuntimeID, "session.send", sid, "Cannot read properties of null (reading 'map')"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("node log %q missing %q", got, want)
+		}
+	}
+	if strings.Contains(got, fakeSecret) {
+		t.Fatalf("node log leaked secret: %q", got)
+	}
+}

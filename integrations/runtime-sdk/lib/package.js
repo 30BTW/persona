@@ -388,7 +388,7 @@ export function installCurrent(store, hash, files, { keep = [] } = {}) {
     }
     const entries = readdirSync(store)
     const preserve = new Set([hash, before, currentHash(store)])
-    for (const active of keep) if (HASH_DIR.test(active)) preserve.add(active)
+    for (const active of keep ?? []) if (HASH_DIR.test(active)) preserve.add(active)
     try {
       for (const active of activeVersions(store)) preserve.add(active)
     } catch {

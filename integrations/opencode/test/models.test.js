@@ -239,3 +239,10 @@ test('normalizeModels marks at most one default model, ignores non-finite contex
   assert.equal(res.windows.has('inf'), false)
 })
 
+test('buildLauncher treats null models as an empty catalog', () => {
+  const launcher = buildLauncher({ models: null, defaultModel: 'openai/gpt-5' })
+  assert.deepEqual(launcher.models, [])
+  assert.equal(launcher.model, 'openai/gpt-5')
+})
+
+

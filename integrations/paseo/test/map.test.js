@@ -654,3 +654,7 @@ test('a retained archived conversation no longer belongs to a natively pinned wo
   assert.equal(history.workspace_id, undefined)
   assert.equal(agentRow({ ...agent, archivedAt: null }).workspace_id, 'wks_pinned')
 })
+
+test('effortFor treats null options as empty', () => {
+  assert.equal(effortFor('high', null), undefined)
+})

@@ -316,17 +316,18 @@ async _recoverMcpPreload({ sessionId, cwd, mcpServers, extraDirs, originMethod, 
 }
 async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeoutMs = 3e4, signal, onLateSession } = {}) {
   if (signal?.aborted) throw abortError(signal);
-  if ((this.inbox || this.guest) && Array.isArray(mcpServers) && mcpServers.length > 0) {
+  const servers = Array.isArray(mcpServers) ? mcpServers : [];
+  if ((this.inbox || this.guest) && servers.length > 0) {
     throw new RpcError(
       this.guest ? "Guest session/new cannot inject MCP servers before attestation" : "Inbox session/new cannot inject MCP servers before attestation",
       this.guest ? "guest_policy_error" : "inbox_policy_error",
     );
   }
-  const hasMcp = Array.isArray(mcpServers) && mcpServers.length > 0;
+  const hasMcp = servers.length > 0;
   const childBefore = hasMcp ? this.proc : null;
   const logOffset = hasMcp ? (childBefore ? this._nativeLogOffset(childBefore) : 0) : -1;
   const extraDirs = (Array.isArray(additionalDirectories) ? additionalDirectories.filter(Boolean) : []).map(dir => sessionPath(dir, this.launchCwd));
-  const params = { cwd: sessionPath(cwd, this.launchCwd), mcpServers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}) };
+  const params = { cwd: sessionPath(cwd, this.launchCwd), mcpServers: servers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}) };
   let aborted = false, rolledBack = false;
   const rollbackLate = id => {
     if (!rolledBack && id) {
@@ -335,7 +336,7 @@ async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeout
       onLateSession?.(id);
     }
   };
-  const mcpKey = JSON.stringify(mcpServers);
+  const mcpKey = JSON.stringify(servers);
   const extraDirsKey = JSON.stringify(extraDirs);
   const tracked = this.call("session/new", params, timeoutMs, { signal, keepPendingOnAbort: true, late: res => rollbackLate(res?.sessionId) }).then(res => {
     if (res?.sessionId) {
@@ -374,7 +375,7 @@ async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeout
         const recovery = await this._recoverMcpPreload({
           sessionId: res.sessionId,
           cwd,
-          mcpServers,
+          mcpServers: servers,
           extraDirs,
           originMethod: "session/new",
           initialRes: res,
@@ -422,14 +423,15 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
   await this.ensureStarted(0, opts);
   if (signal?.aborted) throw abortError(signal);
   (this.inbox || this.guest) && this._assertInboxAttested();
+  const servers = Array.isArray(mcpServers) ? mcpServers : [];
   const extraDirs = (Array.isArray(additionalDirectories) ? additionalDirectories.filter(Boolean) : []).map(dir => sessionPath(dir, this.launchCwd));
   const extraDirsKey = JSON.stringify(extraDirs);
-  const mcpKey = JSON.stringify(mcpServers);
+  const mcpKey = JSON.stringify(servers);
   const loaded = this.loadedSessions.get(sessionId);
-  if (loaded && (mcpServers.length > 0 || loaded.mcpKey) && (mcpServers.length === 0 || loaded.mcpKey === mcpKey) && loaded.extraDirsKey === extraDirsKey) return;
+  if (loaded && (servers.length > 0 || loaded.mcpKey) && (servers.length === 0 || loaded.mcpKey === mcpKey) && loaded.extraDirsKey === extraDirsKey) return;
   const sessionCwd = sessionPath(cwd, this.launchCwd);
-  const params = { sessionId, cwd: sessionCwd && existsSync(sessionCwd) ? sessionCwd : process.env.HOME || "/tmp", mcpServers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}) };
-  const hasMcp = Array.isArray(mcpServers) && mcpServers.length > 0;
+  const params = { sessionId, cwd: sessionCwd && existsSync(sessionCwd) ? sessionCwd : process.env.HOME || "/tmp", mcpServers: servers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}) };
+  const hasMcp = servers.length > 0;
   const childBefore = hasMcp ? this.proc : null;
   const logOffset = hasMcp ? this._nativeLogOffset(childBefore) : -1;
   let res = await this.call("session/resume", params, 3e4, opts);
@@ -442,7 +444,7 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
       const recovery = await this._recoverMcpPreload({
         sessionId,
         cwd,
-        mcpServers,
+        mcpServers: servers,
         extraDirs,
         originMethod: "session/resume",
         initialRes: res,

@@ -378,9 +378,16 @@ func (n *Node) continueInRuntime(ctx context.Context, id, text string, images []
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
-	err = h.peer.Call(cctx, "session.send", map[string]any{"session_id": to, "text": text, "images": images, "client_msg_id": clientMsgID}, nil)
-	if err != nil && !isRPCError(err) {
-		err = fmt.Errorf("%s: %w", h.label(), err)
+	sendParams := map[string]any{"session_id": to, "text": text, "client_msg_id": clientMsgID}
+	if len(images) > 0 {
+		sendParams["images"] = images
+	}
+	err = h.peer.Call(cctx, "session.send", sendParams, nil)
+	if err != nil {
+		if !isRPCError(err) {
+			err = fmt.Errorf("%s: %w", h.label(), err)
+		}
+		n.logRuntimeSendErr(h, "session.send", to, err)
 	}
 	return err
 }

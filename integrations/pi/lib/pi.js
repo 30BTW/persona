@@ -797,7 +797,7 @@ export function createPiHost(deps, options = {}) {
       async execute(toolCallId, params, signal, _onUpdate, ctx) {
         const s = track(ctx)
         const options = (params.options ?? []).filter((o) => typeof o === 'string' && o.trim())
-        const result = (text, answer, images = []) => ({ content: [{ type: 'text', text }, ...images],
+        const result = (text, answer, images = []) => ({ content: [{ type: 'text', text }, ...(Array.isArray(images) ? images : [])],
           details: { question: params.question, options, answer: answer ?? null } })
         if (signal?.aborted) return result('The question was withdrawn: the user stopped this turn.')
         const done = new AbortController() // takes back whatever still asks once there is an outcome
@@ -806,7 +806,7 @@ export function createPiHost(deps, options = {}) {
         const stop = () => settle({ stopped: true })
         signal?.addEventListener('abort', stop, { once: true })
         const asking = {
-          answer: (text, images = []) => settle({ answer: text, images }),
+          answer: (text, images = []) => settle({ answer: text, images: Array.isArray(images) ? images : [] }),
           withdraw: stop,
         }
         s.asking = asking

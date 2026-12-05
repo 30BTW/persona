@@ -321,20 +321,23 @@ export class OpencodeAcpClient extends EventEmitter {
   }
 
   async newSession({ cwd, mcpServers = [], systemPrompt }, timeoutMs = DEFAULT_RPC_TIMEOUT_MS) {
-    const res = await this.call('session/new', { cwd, mcpServers, ...(systemPrompt === undefined ? {} : { systemPrompt }) }, timeoutMs)
+    const servers = Array.isArray(mcpServers) ? mcpServers : []
+    const res = await this.call('session/new', { cwd, mcpServers: servers, ...(systemPrompt === undefined ? {} : { systemPrompt }) }, timeoutMs)
     if (res?.sessionId) this.loadedSessions.add(res.sessionId)
     return res
   }
 
   async loadSession({ sessionId, cwd, mcpServers = [] }, timeoutMs = DEFAULT_RPC_TIMEOUT_MS) {
-    const res = await this.call('session/load', { sessionId, cwd, mcpServers }, timeoutMs)
+    const servers = Array.isArray(mcpServers) ? mcpServers : []
+    const res = await this.call('session/load', { sessionId, cwd, mcpServers: servers }, timeoutMs)
     this.loadedSessions.add(sessionId)
     return res
   }
 
   async resumeSession({ sessionId, cwd, mcpServers = [], systemPrompt }, timeoutMs = DEFAULT_RPC_TIMEOUT_MS) {
     // resume reconnects without replaying the transcript as session/update.
-    const res = await this.call('session/resume', { sessionId, cwd, mcpServers, ...(systemPrompt === undefined ? {} : { systemPrompt }) }, timeoutMs)
+    const servers = Array.isArray(mcpServers) ? mcpServers : []
+    const res = await this.call('session/resume', { sessionId, cwd, mcpServers: servers, ...(systemPrompt === undefined ? {} : { systemPrompt }) }, timeoutMs)
     this.loadedSessions.add(sessionId)
     return res
   }

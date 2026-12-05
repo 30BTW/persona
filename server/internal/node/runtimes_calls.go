@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -265,7 +266,7 @@ type runtimeCallParams struct {
 	Force             bool                      `json:"force"`
 	SessionID         string                    `json:"session_id"`
 	Text              string                    `json:"text"`
-	Images            []proto.Image             `json:"images"`
+	Images            []proto.Image             `json:"images,omitempty"`
 	SinceSeq          int                       `json:"since_seq"`
 	History           string                    `json:"history"`
 	FoldWork          bool                      `json:"fold_work"`
@@ -425,7 +426,10 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 						return err
 					}
 				}
-				input := map[string]any{"session_id": p.SessionID, "text": p.Text, "images": p.Images}
+				input := map[string]any{"session_id": p.SessionID, "text": p.Text}
+				if len(p.Images) > 0 {
+					input["images"] = p.Images
+				}
 				if !syntheticSegment {
 					input["client_msg_id"] = opts.ClientMsgID
 				}
@@ -464,6 +468,9 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
 				out, err := call(method, input)
 				finishAgy(err, false)
+				if err != nil {
+					n.logRuntimeSendErr(h, method, p.SessionID, err)
+				}
 				said = out
 				if err == nil && h.agent() == agyAgent && n.clearAgyStopped(p.SessionID, sentAt) {
 					n.publishSessionsSoon()
@@ -709,7 +716,11 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if err := json.Unmarshal(params, &edit); err != nil {
 			return nil, err, true
 		}
-		out, err := call(method, map[string]any{"session_id": p.SessionID, "keep": edit.Keep})
+		editParams := map[string]any{"session_id": p.SessionID}
+		if keep := bytes.TrimSpace(edit.Keep); len(keep) > 0 && !bytes.Equal(keep, []byte("null")) {
+			editParams["keep"] = edit.Keep
+		}
+		out, err := call(method, editParams)
 		return out, err, true
 	case "session.queue.send_now":
 		if !caps.QueueSendNow || strings.Contains(p.SessionID, subagentSep) {
@@ -878,6 +889,27 @@ func runtimeAnswerFlag(answer json.RawMessage, flag string) bool {
 func isRPCError(err error) bool {
 	var e *rpc.Error
 	return errors.As(err, &e)
+}
+
+// unexpectedRuntimeSendErr reports whether a runtime session.send failure is an unexpected companion exception or
+// transport error rather than a coded RPC refusal or caller cancellation.
+func unexpectedRuntimeSendErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var re *rpc.Error
+	if !errors.As(err, &re) {
+		return !errors.Is(err, context.Canceled)
+	}
+	return re.Code == "" || re.Code == "internal"
+}
+
+func (n *Node) logRuntimeSendErr(h *runtimeConn, method, sessionID string, err error) {
+	if h == nil || !unexpectedRuntimeSendErr(err) {
+		return
+	}
+	msg := textfmt.Clip(textfmt.OneLine(redactSecrets(err.Error())), 400)
+	n.logf("runtime %s %s failed (session=%s): %s", h.id(), method, sessionID, msg)
 }
 
 type runtimeItemsFlightKey struct {

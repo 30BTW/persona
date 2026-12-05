@@ -1528,3 +1528,88 @@ test('desktop refreshWaiting tails large trajectories with PROD_UI verbosity and
     cascadeConfig: { plannerConfig: { requestedModel: { model: 'claude-opus-5-5-high' } } },
   })
 })
+
+test('desktop start and send accept null or omitted images, and resolveModel accepts a null catalog', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-null-images-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const createdIds = [
+    'aaaaaaaa-1111-4222-8333-444444444444',
+    'bbbbbbbb-1111-4222-8333-444444444444',
+    'cccccccc-1111-4222-8333-444444444444',
+  ]
+  let createIndex = 0
+  const convCalls = []
+  const sent = []
+  const node = await startFakeNode(t)
+  const runtime = createDesktopRuntime({
+    dir,
+    home: '/workspace/home',
+    socketPath: node.path,
+    refreshMs: 0,
+    workingPollMs: 0,
+    discover: async () => ({ httpPort: 42100, csrfToken: 'tok' }),
+    conversationCall: async (_hub, method, params) => {
+      convCalls.push({ method, params })
+      if (method === 'ListConversations') return { conversations: [] }
+      if (method === 'ListModels') return { models: [{ id: 'pro', displayName: 'Pro', default: true }] }
+      if (method === 'CreateConversation') {
+        const id = createdIds[createIndex++]
+        return { conversation: { id, metadata: { createTime: '2026-12-05T00:00:00Z' } } }
+      }
+      if (method === 'GetConversation') return { conversation: { id: params.conversationId } }
+      return {}
+    },
+    call: async (_hub, method, params) => {
+      if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: {} }
+      if (method === 'SendUserCascadeMessage') {
+        sent.push(params)
+        return {}
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+
+  const startedNull = await node.peer.call('session.start', {
+    cwd: '/workspace/home',
+    prompt: 'Hello with null images',
+    images: null,
+    model: 'pro',
+  })
+  assert.equal(startedNull.session.session_id, 'desktop-agy-' + createdIds[0])
+  assert.deepEqual(convCalls.filter(c => c.method === 'CreateConversation')[0].params.prompt, [{ text: 'Hello with null images' }])
+
+  const startedOmitted = await node.peer.call('session.start', {
+    cwd: '/workspace/home',
+    prompt: 'Hello without images',
+    model: 'pro',
+  })
+  assert.equal(startedOmitted.session.session_id, 'desktop-agy-' + createdIds[1])
+  assert.deepEqual(convCalls.filter(c => c.method === 'CreateConversation')[1].params.prompt, [{ text: 'Hello without images' }])
+
+  const startedIdleNull = await node.peer.call('session.start', {
+    cwd: '/workspace/home',
+    images: null,
+    model: 'pro',
+  })
+  assert.equal(startedIdleNull.session.status, 'idle')
+  assert.equal(convCalls.filter(c => c.method === 'CreateConversation')[2].params.prompt, undefined)
+
+  await node.peer.call('session.send', {
+    session_id: startedNull.session.session_id,
+    text: 'Follow-up with null images',
+    images: null,
+  })
+  await node.peer.call('session.send', {
+    session_id: startedNull.session.session_id,
+    text: 'Follow-up without images',
+  })
+  assert.deepEqual(sent.map(p => p.items), [
+    [{ text: 'Follow-up with null images' }],
+    [{ text: 'Follow-up without images' }],
+  ])
+
+  assert.equal(resolveModel('pro', 'high', null), 'pro')
+})
