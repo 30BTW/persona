@@ -70,14 +70,14 @@ files (up to `0561`) fails, whatever the base. Of two files of one set that shar
 (`docs/server/server.md`, "Migrations").
 The sleep (`scripts/ci/sleep_ratchet.py`; escape `// sleep-ok: <reason>`) and web font (`scripts/ci/web_font_ratchet.py`; use the
 named sizes of `docs/design/task-cards.md` section 4.1) ratchets are in "Count ratchets" below; their docstrings say what counts.
-Both ratchets also run when a PR merges (#7977): `scripts/hooks/merge-pr.sh` runs `scripts/ci/changed_ratchets.py --base <base sha> --head <head sha>`.
+Both ratchets, and the docs English-only one (#23256), also run when a PR merges (#7977): `scripts/hooks/merge-pr.sh` runs `scripts/ci/changed_ratchets.py --base <base sha> --head <head sha>`.
 It reads only the Go test files and `web/src` sources the PR changes and the baseline entries it edits, from Git objects and as the
 squash merge leaves them (`git merge-file` where `main` changed a file too), without a checkout. Each ratchet's own counting and
 messages apply, the sleep ratchet's never-raise check included, and the merge is refused only when a file ends further above its
 baseline than `main` has it; a file the PR leaves under its baseline merges, as the checkers pass it. A file `main` already fails is
 left to its own fix unless the PR moves it further; a file both sides change in conflicting ways is left to the merge, which refuses
 it. It does not hold a changed file to its count at the base the way the checkers' `--base` mode does. A new per-file ratchet goes
-into that script's `RATCHETS` too. It also refuses a merge that raises any count baseline the PR edits (#22564; its docstring has
+into that script's `RATCHETS` too. A PR that changes a Markdown file under `docs/`, a `CLAUDE.md` or an `AGENTS.md` also gets the checks that read the docs as a whole on its merge (`scripts/ci/merge_docs_checks.py`: `scripts/test/test_doc_paths.py`, `test_doc_sections.py`, `test_doc_go_paths.py`, `scripts/ci/claude_md_size_ratchet.py`; a check `main` already fails is left to its own fix). It also refuses a merge that raises any count baseline the PR edits (#22564; its docstring has
 the reading of each format, moves and new ratchets): no count may rise and no entry, line or list item may be added.
 With `lanes=auto`, the base defaults to `origin/main`; an explicit `base` is resolved to a commit once, in `changes`, and the guards use that commit.
 
@@ -331,7 +331,7 @@ repair worker may not edit baselines (`docs/operations/main-verification.md`), s
 | Web e2e waits | `networkidle` per browser end-to-end script (`scripts/test/*_e2e.py`, `web/e2e/`) | `scripts/ci/web_e2e_wait_baseline.json` | `scripts/ci/web_e2e_wait_ratchet.py` (guards) | `--update` |
 | Prompt language | CJK prompt templates without language handling | `scripts/ci/prompt_language_baseline.json` | `scripts/ci/prompt_language_ratchet.py` (guards) | `--update` |
 | Migration enums | columns the migrations leave unchecked, named `table.column` per set: a text column named `*status`, `*kind`, `*state`, `*role`, `*phase` or `*outcome` with no CHECK on it (one a later migration adds, `NOT VALID` included, counts), and a `json` / `jsonb` column with neither a CHECK on it nor an `opaque: <reason>` comment on its line, the lines just before it or `COMMENT ON COLUMN`; replayed from the SQL with no database, generated columns left out, no ignore marker (`docs/plans/plan-typed-core.md`, step P9) | `scripts/ci/migration_enum_baseline.json` | `scripts/ci/migration_enum_check.py` (guards) | `--update` |
-| Docs English only | lines with Chinese, Japanese or Korean text per Markdown file under `docs/` (`docs/archive/` excluded; a quoted string that must match real data carries `<!-- i18n-ignore -->` on its line) | `scripts/ci/docs_english_baseline.json` | `scripts/ci/docs_english_ratchet.py` (guards) | `--update` |
+| Docs English only | lines with Chinese, Japanese or Korean text per Markdown file under `docs/` (`docs/archive/` excluded; a quoted string that must match real data carries `<!-- i18n-ignore -->` on its line) | `scripts/ci/docs_english_baseline.json` | `scripts/ci/docs_english_ratchet.py` (guards, merge) | `--update` |
 | CLAUDE.md size | CLAUDE.md's lines and the bullets in `docs/lessons/common.md` "Most common pitfalls" | `scripts/ci/claude_md_size_baseline.json` | `scripts/ci/claude_md_size_ratchet.py` (guards) | `--update` |
 | Hub hard-coded text | CJK string literals per hub and command-line file | `server/internal/i18n/hardcoded-baseline.json`, `server/internal/i18n/hardcoded-terminal-baseline.json` | `TestHardcodedChineseBaseline`, `TestHardcodedTerminalBaseline` (server lane) | `UPDATE_I18N_BASELINE=1` |
 | Web hard-coded text | CJK strings per `web/src` file | `web/src/i18n/hardcoded-baseline.json` | `web/src/i18n/catalog.test.ts` (web lane) | `UPDATE_I18N_BASELINE=1` |

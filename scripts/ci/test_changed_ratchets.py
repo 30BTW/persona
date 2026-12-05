@@ -13,6 +13,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import changed_ratchets  # noqa: E402
+import docs_english_ratchet  # noqa: E402
 import everyday_copy_ratchet  # noqa: E402
 import sleep_ratchet  # noqa: E402
 import web_font_ratchet  # noqa: E402
@@ -243,6 +244,19 @@ class CheckTests(RepositoryCase):
         self.commit("attempt to admit the new jargon")
         base = self.git("rev-parse", "main")
         self.assertEqual(self.check(), (everyday_copy_ratchet.raised_against({WEB: 1}, {}, base[:12]), []))
+
+    def test_a_doc_with_more_cjk_lines_than_its_baseline_is_refused(self):
+        doc, archived = "docs/demo.md", "docs/archive/old.md"
+        self.on_main(lambda: (self.write(docs_english_ratchet.BASELINE_REL, docs_english_ratchet.render({doc: 1})),
+                              self.write(doc, "Intro\n\u4e2d\u6587\n")))
+        self.git("merge", "-q", "--no-edit", "main")
+        self.write(doc, "Intro\n\u4e2d\u6587\n\u53e6\u4e00\u884c\n<!-- i18n-ignore --> \u5f15\u7528\n")
+        self.write(archived, "\u65e7\u6587\u6863\n")
+        self.commit("one more CJK line, a marked quote and an archived doc")
+        self.assertEqual(self.check(), (docs_english_ratchet.violations({doc: 2}, {doc: 1}), []))
+        self.write(doc, "Intro\n\u4e2d\u6587\n")
+        self.commit("back to its baseline")
+        self.assertEqual(self.check(), ([], []))
 
     def test_font_sizes_that_move_to_a_new_file_with_the_baseline_pass(self):
         self.write(WEB, tsx(0))
