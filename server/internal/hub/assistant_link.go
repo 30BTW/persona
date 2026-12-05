@@ -218,7 +218,7 @@ type assistantLink struct{ h *Hub }
 // "manager.json").
 func (l assistantLink) Hello(ctx context.Context) (assistantwire.Hello, error) {
 	out := l.helloBase()
-	out.QuietPush, out.PushGradingCards = l.h.pushGradingForHello(ctx, assistantwire.AssistantID)
+	out.QuietPush, out.PushGradingCards, out.PushGrading = l.h.pushGradingForHello(ctx, assistantwire.AssistantID)
 	return out, nil
 }
 
@@ -251,13 +251,13 @@ func (l assistantLink) helloBase() assistantwire.Hello {
 	return out
 }
 
-func (h *Hub) pushGradingForHello(ctx context.Context, id string) (bool, *assistantwire.PushGradingCards) {
+func (h *Hub) pushGradingForHello(ctx context.Context, id string) (bool, *assistantwire.PushGradingCards, *assistantwire.PushGradingSnapshot) {
 	if h == nil || h.push == nil {
-		return false, nil
+		return false, nil, nil
 	}
-	cfg, _ := h.push.effectiveGradingFor(ctx, id)
+	cfg, baseCfg := h.push.effectiveGradingFor(ctx, id)
 	if !cfg.Enabled {
-		return false, nil
+		return false, nil, nil
 	}
 	reasons := slices.Clone(cfg.Cards.EscalateReasons)
 	if reasons == nil {
@@ -270,6 +270,9 @@ func (h *Hub) pushGradingForHello(ctx context.Context, id string) (bool, *assist
 		HoldAcceptance:  cfg.Cards.HoldAcceptance,
 		DecisionLevel:   cfg.Cards.DecisionLevel,
 		ReportLevel:     cfg.Cards.ReportLevel,
+	}, &assistantwire.PushGradingSnapshot{
+		Effective: wirePushGradingEffective(cfg),
+		Base:      wirePushGradingEffective(baseCfg),
 	}
 }
 
@@ -614,7 +617,7 @@ func busCodedError(err error) error {
 // managerHelloFor builds manager.hello's answer for manager id with its placement and per-manager effective push grading.
 func (h *Hub) managerHelloFor(ctx context.Context, id string) assistantwire.Hello {
 	hello := h.placedFor(assistantLink{h}.helloBase(), id)
-	hello.QuietPush, hello.PushGradingCards = h.pushGradingForHello(ctx, id)
+	hello.QuietPush, hello.PushGradingCards, hello.PushGrading = h.pushGradingForHello(ctx, id)
 	return hello
 }
 

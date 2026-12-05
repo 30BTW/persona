@@ -361,11 +361,8 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 	f.hub.mu.Lock()
 	directPushes := slices.Clone(f.hub.pushes)
 	f.hub.mu.Unlock()
-	if len(directPushes) != 1 {
-		t.Fatalf("got %d direct pushes, want 1", len(directPushes))
-	}
-	if directPushes[0].GateClass != w.PushGateSubscribed {
-		t.Fatalf("direct watch push GateClass = %q, want %q", directPushes[0].GateClass, w.PushGateSubscribed)
+	if len(directPushes) != 1 || directPushes[0].GateClass != w.PushGateSubscribed || directPushes[0].Level != w.LevelP0 {
+		t.Fatalf("direct pushes = %+v, want one subscribed P0 push for an explicit on_match=notify watch", directPushes)
 	}
 
 	// 2. Wake watch: both a same-chat wake and a new-conversation wake authorize notify_user as PushGateSubscribed,
@@ -377,7 +374,7 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 		"title": "Billing wake",
 		"external_ref": {"provider": "github", "container": {"kind": "repository", "id": "example/repo"}},
 		"keywords": ["billing"],
-		"on_match": "wake",
+		"on_match": "wake", "one_shot": true,
 		"user_requested": true
 	}`), true))
 
@@ -416,8 +413,9 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 		t.Fatalf("same-chat watch wake notify_user did not push with PushGateSubscribed: %+v", afterSameWake)
 	}
 
-	// New-conversation watch wake (OriginTask -> watch ID) -> notify_user classifies as PushGateSubscribed.
+	// New-conversation watch wake (OriginTask + a live wake for the watch ID) -> notify_user is subscribed.
 	f.originSet(ctx, "server", "new_watch_chat", OriginTask, string(newWake.ID), "")
+	f.Service.noteExternalWatchWake("server", "new_watch_chat", newWake.ID, now, now)
 	res = f.mcpCall(ctx, "server", "new_watch_chat", "notify_user", json.RawMessage(`{"title":"Outage summary","body":"Investigated outage"}`), true)
 	if res.IsError {
 		t.Fatalf("notify_user in new-chat watch wake failed: %s", toolText(res))

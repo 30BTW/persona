@@ -44,14 +44,8 @@ func evaluatePushGradingEffective(
 		return outcome
 	}
 
-	action := cfg.Actions.P1
-	switch level {
-	case assistantwire.LevelP0:
-		action = cfg.Actions.P0
-	case assistantwire.LevelP2:
-		action = cfg.Actions.P2
-	}
-	if action == "push" {
+	action := assistantwire.PushGradingActionForLevel(wirePushGradingEffective(cfg), level)
+	if action == assistantwire.PushGradingActionPush {
 		return outcome
 	}
 
@@ -70,7 +64,7 @@ func evaluatePushGradingEffective(
 
 	outcome.Allow = false
 	switch action {
-	case "silence":
+	case assistantwire.PushGradingActionSilence:
 		outcome.Reason = pushGradingOutcomeSilenced
 	default:
 		// Configuration validation restricts actions to push, hold, and silence.
@@ -111,17 +105,6 @@ type pushGradingEvaluation struct {
 	AttentionHeld  bool
 }
 
-func pushLevelRank(level string) int {
-	switch level {
-	case assistantwire.LevelP0:
-		return 0
-	case assistantwire.LevelP2:
-		return 2
-	default:
-		return 1
-	}
-}
-
 // applyPushGradingNotifyUserLevel derives the effective level for a NotifyPush
 // (notify_user) alert under cfg when grading or attention mode is active.
 // Level-less main-conversation alerts use cfg.NotifyUser.Main (default P1) and
@@ -131,44 +114,25 @@ func pushLevelRank(level string) int {
 // notify_user.main / notify_user.others. Non-main alerts are capped to no more
 // urgent than cfg.NotifyUser.OthersMax when configured.
 func applyPushGradingNotifyUserLevel(cfg pushGradingEffective, attnActive, isMain bool, explicitLevel, derivedLevel string, gateClass assistantwire.PushGateClass) string {
-	if !cfg.Enabled {
-		// When push grading is disabled (including explicit owner enabled:false),
-		// never apply base or extension notify_user overrides during attention modes:
-		// keep only the built-in attention-mode rule (P0 only for server-verified
-		// owner-subscribed/requested notices; unrequested alerts stay P1).
-		if !attnActive {
-			return derivedLevel
-		}
-		if explicitLevel == "" {
-			if gateClass == assistantwire.PushGateSubscribed {
-				return assistantwire.LevelP0
-			}
-			return assistantwire.LevelP1
-		}
-		return derivedLevel
+	return assistantwire.ApplyPushGradingNotifyUserLevel(wirePushGradingEffective(cfg), attnActive, isMain, explicitLevel, derivedLevel, gateClass)
+}
+
+// wirePushGradingEffective exposes only the resolved fields a manager needs to reach the same local notification verdict.
+func wirePushGradingEffective(cfg pushGradingEffective) assistantwire.PushGradingEffective {
+	return assistantwire.PushGradingEffective{
+		Enabled: cfg.Enabled,
+		Actions: assistantwire.PushGradingActions{
+			P0: assistantwire.PushGradingAction(cfg.Actions.P0),
+			P1: assistantwire.PushGradingAction(cfg.Actions.P1),
+			P2: assistantwire.PushGradingAction(cfg.Actions.P2),
+		},
+		NotifyUser: assistantwire.PushGradingNotifyUser{
+			Main:      cfg.NotifyUser.Main,
+			Others:    cfg.NotifyUser.Others,
+			OthersMax: cfg.NotifyUser.OthersMax,
+		},
+		By: cfg.By,
 	}
-	level := derivedLevel
-	if explicitLevel == "" {
-		field := "notify_user.others"
-		cfgLevel := cfg.NotifyUser.Others
-		if isMain {
-			field = "notify_user.main"
-			cfgLevel = cfg.NotifyUser.Main
-		}
-		by := cfg.By[field]
-		if gateClass == assistantwire.PushGateSubscribed && (by == "" || by == "default") {
-			level = assistantwire.LevelP0
-		} else {
-			level = normalizePushLevel(cfgLevel)
-		}
-	}
-	if !isMain && cfg.NotifyUser.OthersMax != "" {
-		maxLevel := normalizePushLevel(cfg.NotifyUser.OthersMax)
-		if pushLevelRank(level) < pushLevelRank(maxLevel) {
-			level = maxLevel
-		}
-	}
-	return level
 }
 
 func pushGradingAllowAction(hush bool) string {

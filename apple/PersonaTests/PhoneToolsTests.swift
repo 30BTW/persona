@@ -2,6 +2,7 @@ import Foundation
 import HealthKit
 import Testing
 import UIKit
+import UserNotifications
 @testable import Persona
 import PersonaWire
 
@@ -128,6 +129,14 @@ struct PhoneToolsTests {
         for name in expected where Self.offered(name) {
             #expect(names.contains(name), "missing tool \(name)")
         }
+    }
+
+    @Test func phoneNotifyContentHonorsHush() {
+        let audible = NotificationsTool.notificationContent(title: "Build", body: "Finished", hush: false)
+        let hushed = NotificationsTool.notificationContent(title: "Build", body: "Finished", hush: true)
+        #expect(audible.sound != nil)
+        #expect(hushed.sound == nil)
+        #expect(hushed.title == audible.title && hushed.body == audible.body)
     }
 
     // MARK: - Enabled specs

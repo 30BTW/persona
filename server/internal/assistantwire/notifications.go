@@ -54,6 +54,169 @@ func (c PushGateClass) Valid() bool {
 	}
 }
 
+// DefaultPushGradingEffective is the built-in policy and the compatibility fallback for hubs without PushGradingSnapshot.
+func DefaultPushGradingEffective() PushGradingEffective {
+	return PushGradingEffective{
+		Enabled:    true,
+		Actions:    PushGradingActions{P0: PushGradingActionPush, P1: PushGradingActionHold, P2: PushGradingActionSilence},
+		NotifyUser: PushGradingNotifyUser{Main: LevelP1, Others: LevelP1},
+		By: map[string]string{
+			"notify_user.main": "default", "notify_user.others": "default", "notify_user.others_max": "default",
+		},
+	}
+}
+
+func normalizePushGradingLevel(level string) string {
+	switch level {
+	case LevelP0, LevelP2:
+		return level
+	default:
+		return LevelP1
+	}
+}
+
+func pushGradingLevelRank(level string) int {
+	switch level {
+	case LevelP0:
+		return 0
+	case LevelP2:
+		return 2
+	default:
+		return 1
+	}
+}
+
+// ApplyPushGradingNotifyUserLevel derives the effective level for notify_user and phone_notify. A level explicitly
+// supplied by the caller keeps precedence; level-less subscribed alerts default to P0 unless the owner explicitly
+// overrode the applicable notify_user field. Non-main alerts still obey others_max.
+func ApplyPushGradingNotifyUserLevel(cfg PushGradingEffective, attnActive, isMain bool, explicitLevel, derivedLevel string, gateClass PushGateClass) string {
+	if !cfg.Enabled {
+		// An attention mode keeps only the built-in rule when grading is disabled: owner-subscribed/requested alerts
+		// default to P0, unrequested alerts to P1, and configuration overrides stay disabled.
+		if !attnActive {
+			return derivedLevel
+		}
+		if explicitLevel == "" {
+			if gateClass == PushGateSubscribed {
+				return LevelP0
+			}
+			return LevelP1
+		}
+		return derivedLevel
+	}
+	level := derivedLevel
+	if explicitLevel == "" {
+		field := "notify_user.others"
+		cfgLevel := cfg.NotifyUser.Others
+		if isMain {
+			field = "notify_user.main"
+			cfgLevel = cfg.NotifyUser.Main
+		}
+		by := cfg.By[field]
+		if gateClass == PushGateSubscribed && (by == "" || by == "default") {
+			level = LevelP0
+		} else {
+			level = normalizePushGradingLevel(cfgLevel)
+		}
+	}
+	if !isMain && cfg.NotifyUser.OthersMax != "" {
+		maxLevel := normalizePushGradingLevel(cfg.NotifyUser.OthersMax)
+		if pushGradingLevelRank(level) < pushGradingLevelRank(maxLevel) {
+			level = maxLevel
+		}
+	}
+	return level
+}
+
+// PushGradingActionForLevel returns the configured action for level. Unknown internal values fail closed as hold.
+func PushGradingActionForLevel(cfg PushGradingEffective, level string) PushGradingAction {
+	action := cfg.Actions.P1
+	switch normalizePushGradingLevel(level) {
+	case LevelP0:
+		action = cfg.Actions.P0
+	case LevelP2:
+		action = cfg.Actions.P2
+	}
+	switch action {
+	case PushGradingActionPush, PushGradingActionHold, PushGradingActionSilence:
+		return action
+	default:
+		return PushGradingActionHold
+	}
+}
+
+// PhoneNotifyDecisionInput is the service-independent part of a phone_notify gate decision.
+// CappedLevel is the post-track-cap level; when non-empty it remains explicit against owner level overrides.
+type PhoneNotifyDecisionInput struct {
+	Effective   PushGradingEffective
+	Base        PushGradingEffective
+	Attention   Attention
+	GateClass   PushGateClass
+	CappedLevel string
+	HeldReason  string
+	Track       string
+	MachineID   wireids.MachineID
+	SessionID   wireids.SessionID
+	IsMain      bool
+}
+
+// PhoneNotifyDecision is the pure phone_notify outcome. Hush is authoritative and meaningful only when Allow is true.
+type PhoneNotifyDecision struct {
+	Allow      bool
+	HeldReason string
+	Level      string
+	Hush       bool
+}
+
+// DecidePhoneNotify applies base and effective levels, attention verdicts, and configured grading actions.
+func DecidePhoneNotify(in PhoneNotifyDecisionInput) PhoneNotifyDecision {
+	derivedLevel := in.CappedLevel
+	if derivedLevel == "" {
+		derivedLevel = LevelP1
+	}
+	baseLevel := ApplyPushGradingNotifyUserLevel(in.Base, in.Attention.Active(), in.IsMain, in.CappedLevel, derivedLevel, in.GateClass)
+	effectiveLevel := ApplyPushGradingNotifyUserLevel(in.Effective, in.Attention.Active(), in.IsMain, in.CappedLevel, derivedLevel, in.GateClass)
+	out := PhoneNotifyDecision{Level: effectiveLevel}
+
+	hush := false
+	if in.Attention.Active() {
+		push := AttentionPush{Level: baseLevel, Track: in.Track, MachineID: string(in.MachineID), SessionID: string(in.SessionID)}
+		baseVerdict := DecideAttention(in.Attention, push)
+		if baseVerdict.Hold {
+			out.HeldReason = baseVerdict.Reason
+			return out
+		}
+		push.Level = effectiveLevel
+		verdict := DecideAttention(in.Attention, push)
+		if verdict.Hold {
+			out.HeldReason = verdict.Reason
+			return out
+		}
+		hush = baseVerdict.Hush || verdict.Hush
+	}
+	if !in.Effective.Enabled {
+		if in.GateClass == PushGateSilent {
+			out.HeldReason = in.HeldReason
+			return out
+		}
+		out.Allow, out.Hush = true, hush
+		return out
+	}
+
+	switch PushGradingActionForLevel(in.Effective, effectiveLevel) {
+	case PushGradingActionPush:
+		out.Allow, out.Hush = true, hush
+	case PushGradingActionSilence:
+		out.HeldReason = AttentionReasonSilent
+	default:
+		out.HeldReason = "ln_p1_held"
+		if in.HeldReason == PushHeldDecisionGateQuoteUnverified || in.HeldReason == PushHeldDecisionGateQuoteUsed {
+			out.HeldReason = in.HeldReason
+		}
+	}
+	return out
+}
+
 // Held reasons recorded when the default decision-rights gate keeps a push off the phone (push grading off).
 const (
 	PushHeldDecisionGate                = "decision_gate_not_owner_action"

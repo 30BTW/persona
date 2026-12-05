@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Server-side decision-rights gate for notify_user and phone_notify when push grading is off (default):
@@ -40,6 +41,7 @@ type notifyGateDecision struct {
 	CappedLevel     string
 	HeldReason      string
 	ConsumeQuoteKey string
+	Hush            bool
 }
 
 // isDecisionGateHeldReason reports whether reason came from the default decision-rights gate (push grading off).
@@ -345,56 +347,34 @@ func (s *Service) classifyNotifyAlert(ctx context.Context, machine, session, raw
 	}
 }
 
-// evaluatePhoneNotifyGate applies the same push_cap, decision-rights gate, and
-// push-grading / attention-mode rules to phone_notify before calling AppPhone.
+// evaluatePhoneNotifyGate applies the same push_cap, decision-rights gate, effective
+// push-grading configuration, and attention-mode verdict to phone_notify as notify_user.
 func (s *Service) evaluatePhoneNotifyGate(ctx context.Context, machine, session, space, rawLevel, ownerQuote string, now time.Time) (allow bool, heldReason string, decision notifyGateDecision) {
 	decision = s.classifyNotifyAlert(ctx, machine, session, rawLevel, ownerQuote, "phone_notify", now)
-	if !s.quietModeOn(ctx) {
+	hello := s.hello(ctx)
+	attn := s.attentionNow(ctx)
+	if !hello.QuietPush && !attn.Active() {
 		if decision.GateClass == assistantwire.PushGateSilent {
 			return false, decision.HeldReason, decision
 		}
 		return true, "", decision
 	}
-	// Push grading or owner attention mode is on: mirror notify_user grading/attention behavior
-	// without ever being looser than the off-state decision-rights gate.
-	effective := decision.CappedLevel
-	if effective == "" {
-		if decision.GateClass == assistantwire.PushGateSubscribed {
-			effective = assistantwire.LevelP0
-		} else {
-			effective = assistantwire.LevelP1
-		}
+
+	cfg := assistantwire.DefaultPushGradingEffective()
+	baseCfg := assistantwire.DefaultPushGradingEffective()
+	if hello.PushGrading != nil {
+		cfg, baseCfg = hello.PushGrading.Effective, hello.PushGrading.Base
+	} else {
+		// An older hub sends only QuietPush. Keep its legacy behavior with the built-in defaults.
+		cfg.Enabled, baseCfg.Enabled = hello.QuietPush, hello.QuietPush
 	}
-	decision.CappedLevel = effective
-	if attn := s.attentionNow(ctx); attn.Active() {
-		v := assistantwire.DecideAttention(attn, assistantwire.AttentionPush{
-			Level:     effective,
-			Track:     space,
-			MachineID: machine,
-			SessionID: session,
-		})
-		if v.Hold {
-			return false, v.Reason, decision
-		}
-	}
-	if s.hello(ctx).QuietPush {
-		switch effective {
-		case assistantwire.LevelP0:
-			return true, "", decision
-		case assistantwire.LevelP2:
-			return false, "ln_p2_silent", decision
-		default:
-			if decision.HeldReason == assistantwire.PushHeldDecisionGateQuoteUnverified ||
-				decision.HeldReason == assistantwire.PushHeldDecisionGateQuoteUsed {
-				return false, decision.HeldReason, decision
-			}
-			return false, "ln_p1_held", decision
-		}
-	}
-	if decision.GateClass == assistantwire.PushGateSilent {
-		return false, decision.HeldReason, decision
-	}
-	return true, "", decision
+	result := assistantwire.DecidePhoneNotify(assistantwire.PhoneNotifyDecisionInput{
+		Effective: cfg, Base: baseCfg, Attention: attn,
+		GateClass: decision.GateClass, CappedLevel: decision.CappedLevel, HeldReason: decision.HeldReason,
+		Track: space, MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(session), IsMain: s.isMain(ctx, session),
+	})
+	decision.CappedLevel, decision.Hush = result.Level, result.Hush
+	return result.Allow, result.HeldReason, decision
 }
 
 func decisionGateAnswerText(l i18n.Lang, reason string) string {
@@ -428,7 +408,8 @@ type phoneNotifyPropSchema struct {
 }
 
 // augmentPhoneNotifyTools adds the server-evaluated gate arguments (push_level, owner_quote) to the phone-advertised
-// phone_notify schema so strict MCP tool callers can supply them; fleet_tools strips both before calling AppPhone.
+// phone_notify schema so strict MCP tool callers can supply them; fleet_tools strips caller-supplied gate fields before
+// calling AppPhone and restores hush only from the server verdict.
 func augmentPhoneNotifyTools(tools []proto.Tool) []proto.Tool {
 	if len(tools) == 0 {
 		return tools

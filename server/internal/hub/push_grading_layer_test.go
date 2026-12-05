@@ -1050,15 +1050,15 @@ func TestHelloQuietPushAndCardsReflectExtensionLayer(t *testing.T) {
 	}
 	// Initially default on: both assistant and manager-b get QuietPush=true and default PushGradingCards.
 	initial := h.assistantHelloFor(ctx, assistantwire.AssistantID)
-	if !initial.QuietPush || !reflect.DeepEqual(initial.PushGradingCards, defaultCards) {
-		t.Fatalf("initial assistant hello = %+v, want QuietPush=true and default PushGradingCards", initial)
+	if !initial.QuietPush || !reflect.DeepEqual(initial.PushGradingCards, defaultCards) || initial.PushGrading == nil {
+		t.Fatalf("initial assistant hello = %+v, want QuietPush=true with default cards and grading rules", initial)
 	}
 	if other := h.assistantHelloFor(ctx, "manager-b"); !other.QuietPush || !reflect.DeepEqual(other.PushGradingCards, defaultCards) {
 		t.Fatalf("initial manager-b hello = %+v, want QuietPush=true and default PushGradingCards", other)
 	}
 
 	// Extension writes a layer with custom cards.* without writing hub.ln_mode.
-	putVersionedLayer(t, h, extA, `{"version":1,"cards":{"supervisor_hold":false,"escalate_reasons":["irreversible"],"hold_conclusions":false,"hold_acceptance":true,"decision_level":"P1","report_level":"P2"}}`)
+	putVersionedLayer(t, h, extA, `{"version":1,"actions":{"P1":"push"},"notify_user":{"main":"P0"},"cards":{"supervisor_hold":false,"escalate_reasons":["irreversible"],"hold_conclusions":false,"hold_acceptance":true,"decision_level":"P1","report_level":"P2"}}`)
 	var storedSwitch bool
 	if found, err := h.push.store.Setting(ctx, gradingSwitchSettingKey, &storedSwitch); err != nil || found {
 		t.Fatalf("extension layer mutated owner hub.ln_mode: found=%v err=%v", found, err)
@@ -1081,6 +1081,10 @@ func TestHelloQuietPushAndCardsReflectExtensionLayer(t *testing.T) {
 	gotAssistant := h.assistantHelloFor(ctx, assistantwire.AssistantID)
 	if !gotAssistant.QuietPush || !reflect.DeepEqual(gotAssistant.PushGradingCards, wantCards) {
 		t.Fatalf("assistant hello after layer PUT: QuietPush=%v cards=%+v, want true %+v", gotAssistant.QuietPush, gotAssistant.PushGradingCards, wantCards)
+	}
+	if got := gotAssistant.PushGrading; got == nil || got.Effective.Actions.P1 != assistantwire.PushGradingActionPush ||
+		got.Effective.NotifyUser.Main != assistantwire.LevelP0 || got.Base.NotifyUser.Main != assistantwire.LevelP1 {
+		t.Fatalf("assistant grading snapshot after layer PUT = %+v, want effective P1 push/main P0 with base main P1", got)
 	}
 	gotOther := h.assistantHelloFor(ctx, "manager-b")
 	if !gotOther.QuietPush || !reflect.DeepEqual(gotOther.PushGradingCards, defaultCards) {

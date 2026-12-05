@@ -436,51 +436,45 @@ func TestOwnerSubscribedScheduledTaskLiveRoundAndInternalExclusion(t *testing.T)
 	}
 }
 
-// When push grading is ON (QuietPush=true), phone_notify mirrors push grading (main chat passes, non-main P1 held).
-func TestPhoneNotifyWhenPushGradingOnMatchesPushGrading(t *testing.T) {
+func TestPhoneNotifyQuietModeForwardsServerHush(t *testing.T) {
 	ctx := context.Background()
 	f := claudeMDHub(Device{ID: "server", Name: "server", Kind: "local", Home: "/home/me", Online: true, Reachable: true})
 	f.hello.Locale = "en"
 	f.hello.QuietPush = true
-	f.sessions["server"] = []proto.Session{
-		{MachineID: "server", SessionID: "main-chat", Cwd: "/home/me/.persona/assistant", Assistant: true, Title: "Persona"},
-		{MachineID: "server", SessionID: "side-chat", Cwd: "/home/me/.persona/assistant", Assistant: true, Title: "Side"},
-	}
+	f.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "main-chat", Assistant: true, Title: "Persona"}}
 	f.answerApp(assistantwire.AppPhone, assistantwire.PhoneCall, func(json.RawMessage) (any, error) {
 		return proto.TextResult(`{"scheduled":true,"delay_seconds":0}`, false), nil
 	})
-	st := newPhoneNotifyGateStore()
-	s := newServiceOn(t, f, st)
-	setSettings(t, s, func(v *Settings) {
-		v.MachineID = "server"
-		v.Main = "main-chat"
-	})
-
-	// Non-main without P0 -> held as ln_p1_held, no AppPhone call.
-	res := s.mcpCall(ctx, "server", "side-chat", "phone_notify", json.RawMessage(`{"title":"Side","body":"Update"}`), true)
-	if res.IsError {
-		t.Fatalf("side phone_notify with grading on errored: %+v", res)
-	}
-	if calls := f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall); len(calls) != 0 {
-		t.Fatalf("side phone_notify with grading on called AppPhone: %+v", calls)
-	}
-	items := getTestNotifications(t, s)
-	if len(items) != 1 || !items[0].Held || items[0].HeldReason != "ln_p1_held" {
-		t.Fatalf("side held notification = %+v, want Held=true HeldReason=ln_p1_held", items)
-	}
-
-	// Main chat without P0 or owner subscription/quote -> held as ln_p1_held under default push grading
-	// (matching tightened notify_user.main = P1 so grading on is never looser than grading off).
-	res = s.mcpCall(ctx, "server", "main-chat", "phone_notify", json.RawMessage(`{"title":"Main","body":"Update"}`), true)
-	if res.IsError {
-		t.Fatalf("main phone_notify with grading on errored: %+v", res)
-	}
-	if calls := f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall); len(calls) != 0 {
-		t.Fatalf("unrequested main phone_notify with grading on calls = %d, want 0", len(calls))
-	}
-	items = getTestNotifications(t, s)
-	if len(items) != 2 || !items[1].Held || items[1].HeldReason != "ln_p1_held" {
-		t.Fatalf("main held notification = %+v, want Held=true HeldReason=ln_p1_held", items)
+	s := newServiceOn(t, f, newPhoneNotifyGateStore())
+	setSettings(t, s, func(v *Settings) { v.MachineID = "server"; v.Main = "main-chat" })
+	now := time.Now().UTC()
+	s.setAttentionClockForTest(func() time.Time { return now })
+	for i, tc := range []struct {
+		mode, title, modelHush string
+		wantHush               bool
+	}{
+		{mode: assistantwire.AttentionQuiet, title: "Urgent", modelHush: "false", wantHush: true},
+		{mode: assistantwire.AttentionNormal, title: "Audible", modelHush: "true"},
+	} {
+		until := time.Time{}
+		if tc.mode != assistantwire.AttentionNormal {
+			until = now.Add(time.Hour)
+		}
+		if err := s.putAttention(ctx, assistantwire.Attention{Mode: tc.mode, Until: until, SetBy: assistantwire.AttentionByUser, SetAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		raw := json.RawMessage(`{"title":"` + tc.title + `","body":"Delivery","push_level":"P0","hush":` + tc.modelHush + `}`)
+		if res := s.mcpCall(ctx, "server", "main-chat", "phone_notify", raw, true); res.IsError {
+			t.Fatalf("%s phone_notify failed: %+v", tc.mode, res)
+		}
+		calls := f.appParams(assistantwire.AppPhone, assistantwire.PhoneCall)
+		if len(calls) != i+1 {
+			t.Fatalf("%s phone calls = %d, want %d", tc.mode, len(calls), i+1)
+		}
+		args, _ := calls[i]["args"].(map[string]any)
+		if got, present := args["hush"]; present != tc.wantHush || (present && got != true) {
+			t.Fatalf("%s forwarded args = %+v, want server-owned hush=%v", tc.mode, args, tc.wantHush)
+		}
 	}
 }
 

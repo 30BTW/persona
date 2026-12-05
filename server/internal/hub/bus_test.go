@@ -233,8 +233,8 @@ func TestBusHello(t *testing.T) {
 			ArchivedApart:            true, // it takes a machine's archived rows apart from its list (fleet.archived, #6836)
 			ApprovalMirrors:          true, // display-only approval copies are capability-negotiated per client
 			WebBundleReviewSelection: true}}
-	// Push grading is on unless the owner switched it off (#22529): the hello carries the switch and the cards section.
-	want.Hello.QuietPush, want.Hello.PushGradingCards = h.pushGradingForHello(t.Context(), assistantwire.AssistantID)
+	// Push grading is on unless the owner switched it off (#22529): the hello carries the switch and effective rules.
+	want.Hello.QuietPush, want.Hello.PushGradingCards, want.Hello.PushGrading = h.pushGradingForHello(t.Context(), assistantwire.AssistantID)
 	requireThat(t, want.Hello.QuietPush && want.Hello.PushGradingCards != nil, "a hub that never saved the switch should say push grading is on: %+v", want.Hello)
 	requireThat(t, jsonEqual(reply, want), "hello answer %+v, want %+v", reply, want)
 	roster := h.busRoster()

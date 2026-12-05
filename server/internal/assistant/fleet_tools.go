@@ -444,11 +444,16 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 			phoneNotifyDecision = decision
 			stripped := false
 			if a != nil {
-				for _, key := range []string{"push_level", "owner_quote", "related_key"} {
+				for _, key := range []string{"push_level", "owner_quote", "related_key", "hush"} {
 					if _, has := a[key]; has {
 						delete(a, key)
 						stripped = true
 					}
+				}
+				if phoneNotifyDecision.Hush {
+					// Hush is server-owned: the model can neither force nor cancel it.
+					a["hush"] = true
+					stripped = true
 				}
 				if redacted || stripped {
 					args, _ = json.Marshal(a)
