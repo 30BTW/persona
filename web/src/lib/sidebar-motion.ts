@@ -3,8 +3,8 @@
 // page is laid out once (where an unfolding rests, where a folding starts); the full sidebar floats over the page and
 // opens or closes as a wipe (its layer slid under the column's edge and its contents back by as much, so they stand
 // still), the rail cross-fades with it or slides in and out from nothing, and the page's parts slide along.
-import { CLOSE_EASE, drawnShift, followersOf, OPEN_EASE, PANEL_CLOSE_MS, PANEL_OPEN_MS, type Follower } from "../ui/follow";
-import type { SidebarMode } from "./sidebar-transition";
+import { drawnShift, followersOf, OPEN_EASE, type Follower } from "../ui/follow";
+import { SIDEBAR_COLLAPSE_MS, SIDEBAR_EXPAND_MS, type SidebarMode } from "./sidebar-transition";
 
 /** A sidebar motion in transforms (moveSidebar): what it runs, and the page's parts it moves. */
 export type Moving = { anims: Animation[]; keep: Animation[]; followers: Follower[] };
@@ -41,8 +41,10 @@ export function moveSidebar(o: {
   const opening = toW > fromW;
   const moving: Moving = { anims: [], keep: [], followers: [] };
   const { anims, keep } = moving;
-  const ms = opening ? PANEL_OPEN_MS : PANEL_CLOSE_MS;
-  const easing = opening ? OPEN_EASE : CLOSE_EASE;
+  // the sidebar's own timing, the same as before this part loads (sidebar-transition's frames: 240 / 220 ms on one
+  // curve, DESIGN_SYSTEM.md 2.7; 280 / 240 read as slow, the owner 2026-12-02), not a side panel's 320 / 240
+  const ms = opening ? SIDEBAR_EXPAND_MS : SIDEBAR_COLLAPSE_MS;
+  const easing = OPEN_EASE; // cubic-bezier(0.22, 1, 0.36, 1), sidebar-transition's SIDEBAR_EASE, both ways
   const start = () => {
     // the page's parts that move: read with the column as it was, then as it will be
     setW(fromW);

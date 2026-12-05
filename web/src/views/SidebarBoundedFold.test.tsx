@@ -87,6 +87,12 @@ const connectPagedHub = async () => {
 const agentsBlock = () => host.querySelector<HTMLElement>("[data-sidebar-agents]")!;
 const agentsFoldButton = () => [...agentsBlock().querySelectorAll<HTMLButtonElement>(":scope > div > button[aria-expanded]")].find((b) => b.textContent?.trim() === "Agents") ?? null;
 const pagedList = () => agentsBlock().querySelector("[data-paged-sessions]");
+/** Folding glides shut (Collapse sidebarFold, #23384): the list is out of reach at once and leaves the page once the
+ *  fold has shut (its transitionend, or Collapse's fallback a moment later where jsdom fires none). */
+const foldsAway = async () => {
+  expect(pagedList()?.closest("[inert]") ?? null).not.toBeNull();
+  await vi.waitFor(() => expect(pagedList()).toBeNull(), { timeout: 5000 });
+};
 /** The ⋯'s Collapse all / Expand all row (moved into the ⋯, 2026-12-02): opens the ⋯ and returns the row. */
 const foldAllRow = async () => {
   act(() => agentsBlock().querySelector<HTMLButtonElement>("[data-testid=agents-list-menu]")!.click());
@@ -138,7 +144,7 @@ describe("BoundedAgentsBlock folding", () => {
     await flush();
     expect(agentsFoldButton()!.getAttribute("aria-expanded")).toBe("false");
     expect(localStorage.getItem("fold:agents")).toBe("1");
-    expect(pagedList()).toBeNull();
+    await foldsAway();
     expect(await checkedGrouping(agentsBlock())).toBe("按机器");
     expect(agentsBlock().querySelector('[aria-label="新建 Agent"]')).not.toBeNull();
 
@@ -395,7 +401,7 @@ describe("BoundedAgentsBlock folding", () => {
     await flush();
 
     expect(agentsFoldButton()!.getAttribute("aria-expanded")).toBe("false");
-    expect(pagedList()).toBeNull();
+    await foldsAway();
 
     const countQueries = fetchMock.mock.calls
       .map(([u]) => new URL(u as string, "http://hub.example.com"))

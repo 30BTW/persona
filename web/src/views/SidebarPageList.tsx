@@ -7,7 +7,7 @@ import { memo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { clearPageGroup, removePageGroup, setPageGroup, setPageShown, type PageSection } from "../lib/sidebar-pages";
 import { useFolded } from "../lib/use-folded";
-import { cx, Menu, type MenuItem } from "../ui/atoms";
+import { Collapse, Menu, sidebarFoldMotion, type MenuItem } from "../ui/atoms";
 import { contextMenuProps } from "../ui/context-menu";
 import { Icon } from "../ui/icons";
 import type { MenuAt } from "../ui/menu-model";
@@ -152,7 +152,9 @@ function PageFold({ id, title, pages, activeKey, onMenu, children }: { id: strin
   const waiting = open ? 0 : pages.reduce((n, p) => n + (typeof p.badge === "number" ? p.badge : 0), 0);
   const waitingLabel = pages.filter((p) => typeof p.badge === "number").map(pageLabel).join(t("sidebar.list_separator"));
   return (
-    <div data-page-group={id} className="flex flex-col gap-px">
+    // the pages fold as every sidebar group does (Section: Collapse sidebarFold, the chevron on the same timing); the
+    // 1 px between rows lives inside the fold, so a folded group leaves no gap under its heading
+    <div data-page-group={id} className="flex flex-col">
       <button
         type="button"
         aria-expanded={open}
@@ -161,12 +163,14 @@ function PageFold({ id, title, pages, activeKey, onMenu, children }: { id: strin
         className="flex min-w-0 items-center gap-2 rounded-[7px] px-2 sidebar-row text-left text-meta text-ink-2 hover:bg-hover hover:text-ink [@media(pointer:coarse)]:min-h-11"
       >
         <span aria-hidden className="flex size-4 shrink-0 items-center justify-center text-ink-3">
-          <Icon name="chevron" size={11} stroke={2.2} className="transition-transform" style={{ transform: open ? "none" : "rotate(-90deg)" }} />
+          <Icon name="chevron" size={11} stroke={2.2} className="transition-transform" style={{ ...sidebarFoldMotion(open), transform: open ? "none" : "rotate(-90deg)" }} />
         </span>
         <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
         {waiting > 0 && <span title={waitingLabel} className="shrink-0 text-label font-semibold text-status-needs-ink tabular-nums"><span aria-hidden>{waiting}</span><span className="sr-only">{waitingLabel}</span></span>}
       </button>
-      {open && <div className={cx("flex flex-col gap-px pl-3")}>{children}</div>}
+      <Collapse open={open} sidebarFold>
+        <div className="flex flex-col gap-px pt-px pl-3" inert={!open || undefined}>{children}</div>
+      </Collapse>
     </div>
   );
 }
