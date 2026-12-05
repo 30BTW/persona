@@ -78,8 +78,8 @@ func sessionReviewAssertCard(t *testing.T, ix proto.Interaction, displayed strin
 
 func sessionReviewSendResolution(t *testing.T, ix proto.Interaction) proto.Resolution {
 	t.Helper()
-	if len(ix.Questions) != 1 {
-		t.Fatalf("review card questions = %+v, want one Send / Dismiss question", ix.Questions)
+	if len(ix.Questions) != 1 || !ix.NoHandBack {
+		t.Fatalf("review card questions = %+v, no_hand_back %v: want one Send / Dismiss question and no hand-back", ix.Questions, ix.NoHandBack)
 	}
 	q := ix.Questions[0]
 	for _, option := range q.Options {

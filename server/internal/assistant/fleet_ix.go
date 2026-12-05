@@ -2499,16 +2499,16 @@ func honest(ix proto.Interaction, r proto.Resolution) proto.Resolution {
 	return r
 }
 
-// ownCard is a permission card the manager asks itself (its tools', the extensions', the hub's persona_settings): its
-// Always is kept only where the card says what it keeps (AlwaysLabel: the apps a computer may use, LCU's own scopes),
-// nowhere else, and the tool gets its name for people when the catalog has one. Manager-owned permission cards have no
-// computer terminal to hand back to, so NoHandBack is always set.
+// ownCard is a card the manager asks itself (its tools', the extensions', the hub's persona_settings, ask_user): a
+// permission's Always is kept only where the card says what it keeps (AlwaysLabel: the apps a computer may use, LCU's own
+// scopes), nowhere else, and the tool gets its name for people when the catalog has one. No card the manager asks itself
+// has a computer terminal to hand back to, a question no more than a permission (#23250), so NoHandBack is always set.
 func (s *Service) ownCard(ctx context.Context, ix proto.Interaction) proto.Interaction {
 	ix = s.resolveInteractionSessionTitle(ctx, ix)
+	ix.NoHandBack = true
 	if ix.Kind != proto.IxPermission {
 		return ix
 	}
-	ix.NoHandBack = true
 	if devicecontrol.IsTool(ix.ToolName) && !ix.DecisionClass.Valid() && !secretOrForm(ix) && !ix.OutwardWrite {
 		class := devicecontrol.OwnerDecisionClass(ix)
 		if !devicecontrol.IsReadOnlyTool(ix.ToolName) {

@@ -65,7 +65,7 @@ func TestToolLoopModelAndActions(t *testing.T) {
 				return
 			}
 			ix := cards[0]
-			if ix.ToolName != toolLoopCardTool || len(ix.Questions) != 1 || len(ix.Questions[0].Options) != 2 {
+			if ix.ToolName != toolLoopCardTool || !ix.NoHandBack || len(ix.Questions) != 1 || len(ix.Questions[0].Options) != 2 {
 				t.Fatalf("card: %#v", ix)
 			}
 			answerCard(t, s, ix.ID, proto.Resolution{Answers: map[string]string{ix.Questions[0].Question: ix.Questions[0].Options[1].Label}})

@@ -67,7 +67,7 @@ func TestAskUserNoWaitReturnsAtOnceAndTheAnswerComesAsAMessage(t *testing.T) {
 			t.Errorf("tool result lacks %q: %q", want, text)
 		}
 	}
-	if ix.ToolName != "ask_user" || ix.Kind != proto.IxQuestion || !ix.CanCancel || !ix.Resumable || len(ix.Questions) != 1 ||
+	if ix.ToolName != "ask_user" || ix.Kind != proto.IxQuestion || !ix.CanCancel || !ix.NoHandBack || !ix.Resumable || len(ix.Questions) != 1 ||
 		ix.SessionID != "c1x1x1" || ix.SessionTitle != "Release chat" {
 		t.Fatalf("card %+v", ix)
 	}

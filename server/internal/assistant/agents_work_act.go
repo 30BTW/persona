@@ -297,7 +297,7 @@ func linkQuestion(w *proto.WorkState, loc *time.Location, l i18n.Lang) string {
 func workCard(machine string, c proto.Session, w proto.WorkState, id string) proto.Interaction {
 	ix := proto.Interaction{
 		ID: id, MachineID: machine, SessionID: c.SessionID, SessionTitle: agentLabel(c), Cwd: c.Cwd,
-		Kind: proto.IxQuestion, ToolName: workCardTool, Summary: w.Line, Questions: w.Questions, CanCancel: true,
+		Kind: proto.IxQuestion, ToolName: workCardTool, Summary: w.Line, Questions: w.Questions, CanCancel: true, NoHandBack: true,
 		CreatedAt: time.Now().UTC(), ExpiresAt: w.TurnAt.Add(workCardTTL).UTC(),
 	}
 	if c.Agent != "" && c.Agent != "claude" {

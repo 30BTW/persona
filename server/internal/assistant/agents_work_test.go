@@ -317,7 +317,7 @@ func TestDecisionCard(t *testing.T) {
 	ruleCard(t, s, "s1", "等你选方案", decision...)
 	cards := s.workCards()
 	if len(cards) != 1 || len(cards[0].Questions) != 2 || cards[0].Questions[0].Options[0].Label != "用 D4" ||
-		cards[0].SessionTitle != "修登录" || cards[0].Summary != "等你选方案" || !cards[0].ExpiresAt.Equal(turnEnd.Add(workCardTTL)) {
+		cards[0].SessionTitle != "修登录" || cards[0].Summary != "等你选方案" || !cards[0].NoHandBack || !cards[0].ExpiresAt.Equal(turnEnd.Add(workCardTTL)) {
 		t.Fatalf("cards %+v", cards)
 	}
 	if w, _ := reportOf(t, s, "s1"); w.InteractionID != wireids.InteractionID(cards[0].ID) || w.Line != "等你选方案" {
