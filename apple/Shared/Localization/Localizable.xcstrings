@@ -131,6 +131,150 @@
       },
       "extractionState": "manual"
     },
+    "%lld to-dos [To-dos Select]": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Over Pick a Date…'s calendar: how many picked to-dos it moves.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to-do"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to-dos"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件のToDo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 项待办"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "%lld to-dos completed": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Toast with Undo after completing picked to-dos.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to-do completed"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to-dos completed"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件のToDoを完了しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成 %lld 项待办"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "%lld to-dos completed. Concerns stay open until you report them.": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Toast with Undo after completing picked to-dos when some picked ones are concerns, left open.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to-do completed. Concerns stay open until you report them."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to-dos completed. Concerns stay open until you report them."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件のToDoを完了しました。関心事は報告するまで開いたままです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成 %lld 项待办。关注点要汇报后才会关闭。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "%lld to-dos deleted": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Toast with Undo after deleting picked to-dos; the delete waits for the Undo.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to-do deleted"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to-dos deleted"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件のToDoを削除しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除 %lld 项待办"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "After each finished Agent reply, a card lists the files it changed, with Review. Syncs across your devices.": {
       "comment": "Settings › Agent: footer of the Changed files switch",
       "extractionState": "manual",
@@ -203,6 +347,30 @@
       },
       "extractionState": "manual"
     },
+    "Change Date [To-dos Select]": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): The bar while selecting to-dos: a menu of due dates for the picked ones.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Date"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "期限を変更"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改日期"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Changed files after each reply": {
       "comment": "Settings › Agent switch: whether each finished Agent reply ends with the Changed files card",
       "extractionState": "manual",
@@ -227,6 +395,90 @@
         }
       }
     },
+    "Complete [To-dos Select]": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): The bar while selecting to-dos: close the picked ones.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了にする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Concerns stay open until you report them.": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Toast when only concerns were picked and Complete was tapped.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concerns stay open until you report them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "関心事は報告するまで開いたままです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关注点要汇报后才会关闭。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Delete %lld To-dos?": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Asked before deleting the picked to-dos.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %lld To-Do?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %lld To-dos?"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件のToDoを削除しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除 %lld 项待办？"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Disk almost full · %@ free": {
       "extractionState": "manual",
       "localizations": {
@@ -249,6 +501,102 @@
           }
         }
       }
+    },
+    "Done [To-dos Select]": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Top bar while selecting to-dos: stop selecting. Not 完成 in Chinese: the bar's Complete is 完成.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Due date changed on %lld to-dos": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Toast with Undo after Change Date on picked to-dos.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Due date changed on %lld to-do"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Due date changed on %lld to-dos"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件のToDoの期限を変更しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已修改 %lld 项待办的截止时间"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Due date removed from %lld to-dos": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Toast with Undo after No Due Date on picked to-dos.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Due date removed from %lld to-do"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Due date removed from %lld to-dos"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件のToDoの期限を削除しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除 %lld 项待办的截止时间"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Estimated at list prices": {
       "comment": "Beside a Persona reply's value on its cost card (#22903): the value is an estimate at the models' list prices.",
@@ -438,6 +786,30 @@
       },
       "extractionState": "manual"
     },
+    "Next Week [To-dos Select]": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Change Date's menu: due on next week's first day.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Week"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来週"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下周"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Nothing here is waiting on you. [Notifications]": {
       "extractionState": "manual",
       "localizations": {
@@ -530,6 +902,30 @@
           }
         }
       }
+    },
+    "Pick a Date… [To-dos Select]": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Change Date's menu: opens a calendar to pick the day.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a Date…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日付を選ぶ…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择日期…"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Processes": {
       "extractionState": "manual",
@@ -1920,6 +2316,30 @@
       },
       "extractionState": "manual"
     },
+    "Their linked agent sessions won't be deleted.": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Under the question before deleting picked to-dos.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Their linked agent sessions won't be deleted."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクされたエージェントのセッションは削除されません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关联的 Agent 会话不会被删除。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "These go into the app “%@”:": {
       "comment": "An app fill card's lead without a computer name: the app's name.",
       "localizations": {
@@ -1967,6 +2387,30 @@
           }
         }
       }
+    },
+    "To-dos due at a time keep their time.": {
+      "comment": "Selecting several to-dos in the To-dos list (#23288): Under Pick a Date…'s calendar.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To-dos due at a time keep their time."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "時刻のあるToDoは元の時刻のままです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有具体时间的待办保留原来的时刻。"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "token value this turn": {
       "comment": "Beside an Agent turn's value on its cost card (#22903), after the amount: \"$0.12 token value this turn\".",

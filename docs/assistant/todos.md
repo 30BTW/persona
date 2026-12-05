@@ -1917,6 +1917,18 @@ A row's right-click menu ends with **Select**, which starts selecting with that 
 a row picks it and opens the bar's actions there for all that is picked (the owner, 2026-12-03; `views/todo-row-menu.ts`,
 `features/todos/list/TodoBulkBar.tsx`).
 
+**Selecting several (iPhone and iPad, #23288)**, as the web's touch does it: a row's long-press menu starts with **Select**,
+which starts selecting with that row picked, and the list's menu (Filter and Sort) starts with **Select**, with none picked.
+While selecting, a tap picks or unpicks a row (its pick mark takes the tick's place, as the Inbox's rows do, #2059), the top
+bar says how many are picked with Done, which ends it, and the bar in place of the tabs has **Complete**, **Change Date**
+(Today, Tomorrow, Next Week, Pick a Date…, No Due Date; a to-do due at a time keeps its time on the new day, the web's
+`duePatch`) and **Delete**. Each ends selecting and says what it did with Undo in the toast (`Theme.Motion.todoUndo`, the
+single tick's): Complete closes the open ones and leaves concerns to their report, and Undo reopens those still closed;
+Change Date's Undo moves them back; Delete asks first with the count, then the rows leave at once while their DELETEs wait on
+the device until the toast is gone and the window is over, so Undo sends nothing (nothing undeletes a to-do on the hub; an
+app ended inside the window deletes nothing). The picks, the plans and the windows are `apple/Persona/Views/Todos/TodoBulk.swift`
+(`TodoBulkTests`); `TodosSelectUITests` walks it against the mock hub (`MOCK_TODO_LIST=1`).
+
 ## Restores and Someday
 
 #10226 (`assistant/todo_marks.go`), from stage 1 of the To-dos redesign (`docs/design/proposals/todos-redesign.md`,

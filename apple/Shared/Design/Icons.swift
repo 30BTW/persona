@@ -281,6 +281,8 @@ extension Theme {
         static let select = "selection.pin.in.out"
         /// Select Messages… (#3838): pick several messages in a chat to forward together.
         static let pickMessages = success
+        /// Select in a list's menu (#23288): pick several rows to act on together (the To-dos list).
+        static let pickRows = success
         static let insert = "text.cursor"
         static let view = "eye"
         /// Hide from a list (it stays where it is, out of sight).

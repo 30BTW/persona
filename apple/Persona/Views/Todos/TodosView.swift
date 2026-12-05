@@ -44,6 +44,13 @@ struct TodosView: View {
     @State private var calendarAdds = 0
     /// The to-do whose Delete To-Do asks first (the row's menu).
     @State private var deleting: TodoItem?
+    /// Selecting several (#23288, the web's #21999 / #22000): the picked rows; nil while not selecting. The bar's Change
+    /// Date › Pick a Date… sheet and Delete's question are for the picked to-dos (`TodoBulk.swift`).
+    @State private var picked: TodoPicks?
+    @State private var pickingDay = false
+    @State private var confirmingBulkDelete = false
+    /// The bar's writes and their Undo; to-dos whose delete waits out its Undo are left out of the page.
+    @State private var bulk = TodoBulkActions.shared
     @Environment(\.tabIsActive) private var inFront
 
     /// What the list draws: the to-dos by status section (#3206, docs/assistant/todo-status-sop.md), related ones merged
@@ -63,46 +70,77 @@ struct TodosView: View {
     }
 
     var body: some View {
-        let all = store.scopedTodos
+        // a batch's deletes wait out their Undo on this device: their rows are gone from the page meanwhile (#23288)
+        let held = bulk.holding
+        let all = held.isEmpty ? store.scopedTodos : store.scopedTodos.filter { !held.contains($0.id) }
         let scoped = viewMode == .list && scope != .all ? all.filter(scope.matches) : all
         let searched = viewMode == .list ? scoped.filter(matchesQuery) : []
+        let state = viewMode == .list ? listState(all: all, searched: searched) : nil
+        // selecting: what the bar acts on, worked out once a draw
+        let chosen = picked.flatMap { p in state.map { selection(p, in: $0.result) } }
         VStack(spacing: Theme.Space.flush) {
             TodosModeBar(view: $viewMode, mode: $calendarMode, grouping: $grouping,
                          groupings: TodosGrouping.offered(hasTree: model.directionTree != nil)) {
                 if viewMode == .list { listControls(searched) }
             }
-            if viewMode == .calendar {
+            // selecting acts on the list's rows: the calendar, the grouping and the filter wait until it ends
+            .disabled(picked != nil)
+            if let state {
+                list(state, searched: searched, scopeIsEmpty: scope != .all && scoped.isEmpty)
+                    // Toasts at the list's foot, as in the Inbox (#19082): under the top bar an Undo covered List |
+                    // Calendar and the filter. Above the selection bar while it is up.
+                    .toastsAtBottom()
+                    // Selecting: the bar at the foot, opaque, the list's last row scrolling up clear of it (#23288).
+                    .safeAreaInset(edge: .bottom, spacing: Theme.Space.flush) {
+                        if let chosen { selectionBar(chosen) }
+                    }
+            } else {
                 TodoCalendarView(todos: all, mode: $calendarMode, anchor: $calendarAnchor,
                                  open: { openDetail(TodoDetailRoute(id: $0)) }, showList: { viewMode = .list },
                                  newToDo: calendarAdds, scope: scope, onCreated: showCreatedOutsideScope)
-            } else {
-                list(all: all, searched: searched, scopeIsEmpty: scope != .all && scoped.isEmpty)
             }
         }
         .themedGroupedPage()
         .detailTitle(String(localized: "To-dos"))
         .navigationBarTitleDisplayMode(.inline)
         .pageToolbar {
-            #if os(iOS)
-            ToolbarItem(placement: .primaryAction) { scopeMenu }
-            #endif
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    if viewMode == .calendar {
-                        calendarAdds += 1
-                    } else {
-                        creatingTitle = ""
-                        creatingNotes = ""
-                        showCreate = true
+            if let chosen {
+                selectingToolbar(chosen)
+            } else {
+                #if os(iOS)
+                ToolbarItem(placement: .primaryAction) { scopeMenu }
+                #endif
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        if viewMode == .calendar {
+                            calendarAdds += 1
+                        } else {
+                            creatingTitle = ""
+                            creatingNotes = ""
+                            showCreate = true
+                        }
+                    } label: {
+                        ThemedIcon(Theme.Icon.add)
                     }
-                } label: {
-                    ThemedIcon(Theme.Icon.add)
+                    .accessibilityLabel("New To-Do")
                 }
-                .accessibilityLabel("New To-Do")
             }
         }
+        // selecting: the bar at the bottom is the selection's, not the tabs', as in the Inbox (#2059)
+        .toolbar(picked == nil ? .automatic : .hidden, for: .tabBar)
         .sheet(isPresented: $showCreate) {
             createSheet
+        }
+        .sheet(isPresented: $pickingDay) {
+            TodoBulkDaySheet(count: chosen?.todos.count ?? 0) { day in changeDue(chosen?.todos ?? [], to: day) }
+        }
+        .accessibleConfirmationDialog(String(localized: "Delete \(chosen?.todos.count ?? 0) To-dos?"),
+                                      isPresented: $confirmingBulkDelete, titleVisibility: .visible, hasCancel: true) {
+            Button("Delete", role: .destructive) { deletePicked(chosen?.todos ?? []) }
+                .accessibilityIdentifier("todos.bulk.deleteConfirm")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Their linked agent sessions won't be deleted.")
         }
         .task {
             await store.refresh()
@@ -119,13 +157,13 @@ struct TodosView: View {
         .onChange(of: model.assistantSwitches) {
             showCreate = false
             openedGroups = []
+            picked = nil
         }
         // read when the page opens, and for the assistant made current (a project made meanwhile shows up)
         .task(id: model.assistantSwitches) { await projects.load(model.api?.currentAssistantSettings()) }
     }
 
-    private func list(all: [TodoItem], searched: [TodoItem], scopeIsEmpty: Bool) -> some View {
-        let state = listState(all: all, searched: searched)
+    private func list(_ state: TodoFilteredList, searched: [TodoItem], scopeIsEmpty: Bool) -> some View {
         let result = state.result
         let calendar = TodoCalendar.userCalendar
         let shown = TodosGrouping.resolved(grouping, hasTree: model.directionTree != nil)
@@ -209,6 +247,11 @@ struct TodosView: View {
                 .accessibilityIdentifier("todos.filter.clear")
         }
         Menu {
+            // Selecting several (#23288): from here with nothing picked; a row's menu starts it with that row picked
+            Section {
+                Button { startSelecting() } label: { Label("Select", systemImage: Theme.Icon.pickRows) }
+                    .accessibilityIdentifier("todos.selectMenu")
+            }
             Section("Show") {
                 // a toggle per choice: the menu's own checkmark and its "selected" for VoiceOver; the count as the subtitle
                 ForEach(TodoListFilter.allCases, id: \.self) { f in
@@ -410,8 +453,34 @@ struct TodosView: View {
         }
     }
 
-    private func todoRow(_ todo: TodoItem, triage: TodoTriage?, activeSubtaskState: TaskState? = nil,
-                         related: TodoRelatedToggle? = nil) -> some View {
+    @ViewBuilder private func todoRow(_ todo: TodoItem, triage: TodoTriage?, activeSubtaskState: TaskState? = nil,
+                                      related: TodoRelatedToggle? = nil) -> some View {
+        if let picked {
+            pickRow(todo, triage: triage, activeSubtaskState: activeSubtaskState, related: related, on: picked.has(todo.id))
+        } else {
+            linkRow(todo, triage: triage, activeSubtaskState: activeSubtaskState, related: related)
+        }
+    }
+
+    /// A row while selecting (#23288): its pick mark where the tick is, as the Inbox marks its rows (#2059), and a tap
+    /// anywhere on it picks or unpicks it; nothing in it opens or acts, and it does not swipe.
+    private func pickRow(_ todo: TodoItem, triage: TodoTriage?, activeSubtaskState: TaskState?, related: TodoRelatedToggle?,
+                         on: Bool) -> some View {
+        // the row's own buttons stand down; the whole row, around them, takes the tap (the Inbox's way)
+        HStack(spacing: Theme.Space.flush) {
+            TodoRow(todo: todo, triage: triage, activeSubtaskState: activeSubtaskState, now: clock, onToggleDone: {},
+                    related: related, picked: on)
+                .allowsHitTesting(false)
+        }
+        .contentShape(.rect)
+        .onTapGesture { togglePick(todo.id) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            .accessibilityIdentifier("todos.pick.\(todo.id)")
+    }
+
+    private func linkRow(_ todo: TodoItem, triage: TodoTriage?, activeSubtaskState: TaskState?,
+                         related: TodoRelatedToggle?) -> some View {
         // a failed start waiting on the owner reads open: its checkbox and swipe close it (#3713)
         let open = TodoTriageLogic.checksAsOpen(todo, triage)
         // Got It only when Seen really files the row; acceptance is a separate action (#5707, #5732).
@@ -466,6 +535,9 @@ struct TodosView: View {
             }
         }
         .contextMenu {
+            Button { startSelecting(todo.id) } label: { Label("Select", systemImage: Theme.Icon.pickRows) }
+                .accessibilityIdentifier("todos.select")
+            Divider()
             Button(role: .destructive) {
                 deleting = todo
             } label: {
@@ -501,6 +573,135 @@ struct TodosView: View {
                 }
             }
         })
+    }
+
+    // MARK: Selecting several (#23288)
+
+    /// What the bar acts on: the picked rows the list draws, and of them what Complete closes (the open ones, concerns
+    /// left to their report) and how many concerns it leaves.
+    private struct Selection {
+        var todos: [TodoItem]
+        var completing: [TodoItem]
+        var concerns: Int
+    }
+
+    private func selection(_ picked: TodoPicks, in result: TodoTriageResult) -> Selection {
+        let groups = TodoSection.allCases.flatMap { result.groups($0) }
+        let todos = picked.chosen(groups.flatMap(\.members))
+        let triage = groups.reduce(into: [String: TodoTriage]()) { all, g in all.merge(g.triage) { first, _ in first } }
+        let plan = TodoBulkPlan.completing(todos) { TodoTriageLogic.checksAsOpen($0, triage[$0.id]) }
+        return Selection(todos: todos, completing: plan.todos, concerns: plan.concerns)
+    }
+
+    /// The top bar says how many are picked, with Done (it ends selecting); the bar at the list's foot, in place of the
+    /// tabs, holds Complete, Change Date and Delete (the web's bar, `TodoBulkBar`; `selectionBar`).
+    @ToolbarContentBuilder private func selectingToolbar(_ s: Selection) -> some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Text("\(s.todos.count) Selected")
+                .font(Theme.Font.heading)
+                .lineLimit(1)
+                .accessibilityIdentifier("todos.selectedCount")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Done [To-dos Select]") { withAnimation(Theme.Motion.standard) { picked = nil } }
+                .accessibilityIdentifier("todos.selectDone")
+        }
+    }
+
+    /// The bar in place of the tabs while selecting: Complete, Change Date and Delete on an opaque ground with a hairline
+    /// over it, so the rows scrolling under it never show through (a toolbar's glass let the titles under it read
+    /// through the words). One row of the three, measured together: words where they fit, icons (still named for
+    /// VoiceOver) where they do not (large text, a long language).
+    private func selectionBar(_ s: Selection) -> some View {
+        ViewThatFits(in: .horizontal) {
+            pickedBar(s, words: true)
+            pickedBar(s, words: false)
+        }
+        .scaledFrame(minHeight: Theme.Size.tapTarget)
+        .padding(.horizontal, Theme.Space.page)
+        .padding(.vertical, Theme.Space.xs)
+        .frame(maxWidth: .infinity)
+        .background(Theme.groupedPage.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("todos.bulk.bar")
+    }
+
+    private func pickedBar(_ s: Selection, words: Bool) -> some View {
+        HStack(spacing: Theme.Space.l) {
+            Button { complete(s) } label: { barLabel("Complete [To-dos Select]", Theme.Icon.done, words: words) }
+                .disabled(s.completing.isEmpty && s.concerns == 0)
+                .accessibilityIdentifier("todos.bulk.complete")
+            Spacer(minLength: 0)
+            Menu { dueChoices(s) } label: { barLabel("Change Date [To-dos Select]", Theme.Icon.dueDate, words: words) }
+                .disabled(s.todos.isEmpty)
+                .accessibilityIdentifier("todos.bulk.due")
+            Spacer(minLength: 0)
+            Button { confirmingBulkDelete = true } label: { barLabel("Delete", Theme.Icon.delete, words: words) }
+                .tint(Theme.danger)
+                .disabled(s.todos.isEmpty)
+                .accessibilityIdentifier("todos.bulk.delete")
+        }
+        .lineLimit(1)
+        .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder private func barLabel(_ title: LocalizedStringKey, _ icon: String, words: Bool) -> some View {
+        if words {
+            Text(title)
+        } else {
+            Label(title, systemImage: icon).labelStyle(.iconOnly)
+        }
+    }
+
+    /// Change Date's choices (the web's): today, tomorrow and next week, each with its day under it, Pick a Date… for
+    /// any other day, and No Due Date. A to-do due at a time keeps its time on the new day (`TodoBulkPlan.due`).
+    @ViewBuilder private func dueChoices(_ s: Selection) -> some View {
+        let days = TodoBulkPlan.quickDays(now: clock, calendar: TodoCalendar.userCalendar)
+        let weekday = Date.FormatStyle.dateTime.weekday(.wide)
+        Button { changeDue(s.todos, to: days.today) } label: { Text("Today"); Text(days.today.formatted(weekday)) }
+            .accessibilityIdentifier("todos.bulk.today")
+        Button { changeDue(s.todos, to: days.tomorrow) } label: { Text("Tomorrow"); Text(days.tomorrow.formatted(weekday)) }
+            .accessibilityIdentifier("todos.bulk.tomorrow")
+        Button { changeDue(s.todos, to: days.nextWeek) } label: {
+            Text("Next Week [To-dos Select]")
+            Text(days.nextWeek.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+        }
+        .accessibilityIdentifier("todos.bulk.nextWeek")
+        Button { pickingDay = true } label: { Text("Pick a Date… [To-dos Select]") }
+            .accessibilityIdentifier("todos.bulk.pickDay")
+        Divider()
+        Button { changeDue(s.todos, to: nil) } label: { Text("No Due Date") }
+            .disabled(!s.todos.contains { $0.dueAt != nil || $0.dueDate != nil })
+            .accessibilityIdentifier("todos.bulk.noDate")
+    }
+
+    private func startSelecting(_ first: String? = nil) {
+        withAnimation(Theme.Motion.standard) { picked = TodoPicks(first) }
+    }
+
+    private func togglePick(_ id: String) {
+        picked?.toggle(id)
+        Haptics.tap()
+    }
+
+    /// Each action ends selecting once it is asked for, as the Inbox's do; its toast holds the Undo.
+    private func complete(_ s: Selection) {
+        bulk.complete(s.completing, concerns: s.concerns)
+        if !s.completing.isEmpty { withAnimation(Theme.Motion.standard) { picked = nil } }
+    }
+
+    private func changeDue(_ todos: [TodoItem], to day: Date?) {
+        guard !todos.isEmpty else { return }
+        bulk.changeDue(todos, to: day, calendar: TodoCalendar.userCalendar)
+        withAnimation(Theme.Motion.standard) { picked = nil }
+    }
+
+    /// Delete, once its question said what goes: the rows leave at once and their deletes wait out the Undo.
+    private func deletePicked(_ todos: [TodoItem]) {
+        guard !todos.isEmpty else { return }
+        withAnimation(Theme.Motion.standard) { picked = nil }
+        Task { await bulk.delete(todos) }
     }
 
     /// Delete To-Do, once its confirmation said what goes (the row's menu; the swipe never deletes).
@@ -691,6 +892,8 @@ struct TodoRow: View {
     var onSeen: (() -> Void)? = nil
     /// Set for a merged row's lead: its "N related", which opens the others under it.
     var related: TodoRelatedToggle? = nil
+    /// Set while the list is selecting (#23288): whether the row is picked; its mark takes the tick's place.
+    var picked: Bool? = nil
 
     var body: some View {
         let lookup = TodosLogic.makeSessionLookup(AppModel.shared.allSessions(inFront: inFront))
@@ -708,13 +911,20 @@ struct TodoRow: View {
         let failedOpen = !shownDone && todo.failedToStart
 
         HStack(alignment: .top, spacing: Theme.Space.m) {
-            Button(action: onToggleDone) {
-                ThemedIcon(shownDone ? Theme.Icon.successFilled : Theme.Icon.unchecked)
+            if let picked {
+                ThemedIcon(picked ? Theme.Icon.successFilled : Theme.Icon.unchecked)
                     .font(Theme.Font.title)
-                    .foregroundStyle(shownDone ? Theme.positive : .secondary)
+                    .foregroundStyle(picked ? Theme.accent : Color.secondary)
+                    .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+            } else {
+                Button(action: onToggleDone) {
+                    ThemedIcon(shownDone ? Theme.Icon.successFilled : Theme.Icon.unchecked)
+                        .font(Theme.Font.title)
+                        .foregroundStyle(shownDone ? Theme.positive : .secondary)
+                }
+                .buttonStyle(.plain)
+                .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
             }
-            .buttonStyle(.plain)
-            .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
 
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 HStack(alignment: .firstTextBaseline) {

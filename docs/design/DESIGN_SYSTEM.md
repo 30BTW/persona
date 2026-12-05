@@ -2516,6 +2516,8 @@ agent never started.
 A write the hub cannot undo may still offer Undo by holding it on the device (iOS To-dos list, hubs with `todo_view`,
 from #10465's switch-on): Delete… on a to-do confirms (rung 2), then its row leaves with "Deleted · Undo" while the
 DELETE waits out `Theme.Motion.todoUndo` on the device, so Undo sends nothing; a tick and Someday wait the same way.
+Today's iOS To-dos list holds a bulk Delete like this (#23288): Delete on the selection bar confirms with the count, then
+the picked rows leave with "N to-dos deleted · Undo" and their DELETEs wait until the toast is gone and the window is over.
 
 In Android Agent Files (#11733), **Move…** uses a folder picker sheet with an explicit **Move Here** action. The conflict
 dialog opens for a name the hub reports as taken and offers **Keep Both**, destructive **Replace**, and **Cancel**.
