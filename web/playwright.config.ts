@@ -54,6 +54,8 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   workers: process.env.CI ? 2 : undefined,
   outputDir: resolve(webDir, "test-results/ui-artifacts"),
+  // Stops the run at once with "Missing fonts" when Chromium draws no text (e2e/ui/fonts-check.ts).
+  globalSetup: resolve(webDir, "e2e/ui/fonts-check.ts"),
   reporter: process.env.CI
     ? [["list"], ["html", { open: "never", outputFolder: resolve(webDir, "test-results/ui-report") }]]
     : [["list"]],
