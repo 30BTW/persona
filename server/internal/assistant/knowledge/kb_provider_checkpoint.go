@@ -26,12 +26,12 @@ func (c *Component) kbHistoryCheckpoint(ctx context.Context, b assistantwire.KBI
 	if err != nil {
 		return nil, wire.KBImportCheckpointResult{}, false
 	}
-	cp, ok := LookupHistoryCheckpoint(engine, history, b, day, time.Now())
+	cp, ok := lookupHistoryCheckpoint(engine, history, b, day, time.Now())
 	return engine, cp, ok
 }
 
 // historyCheckpoint resolves the binding's exact connector/chat and returns the wire projection.
-func LookupHistoryCheckpoint(e *kb.Engine, cfg *assistantwire.KBHistory, binding assistantwire.KBImportProvider, day string, now time.Time) (wire.KBImportCheckpointResult, bool) {
+func lookupHistoryCheckpoint(e *kb.Engine, cfg *assistantwire.KBHistory, binding assistantwire.KBImportProvider, day string, now time.Time) (wire.KBImportCheckpointResult, bool) {
 	connector := binding.Connector.String()
 	chatID := kb.ChatID(binding.FiledAs, string(binding.SourceID))
 	cp, ok := historyCheckpointForChat(e, cfg, connector, binding.FiledAs, string(binding.SourceID), chatID, day, now)
@@ -83,7 +83,7 @@ func historyCheckpointForChat(e *kb.Engine, cfg *assistantwire.KBHistory, connec
 	if !ok || rec.Source != connector || rec.ApprovedAt == nil {
 		return historyCheckpointView{}, false
 	}
-	sel, ret := ConsentSelection(e)
+	sel, ret := consentSelection(e)
 	if sel.Stopgap() {
 		return historyCheckpointView{}, false
 	}
@@ -91,7 +91,7 @@ func historyCheckpointForChat(e *kb.Engine, cfg *assistantwire.KBHistory, connec
 	if err != nil {
 		return historyCheckpointView{}, false
 	}
-	if w := historyconsentadapt.WideningView(plan, ConsentCurrentReads(rec, sel, ret, connector)); w.Changed {
+	if w := historyconsentadapt.WideningView(plan, consentCurrentReads(rec, sel, ret, connector)); w.Changed {
 		return historyCheckpointView{}, false
 	}
 	var matched *historyCheckpointChat
@@ -180,8 +180,8 @@ type historyCheckpointChat struct {
 	bot, muted, collapsed, done bool
 }
 
-// ConsentSelection is the engine's selection with the defaults when it has none (the kbhistory Selection helper).
-func ConsentSelection(e *kb.Engine) (*kb.Selection, kb.Retention) {
+// consentSelection is the engine's selection with the defaults when it has none (the kbhistory Selection helper).
+func consentSelection(e *kb.Engine) (*kb.Selection, kb.Retention) {
 	if e.Selection != nil {
 		if s := e.Selection(); s != nil {
 			return s, e.Retention()
@@ -221,8 +221,8 @@ func consentNeed(sel *kb.Selection, ret kb.Retention, connector, id, kind string
 	return rp
 }
 
-// ConsentCurrentReads builds the core CurrentReads of every listed chat and the unlisted group for the widening rule.
-func ConsentCurrentReads(rec historyconsentadapt.Record, sel *kb.Selection, ret kb.Retention, connector string) historyconsent.CurrentReads {
+// consentCurrentReads builds the core CurrentReads of every listed chat and the unlisted group for the widening rule.
+func consentCurrentReads(rec historyconsentadapt.Record, sel *kb.Selection, ret kb.Retention, connector string) historyconsent.CurrentReads {
 	items := make([]historyconsent.ChatRead, 0, len(rec.Chats))
 	for i := range rec.Chats {
 		c := &rec.Chats[i]

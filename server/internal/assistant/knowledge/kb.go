@@ -131,13 +131,13 @@ func (c *Component) Get(ctx context.Context) (*kb.Engine, error) {
 	case set.Off:
 		return nil, ErrKBOff
 	}
-	if o := c.kb.cur.Load(); o != nil && SameKBSettings(o.set, *set) {
+	if o := c.kb.cur.Load(); o != nil && sameKBSettings(o.set, *set) {
 		return o.eng, nil
 	}
 	return c.kbOpen(ctx, *set)
 }
 
-func SameKBSettings(a, b assistantwire.KBSettings) bool {
+func sameKBSettings(a, b assistantwire.KBSettings) bool {
 	return a.ReadOnly == b.ReadOnly && a.Off == b.Off && a.TextDays == b.TextDays && a.AttachmentDays == b.AttachmentDays && a.ProjectsExistingOnly == b.ProjectsExistingOnly && slices.Equal(a.ExtraDirs, b.ExtraDirs) &&
 		maps.Equal(a.AttachmentDaysBySource, b.AttachmentDaysBySource)
 }
@@ -151,7 +151,7 @@ func (c *Component) kbOpen(ctx context.Context, set assistantwire.KBSettings) (*
 		k.open.Unlock()
 		return nil, ErrKBNotOpen
 	}
-	if o := k.cur.Load(); o != nil && SameKBSettings(o.set, set) {
+	if o := k.cur.Load(); o != nil && sameKBSettings(o.set, set) {
 		k.open.Unlock()
 		return o.eng, nil
 	}

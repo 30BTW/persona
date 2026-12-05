@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -47,6 +48,14 @@ type fakeHub struct {
 	logf         func(string, ...any)
 	mux          *http.ServeMux
 	disconnected bool
+
+	// What the rest of the assistant answers, as a test sets it (the root's knowledge_wire.go asks the Service).
+	modules  moduleswitch.Set                                                   // the modules row (ModuleSwitch); none off unless set
+	grants   map[string]DocGrant                                                // ExtensionGrant by extension; none: nil, every sensitive document hidden
+	openWork []string                                                           // OpenTodoProjects: the projects unfinished to-dos are filed under
+	workErr  error                                                              // OpenTodoProjects fails with it (the to-dos cannot be read)
+	ui       knowledgeuihost.Layer                                              // UI: the knowledge-history module's layer; nil without the module
+	daySent  func(assistantwire.KBDayParams) (assistantwire.KBDayResult, error) // DaySent; nil: no recording module
 }
 
 var _ Host = (*fakeHub)(nil)
@@ -169,7 +178,12 @@ func (f *fakeHub) EventPublisher() EventPublisher { return nil }
 func (f *fakeHub) Owner(ctx context.Context) string { return f.Hello(ctx).Owner }
 func (f *fakeHub) OwnerLanguage() i18n.Lang         { return i18n.Default }
 
+// SavedZone and SavedOwnerAliases cannot be read while the database is down (a kbStore that is), as the root reads
+// the saved settings from it.
 func (f *fakeHub) SavedZone(context.Context) (*time.Location, bool) {
+	if f.settingsDown() {
+		return nil, false
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.zone == nil {
@@ -179,6 +193,9 @@ func (f *fakeHub) SavedZone(context.Context) (*time.Location, bool) {
 }
 
 func (f *fakeHub) SavedOwnerAliases(context.Context) ([]string, bool) {
+	if f.settingsDown() {
+		return nil, false
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.ownerAliases, true
@@ -212,18 +229,36 @@ func (f *fakeHub) setOwnerAliases(aliases ...string) {
 
 func (f *fakeHub) RequestCtxLang(ctx context.Context) i18n.Lang { return f.Lang(ctx) }
 func (f *fakeHub) TopicsNow() bool                              { return false }
-func (f *fakeHub) ModuleSwitch() moduleswitch.Set               { return moduleswitch.Off() }
-func (f *fakeHub) PurposeModel(string) *ai.Client               { return ai.New(ai.Config{}) } // none configured
+func (f *fakeHub) ModuleSwitch() moduleswitch.Set {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.modules
+}
+func (f *fakeHub) PurposeModel(string) *ai.Client { return ai.New(ai.Config{}) } // none configured
 
-func (f *fakeHub) ExtensionGrant(context.Context, string) DocGrant { return nil }
+func (f *fakeHub) ExtensionGrant(_ context.Context, ext string) DocGrant {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.grants[ext]
+}
 
-func (f *fakeHub) OpenTodoProjects(context.Context) ([]string, error) { return nil, nil }
+func (f *fakeHub) OpenTodoProjects(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.openWork), f.workErr
+}
 
 func (f *fakeHub) InboxOfKBChat(context.Context, *kb.Chat) []ChatInboxItem { return nil }
 
 func (f *fakeHub) AttendResume(*kb.Engine) {}
-func (f *fakeHub) DaySent(context.Context, *kb.Engine, assistantwire.KBDayParams) (assistantwire.KBDayResult, error) {
-	return assistantwire.KBDayResult{}, errors.New("no recording module")
+func (f *fakeHub) DaySent(_ context.Context, _ *kb.Engine, p assistantwire.KBDayParams) (assistantwire.KBDayResult, error) {
+	f.mu.Lock()
+	daySent := f.daySent
+	f.mu.Unlock()
+	if daySent == nil {
+		return assistantwire.KBDayResult{}, errors.New("no recording module")
+	}
+	return daySent(p)
 }
 func (f *fakeHub) EveningClock() (int, int)                                             { return 21, 0 }
 func (f *fakeHub) FinalPasses(context.Context)                                          {}
@@ -238,7 +273,56 @@ func (f *fakeHub) RecordingTextDaysNow() int                                    
 func (f *fakeHub) RecordingWait(time.Duration)                                          {}
 func (f *fakeHub) TranscriptionReadyCached() bool                                       { return false }
 func (f *fakeHub) TaskLessonRoutes(func(http.ResponseWriter, *http.Request) *kb.Engine) {}
-func (f *fakeHub) UI() knowledgeuihost.Layer                                            { return nil }
+func (f *fakeHub) UI() knowledgeuihost.Layer {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ui
+}
+
+// settingsDown: the saved settings cannot be read, the database (a kbStore) being down.
+func (f *fakeHub) settingsDown() bool {
+	k, ok := f.Store().(*kbStore)
+	if !ok {
+		return false
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.down
+}
+
+// setDown has the database go down or come back.
+func (k *kbStore) setDown(down bool) {
+	k.mu.Lock()
+	k.down = down
+	k.mu.Unlock()
+}
+
+// docGrant is an extension's grant (Host.ExtensionGrant): owner sees every document; categories are the sensitive
+// categories a third party was granted (the root's extensionGrantOf, by the extension's trust).
+type docGrant struct {
+	owner      bool
+	categories []string
+}
+
+func (g docGrant) Hides(sensitive bool, category string) bool {
+	return DocSensitive(sensitive, category) && !g.owner && (category == "" || !slices.Contains(g.categories, category))
+}
+
+// stubUI is the knowledge-history module's layer present, answering nothing: the handlers that only ask whether the
+// module is there.
+type stubUI struct{ knowledgeuihost.Layer }
+
+// runRound does what a round of the loop starts, every lane once, one after another on this goroutine (the loop runs
+// each in its own).
+func runRound(ctx context.Context, c *Component, e *kb.Engine) {
+	lanes := c.LaneSet(&Rounds{})
+	if !c.kbPrepare(ctx, e) {
+		return
+	}
+	for _, l := range lanes.lanes {
+		c.RunLane(ctx, e, l)
+	}
+}
 
 // testLogf logs to t until the test ends: a goroutine logging later must not fail it.
 func testLogf(t testing.TB) func(string, ...any) {

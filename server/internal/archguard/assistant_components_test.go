@@ -26,7 +26,7 @@ var componentHooks = []struct {
 	file  string
 	decls int
 }{
-	{"internal/assistant/knowledge/hooks.go", 13}, // the root's kb_*_test.go integration tests (#22547)
+	{"internal/assistant/knowledge/hooks.go", 3}, // the root's iMessage, recording- and knowledge-history-module tests (#22547, #22701)
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

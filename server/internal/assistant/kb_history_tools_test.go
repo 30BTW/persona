@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -343,8 +344,9 @@ func TestHistoryToolsWaitForTheSelection(t *testing.T) {
 }
 
 // A source that waits for the search index (needs_search_index, the default) waits until the knowledge base has
-// one: status and resume say so until the index lane (kb_lanes.go) has built it, and no longer afterwards. Without
-// the lane, or with an index that failed a check, the import would write into an archive search cannot keep up with.
+// one: status and resume say so until it is built (by the index lane, the component's kb_lanes.go:
+// TestKBIndexLaneRunsWhenThereIsSomethingToDo there), and no longer afterwards. Without it, or with an index that
+// failed a check, the import would write into an archive search cannot keep up with.
 func TestHistoryWaitsForTheSearchIndexTheLaneBuilds(t *testing.T) {
 	needsKnowledgeUIModule(t)
 	cfg := &assistantwire.KBHistory{Enabled: true, Sources: []assistantwire.KBHistorySource{{Name: "chat"}}}
@@ -365,11 +367,11 @@ func TestHistoryWaitsForTheSearchIndexTheLaneBuilds(t *testing.T) {
 		t.Fatalf("resume before the index:\n%s", out)
 	}
 
-	if !s.knowledge.RunLaneNamed(ctx, e, "index") {
-		t.Fatal("the knowledge base has no index lane")
+	if _, err := e.UpdateSearchIndex(ctx); err != nil { // what the index lane runs (its tests are the component's)
+		t.Fatal(err)
 	}
 	if !e.Store.SearchIndexReady() || !historyIndexedNow(s, data) {
-		t.Fatal("no search index after the index lane ran")
+		t.Fatal("no search index after the index was built")
 	}
 	if out := runHistoryTool(t, s, "kb_history_status", `{}`); strings.Contains(out, waits) || strings.Contains(out, state) {
 		t.Fatalf("status with the index:\n%s", out)
@@ -389,4 +391,101 @@ func readAllLogs(t *testing.T, data string) string {
 		b.Write(raw)
 	}
 	return b.String()
+}
+
+func selectionCall(t *testing.T, s *Service, method, path, body, role string) *httptest.ResponseRecorder {
+	t.Helper()
+	return boardCall(s, method, path, body, role)
+}
+
+// The candidates are the source's chats with ids, names, kinds and flags, each with its per-item setting and what
+// the selection reads of it. A renamed chat keeps its setting by id, and the setting takes the new name.
+func TestKBSelectionCandidates(t *testing.T) {
+	needsKnowledgeUIModule(t)
+	chats := []connectorwire.HistoryChat{{ID: "d1", Name: "Direct One", Kind: "dm", Estimate: 10},
+		{ID: "g1", Name: "Group One", Kind: "group", Muted: true, Estimate: 900},
+		{ID: "p1", Name: "Posts", Kind: "group", Source: "posts", Collapsed: true}}
+	s, fh, _ := historyToolService(t, nil, chats)
+	sel := kb.Defaults()
+	sel.Items = []kb.SelectionItem{{Source: "chat", Kind: kb.ItemChat, ID: "g1", Name: "Old Name", Read: true, Store: true},
+		{Source: "posts", Kind: kb.ItemChat, ID: "p1", Name: "Posts", Read: false}}
+	if _, err := s.knowledge.PutKBSelection(context.Background(), sel); err != nil {
+		t.Fatal(err)
+	}
+	if w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates", "", roleFull); w.Code != 400 {
+		t.Fatalf("without a source: HTTP %d", w.Code)
+	}
+	if w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates?source=other", "", roleFull); w.Code != 404 {
+		t.Fatalf("a source without history: HTTP %d %s", w.Code, w.Body)
+	}
+	w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates?source=chat", "", roleFull)
+	if w.Code != 200 {
+		t.Fatalf("HTTP %d %s", w.Code, w.Body)
+	}
+	var out selectionCandidatesBody
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]selectionCandidateBody{}
+	for _, c := range out.Chats {
+		by[c.ID] = c
+	}
+	if out.Source != "chat" || out.Cached || len(out.Chats) != 3 || out.Chats[0].ID != "g1" {
+		t.Fatalf("candidates %+v", out)
+	}
+	if d := by["d1"]; d.Name != "Direct One" || d.Kind != "dm" || d.Source != "chat" || d.Item != nil || d.Read != "whole" || d.Days != 365 {
+		t.Fatalf("d1 %+v", d)
+	}
+	if g := by["g1"]; !g.Muted || g.Item == nil || !g.Item.Store || g.Read != "whole" {
+		t.Fatalf("g1 %+v", g)
+	}
+	if p := by["p1"]; p.Source != "posts" || !p.Collapsed || p.Item == nil || p.Read != "none" {
+		t.Fatalf("p1 %+v", p)
+	}
+	// The name the source lists now replaces the one the setting had; the setting itself stays.
+	if it := storedSelection(t, s).Item("chat", kb.ItemChat, "g1"); it == nil || it.Name != "Group One" || !it.Store {
+		t.Fatalf("g1's setting after the list %+v", it)
+	}
+	if by["g1"].Item.Name != "Group One" {
+		t.Fatalf("candidate's item %+v", by["g1"].Item)
+	}
+	if n := len(fh.appParams(AppConnectors, assistantwire.ConnectorsHistory)); n != 0 {
+		t.Fatalf("listing read %d pages", n)
+	}
+}
+
+// While the import is stopped, the candidates come from the plan's list without asking the source.
+func TestKBSelectionCandidatesWhileStopped(t *testing.T) {
+	needsKnowledgeUIModule(t)
+	s, fh, data := historyToolService(t, nil, []connectorwire.HistoryChat{{ID: "d1", Name: "Direct One", Kind: "dm"}})
+	saveHistoryPlan(t, data, historyPlanFile{Source: "chat", Chats: []historyPlanChat{{ID: "d1", Name: "Direct One", Kind: "dm"}}})
+	writeHistoryStop(t, data, historyStopFile{By: "tool"})
+	w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates?source=chat", "", roleFull)
+	var out selectionCandidatesBody
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 || !out.Cached || len(out.Chats) != 1 {
+		t.Fatalf("HTTP %d %s", w.Code, w.Body)
+	}
+	if n := len(fh.appParams(AppConnectors, assistantwire.ConnectorsHistoryChats)); n != 0 {
+		t.Fatalf("asked the source %d times while stopped", n)
+	}
+}
+
+// selectionCandidatesBody is GET /api/v1/kb/selection/candidates' answer, as a client reads it.
+type selectionCandidatesBody struct {
+	Source string                   `json:"source"`
+	Cached bool                     `json:"cached"`
+	Chats  []selectionCandidateBody `json:"chats"`
+}
+
+// selectionCandidateBody is one chat of selectionCandidatesBody.
+type selectionCandidateBody struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Kind      string            `json:"kind"`
+	Source    string            `json:"source"`
+	Muted     bool              `json:"muted"`
+	Collapsed bool              `json:"collapsed"`
+	Item      *kb.SelectionItem `json:"item"`
+	Read      string            `json:"read"`
+	Days      int               `json:"days"`
 }

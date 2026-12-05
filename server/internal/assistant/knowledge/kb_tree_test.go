@@ -1,4 +1,4 @@
-package assistant
+package knowledge
 
 import (
 	"encoding/json"
@@ -6,41 +6,55 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// The project tree over HTTP and the assistant's tools (#12927): the list carries each project's parent and
-// milestones, the detail its tree, a refused parent a code, and each change the update that undoes it.
+// The project tree over HTTP and in what the assistant's tools say of it (#12927): the list carries each project's
+// parent and milestones, the detail its tree, a refused parent a code, and each change the update that undoes it.
+// Moved from the root package (#22701); the root's kb tools hand ProjectTreeSaved and ProjectTreeText on as they are
+// (TestKBProjectTreeTools there).
 func TestKBProjectTreeHTTPAndTools(t *testing.T) {
 	s := newKBService(t, newFakeHub())
-	tool := func(raw string) string {
+	e := kbEng(t, s)
+	// update writes a project as kb_update does (the root's tools_apps.go) and says what it says of the tree.
+	update := func(raw string) string {
 		t.Helper()
-		out, err := runTool(s, "example", "kb_update", json.RawMessage(raw))
+		var a struct {
+			Kind string `json:"kind"`
+			ID   string `json:"id"`
+			kb.UserUpdate
+		}
+		if err := DecodeParams("kb_update", json.RawMessage(raw), &a); err != nil {
+			t.Fatalf("kb_update %s: %v", raw, err)
+		}
+		undo := e.TreeUndo(a.ID, a.UserUpdate)
+		id, err := e.ApplyUser(a.Kind, a.ID, a.UserUpdate)
 		if err != nil {
 			t.Fatalf("kb_update %s: %v", raw, err)
 		}
-		return out
+		return ProjectTreeSaved(e, id, undo)
 	}
 	for _, name := range []string{"Garden app", "Seeds", "Docs site"} {
-		tool(`{"kind":"projects","id":"` + name + `","goal":"x"}`)
+		update(`{"kind":"projects","id":"` + name + `","goal":"x"}`)
 	}
-	out := tool(`{"kind":"projects","id":"Seeds","parent":"Garden app"}`)
+	out := update(`{"kind":"projects","id":"Seeds","parent":"Garden app"}`)
 	if !strings.Contains(out, "Now under Garden app (garden-app), level 2.") || !strings.Contains(out, `To undo, if the user asks: kb_update {"id":"seeds","kind":"projects","parent":""}`) {
 		t.Fatalf("kb_update said: %s", out)
 	}
-	out = tool(`{"kind":"projects","id":"seeds","milestone":{"title":"Beta out","target":"2026-12-15"}}`)
+	out = update(`{"kind":"projects","id":"seeds","milestone":{"title":"Beta out","target":"2026-12-15"}}`)
 	if !strings.Contains(out, "Beta out [open]") || !strings.Contains(out, `"milestones":[]`) {
 		t.Fatalf("milestone said: %s", out)
 	}
-	got, err := runTool(s, "example", "kb_get", json.RawMessage(`{"kind":"projects","id":"garden-app"}`))
-	if err != nil || !strings.Contains(got, "- child: seeds · Seeds [active]") {
-		t.Fatalf("kb_get: %v %s", err, got)
+	if tree, ok := e.ProjectTreeOf("garden-app"); !ok || !strings.Contains(ProjectTreeText(tree), "- child: seeds · Seeds [active]") {
+		t.Fatalf("kb_get's tree: %v %s", ok, ProjectTreeText(tree))
 	}
 
 	do := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
+		serveHTTP(s, w, r)
 		return w
 	}
 	var list struct {

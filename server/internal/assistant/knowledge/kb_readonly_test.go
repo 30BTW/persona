@@ -1,4 +1,4 @@
-package assistant
+package knowledge
 
 import (
 	"context"
@@ -17,10 +17,14 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-func readonlyService(t *testing.T, dir string) *Service {
+// A read-only knowledge base (kb.read_only, kb_readonly.go), moved from the root package (#22701). The root keeps
+// what is its own: manager.json's read_only reaching the hello, and the recording module's routes refusing writes
+// (TestKBReadOnlyManagerConfiguration, TestKBReadOnlyRecordingRoutes).
+
+func readonlyService(t *testing.T, dir string) *Component {
 	t.Helper()
 	f := newFakeHub()
-	f.hello.KB = &KBSettings{ReadOnly: true}
+	f.hello.KB = &assistantwire.KBSettings{ReadOnly: true}
 	return kbServiceOn(t, f, newKBStore(), dir, nil)
 }
 
@@ -55,12 +59,9 @@ func readonlyArchiveSnapshot(t *testing.T, dir string) map[string]string {
 func TestKBReadOnlyAbsentArchiveAndWriteRefusals(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "absent")
 	s := readonlyService(t, dir)
-	for _, path := range []string{"/api/v1/kb/projects", "/api/v1/kb-search?q=example", "/api/v1/recordings"} {
-		if strings.HasPrefix(path, "/api/v1/recordings") && !s.recordingOn() {
-			continue // the recording module's route, absent without it
-		}
+	for _, path := range []string{"/api/v1/kb/projects", "/api/v1/kb-search?q=example"} {
 		r := httptest.NewRecorder()
-		s.ServeHTTP(r, httptest.NewRequest("GET", path, nil))
+		serveHTTP(s, r, httptest.NewRequest("GET", path, nil))
 		if r.Code != 200 {
 			t.Fatalf("%s: %d %s", path, r.Code, r.Body)
 		}
@@ -70,16 +71,11 @@ func TestKBReadOnlyAbsentArchiveAndWriteRefusals(t *testing.T) {
 	}
 	for _, req := range []struct{ method, path string }{
 		{"PUT", "/api/v1/kb/projects/example"},
-		{"PUT", "/api/v1/recordings/example"},
-		{"DELETE", "/api/v1/recordings/example"},
 		{"DELETE", "/api/v1/kb/projects/example"},
 		{"POST", "/api/v1/kb-trash/example-1/restore"},
 	} {
-		if strings.HasPrefix(req.path, "/api/v1/recordings") && !s.recordingOn() {
-			continue
-		}
 		r := httptest.NewRecorder()
-		s.ServeHTTP(r, httptest.NewRequest(req.method, req.path, strings.NewReader(`{}`)))
+		serveHTTP(s, r, httptest.NewRequest(req.method, req.path, strings.NewReader(`{}`)))
 		if r.Code != 403 || !strings.Contains(r.Body.String(), "kb_read_only") {
 			t.Fatalf("%s %s: %d %s", req.method, req.path, r.Code, r.Body)
 		}
@@ -95,23 +91,27 @@ func TestKBReadOnlyAbsentArchiveAndWriteRefusals(t *testing.T) {
 		if method == assistantwire.MethodKBForget {
 			body = `{"source":"feed"}`
 		}
-		_, handled, err := s.knowledge.Request(ctx, method, json.RawMessage(body))
+		_, handled, err := s.Request(ctx, method, json.RawMessage(body))
 		if !handled || err == nil || !strings.Contains(err.Error(), "read-only") {
 			t.Fatalf("%s: handled=%v err=%v", method, handled, err)
 		}
 	}
-	e, err := s.knowledge.Get(ctx)
+	e, err := s.Get(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if e.Model != nil || e.ModelFor != nil || e.Index != nil || e.Unindex != nil {
 		t.Fatal("read-only engine has processing callbacks")
 	}
-	s.knowledge.AgentTurn(ctx, assistantwire.KBAgentTurn{Line: "example"})
-	s.knowledge.RunRound(ctx, e)
-	s.knowledge.Connectors(ctx, e)
-	s.knowledge.CollectItems(ctx, e, false)
-	changes, media, items := s.knowledge.SourceReadErrors(ctx, "")
+	s.AgentTurn(ctx, assistantwire.KBAgentTurn{Line: "example"})
+	runRound(ctx, s, e)
+	s.Connectors(ctx, e)
+	s.CollectItems(ctx, e, false)
+	// What a read of a connector's chats, of their media and of its items through the hub return before asking it.
+	archive := BusArchive{s: s}
+	_, _, _, changes := archive.Changes(ctx, "", 1)
+	_, media := busArchiveMedia{archive}.ArchiveMedia(ctx, "")
+	_, items := BusItems{s: s}.Items(ctx)
 	if !errors.Is(changes, kb.ErrReadOnly) {
 		t.Fatal(changes)
 	}
@@ -121,7 +121,7 @@ func TestKBReadOnlyAbsentArchiveAndWriteRefusals(t *testing.T) {
 	if !errors.Is(items, kb.ErrReadOnly) {
 		t.Fatal(items)
 	}
-	if s.knowledge.Waiting() {
+	if s.Waiting() {
 		t.Fatal("read-only mode queued an agent turn")
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -162,7 +162,7 @@ func TestKBReadOnlyExistingArchiveRemainsUnchanged(t *testing.T) {
 	for _, path := range []string{"/api/v1/kb/projects", "/api/v1/kb/projects/example", "/api/v1/kb/chats/chat",
 		"/api/v1/kb/chats/chat/days/2026-11-01", "/api/v1/kb-search?q=Example", "/api/v1/kb-search?q=Example&results=1"} {
 		r := httptest.NewRecorder()
-		s.ServeHTTP(r, httptest.NewRequest("GET", path, nil))
+		serveHTTP(s, r, httptest.NewRequest("GET", path, nil))
 		if r.Code != 200 || !strings.Contains(strings.ToLower(r.Body.String()), "example") {
 			t.Fatalf("%s: %d %s", path, r.Code, r.Body)
 		}
@@ -175,20 +175,22 @@ func TestKBReadOnlyExistingArchiveRemainsUnchanged(t *testing.T) {
 		assistantwire.MethodKBSearch: `{"query":"Example"}`,
 		assistantwire.MethodKBRecent: `{"since":"2000-01-01T00:00:00Z","kinds":["projects"]}`,
 	} {
-		out, handled, err := s.knowledge.Request(context.Background(), method, json.RawMessage(raw))
+		out, handled, err := s.Request(context.Background(), method, json.RawMessage(raw))
 		if !handled || err != nil || out == nil {
 			t.Fatalf("%s: %v %v", method, out, err)
 		}
 	}
-	e, err := s.knowledge.Get(context.Background())
+	e, err := s.Get(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.Store.Since("chat", time.Time{}, 1000)
 	e.Store.FirstAt("chat")
-	s.knowledge.QueueWaiting(assistantwire.KBAgentTurn{Line: "must not be written"})
-	s.knowledge.TakeWaiting(e)
-	s.knowledge.RunRound(context.Background(), e)
+	s.kb.mu.Lock()
+	s.kb.waiting = []assistantwire.KBAgentTurn{{Line: "must not be written"}} // a turn queued while it could not open
+	s.kb.mu.Unlock()
+	s.TakeWaiting(e)
+	runRound(context.Background(), s, e)
 	if _, err := e.Apply(kb.KindProject, "example", kb.Update{Summary: "overwrite"}); !errors.Is(err, kb.ErrReadOnly) {
 		t.Fatal(err)
 	}
@@ -211,36 +213,9 @@ func TestKBReadOnlyCorruptArchiveIsUnavailable(t *testing.T) {
 	}
 	s := readonlyService(t, dir)
 	r := httptest.NewRecorder()
-	s.ServeHTTP(r, httptest.NewRequest("GET", "/api/v1/kb/projects", nil))
+	serveHTTP(s, r, httptest.NewRequest("GET", "/api/v1/kb/projects", nil))
 	if r.Code != 503 || !strings.Contains(r.Body.String(), "kb_unavailable") {
 		t.Fatalf("%d %s", r.Code, r.Body)
-	}
-}
-
-func TestKBReadOnlyManagerConfiguration(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "manager.json")
-	if err := os.WriteFile(file, []byte(`{"kb":{"enabled":true,"read_only":true}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	c, err := readOwnConfig(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := c.over(Hello{})
-	if h.KB == nil || h.KB.Off || !h.KB.ReadOnly {
-		t.Fatalf("effective settings: %+v", h.KB)
-	}
-	f := newFakeHub()
-	f.hello = h
-	dir := filepath.Join(t.TempDir(), "absent")
-	s := kbServiceOn(t, f, newKBStore(), dir, nil)
-	r := httptest.NewRecorder()
-	s.ServeHTTP(r, httptest.NewRequest("GET", "/api/v1/kb/projects", nil))
-	if r.Code != 200 {
-		t.Fatalf("%d %s", r.Code, r.Body)
-	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("created data: %v", err)
 	}
 }
 
@@ -250,9 +225,9 @@ func TestKBReadOnlyPreservesConfiguredMarkdownSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFakeHub()
-	f.hello.KB = &KBSettings{ReadOnly: true, ExtraDirs: []string{dir}}
+	f.hello.KB = &assistantwire.KBSettings{ReadOnly: true, ExtraDirs: []string{dir}}
 	s := kbServiceOn(t, f, newKBStore(), filepath.Join(t.TempDir(), "absent"), nil)
-	e, err := s.knowledge.Get(context.Background())
+	e, err := s.Get(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

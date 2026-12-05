@@ -407,8 +407,8 @@ type selectionSources struct {
 	Sources []kbSelectionSource `json:"sources"`
 }
 
-// SelectionSourcesReasonHistoryUnavailable is kbSelectionSources.Reason without the importer layer.
-const SelectionSourcesReasonHistoryUnavailable = "history_unavailable"
+// selectionSourcesReasonHistoryUnavailable is kbSelectionSources.Reason without the importer layer.
+const selectionSourcesReasonHistoryUnavailable = "history_unavailable"
 
 // getKBSelectionSources advertises the importable chat sources. The set is the same connectors.archives
 // projection the importer's own chat listing checks (ArchiveSource.History): signed-in connectors that
@@ -427,7 +427,7 @@ func (c *Component) getKBSelectionSources(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	out := selectionSources{Available: false, Reason: SelectionSourcesReasonHistoryUnavailable, Sources: []kbSelectionSource{}}
+	out := selectionSources{Available: false, Reason: selectionSourcesReasonHistoryUnavailable, Sources: []kbSelectionSource{}}
 	if c.host.UI() == nil { // without the knowledge-history module no source offers its history import here
 		apierr.WriteJSON(w, out)
 		return

@@ -1,4 +1,4 @@
-package assistant
+package knowledge
 
 import (
 	"bytes"
@@ -19,6 +19,10 @@ import (
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+// kb.recent by modification and the documents' writes and sensitivity gating over RPC and HTTP, moved from the root
+// package (#22701). The root keeps its own parts: the grants it gives by the extensions' trust and its kb tools'
+// gating (TestKBSensitiveDocsThroughTheRoot there).
 
 func TestKBRPCRecentByModifiedAndBackwardCompat(t *testing.T) {
 	s := kbServiceOn(t, newFakeHub(), newKBStore(), t.TempDir(), nil)
@@ -68,7 +72,7 @@ func TestKBRPCRecentByModifiedAndBackwardCompat(t *testing.T) {
 	since := now.Add(-24 * time.Hour).Format(time.RFC3339)
 
 	// 1. Default kb.recent (by_modified omitted/false): strictly backward compatible (uses Updated / StartedAt).
-	out, ok, err := s.knowledge.Request(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`"}`))
+	out, ok, err := s.Request(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`"}`))
 	if !ok || err != nil {
 		t.Fatalf("default kb.recent: ok=%v err=%v", ok, err)
 	}
@@ -88,7 +92,7 @@ func TestKBRPCRecentByModifiedAndBackwardCompat(t *testing.T) {
 	}
 
 	// 2. kb.recent with by_modified=true: discovers historical redone recording & refreshed historical doc first!
-	out, ok, err = s.knowledge.Request(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`","by_modified":true}`))
+	out, ok, err = s.Request(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`","by_modified":true}`))
 	if !ok || err != nil {
 		t.Fatalf("by_modified kb.recent: ok=%v err=%v", ok, err)
 	}
@@ -109,7 +113,7 @@ func TestKBRPCRecentByModifiedAndBackwardCompat(t *testing.T) {
 
 	// 3. by_modified=true respects until upper bound.
 	until := now.Add(-15 * time.Minute).Format(time.RFC3339) // excludes docUpdated (-10m), keeps histRedone (-20m)
-	out, _, err = s.knowledge.Request(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`","until":"`+until+`","kinds":["recordings","docs"],"by_modified":true}`))
+	out, _, err = s.Request(context.Background(), assistantwire.MethodKBRecent, json.RawMessage(`{"since":"`+since+`","until":"`+until+`","kinds":["recordings","docs"],"by_modified":true}`))
 	if err != nil {
 		t.Fatalf("by_modified with until: %v", err)
 	}
@@ -120,13 +124,15 @@ func TestKBRPCRecentByModifiedAndBackwardCompat(t *testing.T) {
 }
 
 func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
-	store := &trustMemStore{infoCategoryMemStore: &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}}}}
-	s := kbServiceOn(t, newFakeHub(), store, t.TempDir(), nil)
+	f := newFakeHub()
+	// The grants the root gives by the extensions' trust (extensionGrantOf; its part is TestKBSensitiveDocsThroughTheRoot).
+	f.grants = map[string]DocGrant{
+		"enkeep-memory": docGrant{owner: true},
+		"health-reader": docGrant{categories: []string{"health"}},
+		"plain-reader":  docGrant{},
+	}
+	s := kbServiceOn(t, f, newKBStore(), t.TempDir(), nil)
 	ctx := context.Background()
-
-	setTestExtensionTrust(t, ctx, store, "enkeep-memory", assistantwire.ExtensionTrustOwner, nil)
-	setTestExtensionTrust(t, ctx, store, "health-reader", assistantwire.ExtensionTrustThirdParty, []string{"health"})
-	setTestExtensionTrust(t, ctx, store, "plain-reader", assistantwire.ExtensionTrustThirdParty, nil)
 
 	rpcCode := func(err error) string {
 		var re *rpc.Error
@@ -140,7 +146,7 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 		if readerExt != "" {
 			c = assistantwire.WithEntriesReader(c, readerExt)
 		}
-		out, ok, err := s.knowledge.Request(c, method, json.RawMessage(raw))
+		out, ok, err := s.Request(c, method, json.RawMessage(raw))
 		if !ok {
 			t.Fatalf("%s not handled", method)
 		}
@@ -188,22 +194,22 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 	httpPut := func(id, role, ext, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPut, "/api/v1/kb/docs/"+id+"/content", bytes.NewBufferString(body))
 		if role != "" {
-			req.Header.Set(RoleHeader, role)
+			req.Header.Set(assistantwire.RoleHeader, role)
 		}
 		if ext != "" {
-			req.Header.Set(ExtensionHeader, ext)
+			req.Header.Set(assistantwire.ExtensionHeader, ext)
 		}
 		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, req)
+		serveHTTP(s, rec, req)
 		return rec
 	}
-	if rec := httpPut("finance-2026-11", roleFull, "", `{"title":"Monthly Bills 2026-11","summary":"Fixed spend stable","body":"FinanceTokenSecret total 1200","category":"finance"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sensitive":true`) {
+	if rec := httpPut("finance-2026-11", "full", "", `{"title":"Monthly Bills 2026-11","summary":"Fixed spend stable","body":"FinanceTokenSecret total 1200","category":"finance"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sensitive":true`) {
 		t.Fatalf("http put finance: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := httpPut("private-note", roleFull, "", `{"title":"Private Reflection","body":"PrivateTokenSecret personal reflection","sensitive":true}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sensitive":true`) {
+	if rec := httpPut("private-note", "full", "", `{"title":"Private Reflection","body":"PrivateTokenSecret personal reflection","sensitive":true}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sensitive":true`) {
 		t.Fatalf("http put private: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := httpPut("public-notes", roleFull, "", `{"title":"Team Notes","body":"PublicTokenOpen sprint retro","category":"notes"}`); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"sensitive":true`) {
+	if rec := httpPut("public-notes", "full", "", `{"title":"Team Notes","body":"PublicTokenOpen sprint retro","category":"notes"}`); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"sensitive":true`) {
 		t.Fatalf("http put public: %d %s", rec.Code, rec.Body.String())
 	}
 	// Unauthorized HTTP write checks: non-full non-extension rejected; missing extension header rejected; cross-owner rejected; conflict 409; id mismatch 400.
@@ -216,10 +222,10 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 	if rec := httpPut("finance-2026-11", roleExtension, "other-ext", `{"title":"Hijack","body":"Bad"}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("extension overwriting user doc: %d, want 403", rec.Code)
 	}
-	if rec := httpPut("finance-2026-11", roleFull, "", `{"title":"Monthly Bills 2026-11","body":"New","category":"finance","expected_revision":5}`); rec.Code != http.StatusConflict {
+	if rec := httpPut("finance-2026-11", "full", "", `{"title":"Monthly Bills 2026-11","body":"New","category":"finance","expected_revision":5}`); rec.Code != http.StatusConflict {
 		t.Fatalf("http conflict: %d, want 409", rec.Code)
 	}
-	if rec := httpPut("finance-2026-11", roleFull, "", `{"id":"other-id","title":"Mismatched","body":"X"}`); rec.Code != http.StatusBadRequest {
+	if rec := httpPut("finance-2026-11", "full", "", `{"id":"other-id","title":"Mismatched","body":"X"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("http id mismatch: %d, want 400", rec.Code)
 	}
 
@@ -310,13 +316,13 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 	httpGet := func(path, role, ext string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		if role != "" {
-			req.Header.Set(RoleHeader, role)
+			req.Header.Set(assistantwire.RoleHeader, role)
 		}
 		if ext != "" {
-			req.Header.Set(ExtensionHeader, ext)
+			req.Header.Set(assistantwire.ExtensionHeader, ext)
 		}
 		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, req)
+		serveHTTP(s, rec, req)
 		return rec
 	}
 	if rec := httpGet("/api/v1/kb/docs/whoop-weekly-2026-w48", roleExtension, "plain-reader"); rec.Code != http.StatusNotFound {
@@ -334,28 +340,7 @@ func TestKBPutDocRPCAndHTTPAndSensitivityGating(t *testing.T) {
 	if rec := httpGet("/api/v1/kb-search?q=HealthTokenSecret&results=1", roleExtension, "plain-reader"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "whoop-weekly-2026-w48") {
 		t.Fatalf("http ext plain-reader find leaked: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := httpGet("/api/v1/kb/docs/whoop-weekly-2026-w48", roleFull, ""); rec.Code != http.StatusOK {
+	if rec := httpGet("/api/v1/kb/docs/whoop-weekly-2026-w48", "full", ""); rec.Code != http.StatusOK {
 		t.Fatalf("http full user get health = %d, want 200", rec.Code)
-	}
-
-	// ---- Sensitivity gating verification across Assistant MCP tools (kb_search, kb_list, kb_get) ----
-	if out, err := s.toolKB(ctx, "kb_search", json.RawMessage(`{"query":"HealthTokenSecret","kind":"docs","messages":false}`)); err != nil || !strings.Contains(out, "whoop-weekly-2026-w48") {
-		t.Fatalf("user assistant kb_search health: %q %v", out, err)
-	}
-	if out, err := s.toolKB(ctx, "kb_get", json.RawMessage(`{"kind":"docs","id":"whoop-weekly-2026-w48"}`)); err != nil || !strings.Contains(out, "HealthTokenSecret") || !strings.Contains(out, "Recovery 81%") {
-		t.Fatalf("user assistant kb_get health: %q %v", out, err)
-	}
-	outwardCtx := withOutwardReader(ctx)
-	if out, err := s.toolKB(outwardCtx, "kb_search", json.RawMessage(`{"query":"HealthTokenSecret","messages":false}`)); err != nil || strings.Contains(out, "whoop-weekly-2026-w48") {
-		t.Fatalf("outward kb_search leaked health doc: %q %v", out, err)
-	}
-	if out, err := s.toolKB(outwardCtx, "kb_list", json.RawMessage(`{"kind":"docs"}`)); err != nil || strings.Contains(out, "whoop-weekly-2026-w48") || !strings.Contains(out, "public-notes") {
-		t.Fatalf("outward kb_list leaked sensitive doc: %q %v", out, err)
-	}
-	if _, err := s.toolKB(outwardCtx, "kb_get", json.RawMessage(`{"kind":"docs","id":"whoop-weekly-2026-w48"}`)); !errors.Is(err, kb.ErrNotFound) {
-		t.Fatalf("outward kb_get health doc = %v, want ErrNotFound", err)
-	}
-	if out, err := s.toolKB(outwardCtx, "kb_get", json.RawMessage(`{"kind":"docs","id":"public-notes"}`)); err != nil || !strings.Contains(out, "PublicTokenOpen") {
-		t.Fatalf("outward kb_get public doc failed: %q %v", out, err)
 	}
 }

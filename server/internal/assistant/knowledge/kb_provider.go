@@ -75,7 +75,7 @@ func (c *Component) kbProviderSentMarkersRPC(ctx context.Context, req assistantw
 	if !ok || current != b {
 		return nil, kbProviderDenied()
 	}
-	fresh, ok := LookupHistoryCheckpoint(engine, history, b, query.Day, time.Now())
+	fresh, ok := lookupHistoryCheckpoint(engine, history, b, query.Day, time.Now())
 	if !ok || fresh.Approval != cp.Approval {
 		return nil, kbProviderDenied()
 	}

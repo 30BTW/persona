@@ -126,12 +126,26 @@ func ingestArchiveRecoveryPage(r *archiveSwitchRig, page assistantwire.ChangesRe
 		if batch.Source != "" {
 			source = batch.Source
 		}
-		src := knowledge.NewConnectorSource(source, imessagewire.ID)
+		src := archiveRecoverySource{id: source, connector: imessagewire.ID}
 		if _, err := r.e.Ingest(r.ctx, src, batch.Chat, batch.Messages); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// archiveRecoverySource is a connector's chats as the archive hands them to Ingest (the component's ConnectorSource):
+// named by the archive source id, filed under the connector, without attachments.
+type archiveRecoverySource struct{ id, connector string }
+
+func (s archiveRecoverySource) Name() string                                      { return s.id }
+func (s archiveRecoverySource) ConnectorID() string                               { return s.connector }
+func (archiveRecoverySource) Chats(context.Context, int) ([]kb.SourceChat, error) { return nil, nil }
+func (archiveRecoverySource) Messages(context.Context, kb.SourceChat, string, int) ([]kb.SourceMessage, string, bool, error) {
+	return nil, "", false, nil
+}
+func (archiveRecoverySource) Download(context.Context, string, string) error {
+	return errors.New("no attachments")
 }
 
 func writeArchiveRecoveryCursor(t *testing.T, r *archiveSwitchRig, cursor string) {

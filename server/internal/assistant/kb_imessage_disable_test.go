@@ -628,7 +628,7 @@ func TestIMessageDisableWaitsForAdmittedCommit(t *testing.T) {
 
 func TestIMessageDisableAndForgetDoNotDeadlock(t *testing.T) {
 	r := newArchiveSwitchRig(t, false, false, false)
-	r.s.knowledge.UseOpened(r.e, KBSettings{})
+	r.e = kbEng(t, r.s) // the knowledge base the forget below goes to
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once, releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })

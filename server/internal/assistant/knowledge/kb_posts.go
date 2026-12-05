@@ -22,7 +22,7 @@ import (
 // is the knowledge base's to keep: the index, pruning past the text retention, and finding each project's posts
 // (kb.LinkMoments) stay here whoever writes the posts.
 
-var ErrKBNone = i18n.Err("assistant-kb_posts.none")
+var errKBNone = i18n.Err("assistant-kb_posts.none")
 
 // kbPostsEngine is the knowledge base, for a connector's posts (kb_unavailable while it is not open: the program
 // reads the same again next round).
@@ -32,7 +32,7 @@ func (c *Component) kbPostsEngine(ctx context.Context) (*kb.Engine, error) {
 	}
 	e, err := c.Get(ctx)
 	if errors.Is(err, ErrKBOff) {
-		return nil, ErrKBNone
+		return nil, errKBNone
 	}
 	return e, kbError(err)
 }

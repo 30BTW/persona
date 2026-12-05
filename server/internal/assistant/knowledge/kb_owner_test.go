@@ -170,3 +170,35 @@ func TestKBOwnerRejectsCorruptCiphertext(t *testing.T) {
 		})
 	}
 }
+
+// The owner as kb.owner reads it (moved from the root package, #22701): the aliases saved in the settings, trimmed and
+// once each, cleared when they are; the handles the hub's mail knows now, in their matching form; and the read takes
+// no change. The settings route that saves the aliases is the root's (TestKBOwnerAliasesFromTheSettings there).
+func TestKBOwnerLiveMailAndEditableAliases(t *testing.T) {
+	s := ownerTestService(t, t.TempDir(), "")
+	f := s.host.(*fakeHub)
+	f.answerApp(assistantwire.AppConnectors, assistantwire.ConnectorsOwner, func(json.RawMessage) (any, error) {
+		return assistantwire.KBOwnerSources{Sources: []assistantwire.KBOwnerSource{{Source: "mail", Handles: []kb.Handle{{Kind: kb.HandleEmail, Value: "MAIL@EXAMPLE.COM"}}}}}, nil
+	})
+	owner := func() (assistantwire.KBOwner, error) {
+		out, _, err := s.Request(context.Background(), assistantwire.MethodKBOwner, json.RawMessage(`{}`))
+		o, _ := out.(assistantwire.KBOwner)
+		return o, err
+	}
+	f.setOwnerAliases(" Alias ", "Alias", "")
+	got, err := owner()
+	if err != nil || !slices.Equal(got.Aliases, []string{"Alias"}) || !slices.Equal(got.Handles, []kb.Handle{{Kind: kb.HandleEmail, Value: "mail@example.com"}}) {
+		t.Fatalf("live owner: %+v %v", got, err)
+	}
+	f.setOwnerAliases()
+	got, err = owner()
+	if err != nil || len(got.Aliases) != 0 {
+		t.Fatalf("aliases not cleared: %+v %v", got, err)
+	}
+	if out, ok, err := s.Request(context.Background(), assistantwire.MethodKBOwner, json.RawMessage(`{}`)); !ok || err != nil {
+		t.Fatalf("rpc: %+v %v %v", out, ok, err)
+	}
+	if _, _, err := s.Request(context.Background(), assistantwire.MethodKBOwner, json.RawMessage(`{"aliases":["other"]}`)); err == nil {
+		t.Fatal("owner read accepted a mutation")
+	}
+}
