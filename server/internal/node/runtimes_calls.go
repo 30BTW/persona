@@ -686,6 +686,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			}
 		}
 		if err == nil && h.agent() == agyAgent && p.PermissionMode != "" {
+			h.clearPendingPlanMode(p.SessionID)
 			effectiveMode := p.PermissionMode
 			if res.PermissionMode != "" && slices.Contains(permissionModes, res.PermissionMode) {
 				if !isInbox || (res.PermissionMode != "auto" && res.PermissionMode != proto.ModePlan && (p.PermissionMode == proto.ModeBypass || res.PermissionMode != proto.ModeBypass)) {

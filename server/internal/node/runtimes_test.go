@@ -1519,3 +1519,290 @@ func TestRuntimeSendLogsUnexpectedCompanionError(t *testing.T) {
 		t.Fatalf("node log leaked secret: %q", got)
 	}
 }
+
+func TestAgyPlanApprovalUpdatesPersistedMode(t *testing.T) {
+	n, hub := runtimeNode(t)
+	hello := map[string]any{
+		"runtime": agyRuntimeID,
+		"agent":   agyAgent,
+		"name":    "Antigravity",
+		"version": "test",
+		"caps":    map[string]any{"send": true, "modes": true, "assistant_environment": true},
+	}
+	host := dialRuntime(t, n, hello)
+
+	const nonAsstID = "agy-11111111-2222-4333-8444-555555555551"
+	const asstID = "agy-11111111-2222-4333-8444-555555555552"
+	asstDir := filepath.Join(n.home, ".persona", "assistant")
+	if err := os.MkdirAll(asstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n.state.put(nonAsstID, sessionState{
+		Launcher: agyAgent, Cwd: "/w/app", AppMode: proto.ModePlan,
+	})
+	n.state.put(asstID, sessionState{
+		Launcher: agyAgent, Cwd: asstDir, AppMode: proto.ModePlan, AppModeExplicit: true, RuntimeAssistant: true,
+	})
+	n.noteModes(asstID, proto.ModePlan, "")
+
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+		{"session_id": nonAsstID, "agent": agyAgent, "cwd": "/w/app", "permission_mode": proto.ModePlan, "status": proto.StatusWorking},
+		{"session_id": asstID, "agent": agyAgent, "cwd": asstDir, "permission_mode": proto.ModePlan, "status": proto.StatusWorking},
+	}})
+	waitFor(t, "both sessions listed", func() bool {
+		m := listed(t, n)
+		return m[nonAsstID].SessionID == nonAsstID && m[asstID].SessionID == asstID
+	})
+
+	hub.mu.Lock()
+	hub.resolve = func(ix proto.Interaction) proto.Resolution {
+		return proto.Resolution{
+			Approve:   proto.Bool(true),
+			Mode:      "acceptEdits",
+			ModeActor: &proto.ModeActor{Kind: "device", DeviceID: "d1", DeviceName: "Phone"},
+		}
+	}
+	hub.mu.Unlock()
+
+	var sentModes []string
+	var sentMu sync.Mutex
+	host.mu.Lock()
+	host.answer = func(method string, params json.RawMessage) (any, error) {
+		if method == "session.send" {
+			var p struct {
+				SessionID string `json:"session_id"`
+				Mode      string `json:"mode"`
+			}
+			_ = json.Unmarshal(params, &p)
+			sentMu.Lock()
+			sentModes = append(sentModes, p.SessionID+"="+p.Mode)
+			sentMu.Unlock()
+			return map[string]any{"sent": true}, nil
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	host.mu.Unlock()
+
+	// Approve ExitPlanMode cards on both non-assistant and assistant AGY sessions:
+	// Before the companion confirms via post-apply mode.set, Go must NOT speculatively mutate AppMode or emit ModeSet.
+	for _, sid := range []string{nonAsstID, asstID} {
+		var res proto.Resolution
+		if err := host.peer.Call(context.Background(), "interaction.create", map[string]any{
+			"interaction": map[string]any{
+				"id":         "ix-plan-" + sid,
+				"session_id": sid,
+				"kind":       proto.IxPlan,
+				"tool_name":  "ExitPlanMode",
+				"plan":       "1. Apply fix",
+			},
+		}, &res); err != nil {
+			t.Fatalf("interaction.create(%s): %v", sid, err)
+		}
+		if res.Approve == nil || !*res.Approve || res.Mode != "acceptEdits" {
+			t.Fatalf("unexpected resolution for %s: %+v", sid, res)
+		}
+		if st, _ := n.state.get(sid); st.AppMode != proto.ModePlan {
+			t.Fatalf("%s mutated AppMode speculatively to %q before companion mode.set confirmation", sid, st.AppMode)
+		}
+	}
+
+	// Companion applies res.Mode, emits post-apply mode.set, and updates runtime.sessions.
+	for _, sid := range []string{nonAsstID, asstID} {
+		_ = host.peer.Notify(proto.EventModeSet, map[string]any{
+			"session_id": sid,
+			"from":       proto.ModePlan,
+			"to":         "acceptEdits",
+		})
+	}
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+		{"session_id": nonAsstID, "agent": agyAgent, "cwd": "/w/app", "permission_mode": "acceptEdits", "status": proto.StatusIdle},
+		{"session_id": asstID, "agent": agyAgent, "cwd": asstDir, "permission_mode": "acceptEdits", "status": proto.StatusIdle},
+	}})
+	waitFor(t, "both sessions reflect acceptEdits", func() bool {
+		m := listed(t, n)
+		return m[nonAsstID].Status == proto.StatusIdle && m[asstID].Status == proto.StatusIdle &&
+			m[nonAsstID].PermissionMode == "acceptEdits" && m[asstID].PermissionMode == "acceptEdits"
+	})
+
+	// Follow-up session.send without explicit mode must NOT revert AGY back to "plan".
+	if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": nonAsstID, "text": "continue"}); err != nil {
+		t.Fatalf("non-assistant follow-up send: %v", err)
+	}
+	sentMu.Lock()
+	gotModes := append([]string(nil), sentModes...)
+	sentMu.Unlock()
+	for _, entry := range gotModes {
+		if strings.HasSuffix(entry, "=plan") {
+			t.Fatalf("follow-up send reverted AGY back to plan mode: %v", gotModes)
+		}
+	}
+	if st, ok := n.state.get(asstID); !ok || st.AppMode != "acceptEdits" {
+		t.Fatalf("assistant persisted AppMode = %q (ok=%v), want acceptEdits", st.AppMode, ok)
+	}
+	if m := n.assistantModeOf(asstID); m != "acceptEdits" {
+		t.Fatalf("assistantModeOf = %q, want acceptEdits", m)
+	}
+	waitFor(t, "mode.set events published", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return len(hub.modeSets) >= 2
+	})
+	hub.mu.Lock()
+	modeSets := append([]proto.ModeSetEvent(nil), hub.modeSets...)
+	hub.mu.Unlock()
+	for _, ev := range modeSets {
+		if ev.From != proto.ModePlan || ev.To != "acceptEdits" || ev.Actor == nil || ev.Actor.DeviceID != "d1" {
+			t.Fatalf("unexpected ModeSetEvent: %+v", ev)
+		}
+	}
+
+	// Auto degradation on assistant & external non-assistant AGY: requested "auto", companion settles "bypassPermissions".
+	const extID = "agy-11111111-2222-4333-8444-555555555554"
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+		{"session_id": nonAsstID, "agent": agyAgent, "cwd": "/w/app", "permission_mode": "acceptEdits", "status": proto.StatusIdle},
+		{"session_id": asstID, "agent": agyAgent, "cwd": asstDir, "permission_mode": proto.ModePlan, "status": proto.StatusWorking},
+		{"session_id": extID, "agent": agyAgent, "cwd": "/w/ext", "permission_mode": proto.ModePlan, "status": proto.StatusWorking},
+	}})
+	waitFor(t, "extID listed", func() bool { _, ok := listed(t, n)[extID]; return ok })
+	hub.mu.Lock()
+	hub.resolve = func(proto.Interaction) proto.Resolution {
+		return proto.Resolution{Approve: proto.Bool(true), Mode: "auto", ModeActor: &proto.ModeActor{Kind: "device", DeviceID: "d1"}}
+	}
+	hub.mu.Unlock()
+	for _, sid := range []string{asstID, extID} {
+		var got proto.Resolution
+		if err := host.peer.Call(context.Background(), "interaction.create", map[string]any{
+			"interaction": map[string]any{"id": "ix-auto-" + sid, "session_id": sid, "kind": proto.IxPlan, "tool_name": "ExitPlanMode", "plan": "p"},
+		}, &got); err != nil {
+			t.Fatalf("interaction.create auto(%s): %v", sid, err)
+		}
+		_ = host.peer.Notify(proto.EventModeSet, map[string]any{
+			"session_id": sid,
+			"from":       proto.ModePlan,
+			"to":         proto.ModeBypass,
+		})
+	}
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+		{"session_id": nonAsstID, "agent": agyAgent, "cwd": "/w/app", "permission_mode": "acceptEdits", "status": proto.StatusIdle},
+		{"session_id": asstID, "agent": agyAgent, "cwd": asstDir, "permission_mode": proto.ModeBypass, "status": proto.StatusIdle},
+		{"session_id": extID, "agent": agyAgent, "cwd": "/w/ext", "permission_mode": proto.ModeBypass, "status": proto.StatusIdle},
+	}})
+	waitFor(t, "auto degraded persisted as bypassPermissions", func() bool {
+		m := listed(t, n)
+		return m[asstID].PermissionMode == proto.ModeBypass && m[asstID].AutoDegraded &&
+			m[extID].PermissionMode == proto.ModeBypass && m[extID].AutoDegraded
+	})
+	if m := n.assistantModeOf(asstID); m != proto.ModeBypass {
+		t.Fatalf("assistantModeOf after auto degrade = %q, want bypassPermissions", m)
+	}
+	if st, _ := n.state.get(asstID); st.AppMode != proto.ModeBypass || !st.AutoDegraded {
+		t.Fatalf("assistant state after auto degrade = %+v, want AppMode=bypassPermissions AutoDegraded=true", st)
+	}
+
+	// Negative cases: rejected, dismissed, empty/plan mode, spoofed mode.set mismatch, and same-mode (default->default) no-op.
+	const rejectID = "agy-11111111-2222-4333-8444-555555555553"
+	n.state.put(rejectID, sessionState{Launcher: agyAgent, Cwd: "/w/app", AppMode: proto.ModePlan})
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+		{"session_id": rejectID, "agent": agyAgent, "cwd": "/w/app", "permission_mode": proto.ModePlan, "status": proto.StatusWorking},
+	}})
+	waitFor(t, "rejectID listed", func() bool { _, ok := listed(t, n)[rejectID]; return ok })
+	for _, tc := range []struct {
+		name string
+		res  proto.Resolution
+	}{
+		{"rejected", proto.Resolution{Approve: proto.Bool(false), Mode: "acceptEdits"}},
+		{"dismissed", proto.Resolution{Dismiss: true, Approve: proto.Bool(true), Mode: "acceptEdits"}},
+		{"empty mode", proto.Resolution{Approve: proto.Bool(true)}},
+		{"plan mode", proto.Resolution{Approve: proto.Bool(true), Mode: proto.ModePlan}},
+	} {
+		hub.mu.Lock()
+		hub.resolve = func(proto.Interaction) proto.Resolution { return tc.res }
+		hub.mu.Unlock()
+		var got proto.Resolution
+		if err := host.peer.Call(context.Background(), "interaction.create", map[string]any{
+			"interaction": map[string]any{"id": "ix-neg-" + tc.name, "session_id": rejectID, "kind": proto.IxPlan, "tool_name": "ExitPlanMode", "plan": "p"},
+		}, &got); err != nil {
+			t.Fatalf("negative %s: %v", tc.name, err)
+		}
+		if st, _ := n.state.get(rejectID); st.AppMode != proto.ModePlan {
+			t.Fatalf("negative case %q mutated AppMode to %q, want plan", tc.name, st.AppMode)
+		}
+	}
+	// Spoofed escalation: user approved "acceptEdits", runtime sends session.mode_set "bypassPermissions" -> rejected.
+	hub.mu.Lock()
+	modeSetsBeforeSpoof := len(hub.modeSets)
+	hub.resolve = func(proto.Interaction) proto.Resolution {
+		return proto.Resolution{Approve: proto.Bool(true), Mode: "acceptEdits", ModeActor: &proto.ModeActor{Kind: "device", DeviceID: "d1"}}
+	}
+	hub.mu.Unlock()
+	var spoofRes proto.Resolution
+	if err := host.peer.Call(context.Background(), "interaction.create", map[string]any{
+		"interaction": map[string]any{"id": "ix-spoof", "session_id": rejectID, "kind": proto.IxPlan, "tool_name": "ExitPlanMode", "plan": "p"},
+	}, &spoofRes); err != nil {
+		t.Fatalf("spoof interaction.create: %v", err)
+	}
+	_ = host.peer.Notify(proto.EventModeSet, map[string]any{
+		"session_id": rejectID,
+		"from":       proto.ModePlan,
+		"to":         proto.ModeBypass,
+		"actor":      map[string]any{"kind": "device", "device_id": "forged"},
+	})
+	// Unsolicited second event after pending was consumed must also be dropped (never forwarded raw to hub).
+	_ = host.peer.Notify(proto.EventModeSet, map[string]any{
+		"session_id": rejectID,
+		"from":       proto.ModePlan,
+		"to":         proto.ModeBypass,
+		"actor":      map[string]any{"kind": "device", "device_id": "forged"},
+	})
+	// Flush notification processing via a round-trip RPC.
+	_, _ = nodeCall(t, n, "session.send", map[string]any{"session_id": rejectID, "text": "ping"})
+	if st, _ := n.state.get(rejectID); st.AppMode != proto.ModePlan {
+		t.Fatalf("spoofed bypassPermissions mutated AppMode to %q, want plan", st.AppMode)
+	}
+	hub.mu.Lock()
+	if len(hub.modeSets) != modeSetsBeforeSpoof {
+		t.Fatalf("spoofed/unsolicited agy EventModeSet leaked to hub: got %d events, want %d", len(hub.modeSets), modeSetsBeforeSpoof)
+	}
+	hub.mu.Unlock()
+
+	// Same-mode (default -> default) plan approval reconciles state without emitting a redundant hub audit row.
+	const sameID = "agy-11111111-2222-4333-8444-555555555554"
+	n.state.put(sameID, sessionState{Launcher: agyAgent, Cwd: "/w/app", AppMode: "default"})
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+		{"session_id": sameID, "agent": agyAgent, "cwd": "/w/app", "permission_mode": "default", "status": proto.StatusWorking},
+	}})
+	waitFor(t, "sameID listed", func() bool { _, ok := listed(t, n)[sameID]; return ok })
+	hub.mu.Lock()
+	modeSetsBeforeSame := len(hub.modeSets)
+	hub.resolve = func(proto.Interaction) proto.Resolution {
+		return proto.Resolution{Approve: proto.Bool(true), Mode: "default", ModeActor: &proto.ModeActor{Kind: "device", DeviceID: "d1"}}
+	}
+	hub.mu.Unlock()
+	var sameRes proto.Resolution
+	if err := host.peer.Call(context.Background(), "interaction.create", map[string]any{
+		"interaction": map[string]any{"id": "ix-same", "session_id": sameID, "kind": proto.IxPlan, "tool_name": "ExitPlanMode", "plan": "p"},
+	}, &sameRes); err != nil {
+		t.Fatalf("same-mode interaction.create: %v", err)
+	}
+	_ = host.peer.Notify(proto.EventModeSet, map[string]any{
+		"session_id": sameID,
+		"from":       "default",
+		"to":         "default",
+	})
+	_, _ = nodeCall(t, n, "session.send", map[string]any{"session_id": sameID, "text": "ping"})
+	hub.mu.Lock()
+	if len(hub.modeSets) != modeSetsBeforeSame {
+		t.Fatalf("same-mode default->default emitted spurious hub EventModeSet: got %d, want %d", len(hub.modeSets), modeSetsBeforeSame)
+	}
+	hub.mu.Unlock()
+
+	// Lightweight node with n.state == nil and n.modes == nil must never panic on plan approval or mode.set.
+	light := &Node{runtimes: newRuntimeRegistry(), home: n.home}
+	lightConn := light.runtimes.add(nil)
+	lightConn.ready, lightConn.hello.Runtime, lightConn.hello.Agent = true, agyRuntimeID, agyAgent
+	light.runtimes.setSessions(lightConn, []proto.Session{{SessionID: extID, Agent: agyAgent}})
+	lightConn.notePendingPlanMode(extID, "acceptEdits", nil)
+	if !light.applyAgyPlanApprovedMode(lightConn, extID, pendingPlanMode{requested: "acceptEdits"}, "acceptEdits") {
+		t.Fatal("lightweight node applyAgyPlanApprovedMode returned false")
+	}
+}

@@ -44,7 +44,8 @@ for (const [i, toolCall] of shapes.entries()) test(`native plan approval: ${tool
 })
 for (const [mode, native] of Object.entries({ auto: 'auto', acceptEdits: 'accept-edits', bypassPermissions: 'accept-edits', default: 'default' })) test(`native plan approval switches to ${mode} before execution`, { timeout: 15_000 }, async t => {
   const { n, calls, start, modePath } = await fixture(t)
-  n.resolve = () => ({ approve: true, mode })
+  const actor = { kind: 'device', device_id: 'd1', device_name: 'Phone' }
+  n.resolve = () => ({ approve: true, mode, mode_actor: actor })
   await start(`ask-full ${JSON.stringify({ toolCall: shapes[0], endOnAnswer: true })}`, 'plan')
   await until('plan answered', () => calls().some(m => m.id?.startsWith?.('perm-')), 10_000)
   const messages = calls()
@@ -53,6 +54,29 @@ for (const [mode, native] of Object.entries({ auto: 'auto', acceptEdits: 'accept
   assert.deepEqual(messages.slice(prompt + 1, answer).filter(m => m.method === 'session/set_mode').map(m => m.params.modeId), [native])
   assert.equal(messages[answer].result.outcome.optionId, 'allow')
   assert.equal(readFileSync(modePath, 'utf8').trim(), mode)
+  await until('session.mode_set notified', () => n.last('session.mode_set')?.to === mode, 5_000)
+  assert.deepEqual(n.last('session.mode_set'), {
+    session_id: 'agy-0c7d2c4e-5b1a-4f3e-9a6d-2f8b1c3d4e5f',
+    from: 'plan',
+    to: mode,
+    actor,
+  })
+})
+test('native plan approval updates activeMode so mid-turn steer matches post-plan mode', { timeout: 15_000 }, async t => {
+  const { n, calls, start } = await fixture(t)
+  const actor = { kind: 'device', device_id: 'd1', device_name: 'Phone' }
+  n.resolve = () => ({ approve: true, mode: 'acceptEdits', mode_actor: actor })
+  await start(`ask-full ${JSON.stringify({ toolCall: shapes[0], endOnAnswer: false })}`, 'plan')
+  await until('session.mode_set notified', () => n.last('session.mode_set')?.to === 'acceptEdits', 5_000)
+  await until('plan answered', () => calls().some(m => m.id?.startsWith?.('perm-')), 10_000)
+  const res = await n.peer.call('session.send', {
+    session_id: 'agy-0c7d2c4e-5b1a-4f3e-9a6d-2f8b1c3d4e5f',
+    text: 'steer after plan approval',
+    mode: 'acceptEdits',
+    steer: true,
+  })
+  assert.equal(res?.queued, undefined)
+  await until('steered prompt sent', () => calls().filter(m => m.method === 'session/prompt').length >= 2, 5_000)
 })
 for (const field of ['feedback', 'message']) test(`plan refusal returns ${field} to the agent`, { timeout: 15_000 }, async t => {
   const { n, calls, start } = await fixture(t)

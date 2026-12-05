@@ -199,8 +199,10 @@ type runtimeConn struct {
 	transcripts map[string]string
 	// stopCauses are stop causes observed for runtime-owned sessions Persona did not start. They stay on this
 	// connection: such sessions have no node session record (see stateFile), and a reconnect loses this observation.
-	stopCauses   map[string]proto.StopCause
-	codexThreads map[string]string
+	stopCauses map[string]proto.StopCause
+	// pendingPlanModes records approved plan target modes awaiting post-apply mode.set confirmation from the runtime.
+	pendingPlanModes map[string]pendingPlanMode
+	codexThreads     map[string]string
 	// agyPaneBackground holds running tasks projected for a live terminal when the ACP row hides them.
 	agyPaneBackground map[string][]proto.BackgroundTask
 	// agyNative: the rows whose conversation Persona neither started nor continued, as the last list said
@@ -655,6 +657,49 @@ func (h *runtimeConn) clearStopCause(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.stopCauses, id)
+}
+
+type pendingPlanMode struct {
+	requested string
+	actor     *proto.ModeActor
+	at        time.Time
+}
+
+const pendingPlanModeTTL = 5 * time.Minute
+
+func (h *runtimeConn) notePendingPlanMode(id, requested string, actor *proto.ModeActor) {
+	if h == nil || id == "" || requested == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pendingPlanModes == nil {
+		h.pendingPlanModes = map[string]pendingPlanMode{}
+	}
+	h.pendingPlanModes[id] = pendingPlanMode{requested: requested, actor: actor, at: time.Now()}
+}
+
+func (h *runtimeConn) takePendingPlanMode(id string) (pendingPlanMode, bool) {
+	if h == nil || id == "" {
+		return pendingPlanMode{}, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p, ok := h.pendingPlanModes[id]
+	delete(h.pendingPlanModes, id)
+	if !ok || time.Since(p.at) > pendingPlanModeTTL {
+		return pendingPlanMode{}, false
+	}
+	return p, true
+}
+
+func (h *runtimeConn) clearPendingPlanMode(id string) {
+	if h == nil || id == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.pendingPlanModes, id)
 }
 
 // rowLocked looks up a session while the caller holds h.mu.

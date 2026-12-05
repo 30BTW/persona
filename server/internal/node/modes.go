@@ -235,6 +235,9 @@ func (n *Node) noteModes(id, mode, effort string) {
 	now := time.Now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.modes == nil {
+		n.modes = map[string]sessionModes{}
+	}
 	m := n.modes[id]
 	if mode != "" {
 		m.Mode, m.ModeAt = mode, now
@@ -530,6 +533,9 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 						autoDegraded = true
 					}
 					mode = res.PermissionMode
+				}
+				if err == nil && mode != "" {
+					h.clearPendingPlanMode(id)
 				}
 			}
 		}

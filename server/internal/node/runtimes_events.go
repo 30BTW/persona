@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -77,8 +78,27 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 		n.runtimeUsageWindows(h, params, time.Now())
 	case proto.EventModeSet:
 		var e proto.ModeSetEvent
-		if json.Unmarshal(params, &e) == nil && n.runtimes.owns(h, e.SessionID) && n.peer != nil {
-			_ = n.peer.Notify(proto.EventModeSet, params)
+		if json.Unmarshal(params, &e) == nil && n.runtimes.owns(h, e.SessionID) {
+			if pending, ok := h.takePendingPlanMode(e.SessionID); ok {
+				if !n.applyAgyPlanApprovedMode(h, e.SessionID, pending, e.To) {
+					return
+				}
+				if n.peer != nil && pending.actor != nil && e.From != e.To {
+					_ = n.peer.Notify(proto.EventModeSet, proto.ModeSetEvent{
+						SessionID: e.SessionID,
+						From:      e.From,
+						To:        e.To,
+						Actor:     pending.actor,
+					})
+				}
+				return
+			}
+			if h.agent() == agyAgent {
+				return
+			}
+			if n.peer != nil {
+				_ = n.peer.Notify(proto.EventModeSet, params)
+			}
 		}
 	case "session.items":
 		var p struct {
@@ -584,9 +604,82 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 		return nil, err
 	}
 	if !ok {
+		if ix.Kind == proto.IxPlan {
+			h.clearPendingPlanMode(ix.SessionID)
+		}
 		return proto.Resolution{Dismiss: true}, nil
 	}
+	if ix.Kind == proto.IxPlan && h.agent() == agyAgent && !h.isDaemon() && !strings.Contains(ix.SessionID, subagentSep) {
+		approved := ctx.Err() == nil && !res.Dismiss && ((res.Approve != nil && *res.Approve) || (res.Allow != nil && *res.Allow))
+		if approved && n.agyPlanModeAllowed(ix.SessionID, res.Mode) {
+			h.notePendingPlanMode(ix.SessionID, res.Mode, res.ModeActor)
+		} else {
+			h.clearPendingPlanMode(ix.SessionID)
+		}
+	}
 	return res, nil
+}
+
+// agyPlanModeAllowed reports whether mode is a valid non-plan target mode for an Antigravity ExitPlanMode approval,
+// respecting Guest lock-down and Inbox mode restrictions (and nil-state lightweight nodes).
+func (n *Node) agyPlanModeAllowed(id, mode string) bool {
+	if id == "" || mode == "" || mode == proto.ModePlan || !slices.Contains(permissionModes, mode) {
+		return false
+	}
+	if n.state != nil {
+		if n.guestOf(id) != nil {
+			return false
+		}
+		if n.assistantOrigin(id) == originInbox && (mode == "auto" || mode == proto.ModePlan) {
+			return false
+		}
+	}
+	return true
+}
+
+// applyAgyPlanApprovedMode persists the settled permission mode reported by the Antigravity companion after
+// applySessionOptions succeeds on an approved ExitPlanMode card. Only the exact requested mode—or an auto->bypassPermissions
+// fallback for non-Inbox, non-Guest sessions—is accepted so a runtime cannot escalate beyond what the user approved.
+func (n *Node) applyAgyPlanApprovedMode(h *runtimeConn, id string, pending pendingPlanMode, applied string) bool {
+	if h == nil || h.agent() != agyAgent || h.isDaemon() || id == "" || strings.Contains(id, subagentSep) {
+		return false
+	}
+	if !n.agyPlanModeAllowed(id, applied) {
+		return false
+	}
+	degraded := false
+	switch {
+	case applied == pending.requested:
+	case pending.requested == "auto" && applied == proto.ModeBypass:
+		if n.state != nil && (n.guestOf(id) != nil || n.assistantOrigin(id) == originInbox) {
+			return false
+		}
+		degraded = true
+	default:
+		return false
+	}
+	if n.state != nil && n.isAssistantSession(id) {
+		n.noteModes(id, applied, "")
+		n.persistModes(id, applied, "", true)
+		n.setAutoDegraded(id, degraded)
+		n.notifySessionsSoon()
+		return true
+	}
+	n.setAutoDegraded(id, degraded)
+	if n.state != nil {
+		n.state.update(id, func(st *sessionState) bool {
+			if st.AppMode == applied && st.AutoDegraded == degraded {
+				return false
+			}
+			st.AppMode = applied
+			st.AutoDegraded = degraded
+			return true
+		})
+	}
+	if n.state != nil {
+		n.publishSessionsSoon()
+	}
+	return true
 }
 
 var truncatedCommandNoteRe = lazyre.New(`\n…（已截断，共 [0-9]+ 字节）$`)
