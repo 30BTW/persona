@@ -109,3 +109,50 @@ describe("conversation-reply fallback card presentation", () => {
     expect(openSource.mock.calls[0][0].interaction.id).toBe("work_conv_reply");
   });
 });
+
+// Skip wherever the request can be cancelled, as iOS offers it: a question the manager asks itself has no terminal to be
+// handed back to (#23250 marks those no_hand_back), so out of To decide Skip is how such a card is put aside.
+describe("Skip on a cancellable question, in the dock as in To decide", () => {
+  const skipButton = () => host.querySelector<HTMLButtonElement>("[data-card-skip]");
+  const skipLabel = t("chat-interactions.decision_skip_label");
+
+  it("is drawn beside the card's other answers in the dock, and skips it", async () => {
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      void url;
+      void init;
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      act(() => root.render(<Dock />));
+      expect(skipButton()?.textContent?.trim()).toBe(skipLabel);
+      await act(async () => {
+        skipButton()!.click();
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      const resolve = fetcher.mock.calls.find(([url]) => String(url).endsWith(`/interactions/${fallbackCard.id}/resolve`));
+      expect(resolve).toBeDefined();
+      expect(JSON.parse(String(resolve![1]?.body))).toMatchObject({ cancel: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("is not drawn when the request cannot be cancelled", () => {
+    Object.assign(getState(), { interactions: [{ ...fallbackCard, can_cancel: false }] });
+    act(() => root.render(<Dock />));
+    expect(skipButton()).toBeNull();
+  });
+
+  it("in To decide stays in its decision actions row, once", () => {
+    function PagerHarness() {
+      const pager = useDecisionPager([{ interaction: fallbackCard }]);
+      return <DecisionPager pager={pager} id="test-pager" conversation="main" openSource={() => {}} />;
+    }
+    act(() => root.render(<PagerHarness />));
+    expect(skipButton()).toBeNull();
+    const skips = [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent?.trim() === skipLabel);
+    expect(skips).toHaveLength(1);
+    expect(skips[0].closest("[data-decision-actions]")).not.toBeNull();
+  });
+});

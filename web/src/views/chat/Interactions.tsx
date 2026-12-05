@@ -285,8 +285,18 @@ export function Card({ title, titleContent, subtitle, subtitleRole, kicker, onDi
           {from && <p data-permission-from title={from} className="mb-2 truncate text-[12px] leading-snug text-ink-3">{from}</p>}
           {children}
         </div>
-        {handBack && bottomHandBack && !handBackInHeader && (
-          <div className="mt-2 flex">{handBack}</div>
+        {/* out of To decide (where the decision actions row says it), Skip sits beside Hand back, drawn the same way */}
+        {((handBack && bottomHandBack && !handBackInHeader) || (skip && !decision)) && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {bottomHandBack && !handBackInHeader && handBack}
+            {skip && !decision && (
+              <button type="button" data-card-answer="" data-card-skip="" disabled={busy} onClick={skip.run}
+                className="touch-hit -ml-1.5 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:opacity-40">
+                {t(skip.error ? "assistant-tasks.retry" : "chat-interactions.decision_skip_label")}
+              </button>
+            )}
+            {skip?.error && !decision && <span role="alert" className="basis-full text-label text-attention">{skip.error}</span>}
+          </div>
         )}
         <div ref={end} aria-hidden className="h-0" />
       </div>
@@ -628,7 +638,9 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
     }
   };
 
-  const canSkip = Boolean(decision && ix.can_cancel && canApprove && !onAnswer);
+  // Skip wherever the request can be cancelled, as iOS offers it (can_cancel, not where the card sits): a question the
+  // manager asks itself has no terminal behind it to hand back to, so out of To decide this is how it is put aside
+  const canSkip = Boolean(ix.can_cancel && canApprove && !onAnswer);
   const skip = async () => {
     if (!canSkip || submitting.current) return;
     submitting.current = true;
