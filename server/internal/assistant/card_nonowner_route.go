@@ -153,11 +153,7 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 		if !found {
 			t, found = s.dedicatedTaskWorkspaceCard(ctx, ix)
 		}
-		if found && t.Supervision != nil {
-			if state := t.Supervision.state(t); state != reviewAccepted && state != reviewCancelled {
-				todo = t.ID
-			}
-		}
+		todo = openReviewID(t, found)
 	}
 	s.fleet.mu.Lock()
 	p := s.fleet.interactions[ix.ID]

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
+	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -292,47 +293,53 @@ func (s *Service) routeDeviceControlCard(ix proto.Interaction, restore bool) boo
 		s.tell(ix)
 		return true
 	}
-	ladder, machines, tasks, home, work, logChain := s.deviceControlLadder(ctx, ix)
+	ladder, machines, tasks, home, work, chain, via := s.deviceControlLadder(ctx, ix)
 	if len(ladder) > 0 {
-		return s.attachChainRoute(ctx, ix, ladder, machines, tasks, home, work, logChain)
+		return s.attachChainRoute(ctx, ix, ladder, machines, tasks, home, work, chain, via)
 	}
 	return s.holdUnroutedInternalAgentCard(ix, "reviewer_unavailable")
 }
 
-func (s *Service) deviceControlLadder(ctx context.Context, ix proto.Interaction) (ladder, machines, tasks []string, home, work, logChain string) {
+func (s *Service) deviceControlLadder(ctx context.Context, ix proto.Interaction) (ladder, machines, tasks []string, home, work string, chain opt.Option[custody.Chain], via string) {
 	cfg := s.settings(ctx)
 	home = s.canonical(cfg.MachineID)
 	machine := s.canonical(ix.MachineID)
 	if ix.SessionID != "" {
-		if chain, ok := s.custodyChain(ctx, machine, ix.SessionID); ok {
-			if l, m, t := s.chainLadder(ctx, chain, machine, ix.SessionID, home); len(l) > 0 {
-				if td, found := s.taskOf(ctx, machine, ix.SessionID); found && td.Supervision != nil {
-					if st := td.Supervision.state(td); st != reviewAccepted && st != reviewCancelled {
-						work = td.ID
-					}
-				}
-				return l, m, t, home, work, custodyadapt.Log(chain)
+		if c, ok := s.custodyChain(ctx, machine, ix.SessionID); ok {
+			if l, m, t := s.chainLadder(ctx, c, machine, ix.SessionID, home); len(l) > 0 {
+				td, found := s.taskOf(ctx, machine, ix.SessionID)
+				return l, m, t, home, openReviewID(td, found), opt.Some(c), ""
 			}
 		}
 		if ix.SessionID != cfg.Main {
-			if chain, ok := s.custodyConversationChain(ctx, ix.SessionID); ok {
-				if l, m, t := s.chainLadder(ctx, chain, "", ix.SessionID, home); len(l) > 0 {
-					return l, m, t, home, "", custodyadapt.Log(chain)
+			if c, ok := s.custodyConversationChain(ctx, ix.SessionID); ok {
+				if l, m, t := s.chainLadder(ctx, c, "", ix.SessionID, home); len(l) > 0 {
+					return l, m, t, home, "", opt.Some(c), ""
 				}
 			}
 		}
 		if ix.SessionID == cfg.Main && cfg.Main != "" {
 			if to, toMachine := s.internalReviewer(ctx, ix); to != "" && to != ix.SessionID && toMachine != "" {
-				return []string{to}, []string{toMachine}, []string{""}, toMachine, "", "reviewer:" + to
+				return []string{to}, []string{toMachine}, []string{""}, toMachine, "", opt.None[custody.Chain](), "reviewer:" + to
 			}
-			return nil, nil, nil, "", "", ""
+			return nil, nil, nil, "", "", opt.None[custody.Chain](), ""
 		}
 	}
 	if cfg.Main != "" {
 		rungs := []string{cfg.Main}
-		return rungs, s.askLadderMachines(ctx, rungs, home), []string{""}, home, "", "main:" + cfg.Main
+		return rungs, s.askLadderMachines(ctx, rungs, home), []string{""}, home, "", opt.None[custody.Chain](), "main:" + cfg.Main
 	}
-	return nil, nil, nil, "", "", ""
+	return nil, nil, nil, "", "", opt.None[custody.Chain](), ""
+}
+
+// openReviewID is t's id while its supervision review is open (neither accepted nor cancelled), else empty.
+func openReviewID(t Todo, found bool) string {
+	if found && t.Supervision != nil {
+		if state := t.Supervision.state(t); state != reviewAccepted && state != reviewCancelled {
+			return t.ID
+		}
+	}
+	return ""
 }
 
 func (s *Service) chainLadder(ctx context.Context, chain custody.Chain, machine, asker, home string) (ladder, machines, tasks []string) {
@@ -434,16 +441,12 @@ func (s *Service) routeOnChain(ix proto.Interaction) bool {
 	if len(ladder) == 0 {
 		return false
 	}
-	work := ""
-	if t, found := s.taskOf(ctx, machine, ix.SessionID); found && t.Supervision != nil {
-		if state := t.Supervision.state(t); state != reviewAccepted && state != reviewCancelled {
-			work = t.ID
-		}
-	}
-	return s.attachChainRoute(ctx, ix, ladder, machines, tasks, home, work, custodyadapt.Log(chain))
+	t, found := s.taskOf(ctx, machine, ix.SessionID)
+	return s.attachChainRoute(ctx, ix, ladder, machines, tasks, home, openReviewID(t, found), opt.Some(chain), "")
 }
 
-func (s *Service) attachChainRoute(ctx context.Context, ix proto.Interaction, ladder, machines, tasks []string, home, work, logChain string) bool {
+// attachChainRoute puts card ix on ladder; chain (a custody chain's route) or via (any other) is for its log line only.
+func (s *Service) attachChainRoute(ctx context.Context, ix proto.Interaction, ladder, machines, tasks []string, home, work string, chain opt.Option[custody.Chain], via string) bool {
 	s.fleet.mu.Lock()
 	p := s.fleet.interactions[ix.ID]
 	if p == nil || p.claimed || p.told || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
@@ -464,7 +467,8 @@ func (s *Service) attachChainRoute(ctx context.Context, ix proto.Interaction, la
 	s.workEvent(ix.MachineID, ix.SessionID, "ask_routed_chain", map[string]any{
 		"to": ladder[0], "kind": ix.Kind, "id": ix.ID, "chain": strings.Join(ladder, " > "),
 	})
-	s.logf("card %s on its custody chain: %s", ix.ID, logChain)
+	chain.Match(func(c custody.Chain) { s.logf("card %s on its custody chain: %s", ix.ID, custodyadapt.Log(c)) },
+		func() { s.logf("card %s on its custody chain: %s", ix.ID, via) })
 	s.relayChainCard(ctx, ix, ladder[0], machines[0], now)
 	return true
 }
