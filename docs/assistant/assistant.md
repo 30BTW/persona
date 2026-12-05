@@ -581,6 +581,10 @@ A disconnected or older hub can leave its catalog unavailable while the other en
 the tool uses the original `settings.list` route and full descriptions. Setting changes continue to use the
 existing owner and its approval flow.
 
+The same Labs preference controls the built-in `persona-settings` skill in each prepared Assistant workspace.
+Its index points to one reference for the user's request. The node installs one managed copy and links it into
+the second native skill root. Turning off Settings v2 removes both on the next workspace sync.
+
 A `persona_settings` change of one of the assistant's own settings (set, add, remove) is a card on the phone. Under the
 change itself (before → after) the card's text says which setting it is (title and key), why the assistant asks and the
 owner's own words that asked for it, and whether it can be undone (`assistant/settingcard/settingcard.go`). The tool takes

@@ -94,8 +94,8 @@ type skillsNode struct {
 
 // skillsPrepared is one assistant.prepare: its directory, and whether the skill came with its files.
 type skillsPrepared struct {
-	dir   string
-	files bool
+	dir, settingsV2 string
+	files           bool
 }
 
 func newSkillsNode(f *fakeHub, digest string) *skillsNode {
@@ -120,8 +120,9 @@ func newSkillsNode(f *fakeHub, digest string) *skillsNode {
 	})
 	f.answerNode(DeviceAssistantPrepare, func(_ string, params json.RawMessage) (any, error) {
 		var a struct {
-			Dir    string `json:"dir"`
-			Skills []struct {
+			Dir        string          `json:"dir"`
+			SettingsV2 json.RawMessage `json:"settings_v2"`
+			Skills     []struct {
 				Name   string            `json:"name"`
 				Digest string            `json:"digest"`
 				Files  map[string][]byte `json:"files"`
@@ -130,7 +131,7 @@ func newSkillsNode(f *fakeHub, digest string) *skillsNode {
 		if err := json.Unmarshal(params, &a); err != nil {
 			return nil, err
 		}
-		p, need := skillsPrepared{dir: a.Dir}, []string{}
+		p, need := skillsPrepared{dir: a.Dir, settingsV2: string(a.SettingsV2)}, []string{}
 		for _, sk := range a.Skills {
 			switch {
 			case sk.Files != nil:
@@ -145,31 +146,28 @@ func newSkillsNode(f *fakeHub, digest string) *skillsNode {
 	return n
 }
 
-// A plugin skill an extension upgrade changes reaches the assistant's machine on the next refresh though the
-// CLAUDE.md stays the same: its files go to the node, and the health space's directory is prepared after them for
-// its copy. The files used to be dropped, as the CLAUDE.md had not changed, and the machine kept the old skill.
+// A plugin upgrade or Labs toggle refreshes skills in both directories even if their instructions stay the same.
 func TestRefreshInstructionsSkillChanged(t *testing.T) {
-	ctx := context.Background()
 	f := healthHub()
 	f.devices[0].Online = true
 	n := newSkillsNode(f, "v1")
 	s := newTestService(t, f)
-	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
 	mainDir, healthDir := s.assistantRel(), s.healthRel()
-
-	s.refreshInstructions(ctx)
-	s.refreshInstructions(ctx)
-	if want := []skillsPrepared{{mainDir, true}, {healthDir, false}}; !slices.Equal(n.prepares, want) || n.has != "v1" {
-		t.Fatalf("after start: %v, the node has %q", n.prepares, n.has)
-	}
-	n.digest = "v2"
-	s.refreshInstructions(ctx)
-	if want := []skillsPrepared{{mainDir, true}, {healthDir, false}}; !slices.Equal(n.prepares[2:], want) || n.has != "v2" {
-		t.Fatalf("after the upgrade: %v, the node has %q", n.prepares[2:], n.has)
-	}
-	s.refreshInstructions(ctx)
-	if len(n.prepares) != 4 {
-		t.Fatalf("unchanged, prepared again: %v", n.prepares[4:])
+	for _, step := range []struct {
+		digest, flag string
+		preference   uint8
+		files        bool
+	}{
+		{"v1", "", labsUnset, true}, {"v2", "", labsUnset, true},
+		{"v2", "true", labsOn, false}, {"v2", "", labsOff, false},
+	} {
+		setSettings(t, s, func(v *Settings) { v.MachineID, v.SettingsV2.state = "server", step.preference })
+		n.digest, n.prepares = step.digest, nil
+		s.refreshInstructions(t.Context())
+		s.refreshInstructions(t.Context())
+		if want := []skillsPrepared{{mainDir, step.flag, step.files}, {healthDir, step.flag, false}}; !slices.Equal(n.prepares, want) || n.has != step.digest {
+			t.Fatalf("refresh with %+v: prepares %v (want %v), node has %q", step, n.prepares, want, n.has)
+		}
 	}
 }
 
@@ -190,8 +188,8 @@ func TestRefreshInstructionsSkillsNeed(t *testing.T) {
 		space string
 		want  []skillsPrepared // the conversation's start, then the refresh's
 	}{
-		{"", []skillsPrepared{{mainDir, false}, {mainDir, true}}},
-		{SpaceHealth, []skillsPrepared{{healthDir, false}, {mainDir, true}, {healthDir, false}}},
+		{"", []skillsPrepared{{mainDir, "", false}, {mainDir, "", true}}},
+		{SpaceHealth, []skillsPrepared{{healthDir, "", false}, {mainDir, "", true}, {healthDir, "", false}}},
 	} {
 		n.has = "" // the machine lost its plugin skills (a new data directory)
 		from := len(n.prepares)

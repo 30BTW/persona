@@ -161,6 +161,47 @@ func TestAssistantPrepareScopesSkillConsumers(t *testing.T) {
 	}
 }
 
+func TestAssistantPrepareSettingsSkill(t *testing.T) {
+	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
+	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
+	n, _ := testNode(t)
+	n.dir, n.bin, n.logger = t.TempDir(), "/opt/example/personad", log.New(io.Discard, "", 0)
+	const mainDir, otherDir = ".persona/assistant", ".persona/managers/other/assistant"
+	main := prepareAssistantForTest(t, n, mainDir, nil, nil)
+	other := prepareAssistantForTest(t, n, otherDir, nil, nil)
+	check := func(cwd string, want bool) {
+		t.Helper()
+		for _, root := range []string{".claude", ".agents"} {
+			at := filepath.Join(cwd, root, "skills", "persona-settings")
+			if !want {
+				if _, err := os.Lstat(at); !os.IsNotExist(err) {
+					t.Fatalf("disabled guide remains at %s: %v", at, err)
+				}
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(at, "references", "preferences.md")); err != nil {
+				t.Fatalf("settings guide is missing at %s: %v", at, err)
+			}
+		}
+	}
+	check(main, false)
+	old := &assistantProc{agent: "claude", cwd: main, instructions: instructionsDigest(main)}
+	if _, err := n.handle(t.Context(), "assistant.prepare", json.RawMessage(`{"dir":".persona/assistant","claude_md":"# Example","settings_v2":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	check(main, true)
+	check(other, false)
+	if !old.instructionsStale() {
+		t.Fatal("a warm Claude process did not see the newly installed guide")
+	}
+	enabled := &assistantProc{agent: "claude", cwd: main, instructions: instructionsDigest(main)}
+	prepareAssistantForTest(t, n, mainDir, nil, nil) // an omitted flag means off
+	check(main, false)
+	if !enabled.instructionsStale() || old.instructionsStale() {
+		t.Fatal("rollback must invalidate the enabled process and restore the legacy instruction digest")
+	}
+}
+
 func TestSkillsListPreparedDirectoryFallback(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
