@@ -1,23 +1,62 @@
 package assistantwire
 
-import "time"
+import (
+	"time"
+
+	"github.com/nwverse/persona/sdk/go/wire"
+)
 
 const RouteTodoJourney = "GET /api/v1/todos/{id}/journey"
+const RouteTodoVisual = "PUT /api/v1/todos/{id}/visual"
 
-func init() { Routes = append(Routes, RouteTodoJourney) }
+func init() { Routes = append(Routes, RouteTodoJourney, RouteTodoVisual) }
 
 // TodoJourney is the on-demand, read-only projection of one to-do's causes, progress and current next action.
 // Events contain machine-readable codes and typed parameters; clients render their own localized text.
 type TodoJourney struct {
-	TodoID        TodoJourneyID             `json:"todo_id"`
-	Title         string                    `json:"title"`
-	Events        []TodoJourneyEvent        `json:"events"`
-	Count         int                       `json:"count"`
-	Lifecycle     TodoJourneyLifecycle      `json:"lifecycle"`
-	Progress      TodoJourneyProgress       `json:"progress"`
-	NextAction    TodoJourneyNextAction     `json:"next_action"`
-	Graph         TodoJourneyGraph          `json:"graph"`
-	HistoryLimits []TodoJourneyHistoryLimit `json:"history_limits"`
+	TodoID         TodoJourneyID             `json:"todo_id"`
+	Title          string                    `json:"title"`
+	Events         []TodoJourneyEvent        `json:"events"`
+	Count          int                       `json:"count"`
+	Lifecycle      TodoJourneyLifecycle      `json:"lifecycle"`
+	Progress       TodoJourneyProgress       `json:"progress"`
+	NextAction     TodoJourneyNextAction     `json:"next_action"`
+	Graph          TodoJourneyGraph          `json:"graph"`
+	HistoryLimits  []TodoJourneyHistoryLimit `json:"history_limits"`
+	AdaptiveVisual *TodoAdaptiveVisual       `json:"adaptive_visual,omitempty"`
+}
+
+// TodoAdaptiveVisual is a validated UI v14 view with its mandatory text fallback and source freshness.
+type TodoAdaptiveVisual struct {
+	View        wire.View `json:"view"`
+	Summary     string    `json:"summary"`
+	Stale       bool      `json:"stale"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	Sensitivity string    `json:"sensitivity"`
+}
+
+// UIV14ViewJSON preserves the submitted native UI v14 JSON for schema and semantic validation.
+type UIV14ViewJSON []byte
+
+func (j *UIV14ViewJSON) UnmarshalJSON(raw []byte) error {
+	*j = append((*j)[:0], raw...)
+	return nil
+}
+
+func (j UIV14ViewJSON) MarshalJSON() ([]byte, error) {
+	if len(j) == 0 {
+		return []byte("null"), nil
+	}
+	return j, nil
+}
+
+// TodoVisualInput is the full-credential Agent write payload. SourceRev defaults to the to-do revision.
+type TodoVisualInput struct {
+	View                 UIV14ViewJSON `json:"view"`
+	Summary              string        `json:"summary"`
+	SourceRev            time.Time     `json:"source_rev,omitzero"`
+	SourceConversationID *string       `json:"source_conversation_id,omitempty"`
+	GeneratedBy          string        `json:"generated_by,omitempty"`
 }
 
 type TodoJourneyEventCategory string

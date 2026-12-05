@@ -30,6 +30,13 @@ describe("trace-flow lazy imports", () => {
     expect(read("../../../lib/mermaid.ts")).toContain('import("mermaid")');
   });
 
+  it("keeps the adaptive v14 renderer behind the shared lazy ViewSections dispatch", () => {
+    const canvas = read("../journey/VisualCanvas.tsx");
+    expect(canvas).toContain('from "../../../views/extensions/view-sections-lazy"');
+    expect(canvas).not.toContain("ViewBody14");
+    expect(canvas).not.toMatch(/^import\s+(?!type\b)[^;]*views\/extensions\/ViewBody["']/m);
+  });
+
   it("keeps data access in T1 and passes its fetched graph directly to the fetch-free content component", () => {
     expect(read("./TodoTraceFlowSection.tsx")).not.toContain("loadJourneyGraph");
     expect(read("../journey/TodoJourneyView.tsx")).toContain("graph={state.data.graph}");

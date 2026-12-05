@@ -28,6 +28,28 @@ describe("journey client", () => {
     expect(got?.count).toBe(1);
   });
 
+  it("preserves the optional adaptive v14 view from real backend JSON", async () => {
+    mocks.api.mockResolvedValue({
+      ...journeyFixture(),
+      adaptive_visual: {
+        view: { model: { progress: 32 }, sections: [{ items: [{ type: "diagram", alt: "Verification", view_box: [0, 0, 120, 40], nodes: [{ kind: "rect", x: 4, y: 4, w: { $expr: ["get", "progress"] }, h: 12, fill_color: "blue" }] }] }] },
+        summary: "Verified the implementation", stale: true, updated_at: "2026-12-05T09:00:00Z", sensitivity: "sensitive",
+      },
+    });
+    const got = await fetchTodoJourney("t");
+    expect(got?.adaptive_visual?.summary).toBe("Verified the implementation");
+    expect(got?.adaptive_visual?.stale).toBe(true);
+    expect(got?.adaptive_visual?.view.sections[0].items[0].type).toBe("diagram");
+    expect(got?.adaptive_visual?.view.model?.progress).toBe(32);
+  });
+
+  it("drops malformed adaptive data without breaking the existing journey", async () => {
+    mocks.api.mockResolvedValue({ ...journeyFixture(), adaptive_visual: { view: {}, summary: "", stale: false } });
+    const got = await fetchTodoJourney("t");
+    expect(got?.todo_id).toBe("todo-1");
+    expect(got?.adaptive_visual).toBeUndefined();
+  });
+
   it("maps missing or unsupported routes to null and propagates other failures", async () => {
     mocks.api.mockRejectedValueOnce(new mocks.ApiError(404, "todo_not_found"));
     expect(await fetchTodoJourney("missing")).toBeNull();

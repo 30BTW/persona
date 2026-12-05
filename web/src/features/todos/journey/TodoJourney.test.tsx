@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../../i18n";
+import { loadPages } from "../../../lib/lazy-page";
+import type { UIView } from "../../../lib/extension-ui";
 import { TodoTraceFlowSection } from "../traceflow";
 import { richTraceFlowGraph } from "../traceflow/traceflow-fixtures";
 import { TodoJourneySummary, focusJourneyTarget } from "./TodoJourneySummary";
@@ -13,16 +15,23 @@ import type { TodoJourneyEvent } from "./journey-client";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const mocks = vi.hoisted(() => ({ density: "auto" }));
+vi.mock("../../../lib/store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/store")>()),
+  useStore: (select: (state: { assistant: { visual_answers_density: string } }) => unknown) => select({ assistant: { visual_answers_density: mocks.density } }),
+}));
+
 let root: Root | undefined;
 let host: HTMLDivElement | undefined;
 
-beforeAll(async () => { await initI18n("en"); });
+beforeAll(async () => { await initI18n("en"); await loadPages(); }, 60_000);
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
   host?.remove();
   host = undefined;
   document.body.innerHTML = "";
+  mocks.density = "auto";
 });
 
 async function render(node: React.ReactNode) {
@@ -37,6 +46,17 @@ const click = async (element: Element | null | undefined) => {
   expect(element).toBeTruthy();
   await act(async () => element!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 };
+
+function adaptiveJourney(stale = false) {
+  const view = {
+    model: { progress: 32 },
+    sections: [{ items: [{ type: "diagram", alt: "Verification progress", view_box: [0, 0, 120, 40], nodes: [
+      { kind: "rect", x: 4, y: 4, w: { $expr: ["get", "progress"] }, h: 12, fill_color: "blue" },
+      { kind: "text", x: 4, y: 32, text: "Verified" },
+    ] }] }],
+  } as unknown as UIView;
+  return journeyFixture({ adaptive_visual: { view, summary: "Verified conclusion", stale, updated_at: "2026-12-05T09:00:00Z", sensitivity: "sensitive" } });
+}
 
 describe("todo journey components", () => {
   it("renders the server action and focuses the existing plan control", async () => {
@@ -103,6 +123,40 @@ describe("todo journey components", () => {
     await click(view.querySelector("[data-testid='todo-visual-canvas-mode-facts']"));
     expect(canvas.getAttribute("data-mode")).toBe("facts");
     expect(view.querySelector("[data-testid='todo-traceflow-graph']")).toBeNull();
+  });
+
+  it("renders a fresh adaptive view through the lazy v14 dispatch and returns to facts", async () => {
+    const journey = adaptiveJourney();
+    const view = await render(<VisualCanvas journey={journey} personal={false}><div data-testid="relationship-content" /></VisualCanvas>);
+    expect(view.querySelector("[data-testid='todo-visual-canvas']")?.getAttribute("data-mode")).toBe("adaptive");
+    expect(view.querySelector("[data-testid='todo-visual-canvas-mode-relationships']")).toBeTruthy();
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(view.querySelector("[data-v14-component='diagram'] svg")).not.toBeNull();
+    expect(view.textContent).toContain("AI generated");
+    await click(view.querySelector("[data-testid='todo-adaptive-back-facts']"));
+    expect(view.querySelector("[data-testid='todo-visual-canvas']")?.getAttribute("data-mode")).toBe("facts");
+    expect(view.querySelector("[data-testid='todo-adaptive-summary']")?.textContent).toBe("Verified conclusion");
+    expect(view.querySelector("[data-testid='todo-journey-timeline']")).toBeTruthy();
+  });
+
+  it("defaults a stale adaptive view to facts while keeping smart view available", async () => {
+    const view = await render(<VisualCanvas journey={adaptiveJourney(true)} personal={false}><div /></VisualCanvas>);
+    expect(view.querySelector("[data-testid='todo-visual-canvas']")?.getAttribute("data-mode")).toBe("facts");
+    expect(view.querySelector("[data-testid='todo-adaptive-stale']")).toBeTruthy();
+    expect(view.querySelector("[data-testid='todo-adaptive-visual']")).toBeNull();
+    await click(view.querySelector("[data-testid='todo-visual-canvas-mode-adaptive']"));
+    expect(view.querySelector("[data-testid='todo-visual-canvas']")?.getAttribute("data-mode")).toBe("adaptive");
+  });
+
+  it("degrades text_only and trivial personal todos to summary and timeline, never an empty canvas", async () => {
+    mocks.density = "text_only";
+    const view = await render(<VisualCanvas journey={adaptiveJourney()} personal><div data-testid="relationship-content" /></VisualCanvas>);
+    expect(view.querySelector("[data-testid='todo-visual-canvas']")?.getAttribute("data-mode")).toBe("facts");
+    expect(view.querySelector("[data-testid='todo-visual-canvas-mode-adaptive']")).toBeNull();
+    expect(view.querySelector("[data-testid='todo-visual-canvas-mode-relationships']")).toBeTruthy();
+    expect(view.querySelector("[data-testid='todo-adaptive-visual']")).toBeNull();
+    expect(view.querySelector("[data-testid='todo-adaptive-summary']")?.textContent).toBe("Verified conclusion");
+    expect(view.querySelector("[data-testid='todo-journey-timeline']")).toBeTruthy();
   });
 
   it("suppresses a created-only personal canvas even with relationship content, but keeps a work-goal canvas", async () => {

@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/todo/journey"
+	todovisual "github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -47,12 +47,13 @@ func (s *Service) todoCausalTraceRoutes() {
 
 // todoJourneyRoutes registers the on-demand read projection through the same todo scope middleware as /trace.
 func (s *Service) todoJourneyRoutes() {
+	s.handle(assistantwire.RouteTodoVisual, todovisual.HTTPHandler(s.store, s.todoViewNow))
 	s.handle(assistantwire.RouteTodoJourney, func(w http.ResponseWriter, r *http.Request) {
 		todo, ok := s.todoTraceRead(w, r)
 		if !ok {
 			return
 		}
-		resp, err := s.buildTodoJourney(r.Context(), todo, r.Header.Get(RoleHeader) == roleExtension)
+		resp, err := s.buildTodoJourney(r.Context(), todo, fullRole(r), r.Header.Get(RoleHeader) == roleExtension)
 		if err != nil {
 			apierr.Write(w, http.StatusInternalServerError, err)
 			return
@@ -93,19 +94,20 @@ func (s *Service) buildTodoCausalTrace(ctx context.Context, todo Todo) (todoCaus
 	return todoCausalTraceResponse{TodoID: todo.ID, Title: todo.Title, Events: events, Count: len(events)}, nil
 }
 
-func (s *Service) buildTodoJourney(ctx context.Context, todo Todo, extension bool) (assistantwire.TodoJourney, error) {
+func (s *Service) buildTodoJourney(ctx context.Context, todo Todo, full, extension bool) (assistantwire.TodoJourney, error) {
 	in, err := s.todoJourneyInput(ctx, todo, true, extension)
 	if err != nil {
 		return assistantwire.TodoJourney{}, err
 	}
 	in.Now = s.todoViewNow().UTC()
+	in.AdaptiveVisual = todovisual.ReadAuxiliary(ctx, s.store(), in.Todo, full, s.logf)
 	return journey.Build(in), nil
 }
 
 // todoJourneyInput is the manager's only I/O adapter. In particular lifecycle observation is not present on Todo:
 // read it explicitly from db.TodoRow rather than pretending the detail DTO carries it.
 func (s *Service) todoJourneyInput(ctx context.Context, todo Todo, lifecycleAndGraph, extension bool) (journey.Input, error) {
-	in, err := decodeJourneyInput(todo)
+	in, err := journey.DecodeInput(todo)
 	if err != nil {
 		return journey.Input{}, err
 	}
@@ -175,30 +177,13 @@ func (s *Service) todoJourneyInput(ctx context.Context, todo Todo, lifecycleAndG
 		neighbors = slices.DeleteFunc(neighbors, func(neighbor Todo) bool { return hidden[neighbor.ID] })
 	}
 	for _, neighbor := range neighbors {
-		decoded, decodeErr := decodeJourneyTodo(neighbor)
+		decoded, decodeErr := journey.DecodeTodo(neighbor)
 		if decodeErr != nil {
 			return journey.Input{}, decodeErr
 		}
 		in.Neighbors = append(in.Neighbors, decoded)
 	}
 	return in, nil
-}
-
-func decodeJourneyInput(todo Todo) (journey.Input, error) {
-	decoded, err := decodeJourneyTodo(todo)
-	return journey.Input{Todo: decoded}, err
-}
-
-func decodeJourneyTodo(todo Todo) (journey.Todo, error) {
-	var out journey.Todo
-	raw, err := json.Marshal(todo)
-	if err != nil {
-		return out, err
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return journey.Todo{}, err
-	}
-	return out, nil
 }
 
 func timeOrZero(value *time.Time) time.Time {

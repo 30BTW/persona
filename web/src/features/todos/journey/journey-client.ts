@@ -1,5 +1,6 @@
 import { api, ApiError, enc } from "../../../lib/api";
 import { ownerHeaders } from "../../../lib/manager-choice";
+import type { UIView } from "../../../lib/extension-ui";
 
 export type TodoJourneyEventCode =
   | "created" | "reopened" | "seen" | "start_error" | "cancelled" | "completed"
@@ -62,6 +63,14 @@ export interface TodoJourneyProgress {
   decisions: number;
 }
 
+export interface TodoAdaptiveVisual {
+  view: UIView;
+  summary: string;
+  stale: boolean;
+  updated_at: string;
+  sensitivity: "sensitive" | "non_sensitive" | (string & {});
+}
+
 export interface TodoJourney {
   todo_id: string;
   title: string;
@@ -90,6 +99,7 @@ export interface TodoJourney {
     truncated: boolean;
   };
   history_limits: string[];
+  adaptive_visual?: TodoAdaptiveVisual;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -110,6 +120,12 @@ function normalizeEvent(value: unknown): TodoJourneyEvent | null {
   };
 }
 
+function normalizeAdaptiveVisual(value: unknown): TodoAdaptiveVisual | undefined {
+  if (!isRecord(value) || !isRecord(value.view) || !Array.isArray(value.view.sections) || typeof value.summary !== "string" ||
+    !value.summary.trim() || typeof value.stale !== "boolean" || typeof value.updated_at !== "string" || typeof value.sensitivity !== "string") return undefined;
+  return { view: value.view as unknown as UIView, summary: value.summary, stale: value.stale, updated_at: value.updated_at, sensitivity: value.sensitivity };
+}
+
 /** Loads the additive journey read model only when the lazy detail section asks for it. */
 export async function fetchTodoJourney(id: string, signal?: AbortSignal, manager?: string): Promise<TodoJourney | null> {
   try {
@@ -118,6 +134,7 @@ export async function fetchTodoJourney(id: string, signal?: AbortSignal, manager
       !isRecord(raw.progress.runs) || !isRecord(raw.next_action) || typeof raw.next_action.action !== "string" ||
       typeof raw.next_action.reason !== "string" || !isRecord(raw.graph) || !Array.isArray(raw.graph.nodes) || !Array.isArray(raw.graph.edges)) return null;
     const events = Array.isArray(raw.events) ? raw.events.map(normalizeEvent).filter((event): event is TodoJourneyEvent => event !== null) : [];
+    const adaptiveVisual = normalizeAdaptiveVisual(raw.adaptive_visual);
     return {
       todo_id: raw.todo_id,
       title: typeof raw.title === "string" ? raw.title : "",
@@ -139,6 +156,7 @@ export async function fetchTodoJourney(id: string, signal?: AbortSignal, manager
         truncated: raw.graph.truncated === true,
       },
       history_limits: Array.isArray(raw.history_limits) ? raw.history_limits.filter((value): value is string => typeof value === "string") : [],
+      ...(adaptiveVisual ? { adaptive_visual: adaptiveVisual } : {}),
     };
   } catch (error) {
     if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null;
