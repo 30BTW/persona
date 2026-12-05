@@ -237,7 +237,7 @@ func (r *reading) outcome() (assistantwire.TodoReason, *assistantwire.TodoLine) 
 		f.DoneBy == doneByReview && f.Supervision != nil && f.Supervision.State == reviewCancelled
 	switch {
 	case f.StartError != "": // only a superseded failed start is closed with its error
-		return assistantwire.TodoReasonSuperseded, line(assistantwire.TodoLineKeySuperseded)
+		return assistantwire.TodoReasonSuperseded, line(assistantwire.TodoLineKeySuperseded, "todo_id", f.SupersededBy, "todo_title", f.SupersededByTitle)
 	case cancelled:
 		return assistantwire.TodoReasonCanceled, line(assistantwire.TodoLineKeyCanceled, "reason", cancelNote(f))
 	case f.DoneBy == doneByReported:
@@ -863,7 +863,7 @@ func (r *reading) rest() placement {
 
 func (r *reading) markInactive(p *placement) {
 	f := r.f
-	failed := f.Canonical == nil && f.StartError != ""
+	failed := f.Canonical == nil && f.StartError != "" || f.Canonical != nil && f.Canonical.ExecutionState == "start_failed"
 	linked := slices.ContainsFunc(f.Agents, func(a Agent) bool { return a.DismissedAt == nil })
 	if f.Unreached || !failed && (f.Kind == kindConcern || !linked && f.Origin == "") {
 		return

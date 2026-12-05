@@ -53,13 +53,13 @@ func (s *Service) todoProjectionOf(ctx context.Context, list []listedTodo, now t
 
 // projectTodoRows is shared by list reads and view rechecks. For a subset, superseded supplies failed-start
 // relationships from the whole list that the subset might not contain.
-func (s *Service) projectTodoRows(ctx context.Context, list []listedTodo, now time.Time, superseded map[string]bool, cfg Settings, bounded bool) todoProjection {
+func (s *Service) projectTodoRows(ctx context.Context, list []listedTodo, now time.Time, superseded map[string][2]string, cfg Settings, bounded bool) todoProjection {
 	return s.projectTodoReads(ctx, list, now, superseded, cfg, bounded, true)
 }
 
 // projectTodoReads uses the legacy placements for shared view tracking and builds
 // the flat summaries for Core reads and their revision.
-func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now time.Time, superseded map[string]bool, cfg Settings, bounded, legacy bool) todoProjection {
+func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now time.Time, superseded map[string][2]string, cfg Settings, bounded, legacy bool) todoProjection {
 	inputs, _ := ctx.Value(todoListInputsKey{}).(*todoListInputs)
 	if inputs != nil {
 		inputs.at = now
@@ -101,7 +101,10 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 				f.Supervision.Parked.TargetTodo = &target
 			}
 		}
-		f.Superseded = superseded[f.ID]
+		if target, ok := superseded[f.ID]; ok {
+			f.Superseded = true
+			f.SupersededBy, f.SupersededByTitle = target[0], target[1]
+		}
 		if p.tasks != nil {
 			row := &list[i]
 			p.tasks[i].listed = row.hasChildren || workspaceHasTaskWork(row.Todo, len(reposByTodo[row.ID]) > 0)

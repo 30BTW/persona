@@ -5,11 +5,10 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -553,31 +552,9 @@ func triageCountsAsOpen(t Todo, tr todoTriage) bool {
 
 // ---- related to-dos ----
 
-var (
-	triageIssueRef  = lazyre.New(`#(\d{2,7})\b`)
-	triagePRTail    = lazyre.New(`[#?].*$`)
-	triageTitleDrop = lazyre.New(`[\s\p{Z}\p{P}\p{S}]+`)
-)
-
-// triageRelatedKeys are the keys that make two to-dos the same piece of work (the web's relatedKeys): the same PR, the
-// same issue number in the title, the same title without case, spaces and punctuation (six characters or more), the
-// same plan.
+// triageRelatedKeys are the keys that make two to-dos the same piece of work (delegated to projection.RelatedKeys).
 func triageRelatedKeys(t Todo) []string {
-	var keys []string
-	pr := strings.ToLower(strings.TrimRight(triagePRTail.ReplaceAllString(strings.TrimSpace(t.PRURL), ""), "/"))
-	if pr != "" {
-		keys = append(keys, "pr:"+pr)
-	}
-	if m := triageIssueRef.FindStringSubmatch(t.Title); m != nil {
-		keys = append(keys, "issue:"+m[1])
-	}
-	if title := triageTitleDrop.ReplaceAllString(strings.ToLower(t.Title), ""); utf8.RuneCountInString(title) >= 6 {
-		keys = append(keys, "title:"+title)
-	}
-	if t.PlanID != "" {
-		keys = append(keys, "plan:"+t.PlanID)
-	}
-	return keys
+	return projection.RelatedKeys(projection.Facts{Title: t.Title, PlanID: t.PlanID, PRURL: t.PRURL})
 }
 
 // triageGroup is one row: related to-dos led by the most urgent.
@@ -633,30 +610,27 @@ func triageRelatedRoots(list []listedTodo) func(string) string {
 	return find
 }
 
-// triageSupersededFailedStarts are the failed starts (rule 1) whose row has a to-do that really finished: closed
-// without a start error (the web's supersededFailedStarts, #3713). The work got done another way; such a failed start
-// goes to Just finished / Done and is not counted open.
-func triageSupersededFailedStarts(list []listedTodo) map[string]bool {
-	find := triageRelatedRoots(list)
-	finished := map[string]bool{}
-	for _, t := range list {
-		if t.DoneAt != nil && t.StartError == "" && !t.Cancelled() {
-			finished[find(t.ID)] = true
-		}
+func supersededFacts(t Todo) projection.Facts {
+	return projection.Facts{
+		ID: t.ID, Title: t.Title, PRURL: t.PRURL, PlanID: t.PlanID, Kind: t.Kind,
+		DoneAt: t.DoneAt, UpdatedAt: t.UpdatedAt, StartError: t.StartError, SomedayUntil: t.SomedayUntil,
+		CancelledAt: t.CancelledAt, DoneBy: cond(t.Cancelled(), db.DoneByCancelled, t.DoneBy),
 	}
-	out := map[string]bool{}
-	for _, t := range list {
-		if t.StartError != "" && finished[find(t.ID)] {
-			out[t.ID] = true
-		}
+}
+
+// triageSupersededFailedStarts delegates to projection.SupersededAt (#3713, #21809).
+func triageSupersededFailedStarts(list []listedTodo, now time.Time) map[string]bool {
+	facts := make([]projection.Facts, len(list))
+	for i, t := range list {
+		facts[i] = supersededFacts(t.Todo)
 	}
-	return out
+	return projection.SupersededAt(facts, now)
 }
 
 // triagePlace places each to-do of list by id, as triageTodos does (a failed start superseded by its row's finished
 // work included); the direction tree reads the same places (direction_tree.go).
 func triagePlace(list []listedTodo, look triageLookup, now time.Time, loc *time.Location) map[string]todoTriage {
-	superseded := triageSupersededFailedStarts(list)
+	superseded := triageSupersededFailedStarts(list, now)
 	placed := make(map[string]todoTriage, len(list))
 	for _, t := range list {
 		placed[t.ID] = triageTodo(t, look, now, time.Time{}, loc, superseded[t.ID])

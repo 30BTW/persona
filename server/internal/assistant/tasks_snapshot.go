@@ -113,7 +113,7 @@ func snapshotFailedStartsWithConfig(failed []Todo, all []listedTodo, now time.Ti
 		}
 		return open
 	}
-	superseded := triageSupersededFailedStarts(all)
+	superseded := triageSupersededFailedStarts(all, now)
 	open := make(map[string]bool, len(failed))
 	for _, t := range failed {
 		l := listedTodo{Todo: t}

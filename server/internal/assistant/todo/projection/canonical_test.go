@@ -281,3 +281,175 @@ func TestCanonicalParentRollsUpWorkingAndWaitingSteps(t *testing.T) {
 		}
 	})
 }
+
+func TestCanonicalStartFailedRespectsSupersededSupervisedAndExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	failedCanonical := func() *assistantwire.TodoDisplayState {
+		return &assistantwire.TodoDisplayState{Section: "needs_you", Lifecycle: "open", ExecutionState: "start_failed"}
+	}
+	runningCanonical := &assistantwire.TodoDisplayState{Section: "working", Lifecycle: "open", ExecutionState: "running"}
+
+	t.Run("superseded by active canonical replacement", func(t *testing.T) {
+		failedAt := now.Add(-2 * time.Hour)
+		failed := Facts{
+			ID: "todo_failed", Title: "Fix payment retry #888", Origin: "conv_main",
+			CreatedAt: failedAt, UpdatedAt: failedAt, DoneAt: &failedAt, StartError: "box offline",
+			TodosV2: true, Canonical: failedCanonical(),
+		}
+		active := Facts{
+			ID: "todo_active", Title: "Fix payment retry #888", Origin: "conv_main",
+			CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-10 * time.Minute),
+			TodosV2: true, Canonical: runningCanonical,
+		}
+		facts := []Facts{failed, active}
+		views := make([]assistantwire.TodoSummary, len(facts))
+		sections := make([]string, len(facts))
+		VisitRows(facts, now, func(i int, v assistantwire.TodoSummary, _ *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
+			views[i], sections[i] = v, section
+		})
+		if sections[0] != "done" || views[0].Phase != assistantwire.TodoPhaseDone || views[0].Section != assistantwire.TodoListSectionDone ||
+			views[0].Reason != assistantwire.TodoReasonSuperseded || len(views[0].Asks) != 0 {
+			t.Fatalf("superseded canonical failed start = %s/%+v, want done/superseded with no asks", sections[0], views[0])
+		}
+		if views[0].Line == nil || views[0].Line.Key != string(assistantwire.TodoLineKeySuperseded) ||
+			views[0].Line.Args["todo_id"] != active.ID || views[0].Line.Args["todo_title"] != active.Title {
+			t.Fatalf("superseded line = %+v, want todo_id=%q todo_title=%q", views[0].Line, active.ID, active.Title)
+		}
+		if c := Counts(facts, views); c.NeedsYou != 0 || c.Open != 1 {
+			t.Fatalf("counts = %+v, want needs_you=0 open=1", c)
+		}
+	})
+
+	t.Run("supervised failed start stays working within 48h", func(t *testing.T) {
+		failedAt := now.Add(-time.Hour)
+		failed := Facts{
+			ID: "todo_sup_fail", Title: "Supervised task", Origin: "conv_main",
+			CreatedAt: failedAt, UpdatedAt: failedAt, DoneAt: &failedAt, StartError: "box offline",
+			Supervision: &Supervision{Supervisor: "conv_main"},
+			TodosV2:     true, Canonical: failedCanonical(),
+		}
+		var gotView assistantwire.TodoSummary
+		var gotSection string
+		VisitRows([]Facts{failed}, now, func(_ int, v assistantwire.TodoSummary, _ *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
+			gotView, gotSection = v, section
+		})
+		if gotSection != "working" || gotView.Phase != assistantwire.TodoPhaseWorking ||
+			gotView.Section != assistantwire.TodoListSectionWorking || gotView.Reason != assistantwire.TodoReasonPersonaWorking ||
+			len(gotView.Asks) != 0 || !gotView.NextChangeAt.Equal(failedAt.Add(failedStartFor)) {
+			t.Fatalf("supervised canonical start_failed = %s/%+v, want working/persona_working until %s", gotSection, gotView, failedAt.Add(failedStartFor))
+		}
+	})
+
+	t.Run("expired 48h failed start leaves needs_you", func(t *testing.T) {
+		failedAt := now.Add(-49 * time.Hour)
+		failed := Facts{
+			ID: "todo_old_fail", Title: "Old failed task", Origin: "conv_main",
+			CreatedAt: failedAt, UpdatedAt: failedAt, DoneAt: &failedAt, StartError: "box offline",
+			TodosV2: true, Canonical: failedCanonical(),
+		}
+		var gotView assistantwire.TodoSummary
+		var gotSection string
+		VisitRows([]Facts{failed}, now, func(_ int, v assistantwire.TodoSummary, _ *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
+			gotView, gotSection = v, section
+		})
+		if gotSection != "todo" || gotView.Phase != assistantwire.TodoPhaseTodo ||
+			gotView.Section != assistantwire.TodoListSectionTodo || gotView.Reason != assistantwire.TodoReasonRest ||
+			len(gotView.Asks) != 0 || gotView.Inactive.IsZero() {
+			t.Fatalf("expired canonical start_failed = %s/%+v, want todo/rest inactive with no asks", gotSection, gotView)
+		}
+
+		until := now.Add(24 * time.Hour)
+		failed.SomedayUntil = &until
+		VisitRows([]Facts{failed}, now, func(_ int, v assistantwire.TodoSummary, _ *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
+			gotView, gotSection = v, section
+		})
+		if gotSection != "someday" || gotView.Section != assistantwire.TodoListSectionSomeday || !gotView.NextChangeAt.Equal(until) {
+			t.Fatalf("expired someday canonical start_failed = %s/%+v, want someday until %s", gotSection, gotView, until)
+		}
+	})
+
+	t.Run("fresh unsupervised failed start stays needs_you with retry and 48h boundary", func(t *testing.T) {
+		failedAt := now.Add(-time.Hour)
+		failed := Facts{
+			ID: "todo_fresh_fail", Title: "Fresh failed task", Origin: "conv_main",
+			CreatedAt: failedAt, UpdatedAt: failedAt, DoneAt: &failedAt, StartError: "box offline",
+			TodosV2: true, Canonical: failedCanonical(),
+		}
+		v := Views([]Facts{failed}, now)[0]
+		if v.Section != assistantwire.TodoListSectionNeedsYou || v.Reason != assistantwire.TodoReasonFailedStart ||
+			len(v.Asks) != 1 || v.Asks[0].Kind != assistantwire.OwnerAskKindRetry ||
+			!v.NextChangeAt.Equal(failedAt.Add(failedStartFor)) {
+			t.Fatalf("fresh canonical start_failed = %+v", v)
+		}
+	})
+
+	t.Run("superseded canonical failed child counts as done on parent", func(t *testing.T) {
+		failedAt := now.Add(-time.Hour)
+		parent := Facts{
+			ID: "todo_p", Title: "Parent", CreatedAt: failedAt, UpdatedAt: failedAt,
+			TodosV2: true, Canonical: &assistantwire.TodoDisplayState{Section: "todo", Lifecycle: "open", ExecutionState: "idle"},
+		}
+		failedChild := Facts{
+			ID: "todo_c1", Title: "Deploy billing worker", PartOf: parent.ID,
+			CreatedAt: failedAt, UpdatedAt: failedAt, DoneAt: &failedAt, StartError: "box offline",
+			TodosV2: true, Canonical: failedCanonical(),
+		}
+		activeChild := Facts{
+			ID: "todo_c2", Title: "Deploy billing worker", PartOf: parent.ID,
+			CreatedAt: now.Add(-30 * time.Minute), UpdatedAt: now,
+			TodosV2: true, Canonical: runningCanonical,
+		}
+		views := Views([]Facts{parent, failedChild, activeChild}, now)
+		if views[0].Steps == nil || views[0].Steps.Total != 2 || views[0].Steps.Done != 1 {
+			t.Fatalf("parent steps = %+v, want 1/2 (superseded child done)", views[0].Steps)
+		}
+		if views[1].Reason != assistantwire.TodoReasonSuperseded {
+			t.Fatalf("superseded child = %+v", views[1])
+		}
+	})
+
+	t.Run("superseded canonical start_failed deferred to someday renders as done", func(t *testing.T) {
+		failedAt := now.Add(-2 * time.Hour)
+		until := now.Add(24 * time.Hour)
+		somedayFailed := Facts{
+			ID: "todo_someday_fail", Title: "Deploy billing worker", Origin: "conv_main",
+			CreatedAt: failedAt, UpdatedAt: failedAt, DoneAt: &failedAt, StartError: "box offline",
+			SomedayUntil: &until, TodosV2: true,
+			Canonical: &assistantwire.TodoDisplayState{Section: "someday", Lifecycle: "someday", ExecutionState: "start_failed"},
+		}
+		finished := Facts{
+			ID: "todo_done_billing", Title: "Deploy billing worker",
+			CreatedAt: now.Add(-time.Hour), UpdatedAt: now, DoneAt: &now, DoneBy: "agent",
+			TodosV2: true, Canonical: &assistantwire.TodoDisplayState{Section: "done", Lifecycle: "closed", ExecutionState: "idle"},
+		}
+		var gotView assistantwire.TodoSummary
+		var gotSection string
+		VisitRows([]Facts{somedayFailed, finished}, now, func(i int, v assistantwire.TodoSummary, _ *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
+			if i == 0 {
+				gotView, gotSection = v, section
+			}
+		})
+		if gotSection != "done" || gotView.Phase != assistantwire.TodoPhaseDone ||
+			gotView.Section != assistantwire.TodoListSectionDone || gotView.Reason != assistantwire.TodoReasonSuperseded ||
+			gotView.Line == nil || gotView.Line.Key != string(assistantwire.TodoLineKeySuperseded) ||
+			gotView.Line.Args["todo_id"] != finished.ID || len(gotView.Asks) != 0 {
+			t.Fatalf("superseded someday start_failed (finished cover) = %s/%+v (line %+v)", gotSection, gotView, gotView.Line)
+		}
+
+		active := Facts{
+			ID: "todo_active_billing", Title: "Deploy billing worker",
+			CreatedAt: now.Add(-30 * time.Minute), UpdatedAt: now,
+			TodosV2: true, Canonical: runningCanonical,
+		}
+		VisitRows([]Facts{somedayFailed, active}, now, func(i int, v assistantwire.TodoSummary, _ *assistantwire.TodoWait, section string, _ assistantwire.TodoBlockerID) {
+			if i == 0 {
+				gotView, gotSection = v, section
+			}
+		})
+		if gotSection != "done" || gotView.Section != assistantwire.TodoListSectionDone ||
+			gotView.Reason != assistantwire.TodoReasonSuperseded || gotView.Line == nil ||
+			gotView.Line.Args["todo_id"] != active.ID {
+			t.Fatalf("superseded someday start_failed (active cover) = %s/%+v (line %+v)", gotSection, gotView, gotView.Line)
+		}
+	})
+}

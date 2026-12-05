@@ -99,9 +99,11 @@ type Facts struct {
 	Unreached bool `json:"-"`
 	// Steps are the to-dos whose part_of names this one, oldest first (Views fills them from the list).
 	Steps []Facts `json:"-"`
-	// Superseded: a failed start whose work finished in a related to-do (Views works it out over the list); it reads as
-	// closed.
-	Superseded bool `json:"-"`
+	// Superseded: a failed start whose work is covered by a related active or finished to-do (Views works it out over
+	// the list); it reads as closed. SupersededBy and SupersededByTitle carry the covering to-do when known.
+	Superseded        bool   `json:"-"`
+	SupersededBy      string `json:"-"`
+	SupersededByTitle string `json:"-"`
 	// Loc is the owner's time zone, for a due day; nil is UTC.
 	Loc *time.Location `json:"-"`
 	// TodosV2 gates experimental New To-dos & Tasks projection rules (#14620); false preserves legacy behavior identically.
@@ -276,10 +278,11 @@ const (
 var somedayNoDate = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 
 // closed: the to-do's lifecycle is closed. A failed start keeps done_at as stored but reads as open, unless its work
-// finished in a related to-do (6.2 invariant 1; #10226).
+// is covered by a related active or finished to-do (6.2 invariant 1; #10226).
 func (f *Facts) closed() bool {
 	if f.Canonical != nil {
-		return f.Canonical.Lifecycle == "closed" || f.Canonical.Lifecycle == "cancelled"
+		return f.Canonical.Lifecycle == "closed" || f.Canonical.Lifecycle == "cancelled" ||
+			f.Canonical.ExecutionState == "start_failed" && f.Superseded
 	}
 	return f.DoneAt != nil && (f.StartError == "" || f.Superseded)
 }
@@ -291,18 +294,29 @@ func outsideDecisionRow(f Facts) bool { return strings.HasPrefix(f.ID, "todo_od_
 // relate fills in what a to-do's facts take from the rest of the list: its steps (the to-dos whose part_of names it,
 // oldest first) and whether a failed start is superseded (a Superseded already set stays). It returns a new list; the
 // steps it attaches carry no steps of their own (steps are one level deep).
-func relate(list []Facts) []Facts {
+func relate(list []Facts) []Facts { return relateAt(list, time.Time{}) }
+
+func relateAt(list []Facts, now time.Time) []Facts {
 	out := slices.Clone(list)
-	superseded := supersededFailedStarts(list)
+	superseded := SupersededTargetsAt(list, now)
+	applySuperseded := func(f *Facts) {
+		if target, ok := superseded[f.ID]; ok {
+			f.Superseded = true
+			if f.SupersededBy == "" {
+				f.SupersededBy, f.SupersededByTitle = target[0], target[1]
+			}
+		}
+	}
 	steps := map[string][]Facts{}
 	for _, f := range list {
 		if f.PartOf != "" && f.PartOf != f.ID && !outsideDecisionRow(f) {
-			f.Steps, f.Superseded = nil, f.Superseded || superseded[f.ID]
+			f.Steps = nil
+			applySuperseded(&f)
 			steps[f.PartOf] = append(steps[f.PartOf], f)
 		}
 	}
 	for i := range out {
-		out[i].Superseded = out[i].Superseded || superseded[out[i].ID]
+		applySuperseded(&out[i])
 		out[i].Steps = steps[out[i].ID]
 		slices.SortStableFunc(out[i].Steps, func(a, b Facts) int {
 			return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
@@ -318,10 +332,10 @@ var (
 	relatedTitleDrop = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[\s\p{Z}\p{P}\p{S}]+`) })
 )
 
-// RelatedKeys are the keys that make two to-dos the same piece of work in the legacy view: the same PR, the same issue number in the
-// title, the same title without case, spaces and punctuation (six characters or more), the same plan
-// (docs/assistant/todo-status-sop.md "Related to-dos").
-func RelatedKeys(f Facts) []string {
+// WorkIdentityKeys are the keys that identify the same piece of work across plans: the same PR, the same issue number
+// in the title, or the same normalized title (six characters or more). Unlike RelatedKeys, this omits plan_id so an
+// active sibling in a multi-task plan never masks an unrelated failed task in the same plan.
+func WorkIdentityKeys(f Facts) []string {
 	var keys []string
 	if pr := normalizePRURL(f.PRURL); pr != "" {
 		keys = append(keys, "pr:"+pr)
@@ -332,61 +346,169 @@ func RelatedKeys(f Facts) []string {
 	if title := relatedTitleDrop().ReplaceAllString(strings.ToLower(f.Title), ""); utf8.RuneCountInString(title) >= 6 {
 		keys = append(keys, "title:"+title)
 	}
+	return keys
+}
+
+// RelatedKeys are the keys that make two to-dos the same piece of work in the legacy view: the same PR, the same issue number in the
+// title, the same title without case, spaces and punctuation (six characters or more), the same plan
+// (docs/assistant/todo-status-sop.md "Related to-dos").
+func RelatedKeys(f Facts) []string {
+	keys := WorkIdentityKeys(f)
 	if f.PlanID != "" {
 		keys = append(keys, "plan:"+f.PlanID)
 	}
 	return keys
 }
 
-// Superseded are the failed starts of list whose work finished in a related to-do (supersededFailedStarts). It reads
-// only each to-do's id, title, pr_url, plan_id, done_at, start_error and kind: a caller that works out the views of a
-// part of a list sets Superseded from the whole list's (relate keeps it), so they read as the whole list's views do.
-func Superseded(list []Facts) map[string]bool { return supersededFailedStarts(list) }
+func cancelledFacts(f Facts) bool {
+	return f.CancelledAt != nil || f.DoneBy == doneByCancelled ||
+		f.DoneBy == doneByReview && f.Supervision != nil && f.Supervision.State == reviewCancelled ||
+		f.Canonical != nil && f.Canonical.Lifecycle == "cancelled"
+}
 
-// supersededFailedStarts are the failed starts related to a to-do that really finished (closed without a start
-// error): the work got done another way, so nothing is left to retry (#3713). Related to-dos chain; closed and open
-// ones never relate, and an open concern relates to nothing.
-func supersededFailedStarts(list []Facts) map[string]bool {
-	parent := map[string]string{}
-	for _, f := range list {
-		parent[f.ID] = f.ID
+func isFailedStart(f Facts) bool {
+	if f.Canonical != nil {
+		return f.Canonical.ExecutionState == "start_failed"
 	}
-	var find func(string) string
-	find = func(id string) string {
-		r := id
-		for parent[r] != r {
-			r = parent[r]
-		}
-		parent[id] = r
-		return r
+	return f.StartError != ""
+}
+
+func isFinishedReplacement(f Facts) bool {
+	if cancelledFacts(f) || isFailedStart(f) {
+		return false
 	}
-	owner := map[string]string{}
-	for _, f := range list {
-		if f.DoneAt == nil && f.Kind == kindConcern {
-			continue
+	if f.Canonical != nil {
+		return f.Canonical.Lifecycle == "closed" || f.Canonical.Lifecycle == "delivered"
+	}
+	return f.DoneAt != nil
+}
+
+func isSomedayFacts(f Facts, now time.Time) bool {
+	if f.Canonical != nil {
+		return f.Canonical.Lifecycle == "someday"
+	}
+	return f.SomedayUntil != nil && (now.IsZero() || now.Before(*f.SomedayUntil))
+}
+
+func isOpenReplacement(f Facts, now time.Time) bool {
+	if cancelledFacts(f) || isFailedStart(f) || f.Kind == kindConcern || isSomedayFacts(f, now) {
+		return false
+	}
+	if f.Canonical != nil {
+		return f.Canonical.Lifecycle == "open"
+	}
+	return f.DoneAt == nil
+}
+
+func betterSuperseding(a, b Facts) bool {
+	if !a.UpdatedAt.Equal(b.UpdatedAt) {
+		return a.UpdatedAt.After(b.UpdatedAt)
+	}
+	aDone, bDone := isFinishedReplacement(a), isFinishedReplacement(b)
+	if aDone != bDone {
+		return aDone
+	}
+	return a.ID < b.ID
+}
+
+// Superseded are the failed starts of list whose work is covered by a related active or finished to-do
+// (SupersededTargets). A caller that works out the views of a part of a list sets Superseded (and optional target
+// metadata) from the whole list's, so they read as the whole list's views do.
+func Superseded(list []Facts) map[string]bool { return SupersededAt(list, time.Time{}) }
+
+// SupersededAt is Superseded evaluated at now so legacy someday_until deferrals expire consistently with canonical views.
+func SupersededAt(list []Facts, now time.Time) map[string]bool {
+	targets := SupersededTargetsAt(list, now)
+	out := make(map[string]bool, len(targets))
+	for id := range targets {
+		out[id] = true
+	}
+	return out
+}
+
+// SupersededTargets maps each superseded failed start's ID to its covering to-do's [id, title].
+// A failed start is superseded when:
+//  1. a related non-cancelled, non-failed-start, non-someday to-do (active/open or finished, never an open concern)
+//     matches on work identity (PR URL, issue number, or normalized title, chaining across work-identity keys only so
+//     unrelated siblings in a multi-task plan are never masked), or
+//  2. a closed, non-cancelled, non-failed-start to-do matches on RelatedKeys (including plan_id) in the closed side.
+func SupersededTargets(list []Facts) map[string][2]string {
+	return SupersededTargetsAt(list, time.Time{})
+}
+
+// SupersededTargetsAt is SupersededTargets evaluated at now for legacy someday_until expiry.
+func SupersededTargetsAt(list []Facts, now time.Time) map[string][2]string {
+	union := func(keysOf func(Facts) []string, include func(Facts) bool) func(string) string {
+		parent := map[string]string{}
+		for _, f := range list {
+			parent[f.ID] = f.ID
 		}
-		side := "o"
-		if f.DoneAt != nil {
-			side = "c"
+		var find func(string) string
+		find = func(id string) string {
+			r := id
+			for parent[r] != r {
+				r = parent[r]
+			}
+			parent[id] = r
+			return r
 		}
-		for _, k := range RelatedKeys(f) {
-			if other, ok := owner[side+"|"+k]; ok {
-				parent[find(f.ID)] = find(other)
-			} else {
-				owner[side+"|"+k] = f.ID
+		owner := map[string]string{}
+		for _, f := range list {
+			if !include(f) {
+				continue
+			}
+			for _, k := range keysOf(f) {
+				if other, ok := owner[k]; ok {
+					parent[find(f.ID)] = find(other)
+				} else {
+					owner[k] = f.ID
+				}
 			}
 		}
+		return find
 	}
-	finished := map[string]bool{}
-	for _, f := range list {
-		if f.DoneAt != nil && f.StartError == "" {
-			finished[find(f.ID)] = true
+	bestByRoot := func(find func(string) string, qualifies func(Facts) bool) map[string]Facts {
+		best := map[string]Facts{}
+		for _, f := range list {
+			if !qualifies(f) {
+				continue
+			}
+			root := find(f.ID)
+			if prev, ok := best[root]; !ok || betterSuperseding(f, prev) {
+				best[root] = f
+			}
 		}
+		return best
 	}
-	out := map[string]bool{}
+
+	// Pass 1: work-identity keys across open and finished replacements (omits plan_id and non-failed someday rows).
+	findWork := union(WorkIdentityKeys, func(f Facts) bool {
+		return !cancelledFacts(f) && !(f.DoneAt == nil && f.Kind == kindConcern) &&
+			(isFailedStart(f) || !isSomedayFacts(f, now))
+	})
+	workCover := bestByRoot(findWork, func(f Facts) bool {
+		return isOpenReplacement(f, now) || isFinishedReplacement(f)
+	})
+
+	// Pass 2: closed-side RelatedKeys (including plan_id) against finished replacements.
+	findClosed := union(RelatedKeys, func(f Facts) bool {
+		return !cancelledFacts(f) && (f.DoneAt != nil || isFinishedReplacement(f))
+	})
+	closedCover := bestByRoot(findClosed, isFinishedReplacement)
+
+	out := map[string][2]string{}
 	for _, f := range list {
-		if f.StartError != "" && finished[find(f.ID)] {
-			out[f.ID] = true
+		if !isFailedStart(f) || cancelledFacts(f) {
+			continue
+		}
+		if cover, ok := workCover[findWork(f.ID)]; ok {
+			out[f.ID] = [2]string{cover.ID, cover.Title}
+			continue
+		}
+		if f.DoneAt != nil {
+			if cover, ok := closedCover[findClosed(f.ID)]; ok {
+				out[f.ID] = [2]string{cover.ID, cover.Title}
+			}
 		}
 	}
 	return out

@@ -280,6 +280,7 @@ type todoBook struct {
 	todos               map[string]*Todo
 	childrenByTodo      todoMembership
 	closedByRelation    todoMembership
+	byWorkIdentity      todoMembership
 	deletedRequestGates map[string]bool
 	activeBySession     map[[2]string]string        // (machine_id, session_id) -> the open todo it works for
 	refusedResumes      map[resumeAttempt]time.Time // pending manual-resume decisions, scoped to this binding
@@ -524,7 +525,7 @@ func (s *Service) loadTodosLocked(ctx context.Context) error {
 		}
 	}
 	b.todos = tmap
-	b.childrenByTodo, b.closedByRelation = nil, nil
+	b.childrenByTodo, b.closedByRelation, b.byWorkIdentity = nil, nil, nil
 	for _, todo := range tmap {
 		b.indexTodoLocked(todo, true)
 	}

@@ -50,7 +50,7 @@ The first rule that holds wins.
 | :--- | :--- | :--- | :--- |
 | 0 | `cancelled` | The API cancellation projection or a legacy cancelled supervision state | Cancelled, with its reason; this wins over closed, accepted and agent states |
 | 1 | `failed_start` | The task's agent never started (`start_error`) | Waiting for you; Done once 48 hours passed |
-| 1a | `superseded` | Rule 1, and its row (see "Related to-dos") has a to-do that really finished: closed without a start error (#3713) | Done immediately, behind that to-do in the row, never leading it |
+| 1a | `superseded` | Rule 1, and a related non-cancelled, non-failed-start to-do covers the work: either an active/open replacement matching on work identity (PR URL, issue number or normalized title, never `plan_id` alone so multi-task siblings stay independent) or a finished to-do in the closed row (#3713, #21809) | Done immediately, behind that to-do in the row, never leading it |
 | 2 | `agent_asks` | An agent waits on the owner (question, approval, plan) or was cut off by a model error | Waiting for you |
 | 3 | `owner_decides` | Open, and the review says `user_check` (personal verification) or `needs_user`, or its ask is a decision or "cannot be done" | Waiting for you |
 | 4 | `agent_running` | An agent is working or starting | Working |
