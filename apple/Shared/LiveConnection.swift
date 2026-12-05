@@ -106,6 +106,9 @@ nonisolated enum ServerEvent: Sendable {
     case healthIntake
     case healthItems
     case healthStrength
+    /// The hub's navigation preferences changed on another device (`navigation`, #23392): raw JSON payload decoded by
+    /// the iOS navigation store without coupling `Shared/` to `PersonaNavigationSchedules`.
+    case navigation(Data)
     /// The kept Dashboards pages changed (#15017): one kept, pinned, unpinned, renamed, removed or restored, or the switch
     /// turned. No payload: the places (`GET /api/v1/extensions/-/ui`) are read again. A page's content comes as
     /// `extension_ui` with extension `-pages`.
@@ -377,6 +380,7 @@ nonisolated enum ServerEvent: Sendable {
         case "health_strength": return .healthStrength
         case "health_items": return .healthItems
         case "health_intake": return .healthIntake
+        case "navigation": return .navigation(data)
         case "assistant_pages": return .assistantPages
         case "assistant_feed": return e.item.map { .assistantFeed($0) }
         case "assistant_view":
@@ -453,7 +457,7 @@ nonisolated extension ServerEvent {
         case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .taskPlan, .pluginBadge,
              .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings,
-             .conversationTopics, .textLookupChanged: return self
+             .conversationTopics, .textLookupChanged, .navigation: return self
         }
     }
 }

@@ -43,6 +43,8 @@ struct AssistantDeps {
     /// The latest read: an older one that answers after it doesn't land.
     @ObservationIgnored private var reads = 0
     private var api: APIClient? { client ?? deps.api() }
+    /// The scoped assistant client backing this list, shared with the task editor for Cron previews.
+    var scopedAPI: APIClient? { api }
 
     init(deps: Deps = .live) { self.deps = deps }
 

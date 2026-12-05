@@ -34,6 +34,7 @@ PACKAGES = {
     "PersonaScreenKit": {"path": "Packages/PersonaScreenKit"},
     "PersonaInputKit": {"path": "Packages/PersonaInputKit"},
     "PersonaModuleAPI": {"path": "Packages/PersonaModuleAPI"},
+    "PersonaNavigationSchedules": {"path": "Packages/PersonaNavigationSchedules"},
     "MarqueeGlow": {"url": "https://github.com/szupzj18/MarqueeGlow", "exactVersion": "0.1.0"},
 }
 MODULE_CONDITIONS = "$(inherited) PERSONA_MODULE_SCREEN_SHARE PERSONA_MODULE_HEALTH PERSONA_MODULE_VOICE PERSONA_MODULE_WEEKLY_REVIEW"
@@ -85,11 +86,13 @@ DEPENDENCIES = {
         *({"package": name} for name in (
             "MarkdownUI", "BeautifulUI", "PersonaSSH", "PersonaKit", "PersonaCore",
             "MarqueeGlow", "PersonaScreenKit", "PersonaInputKit", "PersonaModuleAPI",
+            "PersonaNavigationSchedules",
         )),
     ],
     "PersonaTests": [
         {"package": "PersonaWire"},
         {"package": "PersonaModuleAPI"},
+        {"package": "PersonaNavigationSchedules"},
         {"target": "Persona"},
         {"sdk": "LiveCommunicationKit.framework", "weak": True},
         {"package": "PersonaCore", "product": "PersonaCoreTestSupport"},

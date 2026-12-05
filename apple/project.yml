@@ -80,6 +80,10 @@ packages:
   # module list (Persona/App/Modules.swift). Nothing in Shared/ imports it, so the watch, widgets and extensions never link it.
   PersonaModuleAPI:
     path: Packages/PersonaModuleAPI
+  # Bidirectional sidebar navigation sync and Cron schedule validation (#23392, #18026): the iOS app and its tests only.
+  # Vision compiles the same sources and skips it with `#if os(iOS) && canImport(PersonaNavigationSchedules)`.
+  PersonaNavigationSchedules:
+    path: Packages/PersonaNavigationSchedules
   # The composer's glow while a reply is generating (Settings › Appearance › Glow While Replying, `ComposerGlow`): the iOS
   # app only. Vision compiles the same sources and skips it with `#if os(iOS) && canImport`.
   MarqueeGlow:
@@ -135,6 +139,7 @@ targets:
       - package: PersonaScreenKit
       - package: PersonaInputKit
       - package: PersonaModuleAPI
+      - package: PersonaNavigationSchedules
     # app-entitlements.yml or a later opt-in include selects the file. XcodeGen writes these properties there and derives
     # CODE_SIGN_ENTITLEMENTS from the same path.
     entitlements:
@@ -728,6 +733,7 @@ targets:
     dependencies:
       - package: PersonaWire
       - package: PersonaModuleAPI
+      - package: PersonaNavigationSchedules
       - target: Persona
       # The test bundle directly imports LiveCommunicationKit too; keep its symbols weak on a Mac.
       - sdk: LiveCommunicationKit.framework

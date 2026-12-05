@@ -3,6 +3,9 @@ import PersonaKit
 import SwiftUI
 import UIKit
 import PersonaWire
+#if os(iOS) && canImport(PersonaNavigationSchedules)
+import PersonaNavigationSchedules
+#endif
 
 /// How far the Persona tab's sidebar is out (0 closed … 1 open). Its own object so following the finger only redraws
 /// the page's motion modifier (offset, scale, opacities) and moves two UIKit views, never the conversation or the sidebar.
@@ -1408,6 +1411,9 @@ extension AssistantSidebar {
             // The shell's: the places to go (the main conversation is the row above them, `mainItem`).
             VStack(alignment: .leading, spacing: 0) {
                 meetingRow
+                #if os(iOS) && canImport(PersonaNavigationSchedules)
+                shellSyncedPages(openInbox: openInbox, onMachines: onMachines)
+                #else
                 if showsInbox {
                     action(String(localized: "Inbox"), Theme.Icon.inbox, id: "sidebar-inbox", count: InboxStore.shared.unreadCount,
                            badgeLook: .needs, place: .inbox, run: openInbox)
@@ -1426,11 +1432,71 @@ extension AssistantSidebar {
                 if let openHealth, hasHealth { action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", place: .health, run: openHealth) }
                 action(String(localized: "Resources"), Theme.Icon.machines, id: "sidebar-machines", place: .machines, run: onMachines)
                 extensionRows
+                #endif
             }
         } else {
             phoneActions
         }
     }
+
+    #if os(iOS) && canImport(PersonaNavigationSchedules)
+    @ViewBuilder private func shellSyncedPages(openInbox: @escaping () -> Void, onMachines: @escaping () -> Void) -> some View {
+        let extensionPlaces = (onOpenExtension != nil && ExtensionSlots.shared.available) ? ExtensionSlots.shared.pages : []
+        let extensionByID = Dictionary(uniqueKeysWithValues: extensionPlaces.map { (SidebarNavigationCatalog.extensionID(for: $0), $0) })
+        let available = SidebarNavigationCatalog.availablePages(
+            hasMessages: openMessages != nil,
+            hasStarred: openStarred != nil && StarredStore.shared.count != nil,
+            hasTodos: TodoStore.shared.isSupported,
+            hasHealth: openHealth != nil && hasHealth,
+            extensionPages: extensionPlaces
+        )
+        let nav = SidebarNavigationController.shared
+        let visible = SidebarNavigationCatalog.visiblePages(
+            available,
+            using: nav.confirmedArrangement,
+            hiddenFallback: model.hiddenNavigationPages,
+            isLoaded: nav.isLoaded
+        )
+        ForEach(visible) { page in
+            shellSyncedPageRow(page.id, openInbox: openInbox, onMachines: onMachines, extensionByID: extensionByID)
+        }
+    }
+
+    @ViewBuilder private func shellSyncedPageRow(
+        _ id: NavigationPageID,
+        openInbox: @escaping () -> Void,
+        onMachines: @escaping () -> Void,
+        extensionByID: [NavigationPageID: ExtensionUIPlace]
+    ) -> some View {
+        switch id {
+        case SidebarNavigationCatalog.inbox:
+            action(String(localized: "Inbox"), Theme.Icon.inbox, id: "sidebar-inbox", count: InboxStore.shared.unreadCount,
+                   badgeLook: .needs, place: .inbox, run: openInbox)
+        case SidebarNavigationCatalog.messages:
+            if let openMessages {
+                action(String(localized: "Messages [Quote Views 4da199]"), Theme.Icon.messages, id: "sidebar-messages", place: .messages, run: openMessages)
+            }
+        case SidebarNavigationCatalog.starred:
+            starredRow
+        case SidebarNavigationCatalog.todos:
+            todosRow { (openTodos ?? openInbox)() }
+        case SidebarNavigationCatalog.routines:
+            action(String(localized: "Scheduled Tasks"), Theme.Icon.schedule, place: .routines, run: openRoutines)
+        case SidebarNavigationCatalog.knowledge:
+            action(String(localized: "Knowledge"), Theme.Icon.knowledge, place: .knowledge, run: openKnowledge)
+        case SidebarNavigationCatalog.health:
+            if let openHealth, hasHealth {
+                action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", place: .health, run: openHealth)
+            }
+        case SidebarNavigationCatalog.machines:
+            action(String(localized: "Resources"), Theme.Icon.machines, id: "sidebar-machines", place: .machines, run: onMachines)
+        default:
+            if let onOpenExtension, let place = extensionByID[id] {
+                extensionRow(place) { onOpenExtension(ExtensionNavRoute(place)) }
+            }
+        }
+    }
+    #endif
 
     private var phoneActions: some View {
         VStack(alignment: .leading, spacing: 0) {

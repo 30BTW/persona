@@ -277,10 +277,10 @@ struct AssistantRoutinesView: View {
             }
         }
         .navigationDestination(item: $editing) { t in
-            AssistantTaskEditor(task: t, save: page.save, delete: page.delete)
+            AssistantTaskEditor(task: t, save: page.save, delete: page.delete, apiProvider: { page.scopedAPI })
         }
         .sheet(item: $creating) { t in
-            NavigationStack { AssistantTaskEditor(task: t, save: page.save, delete: page.delete) }
+            NavigationStack { AssistantTaskEditor(task: t, save: page.save, delete: page.delete, apiProvider: { page.scopedAPI }) }
         }
         .task { await load() }
         .refreshable { await page.load() }
@@ -531,6 +531,9 @@ struct AssistantTaskEditor: View {
                 draft.at = hour
             }
             if r == .interval, draft.everyMinutes < 5 { draft.everyMinutes = 30 }
+            if r == .cron, draft.cron.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draft.cron = "0 9 * * 1-5"
+            }
             if creating && saved == nil && !pushTouched {
                 let defaultPush = APIClient.ScheduledTask.defaultNewTaskPush(for: r)
                 draft.push = defaultPush
@@ -551,6 +554,7 @@ struct AssistantTaskEditor: View {
             t.title = t.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if Set(t.weekdays).count == 7 { t.weekdays = [] }
             t.weekdays.sort()
+            if t.repeats != .cron { t.cron = "" }
             t.includesPush = saved == nil || (t.push ?? "") != (saved?.push ?? "")
             return t
         }
@@ -567,6 +571,9 @@ struct AssistantTaskEditor: View {
     @State private var runs: [APIClient.ScheduleRun] = []
     /// The kind whose Remove under Starts Without Asking is on its way (#8045).
     @State private var ungranting: String?
+    #if os(iOS) && canImport(PersonaNavigationSchedules)
+    @State private var cronEditor = CronScheduleEditorModel()
+    #endif
     /// Presented as the "new task" sheet: nothing is saved unless Add (or Run Now) is tapped.
     private let creating: Bool
     /// The task as the sheet opened: Cancel asks first once it differs (Mac).
@@ -575,29 +582,48 @@ struct AssistantTaskEditor: View {
     private let conversation: String?
     var save: (APIClient.ScheduledTask) async -> APIClient.ScheduledTask?
     var delete: (APIClient.ScheduledTask) async -> Void
+    private let apiProvider: () -> APIClient?
 
     init(task: APIClient.ScheduledTask, save: @escaping (APIClient.ScheduledTask) async -> APIClient.ScheduledTask?,
-         delete: @escaping (APIClient.ScheduledTask) async -> Void) {
+         delete: @escaping (APIClient.ScheduledTask) async -> Void,
+         apiProvider: @escaping () -> APIClient? = { nil }) {
         _editor = State(initialValue: EditorState(task: task))
         creating = task.id.isEmpty
         opened = task
         conversation = task.sessionID
         self.save = save
         self.delete = delete
+        self.apiProvider = apiProvider
     }
 
     private var draft: APIClient.ScheduledTask { editor.draft }
     private var saved: APIClient.ScheduledTask? { editor.saved }
+    private var scopedAPI: APIClient? { apiProvider() ?? model.api }
 
     private var isValid: Bool {
         let titled = draft.repeats == .once || !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return titled && !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasPrompt = !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        #if os(iOS) && canImport(PersonaNavigationSchedules)
+        let cronOK = cronEditor.canSave(isCronRepeat: draft.repeats == .cron, canAuthor: canAuthorCron, currentAPI: scopedAPI)
+        return titled && hasPrompt && cronOK
+        #else
+        return titled && hasPrompt
+        #endif
     }
     private var changed: Bool { saved.map { !Self.same($0, draft) } ?? true }
     /// Push When Done shows when the hub takes it (task_push), or an existing task already has it.
     static func showsPush(hubFeatures: Set<String>, task: APIClient.ScheduledTask) -> Bool {
         hubFeatures.contains(APIClient.ScheduledTask.pushFeature) || (!task.id.isEmpty && task.pushesOnlyAsked)
     }
+    /// Cron repeat mode shows when the hub advertises `task_cron`, or when an existing task already uses Cron.
+    static func offersCron(hubFeatures: Set<String>, task: APIClient.ScheduledTask) -> Bool {
+        hubFeatures.contains(APIClient.ScheduledTask.cronFeature) || (task.repeats == .cron && !task.cron.isEmpty)
+    }
+    /// Interactive Cron authoring and `/api/v1/assistant/tasks/cron` previews require `task_cron` on the hub.
+    static func canAuthorCron(hubFeatures: Set<String>) -> Bool {
+        hubFeatures.contains(APIClient.ScheduledTask.cronFeature)
+    }
+    private var canAuthorCron: Bool { Self.canAuthorCron(hubFeatures: model.hubFeatures) }
     private var showsPush: Bool { Self.showsPush(hubFeatures: model.hubFeatures, task: opened) }
     /// When Done, Put It in the Inbox shows when the hub takes it (task_inbox), or the task already has a setting.
     private var showsInbox: Bool { model.hubFeatures.contains(APIClient.ScheduledTask.inboxFeature) || !(opened.inbox ?? "").isEmpty }
@@ -700,11 +726,28 @@ struct AssistantTaskEditor: View {
         } message: {
             Text("When this task runs, it won't ask before running any command, changing any file or using any tool, and no one can stop it midway. Use it only for prompts you trust and whose mistakes you can live with.")
         }
-        .onDisappear { if !creating { Task { await persist(leaving: true) } } }
+        .onDisappear {
+            #if os(iOS) && canImport(PersonaNavigationSchedules)
+            cronEditor.cancel()
+            #endif
+            if !creating { Task { await persist(leaving: true) } }
+        }
         .task(id: saved?.id) {
-            guard let id = saved?.id, !id.isEmpty, let api = model.api else { return }
+            guard let id = saved?.id, !id.isEmpty, let api = scopedAPI else { return }
             runs = (try? await api.scheduleRuns(ref: id)) ?? []
         }
+        #if os(iOS) && canImport(PersonaNavigationSchedules)
+        .task(id: "\(draft.repeats.rawValue)|\(canAuthorCron)|\(model.assistantSwitches)") {
+            guard draft.repeats == .cron else { return }
+            cronEditor.configure(
+                initialExpression: draft.cron,
+                savedExpression: saved?.cron ?? "",
+                isCreating: creating,
+                canAuthor: canAuthorCron,
+                api: scopedAPI
+            )
+        }
+        #endif
         #if DEBUG
         .onAppear {
             if UserDefaults.standard.string(forKey: "openAssistantPage") == "bypassTask" { confirmBypass = true }
@@ -895,6 +938,15 @@ struct AssistantTaskEditor: View {
                     ForEach(intervals, id: \.self) { m in Text(AssistantScheduleText.every(m)).tag(m) }
                 }
             case .cron:
+                #if os(iOS) && canImport(PersonaNavigationSchedules)
+                CronScheduleEditorView(
+                    cron: $editor.draft.cron,
+                    model: cronEditor,
+                    canAuthor: canAuthorCron,
+                    savedCronText: draft.cron == saved?.cron ? draft.cronText : nil,
+                    apiProvider: { scopedAPI }
+                )
+                #else
                 // Shown, not edited here: the web editor checks an expression as it is typed (docs/assistant/assistant.md "Scheduled tasks").
                 LabeledContent("Cron Expression") {
                     Text(verbatim: draft.cron).font(Theme.Font.code).textSelection(.enabled)
@@ -902,6 +954,7 @@ struct AssistantTaskEditor: View {
                 if let text = draft.cronText {
                     Text(text).font(Theme.Font.secondary).foregroundStyle(.secondary)
                 }
+                #endif
             }
         } header: {
             Text("When")
@@ -913,7 +966,12 @@ struct AssistantTaskEditor: View {
                 case .once: Text("Runs once at the set time, then leaves the list (it stays in the run history).")
                 case .daily: Text("\(AssistantScheduleText.repeats(draft.weekdays)) at \(draft.time), in your phone's time zone.")
                 case .interval: Text("Runs \(AssistantScheduleText.every(draft.everyMinutes)), counting from when it's saved.")
-                case .cron: Text("Runs when its cron expression matches, in your time zone. To change the expression, edit it in Persona on the web or ask Persona.")
+                case .cron:
+                    if canAuthorCron {
+                        Text("Runs when its Cron schedule matches, in your hub's time zone.")
+                    } else {
+                        Text("Runs when its cron expression matches, in your time zone. To change the expression, edit it in Persona on the web or ask Persona.")
+                    }
                 }
             }
         }
@@ -959,12 +1017,12 @@ struct AssistantTaskEditor: View {
         }
     }
 
-    /// The rules the editor offers; Cron only for a task that is one (its expression is edited on the web).
+    /// The rules the editor offers; Cron appears when the hub supports `task_cron` or an existing task already uses Cron.
     private var repeatOptions: [(value: APIClient.ScheduledTask.Repeat, label: String)] {
         var options: [(value: APIClient.ScheduledTask.Repeat, label: String)] = [
             (.once, String(localized: "Once")), (.daily, String(localized: "Every Day")), (.interval, String(localized: "Interval [Assistant Proactive Views 100107]")),
         ]
-        if opened.repeats == .cron, !opened.cron.isEmpty { options.append((.cron, String(localized: "Cron"))) }
+        if Self.offersCron(hubFeatures: model.hubFeatures, task: opened) { options.append((.cron, String(localized: "Cron"))) }
         return options
     }
 
@@ -991,6 +1049,17 @@ struct AssistantTaskEditor: View {
             withAnimation(Theme.Motion.standard) {
                 editor.setRepeat(r)
             }
+            #if os(iOS) && canImport(PersonaNavigationSchedules)
+            if r == .cron {
+                cronEditor.configure(
+                    initialExpression: editor.draft.cron,
+                    savedExpression: saved?.cron ?? "",
+                    isCreating: creating,
+                    canAuthor: canAuthorCron,
+                    api: scopedAPI
+                )
+            }
+            #endif
         }
     }
 
@@ -1026,7 +1095,15 @@ struct AssistantTaskEditor: View {
         guard !deleted, changed else { return saved }
         guard isValid else {
             if leaving {
-                model.toast = Toast(draft.repeats == .once ? String(localized: "A prompt is required; your changes weren't saved") : String(localized: "A title and prompt are required; your changes weren't saved"), style: .error)
+                let message: String
+                if draft.repeats == .cron {
+                    message = String(localized: "Check the Cron schedule before leaving; your changes weren't saved")
+                } else if draft.repeats == .once {
+                    message = String(localized: "A prompt is required; your changes weren't saved")
+                } else {
+                    message = String(localized: "A title and prompt are required; your changes weren't saved")
+                }
+                model.toast = Toast(message, style: .error)
             }
             return nil
         }
