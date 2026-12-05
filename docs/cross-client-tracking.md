@@ -29,7 +29,7 @@
 | [agent-engine-switch](#agent-engine-switch) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [scheduled-cron-editor](#scheduled-cron-editor) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [sidebar-navigation-sync](#sidebar-navigation-sync) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
-| [inbox-folders](#inbox-folders) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `shipped` |
+| [inbox-folders](#inbox-folders) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [rust-core-continuity](#rust-core-continuity) | `P2` | `arch-migration` | `n/a` | `n/a` | `gap` | `gap` | `shipped` |
 | [extension-client-platforms](#extension-client-platforms) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `n/a` |
 | [extension-compose-handoff](#extension-compose-handoff) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
@@ -256,13 +256,13 @@
 4. **Client status**:
    - **Server** (`shipped`): `inbox_folders.go` implements folder definitions, item folder assignment, filtering, and manual-classification precedence.
    - **Web** (`shipped`): `inbox-folders.ts` and `inbox-folder-filter.ts` provide folder browsing, filtering, move actions, and folder settings management.
-   - **iOS** (`gap`): `InboxView.swift` lacks folder browsing, folder filter controls, and move-to-folder actions.
+   - **iOS** (`shipped`): `PersonaWire` (`InboxFolders.swift`, `InboxFoldersWire.swift`), `InboxModels.swift`, `InboxFoldersModel.swift`, `InboxFoldersViews.swift`, `InboxProjection.swift`, and `InboxView.swift` ship `/api/v1/inbox/folders` and `/api/v1/inbox/{id}/folder` APIs, folder breadcrumb/child/Unfiled browsing, row folder badges, Move-to-Folder picker (path, manual Unfiled, Let AI decide), Folder Settings, and 404/405 old-hub degradation.
    - **Android** (`gap`): `InboxEntries.kt` lacks Inbox folder browsing, filtering, and move-to-folder controls.
    - **Harmony** (`shipped`): `InboxFolders.ts`, `InboxWorkspace.ets`, and `InboxWorkspacePage.ets` support `/api/v1/inbox/folders` tree browsing, folder filtering, Move-to-Folder / Unfile / AI re-classify actions honoring `folder_by` manual precedence, and Folder Settings.
 5. **Exit bar**: iOS, Android, and Harmony support listing Inbox folders, filtering by folder, moving items between folders, and reflecting manual-classification precedence.
 6. **Evidence**:
-   - Issues: [#18027](https://github.com/nwverse/persona/issues/18027)
-   - Paths: `server/internal/assistant/inbox_folders.go`, `web/src/lib/inbox-folders.ts`, `web/src/lib/inbox-folder-filter.ts`, `apple/Persona/Views/Inbox/InboxView.swift`, `android/feature/inbox/src/main/kotlin/persona/feature/inbox/InboxEntries.kt`, `harmony/entry/src/main/ets/core/InboxFolders.ts`, `harmony/entry/src/main/ets/models/InboxWorkspace.ets`, `harmony/entry/src/main/ets/components/InboxWorkspacePage.ets`, `docs/assistant/inbox.md`
+   - Issues: [#18027](https://github.com/nwverse/persona/issues/18027), [#23577](https://github.com/nwverse/persona/issues/23577)
+   - Paths: `server/internal/assistant/inbox_folders.go`, `web/src/lib/inbox-folders.ts`, `web/src/lib/inbox-folder-filter.ts`, `apple/Packages/PersonaWire/Sources/PersonaWire/InboxFolders.swift`, `apple/Packages/PersonaWire/Sources/PersonaWire/InboxFoldersWire.swift`, `apple/Shared/InboxModels.swift`, `apple/Persona/Views/Inbox/InboxFoldersModel.swift`, `apple/Persona/Views/Inbox/InboxFoldersViews.swift`, `apple/Persona/Views/Inbox/InboxView.swift`, `apple/PersonaTests/InboxFoldersModelTests.swift`, `android/feature/inbox/src/main/kotlin/persona/feature/inbox/InboxEntries.kt`, `harmony/entry/src/main/ets/core/InboxFolders.ts`, `harmony/entry/src/main/ets/models/InboxWorkspace.ets`, `harmony/entry/src/main/ets/components/InboxWorkspacePage.ets`, `docs/assistant/inbox.md`
 
 ### rust-core-continuity
 

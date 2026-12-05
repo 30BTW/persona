@@ -112,8 +112,8 @@ nonisolated enum InboxBar {
 
     /// What the list says with nothing to show (nil: it has rows). All Caught Up only when nothing is open anywhere; a
     /// chosen section with nothing in it says so in its own words; the filtered and no-match states stay as they were.
-    static func empty(_ rows: Rows, chosen: InboxChoice, source: String, kind: String, query: String) -> InboxPage.EmptyKind? {
-        let whole = InboxPage.emptyKind(source: source, kind: kind, query: query)
+    static func empty(_ rows: Rows, chosen: InboxChoice, source: String, kind: String, query: String, folder: String = "") -> InboxPage.EmptyKind? {
+        let whole = InboxPage.emptyKind(source: source, kind: kind, query: query, folder: folder)
         switch chosen {
         case .done:
             guard !rows.hasDone else { return nil }
@@ -138,11 +138,12 @@ nonisolated enum InboxBar {
         }
     }
 
-    /// The agents waiting on the user that head Needs You: none under a source (they have none), only under no kind or
-    /// Agent, never a muted one, and under a search only those it finds (by the card's title as the row draws it).
+    /// The agents waiting on the user that head Needs You: none under a source or folder filter (they appear only in
+    /// All folders), only under no kind or Agent, never a muted one, and under a search only those it finds (by the
+    /// card's title as the row draws it).
     @MainActor static func waiting(_ interactions: [Interaction], source: String, kind: String, query: String,
-                                   muted: (SessionKey) -> Bool) -> [Interaction] {
-        guard source.isEmpty, kind.isEmpty || kind == "agent" else { return [] }
+                                   folder: String = "", muted: (SessionKey) -> Bool) -> [Interaction] {
+        guard source.isEmpty, folder.isEmpty, kind.isEmpty || kind == "agent" else { return [] }
         return interactions.filter { ix in
             !muted(ix.sessionKey) && (query.isEmpty || [ix.sessionTitle ?? "", ix.summary ?? "", ix.title].contains { $0.localizedCaseInsensitiveContains(query) })
         }
@@ -163,7 +164,7 @@ extension InboxBar.Rows {
         // only a day Done's groups can place counts (`InboxGroups.dayCounts`), so Done is on the bar only when it lists
         // a group; the first such day answers, not a pass over the whole history
         self.doneDays = doneDays?.contains { $0.value > 0 && InboxGroups.isDay($0.key) } ?? false
-        filtered = !filter.source.isEmpty || !filter.kind.isEmpty || !filter.query.isEmpty
+        filtered = !filter.source.isEmpty || !filter.kind.isEmpty || !filter.query.isEmpty || !filter.folder.isEmpty
     }
 }
 

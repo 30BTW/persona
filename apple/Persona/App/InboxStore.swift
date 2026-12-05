@@ -912,17 +912,25 @@ final class InboxStore {
     }
 
     /// The hub's copy of one item, as an answer of `manager` (the one asked, the item's stamp) returned it (acting on its
-    /// suggestion): replaces the list's, kept on disk.
+    /// suggestion, moving its folder or parent): replaces the list's (and history's) copy, kept on disk.
     func put(_ item: InboxItem, manager: String?) {
         // An answer carries no `version` of the listing, nor the manager its list stamped: keep the ones listed, so a
         // bulk Done still sees the version and what is done to it still goes to its manager.
         var fresh = item
         if fresh.manager == nil { fresh.manager = manager }
-        guard let i = items.firstIndex(where: { $0.key == fresh.key }) else { return }
-        if fresh.version == nil { fresh.version = items[i].version }
-        guard items[i] != fresh else { return }
-        items[i] = fresh
-        save()
+        if let i = items.firstIndex(where: { $0.key == fresh.key }) {
+            if fresh.version == nil { fresh.version = items[i].version }
+            if items[i] != fresh {
+                items[i] = fresh
+                save()
+            }
+        }
+        if let h = history.firstIndex(where: { $0.key == fresh.key }) {
+            if fresh.version == nil { fresh.version = history[h].version }
+            if history[h] != fresh {
+                history[h] = fresh
+            }
+        }
     }
 
     /// Status moves being written, by "<item key>|<row>|<field>" (the menu shows a spinner).

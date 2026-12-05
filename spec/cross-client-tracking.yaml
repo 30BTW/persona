@@ -471,8 +471,8 @@ items:
         status: shipped
         note: "`inbox-folders.ts` and `inbox-folder-filter.ts` provide folder browsing, filtering, move actions, and folder settings management."
       ios:
-        status: gap
-        note: "`InboxView.swift` lacks folder browsing, folder filter controls, and move-to-folder actions."
+        status: shipped
+        note: "`PersonaWire` (`InboxFolders.swift`, `InboxFoldersWire.swift`), `InboxModels.swift`, `InboxFoldersModel.swift`, `InboxFoldersViews.swift`, `InboxProjection.swift`, and `InboxView.swift` ship `/api/v1/inbox/folders` and `/api/v1/inbox/{id}/folder` APIs, folder breadcrumb/child/Unfiled browsing, row folder badges, Move-to-Folder picker (path, manual Unfiled, Let AI decide), Folder Settings, and 404/405 old-hub degradation."
       android:
         status: gap
         note: "`InboxEntries.kt` lacks Inbox folder browsing, filtering, and move-to-folder controls."
@@ -481,12 +481,18 @@ items:
         note: "`InboxFolders.ts`, `InboxWorkspace.ets`, and `InboxWorkspacePage.ets` support `/api/v1/inbox/folders` tree browsing, folder filtering, Move-to-Folder / Unfile / AI re-classify actions honoring `folder_by` manual precedence, and Folder Settings."
     exit_bar: iOS, Android, and Harmony support listing Inbox folders, filtering by folder, moving items between folders, and reflecting manual-classification precedence.
     evidence:
-      issues: [18027]
+      issues: [18027, 23577]
       paths:
         - server/internal/assistant/inbox_folders.go
         - web/src/lib/inbox-folders.ts
         - web/src/lib/inbox-folder-filter.ts
+        - apple/Packages/PersonaWire/Sources/PersonaWire/InboxFolders.swift
+        - apple/Packages/PersonaWire/Sources/PersonaWire/InboxFoldersWire.swift
+        - apple/Shared/InboxModels.swift
+        - apple/Persona/Views/Inbox/InboxFoldersModel.swift
+        - apple/Persona/Views/Inbox/InboxFoldersViews.swift
         - apple/Persona/Views/Inbox/InboxView.swift
+        - apple/PersonaTests/InboxFoldersModelTests.swift
         - android/feature/inbox/src/main/kotlin/persona/feature/inbox/InboxEntries.kt
         - harmony/entry/src/main/ets/core/InboxFolders.ts
         - harmony/entry/src/main/ets/models/InboxWorkspace.ets
