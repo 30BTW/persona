@@ -10,7 +10,7 @@ import { clientKeys, i18nCatalogs, i18nTestCatalogs, moduleIds, namespaceModule,
 import { pageTokensPlugin } from "./page-tokens";
 import { thirdPartyLicenses } from "./third-party-licenses";
 import { compatBootstrap } from "./compat-bootstrap";
-import { testWorkerLimit } from "./test-scheduling";
+import { testCompileCacheEnv, testWorkerLimit } from "./test-scheduling";
 import { CORE_ONLY, coreOnly } from "./core-only";
 import { configDefaults } from "vitest/config";
 
@@ -298,9 +298,11 @@ export default defineConfig({
   // Node 25+ has its own localStorage, undefined without --localstorage-file, and it hides jsdom's: turn it off.
   // A node_modules that isn't what package-lock.json pins stops the run before any test (scripts/installed-deps.mjs, #4776).
   // The core-only lane (web/core-only.ts, #13932) leaves the modules' own tests out: their code is not in that build.
+  // Each test file's worker reuses the code V8 compiled for jsdom, React and Vitest in earlier ones (src/test-compile-cache.ts).
   test: {
     globalSetup: ["scripts/installed-deps.mjs"],
-    setupFiles: ["src/i18n/test-setup.ts"],
+    setupFiles: ["src/i18n/test-setup.ts", "src/test-compile-cache.ts"],
+    env: testCompileCacheEnv(),
     execArgv: ["--no-experimental-webstorage"],
     // A late console line (a React act warning from a lazy chunk that settles as the file ends) is forwarded to the
     // runner over the worker's RPC; if the worker is already closing, Vitest fails the whole run with

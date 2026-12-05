@@ -1533,3 +1533,15 @@ parts are still listed under it: the icon's image, and the `Text` as a static te
 that label finds two elements for one line, so a count of the matches said the words twice where the page draws them
 once (`FirstMessageFailedTests`, which checks that Persona's page says why once). To count the places a text is drawn,
 count the matches that have no match inside them (`places(saying:)`); to find one, any match does.
+
+## Making the web suite faster without changing what it runs (2026-12-05, #23131)
+
+Every Vitest file runs in a fresh worker process, so anything a worker does once is done ~2,300 times. Three traps came
+up while cutting that. Setting `NODE_COMPILE_CACHE` for the workers alone does nothing: Node writes the cache at a normal
+exit and Vitest stops each fork with `SIGTERM`, so the cache never received jsdom's files; `web/src/test-compile-cache.ts`
+writes it from an `afterAll`. `pool: "threads"` looked 6% faster in one run but failed 35 tests in 10 files: a test that
+sets `process.env.TZ` does not change the time zone inside a worker thread, so forks stay. And a module that holds a big
+string literal is not cheap because `JSON.parse` is fast: the 0.8 MB `client-rest` catalog cost about 70 ms per file to
+fetch from the Vitest process and compile before parsing, so the tests' catalogs are read from a file (#23152). To find
+such costs, time each step of the setup inside a worker and compare base, change, change, base on the same machine; the
+summary's `setup` / `environment` / `import` sums show where the time went.
