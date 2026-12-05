@@ -671,9 +671,7 @@ func TestPRStatusConflictIgnoresStalePRAndFailedPersistence(t *testing.T) {
 				b.stages[task.ID] = stage
 				b.mu.Unlock()
 			case "persistence":
-				st.mu.Lock()
-				st.failPut = errors.New("synthetic stage write failure")
-				st.mu.Unlock()
+				st.FailPuts(errors.New("synthetic stage write failure"))
 			}
 			err := s.applyPRStatus(context.Background(), task, TodoPRStatus{
 				URL: task.PRURL, State: "open", HeadOID: "head-a", Conflicts: true, CheckedAt: time.Now(),

@@ -304,11 +304,11 @@ func TestDetachedGrantConsumptionFailureDoesNotAllow(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitApprovalResult(t, ft, "ix_detached_durable")
-		ft.st.setFailPut(errors.New("synthetic write failure"))
+		ft.st.FailPuts(errors.New("synthetic write failure"))
 		if got, err := ft.s.nodeInteraction(context.Background(), detachedTestCard("ix_failed_consume")); err == nil || got.Allow != nil {
 			t.Fatalf("failed consumption = %+v, %v; want no execution", got, err)
 		}
-		ft.st.setFailPut(nil)
+		ft.st.FailPuts(nil)
 		got, err := ft.s.nodeInteraction(context.Background(), detachedTestCard("ix_successful_consume"))
 		if err != nil || got.Allow == nil || !*got.Allow {
 			t.Fatalf("retry after the durable write recovered = %+v, %v", got, err)

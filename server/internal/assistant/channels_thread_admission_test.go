@@ -408,7 +408,7 @@ func TestChannelReceiveFailedClaimCanBeRedelivered(t *testing.T) {
 	if _, _, err := s.threadBindingForTest(t.Context(), "examplechat", channel.Message{Thread: "topic"}); err != nil {
 		t.Fatal(err)
 	}
-	st.setFailPut(errors.New("synthetic claim write failure"))
+	st.FailPuts(errors.New("synthetic claim write failure"))
 	raw := []byte(`{"id":"retryable","text":"request","thread":"topic"}`)
 	if err := s.ChannelReceive(context.Background(), ChannelReceive{Channel: "examplechat", Message: raw}); err == nil {
 		t.Fatal("failed durable claim was acknowledged")
@@ -420,7 +420,7 @@ func TestChannelReceiveFailedClaimCanBeRedelivered(t *testing.T) {
 	if reserved != 0 || seen || f.sent() != 0 {
 		t.Fatalf("failed claim left admission state: reserved=%d seen=%v starts=%d", reserved, seen, f.sent())
 	}
-	st.setFailPut(nil)
+	st.FailPuts(nil)
 	if err := s.ChannelReceive(context.Background(), ChannelReceive{Channel: "examplechat", Message: raw}); err != nil {
 		t.Fatal(err)
 	}

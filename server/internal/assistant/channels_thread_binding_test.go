@@ -118,12 +118,12 @@ func TestChannelReceiveAliasWriteFailureCanRetry(t *testing.T) {
 	receive := func() error {
 		return s.ChannelReceive(t.Context(), ChannelReceive{Channel: "examplechat", Message: raw})
 	}
-	store.setFailPut(errors.New("synthetic alias write failure"))
+	store.FailPuts(errors.New("synthetic alias write failure"))
 	var retry *rpc.Error
 	if err := receive(); !errors.As(err, &retry) || retry.Code != CodeTryAgain {
 		t.Fatalf("failed alias write = %v, want try_again", err)
 	}
-	if _, found := store.rawSetting(channelsStateKey); found {
+	if _, found := store.Raw(channelsStateKey); found {
 		t.Fatal("a failed alias write consumed the message ID")
 	}
 	for _, key := range []string{testLegacyThreadKey, testTopicThreadKey} {
@@ -131,7 +131,7 @@ func TestChannelReceiveAliasWriteFailureCanRetry(t *testing.T) {
 			t.Fatalf("failed write left a topic for %q", key)
 		}
 	}
-	store.setFailPut(nil)
+	store.FailPuts(nil)
 	if err := receive(); err != nil {
 		t.Fatal(err)
 	}
@@ -227,13 +227,13 @@ func TestThreadBindingRefreshAndResetPersistence(t *testing.T) {
 	if len(topics.Entities) != 1 || len(topics.Aliases) != 2 {
 		t.Fatalf("stored topic book = %+v, want one topic and two aliases", topics)
 	}
-	before, _ := store.rawSetting(channelsKey)
+	before, _ := store.Raw(channelsKey)
 	failure := errors.New("synthetic binding write failure")
-	store.setFailPut(failure)
+	store.FailPuts(failure)
 	if err := s.resetThreadBinding(&legacy); !errors.Is(err, failure) || !errors.Is(err, errChannelSettingsWrite) {
 		t.Fatalf("reset error = %v, want channel settings write failure", err)
 	}
-	if got, _ := store.rawSetting(channelsKey); !bytes.Equal(got, before) {
+	if got, _ := store.Raw(channelsKey); !bytes.Equal(got, before) {
 		t.Fatal("failed reset changed persisted channel preferences")
 	}
 	for _, key := range []string{testLegacyThreadKey, testTopicThreadKey} {
@@ -241,7 +241,7 @@ func TestThreadBindingRefreshAndResetPersistence(t *testing.T) {
 			t.Errorf("failed reset changed the in-memory binding for %q to %q", key, got)
 		}
 	}
-	store.setFailPut(nil)
+	store.FailPuts(nil)
 	if err := s.resetThreadBinding(&legacy); err != nil {
 		t.Fatal(err)
 	}

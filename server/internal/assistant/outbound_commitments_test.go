@@ -116,9 +116,7 @@ func TestOutboundPromiseRequiresConfirmedDelivery(t *testing.T) {
 			t.Fatalf("failed send was counted as delivered: %+v", e)
 		}
 	}
-	st.mu.Lock()
-	st.failPut = errors.New("storage unavailable")
-	st.mu.Unlock()
+	st.FailPuts(errors.New("storage unavailable"))
 	r.ID = "blocked-intent"
 	if err := (feishuSink{s}).answer(context.Background(), r, "I'll share the results later.", "", time.Second, true, false, channel.EndDone); err == nil {
 		t.Fatal("a promise was sent without a durable intent")

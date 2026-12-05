@@ -133,9 +133,7 @@ func TestAskUserNoWaitAskedBeforeTheRecordsWereRestored(t *testing.T) {
 	e := newAskTodoEnv(t, st)
 	ix, _ := e.askLater(askLaterArgs)
 	failRead := func(err error) {
-		st.mu.Lock()
-		st.failKeys = map[string]error{askLaterKey: err}
-		st.mu.Unlock()
+		st.FailKey(askLaterKey, err)
 	}
 	failRead(errors.New("the store is away"))
 	again := newAskTodoEnv(t, st)

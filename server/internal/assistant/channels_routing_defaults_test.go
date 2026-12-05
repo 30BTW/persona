@@ -19,9 +19,9 @@ import (
 func TestIntegrationsGAColdSettingsGuardsAndReplay(t *testing.T) {
 	_, f, _ := threadsChannelService(t, true)
 	st := &memStore{}
-	st.setRawSetting(settingsKey, []byte(`{"main":"m1","machine_id":"server","integrations_v2":false}`))
-	st.setRawSetting(channelsKey, []byte(`{"examplechat":{"thread_mode":"per_group_and_topic"}}`))
-	st.failKey(settingsKey, errors.New("temporarily unavailable"))
+	st.SetRaw(settingsKey, []byte(`{"main":"m1","machine_id":"server","integrations_v2":false}`))
+	st.SetRaw(channelsKey, []byte(`{"examplechat":{"thread_mode":"per_group_and_topic"}}`))
+	st.FailKey(settingsKey, errors.New("temporarily unavailable"))
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
 	t.Cleanup(s.stopReceiptRechecks)
 	receive := func() error {
@@ -38,7 +38,7 @@ func TestIntegrationsGAColdSettingsGuardsAndReplay(t *testing.T) {
 	if exists, err := st.HasChannelAdmission(t.Context(), "examplechat", "retry"); err != nil || exists {
 		t.Fatalf("cold admission persisted a receipt: %t, %v", exists, err)
 	}
-	if _, found := st.rawSetting(channelsStateKey); found {
+	if _, found := st.Raw(channelsStateKey); found {
 		t.Fatal("unreadable settings consumed the message ID")
 	}
 	for _, req := range []struct{ method, path, body string }{
@@ -65,7 +65,7 @@ func TestIntegrationsGAColdSettingsGuardsAndReplay(t *testing.T) {
 	if list, err := s.channelsFresh(t.Context()); err != nil || len(list.Channels) != 1 {
 		t.Fatalf("cold profile blocked transport reads: %+v %v", list, err)
 	}
-	st.failKey(settingsKey, nil)
+	st.FailKey(settingsKey, nil)
 	if err := receive(); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestIntegrationsGAColdSettingsGuardsAndReplay(t *testing.T) {
 	s.prefs.mu.Lock()
 	s.prefs.at = time.Time{}
 	s.prefs.mu.Unlock()
-	st.failKey(settingsKey, errors.New("temporarily unavailable again"))
+	st.FailKey(settingsKey, errors.New("temporarily unavailable again"))
 	assertIntegrationsGAProfile(t, s)
 	if d := getChannelDetail(t, s, "examplechat"); d.ThreadMode != channel.ThreadModePerGroupAndTopic || len(s.textChannels(t.Context())) != 1 {
 		t.Fatalf("read failure with a last-good profile hid the channel: %+v", d)
@@ -99,7 +99,7 @@ func TestQueuedChannelDeliveryKeepsRouteAndTTLWhenProfileIsCold(t *testing.T) {
 		t.Fatalf("admission: %v", err)
 	}
 	channelUpdateDetail(t, channelAPIRequest(t, s, http.MethodPut, path, "full", `{"thread_mode":"channel_default","thread_idle_hours":1}`))
-	st.failKey(settingsKey, errors.New("temporarily unavailable"))
+	st.FailKey(settingsKey, errors.New("temporarily unavailable"))
 	restarted := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
 	t.Cleanup(restarted.stopReceiptRechecks)
 	now := time.Now().Add(90 * time.Minute)
@@ -227,8 +227,8 @@ func TestChannelRoutingDefaultsAcrossManagers(t *testing.T) {
 func TestChannelRoutingPUTRequiresReadablePrefs(t *testing.T) {
 	_, f, _ := threadsChannelService(t, true)
 	st := &memStore{}
-	st.setRawSetting(channelsKey, []byte(`{"examplechat":{"thread_mode":"per_topic"}}`))
-	st.failKey(channelsKey, errors.New("temporarily unavailable"))
+	st.SetRaw(channelsKey, []byte(`{"examplechat":{"thread_mode":"per_topic"}}`))
+	st.FailKey(channelsKey, errors.New("temporarily unavailable"))
 	s := newServiceOn(t, f, st)
 	put := func() int {
 		return channelAPIRequest(t, s, http.MethodPut, "/api/v1/channels/examplechat", "full", `{"thread_idle_hours":8}`).Code
@@ -236,7 +236,7 @@ func TestChannelRoutingPUTRequiresReadablePrefs(t *testing.T) {
 	if got := put(); got != http.StatusServiceUnavailable {
 		t.Fatalf("PUT with unreadable prefs: %d", got)
 	}
-	st.failKey(channelsKey, nil)
+	st.FailKey(channelsKey, nil)
 	if got := put(); got != http.StatusOK {
 		t.Fatalf("retry: %d", got)
 	}
