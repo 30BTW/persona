@@ -109,6 +109,55 @@ func TestAssistantRichViewPromptKeepsCoreGuidance(t *testing.T) {
 	}
 }
 
+func TestAssistantClaudeMDVisualAnswersAnalyticsTriggers(t *testing.T) {
+	for _, locale := range []struct {
+		name     string
+		triggers []string
+		plainQA  string
+	}{
+		{"zh-Hans", []string{"多指标统计", "分布", "拆解", "量化比较", "数据分析"}, "句简单问答保持纯文本"},
+		{"en", []string{"multi-metric statistics", "distributions", "breakdowns", "quantitative comparisons", "structured data analysis"}, "1–2 sentence Q&A as plain text"},
+		{"ja", []string{"複数指標の統計", "分布", "内訳", "定量比較", "構造化データ分析"}, "1〜2 文の簡単な問答はプレーンテキスト"},
+	} {
+		for _, mode := range []struct {
+			name    string
+			density string
+			full    bool
+		}{
+			{"auto", "", false},
+			{"compact", "compact", false},
+			{"full_auto", "auto", true},
+			{"full_compact", "compact", true},
+			{"text_only", "text_only", false},
+			{"full_text_only", "text_only", true},
+		} {
+			t.Run(locale.name+"/"+mode.name, func(t *testing.T) {
+				got := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
+					Language:             answerLanguage(locale.name),
+					VisualAnswersDensity: mode.density,
+					FullViewGuide:        mode.full,
+				})
+				if mode.density == "text_only" {
+					if !strings.Contains(got, "`text_only`") || strings.Contains(got, "persona-views") || len(wire.AssistantViewBlocks(got)) > 0 {
+						t.Error("text-only prompt should suppress visual guidance and card examples")
+					}
+					for _, trigger := range locale.triggers {
+						if strings.Contains(got, trigger) {
+							t.Errorf("text-only prompt contains analytics trigger %q", trigger)
+						}
+					}
+					return
+				}
+				for _, want := range append(locale.triggers, locale.plainQA, "UI v14") {
+					if !strings.Contains(got, want) {
+						t.Errorf("rendered visual guidance missing %q", want)
+					}
+				}
+			})
+		}
+	}
+}
+
 // The machines' storage roots are where they say (the node's data directory, the hub's knowledge directory), not the
 // default ones; only an assistant on the hub's own machine reads the knowledge directory directly.
 func TestAssistantPromptUsesReportedStorageRoots(t *testing.T) {

@@ -1,6 +1,6 @@
 ---
 name: persona-views
-description: Use before constructing persona-view cards, live views, named detail pages, forms, dashboards, or free-form HTML views, and proactively when explaining mechanisms, algorithms, architectures, memory or spatial layouts, formulas, interactive parameter calculators, trade-offs, comparisons, choices, or progress (unless visual_answers_density is text_only).
+description: Use before constructing persona-view cards, live views, named detail pages, forms, dashboards, or free-form HTML views, and proactively for mechanisms, algorithms, architectures, memory or spatial layouts, formulas, interactive parameter calculators, trade-offs, qualitative and quantitative comparisons, choices, progress, multi-dimensional metrics, statistical summaries, distributions, breakdowns, or structured data analysis (unless visual_answers_density is text_only).
 ---
 
 # Building Persona views
@@ -42,7 +42,7 @@ Apply these four rules consistently to both declarative `persona-view` cards and
 
 ## Module: chart
 
-- Use `metric` (required `label`, `value`) and `stat_grid` (`stats` array of `label`, `value`, optional `detail`, `tone`) for key figures, `table` for structured comparisons, `chart` (`kind`: `line`/`bar`/`area`/`candlestick`/`donut`/`pie`; stacked bars use `kind: "bar"` + `stacked: true`, up to 4 named series) for trends, and `progress` (required `label`, `ratio` in `[0, 1]`, optional `detail`, never `value`) for progress.
+- Use `metric` (required `label`, `value`) for a key figure in a card and `stat_grid` (`stats` array of `label`, `value`, optional `detail`, `tone`) for multiple metrics. Use `table` for precise comparisons or breakdowns and `chart` for trends or distributions (`kind` can be `line`/`bar`/`area`/`candlestick`/`donut`/`pie`, with `kind: "bar"` and `stacked: true` for stacked bars and up to 4 named series). Use `progress` for progress (required `label`, `ratio` in `[0, 1]`, optional `detail`, never `value`). Keep simple one- or two-sentence answers, including single-number Q&A, in plain text.
 - Always name series and provide plain labels/values rather than relying on color alone. Use `markdown` for explanatory prose and `empty`/`loading` for empty or pending states.
 
 ## Module: diagram

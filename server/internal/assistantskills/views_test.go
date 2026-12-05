@@ -44,24 +44,16 @@ func TestPersonaViewSkillExamplesAreValid(t *testing.T) {
 }
 
 func TestPersonaViewSkillFrontmatterProactiveTriggers(t *testing.T) {
-	raw, err := fs.ReadFile(builtin, "persona-views/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	parts := strings.SplitN(string(raw), "---\n", 3)
-	if len(parts) < 3 {
-		t.Fatalf("missing YAML frontmatter in persona-views/SKILL.md")
-	}
-	frontmatter := parts[1]
+	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	var desc string
-	for _, line := range strings.Split(frontmatter, "\n") {
-		if strings.HasPrefix(line, "description:") {
-			desc = strings.TrimSpace(strings.TrimPrefix(line, "description:"))
+	for _, skill := range List(t.TempDir(), Selection{}) {
+		if skill.Name == viewsGuideName && skill.Source == "builtin" {
+			desc = skill.Description
 			break
 		}
 	}
 	if desc == "" {
-		t.Fatalf("frontmatter missing description: %q", frontmatter)
+		t.Fatal("built-in persona-views skill has no catalog description")
 	}
 	for _, want := range []string{
 		"Use before constructing persona-view",
@@ -71,7 +63,12 @@ func TestPersonaViewSkillFrontmatterProactiveTriggers(t *testing.T) {
 		"memory",
 		"formulas",
 		"interactive parameter calculators",
-		"comparisons",
+		"quantitative comparisons",
+		"multi-dimensional metrics",
+		"statistical summaries",
+		"distributions",
+		"breakdowns",
+		"structured data analysis",
 		"choices",
 		"forms",
 		"dashboards",
