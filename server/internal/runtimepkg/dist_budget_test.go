@@ -217,7 +217,8 @@ func TestDistBudget(t *testing.T) {
 	// Skipping the Antigravity wake rescan of an unchanged transcript while a turn streams (wakeCleanKey) and ignoring
 	// zero-year native timestamps in session list times (parseValidMs) add 298 B (411,756 B -> 412,054 B).
 	// Failing closed on explicit falsy or malformed guest_policy across Antigravity runtime entry points (wantGuestOf, #23600) adds 42 B (412,054 B -> 412,096 B).
-	const budget = 412_096
+	// Preserving worker-local connection_changed without pausing pool-wide NativeOAuthRecovery (#23650) adds 93 B (412,096 B -> 412,189 B).
+	const budget = 412_189
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

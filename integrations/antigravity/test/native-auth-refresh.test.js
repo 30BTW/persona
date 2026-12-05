@@ -386,3 +386,161 @@ test('closeSession does not swallow authentication recovery failures', async t =
   await assert.rejects(f.client.closeSession('mock-session'), error => error.authRecovery === 'failed')
   assert.equal(f.count('authenticate'), 1)
 })
+
+test('pre-authenticate connection_changed preserves reason and does not pause sibling workers', async t => {
+  const recovery = new NativeOAuthRecovery()
+  let authed = false
+  const a = fixture(t, { recovery, handle({ msg, reject, client }) {
+    if (msg.method === 'session/new') {
+      reject()
+      client.proc = { stdin: { writable: true } }
+    }
+  } })
+  const b = fixture(t, { recovery, handle({ msg, reply, reject }) {
+    if (msg.method === 'authenticate') { authed = true; reply() }
+    else authed ? reply({ sessionId: 'b-ok' }) : reject()
+  } })
+  await assert.rejects(
+    a.client.call('session/new', {}),
+    error => error.authRecovery === 'connection_changed' && error.noPromptReplay === true,
+  )
+  assert.equal(a.count('authenticate'), 0)
+  assert.equal(recovery.paused, false)
+  assert.equal(recovery.generation, 0)
+  const res = await b.client.call('session/new', {})
+  assert.equal(res.sessionId, 'b-ok')
+  assert.equal(b.count('authenticate'), 1)
+  assert.equal(recovery.generation, 1)
+})
+
+for (const action of ['stop', 'recycle']) {
+  test(`worker ${action} during authenticate does not pause pool and lets healthy waiter take over`, async t => {
+    const recovery = new NativeOAuthRecovery()
+    const aAuthEntered = deferred(), bJoined = deferred()
+    const origRefresh = recovery.refresh.bind(recovery)
+    recovery.refresh = function (...args) {
+      if (this.flight) bJoined.resolve()
+      return origRefresh(...args)
+    }
+    let authed = false
+    const a = fixture(t, { recovery, handle({ msg, reject }) {
+      if (msg.method === 'authenticate') aAuthEntered.resolve()
+      else reject()
+    } })
+    const b = fixture(t, { recovery, handle({ msg, reply, reject }) {
+      if (msg.method === 'authenticate') { authed = true; reply() }
+      else authed ? reply({ sessionId: 'b-ok' }) : reject()
+    } })
+    const aCall = a.client.call('session/new', {})
+    await aAuthEntered.promise
+    const bCall = b.client.call('session/new', {})
+    await bJoined.promise
+    if (action === 'stop') a.client.stop()
+    else a.client.recycle('idle recycle')
+    await assert.rejects(
+      aCall,
+      error => error.authRecovery === 'connection_changed' && error.noPromptReplay === true,
+    )
+    const bRes = await bCall
+    assert.equal(bRes.sessionId, 'b-ok')
+    assert.equal(recovery.paused, false)
+    assert.equal(recovery.generation, 1)
+    assert.equal(a.count('authenticate'), 1)
+    assert.equal(b.count('authenticate'), 1)
+    assert.equal(b.count('session/new'), 2)
+  })
+}
+
+test('process replacement after authenticate succeeds still advances pool generation without pausing', async t => {
+  const recovery = new NativeOAuthRecovery()
+  const aAuthEntered = deferred(), bJoined = deferred(), releaseAuth = deferred()
+  const origRefresh = recovery.refresh.bind(recovery)
+  recovery.refresh = function (...args) {
+    if (this.flight) bJoined.resolve()
+    return origRefresh(...args)
+  }
+  let authed = false
+  const a = fixture(t, { recovery, handle({ msg, reply, reject, client }) {
+    if (msg.method === 'authenticate') {
+      aAuthEntered.resolve()
+      releaseAuth.promise.then(() => {
+        authed = true
+        const old = client.proc
+        reply()
+        client._forget(old, new Error('replaced'))
+        client.proc = { stdin: { writable: true } }
+      })
+    } else reject()
+  } })
+  const b = fixture(t, { recovery, handle({ msg, reply, reject }) {
+    if (msg.method === 'authenticate') throw new Error('sibling must not authenticate again')
+    else authed ? reply({ sessionId: 'b-ok' }) : reject()
+  } })
+  const aCall = a.client.prompt('mock-session', [])
+  await aAuthEntered.promise
+  const bCall = b.client.call('session/new', {})
+  await bJoined.promise
+  releaseAuth.resolve()
+  await assert.rejects(
+    aCall,
+    error => error.authRecovery === 'connection_changed' && error.noPromptReplay === true,
+  )
+  const bRes = await bCall
+  assert.equal(bRes.sessionId, 'b-ok')
+  assert.equal(a.count('session/prompt'), 1)
+  assert.equal(a.count('authenticate'), 1)
+  assert.equal(b.count('authenticate'), 0)
+  assert.equal(recovery.paused, false)
+  assert.equal(recovery.generation, 1)
+})
+
+test('unexpected child exit during authenticate still pauses pool-wide recovery', async t => {
+  const recovery = new NativeOAuthRecovery()
+  const a = fixture(t, { recovery, handle({ msg, reject, client, child }) {
+    if (msg.method === 'authenticate') client._forget(child, new Error('agy acp exited (1)'))
+    else reject()
+  } })
+  const b = fixture(t, { recovery, handle({ reject }) { reject() } })
+  await assert.rejects(a.client.call('session/new', {}), error => error.authRecovery === 'failed')
+  assert.equal(recovery.paused, true)
+  await assert.rejects(b.client.call('session/new', {}), error => error.authRecovery === 'paused')
+  assert.equal(b.count('authenticate'), 0)
+})
+
+test('multiple healthy waiters share a single replacement flight when the first worker stops', async t => {
+  const recovery = new NativeOAuthRecovery()
+  const aAuthEntered = deferred(), bJoined = deferred(), cJoined = deferred()
+  let joinedCount = 0
+  const origRefresh = recovery.refresh.bind(recovery)
+  recovery.refresh = function (...args) {
+    if (this.flight) {
+      joinedCount++
+      if (joinedCount === 1) bJoined.resolve()
+      if (joinedCount === 2) cJoined.resolve()
+    }
+    return origRefresh(...args)
+  }
+  let authed = false
+  const a = fixture(t, { recovery, handle({ msg, reject }) {
+    if (msg.method === 'authenticate') aAuthEntered.resolve()
+    else reject()
+  } })
+  const makeHealthy = label => fixture(t, { recovery, handle({ msg, reply, reject }) {
+    if (msg.method === 'authenticate') { authed = true; reply() }
+    else authed ? reply({ sessionId: label }) : reject()
+  } })
+  const b = makeHealthy('b-ok'), c = makeHealthy('c-ok')
+  const aCall = a.client.call('session/new', {})
+  await aAuthEntered.promise
+  const bCall = b.client.call('session/new', {})
+  const cCall = c.client.call('session/new', {})
+  await Promise.all([bJoined.promise, cJoined.promise])
+  a.client.stop()
+  await assert.rejects(aCall, error => error.authRecovery === 'connection_changed')
+  const [bRes, cRes] = await Promise.all([bCall, cCall])
+  assert.equal(bRes.sessionId, 'b-ok')
+  assert.equal(cRes.sessionId, 'c-ok')
+  assert.equal(b.count('authenticate') + c.count('authenticate'), 1)
+  assert.equal(recovery.paused, false)
+  assert.equal(recovery.generation, 1)
+})
