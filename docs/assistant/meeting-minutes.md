@@ -646,7 +646,7 @@ A meeting the hub transcribes can carry a **speaker timeline**: anonymous number
 - Each position of a disagreement in the minutes is attributed to a speaker, worked out by the hub from the line it cites, never by the model.
 - The owner names speakers once ("Speaker 2" → a name); names, merges and unmerges re-render the minutes and their Markdown immediately, with no model call, no push and no new minutes `version`.
 
-Nothing recognises a voice, across meetings or within one, and no voice features are stored: only which numbered speaker spoke when and the names the owner chose. Until a separation engine exists on the hub (a later phase), only the debug import stores a timeline.
+Nothing recognises a voice across meetings, and no voice features are stored: only which numbered speaker spoke when and the names the owner chose. A meeting whose transcription service tells voices apart (Volcengine's, #23507) gets its timeline from the final pass ("Speakers from the final pass" below); any other meeting gets one only through the debug import until a separation engine exists on the hub (a later phase).
 
 ### Where things are kept
 
@@ -693,7 +693,7 @@ None of this data goes into `meta.json` (rewritten on every upload), the upload'
 
 | Now | Timeline stored | Separation fails or times out | `clear` |
 | --- | --- | --- | --- |
-| no block | `ready` (through the debug import when no job ran) | — | no change |
+| no block | `ready` (from the final pass, or the debug import) | — | no change |
 | `waiting` | `ready` | first failure: retry after a minute, `tries` + 1; second failure, or the wait limit: `failed` with its reason | `cleared`, the job cancelled |
 | `ready` | `ready`, the new timeline, names kept by the pairing rule | — | `cleared` |
 | `failed` | `ready` | — | `cleared` |
@@ -724,6 +724,16 @@ None of this data goes into `meta.json` (rewritten on every upload), the upload'
 - When a recording is shortened, turns past its new length are cut.
 
 `hub_segments.json` carries `timing` for the whole hub transcript: `exact` (the transcription jobs declared `exact_times`: the service gives sentence times), `turn` (the built-in adapter's per-reply timing), or `spread` (everything else, and any transcript without the field). The manager writes it with every put. The live sentences are `exact` while every live job that gave them declared `exact_times` (and those stored before were `exact`); the first one that did not makes them `spread` for the rest of the meeting. The final transcript is `exact` when every window the pass did not keep came from a job that declared `exact_times` and every live sentence left in it was `exact`; else `spread`. A final transcript found stored after a crash keeps its own.
+
+### Speakers from the final pass (#23507)
+
+A meeting transcribed by a contribution that labels speakers gets its timeline from the final pass, with no job of its own and no state `waiting`. Today that is Volcengine with a 2.0 model ([volcengine-speech.md](../extensions/volcengine-speech.md) "Speakers"): the same streaming recognition that transcribes the pass labels each sentence with a voice, so no other service gets the audio.
+
+- **When a try asks.** The try sends `start.speakers` when `/info` lists both `speakers` and `exact_times`, the recording is a meeting, its speakers were not cleared, and the try is not the last one left (counted as "How it ends" counts tries; the last asks for the text alone). The labels are used only when the job's `ready` lists `speakers` and `exact_times`.
+- **Labels.** Each sentence's `speaker` is an opaque label of its job, kept with the try's number (`<try>-<label>`). Labels from two tries, or from two upstream sessions of one job, are different clusters, so one person can get two numbers; the owner merges them. A window whose sentences all lack a label means the job stopped labelling: that window and the rest of the try count as not separated.
+- **The timeline.** Once the final transcript is stored, and only when its `timing` is `exact` (alignment labels no hub line of a `spread` one), the manager imports it as `ImportSpeakerTurns` does for the debug route, before `state` says `final`, so the minutes have it: one turn per labelled sentence of a window the pass did not keep, Persona's echo left out, sentences under 0.05 s dropped; `covered` the separated windows within the audio held; `engine` the contribution; `signals` `voices` (how many labels). A kept window, a window not separated, and audio the hub never held are holes in `covered`, so their lines get no label and count apart ("Quality").
+- **Failures.** A failed import (the owner cleared the speakers during the pass, more than 20000 turns, a write error) is logged and costs only the speakers: the transcript, its state, the minutes and the audio's deletion are as without speakers. A final transcript found stored after a crash brings no timeline.
+- **No setting.** It follows the meeting transcription choice: there is no switch of its own, and turning it off would mean another transcription choice. The owner's decision is "Decided" 6.
 
 ### Aligning lines to speakers
 
@@ -760,7 +770,7 @@ Quality is computed under the lock when a timeline is stored (before waking the 
 
 ### Routes
 
-Feature flag `meeting_speakers` appears in WS `hello.features` and trusted `/health` only while the default manager is connected and names `meeting_speakers` beside `meeting_transcription` in its `manager.hello` capabilities (an extension's report cannot add it). With it the hub serves `detail.speakers`, `segments[].speaker` / `speaker_unsure` and the edit route. Engine selection and enablement settings arrive in the later engine phase under their own keys in `GET /api/v1/assistant`; clients show that settings row only when those keys are present.
+Feature flag `meeting_speakers` appears in WS `hello.features` and trusted `/health` only while the default manager is connected and names `meeting_speakers` beside `meeting_transcription` in its `manager.hello` capabilities (an extension's report cannot add it). With it the hub serves `detail.speakers`, `segments[].speaker` / `speaker_unsure` and the edit route. Engine selection and enablement settings arrive in the later engine phase under their own keys in `GET /api/v1/assistant`; clients show that settings row only when those keys are present. Speakers from the final pass have no setting: they come with the meeting transcription choice.
 
 | Route | Owner | Use |
 | --- | --- | --- |
@@ -857,7 +867,8 @@ Attending a meeting (below, off by default) also puts the meeting's lines into t
 
 Decided across #3862 and #17674:
 
-- **Hub mode** ("Meeting conversation (#3862)", phase 5) transcribes on the hub with a GPT-Live-compatible live model, and separates speakers locally on the hub from the meeting audio the hub already holds ("Speakers (#17674)"). Only the timeline of who spoke when and the names the owner chooses are kept; no voice features are stored and cloud speaker diarization is not used.
+- **Hub mode** ("Meeting conversation (#3862)", phase 5) transcribes on the hub with a GPT-Live-compatible live model or the extension the owner chose, and is to separate speakers locally on the hub from the meeting audio the hub already holds ("Speakers (#17674)"). Only the timeline of who spoke when and the names the owner chooses are kept; no voice features are stored, and no separate speaker diarization service is used.
+- **Meetings the owner already has Volcengine transcribe** (#23507, decided by the owner on 2026-12-05) also get speakers from that same streaming recognition: its final pass runs in one session that labels each sentence's voice ("Speakers from the final pass"). No new vendor, and the audio goes nowhere it did not already go. Volcengine's file recognition API, voiceprints, other transcription choices and labels during the meeting are not part of it.
 - **Privacy mode** (`device`) transcribes on the device, never uploads meeting audio, and has no speaker separation: minutes name a speaker only when the words themselves or the calendar support it (`who`).
 
 ## Attending a meeting (#2981)
@@ -1544,6 +1555,7 @@ Settings in `GET` / `PUT /api/v1/assistant`: `meeting_quiet_minutes` (0 for neve
 - **The recording's end and its gaps.** The recording's end is the socket's `end.at`, else the `duration` of the `complete: true` upload or the end of the audio the hub holds, whichever is later; an ended hub-mode recording's stored `duration` and `ended_at` are likewise the longer of the upload's and the audio held (#9587: a phone killed mid-segment loses the segment it was writing and ends the recording before it, while the hub got that audio over the socket). `gaps` are the spans of `[0, end]` (during the meeting `[0, ready.from]`) the hub holds no audio for, merged when less than 0.1 s apart. Once the final pass has run, `gaps` are those it had no audio for, and they stay after the audio is deleted.
 - **When the final pass runs.** It starts once the recording is complete, no audio socket is open (or it sent `end` and got its last `line` frames) and no gap is left, or 30 minutes after the `complete: true` upload, over the audio the hub holds ("The built-in adapter"); gaps left keep the phone's text. A hub-mode recording that never gets a `complete: true` upload counts as complete for the final pass 12 hours after its last upload (`feedStale`, as in "The meeting's end"), and loses its audio once that pass stored its text. From the pass's start the audio socket answers `transcription_final` and `PUT …/audio` `409 transcription_final`.
 - **How it ends.** A pass that fails is tried again twice (after 1 and 5 minutes) from its first window not done; then `state` is `final` with the live sentences, or `failed` when the hub has no sentence of its own. A try that never reached the service (`upstream_unavailable` or `upstream_busy` with nothing billed: the hub machine's route to it was down, or the service turned the job away) costs nothing, so it is counted apart and tried again after 1, 5, 15, 30 and 60 minutes, about 1 h 50 min in all; a failed try after such ones still has its two retries (#9535). A replay job that sends nothing for 5 minutes (it keeps its socket open, its upstream stalled) is a failed try. The recording's delete or trim ends a pass at once, its replay job closed. A recording with no audio at all is `failed` at once. A contribution without `replay` makes the live sentences `final`.
+- **Speakers.** A meeting's pass asks for speaker labels where the contribution gives them, except on its last try, and stores them as the speaker timeline before `state` says `final` ("Speakers from the final pass").
 - **`transcription`** on `GET …/live` and in `detail.meta`, for every recording whose mode was decided: `{"mode": "device"}`, or `{"mode": "hub", "state": "live", "gaps": [[600.0, 642.5]]}` with `problem` (the socket's standing problem) and `fallback: true` (the live log is being filled from the phone) while they apply. `state` is `live`, `finishing` (complete: the final pass is due or running), `final` or `failed` (the hub made nothing usable; the phone's text is the transcript). `gaps` is always present, `[]` when none. A trimmed recording keeps `mode` and `state`, with `gaps: []`. While the final pass runs (`finishing`, once it has started, also while it waits for its next try) and the recording's end is known, `final_done` and `end` say how far it is (#13461): the recording seconds it has finished (the end of its last window, `0` as it starts and again after a restart, which starts over) and the recording's end, `final_done` at most `end`; neither otherwise. The manager writes `final_done` to `meeting.json` as each window ends, so it moves the transcription's revision about once a minute.
 - **Its revision, and `interim`.** `transcription` moves (in `revs` and `meeting_live`) when its `mode`, `state`, `gaps`, `problem` or `fallback` change, not when only the timeline grows; `?parts=transcription` returns it with its revision. `interim`, on `GET …/live` only, is `{"start", "text"}`: the latest caption while the meeting records, the role is not `off` and the caption is at most 10 seconds old; absent otherwise. `?parts=interim` returns it; `meeting_live` adds `interim`, at most once a second, with `revs.interim` the time the caption came, in milliseconds.
 - **Where the hub keeps it.** The audio goes in `recordings/<id>/attachments/audio/` (PCM chunks and the index of the spans held), where knowledge-base backups ([knowledge.md](./knowledge.md) "Backups"), whole-install backups ([server.md](../server/server.md) "Whole-install backup"), Web development update snapshots ([hub-update.md](../operations/hub-update.md) "Web development updates"), and search never look, so no backup taken during a meeting outlives the deletion below; tests check that backups taken while hub audio exists hold none of it. The hub's own transcript is `hub_segments.json` beside `meta.json`, which search skips as it skips `segments.json` (`transcript.md`, written from the transcript of record, is the searched text).
@@ -1769,7 +1781,7 @@ What leaves the iPhone:
 | Questions and Just me | Text (and Just me's images) to the hub, and to the room's or the main chat's model | The same |
 | Photos | To the hub and the room's model | The same |
 | Spoken answers | The realtime voice: the meeting call's, else the voice extension's `speak` (#5004, the answer's text goes to the realtime voice service); the iPhone's on-device voice when neither can | The same |
-| Who spoke when | None: no speaker separation | Separated on the hub from the audio it already holds; only the timeline and owner-chosen names are kept, never voice features |
+| Who spoke when | None: no speaker separation | Told apart by the chosen transcription service in the final pass where it can (Volcengine's), from the audio it already transcribes; otherwise only the debug import. Only the timeline and owner-chosen names are kept, never voice features |
 
 Where things are kept, and for how long:
 
@@ -1799,6 +1811,7 @@ The owner answered the questions this contract first left open (#3862):
 3. **Agents attending.** New phones offer no attending session: the room attends, and an Agent gets the meeting through the follow-up. #3746 phones keep choosing one.
 4. **Hub mode on cellular data** is allowed (about 115 MB an hour up: PCM16 at 16 kHz, no compressed codec yet). The iPhone's setting **Hub transcription on Wi-Fi only** (off by default) changes that: on cellular the phone then keeps transcribing on device and sends no audio, reports the time as a gap, and uploads it with `PUT …/audio?at=` once on Wi-Fi, before the final pass ("Gaps and the final pass").
 5. **The hub's audio** is deleted once the minutes are generated from the final transcript; the hub keeps no meeting audio. The transcript and the minutes keep their retention (`recording_days`, `minutes_days`). Details in "Gaps and the final pass" and "Privacy per mode".
+6. **Speakers for Volcengine-transcribed meetings** (#23507, 2026-12-05): the owner chose to have the same streaming recognition that transcribes the final pass tell speakers apart, in one session for the whole recording, rather than a new vendor or the file recognition API. It applies only to meetings that already use Volcengine; no audio goes anywhere new, it waits for nothing (no state `waiting`) and does not delay the audio's deletion ("Speakers from the final pass").
 
 ## Phases
 
@@ -1810,4 +1823,4 @@ The owner answered the questions this contract first left open (#3862):
 6. **Later**: a push that opens the recording; a "meeting starting, record it?" nudge from the knowledge base's calendar; attendees, end and place on connector calendar items.
 7. **Meeting conversation** (#3862): its own phase plan, in "Meeting conversation (#3862)" above.
 
-Out of scope: recognising voices across or within meetings, storing voice features or profiles, labelling speakers during a meeting, and creating to-dos without confirmation. Uploading audio and transcription off the phone come only with hub mode (#3862, phase 5), and speaker separation applies only to hub-transcribed meetings ("Speakers (#17674)").
+Out of scope: recognising voices across meetings, storing voice features or profiles, labelling speakers during a meeting, and creating to-dos without confirmation. Uploading audio and transcription off the phone come only with hub mode (#3862, phase 5), and speaker separation applies only to hub-transcribed meetings ("Speakers (#17674)").

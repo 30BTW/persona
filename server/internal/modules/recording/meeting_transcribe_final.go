@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -30,12 +31,15 @@ import (
 // with the live sentences, or failed when the hub has none. The final transcript's timing is exact when its pass windows
 // came from jobs that declared exact_times and the live sentences left in it were exact too (finalTiming). A recording
 // that never completes is complete for the pass
-// feedStale after its last upload. Once the pass stored its text the knowledge base makes the minutes (again,
-// quietly) and deletes the audio when no minutes will come (writers.FinalTranscriptStored).
+// feedStale after its last upload. A meeting's pass asks the job for speaker labels where the contribution can give
+// them (finalAsksSpeakers), and an exact final transcript stores them as its speaker timeline before the state says
+// final (finalSpeakers). Once the pass stored its text the knowledge base makes the minutes (again, quietly) and
+// deletes the audio when no minutes will come (writers.FinalTranscriptStored).
 
 // finalPassState is one recording's final pass in this process: running (cancel ends the try, its recording deleted
-// or trimmed), when it may be tried again, the windows it finished (kept across tries) and where they end, and
-// whether the try running billed anything.
+// or trimmed), when it may be tried again, the windows it finished (kept across tries) and where they end, whether
+// the try running billed anything, and the speaker timeline's engine: the contribution that labelled speakers (empty:
+// none did).
 type finalPassState struct {
 	running bool
 	cancel  context.CancelFunc
@@ -43,16 +47,24 @@ type finalPassState struct {
 	doneTo  float64
 	windows []finalWindow
 	billed  bool
+	voiced  string
 }
 
 // finalWindow is one window of a replay: its span, whether the hub's text stays (kept), the pass's sentences in it,
-// whether their times are the service's (exact: the job declared exact_times).
+// whether their times are the service's (exact: the job declared exact_times), and, when the job told speakers apart
+// there (separated), each sentence's voice: the job's label prefixed with the try, so labels of two tries never meet
+// (empty: none).
 type finalWindow struct {
 	from, to  float64
 	kept      bool
 	exact     bool
 	sentences []kbwire.RecordingSegment
+	separated bool
+	voices    []recordingwire.SpeakerClusterID
 }
+
+// minTurn is the shortest labelled sentence that becomes a speaker turn, in seconds.
+const minTurn = 0.05
 
 // replayFrame is how much audio one binary frame of a replay carries (one second, under the 64 KiB a frame may be).
 const replayFrame = recordingwire.AudioRate * 2
@@ -319,6 +331,7 @@ func (s *Recordings) finalEnd(e *kb.Engine, id string, st *finalPassState, live 
 			}
 			return err
 		}
+		s.finalSpeakers(e, id, st, timing, tl)
 	}
 	now := time.Now().UTC()
 	if _, err := writersOf(e).TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
@@ -336,6 +349,90 @@ func (s *Recordings) finalEnd(e *kb.Engine, id string, st *finalPassState, live 
 	}
 	s.kbWake() // the minutes, from the final transcript
 	return nil
+}
+
+// finalSpeakers stores the speaker timeline of recording id's final pass (docs/assistant/meeting-minutes.md "Speakers
+// (#17674)"), once its final transcript is stored with timing and before its state says final, so the minutes have it:
+// one turn per labelled sentence of a window the pass did not keep (Persona's echo by timeline tl left out), covered
+// where the pass told speakers apart, within the audio held. Only an exact transcript gets one: alignment labels no
+// hub line of a spread one. A failure costs only the speakers (logged), never the transcript or the minutes.
+func (s *Recordings) finalSpeakers(e *kb.Engine, id string, st *finalPassState, timing recordingwire.TranscriptTiming, tl recordingwire.Timeline) {
+	if timing != recordingwire.TimingExact || st.voiced == "" {
+		return
+	}
+	var turns []recordingwire.RawSpeakerTurn
+	var spans [][2]float64
+	voices := map[recordingwire.SpeakerClusterID]bool{}
+	for _, w := range st.windows {
+		if w.kept || !w.separated {
+			continue
+		}
+		spans = append(spans, [2]float64{w.from, w.to})
+		for i, sg := range w.sentences {
+			v := w.voices[i]
+			if v == "" || sg.End-sg.Start < minTurn || sg.Echo || writers.EchoOf(tl, sg.Start, sg.End, sg.Text) {
+				continue
+			}
+			turns = append(turns, recordingwire.RawSpeakerTurn{Start: sg.Start, End: sg.End, Cluster: v})
+			voices[v] = true
+		}
+	}
+	if len(turns) == 0 {
+		return
+	}
+	held, err := writersOf(e).AudioHeld(id)
+	if err != nil {
+		s.logf("recording %s: speakers: %v", id, err)
+		return
+	}
+	now := time.Now().UTC()
+	req := recordingwire.SpeakerTurnsImportRequest{
+		Run:     recordingwire.SpeakerRunID("final " + now.Format(time.RFC3339Nano)),
+		Engine:  st.voiced,
+		Covered: coveredHeld(spans, held),
+		Turns:   turns,
+		Source:  recordingwire.SpeakerSourceHub,
+		Signals: map[string]recordingwire.SpeakerSignal{"voices": {Number: float64(len(voices))}},
+	}
+	if _, err := writersOf(e).ImportSpeakerTurns(id, req, now); err != nil {
+		s.logf("recording %s: speakers: %v", id, err)
+		return
+	}
+	s.logf("recording %s: speakers: %d turn(s), %d voice(s)", id, len(turns), len(voices))
+}
+
+// coveredHeld is the part of spans (in time order) within the audio held: the recording seconds a speaker timeline
+// covers.
+func coveredHeld(spans, held [][2]float64) []recordingwire.SpeakerSpan {
+	var out []recordingwire.SpeakerSpan
+	for _, sp := range spans {
+		for _, h := range held {
+			from, to := max(sp[0], h[0]), min(sp[1], h[1])
+			if to <= from {
+				continue
+			}
+			if n := len(out); n > 0 && from <= out[n-1][1] {
+				out[n-1][1] = max(out[n-1][1], to)
+				continue
+			}
+			out = append(out, recordingwire.SpeakerSpan{from, to})
+		}
+	}
+	return out
+}
+
+// finalAsksSpeakers says whether a try of the final pass asks the job for speaker labels: the contribution gives
+// them with exact times (info), the recording is a meeting whose speakers the owner did not clear, and the try is
+// not the last one left (t, counted as finalRetryAfter counts), which asks for the text alone.
+func finalAsksSpeakers(info extwire.TranscriptionInfo, m recordingwire.Meeting, rec recordingwire.Recording, tm timings) bool {
+	if !slices.Contains(info.Features, extwire.TranscriptionSpeakers) || !slices.Contains(info.Features, extwire.TranscriptionExactTimes) {
+		return false
+	}
+	if !rec.IsMeeting() || m.Speakers != nil && m.Speakers.State == recordingwire.SpeakerStateCleared {
+		return false
+	}
+	t := rec.Conv.Transcription
+	return t.FinalTries-t.FinalUnreachable <= len(tm.finalRetries)
 }
 
 // mergeFinal is the final transcript: the pass's sentences in the windows it did not keep, and the live sentences
@@ -408,10 +505,11 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 	if err != nil {
 		return err
 	}
-	_, rec, err := writersOf(e).MeetingRead(id)
+	m, rec, err := writersOf(e).MeetingRead(id)
 	if err != nil {
 		return err
 	}
+	ask := finalAsksSpeakers(info, m, rec, s.tm())
 	jctx, jcancel := context.WithCancel(ctx)
 	defer jcancel()
 	rctx, rcancel := context.WithTimeout(jctx, s.tm().jobReadyWait)
@@ -421,7 +519,8 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 		return err
 	}
 	start := extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: extwire.TranscriptionReplay, Speed: 4,
-		Language: recordingLanguage(rec), Glossary: s.transcriptionGlossary(ctx, rec), At: extwire.F(float64(pos) / recordingwire.AudioRate)}
+		Language: recordingLanguage(rec), Glossary: s.transcriptionGlossary(ctx, rec), At: extwire.F(float64(pos) / recordingwire.AudioRate),
+		Speakers: ask}
 	if err := jc.Send(rctx, start); err != nil {
 		jc.Close()
 		return err
@@ -433,6 +532,30 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 	}
 	rcancel()
 	exact := slices.Contains(ready.Features, extwire.TranscriptionExactTimes)
+	// labelling: the job tells speakers apart from here, until a window with sentences carries no label (the job gave
+	// them up; it never takes them up again).
+	labelling := ask && exact && slices.Contains(ready.Features, extwire.TranscriptionSpeakers)
+	if labelling {
+		s.hubTr.mu.Lock()
+		st.voiced = cmp.Or(ref, "built-in") + " transcription, final pass"
+		s.hubTr.mu.Unlock()
+	}
+	try := rec.Conv.Transcription.FinalTries
+	// window is the window from..to of the sentences read since the last one, with their voices while labelling.
+	window := func(from, to float64, kept bool, cur []kbwire.RecordingSegment, voices []recordingwire.SpeakerClusterID) finalWindow {
+		w := finalWindow{from: from, to: to, kept: kept, exact: exact}
+		if kept {
+			return w
+		}
+		w.sentences = cur
+		if labelling && len(cur) > 0 && !slices.ContainsFunc(voices, func(v recordingwire.SpeakerClusterID) bool { return v != "" }) {
+			labelling = false
+		}
+		if labelling {
+			w.separated, w.voices = true, voices
+		}
+		return w
+	}
 	for _, sg := range record { // the transcript of record, before the first audio
 		if sg.End <= doneTo || sg.Text == "" {
 			continue
@@ -473,6 +596,7 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 	go func() {
 		defer close(exited)
 		var cur []kbwire.RecordingSegment
+		var voices []recordingwire.SpeakerClusterID // cur's
 		var usage float64
 		for {
 			f, err := jc.Read(jctx)
@@ -488,15 +612,17 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 					if sg.Text != "" { // Persona's echo kept, marked (writers/echo.go)
 						sg.Echo = writers.EchoOf(tl, sg.Start, sg.End, sg.Text)
 						cur = append(cur, sg)
+						var v recordingwire.SpeakerClusterID
+						if f.Speaker != "" {
+							v = recordingwire.SpeakerClusterID(fmt.Sprintf("%d-%s", try, f.Speaker))
+						}
+						voices = append(voices, v)
 					}
 				}
 			case extwire.TFWindow:
 				if f.From != nil && f.To != nil {
-					w := finalWindow{from: *f.From, to: *f.To, kept: f.Kept, exact: exact}
-					if !f.Kept {
-						w.sentences = cur
-					}
-					cur = nil
+					w := window(*f.From, *f.To, f.Kept, cur, voices)
+					cur, voices = nil, nil
 					s.hubTr.mu.Lock()
 					st.windows = append(st.windows, w)
 					st.doneTo = max(st.doneTo, w.to)
@@ -539,7 +665,7 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 					for _, sg := range cur {
 						to = max(to, sg.End)
 					}
-					st.windows = append(st.windows, finalWindow{from: from, to: math.Nextafter(to, math.Inf(1)), exact: exact, sentences: cur})
+					st.windows = append(st.windows, window(from, math.Nextafter(to, math.Inf(1)), false, cur, voices))
 					st.doneTo = max(st.doneTo, to)
 					s.hubTr.mu.Unlock()
 				}

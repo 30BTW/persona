@@ -156,6 +156,8 @@ language it was said in, as the contract wants).
 
 A replay job whose `start` asks for speakers (`speakers: true`) and runs on a 2.0 model tells who is speaking (#23507). `/info`
 lists `speakers` while the saved model is 2.0, and such a job's `ready` lists it too. On 1.0 the job runs as above, without labels.
+The recording manager asks for it in a meeting's final pass and turns the labels into the meeting's speaker timeline
+([meeting-minutes.md](../assistant/meeting-minutes.md) "Speakers from the final pass").
 
 - **One session**: the whole recording goes to one session of `bigmodel_nostream` with `enable_speaker_info`,
   `ssd_version: "200"` and `result_type: "single"`, so one set of speaker ids holds for the meeting. The service tells at most 10
@@ -206,6 +208,8 @@ a quota gateway's key reaches the voice extension today, so the owner enters it 
 - Only a meeting recorded with **On the hub** sends audio to Volcengine, as it is recorded, and only once the owner turned
   **Use for Meeting Transcription** on (or chose it in Recording settings): installing or turning on the extension sends nothing. The hub
   deletes a meeting's audio once its minutes are written ([meeting-minutes.md](../assistant/meeting-minutes.md) "Gaps and the final pass"). Extensions granted `transcription` send their own audio through the same choice.
+- Telling speakers apart ("Speakers") uses the same final-pass sessions and the same audio: nothing more is sent, and the hub
+  keeps only who spoke when, never a voice feature (#23507).
 - Reading an answer aloud sends its text to Volcengine.
 - The key is never in a log, a reply, the repository or test data (tests use made-up keys with the stand-in service).
 
