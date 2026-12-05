@@ -138,7 +138,7 @@ describe("plan start overlap notice", () => {
     expect(collapsed).not.toBeNull();
     expect(collapsed?.textContent).toContain("Fix 7 SSTD bugs");
     expect(collapsed?.textContent).toContain(t("assistant-tasks.plan_covered_running"));
-    const primary = [...host.querySelectorAll<HTMLButtonElement>("[data-plan-actions] button")][0]!;
+    const primary = host.querySelector<HTMLButtonElement>('[data-plan-actions] [data-testid="plan-primary"]')!;
     expect(primary.textContent).toBe(t("assistant-tasks.plan_start_remaining", { count: 2 }));
 
     await act(async () => { primary.click(); });
@@ -175,7 +175,7 @@ describe("plan start overlap notice", () => {
     expect(notice?.className).toContain("bg-orange-tint");
     expect(notice?.className).not.toContain("bg-red-tint");
     expect(notice?.textContent).toContain(t("assistant-tasks.plan_overlap_will_skip"));
-    const primaryBefore = [...host.querySelectorAll("[data-plan-actions] button")][0]!;
+    const primaryBefore = host.querySelector<HTMLButtonElement>('[data-plan-actions] [data-testid="plan-primary"]')!;
     expect(primaryBefore.textContent).toBe(t("assistant-tasks.plan_start_remaining", { count: 2 }));
 
     const toggle = host.querySelector<HTMLButtonElement>('[data-plan-overlap-toggle="0"]')!;
@@ -183,7 +183,7 @@ describe("plan start overlap notice", () => {
     await act(async () => { toggle.click(); });
     await flush();
 
-    const primaryAfter = [...host.querySelectorAll<HTMLButtonElement>("[data-plan-actions] button")][0]!;
+    const primaryAfter = host.querySelector<HTMLButtonElement>('[data-plan-actions] [data-testid="plan-primary"]')!;
     expect(primaryAfter.textContent).toBe(t("assistant-tasks.plan_start_n", { count: 3 }));
     await act(async () => { primaryAfter.click(); });
     await flush();
@@ -212,13 +212,15 @@ describe("plan start overlap notice", () => {
     await flush();
 
     const buttons = [...host.querySelectorAll<HTMLButtonElement>("[data-plan-actions] button")];
+    // the footer reads left to right as every waiting card's does (#23693): the way out, then what it asks for
     expect(buttons.map((b) => b.textContent)).toEqual([
-      t("assistant-tasks.plan_dismiss"),
       t("assistant-tasks.plan_overlap_start_anyway"),
       t("assistant-tasks.plan_edit"),
+      t("assistant-tasks.plan_dismiss"),
     ]);
+    expect(buttons.at(-1)!.dataset.testid).toBe("plan-primary");
 
-    await act(async () => { buttons[1]!.click(); });
+    await act(async () => { buttons[0]!.click(); });
     await flush();
     expect(startPlan.mock.calls[0]?.[4]).toEqual({ allowOverlapIndices: [0] });
   });

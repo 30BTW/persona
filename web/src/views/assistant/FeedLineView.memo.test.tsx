@@ -143,7 +143,7 @@ describe("FeedLineView in the main chat", () => {
     await act(() => refreshTodos());
     emit("task_plan", { plan: waiting });
     act(() => root.render(<Chat items={[item({ id: "f-repeat", ref: waiting.id, kind: "plan", body: { plan: waiting } })]} />));
-    const start = host.querySelector<HTMLButtonElement>("[data-plan-actions] button")!;
+    const start = host.querySelector<HTMLButtonElement>('[data-plan-actions] [data-testid="plan-primary"]')!;
     expect(start).not.toBeNull();
     await act(async () => {
       start.click();
@@ -203,8 +203,9 @@ describe("FeedLineView in the main chat", () => {
   it("acts on the plan from the chat's card: Dismiss goes to the hub and the card becomes its outcome", async () => {
     emit("task_plan", { plan: { ...plan("清理旧分支"), id: "p6" } });
     act(() => root.render(<Chat items={[item({ id: "f7", kind: "plan", ref: "p6" })]} />));
-    const buttons = [...(host.querySelector("[data-plan-actions]")?.querySelectorAll("button") ?? [])];
-    await act(async () => buttons.at(-1)!.click());
+    // the way out is the footer's first action (#23752); what it asks for is the last
+    const dismiss = host.querySelector<HTMLButtonElement>("[data-plan-actions] button")!;
+    await act(async () => dismiss.click());
     expect(todos.posts).toContain("/task-plans/p6/dismiss");
     expect(host.querySelector("[data-plan-actions]")).toBeNull();
   });

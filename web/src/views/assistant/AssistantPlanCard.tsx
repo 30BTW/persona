@@ -28,6 +28,7 @@ import { useChosenManager, useLinkManager } from "../../lib/manager-choice";
 import { machineStartBlocked, planOffersUltracode, ULTRACODE_FEATURE } from "../../lib/ultracode";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { StatusMark } from "../../ui/StatusMark";
 import { UltracodeChip } from "../chat/Ultracode";
 import { formatList, t } from "../../i18n";
 import { lazyPage } from "../../lib/lazy-page";
@@ -344,9 +345,13 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
     // an open plan may carry a suggested rule: its line goes under the card (#5802)
     <>
     <div className="flex flex-col gap-3 rounded-card bg-surface p-4 shadow-card">
-      <div className="flex items-center gap-1.5 text-label font-medium text-ink-2">
-        <Icon name="list" size={13} />
-        {plan.tasks.length > 1 ? t("assistant-tasks.plan_split", { count: plan.tasks.length }) : t("assistant-tasks.plan_single")}
+      {/* the shape every card that waits on the owner has (DESIGN_SYSTEM 4.8): what it is, then the one question it asks */}
+      <div className="flex flex-col gap-0.5">
+        <div className="flex min-w-0 items-center gap-1.5 text-submeta font-medium text-status-needs-ink">
+          <StatusMark state="needs_you" size="sm" label={false} />
+          {t("assistant-tasks.plan_card_kicker")}
+        </div>
+        <div className="text-card-title font-semibold text-ink">{t("assistant-tasks.plan_question", { count: plan.tasks.length })}</div>
       </div>
       {editedPlan.tasks.map((tTask, i) => {
         const c = classifications[i]!;
@@ -354,7 +359,7 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
           const covId = String(tTask.covered_by?.todo_id ?? c.ov?.todo_id ?? "").trim();
           const covUrl = safeTodoUrl(tTask.covered_by?.todo_url ?? c.ov?.todo_url);
           return (
-            <div key={i} data-plan-task-covered={i} className={cx("flex items-center justify-between gap-2 rounded-control bg-inset px-3 py-2 text-meta text-ink-2", i > 0 && "mt-0.5")}>
+            <div key={i} data-plan-task-covered={i} className="flex items-center justify-between gap-2 rounded-control bg-inset px-3 py-2 text-meta text-ink-2">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-medium text-ink-2 line-through decoration-ink-3/50">{tTask.title}</span>
                 <span className="shrink-0 whitespace-nowrap rounded-full bg-field px-2 py-0.5 text-submeta font-medium text-ink-2">
@@ -386,7 +391,7 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
           ? t("assistant-tasks.plan_overlap_suspected_title", { title: susTitle })
           : t("assistant-tasks.plan_overlap_suspected_untitled");
         return (
-          <div key={i} className="flex min-w-0 flex-col gap-2">
+          <div key={i} data-plan-task={i} className="flex min-w-0 flex-col gap-2 rounded-control bg-inset px-3 py-2.5">
             <div className={cx(c.isPreSkipped && "opacity-70")}>
               <PlanTaskRow n={i + 1} task={tTask} numbered={plan.tasks.length > 1} numberClass={numberClass} ultra={blocked && planOffersUltracode(tTask) ? { on: ultracode[i], blocked: blocked[i], usesDefault: !ultracode[i] && tTask.ultracode === undefined } : undefined} busy={busy} onUltra={(on) => setUltraChoice((ch) => ({ ...ch, [i]: on }))} />
             </div>
@@ -466,38 +471,43 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
       )}
       {/* Start stays in reach (#3822): a card taller than the tray it scrolls in (several tasks, an opened brief) keeps
           its buttons at the tray's bottom edge; a card that fits looks as it did (the padding it takes it gives back) */}
-      <div data-plan-actions className="sticky bottom-0 z-[1] -mx-4 -mt-2 -mb-4 flex gap-2 rounded-b-card bg-surface px-4 pt-2 pb-4">
+      {/* the footer every waiting card has: the way out on the left, the action it asks for last on the right */}
+      <div data-plan-actions className="sticky bottom-0 z-[1] -mx-4 -mt-2 -mb-4 flex flex-wrap items-center gap-2 rounded-b-card bg-surface px-4 pt-2 pb-4">
         {startCount === 0 ? (
           <>
-            <Button tone="accent" busy={busy} onClick={() => run(() => dismissPlan(plan))} className="flex-1 whitespace-nowrap">
-              {t("assistant-tasks.plan_dismiss")}
-            </Button>
             {singleSuspected && (
-              <Button disabled={busy} onClick={() => startWith(startEdits(), { allowOverlapIndices: [0] })} className="whitespace-nowrap">
+              <Button tone="quiet" disabled={busy} onClick={() => startWith(startEdits(), { allowOverlapIndices: [0] })} className="whitespace-nowrap">
                 {t("assistant-tasks.plan_overlap_start_anyway")}
               </Button>
             )}
-            {coveredIndicesSet.size < plan.tasks.length && (
-              <Button disabled={busy} onClick={() => setEditing(true)} className="whitespace-nowrap">
-                {t("assistant-tasks.plan_edit")}
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+              {coveredIndicesSet.size < plan.tasks.length && (
+                <Button disabled={busy} onClick={() => setEditing(true)} className="whitespace-nowrap">
+                  {t("assistant-tasks.plan_edit")}
+                </Button>
+              )}
+              <Button tone="accent" testId="plan-primary" busy={busy} onClick={() => run(() => dismissPlan(plan))} className="whitespace-nowrap">
+                {t("assistant-tasks.plan_dismiss")}
               </Button>
-            )}
+            </div>
           </>
         ) : (
           <>
-            <Button tone="accent" busy={busy} onClick={() => startWith(startEdits(), startOptions)} className="flex-1 whitespace-nowrap">
-              {hasAnySkipped
-                ? t("assistant-tasks.plan_start_remaining", { count: startCount })
-                : plan.tasks.length > 1
-                  ? t("assistant-tasks.plan_start_n", { count: plan.tasks.length })
-                  : t("assistant-tasks.plan_start")}
-            </Button>
-            <Button disabled={busy} onClick={() => setEditing(true)} className="whitespace-nowrap">
-              {t("assistant-tasks.plan_edit")}
-            </Button>
-            <Button disabled={busy} onClick={() => run(() => dismissPlan(plan))} className="whitespace-nowrap">
+            <Button tone="quiet" disabled={busy} onClick={() => run(() => dismissPlan(plan))} className="whitespace-nowrap">
               {t("assistant-tasks.plan_dismiss")}
             </Button>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+              <Button disabled={busy} onClick={() => setEditing(true)} className="whitespace-nowrap">
+                {t("assistant-tasks.plan_edit")}
+              </Button>
+              <Button tone="accent" testId="plan-primary" busy={busy} onClick={() => startWith(startEdits(), startOptions)} className="whitespace-nowrap">
+                {hasAnySkipped
+                  ? t("assistant-tasks.plan_start_remaining", { count: startCount })
+                  : plan.tasks.length > 1
+                    ? t("assistant-tasks.plan_start_n", { count: plan.tasks.length })
+                    : t("assistant-tasks.plan_start")}
+              </Button>
+            </div>
           </>
         )}
       </div>
@@ -591,7 +601,7 @@ function PlanTaskRow({ n, task, numbered, numberClass, ultra, busy, onUltra }: {
     { icon: "agent", text: task.model || [launcher && providerTitle(launcher), task.tier && t("assistant-tasks.preset", { tier: task.tier })].filter(Boolean).join(" · ") || t("assistant-tasks.default_model"), title: (launcher && providerIdNote(launcher)) || undefined },
   ];
   return (
-    <div className={cx("flex flex-col gap-1.5", n > 1 && "border-t border-line pt-3")}>
+    <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline gap-2 text-card-title font-semibold">
         {numbered && <span className={cx("flex size-[18px] shrink-0 items-center justify-center rounded-full bg-accent-tint", numberClass, "font-bold text-accent")}>{n}</span>}
         {task.title}

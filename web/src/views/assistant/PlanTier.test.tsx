@@ -82,7 +82,7 @@ it("keeps the launcher ID and the plan controls available during a slow or faile
   let respond!: (response: Response) => void;
   fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { respond = resolve; }));
   await render(plan([task({ launcher: "team-relay" })]));
-  const start = host.querySelector<HTMLButtonElement>("[data-plan-actions] button");
+  const start = host.querySelector<HTMLButtonElement>('[data-plan-actions] [data-testid="plan-primary"]');
   const remember = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
   expect(modelConfigRequests()).toHaveLength(1);
   expect(host.textContent).toContain("team-relay");
