@@ -197,6 +197,7 @@ func (s *Service) codexPending(machine string, ix proto.Interaction) *pending {
 			delete(s.fleet.codexAnnounced, ix.ID)
 			delete(s.fleet.codexEnded, ix.ID)
 			s.fleet.mu.Unlock()
+			s.cardBurstTracker().ResetPattern(s.cardBurstScope(answerCtx, ix), ix)
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(answerCtx), codexAnswerTimeout)
 		defer cancel()

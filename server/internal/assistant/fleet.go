@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -47,6 +48,7 @@ type fleetBook struct {
 	mu               sync.Mutex
 	interactions     map[string]*pending
 	admissions       map[string]*interactionAdmission
+	cardBurst        *cardburst.Tracker
 	seen             map[[2]string]time.Time            // (machine, session) -> when the user last looked at it
 	seenLoaded       bool                               // seen holds the table's times (loadSeen succeeded once)
 	engagement       map[[2]string]db.SessionEngagement // (machine, session) -> user opens & messages (#18806)

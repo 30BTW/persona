@@ -1444,6 +1444,29 @@ kept for one conversation come together as one block, and a wake that delivers o
 carries the others kept for it (`server/internal/assistant/a2a_inturn.go`, `server/internal/assistant/inturn`). A
 dispatched task's end notice names the conversation supervising it.
 
+#### Repeated card burst coalescing and fail-closed circuit breaker
+
+**Audience: people who run long-lived Agents and supervisors through Persona.** When a looping Agent repeatedly triggers
+similar permission or ask cards within one task or session, `server/internal/assistant/cardburst` groups requests by
+`(task or session scope, interaction kind, risk/gate class, normalized tool/command pattern)`. Dynamic argument values
+(URLs, paths, numbers, IDs) are normalized into placeholders while preserving tool identity, command verbs, mutating or
+method flags (`-X DELETE`, `-rf`, `--force`, redirections, command substitutions), and gate markers (`DecisionClass`,
+`OutwardWrite`, `Secret`, `Fields`, `Private`, `GatedCommand`) so distinct or higher-risk actions are never conflated.
+
+- **Coalescing (3rd–5th matching card in a 5-minute window)**: the card still appears in the apps for manual review
+  (never auto-allowed), carrying a repeat note with the burst count, while duplicate phone pushes, channel alerts, and
+  repeated supervisor wake relays are suppressed (`card_burst_coalesced`).
+- **Fail-closed circuit breaker (6th+ matching card in a 5-minute window, 3-minute cooldown)**: hook-waited permission
+  and plan requests are immediately denied fail-closed (`Allow: false` / `Approve: false`) with a clear summary naming
+  the repeat count, normalized pattern, latest sample, and cooldown (`card_burst_tripped`), stopping card storms without
+  ever granting permission. Announce-only permission or plan ingresses (such as node-listed Codex cards) and question,
+  screen, or elicitation bursts keep notifications and supervisor wakes suppressed while remaining manually answerable
+  (never auto-allowed).
+- **Clean reset and non-interference**: different tools, different risk classes, different interaction kinds, and
+  different tasks or sessions are unaffected. Explicit approval or answering a card resets that pattern's burst state
+  immediately, and open breakers reset automatically once the cooldown window expires; denials, cancellations, and
+  expirations keep the burst count so sequential retry storms of denied commands still trip fail-closed.
+
 #### Agents' cards to the owner (#20354, #22285)
 
 **Audience: owners who control which Agents go to a supervisor first.** Settings › Assistant › Agent follow-up › "Which

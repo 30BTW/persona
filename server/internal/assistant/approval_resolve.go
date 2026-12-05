@@ -331,6 +331,7 @@ func (s *Service) finishPrepared(p *pending, status string) error {
 	}
 	if kept != nil {
 		s.channelsEnded(p.ix, kept)
+		s.cardBurstTracker().OnResolved(s.cardBurstScope(context.Background(), p.ix), p.ix, *kept, status)
 		s.interactionResolvedSoon(context.Background(), InteractionResolved{Interaction: p.ix, Resolution: *kept, Status: status})
 	}
 	if p.resolved != nil {

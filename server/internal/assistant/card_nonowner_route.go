@@ -196,6 +196,10 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 	shown := p.ix
 	s.fleet.mu.Unlock()
 	s.show(shown)
+	if v, suppressed := s.cardBurstTracker().ShouldSuppressNotification(ix.ID); suppressed {
+		s.noteCardBurstCoalesced(ix, v, "nonowner_route")
+		return true
+	}
 
 	data := prompts.RoutedCard{Language: string(s.lang(ctx))}
 	if src == cardConfirmOutbound {
