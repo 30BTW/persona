@@ -274,7 +274,7 @@ export function resolveFallbackBadge(record: NotificationRecord): NotificationFa
   if (status === 'not_configured') {
     return { tone: 'neutral', channel, labelKey: 'notif_fallback_not_configured', detail };
   }
-  return channel ? { tone: 'neutral', channel, labelKey: 'notif_fallback_generic', detail } : undefined;
+  return (channel || status) ? { tone: 'neutral', channel, labelKey: 'notif_fallback_generic', detail } : undefined;
 }
 
 export function resolveNotificationDestination(
@@ -531,17 +531,11 @@ export function filterNotifications(
   entries: readonly AssistantNotificationEntry[],
   filter: AssistantNotificationsFilter
 ): AssistantNotificationEntry[] {
-  if (filter === 'unhandled') return entries.filter((item: AssistantNotificationEntry) => !item.isHandled);
+  if (filter === 'unhandled') {
+    return entries.filter((item: AssistantNotificationEntry) => !item.isHandled && !item.intercept && item.canAck);
+  }
   if (filter === 'handled') return entries.filter((item: AssistantNotificationEntry) => item.isHandled);
   return entries.slice();
-}
-
-export function countUnhandledNotifications(entries: readonly AssistantNotificationEntry[]): number {
-  let count = 0;
-  for (const entry of entries) {
-    if (!entry.isHandled) count++;
-  }
-  return count;
 }
 
 export function assistantNotificationConcernsManager(

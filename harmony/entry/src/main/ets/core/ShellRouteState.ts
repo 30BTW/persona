@@ -25,7 +25,7 @@ export interface ShellOverlayFlags {
   readonly autoChatsSheetShown: boolean;
   readonly spacesSheetShown: boolean;
   readonly directionsSheetShown: boolean;
-  readonly notificationsSheetShown: boolean;
+  readonly notificationsSheetShown?: boolean;
   readonly weeklyReviewSheetShown: boolean;
   readonly urgentCallOverlayVisible: boolean;
   readonly pushInterceptsSheetShown: boolean;
@@ -61,7 +61,7 @@ export function hasAnyShellOverlayOpen(f: ShellOverlayFlags): boolean {
     f.autoChatsSheetShown ||
     f.spacesSheetShown ||
     f.directionsSheetShown ||
-    f.notificationsSheetShown ||
+    Boolean(f.notificationsSheetShown) ||
     f.weeklyReviewSheetShown ||
     f.urgentCallOverlayVisible ||
     f.pushInterceptsSheetShown ||
@@ -94,7 +94,7 @@ export function hasCompetingShellModalOverlay(f: ShellOverlayFlags): boolean {
     f.autoChatsSheetShown ||
     f.spacesSheetShown ||
     f.directionsSheetShown ||
-    f.notificationsSheetShown ||
+    Boolean(f.notificationsSheetShown) ||
     f.weeklyReviewSheetShown ||
     f.urgentCallOverlayVisible ||
     f.pushInterceptsSheetShown ||

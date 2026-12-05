@@ -10,7 +10,6 @@ import {
   assistantNotificationConcernsManager,
   assistantNotificationsPath,
   buildNotificationAckPayload,
-  countUnhandledNotifications,
   filterNotifications,
   mergeNotificationsAndIntercepts,
   parseAssistantNotificationsResponse,
@@ -40,8 +39,6 @@ export class AssistantNotificationsStore {
   @Trace entries: AssistantNotificationEntry[] = [];
   @Trace unhandledEntries: AssistantNotificationEntry[] = [];
   @Trace handledEntries: AssistantNotificationEntry[] = [];
-  @Trace unhandledCount: number = 0;
-  @Trace handledCount: number = 0;
   @Trace busyIds: string[] = [];
   @Trace isRefreshing: boolean = false;
   @Trace errorMessage: string = '';
@@ -157,8 +154,6 @@ export class AssistantNotificationsStore {
     this.entries = [];
     this.unhandledEntries = [];
     this.handledEntries = [];
-    this.unhandledCount = 0;
-    this.handledCount = 0;
   }
 
   setVisible(visible: boolean): void {
@@ -494,8 +489,6 @@ export class AssistantNotificationsStore {
     this.entries = merged;
     this.unhandledEntries = unhandled;
     this.handledEntries = handled;
-    this.unhandledCount = countUnhandledNotifications(merged);
-    this.handledCount = handled.length;
   }
 
   private configureIfNeeded(model: ClientModel): void {

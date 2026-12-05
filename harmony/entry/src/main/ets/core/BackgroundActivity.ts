@@ -56,7 +56,8 @@ function backgroundInput(item: TranscriptItem): boolean {
   const persisted = persistedSource(body);
   const source = explicit || (!item.client_msg_id && !item.from ? persisted : undefined);
   const injected = object(item.injected);
-  if (source?.kind === 'conversation' || source?.kind === 'patrol') return true;
+  if (injected?.kind === 'task_notice') return false;
+  if (source?.kind === 'conversation' || source?.kind === 'patrol' || source?.kind === 'notice') return true;
   if (source?.kind === 'followup') {
     return injected?.state !== 'limit_continue' && injected?.state !== 'wake' && typeof source.title === 'string' && !!source.title.trim();
   }

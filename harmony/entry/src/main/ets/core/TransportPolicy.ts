@@ -1,8 +1,43 @@
 export const AGENT_MESSAGE_HOLD = "agent_message_hold";
 export const CLOSEOUT_MARKDOWN_FEATURE = "closeout.markdown.v1";
+export const FEED_FULL_FEATURE = "feed_full";
 
 export function isAgentMessagePost(method: string, path: string): boolean {
   return method === "POST" && /^\/api\/v1\/sessions\/[^/]+\/[^/]+\/messages$/.test(path);
+}
+
+export function isAssistantFeedGet(method: string, path: string): boolean {
+  return method.toUpperCase() === "GET" && /^\/api\/v1\/assistant\/conversations\/[^/?]+\/feed(?:\?|$)/.test(path);
+}
+
+export function mergeFeatureHeader(existing: string | undefined, required: string): string {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const rawList of [existing || "", required || ""]) {
+    for (const token of rawList.split(",")) {
+      const clean = token.trim();
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out.join(", ");
+}
+
+export function resolveHttpFeaturesHeader(method: string, path: string, existing: string | undefined): string | undefined {
+  const verb = method.toUpperCase();
+  if (isAgentMessagePost(verb, path)) {
+    return mergeFeatureHeader(existing, AGENT_MESSAGE_HOLD);
+  }
+  if (verb === "GET") {
+    let merged = mergeFeatureHeader(existing, CLOSEOUT_MARKDOWN_FEATURE);
+    if (isAssistantFeedGet(verb, path)) {
+      merged = mergeFeatureHeader(merged, FEED_FULL_FEATURE);
+    }
+    return merged || undefined;
+  }
+  const clean = mergeFeatureHeader(existing, "");
+  return clean || undefined;
 }
 
 /** A 202 alone is not a delivery receipt. Only accept custody for this exact Agent operation. */

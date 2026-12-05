@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('.ets') && specifier === '../core/OutboundSenders') {
+    if (context.parentURL?.endsWith('.ets') && ['../core/OutboundSenders', '../core/TransportPolicy'].includes(specifier)) {
       return {url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true};
     }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {

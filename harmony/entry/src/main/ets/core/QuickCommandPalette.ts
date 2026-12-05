@@ -573,19 +573,16 @@ function buildActionEntries(
   }
 
   if (options.showNotifications === true) {
-    const unread = options.unhandledNotificationCount && options.unhandledNotificationCount > 0
-      ? options.unhandledNotificationCount
-      : 0;
     candidates.push({
       id: 'action:open_notifications',
       category: 'actions',
-      title: labels?.openNotifications || 'Notifications',
+      title: labels?.openNotifications || 'Inbox › History',
       subtitle: '',
-      badge: unread > 0 ? (unread > 99 ? '99+' : String(unread)) : '',
-      tone: unread > 0 ? 'needs_you' : 'accent',
+      badge: '',
+      tone: 'accent',
       iconKey: 'notifications',
       actionId: 'open_notifications',
-      keywords: ['notifications', 'alerts', 'briefing', 'silent', 'held', '通知', '提醒', '通知センター']
+      keywords: ['notifications', 'alerts', 'briefing', 'silent', 'held', 'history', 'inbox', '通知', '提醒', '记录', '收件箱', '通知センター', '履歴']
     });
   }
 

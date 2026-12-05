@@ -48,7 +48,6 @@ import { PostPairingNetworkSheet } from './PostPairingNetworkSheet';
 import { MeetingTapesPage } from './MeetingTapesPage';
 import { PersonaEmptyState } from './PersonaEmptyState';
 import { NotificationSettingsPanel } from './NotificationSettingsSheet';
-import { AssistantNotificationsStore, assistantNotificationsStore } from '../models/AssistantNotificationsStore';
 import { TranslationSettingsSheet } from './TranslationSettingsSheet';
 import { ModelProfilesSection } from './ModelProfilesSection';
 import { SecretProviderSections } from './SecretCardsForm';
@@ -157,7 +156,6 @@ export struct SettingsPage {
   private catalogBindingOwner: Object | undefined;
   private catalogBindingScope: string = '';
   @Local notifications: NativeNotifications = nativeNotifications;
-  @Local private notificationsStore: AssistantNotificationsStore = assistantNotificationsStore;
   @Local addComputerOpen: boolean = false;
   @Local computerName: string = '';
   @Local computerOs: string = 'mac';
@@ -267,7 +265,6 @@ export struct SettingsPage {
   private basePage(): string { return this.page==='models' ? 'models_catalog' : this.page === 'extension_detail' || this.page === 'extension_catalog' ? 'extensions' : this.page === 'connector_detail' ? 'connectors' : this.page === 'channel_detail' ? 'channels' : this.page; }
   private async loadSettingsPage(): Promise<void> {
     if (!this.mounted || !this.active) return;
-    if (this.page === 'notifications') this.notificationsStore.configure(this.model);
     if (this.page === 'integrations' || this.page === 'assistant_watches') return;
     if (this.page === 'machines') { await this.loadMachineDirectory(); return; }
     const page = this.page, owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), revision = ++this.machineRevision, target = owner.selected;
@@ -1510,6 +1507,48 @@ export struct SettingsPage {
           this.onOpen('assistant_watches');
         })
         .id('schedules.watches')
+      }
+      ListItem() {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: Tokens.inset }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.bell')).fontSize('17vp').fontColor([Colors.link]).accessibilityLevel('no')
+            }.width(32).height(32).backgroundColor(Colors.control).borderRadius(Tokens.radiusControl)
+            Column({ space: 2 }) {
+              Text(tr('inbox_history_link_label'))
+                .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('cardTitle'))
+                .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Colors.ink)
+                .width('100%')
+              Text(tr('inbox_history_palette_title'))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.secondary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            SymbolGlyph(Symbols.expand).fontSize('14vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+          }
+          .width('100%')
+          .constraintSize({ minHeight: Tokens.touch })
+          .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceM, bottom: Tokens.spaceM })
+        }
+        .buttonStyle(ButtonStyleMode.TEXTUAL)
+        .width('100%')
+        .backgroundColor(Colors.surface)
+        .borderRadius(PhoneStyle.cardRadius)
+        .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
+        .shadow(PhoneStyle.cardElevation(this.env.dark))
+        .onClick(() => {
+          Haptics.tap();
+          this.onOpen('assistant_notifications');
+        })
+        .id('schedules.notifications_history')
       }
       if (this.scheduleRunBindings.length) ListItem() { PhoneSectionTitle({text:tr('phone_history')}) }
       ForEach(this.scheduleRunBindings, (binding: BoundRow<ManagementRow>) => {
@@ -3840,13 +3879,13 @@ export struct SettingsPage {
           Row({ space: Tokens.inset }) {
             SymbolGlyph($r('sys.symbol.bell')).fontSize('18vp').fontColor([Colors.link]).accessibilityLevel('no')
             Column({ space: 2 }) {
-              Text(tr('notif_center_title'))
+              Text(tr('inbox_history_link_label'))
                 .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('cardTitle'))
                 .maxFontScale(Tokens.typeMaxScale('cardTitle'))
                 .fontColor(Colors.ink)
                 .width('100%')
-              Text(tr('notif_center_subtitle'))
+              Text(tr('inbox_history_palette_title'))
                 .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('caption'))
                 .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -3856,20 +3895,6 @@ export struct SettingsPage {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            if (this.notificationsStore.unhandledCount > 0) {
-              Text(this.notificationsStore.unhandledCount > 99 ? '99+' : String(this.notificationsStore.unhandledCount))
-                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontFeature(Tokens.tabularNumerals)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Colors.link)
-                .padding({ left: Tokens.spaceSm, right: Tokens.spaceSm, top: 2, bottom: 2 })
-                .backgroundColor(Colors.control)
-                .borderRadius(Tokens.radiusCapsule)
-                .maxLines(1)
-                .id('settings.notifications.center.badge')
-            }
             SymbolGlyph($r('sys.symbol.chevron_right')).fontSize('14vp').fontColor([Colors.secondary])
           }
           .width('100%')

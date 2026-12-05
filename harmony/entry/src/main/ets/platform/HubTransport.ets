@@ -12,7 +12,7 @@ import { bundleManager } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { i18n } from '@kit.LocalizationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { AGENT_MESSAGE_HOLD, CLOSEOUT_MARKDOWN_FEATURE, isAgentMessagePost, heldReceipt202, hubUserMessage, planOverlapRef, publicMutationError, writeResultUnknown } from '../core/TransportPolicy';
+import { AGENT_MESSAGE_HOLD, CLOSEOUT_MARKDOWN_FEATURE, isAgentMessagePost, heldReceipt202, hubUserMessage, planOverlapRef, publicMutationError, resolveHttpFeaturesHeader, writeResultUnknown } from '../core/TransportPolicy';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { cert } from '@kit.DeviceCertificateKit';
 import { connection, socket } from '@kit.NetworkKit';
@@ -490,17 +490,22 @@ export class HubTransport {
       Object.keys(extraHeaders).some((k: string) => k.toLowerCase() === 'x-persona-manager' && extraHeaders[k] === '');
     const target = this.endpoint.origin + routePath(this.endpoint, path),
       headers = this.authHeaders(!defaultHealthIntakeRoute(path, verb) && !suppressManager);
+    let callerFeatures = '';
     if (extraHeaders) {
       for (const headerName of Object.keys(extraHeaders)) {
         const headerVal = extraHeaders[headerName];
         if (!/^[A-Za-z0-9-]+$/.test(headerName) || typeof headerVal !== 'string' || /[\r\n\u0000]/.test(headerVal)) continue;
         if (headerName.toLowerCase() === 'x-persona-manager' && headerVal === '') continue;
+        if (headerName.toLowerCase() === 'x-persona-features') {
+          callerFeatures = callerFeatures ? callerFeatures + ', ' + headerVal : headerVal;
+          continue;
+        }
         headers[headerName] = headerVal;
       }
     }
     const messagePost = isAgentMessagePost(verb, path);
-    if (messagePost) headers['X-Persona-Features'] = AGENT_MESSAGE_HOLD;
-    else if (verb === 'GET' && !headers['X-Persona-Features']) headers['X-Persona-Features'] = CLOSEOUT_MARKDOWN_FEATURE;
+    const resolvedFeatures = resolveHttpFeaturesHeader(verb, path, callerFeatures);
+    if (resolvedFeatures) headers['X-Persona-Features'] = resolvedFeatures;
     if (body !== undefined) headers['Content-Type'] = contentType;
     if (opId) {
       if (!/^[A-Za-z0-9._:-]{1,128}$/.test(opId)) throw new Error('invalid_operation_id');

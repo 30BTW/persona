@@ -25,6 +25,8 @@ import {
   shouldInvalidateInboxSenders
 } from '../core/OutboundSenders';
 
+const ASSISTANT_FEED_FULL_FEATURE: string = 'feed_full';
+
 function makeMessageClientId(counter: number): string {
   return 'msg-' + Date.now().toString(36) + '-' + String(counter) + '-' + Math.random().toString(36).slice(2, 10);
 }
@@ -618,7 +620,18 @@ export class AssistantFeedModel {
   private async readPage(run: number, cursor: string = '', since: string = ''): Promise<Record<string, Object> | undefined> {
     if (!this.current(run) || !this.repository) return undefined;
     const path = this.feedPath(cursor, since), sequence=++this.pageRead;
-    const result = await this.repository.call(path);
+    const result = await this.repository.call(
+      path,
+      'GET',
+      {},
+      '',
+      undefined,
+      false,
+      undefined,
+      false,
+      undefined,
+      { 'X-Persona-Features': ASSISTANT_FEED_FULL_FEATURE }
+    );
     if (!this.current(run)) return undefined;
     this.mergePage(result,sequence,!cursor && !since);
     return result;

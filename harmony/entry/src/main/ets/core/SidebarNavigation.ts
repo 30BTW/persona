@@ -41,7 +41,6 @@ export const DEFAULT_HARMONY_SIDEBAR_KEYS: readonly string[] = [
   'recordings',
   'inbox',
   'todos',
-  'notifications',
   'schedules',
   'knowledge',
   'health',

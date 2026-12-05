@@ -16,6 +16,7 @@ import { ResourceRow, Wire, ChatMessage, Decision, DecisionField, SessionLaunche
 import { LocalStore } from '../platform/LocalStore';
 import { MutationStore, MutationRecord } from './MutationStore';
 
+const REPO_FEED_FULL_FEATURE: string = 'feed_full';
 const HUB_SWITCH_SEND_WAIT_MS: number = 510000;
 
 export function segment(value: string): string { return encodeURIComponent(value); }
@@ -255,7 +256,20 @@ export class HubRepository {
   async feed(row: ResourceRow): Promise<Record<string, Object>> {
     return this.call('/api/v1/sessions/' + segment(row.machine) + '/' + segment(row.session || row.id) + '/items?lines=80&fold_work=1&lazy_images=1');
   }
-  async cards(row: ResourceRow): Promise<Record<string, Object>> { return this.call('/api/v1/assistant/conversations/' + segment(row.id) + '/feed'); }
+  async cards(row: ResourceRow): Promise<Record<string, Object>> {
+    return this.call(
+      '/api/v1/assistant/conversations/' + segment(row.id) + '/feed',
+      'GET',
+      {},
+      '',
+      undefined,
+      false,
+      undefined,
+      false,
+      undefined,
+      { 'X-Persona-Features': REPO_FEED_FULL_FEATURE }
+    );
+  }
   async branch(row: ResourceRow, branchId: string, admit?: () => boolean): Promise<Record<string, Object>> {
     const path = '/api/v1/assistant/conversations/' + segment(row.machine) + '/' + segment(row.session || row.id) +
       '/branches/' + segment(branchId) + '?fold_work=1&lazy_images=1';

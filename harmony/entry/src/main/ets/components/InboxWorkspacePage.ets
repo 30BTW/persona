@@ -57,6 +57,13 @@ import { PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { computeHorizontalEdgeFade } from '../core/VisualCraft';
 import type { HorizontalEdgeFadeMetrics } from '../core/VisualCraft';
 import { EdgeFadeScroller, HorizontalEdgeFadeOverlay } from './EdgeFade';
+import { AssistantNotificationsPage } from './AssistantNotificationsPage';
+import type { InboxTodoForwardPresentation, InboxWorkspaceTab } from '../core/InboxHistoryTab';
+import {
+  defaultInboxTab,
+  resolveTodoForwardPresentation,
+  shouldShowInboxSearchAndActions
+} from '../core/InboxHistoryTab';
 import { PersonaEmptyState } from './PersonaEmptyState';
 import { PersonaSkeleton } from './PersonaSkeleton';
 
@@ -289,10 +296,18 @@ export struct InboxWorkspacePage {
   @Param toolbarActions: boolean = false;
   @Param keyboardCommand: string = '';
   @Param keyboardSeq: number = 0;
+  @Param requestedTab: InboxWorkspaceTab = 'inbox';
+  @Param tabRequestSeq: number = 0;
+  @Param historyFocusId: string = '';
+  @Event onTabChanged: (tab: InboxWorkspaceTab) => void = (_tab: InboxWorkspaceTab) => {};
   @Event onComposeAvailability:(enabled:boolean)=>void=()=>{};
   @Event onChanged: () => void = (): void => {};
   @Event onOpen: (row: ResourceRow) => void = (_row: ResourceRow) => {};
   @Event onOpenResource: (row: ResourceRow) => void = (_row: ResourceRow) => {};
+  @Event onOpenHistoryTodo: (todoId: string) => void = (_todoId: string) => {};
+  @Event onOpenHistoryTaskRun: (taskId: string, runId?: string) => void = (_taskId: string, _runId?: string) => {};
+  @Event onOpenHistorySettings: () => void = () => {};
+  @Event onOpenWeeklyReview: (reviewId?: string) => void = (_reviewId?: string) => {};
   @Event onHandoff: (row: ResourceRow) => void = (_row: ResourceRow) => {};
   @Event onBatchHandoffPrompt: (snippet: string, count: number) => void = () => {};
   @Event onLink: (address: string) => void = (_address: string) => {};
@@ -342,6 +357,7 @@ export struct InboxWorkspacePage {
   @Local mediaBusy: boolean = false;
   @Local refreshing: boolean = false;
   @Local error: string = '';
+  @Local private activeTab: InboxWorkspaceTab = defaultInboxTab();
   private active: boolean = false;
   private pendingHandoff: boolean = false;
   private handoffLoaded: boolean = false;
@@ -349,6 +365,8 @@ export struct InboxWorkspacePage {
 
   aboutToAppear(): void {
     if (this.list) this.grouping.load(this.uiContext());
+    this.activeTab = this.tabRequestSeq > 0 ? this.requestedTab : defaultInboxTab();
+    this.onTabChanged(this.activeTab);
     this.active = true; this.pendingHandoff = this.handoffRequested; this.handoffLoaded = false;
     this.stopEvents = this.model.observeEvents((payload: string): void => {
       if (!this.active || !this.visible || !this.list) return;
@@ -399,10 +417,82 @@ export struct InboxWorkspacePage {
     if (this.active && this.visible && this.list) this.workspace.refresh().catch(() => undefined);
   }
   @Monitor('composeRevision') composeRequested():void {
-    if (this.active && this.visible && this.list && !this.sheetOpen && this.model.mailModuleAllowed() && this.workspace.canComposeMail()) this.openMailCompose();
+    if (this.active && this.visible && this.list && shouldShowInboxSearchAndActions(this.activeTab) && !this.sheetOpen && this.model.mailModuleAllowed() && this.workspace.canComposeMail()) this.openMailCompose();
   }
-  @Monitor('visible','model.connected','model.features','workspace.filterAddresses','workspace.writeState','workspace.handoffBusy','workspace.attachmentBusy') composeAvailabilityChanged():void {
-    if (this.active && this.visible && this.list) this.onComposeAvailability(this.model.mailModuleAllowed() && this.workspace.canComposeMail());
+  @Monitor('visible','model.connected','model.features','workspace.filterAddresses','workspace.writeState','workspace.handoffBusy','workspace.attachmentBusy','activeTab') composeAvailabilityChanged():void {
+    if (this.active && this.visible && this.list) {
+      this.onComposeAvailability(shouldShowInboxSearchAndActions(this.activeTab) && this.model.mailModuleAllowed() && this.workspace.canComposeMail());
+    }
+  }
+  @Monitor('tabRequestSeq') tabRequestChanged(): void {
+    if (!this.active || !this.list) return;
+    this.selectWorkspaceTab(this.requestedTab, false);
+  }
+  private selectWorkspaceTab(tab: InboxWorkspaceTab, haptic: boolean = true): void {
+    if (this.activeTab !== tab && haptic) Haptics.selection();
+    if (tab === 'history') {
+      this.workspace.exitSelecting();
+      this.batchAnchorId = '';
+      this.shiftHeld = false;
+      this.setInboxSearchFocused(false);
+    }
+    this.activeTab = tab;
+    this.onTabChanged(tab);
+    if (this.active && this.visible && this.list) {
+      this.onComposeAvailability(shouldShowInboxSearchAndActions(tab) && this.model.mailModuleAllowed() && this.workspace.canComposeMail());
+    }
+  }
+  private waitingHistoryCardIds(): string[] {
+    const ids: string[] = [];
+    for (const session of this.workspace.waitingAgents) {
+      if (session.id) ids.push(session.id);
+      const ixId = Wire.text(session.data(), 'interaction_id');
+      if (ixId) {
+        ids.push(ixId);
+        ids.push('ix:' + ixId);
+      }
+    }
+    for (const decision of this.model.pendingDecisions) {
+      if (decision.id) {
+        ids.push(decision.id);
+        ids.push('ix:' + decision.id);
+      }
+    }
+    return ids;
+  }
+  private rowForward(row: ResourceRow): InboxTodoForwardPresentation | null {
+    return resolveTodoForwardPresentation(row.data()['todo_forward']);
+  }
+  private detailForward(): InboxTodoForwardPresentation | null {
+    return resolveTodoForwardPresentation(this.workspace.detail['todo_forward']);
+  }
+  @Builder todoForwardBadgeRow(fwd: InboxTodoForwardPresentation, identity: string, showReason: boolean) {
+    Flex({
+      wrap: FlexWrap.Wrap,
+      alignItems: ItemAlign.Center,
+      alignContent: FlexAlign.Center,
+      space: { main: LengthMetrics.vp(Tokens.spaceSm), cross: LengthMetrics.vp(Tokens.spaceXs) }
+    }) {
+      PersonaStatusPill({
+        tone: fwd.tone === 'danger' ? 'danger' : 'neutral',
+        label: tr(fwd.labelKey),
+        identity: identity + '.pill'
+      })
+      if (showReason && (fwd.reasonKey || fwd.rawReason)) {
+        Text(fwd.reasonKey ? tr(fwd.reasonKey) : fwd.rawReason)
+          .fontSize(Tokens.typeSize('caption', this.listCompact()))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.listCompact()))
+          .fontColor(Colors.secondary)
+          .wordBreak(WordBreak.BREAK_WORD)
+          .maxLines(3)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .id(identity + '.reason')
+      }
+    }
+    .width('100%')
+    .id(identity)
   }
   private acknowledged(changed: boolean): void { if (changed && this.active && this.visible) this.onChanged(); }
 
@@ -909,7 +999,7 @@ export struct InboxWorkspacePage {
 
   @Monitor('keyboardSeq')
   onInboxKeyboardCommand(): void {
-    if (!this.visible || !this.list || !this.keyboardCommand) return;
+    if (!this.visible || !this.list || !shouldShowInboxSearchAndActions(this.activeTab) || !this.keyboardCommand) return;
     const rows = this.visibleInboxRows();
     if (this.keyboardCommand === 'next' && rows.length > 0) {
       this.focusedRowIndex = (this.focusedRowIndex + 1) % rows.length;
@@ -935,6 +1025,7 @@ export struct InboxWorkspacePage {
   }
 
   private handleInboxListKey(event: KeyEvent): void {
+    if (!shouldShowInboxSearchAndActions(this.activeTab)) return;
     if (event.keyCode === KeyCode.KEYCODE_SHIFT_LEFT || event.keyCode === KeyCode.KEYCODE_SHIFT_RIGHT) {
       this.shiftHeld = event.type === KeyType.Down;
       return;
@@ -1428,9 +1519,50 @@ export struct InboxWorkspacePage {
       .responseRegion(this.isSectionTappable(section) ? ButtonStyles.barTouchRegion(36) : {x:0,y:0,width:'100%',height:'100%'})
       .accessibilityGroup(true).onClick(() => this.toggleSection(section)).id('inbox.section.'+section.key)
   }
+  @Builder inboxViewSwitch() {
+    Row() {
+      ForEach(['inbox', 'history'] as InboxWorkspaceTab[], (tab: InboxWorkspaceTab) => {
+        Button({ type: ButtonType.Capsule }) {
+          Text(tr(tab === 'inbox' ? 'inbox_tab_inbox' : 'inbox_tab_history'))
+            .fontSize(Tokens.typeSize('caption', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.navigationTextMaxScale)
+            .fontColor(this.activeTab === tab && Colors.systemControls ? $r('app.color.phone_filter_segment_ink') : Colors.ink)
+            .fontWeight(this.activeTab === tab ? 600 : FontWeight.Normal)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .constraintSize({ minHeight: 27 })
+        .padding({ left: 12, right: 12 })
+        .backgroundColor(this.activeTab === tab
+          ? (Colors.systemControls ? $r('app.color.phone_filter_segment_fill') : Colors.surface)
+          : Color.Transparent)
+        .responseRegion({ x: 0, y: -8, width: '100%', height: Tokens.controlBar })
+        .animation(Motion.state(this.environment.reduceMotion))
+        .accessibilitySelected(this.activeTab === tab)
+        .onClick(() => { this.selectWorkspaceTab(tab); })
+        .id('inbox.tab.' + tab)
+      }, (tab: InboxWorkspaceTab) => tab)
+    }
+    .constraintSize({ minHeight: 31 })
+    .padding(2)
+    .borderRadius(Tokens.radiusCapsule)
+    .backgroundColor(Colors.control)
+    .accessibilityText(tr('inbox_tab_views'))
+    .id('inbox.tab.switcher')
+  }
+
   @Builder inboxList() {
     Stack({ alignContent: Alignment.Bottom }) {
     Column({ space: Tokens.gap }) {
+      Row({ space: Tokens.spaceS }) {
+        this.inboxViewSwitch()
+      }
+      .width('100%')
+      .padding({ left: this.inboxSidePadding(), right: this.inboxSidePadding(), top: Tokens.spaceSm, bottom: 0 })
+      .justifyContent(FlexAlign.Start)
+
+      if (shouldShowInboxSearchAndActions(this.activeTab)) {
       Row({ space: Tokens.spaceXs }) {
         Column() { this.choiceBar() }.layoutWeight(1)
         Button({ type: ButtonType.Capsule }) {
@@ -1521,6 +1653,9 @@ export struct InboxWorkspacePage {
                     .fontSize(Tokens.typeSize('label', this.listCompact())).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
                     .fontColor(Colors.secondary).id('inbox.row.source.' + binding.key)
                 }.width('100%')
+                if (binding.value.kind === 'inbox' && this.rowForward(binding.value)) {
+                  this.todoForwardBadgeRow(this.rowForward(binding.value)!, 'inbox.row.forward.' + binding.key, false)
+                }
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             }.width('100%').constraintSize({minHeight:PhoneStyle.formSize(86,108,this.environment.fontScale)}).alignItems(VerticalAlign.Top)
               .padding({left:14,right:14,top:12,bottom:12})
@@ -1615,12 +1750,28 @@ export struct InboxWorkspacePage {
         this.refreshList().finally(() => { this.refreshing = false; });
       })
       Row() { this.inboxSearch(true) }.width('100%').padding({left:this.inboxSidePadding(),right:this.inboxSidePadding(),top:3,bottom:8})
+      } else {
+        AssistantNotificationsPage({
+          model: this.model,
+          embedded: true,
+          focusId: this.historyFocusId,
+          focusSeq: this.tabRequestSeq,
+          externalRefreshSeq: this.refreshRevision,
+          waitingCardIds: this.waitingHistoryCardIds(),
+          onOpenSession: (row: ResourceRow) => { this.onOpenResource(row); },
+          onOpenTodo: (todoId: string) => { this.onOpenHistoryTodo(todoId); },
+          onOpenTaskRun: (taskId: string, runId?: string) => { this.onOpenHistoryTaskRun(taskId, runId); },
+          onOpenLink: (url: string) => { this.onLink(url); },
+          onOpenSettings: () => { this.onOpenHistorySettings(); },
+          onOpenWeeklyReview: (reviewId?: string) => { this.onOpenWeeklyReview(reviewId); }
+        }).layoutWeight(1)
+      }
     }.width('100%').height('100%').backgroundColor(Colors.grouped)
       .onAreaChange((_old: Area, area: Area) => { const w = Number(area.width); if (Number.isFinite(w) && w > 0 && Math.abs(w - this.paneWidth) > 0.5) this.paneWidth = w; })
       .onBlur(() => { this.shiftHeld = false; })
       .onKeyEvent((event: KeyEvent) => this.handleInboxListKey(event))
 
-    if (this.workspace.selecting) {
+    if (shouldShowInboxSearchAndActions(this.activeTab) && this.workspace.selecting) {
       Column() {
         BatchSelectionBar({
           selectedCount: this.workspace.selectedIds.length,
@@ -1758,6 +1909,9 @@ export struct InboxWorkspacePage {
   @Builder summary() {
     Column({ space: Tokens.gap }) {
       this.rowStatus()
+      if (this.detailForward()) {
+        this.todoForwardBadgeRow(this.detailForward()!, 'inbox.detail.forward', true)
+      }
       if (Wire.text(this.workspace.detail, 'sender')) Text(Wire.text(this.workspace.detail, 'sender'))
         .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).width('100%')
       if (Wire.text(this.workspace.detail, 'summary')) MarkdownText({ text: Wire.text(this.workspace.detail, 'summary'), chatReply: true, onLink: (address: string) => this.onLink(address) })

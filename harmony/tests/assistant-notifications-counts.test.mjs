@@ -409,15 +409,15 @@ test('AssistantNotifications: 120s dedup merge deduplicates covered intercepts, 
   });
 
   // Expected rows:
-  // 1) '+121s' Build waiting for approval (outside 120s window)
-  // 2) '+60s' uncovered 'also' entry ('Second uncovered batched alert')
-  // 3) '+20s' conflicting session_id intercept
-  // 4) '0s' notif-1
-  // 5) '-300s' notif-done
+  // 1) '+121s' Build waiting for approval (outside 120s window) -> held push (All only)
+  // 2) '+60s' uncovered 'also' entry ('Second uncovered batched alert') -> held push (All only)
+  // 3) '+20s' conflicting session_id intercept -> held push (All only)
+  // 4) '0s' notif-1 -> unhandled notification record
+  // 5) '-300s' notif-done -> handled notification record
   assert.equal(merged.length, 5);
   assert.equal(merged.find((e) => e.timestampMs === baseMs + 60000)?.title, 'Second uncovered batched alert');
-  assert.equal(notifCore.countUnhandledNotifications(merged), 4);
-  assert.equal(notifCore.filterNotifications(merged, 'unhandled').length, 4);
+  assert.equal(notifCore.filterNotifications(merged, 'all').length, 5);
+  assert.equal(notifCore.filterNotifications(merged, 'unhandled').length, 1);
   assert.equal(notifCore.filterNotifications(merged, 'handled').length, 1);
 
   const withoutIntercepts = notifCore.mergeNotificationsAndIntercepts({
@@ -497,48 +497,50 @@ test('AssistantNotificationsStore: handles ack optimistic update, failure rollba
   const store = new AssistantNotificationsStore();
   await store.load(fakeModel);
   assert.equal(store.state, 'ready');
-  assert.equal(store.unhandledCount, 2); // n1 + Held summary intercept
+  assert.equal(store.entries.length, 2); // n1 + Held summary intercept
+  assert.equal(store.unhandledEntries.length, 1); // n1 only; held pushes are in All only
 
   // Optimistic ack rollback on failure
   failAck = true;
   const failedOk = await store.toggleAck(fakeModel, 'n1', true);
   assert.equal(failedOk, false);
-  assert.equal(store.unhandledCount, 2);
+  assert.equal(store.unhandledEntries.length, 1);
   assert.ok(toastErrors.length >= 1);
 
   // Successful ack
   failAck = false;
   const ackOk = await store.toggleAck(fakeModel, 'n1', true);
   assert.equal(ackOk, true);
-  assert.equal(store.handledCount, 1);
-  assert.equal(store.unhandledCount, 1);
+  assert.equal(store.handledEntries.length, 1);
+  assert.equal(store.unhandledEntries.length, 0);
 
   // push_grading=false hides intercepts immediately
   notifState.ln = false;
   for (const cb of listeners) cb(JSON.stringify({ type: 'push_grading', enabled: false }), 'push_grading');
   assert.equal(store.lowDistractionEnabled, false);
-  assert.equal(store.unhandledCount, 0);
+  assert.equal(store.entries.length, 1);
   await new Promise((r) => setTimeout(r, 15));
 
   // assistant_notifications WS event triggers reload
   notifState.notifications.push({ id: 'n2', kind: 'notify_user', title: 'New item', at: '2026-12-03T10:05:00Z', ack: { state: 'unhandled' } });
   for (const cb of listeners) cb(JSON.stringify({ type: 'assistant_notifications', manager: 'personal' }), 'assistant_notifications');
   await new Promise((r) => setTimeout(r, 15));
-  assert.equal(store.unhandledCount, 1);
+  assert.equal(store.unhandledEntries.length, 1);
 
   // Notifications endpoint returns 501 while /ln-mode still enabled -> stays ready with intercepts only
   mode = 501;
   notifState.ln = true;
   await store.load(fakeModel);
   assert.equal(store.state, 'ready');
-  assert.equal(store.unhandledCount, 1);
+  assert.equal(store.entries.length, 1);
+  assert.equal(store.unhandledEntries.length, 0);
 
   // Legacy hub returns 404 for both -> unsupported, cleared state, zero error banner
   mode = 404;
   await store.load(fakeModel);
   assert.equal(store.state, 'unsupported');
   assert.equal(store.entries.length, 0);
-  assert.equal(store.unhandledCount, 0);
+  assert.equal(store.unhandledEntries.length, 0);
   assert.equal(store.lowDistractionEnabled, false);
   assert.equal(store.errorMessage, '');
 
@@ -616,7 +618,7 @@ test('AssistantNotificationsStore: preserves concurrent/recent ack across stale 
   await store.load(raceModel);
   assert.equal(store.entries.length, 1);
   assert.equal(store.entries[0].destination, null);
-  assert.equal(store.unhandledCount, 1);
+  assert.equal(store.unhandledEntries.length, 1);
 
   // refreshDestinations must recompute session_id-only links even while lowDistractionEnabled === false
   raceModel.machines = [{ id: 'mac-late' }];
@@ -635,7 +637,7 @@ test('AssistantNotificationsStore: preserves concurrent/recent ack across stale 
   await Promise.resolve();
   const ackRes = await store.toggleAck(raceModel, 'n-race', true);
   assert.equal(ackRes, true);
-  assert.equal(store.unhandledCount, 0);
+  assert.equal(store.unhandledEntries.length, 0);
   gate1.resolve({
     notifications: [
       { id: 'n-race', kind: 'notify_user', title: 'Session ping', session_id: 'sess-9', at: '2026-12-03T10:00:00Z', ack: { state: 'unhandled' } }
@@ -643,7 +645,7 @@ test('AssistantNotificationsStore: preserves concurrent/recent ack across stale 
   });
   await staleLoad;
   assert.equal(store.entries[0].isHandled, true);
-  assert.equal(store.unhandledCount, 0);
+  assert.equal(store.unhandledEntries.length, 0);
 
   // Case 2: GET settles while POST /ack is still in-flight (busy), then POST /ack fails -> preserves optimistic then rolls back cleanly
   const gate2 = deferred();
@@ -669,7 +671,7 @@ test('AssistantNotificationsStore: preserves concurrent/recent ack across stale 
   serverAckState = 'unhandled';
   await store.load(raceModel);
   assert.equal(store.entries[0].isHandled, false);
-  assert.equal(store.unhandledCount, 1);
+  assert.equal(store.unhandledEntries.length, 1);
   store.dispose();
 
   // Case 3: 'hello' event arrives BEFORE ClientModel sets `connected = true`
@@ -714,7 +716,7 @@ test('AssistantNotificationsStore: preserves concurrent/recent ack across stale 
   helloModel.connected = true; // Mirrors ClientModel.event() setting connected = true immediately after eventListeners loop
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(helloStore.state, 'ready');
-  assert.equal(helloStore.unhandledCount, 1);
+  assert.equal(helloStore.unhandledEntries.length, 1);
   assert.equal(helloStore.entries[0]?.id, 'n-hello');
   helloStore.dispose();
 });
@@ -1183,7 +1185,7 @@ test('Localization, QuickCommandPalette, Settings search, UI wiring, and wire-sc
     }
   }
 
-  // QuickCommandPalette opt-in notification action + unhandled badge
+  // QuickCommandPalette opt-in notification action routes to Inbox > History with zero client badge
   const defaultGroups = buildQuickCommandGroups('', [], { showWorkbench: true, showLiveView: true });
   const defaultActionIds = defaultGroups.find((g) => g.category === 'actions').entries.map((e) => e.id);
   assert.equal(defaultActionIds.includes('action:open_notifications'), false);
@@ -1194,24 +1196,28 @@ test('Localization, QuickCommandPalette, Settings search, UI wiring, and wire-sc
   });
   const notifAction = withNotifGroups.find((g) => g.category === 'actions').entries.find((e) => e.id === 'action:open_notifications');
   assert.ok(notifAction);
-  assert.equal(notifAction.badge, '4');
-  assert.equal(notifAction.tone, 'needs_you');
+  assert.equal(notifAction.badge, '');
+  assert.equal(notifAction.tone, 'accent');
 
   assert.ok(phoneSettingsSearchCatalog.includes('assistant_notifications'));
 
-  // UI wiring & schema key guard checks
+  // UI wiring & schema key guard checks (folded into Inbox > History, zero standalone sheet/sidebar row/badges)
   const indexSrc = readEts('pages/Index.ets');
-  assert.match(indexSrc, /notificationsSheetShown/);
-  assert.match(indexSrc, /AssistantNotificationsPage/);
-  assert.match(indexSrc, /spaceRow\('notifications'\)/);
-  assert.match(indexSrc, /kind === 'notifications'/);
-  assert.match(indexSrc, /shell\.rail\.notifications/);
+  assert.doesNotMatch(indexSrc, /notificationsSheetShown/);
+  assert.doesNotMatch(indexSrc, /spaceRow\('notifications'\)/);
+  assert.doesNotMatch(indexSrc, /shell\.rail\.notifications/);
+  assert.match(indexSrc, /openInboxHistory/);
   assert.match(indexSrc, /shell\.menu\.notifications/);
   assert.match(indexSrc, /action:open_notifications/);
-  assert.match(indexSrc, /ButtonStyles\.touchRegion\(40\)[\s\S]*?shell\.rail\.notifications/);
+
+  const inboxSrc = readEts('components/InboxWorkspacePage.ets');
+  assert.match(inboxSrc, /AssistantNotificationsPage/);
+  assert.match(inboxSrc, /inbox\.tab\.switcher/);
 
   const settingsSrc = readEts('components/SettingsPage.ets');
   assert.match(settingsSrc, /settings\.notifications\.center/);
+  assert.match(settingsSrc, /schedules\.notifications_history/);
+  assert.doesNotMatch(settingsSrc, /settings\.notifications\.center\.badge/);
   assert.match(settingsSrc, /NotificationSettingsPanel/);
 
   const pageSrc = readEts('components/AssistantNotificationsPage.ets');
