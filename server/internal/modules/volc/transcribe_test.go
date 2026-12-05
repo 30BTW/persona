@@ -239,7 +239,7 @@ func TestInfo(t *testing.T) {
 	v = nil
 	_ = json.NewDecoder(res.Body).Decode(&v)
 	res.Body.Close()
-	if _, ok := v["setup"]; ok || !slices.Contains(toStrings(v["features"]), "interim") {
+	if _, ok := v["setup"]; ok || !slices.Contains(toStrings(v["features"]), "interim") || !slices.Contains(toStrings(v["features"]), "exact_times") {
 		t.Errorf("transcription with a key: %v", v)
 	}
 
@@ -273,7 +273,7 @@ func TestLiveJob(t *testing.T) {
 	m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "live", Language: "zh-CN", At: extwire.F(100.0),
 		Glossary: []string{"季度复盘会议（销售部）", "张三", "Persona", "张三"}})
 	_, ready := m.until(extwire.TFReady)
-	if !slices.Equal(ready.Features, []string{"live", "interim"}) {
+	if !slices.Equal(ready.Features, []string{"live", "interim", "exact_times"}) {
 		t.Errorf("ready features %v", ready.Features)
 	}
 	m.audio(volctest.PCM(line(1, 1.0, 0.6), line(2, 0.8, 0.6)))
@@ -635,7 +635,7 @@ func TestReplayJob(t *testing.T) {
 	m := dialJob(t, testPlugin(t, Form{}, "k"))
 	m.send(extwire.TranscriptionFrame{Type: extwire.TFStart, Mode: "replay", Speed: 1000, At: extwire.F(10.0), Glossary: []string{"张三"}}) // i18n-ignore: test data
 	_, ready := m.until(extwire.TFReady)
-	if !slices.Equal(ready.Features, []string{"replay"}) {
+	if !slices.Equal(ready.Features, []string{"replay", "exact_times"}) {
 		t.Errorf("ready %v", ready.Features)
 	}
 	m.send(extwire.TranscriptionFrame{Type: extwire.TFReference, From: extwire.F(13.5), To: extwire.F(14.5), Text: extwire.F("这一段在实时里有字幕")}) // i18n-ignore: test data
@@ -935,4 +935,40 @@ func TestHolePreservesUnsentPreHoleAudio(t *testing.T) {
 			t.Fatalf("sentences = %v, want %v; frames: %s", texts(got), want, frameList(got))
 		}
 	})
+}
+
+// A session's times are the service's, mapped to recording seconds: audio it skipped (fallen out of the ring before it
+// was sent) moves the two clocks apart, and an utterance that runs across a skip ends where its audio did.
+func TestSessionClockAcrossSkips(t *testing.T) {
+	ss := &sess{at: 10, sentTo: 10}
+	ss.moved(1, 11)     // heard 10–11
+	ss.moved(0, 15)     // 11–15 skipped
+	ss.moved(0.5, 15.5) // heard 15–15.5
+	ss.moved(0.1, 15.7) // a packet cut short: 15.6–15.7 not sent
+	cases := []struct {
+		ms   int
+		end  bool
+		want float64
+	}{
+		{500, false, 10.5}, {1000, false, 15}, {1000, true, 11}, {1200, false, 15.2}, {1500, true, 15.5},
+		{1600, false, 15.7}, {1600, true, 15.6}, {1700, false, 15.8},
+	}
+	for _, c := range cases {
+		if got := ss.rec(c.ms, c.end); !near(got, c.want) {
+			t.Errorf("rec(%d, %v) = %.3f, want %.3f", c.ms, c.end, got, c.want)
+		}
+	}
+	if a, b := ss.span(800, 1200); !near(a, 10.8) || !near(b, 11) {
+		t.Errorf("across the skip: %.3f–%.3f", a, b)
+	}
+	if a, b := ss.span(1100, 1400); !near(a, 15.1) || !near(b, 15.4) {
+		t.Errorf("after the skip: %.3f–%.3f", a, b)
+	}
+	if len(ss.anchors) != 2 {
+		t.Errorf("anchors %+v", ss.anchors)
+	}
+	plain := &sess{at: 3}
+	if a, b := plain.span(250, 1250); !near(a, 3.25) || !near(b, 4.25) {
+		t.Errorf("no skip: %.3f–%.3f", a, b)
+	}
 }

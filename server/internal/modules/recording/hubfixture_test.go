@@ -612,7 +612,13 @@ func (f *fakeHub) liveEventsOf(id string) []map[string]any {
 // live sentences, the socket's end at 6, then the complete upload.
 func (h *hubFixture) meetingAudio(id string) {
 	h.t.Helper()
-	h.tr.set(func(f *fakeTranscriber) { f.live = jobScript{lines: liveTwo} })
+	h.meetingAudioWith(id, jobScript{lines: liveTwo})
+}
+
+// meetingAudioWith is meetingAudio with live as the live job's script (its lines liveTwo's).
+func (h *hubFixture) meetingAudioWith(id string, live jobScript) {
+	h.t.Helper()
+	h.tr.set(func(f *fakeTranscriber) { f.live = live })
 	h.hubUpload(id, 1, nil)
 	p, _ := h.open(id, 0, nil)
 	p.audio(2)

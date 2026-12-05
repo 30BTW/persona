@@ -354,6 +354,12 @@ func (r *hubRun) jobReady(j *liveJob, features []string) {
 	defer r.mu.Unlock()
 	j.ready, j.ackAt = true, time.Now()
 	r.dropped = false
+	switch {
+	case !slices.Contains(features, extwire.TranscriptionExactTimes):
+		r.timing = recordingwire.TimingSpread
+	case r.timing == "":
+		r.timing = recordingwire.TimingExact
+	}
 	if !slices.Contains(features, extwire.TranscriptionInterim) {
 		r.noInterim = true
 		r.tellProblemLocked()

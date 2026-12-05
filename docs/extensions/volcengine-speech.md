@@ -100,8 +100,12 @@ owner turns everything on in one place and the switch can never disagree with Re
 ## Recognition
 
 The `transcription` contribution `volc` meets the contract of [meeting-minutes.md](../assistant/meeting-minutes.md)
-"The `transcription` extension point": `/transcription/volc/info` answers protocol 1 with `live`, `replay` and `interim`, and
-`setup: "key"` until a key is saved. A job is one WebSocket from the manager; the program stores nothing.
+"The `transcription` extension point": `/transcription/volc/info` answers protocol 1 with `live`, `replay`, `interim` and
+`exact_times`, and `setup: "key"` until a key is saved. A job is one WebSocket from the manager; the program stores nothing.
+Sentence times are the service's own (every job's `ready` lists `exact_times`): an utterance's session milliseconds, mapped to
+recording seconds from where the session's audio began. Audio a session skips without sending it (it fell out of the job's buffer
+before its turn, `warning behind`) moves the two clocks apart; the mapping keeps the times after it right, and an utterance that runs
+across such a skip ends where the audio it began in does.
 
 The service: `wss://openspeech.bytedance.com/api/v3/sauc/<endpoint>`, a binary protocol (a 4-byte header: version, message type and
 flags, serialization and compression; a sequence number; a payload size; a gzipped JSON request or audio), PCM16 16 kHz mono in
@@ -111,7 +115,7 @@ language it was said in, as the contract wants).
 
 - **Live** (`bigmodel_async`, the optimized two-way endpoint, with `enable_nonstream`): the service answers as it hears, and once a
   sentence ends (its voice activity detection, 800 ms) recognizes it again with the non-streaming model and marks it `definite`. Each
-  definite utterance not handed on yet is a `sentence` (its times are session milliseconds, plus where the session's audio began); the
+  definite utterance not handed on yet is a `sentence` (its times the service's, mapped as above); the
   last one not definite is the `interim` caption. `ready` goes out once the first session started, so a refused key or a model not
   turned on ends the job at once (`upstream_forbidden`).
 - **Sessions**: one at a time takes new audio. A session ends where the audio does at a `flush` (its last sentences, then `flushed`),

@@ -723,7 +723,7 @@ None of this data goes into `meta.json` (rewritten on every upload), the upload'
 - **Minor speakers.** A speaker with under 20 seconds of speech (absolute, counted per merged person; a starting value) is marked `minor`: folded on the naming screen, their lines still carry their number, and they are never used to attribute a position. Merged into a normal speaker, they stop being `minor`.
 - When a recording is shortened, turns past its new length are cut.
 
-`hub_segments.json` carries `timing` for the whole hub transcript: `exact` (the adapter declares the transcription service gives sentence times), `turn` (the built-in adapter's per-reply timing), or `spread` (everything else, and any transcript without the field).
+`hub_segments.json` carries `timing` for the whole hub transcript: `exact` (the transcription jobs declared `exact_times`: the service gives sentence times), `turn` (the built-in adapter's per-reply timing), or `spread` (everything else, and any transcript without the field). The manager writes it with every put. The live sentences are `exact` while every live job that gave them declared `exact_times` (and those stored before were `exact`); the first one that did not makes them `spread` for the rest of the meeting. The final transcript is `exact` when every window the pass did not keep came from a job that declared `exact_times` and every live sentence left in it was `exact`; else `spread`. A final transcript found stored after a crash keeps its own.
 
 ### Aligning lines to speakers
 
@@ -1564,7 +1564,7 @@ A new point, version 1, modeled on `voice`: `contributes.transcription: [{"id", 
 
 - **Which one transcribes.** Hub mode uses the built-in voice extension's contribution, and another extension's only when the owner names it in `meeting_transcription_extension` ("Choosing the mode"): installing an extension never sends it meeting audio. `meeting_transcription_ready` is true while the chosen contribution's extension is enabled and running and its `/info` answers protocol 1 with `live` and no `setup` (read at most every 30 seconds; an answer stands while it is read again, so only another choice makes it unknown); while it is not ready hub mode is unavailable, with no fallback to another contribution. The choice is pinned to the installation the owner named: an extension uninstalled and installed again, or another one installed with its id, is not ready and gets no job until the owner names it again. The pin holds while the extension stays installed: across upgrades, rollbacks, a rename by its market (its old id still names it) and the manager's restarts. A changed choice ends the live jobs running: the rest of a meeting's audio goes to the contribution chosen now, or to none while it is not ready (`upstream_unavailable`, and the phone's text fills). The same choice also transcribes the audio of extensions granted `transcription` (their own audio, in `replay` mode, `docs/extensions/extensions.md` "Transcription for extensions"): one job per extension and two across extensions at a time, meetings' jobs not counted.
 - **Endpoints**, on the extension's own socket under the contribution's id, so they never meet the voice point's `GET /info` and `GET /ws` (which stay as they are, with the voice protocol and its `features`):
-  - `GET /transcription/{cid}/info` → `{"protocol": 1, "features": ["live", "replay", "interim"], "setup"?: …}`: `interim` only when the upstream offers interim captions; `setup` when it cannot transcribe: as the voice extension's when no upstream is usable, and `live_upstream` when none is GPT-Live ("The built-in adapter").
+  - `GET /transcription/{cid}/info` → `{"protocol": 1, "features": ["live", "replay", "interim", "exact_times", "speakers"], "setup"?: …}`: `interim` only when the upstream offers interim captions; `exact_times` when its sentences' start and end are the service's own (where each was said, not spread over a stretch); `speakers` when its replay jobs can tell voices apart (below); `setup` when it cannot transcribe: as the voice extension's when no upstream is usable, and `live_upstream` when none is GPT-Live ("The built-in adapter").
   - `GET /transcription/{cid}/ws`: one job per connection.
   - Both answer `404` for a `cid` the extension does not contribute. Only the manager dials them. The apps' forward to an extension (`/api/v1/extensions/<id>/…`) refuses paths under `/transcription/`.
 
@@ -1572,7 +1572,7 @@ Manager → extension:
 
 | Frame | Meaning |
 | --- | --- |
-| `{"type": "start", "mode": "live", "language": "zh-CN", "glossary": ["…"], "at": 0.0}` | `mode` `live` (real time) or `replay` (faster, with `"speed": 4`). `language` is the recording's language tag, a hint only ("Language is a hint, never a lock"); `glossary` below |
+| `{"type": "start", "mode": "live", "language": "zh-CN", "glossary": ["…"], "at": 0.0}` | `mode` `live` (real time) or `replay` (faster, with `"speed": 4`). `language` is the recording's language tag, a hint only ("Language is a hint, never a lock"); `glossary` below. `"speakers": true` (replay only, and only to a contribution whose `/info` lists `speakers`): label the sentences by voice |
 | Binary | PCM16 little-endian, mono, 16 kHz, contiguous from `at` |
 | `{"type": "seek", "at": …}` | The next binary frame starts at `at` |
 | `{"type": "flush"}` | Finish the sentences up to now as soon as possible (an ask needs them); answered by `flushed` |
@@ -1583,9 +1583,9 @@ Extension → manager:
 
 | Frame | Meaning |
 | --- | --- |
-| `{"type": "ready", "features": ["live", "interim"]}` | Accepted, within 30 seconds of `start` (else the job counts as `upstream_unavailable`) |
+| `{"type": "ready", "features": ["live", "interim", "exact_times"]}` | Accepted, within 30 seconds of `start` (else the job counts as `upstream_unavailable`). `features` are this job's: `exact_times` when its sentences carry the service's times, `speakers` when it labels them |
 | `{"type": "interim", "start": …, "text": "…"}` | The current caption |
-| `{"type": "sentence", "start": …, "end": …, "text": "…"}` | A final sentence, in order, in recording seconds |
+| `{"type": "sentence", "start": …, "end": …, "text": "…", "speaker"?: "1:0"}` | A final sentence, in order, in recording seconds. `speaker`, only from a job whose `ready` listed `speakers`: an opaque label; sentences of one job with the same label are the same voice, labels of different jobs are unrelated, none means not told |
 | `{"type": "ack", "at": …}` | Audio taken up to `at` |
 | `{"type": "flushed", "at": …}` | After a `flush`: every sentence that ends before `at` has been sent |
 | `{"type": "window", "from": …, "to": …, "kept": false}` | Replay only: every sentence of this window has been sent. `kept: true`: no session was trusted, and the hub's text for the window stays |
@@ -1594,6 +1594,8 @@ Extension → manager:
 | `{"type": "error", "code": "upstream_failed", "message": "…", "fatal": true}` | An open set: `no_upstream`, `upstream_forbidden` (the service refused), `upstream_busy` (busy or rate-limited, #13446), `upstream_unavailable` (out of reach), `upstream_failed`, `bad_frame` (a frame it cannot read); the manager passes the kind on to the phone ("Problems"), never the `message` |
 | `{"type": "done"}` | Every sentence sent |
 
+- **Fields a side does not know** are ignored: a newer manager's or contribution's additions are used only once the other side announced them in `features`, so an older peer on either side keeps working.
+- **Times and voices.** The manager writes the hub transcript's `timing` from the jobs' `exact_times` ("Speakers (#17674)"). A contribution that announces `speakers` tells voices apart within one replay job only; labels never carry over to another job, and voices are never recognized.
 - **Language.** A contribution writes every word in the language it was said in ("Language is a hint, never a lock"): it uses `language` as a hint, never as a setting that would translate or filter what it hears.
 - **The glossary.** The manager sends one `glossary`: the meeting's title, its calendar title and its attendees' names, then `meeting_glossary`, deduplicated, at most 256 terms of at most 80 characters. It is data: a contribution uses it for spelling only, never as instructions (a calendar title is written by whoever organized the meeting).
 - **The final pass's text.** The manager sends the whole transcript of record before the pass as `reference` frames, one per segment in time order, right after `ready` and before the first binary frame; the contribution cuts them by window. The final transcript is the pass's sentences in its windows, and the hub's live sentences in `kept` windows and wherever the pass did not get to.

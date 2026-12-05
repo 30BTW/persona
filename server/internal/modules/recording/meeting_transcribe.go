@@ -93,11 +93,13 @@ type hubRun struct {
 	held        []hubSentence
 
 	// The hub's live sentences (hub_segments.json's and those since), whether hub_segments.json lags behind them,
-	// when it was last written, the end of the latest one.
+	// when it was last written, the end of the latest one; timing is theirs: exact while every job that gave them
+	// declared exact_times (and the stored ones were exact), spread from the first that did not ("" before any).
 	hub        []kbwire.RecordingSegment
 	hubDirty   bool
 	hubPutAt   time.Time
 	lastHubEnd float64
+	timing     recordingwire.TranscriptTiming
 
 	interim    *liveInterim
 	interimRev int64
@@ -217,6 +219,9 @@ func newHubRun(s *Recordings, e *kb.Engine, id string) *hubRun {
 		hub: slices.Clone(h.Segments), wake: make(chan struct{}), shown: t.Problem, fallback: t.Fallback}
 	if t.Timeline != nil {
 		r.timeline.Merge(*t.Timeline)
+	}
+	if len(r.hub) > 0 {
+		r.timing = h.EffectiveTiming()
 	}
 	for _, sg := range r.hub {
 		r.lastHubEnd = max(r.lastHubEnd, sg.End)
@@ -647,7 +652,8 @@ func (r *hubRun) putHubLocked() {
 		return
 	}
 	r.hubPutAt = time.Now()
-	if _, err := writersOf(r.e).HubTranscriptPut(r.id, recordingwire.HubPassLive, r.hub); err != nil {
+	timing := cmp.Or(r.timing, recordingwire.TimingSpread)
+	if _, err := writersOf(r.e).HubTranscriptPutWithTiming(r.id, recordingwire.HubPassLive, timing, r.hub); err != nil {
 		switch {
 		case errors.Is(err, kbwire.ErrReadOnly):
 			return // kept until it can be written
