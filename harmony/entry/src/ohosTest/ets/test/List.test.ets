@@ -1,9 +1,11 @@
 import performanceAndLeaksTests from './PerformanceAndLeaks.test';
 import wave30FlagshipE2ETests from './Wave30FlagshipE2E.test';
 import nativeScreenVideoTests from './NativeScreenVideo.test';
+import wave35MegaE2ETests from './Wave35MegaE2E.test';
 
 export default function testsuite(): void {
   performanceAndLeaksTests();
   wave30FlagshipE2ETests();
   nativeScreenVideoTests();
+  wave35MegaE2ETests();
 }
