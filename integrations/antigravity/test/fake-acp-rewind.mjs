@@ -189,6 +189,10 @@ input.on('line', (line) => {
     send({ id: req.id, error: { code: -32000, message: `Unknown model ID: ${req.params.modelId}` } })
     return
   }
+  if (req.method === 'session/set_mode' && snapshot.rejectAutoMode && req.params?.modeId === 'auto') {
+    send({ id: req.id, error: { code: -32602, message: 'Auto mode is not available' } })
+    return
+  }
   if (req.method === 'session/set_config_option' && snapshot.invalidSessionOnConfigOnce) {
     delete snapshot.invalidSessionOnConfigOnce
     writeFileSync(`${directory}/trajectory.json`, JSON.stringify(snapshot))

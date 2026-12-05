@@ -1111,3 +1111,173 @@ test('committed_to_seq stays anchored during projected tail and clears monotonic
   assert.equal(rewound.committed_to_seq, undefined)
   assert.ok(rewound.to_seq < graduated.to_seq)
 })
+
+test('rewind by target_item_id succeeds on an image-only user message (#23709)', async (t) => {
+  const { node, home, transcript, db, nativeFile, calls } = await fixture(t)
+  const imgPath = join(home, 'shot.png')
+  // Minimal 1x1 PNG header/bytes.
+  writeFileSync(imgPath, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
+  const imgRecords = [
+    { step_index: 0, type: 'USER_INPUT', content: 'First prompt', status: 'DONE', created_at: at },
+    { step_index: 1, type: 'PLANNER_RESPONSE', content: 'First answer', status: 'DONE', created_at: at },
+    {
+      step_index: 2,
+      type: 'USER_INPUT',
+      content: '',
+      media: [{ uri: `file://${imgPath}`, mime_type: 'image/png' }],
+      status: 'DONE',
+      created_at: later,
+    },
+    { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Saw your image', status: 'DONE', created_at: later },
+  ]
+  writeFileSync(transcript, imgRecords.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  snapshot.trajectory.steps = [
+    nativeRecord(imgRecords[0]),
+    nativeRecord(imgRecords[1]),
+    {
+      type: 'CORTEX_STEP_TYPE_USER_INPUT',
+      metadata: { source: 'CORTEX_STEP_SOURCE_USER_EXPLICIT', createdAt: later },
+      userInput: { items: [], media: [{ uri: `file://${imgPath}`, mimeType: 'image/png' }] },
+    },
+    nativeRecord(imgRecords[3]),
+  ]
+  writeFileSync(nativeFile, JSON.stringify(snapshot))
+  db.exec('UPDATE conversation_summaries SET step_count = 4')
+
+  const page = await node.peer.call('session.items', { session_id: SESSION })
+  const imgItem = page.items.find((item) => item.role === 'user' && item.kind === 'image')
+  assert.ok(imgItem, 'expected user image item in session.items')
+
+  const res = await node.peer.call('session.rewind', {
+    session_id: SESSION,
+    target_item_id: imgItem.id,
+    expected_history: page.history,
+    restore: 'conversation',
+  })
+  assert.equal(res.input_cleared, true)
+  assert.equal(res.first_message, false)
+  const revert = calls().find((c) => c.method === 'RevertToCascadeStep')
+  assert.deepEqual(revert?.params, { cascadeId: RAW, stepIndex: 1, conversationOnly: true, suppressErrorStep: true })
+  const after = await node.peer.call('session.items', { session_id: SESSION })
+  assert.deepEqual(texts(after), ['First prompt', 'First answer'])
+  assert.equal(res.history, after.history)
+})
+
+test('rewind by target_item_id aligns steps after an auto-refusal notice and clears stale notices (#23709)', async (t) => {
+  const { node, transcript, db, nativeFile, calls } = await fixture(t, { rejectAutoMode: true })
+  // Start with 2 steps [0, 1], trigger auto-mode refusal so modeNotices records at = 2.
+  const initialRecords = records.slice(0, 2)
+  writeFileSync(transcript, initialRecords.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  const snap0 = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  snap0.trajectory.steps = initialRecords.map(nativeRecord)
+  writeFileSync(nativeFile, JSON.stringify(snap0))
+  db.exec('UPDATE conversation_summaries SET step_count = 2')
+
+  await node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'auto' })
+  const withNotice = await node.peer.call('session.items', { session_id: SESSION })
+  assert.ok(withNotice.items.some((item) => item.kind === 'notice'), 'auto-refusal notice must be present')
+  assert.ok(withNotice.history.includes(':auto-refusal:2'))
+
+  // Append two consecutive user turns after the notice (step 2 = Second, step 3 = Steered, step 4 = Third answer,
+  // step 5 = Fourth, step 6 = Fourth answer) so an unshifted hit.seq match would hit step 3 instead of step 2!
+  const more = [
+    { step_index: 2, type: 'USER_INPUT', content: 'Second', status: 'DONE', created_at: later },
+    { step_index: 3, type: 'USER_INPUT', content: 'Steered', status: 'DONE', created_at: later },
+    { step_index: 4, type: 'PLANNER_RESPONSE', content: 'Third answer', status: 'DONE', created_at: later },
+    { step_index: 5, type: 'USER_INPUT', content: 'Fourth', status: 'DONE', created_at: later },
+    { step_index: 6, type: 'PLANNER_RESPONSE', content: 'Fourth answer', status: 'DONE', created_at: later },
+  ]
+  appendFileSync(transcript, more.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  const snap1 = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  snap1.trajectory.steps.push(...more.map(nativeRecord))
+  writeFileSync(nativeFile, JSON.stringify(snap1))
+  db.exec('UPDATE conversation_summaries SET step_count = 7')
+
+  const page1 = await node.peer.call('session.items', { session_id: SESSION })
+  const fourthItem = page1.items.find((item) => item.role === 'user' && item.text === 'Fourth')
+  assert.ok(fourthItem, 'expected Fourth user item')
+
+  // 1. Rewind Fourth (step 5, after notice.at = 2): must revert to stepIndex 4 and keep the earlier notice.
+  const resFourth = await node.peer.call('session.rewind', {
+    session_id: SESSION,
+    target_item_id: fourthItem.id,
+    expected_history: page1.history,
+    restore: 'conversation',
+  })
+  assert.equal(resFourth.prompt, 'Fourth')
+  const reverts1 = calls().filter((c) => c.method === 'RevertToCascadeStep')
+  assert.equal(reverts1.at(-1).params.stepIndex, 4)
+  const page2 = await node.peer.call('session.items', { session_id: SESSION })
+  assert.equal(resFourth.history, page2.history)
+  assert.ok(page2.items.some((item) => item.kind === 'notice'), 'notice before rewind target stays visible')
+  assert.deepEqual(
+    visible(page2).filter((i) => i.kind !== 'notice').map((i) => i.text),
+    ['Repeat', 'First answer', 'Second', 'Steered', 'Third answer'],
+  )
+
+  // 2. Rewind Second (step 2, right at notice.at = 2): must revert to stepIndex 1 (NOT stepIndex 2!)
+  // and clear the stale auto-refusal notice.
+  const secondItem = page2.items.find((item) => item.role === 'user' && item.text === 'Second')
+  assert.ok(secondItem, 'expected Second user item')
+  const resSecond = await node.peer.call('session.rewind', {
+    session_id: SESSION,
+    target_item_id: secondItem.id,
+    expected_history: page2.history,
+    restore: 'conversation',
+  })
+  assert.equal(resSecond.prompt, 'Second')
+  const reverts2 = calls().filter((c) => c.method === 'RevertToCascadeStep')
+  assert.equal(reverts2.at(-1).params.stepIndex, 1, 'must revert to stepIndex 1, not shift onto Steered (step 3)')
+  const page3 = await node.peer.call('session.items', { session_id: SESSION })
+  assert.equal(resSecond.history, page3.history)
+  assert.equal(page3.items.some((item) => item.kind === 'notice'), false, 'rewinding to notice.at clears stale notice')
+  assert.deepEqual(texts(page3), ['Repeat', 'First answer'])
+})
+
+test('out-of-band native rewind reconciliation clears stale auto-refusal notice (#23709)', async (t) => {
+  const { node, transcript, db, nativeFile } = await fixture(t, { rejectAutoMode: true })
+  await node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'auto' })
+  // Notice recorded at step 4 (after records [0..3]).
+  const withNotice = await node.peer.call('session.items', { session_id: SESSION })
+  assert.ok(withNotice.items.some((item) => item.kind === 'notice'))
+
+  // Simulate an out-of-band native rewind in Antigravity IDE down to 2 steps [0, 1] while transcript still holds 4.
+  const snap = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  snap.trajectory.steps = records.slice(0, 2).map(nativeRecord)
+  writeFileSync(nativeFile, JSON.stringify(snap))
+  db.prepare('UPDATE conversation_summaries SET step_count = 2, last_modified_time = ?').run(new Date().toISOString())
+  await node.peer.call('session.rename', { session_id: SESSION, title: 'After out-of-band rewind' })
+
+  await until('out-of-band native rewind clears stale notice', async () => {
+    const page = await node.peer.call('session.items', { session_id: SESSION })
+    return texts(page).length === 2 && !page.items.some((item) => item.kind === 'notice')
+  })
+  const after = await node.peer.call('session.items', { session_id: SESSION })
+  assert.deepEqual(texts(after), ['Repeat', 'First answer'])
+  assert.equal(after.items.some((item) => item.kind === 'notice'), false)
+  void transcript
+})
+
+test('revalidating an unchanged cut preserves a trailing auto-refusal notice (#23709)', async (t) => {
+  const { node, db, rewind, calls } = await fixture(t, { rejectAutoMode: true })
+  // Install an active cut [0, 1] (limit = 2).
+  await rewind()
+  // Trigger auto-mode refusal -> trailing notice recorded at at = 2 (> maxStepIndex 1).
+  await node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'auto' })
+  const before = await node.peer.call('session.items', { session_id: SESSION })
+  assert.ok(before.items.some((item) => item.kind === 'notice'), 'trailing notice must be present')
+
+  // Touch conversation_summaries.last_modified_time so cutNeedsCheck triggers maybeReconcileNativeCut
+  // with an unchanged native trajectory (still 2 steps).
+  const checksBefore = calls().filter((c) => c.method === 'GetCascadeTrajectory').length
+  db.prepare('UPDATE conversation_summaries SET last_modified_time = ?').run(new Date(Date.now() + 60_000).toISOString())
+  await node.peer.call('session.rename', { session_id: SESSION, title: 'Touch metadata' })
+  await until('unchanged cut revalidated', () => calls().filter((c) => c.method === 'GetCascadeTrajectory').length > checksBefore)
+  // Give the async reconciliation promise a tick to settle.
+  await new Promise((r) => setTimeout(r, 50))
+
+  const after = await node.peer.call('session.items', { session_id: SESSION })
+  assert.ok(after.items.some((item) => item.kind === 'notice'), 'unchanged cut revalidation must preserve trailing notice')
+  assert.equal(after.history, before.history)
+})
