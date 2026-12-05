@@ -370,6 +370,14 @@ type WorktreeRemoved struct {
 	BranchDeleted bool `json:"branch_deleted"`
 }
 
+// WorktreeReclaimed is worktree.reclaim's answer (#23208): a closed task's own worktree was removed (its branch kept)
+// because nothing in it would be lost. Every other outcome is a coded refusal.
+type WorktreeReclaimed struct {
+	Removed bool   `json:"removed"`
+	Path    string `json:"path"`
+	Branch  string `json:"branch"`
+}
+
 // WorktreeCreateResult is what worktree.create opened: the new workspace, and the checkout it is in.
 type WorktreeCreateResult struct {
 	WorkspaceID       PaneWorkspaceID `json:"workspace_id"`

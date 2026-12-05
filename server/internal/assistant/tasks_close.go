@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/closedtasks"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -62,26 +63,10 @@ type doneSeenAgent struct {
 	resumed bool
 }
 
-// Closed tasks keep their backend checkout for a week so it can be resumed.
-const closedWorkspaceRetention = 7 * 24 * time.Hour
-
 func (s *Service) taskCloseLoop(ctx context.Context) {
 	// A slow or disconnected node must not delay agent retirement.
 	cleanupDone := make(chan struct{})
-	go func() {
-		defer close(cleanupDone)
-		timer := time.NewTimer(taskCloseEvery)
-		defer timer.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case now := <-timer.C:
-				s.cleanupClosedTaskWorkspaces(ctx, now.Add(-closedWorkspaceRetention))
-				timer.Reset(time.Hour)
-			}
-		}
-	}()
+	go func() { defer close(cleanupDone); closedtasks.Run(ctx, closedTasksHost{s}, taskCloseEvery) }() // checkouts, hourly
 	defer func() { <-cleanupDone }()
 	t := time.NewTicker(taskCloseEvery)
 	defer t.Stop()
@@ -111,24 +96,24 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 	}
 }
 
-func (s *Service) cleanupClosedTaskWorkspaces(ctx context.Context, cutoff time.Time) {
-	store, ok := s.store().(interface {
-		ExpiredWorkspaceHeads(context.Context, string, time.Time) (map[string]string, error)
-	})
-	if !ok {
+// closedTasksHost is closedtasks' Host (internal/assistant/closedtasks): the to-dos' Agents and the Service.
+type closedTasksHost struct{ *Service }
+
+func (h closedTasksHost) ManagerIdentity() string { return h.managerIdentity() }
+
+func (h closedTasksHost) EachTaskFolder(fn func(todo string, closed time.Time, machine, folder string)) {
+	if !h.todosLoaded() {
 		return
 	}
-	heads, err := store.ExpiredWorkspaceHeads(ctx, s.managerIdentity(), cutoff)
-	if err != nil {
-		s.logf("closed workspace lookup: %v", err)
-		return
-	}
-	for todo, op := range heads {
-		if ctx.Err() != nil {
-			return
+	h.todos.mu.RLock()
+	defer h.todos.mu.RUnlock()
+	for _, t := range h.todos.todos {
+		var closed time.Time
+		if t.DoneAt != nil {
+			closed = *t.DoneAt
 		}
-		if _, err := s.CleanupBackendWorkspace(ctx, todo, op, false, false, cutoff); err != nil {
-			s.logf("closed workspace %s retained: %v", op, err)
+		for _, a := range t.Agents {
+			fn(t.ID, closed, h.canonical(a.MachineID), a.Cwd)
 		}
 	}
 }

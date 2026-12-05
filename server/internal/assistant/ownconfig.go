@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/aiwire"
+	"github.com/nwverse/persona/server/internal/assistant/closedtasks"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -52,6 +53,7 @@ type ownConfig struct {
 		TaskExecutionWaitSeconds      *int                     `json:"task_execution_wait_seconds"`
 		TaskExecutionLegacyFallback   *bool                    `json:"task_execution_legacy_fallback"`
 		NodeUpdateHandoffGraceSeconds *int                     `json:"node_update_handoff_grace_seconds"`
+		ClosedWorktreeTTLHours        *int                     `json:"closed_worktree_ttl_hours"`
 		AssistantRewindEnabled        defaultTrueBool          `json:"assistant_rewind_enabled"`
 		CommandGate                   *proto.CommandGatePolicy `json:"command_gate,omitempty"`
 		AutoFreshSegment              *segmentrotate.Config    `json:"auto_fresh_segment,omitempty"`
@@ -99,7 +101,8 @@ func readOwnConfig(file string) (ownConfig, error) {
 	if file == "" {
 		return c, nil
 	}
-	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate", "assistant.auto_fresh_segment")
+	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate", "assistant.auto_fresh_segment",
+		"assistant.closed_worktree_ttl_hours")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return c, nil
@@ -120,6 +123,9 @@ func readOwnConfig(file string) (ownConfig, error) {
 		}
 		if a.NodeUpdateHandoffGraceSeconds != nil && (*a.NodeUpdateHandoffGraceSeconds < 0 || *a.NodeUpdateHandoffGraceSeconds > proto.MaxNodeUpdateHandoffGraceSeconds) {
 			return c, fmt.Errorf("assistant.node_update_handoff_grace_seconds must be between 0 and %d", proto.MaxNodeUpdateHandoffGraceSeconds)
+		}
+		if a.ClosedWorktreeTTLHours != nil && (*a.ClosedWorktreeTTLHours < 0 || *a.ClosedWorktreeTTLHours > closedtasks.MaxWorktreeTTLHours) {
+			return c, fmt.Errorf("assistant.closed_worktree_ttl_hours must be between 0 and %d", closedtasks.MaxWorktreeTTLHours)
 		}
 		if a.AutoFreshSegment != nil {
 			if err := a.AutoFreshSegment.Validate(); err != nil {
@@ -149,6 +155,9 @@ func (c ownConfig) over(h Hello) Hello {
 		}
 		if a.NodeUpdateHandoffGraceSeconds != nil {
 			h.Assistant.NodeUpdateHandoffGraceSeconds = a.NodeUpdateHandoffGraceSeconds
+		}
+		if a.ClosedWorktreeTTLHours != nil {
+			h.Assistant.ClosedWorktreeTTLHours = a.ClosedWorktreeTTLHours
 		}
 		if a.AssistantRewindEnabled.set {
 			h.Assistant.AssistantRewindOff = !a.AssistantRewindEnabled.val

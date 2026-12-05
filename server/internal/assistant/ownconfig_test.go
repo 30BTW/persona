@@ -15,7 +15,7 @@ import (
 // hub still sends them), and a machine it names that the hub doesn't have is not used.
 func TestOwnConfigOverTheHello(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "manager.json")
-	mine := `{"id":"x","token":"bus","assistant":{"owner":" Example ","machine":"laptop","launcher":"codex","memory_dreaming":true,"complete_agentless_todos":true,"auto_approve_reversible_settings":true,"supervision_batch_minutes":45},
+	mine := `{"id":"x","token":"bus","assistant":{"owner":" Example ","machine":"laptop","launcher":"codex","memory_dreaming":true,"complete_agentless_todos":true,"auto_approve_reversible_settings":true,"supervision_batch_minutes":45,"closed_worktree_ttl_hours":72},
 		"agents":{"triage":{"max_retries":2,"account_exhaustion_max_retries":3}},"kb":{"enabled":false,"read_only":true,"text_days":30,"ai":{"model":"k"},"attachment_days_by_source":{"chat":3650,"off":0,"neg":-1}},
 		"ai":{"base_url":"https://gateway.example.com","model":"m"},
 		"inbox":{"triage_ai":{"model":"t"},"agent":{"machine":"gone"}},"hook_timeout_minutes":0}`
@@ -32,7 +32,7 @@ func TestOwnConfigOverTheHello(t *testing.T) {
 	h := c.over(hub)
 	if h.Owner != "Example" || h.OwnerNotes != "the hub's notes" || h.Assistant.MachineID != "laptop" || h.Assistant.Launcher != "codex" ||
 		!h.Assistant.MemoryDreaming || !h.Assistant.CompleteAgentlessTodos || !h.Assistant.AutoApproveReversibleSettings || h.Assistant.SupervisionBatchMinutes == nil ||
-		*h.Assistant.SupervisionBatchMinutes != 45 {
+		*h.Assistant.SupervisionBatchMinutes != 45 || h.Assistant.ClosedWorktreeTTLHours == nil || *h.Assistant.ClosedWorktreeTTLHours != 72 {
 		t.Fatalf("assistant %+v %q %q", h.Assistant, h.Owner, h.OwnerNotes)
 	}
 	if h.Agents.Triage.MaxRetries != 2 || h.Agents.Triage.AccountExhaustionMaxRetries != 3 || h.KB == nil || !h.KB.Off || !h.KB.ReadOnly || h.KB.TextDays != 30 || h.Models.KBAI == nil || h.Models.KBAI.Model != "k" {
@@ -58,8 +58,8 @@ func TestOwnConfigOverTheHello(t *testing.T) {
 		t.Fatalf("empty %+v", h)
 	}
 	// A machine the hub doesn't have keeps the hub's default.
-	if err := os.WriteFile(file, []byte(`{"assistant":{"machine":"elsewhere"}}`), 0o600); err != nil {
-		t.Fatal(err)
+	if os.WriteFile(file, []byte(`{"assistant":{"closed_worktree_ttl_hours":8761}}`), 0o600) != nil || func() bool { _, err := readOwnConfig(file); return err == nil }() || os.WriteFile(file, []byte(`{"assistant":{"machine":"elsewhere"}}`), 0o600) != nil {
+		t.Fatal("a closed_worktree_ttl_hours over a year was read, or manager.json did not write")
 	}
 	c, _ = readOwnConfig(file)
 	if h := c.over(hub); h.Assistant.MachineID != "server" {

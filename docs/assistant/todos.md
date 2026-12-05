@@ -1030,6 +1030,23 @@ hourly for idle, clean workspaces. It keeps the task branch and its commits. A d
 container, a live session, an unavailable node, or an uncertain launch receipt keeps the checkout for a later pass.
 Reopening a task before cleanup starts cancels its eligibility.
 
+**Closed tasks' own worktrees** (#23208, `assistant/closedtasks/closedtasks.go`, `node/worktree_reclaim.go`): a task with
+a new workspace that is not a backend workspace gets a plain checkout of its own, on the branch `task/<to-do id>`, in
+the node's checkouts folder, and nothing removed it after the task closed. With `assistant.closed_worktree_ttl_hours`
+in `manager.json` (off by default; for example `72`), the same hourly pass asks the computer of each folder an Agent of
+a task closed (done or cancelled) at least that many hours ago worked in to reclaim it (`worktree.reclaim`). A folder
+an Agent of an open to-do works in, or under, is never asked about. The node removes the worktree only when all of
+these hold, checked right before removal: it is the top of a linked worktree Persona made, on the task's own branch;
+`git status` is empty (nothing modified, staged or untracked; ignored files don't count) and no merge, rebase,
+cherry-pick, revert or bisect is under way; the worktree is not locked; every commit of HEAD is on a remote-tracking
+branch (a repository without remotes keeps its worktrees); no Agent runs in it and no process has its working
+directory in it (`lsof` on macOS, `/proc` on Linux; on other systems, or when the listing fails, it stays). Then
+`git worktree remove` without force (the branch stays, so `git worktree add` brings the checkout back) and
+`git worktree prune`. Every outcome is logged by the manager (`task <id>: reclaimed its worktree …` or `… kept for
+now: <reason>`) and the node (`worktree <path>: …`). A refusal that can change (changes, unpushed commits, a process)
+is asked again next hour; one that cannot (not the task's own worktree, a node without the method) is not asked again
+while the manager runs. A worktree on a branch the task was given explicitly is never reclaimed.
+
 **`/exit` from the assistant**: `agent_send` with only `/exit` or `/quit` stops a running Agent as `session.stop` does (its tab stays, holding the shell) instead of typing it in; to an Agent that is not running it does nothing, so a stopped Agent is not resumed in a new tab only to quit there.
 
 **Terminals stay** (`node/personatab.go`): every tab Persona opens for an Agent carries the herdr pane token `persona_tab` (the session id when known). When its Agent exits, on its own (`/exit` typed by hand, an API error it gives up on, a launcher that quits) or stopped as above, the tab keeps its shell. Nothing closes it automatically: the ten-minute sweep of tabs left with a bare shell (#851) is gone (#4754). The user closes a terminal like any tab (on the computer, or a space's or tab's menu in the web's terminal list); the user's **Close** and **Archive and close** on a session still close its tab, and so does a finished review's reviewer, an internal helper (`assistant/supervise_autoreview.go`). Guards: `assistant/terminal_guard_test.go` pins the functions that ask a node to close, `node/terminal_guard_test.go` the functions that close a pane.
