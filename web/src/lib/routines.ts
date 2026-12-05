@@ -4,6 +4,7 @@
 // Pure functions of their arguments (`now` passed in), so they are tested without a DOM.
 import { formatDate, t } from "../i18n";
 import { agentName } from "./agent-kind";
+import { shortPath } from "./format";
 import { launcherTitle, type Named } from "./provider-names";
 import { splitSkillDraft } from "./skill-mentions";
 
@@ -374,6 +375,18 @@ export function taskExecutionSummary(ex: Pick<TaskExecution, "launcher" | "agent
   const shownTitle = (title || "").toLowerCase();
   const named = Boolean(agent) && [agent, agentName(agent)].some((w) => w && shownTitle.includes(w.toLowerCase()));
   return [title || fallback, named ? "" : agent, ex.model || fallback, ex.effort || fallback].filter(Boolean).join(" · ");
+}
+
+/** What a run ran with, for its Details fold (DESIGN_SYSTEM 3.10.1, the original as the second layer): `plain` in
+ *  words — the launcher or engine by its display name with the model (or the provider's default) and effort, the
+ *  computer by its name with the folder shortened, the permission mode by its name when not the default — and `raw`,
+ *  the values as recorded (machine id, full path, mode id) for its Original fold. */
+export function runExecutionLines(ex: TaskExecution, names: readonly TaskLauncherName[] | undefined, machineName: string): { plain: string[]; raw: string } {
+  const runs = taskExecutionSummary({ launcher: ex.launcher, agent: ex.agent, model: ex.model || t("settings-modelconfiguration.provider_default"), effort: effortLabel(ex.effort) }, names, "");
+  const where = [machineName, shortPath(ex.cwd)].filter(Boolean).join(" · ");
+  const plain = [runs, where, modeLabel(ex.permission_mode)].filter(Boolean);
+  const raw = [ex.agent, ex.launcher, ex.model, ex.effort, ex.machine_id, ex.cwd, ex.permission_mode].filter(Boolean).join(" · ");
+  return { plain, raw };
 }
 
 /** The effective execution context, or a legacy task's explicit settings; `danger` for "Allow all".

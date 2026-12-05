@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { blankTask, runsWith, sameTask, taskBody, taskExecutionSummary, validateTask } from "./routines";
+import { t } from "../i18n";
+import { blankTask, modeLabel, runExecutionLines, runsWith, sameTask, taskBody, taskExecutionSummary, validateTask } from "./routines";
 
 it("keeps legacy title edits sparse after canonical empty fields enter the draft", () => {
   for (const binding of [{ launcher: "claude" }, { effort: "high" }, { launcher: "claude", effort: "high" }]) {
@@ -45,4 +46,18 @@ it("names the engine once when the launcher's title already does", () => {
   expect(taskExecutionSummary({ launcher: "relaygate", agent: "claude", model: "claude-opus-5-5", effort: "high" }, names, "默认")).toBe("Claude Code · RelayGate · claude-opus-5-5 · high");
   // a title that doesn't name it keeps the engine
   expect(taskExecutionSummary({ launcher: "relaygate-codex", agent: "codex", model: "gpt-5.5", effort: "" }, names, "默认")).toBe("RelayGate · codex · gpt-5.5 · 默认");
+});
+
+it("says a run's settings in words first and keeps the recorded values for its Original fold", () => {
+  const ex = { machine_id: "box-7f3a", launcher: "relay", agent: "claude", effort: "high", cwd: "/Users/someone/code/assistant", permission_mode: "bypassPermissions" };
+  const { plain, raw } = runExecutionLines(ex, [{ name: "relay", display_name: "Team relay", agent: "claude" }], "Workstation");
+  expect(plain[0]).toContain("Team relay");
+  expect(plain[0]).toContain(t("settings-modelconfiguration.provider_default"));
+  expect(plain[1]).toBe("Workstation · ~/code/assistant");
+  expect(plain[2]).toBe(modeLabel("bypassPermissions"));
+  expect(plain.join(" ")).not.toContain("box-7f3a");
+  expect(plain.join(" ")).not.toContain("bypassPermissions");
+  expect(raw).toBe("claude · relay · high · box-7f3a · /Users/someone/code/assistant · bypassPermissions");
+  // the default mode says nothing, and a run without a computer or folder has no second line
+  expect(runExecutionLines({ machine_id: "", launcher: "claude", permission_mode: "default" }, undefined, "").plain).toHaveLength(1);
 });
