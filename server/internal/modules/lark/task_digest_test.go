@@ -21,16 +21,18 @@ import (
 // fakeCoalescerDriver is a deterministic digestDriver[E] with a movable clock, recorded
 // posts/updates/remembers and a manually fired timer queue.
 type fakeCoalescerDriver[E any] struct {
-	mu        sync.Mutex
-	now       time.Time
-	posts     []string // message ids returned by digestPost
-	postErr   error
-	updateErr error
-	updates   []string // message ids edited
-	remembers []string
-	timers    []func()
-	logs      []string
-	allowed   bool
+	mu           sync.Mutex
+	now          time.Time
+	posts        []string // message ids returned by digestPost
+	postAttempts int
+	postErr      error
+	postID       string // non-empty with postErr models an ambiguous post that returned a message id
+	updateErr    error
+	updates      []string // message ids edited
+	remembers    []string
+	timers       []func()
+	logs         []string
+	allowed      bool
 }
 
 func (d *fakeCoalescerDriver[E]) digestNow() time.Time {
@@ -57,8 +59,9 @@ func (d *fakeCoalescerDriver[E]) renderSummary(_ context.Context, _ string, entr
 func (d *fakeCoalescerDriver[E]) digestPost(_ context.Context, _ *botcard.Card, _ string) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.postAttempts++
 	if d.postErr != nil {
-		return "", d.postErr
+		return d.postID, d.postErr
 	}
 	id := "p" + strconv.Itoa(len(d.posts)+1)
 	d.posts = append(d.posts, id)
@@ -648,6 +651,88 @@ func TestTaskDigestMirrorDedupsSameTurnReplay(t *testing.T) {
 	}
 }
 
+func TestTaskDigestMirrorRetriesFullFirstCardOnSameTurnReplay(t *testing.T) {
+	now := time.Unix(94_350, 0)
+	s, f := digestTestService(t, &now)
+	postCalls := 0
+	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+		postCalls++
+		if postCalls == 1 {
+			return nil, errors.New("temporary post failure")
+		}
+		return map[string]any{"message_id": "om_recovered"}, nil
+	})
+	layer := s.layer
+	to := taskMirrorRef("mac", "retry-task", "重试任务")
+	turn := taskTurn("同一轮", "完整答案 MARKER", "turn-retry-1")
+
+	layer.TaskDigestMirror(context.Background(), to, turn)
+	layer.TaskDigestMirror(context.Background(), to, turn)
+
+	posts := f.appParams(AppFeishu, FeishuPost)
+	if len(posts) != 2 {
+		t.Fatalf("post calls = %d, want the failed attempt plus one same-turn replay", len(posts))
+	}
+	card, _ := posts[1]["card"].(string)
+	assertCardHeaderContent(t, card, to.Label)
+	if strings.Contains(card, i18n.T("", "assistant-feishu_cards.task_digest_title")) || !strings.Contains(card, "完整答案 MARKER") {
+		t.Fatalf("recovered card is not the full first card:\n%s", card)
+	}
+	if got := len(f.appParams(AppFeishu, FeishuUpdateCard)); got != 0 {
+		t.Fatalf("same-turn replay updated %d cards, want 0", got)
+	}
+	if total := layer.tasks.windowTotal(taskDigestKey(to.SessionRef)); total != 1 {
+		t.Fatalf("window total = %d, want the replayed turn counted once", total)
+	}
+	assertDigestThreadTarget(t, s, "om_recovered", targetPersona)
+
+	layer.TaskDigestMirror(context.Background(), to, turn)
+	if got := len(f.appParams(AppFeishu, FeishuPost)); got != 2 {
+		t.Fatalf("delivered same-turn replay posted %d cards total, want still 2", got)
+	}
+}
+
+func TestTaskDigestMirrorAutomaticallyRetriesFailedFirstPost(t *testing.T) {
+	now := time.Unix(94_375, 0)
+	s, f := digestTestService(t, &now)
+	postCalls := 0
+	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+		postCalls++
+		if postCalls == 1 {
+			return nil, errors.New("temporary post failure")
+		}
+		return map[string]any{"message_id": "om_auto_retry"}, nil
+	})
+	layer := s.layer
+	to := taskMirrorRef("mac", "auto-retry-task", "自动重试任务")
+
+	layer.TaskDigestMirror(context.Background(), to, taskTurn("唯一一轮", "自动恢复完整答案 MARKER", "turn-auto-retry-1"))
+	if got := len(f.appParams(AppFeishu, FeishuPost)); got != 1 {
+		t.Fatalf("initial post calls = %d, want 1", got)
+	}
+
+	// No caller redrives TaskDigestMirror: the coalescer's own bounded timer must recover it.
+	s.fireLater()
+	posts := f.appParams(AppFeishu, FeishuPost)
+	if len(posts) != 2 {
+		t.Fatalf("post calls after timer = %d, want the initial failure plus autonomous retry", len(posts))
+	}
+	card, _ := posts[1]["card"].(string)
+	assertCardHeaderContent(t, card, to.Label)
+	if strings.Contains(card, i18n.T("", "assistant-feishu_cards.task_digest_title")) || !strings.Contains(card, "自动恢复完整答案 MARKER") {
+		t.Fatalf("automatically recovered card is not the full first card:\n%s", card)
+	}
+	if total := layer.tasks.windowTotal(taskDigestKey(to.SessionRef)); total != 1 {
+		t.Fatalf("window total = %d, want 1", total)
+	}
+	assertDigestThreadTarget(t, s, "om_auto_retry", targetPersona)
+
+	s.fireLater() // the successful retry's trailing timer is idle and must not repost
+	if got := len(f.appParams(AppFeishu, FeishuPost)); got != 2 {
+		t.Fatalf("idle timer posted %d cards total, want still 2", got)
+	}
+}
+
 // F3① unit: the generic coalescer's optional dedupKey suppresses a repeated occurrence id.
 func TestKeyedCoalescerDedupsStableOccurrence(t *testing.T) {
 	c, d, _ := newTestCoalescer(t)
@@ -667,6 +752,76 @@ func TestKeyedCoalescerDedupsStableOccurrence(t *testing.T) {
 	}
 	if ups := d.updatesSnapshot(); len(ups) != 1 || ups[0] != "p1" {
 		t.Fatalf("updates = %v, want one edit to p1 for turn-2", ups)
+	}
+}
+
+func TestKeyedCoalescerRetriesUnpostedFirstOnSameTurnReplay(t *testing.T) {
+	c, d, _ := newTestCoalescer(t)
+	c.dedupKey = func(s string) string { return s }
+	d.postErr = errors.New("temporary post failure")
+	ctx := context.Background()
+	k := "mac\x00s1"
+
+	c.Add(ctx, k, "turn-1")
+	d.postErr = nil
+	c.Add(ctx, k, "turn-1") // replay of the occurrence whose first card was not posted
+
+	if d.postAttempts != 2 {
+		t.Fatalf("post attempts = %d, want the failed attempt plus one replay", d.postAttempts)
+	}
+	if posts := d.postsSnapshot(); len(posts) != 1 || posts[0] != "p1" {
+		t.Fatalf("posts = %v, want recovered first card p1", posts)
+	}
+	if total := c.windowTotal(k); total != 1 {
+		t.Fatalf("total = %d, want the replayed occurrence counted once", total)
+	}
+	c.Add(ctx, k, "turn-1")
+	if d.postAttempts != 2 {
+		t.Fatalf("post attempts after delivered replay = %d, want still 2", d.postAttempts)
+	}
+}
+
+func TestKeyedCoalescerBoundsAutomaticFirstPostRetries(t *testing.T) {
+	c, d, _ := newTestCoalescer(t)
+	d.postErr = errors.New("temporary post failure")
+
+	c.Add(context.Background(), "mac\x00s1", "turn-1")
+	for range mirrorRetries + 2 {
+		d.fireTimers()
+	}
+	if want := 1 + mirrorRetries; d.postAttempts != want {
+		t.Fatalf("post attempts = %d, want initial post plus %d bounded retries", d.postAttempts, mirrorRetries)
+	}
+	if got := len(d.timers); got != 0 {
+		t.Fatalf("timers after retry budget exhausted = %d, want 0", got)
+	}
+}
+
+func TestKeyedCoalescerAmbiguousFirstPostDoesNotDuplicate(t *testing.T) {
+	c, d, _ := newTestCoalescer(t)
+	c.dedupKey = func(s string) string { return s }
+	d.postErr = errors.New("response lost after post")
+	d.postID = "om_ambiguous"
+	ctx := context.Background()
+	k := "mac\x00s1"
+
+	c.Add(ctx, k, "turn-1")
+	d.postErr = nil
+	c.Add(ctx, k, "turn-1") // replay must not post the already-created card again
+	d.fireTimers()          // an ambiguous success must not leave a retry that reposts it
+	if d.postAttempts != 1 {
+		t.Fatalf("post attempts after replay and timers = %d, want only the ambiguous first post", d.postAttempts)
+	}
+	c.Add(ctx, k, "turn-2") // the next occurrence must edit the returned message id
+
+	if d.postAttempts != 1 {
+		t.Fatalf("post attempts = %d, want only the ambiguous first post", d.postAttempts)
+	}
+	if ups := d.updatesSnapshot(); len(ups) != 1 || ups[0] != "om_ambiguous" {
+		t.Fatalf("updates = %v, want one edit to om_ambiguous", ups)
+	}
+	if total := c.windowTotal(k); total != 2 {
+		t.Fatalf("total = %d, want 2", total)
 	}
 }
 

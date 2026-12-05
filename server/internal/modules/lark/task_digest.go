@@ -81,7 +81,9 @@ type digestWindowState[E any] struct {
 	entries      []E
 	seen         map[string]struct{} // dedup ids already counted in this window
 	dirty        bool                // holds arrivals not yet announced by a fresh post
-	flushGen     uint64              // monotonic token invalidating superseded PostLater flush callbacks
+	flushGen     uint64              // monotonic token invalidating superseded PostLater callbacks
+	retryAttempt int                 // autonomous unposted-card retries already scheduled in this window
+	retryPending bool                // one unposted-card retry timer is currently outstanding
 }
 
 func newKeyedCoalescer[E any](window, renotify time.Duration, most int, driver digestDriver[E]) *keyedCoalescer[E] {
@@ -151,28 +153,38 @@ func (c *keyedCoalescer[E]) Add(ctx context.Context, key string, e E) {
 	if w.opened.IsZero() || now.Sub(w.opened) >= c.window {
 		w.opened, w.cardPostedAt, w.total, w.messageID, w.entries, w.dirty = now, time.Time{}, 0, "", nil, false
 		w.seen = map[string]struct{}{}
+		w.retryAttempt, w.retryPending = 0, false
 		w.flushGen++
 	}
 	// Same occurrence replayed within the window (e.g. a retried mirror of one turn): count it once.
+	// The one exception is a first card whose post returned no message id: its entry is still dirty,
+	// so an immediate same-turn replay must retry that full card instead of being swallowed by dedup.
+	replayingFirst := false
 	if c.dedupKey != nil {
 		if dk := c.dedupKey(e); dk != "" {
 			if w.seen == nil {
 				w.seen = map[string]struct{}{}
 			}
 			if _, dup := w.seen[dk]; dup {
-				w.mu.Unlock()
-				return
+				if w.total != 1 || w.messageID != "" || !w.dirty || len(w.entries) != 1 {
+					w.mu.Unlock()
+					return
+				}
+				replayingFirst = true
+			} else {
+				w.seen[dk] = struct{}{}
 			}
-			w.seen[dk] = struct{}{}
 		}
 	}
-	w.total++
-	w.dirty = true
-	if len(w.entries) < c.most {
-		w.entries = append(w.entries, e)
-	} else {
-		copy(w.entries, w.entries[1:])
-		w.entries[len(w.entries)-1] = e
+	if !replayingFirst {
+		w.total++
+		w.dirty = true
+		if len(w.entries) < c.most {
+			w.entries = append(w.entries, e)
+		} else {
+			copy(w.entries, w.entries[1:])
+			w.entries[len(w.entries)-1] = e
+		}
 	}
 	windowOpened := w.opened
 	first, messageID, cardPostedAt := w.total == 1, w.messageID, w.cardPostedAt
@@ -181,24 +193,10 @@ func (c *keyedCoalescer[E]) Add(ctx context.Context, key string, e E) {
 
 	// First in the window: the ordinary single-result card, so one result still reads as before.
 	if first {
-		card, fallback := c.driver.renderFirst(ctx, key, e)
-		mid, err := c.driver.digestPost(ctx, card, fallback)
-		if err != nil {
-			c.driver.digestLog("first card: %v", err)
-			return
-		}
-		w.mu.Lock()
-		updated := w.opened.Equal(windowOpened) && w.messageID == ""
-		if updated {
-			w.messageID = mid
-			w.cardPostedAt = now
-			w.dirty = false
-			w.flushGen++
-		}
-		w.mu.Unlock()
-		c.driver.rememberFirst(ctx, mid, key, e)
-		if updated {
-			c.armFlush(w, windowOpened, mid)
+		if err := c.postFirst(ctx, w, key, e, windowOpened, now); err != nil {
+			// TaskDigestMirror has no error return and its production caller does not redrive it.
+			// Recover autonomously, while retaining same-turn replay as an immediate recovery path.
+			c.armUnpostedRetry(w, key, windowOpened, err)
 		}
 		return
 	}
@@ -238,13 +236,46 @@ func (c *keyedCoalescer[E]) Add(ctx context.Context, key string, e E) {
 	c.armFlush(w, windowOpened, messageID)
 }
 
+// postFirst posts the ordinary full first card and tracks it on the window. An empty-ID error is
+// returned for the bounded retry; an error carrying a message ID is an ambiguous successful post.
+// Caller must hold w.postMu.
+func (c *keyedCoalescer[E]) postFirst(ctx context.Context, w *digestWindowState[E], key string, e E, windowOpened, now time.Time) error {
+	card, fallback := c.driver.renderFirst(ctx, key, e)
+	mid, err := c.driver.digestPost(ctx, card, fallback)
+	if err != nil {
+		c.driver.digestLog("first card: %v", err)
+		if mid == "" {
+			return err
+		}
+		// The card exists despite the ambiguous error. Track it so replay and timers cannot duplicate it.
+	}
+	w.mu.Lock()
+	updated := w.opened.Equal(windowOpened) && w.messageID == ""
+	if updated {
+		w.messageID = mid
+		w.cardPostedAt = now
+		w.dirty = false
+		w.retryAttempt, w.retryPending = 0, false
+		w.flushGen++
+	}
+	w.mu.Unlock()
+	c.driver.rememberFirst(ctx, mid, key, e)
+	if updated {
+		c.armFlush(w, windowOpened, mid)
+	}
+	return nil
+}
+
 // postSummary posts a new summary card and tracks it on the window. When arm is true it also arms
 // the trailing flush for the new card. Caller must hold w.postMu.
-func (c *keyedCoalescer[E]) postSummary(ctx context.Context, w *digestWindowState[E], key string, windowOpened time.Time, replaceID string, now time.Time, card *botcard.Card, fallback string, arm bool) {
+func (c *keyedCoalescer[E]) postSummary(ctx context.Context, w *digestWindowState[E], key string, windowOpened time.Time, replaceID string, now time.Time, card *botcard.Card, fallback string, arm bool) error {
 	mid, err := c.driver.digestPost(ctx, card, fallback)
 	if err != nil {
 		c.driver.digestLog("summary post: %v", err)
-		return
+		if mid == "" {
+			return err
+		}
+		// As for the first card, a returned message ID makes this an ambiguous success, not a retryable miss.
 	}
 	w.mu.Lock()
 	updated := w.opened.Equal(windowOpened) && (w.messageID == replaceID || w.messageID == "")
@@ -252,12 +283,84 @@ func (c *keyedCoalescer[E]) postSummary(ctx context.Context, w *digestWindowStat
 		w.messageID = mid
 		w.cardPostedAt = now
 		w.dirty = false
+		w.retryAttempt, w.retryPending = 0, false
 		w.flushGen++
 	}
 	w.mu.Unlock()
 	c.driver.rememberSummary(ctx, mid, key)
 	if updated && arm {
 		c.armFlush(w, windowOpened, mid)
+	}
+	return nil
+}
+
+// armUnpostedRetry keeps at most one bounded autonomous retry outstanding for an unposted window.
+// The shared flushGen fences stale callbacks; permanent failures and ambiguous/successful posts stop recovery.
+// Caller must hold w.postMu.
+func (c *keyedCoalescer[E]) armUnpostedRetry(w *digestWindowState[E], key string, windowOpened time.Time, err error) {
+	if err == nil {
+		return
+	}
+	w.mu.Lock()
+	if !w.opened.Equal(windowOpened) || w.messageID != "" || !w.dirty || len(w.entries) == 0 {
+		w.mu.Unlock()
+		return
+	}
+	if !botcard.Transient(err) {
+		w.retryAttempt, w.retryPending = 0, false
+		w.flushGen++
+		w.mu.Unlock()
+		return
+	}
+	if w.retryPending || w.retryAttempt >= mirrorRetries {
+		w.mu.Unlock()
+		return
+	}
+	w.retryAttempt++
+	attempt := w.retryAttempt
+	w.retryPending = true
+	w.flushGen++
+	gen := w.flushGen
+	w.mu.Unlock()
+	c.driver.digestLater(mirrorRetry, func() {
+		c.retryUnposted(key, windowOpened, gen, attempt)
+	})
+}
+
+// retryUnposted retries the retained window after its first post failed. A single turn keeps its full
+// first card; if more arrivals joined before the timer fired, the retry carries the complete summary.
+// Caller does not hold locks; postMu serializes this with arrivals and trailing flushes.
+func (c *keyedCoalescer[E]) retryUnposted(key string, windowOpened time.Time, gen uint64, attempt int) {
+	w := c.windowFor(key)
+	ctx, cancel := c.driver.flushContext(key)
+	defer cancel()
+	if ctx.Err() != nil {
+		return
+	}
+	w.postMu.Lock()
+	defer w.postMu.Unlock()
+	w.mu.Lock()
+	if w.flushGen != gen || !w.opened.Equal(windowOpened) || w.messageID != "" || !w.dirty || len(w.entries) == 0 ||
+		!w.retryPending || w.retryAttempt != attempt {
+		w.mu.Unlock()
+		return
+	}
+	w.retryPending = false
+	entries, total := cloneDigestEntries(w.entries), w.total
+	w.mu.Unlock()
+	if !c.driver.flushAllowed(ctx) {
+		return
+	}
+	now := c.driver.digestNow()
+	if total == 1 {
+		if err := c.postFirst(ctx, w, key, entries[0], windowOpened, now); err != nil {
+			c.armUnpostedRetry(w, key, windowOpened, err)
+		}
+		return
+	}
+	card, fallback := c.driver.renderSummary(ctx, key, entries, total)
+	if err := c.postSummary(ctx, w, key, windowOpened, "", now, card, fallback, false); err != nil {
+		c.armUnpostedRetry(w, key, windowOpened, err)
 	}
 }
 
