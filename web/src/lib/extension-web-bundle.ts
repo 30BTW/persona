@@ -83,6 +83,17 @@ export interface WebBundleReviewReceipt {
   backend_artifact_digest?: string;
 }
 
+export interface WebBundleReviewerSelection {
+  provider: string;
+  model?: string;
+  effort?: string;
+}
+
+export interface WebBundleReviewOption extends WebBundleReviewerSelection {
+  label: string;
+  default?: boolean;
+}
+
 export interface WebBundleReviewJob {
   job_id: string;
   status: WebBundleReviewJobStatus;
@@ -123,6 +134,7 @@ export interface WebBundlePageStatus {
   static_findings: StaticScanFinding[];
   receipt?: WebBundleReviewReceipt;
   review_job?: WebBundleReviewJob;
+  review_options?: WebBundleReviewOption[];
   authorized_at?: string;
 }
 
@@ -240,9 +252,52 @@ export function formatByteSize(bytes: number): string {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+/** Stable identity key for matching a selected reviewer across status refreshes. */
+export function reviewOptionKey(selection: WebBundleReviewerSelection): string {
+  return JSON.stringify([selection.provider, selection.model ?? "", selection.effort ?? ""]);
+}
+
+/** Strips display metadata (`label`, `default`) and omits empty optional fields for strict Hub JSON decoding. */
+export function serializeReviewerSelection(
+  reviewer?: WebBundleReviewerSelection | null,
+): WebBundleReviewerSelection | undefined {
+  if (!reviewer) return undefined;
+  const provider = text(reviewer.provider);
+  if (!provider || !provider.trim()) return undefined;
+  const model = text(reviewer.model)?.trim() ? reviewer.model : undefined;
+  const effort = text(reviewer.effort)?.trim() ? reviewer.effort : undefined;
+  return {
+    provider,
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+  };
+}
+
+/** Picks the server-marked default review option, falling back to the first option when none is marked default. */
+export function defaultReviewOption(options?: readonly WebBundleReviewOption[]): WebBundleReviewOption | undefined {
+  if (!options?.length) return undefined;
+  return options.find((opt) => opt.default) ?? options[0];
+}
+
+/** Keeps an existing manual selection while it stays in `options`, otherwise falls back to the current default. */
+export function reconcileReviewerSelection(
+  options?: readonly WebBundleReviewOption[],
+  current?: WebBundleReviewerSelection | null,
+): WebBundleReviewOption | undefined {
+  if (!options?.length) return undefined;
+  if (current) {
+    const key = reviewOptionKey(current);
+    const match = options.find((opt) => reviewOptionKey(opt) === key);
+    if (match) return match;
+  }
+  return defaultReviewOption(options);
+}
+
 // ── Mockable Hub API Client Adapter ──
 
 type OwnerDecision = Pick<WebBundlePageStatus, "digest" | "revision"> & { manager?: string };
+
+export type StartWebBundleReviewOptions = OwnerDecision & { reviewer?: WebBundleReviewerSelection };
 
 export interface WebBundleActionBinding {
   digest: string;
@@ -261,7 +316,7 @@ type InvokeAction = WebBundleActionBinding & {
 
 export interface ExtensionWebBundleClient {
   getStatus(extensionId: string, pageId: string, manager?: string): Promise<WebBundlePageStatus>;
-  startReview(extensionId: string, pageId: string, opts: OwnerDecision): Promise<WebBundlePageStatus>;
+  startReview(extensionId: string, pageId: string, opts: StartWebBundleReviewOptions): Promise<WebBundlePageStatus>;
   authorize(extensionId: string, pageId: string, opts: OwnerDecision): Promise<WebBundlePageStatus>;
   revoke(extensionId: string, pageId: string, opts: OwnerDecision): Promise<WebBundlePageStatus>;
   loadBundle(extensionId: string, pageId: string, opts: { digest: string; manager?: string; signal?: AbortSignal }): Promise<WebBundlePayload>;
@@ -286,6 +341,10 @@ export function isWebBundleUseRejected(error: unknown): boolean {
     ["web_bundle_stale", "web_bundle_needs_pass", "web_bundle_not_found", "web_bundle_owner_required"].includes(error.code ?? "");
 }
 
+export function isInvalidWebBundleReviewerError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 400 && error.code === "web_bundle_invalid_reviewer";
+}
+
 function fields(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
@@ -300,6 +359,34 @@ function names(value: unknown): string[] {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
+}
+
+function parseReviewOptions(value: unknown): WebBundleReviewOption[] | undefined {
+  let seenDefault = false;
+  const seenKeys = new Set<string>();
+  const options = list(value).map(fields).flatMap((item): WebBundleReviewOption[] => {
+    const provider = text(item.provider);
+    const label = text(item.label);
+    if (!provider || !provider.trim() || !label || !label.trim()) return [];
+    const model = text(item.model)?.trim() ? text(item.model) : undefined;
+    const effort = text(item.effort)?.trim() ? text(item.effort) : undefined;
+    const selection: WebBundleReviewerSelection = {
+      provider,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+    };
+    const key = reviewOptionKey(selection);
+    if (seenKeys.has(key)) return [];
+    seenKeys.add(key);
+    const isDefault = item.default === true && !seenDefault;
+    if (isDefault) seenDefault = true;
+    return [{
+      ...selection,
+      label,
+      ...(isDefault ? { default: true } : {}),
+    }];
+  });
+  return options.length > 0 ? options : undefined;
 }
 
 function bundleFiles(raw: Record<string, unknown>): WebBundleFileEntry[] {
@@ -355,6 +442,7 @@ function projectHubStatus(value: unknown, extensionId: string, pageId: string): 
     grant.digest === digest && grant.page_revision === revision ? text(grant.granted_at) : undefined;
   const publisher = text(raw.publisher);
   const job = text(raw.review_job_id);
+  const reviewOptions = parseReviewOptions(raw.review_options);
   const files = bundleFiles(raw);
   const contract = fields(raw.action_contract);
   return {
@@ -380,16 +468,23 @@ function projectHubStatus(value: unknown, extensionId: string, pageId: string): 
       typeof finding === "string" ? [{ id: String(index), summary: finding }] : []),
     receipt,
     review_job: job ? { job_id: job, status: "running", digest, message: report } : undefined,
+    ...(reviewOptions ? { review_options: reviewOptions } : {}),
     authorized_at: authorizedAt,
   };
 }
 
 /** Default Hub HTTP adapter wired to PR 2/3 extension Web bundle endpoints. */
 export function createHubWebBundleClient(): ExtensionWebBundleClient {
-  async function decide(extensionId: string, pageId: string, action: "review" | "authorize" | "revoke", opts: OwnerDecision) {
+  async function decide(
+    extensionId: string,
+    pageId: string,
+    action: "review" | "authorize" | "revoke",
+    opts: OwnerDecision,
+    extra?: Record<string, unknown>,
+  ) {
     const response = await api<unknown>(`${webBundleRoot(extensionId, pageId)}/${action}`, {
       method: "POST",
-      json: { digest: opts.digest, page_revision: opts.revision },
+      json: { digest: opts.digest, page_revision: opts.revision, ...extra },
       headers: stampedHeaders(opts.manager),
     });
     return projectHubStatus(response, extensionId, pageId);
@@ -403,7 +498,8 @@ export function createHubWebBundleClient(): ExtensionWebBundleClient {
       return projectHubStatus(response, extensionId, pageId);
     },
     startReview(extensionId, pageId, opts) {
-      return decide(extensionId, pageId, "review", opts);
+      const reviewer = serializeReviewerSelection(opts.reviewer);
+      return decide(extensionId, pageId, "review", opts, reviewer ? { reviewer } : undefined);
     },
     authorize(extensionId, pageId, opts) {
       return decide(extensionId, pageId, "authorize", opts);

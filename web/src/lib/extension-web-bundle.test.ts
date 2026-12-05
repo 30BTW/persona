@@ -4,15 +4,20 @@ import * as hub from "./api";
 import {
   canOwnerAuthorize,
   createHubWebBundleClient,
+  defaultReviewOption,
   deriveRiskGateState,
   formatByteSize,
   hasValidPassReceipt,
   highestFindingSeverity,
+  isInvalidWebBundleReviewerError,
   matchingReceipt,
+  reconcileReviewerSelection,
+  serializeReviewerSelection,
   shortDigest,
   summarizeBundleFiles,
   webBundleRoot,
   type WebBundlePageStatus,
+  type WebBundleReviewOption,
 } from "./extension-web-bundle";
 
 afterEach(() => vi.restoreAllMocks());
@@ -216,5 +221,77 @@ describe("extension Web bundle Hub control endpoints", () => {
     const client = createHubWebBundleClient();
     expect(canOwnerAuthorize(await client.getStatus("fixture-web", "example"))).toBe(false);
     expect(deriveRiskGateState(await client.getStatus("fixture-web", "example"))).toBe("unreviewed");
+  });
+
+  it("parses review_options, reconciles defaults, and serializes strict reviewer payloads without unknown fields", async () => {
+    const request = vi.spyOn(hub, "api")
+      .mockResolvedValueOnce({
+        ...initial,
+        review_options: [
+          { provider: "openai", model: "gpt-5", effort: "", label: "OpenAI · GPT-5" },
+          { provider: "launcher.codex", model: "codex-mini", effort: "high", label: "Codex Local", default: true },
+          { provider: "anthropic", model: "claude-sonnet", label: "Claude API", default: true },
+          { provider: "launcher.codex", model: "codex-mini", effort: "high", label: "Duplicate" },
+          { provider: "", label: "Broken" },
+          { provider: "missing-label" },
+        ],
+      })
+      .mockResolvedValueOnce({ ...initial, review_job_id: "job-with-reviewer" })
+      .mockResolvedValueOnce({ ...initial, review_job_id: "job-minimal-reviewer" })
+      .mockResolvedValueOnce({ ...initial, review_options: [] });
+
+    const client = createHubWebBundleClient();
+    const status = await client.getStatus("fixture-web", "example");
+    expect(status.review_options).toEqual([
+      { provider: "openai", model: "gpt-5", label: "OpenAI · GPT-5" },
+      { provider: "launcher.codex", model: "codex-mini", effort: "high", label: "Codex Local", default: true },
+      { provider: "anthropic", model: "claude-sonnet", label: "Claude API" },
+    ]);
+
+    // Default resolution and reconciliation across polls
+    expect(defaultReviewOption(status.review_options)?.provider).toBe("launcher.codex");
+    expect(defaultReviewOption([
+      { provider: "openai", label: "OpenAI" },
+      { provider: "anthropic", label: "Anthropic" },
+    ])?.provider).toBe("openai");
+    expect(defaultReviewOption([])).toBeUndefined();
+
+    const chosen: WebBundleReviewOption = status.review_options![0];
+    expect(reconcileReviewerSelection(status.review_options, chosen)).toEqual(chosen);
+    expect(reconcileReviewerSelection(status.review_options?.slice(1), chosen)?.provider).toBe("launcher.codex");
+
+    // Passing a full WebBundleReviewOption strips label/default and omits empty model/effort
+    await client.startReview("fixture-web", "example", {
+      digest,
+      revision: pageRevision,
+      reviewer: status.review_options![1],
+    });
+    const fullBody = request.mock.calls[1][1]?.json as Record<string, unknown>;
+    expect(fullBody).toEqual({
+      digest,
+      page_revision: pageRevision,
+      reviewer: { provider: "launcher.codex", model: "codex-mini", effort: "high" },
+    });
+    expect(Object.keys(fullBody.reviewer as Record<string, unknown>).sort()).toEqual(["effort", "model", "provider"]);
+
+    await client.startReview("fixture-web", "example", {
+      digest,
+      revision: pageRevision,
+      reviewer: { provider: "openai", model: "", effort: "   " },
+    });
+    const minimalBody = request.mock.calls[2][1]?.json as Record<string, unknown>;
+    expect(minimalBody).toEqual({
+      digest,
+      page_revision: pageRevision,
+      reviewer: { provider: "openai" },
+    });
+    expect(Object.keys(minimalBody.reviewer as Record<string, unknown>)).toEqual(["provider"]);
+
+    const emptyOptionsStatus = await client.getStatus("fixture-web", "example");
+    expect(emptyOptionsStatus.review_options).toBeUndefined();
+    expect(serializeReviewerSelection({ provider: "   " })).toBeUndefined();
+    expect(isInvalidWebBundleReviewerError(new hub.ApiError(400, "invalid", { code: "web_bundle_invalid_reviewer" }))).toBe(true);
+    expect(isInvalidWebBundleReviewerError(new hub.ApiError(400, "other", { code: "web_bundle_stale" }))).toBe(false);
+    expect(isInvalidWebBundleReviewerError(new hub.ApiError(500, "err", { code: "web_bundle_invalid_reviewer" }))).toBe(false);
   });
 });
