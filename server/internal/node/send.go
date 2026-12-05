@@ -365,10 +365,16 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		wasWorking = current.AgentStatus == proto.StatusWorking
 	}
 	typedAt := time.Now()
-	err = n.prompt(ctx, pane, text)
-	if errors.Is(err, host.ErrAgentBlocked) && (kind == "codex" || kind == traexAgent) {
-		// herdr refuses to prompt a Codex with an async question open; its box (checked above) takes the message.
-		err = n.codexType(ctx, pane, text, func(draft string) bool { return stillPrompted(draft, text) || codexPasted(draft, text) })
+	if kind == "codex" && codexWaitsForPaste() && host.ParsePane(pane).Kind != host.Botmux {
+		// On Windows the paste reaches Codex as key presses and a timed Enter can land among them: Enter only once the
+		// box shows the whole message (codex_windows_send.go, #19710).
+		err = n.codexPasteSubmit(ctx, pane, text)
+	} else {
+		err = n.prompt(ctx, pane, text)
+		if errors.Is(err, host.ErrAgentBlocked) && (kind == "codex" || kind == traexAgent) {
+			// herdr refuses to prompt a Codex with an async question open; its box (checked above) takes the message.
+			err = n.codexType(ctx, pane, text, func(draft string) bool { return stillPrompted(draft, text) || codexPasted(draft, text) })
+		}
 	}
 	if errors.Is(err, errTerminalFinished) {
 		n.refreshFinishedHerdrPane(pane)

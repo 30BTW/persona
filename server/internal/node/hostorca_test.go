@@ -148,6 +148,9 @@ func TestMain(m *testing.M) {
 	// A send looks at the box once after typing and confirms nothing: most fakes never write what was typed into the
 	// transcript, and would wait out the window (#6428). sendconfirm_test.go turns it on (withSubmitWindow).
 	submitWindow = 0
+	// A Codex send goes in through the host's prompt on every system the tests run on: on Windows it would wait for a
+	// box that most fakes never draw (codex_windows_send.go). codex_windows_send_test.go turns it on.
+	codexWaitsForPaste = func() bool { return false }
 	os.Exit(m.Run())
 }
 

@@ -136,6 +136,25 @@ func (q *CodexQuestionDialog) Selected() *CodexOption {
 // CodexPlaceholder is the empty input box's text: on a screen read without colors it is not a draft.
 const CodexPlaceholder = "Ask Codex to do anything"
 
+// CodexStatusRow: rows are Codex's status row under its box (the model, then " · " and the directory: ~, /… or C:\…),
+// on one row or the rows a narrow pane wrapped it onto. As in codexStatusStart, the first holds the model and its
+// separator. Without its "? for shortcuts" row under it (Codex hides that while the box holds text) a read cannot tell
+// it from a draft line that looks the same, so ReadCodex keeps it in the draft; a caller that knows what the box should
+// hold may set it aside (node codexBoxShows).
+func CodexStatusRow(rows ...string) bool {
+	if len(rows) == 0 {
+		return false
+	}
+	first := strings.TrimSpace(rows[0])
+	if strings.HasPrefix(first, "·") || !strings.Contains(first, " ·") {
+		return false
+	}
+	return codexStatusRE.MatchString(strings.Join(rows, " "))
+}
+
+// CodexStatusWrapRows is how many rows the status row may take once a narrow pane wraps it.
+const CodexStatusWrapRows = codexStatusWrapRows
+
 var (
 	codexOptionRE       = lazyre.New(`^(\s*)([›❯]\s+)?(\d+)\.\s+(\S.*)$`)
 	codexShortcutRE     = lazyre.New(`\s+\((?:[a-z]|esc)\)$`)

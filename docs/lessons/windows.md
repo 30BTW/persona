@@ -265,6 +265,20 @@ with its own quoting, so `bash -c` with single quotes can arrive broken; source 
 herdr panes that wait for a typed `codex-start` line never see it on Windows, where the node types the PowerShell to
 Git Bash line and the command is in the start file.
 
+## A timed Enter after a paste is not a submit on Windows (#19710)
+
+ConPTY hands a TUI a paste as key presses, and Codex gathers keys that come fast into one paste: an Enter among them
+goes into the paste. A fixed gap after the paste (150 ms plus 10 ms a line) was enough for 4 lines and not for 15
+(about 800 characters). Checked live with Orca 1.4.287 and Codex 0.164.0-alpha.11.1: when the Enter went, the box still
+showed its placeholder; the text came a moment later and stayed there unsent. Press Enter only once two looks in a row
+show the paste in the box, never on a timer: all of it, or, where Codex's box is too short for the message (it then
+shows its last rows: 40 short lines showed lines 5 to 40), its end over at least 8 rows. A paste's end shows only once
+all of it is in. Orca hands the screen back without blank rows, and Codex hides `? for shortcuts` while its box holds
+text, so its status row reads as the draft's last row: set it aside only when everything above it is the message, and
+only rows whose first holds the model and its ` ·` separator. To reproduce, `go test -tags orcacodexlive` runs
+`server/internal/node/codex_orca_multiline_live_test.go` against the running Orca; a scratch `CODEX_HOME` whose model
+provider is a local stand-in leaves the user's own Codex login and history alone.
+
 Desktop launch instructions are not a first message. When combining automatic platform instructions with a
 desktop start, keep a blank user prompt blank: Claude may import an empty session, while Codex must refuse before
 creating one. Test this with explicit task instructions too, so the check covers hosts without automatic platform text.
