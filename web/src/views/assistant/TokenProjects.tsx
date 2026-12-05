@@ -36,7 +36,6 @@ import { Loading } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { SHEET_QUERY } from "../../ui/overlay";
 import { Segmented } from "./parts";
-import "./TokenProjects.css";
 
 const KINDS: UsageKind[] = ["cache_read", "cache_write", "out", "in"];
 /** How many of a group's projects show before "Show N more". */
@@ -289,7 +288,7 @@ function ModelTip({ model, phone, id }: { model: UsageModel; phone: boolean; id:
     <div
       id={id}
       role="tooltip"
-      className="absolute z-[75] w-max rounded-[10px] border border-tooltip-border bg-tooltip-bg px-3 py-2 text-label leading-[1.5] text-tooltip-fg shadow-overlay"
+      className="absolute z-[75] w-max rounded-control border border-tooltip-border bg-tooltip-bg px-3 py-2 text-label leading-[1.5] text-tooltip-fg shadow-overlay"
       style={{ left: phone ? 22 : 28, top: "100%", minWidth: 200 }}
     >
       <div className="font-medium">

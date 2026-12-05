@@ -234,7 +234,7 @@ export function InboxLinkTaskDialog({
 
         {/* Search & active tasks candidate list */}
         <div className="flex flex-col gap-2">
-          <div className="flex h-8 items-center gap-2 rounded-control bg-field px-3 shadow-inset-field focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
+          <div className="flex h-8 items-center gap-2 rounded-control bg-field px-3 shadow-inset-field focus-within:inset-ring focus-within:inset-ring-accent">
             <Icon name="search" size={14} className="shrink-0 text-ink-3" />
             <input
               value={query}
@@ -285,8 +285,8 @@ export function InboxLinkTaskDialog({
                       className={cx(
                         "size-3.5 shrink-0 rounded-full",
                         picked
-                          ? "bg-accent shadow-[inset_0_0_0_3px_var(--accent-tint)]"
-                          : "shadow-[inset_0_0_0_1.5px_var(--line-strong)]",
+                          ? "bg-accent inset-ring-3 inset-ring-accent-tint"
+                          : "inset-ring-2 inset-ring-line-strong",
                       )}
                     />
                     <span className="min-w-0 flex-1">

@@ -266,7 +266,7 @@ export function ExtensionWebBundleHost({
         className="relative z-10 flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3.5 py-2 sm:px-4"
         data-extension-web-chrome=""
       >
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-field text-ink-2">
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-chip bg-field text-ink-2">
           <NavPageIcon
             icon={navIcon(status.icon)}
             navIconUrl={status.nav_icon_url}

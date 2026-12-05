@@ -238,9 +238,9 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   const tasks = todos.length;
   const hasDisclosure = tasks > 0 || canFile;
   // leading inside the row's highlight container, matching TreeBranch's chevron grammar (size 9, stroke 2.4) with a
-  // concentric 20×20 rounded-[5px] inner hit target and a 44px touch-hit box on coarse pointers. The label says the
+  // 20×20 rounded-chip inner hit target and a 44px touch-hit box on coarse pointers. The label says the
   // action in words (#6214): a bare glyph alone read as a dead "fork" icon.
-  const chevron = "group/chevron touch-hit relative z-20 flex size-5 shrink-0 items-center justify-center rounded-[5px] text-ink-3 transition-colors hover:bg-hover-2 hover:text-ink group-has-[[aria-current=page]]/row:hover:bg-hover [@media(pointer:coarse)]:w-7";
+  const chevron = "group/chevron touch-hit relative z-20 flex size-5 shrink-0 items-center justify-center rounded-chip text-ink-3 transition-colors hover:bg-hover-2 hover:text-ink group-has-[[aria-current=page]]/row:hover:bg-hover [@media(pointer:coarse)]:w-7";
   const foldLabel = folded ? t("sidebar.direction_tasks_expand", { name }) : t("sidebar.direction_tasks_collapse", { name });
   const disclosure = hasDisclosure ? (
     <button type="button" aria-expanded={!folded} aria-label={foldLabel} title={foldLabel} onClick={toggle} className={chevron}>

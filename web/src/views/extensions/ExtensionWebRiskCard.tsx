@@ -174,7 +174,7 @@ export function ExtensionWebRiskCard({
     >
       {/* Native identity header */}
       <div className="flex flex-wrap items-center gap-2.5 border-b border-line px-4 py-3.5 sm:px-5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-[9px] bg-field text-ink-2">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-field text-ink-2">
           <NavPageIcon
             icon={navIcon(status.icon)}
             navIconUrl={status.nav_icon_url}

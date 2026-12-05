@@ -528,7 +528,7 @@ function renderFormulaTerm(term: ResolvedFormulaTerm, key: string, depth: number
     case "group": {
       const kids = Array.isArray(term.children) ? term.children.slice(0, 16) : [];
       return (
-        <span key={key} className="inline-flex flex-wrap items-center gap-1 rounded-[7px] px-1.5 py-0.5" style={{ backgroundColor: "var(--v14-wash)" }}>
+        <span key={key} className="inline-flex flex-wrap items-center gap-1 rounded-chip px-1.5 py-0.5" style={{ backgroundColor: "var(--v14-wash)" }}>
           {kids.map((c, i) => renderFormulaTerm(c, `${key}-g-${i}`, depth + 1, inFraction))}
         </span>
       );

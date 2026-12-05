@@ -35,7 +35,7 @@ export function CompactionOutcome({ sessionKey, compaction, observedRunning, hid
     setShown(null);
   };
   return (
-    <div role="status" className="flex min-h-9 items-center gap-2 rounded-[12px] bg-surface px-3 py-1.5 text-tree-row text-ink-2 shadow-card" style={{ animation: "fade-up 200ms ease-out both" }}>
+    <div role="status" className="flex min-h-9 items-center gap-2 rounded-card bg-surface px-3 py-1.5 text-tree-row text-ink-2 shadow-card" style={{ animation: "fade-up 200ms ease-out both" }}>
       {shown.kind === "done" ? (
         <>
           <Icon name="check" size={13} stroke={2.2} className="shrink-0 text-green" />

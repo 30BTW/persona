@@ -174,7 +174,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
               disabled={anyBusy || question.value.sending}
               aria-expanded={questionOpen}
               onClick={() => questionOpen ? closeQuestion() : question.change({ ...question.value, open: true })}
-              className="-ml-2 rounded-[9px] px-2 text-ink-3 enabled:hover:text-ink"
+              className="-ml-2 rounded-control px-2 text-ink-3 enabled:hover:text-ink"
             >
               {t("chat-interactions.have_question")}
             </Button>
@@ -185,7 +185,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
               busy={busy === "deny"}
               disabled={anyBusy}
               onClick={() => void go(editable.deny(), "deny")}
-              className={cx("rounded-[9px]", !editable.hasDenyNote && "bg-transparent text-ink-2 enabled:hover:bg-danger-wash enabled:hover:text-red")}
+              className={cx("rounded-control", !editable.hasDenyNote && "bg-transparent text-ink-2 enabled:hover:bg-danger-wash enabled:hover:text-red")}
             >
               {t("chat-interactions.deny")}
             </Button>
@@ -193,16 +193,16 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
               confirm={t("approval-impact.confirm")} busy={anyBusy} trigger={<span className="flex flex-wrap items-center justify-end gap-2">
               {/* Only where an Always is kept (offersAlways): never on the manager's own cards or sender-option cards. */}
               {!review.impact && !sender.hasOptions && offersAlways(ix) && !editable.changed && (
-                <Button tone="secondary" busy={busy === "always"} disabled={anyBusy || !canAllow} onClick={allowAlways} className="rounded-[9px]">
+                <Button tone="secondary" busy={busy === "always"} disabled={anyBusy || !canAllow} onClick={allowAlways} className="rounded-control">
                   {t("chat-interactions.always_allow")}
                 </Button>
               )}
               {replyPhrase && (
-                <Button tone="secondary" busy={replyBusy} disabled={anyBusy || !canReply} onClick={() => approve(true)} className="rounded-[9px]">
+                <Button tone="secondary" busy={replyBusy} disabled={anyBusy || !canReply} onClick={() => approve(true)} className="rounded-control">
                   {t("chat-interactions.owner_reply", { phrase: replyPhrase })}
                 </Button>
               )}
-              <Button tone={editable.hasDenyNote ? "secondary" : "primary"} busy={busy === "allow"} disabled={anyBusy || !canAllow} onClick={() => approve()} className="rounded-[9px]">
+              <Button tone={editable.hasDenyNote ? "secondary" : "primary"} busy={busy === "allow"} disabled={anyBusy || !canAllow} onClick={() => approve()} className="rounded-control">
                 {t("chat-interactions.allow")}
                 {keys.focused && !questionOpen && !editable.composing && canAllow && <Kbd>Enter</Kbd>}
               </Button>

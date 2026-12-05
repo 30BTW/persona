@@ -533,7 +533,7 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
                   aria-pressed={statusFilter === tab.id}
                   onClick={() => setStatusFilter(tab.id)}
                   className={cx(
-                    "inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-label font-medium transition-colors",
+                    "inline-flex h-7 items-center gap-1.5 rounded-chip px-2.5 text-label font-medium transition-colors",
                     statusFilter === tab.id ? "bg-surface text-ink shadow-card" : "text-ink-2 hover:text-ink",
                   )}
                 >

@@ -176,14 +176,14 @@ export function TodoDialog({
         {options.map((o) => (
           <button key={o.key} type="button" role="radio" aria-checked={pick === o.key} onClick={() => setPick(o.key)}
             className={cx("flex h-9 items-center gap-2.5 rounded-control px-2.5 text-left text-meta whitespace-nowrap transition-colors", pick === o.key ? "bg-accent-tint font-medium text-ink" : "text-ink-2 hover:bg-hover")}>
-            <span aria-hidden className={cx("size-3.5 shrink-0 rounded-full", pick === o.key ? "bg-accent shadow-[inset_0_0_0_3px_var(--accent-tint)]" : "shadow-[inset_0_0_0_1.5px_var(--line)]")} />
+            <span aria-hidden className={cx("size-3.5 shrink-0 rounded-full", pick === o.key ? "bg-accent inset-ring-3 inset-ring-accent-tint" : "inset-ring-2 inset-ring-line")} />
             {o.label}
           </button>
         ))}
       </div>
       {pick === "at" && (
         <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} aria-label={t("inbox-inboxlist.todo_pick")} data-todo-at
-          className="mt-2 h-9 w-full rounded-control bg-field px-2.5 text-meta text-ink outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)]" />
+          className="mt-2 h-9 w-full rounded-control bg-field px-2.5 text-meta text-ink outline-none focus:inset-ring focus:inset-ring-accent" />
       )}
       {scope.personalTodos && (
         <div className="mt-3.5 flex flex-col gap-2 border-t border-line pt-3" data-testid="todo-section-picker">
@@ -227,7 +227,7 @@ export function TodoDialog({
             placeholder={t("inbox-inboxlist.todo_section_placeholder")}
             aria-label={t("inbox-inboxlist.todo_section_placeholder")}
             data-testid="todo-section-input"
-            className="h-8 w-full rounded-control bg-field px-2.5 text-label text-ink outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+            className="h-8 w-full rounded-control bg-field px-2.5 text-label text-ink outline-none placeholder:text-ink-3 focus:inset-ring focus:inset-ring-accent"
           />
           {sectionTooLong && (
             <p className="text-submeta text-red" role="alert">{t("inbox-inboxlist.todo_section_too_long")}</p>

@@ -67,7 +67,7 @@ export interface UsageProjects {
 }
 
 /** The slots' colors, slot 1 first: the chart series (--series-1…4, the accent first) and an amber of the page's own
- *  (TokenProjects.css); Other is grey. Checked as a set, light and dark, with the dataviz palette validator. */
+ *  (--model-5, in styles.css); Other is grey. Checked as a set, light and dark, with the dataviz palette validator. */
 export const MODEL_COLORS = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)", "var(--model-5)"] as const;
 export const MODEL_OTHER = "color-mix(in srgb, var(--ink-3) 40%, transparent)";
 
