@@ -34,6 +34,7 @@ import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { ANSWERED_LIST_MAX, cardFold, cardLine, nextWaiting, PLAN_MAX, showsAnswered } from "./dock";
 import { useCardCut } from "./card-cut";
+import { FoldRow } from "./FoldRow";
 import { answeredShown, answeredTally, keptAnswers, latestAnswer, nextRun, runPosition, tallyDetail, answeredHideAt } from "./card-stack";
 import { ScrollFold } from "./fold-scroll";
 import { agentName, sessionAgent } from "../../lib/agent-kind";
@@ -1656,24 +1657,6 @@ function useSlotFocus(first: string | undefined) {
 }
 
 /** One line in place of folded cards: how many, what they are, ›. */
-function FoldRow({ label, detail, onClick }: { label: string; detail: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      data-chat-cards-fold
-      // the composer keeps its focus until the click (Android): the row must not move out from under the finger first
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onClick}
-      className="flex h-11 shrink-0 items-center gap-2 rounded-card bg-surface px-3.5 text-left shadow-card transition-colors hover:bg-hover"
-      style={{ animation: `fade-up 250ms ${EASE} both` }}
-    >
-      <span className="size-1.5 shrink-0 rounded-full bg-status-needs" />
-      <span className="shrink-0 text-[13px] font-medium whitespace-nowrap text-ink">{label}</span>
-      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">{detail}</span>
-      <Icon name="chevronRight" size={14} stroke={2.2} className="shrink-0 text-ink-3" />
-    </button>
-  );
-}
 
 /** "N more need you · Next: <agent> · <what it asks> ›", opening that chat with that card first (lib/card-focus.ts).
  *  Mounted only right after an answer here: the cards of other chats coming and going redraw this, not the chat. */

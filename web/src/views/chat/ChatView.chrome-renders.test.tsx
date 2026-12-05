@@ -251,6 +251,46 @@ it("the composer says to answer a terminal question card, not that a message wil
   expect(t("chat-chatview.queue_placeholder")).not.toBe(t("chat-chatview.card_waits_placeholder"));
 });
 
+it("keeps one card slot: the Agent's own card leads and a row opens the task's decision (#23417)", async () => {
+  const round = "2026-11-24T09:00:00Z";
+  const task: Todo = {
+    id: "task1", title: "Release checks", created_at: round, updated_at: round,
+    agents: [{ machine_id: "mac", session_id: "s1", linked_at: round }],
+    ask: { outcome: "decide", asked_at: round, verdict: "Needs your decision", question: "How should the release proceed?",
+      recommend: "Try a staged rollout", options: [{ label: "Try a staged rollout", leads_to: "" }, { label: "Wait for verification", leads_to: "" }] },
+  };
+  let todos: Todo[] = [task];
+  const fallback = fetcher.getMockImplementation() as typeof fetch;
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const path = new URL(String(url), location.origin).pathname;
+    return path.endsWith("/todos") ? Response.json({ todos }) : fallback(url, init);
+  });
+  const ownCard: Interaction = {
+    id: "scr_mac_s1_own", machine_id: "mac", session_id: "s1", kind: "screen",
+    screen: " Do you want to proceed?\n ❯ 1. Yes\n   2. No",
+    dialog: { question: "Do you want to proceed?", rev: "own", options: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] },
+  } as Interaction;
+  Object.assign(getState(), { interactions: [ownCard] });
+  const decision = () => host.querySelector("[data-chat-dock-above] [data-decision-row]");
+  const own = () => host.querySelector("[data-chat-dock-above] [data-pending-card]");
+  const swap = () => host.querySelector<HTMLButtonElement>("[data-chat-dock-above] [data-chat-cards-fold]");
+
+  await open(<ChatView mid="mac" sid="s1" inPage />, row({ todo: { id: task.id, title: task.title }, status: "needs_you", state: "needs_you" }));
+  await act(async () => { await refreshTodos(); await import("../assistant/TaskDecision"); });
+  // the Agent's own card leads, and the row says the decision is also waiting
+  await vi.waitFor(() => expect(own()).not.toBeNull());
+  expect(decision()).toBeNull();
+  await vi.waitFor(() => expect(swap()).not.toBeNull());
+  expect(swap()!.textContent).toContain(t("assistant-tasks.review_needs_user"));
+  expect(swap()!.textContent).toContain(task.ask!.question!);
+
+  // the row opens the decision in the same slot, and says what went back behind it
+  await act(async () => { swap()!.click(); });
+  await vi.waitFor(() => expect(decision()).not.toBeNull());
+  expect(own()).toBeNull();
+  expect(swap()!.textContent).toContain("Do you want to proceed?");
+});
+
 it("a completed task remains a labelled, clickable owner, not a prompt to link it again", async () => {
   const router = await import("../../lib/router");
   const navigate = vi.spyOn(router, "navigate").mockImplementation(() => {});
