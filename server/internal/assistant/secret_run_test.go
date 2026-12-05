@@ -1213,6 +1213,25 @@ func TestSecretRunEnvDeclined(t *testing.T) {
 	r.wantNoRun()
 }
 
+func TestSecretRunEnvRejectsHandoffOnlyScopedApprover(t *testing.T) {
+	r := newSecretRig(t, nil)
+	done := r.call(secretRunEnvArgs)
+	ix := secretRunEnvCard(t, r, done)
+	body := fmt.Sprintf(`{"allow":true,"values":{"password":%q}}`, testPassword)
+	handoffOnly := &assistantwire.HandoffApprover{DeviceID: "device-env", DeviceName: "Phone", Scoped: true, SecretHandoff: true}
+	if w := secretRunEnvPost(t, r, ix.ID, body, handoffOnly); w.Code != http.StatusForbidden {
+		t.Fatalf("handoff-only scoped approver on secret_run env = %d %s, want 403", w.Code, w.Body.String())
+	}
+	if _, pending := r.s.pendingIx(ix.ID); !pending {
+		t.Fatal("refused cross-feature env approval consumed the card")
+	}
+	secretRunEnvPost(t, r, ix.ID, `{"allow":false}`)
+	if out, text := r.outcome(done); out.Status != secretDeclined {
+		t.Fatalf("cleanup decline = %s", text)
+	}
+	r.wantNoRun()
+}
+
 func TestSecretRunEnvExpiresWithoutRunning(t *testing.T) {
 	old := secretRunCardWait
 	secretRunCardWait = 300 * time.Millisecond

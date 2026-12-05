@@ -51,6 +51,37 @@ const PersonHeader = "X-Persona-Person"
 type HandoffApprover struct {
 	DeviceID   string `json:"device_id"`
 	DeviceName string `json:"device_name,omitempty"`
+	// Scoped indicates the hub recorded which card features the request declared.
+	// When Scoped is true, SecretHandoff and SecretRunEnv distinguish the two approval
+	// gates on unknown cards so a client declaring only one feature cannot approve the other.
+	Scoped        bool `json:"scoped,omitempty"`
+	SecretHandoff bool `json:"secret_handoff,omitempty"`
+	SecretRunEnv  bool `json:"secret_run_env,omitempty"`
+}
+
+// validDevice reports whether a names a paired user device rather than a synthetic
+// non-device principal (such as a pairing code, view link, or extension) forwarded
+// by an older hub during a rolling upgrade.
+func (a *HandoffApprover) validDevice() bool {
+	if a == nil || a.DeviceID == "" {
+		return false
+	}
+	for _, prefix := range []string{"pair_", "peerpair_", "extension:", "view_"} {
+		if strings.HasPrefix(a.DeviceID, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
+// AllowsHandoff reports whether a vouches that the requesting client may approve a secret_handoff card.
+func (a *HandoffApprover) AllowsHandoff() bool {
+	return a.validDevice() && (!a.Scoped || a.SecretHandoff)
+}
+
+// AllowsSecretRunEnv reports whether a vouches that the requesting client may approve a secret_run(delivery=env) card.
+func (a *HandoffApprover) AllowsSecretRunEnv() bool {
+	return a.validDevice() && (!a.Scoped || a.SecretRunEnv)
 }
 
 type handoffApproverKey struct{}

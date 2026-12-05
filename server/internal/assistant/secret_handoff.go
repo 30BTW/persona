@@ -636,7 +636,7 @@ type handoffClaim struct {
 // claimHandoffLocked records, under s.fleet.mu as hand-off card id is claimed with r, whether r is an approval from a
 // device the hub vouched for. Claims left behind by a tool that stopped waiting go after an hour.
 func (s *Service) claimHandoffLocked(id string, r proto.Resolution, approver *assistantwire.HandoffApprover) {
-	if approver == nil || approver.DeviceID == "" || !proto.SecretHandoffApproves(r) || r.AnsweredBy != "" || r.Remembered {
+	if !approver.AllowsHandoff() || !proto.SecretHandoffApproves(r) || r.AnsweredBy != "" || r.Remembered {
 		delete(s.fleet.handoffBy, id)
 		return
 	}

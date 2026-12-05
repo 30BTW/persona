@@ -1199,3 +1199,20 @@ func TestHandoffToALauncherScriptOrShellLauncher(t *testing.T) {
 		})
 	}
 }
+
+func TestSecretHandoffRejectsSecretRunEnvOnlyScopedApprover(t *testing.T) {
+	r := newHandoffRig(t)
+	done := r.start(`{"machine":"box","cwd":"/code/app","prompt":"x","secret_env":{"KEY":"op://Dev/x/y1"}}`)
+	ix := r.card()
+	envOnly := &assistantwire.HandoffApprover{DeviceID: "phone-1", DeviceName: "iPhone", Scoped: true, SecretRunEnv: true}
+	if w := r.post(ix.ID, `{"allow":true}`, envOnly); w.Code != http.StatusForbidden {
+		t.Fatalf("secret_run_env-only scoped approver on secret_handoff = %d %s, want 403", w.Code, w.Body.String())
+	}
+	if _, pending := r.s.pendingIx(ix.ID); !pending {
+		t.Fatal("refused cross-feature handoff approval consumed the card")
+	}
+	if w := r.post(ix.ID, `{"allow":false}`, envOnly); w.Code != http.StatusOK {
+		t.Fatalf("decline cleanup: %d %s", w.Code, w.Body.String())
+	}
+	r.answer(done)
+}
