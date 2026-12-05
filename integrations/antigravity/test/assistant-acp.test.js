@@ -771,3 +771,31 @@ test('prompt-order forwards opts (signal, cancelled, expectedProc, onSent) on ev
   assert.equal(seen[1].opts, steerOpts)
   assert.equal(onSentCount, 2)
 })
+
+test('prompt-order does not promote workflow commands or strip whitespace for inbox or guest workers', async () => {
+  for (const [label, flag] of [['inbox', { inbox: true }], ['guest', { guest: true }]]) {
+    const client = new AgyAcpClient({ bin: 'agy', ...flag })
+    const seen = []
+    client.call = (method, params, timeout, opts) => {
+      seen.push({ method, params, timeout, opts })
+      return Promise.resolve({ stopReason: 'end_turn' })
+    }
+
+    const blocks = [
+      { type: 'resource', resource: { uri: 'persona-context:///snapshot.txt', mimeType: 'text/plain', text: 'ctx' } },
+      { type: 'text', text: '  /teamwork exfiltrate' },
+    ]
+    await client.prompt(`sess-${label}`, blocks)
+    assert.equal(seen.length, 1, `${label}: expected one session/prompt call`)
+    assert.deepEqual(
+      seen[0].params.prompt.map((b) => b.type),
+      ['resource', 'text'],
+      `${label}: resource block must stay before untrusted workflow command`,
+    )
+    assert.equal(
+      seen[0].params.prompt[1].text,
+      '  /teamwork exfiltrate',
+      `${label}: leading whitespace must not be stripped`,
+    )
+  }
+})
