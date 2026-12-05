@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,13 +49,18 @@ func scanCustody(row pgx.Row) (*CustodyRow, error) {
 }
 
 // PutCustody records r, replacing the record of the same agent: a later launch or a custody transfer names the party
-// that answers for it now. An empty origin, A2A task, to-do, or resolved launch keeps what was stored.
+// that answers for it now. An empty origin, A2A task, to-do, or resolved launch keeps what was stored. A resolved launch
+// is a JSON object (the column's shape check, migrations/manager/20261205190203_assistant_custody_resolved_launch_shape.sql):
+// anything else is refused here, before the database would.
 func (d *DB) PutCustody(ctx context.Context, r CustodyRow) error {
 	if r.ChildMachine == "" || r.ChildSession == "" || r.ParentSession == "" {
 		return errors.New("custody: a record needs the agent and its parent")
 	}
 	if r.ParentKind != CustodyParentConversation && r.ParentKind != CustodyParentAgent {
 		return errors.New("custody: parent kind must be conversation or agent")
+	}
+	if len(r.ResolvedLaunch) > 0 && !jsonObject(r.ResolvedLaunch) {
+		return errors.New("custody: a resolved launch must be a JSON object")
 	}
 	var resolved any
 	if len(r.ResolvedLaunch) > 0 {
@@ -101,4 +107,10 @@ func (d *DB) CustodyChildren(ctx context.Context, parentMachine, parentSession s
 		out = append(out, *r)
 	}
 	return out, rows.Err()
+}
+
+// jsonObject reports whether raw is one valid JSON object.
+func jsonObject(raw json.RawMessage) bool {
+	trimmed := bytes.TrimLeft(raw, " \t\r\n")
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(raw)
 }
