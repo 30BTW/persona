@@ -246,7 +246,7 @@ func TestTaskLinkLifecycleGovernance(t *testing.T) {
 
 	// 2. Confirm promotes suggested -> confirmed and preserves judge provenance.
 	t1 := t0.Add(time.Minute)
-	confirmed, err := store.ConfirmInboxTaskLink(ctx, "task-a", "link-a", "item-1", t1)
+	confirmed, err := store.ConfirmInboxTaskLink(ctx, "task-a", "link-a", "item-1", nil, true, t1)
 	if err != nil || confirmed.State != TaskLinkStateConfirmed || confirmed.SourceKind != TaskLinkSourceJudge || confirmed.Confidence != TaskLinkConfidenceHigh || confirmed.RejectedAt != nil {
 		t.Fatalf("confirm suggested: %+v, err=%v", confirmed, err)
 	}
@@ -291,7 +291,7 @@ func TestTaskLinkLifecycleGovernance(t *testing.T) {
 
 	// 6. Explicit confirm revives tombstone -> confirmed and clears rejected_at.
 	t5 := t4.Add(time.Minute)
-	revived, err := store.ConfirmInboxTaskLink(ctx, "task-a", "link-a", "item-1", t5)
+	revived, err := store.ConfirmInboxTaskLink(ctx, "task-a", "link-a", "item-1", nil, true, t5)
 	if err != nil || revived.State != TaskLinkStateConfirmed || revived.RejectedAt != nil {
 		t.Fatalf("explicit confirm did not revive tombstone: %+v, err=%v", revived, err)
 	}
@@ -336,7 +336,7 @@ func TestTaskLinkRebindAtomicAndRollback(t *testing.T) {
 	_, err = store.RebindInboxTaskLink(ctx, "task-a", "link-a", TaskLinkRow{
 		ID: "link-a", TaskID: "task-a", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-rebind",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: meta},
-	}, "item-rebind", t1)
+	}, "item-rebind", true, t1)
 	if !errors.Is(err, ErrRebindSameTask) {
 		t.Fatalf("rebind to same task: err=%v, want ErrRebindSameTask", err)
 	}
@@ -348,7 +348,7 @@ func TestTaskLinkRebindAtomicAndRollback(t *testing.T) {
 	_, err = store.RebindInboxTaskLink(ctx, "task-a", "link-a", TaskLinkRow{
 		ID: "link-missing", TaskID: "task-does-not-exist", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-rebind",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: meta},
-	}, "item-rebind", t1)
+	}, "item-rebind", true, t1)
 	if err == nil {
 		t.Fatal("rebind to nonexistent task succeeded")
 	}
@@ -361,7 +361,7 @@ func TestTaskLinkRebindAtomicAndRollback(t *testing.T) {
 	rebound, err := store.RebindInboxTaskLink(ctx, "task-a", "link-a", TaskLinkRow{
 		ID: "link-b", TaskID: "task-b", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-rebind",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: meta},
-	}, "item-rebind", t2)
+	}, "item-rebind", true, t2)
 	if err != nil || rebound.TaskID != "task-b" || rebound.State != TaskLinkStateConfirmed || rebound.RejectedAt != nil {
 		t.Fatalf("rebind result: %+v, err=%v", rebound, err)
 	}
@@ -376,7 +376,7 @@ func TestTaskLinkRebindAtomicAndRollback(t *testing.T) {
 	pure, err := store.RebindInboxTaskLink(ctx, "", "", TaskLinkRow{
 		ID: "link-b-fresh", TaskID: "task-b", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-fresh",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: freshMeta},
-	}, "item-fresh", t3)
+	}, "item-fresh", true, t3)
 	if err != nil || pure.State != TaskLinkStateConfirmed || pure.RejectedAt != nil {
 		t.Fatalf("empty-old rebind: %+v, err=%v", pure, err)
 	}
@@ -391,7 +391,7 @@ func TestTaskLinkRebindAtomicAndRollback(t *testing.T) {
 	fromDeleted, err := store.RebindInboxTaskLink(ctx, "task-deleted", "link-deleted", TaskLinkRow{
 		ID: "link-b-orphan", TaskID: "task-b", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-orphan",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: deletedMeta},
-	}, "item-orphan", t4)
+	}, "item-orphan", true, t4)
 	if err != nil || fromDeleted.TaskID != "task-b" || fromDeleted.State != TaskLinkStateConfirmed || fromDeleted.RejectedAt != nil {
 		t.Fatalf("rebind from deleted source task: %+v, err=%v", fromDeleted, err)
 	}
@@ -433,7 +433,7 @@ func TestTaskLinkCanonicalConflictsLegacyRowsIsolationAndConcurrency(t *testing.
 	if _, err := store.RestoreRejectedInboxTaskLink(ctx, "task-a", "canon-dup-id", "item-dup", t0.Add(2*time.Second)); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("RestoreRejectedInboxTaskLink promoted suggested link: err=%v", err)
 	}
-	confRow, err := store.ConfirmInboxTaskLink(ctx, "task-a", "canon-dup-id", "item-dup", t0.Add(3*time.Second))
+	confRow, err := store.ConfirmInboxTaskLink(ctx, "task-a", "canon-dup-id", "item-dup", nil, true, t0.Add(3*time.Second))
 	if err != nil || confRow.ID != "canon-dup-id" || confRow.State != TaskLinkStateConfirmed {
 		t.Fatalf("confirm with duplicate non-canonical rows: %+v, err=%v", confRow, err)
 	}
@@ -464,7 +464,7 @@ func TestTaskLinkCanonicalConflictsLegacyRowsIsolationAndConcurrency(t *testing.
 	if _, found, err := store.GetInboxTaskLinkState(ctx, "task-b", "canon-dup-id", "item-other"); err != nil || found {
 		t.Fatalf("cross-task GetInboxTaskLinkState leaked task-a row: found=%t err=%v", found, err)
 	}
-	if _, err := store.ConfirmInboxTaskLink(ctx, "task-b", "canon-dup-id", "item-other", t0.Add(6*time.Second)); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := store.ConfirmInboxTaskLink(ctx, "task-b", "canon-dup-id", "item-other", nil, true, t0.Add(6*time.Second)); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("cross-task ConfirmInboxTaskLink touched task-a row: err=%v", err)
 	}
 	if cur, err := store.GetLink(ctx, "canon-dup-id"); err != nil || cur.TaskID != "task-a" || cur.State != TaskLinkStateConfirmed {
@@ -520,5 +520,109 @@ func TestTaskLinkCanonicalConflictsLegacyRowsIsolationAndConcurrency(t *testing.
 		if (finalRow.State == TaskLinkStateRejected) != (finalRow.RejectedAt != nil) {
 			t.Fatalf("race iteration %d invariant violated: %+v", i, finalRow)
 		}
+	}
+}
+
+func TestTaskLinkNonOwnerTombstoneProtectionAndSingleTxConfirm(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	createLinkTestTodos(t, d, "task-old", "task-rej", "task-fresh")
+	store := d.TaskLinks()
+	t0 := time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC)
+
+	// Seed a confirmed link on task-old and a human-rejected tombstone on task-rej for the same inbox item.
+	meta := json.RawMessage(`{"inbox_item_id":"item-guard","source":"lark","linked_by":"manual"}`)
+	if _, err := store.SaveInboxTaskLink(ctx, TaskLinkRow{
+		ID: "link-old", TaskID: "task-old", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-guard",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: meta},
+		State: TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual, CreatedAt: t0, UpdatedAt: t0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rejRow, err := store.RejectInboxTaskLink(ctx, "task-rej", "link-rej", "item-guard", t0)
+	if err != nil || rejRow.State != TaskLinkStateRejected || rejRow.RejectedAt == nil {
+		t.Fatalf("seed tombstone: %+v, err=%v", rejRow, err)
+	}
+
+	// 1. Non-owner confirm (allowRevive=false) against rejected tombstone fails closed with ErrTaskLinkTombstoned,
+	//    even when a fallback row is supplied in the same call.
+	fallbackRej := TaskLinkRow{
+		ID: "link-rej", TaskID: "task-rej", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-guard",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-guard","source":"lark","linked_by":"judge"}`)},
+		SourceKind:         TaskLinkSourceJudge, CreatedAt: t0.Add(time.Minute), UpdatedAt: t0.Add(time.Minute),
+	}
+	if _, err := store.ConfirmInboxTaskLink(ctx, "task-rej", "link-rej", "item-guard", &fallbackRej, false, t0.Add(time.Minute)); !errors.Is(err, ErrTaskLinkTombstoned) {
+		t.Fatalf("non-owner confirm on tombstone: err=%v, want ErrTaskLinkTombstoned", err)
+	}
+	if cur, err := store.GetLink(ctx, "link-rej"); err != nil || cur.State != TaskLinkStateRejected || cur.RejectedAt == nil {
+		t.Fatalf("tombstone mutated after refused non-owner confirm: %+v, err=%v", cur, err)
+	}
+
+	// 2. Mixed legacy duplicate rows (one suggested + one rejected) also fail closed when allowRevive=false without pruning.
+	if _, err := store.CreateLink(ctx, TaskLinkRow{
+		ID: "link-rej-dup-sugg", TaskID: "task-rej", Kind: "pull_request", ExternalRef: TaskLinkInboxRefPrefix + "item-guard",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: meta},
+		State: TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceHigh, CreatedAt: t0, UpdatedAt: t0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ConfirmInboxTaskLink(ctx, "task-rej", "link-rej-dup-sugg", "item-guard", nil, false, t0.Add(2*time.Minute)); !errors.Is(err, ErrTaskLinkTombstoned) {
+		t.Fatalf("non-owner confirm on mixed suggested+rejected rows: err=%v, want ErrTaskLinkTombstoned", err)
+	}
+	if cur, err := store.GetLink(ctx, "link-rej"); err != nil || cur.State != TaskLinkStateRejected {
+		t.Fatalf("tombstone pruned or altered on mixed non-owner confirm: %+v, err=%v", cur, err)
+	}
+
+	// 3. Non-owner rebind (allowRevive=false) from task-old onto tombstoned task-rej fails closed BEFORE mutating task-old.
+	_, err = store.RebindInboxTaskLink(ctx, "task-old", "link-old", TaskLinkRow{
+		ID: "link-rej", TaskID: "task-rej", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-guard",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-guard","source":"lark","linked_by":"judge"}`)},
+		SourceKind:         TaskLinkSourceJudge,
+	}, "item-guard", false, t0.Add(3*time.Minute))
+	if !errors.Is(err, ErrTaskLinkTombstoned) {
+		t.Fatalf("non-owner rebind onto tombstone: err=%v, want ErrTaskLinkTombstoned", err)
+	}
+	// Assert ZERO side effects on both task-old (still confirmed!) and task-rej (still rejected!).
+	oldAfter, err := store.GetLink(ctx, "link-old")
+	if err != nil || oldAfter.State != TaskLinkStateConfirmed || oldAfter.RejectedAt != nil {
+		t.Fatalf("failed non-owner rebind mutated task-old: %+v, err=%v", oldAfter, err)
+	}
+	rejAfter, err := store.GetLink(ctx, "link-rej")
+	if err != nil || rejAfter.State != TaskLinkStateRejected || rejAfter.RejectedAt == nil {
+		t.Fatalf("failed non-owner rebind mutated task-rej: %+v, err=%v", rejAfter, err)
+	}
+
+	// 4. Single-tx confirm with fallback creates a new confirmed row under the pair advisory lock when no row exists yet.
+	freshFallback := TaskLinkRow{
+		ID: "link-fresh", TaskID: "task-fresh", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-guard",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-guard","source":"lark","linked_by":"judge"}`)},
+		SourceKind:         TaskLinkSourceJudge, CreatedAt: t0.Add(4 * time.Minute), UpdatedAt: t0.Add(4 * time.Minute),
+	}
+	created, err := store.ConfirmInboxTaskLink(ctx, "task-fresh", "link-fresh", "item-guard", &freshFallback, false, t0.Add(4*time.Minute))
+	if err != nil || created.State != TaskLinkStateConfirmed || created.SourceKind != TaskLinkSourceJudge || created.RejectedAt != nil {
+		t.Fatalf("single-tx fallback confirm: %+v, err=%v", created, err)
+	}
+
+	// 5. Non-owner rebind onto an already-confirmed manual target preserves existing manual provenance (no downgrade to judge).
+	reboundManual, err := store.RebindInboxTaskLink(ctx, "task-fresh", "link-fresh", TaskLinkRow{
+		ID: "link-old", TaskID: "task-old", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-guard",
+		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"item-guard","source":"lark","linked_by":"judge"}`)},
+		SourceKind:         TaskLinkSourceJudge,
+	}, "item-guard", false, t0.Add(5*time.Minute))
+	if err != nil || reboundManual.State != TaskLinkStateConfirmed || reboundManual.SourceKind != TaskLinkSourceManual {
+		t.Fatalf("non-owner rebind onto confirmed manual link downgraded provenance: %+v, err=%v", reboundManual, err)
+	}
+	freshTomb, err := store.GetLink(ctx, "link-fresh")
+	if err != nil || freshTomb.State != TaskLinkStateRejected || freshTomb.RejectedAt == nil {
+		t.Fatalf("non-owner rebind did not tombstone source task-fresh: %+v, err=%v", freshTomb, err)
+	}
+
+	// 6. Owner confirm (allowRevive=true) still explicitly revives task-rej and prunes duplicate rows.
+	revived, err := store.ConfirmInboxTaskLink(ctx, "task-rej", "link-rej", "item-guard", nil, true, t0.Add(6*time.Minute))
+	if err != nil || revived.State != TaskLinkStateConfirmed || revived.RejectedAt != nil || revived.SourceKind != TaskLinkSourceManual {
+		t.Fatalf("owner confirm failed to revive tombstone: %+v, err=%v", revived, err)
+	}
+	if active, err := store.ListForTask(ctx, "task-rej", nil); err != nil || len(active) != 1 || active[0].ID != revived.ID {
+		t.Fatalf("owner revive left duplicate rows behind: %+v, err=%v", active, err)
 	}
 }

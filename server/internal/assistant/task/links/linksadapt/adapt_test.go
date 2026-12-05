@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/links/linksadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/instant"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
 )
@@ -32,6 +33,35 @@ func TestStateAndConfidenceAdaptation(t *testing.T) {
 	}
 	if got := linksadapt.ConfidenceFromRaw("unknown"); got != links.ConfidenceNone() {
 		t.Fatalf("ConfidenceFromRaw(unknown) = %v", got)
+	}
+	if got := linksadapt.WireStateFromRaw(""); got != assistantwire.TaskLinkStateConfirmed {
+		t.Fatalf("WireStateFromRaw(empty) = %q, want confirmed", got)
+	}
+	if got := linksadapt.WireStateFromRaw("suggested"); got != assistantwire.TaskLinkStateSuggested {
+		t.Fatalf("WireStateFromRaw(suggested) = %q", got)
+	}
+	if got := linksadapt.WireStateFromRaw("rejected"); got != "" {
+		t.Fatalf("WireStateFromRaw(rejected) = %q, want empty", got)
+	}
+	if got := linksadapt.WireSourceKindFromRaw(""); got != assistantwire.TaskLinkSourceManual {
+		t.Fatalf("WireSourceKindFromRaw(empty) = %q, want manual", got)
+	}
+	if got := linksadapt.WireSourceKindFromRaw("judge"); got != assistantwire.TaskLinkSourceJudge {
+		t.Fatalf("WireSourceKindFromRaw(judge) = %q", got)
+	}
+	if got := linksadapt.WireSourceKindFromRaw("bogus"); got != "" {
+		t.Fatalf("WireSourceKindFromRaw(bogus) = %q, want empty", got)
+	}
+	if got := linksadapt.WireConfidenceFromRaw("medium"); got != assistantwire.TaskLinkConfidenceMedium {
+		t.Fatalf("WireConfidenceFromRaw(medium) = %q", got)
+	}
+	if got := linksadapt.WireConfidenceFromRaw(""); got != "" {
+		t.Fatalf("WireConfidenceFromRaw(empty) = %q, want empty", got)
+	}
+	if !(links.ConfidenceHigh().StrongerThan(links.ConfidenceMedium()) &&
+		links.ConfidenceMedium().StrongerThan(links.ConfidenceLow()) &&
+		links.ConfidenceLow().StrongerThan(links.ConfidenceNone())) {
+		t.Fatal("Confidence.StrongerThan order is not strictly decreasing")
 	}
 }
 

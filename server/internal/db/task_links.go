@@ -54,6 +54,7 @@ var (
 	ErrInvalidTaskLinkSourceKind = errors.New("invalid task link source kind")
 	ErrInvalidTaskLinkConfidence = errors.New("invalid task link confidence")
 	ErrRebindSameTask            = errors.New("cannot rebind an Inbox link to the same task")
+	ErrTaskLinkTombstoned        = errors.New("inbox task link is tombstoned by a rejected record")
 )
 
 func (role TaskLinkRole) validate() error {
@@ -298,61 +299,155 @@ func (s TaskLinkStore) UpsertGovernedInboxTaskLink(ctx context.Context, link Tas
 	return result, err
 }
 
-// ConfirmInboxTaskLink promotes an existing suggested or rejected link for (taskID, inboxItemID) to confirmed
-// and clears rejected_at. A missing link returns pgx.ErrNoRows.
-func (s TaskLinkStore) ConfirmInboxTaskLink(ctx context.Context, taskID, linkID, inboxItemID string, at time.Time) (TaskLinkRow, error) {
+// ConfirmInboxTaskLink atomically confirms an existing link for (taskID, inboxItemID) or inserts
+// fallback in the same transaction under the pair advisory lock when no row exists yet.
+// When allowRevive is false, any existing rejected tombstone fails closed with ErrTaskLinkTombstoned
+// without modifying any row. When no row exists and fallback is nil, it returns pgx.ErrNoRows.
+func (s TaskLinkStore) ConfirmInboxTaskLink(ctx context.Context, taskID, linkID, inboxItemID string, fallback *TaskLinkRow, allowRevive bool, at time.Time) (TaskLinkRow, error) {
 	if taskID == "" || (linkID == "" && inboxItemID == "") {
 		return TaskLinkRow{}, pgx.ErrNoRows
 	}
 	at = at.UTC()
+	var fb *TaskLinkRow
+	if fallback != nil {
+		cp := *fallback
+		if cp.TaskID == "" {
+			cp.TaskID = taskID
+		}
+		if cp.TaskID != taskID {
+			return TaskLinkRow{}, fmt.Errorf("%w: fallback task_id %q does not match %q", ErrInvalidTaskLinkState, cp.TaskID, taskID)
+		}
+		if cp.ID == "" {
+			cp.ID = linkID
+		}
+		cp.State = TaskLinkStateConfirmed
+		cp.RejectedAt = nil
+		if cp.SourceKind == "" {
+			cp.SourceKind = TaskLinkSourceManual
+		}
+		if cp.CreatedAt.IsZero() {
+			cp.CreatedAt = at
+		}
+		if cp.UpdatedAt.IsZero() {
+			cp.UpdatedAt = at
+		}
+		if err := normalizeTaskLinkRow(&cp); err != nil {
+			return TaskLinkRow{}, err
+		}
+		fb = &cp
+	}
 	var confirmed TaskLinkRow
 	err := s.runTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockTaskLinkScope(ctx, tx, taskID, linkID, inboxItemID); err != nil {
 			return err
 		}
 		st := TaskLinksTx(tx)
-		existing, err := st.lockInboxTaskLinks(ctx, taskID, linkID, inboxItemID, "", "")
+		kind, ref := "", ""
+		if fb != nil {
+			kind, ref = fb.Kind, fb.ExternalRef
+		}
+		existing, err := st.lockInboxTaskLinks(ctx, taskID, linkID, inboxItemID, kind, ref)
 		if err != nil {
 			return err
 		}
-		if len(existing) == 0 {
-			return pgx.ErrNoRows
+		row, err := st.confirmLockedInboxTaskLinks(ctx, tx, existing, taskID, linkID, fb, allowRevive, at)
+		if err != nil {
+			return err
 		}
-		target := existing[0]
-		if len(existing) > 1 {
-			pruneIDs := make([]string, 0, len(existing)-1)
-			for _, row := range existing[1:] {
-				pruneIDs = append(pruneIDs, row.ID)
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM task_links WHERE task_id = $1 AND id = ANY($2)`, taskID, pruneIDs); err != nil {
-				return err
-			}
-		}
-		switch target.State {
-		case TaskLinkStateConfirmed:
-			confirmed = target
-			return nil
-		case TaskLinkStateSuggested:
-			row, err := scanTaskLink(tx.QueryRow(ctx, `UPDATE task_links
-				SET state = 'confirmed', rejected_at = NULL, updated_at = $2
-				WHERE id = $1 RETURNING `+taskLinkColumns, target.ID, at))
-			if err != nil {
-				return err
-			}
-			confirmed = row
-			return nil
-		default:
-			row, err := scanTaskLink(tx.QueryRow(ctx, `UPDATE task_links
-				SET state = 'confirmed', source_kind = 'manual', confidence = '', rejected_at = NULL, updated_at = $2
-				WHERE id = $1 RETURNING `+taskLinkColumns, target.ID, at))
-			if err != nil {
-				return err
-			}
-			confirmed = row
-			return nil
-		}
+		confirmed = row
+		return nil
 	})
 	return confirmed, err
+}
+
+func (s TaskLinkStore) confirmLockedInboxTaskLinks(
+	ctx context.Context,
+	tx pgx.Tx,
+	existing []TaskLinkRow,
+	taskID, linkID string,
+	fallback *TaskLinkRow,
+	allowRevive bool,
+	at time.Time,
+) (TaskLinkRow, error) {
+	hasRejected := false
+	for _, row := range existing {
+		if row.State == TaskLinkStateRejected {
+			hasRejected = true
+			if !allowRevive {
+				return TaskLinkRow{}, ErrTaskLinkTombstoned
+			}
+		}
+	}
+	if len(existing) == 0 {
+		if fallback == nil {
+			return TaskLinkRow{}, pgx.ErrNoRows
+		}
+		return s.insertLink(ctx, *fallback, "")
+	}
+	// Choose the governing surviving row:
+	// - When any rejected tombstone exists (only reachable for owner allowRevive=true), revive the canonical
+	//   row (or existing[0]) explicitly as manual/confirmed so stale non-canonical suggested rows do not win.
+	// - Otherwise prefer confirmed over suggested, breaking ties in favor of canonical linkID.
+	winnerIdx := 0
+	pickByState := func(want string) int {
+		first := -1
+		for i, row := range existing {
+			if row.State != want {
+				continue
+			}
+			if row.ID == linkID {
+				return i
+			}
+			if first < 0 {
+				first = i
+			}
+		}
+		return first
+	}
+	if !hasRejected {
+		if idx := pickByState(TaskLinkStateConfirmed); idx >= 0 {
+			winnerIdx = idx
+		} else if idx := pickByState(TaskLinkStateSuggested); idx >= 0 {
+			winnerIdx = idx
+		}
+	} else {
+		for i, row := range existing {
+			if row.ID == linkID {
+				winnerIdx = i
+				break
+			}
+		}
+	}
+	target := existing[winnerIdx]
+	if len(existing) > 1 {
+		pruneIDs := make([]string, 0, len(existing)-1)
+		for i, row := range existing {
+			if i == winnerIdx {
+				continue
+			}
+			pruneIDs = append(pruneIDs, row.ID)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM task_links WHERE task_id = $1 AND id = ANY($2)`, taskID, pruneIDs); err != nil {
+			return TaskLinkRow{}, err
+		}
+	}
+	if hasRejected {
+		return scanTaskLink(tx.QueryRow(ctx, `UPDATE task_links
+			SET state = 'confirmed', source_kind = 'manual', confidence = '', rejected_at = NULL, updated_at = $2
+			WHERE id = $1 RETURNING `+taskLinkColumns, target.ID, at))
+	}
+	switch target.State {
+	case TaskLinkStateConfirmed:
+		return target, nil
+	case TaskLinkStateSuggested:
+		return scanTaskLink(tx.QueryRow(ctx, `UPDATE task_links
+			SET state = 'confirmed', rejected_at = NULL, updated_at = $2
+			WHERE id = $1 RETURNING `+taskLinkColumns, target.ID, at))
+	default:
+		return scanTaskLink(tx.QueryRow(ctx, `UPDATE task_links
+			SET state = 'confirmed', source_kind = 'manual', confidence = '', rejected_at = NULL, updated_at = $2
+			WHERE id = $1 RETURNING `+taskLinkColumns, target.ID, at))
+	}
 }
 
 // RestoreRejectedInboxTaskLink restores a previously rejected tombstone for (taskID, inboxItemID) back to confirmed.
@@ -405,10 +500,22 @@ func (s TaskLinkStore) RestoreRejectedInboxTaskLink(ctx context.Context, taskID,
 }
 
 // RejectInboxTaskLink transitions every matching row for (taskID, inboxItemID) to a rejected tombstone,
-// or inserts a canonical tombstone row when the association previously existed only in legacy pointers or backlinks.
+// or inserts a canonical manual tombstone row when the association previously existed only in legacy pointers or backlinks.
 func (s TaskLinkStore) RejectInboxTaskLink(ctx context.Context, taskID, linkID, inboxItemID string, at time.Time) (TaskLinkRow, error) {
+	return s.RejectInboxTaskLinkWithSource(ctx, taskID, linkID, inboxItemID, TaskLinkSourceManual, at)
+}
+
+// RejectInboxTaskLinkWithSource transitions every matching row for (taskID, inboxItemID) to a rejected tombstone,
+// stamping sourceKind (defaulting to manual) when inserting a new canonical tombstone row.
+func (s TaskLinkStore) RejectInboxTaskLinkWithSource(ctx context.Context, taskID, linkID, inboxItemID, sourceKind string, at time.Time) (TaskLinkRow, error) {
 	if taskID == "" || linkID == "" || inboxItemID == "" {
 		return TaskLinkRow{}, fmt.Errorf("%w: task_id, link_id and inbox_item_id are required", ErrInvalidTaskLinkState)
+	}
+	if sourceKind == "" {
+		sourceKind = TaskLinkSourceManual
+	}
+	if err := validateTaskLinkSourceKind(sourceKind); err != nil {
+		return TaskLinkRow{}, err
 	}
 	at = at.UTC()
 	var rejected TaskLinkRow
@@ -441,14 +548,14 @@ func (s TaskLinkStore) RejectInboxTaskLink(ctx context.Context, taskID, linkID, 
 		meta, err := json.Marshal(struct {
 			InboxItemID string `json:"inbox_item_id"`
 			LinkedBy    string `json:"linked_by"`
-		}{inboxItemID, TaskLinkSourceManual})
+		}{inboxItemID, sourceKind})
 		if err != nil {
 			return err
 		}
 		row, err := st.insertLink(ctx, TaskLinkRow{
 			ID: linkID, TaskID: taskID, Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + inboxItemID,
 			TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: meta},
-			State:              TaskLinkStateRejected, SourceKind: TaskLinkSourceManual, Confidence: TaskLinkConfidenceNone,
+			State:              TaskLinkStateRejected, SourceKind: sourceKind, Confidence: TaskLinkConfidenceNone,
 			RejectedAt: &at, CreatedAt: at, UpdatedAt: at,
 		}, `ON CONFLICT (id) DO UPDATE SET
 			state = 'rejected',
@@ -465,9 +572,10 @@ func (s TaskLinkStore) RejectInboxTaskLink(ctx context.Context, taskID, linkID, 
 }
 
 // RebindInboxTaskLink atomically tombstones (oldTaskID, inboxItemID) when oldTaskID still exists in todos
-// and confirms (newLink.TaskID, inboxItemID) in one transaction. When oldTaskID is empty or already deleted it
-// still confirms newLink; oldTaskID == newLink.TaskID is rejected.
-func (s TaskLinkStore) RebindInboxTaskLink(ctx context.Context, oldTaskID, oldLinkID string, newLink TaskLinkRow, inboxItemID string, at time.Time) (TaskLinkRow, error) {
+// and confirms (newLink.TaskID, inboxItemID) in one transaction. When allowRevive is false, any existing
+// rejected tombstone on newLink.TaskID is checked BEFORE mutating oldTaskID and fails closed with
+// ErrTaskLinkTombstoned so the entire transaction rolls back with zero side effects.
+func (s TaskLinkStore) RebindInboxTaskLink(ctx context.Context, oldTaskID, oldLinkID string, newLink TaskLinkRow, inboxItemID string, allowRevive bool, at time.Time) (TaskLinkRow, error) {
 	if newLink.TaskID == "" || inboxItemID == "" {
 		return TaskLinkRow{}, fmt.Errorf("%w: target task_id and inbox_item_id are required", ErrInvalidTaskLinkState)
 	}
@@ -485,6 +593,9 @@ func (s TaskLinkStore) RebindInboxTaskLink(ctx context.Context, oldTaskID, oldLi
 	}
 	if newLink.UpdatedAt.IsZero() {
 		newLink.UpdatedAt = at
+	}
+	if err := normalizeTaskLinkRow(&newLink); err != nil {
+		return TaskLinkRow{}, err
 	}
 	var rebound TaskLinkRow
 	err := s.runTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -505,6 +616,19 @@ func (s TaskLinkStore) RebindInboxTaskLink(ctx context.Context, oldTaskID, oldLi
 			}
 		}
 		st := TaskLinksTx(tx)
+		// Inspect the target pair under its advisory and row locks BEFORE touching oldTaskID so a
+		// non-owner rebind onto a tombstoned target fails closed without writing any tombstone to oldTaskID.
+		targetExisting, err := st.lockInboxTaskLinks(ctx, newLink.TaskID, newLink.ID, inboxItemID, newLink.Kind, newLink.ExternalRef)
+		if err != nil {
+			return err
+		}
+		if !allowRevive {
+			for _, row := range targetExisting {
+				if row.State == TaskLinkStateRejected {
+					return ErrTaskLinkTombstoned
+				}
+			}
+		}
 		if oldTaskID != "" {
 			var exists bool
 			err := tx.QueryRow(ctx, `SELECT true FROM todos WHERE id = $1 FOR SHARE`, oldTaskID).Scan(&exists)
@@ -512,16 +636,24 @@ func (s TaskLinkStore) RebindInboxTaskLink(ctx context.Context, oldTaskID, oldLi
 				return err
 			}
 			if exists {
-				if _, err := st.RejectInboxTaskLink(ctx, oldTaskID, oldLinkID, inboxItemID, at); err != nil {
+				if _, err := st.RejectInboxTaskLinkWithSource(ctx, oldTaskID, oldLinkID, inboxItemID, newLink.SourceKind, at); err != nil {
 					return err
 				}
 			}
 		}
-		out, err := st.UpsertGovernedInboxTaskLink(ctx, newLink, true)
+		if allowRevive {
+			out, err := st.UpsertGovernedInboxTaskLink(ctx, newLink, true)
+			if err != nil {
+				return err
+			}
+			rebound = out.Row
+			return nil
+		}
+		row, err := st.confirmLockedInboxTaskLinks(ctx, tx, targetExisting, newLink.TaskID, newLink.ID, &newLink, false, at)
 		if err != nil {
 			return err
 		}
-		rebound = out.Row
+		rebound = row
 		return nil
 	})
 	return rebound, err

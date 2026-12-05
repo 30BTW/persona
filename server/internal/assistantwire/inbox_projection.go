@@ -19,13 +19,115 @@ const (
 	InboxTaskViaAgent   InboxTaskVia = "agent"
 )
 
+// TaskLinkState is the active lifecycle state projected on an Inbox-to-Task association.
+type TaskLinkState string
+
+const (
+	TaskLinkStateSuggested TaskLinkState = "suggested"
+	TaskLinkStateConfirmed TaskLinkState = "confirmed"
+)
+
+// Valid reports whether s is a supported active TaskLinkState wire value.
+func (s TaskLinkState) Valid() bool {
+	switch s {
+	case TaskLinkStateSuggested, TaskLinkStateConfirmed:
+		return true
+	default:
+		return false
+	}
+}
+
+// TaskLinkSourceKind identifies how an Inbox-to-Task association was created or discovered.
+type TaskLinkSourceKind string
+
+const (
+	TaskLinkSourceManual  TaskLinkSourceKind = "manual"
+	TaskLinkSourceURL     TaskLinkSourceKind = "url"
+	TaskLinkSourceJudge   TaskLinkSourceKind = "judge"
+	TaskLinkSourceForward TaskLinkSourceKind = "forward"
+	TaskLinkSourceHandoff TaskLinkSourceKind = "handoff"
+	TaskLinkSourcePlan    TaskLinkSourceKind = "plan"
+	TaskLinkSourceBinding TaskLinkSourceKind = "binding"
+)
+
+// Valid reports whether k is a supported TaskLinkSourceKind wire value.
+func (k TaskLinkSourceKind) Valid() bool {
+	switch k {
+	case TaskLinkSourceManual, TaskLinkSourceURL, TaskLinkSourceJudge,
+		TaskLinkSourceForward, TaskLinkSourceHandoff, TaskLinkSourcePlan, TaskLinkSourceBinding:
+		return true
+	default:
+		return false
+	}
+}
+
+// TaskLinkConfidence is the optional classifier confidence tier for a projected task link.
+type TaskLinkConfidence string
+
+const (
+	TaskLinkConfidenceHigh   TaskLinkConfidence = "high"
+	TaskLinkConfidenceMedium TaskLinkConfidence = "medium"
+	TaskLinkConfidenceLow    TaskLinkConfidence = "low"
+)
+
+// Valid reports whether c is a supported non-empty TaskLinkConfidence wire value.
+func (c TaskLinkConfidence) Valid() bool {
+	switch c {
+	case TaskLinkConfidenceHigh, TaskLinkConfidenceMedium, TaskLinkConfidenceLow:
+		return true
+	default:
+		return false
+	}
+}
+
 type InboxLinkedTask struct {
-	ID        TaskID            `json:"id"`
-	Title     TaskTitle         `json:"title"`
-	Phase     CoreTaskPhase     `json:"phase"`
-	Via       InboxTaskVia      `json:"via"`
-	BindingID ExternalBindingID `json:"binding_id,omitempty"`
-	Following bool              `json:"following,omitempty"`
+	ID         TaskID             `json:"id"`
+	Title      TaskTitle          `json:"title"`
+	Phase      CoreTaskPhase      `json:"phase"`
+	Via        InboxTaskVia       `json:"via"`
+	BindingID  ExternalBindingID  `json:"binding_id,omitempty"`
+	Following  bool               `json:"following,omitempty"`
+	LinkID     TaskLinkID         `json:"link_id,omitempty"`
+	LinkState  TaskLinkState      `json:"link_state,omitempty"`
+	SourceKind TaskLinkSourceKind `json:"source_kind,omitempty"`
+	Confidence TaskLinkConfidence `json:"confidence,omitempty"`
+}
+
+// TwinTaskLinkAction is a link-governance verb submitted by the Inbox AI twin via inbox_suggest.
+type TwinTaskLinkAction string
+
+const (
+	TwinTaskLinkConfirm TwinTaskLinkAction = "confirm"
+	TwinTaskLinkReject  TwinTaskLinkAction = "reject"
+	TwinTaskLinkRebind  TwinTaskLinkAction = "rebind"
+)
+
+// Valid reports whether a is a canonical TwinTaskLinkAction wire value.
+func (a TwinTaskLinkAction) Valid() bool {
+	switch a {
+	case TwinTaskLinkConfirm, TwinTaskLinkReject, TwinTaskLinkRebind:
+		return true
+	default:
+		return false
+	}
+}
+
+// TwinTaskLinkInput is the optional task_link governance command inside inbox_suggest.
+type TwinTaskLinkInput struct {
+	Action   TwinTaskLinkAction `json:"action"`
+	TaskID   TaskID             `json:"task_id,omitempty"`
+	ToTaskID TaskID             `json:"to_task_id,omitempty"`
+}
+
+// TwinTaskLinkResult reports the persisted confirmation and/or tombstone effect back to the AI twin.
+type TwinTaskLinkResult struct {
+	Action           TwinTaskLinkAction  `json:"action"`
+	InboxItemID      ExternalInboxItemID `json:"inbox_item_id"`
+	LinkID           TaskLinkID          `json:"link_id,omitempty"`
+	LinkState        TaskLinkState       `json:"link_state,omitempty"`
+	ConfirmedTaskID  TaskID              `json:"confirmed_task_id,omitempty"`
+	Tombstone        bool                `json:"tombstone,omitempty"`
+	TombstonedTaskID TaskID              `json:"tombstoned_task_id,omitempty"`
 }
 
 type InboxLinkedPersonalTodo struct {

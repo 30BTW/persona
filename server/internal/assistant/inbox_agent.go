@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -435,7 +437,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 		todoID      string
 		chat        string
 		styleTarget ownerStyleTarget
-		prompt      func(*prompts.KBContext, bool, []prompts.InboxHandoffTarget, ownerStyleGuidance) string
+		prompt      func(*prompts.KBContext, bool, []prompts.InboxHandoffTarget, ownerStyleGuidance, []prompts.InboxSuggestedTask) string
 		carried     int // the agent's told count when the first message was made: it carries the notes queued up to it
 		// Reservation fields let a per-start policy veto return this item to queued without consuming an outward start.
 		turn, previousTurn, previousState string
@@ -473,7 +475,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 		a.KnowledgeDir = s.knowledge.Dir() // the heading of what the knowledge base knows names where it is
 		turn := rand.Text()
 		it.Agent.ProcessingTurn = turn
-		jobs = append(jobs, job{it: it, todoID: todoID, chat: b.kbChatOf(it), styleTarget: b.ownerStyleTargetLocked(it), prompt: func(kbc *prompts.KBContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, style ownerStyleGuidance) string {
+		jobs = append(jobs, job{it: it, todoID: todoID, chat: b.kbChatOf(it), styleTarget: b.ownerStyleTargetLocked(it), prompt: func(kbc *prompts.KBContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, style ownerStyleGuidance, suggested []prompts.InboxSuggestedTask) string {
 			if allowKBContext {
 				a.KnowledgeDir = s.knowledge.Dir() // the heading of what the knowledge base knows names where it is
 				if len(style.Samples) > 0 {
@@ -487,6 +489,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 			}
 			a.KB = kbc
 			a.HandoffTargets = targets
+			a.SuggestedTasks = suggested
 			return inboxProcessingPrompt(turn, prompts.RenderInboxAgent(a))
 		}, carried: it.Agent.told, turn: turn, previousTurn: previousTurn, previousState: previousState,
 			previousStarted: previousStarted, previousRetry: previousRetry, previousAttempts: previousAttempts})
@@ -558,7 +561,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 				j.styleTarget = b.ownerStyleTargetLocked(j.it)
 				j.carried = a.told
 				j.contentVersion = replyPolicyContentVersion(j.it)
-				j.prompt = func(kbc *prompts.KBContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, style ownerStyleGuidance) string {
+				j.prompt = func(kbc *prompts.KBContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, style ownerStyleGuidance, suggested []prompts.InboxSuggestedTask) string {
 					if allowKBContext {
 						promptAgent.KnowledgeDir = s.knowledge.Dir()
 						if len(style.Samples) > 0 {
@@ -572,6 +575,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 					}
 					promptAgent.KB = kbc
 					promptAgent.HandoffTargets = targets
+					promptAgent.SuggestedTasks = suggested
 					return inboxProcessingPrompt(turn, prompts.RenderInboxAgent(promptAgent))
 				}
 				ready = true
@@ -601,10 +605,11 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 			}
 		}
 		targets := s.inboxPromptHandoffTargets(ctx, j.todoID)
+		suggested := s.inboxSuggestedTasks(ctx, j.it.ID, j.todoID, linked)
 		cctx, cancel := context.WithTimeout(ctx, inboxAgentStartWait)
 		promptCfg := cfg
 		promptCfg.ReadProfile = jobCfg.Agent.ReadProfile // the profile that actually governed this rebuilt prompt
-		machineID, sessionID, err := s.startInboxAgentAuthorized(cctx, promptCfg, j.it, j.prompt(kbc, allowKBContext, targets, style), j.contentVersion, j.turn)
+		machineID, sessionID, err := s.startInboxAgentAuthorized(cctx, promptCfg, j.it, j.prompt(kbc, allowKBContext, targets, style, suggested), j.contentVersion, j.turn)
 		cancel()
 		if errors.Is(err, errInboxStartAuthorization) {
 			// No outward session was created. Return the reservation to queued without consuming its attempt budget.
@@ -1040,3 +1045,27 @@ func (s *Service) inboxCardDoneAt(ctx context.Context, ids []string, sentOnly bo
 
 // ActiveTasks are the tasks going on, as the inbox's judge and AI twin link messages to them.
 func (s *Service) ActiveTasks(ctx context.Context) []prompts.InboxTask { return s.activeTasks(ctx) }
+
+func (s *Service) inboxSuggestedTasks(ctx context.Context, itemID, confirmedTodoID string, linked map[string]*prompts.InboxTask) []prompts.InboxSuggestedTask {
+	reader := s.inboxTodoLinkReader()
+	if reader == nil || itemID == "" {
+		return nil
+	}
+	rows, err := reader(ctx, []string{itemID})
+	if err != nil {
+		return nil
+	}
+	return taskapp.BuildSuggestedInboxTasks(rows, itemID, confirmedTodoID, func(taskID string) (prompts.InboxTask, bool) {
+		if t := linked[taskID]; t != nil {
+			return *t, true
+		}
+		if t, ok := s.todoNow(taskID); ok && !t.Cancelled() && !isAskTodo(t.ID) && !t.isConcern() && t.ItemType != db.ItemTypePersonal {
+			state := "open"
+			if t.DoneAt != nil {
+				state = "done"
+			}
+			return prompts.InboxTask{ID: t.ID, Title: t.Title, State: state}, true
+		}
+		return prompts.InboxTask{}, false
+	})
+}

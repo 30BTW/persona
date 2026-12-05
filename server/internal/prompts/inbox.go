@@ -1,6 +1,10 @@
 package prompts
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+	"unicode"
+)
 
 // InboxItem is an inbox item as the models read it (inbox/item): what kind of thing it is, then the conversation.
 type InboxItem struct {
@@ -193,6 +197,12 @@ type InboxTask struct {
 	Notes            string // the task's own description, clipped: the judge reads its subject there and quotes it as evidence
 }
 
+// InboxSuggestedTask is an unconfirmed ("possibly related") candidate task association shown to the Inbox AI twin.
+type InboxSuggestedTask struct {
+	InboxTask
+	Confidence string // high | medium | low | ""
+}
+
 func RenderInboxJudgeInput(in InboxJudgeInput) string { return render("inbox/judge_input", in) }
 
 // InboxAgent is the first message of the AI twin's conversation for an item (inbox/agent). At most one of Lark, Doc,
@@ -213,8 +223,11 @@ type InboxAgent struct {
 	Recap   string
 	Chain   []string // the event's chain so far, one line an entry, oldest first
 	Notes   []string // what came since (the user's answers…), each rendered (inbox/handling/*)
-	// Linked: the user's task the item is about (the judge's task_id), its progress for the reply.
+	// Linked: the user's confirmed task the item is about, its progress for the reply.
 	Linked *InboxTask
+	// SuggestedTasks lists unconfirmed ("possibly related") candidate task links (state=suggested; never rejected)
+	// so the AI twin can verify and confirm, reject, or rebind them via inbox_suggest(task_link=...).
+	SuggestedTasks []InboxSuggestedTask
 	// HandoffTargets are the eligible existing conversations on this manager (main, leaders, linked task)
 	// that kind "handoff" may propose handing the item to (#13562).
 	HandoffTargets []InboxHandoffTarget
@@ -280,12 +293,41 @@ type InboxAgentMail struct {
 	UID              uint32 // the newest message
 }
 
+func sanitizeSuggestedToken(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	lastSpace := false
+	for _, r := range strings.TrimSpace(s) {
+		switch {
+		case r == '<' || r == '>' || r == '\u2028' || r == '\u2029' || unicode.IsControl(r) || unicode.IsSpace(r):
+			if !lastSpace && b.Len() > 0 {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+		default:
+			b.WriteRune(r)
+			lastSpace = false
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func RenderInboxAgent(a InboxAgent) string {
 	if len(a.OwnerStyleSamples) > 0 && a.OwnerStyleTag == "" {
 		a.OwnerStyleTag = "owner-style-samples"
 	}
 	if a.OwnerStyleProfile != "" && a.OwnerStyleProfileTag == "" {
 		a.OwnerStyleProfileTag = "owner-style-profile"
+	}
+	if len(a.SuggestedTasks) > 0 {
+		cleaned := make([]InboxSuggestedTask, len(a.SuggestedTasks))
+		for i, st := range a.SuggestedTasks {
+			st.ID = sanitizeSuggestedToken(st.ID)
+			st.State = sanitizeSuggestedToken(st.State)
+			st.Confidence = sanitizeSuggestedToken(st.Confidence)
+			cleaned[i] = st
+		}
+		a.SuggestedTasks = cleaned
 	}
 	return render("inbox/agent", a)
 }

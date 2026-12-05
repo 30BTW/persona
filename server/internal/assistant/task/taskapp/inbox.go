@@ -206,43 +206,37 @@ func (c commands) create(ctx context.Context, store inboxStore, input wire.TaskF
 	return result, nil
 }
 
-func (c commands) confirm(ctx context.Context, store inboxStore, task wire.TaskID, item wire.ExternalInboxItemID) (wire.TaskLinkReply, error) {
+func (c commands) confirm(ctx context.Context, store inboxStore, task wire.TaskID, item wire.ExternalInboxItemID, allowRevive bool, sourceKind string) (wire.TaskLinkReply, error) {
 	if !validInboxItemID(item) {
 		return wire.TaskLinkReply{}, errInvalidSelection
 	}
+	if sourceKind == "" {
+		sourceKind = db.TaskLinkSourceManual
+	}
+	sources, err := c.host.InboxTaskSources(ctx, []wire.ExternalInboxItemID{item})
+	if err != nil {
+		return wire.TaskLinkReply{}, err
+	}
 	now := time.Now().UTC()
+	var fallback *db.TaskLinkRow
+	if len(sources) > 0 {
+		candidate, rowErr := inboxLinkRow(task, sources[0], sourceKind, now)
+		if rowErr != nil {
+			return wire.TaskLinkReply{}, rowErr
+		}
+		fallback = &candidate
+	}
 	var row db.TaskLinkRow
-	err := store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err = store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireTask(ctx, tx, task); err != nil {
 			return err
 		}
-		var err error
-		row, err = db.TaskLinksTx(tx).ConfirmInboxTaskLink(ctx, string(task), InboxLinkID(task, item), string(item), now)
-		return err
+		var confirmErr error
+		row, confirmErr = db.TaskLinksTx(tx).ConfirmInboxTaskLink(ctx, string(task), InboxLinkID(task, item), string(item), fallback, allowRevive, now)
+		return confirmErr
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		items, srcErr := c.host.InboxTaskSources(ctx, []wire.ExternalInboxItemID{item})
-		if srcErr != nil {
-			return wire.TaskLinkReply{}, srcErr
-		}
-		if len(items) == 0 {
-			return wire.TaskLinkReply{}, errInboxItemMissing
-		}
-		var saved []wire.TaskLinkRecord
-		err = store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			if err := requireTask(ctx, tx, task); err != nil {
-				return err
-			}
-			var writeErr error
-			saved, writeErr = writeInboxLinks(ctx, tx, task, items, db.TaskLinkSourceManual, now)
-			return writeErr
-		})
-		if err != nil {
-			return wire.TaskLinkReply{}, err
-		}
-		c.host.SyncInboxTaskLink(ctx, item, "", task)
-		c.host.TaskInboxChanged(ctx, false)
-		return wire.TaskLinkReply{Link: saved[0]}, nil
+		return wire.TaskLinkReply{}, errInboxItemMissing
 	}
 	if err != nil {
 		return wire.TaskLinkReply{}, err
@@ -252,32 +246,62 @@ func (c commands) confirm(ctx context.Context, store inboxStore, task wire.TaskI
 	return wire.TaskLinkReply{Link: LinkRecord(row)}, nil
 }
 
-func (c commands) rebind(ctx context.Context, store inboxStore, fromTask wire.TaskID, item wire.ExternalInboxItemID, input wire.TaskInboxRebindInput) (wire.TaskLinkReply, error) {
+func (c commands) reject(ctx context.Context, store inboxStore, task wire.TaskID, item wire.ExternalInboxItemID, sourceKind string) (db.TaskLinkRow, error) {
 	if !validInboxItemID(item) {
-		return wire.TaskLinkReply{}, errInvalidSelection
+		return db.TaskLinkRow{}, errInvalidSelection
+	}
+	if sourceKind == "" {
+		sourceKind = db.TaskLinkSourceManual
+	}
+	now := time.Now().UTC()
+	var rejected db.TaskLinkRow
+	err := store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireTask(ctx, tx, task); err != nil {
+			return err
+		}
+		var rejectErr error
+		rejected, rejectErr = db.TaskLinksTx(tx).RejectInboxTaskLinkWithSource(ctx, string(task), InboxLinkID(task, item), string(item), sourceKind, now)
+		return rejectErr
+	})
+	if err != nil {
+		return db.TaskLinkRow{}, err
+	}
+	c.host.SyncInboxTaskLink(ctx, item, task, "")
+	c.host.TaskInboxChanged(ctx, false)
+	return rejected, nil
+}
+
+func (c commands) rebind(ctx context.Context, store inboxStore, fromTask wire.TaskID, item wire.ExternalInboxItemID, input wire.TaskInboxRebindInput, allowRevive bool, sourceKind string) (wire.TaskLinkReply, bool, error) {
+	if !validInboxItemID(item) {
+		return wire.TaskLinkReply{}, false, errInvalidSelection
+	}
+	if sourceKind == "" {
+		sourceKind = db.TaskLinkSourceManual
 	}
 	toTask := wire.TaskID(strings.TrimSpace(string(input.ToTaskID)))
 	if toTask == "" {
-		return wire.TaskLinkReply{}, errInvalidSelection
+		return wire.TaskLinkReply{}, false, errInvalidSelection
 	}
 	if fromTask != "" && fromTask == toTask {
-		return wire.TaskLinkReply{}, db.ErrRebindSameTask
+		return wire.TaskLinkReply{}, false, db.ErrRebindSameTask
 	}
 	sources, err := c.host.InboxTaskSources(ctx, []wire.ExternalInboxItemID{item})
 	if err != nil {
-		return wire.TaskLinkReply{}, err
+		return wire.TaskLinkReply{}, false, err
 	}
 	now := time.Now().UTC()
 	var candidate db.TaskLinkRow
 	hasSource := len(sources) > 0
 	if hasSource {
-		candidate, err = inboxLinkRow(toTask, sources[0], db.TaskLinkSourceManual, now)
+		candidate, err = inboxLinkRow(toTask, sources[0], sourceKind, now)
 		if err != nil {
-			return wire.TaskLinkReply{}, err
+			return wire.TaskLinkReply{}, false, err
 		}
 	}
 	var rebound db.TaskLinkRow
+	fromTombstoned := false
 	err = store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		fromTombstoned = false
 		// Lock both task rows in sorted ID order so concurrent opposite rebinds cannot deadlock.
 		// A deleted source task is allowed so stale pointers can still be rebound onto a live target.
 		if fromTask != "" {
@@ -285,7 +309,11 @@ func (c commands) rebind(ctx context.Context, store inboxStore, fromTask wire.Ta
 				if id == toTask {
 					return requireTask(ctx, tx, id)
 				}
-				return requireOptionalFromTask(ctx, tx, id)
+				exists, lockErr := requireOptionalFromTask(ctx, tx, id)
+				if lockErr == nil {
+					fromTombstoned = exists
+				}
+				return lockErr
 			}
 			first, second := fromTask, toTask
 			if first > second {
@@ -321,7 +349,7 @@ func (c commands) rebind(ctx context.Context, store inboxStore, fromTask wire.Ta
 				meta, err = json.Marshal(struct {
 					InboxItemID wire.ExternalInboxItemID `json:"inbox_item_id"`
 					LinkedBy    string                   `json:"linked_by"`
-				}{item, db.TaskLinkSourceManual})
+				}{item, sourceKind})
 				if err != nil {
 					return err
 				}
@@ -332,19 +360,19 @@ func (c commands) rebind(ctx context.Context, store inboxStore, fromTask wire.Ta
 				TaskLinkAttributes: db.TaskLinkAttributes{
 					Role: db.TaskLinkContext(), Label: prev.Label, URL: prev.URL, MetaJSON: meta,
 				},
-				State: db.TaskLinkStateConfirmed, SourceKind: db.TaskLinkSourceManual, CreatedAt: now, UpdatedAt: now,
+				State: db.TaskLinkStateConfirmed, SourceKind: sourceKind, CreatedAt: now, UpdatedAt: now,
 			}
 		}
 		var rebindErr error
-		rebound, rebindErr = st.RebindInboxTaskLink(ctx, string(fromTask), InboxLinkID(fromTask, item), newLink, string(item), now)
+		rebound, rebindErr = st.RebindInboxTaskLink(ctx, string(fromTask), InboxLinkID(fromTask, item), newLink, string(item), allowRevive, now)
 		return rebindErr
 	})
 	if err != nil {
-		return wire.TaskLinkReply{}, err
+		return wire.TaskLinkReply{}, false, err
 	}
 	c.host.SyncInboxTaskLink(ctx, item, fromTask, toTask)
 	c.host.TaskInboxChanged(ctx, false)
-	return wire.TaskLinkReply{Link: LinkRecord(rebound)}, nil
+	return wire.TaskLinkReply{Link: LinkRecord(rebound)}, fromTombstoned, nil
 }
 
 func taskWords(in wire.TaskFromInboxInput, items []InboxSource) (title, notes string) {
@@ -392,19 +420,19 @@ func requireTask(ctx context.Context, tx pgx.Tx, task wire.TaskID) error {
 	return err
 }
 
-func requireOptionalFromTask(ctx context.Context, tx pgx.Tx, task wire.TaskID) error {
+func requireOptionalFromTask(ctx context.Context, tx pgx.Tx, task wire.TaskID) (bool, error) {
 	var itemType string
 	err := tx.QueryRow(ctx, `SELECT COALESCE(item_type, '') FROM todos WHERE id = $1 FOR SHARE`, task).Scan(&itemType)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if itemType == db.ItemTypePersonal {
-		return db.ErrTodoNotFound
+		return false, db.ErrTodoNotFound
 	}
-	return nil
+	return true, nil
 }
 
 func randomTaskID() string {

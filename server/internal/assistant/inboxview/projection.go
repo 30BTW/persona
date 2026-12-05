@@ -79,7 +79,7 @@ func Project(ctx context.Context, lang i18n.Lang, ids []string, hints Hints,
 	backlinks := make(map[string]bool)
 	for _, row := range rows {
 		byInbox[row.InboxItem] = append(byInbox[row.InboxItem], row)
-		if !row.Backlink && isRejectedLink(row) {
+		if !row.Backlink && (isRejectedLink(row) || taskLinkStateRank(row) == 0) {
 			continue
 		}
 		todoIDs[row.Todo] = true
@@ -160,29 +160,77 @@ func ActiveLinkedInboxItems(rows []db.InboxTodoLink) map[string]bool {
 	return linked
 }
 
+type linkedTaskMeta struct {
+	via        assistantwire.InboxTaskVia
+	binding    assistantwire.ExternalBindingID
+	linkID     assistantwire.TaskLinkID
+	state      assistantwire.TaskLinkState
+	sourceKind assistantwire.TaskLinkSourceKind
+	confidence assistantwire.TaskLinkConfidence
+}
+
+func taskLinkStateRank(row db.InboxTodoLink) int {
+	switch linksadapt.WireStateFromRaw(row.State) {
+	case assistantwire.TaskLinkStateConfirmed:
+		return 2
+	case assistantwire.TaskLinkStateSuggested:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func betterTaskLink(candidate, current db.InboxTodoLink) bool {
+	if r1, r2 := taskLinkStateRank(candidate), taskLinkStateRank(current); r1 != r2 {
+		return r1 > r2
+	}
+	c1, c2 := linksadapt.ConfidenceFromRaw(candidate.Confidence), linksadapt.ConfidenceFromRaw(current.Confidence)
+	if c1 != c2 {
+		return c1.StrongerThan(c2)
+	}
+	if (candidate.LinkID != "") != (current.LinkID != "") {
+		return candidate.LinkID != ""
+	}
+	return candidate.LinkID < current.LinkID
+}
+
 func projectItem(lang i18n.Lang, item Item, links []db.InboxTodoLink,
 	bindings map[assistantwire.ExternalRef][]assistantwire.ExternalBindingMatch,
 	tasks map[string]assistantwire.TaskSummary, personal map[string]assistantwire.InboxLinkedPersonalTodo,
 ) assistantwire.InboxItemProjection {
 	out := assistantwire.InboxItemProjection{ExternalEntities: entities(lang, item.path)}
 	var rejected map[string]bool
+	var bestLinks map[string]db.InboxTodoLink
 	for _, link := range links {
-		if !link.Backlink && isRejectedLink(link) {
+		if link.Backlink {
+			continue
+		}
+		if isRejectedLink(link) {
 			if rejected == nil {
 				rejected = make(map[string]bool)
 			}
 			rejected[link.Todo] = true
+			continue
+		}
+		if taskLinkStateRank(link) == 0 {
+			continue
+		}
+		if bestLinks == nil {
+			bestLinks = make(map[string]db.InboxTodoLink)
+		}
+		if prev, exists := bestLinks[link.Todo]; !exists || betterTaskLink(link, prev) {
+			bestLinks[link.Todo] = link
 		}
 	}
 	var seen map[string]bool
-	add := func(id string, via assistantwire.InboxTaskVia, binding assistantwire.ExternalBindingID) {
+	add := func(id string, meta linkedTaskMeta) {
 		// Item-level rejected tombstones suppress item-level links, backlinks, and historical pointers;
 		// live external entity bindings are managed independently via /external-bindings and stay visible.
-		if rejected[id] && via != assistantwire.InboxTaskViaEntity {
+		if rejected[id] && meta.via != assistantwire.InboxTaskViaEntity {
 			return
 		}
 		task, ok := tasks[id]
-		if !ok || seen[id] || via == assistantwire.InboxTaskViaEntity &&
+		if !ok || seen[id] || meta.via == assistantwire.InboxTaskViaEntity &&
 			(task.Phase == assistantwire.CoreTaskPhaseDone || task.Phase == assistantwire.CoreTaskPhaseCancelled) {
 			return
 		}
@@ -191,29 +239,76 @@ func projectItem(lang i18n.Lang, item Item, links []db.InboxTodoLink,
 		}
 		seen[id] = true
 		out.LinkedTasks = append(out.LinkedTasks, assistantwire.InboxLinkedTask{
-			ID: task.ID, Title: task.Title, Phase: task.Phase, Via: via, BindingID: binding, Following: binding != "",
+			ID:         task.ID,
+			Title:      task.Title,
+			Phase:      task.Phase,
+			Via:        meta.via,
+			BindingID:  meta.binding,
+			Following:  meta.binding != "",
+			LinkID:     meta.linkID,
+			LinkState:  meta.state,
+			SourceKind: meta.sourceKind,
+			Confidence: meta.confidence,
 		})
 	}
-	// Prefer the most specific live binding, then a saved link, then the historical pointers.
+	// Emit in strict authority order so confirmed associations are never downgraded to suggested:
+	// 1) live entity bindings, 2) confirmed task_links, 3) forward/agent pointers, 4) unsuppressed
+	// todos.inbox_item backlinks, and finally 5) unconfirmed suggested task_links.
 	for _, ref := range item.path {
 		for _, match := range bindings[ref] {
-			add(string(match.TargetID), assistantwire.InboxTaskViaEntity, match.BindingID)
+			add(string(match.TargetID), linkedTaskMeta{
+				via:        assistantwire.InboxTaskViaEntity,
+				binding:    match.BindingID,
+				state:      assistantwire.TaskLinkStateConfirmed,
+				sourceKind: assistantwire.TaskLinkSourceBinding,
+			})
 		}
 	}
-	for _, link := range links {
-		if !link.Backlink && !isRejectedLink(link) {
-			add(link.Todo, assistantwire.InboxTaskViaLink, "")
+	for _, link := range bestLinks {
+		if taskLinkStateRank(link) != 2 {
+			continue
 		}
+		add(link.Todo, linkedTaskMeta{
+			via:        assistantwire.InboxTaskViaLink,
+			linkID:     assistantwire.TaskLinkID(link.LinkID),
+			state:      linksadapt.WireStateFromRaw(link.State),
+			sourceKind: linksadapt.WireSourceKindFromRaw(link.SourceKind),
+			confidence: linksadapt.WireConfidenceFromRaw(link.Confidence),
+		})
 	}
-	add(item.forward, assistantwire.InboxTaskViaForward, "")
-	add(item.agent, assistantwire.InboxTaskViaAgent, "")
+	add(item.forward, linkedTaskMeta{
+		via:        assistantwire.InboxTaskViaForward,
+		state:      assistantwire.TaskLinkStateConfirmed,
+		sourceKind: assistantwire.TaskLinkSourceForward,
+	})
+	add(item.agent, linkedTaskMeta{
+		via:        assistantwire.InboxTaskViaAgent,
+		state:      assistantwire.TaskLinkStateConfirmed,
+		sourceKind: assistantwire.TaskLinkSourceManual,
+	})
 	for _, link := range links {
 		if link.Backlink {
-			add(link.Todo, assistantwire.InboxTaskViaLink, "")
+			add(link.Todo, linkedTaskMeta{
+				via:        assistantwire.InboxTaskViaLink,
+				state:      assistantwire.TaskLinkStateConfirmed,
+				sourceKind: assistantwire.TaskLinkSourcePlan,
+			})
 			if entry, ok := personal[link.Todo]; ok {
 				out.LinkedPersonalTodos = append(out.LinkedPersonalTodos, entry)
 			}
 		}
+	}
+	for _, link := range bestLinks {
+		if taskLinkStateRank(link) != 1 {
+			continue
+		}
+		add(link.Todo, linkedTaskMeta{
+			via:        assistantwire.InboxTaskViaLink,
+			linkID:     assistantwire.TaskLinkID(link.LinkID),
+			state:      linksadapt.WireStateFromRaw(link.State),
+			sourceKind: linksadapt.WireSourceKindFromRaw(link.SourceKind),
+			confidence: linksadapt.WireConfidenceFromRaw(link.Confidence),
+		})
 	}
 	slices.SortFunc(out.LinkedTasks, func(a, b assistantwire.InboxLinkedTask) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortFunc(out.LinkedPersonalTodos, func(a, b assistantwire.InboxLinkedPersonalTodo) int { return cmp.Compare(a.ID, b.ID) })

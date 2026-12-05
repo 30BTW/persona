@@ -1412,7 +1412,7 @@
   },
   {
     "name": "inbox_suggest",
-    "description": "Submit the event's recap and one suggestion (replaces any earlier). Nothing goes out until the user confirms, then it runs verbatim. `kind` `reply`: send-ready text in the user's voice (no 【…】 blanks; omit unknowns, say why in `note`; to @ someone where supported (Feishu): `mentions` (`id` from member search, exact `name`) and `@name` in `text`; bare `@name` is plain text; Feishu sheet/Base `changes`: ref, field, listed value); `agent`: new Agent instruction in `text` (`machine`, `cwd` optional); `handoff`: to this manager's main, active leader or linked task chat (`machine`, `session`; note in `text`; processing chat only; not archived, unknown or other-manager targets); `todo`: action-led title in `text`, `due` only for a stated deadline (`2006-01-02` all day or RFC 3339 with offset; if unsure omit, say why); confirming files it; `conclusion`: dealt with, `text` conclusion, `outcome` `fyi` or `done`. `handback: true` returns confirmation here as an instruction for user judgment. Every call: `recap` (background, progress, blockers; ≤600 chars), `title` (ignored for mail, docs, PRs/issues) and `summary` (1 sentence: state, who waits); titles name no chats or people. `note`: 1-2 sentences of findings/evidence. `related`: item ids in other chats/sources. Only without `kind` (no suggestion) may `follow` await the other side: `who` (empty = their reply), `next`, `check_at` (RFC 3339, zoned) or `check_in` (e.g. `4h`, `2d`; default `24h`, clamped 30m-14d). `reported` `{text, by}`: one done external action the program didn't see (not plans; `by` `agent`|`assistant` (default); one line ≤120 chars; not on filed items; deduped against the last). Call at end of turn. In a handed-off chat (context has the event id), `item` writes back (also a card); not for unhanded or filed items.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Submit the event's recap and one suggestion (replaces earlier; runs verbatim only after user confirms). `kind`: `reply` send-ready text in user's voice (no 【…】 blanks; omit unknowns, explain in `note`; Feishu @: `mentions` `{id, name}` + `@name` in `text`, bare `@name` is plain text; sheet/Base `changes`: ref/field/listed value); `agent` new Agent prompt in `text` (opt `machine`, `cwd`); `handoff` to this manager's main, active leader, or linked task chat (`machine`, `session`, note in `text`; processing chat only; no archived/unknown/other-manager targets); `todo` action-led title in `text`, `due` stated deadline only (`2006-01-02` or zoned RFC 3339; omit if unsure), confirming files it; `conclusion` dealt with (`text`, `outcome` `fyi`|`done`). `handback: true` returns confirmation here for user judgment. Include `recap` (≤600 chars: context, progress, blockers), `title` (no chats/people; ignored for mail/docs/PRs/issues), `summary` (1 sentence: state, who waits), `note` (1-2 sentences: findings/evidence), `related` (other item ids). Without `kind`, `follow` awaits the other side: `who` (empty=their reply), `next`, `check_at` (zoned RFC 3339) or `check_in` (e.g. `4h`, `2d`; default `24h`, 30m-14d). `reported` `{text, by}`: one unseen done external action (not plans; `by` `agent`|`assistant`; 1 line ≤120 chars; open items only; deduped). `task_link` (processing chat only, alone or combined): `{action, task_id?, to_task_id?}` to `confirm`/`reject` (`task_id`) or `rebind` (`to_task_id`, opt `task_id`). Handed-off chats pass `item` (open handed items only). Call at end of turn.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1529,6 +1529,28 @@
               "name": {
                 "type": "string"
               }
+            }
+          }
+        },
+        "task_link": {
+          "type": "object",
+          "required": [
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "confirm",
+                "reject",
+                "rebind"
+              ]
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "to_task_id": {
+              "type": "string"
             }
           }
         },

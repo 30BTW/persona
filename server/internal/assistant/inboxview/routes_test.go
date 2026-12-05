@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
@@ -291,10 +292,10 @@ func TestInboxListAndDetailProjectLiveAssociations(t *testing.T) {
 		}
 	}
 	want := []w.InboxLinkedTask{
-		{ID: "agent", Title: "agent title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaAgent},
-		{ID: "backlink", Title: "backlink title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaLink},
-		{ID: "follow", Title: "follow title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaEntity, Following: true, BindingID: specific},
-		{ID: "forward", Title: "forward title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaForward},
+		{ID: "agent", Title: "agent title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaAgent, LinkState: w.TaskLinkStateConfirmed, SourceKind: w.TaskLinkSourceManual},
+		{ID: "backlink", Title: "backlink title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaLink, LinkState: w.TaskLinkStateConfirmed, SourceKind: w.TaskLinkSourcePlan},
+		{ID: "follow", Title: "follow title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaEntity, Following: true, BindingID: specific, LinkState: w.TaskLinkStateConfirmed, SourceKind: w.TaskLinkSourceBinding},
+		{ID: "forward", Title: "forward title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaForward, LinkState: w.TaskLinkStateConfirmed, SourceKind: w.TaskLinkSourceForward},
 	}
 	if !reflect.DeepEqual(detail.LinkedTasks, want) {
 		t.Fatalf("linked_tasks: got %+v, want %+v", detail.LinkedTasks, want)
@@ -313,11 +314,30 @@ func TestInboxListAndDetailProjectLiveAssociations(t *testing.T) {
 			}
 		}
 	}
-	if got := request[page](t, s, "GET", "/api/v1/inbox/done", "", "", 200); len(got.Items) != 1 || len(got.Items[0].LinkedTasks) != 1 || got.Items[0].LinkedTasks[0].BindingID != specific {
+	if got := request[page](t, s, "GET", "/api/v1/inbox/done", "", "", 200); len(got.Items) != 1 || len(got.Items[0].LinkedTasks) != 1 ||
+		got.Items[0].LinkedTasks[0].BindingID != specific || got.Items[0].LinkedTasks[0].LinkState != w.TaskLinkStateConfirmed ||
+		got.Items[0].LinkedTasks[0].SourceKind != w.TaskLinkSourceBinding {
 		t.Fatalf("history projection: %+v", got.Items)
 	}
-	if got := request[assistant.InboxTree](t, s, "GET", "/api/v1/inbox/tree/inbox/inbox-live", "", "", 200); got.Item == nil || len(got.Item.LinkedTasks) != len(want) || len(got.Children) != 1 || len(got.Children[0].LinkedTasks) != 1 {
+	if got := request[assistant.InboxTree](t, s, "GET", "/api/v1/inbox/tree/inbox/inbox-live", "", "", 200); got.Item == nil ||
+		!reflect.DeepEqual(got.Item.LinkedTasks, want) || len(got.Children) != 1 || len(got.Children[0].LinkedTasks) != 1 ||
+		got.Children[0].LinkedTasks[0].LinkState != w.TaskLinkStateConfirmed {
 		t.Fatalf("tree projection: %+v", got)
+	}
+	s.SetExtensions(testScopeExt{scope: modapi.InboxScope{ID: "mail-scope", Name: "Mail"}, channels: []modapi.InboxScopeChannel{{Source: "mail"}}})
+	beforeScopeReads := st.linkReads
+	scoped := request[page](t, s, "GET", "/api/v1/inbox?scope=mail-scope", "", "", 200)
+	if st.linkReads-beforeScopeReads != 1 {
+		t.Fatalf("scoped list should issue exactly 1 batch link query, got %d", st.linkReads-beforeScopeReads)
+	}
+	foundScoped := false
+	for _, it := range scoped.Items {
+		if it.ID == item.ID {
+			foundScoped = reflect.DeepEqual(it.LinkedTasks, want)
+		}
+	}
+	if !foundScoped {
+		t.Fatalf("scoped list did not project full linked_tasks metadata: %+v", scoped.Items)
 	}
 	if got := request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-live", "", "extension", 200); len(got.LinkedTasks) != 0 || len(got.LinkedPersonalTodos) != 0 {
 		t.Fatalf("extension received private task summaries: %+v", got.InboxItemProjection)
@@ -328,8 +348,10 @@ func TestInboxListAndDetailProjectLiveAssociations(t *testing.T) {
 		t.Fatalf("a task-only change did not update its Inbox rows: %+v", delta)
 	}
 	detail = request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-live", "", "", 200)
-	if got := detail.LinkedTasks[2]; got.ID != "follow" || got.Title != "Updated title" || got.Phase != w.CoreTaskPhaseDone || got.Via != w.InboxTaskViaLink || got.Following || got.BindingID != "" {
-		t.Fatalf("closed task should keep its static link: %+v", got)
+	if got := detail.LinkedTasks[2]; got.ID != "follow" || got.Title != "Updated title" || got.Phase != w.CoreTaskPhaseDone ||
+		got.Via != w.InboxTaskViaLink || got.Following || got.BindingID != "" ||
+		got.LinkID != "inbox-follow" || got.LinkState != w.TaskLinkStateConfirmed || got.SourceKind != w.TaskLinkSourceManual {
+		t.Fatalf("closed task should keep its static link metadata: %+v", got)
 	}
 	var stored json.RawMessage
 	if err := st.QueryRow(ctx, `SELECT data FROM inbox_items WHERE id = $1`, item.ID).Scan(&stored); err != nil {
@@ -399,9 +421,9 @@ func TestInboxProjectionSuppressesRejectedTombstonesAndShowsSuggested(t *testing
 	s := newService(st)
 	detail := request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-gov", "", "", 200)
 	want := []w.InboxLinkedTask{
-		{ID: "confirmed-keep", Title: "confirmed-keep title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaLink},
-		{ID: "entity-follow", Title: "entity-follow title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaEntity, Following: true, BindingID: binding.ID},
-		{ID: "suggested-show", Title: "suggested-show title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaLink},
+		{ID: "confirmed-keep", Title: "confirmed-keep title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaLink, LinkID: "l-confirmed", LinkState: w.TaskLinkStateConfirmed, SourceKind: w.TaskLinkSourceManual},
+		{ID: "entity-follow", Title: "entity-follow title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaEntity, Following: true, BindingID: binding.ID, LinkState: w.TaskLinkStateConfirmed, SourceKind: w.TaskLinkSourceBinding},
+		{ID: "suggested-show", Title: "suggested-show title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaLink, LinkID: "l-suggested", LinkState: w.TaskLinkStateSuggested, SourceKind: w.TaskLinkSourceJudge, Confidence: w.TaskLinkConfidenceHigh},
 	}
 	if !reflect.DeepEqual(detail.LinkedTasks, want) {
 		t.Fatalf("linked_tasks with tombstones: got %+v, want %+v", detail.LinkedTasks, want)
@@ -409,8 +431,46 @@ func TestInboxProjectionSuppressesRejectedTombstonesAndShowsSuggested(t *testing
 	type page struct {
 		Items []assistant.InboxItem `json:"items"`
 	}
+	beforeReads := st.linkReads
 	listed := request[page](t, s, "GET", "/api/v1/inbox?chain=last&since=0", "", "", 200)
+	if st.linkReads-beforeReads != 1 {
+		t.Fatalf("list projection should issue 1 batch link query, got %d", st.linkReads-beforeReads)
+	}
 	if len(listed.Items) != 1 || !reflect.DeepEqual(listed.Items[0].LinkedTasks, want) {
 		t.Fatalf("list projection mismatch with tombstones: %+v", listed.Items)
 	}
+}
+
+type testScopeExt struct {
+	scope    modapi.InboxScope
+	channels []modapi.InboxScopeChannel
+}
+
+func (testScopeExt) AgentTools(context.Context, bool) ([]proto.Tool, []proto.Tool) { return nil, nil }
+func (testScopeExt) CallTool(context.Context, string, string, string, json.RawMessage, bool) (proto.ToolResult, bool) {
+	return proto.ToolResult{}, false
+}
+func (testScopeExt) ConnectorTool(string) bool                  { return false }
+func (testScopeExt) ToolAccess(string) (bool, bool)             { return false, false }
+func (testScopeExt) AssistantSummary(context.Context, string, string) (string, bool) { return "", false }
+func (testScopeExt) AssistantLark(context.Context) (proto.AssistantLark, error) {
+	return proto.AssistantLark{}, nil
+}
+func (testScopeExt) AnswerComputerElicit(context.Context, string, json.RawMessage) (map[string]any, error) {
+	return nil, nil
+}
+func (testScopeExt) RecordNodeSent(context.Context, string, json.RawMessage) (any, error) {
+	return nil, nil
+}
+func (testScopeExt) MailAttachment(context.Context, proto.MailAttachmentRequest) (proto.MailAttachment, error) {
+	return proto.MailAttachment{}, nil
+}
+func (e testScopeExt) InboxScopes(context.Context) ([]modapi.InboxScope, []modapi.InboxScopeProvider) {
+	return []modapi.InboxScope{e.scope}, nil
+}
+func (e testScopeExt) InboxScopeChannels(_ context.Context, id modapi.InboxScopeID) (modapi.InboxScope, []modapi.InboxScopeChannel, error) {
+	if id != e.scope.ID {
+		return modapi.InboxScope{}, nil, modapi.ErrInboxScopeUnknown
+	}
+	return e.scope, e.channels, nil
 }

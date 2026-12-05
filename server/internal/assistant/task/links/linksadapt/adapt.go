@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/instant"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
@@ -27,6 +28,15 @@ func StateFromRaw(raw string) opt.Option[links.State] {
 	return opt.Some(state)
 }
 
+// SourceKindFromRaw parses a stored provenance kind into the core SourceKind, returning None on empty or invalid input.
+func SourceKindFromRaw(raw string) opt.Option[links.SourceKind] {
+	kind, invalid := outcome.Unpack(links.ParseSourceKind(strings.ToLower(strings.TrimSpace(raw))))
+	if invalid != nil {
+		return opt.None[links.SourceKind]()
+	}
+	return opt.Some(kind)
+}
+
 // ConfidenceFromRaw normalizes a classifier confidence tier into the core Confidence value.
 func ConfidenceFromRaw(raw string) links.Confidence {
 	conf, invalid := outcome.Unpack(links.ParseConfidence(strings.ToLower(strings.TrimSpace(raw))))
@@ -34,6 +44,48 @@ func ConfidenceFromRaw(raw string) links.Confidence {
 		return links.ConfidenceNone()
 	}
 	return conf
+}
+
+// WireState projects an active core State to its wire enum; rejected returns empty.
+func WireState(state links.State) assistantwire.TaskLinkState {
+	var w wireStateWriter
+	state.Accept(&w)
+	return w.value
+}
+
+// WireStateFromRaw adapts a stored state string to the active wire enum, defaulting empty legacy values to confirmed.
+func WireStateFromRaw(raw string) assistantwire.TaskLinkState {
+	if strings.TrimSpace(raw) == "" {
+		return assistantwire.TaskLinkStateConfirmed
+	}
+	return opt.Fold(StateFromRaw(raw), WireState, func() assistantwire.TaskLinkState { return "" })
+}
+
+// WireSourceKind projects a core SourceKind to its wire enum.
+func WireSourceKind(source links.SourceKind) assistantwire.TaskLinkSourceKind {
+	var w wireSourceWriter
+	source.Accept(&w)
+	return w.value
+}
+
+// WireSourceKindFromRaw adapts a stored source_kind string to the wire enum, defaulting empty legacy values to manual.
+func WireSourceKindFromRaw(raw string) assistantwire.TaskLinkSourceKind {
+	if strings.TrimSpace(raw) == "" {
+		return assistantwire.TaskLinkSourceManual
+	}
+	return opt.Fold(SourceKindFromRaw(raw), WireSourceKind, func() assistantwire.TaskLinkSourceKind { return "" })
+}
+
+// WireConfidence projects a core Confidence to its wire enum (none projects to empty for omitempty).
+func WireConfidence(confidence links.Confidence) assistantwire.TaskLinkConfidence {
+	var w wireConfidenceWriter
+	confidence.Accept(&w)
+	return w.value
+}
+
+// WireConfidenceFromRaw adapts a stored confidence string to the wire enum.
+func WireConfidenceFromRaw(raw string) assistantwire.TaskLinkConfidence {
+	return WireConfidence(ConfidenceFromRaw(raw))
 }
 
 // GovernedRecord builds the storage Record with the initial lifecycle state decided by the core.
@@ -116,3 +168,26 @@ func (w *transitionWriter) VisitSetRejection() {
 func (w *transitionWriter) VisitClearRejection() {
 	w.record.RejectedAt = nil
 }
+
+type wireStateWriter struct{ value assistantwire.TaskLinkState }
+
+func (w *wireStateWriter) VisitSuggested() { w.value = assistantwire.TaskLinkStateSuggested }
+func (w *wireStateWriter) VisitConfirmed() { w.value = assistantwire.TaskLinkStateConfirmed }
+func (w *wireStateWriter) VisitRejected()  { w.value = "" }
+
+type wireSourceWriter struct{ value assistantwire.TaskLinkSourceKind }
+
+func (w *wireSourceWriter) VisitManual()  { w.value = assistantwire.TaskLinkSourceManual }
+func (w *wireSourceWriter) VisitURL()     { w.value = assistantwire.TaskLinkSourceURL }
+func (w *wireSourceWriter) VisitJudge()   { w.value = assistantwire.TaskLinkSourceJudge }
+func (w *wireSourceWriter) VisitForward() { w.value = assistantwire.TaskLinkSourceForward }
+func (w *wireSourceWriter) VisitHandoff() { w.value = assistantwire.TaskLinkSourceHandoff }
+func (w *wireSourceWriter) VisitPlan()    { w.value = assistantwire.TaskLinkSourcePlan }
+func (w *wireSourceWriter) VisitBinding() { w.value = assistantwire.TaskLinkSourceBinding }
+
+type wireConfidenceWriter struct{ value assistantwire.TaskLinkConfidence }
+
+func (w *wireConfidenceWriter) VisitNone()   { w.value = "" }
+func (w *wireConfidenceWriter) VisitHigh()   { w.value = assistantwire.TaskLinkConfidenceHigh }
+func (w *wireConfidenceWriter) VisitMedium() { w.value = assistantwire.TaskLinkConfidenceMedium }
+func (w *wireConfidenceWriter) VisitLow()    { w.value = assistantwire.TaskLinkConfidenceLow }

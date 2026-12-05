@@ -303,6 +303,27 @@ func (c Confidence) Accept(v ConfidenceVisitor) {
 	}
 }
 
+// StrongerThan reports whether c represents a strictly higher confidence tier than other (high > medium > low > none).
+func (c Confidence) StrongerThan(other Confidence) bool {
+	return c.strength() > other.strength()
+}
+
+func (c Confidence) strength() uint8 {
+	switch c.confidence {
+	case confidenceNone:
+		return 0
+	case confidenceLow:
+		return 1
+	case confidenceMedium:
+		return 2
+	case confidenceHigh:
+		return 3
+	default:
+		defect.Raise("links.Confidence.StrongerThan", "the zero Confidence")
+		return 0
+	}
+}
+
 // TransitionKind classifies the outcome of evaluating a link governance rule.
 // The zero TransitionKind is invalid and Accept raises a defect on it.
 type TransitionKind struct{ transitionKind uint8 }

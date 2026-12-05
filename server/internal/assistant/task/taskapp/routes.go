@@ -79,21 +79,8 @@ func (c commands) linkRequest(w http.ResponseWriter, r *http.Request, store inbo
 
 func (c commands) unlinkRequest(w http.ResponseWriter, r *http.Request, store inboxStore) error {
 	task, item := wire.TaskID(r.PathValue("id")), wire.ExternalInboxItemID(r.PathValue("inbox_id"))
-	if !validInboxItemID(item) {
-		return errInvalidSelection
-	}
-	ctx := r.Context()
-	now := time.Now().UTC()
-	err := store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := requireTask(ctx, tx, task); err != nil {
-			return err
-		}
-		_, err := db.TaskLinksTx(tx).RejectInboxTaskLink(ctx, string(task), InboxLinkID(task, item), string(item), now)
-		return err
-	})
+	_, err := c.reject(r.Context(), store, task, item, db.TaskLinkSourceManual)
 	if err == nil {
-		c.host.SyncInboxTaskLink(ctx, item, task, "")
-		c.host.TaskInboxChanged(ctx, false)
 		w.WriteHeader(http.StatusNoContent)
 	}
 	return err
@@ -101,7 +88,7 @@ func (c commands) unlinkRequest(w http.ResponseWriter, r *http.Request, store in
 
 func (c commands) confirmRequest(w http.ResponseWriter, r *http.Request, store inboxStore) error {
 	task, item := wire.TaskID(r.PathValue("id")), wire.ExternalInboxItemID(r.PathValue("inbox_id"))
-	result, err := c.confirm(r.Context(), store, task, item)
+	result, err := c.confirm(r.Context(), store, task, item, true, db.TaskLinkSourceManual)
 	if err == nil {
 		apierr.WriteJSON(w, result)
 	}
@@ -114,7 +101,7 @@ func (c commands) rebindRequest(w http.ResponseWriter, r *http.Request, store in
 		return err
 	}
 	task, item := wire.TaskID(r.PathValue("id")), wire.ExternalInboxItemID(r.PathValue("inbox_id"))
-	result, err := c.rebind(r.Context(), store, task, item, in)
+	result, _, err := c.rebind(r.Context(), store, task, item, in, true, db.TaskLinkSourceManual)
 	if err == nil {
 		apierr.WriteJSON(w, result)
 	}
@@ -256,7 +243,7 @@ func writeError(w http.ResponseWriter, err error) {
 		apierr.Write(w, http.StatusBadRequest, err)
 	case errors.Is(err, errInboxItemMissing):
 		apierr.WriteCode(w, http.StatusNotFound, "inbox_item_not_found", i18n.Err("inbox-errors.no_item"))
-	case errors.Is(err, errInboxItemChanged):
+	case errors.Is(err, errInboxItemChanged), errors.Is(err, db.ErrTaskLinkTombstoned):
 		apierr.WriteCode(w, http.StatusConflict, "inbox_item_changed", i18n.Err("http-status.conflict"))
 	case errors.Is(err, db.ErrTodoNotFound), errors.As(err, &pgErr) && pgErr.Code == "23503":
 		apierr.WriteCode(w, http.StatusNotFound, wire.CodeTaskNotFound, i18n.Err("assistant-task_reads.not_found"))
