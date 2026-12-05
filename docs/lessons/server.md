@@ -3533,3 +3533,14 @@ same path: build a session's adapter state after letting go of it at its exact c
 generated moves on meanwhile, and the next node would resume from a cursor the state does not match); and forget a
 conversation's input watermark before the runner's cleanup frees the conversation: forgotten after a new runner for it
 started, the numbering restarts under that runner, which drops every input up to its own watermark as already written.
+
+## A cancelled context does not end a read on stdin (#23087)
+
+`main` cancels a context on SIGTERM, and `personad node --stdio` handed it to `rpc.Peer.Serve`, whose loop ends only
+when its read does. Stdin from sshd is a blocking descriptor: Go's `Close` does not interrupt a read on it and it takes
+no read deadline. So a node sent SIGTERM stopped its background loops and its conversations, went on answering the hub,
+and never ran `Serve`'s cleanup; only a kill ended it, and a kill skips that cleanup. Where a descriptor cannot be
+interrupted, read it in a goroutine of its own and hand the bytes on through a reader that also fails when the context
+ends (`readUntilDone`, `server/internal/node/stdio_stop.go`): the read loop then sees the usual end of a connection, and
+the goroutine is left in its read until the process exits. Test it with a reader that has no `Close` and whose read
+does not return, cancelling once the node has answered a call, not after a sleep.

@@ -655,10 +655,17 @@ func New(version string) (*Node, error) {
 	return n, nil
 }
 
-// ServeStdio runs the node protocol on stdin/stdout until the hub disconnects.
+// ServeStdio runs the node protocol on stdin/stdout until the hub disconnects or ctx ends (SIGTERM, stdio_stop.go).
 func (n *Node) ServeStdio(ctx context.Context) error {
 	n.autoCompanions = true
-	return n.Serve(ctx, os.Stdin, os.Stdout)
+	return n.serveStdio(ctx, os.Stdin, os.Stdout)
+}
+
+// serveStdio is ServeStdio on in / out. in may be a read nothing interrupts: the connection still ends with ctx.
+func (n *Node) serveStdio(ctx context.Context, in io.Reader, out io.Writer) error {
+	r, release := readUntilDone(ctx, in)
+	defer release()
+	return n.Serve(ctx, r, out)
 }
 
 // Serve runs the node protocol for one hub connection on r / w until it ends. One Node serves one connection:
