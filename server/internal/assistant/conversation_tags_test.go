@@ -269,7 +269,7 @@ func TestConversationTagsRecordsStayStableAcrossWrites(t *testing.T) {
 	}
 }
 
-// The health space and the assistant's own space cannot tag each other's conversations; within one space it works.
+// Health is hidden from other spaces; tagging out of Health takes the owner's OK on the phone; one space just works.
 func TestConversationTagsToolSpaceIsolation(t *testing.T) {
 	f := healthHub()
 	// The fixture's rows omit MachineID; a real node always sends it, and a tag record stores it.
@@ -278,21 +278,21 @@ func TestConversationTagsToolSpaceIsolation(t *testing.T) {
 	}
 	s := newTestService(t, f)
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
-	tool := func(self, args string) proto.ToolResult {
-		return s.Tool(context.Background(), ToolCall{MachineID: "server", SessionID: self, Name: "conversation_tags_set", Arguments: json.RawMessage(args)})
+	if out, isErr := spaceTool(t, s, "main-0000-0000", "conversation_tags_set", `{"id":"sleep-000-0000","tags":["x"]}`); !isErr {
+		t.Fatalf("main tagged a health conversation: %s", out)
 	}
-	if res := tool("main-0000-0000", `{"id":"sleep-000-0000","tags":["x"]}`); !res.IsError {
-		t.Fatalf("main tagged a health conversation: %+v", res)
+	answerOutbound(t, s, "sleep-000-0000", "conversation_tags_set", "工作的事", true)
+	approved, _ := spaceTool(t, s, "sleep-000-0000", "conversation_tags_set", `{"id":"work-0000-0000","tags":["approved"]}`)
+	answerOutbound(t, s, "sleep-000-0000", "conversation_tags_set", "工作的事", false)
+	if out, isErr := spaceTool(t, s, "sleep-000-0000", "conversation_tags_set", `{"id":"work-0000-0000","tags":["declined"]}`); !isErr || !strings.Contains(out, "declined") {
+		t.Fatalf("declined health->main tag: %s", out)
 	}
-	if res := tool("sleep-000-0000", `{"id":"work-0000-0000","tags":["x"]}`); !res.IsError {
-		t.Fatalf("health tagged the assistant's conversation: %+v", res)
-	}
-	if res := tool("sleep-000-0000", `{"id":"steps-000-0000","tags":["sleep"]}`); res.IsError {
-		t.Fatalf("same-space tag refused: %+v", res)
+	if out, isErr := spaceTool(t, s, "sleep-000-0000", "conversation_tags_set", `{"id":"steps-000-0000","tags":["sleep"]}`); isErr {
+		t.Fatalf("same-space tag refused: %s", out)
 	}
 	records, _ := s.conversationTagsRecords()
-	if rec := records["steps-000-0000"]; rec == nil || strings.Join(rec.Tags, ",") != "sleep" {
-		t.Fatalf("health-space write: %+v", rec)
+	if rec, main := records["steps-000-0000"], records["work-0000-0000"]; rec == nil || main == nil || strings.Join(rec.Tags, ",") != "sleep" || strings.Join(main.Tags, ",") != "approved" {
+		t.Fatalf("after the writes: health %+v, main %+v (the approved call said %s)", rec, main, approved)
 	}
 }
 
