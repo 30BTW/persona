@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useEffect } from "react";
 import { t } from "../i18n";
 import { themeKey } from "./extension-theme";
 import { ExtensionThemeProvider, PaletteContext, useActiveExtensionTheme } from "./extension-theme-provider";
@@ -6,7 +6,8 @@ import { ExtensionThemeProvider, PaletteContext, useActiveExtensionTheme } from 
 export { ExtensionThemeProvider, useActiveExtensionTheme };
 
 export function ExtensionThemePicker() {
-  const { available, selected, select } = useContext(PaletteContext);
+  const { available, selected, select, want } = useContext(PaletteContext);
+  useEffect(() => { want(); }, [want]);
   if (!available.length) return null;
   return <div className="flex items-center gap-3 px-4 py-2.5" data-settings-row="extension-theme">
     <span className="min-w-0 flex-1 text-[13px] text-ink">{t("ui-extensionthemepicker.label")}</span>

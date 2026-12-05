@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useDeclaredResult } from "../lib/extension-declared";
 import { allowedTheme, extensionThemeTokens, scopedThemeCSS, themeKey, type ExtensionTheme } from "./extension-theme";
 import { setExtensionThemeActive } from "./look";
@@ -6,12 +6,14 @@ import { tone } from "./tone";
 
 const KEY = "persona.extension-theme";
 const AVAILABILITY_CHECK_MS = 30_000;
-export interface PaletteState { available: ExtensionTheme[]; selected: string; select: (id: string) => void }
-export const PaletteContext = createContext<PaletteState>({ available: [], selected: "", select: () => {} });
+export interface PaletteState { available: ExtensionTheme[]; selected: string; select: (id: string) => void; want: () => void }
+export const PaletteContext = createContext<PaletteState>({ available: [], selected: "", select: () => {}, want: () => {} });
 
 export function ExtensionThemeProvider({ children }: { children: ReactNode }) {
   const [selected, setSelected] = useState(() => typeof localStorage === "undefined" ? "" : localStorage.getItem(KEY) ?? "");
-  const result = useDeclaredResult<ExtensionTheme>("themes", "themes", selected ? AVAILABILITY_CHECK_MS : 0);
+  const [wanted, setWanted] = useState(false);
+  const want = useCallback(() => setWanted(true), []);
+  const result = useDeclaredResult<ExtensionTheme>("themes", "themes", selected ? AVAILABILITY_CHECK_MS : 0, { skip: !wanted && !selected });
   const available = useMemo(() => result.items.filter(allowedTheme), [result.items]);
   const select = (id: string) => {
     if (id && !available.some((t) => themeKey(t) === id)) return;
@@ -46,7 +48,7 @@ export function ExtensionThemeProvider({ children }: { children: ReactNode }) {
     observer.observe(root, { attributes: true, attributeFilter: ["class", "data-light-theme", "data-dark-theme"] });
     return () => { observer.disconnect(); restore(); scoped.remove(); delete root.dataset.extensionTheme; setExtensionThemeActive(false); };
   }, [current]);
-  return <PaletteContext.Provider value={{ available, selected, select }}>{children}</PaletteContext.Provider>;
+  return <PaletteContext.Provider value={{ available, selected, select, want }}>{children}</PaletteContext.Provider>;
 }
 
 /** The extension theme painting over the page now, if any ("Theme color" says so: its colors are under it, ui/look.ts). */

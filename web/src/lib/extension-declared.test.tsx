@@ -2,6 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ExtensionThemePicker, ExtensionThemeProvider } from "../ui/ExtensionThemePicker";
+import type { ExtensionTheme } from "../ui/extension-theme";
 import { api } from "./api";
 import { useDeclaredResult, useQuickPrompts } from "./extension-declared";
 import { EXTENSIONS_CHANGED } from "./extension-prompts";
@@ -10,6 +12,12 @@ import { EXTENSIONS_CHANGED } from "./extension-prompts";
 
 const state = { conn: "online", features: ["extensions"] };
 const handlers = new Map<string, () => void>();
+const themeStorageKey = "persona.extension-theme";
+const forest: ExtensionTheme = {
+  extension: "example-kit", extension_name: "Example Kit", id: "forest", name: "Forest",
+  light: { accent: "#2E7D32" }, dark: { accent: "#81C784" },
+};
+const forestKey = "example-kit/forest";
 let gate: Promise<void>;
 let openGate: () => void;
 let host: HTMLDivElement;
@@ -43,6 +51,8 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  localStorage.removeItem(themeStorageKey);
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -118,4 +128,87 @@ it("keeps the result pending until the first answer", async () => {
   expect(host.textContent).toBe("Loading");
   await act(async () => answer({ prompts: ["Review"] }));
   expect(host.textContent).toBe("Review");
+});
+
+it("leaves a skipped catalog unloaded even when the hub is online", async () => {
+  function Themes() {
+    const { loaded } = useDeclaredResult("themes", "themes", 0, { skip: true });
+    return loaded ? "Loaded" : "Waiting";
+  }
+  await act(async () => root.render(<Themes />));
+  expect(host.textContent).toBe("Waiting");
+});
+
+function renderThemes(open = false) {
+  return act(async () => root.render(<ExtensionThemeProvider>{open && <ExtensionThemePicker />}</ExtensionThemeProvider>));
+}
+
+it("reads themes only when the picker mounts and applies the selection", async () => {
+  vi.mocked(api).mockResolvedValue({ themes: [forest] });
+  await renderThemes();
+  await act(async () => {
+    handlers.get("hello")?.();
+    window.dispatchEvent(new Event(EXTENSIONS_CHANGED));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(api).not.toHaveBeenCalled();
+
+  await renderThemes(true);
+  expect(api).toHaveBeenCalledExactlyOnceWith("/extensions/-/themes");
+  const picker = host.querySelector("select")!;
+  expect(picker.options[1]?.textContent).toBe("Forest · Example Kit");
+  await act(async () => {
+    picker.value = forestKey;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(localStorage.getItem(themeStorageKey)).toBe(forestKey);
+  expect(document.documentElement.style.getPropertyValue("--accent")).toBe(forest.light.accent);
+});
+
+it("keeps refreshing a requested theme catalog after the picker closes", async () => {
+  vi.mocked(api).mockResolvedValue({ themes: [forest] });
+  await renderThemes(true);
+  expect(host.querySelector("select")).not.toBeNull();
+
+  vi.mocked(api).mockResolvedValue({ themes: [] });
+  await act(async () => { window.dispatchEvent(new Event(EXTENSIONS_CHANGED)); });
+  expect(host.querySelector("select")).toBeNull();
+
+  state.features = [];
+  await renderThemes(true);
+  expect(api).toHaveBeenCalledTimes(2);
+  state.features = ["extensions"];
+  vi.mocked(api).mockResolvedValue({ themes: [forest] });
+  await renderThemes(true);
+  expect(host.querySelector("select")?.options[1]?.value).toBe(forestKey);
+  expect(api).toHaveBeenCalledTimes(3);
+
+  await renderThemes();
+  await act(async () => { window.dispatchEvent(new Event(EXTENSIONS_CHANGED)); });
+  expect(api).toHaveBeenCalledTimes(4);
+});
+
+it("reads a saved theme at mount and checks availability every 30 seconds", async () => {
+  vi.useFakeTimers();
+  localStorage.setItem(themeStorageKey, forestKey);
+  vi.mocked(api).mockResolvedValue({ themes: [forest] });
+  await renderThemes();
+  expect(api).toHaveBeenCalledExactlyOnceWith("/extensions/-/themes");
+  expect(document.documentElement.style.getPropertyValue("--accent")).toBe(forest.light.accent);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(29_999); });
+  expect(api).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a saved theme until the catalog answers that it is gone", async () => {
+  let answer!: (value: { themes: ExtensionTheme[] }) => void;
+  vi.mocked(api).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  localStorage.setItem(themeStorageKey, forestKey);
+  await renderThemes();
+  expect(localStorage.getItem(themeStorageKey)).toBe(forestKey);
+
+  await act(async () => answer({ themes: [] }));
+  expect(localStorage.getItem(themeStorageKey)).toBeNull();
 });

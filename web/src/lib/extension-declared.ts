@@ -10,15 +10,16 @@ const EMPTY: never[] = [];
 
 // Declarative lists refresh on reconnect, visibility and local extension changes, never while the page is hidden.
 export function useDeclaredResult<T>(
-  path: string, key: string, refreshMs = 0, deferUntilFirstMessages?: { need: boolean },
+  path: string, key: string, refreshMs = 0, options?: { need?: boolean; skip?: boolean },
 ): { items: T[]; loaded: boolean } {
-  const enabled = useStore((s) => s.features.includes("extensions") || s.features.includes("plugins"));
+  const skip = options?.skip ?? false;
+  const enabled = useStore((s) => s.features.includes("extensions") || s.features.includes("plugins")) && !skip;
   const known = useStore((s) => s.conn === "online");
   const [items, setItems] = useState<T[]>([]);
   const [loaded, setLoaded] = useState(false);
   const ready = useRef(false);
   const pending = useRef<(() => void) | null>(null);
-  const need = deferUntilFirstMessages?.need;
+  const need = options?.need;
   const defer = need !== undefined;
   useEffect(() => {
     if (!enabled) { setItems([]); setLoaded(false); return; }
@@ -48,7 +49,8 @@ export function useDeclaredResult<T>(
     return () => { pending.current = null; stop?.(); };
   }, [enabled, path, key, refreshMs, defer]);
   useEffect(() => { if (need) pending.current?.(); }, [enabled, need]);
-  return { items: enabled ? items : EMPTY, loaded: enabled ? loaded : known };
+  // A skipped catalog has no answer even when the hub is online.
+  return { items: enabled ? items : EMPTY, loaded: !skip && (enabled ? loaded : known) };
 }
 
 export function useDeclaredList<T>(path: string, key: string): T[] { return useDeclaredResult<T>(path, key).items; }
