@@ -33,6 +33,7 @@ export interface Machine {
   claude_version?: string;
   herdr_version?: string;
   node_version?: string;
+  session_image_preview?: boolean;
   node_mismatch?: boolean;
   deploying?: boolean;
   can_deploy?: boolean;
@@ -765,6 +766,8 @@ export interface FoldImage {
   size?: number;
   width?: number;
   height?: number;
+  version?: string;
+  source_machine?: string;
 }
 
 /** A file a folded run's successful edits changed (proto.FoldChange): its lines added and removed as the chat counts an
@@ -847,7 +850,7 @@ export interface Item {
   fold?: { items: number; tools: number; thoughts: number; until?: string; through_seq: number; through_id?: string; images?: FoldImage[]; tasks?: FoldTaskSnapshot[]; latest_thinking?: Item; supervision_user?: boolean; changes?: FoldChange[] | null; usage?: TokenUsage[]; sources?: FoldSource[]; botmux?: Botmux[]; tool_views?: FoldToolView[] };
   /** Out-of-band declarative UI views returned by a tool call (#14730); never sent to model runtimes. */
   tool_views?: unknown[];
-  image?: { mime: string; data?: string; lazy?: boolean; size?: number; width?: number; height?: number };
+  image?: { mime: string; data?: string; lazy?: boolean; size?: number; width?: number; height?: number; version?: string; source_machine?: string };
   /** A Codex visualize marker (kind "visualization"): a self-contained HTML fragment on the node, fetched through the
    *  session visualization route. `mode` is "wide" or absent; the bytes are never carried here. */
   visualization?: { path: string; mode?: string; title?: string };

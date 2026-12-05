@@ -11,20 +11,11 @@ import { Icon } from "../../ui/icons";
 import { edgeMask, useEdgeFade } from "./edge-fade";
 import type { ViewerAction, ViewerImage } from "./ImageViewer";
 import { ImageViewer } from "./LazyImageViewer";
-import { imageSrc } from "./Steps";
+import { imageSrc, useInlineImageSrc } from "./Steps";
 import { t } from "../../i18n";
 
 const TILE_H = 60;
 const ONE_H = 88; // a lone picture: a little larger
-
-/** The picture's own bytes (for the gallery) and a small one for the strip. */
-function sources(img: TurnImage, mid: string, sid: string, cwd?: string): { full: string; thumb: string } {
-  if (img.item) {
-    const src = imageSrc(img.item, mid, sid);
-    return { full: src, thumb: src };
-  }
-  return { full: fileDownloadURL(mid, img.path!, cwd, { inline: true }), thumb: fileThumbURL(mid, img.path!, cwd, 256) };
-}
 
 const SOURCE: Record<TurnImage["source"], string> = {
   read: t("chat-turnimages.source_read"),
@@ -75,8 +66,9 @@ function Strip({ images, mid, sid, cwd, onOpen }: { images: TurnImage[]; mid: st
 }
 
 function Tile({ img, mid, sid, cwd, h, onOpen }: { img: TurnImage; mid: string; sid: string; cwd?: string; h: number; onOpen: () => void }) {
-  const { thumb } = sources(img, mid, sid, cwd);
-  const [failed, setFailed] = useState(false);
+  const itemSrc = useInlineImageSrc(img.item, mid, sid);
+  const thumb = img.item ? itemSrc : fileThumbURL(mid, img.path!, cwd, 256);
+  const [failed, setFailed] = useState<string>();
   // the picture's shape, kept between square and a wide screenshot, so a row of mixed pictures stays even
   const ratio = img.width && img.height ? img.width / img.height : 1;
   const w = Math.round(h * Math.max(h === ONE_H ? 0.75 : 1, Math.min(1.78, ratio)));
@@ -89,13 +81,13 @@ function Tile({ img, mid, sid, cwd, h, onOpen }: { img: TurnImage; mid: string; 
       className="group relative shrink-0 overflow-hidden rounded-[10px] bg-field shadow-hairline outline-none focus-visible:ring-2 focus-visible:ring-accent"
       style={{ width: w, height: h, animation: "fade-in 220ms ease-out both" }}
     >
-      {failed ? (
+      {thumb !== undefined && failed === thumb ? (
         // no thumbnail (the file is gone, or the machine cannot draw it): a quiet glyph; the gallery still tries the file
         <span className="flex size-full items-center justify-center text-ink-3">
           <Icon name="image" size={18} />
         </span>
       ) : (
-        <img src={thumb} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.05]" />
+        <img src={thumb} alt="" loading="lazy" decoding="async" onError={() => setFailed(thumb)} className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.05]" />
       )}
       <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/70 to-transparent px-1.5 pt-3 pb-1 text-left text-[10.5px] font-medium text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
         {img.label}
@@ -109,7 +101,7 @@ function Tile({ img, mid, sid, cwd, h, onOpen }: { img: TurnImage; mid: string; 
 function Gallery({ images, start, mid, sid, cwd, onClose }: { images: TurnImage[]; start: number; mid: string; sid: string; cwd?: string; onClose: () => void }) {
   const readOnly = useReadOnlyFile();
   const shown = useMemo(
-    () => images.map<ViewerImage>((img) => ({ id: img.key, src: sources(img, mid, sid, cwd).full, label: [img.label, meta(img)].filter(Boolean).join(" · "), name: img.path?.split("/").pop() })),
+    () => images.map<ViewerImage>((img) => ({ id: img.key, src: img.item ? imageSrc(img.item, mid, sid) : fileDownloadURL(mid, img.path!, cwd, { inline: true }), label: [img.label, meta(img)].filter(Boolean).join(" · "), name: img.path?.split("/").pop() })),
     [images, mid, sid, cwd],
   );
   const actions = (i: number): ViewerAction[] => {

@@ -5,7 +5,7 @@ import { imageURL } from "../../lib/api";
 import { compactionLabel } from "../../lib/compaction";
 import { clock } from "../../lib/format";
 import { openPanel, useReadOnlyFile } from "../../lib/panel";
-import { getSession } from "../../lib/store";
+import { getSession, useStore, type State } from "../../lib/store";
 import { taskLabel, taskPill, taskSubject, wakeSummary, type Tone } from "../../lib/tasks";
 import type { Item } from "../../lib/types";
 import { Collapse, copyText, cx } from "../../ui/atoms";
@@ -247,18 +247,37 @@ export function imageSrc(item: Item, mid: string, sid: string) {
   return imageURL(mid, sid, item.id);
 }
 
+const CHAT_IMAGE_PREVIEW = 800;
+
+function inlineImageSrc(item: Item, mid: string, sid: string, state: State): string | undefined {
+  if (item.image?.data) return imageSrc(item, mid, sid);
+  // Logical item URLs keep their public session identity. Capability follows the physical source.
+  const source = item.image?.source_machine ?? (item.id.startsWith("segment:") ? undefined : mid);
+  const machine = state.machines.find((m) => m.id === source);
+  if (!machine && source && !state.loaded) return undefined; // avoid fetching the original while capabilities load
+  // The original route can still serve stored history when the source is offline.
+  return machine?.online && machine.session_image_preview
+    ? imageURL(mid, sid, item.id, { preview: CHAT_IMAGE_PREVIEW, version: item.image?.version })
+    : imageSrc(item, mid, sid);
+}
+
+export function useInlineImageSrc(item: Item | undefined, mid: string, sid: string) {
+  return useStore((state) => item && inlineImageSrc(item, mid, sid, state));
+}
+
 /** A message's own images (image items): the grid, and the chat's image viewer from the one chosen. */
 export function MessagePictures({ items, mid, sid }: { items: Item[]; mid: string; sid: string }) {
   const [open, setOpen] = useState<Item | null>(null);
+  const sources = useStore((state) => items.map((item) => inlineImageSrc(item, mid, sid, state)));
   if (!items.length) return null;
-  const pictures = items.map((item): GridPicture => {
+  const pictures = items.map((item, i): GridPicture => {
     const w = item.image?.width,
       h = item.image?.height;
     return {
       key: item.id,
       label: t("chat-steps.view_image"),
       ratio: w && h ? w / h : undefined,
-      draw: <img src={imageSrc(item, mid, sid)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />,
+      draw: <img src={sources[i]} alt="" loading="lazy" decoding="async" className="size-full object-cover" />,
       open: () => setOpen(item),
     };
   });
@@ -272,7 +291,7 @@ export function MessagePictures({ items, mid, sid }: { items: Item[]; mid: strin
 
 export function Thumb({ item, mid, sid, size = 132 }: { item: Item; mid: string; sid: string; size?: number }) {
   const [open, setOpen] = useState(false);
-  const src = imageSrc(item, mid, sid);
+  const src = useInlineImageSrc(item, mid, sid);
   const w = item.image?.width,
     h = item.image?.height;
   const ratio = w && h ? w / h : 1;

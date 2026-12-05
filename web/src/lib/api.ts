@@ -642,8 +642,11 @@ export function attachSession(mid: string, sid: string): Promise<unknown> {
 }
 
 // An <img> can't send a header: the hub also takes the token as a query parameter (it never logs queries).
-export function imageURL(mid: string, sid: string, itemID: string) {
-  return `${BASE}/api/v1${sessionPath(mid, sid)}/items/${enc(itemID)}/image?token=${enc(getToken())}`;
+export function imageURL(mid: string, sid: string, itemID: string, options?: { preview: number; version?: string }) {
+  const original = `${BASE}/api/v1${sessionPath(mid, sid)}/items/${enc(itemID)}/image?token=${enc(getToken())}`;
+  if (!options) return original;
+  const version = options.version ? `&v=${enc(options.version)}` : "";
+  return `${original}&preview=${options.preview}${version}`;
 }
 
 /** An item whole, when the page carries it cut (Item.full_size): `GET …/items/{id}/full`. */
