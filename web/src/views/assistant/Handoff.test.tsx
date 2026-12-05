@@ -11,7 +11,7 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 
-import { t } from "../../i18n";
+import { currentLanguage, initI18n, t } from "../../i18n";
 import { getFeedState, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { handoffFrom } from "../../lib/handoff";
 import { setAgentOpenMode } from "../../lib/agent-open";
@@ -77,11 +77,67 @@ async function show(item: FeedItem, todos: Todo[], sessions: Session[]) {
     applyCompleteSessions(sessions);
     await refreshTodos();
   });
-  act(() => root.render(<StrictMode><AssistantActionBar conversation={conversation} /><div data-chat-scroll><FeedLineView item={item} simplified /></div></StrictMode>));
+  await act(async () => root.render(<StrictMode><AssistantActionBar conversation={conversation} /><div data-chat-scroll><FeedLineView item={item} simplified /></div></StrictMode>));
   await settle();
 }
 
 describe("hand-off cards", () => {
+  it.each([
+    ["en", "Carried over 4 tasks from last main chat", "Waiting", "Needs your attention"],
+    ["zh-Hans", "已承接旧主对话的 4 个任务", "等待中", "待处理"],
+    ["ja", "前のメインチャットから4件を引き継ぎました", "待機中", "対応待ち"],
+  ] as const)("folds carried tasks into one row in %s and shows their actual states", async (lang, summary, parked, pending) => {
+    const previous = currentLanguage();
+    await initI18n(lang);
+    try {
+      const idle = { ...agent, session_id: "idle-worker", state: "idle", status: "idle" } as Session;
+      served = [
+        linked("unstarted", "Unstarted task", []),
+        linked("parked", "Parked task", [], { supervision: { supervisor: conversation, state: "parked" } }),
+        linked("pending", "Owner decision", [], { supervision: { supervisor: conversation, state: "needs_user" } }),
+        linked("idle", "Idle task", [idle, agent]),
+        linked("fresh", "New task", []),
+      ];
+      await act(async () => {
+        applyCompleteSessions([idle]);
+        await refreshTodos();
+      });
+      const item = (ref: string): FeedItem => ({ id: `feed-${ref}`, at, kind: "task", ref, conversation });
+      const carried = served.slice(0, 4).map(({ id }) => ({ ...item(id), body: { reason: "handover", wake: "active" } }));
+      const single: DisplayLine = { kind: "feed", id: "single-handover", item: carried[0]! };
+      expect(groupAssistantLines([single])).toEqual([{ kind: "handoff_run", id: single.id, items: [single.item] }]);
+      await act(async () => root.render(<HandoffFeedRun items={[...carried, item("fresh")]} />));
+      await settle();
+
+      const toggle = host.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]")!;
+      expect(toggle.textContent).toContain(summary);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(host.querySelector("[data-handoff-group-summary], [data-handoff-surfaced]")).toBeNull();
+      expect(cards().map((card) => card.dataset.handoffCard)).toEqual(["todo:fresh"]);
+      expect(cards()[0]?.textContent).toContain(t("assistant-tasks.starting_agent"));
+
+      act(() => toggle.click());
+      const list = host.querySelector<HTMLElement>("[data-handoff-group-list]")!;
+      const status = (id: string) => list.querySelector(`[data-handoff-card="todo:${id}"] [data-handoff-state]`);
+      expect(list.id).toBe(toggle.getAttribute("aria-controls"));
+      expect(list.querySelectorAll("[data-handoff-card]")).toHaveLength(4);
+      expect(status("unstarted")?.getAttribute("data-handoff-state")).toBe("not_started");
+      expect(status("parked")?.textContent).toBe(parked);
+      expect(status("pending")?.textContent).toBe(pending);
+      expect(status("idle")?.getAttribute("data-handoff-state")).toBe("follow_up");
+      expect(list.textContent).not.toContain(t("assistant-tasks.starting_agent"));
+      act(() => toggle.click());
+      expect(host.querySelector("[data-handoff-group-list]")).toBeNull();
+
+      await act(async () => root.render(<HandoffFeedRun items={[single.item]} />));
+      const lone = host.querySelector("[data-handoff-cards='1'] [data-handoff-group-toggle]");
+      expect(lone?.textContent).toContain(t("assistant-tasks.carried_over_tasks", { count: 1 }));
+      expect(lone?.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      await initI18n(previous);
+    }
+  });
+
   it.each([
     ["pending_placement", "Example computer: directory missing"],
     ["machine_reconnect", "Waiting for the computer to come online. The task will start automatically."],

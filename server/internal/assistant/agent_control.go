@@ -946,7 +946,8 @@ const (
 
 // taskCardBody is a task card's body: none for a task that started its Agent.
 type taskCardBody struct {
-	Wake string `json:"wake,omitempty"`
+	Wake   string `json:"wake,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // dropContinuation closes an aborted takeover and removes only its own brief link and scope event. Every current or

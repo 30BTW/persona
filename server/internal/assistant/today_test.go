@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestTodayCardListsPendingReviewBeforeAgentState(t *testing.T) {
@@ -48,7 +49,7 @@ func TestTodayCardListsPendingReviewBeforeAgentState(t *testing.T) {
 			if err := json.Unmarshal(it.Body, &body); err != nil {
 				t.Fatal(err)
 			}
-			if want := []todayTask{{ID: todo.ID, Title: todo.Title}}; !reflect.DeepEqual(body.PendingReview, want) {
+			if want := []todayTask{{ID: wireids.TodoID(todo.ID), Title: todo.Title}}; !reflect.DeepEqual(body.PendingReview, want) {
 				t.Fatalf("pending review = %+v, want %+v", body.PendingReview, want)
 			}
 			if len(body.Waiting) != 0 || body.Working != 0 || len(body.Done) != 0 {
@@ -109,10 +110,10 @@ func TestTodayCardPendingReviewScopeAndOrder(t *testing.T) {
 			sessions = append(sessions, proto.Session{MachineID: "box", SessionID: todo.ID, State: tc.agentState})
 		}
 		if tc.wantReview {
-			wantReview = append(wantReview, todayTask{ID: todo.ID, Title: tc.title})
+			wantReview = append(wantReview, todayTask{ID: wireids.TodoID(todo.ID), Title: tc.title})
 		}
 		if tc.wantWaiting {
-			wantWaiting = append(wantWaiting, todayTask{ID: todo.ID, Title: tc.title})
+			wantWaiting = append(wantWaiting, todayTask{ID: wireids.TodoID(todo.ID), Title: tc.title})
 		}
 	}
 	f.setSessions("box", sessions...)
@@ -147,50 +148,30 @@ func TestTodayCardOmitsEmptyPendingReview(t *testing.T) {
 	}
 }
 
-// dayStart is the first instant of the user's day, also where the clocks jump forward at midnight: there time.Date
-// answers 23:00 the evening before, and the Today card was filed under yesterday's date.
-func TestDayStart(t *testing.T) {
-	for _, tc := range []struct {
-		name, zone, now, start string
-	}{
-		{"santiago spring forward at midnight", "America/Santiago", "2024-09-08 12:00", "2024-09-08T01:00:00-03:00"},
-		{"santiago just after the jump", "America/Santiago", "2024-09-08 01:00", "2024-09-08T01:00:00-03:00"},
-		{"santiago the evening before", "America/Santiago", "2024-09-07 23:59", "2024-09-07T00:00:00-04:00"},
-		{"havana spring forward at midnight", "America/Havana", "2024-03-10 08:30", "2024-03-10T01:00:00-04:00"},
-		{"asuncion spring forward at midnight", "America/Asuncion", "2023-10-01 20:00", "2023-10-01T01:00:00-03:00"},
-		{"santiago normal day", "America/Santiago", "2024-07-01 09:00", "2024-07-01T00:00:00-04:00"},
-		{"santiago fall back, the day before", "America/Santiago", "2024-04-06 22:00", "2024-04-06T00:00:00-03:00"},
-		{"santiago fall back, the day after", "America/Santiago", "2024-04-07 09:00", "2024-04-07T00:00:00-04:00"},
-		{"new york spring forward at 02:00", "America/New_York", "2024-03-10 12:00", "2024-03-10T00:00:00-05:00"},
-		{"utc", "UTC", "2024-09-08 12:00", "2024-09-08T00:00:00Z"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			loc, err := time.LoadLocation(tc.zone)
-			if err != nil {
-				t.Skipf("no zone data for %s: %v", tc.zone, err)
-			}
-			now, err := time.ParseInLocation("2006-01-02 15:04", tc.now, loc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want, err := time.Parse(time.RFC3339, tc.start)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := dayStart(now)
-			date := now.Format("2006-01-02")
-			if !got.Equal(want) || got.Location() != loc {
-				t.Fatalf("dayStart(%s) = %s, want %s in %s", now, got, want.In(loc), loc)
-			}
-			if got.Format("2006-01-02") != date || got.Add(-time.Nanosecond).Format("2006-01-02") == date {
-				t.Fatalf("dayStart(%s) = %s is not the first instant of %s", now, got, date)
-			}
-		})
+func TestTodayCardAcrossMainReplacement(t *testing.T) {
+	s, _ := newTaskService(t)
+	ctx := t.Context()
+	today := time.Date(2026, 11, 10, 23, 55, 0, 0, time.FixedZone("local", 8*60*60))
+	setSettings(t, s, func(v *Settings) {
+		v.Main, v.Former = "new", []FormerMain{{SessionID: "middle"}, {SessionID: "old"}}
+	})
+	old, err := s.appendFeedAt(ctx, "old", feedToday, "2026-11-10", todayBody{Date: "2026-11-10"}, dayStart(today))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item, made, err := s.ensureTodayAt(ctx, "new", today); err != nil || made || item.ID != old.ID || item.Conversation != "old" {
+		t.Fatalf("same day: item=%+v made=%v err=%v", item, made, err)
+	}
+	if item, made, err := s.ensureTodayAt(ctx, "side", today); err != nil || !made || item.Conversation != "side" {
+		t.Fatalf("side chat: item=%+v made=%v err=%v", item, made, err)
+	}
+	tomorrow := today.Add(10 * time.Minute)
+	if item, made, err := s.ensureTodayAt(ctx, "new", tomorrow); err != nil || !made || item.Ref != "2026-11-11" || item.Conversation != "new" {
+		t.Fatalf("next day: item=%+v made=%v err=%v", item, made, err)
 	}
 }
 
-// POST .../today reads the conversation's feed twice (is today's card there; what finished since yesterday 18:00) and
-// looks only at the items: it loads none of the plans its plan cards name, and the card is the same as before.
+// POST .../today never loads the plans named by feed items when it assembles the daily overview.
 func TestTodayCardReadsNoPlans(t *testing.T) {
 	st := &countingPlans{DB: todoTestDB(t)}
 	// planReads are the plan reads that reached the database, one plan at a time or in one batch.

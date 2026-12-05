@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -502,7 +503,6 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 	sc.loaded = true
 	sc.mu.Unlock()
 
-	// Seed later queue: one for shownTodo, one for hiddenTodo, plus an ask_todo without machine/session.
 	e.s.later.mu.Lock()
 	e.s.later.loaded = true
 	e.s.later.asks = []laterAsk{
@@ -516,15 +516,15 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 	today := todayBody{
 		Date:          "2026-12-03",
 		Working:       2,
-		Done:          []todayTask{{ID: shownTodo, Title: "Renew passport"}, {ID: hiddenTodo, Title: "Track blood pressure"}, {ID: "", Title: "Unidentified done"}},
-		PendingReview: []todayTask{{ID: shownTodo, Title: "Review passport form"}, {ID: hiddenTodo, Title: "Review lab panel"}},
-		Waiting:       []todayTask{{ID: shownTodo, Title: "Passport signature"}, {ID: hiddenTodo, Title: "Clinic follow-up"}},
+		Done:          []todayTask{{ID: wireids.TodoID(shownTodo), Title: "Renew passport"}, {ID: wireids.TodoID(hiddenTodo), Title: "Track blood pressure"}, {ID: "", Title: "Unidentified done"}},
+		PendingReview: []todayTask{{ID: wireids.TodoID(shownTodo), Title: "Review passport form"}, {ID: wireids.TodoID(hiddenTodo), Title: "Review lab panel"}},
+		Waiting:       []todayTask{{ID: wireids.TodoID(shownTodo), Title: "Passport signature"}, {ID: wireids.TodoID(hiddenTodo), Title: "Clinic follow-up"}},
 		Meetings:      []todayMeeting{{Start: at, End: at.Add(time.Hour), Title: "Design sync"}},
 		AtMe:          []todayChat{{Name: "Team", Unread: 1, Preview: "See you at 10"}},
 		Unread:        3,
 		Failed: []todayFailed{
-			{Kind: "task", ID: shownTodo, Title: "Visible task failure", At: at},
-			{Kind: "task", ID: hiddenTodo, Title: "Hidden task failure", At: at},
+			{Kind: "task", ID: assistantwire.TodayFailureID(shownTodo), Title: "Visible task failure", At: at},
+			{Kind: "task", ID: assistantwire.TodayFailureID(hiddenTodo), Title: "Hidden task failure", At: at},
 			{Kind: "routine", ID: "routine_shown", Title: "Visible routine failure", At: at},
 			{Kind: "routine", ID: "routine_health", Title: "Hidden routine failure", At: at},
 			{Kind: "routine", ID: "routine_unknown", Title: "Unknown routine failure", At: at},
@@ -700,13 +700,13 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 		if gotToday == nil {
 			t.Fatalf("%s: missing filtered today item", path)
 		}
-		if len(gotToday.Done) != 1 || gotToday.Done[0].ID != shownTodo {
+		if len(gotToday.Done) != 1 || gotToday.Done[0].ID.String() != shownTodo {
 			t.Errorf("%s: today.Done = %+v, want [%s]", path, gotToday.Done, shownTodo)
 		}
-		if len(gotToday.PendingReview) != 1 || gotToday.PendingReview[0].ID != shownTodo {
+		if len(gotToday.PendingReview) != 1 || gotToday.PendingReview[0].ID.String() != shownTodo {
 			t.Errorf("%s: today.PendingReview = %+v", path, gotToday.PendingReview)
 		}
-		if len(gotToday.Waiting) != 1 || gotToday.Waiting[0].ID != shownTodo {
+		if len(gotToday.Waiting) != 1 || gotToday.Waiting[0].ID.String() != shownTodo {
 			t.Errorf("%s: today.Waiting = %+v", path, gotToday.Waiting)
 		}
 		if len(gotToday.Failed) != 2 || gotToday.FailedTotal != 2 {

@@ -389,6 +389,24 @@ func (d *DB) FeedItem(ctx context.Context, id string) (*FeedRow, error) {
 	return &out[0], nil
 }
 
+// TodayFeed finds the local date's overview in the first listed conversation that has one.
+// The kind and ref use the same index as FeedByRef, independent of feed paging or a time zone change.
+func (d *DB) TodayFeed(ctx context.Context, conversations []string, date string) (*FeedRow, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id, conversation, at, kind, ref, body FROM assistant_feed f
+		WHERE kind = 'today' AND ref = $2 AND conversation = ANY($1) AND NOT body ? 'sent_at'
+		AND NOT EXISTS (SELECT 1 FROM settings s CROSS JOIN LATERAL jsonb_each(s.value) entry
+			WHERE s.key = $3 AND entry.value->>'session_id' = f.conversation)
+		ORDER BY array_position($1, conversation), at, id LIMIT 1`, conversations, date, ConversationDeletionsKey)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanFeed(rows)
+	if len(out) == 0 || err != nil {
+		return nil, err
+	}
+	return &out[0], nil
+}
+
 // markFeedSentSQL is MarkFeedSent's update. Its WHERE matches the partial index assistant_feed_unsent
 // (migrations/0392): keep the two in step, or every reply scans the whole feed again.
 const markFeedSentSQL = `UPDATE assistant_feed SET body = body || $4::jsonb,

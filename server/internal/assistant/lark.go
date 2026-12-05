@@ -380,7 +380,7 @@ func (h larkHost) TodayBody(ctx context.Context) json.RawMessage {
 		return nil
 	}
 	it, _, err := h.s.ensureToday(ctx, main)
-	if err != nil {
+	if err != nil || h.s.conversationIDAvailable(ctx, it.Conversation) != nil {
 		return nil
 	}
 	return it.Body

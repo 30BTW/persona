@@ -203,3 +203,16 @@ func (c Cursor) Next(at time.Time, id string) string {
 		AfterAt: at, AfterID: id, ClearAt: c.clearAt, BeforeClear: c.beforeClear})
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
+
+// DayStart is the first instant of now's calendar day in now's location. Where the clocks jump forward at midnight
+// (America/Santiago, America/Havana, America/Asuncion), that midnight does not exist and time.Date answers 23:00 the
+// evening before; the day then begins at the jump, 01:00.
+func DayStart(now time.Time) time.Time {
+	y, m, d := now.Date()
+	t := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	if t.Day() != d {
+		_, end := t.ZoneBounds()
+		return end
+	}
+	return t
+}

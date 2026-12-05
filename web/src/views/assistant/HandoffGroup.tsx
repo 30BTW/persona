@@ -1,13 +1,12 @@
 // Collapsible summary card and consecutive-run batching for multi-task hand-offs (#17766).
-// Loaded lazily when 3+ hand-off cards or consecutive hand-off feed items appear so the cold first screen stays
-// well within FIRST_SCREEN_BUDGET.
+// Loaded with task feed entries, keeping the grouping and its copy off the cold first screen.
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react";
 import { field, itemPlan, useFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
-import { interruption } from "../../lib/todos";
+import { interruption, todoStatus } from "../../lib/todos";
 import { stateOf } from "../../lib/format";
 import { stateCount } from "../../lib/state-labels";
 import { taskPlacementWait } from "../../lib/start-retry";
-import { useStore, type State } from "../../lib/store";
+import { taskSessionLookup, useStore, type State } from "../../lib/store";
 import { useStoreRows } from "../../lib/store-rows";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -16,8 +15,8 @@ import {
   feedWake,
   HANDOFF_COLLAPSE_MIN,
   HandoffCard,
-  HandoffCards,
   HandoffGroupStateContext,
+  isMainHandover,
   planTaskTodo,
   sessionIn,
   TASK_LINE_SLACK_MS,
@@ -99,20 +98,19 @@ export function surfacedAttentionHandoffs(handoffs: readonly Handoff[], buckets:
   return [...critical, ...waiting].slice(0, max);
 }
 
-/** Compact collapsible summary card for 3+ hand-off cards with live status aggregation and urgent attention surfacing. */
-export function HandoffGroup({ handoffs, groupKey }: { handoffs: Handoff[]; groupKey?: string }) {
+function HandoffGroup({ handoffs, groupKey, carriedOver }: { handoffs: Handoff[]; groupKey: string; carriedOver?: boolean }) {
   const groupState = useContext(HandoffGroupStateContext);
-  const [expanded, setExpanded] = useState<boolean>(() => Boolean(groupKey && groupState?.get(groupKey)));
+  const [expanded, setExpanded] = useState(() => groupState?.get(groupKey) ?? false);
   const listId = useId();
   // Primitive string selector so unrelated store pushes never re-render the summary group.
-  const bucketKey = useStore((s) => handoffs.map((h) => handoffLiveBucket(h, s)).join(","));
+  const bucketKey = useStore((s) => carriedOver ? "" : handoffs.map((h) => handoffLiveBucket(h, s)).join(","));
   const buckets = bucketKey ? (bucketKey.split(",") as HandoffBucket[]) : [];
   const segments = handoffStatusSummary(buckets);
   const surfaced = expanded ? [] : surfacedAttentionHandoffs(handoffs, buckets);
   const toggle = () => {
     setExpanded((prev) => {
       const next = !prev;
-      if (groupKey && groupState) groupState.set(groupKey, next);
+      groupState?.set(groupKey, next);
       return next;
     });
   };
@@ -127,30 +125,36 @@ export function HandoffGroup({ handoffs, groupKey }: { handoffs: Handoff[]; grou
         onClick={toggle}
         className="group flex w-full min-w-0 items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:bg-hover"
       >
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-control bg-field text-ink-2">
-          <Icon name="layers" size={15} stroke={2} />
-        </span>
+        {!carriedOver && (
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-control bg-field text-ink-2">
+            <Icon name="layers" size={15} stroke={2} />
+          </span>
+        )}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="min-w-0 truncate text-sm leading-5 font-semibold text-ink tabular-nums">
-            {t("assistant-tasks.multi_handoff_title", { count: handoffs.length })}
+            {carriedOver
+              ? t("assistant-tasks.carried_over_tasks", { count: handoffs.length })
+              : t("assistant-tasks.multi_handoff_title", { count: handoffs.length })}
           </span>
           {/* tabular figures: a proportional 1 is half a 2's width, so "1 个" read as unspaced beside "2 个" */}
-          <span data-handoff-group-summary className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 tabular-nums">
-            {segments.map((seg, i) => (
-              <Fragment key={seg.bucket}>
-                {i > 0 && <span aria-hidden className="text-ink-3">·</span>}
-                <span
-                  data-handoff-summary-state={seg.bucket}
-                  className={cx(
-                    "whitespace-nowrap",
-                    seg.tone === "danger" ? "font-medium text-red" : seg.tone === "attention" ? "font-medium text-status-needs-ink" : "text-ink-2",
-                  )}
-                >
-                  {seg.label}
-                </span>
-              </Fragment>
-            ))}
-          </span>
+          {!carriedOver && (
+            <span data-handoff-group-summary className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 tabular-nums">
+              {segments.map((seg, i) => (
+                <Fragment key={seg.bucket}>
+                  {i > 0 && <span aria-hidden className="text-ink-3">·</span>}
+                  <span
+                    data-handoff-summary-state={seg.bucket}
+                    className={cx(
+                      "whitespace-nowrap",
+                      seg.tone === "danger" ? "font-medium text-red" : seg.tone === "attention" ? "font-medium text-status-needs-ink" : "text-ink-2",
+                    )}
+                  >
+                    {seg.label}
+                  </span>
+                </Fragment>
+              ))}
+            </span>
+          )}
         </span>
         {/* Show all / Collapse: said to assistive technology, drawn as the chevron alone */}
         <span className="sr-only">{expanded ? t("chat-interactions.collapse") : t("assistant-tasks.multi_handoff_expand")}</span>
@@ -158,7 +162,7 @@ export function HandoffGroup({ handoffs, groupKey }: { handoffs: Handoff[]; grou
       </button>
       {expanded ? (
         <div id={listId} data-handoff-group-list className="divide-y divide-line border-t border-line">
-          {handoffs.map((h) => <HandoffCard key={h.key} handoff={h} row />)}
+          {handoffs.map((h) => <HandoffCard key={h.key} handoff={h} carriedOver={carriedOver} row />)}
         </div>
       ) : surfaced.length > 0 ? (
         <div data-handoff-surfaced className="divide-y divide-line border-t border-line">
@@ -187,11 +191,36 @@ export function PlanHandoffs({ plan, since, groupKey }: { plan: TaskPlan; since?
   return <HandoffCards handoffs={handoffs} groupKey={groupKey} />;
 }
 
+function HandoffCards({ handoffs, groupKey, carriedOver }: { handoffs: Handoff[]; groupKey: string; carriedOver?: boolean }) {
+  if (handoffs.length === 0) return null;
+  if (carriedOver || handoffs.length >= HANDOFF_COLLAPSE_MIN) {
+    return <HandoffGroup handoffs={handoffs} groupKey={groupKey} carriedOver={carriedOver} />;
+  }
+  return (
+    <div data-handoff-cards={handoffs.length} className="flex w-full min-w-0 flex-col gap-2">
+      {handoffs.map((h) => <HandoffCard key={h.key} handoff={h} />)}
+    </div>
+  );
+}
+
 function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items: readonly FeedItem[]; plans: Record<string, TaskPlan> }) {
+  const carriedOver = Boolean(items[0] && isMainHandover(items[0]));
   const handoffs = useStoreRows((s) => {
     const seen = new Set<string>();
     const out: Handoff[] = [];
+    const lookup = carriedOver ? taskSessionLookup(s) : undefined;
     for (const item of items) {
+      if (carriedOver) {
+        const id = item.ref;
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const todo = s.todos.find((x) => x.id === id);
+        out.push({
+          key: id, todo: todo?.id, title: todo?.title ?? "", wake: "active",
+          taskStatus: todo && todoStatus(todo, lookup), ended: !todo && s.todosLoaded,
+        });
+        continue;
+      }
       if (item.kind === "plan") {
         const plan = (item.ref ? plans[item.ref] : undefined) ?? itemPlan(item);
         if (!plan || plan.state !== "started") continue;
@@ -213,15 +242,9 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
     }
     return out;
   });
-  if (handoffs.length === 0) return null;
-  if (handoffs.length >= HANDOFF_COLLAPSE_MIN) {
-    return <HandoffGroup handoffs={handoffs} groupKey={groupKey} />;
-  }
-  return (
-    <div data-handoff-cards={handoffs.length} className="flex w-full min-w-0 flex-col gap-2">
-      {handoffs.map((h) => <HandoffCard key={h.key} handoff={h} />)}
-    </div>
-  );
+  const first = items[0];
+  const key = carriedOver && first ? `handover:${first.conversation}:${first.at}` : groupKey;
+  return <HandoffCards handoffs={handoffs} groupKey={key} carriedOver={carriedOver} />;
 }
 
 /** Renders a contiguous run of `plan` / `task` feed items, splitting around any non-started plan (open or dismissed)
@@ -231,7 +254,7 @@ export const HandoffFeedRun = memo(function HandoffFeedRun({
   renderOther,
 }: {
   items: readonly FeedItem[];
-  renderOther: (item: FeedItem) => React.ReactNode;
+  renderOther?: (item: FeedItem) => React.ReactNode;
 }) {
   const plans = useFeed((s) => s.plans);
   const segments = useMemo(() => {
@@ -244,6 +267,7 @@ export const HandoffFeedRun = memo(function HandoffFeedRun({
       }
     };
     for (const item of items) {
+      if (batch.length && isMainHandover(batch[0]!) !== isMainHandover(item)) flush();
       if (item.kind === "plan") {
         const shown = (item.ref ? plans[item.ref] : undefined) ?? itemPlan(item);
         if (!shown) continue;
@@ -265,7 +289,7 @@ export const HandoffFeedRun = memo(function HandoffFeedRun({
     <>
       {segments.map((seg) =>
         seg.kind === "other"
-          ? <Fragment key={seg.item.id}>{renderOther(seg.item)}</Fragment>
+          ? <Fragment key={seg.item.id}>{renderOther?.(seg.item)}</Fragment>
           : <FeedHandoffsBatch key={seg.key} groupKey={seg.key} items={seg.items} plans={plans} />,
       )}
     </>

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -300,17 +301,17 @@ func (f *extFeedDigestFilter) addSessionRef(machine, session string) {
 
 func (f *extFeedDigestFilter) collectTodayTodos(b todayBody, ids *[]string) {
 	for _, r := range b.Done {
-		*ids = append(*ids, r.ID)
+		*ids = append(*ids, string(r.ID))
 	}
 	for _, r := range b.PendingReview {
-		*ids = append(*ids, r.ID)
+		*ids = append(*ids, string(r.ID))
 	}
 	for _, r := range b.Waiting {
-		*ids = append(*ids, r.ID)
+		*ids = append(*ids, string(r.ID))
 	}
 	for _, r := range b.Failed {
-		if r.Kind == "task" {
-			*ids = append(*ids, r.ID)
+		if r.Kind == assistantwire.TodayFailureKindTask {
+			*ids = append(*ids, string(r.ID))
 		}
 	}
 }
@@ -563,7 +564,7 @@ func (f *extFeedDigestFilter) filterTodayBody(b todayBody) (json.RawMessage, boo
 		}
 		var out []todayTask
 		for _, r := range in {
-			if f.todoShown(r.ID) {
+			if f.todoShown(string(r.ID)) {
 				out = append(out, r)
 			}
 		}
@@ -578,10 +579,10 @@ func (f *extFeedDigestFilter) filterTodayBody(b todayBody) (json.RawMessage, boo
 		for _, r := range b.Failed {
 			ok := false
 			switch r.Kind {
-			case "task":
-				ok = f.todoShown(r.ID)
-			case "routine":
-				ok = f.routineShown(r.ID)
+			case assistantwire.TodayFailureKindTask:
+				ok = f.todoShown(string(r.ID))
+			case assistantwire.TodayFailureKindRoutine:
+				ok = f.routineShown(string(r.ID))
 			}
 			if ok {
 				kept = append(kept, r)

@@ -26,12 +26,21 @@ func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
 	if from == "" || to == "" || from == to || s.isLeaderRef(from) || s.isLeader(ctx, from) {
 		return 0
 	}
+	// The last cutover precedes the new chat's first send, even when a later sweep
+	// finishes the move. Leave a full millisecond for clients that sort at that precision.
+	at := time.Now()
+	cfg := s.settings(ctx)
+	if cfg.Main == to && slices.ContainsFunc(cfg.Former, func(f FormerMain) bool { return f.SessionID == from }) &&
+		!cfg.Former[0].Until.IsZero() {
+		at = cfg.Former[0].Until
+	}
+	at = at.Truncate(time.Millisecond).Add(-time.Millisecond)
 	moved := 0
 	for _, t := range s.todosWhere(ctx, "*", func(t *Todo) bool {
 		return taskOpen(*t) && (t.Origin == from || t.Supervision != nil && t.Supervision.Supervisor == from)
 	}) {
 		heldBy := func(v *Supervision) bool { return v.Supervisor == from || v.Supervisor == "" && t.Origin == from }
-		if s.handOverTask(ctx, t, from, to, heldBy) {
+		if s.handOverTask(ctx, t, from, to, at, heldBy) {
 			moved++
 		}
 	}
@@ -196,7 +205,7 @@ func (s *Service) retargetFormerMainTask(ctx context.Context, t *Task, run *Sche
 // from, its supervisor when heldBy says the ledger is from's. Its card goes to the new conversation with its supervision
 // (a leader keeps the card it has, and a task "Move to…" already moved has its card there). False when nothing moved
 // (a write failed: the next pass tries again).
-func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, heldBy func(*Supervision) bool) bool {
+func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, at time.Time, heldBy func(*Supervision) bool) bool {
 	// Move the owner and admit its review together, as an explicit task move does.
 	s.supervise.routingMu.Lock()
 	defer s.supervise.routingMu.Unlock()
@@ -241,7 +250,10 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, hel
 		}
 	}
 	if supervised {
-		s.taskCard(ctx, to, t.ID, wakeActive) // its card follows it (the old conversation keeps its history)
+		body := taskCardBody{Wake: wakeActive, Reason: "handover"}
+		if _, err := s.appendFeedAt(ctx, to, feedTask, t.ID, body, at); err != nil {
+			s.logf("task %s: handover feed: %v", t.ID, err)
+		}
 	}
 	if moved {
 		s.logf("task %s: the main conversation %s was replaced; %s takes it over", t.ID, short(from), short(to))

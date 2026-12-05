@@ -58,7 +58,8 @@ func TestNewMainConversationTakesOverOpenTasks(t *testing.T) {
 	if old, _, err := s.newMain(ctx, false, "conv1"); err != nil || old != "conv1" {
 		t.Fatalf("new main: %q %v", old, err)
 	}
-	sess, err := s.start(ctx, StartParams{Main: true})
+	first := time.Now()
+	sess, err := s.start(ctx, StartParams{Main: true, Text: "First message"})
 	if err != nil || sess.SessionID == "" || s.settings(ctx).Main != sess.SessionID {
 		t.Fatalf("started: %+v %v", sess, err)
 	}
@@ -80,9 +81,7 @@ func TestNewMainConversationTakesOverOpenTasks(t *testing.T) {
 	if v.State != reviewPending || v.Round != before.Round || strings.Join(v.DoneWhen, "|") != strings.Join(before.DoneWhen, "|") || got.DoneAt != nil {
 		t.Fatalf("the ledger changed: %+v (was %+v)", v, before)
 	}
-	if !strings.Contains(feedKinds(s, next), feedTask) {
-		t.Fatalf("no card in the new conversation: %s", feedKinds(s, next))
-	}
+	requireMainHandoverCard(t, s, next, todo.ID, first)
 	waitFor(t, "the review told to the new main conversation", func() bool {
 		return reviewsTold(f, next, todo.ID) == 1
 	})
@@ -310,10 +309,7 @@ func TestNewMainConversationHandsOverScheduledFollowups(t *testing.T) {
 }
 
 func TestClearMainHandsOverScheduledFollowupsOnNextStart(t *testing.T) {
-	f := newFakeHub().withMachine()
-	f.known["conv1"] = true
-	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	s := newTestService(t, f)
+	s, _, todo, _, _, _ := handoverFixture(t)
 	ctx := context.Background()
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MainMachineID = "server" })
 	setTasks(s, Task{ID: "fu_clear", Title: "After clear", Prompt: "check", Repeat: repeatOnce, At: time.Now().UTC().Add(time.Hour), Enabled: true, MachineID: "server", SessionID: "conv1"})
@@ -325,10 +321,33 @@ func TestClearMainHandsOverScheduledFollowupsOnNextStart(t *testing.T) {
 	if err != nil || sess.SessionID == "" {
 		t.Fatalf("start after clear: %+v %v", sess, err)
 	}
+	first := time.Now()
+	if err := s.call(ctx, sess.MachineID, DeviceAssistantSend, map[string]any{"session_id": sess.SessionID, "text": "First message"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	requireMainHandoverCard(t, s, sess.SessionID, todo.ID, first)
 	got, _ := taskByID(s, "fu_clear")
 	if got.SessionID != sess.SessionID || got.MachineID != sess.MachineID {
 		t.Fatalf("fu_clear after clear+start = (%q, %q), want (%q, %q)", got.MachineID, got.SessionID, sess.MachineID, sess.SessionID)
 	}
+}
+
+func requireMainHandoverCard(t *testing.T, s *Service, conversation, todo string, first time.Time) {
+	t.Helper()
+	items, err := s.rawFeed(t.Context(), conversation, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.Kind == feedTask && item.Ref == todo {
+			var body taskCardBody
+			if err := json.Unmarshal(item.Body, &body); err != nil || body.Reason != "handover" || body.Wake != wakeActive || item.At.UnixMilli() >= first.UnixMilli() {
+				t.Fatalf("handover at %s before %s, body %s, error %v", item.At, first, item.Body, err)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing handover card for %s in %s: %v", todo, conversation, items)
 }
 
 func TestRunTaskDoesNotResurrectArchivedFormerMainBeforeNewMainStarts(t *testing.T) {

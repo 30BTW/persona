@@ -199,6 +199,7 @@
   "handoff_gone": "このタスクはもうありません",
   "handoff_closed": "エージェントの起動前に終了しました",
   "multi_handoff_title_other": "{count}件のタスクを開始",
+  "carried_over_tasks_other": "前のメインチャットから{count}件を引き継ぎました",
   "multi_handoff_starting": "起動中{count}件",
   "multi_handoff_failed": "開始失敗{count}件",
   "multi_handoff_interrupted": "中断{count}件",

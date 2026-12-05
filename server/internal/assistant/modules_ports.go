@@ -110,7 +110,7 @@ func (p briefTaskPort) TodayFailures(ctx context.Context, since time.Time, loc *
 	out := make([]modapi.BriefFailure, len(rows))
 	for i, x := range rows {
 		out[i] = modapi.BriefFailure{
-			Kind: x.Kind, ID: x.ID, Ref: x.Ref, Title: x.Title, At: x.At, Why: x.Why, Skipped: x.Skipped,
+			Kind: string(x.Kind), ID: string(x.ID), Ref: x.Ref, Title: x.Title, At: x.At, Why: x.Why, Skipped: x.Skipped,
 		}
 	}
 	return out, total

@@ -499,8 +499,7 @@ type tasksState struct {
 	outcomeRuns sync.WaitGroup
 	// terminalRuns are the terminal cleanups an owner's Pass started (goFinishTaskTerminal; the tests wait on them).
 	terminalRuns sync.WaitGroup
-	// todayLocks: a conversation's id -> the lock ensureToday holds from looking for the day's "Today" card to
-	// appending it, so that concurrent opens of a chat make one card, not one each.
+	// todayLocks serializes a local day's Today-card writes, including across a main-chat replacement.
 	todayLocks cardLocks
 	// planEdits: a plan's lock, by its id, while one of its started tasks changes (patchPlanTask; kept only while held or
 	// waited on, as a card's). The tasks are one blob that movePlan writes whole, so two tasks changing at once (their
@@ -756,7 +755,7 @@ func (s *Service) appendFeed(ctx context.Context, conversation, kind, ref string
 	return s.appendFeedAt(ctx, conversation, kind, ref, body, time.Now())
 }
 
-// appendFeedAt is appendFeed for an item that belongs at another time (the "Today" card: the start of the day).
+// appendFeedAt is appendFeed for an item that belongs at another time (a Today card or carried-over task).
 func (s *Service) appendFeedAt(ctx context.Context, conversation, kind, ref string, body any, at time.Time) (FeedItem, error) {
 	it, _, err := s.appendFeedItem(ctx, "feed_"+randomHex(8), false, conversation, kind, ref, body, at)
 	return it, err

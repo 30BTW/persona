@@ -199,6 +199,7 @@
   "handoff_gone": "此任务已不存在",
   "handoff_closed": "在 Agent 启动前已关闭",
   "multi_handoff_title_other": "已派发 {count} 个任务",
+  "carried_over_tasks_other": "已承接旧主对话的 {count} 个任务",
   "multi_handoff_starting": "{count} 个启动中",
   "multi_handoff_failed": "{count} 个启动失败",
   "multi_handoff_interrupted": "{count} 个已中断",

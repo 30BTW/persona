@@ -70,6 +70,32 @@ func TestFeedMarkSent(t *testing.T) {
 	}
 }
 
+func TestTodayFeedSelectsLocalDateAndConversationOrder(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	at := time.Date(2026, 11, 9, 22, 0, 0, 0, time.UTC) // Nov 10 in the original time zone
+	for _, f := range []FeedRow{
+		{ID: "first", Conversation: "old", Kind: "today", Ref: "2026-11-10", At: at},
+		{ID: "second", Conversation: "middle", Kind: "today", Ref: "2026-11-10", At: at.Add(time.Hour)},
+		{ID: "unrelated", Conversation: "side", Kind: "today", Ref: "2026-11-10", At: at},
+		{ID: "deleted", Conversation: "deleted", Kind: "today", Ref: "2026-11-10", At: at},
+		{ID: "different-kind", Conversation: "main", Kind: "notice", Ref: "2026-11-10", At: at},
+	} {
+		if err := d.AppendFeed(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.PutConversationDeletion(ctx, "demo", "deleted", json.RawMessage(`{"session_id":"deleted"}`)); err != nil {
+		t.Fatal(err)
+	}
+	order := []string{"main", "deleted", "middle", "old"}
+	if row, err := d.TodayFeed(ctx, order, "2026-11-10"); err != nil || row == nil || row.ID != "second" {
+		t.Fatalf("same local date: %+v, %v", row, err)
+	}
+	if row, err := d.TodayFeed(ctx, order, "2026-11-11"); err != nil || row != nil {
+		t.Fatalf("next local date: %+v, %v", row, err)
+	}
+}
+
 // MarkFeedSent finds the unsent cards through assistant_feed_unsent rather than scanning the whole feed (#2617).
 // Which index the planner takes is only worth checking on a feed shaped like a real one: on the few rows other tests
 // leave behind, a full scan of the small assistant_feed_sent costs about as little and wins once their leftovers tip
