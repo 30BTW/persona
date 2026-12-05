@@ -7,7 +7,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -41,20 +40,6 @@ var questionTimeoutRecheck = 5 * time.Minute
 // questionTimeoutTools are the Agent question tools whose answer may be any text: Claude Code's AskUserQuestion and
 // Codex's request_user_input. Other runtimes' questions (and Codex's asynchronous ones) keep waiting.
 var questionTimeoutTools = []string{"AskUserQuestion", "request_user_input"}
-
-// questionTimeoutBook remembers the due questions left waiting because they are the owner's (for good) or because their
-// turn could not be read (until recheck), so the check does not read every one again each time. By card id and the time
-// it was asked; an entry goes with its card.
-type questionTimeoutBook struct {
-	mu   sync.Mutex
-	left map[string]questionLeft
-}
-
-type questionLeft struct {
-	asked time.Time
-	owner bool      // the owner's: never answered by the timeout
-	until time.Time // not the owner's as far as known: looked at again from then
-}
 
 // questionTimeoutMinutesOf is assistant.question_timeout_minutes in effect: 0 when off or out of range.
 func questionTimeoutMinutesOf(v Settings) int {
@@ -146,30 +131,15 @@ func (s *Service) questionTimeoutTick(now time.Time) {
 		}
 	}
 	s.fleet.mu.Unlock()
-	b := &s.qTimeout
-	b.mu.Lock()
-	for id := range b.left {
-		if !live[id] {
-			delete(b.left, id) // its card ended
-		}
-	}
-	b.mu.Unlock()
+	s.qTimeout.Keep(func(card string) bool { return live[card] }) // an entry goes with its card
 	sort.Slice(list, func(i, j int) bool { return list[i].ix.CreatedAt.Before(list[j].ix.CreatedAt) })
 	for _, d := range list {
-		b.mu.Lock()
-		left, seen := b.left[d.ix.ID]
-		b.mu.Unlock()
-		if seen && left.asked.Equal(d.ix.CreatedAt) && (left.owner || now.Before(left.until)) {
+		if s.qTimeout.Waits(d.ix.ID, d.ix.CreatedAt, now) {
 			continue
 		}
 		owner, known := s.questionTimeoutOwner(ctx, d.ix)
 		if owner || !known {
-			b.mu.Lock()
-			if b.left == nil {
-				b.left = map[string]questionLeft{}
-			}
-			b.left[d.ix.ID] = questionLeft{asked: d.ix.CreatedAt, owner: owner, until: now.Add(questionTimeoutRecheck)}
-			b.mu.Unlock()
+			s.qTimeout.Leave(d.ix.ID, d.ix.CreatedAt, owner, now.Add(questionTimeoutRecheck))
 			continue
 		}
 		waited := max(1, int(d.at.Sub(d.ix.CreatedAt)/time.Minute))

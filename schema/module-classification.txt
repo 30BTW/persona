@@ -92,6 +92,7 @@ go server/internal/assistant/agentlistview core
 go server/internal/assistant/agentlistview/agentlistviewadapt core
 go server/internal/assistant/agentview core
 go server/internal/assistant/archiverecovery core
+go server/internal/assistant/asktimeout core
 go server/internal/assistant/autopull core
 go server/internal/assistant/capability core
 go server/internal/assistant/capability/capabilityadapt core
@@ -170,6 +171,7 @@ go server/internal/assistant/todo/statestore core
 go server/internal/assistant/todo/topology core
 go server/internal/assistant/todo/timeline core
 go server/internal/assistant/webbundlereview core
+go server/internal/assistant/writerlease core
 go server/internal/assistantskills core
 go server/internal/assistantwire core
 go server/internal/botcard core

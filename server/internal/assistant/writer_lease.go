@@ -167,32 +167,26 @@ func releaseManagerWriterLease(store managerWriterLeaseStore, lease *db.ManagerW
 	store.SetWriterLease(nil)
 }
 
-func (s *Service) setWriterLeaseLostHandler(fn func()) {
-	if fn == nil {
-		s.onWriterLeaseLost.Store(nil)
-		return
-	}
-	s.onWriterLeaseLost.Store(&fn)
-}
+func (s *Service) setWriterLeaseLostHandler(fn func()) { s.writerLease.SetOnLost(fn) }
 
 func (s *Service) observeStoreWriteErr(err error) {
 	if !errors.Is(err, db.ErrWriterLeaseLost) {
 		return
 	}
-	onLost := s.onWriterLeaseLost.Load()
+	onLost := s.writerLease.OnLost()
 	store, ok := s.store().(managerWriterLeaseStore)
 	ctx := s.runCtx()
 	if onLost == nil || !ok || ctx.Err() != nil {
 		return
 	}
 	lease := store.WriterLease()
-	if lease == nil || !s.writerLeaseReclaiming.CompareAndSwap(false, true) {
+	if lease == nil || !s.writerLease.BeginReclaim() {
 		return
 	}
 	// Schedule and relay writes can report the fence error under their locks. Coalesce concurrent
 	// reports and check the lease on a separate goroutine so those writes can return immediately.
 	go func() {
-		defer s.writerLeaseReclaiming.Store(false)
+		defer s.writerLease.EndReclaim()
 		err := reclaimWriterLease(ctx, store, lease, defaultWriterLeaseTTL, writerLeaseWriteReclaimTimeout, s.logf)
 		if err == nil || ctx.Err() != nil {
 			return
@@ -206,9 +200,9 @@ func (s *Service) observeStoreWriteErr(err error) {
 		if current == nil || current.Holder != lease.Holder || current.Token != lease.Token || current.Epoch != lease.Epoch {
 			return
 		}
-		s.writerLeaseLostOnce.Do(func() {
+		s.writerLease.LostOnce(func() {
 			s.logf("writer lease lost during state write (epoch %d): stopping manager", lease.Epoch)
-			(*onLost)()
+			onLost()
 		})
 	}()
 }

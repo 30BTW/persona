@@ -255,11 +255,9 @@ func TestQuestionTimeoutKeepsTheOwnersTurn(t *testing.T) {
 				return
 			}
 			stillPending(t, ft.s, q.ID)
-			ft.s.qTimeout.mu.Lock()
-			left := ft.s.qTimeout.left[q.ID]
-			ft.s.qTimeout.mu.Unlock()
-			if want := tc.items != nil; left.owner != want || !left.asked.Equal(q.CreatedAt) {
-				t.Fatalf("left = %+v, want owner %v", left, want)
+			// Left waiting as asked: the owner's for good, a question whose turn was not read only until the recheck.
+			if want := tc.items != nil; !ft.s.qTimeout.Waits(q.ID, q.CreatedAt, time.Now()) || ft.s.qTimeout.Waits(q.ID, q.CreatedAt, time.Now().Add(2*questionTimeoutRecheck)) != want {
+				t.Fatalf("not left waiting as asked, owner's = %v", want)
 			}
 			if tc.items == nil {
 				// The turn reads as Persona's later: the question goes on at the next look.
