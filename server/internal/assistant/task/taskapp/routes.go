@@ -1,11 +1,13 @@
 package taskapp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,6 +43,8 @@ func RegisterInbox(handle func(string, http.HandlerFunc), full func(*http.Reques
 	}
 	register(wire.RouteTaskLinkInbox, c.linkRequest)
 	register(wire.RouteTaskUnlinkInbox, c.unlinkRequest)
+	register(wire.RouteTaskConfirmInbox, c.confirmRequest)
+	register(wire.RouteTaskRebindInbox, c.rebindRequest)
 	register(wire.RouteTaskUndoInbox, c.undoRequest)
 	register(wire.RouteTaskFromInbox, c.createRequest)
 	register(wire.RouteTaskBindInbox, c.bindRequest)
@@ -79,19 +83,40 @@ func (c commands) unlinkRequest(w http.ResponseWriter, r *http.Request, store in
 		return errInvalidSelection
 	}
 	ctx := r.Context()
+	now := time.Now().UTC()
 	err := store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireTask(ctx, tx, task); err != nil {
 			return err
 		}
-		err := db.TaskLinksTx(tx).DeleteLink(ctx, string(task), InboxLinkID(task, item))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
+		_, err := db.TaskLinksTx(tx).RejectInboxTaskLink(ctx, string(task), InboxLinkID(task, item), string(item), now)
 		return err
 	})
 	if err == nil {
+		c.host.SyncInboxTaskLink(ctx, item, task, "")
 		c.host.TaskInboxChanged(ctx, false)
 		w.WriteHeader(http.StatusNoContent)
+	}
+	return err
+}
+
+func (c commands) confirmRequest(w http.ResponseWriter, r *http.Request, store inboxStore) error {
+	task, item := wire.TaskID(r.PathValue("id")), wire.ExternalInboxItemID(r.PathValue("inbox_id"))
+	result, err := c.confirm(r.Context(), store, task, item)
+	if err == nil {
+		apierr.WriteJSON(w, result)
+	}
+	return err
+}
+
+func (c commands) rebindRequest(w http.ResponseWriter, r *http.Request, store inboxStore) error {
+	in, err := decodeBody[wire.TaskInboxRebindInput](w, r)
+	if err != nil {
+		return err
+	}
+	task, item := wire.TaskID(r.PathValue("id")), wire.ExternalInboxItemID(r.PathValue("inbox_id"))
+	result, err := c.rebind(r.Context(), store, task, item, in)
+	if err == nil {
+		apierr.WriteJSON(w, result)
 	}
 	return err
 }
@@ -104,13 +129,73 @@ func (c commands) undoRequest(w http.ResponseWriter, r *http.Request, store inbo
 	if len(in.Items) == 0 || len(in.Items) > maxInboxSelection {
 		return errInvalidSelection
 	}
+	var archiveItems []wire.TaskInboxArchive
+	var restoreIDs []wire.ExternalInboxItemID
+	seenRestore := make(map[wire.ExternalInboxItemID]bool)
 	for _, item := range in.Items {
-		if !validInboxItemID(item.ID) || item.ArchiveID == "" || item.Version == "" {
+		if !validInboxItemID(item.ID) {
 			return errInvalidSelection
 		}
+		if item.ArchiveID != "" {
+			if item.Version == "" {
+				return errInvalidSelection
+			}
+			archiveItems = append(archiveItems, item)
+			continue
+		}
+		if !seenRestore[item.ID] {
+			seenRestore[item.ID] = true
+			restoreIDs = append(restoreIDs, item.ID)
+		}
 	}
-	// The archive token identifies its task even if the task was later removed.
-	apierr.WriteJSON(w, c.host.FileTaskInbox(r.Context(), wire.TaskID(r.PathValue("id")), in.Items, true))
+	ctx := r.Context()
+	task := wire.TaskID(r.PathValue("id"))
+	var restored map[wire.ExternalInboxItemID]bool
+	if len(restoreIDs) > 0 {
+		ordered := slices.Clone(restoreIDs)
+		slices.SortFunc(ordered, cmp.Compare)
+		now := time.Now().UTC()
+		restored = make(map[wire.ExternalInboxItemID]bool, len(restoreIDs))
+		err := store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			if err := requireTask(ctx, tx, task); err != nil {
+				return err
+			}
+			st := db.TaskLinksTx(tx)
+			for _, id := range ordered {
+				_, err := st.RestoreRejectedInboxTaskLink(ctx, string(task), InboxLinkID(task, id), string(id), now)
+				if errors.Is(err, pgx.ErrNoRows) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				restored[id] = true
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	var reply wire.TaskInboxFiling
+	if len(archiveItems) > 0 {
+		// The archive token identifies its task even if the task was later removed.
+		reply = c.host.FileTaskInbox(ctx, task, archiveItems, true)
+	}
+	if len(restoreIDs) > 0 {
+		for _, id := range restoreIDs {
+			if restored[id] {
+				reply.Changed = append(reply.Changed, id)
+				c.host.SyncInboxTaskLink(ctx, id, "", task)
+			} else {
+				reply.Skipped = append(reply.Skipped, id)
+			}
+		}
+		if len(restored) > 0 {
+			c.host.TaskInboxChanged(ctx, false)
+		}
+	}
+	apierr.WriteJSON(w, reply)
 	return nil
 }
 
@@ -167,7 +252,7 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.As(err, &tooBig), errors.As(err, &body) && errors.As(body.error, &tooBig):
 		apierr.Write(w, http.StatusRequestEntityTooLarge, err)
 	case errors.As(err, &body), errors.Is(err, errInvalidSelection), errors.Is(err, errInvalidEntity),
-		errors.Is(err, errInvalidTitle), errors.Is(err, ErrInvalidPlacement):
+		errors.Is(err, errInvalidTitle), errors.Is(err, ErrInvalidPlacement), errors.Is(err, db.ErrRebindSameTask):
 		apierr.Write(w, http.StatusBadRequest, err)
 	case errors.Is(err, errInboxItemMissing):
 		apierr.WriteCode(w, http.StatusNotFound, "inbox_item_not_found", i18n.Err("inbox-errors.no_item"))

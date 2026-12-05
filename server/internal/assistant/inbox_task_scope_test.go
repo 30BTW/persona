@@ -76,8 +76,8 @@ func TestInboxJudgeGitHubItemNeedsItsRepository(t *testing.T) {
 			if !strings.Contains(c.User, mine.ID) || strings.Contains(c.User, other.ID) {
 				t.Fatalf("offered tasks wrong:\n%s", c.User)
 			}
-			if linked != mine.ID {
-				t.Fatalf("linked=%q, want %q", linked, mine.ID)
+			if linked != "" {
+				t.Fatalf("unconfirmed judge set TodoID=%q, want empty", linked)
 			}
 		})
 	}
@@ -106,8 +106,8 @@ func TestInboxJudgeNeedsEvidence(t *testing.T) {
 			h.inbox.mu.Lock()
 			h.inbox.items[it.ID] = it
 			h.inbox.mu.Unlock()
-			if got := h.linkTask(ctx, it, []prompts.InboxTask{task}); got != c.linked || (it.Agent.TodoID == "todo_1") != c.linked {
-				t.Fatalf("linked=%v (%q), want %v", got, it.Agent.TodoID, c.linked)
+			if got := h.linkTask(ctx, it, []prompts.InboxTask{task}); got != c.linked || it.Agent.TodoID != "" {
+				t.Fatalf("linked=%v (%q), want %v (TodoID empty)", got, it.Agent.TodoID, c.linked)
 			}
 		})
 	}
@@ -134,8 +134,8 @@ func TestInboxJudgeThreadNarrowsCandidates(t *testing.T) {
 			h.inbox.mu.Lock()
 			h.inbox.items[it.ID] = it
 			h.inbox.mu.Unlock()
-			if !h.linkTask(ctx, it, h.activeTasks(ctx)) || it.Agent.TodoID != second.ID {
-				t.Fatalf("not linked: %+v", it.Agent)
+			if !h.linkTask(ctx, it, h.activeTasks(ctx)) || it.Agent.TodoID != "" {
+				t.Fatalf("not suggested cleanly: %+v", it.Agent)
 			}
 			if c := onlyCall(t, calls()); strings.Contains(c.User, first.ID) == named {
 				t.Fatalf("named=%v but the other task offered=%v:\n%s", named, !named, c.User)

@@ -670,8 +670,8 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 		h.inbox.items["a"] = it
 		before := stateOf(h, it)
 		ws := h.inbox.escalate(now.Add(-time.Hour), now)
-		if len(ws) != 1 || !h.linkTaskFor(ctx, it, []prompts.InboxTask{{ID: "todo_1", Title: "Fix the login crash"}}, ws[0]) || it.Agent.TodoID != "todo_1" {
-			t.Fatalf("not linked: %+v", it.Agent)
+		if len(ws) != 1 || !h.linkTaskFor(ctx, it, []prompts.InboxTask{{ID: "todo_1", Title: "Fix the login crash"}}, ws[0]) || it.Agent.TodoID != "" {
+			t.Fatalf("unexpected judge link state: %+v", it.Agent)
 		}
 		st.failAll = true
 		h.saveWrites(ctx, ws, "its escalation")

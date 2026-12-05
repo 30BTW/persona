@@ -5,16 +5,19 @@ import "github.com/nwverse/persona/server/internal/wireids"
 const (
 	CapabilityTaskInbox = "tasks_inbox_v1"
 
-	RouteTaskLinkInbox   = "POST /api/v1/tasks/{id}/inbox-items"
-	RouteTaskUnlinkInbox = "DELETE /api/v1/tasks/{id}/inbox-items/{inbox_id}"
-	RouteTaskUndoInbox   = "POST /api/v1/tasks/{id}/inbox-items/undo"
-	RouteTaskFromInbox   = "POST /api/v1/tasks/from-inbox"
-	RouteTaskBindInbox   = "POST /api/v1/tasks/{id}/inbox-entity-binding"
+	RouteTaskLinkInbox    = "POST /api/v1/tasks/{id}/inbox-items"
+	RouteTaskUnlinkInbox  = "DELETE /api/v1/tasks/{id}/inbox-items/{inbox_id}"
+	RouteTaskConfirmInbox = "POST /api/v1/tasks/{id}/inbox-items/{inbox_id}/confirm"
+	RouteTaskRebindInbox  = "POST /api/v1/tasks/{id}/inbox-items/{inbox_id}/rebind"
+	RouteTaskUndoInbox    = "POST /api/v1/tasks/{id}/inbox-items/undo"
+	RouteTaskFromInbox    = "POST /api/v1/tasks/from-inbox"
+	RouteTaskBindInbox    = "POST /api/v1/tasks/{id}/inbox-entity-binding"
 )
 
 // TaskInboxRoutes are owner commands for Inbox context in the Task Kernel.
 var TaskInboxRoutes = []string{
-	RouteTaskLinkInbox, RouteTaskUnlinkInbox, RouteTaskUndoInbox, RouteTaskFromInbox, RouteTaskBindInbox,
+	RouteTaskLinkInbox, RouteTaskUnlinkInbox, RouteTaskConfirmInbox, RouteTaskRebindInbox,
+	RouteTaskUndoInbox, RouteTaskFromInbox, RouteTaskBindInbox,
 }
 
 type TaskInboxVersion string
@@ -53,6 +56,10 @@ type TaskInboxArchive struct {
 
 type TaskInboxUndo struct {
 	Items []TaskInboxArchive `json:"items"`
+}
+
+type TaskInboxRebindInput struct {
+	ToTaskID TaskID `json:"to_task_id"`
 }
 
 // TaskInboxFiling reports the Inbox changes after the task links have committed.

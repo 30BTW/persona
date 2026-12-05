@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -184,14 +183,14 @@ func (s *Service) externalSelection(ctx context.Context, store externalInboxStor
 		if !ok {
 			return externalSelection{}, taskapp.ErrInboxUnavailable
 		}
-		_, err := links.GetLink(ctx, taskapp.InboxLinkID(work.ManualTask, work.InboxID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return externalSelection{}, nil
-		}
-		target := externalTarget{ID: w.ExternalTargetID(work.ManualTask), Kind: w.ExternalTargetTodo}
+		row, found, err := links.GetInboxTaskLinkState(ctx, string(work.ManualTask), taskapp.InboxLinkID(work.ManualTask, work.InboxID), string(work.InboxID))
 		if err != nil {
 			return externalSelection{}, err
 		}
+		if !found || !taskapp.TaskLinkAllowsAutomation(row) {
+			return externalSelection{}, nil
+		}
+		target := externalTarget{ID: w.ExternalTargetID(work.ManualTask), Kind: w.ExternalTargetTodo}
 		selection := externalCandidate{externalCandidateBrief: externalCandidateBrief{externalTarget: target}, owner: true, at: work.ReceivedAt}
 		if len(work.Path) > 0 {
 			config, err := store.ExternalRoutingConfiguration(ctx, work.Path)

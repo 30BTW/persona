@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net/mail"
-	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -124,271 +124,44 @@ func (s *Service) forwardInboxSoon(ctx context.Context) {
 	}()
 }
 
-// isValidGitHubSegment reports whether a decoded GitHub owner or repository segment is safe and valid.
-func isValidGitHubSegment(s string) bool {
-	if s == "" || s == "." || s == ".." {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' {
-			continue
-		}
-		return false
-	}
-	return true
+func isValidGitHubSegment(s string) bool { return taskapp.IsValidGitHubSegment(s) }
+
+func normalizeGitHubTaskURL(raw string) (string, string, bool) {
+	return taskapp.NormalizeGitHubTaskURL(raw)
 }
 
-// normalizeGitHubTaskURL normalizes a GitHub PR or Issue URL to canonical form:
-// https://github.com/<owner>/<repo>/(pull|issues)/<num> (decoded and lowercased owner/repo, stripped query/fragment/trailing slash).
-func normalizeGitHubTaskURL(raw string) (canonical, kind string, ok bool) {
-	trimmed := strings.TrimSpace(raw)
-	trimmed = strings.TrimRight(trimmed, ".,;:!?)]}>\"'，。；：！）》」』") // i18n-ignore: URL punctuation, not displayed text
-	u, err := url.Parse(trimmed)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil {
-		return "", "", false
-	}
-	host := strings.ToLower(u.Hostname())
-	if host != "github.com" && host != "www.github.com" {
-		return "", "", false
-	}
-	rawParts := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
-	if len(rawParts) < 4 {
-		return "", "", false
-	}
-	parts := make([]string, len(rawParts))
-	for i, rawSeg := range rawParts {
-		dec, err := url.PathUnescape(rawSeg)
-		if err != nil || dec == "" || strings.ContainsAny(dec, "/\\\x00") {
-			return "", "", false
-		}
-		parts[i] = dec
-	}
-	owner, repo := strings.ToLower(parts[0]), strings.ToLower(parts[1])
-	if !isValidGitHubSegment(owner) || !isValidGitHubSegment(repo) {
-		return "", "", false
-	}
-	seg := strings.ToLower(parts[2])
-	n, err := strconv.ParseUint(parts[3], 10, 64)
-	if err != nil || n == 0 {
-		return "", "", false
-	}
-	switch seg {
-	case "pull":
-		if len(parts) > 4 {
-			switch strings.ToLower(parts[4]) {
-			case "files", "commits", "checks", "changes":
-			default:
-				return "", "", false
-			}
-		}
-		return fmt.Sprintf("https://github.com/%s/%s/pull/%d", owner, repo, n), todoForwardMatchPR, true
-	case "issues":
-		if len(parts) != 4 {
-			return "", "", false
-		}
-		return fmt.Sprintf("https://github.com/%s/%s/issues/%d", owner, repo, n), todoForwardMatchIssue, true
-	default:
-		return "", "", false
-	}
-}
+func githubCanonicalRepoNum(canonical string) string { return taskapp.GitHubCanonicalRepoNum(canonical) }
 
-// githubCanonicalRepoNum extracts "owner/repo#num" from a canonical GitHub PR/Issue URL.
-func githubCanonicalRepoNum(canonical string) string {
-	rest, ok := strings.CutPrefix(canonical, "https://github.com/")
-	if !ok {
-		return ""
-	}
-	parts := strings.Split(rest, "/")
-	if len(parts) != 4 {
-		return ""
-	}
-	return parts[0] + "/" + parts[1] + "#" + parts[3]
-}
+func normalizeTaskLinkURL(raw string) (string, string, bool) { return taskapp.NormalizeTaskLinkURL(raw) }
 
-// normalizeTaskLinkURL normalizes a PR, MR, or Issue URL across GitHub, GitLab
-// (including self-hosted instances), and generic Git forge layouts into its
-// canonical URL and link kind, stripping query parameters, fragments, trailing
-// punctuation, and common review subpaths.
-func normalizeTaskLinkURL(raw string) (canonical, kind string, ok bool) {
-	if canonical, kind, ok := normalizeGitHubTaskURL(raw); ok {
-		return canonical, kind, true
-	}
-	trimmed := strings.TrimSpace(raw)
-	trimmed = strings.TrimRight(trimmed, ".,;:!?)]}>\"'，。；：！）》」』") // i18n-ignore: URL punctuation, not displayed text
-	if trimmed == "" || len(trimmed) > 2048 {
-		return "", "", false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Host == "" {
-		return "", "", false
-	}
-	u.RawQuery, u.ForceQuery = "", false
-	u.Fragment, u.RawFragment = "", ""
-	u.Path = strings.TrimRight(u.Path, "/")
-	if u.RawPath != "" {
-		u.RawPath = strings.TrimRight(u.RawPath, "/")
-	}
-	if _, link, err := repository.ParseTaskLink(u.String()); err == nil {
-		return link.CanonicalURL, link.Kind, true
-	}
-	if u.RawPath != "" {
-		return "", "", false
-	}
-	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
-	for i := len(parts) - 1; i >= 3; i-- {
-		seg := strings.ToLower(parts[i-1])
-		switch seg {
-		case "merge_requests", "pulls", "pull-requests", "pull":
-		default:
-			continue
-		}
-		if _, err := strconv.ParseUint(parts[i], 10, 64); err != nil {
-			continue
-		}
-		if i+1 < len(parts) {
-			switch strings.ToLower(parts[i+1]) {
-			case "diffs", "diff", "commits", "pipelines", "checks", "changes", "files", "overview", "activity", "notes":
-				u.Path = "/" + strings.Join(parts[:i+1], "/")
-				if _, link, err := repository.ParseTaskLink(u.String()); err == nil {
-					return link.CanonicalURL, link.Kind, true
-				}
-			}
-		}
-		break
-	}
-	return "", "", false
-}
-
-// extractInboxTaskURLs deterministically extracts canonical PR/MR and Issue URLs
-// across supported code hosts from an InboxItem without any LLM calls.
 func extractInboxTaskURLs(it *InboxItem) (prs, issues, fallbackRepoNums []string) {
-	seenPR := map[string]bool{}
-	seenIssue := map[string]bool{}
-	seenFallback := map[string]bool{}
-	addURL := func(raw string) {
-		canonical, kind, ok := normalizeTaskLinkURL(raw)
-		if !ok {
-			return
-		}
-		switch kind {
-		case todoForwardMatchPR:
-			if !seenPR[canonical] {
-				seenPR[canonical] = true
-				prs = append(prs, canonical)
-			}
-		case todoForwardMatchIssue:
-			if !seenIssue[canonical] {
-				seenIssue[canonical] = true
-				issues = append(issues, canonical)
-			}
-		}
-	}
-	scanText := func(text string) {
-		if text == "" {
-			return
-		}
-		for _, raw := range inboxTaskURL.FindAllString(text, -1) {
-			addURL(raw)
-		}
-	}
-
-	if it.Connector != nil {
-		addURL(it.Connector.URL)
-		addURL(it.Connector.OpenURL)
-		addURL(inboxExternalTag(it.Connector.Tags, connector.TagExternalObject))
-		addURL(inboxExternalTag(it.Connector.Tags, "mr_url"))
-		addURL(inboxExternalTag(it.Connector.Tags, "pr_url"))
-	}
-	if it.Mail != nil && it.Mail.MessageID != "" {
-		if m := githubMailMessageID.FindStringSubmatch(it.Mail.MessageID); m != nil {
-			addURL(fmt.Sprintf("https://github.com/%s/%s/%s", m[1], strings.ToLower(m[2]), m[3]))
-		}
-	}
-	scanText(it.Title)
-	scanText(it.Preview)
-	scanText(it.Body)
-	scanText(it.Context)
-
-	if it.Source == "github" && it.Connector != nil {
-		thread := strings.TrimSpace(it.Connector.Thread)
-		if inboxRepoThread.MatchString(thread) {
-			if repo, num, ok := strings.Cut(thread, "#"); ok && repo != "" {
-				if n, err := strconv.ParseUint(num, 10, 64); err == nil && n > 0 {
-					repoNum := fmt.Sprintf("%s#%d", strings.ToLower(repo), n)
-					if !seenFallback[repoNum] {
-						seenFallback[repoNum] = true
-						fallbackRepoNums = append(fallbackRepoNums, repoNum)
-					}
-				}
-			}
-		}
-	}
-	return prs, issues, fallbackRepoNums
+	return extractInboxURLs(it, false)
 }
 
-// extractInboxGitHubURLs deterministically extracts canonical GitHub PR and Issue URLs from an InboxItem's
-// link, thread metadata, mail headers/Message-ID, and body/context without any LLM calls.
 func extractInboxGitHubURLs(it *InboxItem) (prs, issues, fallbackRepoNums []string) {
-	seenPR := map[string]bool{}
-	seenIssue := map[string]bool{}
-	seenFallback := map[string]bool{}
-	addURL := func(raw string) {
-		canonical, kind, ok := normalizeGitHubTaskURL(raw)
-		if !ok {
-			return
-		}
-		switch kind {
-		case todoForwardMatchPR:
-			if !seenPR[canonical] {
-				seenPR[canonical] = true
-				prs = append(prs, canonical)
-			}
-		case todoForwardMatchIssue:
-			if !seenIssue[canonical] {
-				seenIssue[canonical] = true
-				issues = append(issues, canonical)
-			}
-		}
-	}
-	scanText := func(text string) {
-		if text == "" {
-			return
-		}
-		for _, raw := range inboxTaskURL.FindAllString(text, -1) {
-			addURL(raw)
-		}
-	}
+	return extractInboxURLs(it, true)
+}
 
+func extractInboxURLs(it *InboxItem, githubOnly bool) (prs, issues, fallbackRepoNums []string) {
+	var direct []string
+	var mailID, ghThread string
 	if it.Connector != nil {
-		addURL(it.Connector.URL)
-		addURL(it.Connector.OpenURL)
-	}
-	if it.Mail != nil && it.Mail.MessageID != "" {
-		if m := githubMailMessageID.FindStringSubmatch(it.Mail.MessageID); m != nil {
-			addURL(fmt.Sprintf("https://github.com/%s/%s/%s", m[1], strings.ToLower(m[2]), m[3]))
+		direct = append(direct, it.Connector.URL, it.Connector.OpenURL)
+		if !githubOnly {
+			direct = append(direct,
+				inboxExternalTag(it.Connector.Tags, connector.TagExternalObject),
+				inboxExternalTag(it.Connector.Tags, "mr_url"),
+				inboxExternalTag(it.Connector.Tags, "pr_url"),
+			)
+		}
+		if it.Source == "github" {
+			ghThread = it.Connector.Thread
 		}
 	}
-	scanText(it.Title)
-	scanText(it.Preview)
-	scanText(it.Body)
-	scanText(it.Context)
-
-	if it.Source == "github" && it.Connector != nil {
-		thread := strings.TrimSpace(it.Connector.Thread)
-		if inboxRepoThread.MatchString(thread) {
-			if repo, num, ok := strings.Cut(thread, "#"); ok && repo != "" {
-				if n, err := strconv.ParseUint(num, 10, 64); err == nil && n > 0 {
-					repoNum := fmt.Sprintf("%s#%d", strings.ToLower(repo), n)
-					if !seenFallback[repoNum] {
-						seenFallback[repoNum] = true
-						fallbackRepoNums = append(fallbackRepoNums, repoNum)
-					}
-				}
-			}
-		}
+	if it.Mail != nil {
+		mailID = it.Mail.MessageID
 	}
-	return prs, issues, fallbackRepoNums
+	return taskapp.ExtractInboxTaskURLs(direct, mailID, []string{it.Title, it.Preview, it.Body, it.Context}, ghThread, githubOnly)
 }
 
 // inboxForwardTodoIndex holds canonical PR and Issue URL bindings for open task to-dos.
@@ -467,23 +240,7 @@ func addInboxForwardLink(table map[string][]string, raw, id string) {
 	}
 }
 
-// Generic connector links use exact HTTPS object identities. A fragment locates an event on the object.
-// Supported forge parsers canonicalize PR/MR and issue links across code hosts.
-func inboxForwardLink(raw string) string {
-	if link, _, ok := normalizeTaskLinkURL(raw); ok {
-		return link
-	}
-	if raw = taskapp.SourceURL(strings.TrimSpace(raw)); raw != "" {
-		if _, link, err := repository.ParseTaskLink(raw); err == nil {
-			return link.CanonicalURL
-		}
-		u, _ := url.Parse(raw)
-		u.Host = strings.ToLower(u.Host)
-		u.Fragment, u.RawFragment = "", ""
-		return u.String()
-	}
-	return ""
-}
+func inboxForwardLink(raw string) string { return taskapp.ForwardLink(raw) }
 
 func inboxForwardSourceLinks(it *InboxItem) []string {
 	var links []string
@@ -582,7 +339,9 @@ func (idx *inboxForwardTodoIndex) matchChat(it *InboxItem) (todoForwardMatch, bo
 
 func (idx *inboxForwardTodoIndex) matchJudge(it *InboxItem) (todoForwardMatch, bool) {
 	a := it.Agent
-	if a != nil && a.TaskMatchOf != "" && a.TaskMatchOf == it.Last && a.TaskMatchHigh {
+	// Unconfirmed judge suggestions live only in task_links and never populate a.TodoID;
+	// DB state is additionally re-verified in forwardInboxToTodos.
+	if a != nil && a.TodoID != "" && a.TaskMatchOf != "" && a.TaskMatchOf == it.Last && a.TaskMatchHigh {
 		if t, ok := idx.open[a.TodoID]; ok {
 			return todoForwardMatch{todo: t, matchKind: todoForwardMatchJudge}, true
 		}
@@ -1216,6 +975,13 @@ func (s *Service) forwardInboxToTodos(ctx context.Context) {
 	b.mu.Unlock()
 
 	for _, c := range candidates {
+		if c.match.matchKind == todoForwardMatchJudge {
+			if !taskapp.InboxLinkAllowsAutomation(ctx, s.store(), c.match.todo.ID, c.snapshot.ID, "") {
+				continue
+			}
+		} else if taskapp.InboxLinkBlockedByTombstone(ctx, s.store(), c.match.todo.ID, c.snapshot.ID) {
+			continue
+		}
 		s.forwardOneInboxItemToTodo(ctx, c.it, c.snapshot, c.match)
 	}
 }
@@ -1393,6 +1159,14 @@ func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, 
 	b.mu.Unlock()
 	if w != nil {
 		s.saveWrites(ctx, []*inboxWrite{w}, "its deterministic todo forward")
+	}
+	if res.commitLedger {
+		src, title, rawURL, prov := inboxItemLinkMeta(&snap)
+		if m.canonicalURL != "" {
+			rawURL = m.canonicalURL
+		}
+		_, _, _, _ = taskapp.PersistGovernedInboxLink(ctx, s.store(), curTodo.ID, snap.ID, src, title,
+			rawURL, prov, links.SourceKindForward(), links.AuthorityAutomatic(), links.ConfidenceNone(), now)
 	}
 
 	// Append audit entry on the to-do for traceability.

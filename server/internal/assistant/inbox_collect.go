@@ -234,9 +234,7 @@ func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
 			s.logf("inbox: read task links before aging out noise: %v", err)
 			return
 		}
-		for _, link := range links {
-			linked[link.InboxItem] = true
-		}
+		linked = inboxview.ActiveLinkedInboxItems(links)
 	}
 	var writes []*inboxFiling
 	b.mu.Lock()

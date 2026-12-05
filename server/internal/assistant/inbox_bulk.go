@@ -417,6 +417,56 @@ func (s *Service) FileTaskInbox(ctx context.Context, task assistantwire.TaskID, 
 	return out
 }
 
+// SyncInboxTaskLink reconciles in-memory Inbox pointers and triggers a list delta refresh after a task link write.
+func (s *Service) SyncInboxTaskLink(ctx context.Context, item assistantwire.ExternalInboxItemID, clearTask, setTask assistantwire.TaskID) {
+	if s.inboxReady(ctx) != nil {
+		return
+	}
+	b := &s.inbox
+	var w *inboxWrite
+	var notify []assistantwire.InboxChangedItem
+	b.mu.Lock()
+	if it := b.items[string(item)]; it != nil {
+		delete(b.listMemo.kept, it.ID)
+		changed := false
+		if clearTask != "" {
+			if it.Agent != nil && it.Agent.TodoID == string(clearTask) {
+				w = beginWrite(it)
+				it.Agent.TodoID, it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = "", "", false
+				changed = true
+			}
+			if it.TodoForward != nil && it.TodoForward.TodoID == string(clearTask) {
+				if w == nil {
+					w = beginWrite(it)
+				}
+				it.TodoForward = nil
+				changed = true
+			}
+		}
+		if setTask != "" && it.Agent != nil && (it.Agent.TodoID == "" || it.Agent.TodoID == string(setTask)) {
+			if it.Agent.TodoID != string(setTask) || it.Agent.TaskMatchOf != "" || it.Agent.TaskMatchHigh {
+				if w == nil {
+					w = beginWrite(it)
+				}
+				it.Agent.TodoID = string(setTask)
+				it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = "", false
+				changed = true
+			}
+		}
+		if changed && w != nil {
+			b.settle(w)
+		} else {
+			notify = []assistantwire.InboxChangedItem{{ID: it.ID, Source: it.Source, Kind: it.Kind, Title: it.Title}}
+		}
+	}
+	b.mu.Unlock()
+	if w != nil {
+		s.saveWrites(ctx, []*inboxWrite{w}, "its task link update")
+	} else if len(notify) > 0 {
+		s.inboxChanged(ctx, notify)
+	}
+}
+
 func taskInboxArchive(it *InboxItem, task string) string {
 	if it.DoneAt != nil && it.DoneBy == bulkTask {
 		for _, e := range slices.Backward(it.Chain) {

@@ -251,8 +251,8 @@ func TestInboxTaskURLJudgeFallback(t *testing.T) {
 			h.inbox.items[it.ID] = it
 			h.inbox.mu.Unlock()
 			h.handPass(ctx)
-			if it.Agent == nil || it.Agent.TodoID != todo.ID {
-				t.Fatalf("judge did not link: %+v", it.Agent)
+			if it.Agent == nil || it.Agent.TodoID != "" {
+				t.Fatalf("unconfirmed judge fallback should not populate TodoID: %+v", it.Agent)
 			}
 			if got := calls(); len(got) != 1 {
 				t.Fatalf("judge calls=%d, want 1", len(got))

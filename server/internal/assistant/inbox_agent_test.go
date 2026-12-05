@@ -491,8 +491,8 @@ func TestInboxItemAboutATask(t *testing.T) {
 	if c := onlyCall(t, calls()); !strings.Contains(c.User, todo.ID+"：修登录崩溃") {
 		t.Fatalf("the judge was not shown the task:\n%s", c.User)
 	}
-	if it.Agent == nil || it.Agent.TodoID != todo.ID {
-		t.Fatalf("agent = %+v", it.Agent)
+	if it.Agent == nil || it.Agent.TodoID != "" {
+		t.Fatalf("unconfirmed judge polluted TodoID: agent = %+v", it.Agent)
 	}
 	linked := &prompts.InboxTask{ID: todo.ID, Title: "修登录崩溃", State: "在做", Last: "测试通过"}
 	if p := h.inbox.inboxAgentPromptFor(it, "示例用户", nil, linked, 1, time.UTC); !strings.Contains(p, "正在做的任务「修登录崩溃」") || !strings.Contains(p, "测试通过") {
@@ -512,7 +512,8 @@ func TestInboxItemAboutATask(t *testing.T) {
 		t.Fatalf("made-up task linked: %+v", other.Agent)
 	}
 
-	// The draft: the card goes into the task's conversation.
+	// The draft: once the task link is confirmed, the card goes into the task's conversation.
+	it.Agent.TodoID = todo.ID
 	it.Agent.State, it.Agent.SessionID = AgentRunning, "s_agent"
 	if out, err := runTool(s, "s_agent", "inbox_draft", map[string]any{"text": "测试已经过了，十点前提 PR"}); err != nil || !strings.Contains(out, "in the user's inbox") {
 		t.Fatalf("inbox_draft: %s %v", out, err)

@@ -7,8 +7,11 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/links"
+	"github.com/nwverse/persona/server/internal/assistant/task/links/linksadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -75,8 +78,11 @@ func Project(ctx context.Context, lang i18n.Lang, ids []string, hints Hints,
 	byInbox := make(map[string][]db.InboxTodoLink)
 	backlinks := make(map[string]bool)
 	for _, row := range rows {
-		todoIDs[row.Todo] = true
 		byInbox[row.InboxItem] = append(byInbox[row.InboxItem], row)
+		if !row.Backlink && isRejectedLink(row) {
+			continue
+		}
+		todoIDs[row.Todo] = true
 		if row.Backlink {
 			backlinks[row.Todo] = row.Captured
 		}
@@ -117,13 +123,64 @@ func Project(ctx context.Context, lang i18n.Lang, ids []string, hints Hints,
 	return result, nil
 }
 
+func isRejectedLink(row db.InboxTodoLink) bool {
+	return opt.Fold(linksadapt.StateFromRaw(row.State), links.State.IsRejected, func() bool { return false })
+}
+
+func isConfirmedLink(row db.InboxTodoLink) bool {
+	return opt.Fold(linksadapt.StateFromRaw(row.State), links.State.AllowsAutomation, func() bool { return false })
+}
+
+// ActiveLinkedInboxItems returns the set of inbox item IDs holding at least one confirmed task link
+// or unsuppressed todos.inbox_item backlink. Rejected tombstones suppress backlinks for the same
+// (inbox_item_id, todo_id) pair, and unconfirmed suggested links do not block noise age-out.
+func ActiveLinkedInboxItems(rows []db.InboxTodoLink) map[string]bool {
+	type pair struct{ inbox, todo string }
+	var rejected map[pair]bool
+	for _, row := range rows {
+		if !row.Backlink && isRejectedLink(row) {
+			if rejected == nil {
+				rejected = make(map[pair]bool)
+			}
+			rejected[pair{row.InboxItem, row.Todo}] = true
+		}
+	}
+	linked := make(map[string]bool)
+	for _, row := range rows {
+		if row.Backlink {
+			if !rejected[pair{row.InboxItem, row.Todo}] {
+				linked[row.InboxItem] = true
+			}
+			continue
+		}
+		if isConfirmedLink(row) && !rejected[pair{row.InboxItem, row.Todo}] {
+			linked[row.InboxItem] = true
+		}
+	}
+	return linked
+}
+
 func projectItem(lang i18n.Lang, item Item, links []db.InboxTodoLink,
 	bindings map[assistantwire.ExternalRef][]assistantwire.ExternalBindingMatch,
 	tasks map[string]assistantwire.TaskSummary, personal map[string]assistantwire.InboxLinkedPersonalTodo,
 ) assistantwire.InboxItemProjection {
 	out := assistantwire.InboxItemProjection{ExternalEntities: entities(lang, item.path)}
+	var rejected map[string]bool
+	for _, link := range links {
+		if !link.Backlink && isRejectedLink(link) {
+			if rejected == nil {
+				rejected = make(map[string]bool)
+			}
+			rejected[link.Todo] = true
+		}
+	}
 	var seen map[string]bool
 	add := func(id string, via assistantwire.InboxTaskVia, binding assistantwire.ExternalBindingID) {
+		// Item-level rejected tombstones suppress item-level links, backlinks, and historical pointers;
+		// live external entity bindings are managed independently via /external-bindings and stay visible.
+		if rejected[id] && via != assistantwire.InboxTaskViaEntity {
+			return
+		}
 		task, ok := tasks[id]
 		if !ok || seen[id] || via == assistantwire.InboxTaskViaEntity &&
 			(task.Phase == assistantwire.CoreTaskPhaseDone || task.Phase == assistantwire.CoreTaskPhaseCancelled) {
@@ -144,7 +201,7 @@ func projectItem(lang i18n.Lang, item Item, links []db.InboxTodoLink,
 		}
 	}
 	for _, link := range links {
-		if !link.Backlink {
+		if !link.Backlink && !isRejectedLink(link) {
 			add(link.Todo, assistantwire.InboxTaskViaLink, "")
 		}
 	}

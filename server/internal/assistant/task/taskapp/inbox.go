@@ -45,6 +45,7 @@ type Host interface {
 	InboxTaskSources(context.Context, []wire.ExternalInboxItemID) ([]InboxSource, error)
 	FileTaskInbox(context.Context, wire.TaskID, []wire.TaskInboxArchive, bool) wire.TaskInboxFiling
 	CommitInboxTask(context.Context, db.TodoRow, func(context.Context, db.TodoRow) error) (wire.TaskWritten, error)
+	SyncInboxTaskLink(context.Context, wire.ExternalInboxItemID, wire.TaskID, wire.TaskID)
 	TaskInboxChanged(context.Context, bool)
 }
 
@@ -116,7 +117,7 @@ func (c commands) link(ctx context.Context, store inboxStore, task wire.TaskID, 
 		if err := requireTask(ctx, tx, task); err != nil {
 			return err
 		}
-		links, err := writeInboxLinks(ctx, tx, task, items, now)
+		links, err := writeInboxLinks(ctx, tx, task, items, db.TaskLinkSourceManual, now)
 		if err != nil {
 			return err
 		}
@@ -136,6 +137,9 @@ func (c commands) link(ctx context.Context, store inboxStore, task wire.TaskID, 
 	}
 	if input.MarkDone {
 		result.TaskInboxFiling = c.host.FileTaskInbox(ctx, task, forFiling(items), false)
+	}
+	for _, item := range items {
+		c.host.SyncInboxTaskLink(ctx, item.event.InboxID, "", task)
 	}
 	c.host.TaskInboxChanged(ctx, input.ForwardOnce)
 	return result, nil
@@ -173,7 +177,7 @@ func (c commands) create(ctx context.Context, store inboxStore, input wire.TaskF
 			if err := db.CreateTodoTx(ctx, tx, row); err != nil {
 				return err
 			}
-			links, err := writeInboxLinks(ctx, tx, id, items, now)
+			links, err := writeInboxLinks(ctx, tx, id, items, db.TaskLinkSourcePlan, now)
 			if err != nil {
 				return err
 			}
@@ -195,8 +199,152 @@ func (c commands) create(ctx context.Context, store inboxStore, input wire.TaskF
 	if input.MarkDone {
 		result.TaskInboxFiling = c.host.FileTaskInbox(ctx, id, forFiling(items), false)
 	}
+	for _, item := range items {
+		c.host.SyncInboxTaskLink(ctx, item.event.InboxID, "", id)
+	}
 	c.host.TaskInboxChanged(ctx, false)
 	return result, nil
+}
+
+func (c commands) confirm(ctx context.Context, store inboxStore, task wire.TaskID, item wire.ExternalInboxItemID) (wire.TaskLinkReply, error) {
+	if !validInboxItemID(item) {
+		return wire.TaskLinkReply{}, errInvalidSelection
+	}
+	now := time.Now().UTC()
+	var row db.TaskLinkRow
+	err := store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireTask(ctx, tx, task); err != nil {
+			return err
+		}
+		var err error
+		row, err = db.TaskLinksTx(tx).ConfirmInboxTaskLink(ctx, string(task), InboxLinkID(task, item), string(item), now)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		items, srcErr := c.host.InboxTaskSources(ctx, []wire.ExternalInboxItemID{item})
+		if srcErr != nil {
+			return wire.TaskLinkReply{}, srcErr
+		}
+		if len(items) == 0 {
+			return wire.TaskLinkReply{}, errInboxItemMissing
+		}
+		var saved []wire.TaskLinkRecord
+		err = store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			if err := requireTask(ctx, tx, task); err != nil {
+				return err
+			}
+			var writeErr error
+			saved, writeErr = writeInboxLinks(ctx, tx, task, items, db.TaskLinkSourceManual, now)
+			return writeErr
+		})
+		if err != nil {
+			return wire.TaskLinkReply{}, err
+		}
+		c.host.SyncInboxTaskLink(ctx, item, "", task)
+		c.host.TaskInboxChanged(ctx, false)
+		return wire.TaskLinkReply{Link: saved[0]}, nil
+	}
+	if err != nil {
+		return wire.TaskLinkReply{}, err
+	}
+	c.host.SyncInboxTaskLink(ctx, item, "", task)
+	c.host.TaskInboxChanged(ctx, false)
+	return wire.TaskLinkReply{Link: LinkRecord(row)}, nil
+}
+
+func (c commands) rebind(ctx context.Context, store inboxStore, fromTask wire.TaskID, item wire.ExternalInboxItemID, input wire.TaskInboxRebindInput) (wire.TaskLinkReply, error) {
+	if !validInboxItemID(item) {
+		return wire.TaskLinkReply{}, errInvalidSelection
+	}
+	toTask := wire.TaskID(strings.TrimSpace(string(input.ToTaskID)))
+	if toTask == "" {
+		return wire.TaskLinkReply{}, errInvalidSelection
+	}
+	if fromTask != "" && fromTask == toTask {
+		return wire.TaskLinkReply{}, db.ErrRebindSameTask
+	}
+	sources, err := c.host.InboxTaskSources(ctx, []wire.ExternalInboxItemID{item})
+	if err != nil {
+		return wire.TaskLinkReply{}, err
+	}
+	now := time.Now().UTC()
+	var candidate db.TaskLinkRow
+	hasSource := len(sources) > 0
+	if hasSource {
+		candidate, err = inboxLinkRow(toTask, sources[0], db.TaskLinkSourceManual, now)
+		if err != nil {
+			return wire.TaskLinkReply{}, err
+		}
+	}
+	var rebound db.TaskLinkRow
+	err = store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		// Lock both task rows in sorted ID order so concurrent opposite rebinds cannot deadlock.
+		// A deleted source task is allowed so stale pointers can still be rebound onto a live target.
+		if fromTask != "" {
+			lockOne := func(id wire.TaskID) error {
+				if id == toTask {
+					return requireTask(ctx, tx, id)
+				}
+				return requireOptionalFromTask(ctx, tx, id)
+			}
+			first, second := fromTask, toTask
+			if first > second {
+				first, second = second, first
+			}
+			if err := lockOne(first); err != nil {
+				return err
+			}
+			if err := lockOne(second); err != nil {
+				return err
+			}
+		} else {
+			if err := requireTask(ctx, tx, toTask); err != nil {
+				return err
+			}
+		}
+		st := db.TaskLinksTx(tx)
+		newLink := candidate
+		if !hasSource {
+			var prev db.TaskLinkRow
+			var found bool
+			if fromTask != "" {
+				prev, found, err = st.GetInboxTaskLinkState(ctx, string(fromTask), InboxLinkID(fromTask, item), string(item))
+				if err != nil {
+					return err
+				}
+			}
+			if !found {
+				return errInboxItemMissing
+			}
+			meta := prev.MetaJSON
+			if len(meta) == 0 {
+				meta, err = json.Marshal(struct {
+					InboxItemID wire.ExternalInboxItemID `json:"inbox_item_id"`
+					LinkedBy    string                   `json:"linked_by"`
+				}{item, db.TaskLinkSourceManual})
+				if err != nil {
+					return err
+				}
+			}
+			newLink = db.TaskLinkRow{
+				ID: InboxLinkID(toTask, item), TaskID: string(toTask), Kind: prev.Kind,
+				ExternalRef: db.TaskLinkInboxRefPrefix + string(item),
+				TaskLinkAttributes: db.TaskLinkAttributes{
+					Role: db.TaskLinkContext(), Label: prev.Label, URL: prev.URL, MetaJSON: meta,
+				},
+				State: db.TaskLinkStateConfirmed, SourceKind: db.TaskLinkSourceManual, CreatedAt: now, UpdatedAt: now,
+			}
+		}
+		var rebindErr error
+		rebound, rebindErr = st.RebindInboxTaskLink(ctx, string(fromTask), InboxLinkID(fromTask, item), newLink, string(item), now)
+		return rebindErr
+	})
+	if err != nil {
+		return wire.TaskLinkReply{}, err
+	}
+	c.host.SyncInboxTaskLink(ctx, item, fromTask, toTask)
+	c.host.TaskInboxChanged(ctx, false)
+	return wire.TaskLinkReply{Link: LinkRecord(rebound)}, nil
 }
 
 func taskWords(in wire.TaskFromInboxInput, items []InboxSource) (title, notes string) {
@@ -244,6 +392,21 @@ func requireTask(ctx context.Context, tx pgx.Tx, task wire.TaskID) error {
 	return err
 }
 
+func requireOptionalFromTask(ctx context.Context, tx pgx.Tx, task wire.TaskID) error {
+	var itemType string
+	err := tx.QueryRow(ctx, `SELECT COALESCE(item_type, '') FROM todos WHERE id = $1 FOR SHARE`, task).Scan(&itemType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if itemType == db.ItemTypePersonal {
+		return db.ErrTodoNotFound
+	}
+	return nil
+}
+
 func randomTaskID() string {
 	var b [8]byte
 	// crypto/rand.Read always fills its buffer.
@@ -273,7 +436,30 @@ func (item InboxSource) oneShot(task wire.TaskID) wire.ExternalInboxEvent {
 	return ev
 }
 
-func writeInboxLinks(ctx context.Context, tx pgx.Tx, task wire.TaskID, items []InboxSource, now time.Time) ([]wire.TaskLinkRecord, error) {
+func inboxLinkRow(task wire.TaskID, item InboxSource, sourceKind string, now time.Time) (db.TaskLinkRow, error) {
+	id := item.event.InboxID
+	ref := db.TaskLinkInboxRefPrefix + string(id)
+	kind, sourceURL := inboxLink(item.event.URL, item.event.Ref.Provider)
+	linkedBy := sourceKind
+	if linkedBy == "" {
+		linkedBy = db.TaskLinkSourceManual
+	}
+	meta, err := json.Marshal(struct {
+		InboxItemID wire.ExternalInboxItemID `json:"inbox_item_id"`
+		Source      string                   `json:"source"`
+		LinkedBy    string                   `json:"linked_by"`
+	}{id, item.source, linkedBy})
+	if err != nil {
+		return db.TaskLinkRow{}, err
+	}
+	return db.TaskLinkRow{
+		ID: InboxLinkID(task, id), TaskID: string(task), Kind: kind, ExternalRef: ref,
+		TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), Label: item.event.Title, URL: sourceURL, MetaJSON: meta},
+		State:              db.TaskLinkStateConfirmed, SourceKind: linkedBy, CreatedAt: now, UpdatedAt: now,
+	}, nil
+}
+
+func writeInboxLinks(ctx context.Context, tx pgx.Tx, task wire.TaskID, items []InboxSource, sourceKind string, now time.Time) ([]wire.TaskLinkRecord, error) {
 	out := make([]wire.TaskLinkRecord, 0, len(items))
 	// Different clients can link overlapping batches in opposite selection order.
 	// Lock physical links in ID order, then build the reply in selection order.
@@ -281,25 +467,15 @@ func writeInboxLinks(ctx context.Context, tx pgx.Tx, task wire.TaskID, items []I
 	ordered := slices.Clone(items)
 	slices.SortFunc(ordered, func(a, b InboxSource) int { return cmp.Compare(a.event.InboxID, b.event.InboxID) })
 	for _, item := range ordered {
-		id := item.event.InboxID
-		ref := db.TaskLinkInboxRefPrefix + string(id)
-		kind, sourceURL := inboxLink(item.event.URL, item.event.Ref.Provider)
-		meta, err := json.Marshal(struct {
-			InboxItemID wire.ExternalInboxItemID `json:"inbox_item_id"`
-			Source      string                   `json:"source"`
-			LinkedBy    string                   `json:"linked_by"`
-		}{id, item.source, "manual"})
+		candidate, err := inboxLinkRow(task, item, sourceKind, now)
 		if err != nil {
 			return nil, err
 		}
-		row, err := db.TaskLinksTx(tx).SaveInboxTaskLink(ctx, db.TaskLinkRow{
-			ID: InboxLinkID(task, id), TaskID: string(task), Kind: kind, ExternalRef: ref, CreatedAt: now, UpdatedAt: now,
-			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), Label: item.event.Title, URL: sourceURL, MetaJSON: meta},
-		})
+		row, err := db.TaskLinksTx(tx).SaveInboxTaskLink(ctx, candidate)
 		if err != nil {
 			return nil, err
 		}
-		rows[id] = LinkRecord(row)
+		rows[item.event.InboxID] = LinkRecord(row)
 	}
 	for _, item := range items {
 		out = append(out, rows[item.event.InboxID])
@@ -366,7 +542,7 @@ func writeBinding(ctx context.Context, tx pgx.Tx, input wire.ExternalBindingInpu
 	ref := db.TaskLinkBindingRefPrefix + string(binding.ID)
 	row, err := db.TaskLinksTx(tx).SaveInboxTaskLink(ctx, db.TaskLinkRow{
 		ID: linkID(wire.TaskID(binding.TargetID), ref), TaskID: string(binding.TargetID), Kind: db.TaskLinkExternalBindingKind,
-		ExternalRef: ref, CreatedAt: now, UpdatedAt: now,
+		ExternalRef: ref, State: db.TaskLinkStateConfirmed, SourceKind: db.TaskLinkSourceBinding, CreatedAt: now, UpdatedAt: now,
 		TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), Label: string(binding.ExternalRef.Provider), MetaJSON: meta},
 	})
 	return wire.TaskInboxBindingReply{Binding: binding, Link: LinkRecord(row)}, err

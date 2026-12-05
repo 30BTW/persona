@@ -172,8 +172,8 @@ func TestInboxJudgeRelinksAClosedTask(t *testing.T) {
 	h.inbox.items[it.ID] = it
 	h.inbox.mu.Unlock()
 	h.handPass(ctx)
-	if got := linkOf(s, it); got != b.ID {
-		t.Fatalf("linked to %q after %d judge calls, want %q", got, len(calls()), b.ID)
+	if len(calls()) != 1 || linkOf(s, it) != a.ID {
+		t.Fatalf("closed-task judge: calls=%d linked=%q, want 1 call and unchanged %q", len(calls()), linkOf(s, it), a.ID)
 	}
 }
 

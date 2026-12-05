@@ -42,7 +42,7 @@ func TestInboxTaskLegacyHumanCanStillLink(t *testing.T) {
 	model, calls := captureModel(t, `{"task_id":"`+todo.ID+`","evidence":"修登录崩溃"}`)
 	h.in.setModel(model)
 	out, code, err := h.recheckInboxTask(context.Background(), it.ID)
-	if err != nil || code != 200 || out.Status != "linked" || it.Agent.TodoID != todo.ID || len(calls()) != 1 {
+	if err != nil || code != 200 || out.Status != "suggested" || it.Agent.TodoID != "" || len(calls()) != 1 {
 		t.Fatalf("human conversation excluded: %d %+v %v", code, out, err)
 	}
 	// An explicit user identity in another connector's opaque ID is not a Lark identity.

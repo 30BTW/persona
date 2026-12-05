@@ -176,8 +176,8 @@ func TestInboxReplyPolicyRestrictedHandPassSkipsTaskSideEffectsLegacySchema(t *t
 				t.Fatalf("%s item reached the task judge %d times, want %d", tc.route, got, wantCalls)
 			}
 			if allowed {
-				if it.Agent == nil || it.Agent.TodoID != todo.ID {
-					t.Fatalf("ordinary item did not retain task linking: %+v", it.Agent)
+				if it.Agent == nil || it.Agent.TodoID != "" {
+					t.Fatalf("ordinary item judge should keep TodoID empty until confirmed: %+v", it.Agent)
 				}
 				return
 			}

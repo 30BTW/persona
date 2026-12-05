@@ -13,8 +13,11 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/links"
+	"github.com/nwverse/persona/server/internal/assistant/task/links/linksadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/domainkit/opt"
 )
 
 const maxTaskLinkBody = 64 << 10
@@ -58,7 +61,7 @@ func (s Links) Register(handle func(string, http.HandlerFunc), owner func(http.R
 
 // List combines repository and task context without hiding independently removable Inbox links.
 func (s Links) List(ctx context.Context, id string) ([]assistantwire.TaskLinkRecord, error) {
-	links := []assistantwire.TaskLinkRecord{}
+	out := []assistantwire.TaskLinkRecord{}
 	seen := map[string]bool{}
 	add := func(link assistantwire.TaskLinkRecord) {
 		if key := taskLinkURLKey(link.URL); key != "" && !ManagedLink(string(link.Kind), link.ExternalRef) {
@@ -67,7 +70,7 @@ func (s Links) List(ctx context.Context, id string) ([]assistantwire.TaskLinkRec
 			}
 			seen[key] = true
 		}
-		links = append(links, link)
+		out = append(out, link)
 	}
 	repo, err := s.host.RepositoryTaskLinks(ctx, id)
 	if err != nil {
@@ -82,10 +85,13 @@ func (s Links) List(ctx context.Context, id string) ([]assistantwire.TaskLinkRec
 			return nil, err
 		}
 		for _, row := range rows {
+			if opt.Fold(linksadapt.StateFromRaw(row.State), links.State.IsRejected, func() bool { return false }) {
+				continue
+			}
 			add(LinkRecord(row))
 		}
 	}
-	return links, nil
+	return out, nil
 }
 
 func TaskLinkStore(store platform.Store) (db.TaskLinkStore, bool) {

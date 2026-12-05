@@ -1017,6 +1017,8 @@ todos.write          POST /api/v1/tasks/{id}/decisions
 -                    POST /api/v1/tasks/{id}/inbox-entity-binding
 -                    POST /api/v1/tasks/{id}/inbox-items
 -                    POST /api/v1/tasks/{id}/inbox-items/undo
+-                    POST /api/v1/tasks/{id}/inbox-items/{inbox_id}/confirm
+-                    POST /api/v1/tasks/{id}/inbox-items/{inbox_id}/rebind
 -                    POST /api/v1/tasks/{id}/links
 -                    POST /api/v1/tasks/{id}/retry
 -                    POST /api/v1/tasks/{id}/start/answer

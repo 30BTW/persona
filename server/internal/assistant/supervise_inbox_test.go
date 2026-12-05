@@ -202,25 +202,25 @@ func TestInboxSignalFromTheTwinsPass(t *testing.T) {
 			h.inbox.mu.Unlock()
 			h.handPass(ctx)
 			h.inbox.mu.Lock()
-			linked := it.Agent != nil && it.Agent.TodoID == todo.ID
+			cleanSuggested := it.Agent != nil && it.Agent.TodoID == ""
 			h.inbox.mu.Unlock()
-			if !linked {
-				t.Fatalf("not linked: %+v", it.Agent)
+			if !cleanSuggested {
+				t.Fatalf("suggested judge link polluted TodoID: %+v", it.Agent)
 			}
+			if g, ok := pendingInbox(s, todo.ID); ok || len(f.notices()) != 0 {
+				t.Fatalf("suggested judge link woke supervisor: %+v %v", g.Inbox, f.notices())
+			}
+			h.inbox.mu.Lock()
+			it.Agent.TodoID = todo.ID
+			h.inbox.mu.Unlock()
+			s.superviseInbox(ctx, []*InboxItem{it}, map[*InboxItem]bool{it: true})
 			if !on {
-				if g, ok := pendingInbox(s, todo.ID); ok { // the pass raises synchronously: nothing waits, nothing goes
+				if g, ok := pendingInbox(s, todo.ID); ok {
 					t.Fatalf("raised with the switch off: %+v", g.Inbox)
 				}
 				return
 			}
-			waitFor(t, "the message", func() bool {
-				for _, n := range f.notices() {
-					if strings.Contains(n, "收件箱事件 lark:f1:12「客户端发版群」") {
-						return true
-					}
-				}
-				return false
-			})
+			waitFor(t, "the message", func() bool { return strings.Contains(strings.Join(f.notices(), "\n"), "收件箱事件 lark:f1:12「客户端发版群」") })
 		})
 	}
 }
@@ -316,4 +316,25 @@ func TestDigestRecheckUsesInboxInterface(t *testing.T) {
 		return
 	}
 	t.Fatal("digestEntryRecheck not found")
+}
+
+func TestFollowContinuationsRespectsRejectedTombstone(t *testing.T) {
+	e, st := topologyPostgres(t)
+	ctx := t.Context()
+	turnInboxSignalsOn(t, e.s)
+	prev := supervisedTodo(t, e.s, "Old rollout")
+	next := supervisedTodo(t, e.s, "Next rollout")
+	closeTodo(t, e.s, prev.ID)
+	continuesTask(e.s, next.ID, prev.ID)
+	it := linkedItem(e.s, "lark:cont:1", prev.ID, "1", "follow-up", 1)
+	if _, err := st.TaskLinks().RejectInboxTaskLink(ctx, next.ID, "link-cont-rej", it.ID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	e.s.superviseInbox(ctx, []*InboxItem{it}, nil)
+	if it.Agent.TodoID != prev.ID {
+		t.Fatalf("continuation migrated past rejected tombstone to %q", it.Agent.TodoID)
+	}
+	if g, ok := pendingInbox(e.s, next.ID); ok || len(e.f.notices()) != 0 {
+		t.Fatalf("continuation woke rejected target: %+v notices=%v", g.Inbox, e.f.notices())
+	}
 }

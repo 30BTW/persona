@@ -236,3 +236,70 @@ func TestInboxNoiseAgeOutAllowsNewThreadActivity(t *testing.T) {
 	}
 	checkAgedOut(t, rows[1], previous.At)
 }
+
+func TestInboxNoiseAgeOutIgnoresRejectedTombstonesAndSuggestedLinks(t *testing.T) {
+	st := openStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	old := now.Add(-30 * 24 * time.Hour)
+	seedItems(t, st,
+		oldNoiseItem("rejected-only", old),
+		oldNoiseItem("rejected-backlink", old),
+		oldNoiseItem("rejected-plus-active", old),
+		oldNoiseItem("suggested-only", old),
+		oldNoiseItem("confirmed-keep", old),
+	)
+	for _, todo := range []db.TodoRow{
+		{ID: "task-rej", InboxItem: "rejected-backlink", ItemType: db.ItemTypeTask, Title: "Rejected task", CreatedAt: now, UpdatedAt: now},
+		{ID: "task-active", InboxItem: "rejected-plus-active", ItemType: db.ItemTypeTask, Title: "Active task", CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := st.CreateTodo(ctx, todo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rejectedAt := now
+	for _, row := range []db.TaskLinkRow{
+		{ID: "l-rej-only", TaskID: "task-rej", Kind: "inbox_item", ExternalRef: "inbox:rejected-only",
+			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"rejected-only"}`)},
+			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+		{ID: "l-rej-backlink", TaskID: "task-rej", Kind: "inbox_item", ExternalRef: "inbox:rejected-backlink",
+			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"rejected-backlink"}`)},
+			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+		{ID: "l-rej-plus", TaskID: "task-rej", Kind: "inbox_item", ExternalRef: "inbox:rejected-plus-active",
+			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"rejected-plus-active"}`)},
+			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+		{ID: "l-sugg", TaskID: "task-active", Kind: "inbox_item", ExternalRef: "inbox:suggested-only",
+			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"suggested-only"}`)},
+			State: db.TaskLinkStateSuggested, SourceKind: db.TaskLinkSourceJudge, Confidence: db.TaskLinkConfidenceHigh, CreatedAt: now, UpdatedAt: now},
+		{ID: "l-conf", TaskID: "task-active", Kind: "inbox_item", ExternalRef: "inbox:confirmed-keep",
+			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"confirmed-keep"}`)},
+			State: db.TaskLinkStateConfirmed, SourceKind: db.TaskLinkSourceManual, CreatedAt: now, UpdatedAt: now},
+	} {
+		if _, err := st.TaskLinks().CreateLink(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newService(st)
+	collectInbox(t, s, w.InboxRound{Round: w.RoundPoll})
+	done := ageOutItems(t, s, "/api/v1/inbox/done")
+	gotAged := make([]string, 0, len(done))
+	for _, it := range done {
+		checkAgedOut(t, it, old)
+		gotAged = append(gotAged, it.ID)
+	}
+	slices.Sort(gotAged)
+	wantAged := []string{"rejected-backlink", "rejected-only", "suggested-only"}
+	if !slices.Equal(gotAged, wantAged) {
+		t.Fatalf("aged out IDs = %v, want %v", gotAged, wantAged)
+	}
+	listed := ageOutItems(t, s, "/api/v1/inbox")
+	byID := make(map[string]assistant.InboxItem, len(listed))
+	for _, it := range listed {
+		byID[it.ID] = it
+	}
+	for _, id := range []string{"rejected-plus-active", "confirmed-keep"} {
+		if it, ok := byID[id]; !ok || it.DoneAt != nil {
+			t.Fatalf("actively linked noise item %s was wrongly aged out: %+v", id, it)
+		}
+	}
+}

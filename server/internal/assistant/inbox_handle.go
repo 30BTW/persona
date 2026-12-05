@@ -8,6 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/links"
+	"github.com/nwverse/persona/server/internal/assistant/task/links/linksadapt"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -592,59 +595,88 @@ func (s *Service) inboxAgentStarted(ctx context.Context, self, machine, session,
 func (s *Service) linkTaskFor(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask, w *inboxWrite) bool {
 	b := &s.inbox
 	b.mu.Lock()
-	version := it.Last
+	if it.Agent == nil || it.externallyRouted() || !inboxTaskLinkEligible(it) {
+		b.mu.Unlock()
+		return false
+	}
+	priorTodo, version := it.Agent.TodoID, it.Last
+	src, title, rawURL, prov := inboxItemLinkMeta(it)
 	b.mu.Unlock()
+	if priorTodo != "" {
+		if t, ok := s.todoNow(priorTodo); ok && taskOpen(t) {
+			return false
+		}
+	}
 	routing := s.inboxTodoForwardOn(ctx)
-	id, high, err := s.judgeInboxAssociation(ctx, it, tasks, routing)
+	id, conf, _, err := s.judgeInboxAssociation(ctx, it, tasks, routing)
 	if err != nil {
 		if paused, _ := modelPaused(err); ctx.Err() == nil && !paused {
 			s.logf("inbox: link %s to a task: %v", it.ID, err)
 		}
 		return false
 	}
+	if id == "" {
+		return false
+	}
+	b.mu.Lock()
+	stale := b.items[it.ID] != it || !it.open() || it.Last != version || it.Agent == nil ||
+		it.Agent.TodoID != priorTodo || it.externallyRouted() || !inboxTaskLinkEligible(it)
+	b.mu.Unlock()
+	if stale {
+		return false
+	}
+	_, blocked, preserved, persistErr := taskapp.PersistGovernedInboxLink(ctx, s.store(), id, it.ID, src, title, rawURL, prov,
+		links.SourceKindJudge(), links.AuthorityAutomatic(), linksadapt.ConfidenceFromRaw(conf), time.Now().UTC())
+	if persistErr != nil {
+		s.logf("inbox: persist judged link %s -> %s: %v", it.ID, id, persistErr)
+		return false
+	}
+	if blocked {
+		return false
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if it.Agent != nil && it.Last == version && id != "" && !it.externallyRouted() && inboxTaskLinkEligible(it) {
+	if b.items[it.ID] != it || !it.open() || it.Last != version || it.Agent == nil ||
+		it.Agent.TodoID != priorTodo || it.externallyRouted() || !inboxTaskLinkEligible(it) {
+		return false
+	}
+	delete(b.listMemo.kept, it.ID)
+	if preserved {
 		held := w != nil && b.holds(w)
-		it.Agent.TodoID = id
-		if routing {
-			it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = version, high
-		}
+		it.Agent.TodoID, it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = id, "", false
 		if held {
 			b.settle(w)
 		}
-		return true
 	}
-	return false
+	// Unconfirmed judge suggestions stay in task_links only and never populate it.Agent.TodoID.
+	return true
 }
 
-// judgeInboxTask is the task the judge links item it to, among tasks (inbox_task_scope.go): only the tasks the item's
-// repository or thread allows are offered (none: no model call), and an answer counts only when it is a task it was
-// shown and quotes that task's title or notes as its evidence. "" for none. Callers apply and save the result.
+// judgeInboxTask is the task the judge links item it to, among tasks (inbox_task_scope.go).
 func (s *Service) judgeInboxTask(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask) (string, error) {
-	id, _, err := s.judgeInboxAssociation(ctx, it, tasks, false)
+	id, _, _, err := s.judgeInboxAssociation(ctx, it, tasks, false)
 	return id, err
 }
 
-func (s *Service) judgeInboxAssociation(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask, routing bool) (string, bool, error) {
+func (s *Service) judgeInboxAssociation(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask, routing bool) (string, string, bool, error) {
 	b := &s.inbox
 	b.mu.Lock()
 	if !inboxTaskLinkEligible(it) {
 		b.mu.Unlock()
-		return "", false, nil
+		return "", "", false, nil
 	}
 	sc := inboxScopeOf(it)
 	pr := inboxItemPR(it)
 	b.mu.Unlock()
 	if tasks = s.scopeInboxTasks(sc, tasks); len(tasks) == 0 {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, it)
 	if visibilityErr != nil {
-		return "", false, visibilityErr
+		return "", "", false, visibilityErr
 	}
 	if !allowed {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	hello := s.hello(ctx)
 	language := answerLanguage(hello.Locale)
@@ -664,22 +696,22 @@ func (s *Service) judgeInboxAssociation(ctx context.Context, it *InboxItem, task
 	err := s.inboxModelJSON(cctx, purposeJudge, system, input, 0, &out)
 	cancel()
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	for _, t := range tasks { // only a task it was shown, with a line copied from it
 		if t.ID == strings.TrimSpace(out.TaskID) {
 			if !judgeEvidence(t, out.Evidence) {
 				s.logf("inbox: %s: the judge named task %s without evidence from it (%q): not linked", it.ID, t.ID, clip(oneLine(out.Evidence), 80))
-				return "", false, nil
+				return "", "", false, nil
 			}
 			if pr != "" && !s.inboxTaskDeliversPR(ctx, t.ID, pr) {
-				return "", false, nil
+				return "", "", false, nil
 			}
 			eventQuote := foldSpace(out.EventEvidence)
 			high := routing && out.Confidence == "high" && len([]rune(eventQuote)) >= judgeEvidenceMin &&
 				strings.Contains(eventText, eventQuote)
-			return t.ID, high, nil
+			return t.ID, out.Confidence, high, nil
 		}
 	}
-	return "", false, nil
+	return "", "", false, nil
 }

@@ -53,11 +53,10 @@ func TestInboxTaskRecheckDraft(t *testing.T) {
 	h.in.setModel(model)
 	path := "/api/v1/inbox/" + it.ID + "/task-link/recheck"
 	code, out := inboxCall(t, h.routes(), "POST", path, "")
-	if code != 200 || out["status"] != "linked" || out["method"] != "judge" || it.Agent.TodoID != todo.ID {
+	if code != 200 || out["status"] != "suggested" || out["method"] != "judge" || it.Agent.TodoID != "" {
 		t.Fatalf("recheck: %d %+v; agent %+v", code, out, it.Agent)
 	}
 	after := *it.Agent
-	after.TodoID = ""
 	if string(rawJSON(before)) != string(rawJSON(after)) || !it.open() || it.Handling.State != HandlingDone || it.Suggestion.Version != 3 {
 		t.Fatalf("processing changed: %+v / %+v / %+v", it.Agent, it.Handling, it.Suggestion)
 	}
@@ -68,12 +67,13 @@ func TestInboxTaskRecheckDraft(t *testing.T) {
 	if strings.Contains(c.User, it.Recap) {
 		t.Fatal("a generated recap must not become original task-link evidence")
 	}
-	waitFor(t, "the supervisor's Inbox notice", func() bool {
-		return strings.Contains(strings.Join(h.f.notices(), "\n"), it.ID)
-	})
-	if !strings.Contains(feedKinds(h.Service, "conv1"), feedMessage) {
-		t.Fatal("the existing draft has no task message card")
+	if len(h.f.notices()) != 0 {
+		t.Fatalf("suggested judge recheck woke supervisor: notices=%v", h.f.notices())
 	}
+	if strings.Contains(feedKinds(h.Service, "conv1"), feedMessage) {
+		t.Fatal("unconfirmed suggested link wrote a feedMessage card to the task conversation")
+	}
+	it.Agent.TodoID = todo.ID
 	if code, out = inboxCall(t, h.routes(), "POST", path, ""); code != 200 || out["status"] != "existing" || len(calls()) != 1 {
 		t.Fatalf("repeat: %d %+v, model calls %d", code, out, len(calls()))
 	}
@@ -162,6 +162,10 @@ func TestInboxTaskRecheckSaveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := actionItem("example:old", time.Now())
+	h.todos.mu.Lock()
+	h.todos.todos[todo.ID].PRURL = "https://github.com/example/project/pull/42"
+	h.todos.mu.Unlock()
+	it.Connector = &InboxConnector{URL: "https://github.com/example/project/pull/42"}
 	h.inbox.items[it.ID] = it
 	h.in.setModel(fakeModel(t, `{"task_id":"`+todo.ID+`","evidence":"Check the fix"}`))
 	before := stateOf(h, it)
@@ -196,7 +200,7 @@ func TestInboxTaskRecheckAllOpenCandidates(t *testing.T) {
 	model, calls := captureModel(t, `{"task_id":"`+todo.ID+`","evidence":"修登录崩溃"}`)
 	h.in.setModel(model)
 	out, code, err := h.recheckInboxTask(ctx, it.ID)
-	if err != nil || code != 200 || out.Status != "linked" {
+	if err != nil || code != 200 || out.Status != "suggested" {
 		t.Fatalf("old open task was lost: %d %+v %v", code, out, err)
 	}
 	input := onlyCall(t, calls()).User
