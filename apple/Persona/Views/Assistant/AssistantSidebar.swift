@@ -796,6 +796,7 @@ struct AssistantSidebar: View {
     /// so does the iPad's column (docs/apple/ios.md「iPad」), whose tab bar has no Inbox or Settings.
     var openInbox: (() -> Void)? = nil
     var openTodos: (() -> Void)? = nil
+    var onOverview: (() -> Void)? = nil
     var onMachines: (() -> Void)? = nil
     /// Opens an extension's main-navigation page (nav_page, #2961): listed after the places to go, with its badge.
     /// nil where they are listed elsewhere (the Mac's sections column).
@@ -886,6 +887,7 @@ struct AssistantSidebar: View {
                     if ui.query.isEmpty {
                         // The main conversation first, once, in every layout (#2004): never again under Pin or Recent.
                         mainItem(all)
+                        overviewItem
                         VStack { Divider() }.padding(.horizontal, Theme.Space.m).padding(.vertical, Theme.Space.s) // a row lays a bare Divider out upright
                         actions(all)
                         spacesSection
@@ -950,6 +952,7 @@ struct AssistantSidebar: View {
         let all = shownConversations
         return VStack(spacing: 0) {
             mainItem(all)
+            overviewItem
             Divider().padding(.horizontal, Theme.Space.m).padding(.top, Theme.Space.s)
         }
         // Where the list's rows start (`rowsLeading`): its mark on the places' symbol line, its shade as wide as theirs.
@@ -1638,6 +1641,19 @@ extension AssistantSidebar {
                     Button(role: .destructive) { ui.ending = main } label: { Label("End…", systemImage: Theme.Icon.end) }
                 }
             }
+        }
+    }
+
+    /// Morning Overview (#23301): pinned right below Main Chat in the sidebar.
+    @ViewBuilder private var overviewItem: some View {
+        if let onOverview {
+            action(
+                String(localized: "Overview [Sidebar]", defaultValue: "Overview", comment: "Sidebar entry for the morning overview page"),
+                Theme.Icon.overview,
+                id: "sidebar-overview",
+                place: .overview,
+                run: onOverview
+            )
         }
     }
 

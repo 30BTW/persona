@@ -559,6 +559,7 @@ struct ShellDestinations: ViewModifier {
     /// A place's page: pushed here, or drawn as the Sidebar layout's root (#8359, `AssistantView.sidebarRootPage`).
     @ViewBuilder static func place(_ route: ShellRoute, path: Binding<NavigationPath>, accounts: InboxAccountState) -> some View {
         switch route {
+        case .overview: OverviewView(onNavigate: { OverviewNavigation.perform($0, path: path) })
         case .inbox: InboxPage(path: path, accountState: accounts, embedded: true)
         case .todos:
             #if os(iOS)

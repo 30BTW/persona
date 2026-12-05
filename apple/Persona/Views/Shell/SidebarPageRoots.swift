@@ -21,6 +21,7 @@ enum SidebarPageRoot: Hashable {
         switch value?.base {
         case let route as ShellRoute:
             switch route {
+            case .overview: .overview
             case .inbox: .inbox
             case .todos: .todos
             case .machines: .machines
@@ -132,6 +133,7 @@ extension SidebarPageRoot {
     static func of(_ page: ShellPage) -> SidebarPageRoot? {
         switch page {
         case .conversation: .conversation
+        case .overview: .page(ShellRoute.overview)
         case .inbox: .page(ShellRoute.inbox)
         case .todos: .page(ShellRoute.todos)
         case .machines: .page(ShellRoute.machines)

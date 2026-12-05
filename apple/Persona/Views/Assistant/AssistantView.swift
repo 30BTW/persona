@@ -199,6 +199,7 @@ struct AssistantView: View {
                                     drawer.close()
                                     showTodos = true
                                 },
+                                onOverview: places ? { show(.overview) } : nil,
                                 onMachines: places ? { show(.machines) } : nil,
                                 onOpenExtension: places ? { show(.extensionPage($0)) } : { r in drawer.close(); openedExtension = r },
                                 openHealth: places ? { show(.health) } : { drawer.close(); enterHealth() },
@@ -585,6 +586,7 @@ struct AssistantView: View {
                 // `-openShellPage inbox|machines|routines|knowledge|profile` (the new shell): that page pushed.
                 let atRoot = (navPath.wrappedValue.count, showRecordings)
                 switch UserDefaults.standard.string(forKey: "openShellPage") {
+                case "overview": show(.overview)
                 case "inbox": show(.inbox)
                 case "todos": show(.todos)
                 case "machines": show(.machines)
@@ -776,6 +778,7 @@ struct AssistantView: View {
             }
             switch page {
             case .newConversation: newConversation()
+            case .overview: navPath.wrappedValue.append(ShellRoute.overview)
             case .profile: if placesByValue { navPath.wrappedValue.append(ShellRoute.profile) } else { navPath.wrappedValue.append(AssistantProfileRootRoute()) }
             case .routines: if placesByValue { navPath.wrappedValue.append(ShellRoute.routines) } else { showRoutines = true }
             case .knowledge: if placesByValue { navPath.wrappedValue.append(ShellRoute.knowledge) } else { showKnowledge = true }
