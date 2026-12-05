@@ -216,7 +216,8 @@ func TestDistBudget(t *testing.T) {
 	// Leaving Antigravity print-mode (`agy -p`) conversations out of the companion's list, read from agy's interaction mode in the summary database (summary-db.js, runtime.js), adds 453 B (411,303 B -> 411,756 B).
 	// Skipping the Antigravity wake rescan of an unchanged transcript while a turn streams (wakeCleanKey) and ignoring
 	// zero-year native timestamps in session list times (parseValidMs) add 298 B (411,756 B -> 412,054 B).
-	const budget = 412_054
+	// Failing closed on explicit falsy or malformed guest_policy across Antigravity runtime entry points (wantGuestOf, #23600) adds 42 B (412,054 B -> 412,096 B).
+	const budget = 412_096
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

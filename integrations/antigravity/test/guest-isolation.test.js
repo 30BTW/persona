@@ -13,6 +13,7 @@ import {
   removeInboxSettings,
   writeGuestSettings,
 } from '../lib/inbox-policy.js'
+import { toAgyId } from '../lib/map.js'
 import { createAgyRuntime } from '../lib/runtime.js'
 
 const SLOW = 15_000
@@ -566,4 +567,72 @@ test('AgyAcpClient(guest:true) forbids MCP in newSession and blocks ensureSessio
     acp.ensureSessionLoaded('raw-1', guestDir, []),
     (err) => err.code === GUEST_POLICY_ERROR_CODE,
   )
+})
+
+test('explicit falsy or malformed guest_policy fails closed without stripping guest isolation (#23600)', { timeout: SLOW }, async (t) => {
+  await t.test('session.start rejects explicit falsy or malformed guest_policy without spawning a worker', async (t) => {
+    const { guestDir, recordFile, node } = await setupGuestFixture(t)
+    for (const bad of [null, false, '', 0, [], 'meeting_room']) {
+      await assert.rejects(
+        node.peer.call('session.start', { cwd: guestDir, assistant: true, permission_mode: 'default', guest_policy: bad }),
+        (err) => err.code === GUEST_POLICY_ERROR_CODE,
+        `session.start must reject guest_policy=${JSON.stringify(bad)}`,
+      )
+    }
+    assert.equal(readRecords(recordFile).filter((r) => r.event === 'started').length, 0)
+  })
+
+  await t.test('session.send and session.modes reject falsy guest_policy and inbox origin without downgrading an active guest session', async (t) => {
+    const { agyDir, guestDir, recordFile, node } = await setupGuestFixture(t)
+    const policy = { kind: 'meeting_room', tools: ['meeting_say'], cwd: guestDir }
+
+    const started = await node.peer.call('session.start', {
+      cwd: guestDir,
+      assistant: true,
+      permission_mode: 'default',
+      guest_token: 'gtok-keep-isolated',
+      guest_policy: policy,
+    })
+    const sid = started.session.session_id
+    const rawId = toAgyId(sid)
+    const firstPid = node.guestAttestations[0].worker_pid
+    assert.ok(firstPid > 0)
+    const startsBefore = readRecords(recordFile).filter((r) => r.event === 'started').length
+
+    for (const bad of [null, false, '', 0, [], 'meeting_room']) {
+      await assert.rejects(
+        node.peer.call('session.send', { session_id: sid, assistant: true, text: 'downgrade attempt', guest_policy: bad }),
+        (err) => err.code === GUEST_POLICY_ERROR_CODE,
+        `session.send must reject guest_policy=${JSON.stringify(bad)}`,
+      )
+      await assert.rejects(
+        node.peer.call('session.modes', { session_id: sid, assistant: true, model: 'test-model', guest_policy: bad }),
+        (err) => err.code === GUEST_POLICY_ERROR_CODE,
+        `session.modes must reject guest_policy=${JSON.stringify(bad)}`,
+      )
+    }
+
+    await assert.rejects(
+      node.peer.call('session.send', { session_id: sid, assistant: true, text: 'inbox combo', origin: 'inbox' }),
+      (err) => err.code === GUEST_POLICY_ERROR_CODE,
+    )
+    await assert.rejects(
+      node.peer.call('session.modes', { session_id: sid, assistant: true, model: 'test-model', origin: 'inbox' }),
+      (err) => err.code === GUEST_POLICY_ERROR_CODE,
+    )
+
+    assert.equal(readRecords(recordFile).filter((r) => r.event === 'started').length, startsBefore)
+    const persisted = JSON.parse(readFileSync(join(agyDir, 'brain', rawId, '.persona-session.json'), 'utf8'))
+    assert.equal(persisted.guest_policy?.kind, 'meeting_room')
+    await assert.rejects(
+      node.peer.call('session.modes', { session_id: sid, assistant: true, permission_mode: 'bypassPermissions' }),
+      (err) => err.code === 'invalid_permission_mode',
+    )
+
+    await node.peer.call('session.send', { session_id: sid, assistant: true, text: 'still isolated' })
+    await until('follow-up completed on original guest worker', () => readRecords(recordFile).some((r) => r.event === 'ended'))
+    assert.equal(readRecords(recordFile).filter((r) => r.event === 'started').length, startsBefore)
+    assert.equal(node.guestAttestations.length, 1)
+    assert.equal(node.last('runtime.assistant_pids')?.pids?.[sid], firstPid)
+  })
 })
