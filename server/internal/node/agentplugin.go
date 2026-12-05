@@ -76,7 +76,7 @@ func (n *Node) agentAllowedTools(plugins bool) string {
 // once and names the same one in --allowedTools and --plugin-dir, though a new version may be written meanwhile.
 // The MCP names use the connection snapshot: with persona_contracts_v1 negotiated only mcp__persona__<tool> is
 // permitted, matching the single persona entry in the generated mcp.json; otherwise both the canonical and the
-// legacy jarvis names are listed, matching the dual registration for old or not-yet-negotiated hubs.
+// legacy names (compat.MCPServer) are listed, matching the dual registration for old or not-yet-negotiated hubs.
 func (n *Node) agentAllowedToolsWith(plugin string) string {
 	legacyMCP := !n.hubSupportsPersonaContracts()
 	tools := compat.MCPAllowedToolNames(assistantwire.AgentOwnTools, legacyMCP)

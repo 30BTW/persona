@@ -351,7 +351,7 @@ the Agent's own bookkeeping.
   (`node/agentplugin.go` `agentAllowedToolsWith`, beside the office skill's rule). The Agent and the headless
   assistant share one rule: when the hub announces `persona_contracts_v1`, the start boundary rewrites the shared
   `mcp.json` to the single `persona` server and the allow list names only `mcp__persona__<tool>`; with an old or
-  unknown hub, or before the capabilities arrive, both the `persona` and `jarvis` namespaces stay registered and
+  unknown hub, or before the capabilities arrive, both the `persona` and the pre-rename namespace (`compat.MCPServer`) stay registered and
   both spellings are allowed, preserving rolling-upgrade compatibility. The file path is unchanged, so OffLauncher
   detection and automatic resumes are unaffected. The `--allowedTools` list is Claude Code's own rule for that process only: it is not written to the machine's Claude settings, so Claude sessions the user starts themselves ask as before, and a deny rule
   of the user's still wins. The Paseo bridge is given the Agent's own tool names (`--allow-tools`) and answers them itself for the
@@ -1120,7 +1120,7 @@ The generated `mcp.json` is the shared `~/.persona/mcp.json` that every Claude A
 It follows the same `persona_contracts_v1` negotiation as the headless assistant's per-process configuration: a
 Claude Agent start rewrites this file from the node's current hub-capability snapshot and builds `--allowedTools`
 from the same selection, so a hub that announced the capability yields one `persona` namespace while an old or
-unknown hub keeps both `persona` and `jarvis`. Node startup writes the dual file before the hub handshake; the
+unknown hub keeps both `persona` and the pre-rename namespace. Node startup writes the dual file before the hub handshake; the
 in-node doctor check and `--fix` use the live snapshot, and the standalone `personad node doctor` keeps the dual
 default without a connected snapshot. Doctor checks and repairs that same configuration. The namespace rule is
 documented in [rolling-upgrade-compatibility.md](../protocol/rolling-upgrade-compatibility.md), "MCP namespace / tools".

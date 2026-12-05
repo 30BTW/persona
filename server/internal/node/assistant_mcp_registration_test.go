@@ -154,7 +154,7 @@ func mcpFlag(t *testing.T, flags []string, key string) string {
 
 // The shared Agent mcp.json follows the same hub-capability snapshot as the Agent --allowedTools list and the
 // in-node doctor check: a hub that announced persona_contracts_v1 yields the single persona namespace, while an
-// old or unknown hub keeps both persona and jarvis. The doctor's expected file uses the same policy
+// old or unknown hub keeps both persona and compat.MCPServer. The doctor's expected file uses the same policy
 // (DoctorOptions.MCPContracts, wired from the live snapshot in Node.doctorOptions), so the mcp.json check stays
 // "current" after writeClaudeConfig in either mode.
 func TestDoctorMCPRegistrationFollowsContractsSnapshot(t *testing.T) {

@@ -18,7 +18,7 @@ import (
 // These tests pin the ST3a negotiation rule for the shared Agent MCP registration: the generated mcp.json and the
 // Agent --allowedTools list use the same connection snapshot as the assistant's per-process config
 // (Node.hubSupportsPersonaContracts, set from the hub's persona_contracts_v1 feature). A negotiated hub gets the
-// single canonical persona namespace; an old or unknown hub keeps the dual persona + jarvis registration so rolling
+// single canonical persona namespace; an old or unknown hub keeps the dual persona + compat.MCPServer registration so rolling
 // upgrades and automatic resumes stay compatible. All fixtures are synthetic temp directories.
 
 // mcpServersConfig is the subset of mcp.json the namespace assertions read.

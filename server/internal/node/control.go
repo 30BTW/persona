@@ -411,7 +411,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	// Refresh the shared mcp.json from the same hub-capability snapshot the --allowedTools line below reads
 	// (agentAllowedToolsWith): the file this command passes with --mcp-config then registers exactly the
 	// namespace set the permission list names — one persona namespace after persona_contracts_v1 is announced,
-	// both persona and jarvis for an old or not-yet-negotiated hub. Only mcp.json is rewritten here; the reusable
+	// both persona and compat.MCPServer for an old or not-yet-negotiated hub. Only mcp.json is rewritten here; the reusable
 	// settings/hooks/plugin files stay owned by node startup and doctor (ST3a).
 	if err := n.writeAgentMCPConfig(); err != nil {
 		return nil, err

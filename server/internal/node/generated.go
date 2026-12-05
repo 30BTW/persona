@@ -117,7 +117,7 @@ func displayHooks(bin, dir string) []any {
 // loads it or not (liveRepliesPlugin).
 //
 // legacy selects the namespace policy of the shared mcp.json: true keeps both the canonical "persona" namespace and
-// the historical "jarvis" alias (an old hub, an unknown hub, or a connection whose hub capabilities have not arrived
+// the historical compat.MCPServer alias (an old hub, an unknown hub, or a connection whose hub capabilities have not arrived
 // yet); false registers only "persona" after the hub announced persona_contracts_v1. Callers pass the same
 // connection snapshot Node.hubSupportsPersonaContracts uses for the Agent --allowedTools list, so the registered
 // namespaces and the permission list never diverge (MCP tool folding, ST3a; issue #23568).
@@ -158,7 +158,7 @@ func generatedFiles(bin, dir string, legacy bool) ([]generatedFile, error) {
 // agentMCPGeneratedFile builds the shared mcp.json the Claude Agent start and herdr resume commands pass with
 // --mcp-config (Node.agentMCPConfig), and the same file the Paseo bridge reads beside the runtime socket. The
 // namespace set follows the negotiated snapshot: a capable hub gets the single canonical persona registration;
-// the legacy policy keeps the identical built-in handler under both persona and jarvis so old hubs and automatic
+// the legacy policy keeps the identical built-in handler under both persona and compat.MCPServer so old hubs and automatic
 // resumes stay compatible. The file path is unchanged by the policy.
 func agentMCPGeneratedFile(bin, dir string, legacy bool) (generatedFile, error) {
 	server := map[string]any{"command": bin, "args": []string{"mcp"}}

@@ -514,7 +514,7 @@ assistant instructions map old names in stored routines to `mcp__persona__*`. On
 the legacy `jarvis_settings` call is still normalized and runs. The shared `mcp.json` for ordinary Claude Code Agent
 launches and herdr resumes uses the same negotiation: each Agent start rewrites it from the node's current
 `persona_contracts_v1` snapshot and its `--allowedTools` uses the identical selection, so a capable hub registers one
-`persona` namespace while an old or unknown hub keeps the dual `persona` + `jarvis` file and allow list; node startup
+`persona` namespace while an old or unknown hub keeps the dual file and allow list (`persona` and the pre-rename namespace, `compat.MCPServer`); node startup
 and the standalone doctor still default to the dual file before a snapshot exists.
 See [rolling-upgrade-compatibility.md](../protocol/rolling-upgrade-compatibility.md) ("MCP namespace / tools") for the
 negotiation boundary. Extension permissions, guest tool restrictions and tool-specific confirmation gates remain in force.

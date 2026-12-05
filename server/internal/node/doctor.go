@@ -114,7 +114,7 @@ type DoctorOptions struct {
 	// MCPContracts says the connected hub announced persona_contracts_v1, so the shared Agent mcp.json the
 	// generated-files check and --fix write uses the single canonical persona namespace (legacy=false). The
 	// in-node doctor sets it from the live connection snapshot (Node.hubSupportsPersonaContracts); the standalone
-	// `personad node doctor` leaves it false, which keeps the dual persona+jarvis registration as the safe
+	// `personad node doctor` leaves it false, which keeps the dual persona + compat.MCPServer registration as the safe
 	// rolling-upgrade default when no negotiated snapshot is available.
 	MCPContracts bool
 	// Fix repairs the Claude plugin and stale or missing generated files, and (outside the node) disables legacy
