@@ -39,6 +39,7 @@ func init() {
 		"POST "+TaskWorkspacePath+"/reorganize",
 		"POST "+TaskWorkspacePath+"/retitle",
 		"GET "+TaskWorkspacePath+"/tasks/{id}/trace",
+		"POST "+TaskWorkspacePath+"/progress", // the Progress button (docs/assistant/owner-utterances.md "Progress")
 	)
 }
 

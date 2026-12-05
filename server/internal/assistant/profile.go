@@ -331,6 +331,8 @@ type Settings struct {
 	// prepared on its own and which sources it reads. Kept here as stored, also while the module is off; nil uses the
 	// module's defaults.
 	WeeklyReview moduleValue `json:"weekly_review,omitempty"`
+	// ProgressAway is the Task Workspace's away threshold for the progress conversation (modapi.OwnerWordsProgressAwayKey).
+	ProgressAway moduleValue `json:"progress_away_hours,omitempty"`
 	// InterjectBackground: a message the user sends while a Claude conversation is still answering moves what runs in
 	// the foreground (Bash commands, subagents) to the background, so the message is taken up at once instead of after
 	// them (Claude Code 2.1.139 or later, node/assistant_interject.go). nil is off (the default). A round the

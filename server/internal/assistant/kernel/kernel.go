@@ -83,6 +83,7 @@ type Kernel struct {
 	jobs       map[string]modapi.BackgroundJob
 	jobOrder   []string
 	check      func(routes, tools []string) error
+	ports      modapi.Ports
 }
 
 // LoadOptions are the host's load-time rules beyond the module contract.
@@ -112,7 +113,7 @@ func NewWithOptions(mods []modapi.Module, o LoadOptions) *Kernel {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	k := &Kernel{skipped: map[string]string{}, settings: map[string]modapi.Setting{}, routes: map[string]http.HandlerFunc{}, tools: map[string]modapi.MCPTool{}, jobs: map[string]modapi.BackgroundJob{}, check: o.Check}
+	k := &Kernel{skipped: map[string]string{}, settings: map[string]modapi.Setting{}, routes: map[string]http.HandlerFunc{}, tools: map[string]modapi.MCPTool{}, jobs: map[string]modapi.BackgroundJob{}, check: o.Check, ports: o.Ports}
 	skip := func(id, why string) {
 		k.skipped[id] = why
 		if why != "switched off" {
@@ -331,6 +332,16 @@ func (k *Kernel) HubRoute(pattern string) (http.HandlerFunc, bool) {
 	}
 	handler, ok := k.routes[pattern]
 	return handler, ok
+}
+
+// OwnerWordsProgress is the progress conversation over the queue of the owner's words the kernel hands its modules
+// (modapi.Ports.OwnerUtterances), for the core's own calls into it (the presence signal, the progress card's form);
+// modapi.NoOwnerWordsProgress without a queue, or without a kernel.
+func (k *Kernel) OwnerWordsProgress() modapi.OwnerWordsProgressPort {
+	if k == nil || k.ports.OwnerUtterances == nil {
+		return modapi.NoOwnerWordsProgress{}
+	}
+	return k.ports.OwnerUtterances.OwnerWordsProgress()
 }
 
 // MCPTools are the loaded modules' tools in registration order.

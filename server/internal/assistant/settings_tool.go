@@ -15,10 +15,12 @@ import (
 	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/settingcard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -36,7 +38,7 @@ type personaSettingsInput struct {
 	Key    string          `json:"key"`
 	Value  json.RawMessage `json:"value"`
 	ID     string          `json:"id"` // remove's, as the hub's own settings take it
-	// Reason and UserQuote are what the approval card shows besides the change (settingCardContext): why the
+	// Reason and UserQuote are what the approval card shows besides the change (settingcard): why the
 	// assistant asks, and the owner's own words that asked for it. Optional; never the setting's value.
 	Reason    string `json:"reason,omitempty"`
 	UserQuote string `json:"user_quote,omitempty"`
@@ -295,7 +297,7 @@ func (s *Service) ownSettings() []ownSetting {
 }
 
 // moduleSettingKeys are the keys below that a feature module serves (modules.go moduleStored).
-var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true, weeklyReviewSettingKey: true}
+var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true, weeklyReviewSettingKey: true, modapi.OwnerWordsProgressAwayKey: true}
 
 func (s *Service) allOwnSettings() []ownSetting {
 	getSet := []string{"get", "set"}
@@ -597,6 +599,9 @@ func (s *Service) allOwnSettings() []ownSetting {
 			get: s.moduleSettingGet(weeklyReviewSettingKey),
 			set: s.moduleSettingSet(weeklyReviewSettingKey, "change_weekly_review",
 				weeklyReviewSettingKey+" updated; the next weekly review follows it.")},
+		{Setting: Setting{Key: modapi.OwnerWordsProgressAwayKey, Title: "Summary when I come back", Actions: getSet, Value: "hours: 0 (off) or 0.5–24; null restores the default, 2",
+			About: "after how many hours away Persona sums up, when you come back, what became of your messages and tasks (Task Workspace)"},
+			get: s.moduleSettingGet(modapi.OwnerWordsProgressAwayKey), set: s.moduleSettingSet(modapi.OwnerWordsProgressAwayKey, "change_progress_away", modapi.OwnerWordsProgressAwayKey+" updated.")},
 		{Setting: Setting{Key: "assistant.interject_background", Title: "Move running work to the background when I interject", Actions: getSet,
 			About: "off (the default): a message the user sends while a Claude conversation is still answering waits until the command " +
 				"or subagent running in the foreground ends; on: that work moves to the background (it goes on and reports when done) " +
@@ -999,7 +1004,7 @@ func (s *Service) toolPersonaSettings(ctx context.Context, call ToolCall, args j
 	if err := s.checkPersonaSettingLocation(ctx, call, a); err != nil {
 		return fail(err)
 	}
-	ctx = withSettingCardContext(ctx, a.Reason, a.UserQuote)
+	ctx = settingcard.With(ctx, a.Reason, a.UserQuote)
 	own := s.managedOwnSettings(ctx)
 	if a.Action == "" || a.Action == "list" {
 		text, err := s.listSettings(ctx, own)
@@ -1134,7 +1139,7 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 		class = proto.SettingDecisionClass(o.Key, action, false)
 	}
 	card := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: call.MachineID, SessionID: call.SessionID,
-		Kind: proto.IxPermission, ToolName: toolName, Summary: cardSummary + settingCardContextText(ctx, l, title, o.Key, class, sensitive),
+		Kind: proto.IxPermission, ToolName: toolName, Summary: cardSummary + settingcard.Text(ctx, l, title, o.Key, class, sensitive),
 		ToolInput: shown, SessionTitle: "Persona",
 		DecisionClass: class, CreatedAt: now, ExpiresAt: now.Add(settingCardWait)}
 	replacement := call.MachineID + "\x00" + call.SessionID + "\x00setting\x00" + o.Key

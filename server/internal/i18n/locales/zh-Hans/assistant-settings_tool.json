@@ -47,6 +47,7 @@
   "title_briefing_waits": "早晚报停滞清单",
   "change_briefing_waits": "早晚报停滞清单：{before} → {after}",
   "change_weekly_review": "每周回顾：{before} → {after}",
+  "change_progress_away": "回来时的进展汇总：{before} → {after}",
   "title_interject_background": "插话时把手头的命令转到后台",
   "change_interject_background": "「插话时把手头的命令转到后台」：{before} → {after}",
   "title_claude_interactive": "用交互式 Claude Code 运行 Claude 对话",

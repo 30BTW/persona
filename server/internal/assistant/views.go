@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/progress"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -89,8 +90,8 @@ func (s *Service) toolView(ctx context.Context, machine, conversation, name stri
 	if err != nil {
 		return "", err
 	}
-	if name == "view_update" && strings.HasPrefix(in.ID, healthhost.CardPrefix) {
-		return "", errors.New("forbidden: this card belongs to Health; use health_strength")
+	if name == "view_update" && (strings.HasPrefix(in.ID, healthhost.CardPrefix) || strings.HasPrefix(in.ID, progress.CardPrefix)) {
+		return "", errors.New("forbidden: Persona draws this card itself (Health's: use health_strength; the progress summary's: workspace_progress)")
 	}
 	if row.MachineID != machine {
 		return "", errors.New("forbidden: this card was created by an assistant conversation on another machine")

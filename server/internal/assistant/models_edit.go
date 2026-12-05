@@ -151,7 +151,7 @@ func inboxProviderCompatible(p ModelPurpose, v ModelProvider) bool {
 }
 
 func traexChatPurpose(id string) bool {
-	return id == "assistant" || id == purposeMain || id == purposeSupervise || id == "schedule" || strings.HasPrefix(id, "task.")
+	return id == "assistant" || id == purposeMain || id == purposeSupervise || id == "schedule" || strings.HasPrefix(id, "task.") || id == assistantwire.PurposeOwnerWordsProgress
 }
 
 // modelProviderCompatible is the shared purpose and machine scope used by model settings and launcher pickers.

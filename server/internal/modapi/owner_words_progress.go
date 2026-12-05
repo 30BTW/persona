@@ -1,0 +1,162 @@
+package modapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+)
+
+// OwnerWordsProgressPort is the progress conversation (docs/assistant/owner-utterances.md "Progress", #22923): when the
+// owner comes back after a while, or asks how things are going, a run lists the tasks with new activity (code, cursors
+// only), a new assistant conversation reads what the Agents did with the owner's words and writes, per line, a response
+// and, per task, its progress, and one live card in the main chat shows them. What a line's response is and how far a
+// task got are the models' judgments; the port only collects, stores, triggers, delivers and checks who calls.
+//
+// The module that hands it its background job (Run) makes the progress available; with none loaded, Start answers
+// ErrOwnerWordsProgressUnavailable and the presence signal is ignored.
+type OwnerWordsProgressPort interface {
+	// Run is the progress's only loop, until ctx ends: it starts a run when the owner comes back after being away
+	// longer than awayAfter makes of the module's stored setting (0: never on return), and when one is asked for
+	// (Start). A second Run at the same time answers ErrOwnerWordsProgressRunning at once.
+	Run(ctx context.Context, awayAfter func(stored json.RawMessage) time.Duration) error
+	// Start starts a run now, which shows its card even when nothing is new; while one runs it answers that one.
+	Start(ctx context.Context) (OwnerWordsProgressStart, error)
+	// Presence tells the progress the owner's presence at at: an app came online, they spoke, or the last of their apps
+	// went offline.
+	Presence(at time.Time, kind OwnerPresence)
+
+	// Read, Write and Finish are the run's own tools, answered only to the run's conversation (call names it).
+	Read(ctx context.Context, call ToolCall, r OwnerWordsProgressRead) (string, error)
+	Write(ctx context.Context, call ToolCall, w OwnerWordsProgressWrite) (string, error)
+	Finish(ctx context.Context, call ToolCall, note string) (string, error)
+
+	// Apply serves the owner's submit of the progress card's form (new tasks, unsure lines) on card key of conversation,
+	// applying it at once instead of sending it to the chat; ours is false for any other card, which the caller serves
+	// as it always does.
+	Apply(conversation, key string, in wire.ViewActionInput) (serve http.HandlerFunc, ours bool)
+}
+
+// OwnerWordsProgressAwayKey is the persona_settings key of the module setting that says how long away counts as away
+// (hours, a number; 0 for never), which the core keeps and the module that runs the progress reads.
+const OwnerWordsProgressAwayKey = "assistant.progress_away_hours"
+
+// OwnerPresence is what the core saw of the owner's presence: the words are the core's own names for the signal.
+type OwnerPresence string
+
+const (
+	OwnerPresenceOnline  OwnerPresence = "app_online"  // one of their apps came online
+	OwnerPresenceSpoke   OwnerPresence = "user_spoke"  // they spoke in a conversation
+	OwnerPresenceOffline OwnerPresence = "app_offline" // the last of their apps went offline
+)
+
+// What the progress answers when it cannot do it.
+var (
+	// ErrOwnerWordsProgressUnavailable: no loaded module runs the progress's loop (the Task Workspace is off).
+	ErrOwnerWordsProgressUnavailable = errors.New("the progress of the owner's matters is not available")
+	// ErrOwnerWordsProgressRunning: the progress's loop runs already.
+	ErrOwnerWordsProgressRunning = errors.New("the progress of the owner's matters runs already")
+	// ErrOwnerWordsProgressNotRun: the call does not come from the current run's conversation.
+	ErrOwnerWordsProgressNotRun = errors.New("only the current progress run's conversation may use this tool")
+)
+
+// OwnerWordsProgressStart is what a request for a run got: a run started now (Started) or one already under way.
+type OwnerWordsProgressStart struct {
+	Started bool
+	// Tasks is how many tasks the run reads; Waiting how many more it leaves for the next run.
+	Tasks, Waiting int
+}
+
+// OwnerWordsProgressRead is the run's read of one listed task (workspace_progress_read's arguments).
+type OwnerWordsProgressRead struct {
+	Task assistantwire.TaskID `json:"task"`
+}
+
+// OwnerWordsProgressWrite is what the run's model writes for one listed task: per line a response, the task's progress,
+// and the decisions it put to the owner (workspace_progress_write's arguments). Read is the token its read of the task
+// gave, naming how far it read each session; writing it moves those cursors.
+type OwnerWordsProgressWrite struct {
+	Task      assistantwire.TaskID    `json:"task"`
+	Read      string                  `json:"read,omitempty"`
+	Responses []OwnerWordsResponse    `json:"responses,omitempty"`
+	Progress  *OwnerWordsTaskProgress `json:"progress,omitempty"`
+	Decisions []OwnerWordsDecision    `json:"decisions,omitempty"`
+}
+
+// OwnerWordsResponse is what an Agent did with one of the owner's lines, in a sentence or two, and its kind.
+type OwnerWordsResponse struct {
+	Utterance OwnerUtteranceID       `json:"utterance"`
+	Summary   string                 `json:"summary"`
+	Kind      OwnerWordsResponseKind `json:"kind"`
+}
+
+// OwnerWordsResponseKind is the model's word for where a line stands, used only to order the card.
+type OwnerWordsResponseKind string
+
+const (
+	OwnerWordsResponseWaitingOnYou OwnerWordsResponseKind = "waiting_on_you" // the Agent waits for the owner
+	OwnerWordsResponseWorking      OwnerWordsResponseKind = "working"        // the Agent works on it
+	OwnerWordsResponseAnswered     OwnerWordsResponseKind = "answered"       // the Agent answered it
+	OwnerWordsResponseNoAnswer     OwnerWordsResponseKind = "no_answer"      // nothing came of it
+	OwnerWordsResponseSettled      OwnerWordsResponseKind = "settled"        // needs nothing more
+)
+
+// OwnerWordsTaskProgress is a task's rolling summary, its state, and what it is stuck on or waits for.
+type OwnerWordsTaskProgress struct {
+	Summary string              `json:"summary"`
+	State   OwnerWordsTaskState `json:"state"`
+	On      string              `json:"on,omitempty"`
+}
+
+// OwnerWordsTaskState is the model's word for how far a task got.
+type OwnerWordsTaskState string
+
+const (
+	OwnerWordsTaskWorking       OwnerWordsTaskState = "working"         // under way
+	OwnerWordsTaskWaitingOnYou  OwnerWordsTaskState = "waiting_on_you"  // waits for the owner
+	OwnerWordsTaskDoneForReview OwnerWordsTaskState = "done_for_review" // done, waiting for the owner to look
+	OwnerWordsTaskStuck         OwnerWordsTaskState = "stuck"           // stuck, on what On says
+)
+
+// OwnerWordsDecision is a decision the run put to the owner as a question card in its conversation: the question and
+// its options, which the live card shows and opens.
+type OwnerWordsDecision struct {
+	Question string   `json:"question"`
+	Options  []string `json:"options"`
+}
+
+// NoOwnerWordsProgress is the progress where there is none (no queue of the owner's words, no kernel): every call
+// answers it is unavailable, and no card is its.
+type NoOwnerWordsProgress struct{}
+
+var _ OwnerWordsProgressPort = NoOwnerWordsProgress{}
+
+func (NoOwnerWordsProgress) Run(context.Context, func(json.RawMessage) time.Duration) error {
+	return ErrOwnerWordsProgressUnavailable
+}
+
+func (NoOwnerWordsProgress) Start(context.Context) (OwnerWordsProgressStart, error) {
+	return OwnerWordsProgressStart{}, ErrOwnerWordsProgressUnavailable
+}
+
+func (NoOwnerWordsProgress) Presence(time.Time, OwnerPresence) {}
+
+func (NoOwnerWordsProgress) Read(context.Context, ToolCall, OwnerWordsProgressRead) (string, error) {
+	return "", ErrOwnerWordsProgressUnavailable
+}
+
+func (NoOwnerWordsProgress) Write(context.Context, ToolCall, OwnerWordsProgressWrite) (string, error) {
+	return "", ErrOwnerWordsProgressUnavailable
+}
+
+func (NoOwnerWordsProgress) Finish(context.Context, ToolCall, string) (string, error) {
+	return "", ErrOwnerWordsProgressUnavailable
+}
+
+func (NoOwnerWordsProgress) Apply(string, string, wire.ViewActionInput) (http.HandlerFunc, bool) {
+	return nil, false
+}

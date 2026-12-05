@@ -6,6 +6,7 @@
   "default": "off",
   "title": "Task Workspace",
   "feature": "module.task-workspace",
+  "settings": ["assistant.progress_away_hours"],
   "hub_routes": [
     "GET /api/v1/modules/task-workspace/board",
     "GET /api/v1/modules/task-workspace/history",
@@ -40,9 +41,10 @@
     "POST /api/v1/modules/task-workspace/decisions/batch",
     "POST /api/v1/modules/task-workspace/reorganize",
     "POST /api/v1/modules/task-workspace/retitle",
-    "GET /api/v1/modules/task-workspace/tasks/{id}/trace"
+    "GET /api/v1/modules/task-workspace/tasks/{id}/trace",
+    "POST /api/v1/modules/task-workspace/progress"
   ],
-  "background_jobs": ["owner-words-triage"],
+  "background_jobs": ["owner-words-triage", "owner-words-progress"],
   "mcp_tools": [
     "workspace_directions",
     "workspace_repositories",
@@ -58,6 +60,10 @@
     "workspace_decisions_batch",
     "workspace_reorganize",
     "workspace_retitle",
-    "workspace_task_trace"
+    "workspace_task_trace",
+    "workspace_progress",
+    "workspace_progress_read",
+    "workspace_progress_write",
+    "workspace_progress_done"
   ]
 }

@@ -151,6 +151,10 @@ func (s *Service) postViewAction(w http.ResponseWriter, r *http.Request) {
 		s.healthCardAction(w, r, st, conversation, key, in)
 		return
 	}
+	if serve, ours := s.modules.OwnerWordsProgress().Apply(conversation, key, in); ours {
+		serve(w, r) // the progress card's form (ownerwords/progress)
+		return
+	}
 	old, err := st.AssistantViewAction(r.Context(), conversation, key)
 	if err != nil {
 		apierr.Write(w, http.StatusServiceUnavailable, err)

@@ -1,0 +1,122 @@
+package taskworkspace
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/modapi"
+)
+
+// The module runs the progress conversation (docs/assistant/owner-utterances.md "Progress"): it declares and adds the
+// away setting, the loop's job, the four tools and the Progress button's route, each in its manifest; the job hands the
+// loop the setting's meaning; the tools pass the calling session on and decode the write; the route starts a run.
+func TestTaskWorkspaceRunsTheProgressConversation(t *testing.T) {
+	words := &testWords{}
+	h := &testHost{mux: http.NewServeMux(), words: words}
+	if err := (Module{}).Register(h); err != nil {
+		t.Fatal(err)
+	}
+	info := (Module{}).Info()
+	if !slices.Contains(info.Settings, progressAwayKey) || len(h.settings) != 1 || h.settings[0].Key != progressAwayKey {
+		t.Fatalf("settings: manifest %v, added %d", info.Settings, len(h.settings))
+	}
+	if !slices.Contains(info.BackgroundJobs, ownerWordsProgressJob) || !slices.Contains(info.HubRoutes, "POST "+modapi.TaskWorkspacePath+"/progress") {
+		t.Fatalf("the manifest lacks the job or the route: %+v", info)
+	}
+	var names []string
+	for _, tool := range h.tools {
+		names = append(names, tool.Name)
+		if !slices.Contains(info.MCPTools, tool.Name) {
+			t.Errorf("tool %s is not in the manifest", tool.Name)
+		}
+	}
+	if want := []string{"workspace_progress", "workspace_progress_read", "workspace_progress_write", "workspace_progress_done"}; !slices.Equal(names, want) {
+		t.Fatalf("tools %v, want %v", names, want)
+	}
+
+	if err := h.jobs[ownerWordsProgressJob](t.Context()); err != nil || words.progress.away == nil {
+		t.Fatalf("the job did not run the loop: %v", err)
+	}
+	for stored, want := range map[string]time.Duration{"": 2 * time.Hour, "0": 0, "3.5": 3*time.Hour + 30*time.Minute, `"x"`: 2 * time.Hour, "99": 2 * time.Hour} {
+		if got := words.progress.away(json.RawMessage(stored)); got != want {
+			t.Errorf("away for stored %q = %v, want %v", stored, got, want)
+		}
+	}
+
+	call := func(name, args string) string {
+		t.Helper()
+		i := slices.Index(names, name)
+		res, err := h.tools[i].Run(t.Context(), modapi.ToolCall{Machine: "mac-hub", Session: "progress-1", Args: modapi.ToolArgs(args)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Text
+	}
+	if text := call("workspace_progress", `{}`); !strings.Contains(text, "started") || words.progress.starts != 1 {
+		t.Errorf("workspace_progress: %q", text)
+	}
+	words.progress.running = true
+	if text := call("workspace_progress", `{}`); !strings.Contains(text, "already reading 3 tasks (1 more wait)") {
+		t.Errorf("workspace_progress while running: %q", text)
+	}
+	call("workspace_progress_read", `{"task":"todo_a"}`)
+	call("workspace_progress_write", `{"task":"todo_a","read":"tok","responses":[{"utterance":"7","summary":"Fixed.","kind":"answered"}],
+		"progress":{"summary":"Done.","state":"done_for_review"},"decisions":[{"question":"Merge?","options":["Yes","No"]}]}`)
+	call("workspace_progress_done", `{"note":"Told the owner."}`)
+	p := words.progress
+	if len(p.read) != 1 || p.read[0].Task != "todo_a" || len(p.finished) != 1 || p.finished[0] != "Told the owner." || len(p.callers) != 3 ||
+		p.callers[0].Session != "progress-1" {
+		t.Fatalf("what the tools passed on: %+v", p)
+	}
+	w := p.written[0]
+	if w.Task != "todo_a" || w.Read != "tok" || len(w.Responses) != 1 || w.Responses[0].Utterance != "7" ||
+		w.Responses[0].Kind != modapi.OwnerWordsResponseAnswered || w.Progress.State != modapi.OwnerWordsTaskDoneForReview ||
+		len(w.Decisions) != 1 || len(w.Decisions[0].Options) != 2 {
+		t.Fatalf("the write: %+v", w)
+	}
+	if _, err := h.tools[slices.Index(names, "workspace_progress_write")].Run(t.Context(), modapi.ToolCall{Args: modapi.ToolArgs(`{"task":"a","extra":1}`)}); err == nil {
+		t.Error("a write with a field the tool does not take was passed on")
+	}
+
+	route := func(device string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, modapi.TaskWorkspacePath+"/progress", nil)
+		req.Header.Set("X-Persona-Role", device)
+		w := httptest.NewRecorder()
+		h.mux.ServeHTTP(w, req)
+		return w
+	}
+	words.progress.running = false
+	if w := route("full"); w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"started":true`) {
+		t.Errorf("Progress: %d %s", w.Code, w.Body)
+	}
+	if w := route("readonly"); w.Code != http.StatusForbidden {
+		t.Errorf("Progress from a read-only device: %d", w.Code)
+	}
+}
+
+// The away setting takes 0 (off) or half an hour to a day, and null for its default.
+func TestProgressAwaySetting(t *testing.T) {
+	s := progressAwaySetting()
+	for proposed, want := range map[string]string{"1.5": "1.5", "0": "0", "24": "24", "null": ""} {
+		got, err := s.Check(json.RawMessage(proposed))
+		if err != nil || string(got) != want {
+			t.Errorf("check %s = %s, %v; want %q", proposed, got, err, want)
+		}
+	}
+	for _, bad := range []string{"0.25", "25", "-1", `"2"`, "{}"} {
+		if _, err := s.Check(json.RawMessage(bad)); err == nil {
+			t.Errorf("check %s passed", bad)
+		}
+	}
+	if got := string(s.Value(nil)); got != "2" {
+		t.Errorf("value in force with nothing stored = %s", got)
+	}
+	if got := s.Describe(json.RawMessage("0")); !strings.Contains(got, "off") {
+		t.Errorf("describe 0 = %q", got)
+	}
+}

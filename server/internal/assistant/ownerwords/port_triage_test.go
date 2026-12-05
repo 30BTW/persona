@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/ownerwordstest"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/progress/progresstest"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -19,7 +20,7 @@ import (
 // never overwritten by a triage; what the core refuses is invalid, an unknown line missing.
 func TestThePortRecordsTheOwnersCorrections(t *testing.T) {
 	st := &ownerwordstest.Store{}
-	port := ownerwords.NewPort(&ownerwordstest.TriageHost{FakeBase: platformtest.NewBase(t), Database: st})
+	port := ownerwords.NewPort(progresstest.New(platformtest.NewBase(t), st))
 	ctx := context.Background()
 	id := st.Put(db.OwnerUtteranceRow{At: time.Now().UTC(), Channel: db.UtteranceChannelPersona, MachineID: "mac-1",
 		SessionID: "chat-1", ItemID: "item-1", Text: "Book the hotel.", Source: db.UtteranceSourceOwnerApp})
@@ -66,7 +67,7 @@ func TestThePortRecordsTheOwnersCorrections(t *testing.T) {
 // A task the triage opened is new until the owner has seen it; seeing another task changes nothing.
 func TestSeeingATaskTheTriageOpened(t *testing.T) {
 	st := &ownerwordstest.Store{}
-	port := ownerwords.NewPort(&ownerwordstest.TriageHost{FakeBase: platformtest.NewBase(t), Database: st})
+	port := ownerwords.NewPort(progresstest.New(platformtest.NewBase(t), st))
 	id := st.Put(db.OwnerUtteranceRow{At: time.Now().UTC(), Channel: db.UtteranceChannelPersona, MachineID: "mac-1",
 		SessionID: "chat-1", ItemID: "item-1", Text: "Plan the trip.", Source: db.UtteranceSourceOwnerApp})
 	now := time.Now().UTC()

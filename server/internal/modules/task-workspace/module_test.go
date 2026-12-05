@@ -49,11 +49,32 @@ func (p *testTodoPort) WorkspaceHistory(_ context.Context, q modapi.WorkspaceHis
 
 type testHost struct {
 	modapi.Host
-	mux   *http.ServeMux
-	tasks testTaskPort
-	todos testTodoPort
-	words modapi.OwnerUtterancePort
-	jobs  map[string]func(context.Context) error
+	mux      *http.ServeMux
+	tasks    testTaskPort
+	todos    testTodoPort
+	words    modapi.OwnerUtterancePort
+	jobs     map[string]func(context.Context) error
+	settings []modapi.Setting
+	tools    []modapi.MCPTool
+}
+
+func (h *testHost) AddSetting(s modapi.Setting) error {
+	h.settings = append(h.settings, s)
+	return nil
+}
+
+func (h *testHost) AddMCPTool(t modapi.MCPTool) error {
+	h.tools = append(h.tools, t)
+	return nil
+}
+
+func (*testHost) Prompts() modapi.PromptPort { return testPrompts{} }
+
+// testPrompts names each tool's description after it, with an empty schema.
+type testPrompts struct{ modapi.PromptPort }
+
+func (testPrompts) ToolPrompt(name string) (string, modapi.ToolSchema) {
+	return "the " + name + " tool", modapi.ToolSchema(`{"type":"object"}`)
 }
 
 func (h *testHost) OwnerUtterances() modapi.OwnerUtterancePort { return h.words }
@@ -180,15 +201,60 @@ func TestTaskWorkspaceProbes(t *testing.T) {
 	}
 }
 
-// testWords is the owner-words port as the module uses it: it counts the triage loops the module's job runs.
+// testWords is the owner-words port as the module uses it: it counts the triage loops the module's job runs, and its
+// progress records what the module hands it.
 type testWords struct {
 	modapi.OwnerUtterancePort
-	runs int
+	runs     int
+	progress testProgress
 }
 
 func (w *testWords) RunOwnerUtteranceTriage(context.Context) error {
 	w.runs++
 	return nil
+}
+
+func (w *testWords) OwnerWordsProgress() modapi.OwnerWordsProgressPort { return &w.progress }
+
+// testProgress is the progress as the module uses it: the away threshold its loop was handed for the stored settings
+// a test asks about, how often a run was asked for, and what the run's tools passed on.
+type testProgress struct {
+	modapi.OwnerWordsProgressPort
+	away     func(json.RawMessage) time.Duration
+	starts   int
+	running  bool
+	written  []modapi.OwnerWordsProgressWrite
+	read     []modapi.OwnerWordsProgressRead
+	finished []string
+	callers  []modapi.ToolCall
+}
+
+func (p *testProgress) Run(_ context.Context, away func(json.RawMessage) time.Duration) error {
+	p.away = away
+	return nil
+}
+
+func (p *testProgress) Start(context.Context) (modapi.OwnerWordsProgressStart, error) {
+	p.starts++
+	if p.running {
+		return modapi.OwnerWordsProgressStart{Tasks: 3, Waiting: 1}, nil
+	}
+	return modapi.OwnerWordsProgressStart{Started: true}, nil
+}
+
+func (p *testProgress) Read(_ context.Context, call modapi.ToolCall, r modapi.OwnerWordsProgressRead) (string, error) {
+	p.callers, p.read = append(p.callers, call), append(p.read, r)
+	return "read", nil
+}
+
+func (p *testProgress) Write(_ context.Context, call modapi.ToolCall, w modapi.OwnerWordsProgressWrite) (string, error) {
+	p.callers, p.written = append(p.callers, call), append(p.written, w)
+	return "written", nil
+}
+
+func (p *testProgress) Finish(_ context.Context, call modapi.ToolCall, note string) (string, error) {
+	p.callers, p.finished = append(p.callers, call), append(p.finished, note)
+	return "done", nil
 }
 
 // The module is what runs the triage of the owner's words: it adds the job its manifest declares, and the job runs the
@@ -203,8 +269,8 @@ func TestTaskWorkspaceRunsTheOwnerWordsTriage(t *testing.T) {
 		t.Fatalf("the manifest's background_jobs %v lack %q", (Module{}).Info().BackgroundJobs, ownerWordsTriageJob)
 	}
 	run, ok := h.jobs[ownerWordsTriageJob]
-	if !ok || len(h.jobs) != 1 {
-		t.Fatalf("jobs = %v, want only %q", slices.Collect(maps.Keys(h.jobs)), ownerWordsTriageJob)
+	if !ok || len(h.jobs) != 2 {
+		t.Fatalf("jobs = %v, want %q and %q", slices.Collect(maps.Keys(h.jobs)), ownerWordsTriageJob, ownerWordsProgressJob)
 	}
 	if err := run(t.Context()); err != nil || words.runs != 1 {
 		t.Fatalf("the job ran the triage %d times (err %v), want once", words.runs, err)

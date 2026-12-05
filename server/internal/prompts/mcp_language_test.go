@@ -31,6 +31,7 @@ func TestMCPLegacyBytes(t *testing.T) {
 	newTools = append(newTools, workspaceConfigTools...)
 	newTools = append(newTools, workspaceOrchestrationTools...)
 	newTools = append(newTools, workspaceGovernanceTools...)
+	newTools = append(newTools, workspaceProgressTools...)
 	newTools = append(newTools, "expand_event")
 	for _, name := range newTools {
 		if _, exists := expected[name]; exists {
@@ -103,6 +104,14 @@ var workspaceGovernanceTools = []string{
 
 func TestMCPWorkspaceGovernanceGoldens(t *testing.T) {
 	checkMCPLanguageGolden(t, "testdata/mcp_workspace_governance.json", workspaceGovernanceTools...)
+}
+
+var workspaceProgressTools = []string{
+	"workspace_progress", "workspace_progress_read", "workspace_progress_write", "workspace_progress_done",
+}
+
+func TestMCPWorkspaceProgressGoldens(t *testing.T) {
+	checkMCPLanguageGolden(t, "testdata/mcp_workspace_progress.json", workspaceProgressTools...)
 }
 
 func checkMCPLanguageGolden(t *testing.T, path string, names ...string) {

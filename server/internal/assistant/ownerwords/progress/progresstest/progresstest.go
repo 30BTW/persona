@@ -1,0 +1,204 @@
+// Package progresstest is a fake host for the progress conversation (package progress), for tests: the triage's fake
+// host (ownerwordstest.TriageHost) with an in-memory main chat, run conversations, live cards and Task Kernel, and a
+// state note that lasts.
+//
+//persona:layer testkit
+package progresstest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/ownerwordstest"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/progress"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// Host is a progress's host: TriageHost's base, database and models, ReadModel as the reading model (nil: none set
+// up), the main chat on Main, Away as the module's stored setting, and the conversations, cards, archives and
+// closings it was asked for. StartErr fails the conversation's start; OnCard, when set, hears each card drawn.
+type Host struct {
+	*ownerwordstest.TriageHost
+	ReadModel *ai.Client
+	Main      [2]string
+	Away      json.RawMessage
+	StartErr  error
+	OnCard    func(id string, version int64, v wire.View)
+
+	settings *platformtest.MemStore
+	mu       sync.Mutex
+	started  []Started
+	cards    map[string]*Card
+	order    []string
+	archived []string
+	closed   []string
+}
+
+// Started is a run's conversation as it was started: its first message, the source it is marked with, its title, and
+// the computer and id it got.
+type Started struct {
+	Text                  string
+	Source                *proto.MessageSource
+	Title                 string
+	Machine, Conversation string
+}
+
+// Card is a live card: where it is, its versions as drawn (the last is the card now).
+type Card struct {
+	Machine, Conversation string
+	Views                 []wire.View
+}
+
+var _ progress.Host = (*Host)(nil)
+
+// New is a host over database, with the main chat main-1 on mac-hub and no reading model.
+func New(base *platformtest.FakeBase, database *ownerwordstest.Store) *Host {
+	return &Host{TriageHost: &ownerwordstest.TriageHost{FakeBase: base, Database: database}, Main: [2]string{"mac-hub", "main-1"},
+		settings: &platformtest.MemStore{}, cards: map[string]*Card{}}
+}
+
+// store is the database beside settings that last.
+type store struct {
+	*platformtest.MemStore
+	*ownerwordstest.Store
+}
+
+// Store is the database beside the host's settings.
+func (h *Host) Store() platform.Store { return store{MemStore: h.settings, Store: h.Database} }
+
+// PurposeModel is ReadModel for the reading sub-task, else the triage's Model.
+func (h *Host) PurposeModel(id string) *ai.Client {
+	if id == progress.ReadPurpose {
+		return h.ReadModel
+	}
+	return h.Model
+}
+
+func (h *Host) MainConversation(context.Context) (string, string) { return h.Main[0], h.Main[1] }
+
+func (h *Host) StartConversation(_ context.Context, text string, source *proto.MessageSource, title string) (string, string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.StartErr != nil {
+		return "", "", h.StartErr
+	}
+	s := Started{Text: text, Source: source, Title: title, Machine: "mac-hub", Conversation: fmt.Sprintf("progress-%d", len(h.started)+1)}
+	h.started = append(h.started, s)
+	return s.Machine, s.Conversation, nil
+}
+
+func (h *Host) ArchiveConversation(_ context.Context, _, conversation string) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.archived = append(h.archived, conversation)
+	return true, nil
+}
+
+// ShowCard keeps v as the card's first version; a card that is no assistant card fails, as the apps would refuse it.
+func (h *Host) ShowCard(_ context.Context, machine, conversation, id string, v wire.View) error {
+	if err := check(v); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.cards[id] = &Card{Machine: machine, Conversation: conversation, Views: []wire.View{v}}
+	h.order = append(h.order, id)
+	on := h.OnCard
+	h.mu.Unlock()
+	if on != nil {
+		on(id, 1, v)
+	}
+	return nil
+}
+
+// DrawCard keeps v as the card's next version.
+func (h *Host) DrawCard(_ context.Context, conversation, id string, v wire.View) error {
+	if err := check(v); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	c, ok := h.cards[id]
+	if !ok || c.Conversation != conversation {
+		h.mu.Unlock()
+		return fmt.Errorf("no card %s in %s", id, conversation)
+	}
+	c.Views = append(c.Views, v)
+	version := int64(len(c.Views))
+	on := h.OnCard
+	h.mu.Unlock()
+	if on != nil {
+		on(id, version, v)
+	}
+	return nil
+}
+
+// check refuses what the apps would not draw.
+func check(v wire.View) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = wire.ParseAssistantView(raw)
+	return err
+}
+
+// CloseTask closes the task: it leaves the open tasks.
+func (h *Host) CloseTask(_ context.Context, id string) error {
+	h.mu.Lock()
+	h.closed = append(h.closed, id)
+	h.mu.Unlock()
+	h.Database.CloseTask(id)
+	return nil
+}
+
+func (h *Host) AwaySetting(context.Context) []byte { return h.Away }
+
+// Conversations are the run conversations started, in order.
+func (h *Host) Conversations() []Started {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.started)
+}
+
+// Card is the card id as drawn, false for none.
+func (h *Host) Card(id string) (Card, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c, ok := h.cards[id]
+	if !ok {
+		return Card{}, false
+	}
+	return Card{Machine: c.Machine, Conversation: c.Conversation, Views: slices.Clone(c.Views)}, true
+}
+
+// Cards are the ids of the cards shown, in the order they were shown.
+func (h *Host) Cards() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.order)
+}
+
+// Archived are the run conversations archived, in order; Closed the tasks closed.
+func (h *Host) Archived() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.archived)
+}
+
+func (h *Host) Closed() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.closed)
+}
+
+// Task is an open task for the database: id, title, its Agents' sessions (machine/session pairs), updated at.
+func Task(id, title string, sessions ...db.TriageTaskSession) db.TriageTask {
+	return db.TriageTask{ID: id, Title: title, Sessions: sessions}
+}

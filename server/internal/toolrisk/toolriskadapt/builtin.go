@@ -285,6 +285,10 @@ var builtinTools = map[string]toolrisk.Class{
 	"workspace_merge":           localWrite,
 	"workspace_merge_train":     readOnly,
 	"workspace_profiles":        localWrite, // reads, or changes the naming rules on the owner's own confirmation card
+	"workspace_progress":        localWrite, // starts a progress run, whose card goes into the owner's own main chat
+	"workspace_progress_done":   localWrite, // the run's own: ends it, keeps its note
+	"workspace_progress_read":   readOnly,   // the run's own: reads a task's Agent sessions
+	"workspace_progress_write":  localWrite, // the run's own: writes responses and progress into the manager's database
 	"workspace_reorganize":      localWrite,
 	"workspace_repositories":    localWrite, // reads, or saves a repository on the owner's own confirmation card
 	"workspace_retitle":         localWrite,

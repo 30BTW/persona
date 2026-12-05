@@ -563,6 +563,9 @@ const (
 	// SourceWeeklyReview is a weekly review meeting's first message (#19127): the review the call walks through, written
 	// by Persona, never the owner's words.
 	SourceWeeklyReview = "weekly_review"
+	// SourceOwnerWordsProgress is a progress run's brief, the first message of the conversation it starts
+	// (docs/assistant/owner-utterances.md "Progress"): written by Persona, never the owner's words.
+	SourceOwnerWordsProgress = "owner_words_progress"
 )
 
 // SourceFromInjected upgrades existing metadata without guessing from ordinary text.

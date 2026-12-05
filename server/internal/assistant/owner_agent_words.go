@@ -5,11 +5,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/progress"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/utterance/utteranceadapt"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -75,6 +78,41 @@ func (h ownerWordsHost) OwnersOwn(ctx context.Context) bool {
 	c, _ := ctx.Value(toolCallerKey{}).(toolCaller)
 	_, guest, err := h.guestOf(ctx, c.machine, c.conversation)
 	return c.conversation != "" && !isOutwardReader(ctx) && err == nil && !guest
+}
+
+// The progress conversation's host (ownerwords/progress): the main chat, a run's conversation and its card there.
+func (h ownerWordsHost) MainConversation(ctx context.Context) (string, string) {
+	return h.settings(ctx).mainRouteMachine(), h.settings(ctx).Main
+}
+func (h ownerWordsHost) AwaySetting(ctx context.Context) []byte {
+	return moduleStored(h.settings(ctx), modapi.OwnerWordsProgressAwayKey)
+}
+func (h ownerWordsHost) ArchiveConversation(ctx context.Context, machine, id string) (bool, error) {
+	return h.setArchived(ctx, machine, id, true, titleByAssistant)
+}
+func (h ownerWordsHost) DrawCard(ctx context.Context, conversation, id string, v wire.View) error {
+	return h.rewriteView(ctx, conversation, id, func(old *wire.View) bool { *old = v; return true })
+}
+
+func (h ownerWordsHost) StartConversation(ctx context.Context, text string, src *proto.MessageSource, title string) (string, string, error) {
+	c, err := h.startConversation(ctx, startParams{Text: text, Purpose: progress.Purpose, Origin: OriginTask, Source: src})
+	if err == nil {
+		h.titleSet(c.MachineID, c.SessionID, title, titleByAssistant)
+	}
+	return c.MachineID, c.SessionID, err
+}
+
+func (h ownerWordsHost) ShowCard(ctx context.Context, machine, conversation, id string, v wire.View) error {
+	st, err := h.viewsStore()
+	if err == nil {
+		_, err = h.showView(ctx, st, machine, conversation, id, &v)
+	}
+	return err
+}
+
+func (h ownerWordsHost) CloseTask(ctx context.Context, id string) error {
+	_, err := h.editTodoWithCloseActivity(ctx, id, db.TodoEdit{Done: new(true)}, false)
+	return err
 }
 
 // assistantRow: c is an assistant conversation, by its flag or fm's directory (the devices' rows do not mark them).

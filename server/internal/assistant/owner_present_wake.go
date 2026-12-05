@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -161,6 +162,7 @@ func (s *Service) ownerAppeared(ctx context.Context, source, excludeConv string)
 	if ctx.Err() != nil {
 		return
 	}
+	s.modules.OwnerWordsProgress().Presence(time.Now().UTC(), modapi.OwnerPresence(source)) // ownerwords/progress
 	now := time.Now().UTC()
 
 	// 1. Expired owner-only cards waiting to be re-issued.

@@ -590,6 +590,8 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 			}
 			if c.AppOnline && !wasOnline {
 				go s.ownerAppeared(context.WithoutCancel(ctx), "app_online", "")
+			} else if !c.AppOnline && wasOnline {
+				go s.modules.OwnerWordsProgress().Presence(time.Now().UTC(), "app_offline") // ownerwords/progress
 			}
 		}
 	case assistantwire.EventMutes:

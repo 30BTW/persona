@@ -168,6 +168,7 @@ var modelPurposes = []ModelPurpose{
 	// (timeline_importance.go, #18813): short calls with no tools, always on Sorting's model.
 	{ID: purposeTimelineImportance, Group: "group_triage", Kind: "api", Parent: "inbox.triage"},
 	{ID: assistantwire.PurposeOwnerWordsTriage, Group: "group_triage", Kind: "api", Parent: "inbox.triage"}, // ownerwords/triage
+	{ID: assistantwire.PurposeOwnerWordsProgressRead, Group: "group_processing", Kind: "api", Parent: "kb"}, // ownerwords/progress
 	{ID: "inbox.draft", Group: "group_processing", Kind: "api", Parent: "kb"},
 	{ID: "kb.compress", Group: "group_processing", Kind: "api", Parent: "kb"},
 	{ID: "kb.project", Group: "group_processing", Kind: "api", Parent: "kb"},
@@ -195,6 +196,7 @@ var modelPurposes = []ModelPurpose{
 	// assistant's conversations, on the main chat's model, not new Agents (#1544; #697 had them under Agents, plain Claude Code
 	// by default, which is not logged in on every hub machine).
 	{ID: "schedule", Group: "group_assistant", Kind: "launcher", Parent: "assistant"},
+	{ID: assistantwire.PurposeOwnerWordsProgress, Group: "group_assistant", Kind: "launcher", Parent: "assistant"}, // ownerwords/progress
 	// The background supervisor (supervise_background.go, #4927): the main chat's model until it is given its own, which
 	// may be a cheaper or a stronger one. In the catalog the apps list (modelConfigIDs, #5806): each app that asked for
 	// it by its own id draws it once, and one from before draws the row with the name sent here.
@@ -210,7 +212,7 @@ var modelPurposes = []ModelPurpose{
 // the opt-in overrides of Agents, a scheduled task's own use, the background supervisor's, the In-meeting
 // conversation's and Meeting minutes' (#7980). With nothing saved it follows its category.
 func ownModelRecord(id string) bool {
-	return agentsOverride(id) || isTaskPurpose(id) || id == purposeMain || id == purposeSupervise || id == purposeMeetingRoom || id == purposeMeetingMinutes
+	return agentsOverride(id) || isTaskPurpose(id) || id == purposeMain || id == purposeSupervise || id == purposeMeetingRoom || id == purposeMeetingMinutes || id == assistantwire.PurposeOwnerWordsProgress
 }
 
 // mc is a assistant-models text in l.

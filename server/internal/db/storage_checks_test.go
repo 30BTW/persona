@@ -82,6 +82,10 @@ func TestStorageChecksMatchTheCode(t *testing.T) {
 	assertCheck(t, "manager", "owner_utterances_source_check", UtteranceSourceOwnerApp, UtteranceSourceOwnerTyped)
 	assertCheck(t, "manager", "owner_utterances_triage_state_check", UtteranceStatePending, UtteranceStateSorted, UtteranceStateNotOwner)
 	assertCheck(t, "manager", "task_workspace_utterances_by_check", TaskWordsByTriage, TaskWordsByOwner)
+	assertCheck(t, "manager", "utterance_responses_kind_check", ResponseWaitingOnYou, ResponseWorking, ResponseAnswered,
+		ResponseNoAnswer, ResponseSettled)
+	assertCheck(t, "manager", "task_workspace_tasks_progress_state_check", "", ProgressWorking, ProgressWaitingOnYou,
+		ProgressDoneForReview, ProgressStuck)
 	assertCheck(t, "manager", "todos_kind_check", "", KindConcern)
 	assertCheck(t, "manager", "todos_waiting_kind_valid", "", WaitingKindOwnerDecision, WaitingKindOwnerAction, WaitingKindExternal)
 	assertCheck(t, "manager", "project_review_deliveries_outcome_check", "", "self_source",

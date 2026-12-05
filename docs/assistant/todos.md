@@ -2021,7 +2021,10 @@ Task Workspace serves people coordinating multiple Agent tasks. It starts off. D
 (#19908), a manager loads it on restart when `tasks_kernel` is on and the standard `modules.enabled` list includes
 `task-workspace`. The manager announces `module.task-workspace` while loaded. While loaded it also runs the triage of
 the owner's own words into its tasks, as its background job `owner-words-triage` ([owner-utterances.md](owner-utterances.md)
-"Triage"); with the module off the triage does not run and the owner's lines wait, pending.
+"Triage"); with the module off the triage does not run and the owner's lines wait, pending. It also runs the progress
+conversation (its job `owner-words-progress`, its tools `workspace_progress*`, its setting `assistant.progress_away_hours`
+and the Progress route below; [owner-utterances.md](owner-utterances.md) "Progress"), which keeps each task's rolling
+progress on `task_workspace_tasks`.
 
 The Hub forwards these full-device routes to the selected manager. Reads use the default manager when none is selected.
 A connected manager with the module off returns 404 for every route under `/api/v1/modules/task-workspace`.
@@ -2032,6 +2035,7 @@ A connected manager with the module off returns 404 for every route under `/api/
 | `GET /api/v1/modules/task-workspace/history` | `200` with a page of completed or cancelled tasks, including folded descendants. |
 | `GET /api/v1/modules/task-workspace/capabilities` | `200` with `["module.task-workspace"]` while loaded. |
 | `GET /api/v1/modules/task-workspace/health` | `204` once the shared to-do inventory and Fleet data are ready, or `503` while waiting for them. |
+| `POST /api/v1/modules/task-workspace/progress` | The Progress button: `202` with `{started, tasks, waiting}` (a progress run started, or the one under way and its counts), `503` while the progress conversation is not available. |
 
 The board is fetched on demand. Rows with execution work stay on the board even if they have personal reminder
 fields. It uses the v2 status buckets and the Core terminal phases. A task with a saved completion time and no

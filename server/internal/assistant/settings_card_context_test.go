@@ -8,10 +8,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// cardChange is a setting card's Summary without the lines settingCardContextText adds under the change, in any of
+// cardChange is a setting card's Summary without the lines settingcard.Text adds under the change, in any of
 // the catalog's languages: what tests that predate them compare.
 func cardChange(summary string) string {
 	for _, l := range []i18n.Lang{"en", "zh-Hans", "ja"} {
@@ -69,35 +68,6 @@ func TestASettingCardWithoutAReasonSaysSo(t *testing.T) {
 	}
 	if got := s.LoadRulebooks(context.Background()); len(got) != 0 {
 		t.Fatalf("a declined change was saved: %+v", got)
-	}
-}
-
-func TestASettingCardContextIsShortOneLineAndKeepsSecretsOut(t *testing.T) {
-	l := i18n.Lang("en")
-	ctx := withSettingCardContext(context.Background(), "why\nwith  a\tbreak "+strings.Repeat("x", 400), "the pin is 1234")
-	got := settingCardContextText(ctx, l, "PIN", "assistant.pin", "", true)
-	if strings.Contains(got, "1234") || strings.Contains(got, "why") {
-		t.Fatalf("a sensitive setting's card shows the reason or quote:\n%s", got)
-	}
-	if !strings.Contains(got, i18n.T(l, "assistant-settings_tool.card_context_undo")) {
-		t.Fatalf("no undo line:\n%s", got)
-	}
-	got = settingCardContextText(ctx, l, "Title", "assistant.x", proto.DecisionIrreversible, false)
-	if !strings.Contains(got, i18n.T(l, "assistant-settings_tool.card_context_no_undo")) || strings.Contains(got, i18n.T(l, "assistant-settings_tool.card_context_undo")) {
-		t.Fatalf("an irreversible setting must say it cannot be undone:\n%s", got)
-	}
-	if strings.Contains(got, "\t") || strings.Contains(got, "why\nwith") || !strings.Contains(got, "why with a break") {
-		t.Fatalf("reason not on one line:\n%s", got)
-	}
-	if r := []rune(cleanContextLine(strings.Repeat("y", 1000))); len(r) != settingContextMost+1 {
-		t.Fatalf("cut to %d runes", len(r))
-	}
-	for _, lang := range []i18n.Lang{"en", "zh-Hans", "ja"} {
-		for _, key := range []string{"card_context_setting", "card_context_reason", "card_context_quote", "card_context_no_reason", "card_context_undo", "card_context_no_undo"} {
-			if v := i18n.T(lang, "assistant-settings_tool."+key); v == "" || v == "assistant-settings_tool."+key {
-				t.Errorf("%s: %s missing", lang, key)
-			}
-		}
 	}
 }
 

@@ -287,14 +287,18 @@ func (s *Store) AcquireManagerBackgroundLease(_ context.Context, name, holder st
 	return &db.ManagerBackgroundLease{Name: name, Holder: holder, Token: holder, ExpiresAt: time.Now().Add(ttl)}, nil
 }
 
-// RenewManagerBackgroundLease counts a renewal (Renewals) and answers what OnRenew says (nil: renewed).
+// RenewManagerBackgroundLease counts a renewal (Renewals) and answers what OnRenew says; without OnRenew it keeps the
+// lease its holder has, and answers db.ErrConversationLeaseLost to any other.
 func (s *Store) RenewManagerBackgroundLease(_ context.Context, l *db.ManagerBackgroundLease, ttl time.Duration) error {
 	s.mu.Lock()
 	s.renewals++
-	on := s.OnRenew
+	on, held := s.OnRenew, l != nil && s.words().held == l.Holder
 	s.mu.Unlock()
 	if on != nil {
 		return on()
+	}
+	if !held {
+		return db.ErrConversationLeaseLost
 	}
 	l.ExpiresAt = time.Now().Add(ttl)
 	return nil

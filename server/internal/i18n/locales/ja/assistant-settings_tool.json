@@ -47,6 +47,7 @@
   "title_briefing_waits": "朝夕のブリーフィングの停滞一覧",
   "change_briefing_waits": "朝夕のブリーフィングの停滞一覧：{before} → {after}",
   "change_weekly_review": "週次レビュー：{before} → {after}",
+  "change_progress_away": "戻ったときのまとめ：{before} → {after}",
   "title_interject_background": "割り込んだら実行中の作業をバックグラウンドへ",
   "change_interject_background": "「割り込んだら実行中の作業をバックグラウンドへ」：{before} → {after}",
   "title_claude_interactive": "Claude のチャットを対話型 Claude Code で動かす",

@@ -38,6 +38,7 @@ type Store struct {
 	// OnRenew answers a renewal of the background lease (nil: renewed); a test makes it say the lease was lost.
 	OnRenew  func() error
 	tw       *taskWords
+	pw       *progressWords
 	counts   int
 	renewals int
 }

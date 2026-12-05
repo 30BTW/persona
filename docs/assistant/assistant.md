@@ -572,7 +572,7 @@ Assistant-owned cards that can prepare their operation also offer **Have a quest
 
 A `persona_settings` change of one of the assistant's own settings (set, add, remove) is a card on the phone. Under the
 change itself (before → after) the card's text says which setting it is (title and key), why the assistant asks and the
-owner's own words that asked for it, and whether it can be undone (`assistant/settings_card_context.go`). The tool takes
+owner's own words that asked for it, and whether it can be undone (`assistant/settingcard/settingcard.go`). The tool takes
 `reason` and `user_quote` as optional inputs; without them the card says no reason was given, and a sensitive setting's
 card never shows them (they could carry what it redacts). Everything is in the card's `summary`, the text every client
 already shows, so an app that predates it needs no update. A setting classed irreversible (`proto.SettingDecisionClass`)

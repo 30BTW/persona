@@ -38,6 +38,8 @@ type OwnerUtterancePort interface {
 	// SeeOwnerWordsTask records that the owner has seen a task the triage opened: it is no longer new. A task the triage
 	// did not open, or one seen already, is left as it is.
 	SeeOwnerWordsTask(ctx context.Context, task assistantwire.TaskID) error
+	// OwnerWordsProgress is the progress conversation over this queue (owner_words_progress.go).
+	OwnerWordsProgress() OwnerWordsProgressPort
 }
 
 // What the port answers when it cannot do it (errors.Is tells them apart).
