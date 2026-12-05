@@ -17,7 +17,7 @@ await copyFile(join("src", "island.css"), join(island, "island.css"));
 await copyFile(join("src", "island.js"), join(island, "island.cjs"));
 await cp(join("src", "locales"), join("dist", "locales"), { recursive: true });
 await cp(join("src", "assets"), join("dist", "assets"), { recursive: true });
-for (const name of ["preload", "setup-preload", "island-preload", "contract", "link-contract", "notification-permission"]) {
+for (const name of ["preload", "setup-preload", "island-preload", "html-sandbox-preload", "contract", "link-contract", "notification-permission"]) {
   await rename(join("dist-preload", "desktop", "src", `${name}.cjs`), join("dist", `${name}.cjs`));
 }
 

@@ -19,6 +19,7 @@ import {
 import type { SavedHubRoute } from "./hub-route.js";
 import { allowPinnedSessionRequest, isValidPin, verifyPinnedCertificate } from "./tls-pin.js";
 import type { HubPin } from "./tls-pin.js";
+import { HtmlSandboxController, isSandboxedWindowOpen } from "./html-sandbox.js";
 import { setBadge } from "./badge.js";
 import { installDesktopIPC, DesktopNotifications } from "./ipc.js";
 import { applyDesktopThemeSource, parseDesktopThemeSource } from "./theme-source.js";
@@ -138,6 +139,7 @@ function activePinFor(address: HubAddress | undefined): HubPin | undefined {
   return { origin: address.url.origin, fp };
 }
 const windowPins = new WeakMap<BrowserWindow, string | undefined>();
+const windowHtmlSandboxes = new WeakMap<BrowserWindow, HtmlSandboxController>();
 function sessionPinKey(pin: HubPin | undefined): string | undefined {
   return pin ? `${pin.origin}#${pin.fp}` : undefined;
 }
@@ -145,13 +147,18 @@ async function applySessionPin(window: BrowserWindow, owner: HubAddress): Promis
   if (window.isDestroyed()) return;
   const pin = activePinFor(owner);
   const ses = window.webContents.session;
-  ses.webRequest.onBeforeRequest(
-    pin
-      ? (details, callback) => {
-          callback({ cancel: !allowPinnedSessionRequest(details.url, pin) });
-        }
-      : null,
-  );
+  const sandbox = windowHtmlSandboxes.get(window);
+  if (sandbox) {
+    sandbox.applySessionPin(pin);
+  } else {
+    ses.webRequest.onBeforeRequest(
+      pin
+        ? (details, callback) => {
+            callback({ cancel: !allowPinnedSessionRequest(details.url, pin) });
+          }
+        : null,
+    );
+  }
   ses.setCertificateVerifyProc((request, callback) => {
     callback(verifyPinnedCertificate({
       hostname: request.hostname,
@@ -280,7 +287,9 @@ function navigateFromDeepLink(raw: string): void {
 function secureHubWindow(window: BrowserWindow, openAdmin?: (url: string) => void): void {
   const contents = window.webContents;
   const targets = { admin: openAdmin, browser: (url: string) => { void shell.openExternal(url); } };
-  contents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(details => {
+    if (isSandboxedWindowOpen(details)) return { action: "deny" };
+    const { url } = details;
     openNewWindowLink(hub, url, { ...targets, here: page => { void window.loadURL(page); } });
     return { action: "deny" };
   });
@@ -472,6 +481,12 @@ async function showMain(): Promise<BrowserWindow | undefined> {
   // Hub Admin opens beside this window, never in it; it closes with this window, whose hub it belongs to.
   const admin = new AdminWindow(() => createAdminWindow(owner));
   secureHubWindow(current, url => { admin.open(url); });
+  // Tier 1 native HTML sandbox (ADR-2): frame-level navigation + webRequest blocking and non-persistent detached views.
+  const htmlSandbox = new HtmlSandboxController(current, {
+    getPin: () => activePinFor(owner),
+  });
+  windowHtmlSandboxes.set(current, htmlSandbox);
+  htmlSandbox.install();
   closeToTray(current, () => quitting);
   // A call ringing in this window's page (ring.ts, #21403): its notification's Answer and Decline, the Dock bouncing
   // (the taskbar flashing elsewhere), and the window shown in front without taking the keyboard.
@@ -533,6 +548,7 @@ async function showMain(): Promise<BrowserWindow | undefined> {
       applyDesktopThemeSource(nativeTheme, theme, () => applySurfaceStyle(current, surfaceStyle));
       void store().update({ themeSource: theme });
     },
+    htmlSandbox,
   });
   const save = () => {
     if (current.isDestroyed() || current.isMinimized()) return;
@@ -555,7 +571,7 @@ async function showMain(): Promise<BrowserWindow | undefined> {
   // The island's state is this page's (#7669): once the page is gone (a hub change destroys this window, its renderer
   // crashed), the island forgets it, so nothing of this hub stays at the notch; a newer page's state stays.
   current.webContents.on("render-process-gone", () => island.forget(page));
-  current.once("closed", () => { nativeTheme.removeListener("updated", onThemeUpdated); removeIPC(); island.forget(page); admin.close(); if (mainWindow === current) mainWindow = undefined; });
+  current.once("closed", () => { nativeTheme.removeListener("updated", onThemeUpdated); removeIPC(); htmlSandbox.dispose(); island.forget(page); admin.close(); if (mainWindow === current) mainWindow = undefined; });
   if (owner) {
     await applySessionPin(current, owner);
     const targetURL = pendingInitialURL && pendingInitialURL.origin === owner.url.origin && inHub(owner, pendingInitialURL.href)
@@ -566,6 +582,7 @@ async function showMain(): Promise<BrowserWindow | undefined> {
       await current.loadURL(targetURL);
     } catch (error) {
       removeIPC();
+      htmlSandbox.dispose();
       if (mainWindow === current) mainWindow = undefined;
       if (!current.isDestroyed()) current.destroy();
       if (owner === hub && generation === hubWindow.generation) connectionFailed = true;
@@ -574,6 +591,7 @@ async function showMain(): Promise<BrowserWindow | undefined> {
     }
     if (quitting || owner !== hub || generation !== hubWindow.generation || current.isDestroyed()) {
       removeIPC();
+      htmlSandbox.dispose();
       if (mainWindow === current) mainWindow = undefined;
       if (!current.isDestroyed()) current.destroy();
       return undefined;

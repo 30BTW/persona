@@ -132,6 +132,71 @@ export type DesktopMeetingTranscriptionEvent =
   | { readonly type: "error"; readonly code: DesktopMeetingTranscriptionErrorCode; readonly message?: string }
   | { readonly type: "ended" };
 
+/** Display modes supported by the detached Tier 1 WebContentsView host. */
+export type DesktopHtmlSandboxDisplayMode = "side_panel" | "fullscreen";
+
+/** Bounds of a detached Tier 1 HTML sandbox view in CSS pixels relative to the hub window's content area. */
+export interface DesktopHtmlSandboxBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Input to open a detached Tier 1 HTML card inside the non-persistent memory partition. */
+export interface DesktopHtmlSandboxOpenOptions {
+  /** Caller-chosen unique identifier for this detached view. */
+  readonly id: string;
+  readonly displayMode: DesktopHtmlSandboxDisplayMode;
+  /** Self-contained HTML document rendered in the isolated partition. */
+  readonly html: string;
+  /** Per-instance nonce echoed on every bridge and lifecycle event from this view. */
+  readonly nonce: string;
+  readonly bounds: DesktopHtmlSandboxBounds;
+  readonly dark?: boolean;
+}
+
+/** Incremental update for an already open detached Tier 1 HTML view. */
+export interface DesktopHtmlSandboxUpdateOptions {
+  readonly id: string;
+  readonly html?: string;
+  readonly bounds?: DesktopHtmlSandboxBounds;
+  readonly displayMode?: DesktopHtmlSandboxDisplayMode;
+  readonly dark?: boolean;
+  readonly visible?: boolean;
+}
+
+export interface DesktopHtmlSandboxResult {
+  readonly ok: boolean;
+  readonly error?: string;
+}
+
+/** Bridge and lifecycle events emitted by a detached Tier 1 HTML view back to the hub renderer. */
+export type DesktopHtmlSandboxEvent =
+  | { readonly id: string; readonly nonce: string; readonly kind: "reply"; readonly text: string }
+  | { readonly id: string; readonly nonce: string; readonly kind: "open"; readonly url: string }
+  | { readonly id: string; readonly nonce: string; readonly kind: "resize"; readonly height: number }
+  | { readonly id: string; readonly nonce: string; readonly kind: "crashed"; readonly reason: string }
+  | { readonly id: string; readonly nonce: string; readonly kind: "closed" };
+
+/** Verification status of the Electron Tier 1 native HTML sandbox (ADR-2). */
+export interface DesktopHtmlSandboxStatus {
+  readonly mode: "electron-webrequest";
+  readonly verified: boolean;
+  /** Prefix for inline sandboxed iframe `name` attributes (complementing `about:srcdoc` detection). */
+  readonly frameMarker: string;
+  /** Non-persistent memory-only partition isolated from the hub's persistent session. */
+  readonly partition: "persona-assistant-html";
+}
+
+/** Electron Tier 1 native HTML sandbox capability and detached `side_panel` / `fullscreen` view lifecycle. */
+export interface DesktopHtmlSandbox extends DesktopHtmlSandboxStatus {
+  openDetached(options: DesktopHtmlSandboxOpenOptions): Promise<DesktopHtmlSandboxResult>;
+  updateDetached(options: DesktopHtmlSandboxUpdateOptions): Promise<DesktopHtmlSandboxResult>;
+  closeDetached(id?: string): Promise<void>;
+  onEvent(callback: (event: DesktopHtmlSandboxEvent) => void): () => void;
+}
+
 export interface DesktopBridge {
   dictationSupported?(): boolean;
   startDictation?(options?: { readonly lang?: string }): Promise<{ readonly ok: boolean; readonly error?: DesktopDictationErrorCode }>;
@@ -193,4 +258,10 @@ export interface DesktopBridge {
   stopRing?(id: string): void;
   /** What the person did with a ringing call's notification, for the page to answer or decline as its own buttons do. */
   onRingAction?(callback: (id: string, action: DesktopRingAction) => void): () => void;
+  /**
+   * Electron Tier 1 native HTML sandbox (ADR-2): exposed only when main-process `will-frame-navigate` and
+   * `webRequest.onBeforeRequest` guards are installed and verified. When absent (or `verified !== true`), the web
+   * renderer falls back automatically to Lane 2A.
+   */
+  readonly htmlSandbox?: DesktopHtmlSandbox;
 }

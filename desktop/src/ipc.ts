@@ -10,6 +10,8 @@ import type { HubAddress } from "./urls.js";
 import type { IslandStatus } from "./island-model.js";
 import type { PageRoutes } from "./page-routes.js";
 import type { DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome } from "../../spec/desktop-bridge.js";
+import { unverifiedHtmlSandboxStatus } from "./html-sandbox-policy.js";
+import type { DesktopHtmlSandboxIPC } from "./html-sandbox-policy.js";
 import { parseDesktopThemeSource } from "./theme-source.js";
 
 function text(value: unknown, maximum: number): string {
@@ -77,6 +79,8 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   readonly live: { readonly set: (value: unknown) => void; readonly clear: () => void };
   /** Calls ringing in the page (ring.ts, #21403): rung, stopped, and all stopped once its document is gone. */
   readonly ring: { readonly ring: (value: unknown) => void; readonly stop: (id: unknown) => void; readonly stopAll: () => void };
+  /** Electron Tier 1 native HTML sandbox controller (ADR-2); omitted defaults fail closed (`verified: false`). */
+  readonly htmlSandbox?: DesktopHtmlSandboxIPC;
 }): () => void {
   const authorized = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean => {
     if (window.isDestroyed()) return false;
@@ -85,16 +89,16 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   };
   const dictation = new DesktopDictation(event => { if (!window.isDestroyed()) window.webContents.send("desktop:dictation-event", event); }, dictationHelperPath(app.getAppPath()));
   const meetingTranscription = new DesktopMeetingTranscription(event => { if (!window.isDestroyed()) window.webContents.send("desktop:meeting-transcribe-event", event); }, meetingTranscriptionHelperPath(app.getAppPath()));
-  // A document that goes (navigated away, crashed, closed) takes its dictation, meeting transcription, calls and recordings with it.
-  const cleanupDictation = () => { dictation.cancel(); meetingTranscription.cancel(); deps.live.clear(); deps.ring.stopAll(); };
+  // A document that goes (navigated away, crashed, closed) takes its dictation, meeting transcription, calls, recordings and detached HTML views with it.
+  const cleanupDictation = () => { dictation.cancel(); meetingTranscription.cancel(); deps.live.clear(); deps.ring.stopAll(); deps.htmlSandbox?.closeAll(); };
   const onNavigation = (_event: Electron.Event, _url: string, isInPlace: boolean, isMainFrame: boolean) => { if (isMainFrame && !isInPlace) cleanupDictation(); };
   window.webContents.on("did-start-navigation", onNavigation);
   window.webContents.on("render-process-gone", cleanupDictation);
   window.on("closed", cleanupDictation);
   const onQuit = (event: Electron.Event) => { if (!event.defaultPrevented) cleanupDictation(); }; // kept on: nothing ends
   app.on("before-quit", onQuit);
-  const names = ["desktop:dictation-supported", "desktop:dictation-stop", "desktop:dictation-cancel", "desktop:meeting-transcribe-supported", "desktop:meeting-transcribe-pause", "desktop:meeting-transcribe-stop", "desktop:meeting-transcribe-cancel", "desktop:notification-permission", "desktop:badge", "desktop:notify", "desktop:notifications-clear", "desktop:notification-close", "desktop:presence", "desktop:open-local-settings", "desktop:island-state", "desktop:page-started", "desktop:notification-listening", "desktop:window-chrome", "desktop:surface-style", "desktop:theme-source", "desktop:live", "desktop:ring", "desktop:ring-stop"];
-  const handlers = ["desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set"];
+  const names = ["desktop:dictation-supported", "desktop:dictation-stop", "desktop:dictation-cancel", "desktop:meeting-transcribe-supported", "desktop:meeting-transcribe-pause", "desktop:meeting-transcribe-stop", "desktop:meeting-transcribe-cancel", "desktop:notification-permission", "desktop:badge", "desktop:notify", "desktop:notifications-clear", "desktop:notification-close", "desktop:presence", "desktop:open-local-settings", "desktop:island-state", "desktop:page-started", "desktop:notification-listening", "desktop:window-chrome", "desktop:surface-style", "desktop:theme-source", "desktop:live", "desktop:ring", "desktop:ring-stop", "desktop:html-sandbox-status"];
+  const handlers = ["desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close"];
   const releaseOwnership = ipcOwner.install();
   for (const name of names) ipcMain.removeAllListeners(name);
   for (const name of handlers) ipcMain.removeHandler(name);
@@ -193,6 +197,23 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     if (!authorized(event)) return;
     const theme = parseDesktopThemeSource(value);
     if (theme) deps.setThemeSource(theme);
+  });
+  listen("desktop:html-sandbox-status", (event: Electron.IpcMainEvent) => {
+    event.returnValue = authorized(event) && deps.htmlSandbox
+      ? deps.htmlSandbox.status()
+      : unverifiedHtmlSandboxStatus();
+  });
+  ipcMain.handle("desktop:html-sandbox-open", (event, options: unknown) => {
+    if (!authorized(event) || !deps.htmlSandbox) return { ok: false, error: "sandbox_unverified" };
+    return deps.htmlSandbox.openDetached(options);
+  });
+  ipcMain.handle("desktop:html-sandbox-update", (event, options: unknown) => {
+    if (!authorized(event) || !deps.htmlSandbox) return { ok: false, error: "sandbox_unverified" };
+    return deps.htmlSandbox.updateDetached(options);
+  });
+  ipcMain.handle("desktop:html-sandbox-close", (event, id: unknown) => {
+    if (!authorized(event) || !deps.htmlSandbox) return undefined;
+    return deps.htmlSandbox.closeDetached(id);
   });
   return () => {
     cleanupDictation();

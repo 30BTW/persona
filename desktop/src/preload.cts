@@ -1,11 +1,53 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopBridge, DesktopDictationEvent, DesktopIslandState, DesktopLive, DesktopLiveAction, DesktopMeetingTranscriptionEvent, DesktopNotification, DesktopRing, DesktopRingAction, DesktopPresence, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome } from "../../spec/desktop-bridge";
+import type { DesktopBridge, DesktopDictationEvent, DesktopHtmlSandbox, DesktopHtmlSandboxEvent, DesktopHtmlSandboxOpenOptions, DesktopHtmlSandboxStatus, DesktopHtmlSandboxUpdateOptions, DesktopIslandState, DesktopLive, DesktopLiveAction, DesktopMeetingTranscriptionEvent, DesktopNotification, DesktopRing, DesktopRingAction, DesktopPresence, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome } from "../../spec/desktop-bridge";
 
 // Fixed, self-contained CommonJS capabilities; no arbitrary IPC, tokens, socket messages or Node access.
 // The annotation makes every version-1 capability, including its signature, a compile-time requirement.
 // A route for this page waits in the main process until the page's app listens (page-routes.ts, #10282): a new
 // document does not listen yet, and onOpenNotification says when it does, after its listener is in place.
 ipcRenderer.send("desktop:page-started");
+
+function readVerifiedHtmlSandbox(): DesktopHtmlSandbox | undefined {
+  let raw: unknown;
+  try {
+    raw = ipcRenderer.sendSync("desktop:html-sandbox-status");
+  } catch {
+    return undefined;
+  }
+  if (!raw || typeof raw !== "object") return undefined;
+  const status = raw as Partial<DesktopHtmlSandboxStatus>;
+  if (
+    status.mode !== "electron-webrequest" ||
+    status.verified !== true ||
+    typeof status.frameMarker !== "string" ||
+    status.frameMarker.length === 0 ||
+    status.partition !== "persona-assistant-html"
+  ) {
+    return undefined;
+  }
+  return Object.freeze({
+    mode: status.mode,
+    verified: true,
+    frameMarker: status.frameMarker,
+    partition: status.partition,
+    openDetached(options: DesktopHtmlSandboxOpenOptions) {
+      return ipcRenderer.invoke("desktop:html-sandbox-open", options);
+    },
+    updateDetached(options: DesktopHtmlSandboxUpdateOptions) {
+      return ipcRenderer.invoke("desktop:html-sandbox-update", options);
+    },
+    closeDetached(id?: string) {
+      return ipcRenderer.invoke("desktop:html-sandbox-close", id);
+    },
+    onEvent(callback: (event: DesktopHtmlSandboxEvent) => void): () => void {
+      const listener = (_event: Electron.IpcRendererEvent, event: DesktopHtmlSandboxEvent) => callback(event);
+      ipcRenderer.on("desktop:html-sandbox-event", listener);
+      return () => { ipcRenderer.removeListener("desktop:html-sandbox-event", listener); };
+    },
+  });
+}
+
+const htmlSandbox = readVerifiedHtmlSandbox();
 const api = Object.freeze({
   version: 1,
   dictationSupported() { return ipcRenderer.sendSync("desktop:dictation-supported") === true; },
@@ -80,6 +122,7 @@ const api = Object.freeze({
     ipcRenderer.on("desktop:ring-action", listener);
     return () => { ipcRenderer.removeListener("desktop:ring-action", listener); };
   },
+  ...(htmlSandbox ? { htmlSandbox } : {}),
 } satisfies DesktopBridge);
 
 contextBridge.exposeInMainWorld("personaDesktop", api);
