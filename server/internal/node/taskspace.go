@@ -213,7 +213,7 @@ func (n *Node) reopenWorktreeTab(ctx context.Context, h *herdrHost, staleID, cwd
 			return created, err
 		}
 	}
-	c, err := target.c.WorkspaceCreate(ctx, cwd, filepath.Base(cwd), startShellEnvFor(n.dir)...)
+	c, err := target.c.WorkspaceCreate(ctx, cwd, filepath.Base(cwd), startShellEnvAt(ctx, n.dir, cwd)...)
 	if err != nil {
 		return nil, err
 	}

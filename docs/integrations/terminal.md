@@ -812,6 +812,36 @@ config/secrets.json
   through herdr, `worktree.snapshot` and a local task workspace. `node/worktree_live_test.go` (`herdrlive`) checks the
   `.env` in a worktree a real herdr makes.
 
+### Ports for a worktree's dev servers (#23209)
+
+Agents working in parallel worktrees of one repository would all start their dev servers on the framework defaults
+(3000, 5173, 8000…), so the second one fails or talks to the first one's server. Borrowing Worktrunk's `hash_port`, every
+linked worktree gets a block of 10 ports of its own in 20000–29999 (below the Linux and macOS ephemeral ranges), and the
+shell of each start tab the node opens in it is given:
+
+| Variable | Value |
+| --- | --- |
+| `PERSONA_PORT` | the block's first port, for example `24130` |
+| `PERSONA_PORT_RANGE` | the whole block, for example `24130-24139` |
+| `PORT` | the same as `PERSONA_PORT`: the variable most dev servers already read |
+
+- **Which block**: FNV-1a of the worktree's branch (a task's `task/<todo id>`; the folder when detached) picks one of
+  1,000 blocks, so restarts, resumes and every Agent in the worktree get the same ports. The repository's worktrees are
+  taken together: in the order of their keys, each takes its own block or the next free one, so two worktrees of one
+  repository never share a block. The answer depends only on which worktrees exist. Its limit: a new worktree whose
+  key sorts earlier and lands on an existing worktree's block takes it for later starts; Agents already running keep
+  the environment they started with.
+- **Where**: start tabs on engines that take an environment for a new shell (herdr, the Herdr App, Orca), in a linked
+  worktree. The main checkout, a folder outside a repository and a bare repository get nothing and keep the defaults;
+  so do Tern's tabs (no environment) and terminals the user opens. The variables are not startup switches: the typed
+  start line keeps them (`node/startenv.go`).
+- **Metadata**: `worktree.status` reports the block as `port` and `port_range` (`docs/protocol/protocol.md`).
+- **Not a reservation**: nothing holds the ports; a program outside Persona can still take one. The range only keeps
+  Persona's worktrees apart from each other and from the defaults.
+- **Tests**: `node/worktree_ports_test.go`: the hash's range and determinism, collision probing, order independence,
+  the main checkout and folders outside a repository, two real `git worktree add` worktrees, and the start tab's
+  environment.
+
 ## 24. Full herdr UI: a PTY client, switchable beside Single pane (#2357)
 
 Moshi web defaults to a full herdr client (herdr sidebar, tabs, splits); Control mode shows only the selected pane, Persona's original observe/control approach (sections 1–20). User wants both, easy switching and a little animation,

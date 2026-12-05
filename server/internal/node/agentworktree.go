@@ -191,6 +191,12 @@ func (n *Node) worktreeStatusOn(ctx context.Context, kind, cwd string, rt *runti
 				break
 			}
 		}
+		// the ports its start tabs get for dev servers (worktree_ports.go); a runtime's tabs get no such environment
+		if !runtime {
+			if base, ok := worktreePortFor(parseWorktreeList(out), st.Path); ok {
+				st.Port, st.PortRange = base, worktreePortRange(base)
+			}
+		}
 	}
 	if st.Root != "" {
 		if b, err := git(ctx, st.Root, "branch", "--show-current"); err == nil {

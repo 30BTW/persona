@@ -358,6 +358,10 @@ type WorktreeStatus struct {
 	Checkouts  string `json:"checkouts,omitempty"`
 	Dirty      int    `json:"dirty"`
 	Unmerged   int    `json:"unmerged"`
+	// Port and PortRange: the block of ports the node gives this linked worktree's start tabs for dev servers
+	// (PERSONA_PORT, PERSONA_PORT_RANGE, PORT; #23209). Absent for the main checkout and on runtime engines.
+	Port      int    `json:"port,omitempty"`
+	PortRange string `json:"port_range,omitempty"`
 }
 
 // WorktreeRemoved is what worktree.remove did.
