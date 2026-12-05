@@ -209,7 +209,9 @@
   // Same boundary guard as lib/context-xml.js contextBody(): untrusted page text
   // must never be able to open/close a context block. Kept local because this file
   // is an IIFE classic script, not an ESM module.
-  const CONTEXT_TAG_RE = /<(\s*\/?\s*(?:persona|jarvis)-context\b)/gi;
+  const compatibility = root.PersonaCompatibility;
+  if (!compatibility) throw new Error("lib/compatibility.js must load before lib/annotation-logic.js");
+  const CONTEXT_TAG_RE = new RegExp(`<(\\s*\\/?\\s*(?:persona-context|${compatibility.legacyContextTag})\\b)`, "gi");
   function contextBody(text) {
     const s = String(text ?? "");
     return s.includes("<") ? s.replace(CONTEXT_TAG_RE, "&lt;$1") : s;

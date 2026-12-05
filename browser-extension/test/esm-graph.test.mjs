@@ -13,7 +13,7 @@ const read = (rel) => readFileSync(join(root, rel), "utf8");
 // worker fail to link, so background messaging would silently die. Pin the rule
 // that ESM entry points only load them for side effects.
 test("globalThis-installed logic files expose no ESM exports and are side-effect imported", () => {
-  for (const f of ["lib/url-rules.js", "lib/annotation-logic.js"]) {
+  for (const f of ["lib/url-rules.js", "lib/compatibility.js", "lib/annotation-logic.js"]) {
     const src = read(f);
     assert.equal(/^\s*export\s+/m.test(src), false, `${f} must stay export-free (globalThis install)`);
   }

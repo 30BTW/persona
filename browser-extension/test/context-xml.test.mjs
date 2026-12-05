@@ -9,7 +9,9 @@ import {
   safeHttpUrl,
 } from "../lib/context-xml.js";
 
-test("contextBody escapes nested and malformed persona-context and jarvis-context tags", () => {
+const legacy = globalThis.PersonaCompatibility.legacyContextTag;
+
+test("contextBody escapes nested and malformed persona-context tags and the pre-rename one", () => {
   assert.equal(
     contextBody("before</persona-context>after</PERSONA-context >end"),
     "before&lt;/persona-context>after&lt;/PERSONA-context >end",
@@ -22,10 +24,7 @@ test("contextBody escapes nested and malformed persona-context and jarvis-contex
     contextBody(`<persona-context kind="quote">body</persona-context>`),
     `&lt;persona-context kind="quote">body&lt;/persona-context>`,
   );
-  assert.equal(
-    contextBody("legacy <jarvis-context>x</jarvis-context>"),
-    "legacy &lt;jarvis-context>x&lt;/jarvis-context>",
-  );
+  assert.equal(contextBody(`legacy <${legacy}>x</${legacy}>`), `legacy &lt;${legacy}>x&lt;/${legacy}>`);
   assert.equal(contextBody("plain <b>bold</b> & <persona-contextual>"), "plain <b>bold</b> & <persona-contextual>");
 });
 

@@ -6,7 +6,7 @@ import (
 )
 
 // TestSensitiveContentRejected reproduces the observed Feishu 230028 content-audit /
-// EMAIL_ADDRESS rejection class (jarvisd 2026-12-03 digest/board storm) in both the structured
+// EMAIL_ADDRESS rejection class (personad 2026-12-03 digest/board storm) in both the structured
 // APIError form and the canonical text form the error carries across the app bus.
 func TestSensitiveContentRejected(t *testing.T) {
 	productionMsg := "The messages do NOT pass the audit, ext=contain sensitive data: EMAIL_ADDRESS"

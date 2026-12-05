@@ -55,6 +55,7 @@
       ],
       "js": [
         "lib/url-rules.js",
+        "lib/compatibility.js",
         "lib/annotation-logic.js",
         "lib/hotkeys.js",
         "annotation-mode.js",

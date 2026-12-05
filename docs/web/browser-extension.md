@@ -37,7 +37,7 @@ The unpacked Manifest V3 extension lives in `browser-extension/` (no build step 
   User comment (or localized default prompt when left blank)
   ```
 
-  Any literal `<persona-context>` / `</persona-context>` / `<jarvis-context>` tag inside the selected text is escaped (`&lt;…`), attributes are XML-escaped, and only `http://` / `https://` URLs are included in `url`.
+  Any literal `<persona-context>` / `</persona-context>` tag inside the selected text, and the pre-rename context tag a hub still reads (`browser-extension/lib/compatibility.js`), is escaped (`&lt;…`), attributes are XML-escaped, and only `http://` / `https://` URLs are included in `url`.
 - **Delivery and failure recovery**:
   - Resolves the main conversation via `GET /api/v1/assistant`, then sends to `POST /api/v1/sessions/{mid}/{sid}/messages` with `client_msg_id` and `X-Persona-Op-Id` (or `POST /api/v1/assistant/conversations` with `main: true` when no main conversation exists yet).
   - Never navigates away from the current page.

@@ -184,14 +184,14 @@ func TestMCPToolsNeedAProgram(t *testing.T) {
 // whatever the extension is called, as long as it meets the prefix rule.
 func TestMCPToolHubNames(t *testing.T) {
 	// Pin that the names below really are the legacy-table entries.
-	if got := compat.LegacyTool("persona_settings"); got != "jarvis_settings" {
+	if got := compat.LegacyTool("persona_settings"); got != compat.SettingsTool {
 		t.Fatalf("legacy table changed: persona_settings -> %q", got)
 	}
 	for _, c := range []struct{ id, name string }{
-		{"persona", "persona_settings"}, // LegacyTool maps it to the older jarvis_settings
-		{"ask", "ask_persona"},          // LegacyTool maps it to the older ask_jarvis
-		{"jarvis", "jarvis_settings"},   // Tool/MCPToolIdentity map the older name forward
-		{"ask", "ask_jarvis"},           // Tool maps the older name forward
+		{"persona", "persona_settings"},         // LegacyTool maps it to the older settings tool name
+		{"ask", "ask_persona"},                  // LegacyTool maps it to the older voice tool name
+		{compat.MCPServer, compat.SettingsTool}, // Tool/MCPToolIdentity map the older name forward
+		{"ask", compat.VoiceTool},               // Tool maps the older name forward
 	} {
 		raw := mcpToolsManifest(t, c.id, []map[string]any{mcpTool(func(it map[string]any) { it["id"] = c.name })}, nil)
 		_, err := Parse(raw)

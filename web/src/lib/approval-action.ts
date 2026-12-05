@@ -1,5 +1,6 @@
 // Presentation only. ApprovalReview continues to use the conservative approvalImpact decision.
 import { approvalImpact, literalShellCommands, type ApprovalImpact } from "./approval-impact";
+import { PERSONA_SERVERS } from "./compatibility";
 import type { Interaction } from "./types";
 
 type Impact = ApprovalImpact | "local_read" | "local_change";
@@ -127,6 +128,12 @@ function patchActions(raw: unknown): Action[] {
   return actions.length ? actions : [unknown];
 }
 
+/** A tool's name without its `mcp__<server>__` prefix when the server is Persona, under its current or an older name. */
+function personaToolName(tool: string): string {
+  const prefix = /^mcp__(.+?)__/.exec(tool);
+  return prefix && PERSONA_SERVERS.has(prefix[1]) ? tool.slice(prefix[0].length) : tool;
+}
+
 export function approvalAction(ix: Interaction): { verbs: string[]; impact: Impact; complex: boolean } {
   const tool = ix.tool_name ?? "";
   const policyImpact = approvalImpact(ix);
@@ -135,7 +142,7 @@ export function approvalAction(ix: Interaction): { verbs: string[]; impact: Impa
   else if (ix.gated_command || shellTools.includes(tool)) actions = commandActions(ix);
   else if (tool === "apply_patch") actions = patchActions(ix.tool_input?.input);
   else {
-    const name = tool.replace(/^mcp__(?:persona|jarvis)__/, "");
+    const name = personaToolName(tool);
     actions = [Object.hasOwn(toolActions, name) ? toolActions[name] : policyImpact && policyImpact !== "unknown" ? effect(policyImpact, policyImpact) : unknown];
   }
   const verbs = [...new Set(actions.map(({ verb }) => verb))];

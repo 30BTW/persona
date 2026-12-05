@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import "../lib/compatibility.js";
 import "../lib/annotation-logic.js";
 
 const A = globalThis.PersonaAnnotationLogic;

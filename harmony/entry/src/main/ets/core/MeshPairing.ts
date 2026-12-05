@@ -4,6 +4,8 @@
  * Zero ArkUI/ArkTS kit dependencies so Node host tests can import directly.
  */
 
+import { canonicalPersonaLink } from './WireCompatibility.ts';
+
 export const MAX_ALT_CANDIDATES: number = 8;
 export const MAX_VIA_CANDIDATES: number = 8;
 export const CENTER_GRACE_MS: number = 1500;
@@ -276,7 +278,8 @@ function upgradeBaseUrlWithTlsPort(baseUrl: string, tlsText: string): string {
 }
 
 /**
- * Pure TypeScript parser for `persona://pair?...` (and legacy `jarvis://pair?...`) pairing links.
+ * Pure TypeScript parser for `persona://pair?...` pairing links (and the pre-rename scheme, which
+ * WireCompatibility's canonicalPersonaLink maps to it).
  * Supports repeatable `via=` alongside `url, token, hub, fp, tls, alt`; links with zero `via`
  * behave identically to prior releases.
  */
@@ -284,13 +287,13 @@ export function parsePairingLink(input: string): ParsedPairingLink {
   if (!input || typeof input !== 'string' || input.length > 16384) {
     throw new Error('invalid_pairing');
   }
-  const trimmed = input.trim();
-  const uriMatch = /^(persona|jarvis):\/\/([^/?#]+)(\/[^?#]*)?(?:\?([^#]*))?(#.*)?$/i.exec(trimmed);
+  const trimmed = canonicalPersonaLink(input.trim());
+  const uriMatch = /^persona:\/\/([^/?#]+)(\/[^?#]*)?(?:\?([^#]*))?(#.*)?$/.exec(trimmed);
   if (!uriMatch) throw new Error('invalid_pairing');
-  const authority = uriMatch[2];
-  const path = uriMatch[3] || '';
-  const query = uriMatch[4] || '';
-  const fragment = uriMatch[5] || '';
+  const authority = uriMatch[1];
+  const path = uriMatch[2] || '';
+  const query = uriMatch[3] || '';
+  const fragment = uriMatch[4] || '';
   if (authority.includes('@') || authority.toLowerCase() !== 'pair') {
     throw new Error('invalid_pairing');
   }

@@ -1,11 +1,14 @@
 // Canonical `<persona-context>` formatting matching web/src/lib/context-body.ts and web/src/lib/context-xml.ts.
 
-export const CONTEXT_TAG_RE = /<(\s*\/?\s*(?:persona|jarvis)-context\b)/gi;
+import "./compatibility.js";
+
+const { legacyContextTag } = globalThis.PersonaCompatibility;
+export const CONTEXT_TAG_RE = new RegExp(`<(\\s*\\/?\\s*(?:persona-context|${legacyContextTag})\\b)`, "gi");
 export const MAX_SELECTION_CHARS = 16_000;
 export const DEFAULT_COMMENT = "Look at the passage above.";
 
 /**
- * Escapes `<` in any literal opening or closing `<persona-context>` / `<jarvis-context>` tag
+ * Escapes `<` in any literal opening or closing `<persona-context>` tag, or the pre-rename one (lib/compatibility.js),
  * inside the selected passage so untrusted page content can never break block boundaries.
  */
 export function contextBody(text) {
