@@ -389,9 +389,12 @@ func (s *Service) recordQueuedDoubt(to string, msg *relayMsg) {
 func (s *Service) tryDirectRelay(ctx context.Context, machine, to string, msg *relayMsg) error {
 	tried := time.Now().UTC()
 	if msg.Tool != superviseTool {
-		err := s.deliverRelay(ctx, machine, to, *msg)
+		holdAt, err := s.deliverRelayHold(ctx, machine, to, *msg)
 		if relayInDoubt(err) {
 			msg.TriedAt = tried
+			if !holdAt.IsZero() {
+				s.deferSupervisionHold(to, holdAt)
+			}
 		}
 		return err
 	}
@@ -459,7 +462,7 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 	}
 	*head = msg
 	if msg.Tool != superviseTool {
-		err = s.deliverRelay(ctx, machine, to, msg)
+		holdAt, err := s.deliverRelayHold(ctx, machine, to, msg)
 		if !relayInDoubt(err) {
 			// A refusal does not add any doubt. Retain the earlier try's mark, if there was one.
 			return previous, 0, err
@@ -469,6 +472,9 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 			return msg, 0, nil
 		}
 		s.recordQueuedDoubt(to, &msg)
+		if !holdAt.IsZero() {
+			s.deferSupervisionHold(to, holdAt)
+		}
 		return msg, wait, nil
 	}
 	res, round, err := s.sendRelay(ctx, machine, to, msg)

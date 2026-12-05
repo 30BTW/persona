@@ -256,3 +256,47 @@ func TestWithInjectedExtensionEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestWithInjectedRoutedCard(t *testing.T) {
+	h := &Hub{}
+	raw := prompts.RenderRoutedCard(prompts.RoutedCard{
+		Language: "zh-Hans", Source: "agent_permission", InteractionID: "ix_card_1",
+		Kind: "permission", Machine: "box", SessionID: "worker-1", Tool: "Bash",
+		Ask: "git status", Answer: true, Approval: true,
+	})
+	id := proto.SegmentOnceIDPrefix + "relay-000000000000000000000002"
+	supervisionText := prompts.RelayMessageText(raw, &proto.MessageSource{Kind: proto.SourceSupervision}, "relay-card-1")
+	legacyNoticeText := prompts.RelayMessageText(raw, &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}, "relay-card-legacy")
+	got := h.withInjected([]proto.Item{
+		{ID: "1", Role: "user", Kind: proto.KindText, Text: supervisionText},
+		{ID: "2", Role: "user", Kind: proto.KindText, Text: supervisionText, ClientMsgID: id},
+		{ID: "3", Role: "user", Kind: proto.KindText, Text: legacyNoticeText},
+		{ID: "4", Role: "user", Kind: proto.KindText, Text: legacyNoticeText, ClientMsgID: id},
+		{ID: "5", Role: "user", Kind: proto.KindText, Text: prompts.ProtectUserMessage(raw)},
+		{ID: "6", Role: "user", Kind: proto.KindText, Text: raw, ClientMsgID: "app-user-msg"},
+	})
+	for i := 0; i < 4; i++ {
+		it := got[i]
+		if it.Source == nil || it.Source.Kind != proto.SourceSupervision {
+			t.Fatalf("item %d: source = %+v, want supervision", i, it.Source)
+		}
+		if it.Injected == nil || it.Injected.Kind != proto.InjectedSystem || it.Injected.State != "supervise" ||
+			it.Injected.Level != "triage" || it.Injected.Line != prompts.RoutedCardInjectedLine {
+			t.Fatalf("item %d: injected = %+v", i, it.Injected)
+		}
+	}
+	for i := 4; i < 6; i++ {
+		if got[i].Injected != nil || got[i].Source != nil {
+			t.Fatalf("item %d: user message misclassified as internal card review: %+v", i, got[i])
+		}
+	}
+	for lang, want := range map[i18n.Lang]string{
+		i18n.En:     "Background card review",
+		i18n.ZhHans: "后台审核内部卡片",
+		i18n.Ja:     "バックグラウンドのカード審査",
+	} {
+		if line := injectedLine(lang, got[0].Injected); line != want {
+			t.Errorf("%s: injectedLine = %q, want %q", lang, line, want)
+		}
+	}
+}

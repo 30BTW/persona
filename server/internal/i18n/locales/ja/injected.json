@@ -15,6 +15,7 @@
   "ask_expired": "質問は回答がないまま期限切れになりました",
   "ask_closed": "質問は回答されずに閉じられました",
   "answer_again": "Personaが再回答を求めています",
+  "internal_card_review": "バックグラウンドのカード審査",
   "extension_event": "拡張機能イベント：{title}",
   "extension_event_generic": "拡張機能イベント",
   "answer_again_failed": "アシスタントから回答がありませんでした。メッセージをもう一度送ってください。",

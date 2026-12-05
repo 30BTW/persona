@@ -15,6 +15,7 @@
   "ask_expired": "问题到时间了，卡片上没有回答",
   "ask_closed": "问题卡片关掉了，没有回答",
   "answer_again": "Persona 正在补问",
+  "internal_card_review": "后台审核内部卡片",
   "extension_event": "扩展事件：{title}",
   "extension_event_generic": "扩展事件",
   "answer_again_failed": "助手没有给出答复。你可以再发一次消息。",

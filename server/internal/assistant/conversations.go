@@ -1191,6 +1191,9 @@ func (s *Service) relayWaitingFor(id string) (bool, bool) {
 }
 
 func (msg relayMsg) source() *proto.MessageSource {
+	if msg.standalonePermission() {
+		return &proto.MessageSource{Kind: proto.SourceSupervision}
+	}
 	if msg.watchesCardWake() {
 		return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
 	}
@@ -1206,7 +1209,7 @@ func (msg relayMsg) source() *proto.MessageSource {
 		if msg.ApprovalResultMarker == "" && !strings.HasPrefix(msg.From, approvalResultFrom) && prompts.ParseInjected(msg.Text) == nil {
 			return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
 		}
-	case prFollowupTool, taskEndTool, relayRefusedTool, keptwatch.Tool, pushDeliveryFailedTool, spawnNoticeTool, chatReplyTool, cardAgentPermission:
+	case prFollowupTool, taskEndTool, relayRefusedTool, keptwatch.Tool, pushDeliveryFailedTool, spawnNoticeTool, chatReplyTool:
 		return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
 	case extensionEventTool:
 		return &proto.MessageSource{Kind: proto.SourceExtension, Title: msg.FromTitle}
@@ -1222,15 +1225,20 @@ func (msg relayMsg) source() *proto.MessageSource {
 // deliverRelay sends one message into an assistant conversation and notes the hop it is working on. A quiet task's
 // notice (quiet.go) is its own text, and the work it starts is not a hop of any chain.
 func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg relayMsg) error {
+	_, err := s.deliverRelayHold(ctx, machine, to, msg)
+	return err
+}
+
+func (s *Service) deliverRelayHold(ctx context.Context, machine, to string, msg relayMsg) (time.Time, error) {
 	res, round, err := s.sendRelay(ctx, machine, to, msg)
 	if err != nil {
-		return err
+		return res.holdAt, err
 	}
 	if round {
 		s.superviseRoundAnswered(to, res)
 	}
 	s.relayDelivered(ctx, to, msg)
-	return nil
+	return res.holdAt, nil
 }
 
 // sendRelay performs the assistant.send RPC for a relayed message without marking supervision delivery complete.
@@ -1293,7 +1301,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	}
 	s.availInput(machine, to, relayKind(msg), time.Now())
 	var res superviseRoundReply
-	if msg.Tool == superviseTool {
+	if msg.Tool == superviseTool || msg.standalonePermission() {
 		if hold {
 			// Register only after admission, but before dispatch: a fast MCP call may precede assistant.send's answer.
 			res.holdAt, err = s.holdPushesFor(ctx, to, supervisionHold{
@@ -1338,7 +1346,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 		if !relayInDoubt(err) {
 			rollbackFollowup()
 		}
-		if msg.Tool == superviseTool && !relayInDoubt(err) { // in doubt, drainRelays lets go once it knows it did not go in
+		if (msg.Tool == superviseTool || msg.standalonePermission()) && !relayInDoubt(err) { // in doubt, drainRelays lets go once it knows it did not go in
 			s.discardSupervisionHold(ctx, to)
 		}
 		handed(err)
@@ -1379,6 +1387,7 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 			s.fleet.mu.Unlock()
 			s.workEvent(ix.MachineID, ix.SessionID, "ask_internal_delivered", map[string]any{"id": ix.ID, "to": to})
 		}
+		return
 	}
 	if msg.Tool == superviseTool {
 		s.backgroundRoundDelivered(ctx, to, msg, time.Now())

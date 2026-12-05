@@ -35,7 +35,11 @@ func (h *Hub) withInjected(items []proto.Item) []proto.Item {
 		}
 		in.Line = injectedLine(h.userLang(), in)
 		it.Injected = in
-		it.Source = prompts.ItemSource(*it)
+		if in.Kind == proto.InjectedSystem && in.State == "supervise" && it.Source != nil && it.Source.Kind == proto.SourceNotice {
+			it.Source = &proto.MessageSource{Kind: proto.SourceSupervision}
+		} else {
+			it.Source = prompts.ItemSource(*it)
+		}
 	}
 	return items
 }
@@ -98,6 +102,10 @@ func injectedLine(l i18n.Lang, in *proto.Injected) string {
 		}
 	case proto.InjectedSystem:
 		switch in.State {
+		case "supervise":
+			if prompts.IsRoutedCardInjected(in) {
+				return i18n.T(l, "injected.internal_card_review")
+			}
 		case "answer_again":
 			return i18n.T(l, "injected.answer_again")
 		case "inbox":

@@ -20,13 +20,19 @@ import (
 // known too; its tests render every template and parse the result, which keeps the two in step.
 
 var (
-	noticeHeadRe   = lazyre.New(`^🔔 任务「(.+)」(做完了|在等用户|被模型服务出错打断了|没开起来)(?:（(.+)）)?$`)
-	followupHeadRe = lazyre.New(`^⏰ (.+)（(你之前安排的跟进|定时任务(?:，每 [^）]+)?)）$`)
-	wakeHeadRe     = lazyre.New(`^⏰（Persona 叫醒你，第 \d+ 次）你上一轮停下时说在等「(.*?)」`)
-	superviseRe    = lazyre.New(`^📋 督办：你派出去的任务有 (\d+) 个要你处理$`)
-	inboxHeadRe    = lazyre.New(`^📥 收件箱事件「(.+)」有了下文$`)
-	askLaterHeadRe = lazyre.New(`^🔔 你 .+ 用 ask_user 问过用户（wait: false，当时没有等回答）：$`)
+	noticeHeadRe       = lazyre.New(`^🔔 任务「(.+)」(做完了|在等用户|被模型服务出错打断了|没开起来)(?:（(.+)）)?$`)
+	followupHeadRe     = lazyre.New(`^⏰ (.+)（(你之前安排的跟进|定时任务(?:，每 [^）]+)?)）$`)
+	wakeHeadRe         = lazyre.New(`^⏰（Persona 叫醒你，第 \d+ 次）你上一轮停下时说在等「(.*?)」`)
+	superviseRe        = lazyre.New(`^📋 督办：你派出去的任务有 (\d+) 个要你处理$`)
+	inboxHeadRe        = lazyre.New(`^📥 收件箱事件「(.+)」有了下文$`)
+	askLaterHeadRe     = lazyre.New(`^🔔 你 .+ 用 ask_user 问过用户（wait: false，当时没有等回答）：$`)
+	routedCardZhHeadRe = lazyre.New(`^请审核这张内部卡片[（(]([^）)]+)[）)]。?$`) // i18n-ignore: canonical server routed_card prompt
+	routedCardEnHeadRe = lazyre.New(`^(?:Non-owner card|Card)\s*\(([^)]+)\)\s*routed to you for a decision\.$`)
+	routedCardJaHeadRe = lazyre.New(`^この内部カード[（(]([^）)]+)[）)]を審査してください。?$`) // i18n-ignore: canonical server routed_card prompt
 )
+
+// RoutedCardInjectedLine is the canonical zh-Hans summary line for a routed internal card-review prompt.
+const RoutedCardInjectedLine = "后台审核内部卡片"
 
 // noticeMarker is in every task notice (assistant/task_notice): a first line alone could be the user's.
 const noticeMarker = "这是 Persona 的任务通知"
@@ -217,8 +223,39 @@ func ParseInjected(text string) *proto.Injected {
 			line = fmt.Sprintf("node 重启过，%d 个后台任务停了", n)
 		}
 		return &proto.Injected{Kind: proto.InjectedSystem, State: "lost_tasks", Line: line}
+	default:
+		if !hasSrcMeta || srcMeta != nil && (srcMeta.Kind == proto.SourceSupervision || srcMeta.Kind == proto.SourceNotice) {
+			return parseRoutedCard(head, rest)
+		}
 	}
 	return nil
+}
+
+func isRoutedCardRetryHead(head string) bool {
+	return strings.HasPrefix(head, "上一个回合没有处理这张卡片。请在本回合处理。用 interaction_answer 回答；") || // i18n-ignore: canonical server card_wake_retry prompt
+		strings.HasPrefix(head, "前のターンでこのカードが処理されませんでした。このターンで対応してください。interaction_answer で回答してください。") || // i18n-ignore: canonical server card_wake_retry prompt
+		strings.HasPrefix(head, "The previous turn left this card unhandled. Take action in this turn. Answer with interaction_answer.")
+}
+
+// parseRoutedCard recognizes canonical assistant/routed_card (and non-owner card_wake_retry) prompts so hubs mark them
+// as triage supervision turns, keeping raw card metadata and tool JSON out of user-facing chat bubbles.
+func parseRoutedCard(head, rest string) *proto.Injected {
+	if isRoutedCardRetryHead(head) {
+		head, rest, _ = strings.Cut(strings.TrimSpace(rest), "\n")
+	}
+	if !routedCardZhHeadRe.MatchString(head) && !routedCardEnHeadRe.MatchString(head) && !routedCardJaHeadRe.MatchString(head) {
+		return nil
+	}
+	nextLine, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
+	if !strings.HasPrefix(nextLine, "interaction_id=") {
+		return nil
+	}
+	return &proto.Injected{Kind: proto.InjectedSystem, State: "supervise", Level: "triage", Line: RoutedCardInjectedLine}
+}
+
+// IsRoutedCardInjected reports whether in is the triage supervision mark produced for a routed internal card prompt.
+func IsRoutedCardInjected(in *proto.Injected) bool {
+	return in != nil && in.Kind == proto.InjectedSystem && in.State == "supervise" && in.Line == RoutedCardInjectedLine
 }
 
 // wakeMetadata is the language-independent identity of newly localized wakes.
