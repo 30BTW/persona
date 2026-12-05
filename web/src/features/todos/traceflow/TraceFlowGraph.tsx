@@ -1,5 +1,6 @@
 import { t } from "../../../i18n";
 import { safeWebURL } from "../../../lib/format";
+import { conversationPage } from "../../../lib/conversation-page";
 import { href, onLinkClick, routeAt, type Route } from "../../../lib/router";
 import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
@@ -21,16 +22,26 @@ function safeDeepLink(raw?: string): string | undefined {
   return value;
 }
 
-function TraceFlowNode({ item, column }: { item: TraceFlowPresentationNode; column: string }) {
+function scopedDeepLinkRoute(route: Route | null, manager?: string): Route | null {
+  if (!route || !manager) return route;
+  if (route.name === "todos" && route.id) return { ...route, manager: route.manager ?? manager };
+  if (route.name === "persona" && route.sid) {
+    const owner = route.manager ?? manager;
+    return conversationPage(route.sid, route.mid, owner, route.at, Boolean(route.mid || owner));
+  }
+  return route;
+}
+
+function TraceFlowNode({ item, column, manager }: { item: TraceFlowPresentationNode; column: string; manager?: string }) {
   const { node, relation, current } = item;
   const label = traceFlowNodeLabel(node);
   const tone = TRACE_FLOW_STATUS_TOKENS[traceFlowStatusTone(node.status)];
   const isTodo = node.kind.trim().toLowerCase() === "todo";
   const deepLink = safeDeepLink(node.deep_link);
-  const deepLinkRoute = deepLink?.startsWith("/") ? routeAt(deepLink) : null;
+  const deepLinkRoute = scopedDeepLinkRoute(deepLink?.startsWith("/") ? routeAt(deepLink) : null, manager);
   // Backend todo ids are globally namespaced (todo:<id>); prefer its real /todos/<id> deep link, with a legacy-id fallback.
   const route: Route | null = isTodo
-    ? deepLinkRoute?.name === "todos" ? deepLinkRoute : { name: "todos", id: node.id.replace(/^todo:/, "") }
+    ? deepLinkRoute?.name === "todos" ? deepLinkRoute : { name: "todos", id: node.id.replace(/^todo:/, ""), ...(manager ? { manager } : {}) }
     : null;
   const clickableDeepLink = !route && deepLink && (!deepLink.startsWith("/") || deepLinkRoute !== null) ? deepLink : undefined;
   const classes = cx(
@@ -84,7 +95,7 @@ function TraceFlowNode({ item, column }: { item: TraceFlowPresentationNode; colu
   if (clickableDeepLink) {
     return (
       <a
-        href={clickableDeepLink}
+        href={deepLinkRoute ? href(deepLinkRoute) : clickableDeepLink}
         target={deepLinkRoute ? undefined : "_blank"}
         rel={deepLinkRoute ? undefined : "noreferrer noopener"}
         onClick={deepLinkRoute ? (event) => onLinkClick(event, deepLinkRoute) : undefined}
@@ -105,13 +116,13 @@ function TraceFlowNode({ item, column }: { item: TraceFlowPresentationNode; colu
   );
 }
 
-function TraceFlowColumn({ column, title, items }: { column: string; title: string; items: TraceFlowPresentationNode[] }) {
+function TraceFlowColumn({ column, title, items, manager }: { column: string; title: string; items: TraceFlowPresentationNode[]; manager?: string }) {
   if (items.length === 0) return <div aria-hidden className="hidden md:block" />;
   return (
     <section aria-label={title} data-testid={`todo-traceflow-column-${column}`} className="min-w-0 rounded-control bg-canvas p-2">
       <h3 className="mb-2 px-1 text-submeta font-medium text-ink-3">{title}</h3>
       <div className="flex flex-col gap-2">
-        {items.map((item) => <TraceFlowNode key={item.node.id} item={item} column={column} />)}
+        {items.map((item) => <TraceFlowNode key={item.node.id} item={item} column={column} manager={manager} />)}
       </div>
     </section>
   );
@@ -129,7 +140,7 @@ function FlowConnector({ show, testId }: { show: boolean; testId: string }) {
 }
 
 /** Structured, keyboard-accessible default view: origin/blockers → current to-do → outcomes/links. */
-export function TraceFlowGraph({ graph, todoId }: { graph: TodoJourneyGraph; todoId: string }) {
+export function TraceFlowGraph({ graph, todoId, manager }: { graph: TodoJourneyGraph; todoId: string; manager?: string }) {
   const layout = buildTraceFlowLayout(graph, todoId);
   if (!layout.current) {
     return (
@@ -143,11 +154,11 @@ export function TraceFlowGraph({ graph, todoId }: { graph: TodoJourneyGraph; tod
   return (
     <div role="group" data-testid="todo-traceflow-graph" aria-label={t("todo-traceflow.title")} className="py-2">
       <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] md:gap-2">
-        <TraceFlowColumn column="origin" title={t("todo-traceflow.origin_column")} items={layout.origin} />
+        <TraceFlowColumn column="origin" title={t("todo-traceflow.origin_column")} items={layout.origin} manager={manager} />
         <FlowConnector show={layout.origin.length > 0} testId="todo-traceflow-origin-connector" />
-        <TraceFlowColumn column="current" title={t("todo-traceflow.current_column")} items={[layout.current]} />
+        <TraceFlowColumn column="current" title={t("todo-traceflow.current_column")} items={[layout.current]} manager={manager} />
         <FlowConnector show={layout.outcomes.length > 0} testId="todo-traceflow-outcome-connector" />
-        <TraceFlowColumn column="outcomes" title={t("todo-traceflow.outcomes_column")} items={layout.outcomes} />
+        <TraceFlowColumn column="outcomes" title={t("todo-traceflow.outcomes_column")} items={layout.outcomes} manager={manager} />
       </div>
       {graph.truncated && (
         <div role="status" data-testid="todo-traceflow-truncated" className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-submeta text-ink-3">

@@ -38,9 +38,9 @@ function openInWindow(to: Route): MenuItem {
   return { key: "open-window", label: t("assistant-taskpanel.open_in_new_window"), icon: "external", onSelect: () => void window.open(href(to), "_blank", "noopener") };
 }
 
-export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: TaskPanelAgent; onClose: () => void }) {
-  const listed = useTodo(todoId);
-  const detail = useTodoDetail(todoId, listed?.manager);
+export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string; manager?: string; agent?: TaskPanelAgent; onClose: () => void }) {
+  const listed = useTodo(todoId, manager);
+  const detail = useTodoDetail(todoId, manager ?? listed?.manager);
   const todo = todoWithDetail(listed, detail);
   const st = useTaskState(todo);
   const sessions = useStore((s) => s.sessions);
@@ -81,6 +81,7 @@ export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: 
     </>;
   }
   const lead = st.lead;
+  const owner = todo.manager ?? manager;
   const linked = agent && todo.agents?.find((a) => a.machine_id === agent.mid && a.session_id === agent.sid);
   const awaitingLink = agent?.awaitingLink && !linked;
   const chosen = awaitingLink ? undefined : (linked && agents.includes(linked) ? linked : defaultAgent);
@@ -105,7 +106,7 @@ export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: 
     const s = (sessions[a.machine_id] ?? []).find((x) => x.session_id === a.session_id);
     const key = `${a.machine_id}/${a.session_id}`;
     return { key, label: s?.title || a.title || a.agent || a.session_id.slice(0, 8), state: s ? stateOf(s) : undefined, checked: chosen === a,
-      onSelect: () => openPanel({ kind: "task", todo: todoId, agent: { mid: a.machine_id, sid: a.session_id } }, { replace: true }) };
+      onSelect: () => openPanel({ kind: "task", todo: todoId, ...(owner ? { manager: owner } : {}), agent: { mid: a.machine_id, sid: a.session_id } }, { replace: true }) };
   });
   // Steps opened from Needs you use the same complete, round-bound action as the tray.
   const stepAction = hasStepAction ? (

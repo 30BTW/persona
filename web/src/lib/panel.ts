@@ -77,8 +77,8 @@ export type Panel =
   /** `manager`: the chat's it was opened from, which reads it (none: the default's). */
   | { kind: "link"; url: string; title?: string; manager?: string }
   /** A task of a conversation, opened from it while Agents open in the side panel (lib/agent-open.ts, #5424): its
-   *  Agent's chat (docs/assistant/unified-entry.md "Task details"). */
-  | { kind: "task"; todo: string; agent?: TaskPanelAgent }
+   *  Agent's chat (docs/assistant/unified-entry.md "Task details"). `manager` scopes ids shared by assistants. */
+  | { kind: "task"; todo: string; manager?: string; agent?: TaskPanelAgent }
   | { kind: "conversation-tasks"; mid: string; sid: string; manager: string }
   /** An Agent opened from a conversation while Agents open in the side panel (#5424), one no task stands for (#1113)
    *  included: its chat. */
@@ -176,7 +176,7 @@ function panelTargetKey(p: Panel): string {
     case "link":
       return `link:${p.manager ?? ""}:${p.url}`;
     case "task":
-      return `task:${p.todo}`;
+      return `task:${p.manager ?? ""}:${p.todo}`;
     case "conversation-tasks":
       return `conversation-tasks:${p.manager}:${p.mid}/${p.sid}`;
     case "usage":

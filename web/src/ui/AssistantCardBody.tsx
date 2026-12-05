@@ -299,9 +299,10 @@ export function CardBody({
   const displayMode = effectiveCardDisplayMode(requestedMode, viewportWidth);
 
   const baseModel: DataModelMap = useMemo(() => (isObject(raw.model) ? (raw.model as DataModelMap) : {}), [raw.model]);
+  const modelOverrides = draft.modelVersion === version ? draft.model : undefined;
   const liveModel: DataModelMap = useMemo(
-    () => (draft.model ? { ...baseModel, ...draft.model } : baseModel),
-    [baseModel, draft.model],
+    () => (modelOverrides ? { ...baseModel, ...modelOverrides } : baseModel),
+    [baseModel, modelOverrides],
   );
 
   const actions = useMemo(() => cardActions(raw), [raw]);
@@ -364,16 +365,20 @@ export function CardBody({
     if (exportMode || !key || isForbiddenProtoKey(key)) return;
     const candidate = { ...liveModel, [key]: value };
     if (!validateDataModel(candidate).ok) return;
-    patch((d) => ({ ...d, model: { ...(d.model ?? {}), [key]: value } }));
+    patch((d) => ({ ...d, model: { ...(d.modelVersion === version ? d.model : {}), [key]: value }, modelVersion: version }));
   };
 
   const go = (a: UIAction, chosen?: { item: UIItem; value: string }) => {
     const sem = actions.get(a.id);
     if (!sem) return;
-    if (sem.set) {
+    const setTarget = sem.set;
+    if (setTarget) {
       // UI v14 zero-roundtrip local DataModel mutation; never consumes persistent reply or asks confirm.
-      const res = applySetAction(liveModel, sem.set);
-      if (res.ok) patch((d) => ({ ...d, model: res.model }));
+      const res = applySetAction(liveModel, setTarget);
+      if (res.ok) {
+        const overrides = Object.fromEntries(Object.keys(setTarget).map((key) => [key, res.model[key]]));
+        patch((d) => ({ ...d, model: { ...(d.modelVersion === version ? d.model : {}), ...overrides }, modelVersion: version }));
+      }
       return;
     }
     if (sem.pop) return patch((d) => ({ ...d, stack: stack.slice(0, -1) }));

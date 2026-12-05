@@ -6,7 +6,7 @@
 // - Verified Electron Desktop -> Tier 1 (native Chromium isolation + detached `WebContentsView` for side_panel/fullscreen)
 // - Pure Web `sensitive` / default -> Lane 2A (QuickJS WASM worker + sanitize.ts + nonce frameShell)
 // - Pure Web `non_sensitive` + Lab/user opt-in -> Lane 2B (opaque-origin `srcdoc` + `default-src 'none'` CSP + morphdom + SEP-1865)
-// - Pure Web cross-origin `hello.sandbox_origin` -> Lane 2C (SEP-1865 dual-iframe proxy)
+// - Lane 2C is reserved for non-sensitive MCP resources with HTML payload transport; assistant HtmlCard never uses it
 //
 // `persona.reply` / `persona.open` and SEP-1865 `ui/message` / `ui/open-link` ALWAYS pass through Persona's native
 // confirmation modal outside the frame before touching the hub.
@@ -23,7 +23,6 @@ import { HIDDEN_GRACE_MS } from "../lib/html-runtime/limits";
 import { createMcpAppsHostBridge, type McpAppsHostBridge } from "../lib/html-runtime/mcp-apps-bridge";
 import { extractStreamingHtmlParts } from "../lib/html-runtime/morphdom";
 import {
-  buildLane2CProxyUrl,
   buildNativeSandboxDocument,
   getDesktopHtmlSandbox,
 } from "../lib/html-runtime/native-frame";
@@ -32,7 +31,6 @@ import type { StopReason } from "../lib/html-runtime/protocol";
 import { observePageThemeTokens, readPageThemeTokens, type ThemeSnapshot } from "../lib/html-runtime/theme-tokens";
 import {
   effectiveDisplayMode,
-  isValidCrossOriginSandbox,
   isVerifiedDesktopTier1,
   normalizeDisplayMode,
   resolveHtmlExecutionLane,
@@ -82,8 +80,6 @@ export interface HtmlCardProps {
   intelligentUI?: boolean;
   /** Optional Lab override (used in Demo Showcase / tests; defaults to store `assistant.visual_answers_lane2b`). */
   lane2bEnabled?: boolean;
-  /** Optional cross-origin sandbox host override (defaults to store `sandboxOrigin`). */
-  sandboxOrigin?: string;
   /** Optional local bridge handler for offline Demo Showcase previews (still shows native confirm modal first). */
   onLocalBridge?: (ask: BridgeAsk) => Promise<boolean> | boolean;
   /** Optional external display-mode change observer. */
@@ -104,7 +100,6 @@ export default function HtmlCard({
   displayMode: initialDisplayMode,
   intelligentUI: intelligentUIOverride,
   lane2bEnabled: lane2bOverride,
-  sandboxOrigin: sandboxOriginOverride,
   onLocalBridge,
   onDisplayModeChange,
   onThemeHotUpdate,
@@ -123,11 +118,9 @@ export default function HtmlCard({
 
   const storeIntelligentUI = useStore((s) => s.assistant?.intelligent_ui_v1 === true);
   const storeLane2b = useStore((s) => s.assistant?.visual_answers_lane2b === true);
-  const storeSandboxOrigin = useStore((s) => s.sandboxOrigin);
 
   const intelligentUI = intelligentUIOverride ?? storeIntelligentUI;
   const lane2bLabEnabled = lane2bOverride ?? storeLane2b;
-  const sandboxOrigin = sandboxOriginOverride ?? storeSandboxOrigin;
 
   const [userApprovedLane2b, setUserApprovedLane2b] = useState(false);
   const [requestedMode, setRequestedMode] = useState<HtmlDisplayMode>(() =>
@@ -164,12 +157,11 @@ export default function HtmlCard({
     () =>
       resolveHtmlExecutionLane({
         desktopSandbox,
-        sandboxOrigin,
         sensitivity,
         lane2bLabEnabled,
         userApprovedLane2b,
       }),
-    [desktopSandbox, sandboxOrigin, sensitivity, lane2bLabEnabled, userApprovedLane2b],
+    [desktopSandbox, sensitivity, lane2bLabEnabled, userApprovedLane2b],
   );
   const lane = laneResolution.lane;
 
@@ -351,12 +343,10 @@ export default function HtmlCard({
       return;
     }
 
-    // Tier 1 (Desktop inline), Lane 2B (non-sensitive opaque-origin srcdoc), or Lane 2C (cross-origin proxy)
+    // Tier 1 (Desktop inline) or Lane 2B (non-sensitive opaque-origin srcdoc)
     const fNonce = frameNonce();
-    const validatedSandboxOrigin = lane === "lane2c" ? isValidCrossOriginSandbox(sandboxOrigin) : null;
-    const targetOrigin = validatedSandboxOrigin ?? "*";
     const postToGuest = (message: Record<string, unknown>) => {
-      f.contentWindow?.postMessage(message, targetOrigin);
+      f.contentWindow?.postMessage(message, "*");
     };
 
     const mcp = createMcpAppsHostBridge({
@@ -386,7 +376,6 @@ export default function HtmlCard({
     let stopped = false;
     const onMessage = (e: MessageEvent) => {
       if (stopped || e.source !== f.contentWindow) return;
-      if (validatedSandboxOrigin && e.origin !== validatedSandboxOrigin) return;
       const m = e.data as Record<string, unknown> | null;
       if (!m || typeof m !== "object") return;
       // SEP-1865 JSON-RPC 2.0 request / notification
@@ -420,20 +409,14 @@ export default function HtmlCard({
       f.removeAttribute("name");
     }
 
-    if (validatedSandboxOrigin) {
-      f.removeAttribute("srcdoc");
-      f.src = buildLane2CProxyUrl(validatedSandboxOrigin, fNonce);
-      if (alive.current) setPhase({ kind: "running" });
-    } else {
-      f.removeAttribute("src");
-      f.srcdoc = buildNativeSandboxDocument({
-        html,
-        nonce: fNonce,
-        tier: lane,
-        dark: snap.dark,
-        themeVars: snap.vars,
-      });
-    }
+    f.removeAttribute("src");
+    f.srcdoc = buildNativeSandboxDocument({
+      html,
+      nonce: fNonce,
+      tier: lane,
+      dark: snap.dark,
+      themeVars: snap.vars,
+    });
 
     const card: RunningCard = {
       stop: () => {
@@ -464,7 +447,6 @@ export default function HtmlCard({
     version,
     lane,
     desktopSandbox,
-    sandboxOrigin,
     displayMode,
     onBridge,
     halt,

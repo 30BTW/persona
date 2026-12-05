@@ -91,8 +91,8 @@ describe("openTargetOf", () => {
     openTargetOf("persona://session/m1/s2");
     expect(mocks.navigate).toHaveBeenCalledWith({ name: "session", mid: "m1", sid: "s2" });
 
-    openTargetOf("persona://task/t-42");
-    expect(mocks.openTask).toHaveBeenCalledWith("t-42");
+    openTargetOf("persona://task/t-42", "mgr-1");
+    expect(mocks.openTask).toHaveBeenCalledWith("t-42", "mgr-1");
 
     openTargetOf("persona://kb/notes/a/b");
     expect(mocks.navigate).toHaveBeenCalledWith({ name: "kb", kind: "notes", id: "a/b" });

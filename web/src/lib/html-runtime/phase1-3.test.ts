@@ -116,31 +116,29 @@ describe("Phase 1 & 3: 3-Tier & sensitivity router + Desktop Tier 1", () => {
     expect(unverified.lane).toBe("lane2a");
   });
 
-  it("locks sensitive or unclassified cards to Lane 2A even when visual_answers_lane2b is ON", () => {
+  it("locks sensitive or unclassified cards to Lane 2A even with Lane 2B and a sandbox origin available", () => {
+    const sandboxOrigin = "https://sandbox.example.com";
+    const pageOrigin = "https://hub.example.com";
     expect(
-      resolveHtmlExecutionLane({ sensitivity: "sensitive", lane2bLabEnabled: true, userApprovedLane2b: true }).lane,
+      resolveHtmlExecutionLane({ sensitivity: "sensitive", lane2bLabEnabled: true, userApprovedLane2b: true, sandboxOrigin, pageOrigin }).lane,
     ).toBe("lane2a");
-    expect(resolveHtmlExecutionLane({ sensitivity: undefined, lane2bLabEnabled: true }).lane).toBe("lane2a");
+    expect(resolveHtmlExecutionLane({ sensitivity: undefined, lane2bLabEnabled: true, sandboxOrigin, pageOrigin }).lane).toBe("lane2a");
+    expect(resolveHtmlExecutionLane({ sensitivity: "future_classification", sandboxOrigin, pageOrigin }).lane).toBe("lane2a");
   });
 
-  it("routes non_sensitive to Lane 2B on Lab toggle or explicit user approval, and Lane 2C on valid cross-origin sandbox_origin", () => {
-    const defaultNonSens = resolveHtmlExecutionLane({ sensitivity: "non_sensitive", lane2bLabEnabled: false });
+  it("keeps every sensitivity class off Lane 2C while no production MCP HTML transport exists", () => {
+    const sandboxOrigin = "https://sandbox.example.com";
+    const pageOrigin = "https://hub.example.com";
+    const defaultNonSens = resolveHtmlExecutionLane({ sensitivity: "non_sensitive", lane2bLabEnabled: false, sandboxOrigin, pageOrigin });
     expect(defaultNonSens.lane).toBe("lane2a");
     expect(defaultNonSens.canOfferLane2bUpgrade).toBe(true);
 
-    expect(resolveHtmlExecutionLane({ sensitivity: "non_sensitive", lane2bLabEnabled: true }).lane).toBe("lane2b");
-    expect(resolveHtmlExecutionLane({ sensitivity: "non_sensitive", userApprovedLane2b: true }).lane).toBe("lane2b");
+    expect(resolveHtmlExecutionLane({ sensitivity: "non_sensitive", lane2bLabEnabled: true, sandboxOrigin, pageOrigin }).lane).toBe("lane2b");
+    expect(resolveHtmlExecutionLane({ sensitivity: "non_sensitive", userApprovedLane2b: true, sandboxOrigin, pageOrigin }).lane).toBe("lane2b");
 
-    expect(isValidCrossOriginSandbox("https://sandbox.example.com", "https://hub.example.com")).toBe("https://sandbox.example.com");
-    expect(isValidCrossOriginSandbox("https://hub.example.com", "https://hub.example.com")).toBeNull();
-    expect(
-      resolveHtmlExecutionLane({
-        sandboxOrigin: "https://sandbox.example.com",
-        pageOrigin: "https://hub.example.com",
-        sensitivity: "non_sensitive",
-      }).lane,
-    ).toBe("lane2c");
-    expect(buildLane2CProxyUrl("https://sandbox.example.com", "nonce123")).toContain("nonce=nonce123");
+    expect(isValidCrossOriginSandbox(sandboxOrigin, pageOrigin)).toBe(sandboxOrigin);
+    expect(isValidCrossOriginSandbox(pageOrigin, pageOrigin)).toBeNull();
+    expect(buildLane2CProxyUrl(sandboxOrigin, "nonce123")).toContain("nonce=nonce123");
   });
 
   it("falls back side_panel to fullscreen on narrow screens and freezes window.persona.host v1.1", () => {

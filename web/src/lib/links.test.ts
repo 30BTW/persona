@@ -120,6 +120,8 @@ describe("where a link opens", () => {
     expect(linkRoute(`${hub}/s/mac%20book/abc-1?view=chat`, false, hub)).toEqual({ kind: "agent", mid: "mac book", sid: "abc-1" });
     expect(linkRoute(`${hub}/todos?id=todo_1`, false, hub)).toEqual({ kind: "task", id: "todo_1" });
     expect(linkRoute(`${hub}/todos/todo_1`, false, hub)).toEqual({ kind: "task", id: "todo_1" });
+    expect(linkRoute(`${hub}/todos/todo_1?manager=mgr-b`, false, hub)).toEqual({ kind: "task", id: "todo_1", manager: "mgr-b" });
+    expect(linkRoute(`${hub}/todos?id=todo_1&manager=mgr-b`, false, hub)).toEqual({ kind: "task", id: "todo_1", manager: "mgr-b" });
     // the same paths elsewhere, and what does not name a page, stay web pages
     expect(linkRoute("https://other.example.com/s/m1/abc-1", false, hub).kind).toBe("web");
     expect(linkRoute("http://hub.example.com/s/m1/abc-1", false, hub).kind).toBe("web");
@@ -162,6 +164,10 @@ describe("where a link opens", () => {
       expect(getPanel()).toEqual({ kind: "agent", mid: "m1", sid: "abc-1" });
       openLink(`${hub}/todos?id=todo_1`);
       expect(getPanel()).toEqual({ kind: "task", todo: "todo_1" });
+      openLink(`${hub}/todos/todo_1?manager=mgr-url`, undefined, "mgr-context");
+      expect(getPanel()).toEqual({ kind: "task", todo: "todo_1", manager: "mgr-url" });
+      openLink(`${hub}/todos/todo_1`, undefined, "mgr-context");
+      expect(getPanel()).toEqual({ kind: "task", todo: "todo_1", manager: "mgr-context" });
       expect(vi.mocked(navigate).mock.calls.length).toBe(before);
       closePanel();
       narrow.value = true;
@@ -173,6 +179,24 @@ describe("where a link opens", () => {
       expect(vi.mocked(navigate).mock.calls.slice(-2)).toEqual([[{ name: "session", mid: "m1", sid: "abc-1" }, false, null], [{ name: "todos", id: "todo_1" }, false, null]]);
     } finally {
       closePanel();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("prefers a task URL's explicit manager over chat context and round-trips manager-stamped URLs", () => {
+    const hub = "https://hub.example.com";
+    const stamped = `${hub}/todos/todo_1?manager=mgr-url`;
+    vi.stubGlobal("location", { origin: hub, href: `${hub}/persona`, pathname: "/persona", search: "" });
+    vi.stubGlobal("matchMedia", (q: string) => ({ get matches() { return q === NARROW && false; }, addEventListener() {}, removeEventListener() {} }));
+    try {
+      expect(linkRoute(stamped, false, hub)).toEqual({ kind: "task", id: "todo_1", manager: "mgr-url" });
+      expect(linkHref(stamped)).toBe(stamped);
+      setAgentOpenMode("page");
+      openLink(stamped, undefined, "mgr-context");
+      expect(vi.mocked(navigate).mock.calls.at(-1)).toEqual([{ name: "todos", id: "todo_1", manager: "mgr-url" }, false, null]);
+    } finally {
+      closePanel();
+      setAgentOpenMode("panel");
       vi.unstubAllGlobals();
     }
   });

@@ -28,8 +28,8 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 });
 
-async function render(graph: TodoJourneyGraph, todoId = "todo-current") {
-  await act(async () => root.render(<TraceFlowGraph graph={graph} todoId={todoId} />));
+async function render(graph: TodoJourneyGraph, todoId = "todo-current", manager?: string) {
+  await act(async () => root.render(<TraceFlowGraph graph={graph} todoId={todoId} manager={manager} />));
 }
 
 describe("TraceFlowGraph render smoke", () => {
@@ -61,6 +61,27 @@ describe("TraceFlowGraph render smoke", () => {
     expect(session.getAttribute("rel")).toBeNull();
     await act(async () => session.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 })));
     expect(window.location.pathname).toBe("/s/demo/launch-planning");
+  });
+
+  it("keeps todo and conversation links on the journey's manager", async () => {
+    const graph: TodoJourneyGraph = {
+      nodes: [
+        { id: "todo:current", kind: "todo", label: "Current", status: "open", deep_link: "/todos/current" },
+        { id: "todo:parent", kind: "todo", label: "Parent", status: "done", deep_link: "/todos/parent" },
+        { id: "conversation:c1", kind: "conversation", label: "Origin", status: "done", deep_link: "/persona/c1" },
+      ],
+      edges: [
+        { from: "todo:parent", to: "todo:current", relation: "part_of" },
+        { from: "conversation:c1", to: "todo:current", relation: "origin" },
+      ],
+    };
+    await render(graph, "todo:current", "mgr-b");
+    expect(host.querySelector('[data-node-id="todo:current"]')?.getAttribute("href")).toBe("/todos?id=current&manager=mgr-b");
+    expect(host.querySelector('[data-node-id="todo:parent"]')?.getAttribute("href")).toBe("/todos?id=parent&manager=mgr-b");
+    const conversation = host.querySelector<HTMLAnchorElement>('[data-node-id="conversation:c1"]')!;
+    expect(conversation.getAttribute("href")).toBe("/persona/c1?manager=mgr-b");
+    await act(async () => conversation.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 })));
+    expect(window.location.pathname + window.location.search).toBe("/persona/c1?manager=mgr-b");
   });
 
   it("shows the truncation affordance without fabricating a count", async () => {

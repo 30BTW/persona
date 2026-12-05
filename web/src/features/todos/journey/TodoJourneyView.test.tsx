@@ -82,13 +82,14 @@ describe("TodoJourneyView", () => {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
-    await act(async () => root!.render(<TodoJourneyView todoId="t" personal={false} />));
+    await act(async () => root!.render(<TodoJourneyView todoId="t" manager="mgr-b" personal={false} />));
     await act(async () => host!.querySelector("[data-testid='todo-visual-canvas-mode-relationships']")!
       .dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(host.querySelector("[data-node-id='todo:t']")?.getAttribute("data-current")).toBe("true");
     const parent = host.querySelector("[data-node-id='todo:parent']")!;
-    expect(parent.getAttribute("href")).toBe("/todos?id=parent");
+    expect(parent.getAttribute("href")).toBe("/todos?id=parent&manager=mgr-b");
     expect(parent.getAttribute("href")).not.toContain("todo%3A");
+    expect(host.querySelector("[data-node-id='conversation:c1']")?.getAttribute("href")).toBe("/persona/c1?manager=mgr-b");
     expect(host.textContent).toContain("Conversation");
     expect(host.textContent).toContain("Run");
     expect(host.textContent).toContain("Done");

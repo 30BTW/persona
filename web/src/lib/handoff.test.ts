@@ -354,17 +354,26 @@ describe("where a task opens", () => {
   const with_ = (t: Todo): State => ({ ...getState(), todos: [t] });
 
   it("is its most pressing Agent's page, else the to-do's page", () => {
-    expect(taskRoute("t1", with_(todo([{ machine_id: "m1", session_id: "s1", linked_at: at }])))).toEqual({ name: "session", mid: "m1", sid: "s1" });
-    expect(taskRoute("t1", with_(todo([{ machine_id: "m1", session_id: "s1", linked_at: at, released_at: at }])))).toEqual({ name: "todos", id: "t1" });
-    expect(taskRoute("t1", with_(todo([])))).toEqual({ name: "todos", id: "t1" });
-    expect(taskRoute("t1", with_(todo([{ machine_id: "m1", session_id: "s1", linked_at: at, start_error: "launcher missing" }])))).toEqual({ name: "todos", id: "t1" });
-    expect(taskRoute("t1", with_({ ...todo([{ machine_id: "m1", session_id: "s1", linked_at: at, dismissed_at: at }]), manager: "mgr-b" }))).toEqual({ name: "todos", id: "t1", manager: "mgr-b" });
+    expect(taskRoute("t1", undefined, with_(todo([{ machine_id: "m1", session_id: "s1", linked_at: at }])))).toEqual({ name: "session", mid: "m1", sid: "s1" });
+    expect(taskRoute("t1", undefined, with_(todo([{ machine_id: "m1", session_id: "s1", linked_at: at, released_at: at }])))).toEqual({ name: "todos", id: "t1" });
+    expect(taskRoute("t1", undefined, with_(todo([])))).toEqual({ name: "todos", id: "t1" });
+    expect(taskRoute("t1", undefined, with_(todo([{ machine_id: "m1", session_id: "s1", linked_at: at, start_error: "launcher missing" }])))).toEqual({ name: "todos", id: "t1" });
+    expect(taskRoute("t1", undefined, with_({ ...todo([{ machine_id: "m1", session_id: "s1", linked_at: at, dismissed_at: at }]), manager: "mgr-b" }))).toEqual({ name: "todos", id: "t1", manager: "mgr-b" });
     expect(taskRoute("unknown")).toEqual({ name: "todos", id: "unknown" });
+  });
+
+  it("scopes duplicate ids to the card's manager and never falls back to another assistant's worker", () => {
+    const first = { ...todo([{ machine_id: "m-a", session_id: "s-a", linked_at: at }]), manager: "mgr-a" };
+    const second = { ...todo([{ machine_id: "m-b", session_id: "s-b", linked_at: at }]), manager: "mgr-b" };
+    const s = { ...getState(), todos: [first, second] };
+    expect(taskRoute("t1", "mgr-b", s)).toEqual({ name: "session", mid: "m-b", sid: "s-b" });
+    expect(taskRoute("t1", "mgr-b", { ...s, todos: [first] })).toEqual({ name: "todos", id: "t1", manager: "mgr-b" });
+    expect(panelIn({ sidePanel: { kind: "task", todo: "t1", manager: "mgr-b" } })).toEqual({ kind: "task", todo: "t1", manager: "mgr-b" });
   });
 
   it("opens an owner verification on the task page and returns there from the raw worker", async () => {
     const verifying = { ...todo([{ machine_id: "m1", session_id: "s1", linked_at: at }]), supervision: { supervisor: "owner", state: "user_check" as const } };
-    const report = taskRoute("t1", with_(verifying));
+    const report = taskRoute("t1", undefined, with_(verifying));
     expect(report).toEqual({ name: "todos", id: "t1" });
     leaveChat(report);
     openFromPage({ name: "session", mid: "m1", sid: "s1" });
@@ -389,6 +398,8 @@ describe("where it opens (#5424)", () => {
     expect(agentOpenMode()).toBe("panel");
     openTask("t1");
     expect(getPanel()).toEqual({ kind: "task", todo: "t1" });
+    openTask("t1", "mgr-b");
+    expect(getPanel()).toEqual({ kind: "task", todo: "t1", manager: "mgr-b" });
     openAgent("m1", "s1");
     expect(getPanel()).toEqual({ kind: "agent", mid: "m1", sid: "s1" });
     expect(location.pathname).toBe("/persona");

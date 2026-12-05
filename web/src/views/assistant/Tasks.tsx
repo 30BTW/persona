@@ -37,6 +37,7 @@ import { hasActiveAgentWork } from "../../lib/todo-triage";
 import { openTask } from "../../lib/handoff";
 import {} from "../../lib/router";
 import { plainMarkdown } from "../../lib/plain-markdown";
+import { sameManager } from "../../lib/manager-choice";
 import { LiveCard } from "../../ui/AssistantCard";
 import type { AssistantView } from "../../lib/extension-wire";
 import { getState, taskSessionLookup, useStore, type State } from "../../lib/store";
@@ -147,8 +148,8 @@ export function useTaskNow(todo: Todo | undefined): TaskNow | undefined {
   return useStore((s) => (todo ? taskNowIn(s, todo, plans) : undefined));
 }
 
-export function useTodo(id: string | undefined): Todo | undefined {
-  return useStore((s) => (id ? s.todos.find((t) => t.id === id) : undefined));
+export function useTodo(id: string | undefined, manager?: string): Todo | undefined {
+  return useStore((s) => (id ? s.todos.find((t) => t.id === id && (!manager || sameManager(t.manager, manager))) : undefined));
 }
 
 /** A task's status, failed too when a hub from before #1077 left it open and only its plan says the start failed. */

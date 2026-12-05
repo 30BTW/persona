@@ -16,9 +16,9 @@ export interface PersonaHostCapability {
 export interface LaneResolutionInput {
   /** `window.personaDesktop?.htmlSandbox` when running inside Electron Desktop. */
   desktopSandbox?: Partial<DesktopHtmlSandbox> | null;
-  /** Optional cross-origin sandbox host advertised in `hello.sandbox_origin`. */
+  /** Optional cross-origin sandbox host. It does not activate Lane 2C while no production HTML payload transport exists. */
   sandboxOrigin?: string;
-  /** Current page origin (defaults to `window.location.origin`). */
+  /** Current page origin (defaults to `window.location.origin`), reserved for a future transported MCP resolver. */
   pageOrigin?: string;
   /** Context/card sensitivity classification. Absent or unknown fails closed to `"sensitive"`. */
   sensitivity?: ViewSensitivity | string;
@@ -29,10 +29,10 @@ export interface LaneResolutionInput {
 }
 
 export interface LaneResolution {
-  lane: ExecutionLane;
+  /** Lane 2C is excluded until a production MCP caller supplies an HTML payload transport. */
+  lane: Exclude<ExecutionLane, "lane2c">;
   reason:
     | "desktop_tier1_verified"
-    | "sandbox_origin_lane2c"
     | "non_sensitive_lane2b_lab"
     | "non_sensitive_lane2b_user"
     | "sensitive_locked_lane2a"
@@ -73,14 +73,17 @@ export function isValidCrossOriginSandbox(sandboxOrigin: string | undefined, pag
 }
 
 /**
- * Resolves the execution lane for an assistant HTML card or MCP App.
+ * Resolves the execution lane for an assistant HTML card. MCP resources with Lane 2C transport need a separate
+ * transport-owning caller; none exists in production today.
  *
  * Security invariants:
  * - Verified Electron Desktop always runs in Tier 1 (OS/Chromium webRequest + will-frame-navigate isolation).
  * - Unverified Desktop or plain Web browser never enters Tier 1.
  * - `sensitive` or unspecified/unclassified sensitivity is strictly locked to Lane 2A on pure Web (never Lane 2B).
  * - `non_sensitive` enters Lane 2B when `visual_answers_lane2b` Lab is enabled or on explicit per-card user click.
- * - Cross-origin `hello.sandbox_origin` activates Lane 2C dual-iframe proxy on pure Web.
+ * - Lane 2C is currently unavailable here: no production MCP resource caller has HTML payload transport.
+ *   `sandbox_origin` never overrides the sensitivity guard or changes an assistant HTML card away from Lane 2A/2B.
+ *   A future non-sensitive MCP resource needs a transport-owning execution path before it can select Lane 2C.
  */
 export function resolveHtmlExecutionLane(input: LaneResolutionInput): LaneResolution {
   const nonSensitive = input.sensitivity === "non_sensitive";
@@ -89,15 +92,6 @@ export function resolveHtmlExecutionLane(input: LaneResolutionInput): LaneResolu
     return {
       lane: "tier1",
       reason: "desktop_tier1_verified",
-      canOfferLane2bUpgrade: false,
-      nonSensitive,
-    };
-  }
-
-  if (isValidCrossOriginSandbox(input.sandboxOrigin, input.pageOrigin)) {
-    return {
-      lane: "lane2c",
-      reason: "sandbox_origin_lane2c",
       canOfferLane2bUpgrade: false,
       nonSensitive,
     };

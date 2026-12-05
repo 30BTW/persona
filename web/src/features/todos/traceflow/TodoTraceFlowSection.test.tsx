@@ -35,8 +35,9 @@ afterEach(async () => {
 
 describe("TodoTraceFlowSection", () => {
   it("renders graph props and toggles to the lazy Mermaid view without a data loader", async () => {
-    await act(async () => root.render(<TodoTraceFlowSection graph={richTraceFlowGraph("todo-current")} todoId="todo-current" />));
+    await act(async () => root.render(<TodoTraceFlowSection graph={richTraceFlowGraph("todo-current")} todoId="todo-current" manager="mgr-b" />));
     await flush();
+    expect(host.querySelector('[data-column="current"]')?.getAttribute("href")).toBe("/todos?id=todo-current&manager=mgr-b");
     expect(host.querySelector('[data-testid="todo-traceflow-graph"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="todo-traceflow-mermaid-code"]')).toBeNull();
 

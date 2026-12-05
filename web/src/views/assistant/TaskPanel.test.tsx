@@ -146,6 +146,18 @@ it("renders notes, acceptance criteria, links, a deadline and quick actions with
   expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url).endsWith(`/todos/${todo.id}`) && init?.method === "PATCH")).toBe(true);
 });
 
+it("scopes duplicate task ids and detail reads to the panel's manager", async () => {
+  const other = { ...task([]), manager: "mgr-a", title: "Assistant A task" };
+  const owned = { ...task([]), manager: "mgr-b", title: "Assistant B task" };
+  servedListRow = other;
+  await open({ kind: "task", todo: owned.id, manager: "mgr-b" }, owned, []);
+  expect(host.querySelector("aside header")?.textContent).toContain("Assistant B task");
+  expect(host.querySelector("aside header")?.textContent).not.toContain("Assistant A task");
+  expect(vi.mocked(fetch).mock.calls.some(([url, init]) =>
+    String(url).endsWith(`/todos/${owned.id}`) && new Headers(init?.headers).get("X-Persona-Manager") === "mgr-b"
+  )).toBe(true);
+});
+
 it("opens and closes to-do details without replacing the Agent transcript", async () => {
   const todo = { ...task(), notes: "Release checklist for the worker" };
   await open({ kind: "task", todo: todo.id }, todo);

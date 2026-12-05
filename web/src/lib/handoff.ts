@@ -11,6 +11,7 @@ import { agentOpenMode } from "./agent-open";
 import { onOverlayEntry } from "./back-close";
 import { stripBase } from "./base";
 import { openPanel, type Panel } from "./panel";
+import { sameManager } from "./manager-choice";
 import { navigate, routeAt, type Route } from "./router";
 import { getState, taskSessionLookup, type State } from "./store";
 import { reviewState } from "./supervision";
@@ -80,7 +81,7 @@ if (typeof addEventListener !== "undefined") {
 /** The side panel a hand-off left this history entry's conversation with (only a task's or an Agent's), if any. */
 export function panelIn(state: unknown = current()): Panel | undefined {
   const v = entry(entry(state)[PANEL]);
-  if (v.kind === "task" && typeof v.todo === "string") return { kind: "task", todo: v.todo };
+  if (v.kind === "task" && typeof v.todo === "string") return { kind: "task", todo: v.todo, ...(typeof v.manager === "string" && v.manager ? { manager: v.manager } : {}) };
   if (v.kind === "agent" && typeof v.mid === "string" && typeof v.sid === "string") return { kind: "agent", mid: v.mid, sid: v.sid };
   return left?.back && left.path === address() ? left.panel : undefined;
 }
@@ -164,19 +165,21 @@ export function taskChatAgents(todo: Todo) {
   return (todo.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at && !a.start_error && a.machine_id && a.session_id);
 }
 
-/** Full-page hand-off: the owner reviews a personal verification on the task page. Other tasks open their active worker when available. */
-export function taskRoute(id: string, s: State = getState()): Route {
-  const todo = s.todos.find((x) => x.id === id);
+/** Full-page hand-off: the owner reviews a personal verification on the task page. Other tasks open their active worker when available.
+ *  A known manager scopes duplicate ids; without its list row, the task page falls back to a manager-stamped read. */
+export function taskRoute(id: string, manager?: string, s: State = getState()): Route {
+  const todo = s.todos.find((x) => x.id === id && (!manager || sameManager(x.manager, manager)));
   const lead = todo && reviewState(todo) !== "user_check"
     ? mostUrgentAgent({ ...todo, agents: taskChatAgents(todo) }, taskSessionLookup(s))?.agent : undefined;
-  return lead ? { name: "session", mid: lead.machine_id, sid: lead.session_id } : { name: "todos", id, manager: todo?.manager };
+  const owner = manager ?? todo?.manager;
+  return lead ? { name: "session", mid: lead.machine_id, sid: lead.session_id } : { name: "todos", id, ...(owner ? { manager: owner } : {}) };
 }
 
 /** Opens a task from a conversation: in the side panel (its Agent's chat, TaskPanel), or as a page, its most pressing
  *  Agent's, or the to-do's while no Agent is on it. */
-export function openTask(id: string) {
-  if (agentOpenMode() === "panel") openPanel({ kind: "task", todo: id });
-  else leaveChat(taskRoute(id));
+export function openTask(id: string, manager?: string) {
+  if (agentOpenMode() === "panel") openPanel({ kind: "task", todo: id, ...(manager ? { manager } : {}) });
+  else leaveChat(taskRoute(id, manager));
 }
 
 /** Opens an Agent from a conversation: in the side panel (AgentPanel), or as its page. */

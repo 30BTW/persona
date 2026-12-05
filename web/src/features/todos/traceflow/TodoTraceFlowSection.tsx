@@ -14,9 +14,9 @@ type View = "layers" | "flowchart";
  * Fetch-free relationship content for VisualCanvas. The canvas owns the section shell, collapse and fullscreen;
  * this component owns only the relationship perspective's local structured/flowchart presentation choice.
  */
-export function TodoTraceFlowSection({ graph, todoId }: { graph: TodoJourneyGraph; todoId: string }) {
+export function TodoTraceFlowSection({ graph, todoId, manager }: { graph: TodoJourneyGraph; todoId: string; manager?: string }) {
   const [view, setView] = useState<View>("layers");
-  useEffect(() => setView("layers"), [todoId]);
+  useEffect(() => setView("layers"), [todoId, manager]);
 
   const complex = shouldOfferTraceFlowMermaid(graph, todoId);
   const shownView: View = complex ? view : "layers";
@@ -60,7 +60,7 @@ export function TodoTraceFlowSection({ graph, todoId }: { graph: TodoJourneyGrap
           <TraceFlowMermaid graph={graph} />
         </Suspense>
       ) : (
-        <TraceFlowGraph graph={graph} todoId={todoId} />
+        <TraceFlowGraph graph={graph} todoId={todoId} manager={manager} />
       )}
     </div>
   );

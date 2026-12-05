@@ -52,7 +52,7 @@ export function TodoJourneyView({ todoId, manager, updatedAt, personal }: { todo
     <>
       <TodoJourneySummary journey={state.data} />
       <VisualCanvas journey={state.data} personal={personal}>
-        <TodoTraceFlowSection graph={state.data.graph} todoId={state.data.todo_id} />
+        <TodoTraceFlowSection graph={state.data.graph} todoId={state.data.todo_id} manager={manager} />
       </VisualCanvas>
       {state.error && <p role="status" className="mt-1 text-submeta text-ink-3">{t("todo-journey.refresh_failed", { error: state.error })}</p>}
     </>

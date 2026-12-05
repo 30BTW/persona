@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CardExportMode } from "../../ui/AssistantCard";
 import { CardBody } from "../../ui/AssistantCardBody";
-import { resetCards } from "../../lib/assistant-views";
+import { getDraft, resetCards } from "../../lib/assistant-views";
 import { loadPages } from "../../lib/lazy-page";
 import { CellStrip, Diagram } from "./ViewBody14";
 
@@ -216,6 +216,7 @@ describe("UI v14 native components, reactivity, and export mode", () => {
     expect(host.querySelector('[title="198.05 FLOP/B"]')).not.toBeNull();
     expect(host.textContent).toContain("256x14");
     expect(host.textContent).toContain("4.10 GB");
+    expect(getDraft("conv-v14", "card-v14")?.model).toEqual({ batch: 256 });
 
     // Click Action.reply button -> submits evaluated BindableString values
     const replyBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Send Selection"))!;
@@ -243,6 +244,45 @@ describe("UI v14 native components, reactivity, and export mode", () => {
     expect(host.textContent).toContain("198.05 FLOP/B");
     expect(host.querySelector('[data-assistant-card="fallback"]')).toBeNull();
     expect(host.querySelector('[data-v14-component="diagram"] svg')).not.toBeNull();
+  });
+
+  it("keeps only Action.set targets and resets model overrides when view_update advances the version", () => {
+    const onLocalReply = vi.fn();
+    const card = (version: number, count: number, label: string): Record<string, unknown> => ({
+      fallback: "Model fallback",
+      model: { count, label, untouched: `server-v${version}` },
+      sections: [{ items: [
+        { type: "text", text: { $expr: ["fmt", "{0}:{1}", ["get", "count"], ["get", "label"]] } },
+        { type: "button", title: "Increment", action: { id: "increment", set: { count: { $expr: ["add", ["get", "count"], 1] } } } },
+        { type: "button", title: "Send model", action: {
+          id: "send_model",
+          reply: "Send model",
+          values: {
+            count: { $expr: ["fmt", "{0}", ["get", "count"]] },
+            label: { $expr: ["get", "label"] },
+            untouched: { $expr: ["get", "untouched"] },
+          },
+        } },
+      ] }],
+    });
+    act(() => root.render(<CardBody raw={card(1, 1, "old")} conversation="conv-versioned" cardKey="card-versioned" version={1} source="live" onLocalReply={onLocalReply} />));
+    act(() => [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Increment"))!.click());
+    expect(host.textContent).toContain("2:old");
+    expect(getDraft("conv-versioned", "card-versioned")).toMatchObject({ model: { count: 2 }, modelVersion: 1 });
+    expect(getDraft("conv-versioned", "card-versioned")?.model).not.toHaveProperty("label");
+
+    act(() => root.render(<CardBody raw={card(2, 10, "new")} conversation="conv-versioned" cardKey="card-versioned" version={2} source="live" onLocalReply={onLocalReply} />));
+    expect(host.textContent).toContain("10:new");
+    expect(host.textContent).not.toContain("2:old");
+    act(() => [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Send model"))!.click());
+    expect(onLocalReply).toHaveBeenCalledWith({
+      actionId: "send_model",
+      reply: "Send model",
+      values: { count: "10", label: "new", untouched: "server-v2" },
+    });
+
+    act(() => [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Increment"))!.click());
+    expect(getDraft("conv-versioned", "card-versioned")).toMatchObject({ model: { count: 11 }, modelVersion: 2 });
   });
 
   it("enforces visual_answers_density (text_only and compact)", () => {
