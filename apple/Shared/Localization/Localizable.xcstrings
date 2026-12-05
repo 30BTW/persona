@@ -71,6 +71,42 @@
         }
       }
     },
+    "%lld more images, tap to view": {
+      "comment": "VoiceOver label of the ninth picture of a message with more than nine (#23286): it shows +N and opens the viewer there.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more image, tap to view"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more images, tap to view"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほか%lld枚の画像、タップして表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还有 %lld 张图片，点按查看"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "After each finished Agent reply, a card lists the files it changed, with Review. Syncs across your devices.": {
       "comment": "Settings › Agent: footer of the Changed files switch",
       "extractionState": "manual",
