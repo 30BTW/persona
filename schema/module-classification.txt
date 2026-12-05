@@ -456,6 +456,7 @@ apple apple/Persona/Views/Mail mail
 apple apple/Packages/BeautifulUI appearance-styles
 apple apple/Packages/PersonaCore core
 apple apple/Packages/PersonaInputKit core
+apple apple/Packages/PersonaIntegrations core
 apple apple/Packages/PersonaKit core
 apple apple/Packages/PersonaModuleAPI core
 apple apple/Packages/PersonaScreenCore screen-share

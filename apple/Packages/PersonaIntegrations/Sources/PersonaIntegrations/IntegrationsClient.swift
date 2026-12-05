@@ -1,0 +1,238 @@
+import Foundation
+import PersonaWire
+
+/// Bound to one hub and one credential context. The transport supplies authentication to this request.
+public actor IntegrationsClient {
+    public typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
+
+    private static let managerHeader = "X-Persona-Manager"
+    private static let builtInManager = IntegrationManagerID("assistant")
+    private let baseURL: URL
+    private let extensionRoot: String
+    private let transport: Transport
+
+    /// Pass false when the hub hello does not advertise the renamed extension routes.
+    public init(baseURL: URL, usesExtensionRoutes: Bool, transport: @escaping Transport) {
+        self.baseURL = baseURL
+        self.extensionRoot = usesExtensionRoutes ? "extensions" : "plugins"
+        self.transport = transport
+    }
+
+    /// The roster is a hub-level read. A bare 404 is the pre-roster hub response.
+    public func roster() async throws(IntegrationFailure) -> IntegrationRoster? {
+        do throws(IntegrationFailure) {
+            let result: IntegrationRoster = try await get(["managers"], manager: nil)
+            let ids = result.managers.map(\.id)
+            guard Self.validManager(result.defaultManager), ids.allSatisfy(Self.validManager),
+                  Set(ids).count == ids.count else { throw .invalidResponse }
+            return result
+        } catch .http(status: 404, code: nil, message: _) {
+            return nil
+        }
+    }
+
+    public func catalog(for manager: IntegrationManagerID) async throws(IntegrationFailure) -> IntegrationCatalogSource {
+        guard Self.validManager(manager) else { throw .scopeMismatch }
+        if let roster = try await roster() {
+            guard let entry = roster.managers.first(where: { $0.id == manager }) else { throw .unknownManager }
+            guard entry.online else { throw .offline }
+            if entry.integrationsProjectionV1 == true {
+                let catalog: IntegrationCatalog = try await get(["assistant", "integrations"], manager: manager)
+                try validate(catalog.availability, manager: manager)
+                for item in catalog.items { try validate(item, manager: manager) }
+                let counts = catalog.counts
+                guard min(counts.all, counts.channels, counts.data, counts.tools) >= 0 else { throw .invalidResponse }
+                return .projection(catalog)
+            }
+        } else if manager != Self.builtInManager {
+            throw .unknownManager
+        }
+        return .legacy(await legacyCatalog(for: manager))
+    }
+
+    public func detail(for ref: IntegrationRef) async throws(IntegrationFailure) -> IntegrationDetail {
+        try validate(ref, manager: ref.manager)
+        guard IntegrationKind.all.contains(ref.kind) else { throw .unsupportedResource }
+        let detail: IntegrationDetail = try await get(["assistant", "integrations", ref.kind.rawValue, ref.id.rawValue], manager: ref.manager)
+        try validate(detail.item, manager: ref.manager)
+        try validate(detail.availability, manager: ref.manager)
+        for section in detail.sections { try validate(section.ref, manager: ref.manager) }
+        // A legacy link can resolve to its owning integration. Its resource still appears among the sections.
+        guard detail.item.ref == ref || detail.sections.contains(where: { $0.ref == ref }) else { throw .scopeMismatch }
+        return detail
+    }
+
+    public func settings(for ref: IntegrationRef) async throws(IntegrationFailure) -> IntegrationSettings {
+        let route = try settingsRoute(ref, writing: false)
+        let fields: [String: JSONValue] = try await get(route.path, query: route.query, manager: ref.manager)
+        return try settings(fields, for: ref)
+    }
+
+    func save(_ draft: IntegrationDraft, replacing base: IntegrationSettings) async throws(IntegrationFailure) -> IntegrationSettings {
+        let ref = base.ref
+        guard draft.matches(ref.kind) else { throw .unsupportedResource }
+        let route = try settingsRoute(ref, writing: true)
+        let body: Data
+        do {
+            body = try JSONEncoder().encode(SettingsUpdate(draft: draft, expectedRevision: base.revision))
+        } catch {
+            throw .invalidDraft
+        }
+        let fields: [String: JSONValue] = try await request(route.path, query: route.query, manager: ref.manager, body: body)
+        let saved = try settings(fields, for: ref)
+        guard base.revision == nil || saved.revision != nil else { throw .invalidResponse }
+        return saved
+    }
+
+    private func legacyCatalog(for manager: IntegrationManagerID) async -> LegacyIntegrationsCatalog {
+        await withTaskGroup(of: (LegacyIntegrationDomain, IntegrationLoad<[LegacyIntegrationRow]>).self) { group in
+            for domain in LegacyIntegrationDomain.allCases {
+                group.addTask {
+                    do throws(IntegrationFailure) {
+                        return (domain, .loaded(try await self.legacyRows(domain, manager: manager)))
+                    } catch {
+                        return (domain, .failed(error))
+                    }
+                }
+            }
+            var collections: [LegacyIntegrationDomain: IntegrationLoad<[LegacyIntegrationRow]>] = [:]
+            for await (domain, value) in group { collections[domain] = value }
+            return LegacyIntegrationsCatalog(manager: manager, collections: collections)
+        }
+    }
+
+    private func legacyRows(_ domain: LegacyIntegrationDomain, manager: IntegrationManagerID) async throws(IntegrationFailure) -> [LegacyIntegrationRow] {
+        let key: String
+        switch domain {
+        case .extensions: key = extensionRoot
+        case .channels: key = "channels"
+        case .connectors: key = "connectors"
+        case .subscriptions: key = "subscriptions"
+        }
+        let body: [String: JSONValue] = try await get([key], manager: manager)
+        let collection = domain == .extensions ? body["extensions"] ?? body["plugins"] : body[key]
+        if collection == .null { return [] } // Older Go lists can marshal a nil slice.
+        guard let rows = collection?.array else { throw .invalidResponse }
+        var result: [LegacyIntegrationRow] = []
+        for row in rows {
+            guard let fields = row.object, case .string(let id) = fields["id"], !id.isEmpty else { throw .invalidResponse }
+            try validateOwner(fields, manager: manager)
+            result.append(LegacyIntegrationRow(id: IntegrationResourceID(id), fields: fields))
+        }
+        return result
+    }
+
+    private func settingsRoute(_ ref: IntegrationRef, writing: Bool) throws(IntegrationFailure) -> (path: [String], query: [URLQueryItem]) {
+        try validate(ref, manager: ref.manager)
+        switch ref.kind {
+        case .channel:
+            return (["channels", ref.id.rawValue], [])
+        case .extension:
+            return ([extensionRoot, ref.id.rawValue, "-", writing ? "config" : ""], [URLQueryItem(name: "entry_lists", value: "1")])
+        default:
+            throw .unsupportedResource
+        }
+    }
+
+    private func settings(_ fields: [String: JSONValue], for ref: IntegrationRef) throws(IntegrationFailure) -> IntegrationSettings {
+        try validateOwner(fields, manager: ref.manager)
+        guard fields["id"] == .string(ref.id.rawValue) else { throw .scopeMismatch }
+        let revision: String?
+        switch fields["revision"] {
+        case nil, .null: revision = nil
+        case .string(let value): revision = value.isEmpty ? nil : value
+        default: throw .invalidResponse
+        }
+        let readOnly: Bool
+        switch fields["read_only"] {
+        case nil, .null: readOnly = false
+        case .bool(let value): readOnly = value
+        default: throw .invalidResponse
+        }
+        return IntegrationSettings(ref: ref, revision: revision, readOnly: readOnly, fields: fields)
+    }
+
+    private func validateOwner(_ fields: [String: JSONValue], manager: IntegrationManagerID) throws(IntegrationFailure) {
+        if let owner = fields["manager"], owner != .string(manager.rawValue) { throw .scopeMismatch }
+    }
+
+    private func validate(_ availability: [IntegrationSourceAvailability], manager: IntegrationManagerID) throws(IntegrationFailure) {
+        for source in availability {
+            if let ref = source.ref { try validate(ref, manager: manager) }
+        }
+    }
+
+    private func validate(_ item: IntegrationCatalogItem, manager: IntegrationManagerID) throws(IntegrationFailure) {
+        try validate(item.ref, manager: manager)
+        if let alert = item.subscriptionAlert, alert.count < 1 { throw .invalidResponse }
+    }
+
+    private func validate(_ ref: IntegrationRef, manager: IntegrationManagerID) throws(IntegrationFailure) {
+        guard ref.manager == manager, !ref.id.rawValue.isEmpty else { throw .scopeMismatch }
+    }
+
+    private static func validManager(_ manager: IntegrationManagerID) -> Bool {
+        let bytes = manager.rawValue.utf8
+        guard bytes.count <= 32, let first = bytes.first, (97...122).contains(first) else { return false }
+        return bytes.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+    }
+
+    private func get<T: Decodable>(
+        _ path: [String], query: [URLQueryItem] = [], manager: IntegrationManagerID?
+    ) async throws(IntegrationFailure) -> T {
+        try await request(path, query: query, manager: manager, body: nil)
+    }
+
+    private func request<T: Decodable>(
+        _ path: [String], query: [URLQueryItem], manager: IntegrationManagerID?, body: Data?
+    ) async throws(IntegrationFailure) -> T {
+        if let manager, !Self.validManager(manager) { throw .scopeMismatch }
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme, ["http", "https"].contains(scheme), components.host != nil,
+              components.user == nil, components.password == nil, components.query == nil, components.fragment == nil else {
+            throw .invalidHubURL
+        }
+        let prefix = components.percentEncodedPath
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_~")
+        let segments = path.compactMap { $0.addingPercentEncoding(withAllowedCharacters: allowed) }
+        guard segments.count == path.count else { throw .unsupportedResource }
+        components.percentEncodedPath = (prefix.hasSuffix("/") ? String(prefix.dropLast()) : prefix) + "/api/v1/" + segments.joined(separator: "/")
+        components.queryItems = query.isEmpty ? nil : query
+        guard let url = components.url else { throw .invalidHubURL }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = body == nil ? "GET" : "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let manager { request.setValue(manager.rawValue, forHTTPHeaderField: Self.managerHeader) }
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+
+        let response: HTTPURLResponse
+        let data: Data
+        do {
+            (data, response) = try await transport(request)
+        } catch {
+            throw .transport
+        }
+        guard response.url == url else { throw .scopeMismatch }
+        if let manager, let owner = response.value(forHTTPHeaderField: Self.managerHeader), owner != manager.rawValue {
+            throw .scopeMismatch
+        }
+        let decoder = JSONDecoder()
+        guard (200..<300).contains(response.statusCode) else {
+            let problem = try? decoder.decode(Problem.self, from: data)
+            throw .http(status: response.statusCode, code: problem?.code, message: problem?.error)
+        }
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            throw .invalidResponse
+        }
+    }
+
+    private struct Problem: Decodable {
+        let code: String?
+        let error: String?
+    }
+}

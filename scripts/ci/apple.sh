@@ -241,6 +241,7 @@ if [ "$LANE" = all ] || [ "$LANE" = ios ] || [ "$LANE" = packages ]; then
   # The wire layer every app target links, the watch and widgets included (#7895). -warnings-as-errors on the command line
   # also applies to a package's dependencies, so PersonaWire builds without warnings for the packages built on it (#12734).
   ci_run 'PersonaWire unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaWire" --scratch-path "$SPM/PersonaWire" -Xswiftc -warnings-as-errors
+  ci_run 'PersonaIntegrations unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaIntegrations" --scratch-path "$SPM/PersonaIntegrations" -Xswiftc -warnings-as-errors
   ci_run 'PersonaKit unit tests' 900 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaKit" --scratch-path "$SPM/PersonaKit"
   # The live screen's video wire and capture decisions (#3954): PersonaScreenCore, all Persona Link's helper is built from
   # (#7927), and PersonaScreenKit, the iOS app's side on top of it (route session, quality tiers).
