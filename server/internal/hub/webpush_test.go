@@ -328,6 +328,51 @@ func TestWebPushFollowsTheBrowsersSettings(t *testing.T) {
 	}
 }
 
+func TestWebPushUsesRegistrationPreferencesForSubscriptionCredential(t *testing.T) {
+	const credential, registration = "credential-id", "push-registration-id"
+	f := newFakePushService(t)
+	h := webPushHub(t, f)
+	disablePushGradingForTest(t, h.push)
+	b := f.browser(t, "/push/credential-prefs")
+	subscribe(t, h, h.routes(), "browser-client-id", b, "")
+	h.push.web.mu.Lock()
+	s := h.push.web.subs["browser-client-id"]
+	s.Credential = credential
+	h.push.web.subs["browser-client-id"] = s
+	h.push.web.mu.Unlock()
+	requireNoError(t, h.push.register(Device{DeviceID: registration, CredentialID: credential, Credential: credential}))
+	h.push.now = func() time.Time { return time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC) }
+	payload := notifyPayload(notifyRequest{Title: "notice"}, "", "")
+	build := func(i18n.Lang) map[string]any { return payload }
+	input := pushWants{Kind: "input"}.fn()
+
+	requireNoError(t, h.push.setPrefs(registration, NotifyPrefs{Input: false}))
+	h.notifyWSFrom("manager", kindAlert, build, input, quietNone)
+	f.none(t)
+
+	requireNoError(t, h.push.setPrefs(registration, NotifyPrefs{Input: true, MutedManagers: []string{"manager"}}))
+	h.notifyWSFrom("manager", kindAlert, build, input, quietNone)
+	f.none(t)
+
+	requireNoError(t, h.push.setPrefs(registration, NotifyPrefs{Input: true,
+		Quiet: QuietHours{Enabled: true, Start: "00:00", End: "23:59", TZ: "UTC"}}))
+	h.notifyWSFrom("manager", kindAlert, build, input, quietHush)
+	if msg := webOpened(t, b, f.next(t)); msg["quiet"] != true {
+		t.Fatalf("quiet-hours Web Push = %v", msg)
+	}
+
+	// An open socket for the same browser receives one live copy, suppressing both Web Push and an offline ring.
+	page := &client{device: credential, out: make(chan []byte, 8)}
+	addTestClient(h, page)
+	h.onClientMessage(context.Background(), page, []byte(`{"type":"client_hello","device_id":"browser-client-id","features":["ws_notify"]}`))
+	<-page.out // client_hello_ack
+	requireNoError(t, h.push.setPrefs(registration, NotifyPrefs{Input: true}))
+	h.notifyWSFrom("manager", kindAlert, build, input, quietNone)
+	f.none(t)
+	requireEqual(t, len(ringDecoded(t, ringSent(page))), 1, "live notifications")
+	requireEqual(t, len(h.rings.devices[credential].events), 0, "retained duplicate notifications")
+}
+
 // A push is written in the language the browser subscribed in.
 func TestWebPushIsWrittenInTheBrowsersLanguage(t *testing.T) {
 	f := newFakePushService(t)

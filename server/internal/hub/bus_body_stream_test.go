@@ -21,6 +21,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -158,6 +159,70 @@ func TestLargeBodyGoesOnAStreamOfItsOwn(t *testing.T) {
 			t.Fatalf("the body stream as told: %+v", got[1].BodyStream)
 		}
 		eventually(t, 5*time.Second, "the relay let go", func() bool { return relaysLeft(h) == 0 })
+	}
+}
+
+// Query authentication is consumed at the hub boundary. The manager receives every nonsecret parameter,
+// in its original encoding, but never the replayable device credential.
+func TestRelayOmitsQueryCredentials(t *testing.T) {
+	const token = "query-device-secret"
+	for _, tc := range []struct {
+		name    string
+		streams bool
+		size    int
+		unknown bool
+		turn    string
+		want    []string
+	}{
+		{name: "buffered", streams: true, size: 128, want: []string{assistantwire.MethodHTTP}},
+		{name: "buffered then streamed", streams: true, size: bodyStreamMin, unknown: true, want: []string{assistantwire.MethodHTTPStreamed}},
+		{name: "direct stream", streams: true, size: bodyStreamMin, want: []string{assistantwire.MethodHTTPStreamed}},
+		{name: "direct stream refused then buffered", streams: true, size: bodyStreamMin, turn: bus.CodeUnknownMethod,
+			want: []string{assistantwire.MethodHTTPStreamed + " turned down", assistantwire.MethodHTTP}},
+		{name: "legacy buffered large body", size: bodyStreamMin, want: []string{assistantwire.MethodHTTP}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, srv := bodyHub(t)
+			h.store = &tokenStore{memStore: *newMemStore(), rows: map[string]db.DeviceToken{
+				hashToken(token): {ID: "credential-id", Name: "Query device", Role: roleFull},
+			}, rev: map[string]bool{}}
+			m := &bodyManager{turn: tc.turn}
+			connectBodyManager(t, h, srv, nil, tc.streams, m)
+			payload := bodyOf(t, tc.size)
+			query := "keep=one&token=" + url.QueryEscape(token) + "&keep=two&%74oken=" + url.QueryEscape(token) +
+				"&empty=&escaped=a%2Fb&tokenized=keep"
+			req, err := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/recordings/query-credential?"+query, bytes.NewReader(payload))
+			requireNoError(t, err)
+			if tc.unknown {
+				req.Body, req.ContentLength, req.GetBody = io.NopCloser(bytes.NewReader(payload)), -1, nil
+			}
+			res, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal("query-authenticated relay request failed")
+			}
+			_, _ = io.Copy(io.Discard, res.Body)
+			_ = res.Body.Close()
+			requireEqual(t, res.StatusCode, http.StatusOK, "relay status")
+			how, got := m.requests()
+			requireThat(t, reflect.DeepEqual(how, tc.want), "relay methods = %v, want %v", how, tc.want)
+			for _, relayed := range got {
+				parsed, parseErr := url.ParseQuery(relayed.Query)
+				requireNoError(t, parseErr)
+				if parsed.Has("token") || strings.Contains(relayed.Query, token) {
+					t.Fatal("manager received the query-authenticated device credential")
+				}
+				const wantQuery = "keep=one&keep=two&empty=&escaped=a%2Fb&tokenized=keep"
+				requireEqual(t, relayed.Query, wantQuery, "nonsecret query")
+				requireThat(t, len(relayed.Body) == len(payload) || relayed.BodyStream != nil && relayed.BodyStream.Size == int64(len(payload)),
+					"relayed body size does not match")
+				for header, want := range map[string]string{
+					assistantwire.RoleHeader: roleFull, assistantwire.DeviceNameHeader: "Query device", assistantwire.DeviceIDHeader: "credential-id",
+				} {
+					values := relayed.Header[header]
+					requireThat(t, len(values) == 1 && values[0] == want, "authenticated caller metadata %s was not preserved", header)
+				}
+			}
+		})
 	}
 }
 

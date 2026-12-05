@@ -71,6 +71,118 @@ func TestWSNotifyDone(t *testing.T) {
 	}
 }
 
+func TestWSNotifyUsesPushRegistrationPreferences(t *testing.T) {
+	const credential, registration = "credential-id", "push-registration-id"
+	now := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		prefs   NotifyPrefs
+		wants   pushWants
+		rule    quietRule
+		deliver bool
+		quiet   bool
+	}{
+		{name: "muted manager", prefs: NotifyPrefs{Input: true, MutedManagers: []string{"manager"}}, wants: pushWants{Kind: "input"}},
+		{name: "disabled", prefs: NotifyPrefs{Input: false}, wants: pushWants{Kind: "input"}},
+		{name: "quiet hours skip done", prefs: NotifyPrefs{Input: true, Done: DoneAlways,
+			Quiet: QuietHours{Enabled: true, Start: "00:00", End: "23:59", TZ: "UTC"}}, wants: pushWants{Kind: "done", Took: time.Hour}, rule: quietSkip},
+		{name: "quiet hours hush input", prefs: NotifyPrefs{Input: true,
+			Quiet: QuietHours{Enabled: true, Start: "00:00", End: "23:59", TZ: "UTC"}}, wants: pushWants{Kind: "input"}, rule: quietHush, deliver: true, quiet: true},
+	} {
+		for _, offline := range []bool{false, true} {
+			name := tc.name + "/websocket"
+			if offline {
+				name = tc.name + "/offline ring"
+			}
+			t.Run(name, func(t *testing.T) {
+				h := newTestHub(t)
+				h.push.now = func() time.Time { return now }
+				requireNoError(t, h.push.register(Device{DeviceID: registration, CredentialID: credential, Credential: credential}))
+				requireNoError(t, h.push.setPrefs(registration, tc.prefs))
+				c := &client{device: credential, out: make(chan []byte, 8)}
+				addTestClient(h, c)
+				hello, _ := json.Marshal(map[string]any{"type": "client_hello", "device_id": registration, "features": []string{"ws_notify"}})
+				h.onClientMessage(context.Background(), c, hello)
+				<-c.out // client_hello_ack
+				if offline {
+					ringDisconnect(h, c)
+				}
+				payload := notifyPayload(notifyRequest{Title: "notice"}, "", "")
+				h.notifyWSFrom("manager", kindAlert, func(i18n.Lang) map[string]any { return payload }, tc.wants.fn(), tc.rule)
+
+				frames := ringDecoded(t, ringSent(c))
+				ring := h.rings.devices[credential]
+				var kept []ringedNotify
+				if ring != nil {
+					kept = ring.events
+				}
+				if !tc.deliver {
+					requireThat(t, len(frames) == 0 && len(kept) == 0, "filtered notification reached websocket=%d offline=%d", len(frames), len(kept))
+					return
+				}
+				var messages []map[string]any
+				if offline {
+					requireThat(t, len(frames) == 0 && len(kept) == 1, "offline notification websocket=%d kept=%d", len(frames), len(kept))
+					messages = ringDecoded(t, [][]byte{kept[0].msg})
+				} else {
+					requireThat(t, len(frames) == 1 && len(kept) == 0, "live notification duplicated or retained: websocket=%d kept=%d", len(frames), len(kept))
+					messages = frames
+				}
+				requireEqual(t, messages[0]["quiet"] == true, tc.quiet, "quiet marker")
+			})
+		}
+	}
+}
+
+func TestWSNotifyCredentialUsesNewestConfiguredRegistration(t *testing.T) {
+	const credential = "shared-credential"
+	now := time.Date(2026, time.December, 5, 12, 0, 0, 0, time.UTC)
+	configured, _ := json.Marshal(NotifyPrefs{Input: true, Done: DoneAlways, MutedManagers: []string{"manager"},
+		Quiet: QuietHours{Enabled: true, Start: "00:00", End: "23:59", TZ: "UTC"}})
+	for _, order := range []struct {
+		name    string
+		reverse bool
+	}{{name: "old then configured"}, {name: "configured then old", reverse: true}} {
+		for _, check := range []struct {
+			name    string
+			manager string
+			wants   pushWants
+			rule    quietRule
+		}{
+			{name: "mute", manager: "manager", wants: pushWants{Kind: "input"}},
+			{name: "quiet", manager: "other-manager", wants: pushWants{Kind: "done", Took: time.Hour}, rule: quietSkip},
+		} {
+			t.Run(order.name+"/"+check.name, func(t *testing.T) {
+				h := newTestHub(t)
+				h.push.now = func() time.Time { return now }
+				rows := []Device{
+					{DeviceID: "old-registration", Credential: credential, UpdatedAt: now.Add(-time.Hour)},
+					{DeviceID: "new-registration", CredentialID: credential, UpdatedAt: now, Prefs: configured},
+				}
+				if order.reverse {
+					rows[0], rows[1] = rows[1], rows[0]
+				}
+				for _, d := range rows {
+					h.push.devices[d.DeviceID] = d
+				}
+				c := ringConnect(t, h, credential, "ws_notify")
+				payload := notifyPayload(notifyRequest{Title: "notice"}, "", "")
+				for iteration := range 128 {
+					h.notifyWSFrom(check.manager, kindAlert, func(i18n.Lang) map[string]any { return payload }, check.wants.fn(), check.rule)
+					frames := ringSent(c)
+					kept := 0
+					if ring := h.rings.devices[credential]; ring != nil {
+						kept = len(ring.events)
+					}
+					if len(frames) != 0 || kept != 0 {
+						t.Fatalf("iteration %d: empty preferences overrode configured row: websocket=%d offline=%d", iteration, len(frames), kept)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestWSNotifyInteractionAndAssistant(t *testing.T) {
 	c := &client{device: "test-device", out: make(chan []byte, 4)}
 	h := newTestHub(t)

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -283,6 +284,21 @@ func decodeBusReplyGzip(res *assistantwire.HTTPResponse) error {
 	return nil
 }
 
+// relayQuery removes every query-authenticated credential while leaving each nonsecret parameter's original bytes,
+// ordering, duplicates and encoding untouched. In particular, malformed nonsecret parameters are not silently lost.
+func relayQuery(raw string) string {
+	parts := strings.Split(raw, "&")
+	kept := parts[:0]
+	for _, part := range parts {
+		key, _, _ := strings.Cut(part, "=")
+		if decoded, err := url.QueryUnescape(key); err == nil && decoded == "token" {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, "&")
+}
+
 func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send, admin bool) {
 	large := r.Body != nil && r.Body != http.NoBody && r.ContentLength >= bodyStreamMin && r.ContentLength <= relayLimit(r) && r.Method != http.MethodDelete
 	caller, direct := h.httpCaller(r.Context(), id, large)
@@ -310,7 +326,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		writeBodyErr(w, err, err)
 		return
 	}
-	req := assistantwire.HTTPRequest{Method: r.Method, Path: r.URL.EscapedPath(), Query: r.URL.RawQuery, Header: make(map[string][]string, len(r.Header)+2), Body: body}
+	req := assistantwire.HTTPRequest{Method: r.Method, Path: r.URL.EscapedPath(), Query: relayQuery(r.URL.RawQuery), Header: make(map[string][]string, len(r.Header)+2), Body: body}
 	readReply := readsBusReply(w, r)
 	// Check actual size too: an upload without a declared length may still go through http.request_streamed.
 	// Body readers always get identity bytes, independently of the app's encoding negotiation.

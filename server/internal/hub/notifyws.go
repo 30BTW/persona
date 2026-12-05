@@ -241,10 +241,10 @@ func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(Not
 		now, loc = h.push.now(), h.userLocation()
 	}
 	hushAll := rule == quietHushAll || h.push.attentionHushes() // the stricter of quiet mode and quiet hours
-	wantsOn := func(device string) (ok, quiet bool) {
+	wantsOn := func(device, credential string) (ok, quiet bool) {
 		prefs := defaultPrefs()
 		if h.push != nil {
-			prefs = h.push.prefs(device)
+			prefs = h.push.notifyPrefs(device, credential)
 		}
 		if prefs.mutes(manager) || wants != nil && !wants(prefs) {
 			return false, false
@@ -277,7 +277,7 @@ func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(Not
 			continue
 		}
 		reach.reachable++
-		ok, quiet := wantsOn(c.device)
+		ok, quiet := wantsOn(cmp.Or(c.pushDevice, c.helloDevice()), c.device)
 		if !ok {
 			continue
 		}
@@ -295,7 +295,7 @@ func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(Not
 		if live[device] && (event.deliveryID == "" || !replaySockets[device]) {
 			continue
 		}
-		ok, quiet := wantsOn(device)
+		ok, quiet := wantsOn("", device)
 		if !ok {
 			continue
 		}
@@ -323,7 +323,7 @@ func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(Not
 			continue
 		}
 		reach.reachable++
-		ok, quiet := wantsOn(s.Device)
+		ok, quiet := wantsOn(s.Device, s.Credential)
 		if !ok {
 			continue
 		}
