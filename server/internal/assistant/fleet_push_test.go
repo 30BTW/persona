@@ -367,50 +367,36 @@ func TestFinishedPushAfterBackgroundGoneBeforeWake(t *testing.T) {
 	}
 }
 
-// A turn with no background work whose woken flag turns on while it works (a /loop firing seen late) is no held
-// work: its end is not pushed.
+// A turn with no background work whose woken flag turns on while it works (a /loop firing seen late) is no held work:
+// its end is not pushed; nor is one a background task started after the user looked at the stop (it was seen, the
+// hold dropped).
 func TestNoPushForWakeWithoutBackground(t *testing.T) {
-	ft := newFleetTestNoStore(t)
-	ft.f.mu.Lock()
-	ft.f.hello.Notify = assistantwire.NotifyTimings{DoneDelayMS: 200, LongTurnMS: 60_000}
-	ft.f.mu.Unlock()
-	work := proto.Session{SessionID: "s1", Title: "跑测试", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p1",
-		UpdatedAt: time.Now()}
-	ft.sessions("mac", work)
-	woken := work
-	woken.WokeByTask = true
-	ft.sessions("mac", woken)
-	finished := woken
-	finished.Status, finished.LastText = proto.StatusDone, "又跑了一次"
-	ft.sessions("mac", finished)
-	time.Sleep(500 * time.Millisecond)
-	if got := ft.pushesOf(assistantwire.NotifyDone, 1, 0); len(got) != 0 {
-		t.Fatalf("pushes %+v", got)
-	}
-}
-
-// A turn a background task started after the user looked at the stop (it was seen, the hold dropped) is still no push.
-func TestNoPushForWakeAfterSeenStop(t *testing.T) {
-	ft := newFleetTestNoStore(t)
-	ft.f.mu.Lock()
-	ft.f.hello.Notify = assistantwire.NotifyTimings{DoneDelayMS: 200, LongTurnMS: 60_000}
-	ft.f.mu.Unlock()
-	work := proto.Session{SessionID: "s1", Title: "跑测试", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p1",
-		UpdatedAt: time.Now()}
-	ft.sessions("mac", work)
-	idle := work
-	idle.Status = proto.StatusIdle // looked at in herdr
-	ft.sessions("mac", idle)
-	time.Sleep(400 * time.Millisecond)
-	woken := work
-	woken.WokeByTask = true
-	ft.sessions("mac", woken)
-	finished := woken
-	finished.Status, finished.LastText = proto.StatusDone, "又跑了一次"
-	ft.sessions("mac", finished)
-	time.Sleep(500 * time.Millisecond)
-	if got := ft.pushesOf(assistantwire.NotifyDone, 1, 0); len(got) != 0 {
-		t.Fatalf("pushes %+v", got)
+	for _, seen := range []bool{false, true} {
+		t.Run(map[bool]string{false: "woken while working", true: "after a seen stop"}[seen], func(t *testing.T) {
+			ft := newFleetTestNoStore(t)
+			ft.f.mu.Lock()
+			ft.f.hello.Notify = assistantwire.NotifyTimings{DoneDelayMS: 200, LongTurnMS: 60_000}
+			ft.f.mu.Unlock()
+			work := proto.Session{SessionID: "s1", Title: "跑测试", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p1",
+				UpdatedAt: time.Now()}
+			ft.sessions("mac", work)
+			if seen {
+				idle := work
+				idle.Status = proto.StatusIdle // looked at in herdr
+				ft.sessions("mac", idle)
+				time.Sleep(400 * time.Millisecond)
+			}
+			woken := work
+			woken.WokeByTask = true
+			ft.sessions("mac", woken)
+			finished := woken
+			finished.Status, finished.LastText = proto.StatusDone, "又跑了一次"
+			ft.sessions("mac", finished)
+			time.Sleep(500 * time.Millisecond)
+			if got := ft.pushesOf(assistantwire.NotifyDone, 1, 0); len(got) != 0 {
+				t.Fatalf("pushes %+v", got)
+			}
+		})
 	}
 }
 

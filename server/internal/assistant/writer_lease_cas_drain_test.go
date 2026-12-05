@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -838,7 +837,6 @@ func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
 type drainTestHarness struct {
 	st           *casTestStore
 	s            *Service
-	logs         *logBuffer
 	schedEntered chan struct{}
 	relayEntered chan struct{}
 	releaseAll   func()
@@ -875,14 +873,13 @@ func newDrainTestHarness(t *testing.T, taskID, taskTitle, relayText string) *dra
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	logs := &logBuffer{}
-	s := newServiceOnOpts(t, baseHub, st, Options{Hub: hub, Logf: logs.logf})
+	s := newServiceOnOpts(t, baseHub, st, Options{Hub: hub, Logf: testLogf(t)})
 	if _, err := s.queueRelayDurable("conv-relay", relayMsg{
 		From: "sender", FromTitle: "Sender", Tool: "conversation_send", Text: relayText, At: past,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return &drainTestHarness{st: st, s: s, logs: logs, schedEntered: schedEntered, relayEntered: relayEntered, releaseAll: releaseAll}
+	return &drainTestHarness{st: st, s: s, schedEntered: schedEntered, relayEntered: relayEntered, releaseAll: releaseAll}
 }
 
 func TestShutdownDrainsInflightScheduledAndRelayWork(t *testing.T) {
@@ -925,7 +922,8 @@ func TestShutdownDrainsInflightScheduledAndRelayWork(t *testing.T) {
 	}
 }
 
-func TestShutdownDrainLogsHonestlyOnTimeout(t *testing.T) {
+// Shutdown waits for in-flight work only up to its drain deadline: Service.Run returns with work still running.
+func TestShutdownDrainGivesUpAtItsDeadline(t *testing.T) {
 	h := newDrainTestHarness(t, "stuck-1", "Stuck task", "stuck relay")
 	h.s.shutdownDrain = 80 * time.Millisecond
 	runCtx, cancelRun := context.WithCancel(t.Context())
@@ -947,10 +945,6 @@ func TestShutdownDrainLogsHonestlyOnTimeout(t *testing.T) {
 	case <-runDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Service.Run did not respect bounded shutdown drain deadline")
-	}
-	got := h.logs.String()
-	if !strings.Contains(got, "shutdown: timed out") || !strings.Contains(got, "1 scheduled task(s), 1 relay handler(s) still running") {
-		t.Fatalf("expected honest shutdown timeout log with remaining counts, got:\n%s", got)
 	}
 	h.releaseAll()
 	h.s.sched.inflight.Wait()

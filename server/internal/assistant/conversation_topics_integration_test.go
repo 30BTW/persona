@@ -86,12 +86,7 @@ func (s *conversationTopicReadFailureStore) AssistantConversationTopics(context.
 
 func conversationTopicIntegrationFixture(t *testing.T) (*Service, *fakeHub, *db.DB, *historyRuntime, *conversationTopicIntegrationModel) {
 	t.Helper()
-	return conversationTopicIntegrationFixtureWithLog(t)
-}
-
-func conversationTopicIntegrationFixtureWithLog(t *testing.T, logs ...func(string, ...any)) (*Service, *fakeHub, *db.DB, *historyRuntime, *conversationTopicIntegrationModel) {
-	t.Helper()
-	s, f, d, runtime := historyFixture(t, logs...)
+	s, f, d, runtime := historyFixture(t)
 	if err := d.AdoptConversation(t.Context(), "server", "side-chat", "one", "claude", "h1"); err != nil {
 		t.Fatal(err)
 	}

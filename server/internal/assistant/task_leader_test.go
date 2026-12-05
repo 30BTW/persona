@@ -442,25 +442,34 @@ func TestWorkerReportAfterLeaderClosedIsRehomedNotLost(t *testing.T) {
 	}
 }
 
-// With nobody above the closed leader, a worker's report cancels it with a readable result.
-func TestWorkerReportWithNobodyAboveCancelsReadably(t *testing.T) {
-	s, f := newQuietService(t)
-	ctx := context.Background()
-	todo := startTaskLeader(t, s, f)
-	w := planWorker(t, s, f, nil)
-	setSettings(t, s, func(v *Settings) { v.Main = "" })
-	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Supervisor = ""; return true }); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := s.autoDoneTodo(ctx, todo.ID, "done", time.Now().Add(-time.Minute)); err != nil || !ok {
-		t.Fatalf("closing the leader's task: %v %v", ok, err)
-	}
-	res := s.agentTool(ctx, "box", w.Agents[0].SessionID, "report_to_supervisor", json.RawMessage(`{"kind":"progress","text":"x"}`))
-	if res.IsError || !strings.Contains(res.Content[0].Text, "was cancelled") {
-		t.Fatalf("the report of a worker with nobody above: %+v", res)
-	}
-	if cur := todoNow(s, w.ID); cur.DoneAt == nil || !cur.Cancelled() {
-		t.Fatalf("the worker: %+v", cur)
+// With nobody above a closed leader, its worker is cancelled with a reason, not left with nobody to review it: when it
+// reports (a readable result), and when the leaderless workers are rehomed.
+func TestWorkerWithNobodyAboveIsCancelled(t *testing.T) {
+	for _, reports := range []bool{true, false} {
+		t.Run(map[bool]string{true: "its report", false: "rehoming"}[reports], func(t *testing.T) {
+			s, f := newQuietService(t)
+			ctx := context.Background()
+			todo := startTaskLeader(t, s, f)
+			w := planWorker(t, s, f, nil)
+			setSettings(t, s, func(v *Settings) { v.Main = "" })
+			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Supervisor = ""; return true }); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := s.autoDoneTodo(ctx, todo.ID, "done", time.Now().Add(-time.Minute)); err != nil || !ok {
+				t.Fatalf("closing the leader's task: %v %v", ok, err)
+			}
+			if reports {
+				res := s.agentTool(ctx, "box", w.Agents[0].SessionID, "report_to_supervisor", json.RawMessage(`{"kind":"progress","text":"x"}`))
+				if res.IsError || !strings.Contains(res.Content[0].Text, "was cancelled") {
+					t.Fatalf("the report of a worker with nobody above: %+v", res)
+				}
+			} else {
+				s.rehomeLeaderlessWorkers(ctx)
+			}
+			if cur := todoNow(s, w.ID); cur.DoneAt == nil || !cur.Cancelled() {
+				t.Fatalf("the worker with nobody above it: %+v", cur)
+			}
+		})
 	}
 }
 
@@ -1162,25 +1171,6 @@ func TestClosedLeaderRehomesItsWorkers(t *testing.T) {
 	}
 	if got := todoNow(s, w.ID); got.DoneAt == nil || got.DoneBy != "review" {
 		t.Fatalf("the accepted rehomed worker: %+v", got)
-	}
-}
-
-// With no conversation above it at all the worker is cancelled with a reason, not left with nobody to review it.
-func TestLeaderlessWorkerWithNobodyAboveIsCancelled(t *testing.T) {
-	s, f := newQuietService(t)
-	ctx := context.Background()
-	todo := startTaskLeader(t, s, f)
-	w := planWorker(t, s, f, nil)
-	setSettings(t, s, func(v *Settings) { v.Main = "" })
-	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Supervisor = ""; return true }); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := s.autoDoneTodo(ctx, todo.ID, "done", time.Now().Add(-time.Minute)); err != nil || !ok {
-		t.Fatalf("closing the leader's task: %v %v", ok, err)
-	}
-	s.rehomeLeaderlessWorkers(ctx)
-	if cur := todoNow(s, w.ID); cur.DoneAt == nil || !cur.Cancelled() {
-		t.Fatalf("the worker with nobody above it: %+v", cur)
 	}
 }
 

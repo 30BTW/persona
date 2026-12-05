@@ -320,64 +320,56 @@ func TestSavedDirectAPICheckExplainsClassifiedFailure(t *testing.T) {
 	}
 }
 
-func TestChatProbeTokenCompatibilityRequestAllowedWithNoRetryHeader(t *testing.T) {
-	calls := 0
-	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
-		}
-		if calls == 1 {
-			if body["max_tokens"] != float64(256) || body["max_completion_tokens"] != nil {
-				t.Errorf("initial payload: %v", body)
-			}
-			w.Header().Set("X-Should-Retry", "false")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":{"message":"max_tokens is not supported; use max_completion_tokens"}}`))
-			return
-		}
-		if body["max_completion_tokens"] != float64(256) || body["max_tokens"] != nil {
-			t.Errorf("corrected payload: %v", body)
-		}
-		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\n"))
-	}))
-	t.Cleanup(gw.Close)
-	s, _ := launcherTestService(t)
-	out := s.providerTest(i18n.With(context.Background(), i18n.En), probeInput{BaseURL: gw.URL, Model: "synthetic-model", API: "chat"})
-	if calls != 2 || out["ok"] != true || out["error"] != nil {
-		t.Fatalf("calls = %d, providerTest() = %v, want the corrected second request to succeed", calls, out)
-	}
-}
-
-func TestChatProbeReasoningCompatibilityRequestAllowedWithNoRetryHeader(t *testing.T) {
-	calls := 0
-	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
-		}
-		if calls == 1 {
-			if body["reasoning_effort"] != "high" {
-				t.Errorf("initial payload: %v", body)
-			}
-			w.Header().Set("X-Should-Retry", "false")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: 'reasoning_effort' is not supported with this model."}}`))
-			return
-		}
-		if _, present := body["reasoning_effort"]; present {
-			t.Errorf("corrected payload kept the rejected field: %v", body)
-		}
-		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\n"))
-	}))
-	t.Cleanup(gw.Close)
-	s, _ := launcherTestService(t)
+// A chat probe the gateway refuses for one request field (max_tokens, reasoning_effort), with X-Should-Retry: false,
+// is sent again once without that field and succeeds; a dropped effort is reported as none.
+func TestChatProbeCompatibilityRequestAllowedWithNoRetryHeader(t *testing.T) {
 	effort := "high"
-	out := s.providerTest(i18n.With(context.Background(), i18n.En), probeInput{BaseURL: gw.URL, Model: "synthetic-model", API: "chat", Effort: &effort})
-	if calls != 2 || out["ok"] != true || out["error"] != nil || out["effort"] != "" {
-		t.Fatalf("calls = %d, providerTest() = %v, want a successful degraded second request", calls, out)
+	for _, tc := range []struct {
+		name, refusal  string
+		effort         *string
+		first, second  func(body map[string]any) bool
+		wantEffortNone bool
+	}{
+		{"max tokens", "max_tokens is not supported; use max_completion_tokens", nil,
+			func(b map[string]any) bool {
+				return b["max_tokens"] == float64(256) && b["max_completion_tokens"] == nil
+			},
+			func(b map[string]any) bool {
+				return b["max_completion_tokens"] == float64(256) && b["max_tokens"] == nil
+			}, false},
+		{"reasoning effort", "Unsupported parameter: 'reasoning_effort' is not supported with this model.", &effort,
+			func(b map[string]any) bool { return b["reasoning_effort"] == "high" },
+			func(b map[string]any) bool { _, present := b["reasoning_effort"]; return !present }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if calls == 1 {
+					if !tc.first(body) {
+						t.Errorf("initial payload: %v", body)
+					}
+					w.Header().Set("X-Should-Retry", "false")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"` + tc.refusal + `"}}`))
+					return
+				}
+				if !tc.second(body) {
+					t.Errorf("corrected payload: %v", body)
+				}
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\n"))
+			}))
+			t.Cleanup(gw.Close)
+			s, _ := launcherTestService(t)
+			out := s.providerTest(i18n.With(context.Background(), i18n.En), probeInput{BaseURL: gw.URL, Model: "synthetic-model", API: "chat", Effort: tc.effort})
+			if calls != 2 || out["ok"] != true || out["error"] != nil || tc.wantEffortNone && out["effort"] != "" {
+				t.Fatalf("calls = %d, providerTest() = %v, want the corrected second request to succeed", calls, out)
+			}
+		})
 	}
 }
 

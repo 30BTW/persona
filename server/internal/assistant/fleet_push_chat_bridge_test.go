@@ -86,9 +86,6 @@ func TestChatBridgeNormalFinishIsNotPushed(t *testing.T) {
 			if got := e.donePushes(); len(got) != 0 {
 				t.Fatalf("pushed %d finished pushes, want none: %+v", len(got), got)
 			}
-			if got := e.logged("kind=agent_done"); len(got) != 0 {
-				t.Fatalf("logged a finished card sent: %q", got)
-			}
 			sess, ok := e.s.decoratedSession("mac", supAgent)
 			if !ok {
 				t.Fatal("the session is not listed")

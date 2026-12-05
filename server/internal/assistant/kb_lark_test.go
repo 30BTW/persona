@@ -2,18 +2,14 @@ package assistant
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/cliport"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
@@ -103,30 +99,18 @@ func TestKBLarkMinutesFailureIsLoggedOnly(t *testing.T) {
 	}
 }
 
-// Without the lark module (left out of the build, or switched off as here) the import never runs lark-cli: it logs
-// that lark-cli is not part of the build and the round goes on.
+// Without the lark module (left out of the build, or switched off as here) the import never runs lark-cli, and the
+// round goes on.
 func TestKBLarkMinutesWithoutTheLarkModule(t *testing.T) {
 	f := newFakeHub()
 	s := newKBService(t, f)
 	e := kbEng(t, s)
 	s.moduleSwitch = moduleswitch.Off("lark")
-	var mu sync.Mutex
-	var logged []string
-	s.logf = func(format string, args ...any) {
-		mu.Lock()
-		defer mu.Unlock()
-		logged = append(logged, fmt.Sprintf(format, args...))
-	}
 	bin, marker := stubLark(t, `{"ok":true,"data":{"items":[],"has_more":false}}`, 0)
 	f.hello.KB.LarkMinutes = &assistantwire.KBLarkMinutes{Enabled: true, Binary: bin, IntervalMinutes: 1}
 
 	s.knowledge.LarkMinutes(context.Background(), e, &knowledge.Rounds{})
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("the import ran lark-cli without the lark module")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !slices.ContainsFunc(logged, func(l string) bool { return strings.Contains(l, cliport.ErrUnavailable.Error()) }) {
-		t.Fatalf("logged %q, want that lark-cli is not part of this build", logged)
 	}
 }

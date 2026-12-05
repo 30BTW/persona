@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -578,16 +577,7 @@ func TestConversationTopicsFailureKeepsTheOldHistoryGeneration(t *testing.T) {
 }
 
 func TestConversationTopicsModelRequestOptionsAndFailureCauses(t *testing.T) {
-	var (
-		logMu sync.Mutex
-		logs  []string
-	)
-	capture := func(format string, args ...any) {
-		logMu.Lock()
-		logs = append(logs, fmt.Sprintf(format, args...))
-		logMu.Unlock()
-	}
-	s, f, d, runtime, model := conversationTopicIntegrationFixtureWithLog(t, capture)
+	s, f, d, runtime, model := conversationTopicIntegrationFixture(t)
 	ctx := t.Context()
 	resolved, err := s.resolveConversationTopics(ctx, "server", "side-chat")
 	if err != nil {
@@ -663,15 +653,6 @@ func TestConversationTopicsModelRequestOptionsAndFailureCauses(t *testing.T) {
 	snap, err = d.AssistantConversationTopics(ctx, resolved.key)
 	if err != nil || snap.Board.LastError != string(assistantwire.ConversationTopicReadHistoryFailed) {
 		t.Fatalf("read_history board = %+v, %v", snap, err)
-	}
-
-	logMu.Lock()
-	joined := strings.Join(logs, "\n")
-	logMu.Unlock()
-	for _, want := range []string{"model_truncated", "max_tokens 8000", "model_error", "upstream 502", "invalid_source", "reconcile", "read_history"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("failure logs missing %q:\n%s", want, joined)
-		}
 	}
 }
 

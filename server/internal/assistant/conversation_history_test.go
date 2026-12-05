@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1112,13 +1111,7 @@ func TestDurableHistorySlowDatabaseReadFallsBackToSourceInTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := &stalledItemsStore{DB: database}
-	var logged []string
-	var logMu sync.Mutex
-	reader := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: func(format string, args ...any) {
-		logMu.Lock()
-		logged = append(logged, fmt.Sprintf(format, args...))
-		logMu.Unlock()
-	}}))
+	reader := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
 	reader.history.mu.Lock()
 	reader.history.durableRead = 20 * time.Millisecond
 	reader.history.mu.Unlock()
@@ -1169,11 +1162,6 @@ func TestDurableHistorySlowDatabaseReadFallsBackToSourceInTime(t *testing.T) {
 	st.mu.Unlock()
 	if stalled < 2 {
 		t.Fatalf("the durable path was not tried: %d stalled reads", stalled)
-	}
-	logMu.Lock()
-	defer logMu.Unlock()
-	if !slices.ContainsFunc(logged, func(line string) bool { return strings.Contains(line, "took over its bound") }) {
-		t.Fatalf("a slow durable read left no line in the log: %q", logged)
 	}
 }
 

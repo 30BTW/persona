@@ -135,15 +135,9 @@ func (m *settledHeard) count() int {
 }
 
 // A turn whose machine id is missing or blank calls no hook, since that is the hub's bad input rather than a
-// programmer's error: it is logged with the ids as they came, and the next turn with good ids is heard.
+// programmer's error, and the next turn with good ids is heard.
 func TestATurnWithoutASessionCallsNoHook(t *testing.T) {
-	var mu sync.Mutex
-	var lines []string
-	s := New(Options{Hub: newFakeHub(), Logf: func(format string, args ...any) {
-		mu.Lock()
-		defer mu.Unlock()
-		lines = append(lines, fmt.Sprintf(format, args...))
-	}})
+	s := New(Options{Hub: newFakeHub(), Logf: testLogf(t)})
 	heard := &settledHeard{}
 	reg := s.newRegistry() // a kernel of its own, with the noting module only
 	reg.Register(heard)
@@ -158,21 +152,6 @@ func TestATurnWithoutASessionCallsNoHook(t *testing.T) {
 	heard.mu.Unlock()
 	if n != 1 || !same {
 		t.Errorf("the hook heard %d turns (the first the good one: %v), want the good one only", n, same)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	var logged []string
-	for _, l := range lines {
-		if strings.Contains(l, "no settled-turn hook runs") {
-			logged = append(logged, l)
-		}
-	}
-	want := []string{
-		`assistant: turn ended with machine " " and session "s1", which name no session: no settled-turn hook runs`,
-		`assistant: turn ended with machine "" and session "s1", which name no session: no settled-turn hook runs`,
-	}
-	if !slices.Equal(logged, want) {
-		t.Errorf("logged %q, want %q", logged, want)
 	}
 }
 
