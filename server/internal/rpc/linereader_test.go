@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"runtime"
 	"runtime/debug"
@@ -53,12 +54,12 @@ var errTest = errors.New("the connection broke")
 
 // scanned is the lines and the error of one way of reading r: a bufio.Scanner (as Serve had it) or a lineReader, which
 // reads a line in pieces from a buffer of piece bytes on (0: linePiece, as Serve).
-func scanned(r io.Reader, size, maximum, piece int, scanner bool) (lines []string, err error) {
+func scanned(r io.Reader, size, maximum, piece int, scanner bool) (lines []scannedLine, err error) {
 	if scanner {
 		sc := bufio.NewScanner(r)
 		sc.Buffer(make([]byte, size), maximum)
 		for sc.Scan() {
-			lines = append(lines, string(sc.Bytes()))
+			lines = append(lines, lineOf(sc.Bytes()))
 		}
 		return lines, sc.Err()
 	}
@@ -70,7 +71,7 @@ func scanned(r io.Reader, size, maximum, piece int, scanner bool) (lines []strin
 	middles := 0
 	sc.middle = func() { middles++ }
 	for sc.Scan() {
-		lines = append(lines, string(sc.Bytes()))
+		lines = append(lines, lineOf(sc.Bytes()))
 	}
 	if sc.Bytes() != nil || sc.Owned() {
 		return lines, errors.New("a line is left after the last")
@@ -113,9 +114,20 @@ func (s *readShapes) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// scannedLine is one line a reader found, as its length and a hash of its bytes: the readers are compared on lines of
+// megabytes, which a copy of each would make a test of gigabytes, and a failure reports counts, not contents.
+type scannedLine struct {
+	n   int
+	sum uint64
+}
+
+var lineSeed = maphash.MakeSeed()
+
+func lineOf(b []byte) scannedLine { return scannedLine{n: len(b), sum: maphash.Bytes(lineSeed, b)} }
+
 func sameAsAScanner(t *testing.T, data, sizes []byte, scale, size, maximum, piece int, end error, withEnd bool) {
 	t.Helper()
-	read := func(scanner bool) ([]string, error) {
+	read := func(scanner bool) ([]scannedLine, error) {
 		return scanned(&chunks{data: data, sizes: sizes, scale: scale, end: end, withEnd: withEnd}, size, maximum, piece, scanner)
 	}
 	want, werr := read(true)
@@ -163,7 +175,7 @@ func TestLineReaderAtServesSizes(t *testing.T) {
 	bad := readerFunc(func(p []byte) (int, error) { return len(p) + 1, nil })
 	for _, scanner := range []bool{true, false} {
 		if lines, err := scanned(bad, lineStart, 2<<20, 0, scanner); len(lines) != 0 || err != bufio.ErrBadReadCount {
-			t.Errorf("a bad read count (scanner %v): %q, %v", scanner, lines, err)
+			t.Errorf("a bad read count (scanner %v): %d lines, %v", scanner, len(lines), err)
 		}
 	}
 }
@@ -264,11 +276,19 @@ func TestLineReaderInPiecesIsAScanner(t *testing.T) {
 		line(2*linePiece, 'i')+"\n"+strings.Repeat("short line\n", 5000)+line(linePiece+linePiece/2, 'j')+"\n\n\nend",
 		line(linePiece, '\r')+"\n"+line(linePiece, '\n')+line(linePiece+1, '\r'),
 	)
-	for i, data := range cases {
-		for _, sizes := range [][]byte{nil, {32}, {1, 7, 0, 200}, {255, 0, 0, 3}} {
-			for _, end := range []error{io.EOF, errTest} {
+	for i, c := range cases {
+		data := []byte(c) // once per case: its eight runs only read it
+		for _, end := range []error{io.EOF, errTest} {
+			// A bufio.Scanner's lines and error do not depend on how the input comes in reads: it reads each case once,
+			// and the lineReader under every split of the reads is held to that.
+			want, werr := scanned(&chunks{data: data, end: end, withEnd: i%2 == 0}, lineStart, limit, 0, true)
+			for _, sizes := range [][]byte{nil, {32}, {1, 7, 0, 200}, {255, 0, 0, 3}} {
 				t.Run(fmt.Sprint(i, sizes, end), func(t *testing.T) {
-					sameAsAScanner(t, []byte(data), sizes, 1024, lineStart, limit, 0, end, i%2 == 0)
+					got, err := scanned(&chunks{data: data, sizes: sizes, scale: 1024, end: end, withEnd: i%2 == 0}, lineStart, limit, 0, false)
+					if !slices.Equal(got, want) || err != werr {
+						t.Fatalf("%d bytes in reads of %v KiB, ending %v (with the last bytes: %v): a lineReader read %d lines, %v; "+
+							"a bufio.Scanner %d lines, %v", len(data), sizes, end, i%2 == 0, len(got), err, len(want), werr)
+					}
 				})
 			}
 		}
