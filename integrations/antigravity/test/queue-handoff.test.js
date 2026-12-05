@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
 import { toPersonaId } from '../lib/map.js'
 import { createAgyRuntime } from '../lib/runtime.js'
+
+const FAKE_REWIND = fileURLToPath(new URL('./fake-acp-rewind.mjs', import.meta.url))
 
 const SESSION = '22222222-3333-4444-8555-666666666666'
 const SLOW = 15_000
@@ -32,6 +36,9 @@ const allConfigOptions = () => Object.entries(configState).map(([id, currentValu
 
 let promptIds = []
 let consumed = 0
+let nextPermId = 1
+const openPerms = new Set()
+let cancelled = false
 
 setInterval(() => {
   let raw = ''
@@ -41,6 +48,8 @@ setInterval(() => {
     const { sessionId: target = sessionId, ...update } = JSON.parse(line)
     if (update.exit) process.exit(0)
     if (update.end && promptIds.length > 0) {
+      cancelled = false
+      openPerms.clear()
       while (promptIds.length > 0) send({ id: promptIds.shift(), result: { stopReason: 'end_turn' } })
     } else if (!update.end) {
       send({ method: 'session/update', params: { sessionId: target, update } })
@@ -91,11 +100,42 @@ input.on('line', (line) => {
     send({ id: req.id, result: {} })
     return
   }
-  if (req.method === 'session/prompt') {
-    promptIds.push(req.id)
+  if (!req.method && req.id !== undefined) {
+    if (openPerms.delete(req.id) && cancelled && openPerms.size === 0) {
+      cancelled = false
+      while (promptIds.length > 0) send({ id: promptIds.shift(), result: { stopReason: 'cancelled' } })
+    }
     return
   }
-  if (req.id !== undefined) send({ id: req.id, result: {} })
+  if (req.method === 'session/cancel') {
+    cancelled = true
+    if (openPerms.size === 0) {
+      cancelled = false
+      while (promptIds.length > 0) send({ id: promptIds.shift(), result: { stopReason: 'cancelled' } })
+    }
+    return
+  }
+  if (req.method === 'session/prompt') {
+    promptIds.push(req.id)
+    if (ctrl.askPermission) {
+      const permId = \`perm-\${nextPermId++}\`
+      openPerms.add(permId)
+      send({
+        id: permId,
+        method: 'session/request_permission',
+        params: {
+          sessionId: req.params?.sessionId || sessionId,
+          toolCall: { toolCallId: \`call-\${permId}\`, title: 'run_command', rawInput: { command: 'ls' } },
+          options: [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+          ],
+        },
+      })
+    }
+    return
+  }
+  if (req.method && req.id !== undefined) send({ id: req.id, result: {} })
 })
 `
 
@@ -698,3 +738,281 @@ test('preserves accepted setup-window steer when acpFor throws before runTurn en
     return row && row.status !== 'working' && /channel/i.test(row.turn_error || '')
   }, SLOW)
 })
+
+test('steered mid-turn USER_INPUT persists .persona-steered-inputs before brain dir exists and keeps queued:true across settle and cold restart', async (t) => {
+  const fx = await startFixture(t)
+  // Delete brain/<rawId> beforehand to verify persistSteeredInputs creates it when steering a brand-new conversation.
+  rmSync(join(fx.agyDir, 'brain', SESSION), { recursive: true, force: true })
+
+  await fx.n.peer.call('session.start', {
+    cwd: fx.dir,
+    prompt: 'First turn',
+    assistant: true,
+    client_msg_id: 'cmsg-open',
+  })
+  await fx.n.peer.call('session.watch', { session_id: fx.pid, since_seq: 0 })
+  await until('opening prompt reached ACP', () => fx.calls().some((c) => c.method === 'session/prompt'), SLOW)
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Before steer.' } })
+  await until('live delta arrived', () => fx.n.all('session.delta').some((d) => String(d?.text || '').includes('Before steer.')), SLOW)
+
+  const steerRes = await fx.n.peer.call('session.send', {
+    session_id: fx.pid,
+    text: 'Steered mid-turn',
+    steer: true,
+    assistant: true,
+    client_msg_id: 'cmsg-steer',
+  })
+  assert.deepEqual(steerRes, { ok: true })
+  await until('steered prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+
+  const liveItems = (await fx.n.peer.call('session.items', { session_id: fx.pid })).items ?? []
+  const liveUsers = liveItems.filter((it) => it.role === 'user')
+  assert.deepEqual(liveUsers.map((u) => [u.text, u.queued === true]), [
+    ['First turn', false],
+    ['Steered mid-turn', true],
+  ])
+
+  const steerFile = join(fx.agyDir, 'brain', SESSION, '.persona-steered-inputs')
+  assert.equal(existsSync(steerFile), true, 'steered input must persist even before agy creates brain/<rawId>')
+
+  // Export persisted steps without step.steered or client_msg_id to exercise .persona-steered-inputs on settle and cold restart.
+  const at = '2026-12-05T14:00:00Z'
+  mkdirSync(join(fx.agyDir, 'brain', SESSION, '.system_generated', 'logs'), { recursive: true })
+  writeFileSync(join(fx.agyDir, 'brain', SESSION, '.system_generated', 'logs', 'transcript_full.jsonl'), [
+    { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: at, content: 'First turn' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: at, content: 'Before steer.' },
+    { step_index: 2, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: at, content: 'Steered mid-turn' },
+    { step_index: 3, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: at, content: 'After steer.' },
+  ].map((s) => JSON.stringify(s)).join('\n') + '\n')
+  const db = new DatabaseSync(join(fx.agyDir, 'conversation_summaries.db'))
+  t.after(() => db.close())
+  db.exec('CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER, step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT)')
+  db.prepare('INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?, 0, 0, 4, ?, ?, ?)').run(SESSION, 'CASCADE_RUN_STATUS_IDLE', 'Steered chat', JSON.stringify([`file://${fx.dir}`]), new Date().toISOString())
+
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'After steer.' } })
+  fx.pushUpdate({ end: true })
+  await until('settled after steer', () => {
+    const r = fx.row()
+    return r && r.status !== 'working' && String(r.last_text || '').includes('After steer.')
+  }, SLOW)
+
+  const settledItems = (await fx.n.peer.call('session.items', { session_id: fx.pid })).items ?? []
+  const settledUsers = settledItems.filter((it) => it.role === 'user')
+  assert.deepEqual(settledUsers.map((u) => [u.text, u.queued === true]), [
+    ['First turn', false],
+    ['Steered mid-turn', true],
+  ])
+  const settledTds = settledItems.filter((it) => it.kind === 'turn_duration')
+  assert.equal(settledTds.length, 1)
+  assert.equal(settledTds[0].turn_duration.user_item_id, settledUsers[0].id)
+
+  // Cold restart with the same agyDir must preserve queued:true and opening user_item_id from .persona-steered-inputs.
+  await fx.runtime.stop()
+  const beforeRestart = fx.n.all('runtime.sessions').length
+  const rt2 = createAgyRuntime({
+    agyBin: fx.agyBin,
+    agyDir: fx.agyDir,
+    personadBin: fx.personadBin,
+    home: fx.dir,
+    socketPath: fx.n.path,
+    exportPollMs: 50,
+    log: () => {},
+  })
+  t.after(() => rt2.stop())
+  rt2.start()
+  await until('cold restarted inventory includes steered session', () => fx.n.all('runtime.sessions').length > beforeRestart && Boolean(fx.row()), SLOW)
+
+  const coldItems = (await fx.n.peer.call('session.items', { session_id: fx.pid })).items ?? []
+  const coldUsers = coldItems.filter((it) => it.role === 'user')
+  assert.deepEqual(coldUsers.map((u) => [u.text, u.queued === true]), [
+    ['First turn', false],
+    ['Steered mid-turn', true],
+  ])
+  const coldTds = coldItems.filter((it) => it.kind === 'turn_duration')
+  assert.equal(coldTds.length, 1)
+  assert.equal(coldTds[0].turn_duration.user_item_id, coldUsers[0].id)
+})
+
+test('unsteered follow-up turn after an empty tool-only turn is never marked queued', async (t) => {
+  const fx = await startFixture(t)
+  await fx.n.peer.call('session.start', {
+    cwd: fx.dir,
+    prompt: 'Run tool without prose',
+    assistant: true,
+    client_msg_id: 'cmsg-empty-1',
+  })
+  await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+  fx.pushUpdate({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'run_command', kind: 'execute', status: 'completed', rawInput: { command: 'true' }, content: [{ type: 'text', text: 'ok' }] })
+  fx.pushUpdate({ end: true })
+  await until('turn 1 settled empty', () => fx.row() && fx.row().status !== 'working', SLOW)
+
+  await fx.n.peer.call('session.send', {
+    session_id: fx.pid,
+    text: 'Ordinary second turn',
+    assistant: true,
+    client_msg_id: 'cmsg-next-2',
+  })
+  await until('turn 2 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Second turn reply' } })
+  fx.pushUpdate({ end: true })
+  await until('turn 2 settled', () => fx.row() && fx.row().status !== 'working' && String(fx.row()?.last_text || '').includes('Second turn reply'), SLOW)
+
+  const items = (await fx.n.peer.call('session.items', { session_id: fx.pid })).items ?? []
+  const users = items.filter((it) => it.role === 'user' && it.kind === 'text')
+  assert.deepEqual(users.map((u) => [u.text, u.queued === true]), [
+    ['Run tool without prose', false],
+    ['Ordinary second turn', false],
+  ])
+})
+
+test('session.rewind prunes .persona-steered-inputs entries past the retained prompt count', async (t) => {
+  const rawId = '33333333-4444-4555-8666-777777777777'
+  const sessionId = toPersonaId(rawId)
+  const at = '2026-01-01T00:00:00Z'
+  const steps = [
+    { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: at, content: 'P1' },
+    { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: at, content: 'S2' },
+    { step_index: 2, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: at, content: 'Reply 1' },
+    { step_index: 3, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: at, content: 'P3' },
+    { step_index: 4, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: at, content: 'S4' },
+    { step_index: 5, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: at, content: 'Reply 2' },
+  ]
+  const nativeStep = (step) => ({
+    type: `CORTEX_STEP_TYPE_${step.type}`,
+    metadata: { source: step.type === 'USER_INPUT' ? 'CORTEX_STEP_SOURCE_USER_EXPLICIT' : 'MODEL', createdAt: step.created_at },
+    ...(step.type === 'USER_INPUT' ? { userInput: { items: [{ text: step.content }] } } : {}),
+    ...(step.type === 'PLANNER_RESPONSE' ? { plannerResponse: { response: step.content } } : {}),
+  })
+
+  const home = mkdtempSync(join(tmpdir(), 'agy-steer-rewind-'))
+  const config = join(home, 'config')
+  const brainDir = join(config, 'brain', rawId)
+  mkdirSync(join(brainDir, '.system_generated', 'logs'), { recursive: true })
+  writeFileSync(join(brainDir, '.system_generated', 'logs', 'transcript_full.jsonl'), steps.map((s) => JSON.stringify(s)).join('\n') + '\n')
+  const steerPath = join(brainDir, '.persona-steered-inputs')
+  writeFileSync(steerPath, JSON.stringify([{ ordinal: 2, text: 'S2' }, { ordinal: 4, text: 'S4' }]) + '\n')
+  writeFileSync(join(home, 'calls.jsonl'), '')
+  writeFileSync(join(home, 'trajectory.json'), JSON.stringify({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    trajectory: { cascadeId: rawId, steps: steps.map(nativeStep) },
+  }))
+  const db = new DatabaseSync(join(config, 'conversation_summaries.db'))
+  db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER, step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT)')
+  db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, 0, 0, ?, ?, ?, ?)').run(rawId, 'CASCADE_RUN_STATUS_IDLE', steps.length, 'Steer rewind', JSON.stringify([`file://${home}`]), new Date().toISOString())
+  const binary = join(home, 'agy')
+  writeFileSync(binary, `#!/bin/sh\nexec '${process.execPath}' '${FAKE_REWIND}' '${home}' "$@"\n`)
+  chmodSync(binary, 0o700)
+  const node = await startFakeNode(t)
+  const runtime = createAgyRuntime({ home, agyDir: config, agyBin: binary, socketPath: node.path, log: () => {} })
+  t.after(async () => { await runtime.stop(); db.close(); rmSync(home, { recursive: true, force: true }) })
+  runtime.start()
+  await node.ready
+  await until('rewind inventory loaded', () => node.last('runtime.sessions')?.sessions.length, SLOW)
+
+  const before = (await node.peer.call('session.items', { session_id: sessionId })).items ?? []
+  assert.deepEqual(before.filter((it) => it.role === 'user').map((u) => [u.text, u.queued === true]), [
+    ['P1', false],
+    ['S2', true],
+    ['P3', false],
+    ['S4', true],
+  ])
+
+  await node.peer.call('session.rewind', { session_id: sessionId, prompt: 'P3', occurrence: 1, prompts_after: 1, restore: 'conversation' })
+  const keptSteers = JSON.parse(readFileSync(steerPath, 'utf8'))
+  assert.deepEqual(keptSteers, [{ ordinal: 2, text: 'S2' }], 'entries past retained prompt count must be pruned on rewind')
+
+  const after = (await node.peer.call('session.items', { session_id: sessionId })).items ?? []
+  assert.deepEqual(after.filter((it) => it.role === 'user').map((u) => [u.text, u.queued === true]), [
+    ['P1', false],
+    ['S2', true],
+  ])
+  const afterTds = after.filter((it) => it.kind === 'turn_duration')
+  assert.equal(afterTds.length, 1)
+  assert.equal(afterTds[0].turn_duration.user_item_id, after.find((it) => it.role === 'user').id)
+})
+
+test('session.queue.send_now steers head queued item without cancelling active turn and preserves remaining FIFO queue', async (t) => {
+  const fx = await startFixture(t)
+  await fx.n.peer.call('session.start', { cwd: fx.dir, prompt: 'Turn 1', assistant: true, client_msg_id: 'cmsg-1' })
+  await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working...' } })
+
+  assert.equal((await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'Queued first', assistant: true, client_msg_id: 'cmsg-q1' })).queued, true)
+  assert.equal((await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'Queued second', assistant: true, client_msg_id: 'cmsg-q2' })).queued, true)
+  await until('both queued visible', () => fx.row()?.queued?.length === 2, SLOW)
+
+  await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+  await until('head queued item steered via session/prompt', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+  assert.equal(fx.calls().filter((c) => c.method === 'session/cancel').length, 0, 'eligible send_now must steer without session/cancel')
+  await until('only head item leaves queuedTurns in FIFO order', () => {
+    const q = fx.row()?.queued
+    return Array.isArray(q) && q.length === 1 && q[0] === 'Queued second'
+  }, SLOW)
+
+  await until('steered head item marked queued in live session.items', async () => {
+    const items = (await fx.n.peer.call('session.items', { session_id: fx.pid })).items ?? []
+    return items.some((it) => it.client_msg_id === 'cmsg-q1' && it.queued === true)
+  }, SLOW)
+
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'After q1' } })
+  fx.pushUpdate({ end: true })
+  await until('remaining queued second auto-starts turn 2', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 3, SLOW)
+  const at = '2026-12-05T14:10:00Z'
+  writeFileSync(join(fx.agyDir, 'brain', SESSION, '.system_generated', 'logs', 'transcript_full.jsonl'), [
+    { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: at, content: 'Turn 1' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: at, content: 'Working...' },
+    { step_index: 2, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: at, content: 'Queued first' },
+    { step_index: 3, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: at, content: 'After q1' },
+    { step_index: 4, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: at, content: 'Queued second' },
+    { step_index: 5, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: at, content: 'After q2' },
+  ].map((s) => JSON.stringify(s)).join('\n') + '\n')
+  const db = new DatabaseSync(join(fx.agyDir, 'conversation_summaries.db'))
+  t.after(() => db.close())
+  db.exec('CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, not_fully_idle INTEGER, killed INTEGER, step_count INTEGER, title TEXT, workspace_uris TEXT, last_modified_time TEXT)')
+  db.prepare('INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?, 0, 0, 6, ?, ?, ?)').run(SESSION, 'CASCADE_RUN_STATUS_IDLE', 'FIFO send_now', JSON.stringify([`file://${fx.dir}`]), new Date().toISOString())
+
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'After q2' } })
+  fx.pushUpdate({ end: true })
+  await until('turn 2 finishes', () => fx.row() && fx.row().status !== 'working' && String(fx.row()?.last_text || '').includes('After q2'), SLOW)
+
+  const items = (await fx.n.peer.call('session.items', { session_id: fx.pid })).items ?? []
+  const users = items.filter((it) => it.role === 'user')
+  assert.deepEqual(users.map((u) => [u.text, u.queued === true]), [
+    ['Turn 1', false],
+    ['Queued first', true],
+    ['Queued second', false],
+  ])
+  assert.equal(items.filter((it) => it.kind === 'turn_duration').length, 2)
+})
+
+test('session.queue.send_now falls back to session/cancel on option change or open permission ask', async (t) => {
+  const fx = await startFixture(t)
+  await fx.n.peer.call('session.start', { cwd: fx.dir, prompt: 'Base turn', assistant: true })
+  await until('turn 1 prompt reached ACP', () => fx.calls().filter((c) => c.method === 'session/prompt').length === 1, SLOW)
+
+  // Option change (mode: plan) must cancel the running prompt rather than steering.
+  assert.equal((await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'Plan turn', mode: 'plan', assistant: true })).queued, true)
+  await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+  await until('option change triggers session/cancel and restarts', () =>
+    fx.calls().filter((c) => c.method === 'session/cancel').length === 1 &&
+    fx.calls().filter((c) => c.method === 'session/prompt').length === 2, SLOW)
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Plan done' } })
+  fx.pushUpdate({ end: true })
+  await until('plan turn settles', () => fx.row() && fx.row().status !== 'working', SLOW)
+
+  // Open permission ask must also fall back to session/cancel rather than steering.
+  fx.n.resolve = () => new Promise(() => {})
+  fx.setControl({ askPermission: true })
+  await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'Ask turn', mode: 'plan', assistant: true })
+  await until('permission card raised', () => fx.n.asked.length === 1, SLOW)
+  fx.setControl({ askPermission: false })
+  assert.equal((await fx.n.peer.call('session.send', { session_id: fx.pid, text: 'After ask', mode: 'plan', assistant: true })).queued, true)
+  await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid })
+  await until('open permission ask falls back to session/cancel and starts queued follow-up', () =>
+    fx.calls().filter((c) => c.method === 'session/cancel').length === 2 &&
+    fx.calls().filter((c) => c.method === 'session/prompt').length === 4, SLOW)
+  fx.pushUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'After ask done' } })
+  fx.pushUpdate({ end: true })
+  await until('ask follow-up settles', () => fx.row() && fx.row().status !== 'working', SLOW)
+})
+

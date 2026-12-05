@@ -2305,6 +2305,33 @@ final class AppModel {
         }
     }
 
+    /// Settings › Assistant › Follow-up Messages (#3278, #23266): whether a message sent while Persona is still replying
+    /// interrupts immediately (`true`) or queues until the reply finishes (`false`, default). Shown at once, put back if
+    /// the hub refuses or does not confirm the write.
+    func setInterjectBackground(_ on: Bool) async {
+        guard let api, var shown = assistantConfig, shown.interjectBackground != nil, shown.interjectBackground != on else { return }
+        let was = shown.interjectBackground
+        let owner = shown.manager
+        shown.interjectBackground = on
+        assistantConfig = shown
+        do {
+            let st = try await api.setAssistant(APIClient.AssistantConfigBody(interjectBackground: on))
+            guard showsPage(of: api), (owner ?? "").isEmpty || assistantConfig?.manager == owner else { return }
+            let ownerMatches = (owner ?? "").isEmpty || st.manager == owner
+            if !ownerMatches || st.interjectBackground != on {
+                assistantConfig?.interjectBackground = ownerMatches ? (st.interjectBackground ?? was) : was
+                show(URLError(.badServerResponse))
+                return
+            }
+            assistantConfig?.interjectBackground = st.interjectBackground
+        } catch {
+            if showsPage(of: api), (owner ?? "").isEmpty || assistantConfig?.manager == owner {
+                assistantConfig?.interjectBackground = was
+            }
+            show(error)
+        }
+    }
+
     /// Change only the main conversation's relay policy. Apply it to the transcript after this hub confirms the write.
     func setRoutineRelayReplies(_ on: Bool) async {
         guard let api, let current = assistantConfig?.foldRoutineRelayReplies, current != on else { return }

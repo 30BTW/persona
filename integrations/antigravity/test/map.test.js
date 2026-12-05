@@ -1097,4 +1097,55 @@ describe('antigravity transcript and tool mapping', () => {
       assert.deepEqual(targetedMid.items, [fullTd], `${tc.name}: mid-transcript targeted lookup must match full`)
     }
   })
+
+  it('marks steered mid-turn USER_INPUT as queued, preserves opening turn_duration user_item_id, and leaves unsteered turns unmarked', async () => {
+    const at = '2026-12-05T14:00:00Z'
+    const steps = [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: 'Start task' },
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'Partial answer before steer' },
+      { step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', steered: true, status: 'DONE', created_at: at, content: 'Check tests too', client_msg_id: 'cmsg-steer-1' },
+      { step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'All done.' },
+      // Unsteered turn 2 after an empty turn 2's reply -> turn 3 must never be marked queued.
+      { step_index: 4, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: 'Second turn empty' },
+      { step_index: 5, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls' } }] },
+      { step_index: 6, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: 'Third turn' },
+      { step_index: 7, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'Third answer.' },
+    ]
+
+    // 1. Live step.steered === true
+    const full = stepsToItems(steps, { turnEnded: true })
+    const users = full.items.filter((it) => it.role === 'user')
+    assert.deepEqual(users.map((u) => [u.text, u.queued === true]), [
+      ['Start task', false],
+      ['Check tests too', true],
+      ['Second turn empty', false],
+      ['Third turn', false],
+    ])
+    const tds = full.items.filter((it) => it.kind === 'turn_duration')
+    assert.equal(tds.length, 2, 'steered input must not split Turn 1 into a separate turn_duration')
+    assert.equal(tds[0].turn_duration.user_item_id, users[0].id, 'Turn 1 turn_duration stays anchored to opening USER_INPUT')
+    assert.equal(tds[1].turn_duration.user_item_id, users[3].id, 'Turn 3 turn_duration anchored to Turn 3 opening USER_INPUT')
+
+    // Targeted lookup on the pre-steer reply's line must NOT emit a premature turn_duration,
+    // while Turn 1's final turn_duration resolves with user_item_id = users[0].id.
+    const preSteerReply = full.items.find((it) => it.role === 'assistant' && it.text === 'Partial answer before steer')
+    const preSteerLine = preSteerReply.id.slice(0, preSteerReply.id.indexOf('#'))
+    const noPremature = stepsToItems(steps, { turnEnded: true, targetItemId: `${preSteerLine}#turn_duration` })
+    assert.deepEqual(noPremature.items, [])
+    const targetedFinal = await stepsToItemsAsync(steps, { turnEnded: true, targetItemId: tds[0].id })
+    assert.deepEqual(targetedFinal.items, [tds[0]])
+
+    // 2. Persisted trajectory steps without step.steered rely on isSteeredInput + ordinal across summaryOnly prefix chunks.
+    const persisted = steps.map(({ steered: _drop, ...rest }) => rest)
+    const isSteeredInput = (_idx, _text, ordinal, msgId) => msgId === 'cmsg-steer-1' || ordinal === 2
+    const prefixSummary = stepsToItems(persisted.slice(0, 2), { summaryOnly: true, isSteeredInput })
+    assert.equal(prefixSummary.summaryState.userOrdinal, 1)
+    const tailSummary = stepsToItems(persisted, { summaryOnly: true, startIndex: 2, summaryState: prefixSummary.summaryState, isSteeredInput })
+    assert.equal(tailSummary.summaryState.userOrdinal, 4)
+    assert.equal(tailSummary.lastText, 'Third answer.')
+
+    const fromPersisted = stepsToItems(persisted, { turnEnded: true, isSteeredInput })
+    assert.deepEqual(fromPersisted.items.filter((it) => it.role === 'user').map((u) => u.queued === true), [false, true, false, false])
+    assert.equal(fromPersisted.items.filter((it) => it.kind === 'turn_duration').length, 2)
+  })
 })

@@ -260607,6 +260607,94 @@
           }
         }
       }
+    },
+    "Follow-up Messages": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow-up Messages"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信中の新しいメッセージ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复中收到新消息"
+          }
+        }
+      }
+    },
+    "Queue (Default)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue (Default)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "順番待ち（既定）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排队等待（默认）"
+          }
+        }
+      }
+    },
+    "Send Immediately": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Immediately"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すぐ送信"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即发送"
+          }
+        }
+      }
+    },
+    "Choose what happens when you send another message while Persona is still replying. Queue waits until the current reply finishes; Send immediately delivers it right away.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose what happens when you send another message while Persona is still replying. Queue waits until the current reply finishes; Send immediately delivers it right away."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona が返信している間に新しいメッセージを送ったときの動作を選びます。「順番待ち」は現在の返信が終わってから送り、「すぐ送信」はその場で渡します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择 Persona 仍在回复时收到新消息的处理方式。排队等待会在当前回复结束后再发；立即发送会马上发给它。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

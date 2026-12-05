@@ -190,6 +190,7 @@ private fun AssistantSettingsDetails(
             open = { part = it }, sheet = { sheet = it }, follow = { scope.launch { controller.setFollowPhone(it) } },
             quietTasks = { scope.launch { controller.setMainTasksQuiet(it) } },
             foldBackground = { scope.launch { controller.setMainBackgroundFolded(it) } },
+            followUpBehavior = { scope.launch { controller.setInterjectBackground(it) } },
             recentTaskChats = { scope.launch { controller.setRecentTaskChats(it) } },
             nextSuggestions = { scope.launch { controller.setNextSuggestions(it) } },
             dashboards = { scope.launch { controller.setDashboards(it) } },
@@ -309,6 +310,7 @@ private fun SettingsHome(
     follow: (Boolean) -> Unit,
     quietTasks: (Boolean) -> Unit = {},
     foldBackground: (Boolean) -> Unit = {},
+    followUpBehavior: (Boolean) -> Unit = {},
     recentTaskChats: (Boolean) -> Unit = {},
     nextSuggestions: (Boolean) -> Unit = {},
     dashboards: (Boolean) -> Unit = {},
@@ -470,6 +472,14 @@ private fun SettingsHome(
                         leadingIcon = PhIcons.Stack, enabled = !state.busy) },
                 ))
                 item("background-caption") { Caption(stringResource(R.string.assistant_settings_background_folded_caption)) }
+            }
+
+            // #3278 / #23266: Queue (default, false) or Send immediately (true); hidden on older hubs omitting interject_background.
+            config.interjectBackground?.let { immediate ->
+                rows("follow-up-behavior", listOf(
+                    { AssistantFollowUpBehaviorRow(immediate, enabled = !state.busy, onPick = followUpBehavior) },
+                ))
+                item("follow-up-behavior-caption") { Caption(stringResource(R.string.assistant_settings_follow_up_behavior_caption)) }
             }
 
             config.recentTaskChats?.let { recent ->

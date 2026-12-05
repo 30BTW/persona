@@ -167,6 +167,13 @@
     <string name="assistant_settings_quiet_caption">Tasks the main chat sends out stay out of the Live Activity, pushes and the badge; when one finishes, waits for your answer or fails, Persona tells you in the main chat. Only affects tasks sent from now on.</string>
     <string name="assistant_settings_background_folded">Fold background rounds</string>
     <string name="assistant_settings_background_folded_caption">Rounds that another conversation, a scheduled task or a follow-up started in the main chat or a leader conversation show as one line you can open. Rounds that ask or tell you something stay shown.</string>
+    <string name="assistant_settings_follow_up_behavior">Follow-up messages</string>
+    <string name="assistant_settings_follow_up_behavior_queue">Queue (default)</string>
+    <string name="assistant_settings_follow_up_behavior_queue_subtitle">Wait until the current reply finishes before answering</string>
+    <string name="assistant_settings_follow_up_behavior_immediate">Send immediately</string>
+    <string name="assistant_settings_follow_up_behavior_immediate_subtitle">Deliver right away into the current reply when supported</string>
+    <string name="assistant_settings_follow_up_behavior_caption">Decides what happens when you send another message while Persona is still replying. You can always send a queued message now from the queue panel.</string>
+    <string name="assistant_settings_follow_up_behavior_unconfirmed">The assistant didn\'t confirm the follow-up message setting. Reload before trying again.</string>
     <string name="assistant_settings_recent_task_chats_title">Sidebar\'s Recent</string>
     <string name="assistant_settings_recent_task_chats">Show scheduled task chats</string>
     <string name="assistant_settings_recent_task_chats_caption">Chats your scheduled tasks and the background supervisor start also appear in the sidebar\'s Recent, by time. All your devices follow.</string>

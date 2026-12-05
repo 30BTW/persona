@@ -302,6 +302,14 @@ describe("the settings search's index", () => {
     }
   });
 
+  it.each(languages)("finds the follow-up behavior setting in $lang", ({ t, searchSettings }) => {
+    const groups = searchSettings(t("settings-assistantsettings.follow_up_behavior")).groups;
+    expect(groups).toContainEqual(expect.objectContaining({
+      tab: "persona",
+      anchor: "follow-up-behavior",
+    }));
+  });
+
   it("lands every entry on something a page draws, and lists each once", { timeout: 20_000 }, () => {
     const { SEARCH_INDEX } = english;
     // anchors a page writes from a value: each one's source, and the values it takes

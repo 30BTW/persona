@@ -87,6 +87,7 @@ class AssistantSettingsStateTest {
                 memoryExtensionStandingBytes = update.memoryExtensionStandingBytes ?: config.memoryExtensionStandingBytes,
                 memoryDreaming = update.memoryDreaming ?: config.memoryDreaming,
                 orchestrationPolicy = update.orchestrationPolicy ?: config.orchestrationPolicy,
+                interjectBackground = update.interjectBackground ?: config.interjectBackground,
             )
             return updateAnswer?.invoke(update) ?: config
         }
@@ -933,6 +934,47 @@ class AssistantSettingsStateTest {
         api.fail = true
         state.setOrchestrationPolicy(OrchestrationPolicy.Guided)
         assertEquals(OrchestrationPolicy.ModelLed, state.state.value.config?.effectiveOrchestrationPolicy)
+        assertTrue(state.state.value.notice?.error == true)
+    }
+
+    @Test fun interjectBackgroundConfirmsEchoAndRollsBackOnRefusalOrMismatch() = runTest {
+        val absentApi = FakeApi()
+        val absentState = AssistantSettingsState(absentApi, Zone())
+        absentState.load()
+        absentState.setInterjectBackground(true)
+        assertTrue(absentApi.updates.isEmpty())
+
+        val api = FakeApi().apply {
+            config = config.copy(manager = "assistant", interjectBackground = false)
+        }
+        val state = AssistantSettingsState(api, Zone())
+        state.load()
+        assertEquals(false, state.state.value.config?.interjectBackground)
+
+        state.setInterjectBackground(true)
+        assertEquals(listOf(AssistantConfigUpdate(interjectBackground = true)), api.updates)
+        assertEquals(true, state.state.value.config?.interjectBackground)
+        assertNull(state.state.value.notice)
+
+        // Unconfirmed echo rolls back to true and shows error notice.
+        api.updateAnswer = { api.config.copy(interjectBackground = true) }
+        state.setInterjectBackground(false)
+        assertEquals(true, state.state.value.config?.interjectBackground)
+        assertTrue(state.state.value.notice?.error == true)
+        assertEquals(res.getString(persona.feature.assistant.R.string.assistant_settings_follow_up_behavior_unconfirmed),
+            state.state.value.notice?.shown)
+
+        // Manager mismatch also rolls back without keeping unconfirmed state.
+        api.updateAnswer = { api.config.copy(manager = "other", interjectBackground = false) }
+        state.setInterjectBackground(false)
+        assertEquals(true, state.state.value.config?.interjectBackground)
+        assertTrue(state.state.value.notice?.error == true)
+
+        // Refusal rolls back to true and reports error notice.
+        api.updateAnswer = null
+        api.fail = true
+        state.setInterjectBackground(false)
+        assertEquals(true, state.state.value.config?.interjectBackground)
         assertTrue(state.state.value.notice?.error == true)
     }
 }

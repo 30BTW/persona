@@ -162,6 +162,8 @@ data class AssistantConfig(
     @SerialName("todos_v2_quiet_hours") val todosV2QuietHours: String? = null,
     /** Digest batch window in minutes (`0`, `30`, `60`, `120`); null on older hubs. */
     @SerialName("todos_v2_digest_window_minutes") val todosV2DigestWindowMinutes: Int? = null,
+    /** Follow-up behavior while replying (`interject_background`, #3278, #23266): false = queue (default), true = send immediately; null on older hubs. */
+    @SerialName("interject_background") val interjectBackground: Boolean? = null,
 ) {
     /** Whether the main conversation folds its background rounds: on unless turned off, also on a hub that omits it. */
     val backgroundFolded: Boolean get() = mainBackgroundFolded ?: true
@@ -280,6 +282,8 @@ data class AssistantConfigUpdate(
     @SerialName("todos_v2_quiet_hours") val todosV2QuietHours: String? = null,
     /** Digest batch window in minutes (`0`, `30`, `60`, `120`); null leaves unchanged. */
     @SerialName("todos_v2_digest_window_minutes") val todosV2DigestWindowMinutes: Int? = null,
+    /** Follow-up behavior while replying (`interject_background`, #3278, #23266); null leaves unchanged. */
+    @SerialName("interject_background") val interjectBackground: Boolean? = null,
 ) {
     companion object {
         const val CLEAR_MAIN = "-"

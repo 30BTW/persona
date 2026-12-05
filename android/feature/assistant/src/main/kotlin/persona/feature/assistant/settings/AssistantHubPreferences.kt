@@ -47,6 +47,59 @@ internal fun standingMemoryLabel(bytes: StandingMemoryBytes): String = when (byt
     is StandingMemoryBytes.Unknown -> bytes.bytes.toString()
 }
 
+@Composable
+internal fun followUpBehaviorLabel(immediate: Boolean): String = stringResource(
+    if (immediate) R.string.assistant_settings_follow_up_behavior_immediate
+    else R.string.assistant_settings_follow_up_behavior_queue,
+)
+
+/**
+ * Follow-up message behavior picker (#3278, #23266): Queue (default, false) or Send immediately (true),
+ * shown only when the hub reports `interject_background`.
+ */
+@Composable
+internal fun AssistantFollowUpBehaviorRow(
+    immediate: Boolean,
+    enabled: Boolean,
+    onPick: (Boolean) -> Unit,
+) {
+    var choosing by remember { mutableStateOf(false) }
+    val title = stringResource(R.string.assistant_settings_follow_up_behavior)
+    JRow(
+        title = title,
+        modifier = Modifier.testTag("assistant-follow-up-behavior"),
+        leadingIcon = PersonaIcons.message,
+        value = followUpBehaviorLabel(immediate),
+        enabled = enabled,
+        onClick = { choosing = true },
+    )
+    if (choosing && enabled) {
+        val options = listOf(false, true)
+        JSheet(onDismiss = { choosing = false }, title = title) {
+            LazyColumn {
+                itemsIndexed(options, key = { _, option -> option }) { index, option ->
+                    JGroupItem(GroupPosition.of(index, options.size)) {
+                        JRow(
+                            title = followUpBehaviorLabel(option),
+                            subtitle = stringResource(
+                                if (option) R.string.assistant_settings_follow_up_behavior_immediate_subtitle
+                                else R.string.assistant_settings_follow_up_behavior_queue_subtitle,
+                            ),
+                            subtitleLines = 3,
+                            leading = { JRadio(immediate == option, null) },
+                            chevron = false,
+                            onClick = {
+                                choosing = false
+                                onPick(option)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Task orchestration policy picker (#18766): Guided (default) / Model-led, shown only when the hub reports
  * `orchestration_policy`. Unknown future values stay visible without coercion.

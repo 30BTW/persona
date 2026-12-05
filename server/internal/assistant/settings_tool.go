@@ -607,13 +607,15 @@ func (s *Service) allOwnSettings() []ownSetting {
 		{Setting: Setting{Key: modapi.OwnerWordsProgressAwayKey, Title: "Summary when I come back", Actions: getSet, Value: "hours: 0 (off) or 0.5–24; null restores the default, 2",
 			About: "after how many hours away Persona sums up, when you come back, what became of your messages and tasks (Task Workspace)"},
 			get: s.moduleSettingGet(modapi.OwnerWordsProgressAwayKey), set: s.moduleSettingSet(modapi.OwnerWordsProgressAwayKey, "change_progress_away", modapi.OwnerWordsProgressAwayKey+" updated.")},
-		{Setting: Setting{Key: "assistant.interject_background", Title: "Move running work to the background when I interject", Actions: getSet,
-			About: "off (the default): a message the user sends while a Claude conversation is still answering waits until the command " +
-				"or subagent running in the foreground ends; on: that work moves to the background (it goes on and reports when done) " +
-				"and the message is answered at once. " +
+		{Setting: Setting{Key: "assistant.interject_background", Title: "Follow-up messages while replying", Actions: getSet,
+			About: "false (the default, Queue): a message the user sends while the assistant is still replying waits in queue on runtimes " +
+				"(such as Antigravity) or until the foreground command or subagent ends in a Claude conversation; true (Send immediately): " +
+				"follow-ups steer into the active turn at once on Antigravity (falling back to queue if options changed or an approval is open), " +
+				"and on Claude Code 2.1.139 or later move foreground work to the background (it keeps running and reports when done) so " +
+				"the message is answered at once. " +
 				"Either way, a message the user sends into a round they did not start (supervision, a scheduled task or follow-up, another " +
-				"conversation's message, a task's notice) moves that round's work to the background. " +
-				"Needs Claude Code 2.1.139 or later on the conversation's computer; applies from the next message",
+				"conversation's message, a task's notice) preempts that round at once. " +
+				"Applies from the next message",
 			Value: "true or false"},
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.interjectBackground(ctx)), nil },
 			set: s.setInterjectBackground},

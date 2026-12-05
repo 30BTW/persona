@@ -219,6 +219,16 @@ describe("chatLines", () => {
     expect(unanswered[0].kind === "segment" && unanswered[0].seg.emptyResponse).toBe(true);
   });
 
+  it("keeps a steered mid-turn follow-up (queued: true) from splitting a live or settled turn with false emptyResponse", () => {
+    const liveItems = [u(1, "Explain the diagram"), tool(2, "read"), res(3, "read"), u(4, "Add concrete examples", { queued: true })];
+    const liveLines = chatLines(liveItems, { live: true });
+    expect(liveLines.every((line) => line.kind === "segment" && !line.seg.emptyResponse)).toBe(true);
+
+    const settledLines = chatLines([...liveItems, a(5, "Here is the full walkthrough with examples.")]);
+    expect(settledLines).toHaveLength(2);
+    expect(settledLines.every((line) => line.kind === "segment" && !line.seg.emptyResponse)).toBe(true);
+  });
+
   it("keeps an interrupted notice after the exchange", () => {
     const ls = chatLines([u(1, "go"), tool(2, "x"), notice(3, "已中断")]);
     expect(kinds(ls)).toEqual(["segment", "notice"]);

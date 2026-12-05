@@ -231,12 +231,12 @@ describe("QueuePanel row actions", () => {
     expect(document.getElementById(send.getAttribute("aria-describedby")!)!.textContent).toContain("Nova 将立即收到这些消息");
   });
 
-  it("explains that a runtime assistant stops its turn and starts only the next queued message", () => {
+  it("explains that a runtime assistant steers the next queued message when possible, or stops its turn", () => {
     const runtime: Session = { ...session, agent: "agy", assistant: true, source_kind: "runtime", capabilities: { queue_send_now: true } };
     render(<QueuePanel session={runtime} draftKey="qp-runtime-assistant-send" canEdit persona="Nova" />);
     const send = within(0, "[data-send-now]");
-    const tip = "停止 Nova 当前轮次，立即开始处理下一条排队消息";
-    const body = "Nova 将停止当前轮次，开始处理下一条排队消息，其余消息仍按原顺序排队。";
+    const tip = "立即发送下一条排队消息";
+    const body = "支持时 Nova 会直接把下一条排队消息送入当前回复；否则停止当前轮次并立即开始处理。其余消息仍按原顺序排队。";
     expect(send.getAttribute("aria-label")).toBe(tip);
     expect(document.getElementById(send.getAttribute("aria-describedby")!)!.textContent).toBe(body);
     expect(send.title).toBe(`${tip}\n${body}`);

@@ -309,7 +309,7 @@ test('a blank cancelled turn is recorded before its queued successor and does no
   ] })
   await node.peer.call('session.send', { session_id: SESSION, text: 'Interrupted request.' })
   await until('first prompt sent', () => calls().some((call) => call.method === 'session/prompt'))
-  assert.equal((await node.peer.call('session.send', { session_id: SESSION, text: 'New request.' })).queued, true)
+  assert.equal((await node.peer.call('session.send', { session_id: SESSION, text: 'New request.', mode: 'plan' })).queued, true)
   await node.peer.call('session.queue.send_now', { session_id: SESSION })
   await until('successor settled', idle)
   const methods = calls().filter((call) => ['session/prompt', 'session/cancel'].includes(call.method))

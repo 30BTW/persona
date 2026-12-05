@@ -59,6 +59,7 @@ class AssistantHubPreferencesTest {
                 autoSupervisionMessages = true,
                 memoryExtensionStandingBytes = StandingMemoryBytes.Kb4,
                 orchestrationPolicy = OrchestrationPolicy.Guided,
+                interjectBackground = false,
             ),
         )
         var style by mutableStateOf(AppStyle.Glass)
@@ -79,6 +80,7 @@ class AssistantHubPreferencesTest {
             rule.onNodeWithTag("assistant-standing-memory").performScrollTo().assertIsDisplayed()
             rule.onNodeWithTag("assistant-supervision-mode").performScrollTo().assertIsDisplayed()
             rule.onNodeWithTag("assistant-orchestration-policy").performScrollTo().assertIsDisplayed()
+            rule.onNodeWithTag("assistant-follow-up-behavior").performScrollTo().assertIsDisplayed()
         }
 
         // Standing memory: 4 KB (default) -> 16 KB
@@ -118,6 +120,16 @@ class AssistantHubPreferencesTest {
         rule.waitForIdle()
         assertEquals(OrchestrationPolicy.ModelLed, values.getValue("assistant").orchestrationPolicy)
         rule.onNodeWithText("Model-led").assertExists()
+
+        // Follow-up behavior: Queue (default) -> Send immediately
+        rule.onNodeWithTag("assistant-follow-up-behavior").performScrollTo()
+        rule.onNodeWithText("Queue (default)").assertExists()
+        rule.onNodeWithTag("assistant-follow-up-behavior").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Send immediately").performClick()
+        rule.waitForIdle()
+        assertEquals(true, values.getValue("assistant").interjectBackground)
+        rule.onNodeWithText("Send immediately").assertExists()
     }
 
     @Test fun legacyHubOffersTwoSupervisionChoicesAndHidesStandingMemory() {
@@ -165,6 +177,7 @@ class AssistantHubPreferencesTest {
         rule.onNodeWithTag("assistant-supervision-mode").assertDoesNotExist()
         rule.onNodeWithTag("assistant-standing-memory").assertDoesNotExist()
         rule.onNodeWithTag("assistant-orchestration-policy").assertDoesNotExist()
+        rule.onNodeWithTag("assistant-follow-up-behavior").assertDoesNotExist()
     }
 
     @Test fun unknownFutureValuesStayVisibleWithoutCoercionAndAllowSwitchingToKnownOptions() {

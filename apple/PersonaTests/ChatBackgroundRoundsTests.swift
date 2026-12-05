@@ -343,4 +343,20 @@ import PersonaWire
         let other = try JSONSerialization.jsonObject(with: JSONEncoder().encode(APIClient.AssistantConfigBody(timezone: "UTC"))) as? [String: Any]
         #expect(other?["main_background_folded"] == nil)
     }
+
+    @Test func interjectBackgroundDecodesAbsentOnOffAndEncodesSparsely() throws {
+        func decode(_ json: String) throws -> APIClient.AssistantState {
+            try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(json.utf8))
+        }
+        let olderHub = try decode(#"{"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[]}"#)
+        #expect(olderHub.interjectBackground == nil)
+        for value in [false, true] {
+            let state = try decode("{\"machine_id\":\"box\",\"launcher\":\"claude\",\"cwd\":\"/a\",\"conversations\":[],\"interject_background\":\(value)}")
+            #expect(state.interjectBackground == value)
+            let write = try JSONSerialization.jsonObject(with: JSONEncoder().encode(APIClient.AssistantConfigBody(interjectBackground: value))) as? [String: Any]
+            #expect(write?["interject_background"] as? Bool == value && write?.count == 1)
+        }
+        let unrelated = try JSONSerialization.jsonObject(with: JSONEncoder().encode(APIClient.AssistantConfigBody(timezone: "UTC"))) as? [String: Any]
+        #expect(unrelated?["interject_background"] == nil)
+    }
 }

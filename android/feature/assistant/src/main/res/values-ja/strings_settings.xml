@@ -161,6 +161,13 @@
     <string name="assistant_settings_quiet_caption">メインチャットが送り出したタスクはライブアクティビティ、プッシュ、バッジに出ません。完了・回答待ち・エラーのときは Persona がメインチャットで知らせます。これから送るタスクにだけ適用されます。</string>
     <string name="assistant_settings_background_folded">バックグラウンドのラウンドを折りたたむ</string>
     <string name="assistant_settings_background_folded_caption">メインチャットとリーダー会話で、別の会話・定期タスク・フォローアップが始めたラウンドを1行にまとめ、開くと全体を表示します。質問や通知をしたラウンドはそのまま表示します。</string>
+    <string name="assistant_settings_follow_up_behavior">返信中の新しいメッセージ</string>
+    <string name="assistant_settings_follow_up_behavior_queue">順番待ち（既定）</string>
+    <string name="assistant_settings_follow_up_behavior_queue_subtitle">現在の返信が終わるまで待ってから処理します</string>
+    <string name="assistant_settings_follow_up_behavior_immediate">すぐ送信</string>
+    <string name="assistant_settings_follow_up_behavior_immediate_subtitle">対応している場合は現在の返信へそのまま送ります</string>
+    <string name="assistant_settings_follow_up_behavior_caption">Persona が返信している間に新しいメッセージを送ったときの動作を選びます。待機中のメッセージはキューからいつでも今すぐ送信できます。</string>
+    <string name="assistant_settings_follow_up_behavior_unconfirmed">返信中の新しいメッセージの設定を確認できませんでした。再読み込みしてからもう一度お試しください。</string>
     <string name="assistant_settings_recent_task_chats_title">サイドバーの「最近」</string>
     <string name="assistant_settings_recent_task_chats">定期タスクのチャットを表示</string>
     <string name="assistant_settings_recent_task_chats_caption">定期タスクとバックグラウンド監督が始めたチャットも、時間順にサイドバーの「最近」に並びます。すべてのデバイスに反映されます。</string>

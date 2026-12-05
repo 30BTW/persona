@@ -161,6 +161,13 @@
     <string name="assistant_settings_quiet_caption">主对话派出去的任务不进实时活动、推送和角标，做完、等你回答或出错时由 Persona 在主对话里告诉你。只影响之后派的任务。</string>
     <string name="assistant_settings_background_folded">后台轮次默认折叠</string>
     <string name="assistant_settings_background_folded_caption">主对话和主管对话里，由别的对话、定时任务或跟进发起的轮次折成一行，点开能看全部；问过你或通知过你的轮次照常显示。</string>
+    <string name="assistant_settings_follow_up_behavior">回复中收到新消息</string>
+    <string name="assistant_settings_follow_up_behavior_queue">排队等待（默认）</string>
+    <string name="assistant_settings_follow_up_behavior_queue_subtitle">等当前回复结束后再处理</string>
+    <string name="assistant_settings_follow_up_behavior_immediate">立即发送</string>
+    <string name="assistant_settings_follow_up_behavior_immediate_subtitle">在支持的情况下直接送入当前回复</string>
+    <string name="assistant_settings_follow_up_behavior_caption">决定 Persona 还在回复时你再发新消息的处理方式。你也可以随时在排队栏中点击「立即发送」。</string>
+    <string name="assistant_settings_follow_up_behavior_unconfirmed">助手未能确认回复中收到新消息的设置，请重新加载后再试。</string>
     <string name="assistant_settings_recent_task_chats_title">侧栏「最近」</string>
     <string name="assistant_settings_recent_task_chats">显示定时任务的对话</string>
     <string name="assistant_settings_recent_task_chats_caption">定时任务和后台督办开的对话，也按时间排进侧栏的「最近」。你的所有设备都会跟着变。</string>

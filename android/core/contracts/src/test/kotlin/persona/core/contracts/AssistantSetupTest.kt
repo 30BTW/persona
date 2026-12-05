@@ -39,6 +39,17 @@ class AssistantSetupTest {
         assertEquals(true, written.getValue("recent_task_chats").jsonPrimitive.boolean)
     }
 
+    @Test fun interjectBackgroundIsOptionalAndWritesOnlyItself() {
+        assertNull(JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { }).interjectBackground)
+        val queued = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { put("interject_background", false) })
+        assertEquals(false, queued.interjectBackground)
+        val immediate = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { put("interject_background", true) })
+        assertEquals(true, immediate.interjectBackground)
+        val written = JsonCodec.encodeToJsonElement(AssistantConfigUpdate(interjectBackground = true)).jsonObject
+        assertEquals(setOf("interject_background"), written.keys)
+        assertEquals(true, written.getValue("interject_background").jsonPrimitive.boolean)
+    }
+
     @Test fun conversationOrderDistinguishesUnchangedResetAndSavedIds() {
         assertNull(JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { }).conversationOrder)
         val read = JsonCodec.decodeFromJsonElement<AssistantConfig>(

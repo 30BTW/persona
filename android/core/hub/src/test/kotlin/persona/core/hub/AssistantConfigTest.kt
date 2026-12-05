@@ -364,4 +364,24 @@ class AssistantConfigTest {
             Unit
         }
     }
+
+    @Test fun interjectBackgroundRoundTripsAndOmitsWhenAbsent(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager("assistant")
+
+            server.enqueue(MockResponse().setBody("""{"manager":"assistant"}"""))
+            assertNull(api.config().interjectBackground)
+            server.takeRequest()
+
+            server.enqueue(MockResponse().setBody("""{"manager":"assistant","interject_background":false}"""))
+            assertEquals(false, api.config().interjectBackground)
+            server.takeRequest()
+
+            server.enqueue(MockResponse().setBody("""{"manager":"assistant","interject_background":true}"""))
+            val saved = api.updateConfig(AssistantConfigUpdate(interjectBackground = true))
+            val putReq = server.takeRequest()
+            assertEquals("""{"interject_background":true}""", putReq.body.readUtf8())
+            assertEquals(true, saved.interjectBackground)
+        }
+    }
 }
