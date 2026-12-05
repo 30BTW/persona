@@ -3465,6 +3465,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const stacked = useMemo(() => turnSplit.rest.filter((ix) => !taskDecisionKeys.has(decisionKey(ix))), [turnSplit.rest, taskDecisionKeys]);
   const trayAsks = useMemo(() => (assistant ? splitTurnAsks(interactions, mid, sid).rest : interactions), [assistant, interactions, mid, sid]);
   const actionBarAsks = useMemo(() => (isMain ? docked : trayAsks).filter((ix) => !taskDecisionKeys.has(decisionKey(ix))), [isMain, docked, trayAsks, taskDecisionKeys]);
+  // A card waits in this chat's dock (its own or a child's, a task decision here or in To Decide): the composer offers no
+  // suggested reply, so the card stays the one place to answer it (#23226).
+  const cardWaits = docked.length > 0 || taskDecisions.length > 0 || Boolean(decisionTodo && !decisionDeferred);
   const routeCardKey = useSyncExternalStore(subscribeRoute, focusedCardKey, () => undefined);
   const routeCardId = routeCardKey?.split("\0")[0];
   const commandInSlot = stacked.some((request) => request.id === commandReveal?.id);
@@ -4139,6 +4142,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           commands={commands}
           suggestion={session?.suggestion}
           suggestionRisky={session?.suggestion_risky}
+          suggestionHidden={cardWaits}
           mention={mention}
           autoFocus
           carryDraft={Boolean(assistant)}

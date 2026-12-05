@@ -190,6 +190,44 @@ it("shows and answers the linked task's current decision above the Agent compose
   await vi.waitFor(() => expect(card()).toBeNull());
 });
 
+it("offers no suggested reply while the linked task's decision waits above the composer (#23226)", async () => {
+  const round = "2026-11-24T09:00:00Z";
+  const task: Todo = {
+    id: "task1", title: "Release checks", created_at: round, updated_at: round,
+    agents: [{ machine_id: "mac", session_id: "s1", linked_at: round }],
+    ask: { outcome: "decide", asked_at: round, verdict: "Needs your decision", question: "How should the release proceed?",
+      recommend: "Try a staged rollout", options: [{ label: "Try a staged rollout", leads_to: "" }, { label: "Wait for verification", leads_to: "" }] },
+  };
+  let todos: Todo[] = [];
+  const fallback = fetcher.getMockImplementation() as typeof fetch;
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const path = new URL(String(url), location.origin).pathname;
+    if (path.endsWith("/todos/task1/accept") && init?.method === "POST") {
+      todos = [{ ...task, ask: undefined }];
+      return Response.json({});
+    }
+    return path.endsWith("/todos") ? Response.json({ todos }) : fallback(url, init);
+  });
+  const pill = () => host.querySelector('[data-testid="composer-suggestion"]');
+  const card = () => host.querySelector("[data-chat-dock-above] [data-decision-row]");
+  const reload = () => act(async () => { await refreshTodos(); });
+
+  await open(<ChatView mid="mac" sid="s1" inPage />, row({ todo: { id: task.id, title: task.title }, status: "idle", state: "idle", suggestion: "Try a staged rollout" }));
+  await reload();
+  await vi.waitFor(() => expect(pill()).not.toBeNull()); // no card: the suggestion is offered as before
+
+  todos = [task];
+  await reload();
+  await act(async () => { await import("../assistant/TaskDecision"); });
+  await vi.waitFor(() => expect(card()).not.toBeNull());
+  expect(pill()).toBeNull(); // the card is the one place to answer it
+
+  const choice = [...card()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Wait for verification");
+  await act(async () => { choice!.click(); });
+  await vi.waitFor(() => expect(card()).toBeNull());
+  await vi.waitFor(() => expect(pill()).not.toBeNull());
+});
+
 it("a completed task remains a labelled, clickable owner, not a prompt to link it again", async () => {
   const router = await import("../../lib/router");
   const navigate = vi.spyOn(router, "navigate").mockImplementation(() => {});

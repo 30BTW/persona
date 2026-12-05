@@ -817,6 +817,34 @@ describe("Composer suggestion", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("is not offered while a card waits, and sending still goes at once (#23226)", async () => {
+    const onSend = vi.fn(async () => true);
+    const render = (hidden: boolean) =>
+      act(() => root.render(<Composer draftKey="s" placeholder="" suggestion="跑一下测试" suggestionHidden={hidden} onSend={onSend} />));
+    render(true);
+    expect(pill()).toBeNull();
+    const box = host.querySelector("textarea")!;
+    act(() => void box.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
+    expect(box.value).toBe(""); // Tab does not fill in a suggestion that is not shown
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "也改一下文档");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "也改一下文档" }));
+    render(false); // the card is answered: the suggestion is spent by that message until the agent has worked
+    expect(pill()).toBeNull();
+  });
+
+  it("comes back once the card is answered", () => {
+    const render = (hidden: boolean) =>
+      act(() => root.render(<Composer draftKey="s" placeholder="" suggestion="跑一下测试" suggestionHidden={hidden} onSend={async () => true} />));
+    render(true);
+    expect(pill()).toBeNull();
+    render(false);
+    expect(pill()).not.toBeNull();
+  });
+
   it("is not there while the agent works or something is in the box", () => {
     show({ working: true });
     expect(pill()).toBeNull();

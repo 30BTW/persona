@@ -152,6 +152,7 @@ export const Composer = memo(function Composer({
   trailing,
   suggestion,
   suggestionRisky,
+  suggestionHidden,
   mention,
   planMode,
   onFocusChange,
@@ -205,6 +206,9 @@ export const Composer = memo(function Composer({
   suggestion?: string;
   /** The suggestion is risky (Session.suggestion_risky): it is only filled in, with no one-tap send. */
   suggestionRisky?: boolean;
+  /** A card waits in the chat's dock (a question, an approval, a task decision): the suggestion is not offered, so the
+   *  card stays the one place to answer it (#23226). Unlike `needsYou` it changes nothing about sending. */
+  suggestionHidden?: boolean;
   /** Turns on the @ menu: the chat's files and folder, and other sessions. */
   mention?: MentionSource;
   /** The + / @ panel's Plan mode check row (#5324, PermissionPicker.tsx `usePlanMode`), where the session has modes. */
@@ -839,7 +843,7 @@ export const Composer = memo(function Composer({
   // Claude's suggested next message (iOS SuggestionPill): while the box is empty and the agent waits for a message
   // (not working, not on a card); a tap fills it
   // in, "Send now" sends it as it is (the node drops it once the agent works again)
-  const pill = suggestion && suggestion !== sentPill && !blocked && !draft && !pastedBlocks.length && !atts.length && !contexts.length && !quote && !working && !needsYou && !disabled ? suggestion : null;
+  const pill = suggestion && suggestion !== sentPill && !blocked && !draft && !pastedBlocks.length && !atts.length && !contexts.length && !quote && !working && !needsYou && !suggestionHidden && !disabled ? suggestion : null;
   const fillSuggestion = (text: string) => {
     setDraft([text]);
     setDismissed(true);
