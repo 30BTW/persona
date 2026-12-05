@@ -7,27 +7,33 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageAccount } from "./usage-windows";
 
 interface Deferred {
+  path: string;
   resolve: (v: unknown) => void;
   reject: (e: unknown) => void;
 }
 const calls: Deferred[] = [];
 vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
-  api: () =>
+  api: (path: string) =>
     new Promise((resolve, reject) => {
-      calls.push({ resolve, reject });
+      calls.push({ path, resolve, reject });
     }),
 }));
+vi.mock("../views/UsageUnconnectedLoader", () => ({ UsageUnconnectedLoader: () => null }));
 
-import { refreshUsageWindows } from "./usage-refresh";
-import { usageCanRefresh, useHiddenUsageProviders, useUsageWindows, useUsageWindowsReady } from "./usage-windows";
 import { ApiError, setPairedToken, setToken } from "./api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const account = (id: string): UsageAccount => ({ id, provider: "claude", name: id, windows: [], sampled_at: new Date().toISOString() });
 
+let gate: typeof import("./first-screen-gate");
+let usage: typeof import("./usage-windows");
+let refreshUsageWindows: typeof import("./usage-refresh").refreshUsageWindows;
+const usageCanRefresh = () => usage.usageCanRefresh();
+
 function Bars() {
+  const { useHiddenUsageProviders, useUsageWindows, useUsageWindowsReady } = usage;
   const accounts = useUsageWindows();
   const ready = useUsageWindowsReady();
   const hidden = useHiddenUsageProviders();
@@ -38,25 +44,91 @@ let root: Root | undefined;
 let host: HTMLDivElement;
 let visibility: DocumentVisibilityState = "visible";
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
+  gate = await import("./first-screen-gate");
+  usage = await import("./usage-windows");
+  ({ refreshUsageWindows } = await import("./usage-refresh"));
   calls.length = 0;
   visibility = "visible";
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
   host = document.createElement("div");
   root = createRoot(host);
-  act(() => root!.render(<Bars />));
 });
 
 afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 const backToFront = () => act(() => document.dispatchEvent(new Event("visibilitychange")));
 const settle = async (f: () => void) => act(async () => f());
 
+describe("usage on the first screen", () => {
+  beforeEach(async () => {
+    await import("../i18n/test-setup");
+  });
+
+  it.each(["first messages", "the cap"])("shows the sidebar bar after %s", async (release) => {
+    const { SidebarUsage } = await import("../views/UsageBars");
+    vi.useFakeTimers();
+    gate.openFirstScreenGateForRoute({ name: "persona" });
+    act(() => root!.render(<SidebarUsage />));
+    expect(calls).toHaveLength(0);
+    backToFront();
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(calls).toHaveLength(0);
+    expect(host.querySelector("[data-usage-bars]")).toBeNull();
+
+    await act(async () => {
+      if (release === "first messages") gate.openFirstScreenGate();
+      else await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(calls.map((call) => call.path)).toEqual(["/usage/windows"]);
+    await settle(() => calls[0].resolve({
+      accounts: [{ ...account("Claude"), windows: [{ label: "5h", window_minutes: 300, used_percent: 95 }] }],
+    }));
+    expect(host.querySelector("[data-usage-bars]")?.textContent).toContain("Claude");
+  });
+
+  it("reads immediately when the usage panel opens from Settings", async () => {
+    const { UsagePanel } = await import("../views/UsagePopover");
+    gate.openFirstScreenGateForRoute({ name: "settings" });
+    act(() => root!.render(<UsagePanel unconnected={[]} onClose={() => {}} />));
+    expect(calls.filter((call) => call.path === "/usage/windows")).toHaveLength(1);
+  });
+
+  it("drops a deferred read after the last subscriber unmounts", async () => {
+    act(() => root!.render(<Bars />));
+    act(() => root!.unmount());
+    root = undefined;
+    await settle(gate.openFirstScreenGate);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("gives a disabled reader an empty snapshot while another subscriber polls", async () => {
+    function Disabled() {
+      return <output>{usage.useUsageWindows(false).map((a) => a.id).join(",")}</output>;
+    }
+    gate.openFirstScreenGate();
+    act(() => root!.render(<Disabled />));
+    expect(calls).toHaveLength(0);
+    act(() => root!.render(<Bars />));
+    await settle(() => calls[0].resolve({ accounts: [account("A")] }));
+    act(() => root!.render(<><Bars /><Disabled /></>));
+    expect(host.querySelector("p")?.textContent).toBe("A");
+    expect(host.querySelector("output")?.textContent).toBe("");
+  });
+});
+
 describe("useUsageWindows", () => {
+  beforeEach(() => {
+    gate.openFirstScreenGate();
+    act(() => root!.render(<Bars />));
+  });
+
   it("shares the request and response across consumers", async () => {
     act(() => root!.render(<><Bars /><Bars /></>));
     expect(calls).toHaveLength(1);

@@ -4,6 +4,7 @@
 // (`?space=` and the track routes name no manager, docs/assistant/managers.md "Clients"), as the health space's are.
 import { useSyncExternalStore } from "react";
 import { api, ApiError, enc } from "./api";
+import { afterFirstMessages, isFirstScreenGateOpen } from "./first-screen-gate";
 import { onHubEvent } from "./store";
 import type { Session } from "./types";
 import type { IconName } from "../ui/icons";
@@ -300,17 +301,23 @@ export function noteTrack(track: Track) {
   set({ tracks: at < 0 ? [...list, track] : list.map((x, i) => (i === at ? track : x)), supported: true });
 }
 
+function watchTracks() {
+  if (!listeners.size) return;
+  if (state.supported === null) void loadTracks();
+  // read again on every hello or return to foreground: one that failed while the hub was away, or tracks another device changed
+  helloOff ??= onHubEvent("hello", () => void loadTracks());
+  if (!visOff && typeof document !== "undefined") {
+    const onVis = () => { if (document.visibilityState === "visible") void loadTracks(); };
+    document.addEventListener("visibilitychange", onVis);
+    visOff = () => document.removeEventListener("visibilitychange", onVis);
+  }
+}
+
 function subscribe(l: () => void) {
   listeners.add(l);
   if (listeners.size === 1) {
-    if (state.supported === null) void loadTracks();
-    // read again on every hello or return to foreground: one that failed while the hub was away, or tracks another device changed
-    helloOff ??= onHubEvent("hello", () => void loadTracks());
-    if (!visOff && typeof document !== "undefined") {
-      const onVis = () => { if (document.visibilityState === "visible") void loadTracks(); };
-      document.addEventListener("visibilitychange", onVis);
-      visOff = () => document.removeEventListener("visibilitychange", onVis);
-    }
+    if (isFirstScreenGateOpen()) watchTracks();
+    else void afterFirstMessages().then(watchTracks);
   }
   return () => {
     listeners.delete(l);

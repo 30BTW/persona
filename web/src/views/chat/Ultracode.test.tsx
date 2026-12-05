@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openFirstScreenGateForRoute } from "../../lib/first-screen-gate";
 import { getState, upsertSession } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { resetUltracodeAsks } from "../../lib/ultracode";
@@ -44,6 +45,7 @@ function render(node: React.ReactNode) {
 }
 
 beforeEach(() => {
+  openFirstScreenGateForRoute({ name: "agents" });
   resetUltracodeAsks();
   hub(["ultracode"]);
   calls = [];

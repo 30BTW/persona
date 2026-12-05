@@ -1,9 +1,16 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
+import * as api from "../../lib/api";
+import { openFirstScreenGate } from "../../lib/first-screen-gate";
 import type { Session } from "../../lib/types";
 import type { UsageAccount } from "../../lib/usage-windows";
 import { AgentStatusLine, sessionQuota, workingLocation } from "./AgentStatusLine";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const session: Session = { machine_id: "m", session_id: "s", title: "Example", cwd: "/work/topic/src", status: "idle", agent: "codex" };
 const now = Date.parse("2026-11-16T16:00:00Z");
@@ -16,6 +23,27 @@ const quota: UsageAccount = {
 };
 
 describe("Agent status line", () => {
+  it.each(["prop", "session"])("skips the usage subscription for an Assistant identified by its %s", async (kind) => {
+    openFirstScreenGate();
+    const read = vi.spyOn(api, "api").mockResolvedValue({ accounts: [{ ...quota, sampled_at: new Date().toISOString() }] });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(
+        <AgentStatusLine session={{ ...session, assistant: kind === "session" }} assistant={kind === "prop"} />,
+      ));
+      expect(read).not.toHaveBeenCalled();
+
+      await act(async () => root.render(<AgentStatusLine session={session} />));
+      expect(read).toHaveBeenCalledExactlyOnceWith("/usage/windows");
+      expect(host.textContent).toContain("5h 4%");
+    } finally {
+      act(() => root.unmount());
+      vi.restoreAllMocks();
+    }
+  });
+
   it("uses the repository name and a folder relative to the linked worktree", () => {
     const linked = { ...session, repo_root: "/work/project", worktree: "/work/topic", branch: "topic" };
     expect(workingLocation(linked)).toEqual({ name: "project", subfolder: "src", branch: "topic", folder: "/work/topic/src" });

@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { formatDate, formatRelative, t as tr } from "../i18n";
 import { api, ApiError, credentialOwner, getToken, subscribeCredentialOwner } from "./api";
+import { afterFirstMessages, isFirstScreenGateOpen } from "./first-screen-gate";
 import { USAGE_ALERT_DEFAULT, usageAlertAt } from "./sidebar-usage";
 
 export interface UsageWindow {
@@ -611,6 +612,7 @@ function pollUsage() {
   let activeOwner = credentialOwner();
   // The tab coming back to the front can overlap the poll or a refresh. Only the newest reply counts.
   const load = () => {
+    if (dead || !isFirstScreenGateOpen()) return;
     const prev = activeOwner;
     const owner = credentialOwner();
     if (owner !== prev || document.visibilityState !== "visible" || refreshing?.owner === owner) return;
@@ -637,7 +639,8 @@ function pollUsage() {
     if (getToken()) load();
   };
   const stopCred = subscribeCredentialOwner(onCred);
-  load();
+  if (isFirstScreenGateOpen()) load();
+  else void afterFirstMessages().then(load);
   const timer = setInterval(load, POLL_MS);
   document.addEventListener("visibilitychange", load);
   return () => {
@@ -666,9 +669,12 @@ function subscribeUsage(listener: () => void) {
   };
 }
 
+const unsubscribed = () => () => {};
+const readEmptyAccounts = () => emptyAccounts;
+
 /** The sidebar and Agent status lines share one poll, including while switching chats. */
-export function useUsageWindows(): UsageAccount[] {
-  return useSyncExternalStore(subscribeUsage, () => usageAccounts, () => emptyAccounts);
+export function useUsageWindows(enabled = true): UsageAccount[] {
+  return useSyncExternalStore(enabled ? subscribeUsage : unsubscribed, enabled ? () => usageAccounts : readEmptyAccounts, readEmptyAccounts);
 }
 
 /** The canonical providers the owner hid from the usage bars, so the strip leaves them out everywhere (#13179). */

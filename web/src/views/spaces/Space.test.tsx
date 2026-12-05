@@ -52,6 +52,7 @@ vi.mock("../chat/Composer", () => ({
 
 import { NEW_CONVERSATION, pickEffort, pickLauncher, pickModel, pickServiceTier } from "../../lib/assistant-chat";
 import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../../lib/assistant-models";
+import { openFirstScreenGateForRoute } from "../../lib/first-screen-gate";
 import { getState, reset } from "../../lib/store";
 import { resetTracksForTest } from "../../lib/tracks";
 import { NewSpace } from "./NewSpace";
@@ -79,6 +80,7 @@ beforeEach(() => {
   hub.kinds = [];
   resetTracksForTest();
   history.replaceState(null, "", "/");
+  openFirstScreenGateForRoute({ name: "track", slug: "money" });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -97,6 +99,7 @@ afterEach(() => {
 describe("a space's home", () => {
   it("shows the space, how its information is used, its conversations and its categories", async () => {
     act(() => root.render(<Space slug="money" fresh onToggleSidebar={() => {}} />));
+    expect(hub.calls).toContainEqual({ path: "/assistant/tracks", method: "GET", json: undefined });
     await flush();
     expect(host.querySelector("h1")?.textContent).toBe("Money");
     expect(host.textContent).toContain("Budget and taxes");

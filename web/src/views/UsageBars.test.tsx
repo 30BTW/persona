@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { initI18n, t } from "../i18n";
 import { chooseManager } from "../lib/manager-choice";
 import { onDraftEvent, type DraftEvent } from "../lib/drafts";
+import { openFirstScreenGateForRoute } from "../lib/first-screen-gate";
 import { closePanel } from "../lib/panel";
 import { timelinePosition } from "../lib/usage-popover";
 import { createUsageAliasStore, resetUsageTimelineOpen, resetUsageViewMode, USAGE_TIMELINE_OPEN_KEY, USAGE_VIEW_MODE_KEY } from "../lib/usage-popover-model";
@@ -2816,6 +2817,7 @@ it.each(["antigravity", "agy"])("offers quota checking for the unconnected %s ru
 
 
 it.each([false, true])("rechecks only AGY, re-reads its windows, and reports readback failure=%s", async (failReadback) => {
+  openFirstScreenGateForRoute({ name: "settings" });
   let checked = false;
   const calls: { path: string; method: string }[] = [];
   const before: UsageAccount = { id: "native-check", provider: "antigravity", name: "Native subscription", windows: [{ label: "5h", window_minutes: 300, used_percent: 20 }], sampled_at: new Date(NOW - 30 * 60_000).toISOString() };

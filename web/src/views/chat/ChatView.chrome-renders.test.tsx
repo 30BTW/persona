@@ -67,6 +67,7 @@ import { ITEM_COALESCE_MS } from "../../lib/item-coalescer";
 import { withContexts } from "../../lib/context-xml";
 import { inlineBody } from "../../lib/inline-message";
 import { skillContext } from "../../lib/skill-mentions";
+import { openFirstScreenGateForRoute } from "../../lib/first-screen-gate";
 import { currentRoster, resetRoster, setRoster } from "../../lib/managers";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import type { Interaction, Item, Machine, Session } from "../../lib/types";
@@ -883,6 +884,7 @@ it("keeps a list-origin detail in Cmd+B memory when the overview closes", async 
 });
 
 it("a stop the hub lost track of is not reported as done, and can be pressed again", async () => {
+  openFirstScreenGateForRoute({ name: "session", mid: "mac", sid: "s1" });
   await open(<ChatView mid="mac" sid="s1" inPage />);
   fetcher.mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify({ state: "unknown" }), { status: 202 })));
   await act(async () => {

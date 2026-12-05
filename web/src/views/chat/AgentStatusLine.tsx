@@ -49,7 +49,7 @@ export function AgentStatusLine({ session, showSource, assistant, items, onCompa
   const source = showSource && sourceSubtitle(session) ? <ComposerSource session={session} assistant /> : undefined;
   const place = isAssistant ? null : workingLocation(session);
   const hasContext = currentContextTokens(session) > 0 || hasSessionTokenUsage(items);
-  const accounts = useUsageWindows();
+  const accounts = useUsageWindows(!isAssistant);
   const now = useNow(30_000, !isAssistant && accounts.length > 0);
   const quota = isAssistant ? null : sessionQuota(accounts, session, now);
   const externalTrigger = Boolean(session.botmux_external_trigger);
