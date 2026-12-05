@@ -2084,6 +2084,7 @@ One fold on every web page. It serves everyone reading a card, a notice, a list 
 - A fold that would open past about 12 lines, or one in the bottom decision area, opens a panel instead (the desktop's side panel, the phone's sheet), still named **Details**.
 - **A header that names its section** keeps its own words instead of the four (#23296): a group of form fields the form calls by name ("Advanced options" where a form has several folds), a section named after what it holds, or a list headed by a row of its own (an icon, a title, a count). It is `DisclosureSection` (`web/src/ui/DisclosureSection.tsx`; `DisclosureHeader` and `DisclosureBody` when the caller holds the open state): a full-width button with the same chevron, `aria-expanded` and `Collapse` motion, its body mounted when it opens. Facts in a card or notice and raw text still use the four kinds.
 - New words go in the `ui-disclosure` catalog (en, zh-Hans, ja). It is on the first screen, because `ErrorNotice` is.
+- Guards: `web/src/ui/Disclosure.guard.test.ts` refuses a `<details>`; `web/src/ui/Disclosure.words.guard.test.ts` refuses a new catalog word of a hand-written fold ("Expand", "Collapse", "Show more", "View details" …), and its list of places still to move only shrinks (#23466).
 
 ### Web skill mentions (#5357)
 

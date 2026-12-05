@@ -1,5 +1,13 @@
 # Lessons: web UI and interactions
 
+## Clamp Markdown to whole lines, never to a height in `lh` (#23466)
+
+A relayed message folded its Markdown body with `max-height: 3lh`. A paragraph's margin pushed the third line across
+that height, so the folded card showed the top half of a line, with a bare "Expand" word under it. Clamp rendered
+Markdown with `-webkit-line-clamp` on the block that holds it (it counts lines across the paragraphs inside), measure the
+cut with `useClamped`, and fold with the shared `DisclosureButton kind="full"`. A height cut is only safe for one plain
+paragraph at one line height.
+
 ## Queue acceptance must not drop pre-echo handoff continuity (#22388)
 
 Deleting local `pending`, outbox, and `message_send` tracking when `QueuePanel.onAccepted` sees a queued send leaves a

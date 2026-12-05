@@ -2,7 +2,5 @@
   "sending": "发送中…",
   "processing": "处理中…",
   "queued": "处理期间发送",
-  "collapse": "收起",
-  "expand": "展开",
   "from": "来自 {name}"
 }

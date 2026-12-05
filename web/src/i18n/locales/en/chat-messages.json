@@ -9,7 +9,6 @@
   "source_supervision": "Supervision",
   "source_extension": "Extension",
   "source_scheduled_task": "Sent by a scheduled task",
-  "show_more": "Show more",
   "source_other": "Source",
   "open_task": "{line}, open task"
 }

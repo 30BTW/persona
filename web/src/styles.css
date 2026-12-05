@@ -278,14 +278,6 @@
   }
   .chat-source-body .prose-j > :first-child { margin-top: 0; }
   .chat-source-body .prose-j > :last-child { margin-bottom: 0; }
-  .chat-source-folded {
-    max-height: 3lh;
-    overflow: hidden;
-  }
-  .chat-source-toggle {
-    @apply rounded-control font-medium whitespace-nowrap text-ink-3 hover:text-ink-2;
-    font-size: var(--chat-secondary);
-  }
 }
 
 /* Expose the tokens as Tailwind utilities. */

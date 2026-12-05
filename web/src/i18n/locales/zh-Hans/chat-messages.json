@@ -8,7 +8,6 @@
   "source_supervision": "督办巡检",
   "source_extension": "扩展",
   "source_scheduled_task": "由定时任务发送",
-  "show_more": "显示更多",
   "source_other": "来源",
   "open_task": "{line}，打开任务"
 }
