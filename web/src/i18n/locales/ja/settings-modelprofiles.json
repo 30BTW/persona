@@ -1,6 +1,6 @@
 {
   "title": "モデルプロファイル",
-  "footer": "プロファイルを選ぶと確認・編集・適用ができます。変更は次のモデル呼び出しまたは Agent 起動時に反映され、認証情報は変更されません。",
+  "footer": "プロファイルを適用すると、次回のモデル呼び出しや Agent の起動から、モデルの組み合わせが切り替わります。保存済みのキーはそのままです。",
   "active": "使用中",
   "rollback": "元に戻す",
   "custom": "以前のカスタム設定",
@@ -64,7 +64,7 @@
   "field_fable_model": "Fable ティアモデル",
   "field_effort": "デフォルト思考レベル",
   "launcher_api_only_model": "直接 API プロバイダーではメインモデルのみ上書きできます。",
-  "tiers_hint": "このプロファイルが使用中のときに Persona と新規 Agent から使える起動プリセットです。",
+  "tiers_hint": "このプロファイルが有効なときに、Persona と「新規 Agent」で使用できる起動プリセットです。",
   "add_tier": "プリセットを追加",
   "tier_name": "プリセット名",
   "tier_name_placeholder": "例：dev、core、deploy",
@@ -154,7 +154,7 @@
   "saved_and_applied": "「{name}」を保存して適用しました",
   "apply_failed_after_save": "保存しましたが適用に失敗しました：{error}",
   "apply_pinned_notice": "個別固定中（切り替え対象外）：{names}",
-  "err_orchestrator_model": "「{where}」の Planner / Executor 設定は Orchestrator モデルでのみ指定できます。",
-  "err_orchestrator_role": "「{where}」の Orchestrator ロールモデル「{model}」が無効か自己参照しています。",
-  "search_profile_words": "モデルティア プリセット"
+  "err_orchestrator_model": "「{where}」で計画用と実行用を分けて指定できるモデルを選んでください。",
+  "err_orchestrator_role": "「{where}」の計画用または実行用モデル「{model}」が無効か、役割の分担が入れ子になっています。",
+  "search_profile_words": "モデル構成 モデルの組み合わせ 起動プリセット"
 }

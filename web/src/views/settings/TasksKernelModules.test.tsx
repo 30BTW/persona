@@ -151,7 +151,7 @@ describe("TasksKernelModules (P4-9c)", () => {
 
     const restartBar = host.querySelector<HTMLElement>("[data-manager-restart-bar]")!;
     expect(restartBar.getAttribute("data-restart-required")).toBe("true");
-    expect(restartBar.textContent).toContain(t("settings-labs.manager_restart_needed_badge"));
+    expect(restartBar.textContent).toContain(t("settings-meta.restart"));
     expect(restartBar.textContent).toContain(t("settings-labs.manager_restart_needed_hint"));
 
     // Turning personal-todos back off sends strict {"module", "state": "disabled"}.

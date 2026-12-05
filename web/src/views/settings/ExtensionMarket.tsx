@@ -1,3 +1,4 @@
+import { ExtensionDownloadMirrors } from "./ExtensionDownloadMirrors";
 // Settings › Extensions › Extension marketplace (docs/extensions/extensions.md "Extension marketplace"): the catalog of the markets this hub reads (search, a market at a
 // time), one extension of it (what it may do; preview → install / upgrade; uninstall when this market installed it), and
 // the markets themselves (add with an optional write-only token, remove, read again, change the token). Logic in
@@ -816,6 +817,7 @@ export function Markets({ onBack, manager }: { onBack?: () => void; manager?: st
       <p className="mb-4 px-1 text-[12.5px] leading-relaxed text-ink-3">
         {t("settings-extensionmarket.markets_intro")}
       </p>
+      <ExtensionDownloadMirrors manager={manager} />
       {auto !== null && !!list?.length && (
         <Group
           footer={

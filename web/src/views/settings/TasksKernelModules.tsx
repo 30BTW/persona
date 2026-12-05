@@ -24,7 +24,7 @@ import {
   setAssistantModuleState,
   type AssistantModulesView,
 } from "./assistant-modules";
-import { Switch } from "./SettingsParts";
+import { Switch, SettingMetaBadge } from "./SettingsParts";
 
 const RESTART_POLL_MS = 1_500;
 const RESTART_TIMEOUT_MS = 45_000;
@@ -559,7 +559,7 @@ function TasksKernelModulesBody({ manager }: { manager: string }) {
   ) : restartPhase === "restarted" && !restartRequired ? (
     <Pill tone="green">{t("settings-labs.manager_restart_done_badge")}</Pill>
   ) : restartRequired ? (
-    <Pill tone="orange">{t("settings-labs.manager_restart_needed_badge")}</Pill>
+    <SettingMetaBadge kind="restart" />
   ) : managerRecord && !managerRecord.online ? (
     <Pill>{t("settings-labs.manager_restart_offline_badge")}</Pill>
   ) : (

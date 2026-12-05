@@ -107,7 +107,7 @@
   "lark_gateway_description": "查看飞书连接状态，并设置消息的显示方式。",
   "feishu_bot_description": "在飞书或 Lark 中与 Persona 对话，完成账号配对并管理通知与话题群设置。",
   "saved_repositories_title": "常用仓库",
-  "saved_repositories_hint": "前往「设置 › 助手资料」管理已保存的仓库绑定与别名。",
+  "saved_repositories_hint": "前往「设置 › 助手偏好」管理已保存的仓库绑定与别名。",
   "saved_repositories_count_other": "{count} 个已保存",
   "saved_repositories_empty": "未绑定",
   "knowledge_scope_title": "知识库同步范围",

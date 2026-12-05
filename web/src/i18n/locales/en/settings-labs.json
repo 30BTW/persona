@@ -101,7 +101,6 @@
   "manager_restart_title": "Assistant: {name}",
   "manager_restart_online_badge": "Running",
   "manager_restart_offline_badge": "Offline",
-  "manager_restart_needed_badge": "Restart required",
   "manager_restart_restarting_badge": "Restarting…",
   "manager_restart_done_badge": "Restarted",
   "manager_restart_idle_hint": "Restart this assistant anytime to reload built-in modules.",

@@ -68,7 +68,7 @@ it("shows the hub's value, off by default, beside the other follow-up switches",
   const row = signals()!;
   expect(row.getAttribute("aria-checked")).toBe("false");
   expect(host.textContent).toContain("Agent follow-up");
-  expect(host.textContent).toContain("Needs the AI twin");
+  expect(host.textContent).toContain(t("settings-assistantsettings.inbox_signals_hint"));
 });
 
 it("saves only its own field and shows what the hub saved", async () => {

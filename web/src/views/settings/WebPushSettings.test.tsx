@@ -4,6 +4,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../../i18n";
 import type { WebPushState, WebPushSupport } from "../../lib/web-push";
 
 const sendTest = vi.fn();
@@ -99,7 +100,7 @@ describe("unified browser notification details", () => {
   it("explains an older hub and denied permission", async () => {
     state = { loaded: true, working: false, hubMissing: true };
     await render();
-    expect(text()).toContain("当前 hub 版本过旧");
+    expect(text()).toContain(t("settings-notifications.webpush_old_hub"));
     state = { loaded: true, working: false, status: { subscribed: false } };
     permission = "denied";
     await render();

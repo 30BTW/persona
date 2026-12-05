@@ -721,11 +721,7 @@ describe("DirectAPIEditor", () => {
     }
   });
 
-  it.each([
-    ["en", "This hub cannot verify"],
-    ["zh-Hans", "当前 hub 无法验证"],
-    ["ja", "このハブでは"],
-  ])("does not verify a successful old-hub response without effort echo (%s)", async (language, expected) => {
+  it.each(["en", "zh-Hans", "ja"])("does not verify a successful old-hub response without effort echo (%s)", async (language) => {
     await initI18n(language);
     jsonFetch((call) => call.path.endsWith("/launchers/discover")
       ? response({ models })
@@ -734,7 +730,7 @@ describe("DirectAPIEditor", () => {
     await testProbe();
     await flush();
 
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain(expected);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(t("settings-modelconfiguration.api_test_effort"));
     expect(host.textContent).not.toContain(t("settings-modelconfiguration.api_test_ok", { ms: 5 }));
   });
 });

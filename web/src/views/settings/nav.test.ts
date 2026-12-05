@@ -5,6 +5,20 @@ import { searchSettings } from "./search";
 import { ADVANCED_HUB_TABS, ASSISTANT_TABS, categoryState, FROM_LIST, itemState, NAV_GROUPS, navGroups, openedFromList, redirectLegacySettings, settingsAt, settingsHref, stepsToList, TAB_INFO, TABS } from "./nav";
 
 describe("settings location", () => {
+  it("keeps bookmarks for mirrors, recovery, and local confirmation working", () => {
+    expect(redirectLegacySettings("?tab=hub", "#mirrors")).toBe("/settings?tab=integrations&integration=-markets#mirrors");
+    for (const hash of ["", "#mirrors"]) {
+      const to = redirectLegacySettings("?tab=hub&manager=work", hash)!;
+      const url = new URL(to, "https://example.com");
+      expect(Object.fromEntries(url.searchParams)).toEqual({ tab: "integrations", integration: "-markets", manager: "work" });
+      expect(url.hash).toBe("#mirrors");
+      expect(redirectLegacySettings(url.search, url.hash)).toBeNull();
+    }
+    expect(redirectLegacySettings("?tab=hub&page=recovery&manager=work", "")).toBeNull();
+    expect(redirectLegacySettings("?tab=hub&manager=work", "#hub-recovery-mirrors")).toBeNull();
+    expect(redirectLegacySettings("?tab=advanced", "#outward-confirmation")).toBe("/settings?tab=general#outward-confirmation");
+  });
+
   it("names no category on plain /settings: the phone's list (通用 on a wide screen)", () => {
     expect(settingsAt("")).toEqual({ tab: null, sub: null, section: null });
     expect(settingsAt("?tab=nope")).toEqual({ tab: null, sub: null, section: null });
@@ -87,8 +101,8 @@ describe("settings sidebar groups", () => {
     expect(NAV_GROUPS.map((g) => g.key)).toEqual(["assistant", "device", "hub", "labs"]);
     expect(NAV_GROUPS.map((g) => g.tabs)).toEqual([
       ["models", "persona", "prompts", "integrations", "knowledge", "agents"],
-      ["general", "appearance", "messaging", "notifications", "shortcuts", "advanced"],
-      ["hub", "avatar"],
+      ["general", "appearance", "messaging", "notifications", "shortcuts"],
+      ["hub", "avatar", "advanced"],
       ["labs"],
     ]);
     expect(ADVANCED_HUB_TABS).toEqual(["managers", "devices"]);
@@ -99,7 +113,7 @@ describe("settings sidebar groups", () => {
   });
 
   it("consolidates appearance controls under the dedicated Appearance tab and redirects legacy links (#18226)", () => {
-    expect(NAV_GROUPS.find((g) => g.key === "device")!.tabs).toEqual(["general", "appearance", "messaging", "notifications", "shortcuts", "advanced"]);
+    expect(NAV_GROUPS.find((g) => g.key === "device")!.tabs).toEqual(["general", "appearance", "messaging", "notifications", "shortcuts"]);
     expect(navGroups().find((g) => g.key === "device")!.tabs).toContain("appearance");
     expect(settingsHref("appearance", null, false)).toBe("/settings?tab=appearance");
     expect(redirectLegacySettings("?tab=advanced", "#theme-color")).toBe("/settings?tab=appearance#theme-color");
@@ -199,9 +213,9 @@ describe("settings sidebar groups", () => {
   });
 
   it("names the assistant's profile and the assistant list apart: no row is called like a group (#3365)", () => {
-    expect(TAB_INFO.persona.label).toBe("助手资料");
+    expect(TAB_INFO.persona.label).toBe("助手偏好");
     expect(TAB_INFO.managers.label).toBe("助手");
-    expect(t("settings-nav.group_assistant", { name: "工作" })).toBe("工作 的设置");
+    expect(t("settings-nav.group_assistant", { name: "工作" })).toBe("当前助手：工作");
   });
 });
 

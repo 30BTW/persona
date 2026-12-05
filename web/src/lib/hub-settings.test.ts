@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { t } from "../i18n";
 import { botStateText, botSummary, botTone, credentialsChanged, credentialsOf, credentialsUpdate, DEFAULT_FEATURES, domainChoice, featureEdit, livePairing, nudgeChoices, nudgeLabel, pairingLeft, withFeature, type FeishuBotStatus } from "./feishu-bot";
 import type { HubUpdateStatus } from "./hub-update";
 import {
@@ -218,7 +219,7 @@ describe("hub update", () => {
     }));
     expect(badSourceCannot).toMatchObject({ tone: "caution" });
     expect(badSourceCannot?.body).toContain("update.url");
-    expect(badSourceCannot?.nextStep).toContain("重启 hub");
+    expect(badSourceCannot?.nextStep).toBe(t("settings-hubsettings.cannot_next_step_config"));
 
     const devBuildCannot = updateGuidance(hub({
       can_update: false,

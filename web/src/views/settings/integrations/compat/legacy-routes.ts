@@ -145,6 +145,16 @@ export function readIntegrationsAddress(search: string, path = "/settings", hash
   // Keep a path's owner separate so a conflicting query or item owner cannot overwrite it.
   const pathRoute = parseSettingsPath(path);
   const rawTab = pathRoute?.tab ?? query.get("tab");
+  // The old mirror editor lived on the server page and recorded its own assistant in the query.
+  if (rawTab === "hub" && query.get("page") !== "recovery"
+      && (hash === "#mirrors" || (!hash && query.has("manager")))) {
+    return {
+      tab: "integrations" as const,
+      route: decodeIntegrationsRoute("integrations", "-markets", query, { actionOwner }),
+      anchoredItem: true,
+      movedMirror: true,
+    };
+  }
   const tab = rawTab === "plugins" ? "extensions" : rawTab === "sent" ? "connectors" : rawTab;
   if (!isIntegrationTab(tab)) return null;
   const sub = rawTab === "sent" ? "-sent"
@@ -155,6 +165,7 @@ export function readIntegrationsAddress(search: string, path = "/settings", hash
     tab,
     route: decodeIntegrationsRoute(tab, sub || anchorSub || null, query, { pathOwner: pathRoute?.manager, actionOwner, hash }),
     anchoredItem: !sub && Boolean(anchorSub),
+    movedMirror: false,
   };
 }
 
@@ -209,5 +220,5 @@ export function redirectIntegrationAddress(search: string, hash: string, path: s
     }
     integrationQuery(route).forEach((value, key) => q.set(key, value));
   }
-  return `/settings?${q}${hash}`;
+  return `/settings?${q}${address.movedMirror ? "#mirrors" : hash}`;
 }

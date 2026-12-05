@@ -8,8 +8,8 @@ import { t } from "../../i18n";
 import { api, enc, errorText } from "../../lib/api";
 import { ago } from "../../lib/format";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
-import { textareaClass } from "../assistant/parts";
 import { Group, Row } from "./SettingsParts";
+import { textareaClass } from "../assistant/parts";
 
 /** The hub keeps at most this many characters (directionNotesMost). */
 export const DIRECTION_NOTES_MAX = 4000;

@@ -21,7 +21,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { ExtensionThemePicker } from "../ui/ExtensionThemePicker";
 import { useWebShells, WebShellPicker } from "./settings/WebShellPicker";
 import { setTheme, useTheme, type Theme } from "./theme";
-import { Group, Row, Pill, RowConfirm, SettingsHint, Switch } from "./settings/SettingsParts";
+import { Group, Row, Pill, RowConfirm, SettingsHint, Switch, SettingMetaBadge } from "./settings/SettingsParts";
 import { SettingsChapter, SettingsTocLayout } from "./settings/SettingsToc";
 import { LanguageRow } from "./settings/LanguageRow";
 import { AccountLanguageRow } from "./settings/AccountLanguageRow";
@@ -355,7 +355,6 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     return () => { clearTimeout(timer); observer.disconnect(); };
   }, [tab, at.section, rawHashAnchor, canonical.search, listed, unavailable]);
   const contentId = useId();
-  const configurationOwner = useRef<string | null>(new URLSearchParams(location.search).get("manager"));
   const openIntegration = (
     next: IntegrationsRoute,
     action: "push" | "replace" | "root" = "push",
@@ -377,7 +376,6 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     setAddress(readSettingsLocation());
   };
   const pick = (k: Tab, id: string | null = null, section?: SettingsSection, options?: { anchor?: string; manager?: string; view?: ModelsPage }) => {
-    configurationOwner.current = new URLSearchParams(location.search).get("manager") ?? configurationOwner.current;
     if (k === "integrations") {
       if (k === tab && !id && parent?.view.kind === "list" && parent.scope.kind === "current") return popSettingsItem();
       return openIntegration(decodeIntegrationsRoute("integrations", id), id ? "push" : "root", undefined, options?.anchor);
@@ -393,8 +391,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
       if (returningToAdvanced) advancedReturn.current = "parent";
       return popSettingsItem();
     }
-    // the hub's page keeps its own choice of manager (the download mirrors); the current assistant's pages follow the pick
-    let to = settingsHref(k, id, phone, k === "hub" ? configurationOwner.current : options?.manager, section);
+    let to = settingsHref(k, id, phone, options?.manager, section);
     // a section's fragment names its own page, so the page is named only without one
     if (k === "models" && options?.view && !section) to += `&${MODELS_VIEW_PARAM}=${options.view}`;
     if (options?.anchor) to += `#${options.anchor}`;
@@ -412,7 +409,6 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     setAddress(readSettingsLocation());
   };
   const toList = () => {
-    configurationOwner.current = new URLSearchParams(location.search).get("manager") ?? configurationOwner.current;
     const steps = stepsToList(history.state);
     if (steps) return steps === 1 ? history.back() : history.go(-steps);
     history.replaceState(null, "", href({ name: "settings" }));
@@ -500,7 +496,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     setQuery("");
     const agent = g.tab === "agents" ? AGENT_KINDS.find((id) => g.anchor === `settings-${id}`) : undefined;
     const view = g.tab === "models" && g.anchor ? modelsPageOfAnchor(g.anchor) ?? undefined : undefined;
-    pick(g.tab, g.sub ?? null, agent, view ? { view } : undefined);
+    pick(g.tab, g.sub ?? null, agent, g.sub ? { anchor: g.anchor } : view ? { view } : undefined);
     setScrollAnchor(g.anchor);
   };
   const openSettingsUrl = (url: string, manager?: string) => {
@@ -509,7 +505,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     if (link) {
       const { route, path, search, hash } = link;
       const query = new URLSearchParams(search);
-      const anchor = hash.slice(1) || undefined;
+      const anchor = link.movedMirror ? "mirrors" : hash.slice(1) || undefined;
       if (route.view.kind === "unavailable") {
         // Keep the action owner in the address so reloads reject the same conflict.
         const inherited = owner && !query.getAll("manager").includes(owner)
@@ -646,8 +642,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   // the section being read names the address (no new history entry, no new draw of the page): a reload, a copied link and
   // the remembered page land there
   const nameSection = (k: Tab) => {
-    configurationOwner.current = new URLSearchParams(location.search).get("manager") ?? configurationOwner.current;
-    const to = settingsHref(k, null, false, k === "hub" ? configurationOwner.current : null);
+    const to = settingsHref(k, null, false);
     if (stripBase(location.pathname) + location.search + location.hash === to) return false;
     history.replaceState(history.state, "", BASE + to);
     writeLastSettingsPage("/settings", new URL(to, location.origin).search, picked, "");
@@ -879,10 +874,12 @@ function SettingsNav({ tab, overview, query, onQuery, hasWebShells, shown, onPic
             if (!its.length) return null;
             return (
               <div key={g.key} data-settings-nav-group={g.key}>
-                <div className="flex min-h-7 items-center gap-1 pt-2 pr-1 pl-3 text-[11px] font-medium text-ink-3">
-                  <span className="min-w-0 flex-1"><GroupTitle group={g.key} compact /></span>
-                  <GroupAction group={g.key} />
-                </div>
+                {g.key !== "labs" && (
+                  <div className="flex items-center gap-1 pt-1 pr-1 pl-3 text-[11px] font-medium text-ink-3">
+                    <span className="min-w-0 flex-1"><GroupTitle group={g.key} compact /></span>
+                    <GroupAction group={g.key} />
+                  </div>
+                )}
                 {its.map((k) => (
                   <Fragment key={k}>
                     <NavRow k={k} selected={selected === k} notice={k === "labs" && labsUnseen} contentId={contentId} onPick={onPick} />
@@ -966,7 +963,7 @@ function SettingsList({ shown, onPick }: { shown: (k: Tab) => boolean; onPick: (
         const tabs = g.tabs.filter(shown);
         if (!tabs.length) return null;
         return (
-          <Group key={g.key} anchor={`nav-${g.key}`} title={<GroupTitle group={g.key} />} right={<GroupAction group={g.key} />} footer={hasFooter(g.key) ? <GroupFooter group={g.key} /> : undefined}>
+          <Group key={g.key} anchor={`nav-${g.key}`} title={g.key === "labs" ? undefined : <GroupTitle group={g.key} />} right={g.key === "assistant" ? <GroupAction group={g.key} /> : undefined} footer={hasFooter(g.key) ? <GroupFooter group={g.key} /> : undefined}>
             {tabs.map((k) => (
               <Row key={k} icon={tabInfo(k).icon} label={tabInfo(k).label} hint={tabInfo(k).hint} onClick={() => onPick(k)}>
                 {k === "labs" && labsUnseen ? <><NoticeDot /><span className="sr-only">{t("sidebar.labs_unseen")}</span></> : undefined}
@@ -1087,6 +1084,7 @@ function General({ onModel }: { onModel: () => void }) {
         <DesktopSettings />
         <StartPageGroup />
         <SidebarPagesGroup />
+        <LocalApprovalSettings />
       </SettingsChapter>
 
       <SettingsChapter id="general-features" title={t("settings-toc.general_features")}>
@@ -1121,22 +1119,25 @@ function General({ onModel }: { onModel: () => void }) {
   );
 }
 
-/** Settings › Advanced: approvals and hub management. Appearance controls live in the dedicated Appearance tab. */
-function Advanced({ onPick }: { onPick: (k: Tab) => void }) {
+function LocalApprovalSettings() {
   const confirm = useApprovalConfirmation();
   return (
-    <>
-      <Group title={t("approval-impact.approvals")} anchor="outward-confirmation">
-        <Row label={t("approval-impact.setting")} hint={t("approval-impact.hint")} wrapHint>
-          <Switch label={t("approval-impact.setting")} on={confirm} onChange={setConfirmationEnabled} />
-        </Row>
-      </Group>
-      <Group title={t("settings-nav.group_hub")}>
-        {ADVANCED_HUB_TABS.map(k => (
-          <Row key={k} {...TAB_INFO[k]} wrapHint onClick={() => onPick(k)} />
-        ))}
-      </Group>
-    </>
+    <Group title={t("approval-impact.approvals")} right={<SettingMetaBadge kind="device" />} anchor="outward-confirmation">
+      <Row label={t("approval-impact.setting")} hint={t("approval-impact.hint")} wrapHint>
+        <Switch label={t("approval-impact.setting")} on={confirm} onChange={setConfirmationEnabled} />
+      </Row>
+    </Group>
+  );
+}
+
+/** Keep both server-wide management pages one level below Advanced. */
+function Advanced({ onPick }: { onPick: (k: Tab) => void }) {
+  return (
+    <Group title={t("settings-nav.group_hub")} right={<SettingMetaBadge kind="server" />}>
+      {ADVANCED_HUB_TABS.map(k => (
+        <Row key={k} {...TAB_INFO[k]} wrapHint onClick={() => onPick(k)} />
+      ))}
+    </Group>
   );
 }
 
@@ -1393,12 +1394,12 @@ function Models() {
       </div>}
       {list && query && shown.length === 0 && <p className="py-10 text-center text-[13px] text-ink-3">{t("settings.no_matching_providers", { query })}</p>}
       {list && (!query || managed.length > 0) && (
-        <Group title={t("settings.managed_title", { count: managed.length })} footer={managed.length ? t("settings.managed_footer") : undefined}>
+        <Group title={t("settings.managed_title")} footer={managed.length ? t("settings.managed_footer") : undefined}>
           {managed.length ? <ManagedRows list={managed} row={row} /> : <p className="px-4 py-3 text-[12.5px] text-ink-3">{t("settings.managed_empty")}</p>}
         </Group>
       )}
       {builtin.length > 0 && (
-        <Group title={t("settings.builtin_title", { count: builtin.length })} footer={t("settings.builtin_footer")}>
+        <Group title={t("settings.builtin_title")} footer={t("settings.builtin_footer")}>
           {builtin.map((b) => (
             // its page tests it and hides it in Persona (#4384), as an rc-file launcher's does
             <button key={`${b.name}/${b.machine}`} type="button" onClick={() => setOpen(b.name)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover">
@@ -1415,22 +1416,22 @@ function Models() {
         </Group>
       )}
       {rc.map((g, i) => (
-        <Group key={g.files} title={t("settings.zshrc_title", { file: g.files, count: g.launchers.length })} footer={i === rc.length - 1 ? t("settings.zshrc_footer") : undefined}>
+        <Group key={g.files} title={t("settings.zshrc_title", { file: g.files })} footer={i === rc.length - 1 ? t("settings.zshrc_footer") : undefined}>
           {g.launchers.map(row)}
         </Group>
       ))}
       {onPath.length > 0 && (
-        <Group title={t("settings.path_title", { count: onPath.length })} footer={t("settings.path_footer")}>
+        <Group title={t("settings.path_title")} footer={t("settings.path_footer")}>
           {onPath.map(row)}
         </Group>
       )}
       {hidden.length > 0 && (
-        <Group title={t("settings.hidden_title", { count: hidden.length })} footer={t("settings.hidden_footer")}>
+        <Group title={t("settings.hidden_title")} footer={t("settings.hidden_footer")}>
           {hidden.map(row)}
         </Group>
       )}
       {list && !query && sync.length > 0 && (
-        <Group title={t("settings.sync_title", { count: sync.length })} footer={t("settings.sync_footer")}>
+        <Group title={t("settings.sync_title")} footer={t("settings.sync_footer")}>
           {sync.map((s) => {
             const st = syncStateText(s);
             return (

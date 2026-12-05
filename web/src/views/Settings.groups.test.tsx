@@ -129,8 +129,14 @@ describe("Settings' groups", () => {
     // the rows: the assistant's profile in the first, the hub's own page in the last named group, never called like a group
     expect(groups[0].textContent).toContain(t("settings-nav.tab_profile"));
     expect(groups[2].textContent).toContain(t("settings-nav.tab_hub"));
+    expect(groups[1].textContent).not.toContain(t("settings-nav.tab_advanced"));
+    expect(groups[2].textContent).toContain(t("settings-nav.tab_advanced"));
+    const hubRows = [...groups[2].querySelectorAll("button")].map((button) => button.textContent);
+    expect(hubRows).not.toContain(t("settings-nav.tab_devices"));
+    expect(hubRows).not.toContain(t("settings-nav.tab_managers"));
     // Labs on its own: only its row, no title or line of a group
     expect(groups[3].textContent).toBe(t("settings-nav.tab_labs"));
+    expect(groups[3].children).toHaveLength(1);
   });
 
   it("are the phone's first page too", async () => {
@@ -141,6 +147,30 @@ describe("Settings' groups", () => {
     expect(sections.map((s) => s.dataset.settingsGroup)).toEqual(["nav-assistant", "nav-device", "nav-hub", "nav-labs"]);
     expect(sections[0].textContent).toContain(t("settings-nav.group_assistant", { name: "助手" }));
     expect(sections[0].querySelector("[data-settings-switch]")).not.toBeNull();
+    expect(sections[1].textContent).not.toContain(t("settings-nav.tab_advanced"));
+    expect(sections[2].textContent).toContain(t("settings-nav.tab_advanced"));
+    expect(sections[3].querySelector("[data-group-title]")).toBeNull();
+  });
+
+  it.each([false, true])("opens the local confirmation from its old address at phone=%s", async (phone) => {
+    viewport.phone = phone;
+    setRoster(ROSTER);
+    await mount("/settings?tab=advanced#outward-confirmation");
+    expect(location.search).toBe("?tab=general");
+    expect(host.querySelector('[data-settings-group="outward-confirmation"]')?.textContent).toContain(t("settings-meta.device"));
+    expect(location.hash).toBe("#outward-confirmation");
+  });
+
+  it.each([false, true])("keeps assistant and device management together in Advanced at phone=%s", async (phone) => {
+    viewport.phone = phone;
+    setRoster(ROSTER);
+    await mount("/settings?tab=advanced");
+    const advanced = host.querySelector(phone ? '[role="region"][tabindex="0"]' : '[data-settings-section="advanced"]');
+    expect(advanced?.textContent).toContain(t("settings-meta.server"));
+    const rows = [...advanced!.querySelectorAll("[data-row-label]")].map((row) => row.textContent);
+    expect(rows).toContain(t("settings-nav.tab_managers"));
+    expect(rows).toContain(t("settings-nav.tab_devices"));
+    expect(advanced?.querySelector('[data-settings-group="outward-confirmation"]')).toBeNull();
   });
 
   it("open the sidebar's list from Switch, and follow the assistant picked there", async () => {

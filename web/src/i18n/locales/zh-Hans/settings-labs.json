@@ -101,7 +101,6 @@
   "manager_restart_title": "当前助手：{name}",
   "manager_restart_online_badge": "运行中",
   "manager_restart_offline_badge": "已离线",
-  "manager_restart_needed_badge": "待重启生效",
   "manager_restart_restarting_badge": "重启中…",
   "manager_restart_done_badge": "已重启并生效",
   "manager_restart_idle_hint": "可随时按需重启当前助手，以重新加载内置模块。",

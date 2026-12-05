@@ -9,6 +9,7 @@ vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
+import { t } from "../../i18n";
 import { forgetProviderNames, loadProviderNames } from "../../lib/provider-names";
 import type { ProviderView } from "../../lib/providers";
 import { resetReadiness, type Readiness } from "../../lib/readiness";
@@ -673,7 +674,7 @@ describe("ProviderWizard names", () => {
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
     await custom();
-    const id = field("启动 ID")!;
+    const id = field(t("settings-providerwizard.startup_id"))!;
     const url = urlInput();
     expect(id.getAttribute("aria-invalid")).toBeNull();
     expect(url.getAttribute("aria-invalid")).toBeNull();
@@ -711,7 +712,7 @@ describe("ProviderWizard names", () => {
     autoName();
     await custom();
     expect(button("更多选项")!.getAttribute("aria-expanded")).toBe("false");
-    expect(field("启动 ID")).toBeNull();
+    expect(field(t("settings-providerwizard.startup_id"))).toBeNull();
     const display = field("显示名称")!;
     expect(display.className).not.toContain("font-mono");
     expect(note(display)).toBe("选择供应商时将统一显示此名称，支持任意语言。");
@@ -733,7 +734,7 @@ describe("ProviderWizard names", () => {
   it("still asks an older hub's gateway for the startup ID, right under the display name", async () => {
     await custom();
     expect(button("更多选项")).toBeUndefined();
-    const id = field("启动 ID")!;
+    const id = field(t("settings-providerwizard.startup_id"))!;
     expect(id.placeholder).toBe("例如：my_gateway");
     type(field("显示名称")!, "Team relay");
     connect();
@@ -753,19 +754,19 @@ describe("ProviderWizard names", () => {
     await custom();
     connect();
     act(() => button("更多选项")!.click());
-    const id = field("启动 ID")!;
+    const id = field(t("settings-providerwizard.startup_id"))!;
     expect(id.placeholder).toBe("留空自动生成");
     expect(id.getAttribute("aria-invalid")).toBeNull();
-    expect(note(id)).toBe("仅支持字母、数字、_ 和 -。启动命令、Agent 预设和模型配置都会引用此 ID，添加后不可更改。");
+    expect(note(id)).toBe(t("settings-providerwizard.startup_id_hint"));
     type(id, "1 bad");
     expect(id.getAttribute("aria-invalid")).toBe("true");
     expect(note(id)).toBe("启动 ID 仅支持字母、数字、_ 和 -，且须以字母或 _ 开头");
     act(() => button("更多选项")!.click());
     expect(button("更多选项")!.getAttribute("aria-expanded")).toBe("false");
     act(() => button("下一步")!.click());
-    expect(note(field("启动 ID")!)).toBe("启动 ID 仅支持字母、数字、_ 和 -，且须以字母或 _ 开头");
+    expect(note(field(t("settings-providerwizard.startup_id"))!)).toBe("启动 ID 仅支持字母、数字、_ 和 -，且须以字母或 _ 开头");
     expect(button("更多选项")!.getAttribute("aria-expanded")).toBe("true");
-    expect(document.activeElement).toBe(field("启动 ID"));
+    expect(document.activeElement).toBe(field(t("settings-providerwizard.startup_id")));
     expect(addModelInput()).toBeNull();
   });
 
@@ -797,10 +798,10 @@ describe("ProviderWizard names", () => {
     const display = field("显示名称")!;
     expect(display.value).toBe("Team relay");
     act(() => button("更多选项")!.click());
-    const id = field("启动 ID")!;
+    const id = field(t("settings-providerwizard.startup_id"))!;
     expect(id.disabled).toBe(true);
     expect(id.value).toBe("gw");
-    expect(note(id)).toBe("不可修改：电脑上的启动命令、Agent 预设和模型配置都会引用此 ID。");
+    expect(note(id)).toBe(t("settings-providerwizard.startup_id_fixed"));
     // cleared, it shows the ID again
     type(display, "");
     expect(display.placeholder).toBe("gw");
@@ -823,7 +824,7 @@ describe("ProviderWizard names", () => {
     act(() => button("更多选项")!.click());
     const display = field("显示名称")!;
     expect(display.placeholder).toBe("智谱 GLM");
-    expect(field("启动 ID")!.placeholder).toBe("留空自动生成");
+    expect(field(t("settings-providerwizard.startup_id"))!.placeholder).toBe("留空自动生成");
     type(display, "团队的 GLM");
     type(keyInput(), "sk-test-123456");
     await waitAutoTest();

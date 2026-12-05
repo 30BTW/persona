@@ -101,7 +101,6 @@
   "manager_restart_title": "対象アシスタント：{name}",
   "manager_restart_online_badge": "稼働中",
   "manager_restart_offline_badge": "オフライン",
-  "manager_restart_needed_badge": "再起動が必要",
   "manager_restart_restarting_badge": "再起動中…",
   "manager_restart_done_badge": "再起動済み",
   "manager_restart_idle_hint": "内蔵モジュールを再読み込みしたいときは、いつでもこのアシスタントを再起動できます。",

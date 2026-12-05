@@ -133,7 +133,6 @@ vi.mock("../../lib/store", async (original) => ({
 vi.mock("../../lib/managers", async (original) => ({
   ...await original<typeof import("../../lib/managers")>(), useRoster: () => roster,
 }));
-vi.mock("./ExtensionDownloadMirrors", () => ({ ExtensionDownloadMirrors: () => null }));
 await initI18n("en");
 const { HubSettings } = await import("./HubSettings");
 let root: ReturnType<typeof createRoot> | undefined;

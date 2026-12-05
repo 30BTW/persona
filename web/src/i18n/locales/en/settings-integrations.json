@@ -111,7 +111,7 @@
   "lark_gateway_description": "Check your Lark connection and choose how messages appear.",
   "feishu_bot_description": "Talk to Persona from Feishu or Lark, pair your account, and control notifications and group topics.",
   "saved_repositories_title": "Saved repositories",
-  "saved_repositories_hint": "Manage saved repositories and their aliases in Assistant profile.",
+  "saved_repositories_hint": "Manage saved repositories and their aliases in Assistant preferences.",
   "saved_repositories_count_one": "1 saved",
   "saved_repositories_count_other": "{count} saved",
   "saved_repositories_empty": "None saved",

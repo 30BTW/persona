@@ -1,6 +1,6 @@
 {
   "title": "Model profiles",
-  "footer": "Select a profile to inspect, edit, or apply it. Changes take effect on the next call or Agent start without modifying credentials.",
+  "footer": "Apply a profile to switch a set of model choices from the next call or Agent start. Your saved keys stay the same.",
   "active": "Active",
   "rollback": "Roll back",
   "custom": "Previous custom configuration",
@@ -64,7 +64,7 @@
   "field_fable_model": "Fable tier model",
   "field_effort": "Default reasoning effort",
   "launcher_api_only_model": "Direct API providers only support overriding their main model here.",
-  "tiers_hint": "Named launch presets available to Persona and New Agent when this profile is active.",
+  "tiers_hint": "Persona and New Agent can use these named presets while this profile is active.",
   "add_tier": "Add preset",
   "tier_name": "Preset name",
   "tier_name_placeholder": "e.g. dev, core, deploy",
@@ -154,7 +154,7 @@
   "saved_and_applied": "Saved and applied \"{name}\"",
   "apply_failed_after_save": "Saved changes, but applying failed: {error}",
   "apply_pinned_notice": "Separately pinned (unchanged on switch): {names}",
-  "err_orchestrator_model": "Orchestrator planner/executor settings in {where} require an Orchestrator model.",
-  "err_orchestrator_role": "Invalid or recursive Orchestrator role model \"{model}\" in {where}.",
-  "search_profile_words": "model tiers presets"
+  "err_orchestrator_model": "“{where}” can set planning and execution models only when the selected model supports splitting those roles.",
+  "err_orchestrator_role": "“{where}” uses an invalid or nested planning or execution model, “{model}”.",
+  "search_profile_words": "model tiers presets model combinations"
 }

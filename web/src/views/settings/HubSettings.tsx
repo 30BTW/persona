@@ -20,9 +20,8 @@ import { Button, copyText, cx, Dialog, IconButton, Loading, toast } from "../../
 import { Icon } from "../../ui/icons";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { PageBoundary } from "../PageBoundary";
-import { Group, Pill, Row, Switch, SettingsHint, settingsInputClass } from "./SettingsParts";
+import { Group, Pill, Row, Switch, SettingsHint, settingsInputClass, SettingMetaBadge } from "./SettingsParts";
 import { SettingsChapter } from "./SettingsToc";
-import { ExtensionDownloadMirrors } from "./ExtensionDownloadMirrors";
 import { RecoveryEntry } from "./RecoverySettings";
 import { HubUpdatePipeline, observeHubUpdate } from "./HubUpdatePipeline";
 import { HubUpgradeStatusPanel, hubUpgradeGateReason, isRecoveryBlocked } from "./HubUpgradeStatus";
@@ -56,7 +55,6 @@ export function HubSettings({ onOpenRecovery }: { onOpenRecovery?: () => void })
       <HubUpdates />
       <SettingsChapter id="hub-recovery-mirrors" title={t("settings-toc.hub_recovery_mirrors")}>
         <RecoveryEntry onOpen={onOpenRecovery} />
-        <ExtensionDownloadMirrors />
       </SettingsChapter>
     </>
   );
@@ -402,7 +400,7 @@ function HubUpdates() {
         </div>
       </Group>
 
-      <Group title={t("settings-hubsettings.update")} anchor="hub-update" footer={status.can_update ? t("settings-hubsettings.update_footer") : undefined}>
+      <Group title={t("settings-hubsettings.update")} right={<SettingMetaBadge kind="server" />} anchor="hub-update" footer={status.can_update ? t("settings-hubsettings.update_footer") : undefined}>
         {showUpdateVersion && <>
           <UpdateVersionRow latest={status.latest} backups={backups} activeBackup={activeBackup} selectedID={selectedID}
             disabled={working || checking || starting || savingSource || loadingBackups} onSelect={setSelectedVersion} />

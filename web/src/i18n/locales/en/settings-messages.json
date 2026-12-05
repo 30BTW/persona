@@ -1,5 +1,5 @@
 {
-  "intro": "Choose whether to show the Messages entry in this browser's sidebar, and which messaging sources and Agents appear in the list.",
+  "intro": "Choose whether the sidebar shows Messages and which conversations it gathers on this browser.",
   "entry_group": "Messages tab",
   "show_label": "Show Messages in sidebar",
   "show_hint": "Adds a Messages entry to this browser's sidebar. Works with any installed messaging source, personal AI assistants, or coding Agents. Applies to this browser only.",

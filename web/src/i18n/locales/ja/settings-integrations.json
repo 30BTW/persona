@@ -107,7 +107,7 @@
   "lark_gateway_description": "Larkの接続状況を確認し、メッセージの表示方法を選べます。",
   "feishu_bot_description": "Feishu / Lark から Persona と話し、ペアリングや通知・トピックグループを管理します。",
   "saved_repositories_title": "保存済みリポジトリ",
-  "saved_repositories_hint": "「設定 › アシスタントのプロフィール」で保存済みリポジトリと別名を管理します。",
+  "saved_repositories_hint": "「設定 › アシスタントの設定」で保存済みリポジトリと別名を管理します。",
   "saved_repositories_count_other": "{count} 件保存済み",
   "saved_repositories_empty": "未登録",
   "knowledge_scope_title": "ナレッジ同期範囲",

@@ -1706,6 +1706,11 @@ pills keep their existing single-line layout. A separate, labelled 44 px **?** c
 hover, focus or click, with Escape/outside-click dismissal. Why inline: explanations include environment and configuration
 details that must remain readable on phones and at larger text sizes; a short tooltip or a nested button would not fit.
 
+Web settings use `SettingMetaBadge` when a control's reach or activation needs to be explicit. Place it beside the
+row or group it describes and let it wrap on narrow layouts. The badge reuses neutral `Pill` for this device, all
+devices, the current assistant, the whole server, and next-session changes. Use the orange caution tone when the
+setting reports that a service restart is required. The localized label conveys the meaning in either theme.
+
 The Main-chat agent-kind notice (#4662, `MainChatAgentNotice`) reuses the compaction strip's neutral surface, spacing,
 caption text and info icon; its explanation wraps, and the quiet **New main chat…** button stays on one line, opens
 the existing dialog and has the existing `touch-hit` 44 px coarse-pointer target without changing its drawn height. It appears only when the loaded launcher list confirms that the current main chat and its configured
