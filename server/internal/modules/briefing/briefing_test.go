@@ -202,6 +202,9 @@ type fakeTasks struct {
 	setupTold    int
 	digestMarked bool
 	digest       []modapi.BriefTask
+	overview     assistantwire.OverviewDigest
+	overviewErr  error
+	charts       bool
 }
 
 func (f *fakeTasks) BotLang(context.Context) string          { return f.lang }
@@ -212,6 +215,10 @@ func (f *fakeTasks) FeishuPushesOn(context.Context) bool     { return f.feishuPu
 func (f *fakeTasks) BoardRows(context.Context, string, string, time.Time) []modapi.BriefBoardRow {
 	return f.board
 }
+func (f *fakeTasks) OverviewDigest(context.Context, string, int) (assistantwire.OverviewDigest, error) {
+	return f.overview, f.overviewErr
+}
+func (f *fakeTasks) FeishuCardChartsEnabled(context.Context) bool { return f.charts }
 func (f *fakeTasks) AskCopy(id, _ string) (modapi.BriefAsk, bool) {
 	a, ok := f.asks[id]
 	return a, ok

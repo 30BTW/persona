@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/botcard/overviewcard"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -230,6 +231,14 @@ func (runner *runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer
 		for _, line := range contribution.PlainLines() {
 			c.Note(line)
 			plain = append(plain, line)
+		}
+	}
+
+	if f.Overview != nil {
+		var extra string
+		c, extra = overviewcard.Append(c, *f.Overview, l, f.Web, f.OverviewCharts)
+		if extra != "" {
+			plain = append(plain, extra)
 		}
 	}
 

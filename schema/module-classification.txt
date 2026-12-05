@@ -209,6 +209,7 @@ go server/internal/assistant/writerlease core
 go server/internal/assistantskills core
 go server/internal/assistantwire core
 go server/internal/botcard core
+go server/internal/botcard/overviewcard core
 go server/internal/botport core
 go server/internal/buildtags core
 go server/internal/buildtags/printtags core

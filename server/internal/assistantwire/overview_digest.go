@@ -12,6 +12,10 @@ import (
 // other assistant routes.
 const RouteOverviewDigest = "GET /api/v1/assistant/overview-digest"
 
+// FeishuCardChartsSetting is the manager setting that disables native VChart
+// blocks independently of their deterministic table/text fallbacks.
+const FeishuCardChartsSetting = "feishu.card_charts.enabled"
+
 func init() {
 	Routes = append(Routes, RouteOverviewDigest)
 }

@@ -433,7 +433,7 @@ func MetricColumnsRow(cells []string, weights []int, header bool) map[string]any
 // PanelElements adds a bordered collapsible_panel with a right-side rotating chevron carrying
 // mixed Feishu Card JSON 2.0 elements legal inside a collapsible_panel (such as markdown, img,
 // column_set, and hr). Elements forbidden inside collapsible_panel by Feishu Card JSON 2.0
-// (table, form, nested collapsible_panel) as well as nil/empty elements are skipped; if no valid
+// (table, chart, form, nested collapsible_panel) as well as nil/empty elements are skipped; if no valid
 // elements remain, nothing is appended.
 func (c *Card) PanelElements(title string, expanded bool, elements ...map[string]any) *Card {
 	kept := make([]any, 0, len(elements))
@@ -467,7 +467,7 @@ func (c *Card) PanelElements(title string, expanded bool, elements ...map[string
 func validPanelChild(el map[string]any) bool {
 	tag, _ := el["tag"].(string)
 	switch tag {
-	case "", "table", "form", "collapsible_panel":
+	case "", "table", "chart", "form", "collapsible_panel":
 		return false
 	case "markdown":
 		content, _ := el["content"].(string)
@@ -521,7 +521,7 @@ func validPanelChild(el map[string]any) bool {
 
 // ValidateCardNesting verifies that a rendered Feishu Card JSON 2.0 payload obeys container
 // nesting and non-empty container invariants:
-//   - table and form must never be nested inside collapsible_panel, column_set, form, or interactive_container,
+//   - table, chart and form must never be nested inside collapsible_panel, column_set, form, or interactive_container,
 //   - collapsible_panel must never be nested inside another container,
 //   - container components (collapsible_panel, column_set, column, form, interactive_container) must never be empty.
 func ValidateCardNesting(cardJSON string) error {
@@ -546,7 +546,7 @@ func validateNestingElements(els []any, parentContainer string) error {
 		tag, _ := el["tag"].(string)
 		if parentContainer != "" {
 			switch tag {
-			case "table", "form", "collapsible_panel":
+			case "table", "chart", "form", "collapsible_panel":
 				return fmt.Errorf("feishu card 2.0 forbids %q nested inside %q", tag, parentContainer)
 			case "column_set":
 				if parentContainer == "column_set" {
@@ -604,6 +604,8 @@ func CountComponents(els []any) int {
 		}
 		n++
 		switch el["tag"] {
+		case "chart":
+			// A native chart is one root component; its VChart data rows are not child components.
 		case "table":
 			rows, _ := el["rows"].([]any)
 			cols, _ := el["columns"].([]any)

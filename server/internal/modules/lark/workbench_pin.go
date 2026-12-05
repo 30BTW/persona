@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/botcard/overviewcard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -59,9 +60,24 @@ func (s core) workbenchLoop() {
 // board_rows.go) without.
 func (s core) standingCard(ctx context.Context) (card *botcard.Card, fallback, said string) {
 	if f, ready := s.feishuFeatures(ctx); s.workbenchOn(f, ready) {
-		return s.homeCard(ctx, f)
+		card, fallback, said = s.homeCard(ctx, f)
+	} else {
+		card, fallback, said = s.h.BoardCard(ctx, s.t.board.clock())
 	}
-	return s.h.BoardCard(ctx, s.t.board.clock())
+	digest, err := s.h.OverviewDigest(ctx, "category", 10)
+	if err != nil {
+		return card, fallback, said
+	}
+	charts := s.h.FeishuCardChartsEnabled(ctx)
+	card, extra := overviewcard.Append(card, digest, s.botLang(ctx), s.h.WebBase(ctx), charts)
+	if extra != "" {
+		if fallback != "" {
+			fallback += "\n"
+		}
+		fallback += extra
+		said += "|overview:" + overviewcard.Signature(digest, charts)
+	}
+	return card, fallback, said
 }
 
 // workbenchStamp adds a way back to the workbench to a card the bot posts or redraws, with the switch on: any card can

@@ -107,6 +107,10 @@ func (r *runner) FactsAt(ctx context.Context, now time.Time, self string) *modap
 		Changed:        map[string]string{},
 		Asks:           map[string]modapi.BriefAsk{},
 	}
+	if digest, err := r.tasks.OverviewDigest(ctx, "category", 10); err == nil {
+		f.Overview = &digest
+	}
+	f.OverviewCharts = r.tasks.FeishuCardChartsEnabled(ctx)
 	if r.tasks.FeishuPushesOn(ctx) {
 		f.Card = true
 	}

@@ -37,6 +37,10 @@ type TaskPort interface {
 	FleetReady() bool
 	FeishuPushesOn(ctx context.Context) bool
 	BoardRows(ctx context.Context, lang, web string, now time.Time) []BriefBoardRow
+	// OverviewDigest reads the server-owned ranked projection without an HTTP self-call.
+	OverviewDigest(ctx context.Context, axis string, limit int) (assistantwire.OverviewDigest, error)
+	// FeishuCardChartsEnabled controls native charts only; table/text fallbacks remain available.
+	FeishuCardChartsEnabled(ctx context.Context) bool
 	AskCopy(todoID, lang string) (BriefAsk, bool)
 	TodayFinished(ctx context.Context, since time.Time, loc *time.Location) []BriefDone
 	TodayFailures(ctx context.Context, since time.Time, loc *time.Location) ([]BriefFailure, int)
@@ -566,6 +570,9 @@ type BriefSnapshot struct {
 	Day               *BriefDay
 	Setup             *BriefSetup
 	Captures          []string
+	// Overview is the server-owned read-only digest for the card renderer; nil when unavailable.
+	Overview       *assistantwire.OverviewDigest
+	OverviewCharts bool
 }
 
 // BriefRun is one retained routine snapshot, kept until its turn is mirrored and pushed.

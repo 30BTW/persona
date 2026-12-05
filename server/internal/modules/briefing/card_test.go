@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -185,4 +186,38 @@ func TestBriefBudgetSectionRespectsElementAndByteBudget(t *testing.T) {
 			t.Fatalf("Progress section silently vanished from briefing card (neither rows nor %q): %q", wantProgressMore, cardText)
 		}
 	})
+}
+
+func TestBriefCardUsesOverviewDigestPort(t *testing.T) {
+	h := newFakeHost(t)
+	h.tasks.overview = assistantwire.OverviewDigest{
+		TopN: []assistantwire.OverviewPriorityItem{{
+			ID: "todo_review", Kind: assistantwire.OverviewDigestKindDecision, Title: "Review release", Score: 20,
+			WaitingSeconds: 3600, LifecycleState: assistantwire.OverviewLifecycleNeedsRecheck,
+			DeepLink: &assistantwire.OverviewDeepLink{TodoID: "todo_review"},
+		}},
+		Clusters: []assistantwire.OverviewCluster{{Key: "cat", Label: "Core", Open: 1, Lifecycle: map[string]int{"needs_recheck": 1}}},
+	}
+	h.tasks.charts = true
+	r := newRunner(h)
+	facts := r.FactsAt(t.Context(), time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC), "daily")
+	if facts.Overview == nil || !facts.OverviewCharts {
+		t.Fatal("FactsAt did not retain the digest port projection and chart switch")
+	}
+	card, plain, _ := r.briefCardWithHeader(facts, "Morning brief", "", "")
+	raw := card.JSON()
+	if !strings.Contains(raw, `"tag":"table"`) || !strings.Contains(raw, `"tag":"chart"`) {
+		t.Fatalf("briefing lacks digest table/chart: %s", raw)
+	}
+	if !strings.Contains(raw, "Review release") || !strings.Contains(raw, "https://hub.example/todos/todo_review") {
+		t.Fatalf("briefing lost digest item/deep link: %s", raw)
+	}
+	if !strings.Contains(plain, "Review release") {
+		t.Fatalf("briefing plain fallback lost digest item: %q", plain)
+	}
+	facts.OverviewCharts = false
+	card, _, _ = r.briefCardWithHeader(facts, "Morning brief", "", "")
+	if strings.Contains(card.JSON(), `"tag":"chart"`) {
+		t.Fatalf("chart kill switch ignored: %s", card.JSON())
+	}
 }
