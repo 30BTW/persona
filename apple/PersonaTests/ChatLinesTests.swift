@@ -835,4 +835,207 @@ struct ChatLinesTests {
         #expect(ChatLines.feedWindow(assistant: false, viewingBranchHistory: false, loadedOnce: false, hasMore: true, reloadingHistory: true, items: [])
             == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
     }
+
+    @Test func stackRowsFlattensPendingUndeliveredAndLinesInNewestFirstOrder() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let lines = ChatLines(openWork: []).build(blocks([
+            Item(id: "1#0", seq: 1, ts: t0, role: "user", kind: .text, text: "First prompt", toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil),
+            Item(id: "2#0", seq: 2, ts: t0.addingTimeInterval(5), role: "assistant", kind: .text, text: "Long reply", toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil),
+            Item(id: "3#0", seq: 3, ts: t0.addingTimeInterval(300), role: "user", kind: .text, text: "Second prompt", toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil),
+            Item(id: "4#0", seq: 4, ts: t0.addingTimeInterval(305), role: "assistant", kind: .text, text: "Second reply", toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil),
+        ]), live: nil)
+        let olderFailed = PendingMessage(id: UUID(), text: "Failed mid-chat", images: [], state: .failed, createdAt: t0.addingTimeInterval(10))
+        let waitingTail = PendingMessage(id: UUID(), text: "Offline photo msg", images: [], state: .waiting, createdAt: t0.addingTimeInterval(400))
+        let kept = [UndeliveredMessage(id: "u1", text: "Kept message", at: t0.addingTimeInterval(350), state: "waiting")]
+        let placed = ChatLines.placeFailed(lines, [olderFailed, waitingTail])
+        let rows = ChatLines.stackRows(lines: lines, placed: placed, kept: kept)
+        #expect(rows.map(\.id) == [
+            waitingTail.id.uuidString,
+            "undelivered-u1",
+            "4#0",
+            "3#0",
+            olderFailed.id.uuidString,
+            "2#0",
+            "1#0",
+        ])
+        #expect(ChatLines.rowBeforeNewestID(in: rows, newestLineID: "4#0") == "undelivered-u1")
+        let onlyPending = ChatLines.stackRows(lines: lines, placed: ([:], [waitingTail]), kept: [])
+        #expect(ChatLines.rowBeforeNewestID(in: onlyPending, newestLineID: "4#0") == waitingTail.id.uuidString)
+        let noPending = ChatLines.stackRows(lines: lines, placed: ([:], []), kept: [])
+        #expect(ChatLines.rowBeforeNewestID(in: noPending, newestLineID: "4#0") == nil)
+    }
+
+    @Test func missingVisibleRowIDDetectsInteriorHoleBetweenPendingAndThinkingRow() {
+        let lines = ChatLines(openWork: []).build(blocks([
+            item(1, .text, role: "user", text: "List the steps"),
+            item(2, .thinking, text: "Planning the list"),
+            item(3, .text, text: "1. First\n2. Second\n3. Third"),
+        ]), live: nil)
+        let workID = lines[1].id
+        let replyID = lines[2].id
+        let pending = PendingMessage(id: UUID(), text: "Queued offline", images: [], state: .waiting)
+        let rows = ChatLines.stackRows(lines: lines, placed: ([:], [pending]), kept: [])
+
+        // Normal contiguous spans have no hole.
+        #expect(ChatLines.missingVisibleRowID(in: rows, drawn: [pending.id.uuidString], assistantStyle: true) == nil)
+        #expect(ChatLines.missingVisibleRowID(in: rows, drawn: [pending.id.uuidString, replyID], assistantStyle: true) == nil)
+        #expect(ChatLines.missingVisibleRowID(in: rows, drawn: [pending.id.uuidString, replyID, workID], assistantStyle: true) == nil)
+
+        // Exact reported failure: pending bubble (below) and thinking work row (above) are drawn while the reply between them vanished.
+        let hole = ChatLines.missingVisibleRowID(
+            in: rows,
+            drawn: [pending.id.uuidString, workID, "1#0"],
+            assistantStyle: true
+        )
+        #expect(hole == replyID)
+    }
+
+    @Test func missingVisibleRowIDIgnoresLegitimatelyEmptyRows() {
+        let hiddenThinking = ChatLine.row(.thinking(item(2, .thinking, text: "internal")))
+        var unlabelledModel = ChatLine.modelChange(id: "mc-empty", from: "", to: "")
+        unlabelledModel.modelNames = nil
+        let optionalFeed = ChatLine.feed(FeedItem(id: "f1", conversation: "c1", at: .now, kind: .receipt, ref: nil, body: nil))
+        let rows: [ChatStackRow] = [
+            .line(.row(.assistant(item(4, .text, text: "Reply")))),
+            .line(hiddenThinking),
+            .line(unlabelledModel),
+            .line(optionalFeed),
+            .line(.row(.user(item(1, .text, role: "user", text: "Prompt")))),
+        ]
+        #expect(ChatLines.missingVisibleRowID(in: rows, drawn: ["4#0", "1#0"], assistantStyle: true) == nil)
+    }
+
+    @Test func blankRowAboveAnchorIDDetectsBlankSpaceAbovePendingBubbleWhenViewportHasRoom() {
+        let lines = ChatLines(openWork: []).build(blocks([
+            item(1, .text, role: "user", text: "Prompt"),
+            item(2, .text, text: "Long assistant reply"),
+        ]), live: nil)
+        let pending = PendingMessage(id: UUID(), text: "Queued offline", images: [], state: .waiting)
+        let rows = ChatLines.stackRows(lines: lines, placed: ([:], [pending]), kept: [])
+
+        // Keyboard up: viewport ends at 180 pt, pending bubble ends at 207 pt -> no blank region above pending.
+        #expect(ChatLines.blankRowAboveAnchorID(
+            in: rows,
+            drawn: [pending.id.uuidString],
+            anchorID: pending.id.uuidString,
+            anchorMaxY: 207,
+            visibleMaxY: 180,
+            spacing: 16,
+            assistantStyle: true
+        ) == nil)
+
+        // Keyboard down: viewport extends to 620 pt above pending bubble, yet zero transcript rows are drawn.
+        #expect(ChatLines.blankRowAboveAnchorID(
+            in: rows,
+            drawn: [pending.id.uuidString],
+            anchorID: pending.id.uuidString,
+            anchorMaxY: 207,
+            visibleMaxY: 620,
+            spacing: 16,
+            assistantStyle: true
+        ) == "2#0")
+
+        // Multi-screen reply peeking by only 40 pt (< 1% of a 3000 pt reply) must not false-trigger.
+        #expect(ChatLines.blankRowAboveAnchorID(
+            in: rows,
+            drawn: [pending.id.uuidString],
+            anchorID: pending.id.uuidString,
+            anchorMaxY: 207,
+            visibleMaxY: 263,
+            spacing: 16,
+            knownNextHeight: 3000,
+            assistantStyle: true
+        ) == nil)
+
+        // Once the reply is drawn above the pending bubble, no blank anomaly exists.
+        #expect(ChatLines.blankRowAboveAnchorID(
+            in: rows,
+            drawn: [pending.id.uuidString, "2#0"],
+            anchorID: pending.id.uuidString,
+            anchorMaxY: 207,
+            visibleMaxY: 620,
+            spacing: 16,
+            assistantStyle: true
+        ) == nil)
+    }
+
+    @Test func isStartMisplacedCatchesPendingBoundaryOverlapGapAndCollapsedReply() {
+        let pendingSpan = ChatRowSpan(id: "pending-1", minY: 16, maxY: 207)
+        let validReplySpan = ChatRowSpan(id: "reply-1", minY: 223, maxY: 960)
+
+        // Healthy placement with a pending bubble directly before the newest reply.
+        #expect(!ChatLines.isStartMisplaced(
+            startY: 0,
+            newestLine: validReplySpan,
+            newestLineID: "reply-1",
+            beforeNewest: pendingSpan,
+            beforeNewestID: "pending-1",
+            beforeNewestIsFirst: true,
+            newestAlone: false,
+            newestDrawn: true,
+            newestExpectedVisible: true,
+            spacing: 16,
+            slack: 1
+        ))
+
+        // Reply overlaps the pending bubble.
+        #expect(ChatLines.isStartMisplaced(
+            startY: 0,
+            newestLine: ChatRowSpan(id: "reply-1", minY: 80, maxY: 820),
+            newestLineID: "reply-1",
+            beforeNewest: pendingSpan,
+            beforeNewestID: "pending-1",
+            beforeNewestIsFirst: true,
+            newestAlone: false,
+            newestDrawn: true,
+            newestExpectedVisible: true,
+            spacing: 16,
+            slack: 1
+        ))
+
+        // Phantom blank gap between pending bubble and newest reply (previously missed because newestAlone was false).
+        #expect(ChatLines.isStartMisplaced(
+            startY: 0,
+            newestLine: ChatRowSpan(id: "reply-1", minY: 650, maxY: 1390),
+            newestLineID: "reply-1",
+            beforeNewest: pendingSpan,
+            beforeNewestID: "pending-1",
+            beforeNewestIsFirst: true,
+            newestAlone: false,
+            newestDrawn: true,
+            newestExpectedVisible: true,
+            spacing: 16,
+            slack: 1
+        ))
+
+        // Pending bubble itself misplaced relative to sentinel when first in stack.
+        #expect(ChatLines.isStartMisplaced(
+            startY: 0,
+            newestLine: validReplySpan,
+            newestLineID: "reply-1",
+            beforeNewest: ChatRowSpan(id: "pending-1", minY: 300, maxY: 491),
+            beforeNewestID: "pending-1",
+            beforeNewestIsFirst: true,
+            newestAlone: false,
+            newestDrawn: true,
+            newestExpectedVisible: true,
+            spacing: 16,
+            slack: 1
+        ))
+
+        // Drawn reply collapsed to zero height.
+        #expect(ChatLines.isStartMisplaced(
+            startY: 0,
+            newestLine: ChatRowSpan(id: "reply-1", minY: 223, maxY: 223),
+            newestLineID: "reply-1",
+            beforeNewest: pendingSpan,
+            beforeNewestID: "pending-1",
+            beforeNewestIsFirst: true,
+            newestAlone: false,
+            newestDrawn: true,
+            newestExpectedVisible: true,
+            spacing: 16,
+            slack: 1
+        ))
+    }
 }

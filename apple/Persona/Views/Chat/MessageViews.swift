@@ -492,6 +492,9 @@ struct PendingBubble: View {
 
     var msg: PendingMessage
     var sendPhase: ChatSendFeedback.Phase? = nil
+    /// Standalone first-message views animate insertion; rows inside the flipped chat `LazyVStack` omit row-level
+    /// insertion transitions so SwiftUI does not destabilize adjacent lazy row layout during scrolling.
+    var animatesTransition = true
     var retry: () -> Void
     var discard: () -> Void
     @State private var showSendingClock = false
@@ -606,7 +609,7 @@ struct PendingBubble: View {
         // The bar's last item on one only on this phone (#4626): what its mark's menu says, doing the same.
         .messageActionBar(id: msg.id.uuidString, text: shown, isUser: true, date: msg.createdAt, pending: true,
                           delete: .of(msg, run: discard))
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .transition(animatesTransition ? .move(edge: .bottom).combined(with: .opacity) : .identity)
         .task(id: SendingClockTaskKey(id: msg.id, active: shouldRevealClock)) {
             showSendingClock = false
             guard shouldRevealClock else { return }
@@ -626,6 +629,9 @@ struct UndeliveredBubble: View {
     var message: UndeliveredMessage
     var canManage: Bool
     var retryDisabled = false
+    /// Rows inside the flipped chat `LazyVStack` omit row-level transitions so SwiftUI does not destabilize adjacent
+    /// lazy row layout during scrolling.
+    var animatesTransition = true
     var retry: () -> Void
     var discard: () -> Void
     @State private var confirmingDelete = false
@@ -717,7 +723,7 @@ struct UndeliveredBubble: View {
             Button("Delete", role: .destructive, action: discard)
             Button("Cancel", role: .cancel) {}
         }
-        .transition(.opacity)
+        .transition(animatesTransition ? .opacity : .identity)
     }
 }
 

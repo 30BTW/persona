@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PersonaKit
 import PersonaWire
@@ -1127,4 +1128,197 @@ extension ChatLines {
         default: nil
         }
     }
+
+    // MARK: Flipped LazyVStack row assembly & visibility invariants
+
+    /// Flattens newest-first `placed.rest`, `kept` undelivered messages, and `lines` (with any failed messages placed
+    /// visually above a line in `placed.before`) into one direct row sequence for the flipped `LazyVStack`.
+    static func stackRows(
+        lines: [ChatLine],
+        placed: (before: [String: [PendingMessage]], rest: [PendingMessage]),
+        kept: [UndeliveredMessage]
+    ) -> [ChatStackRow] {
+        var out: [ChatStackRow] = []
+        out.reserveCapacity(placed.rest.count + kept.count + lines.count)
+        for msg in placed.rest.reversed() {
+            out.append(.pending(msg))
+        }
+        for m in kept.reversed() {
+            out.append(.undelivered(m))
+        }
+        for line in lines.reversed() {
+            out.append(.line(line))
+            if let failed = placed.before[line.id], !failed.isEmpty {
+                for msg in failed.reversed() {
+                    out.append(.pending(msg))
+                }
+            }
+        }
+        return out
+    }
+
+    /// The ID of the pending or undelivered row that sits immediately before the newest transcript line in `rows`
+    /// (newest-first order), or nil when no unsent row precedes the newest line.
+    static func rowBeforeNewestID(in rows: [ChatStackRow], newestLineID: String?) -> String? {
+        guard let newestLineID,
+              let newestIndex = rows.firstIndex(where: { $0.id == newestLineID }),
+              newestIndex > 0 else { return nil }
+        let previous = rows[newestIndex - 1]
+        switch previous {
+        case .pending, .undelivered: return previous.id
+        case .line: return nil
+        }
+    }
+
+    /// Returns the first expected-visible row ID that sits strictly between two drawn rows in `rows`
+    /// (newest-first stack order) yet is absent from `drawn`.
+    ///
+    /// In a vertical stack, the rows intersecting the viewport (`threshold: 0.01`) must form a contiguous
+    /// span of visible rows. A missing interior row means `LazyVStack` skipped, evicted, or misplaced it out
+    /// of the visible span while drawing rows on both sides of it.
+    static func missingVisibleRowID(
+        in rows: [ChatStackRow],
+        drawn: Set<String>,
+        assistantStyle: Bool
+    ) -> String? {
+        guard drawn.count >= 2 else { return nil }
+        var firstDrawn: Int?
+        var lastDrawn: Int?
+        for (index, row) in rows.enumerated() where row.expectsVisibleBox(assistantStyle: assistantStyle) {
+            if drawn.contains(row.id) {
+                if firstDrawn == nil { firstDrawn = index }
+                lastDrawn = index
+            }
+        }
+        guard let first = firstDrawn, let last = lastDrawn, last > first + 1 else { return nil }
+        for index in (first + 1)..<last {
+            let row = rows[index]
+            if row.expectsVisibleBox(assistantStyle: assistantStyle), !drawn.contains(row.id) {
+                return row.id
+            }
+        }
+        return nil
+    }
+
+    /// Returns the first expected-visible row ID immediately older than `anchorID` when `anchorID` is drawn
+    /// and the visible viewport extends past `anchorMaxY + spacing + requiredPeek`, yet zero older visible rows
+    /// are reported in `drawn`. `knownNextHeight` guards against `threshold: 0.01` not firing yet when only a
+    /// tiny strip (< 1–2%) of a multi-screen reply peeks onto screen.
+    static func blankRowAboveAnchorID(
+        in rows: [ChatStackRow],
+        drawn: Set<String>,
+        anchorID: String,
+        anchorMaxY: CGFloat,
+        visibleMaxY: CGFloat,
+        spacing: CGFloat,
+        margin: CGFloat = 48,
+        knownNextHeight: CGFloat? = nil,
+        assistantStyle: Bool
+    ) -> String? {
+        let requiredPeek = max(margin, (knownNextHeight ?? 0) * 0.02 + 16)
+        guard drawn.contains(anchorID), visibleMaxY > anchorMaxY + spacing + requiredPeek,
+              let anchorIndex = rows.firstIndex(where: { $0.id == anchorID }),
+              anchorIndex + 1 < rows.count else { return nil }
+        var firstExpectedOlder: String?
+        for row in rows[(anchorIndex + 1)...] where row.expectsVisibleBox(assistantStyle: assistantStyle) {
+            if firstExpectedOlder == nil { firstExpectedOlder = row.id }
+            if drawn.contains(row.id) { return nil }
+        }
+        return firstExpectedOlder
+    }
+
+    /// Whether the flipped lazy stack placed its newest end inconsistently (by estimate or eviction):
+    /// - the end sentinel moved off the stack's top (`startY`),
+    /// - `newestLine` overlaps the sentinel (or sits past it when nothing is drawn in between),
+    /// - when a pending/undelivered row sits directly before `newestLine`, `newestLine` overlaps it, leaves a blank
+    ///   gap past it, or that leading row itself sits off `startY + spacing` when nothing is above it, or
+    /// - a drawn `newestLine` expected to have visible height collapsed to <= 1 pt.
+    static func isStartMisplaced(
+        startY: CGFloat,
+        newestLine: ChatRowSpan?,
+        newestLineID: String?,
+        beforeNewest: ChatRowSpan?,
+        beforeNewestID: String?,
+        beforeNewestIsFirst: Bool,
+        newestAlone: Bool,
+        newestDrawn: Bool,
+        newestExpectedVisible: Bool,
+        spacing: CGFloat,
+        slack: CGFloat
+    ) -> Bool {
+        if abs(startY) > slack { return true }
+        if let beforeNewestID, let before = beforeNewest, before.id == beforeNewestID {
+            if beforeNewestIsFirst {
+                let leadAfter = before.minY - startY - spacing
+                if abs(leadAfter) > slack { return true }
+            }
+            if let newestLineID, let newest = newestLine, newest.id == newestLineID {
+                let gapAfterBefore = newest.minY - before.maxY - spacing
+                if abs(gapAfterBefore) > slack { return true }
+            }
+        }
+        guard let newestLineID, let newest = newestLine, newest.id == newestLineID else { return false }
+        if newestDrawn, newestExpectedVisible, newest.height <= 1 { return true }
+        let after = newest.minY - startY - spacing
+        return after < -slack || (after > slack && newestAlone)
+    }
+}
+
+/// One direct row of the flipped chat `LazyVStack`, newest first (`ChatView.chatRows`).
+/// Keeping pending, undelivered, and transcript rows in a single flat `ForEach` keyed by the same `String`
+/// scroll-target IDs avoids sibling-`ForEach` index shifts, nested empty `ForEach` containers, and UUID-vs-String
+/// identity mismatches under `.scrollTargetLayout()`.
+enum ChatStackRow: Identifiable {
+    case pending(PendingMessage)
+    case undelivered(UndeliveredMessage)
+    case line(ChatLine)
+
+    var id: String {
+        switch self {
+        case .pending(let msg): msg.id.uuidString
+        case .undelivered(let m): "undelivered-" + m.id
+        case .line(let line): line.id
+        }
+    }
+
+    /// Whether this row is guaranteed to lay out a non-empty visible box in the transcript stack.
+    /// Rows that can legitimately resolve to `EmptyView` return `false` so missing-row detection never
+    /// false-positives.
+    func expectsVisibleBox(assistantStyle: Bool) -> Bool {
+        switch self {
+        case .pending, .undelivered:
+            return true
+        case .line(let line):
+            switch line.content {
+            case .row(.assistant(let item)):
+                return assistantStyle || !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .answerPart:
+                return true
+            case .row(.user(let item)):
+                return !line.hidesPrompt && !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .row(.recap):
+                return true
+            case .row(.image(let item)):
+                return item.image != nil
+            case .work, .workStep, .workEnd, .agentOut, .agents, .toolRun,
+                 .day, .modeChange, .apiError, .recaps, .quick, .placeMap,
+                 .supervision, .supervisionInput, .viewed, .turnChanges, .toolViews:
+                return true
+            case .modelChange:
+                return line.modelNames != nil
+            case .userImages(_, let items):
+                return items.contains { $0.image != nil }
+            case .row(.thinking), .row(.tools), .row(.notice), .feed:
+                return false
+            }
+        }
+    }
+}
+
+/// Content-space vertical span (`ChatPin.space`) reported by a single chat row.
+nonisolated struct ChatRowSpan: Equatable, Sendable {
+    var id: String
+    var minY: CGFloat
+    var maxY: CGFloat
+    var height: CGFloat { maxY - minY }
 }
