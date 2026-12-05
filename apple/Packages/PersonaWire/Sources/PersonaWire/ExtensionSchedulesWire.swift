@@ -407,10 +407,10 @@ public nonisolated struct ExtensionScheduleView: Codable, Hashable, Sendable {
     /// zone — the same zone the scheduler reads the cron rule in (the manager's configured owner zone, falling back
     /// to the machine zone), and the same language as `rule_text`. It carries a short unambiguous zone label (the UTC
     /// offset, for example `GMT+8` or `GMT-5`), so a reader on a device in another zone is never misled; for example
-    /// `Next: Mon, Dec 7, 07:00 GMT+8`, `下次：12月7日 周一 07:00 GMT+8` or `次回：12月7日（月）07:00 GMT+8`. Present exactly when
-    /// `next_run` is present (state `on` with a due pointer); absent for `off`, `held` and paused rows and when the
-    /// store has no row. Clients show this verbatim and never derive the owner's zone; `next_run` stays unchanged as
-    /// the RFC 3339 UTC instant for older clients and for the older-hub fallback.
+    /// `Next: Mon, Dec 7, 07:00 GMT+8`, worded the same way in Chinese and Japanese. Present exactly when `next_run`
+    /// is present (state `on` with a due pointer); absent for `off`, `held` and paused rows and when the store has no
+    /// row. Clients show this verbatim and never derive the owner's zone; `next_run` stays unchanged as the RFC 3339
+    /// UTC instant for older clients and for the older-hub fallback.
     public var nextText: String?
     /// The newest run record, or absent when the job has never run (for example an interval job armed before its
     /// first occurrence).
