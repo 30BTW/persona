@@ -154,14 +154,45 @@ def _offer(keyed):
             "action": "填写 API Key", "asks_key": True, "key_title": "火山引擎的 API Key"}
 
 
-def speech_setup(pl, assistant, meetings_ready, calls_ready):
-    """GET …/-/speech-setup: the offer while meetings can't transcribe, unless meetings already use a keyed volc."""
+def _calls_offer(keyed):
+    base = {"extension": EXT, "name": "火山语音", "title": "用火山引擎打语音电话",
+            "note": "通话时说的话会实时发给火山引擎。可以在火山语音的设置里关掉。"}
+    if keyed:
+        return {**base, "summary": "火山引擎已经配好，打开就能用它打语音电话。", "steps": [], "action": "去打开"}
+    steps = _offer(False)["steps"][:2] + [{"title": "粘贴到 Persona", "description": "粘贴 Key 并保存，语音电话就能打了。"}]
+    return {**base, "summary": "填一把火山引擎的 API Key 就能和 Persona 实时通话；会议转写用的也是这把 Key。",
+            "steps": steps, "action": "填写 API Key", "asks_key": True, "key_title": "火山引擎的 API Key"}
+
+
+def speech_setup(pl, assistant, meetings_ready, calls_ready, voice=None):
+    """GET …/-/speech-setup: the offer while meetings can't transcribe, unless meetings already use a keyed volc; the
+    calls offer while no voice extension can take a call, unless volc and the voice extension are both on with a key."""
     meetings = {"ready": meetings_ready}
     if not meetings_ready and pl is not None:
         keyed = key_set(pl)
         if not (keyed and pl["enabled"] and assistant.get("meeting_transcription_extension") == REF):
             meetings["offer"] = _offer(keyed)
-    return {"meetings": meetings, "calls": {"ready": calls_ready}}
+    calls = {"ready": calls_ready}
+    if not calls_ready and pl is not None and voice is not None:
+        keyed = key_set(pl)
+        if not (keyed and pl["enabled"] and voice.get("enabled")):
+            calls["offer"] = _calls_offer(keyed)
+    return {"meetings": meetings, "calls": calls}
+
+
+def setup_calls(pl, voice, key):
+    """POST …/-/speech-setup/calls {key?}: volc on, the key checked and saved, the voice extension on (it takes the key as
+    its upstream); (error, code) or None."""
+    if not key and not key_set(pl):
+        return "请先粘贴 API Key。", "needs_key"
+    pl["enabled"] = True
+    if key:
+        why = secret_put(pl, key)
+        if why:
+            return why, "check_failed"
+    if voice is not None:
+        voice["enabled"] = True
+    return None
 
 
 def setup_meetings(pl, assistant, key):

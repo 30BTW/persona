@@ -71,7 +71,7 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
   const sessionRef = useRef(o.session);
   sessionRef.current = o.session;
   const availability = useMemo(
-    () => evaluate({ session: sendable ? sessionRef.current : undefined, extensions: probe.extensions, info: probe.info, browser: browserVoice() }),
+    () => evaluate({ session: sendable ? sessionRef.current : undefined, extensions: probe.extensions, info: probe.info, browser: browserVoice(), offer: probe.callsOffer }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sendable, probe, o.session?.source_kind, o.session?.capabilities?.send, o.session?.origin],
   );

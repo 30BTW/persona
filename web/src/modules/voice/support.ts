@@ -2,6 +2,7 @@
 // extensions and the voice extension's /info, asked again after that, after a reconnect (a new hello) and when the
 // page comes back into view; the last answer stays until the new one comes, so the voice button does not blink.
 // Also the model a call starts with (the use `plugin.<id>`, as iOS's VoiceModelPick and Android's resolveVoiceModel).
+import { readSpeechSetup, type SpeechSetupOffer } from "../../lib/speech-setup";
 import { useSyncExternalStore } from "react";
 import { api, ApiError, enc } from "../../lib/api";
 import { listOf, extRoot } from "../../lib/extension-api";
@@ -14,6 +15,8 @@ import type { ModelPick } from "./conversation";
 export interface VoiceProbe {
   extensions?: readonly HubExtension[];
   info?: VoiceInfoState;
+  /** The speech service the hub recommends while no voice extension can take a call (#23457); absent on an older hub. */
+  callsOffer?: SpeechSetupOffer;
 }
 
 export const PROBE_TTL = 60_000;
@@ -68,15 +71,24 @@ export async function refreshVoice(now = Date.now()): Promise<void> {
       else return;
     }
     const voice = pickVoice(extensions);
-    const info = voice ? await askInfo(voice.id, voice.manager) : undefined;
+    const [info, setup] = await Promise.all([
+      voice ? askInfo(voice.id, voice.manager) : Promise.resolve(undefined),
+      readSpeechSetup().catch(() => undefined),
+    ]);
     if (gen !== probeGeneration) return;
     askedAt = Date.now();
-    publish({ extensions, info });
+    publish({ extensions, info, ...(setup?.calls.offer ? { callsOffer: setup.calls.offer } : {}) });
   } finally {
     const stale = gen !== probeGeneration;
     asking = false;
     if (stale && listeners.size) void refreshVoice();
   }
+}
+
+/** Asks the hub again now: something changed what it would answer (a speech service set up here, #23457). */
+export function refreshVoiceNow(): Promise<void> {
+  askedAt = 0;
+  return refreshVoice();
 }
 
 /** For tests: clear cached voice probe state so each test starts fresh. */

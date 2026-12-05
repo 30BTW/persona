@@ -9,8 +9,9 @@ import type { SpeechSetup, SpeechSetupOffer as Offer } from "../lib/speech-setup
 import { Button, cx, Dialog, IconButton, SECRET_INPUT, toast } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 
-/** The offer as the hub words it; `post` is the capability's setup route (setUpMeetingsSpeech). */
-export function SpeechSetupOffer({ offer, post, onDone }: { offer: Offer; post: (key?: string) => Promise<SpeechSetup>; onDone: (s: SpeechSetup) => void }) {
+/** The offer as the hub words it; `post` is the capability's setup route (setUpMeetingsSpeech, setUpCallsSpeech);
+ *  `titleId` names its heading for a dialog that has no title of its own. */
+export function SpeechSetupOffer({ offer, post, onDone, titleId }: { offer: Offer; post: (key?: string) => Promise<SpeechSetup>; onDone: (s: SpeechSetup) => void; titleId?: string }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const steps = offer.steps ?? [];
@@ -43,7 +44,7 @@ export function SpeechSetupOffer({ offer, post, onDone }: { offer: Offer; post: 
           <Icon name="voice" size={18} />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="text-card-title font-semibold text-ink">{offer.title}</h3>
+          <h3 id={titleId} className="text-card-title font-semibold text-ink">{offer.title}</h3>
           <p className="mt-0.5 text-meta leading-relaxed text-ink-2">{offer.summary}</p>
         </div>
       </div>

@@ -25075,6 +25075,8 @@ PLUGINS = {
 import volc_mock  # noqa: E402  MOCK_VOLC: the built-in Volcengine speech extension (docs/extensions/volcengine-speech.md)
 if volc_mock.ENABLED:
     PLUGINS[volc_mock.EXT] = volc_mock.plugin(_RUNS)
+    if os.environ.get("MOCK_VOICE") == "setup" and "voice" in PLUGINS:  # no realtime service yet: the calls offer shows (#23457)
+        PLUGINS["voice"].update(status="needs_setup", needs_setup=["实时语音服务的地址和 Key"])
 PLUGINS["example-gateway"] = {
     "id": "example-gateway", "name": "Example 网关面板", "kind": "ui", "status": "running", "version": "1.0.0", "source": "installed",
     "enabled": True, "description": "在启动器页上显示 Example 网关的余额、Key 和用量。", "contributes": {"ui": ["home", "panel", "usage", "today", "gpu", "notes"]},
@@ -25753,15 +25755,25 @@ def _widget_view(family):
 
 def speech_setup_route(handler, p, method, req):
     """MOCK_VOLC: the hub's speech setup (#23457) and its meetings button (volc_mock.py)."""
+    global VOICE_MODE
     pl = PLUGINS.get(volc_mock.EXT)
-    calls = any(x.get("kind") == "voice" and x.get("enabled") and x.get("status") == "running" for x in PLUGINS.values())
+    # The voice extension (voice_mock.py) takes calls unless MOCK_VOICE says it needs setting up or is off.
+    calls = VOICE_MODE not in ("setup", "off")
+    voice = {"enabled": calls}
     if p == "/api/v1/extensions/-/speech-setup/meetings" and method == "POST" and pl is not None:
         failed = volc_mock.setup_meetings(pl, ASSISTANT_CONFIG, str(req.get("key") or ""))
         if failed:
             handler.send_json({"error": failed[0], "code": failed[1]}, 400); return True
+    elif p == "/api/v1/extensions/-/speech-setup/calls" and method == "POST" and pl is not None:
+        failed = volc_mock.setup_calls(pl, voice, str(req.get("key") or ""))
+        if failed:
+            handler.send_json({"error": failed[0], "code": failed[1]}, 400); return True
+        VOICE_MODE, calls = "", True  # running on the Volcengine key now
+        if "voice" in PLUGINS:
+            PLUGINS["voice"].update(status="running", needs_setup=None)
     elif p != "/api/v1/extensions/-/speech-setup" or method != "GET":
         handler.send_json({"error": "not found", "code": "not_found"}, 404); return True
-    handler.send_json(volc_mock.speech_setup(pl, ASSISTANT_CONFIG, transcription_ready(), calls)); return True
+    handler.send_json(volc_mock.speech_setup(pl, ASSISTANT_CONFIG, transcription_ready(), calls, voice)); return True
 
 
 def system_route(handler, p, req):

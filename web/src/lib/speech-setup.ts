@@ -16,6 +16,12 @@ export async function readSpeechSetup(): Promise<SpeechSetup> {
   return s as SpeechSetup;
 }
 
+/** The calls offer's button: the key when the offer asks for one. The hub turns Volcengine Speech and the voice
+ *  extension on (#1229). Rejects with the hub's words (a refused key). */
+export function setUpCallsSpeech(key?: string): Promise<SpeechSetup> {
+  return api<SpeechSetup>(`${SPEECH_SETUP_PATH}/calls`, { method: "POST", json: key ? { key } : {} });
+}
+
 /** The meetings offer's button: with the key when the offer asks for one. Rejects with the hub's words (a refused key). */
 export function setUpMeetingsSpeech(key?: string): Promise<SpeechSetup> {
   return api<SpeechSetup>(`${SPEECH_SETUP_PATH}/meetings`, { method: "POST", json: key ? { key } : {} });
