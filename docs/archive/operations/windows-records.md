@@ -1,7 +1,29 @@
 # node on Windows: records
 
 Moved unchanged from the [Windows guide](../../operations/windows.md), which keeps the status table and the design.
-These are the checks on real Windows 10 and 11 machines (2026-11-03 to 2026-11-07): what ran, what was found, and what each could not cover.
+These are the checks on real Windows 10 and 11 machines (2026-11-03 to 2026-11-07, then dated records added later): what ran, what was found, and what each could not cover.
+
+## Verification record: Codex start's first message and failed-start cleanup (2026-12-04, real Windows 11 machine, #11145)
+
+- Windows 11 Home 10.0.26200, Git for Windows, the Codex App (its bundled CLI 0.164.0-alpha), and Codex CLI 0.174.0 installed with `npm install -g --prefix <temporary directory>` (not on `PATH`).
+  The computer's own Persona node (Orca engine) was left alone: `persona-link status` said "Local node: online" before and after, and nothing went through it.
+- `personad` built from the branch, then `PERSONA_TEST_CODEX_WINDOWS_LIVE=1 PERSONA_TEST_BIN=<personad.exe> PERSONA_TEST_CODEX=<prefix>\codex.cmd go test ./internal/node -run TestCodexStartWindowsLive -v`.
+  The test opens real ConPTY consoles with a terminal emulator for the screen, runs `personad codex-start <file>` in them (through Git Bash sourcing a start file, as Orca does, and directly, as the Herdr
+  App does), answers only the dialogs `waitCodexThread` answers, and reads what Codex recorded. Codex ran in a disposable `CODEX_HOME` whose model provider was a local stub answering OK.
+- First message: 43 lines, 2,131 characters, 2,156 UTF-16 units, 2,590 UTF-8 bytes (CJK, emoji and a musical symbol outside the BMP, single and double quotes, backticks, blank lines, a tab, `%PATH%`,
+  `$HOME`, `&|<>^`). Both starts' threads appeared with that exact text as their first user message (equal bytes, same SHA-256), 1.1 s after launch through Git Bash and 0.2 s directly; the stub
+  model received it unchanged, and the Agent answered "OK".
+- Failed start: a second start in the same directory with the same message, treated as failed once its thread existed. The node's own `failedCodexSession` named that thread from its pane (the
+  `codex.exe` with the pane's `ORCA_PANE_KEY` holding the rollout open); a pane with no Codex named none. `closeFailedCodexStart` logged "closed", then "native archive done" for it: its console and every
+  process under it ended, and its rollout moved to `archived_sessions`. The first start stayed open, its rollout in `sessions`. A start whose command line came to 33,022 UTF-16 units and one whose
+  launcher was not on `PATH` were refused before Codex ran, with the reason the node reads off the screen, and left no thread. Every test console and Codex was closed and every test thread archived.
+- Found on the way: the App's bundled `codex.exe` is no terminal Agent (without `--no-daemon`: "this CLI has no complete local package"); in this user's own `~/.codex`, both CLIs opened their sign-in
+  screen although `codex login status` said "Logged in using ChatGPT", so no real model ran; a test started from an Agent's Orca pane inherits that pane's `ORCA_PANE_KEY` and Orca hook variables, which
+  the harness removes; Git Bash re-parses a `bash -c` command line with its own quoting, so the Git Bash hop sources a file, as Orca's start does.
+- Existing regressions run natively on Windows: the start, cleanup, concurrency and native-argv tests passed. `TestFailedCodexStartArchivesOnlyItsFreshPaneThread` failed there because its fake herdr
+  pane waits for a typed line containing `codex-start`, while on Windows the node types the PowerShell-to-Git Bash line and `codex-start` is in the start file; the test passes on Linux.
+- Not verified: a start from the hub through this computer's Orca (the node in use was not to be touched, and this session could not start an Agent through the hub), the user's own model and sign-in,
+  the Herdr App itself (none installed), how the hub's Needs you shows a failed start, and the historical leftover on the reporting computer.
 
 ## Verification record: Codex (2026-11-07, real Windows 11 machine)
 

@@ -252,6 +252,16 @@ disposable pane with a process-local read-only capture editor can measure that a
 Never relax the matcher to silently ignore missing characters. Process-boundary regressions must run the real
 private-file helper and receiver; on WSL, execute the Windows PE variant too, not only a fake composer.
 
+Measuring a real start on Windows (2026-12-04): the Codex App's bundled `codex.exe` is no terminal Agent (without
+`--no-daemon` it refuses to run outside the App), so a terminal start needs the Codex CLI on `PATH`. `codex login status`
+can say "Logged in" while the TUI still opens its sign-in screen: start it to check, and measure the transport in a
+disposable `CODEX_HOME` with a local model provider when no sign-in is available. A test started from an Agent's own
+Orca pane inherits that pane's `ORCA_PANE_KEY` and Orca hook variables, so the node's process scan would put a child
+Codex in that pane: remove them and give each test console its own key. Git Bash re-parses its Windows command line
+with its own quoting, so `bash -c` with single quotes can arrive broken; source a file, as Orca's start does. Fake
+herdr panes that wait for a typed `codex-start` line never see it on Windows, where the node types the PowerShell to
+Git Bash line and the command is in the start file.
+
 Desktop launch instructions are not a first message. When combining automatic platform instructions with a
 desktop start, keep a blank user prompt blank: Claude may import an empty session, while Codex must refuse before
 creating one. Test this with explicit task instructions too, so the check covers hosts without automatic platform text.
