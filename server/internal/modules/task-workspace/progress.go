@@ -131,8 +131,14 @@ type progressStartResponse struct {
 
 // progressRoute starts a run for the Task Workspace's Progress button: 202 with what it did, 503 while the progress is
 // not available.
-func progressRoute(p modapi.OwnerWordsProgressPort, logf func(string, ...any)) http.HandlerFunc {
+// progressRoute starts a progress run. A request for another manager, or one that names none, is refused before
+// anything else (target, 403 / 400), as on every other workspace route; only then does an unavailable progress answer
+// 503.
+func progressRoute(p modapi.OwnerWordsProgressPort, target workspaceHTTPPort, logf func(string, ...any)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if target != nil && !target.CheckTarget(w, r) {
+			return
+		}
 		if p == nil {
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
@@ -151,8 +157,10 @@ func progressRoute(p modapi.OwnerWordsProgressPort, logf func(string, ...any)) h
 }
 
 // registerProgress adds the progress conversation's setting, job, tools and route. Without the owner-words port the
-// route answers 503 and there is no job and no tool.
-func registerProgress(h modapi.Host, words modapi.OwnerUtterancePort) error {
+// route answers 503 and there is no job and no tool. target is the workspace's own check of the manager a request names
+// (CheckTarget), which the route runs first, as the workspace's other routes do; nil only in a host without the
+// workspace's to-dos.
+func registerProgress(h modapi.Host, words modapi.OwnerUtterancePort, target workspaceHTTPPort) error {
 	if err := h.AddSetting(progressAwaySetting()); err != nil {
 		return err
 	}
@@ -168,5 +176,5 @@ func registerProgress(h modapi.Host, words modapi.OwnerUtterancePort) error {
 			}
 		}
 	}
-	return h.AddHubRoute("POST "+modapi.TaskWorkspacePath+"/progress", ownerRoute(progressRoute(p, h.Logf)))
+	return h.AddHubRoute("POST "+modapi.TaskWorkspacePath+"/progress", ownerRoute(progressRoute(p, target, h.Logf)))
 }

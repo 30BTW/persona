@@ -120,3 +120,25 @@ func TestProgressAwaySetting(t *testing.T) {
 		t.Errorf("describe 0 = %q", got)
 	}
 }
+
+// refuseTarget is a workspace's manager check that refuses every request, as one for another manager is.
+type refuseTarget struct{ workspaceHTTPPort }
+
+func (refuseTarget) CheckTarget(w http.ResponseWriter, _ *http.Request) bool {
+	http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+	return false
+}
+
+// The Progress route checks the manager a request names before anything else, as the workspace's other routes do: a
+// refused request starts no run, and is refused even while the progress is unavailable, where it would otherwise be
+// answered 503 (the assistant's TestTaskWorkspaceRouteScopes).
+func TestProgressRouteChecksTheTargetFirst(t *testing.T) {
+	words := &testWords{}
+	for _, port := range []modapi.OwnerWordsProgressPort{words.OwnerWordsProgress(), nil} {
+		w := httptest.NewRecorder()
+		progressRoute(port, refuseTarget{}, t.Logf)(w, httptest.NewRequest(http.MethodPost, modapi.TaskWorkspacePath+"/progress", nil))
+		if w.Code != http.StatusForbidden || words.progress.starts != 0 {
+			t.Errorf("progress available %v: %d, %d runs started; want 403 and none", port != nil, w.Code, words.progress.starts)
+		}
+	}
+}

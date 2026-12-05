@@ -94,7 +94,7 @@ func (m Module) Register(h modapi.Host) error {
 			return err
 		}
 	}
-	return registerProgress(h, words)
+	return registerProgress(h, words, config)
 }
 
 // ownerWordsTriageJob is the background job that runs the triage of the owner's words.
