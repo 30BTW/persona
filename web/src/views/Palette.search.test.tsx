@@ -5,6 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isFirstScreenGateOpen, openFirstScreenGate, openFirstScreenGateForRoute } from "../lib/first-screen-gate";
 import type { Session } from "../lib/types";
 
 vi.hoisted(() => {
@@ -81,6 +82,23 @@ describe("⌘K with the manager's chat search", () => {
     const body = await search("Folded release");
     expect(lists().slice(1)).toEqual(["/api/v1/inbox?sources=all&since=0"]);
     expect(body.textContent).toContain(folded.title);
+  });
+
+  it("searches the full Inbox before the first messages without a second read at the gate", async () => {
+    fake.features = [];
+    openFirstScreenGateForRoute({ name: "persona" });
+    const folded = { id: "example:folded", title: "Folded release", preview: "", status: "noise", now: "folded" };
+    const fetcher = vi.fn(async (path: string) => Response.json(path.startsWith("/api/v1/inbox?") ? { items: [folded], cursor: "full" } : {}));
+    vi.stubGlobal("fetch", fetcher);
+    const lists = () => fetcher.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/v1/inbox?"));
+    await search(">Folded release");
+    expect(lists()).toEqual([]);
+    const body = await search("Folded release");
+    expect(isFirstScreenGateOpen()).toBe(false);
+    expect(lists()).toEqual(["/api/v1/inbox?sources=all&since=0"]);
+    expect(body.textContent).toContain(folded.title);
+    await act(async () => openFirstScreenGate());
+    expect(lists()).toEqual(["/api/v1/inbox?sources=all&since=0"]);
   });
 
   it("lists a chat found by a message with that sentence, the match marked", async () => {

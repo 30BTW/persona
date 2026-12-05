@@ -1,7 +1,7 @@
 // The feature modules (docs/web/web.md "Modules"): registered before any route is read. Their descriptors only; each
 // module's code and strings load when its page first opens.
 import "./modules";
-import { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, clearTemporaryViewToken, errorText, getToken, handleUnauthorized, isTemporaryViewSession, setToken } from "./lib/api";
 import { isViewLinkToken, openLinkedToken, takeToken } from "./lib/auth";
 import { useCloseOnBack } from "./lib/back-close";
@@ -10,7 +10,8 @@ import { PageBoundary } from "./views/PageBoundary";
 import { PerAssistant } from "./views/PerAssistant";
 import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
 import { navigationCrumb } from "./lib/error-hook";
-import { openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
+import { isMainFirstScreenPending, openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
+import { needFullInbox } from "./lib/inbox";
 import { lazyPage, preloadPages } from "./lib/lazy-page";
 import type { ToastLiftProps } from "./ui/toast-lift";
 import { drawerA11y, focusBack, useDrawerDrag } from "./lib/drawer";
@@ -659,9 +660,14 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   // never reached the hub: say so with a way to try again, instead of pages loading forever (kept through a retry); the
   // Agents list reads the same flag, so the two always agree
   const offline = useHubUnreachable();
-  useEffect(() => {
+  // Publish the route before the sidebar's passive effects start their reads.
+  useLayoutEffect(() => {
     if (offline) openFirstScreenGate();
-    else openFirstScreenGateForRoute(route);
+    else {
+      // Selecting Inbox needs its full list even while the page's code is loading.
+      if (route.name === "inbox" && isMainFirstScreenPending()) needFullInbox();
+      openFirstScreenGateForRoute(route);
+    }
   }, [offline, route]);
   let main: React.ReactNode;
   if (offline) main = <Offline onToggleSidebar={toggle} trying={conn === "connecting"} />;

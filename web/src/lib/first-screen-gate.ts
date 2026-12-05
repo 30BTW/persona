@@ -9,6 +9,7 @@ let release: (() => void) | undefined;
 const firstMessages = new Promise<void>((resolve) => { release = resolve; });
 let itemsTimer: ReturnType<typeof setTimeout> | undefined;
 let absoluteTimer: ReturnType<typeof setTimeout> | undefined;
+let mainScreen = false;
 
 // A throttled transcript can outlast the sidebar's four seconds. Give it up to ten seconds after startup
 // strings arrive, while bounding the wait for background lazy code if the hub never answers.
@@ -43,6 +44,11 @@ export function isFirstScreenGateOpen(): boolean {
   return release === undefined;
 }
 
+/** The app has mounted its main conversation and its first items are still due. */
+export function isMainFirstScreenPending(): boolean {
+  return mainScreen && !isFirstScreenGateOpen();
+}
+
 export function afterFirstMessages(): Promise<void> {
   if (release) absoluteTimer ??= setTimeout(releaseSidebar, MAX_WAIT_MS);
   return firstMessages;
@@ -67,4 +73,5 @@ function releaseSidebar(): void {
 
 export function openFirstScreenGateForRoute(route: Route): void {
   if (route.name !== "persona" || route.sid) openFirstScreenGate();
+  else mainScreen = true;
 }

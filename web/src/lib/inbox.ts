@@ -13,6 +13,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { api, ApiError, enc, errorText } from "./api";
 import type { AgentMutes } from "./agent-groups";
 import { agentName } from "./agent-kind";
+import { afterFirstMessages, isMainFirstScreenPending } from "./first-screen-gate";
 import type { Route } from "./router";
 import { isResumed } from "./reconnect";
 import { sameValue } from "./stable-lines";
@@ -858,7 +859,8 @@ function undoMarks(was: Map<string, DoneMark>, withReason = false) {
   });
 }
 
-let started = false;
+let stopWatching: (() => void) | undefined;
+let deferredRead: { promise: Promise<void>; launch: () => void } | undefined;
 let inFlight: Promise<void> | null = null;
 let again = false;
 let fullInbox = false;
@@ -874,11 +876,25 @@ const NO_LIST_TAG = 'W/"i1-"';
 let deltasOff = 0;
 
 function start() {
-  if (started) return;
-  started = true;
-  onHubEvent("inbox", () => void reloadInbox());
-  onHubEvent("hello", (msg) => !isResumed(msg) && void reloadInbox()); // resumed: the missed inbox pushes are replayed
-  void reloadInbox();
+  if (stopWatching) return;
+  const stopInbox = onHubEvent("inbox", () => void reloadInbox());
+  const stopHello = onHubEvent("hello", (msg) => !isResumed(msg) && void reloadInbox()); // resumed: the missed inbox pushes are replayed
+  stopWatching = () => { stopInbox?.(); stopHello?.(); };
+  if (fullInbox || !isMainFirstScreenPending()) {
+    void reloadInbox();
+    return;
+  }
+  // Pushes and refresh hints share the pending baseline until it starts, including on explicit Inbox demand.
+  let launch!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    launch = () => {
+      if (deferredRead?.launch !== launch) return;
+      deferredRead = undefined;
+      resolve(reloadInbox());
+    };
+  });
+  deferredRead = { promise, launch };
+  void afterFirstMessages().then(launch);
 }
 
 /** Keep the full list once a surface needs folded rows. */
@@ -888,7 +904,8 @@ export function needFullInbox() {
   lastList = null;
   deltasOff = 0;
   set({ fullPending: true });
-  if (started) void reloadInbox();
+  if (deferredRead) deferredRead.launch();
+  else if (stopWatching) void reloadInbox();
   else start();
 }
 
@@ -908,6 +925,7 @@ export function keepSameItems(prev: InboxItem[], next: InboxItem[]): InboxItem[]
 
 /** Pulls the list; a request asked for while one is out runs once more after it (bursts of pushes collapse). */
 export function reloadInbox(): Promise<void> {
+  if (deferredRead) return deferredRead.promise;
   if (inFlight) {
     again = true;
     return inFlight;
@@ -1634,7 +1652,9 @@ export function resetInboxForTests() {
   historyNext.clear();
   groupNext.clear();
   routesAsked.clear();
-  started = false;
+  stopWatching?.();
+  stopWatching = undefined;
+  deferredRead = undefined;
   fullInbox = false;
   inFlight = null;
   again = false;

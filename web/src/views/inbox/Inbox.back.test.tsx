@@ -51,8 +51,9 @@ vi.mock("../../lib/extension-slots", () => ({
 vi.mock("../../lib/translate", () => ({ useTranslatePrefs: () => ({ enabled: false }), hubTranslation: () => undefined }));
 vi.mock("./LarkThread", () => ({ LarkThread: () => null, chatOfItem: () => ({}) }));
 
-import { resetInboxForTests, useInboxBadge, type InboxItem } from "../../lib/inbox";
+import { reloadInbox, resetInboxForTests, useInboxBadge, type InboxItem } from "../../lib/inbox";
 import { onOverlayEntry, overlayDepth } from "../../lib/back-close";
+import { isFirstScreenGateOpen, openFirstScreenGate, openFirstScreenGateForRoute } from "../../lib/first-screen-gate";
 import { stepsToInbox } from "../../lib/inbox-nav";
 import { useInboxOrigin } from "../../lib/inbox-origin";
 import { settleRosterDefault } from "../../lib/manager-choice";
@@ -134,6 +135,29 @@ afterEach(() => {
 });
 
 describe("Back from an Inbox item (#3329)", () => {
+  it("opening the Inbox starts the pending read with folded rows before first messages", async () => {
+    act(() => root.render(null));
+    resetInboxForTests();
+    calls.lists = [];
+    openFirstScreenGateForRoute({ name: "persona" });
+    history.replaceState(null, "", "/");
+    const Badge = () => <span>{useInboxBadge()}</span>;
+    await act(async () => root.render(<Badge />));
+    expect(calls.lists).toEqual([]);
+    const hint = reloadInbox();
+
+    let finishFull!: () => void;
+    calls.beforeFull = new Promise((resolve) => { finishFull = resolve; });
+    history.replaceState(null, "", "/inbox");
+    await act(async () => root.render(<Inbox onToggleSidebar={() => {}} />));
+    expect(isFirstScreenGateOpen()).toBe(false);
+    expect(calls.lists).toEqual(["/inbox?sources=all&since=0"]);
+    await act(async () => openFirstScreenGate());
+    await act(async () => { finishFull(); await hint; });
+    expect(calls.lists).toEqual(["/inbox?sources=all&since=0"]);
+    expect(rowLink("a1")).toBeTruthy();
+  });
+
   it("opens the full list from the Inbox route while the sidebar badge alone uses attention", async () => {
     expect(calls.lists).toEqual(["/inbox?sources=all&since=0"]);
     act(() => root.render(null));
