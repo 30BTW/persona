@@ -723,17 +723,26 @@ function componentsFor(mid: string, cwd: string | undefined, readOnly = false): 
  */
 export const MarkdownOverride = createContext<{ source: string; text: string; rehype: PluggableList; components: Components; key: string } | null>(null);
 
-export const Markdown = memo(function Markdown({ text: own, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, readOnly, replyItem }: { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; lineBreaks?: boolean; askImages?: boolean; readOnly?: boolean; replyItem?: string }) {
+type MarkdownProps = { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; lineBreaks?: boolean; askImages?: boolean; readOnly?: boolean; replyItem?: string };
+const MAX_RICH_TEXT_CHARS = 250_000;
+
+export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const override = useContext(MarkdownOverride);
-  const over = override?.source === own ? override : null;
-  const raw = over ? over.text : own;
+  const over = override?.source === props.text ? override : null;
+  const text = useThrottledText(over?.text ?? props.text, Boolean(props.streaming));
+  if (text.length > MAX_RICH_TEXT_CHARS) {
+    return <div className={`prose-j whitespace-pre-wrap break-words ${props.small ? "prose-sm" : ""} ${props.compact ? "prose-compact" : ""}`}>{text}</div>;
+  }
+  return <RichMarkdown {...props} text={text} over={over} />;
+});
+
+function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, readOnly, replyItem, over }: MarkdownProps & { over: React.ContextType<typeof MarkdownOverride> }) {
   const inheritedReadOnly = useReadOnlyFile();
   const ro = Boolean(readOnly || inheritedReadOnly);
   const components = useMemo<Components>(() => {
     const base = mid ? componentsFor(mid, cwd, ro) : markdownComponents;
     return over ? { ...base, ...over.components } : base;
   }, [mid, cwd, ro, over]);
-  const text = useThrottledText(raw, Boolean(streaming));
   const motion = useReplyMotion();
   const wordFade = useWordFade(Boolean(streaming) && motion, Boolean(fade && !streaming) && motion, text);
   const settled = streaming ? writtenText(text) : text;
@@ -808,7 +817,7 @@ export const Markdown = memo(function Markdown({ text: own, small, compact, mid,
       </ReplyPicturesContext.Provider>
     </HighlightWanted.Provider>
   );
-});
+}
 
 // remark-cjk-friendly: **bold** right next to full-width CJK punctuation is still emphasis (CommonMark's flanking rules miss it).
 const REMARK: PluggableList = [remarkGfm, remarkMath, remarkCjkFriendly];

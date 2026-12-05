@@ -87,6 +87,28 @@ async function clickDownload() {
   await flush();
 }
 
+it.each(["success", "draw error", "encode error"])("releases the bitmap when copying a non-PNG image: %s", async outcome => {
+  const bitmap = { width: 1, height: 1, close: vi.fn() };
+  const drawImage = vi.fn(() => { if (outcome === "draw error") throw new Error("draw failed"); });
+  const encoded = new Blob(["png"], { type: "image/png" });
+  const write = vi.fn();
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("ClipboardItem", class { constructor(readonly data: Record<string, Blob>) {} });
+  vi.stubGlobal("navigator", { clipboard: { write } });
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => bitmap));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(callback => callback(outcome === "encode error" ? null : encoded));
+  await openLoaded();
+  fetchMock.mockResolvedValue(new Response("jpeg", { headers: { "Content-Type": "image/jpeg" } }));
+  const copy = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === t("chat-imageviewer.copy"))!;
+  await act(async () => copy.click());
+  await flush();
+  expect(drawImage).toHaveBeenCalledExactlyOnceWith(bitmap, 0, 0);
+  if (outcome === "success") expect(write).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ data: { "image/png": encoded } })]);
+  else expect(write).not.toHaveBeenCalled();
+  expect(bitmap.close).toHaveBeenCalledTimes(1);
+});
+
 it.each([
   { status: 403, mime: "application/json", body: '{"error":"Synthetic image source unavailable"}' },
   { status: 503, mime: "text/html", body: "<p>Synthetic image source unavailable</p>" },

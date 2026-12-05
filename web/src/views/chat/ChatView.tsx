@@ -593,7 +593,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const answered = useStore((s) => Object.values(s.answered).filter((a) => ownCard(a.ix)));
   const delegated = useStore((s) => Object.values(s.delegated).filter((d) => ownCard(d.ix)));
   // the list as pushed: its updated_at and rev are what tell the page it fell behind (useTranscript)
-  const live = useTranscript(mid, sid, { starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, cache: mainCache, assistant, onFirstItemsRead });
+  const atEnd = useRef(true);
+  const scrollMode = useRef<ScrollMode>("following");
+  const isFollowing = useCallback(() => atEnd.current && scrollMode.current === "following", []);
+  const live = useTranscript(mid, sid, { starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, cache: mainCache, assistant, onFirstItemsRead, isFollowing });
   const hubFeatures = useStore((s) => s.features);
   const sessionClearScope = `${mid}/${sid}`;
   const sessionClearAvailable = Boolean(!assistant && !readOnlySession && !archivedHere && canClearTerminalSession(session, hubFeatures));
@@ -1138,8 +1141,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     scroller.current = el;
     if (el) setScrollEl(el);
   }, []);
-  const atEnd = useRef(true);
-  const scrollMode = useRef<ScrollMode>("following");
   const decisionScroll = useRef<DecisionScroll>(null);
   const scrollWriter = useRef(createScrollWriterState(0));
   const setScrollTop = useCallback((el: HTMLElement, nextTop: number) => writeScrollTop(el, nextTop, scrollWriter.current), []);

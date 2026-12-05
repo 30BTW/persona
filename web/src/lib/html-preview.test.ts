@@ -49,7 +49,7 @@ describe("files beside the page", () => {
 
   it("rewrites url() and finds @import in style sheets", async () => {
     const { rewriteCssUrls, cssImports } = await import("./html-preview");
-    expect(rewriteCssUrls(`a{background:url('bg.png')} b{src:url(data:x)} c{x:url( "f.woff2" )}`, (u) => (u.startsWith("data:") ? null : `R(${u})`))).toBe(
+    expect(await rewriteCssUrls(`a{background:url('bg.png')} b{src:url(data:x)} c{x:url( "f.woff2" )}`, (u) => (u.startsWith("data:") ? null : `R(${u})`))).toBe(
       `a{background:url("R(bg.png)")} b{src:url(data:x)} c{x:url("R(f.woff2)")}`,
     );
     expect(cssImports(`@import "base.css"; @import url(theme.css); a{}`)).toEqual(["base.css", "theme.css"]);

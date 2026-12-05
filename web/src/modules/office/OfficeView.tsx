@@ -10,16 +10,17 @@ import { bytes, safeWebURL } from "../../lib/format";
 import { IWORK_PREVIEWS, readZipEntry } from "../../lib/zip-range";
 import { Button, Loading } from "../../ui/atoms";
 import { fileBytes } from "../../views/session/files/file-data";
+import { prepareDocumentArchive, readDocumentZip } from "../../lib/document-archive";
+import { DOCUMENT_BYTES, OFFICE_INPUT_BYTES, DocumentPreviewLimit } from "../../lib/document-preview-limits";
 import { rangeReader } from "../../views/session/files/file-range";
 import { Empty } from "../../views/session/files/parts";
 import { t } from "../../i18n";
 import type { ModuleFilePreviewProps } from "../../core/module-host";
 import { tRich } from "../../i18n/rich";
 
-const MAX_OFFICE_BYTES = 100 << 20; // bigger documents go to LibreOffice or download
 const PAD = 24; // the frame's margin around the pages
 
-type Rendered = { html: string; css: string; width: number; count: number; unit: "pages" | "slides" };
+type Rendered = { html: string; css: string; width: number; count: number; unit: "pages" | "slides"; partial?: boolean };
 const IWORK = ["pages", "key", "numbers"];
 
 type State =
@@ -44,7 +45,7 @@ export function OfficeView({ mid, cwd, file, onDownload }: ModuleFilePreviewProp
       // iWork documents carry a preview Apple's apps wrote: a PDF of every page, or a picture of the first
       let url = "";
       setState({ kind: "loading", label: t("office.reading_preview") });
-      readZipEntry(rangeReader(mid, file, cwd, ac.signal), file.size, IWORK_PREVIEWS)
+      readZipEntry(rangeReader(mid, file, cwd, ac.signal), file.size, IWORK_PREVIEWS, DOCUMENT_BYTES, ac.signal)
         .then((got) => {
           if (ac.signal.aborted) return;
           if (!got) return setWant("pdf");
@@ -61,11 +62,15 @@ export function OfficeView({ mid, cwd, file, onDownload }: ModuleFilePreviewProp
     if (want === "render") {
       setState({ kind: "loading", label: t("office.opening_size", { size: bytes(file.size) }) });
       (async () => {
-        if (file.size > MAX_OFFICE_BYTES) throw new Error(t("office.too_large", { size: bytes(file.size) }));
-        const data = await fileBytes(mid, file, cwd, ac.signal);
-        const doc = ext.startsWith("ppt") || ext === "potx" ? await renderPptx(data) : await renderDocx(data);
+        if (file.size > OFFICE_INPUT_BYTES) throw new Error(t("office.too_large", { size: bytes(file.size) }));
+        const data = await fileBytes(mid, file, cwd, ac.signal, OFFICE_INPUT_BYTES);
+        ac.signal.throwIfAborted();
+        let partial = false;
+        const onPartial = () => { partial = true; };
+        const doc = ext.startsWith("ppt") || ext === "potx" ? await renderPptx(data, ac.signal, onPartial) : await renderDocx(await prepareDocumentArchive(data, ac.signal, onPartial), ac.signal, onPartial);
+        doc.partial = partial;
         if (!ac.signal.aborted) setState({ kind: "rendered", doc });
-      })().catch((e) => fail(t("office.render_failed"), e, true));
+      })().catch((e) => fail(t("office.render_failed"), e instanceof DocumentPreviewLimit ? t("office.preview_limit") : e, true));
     } else {
       setState({ kind: "loading", label: t("office.converting") });
       // the hub gives the machine's LibreOffice 2 minutes (hub/download.go)
@@ -156,7 +161,7 @@ export function OfficeView({ mid, cwd, file, onDownload }: ModuleFilePreviewProp
   return (
     <>
       {bar(
-        `${t(state.doc.unit === "slides" ? "office.slides" : "office.pages", { count: state.doc.count })} · ${bytes(file.size)}`,
+        state.doc.partial ? t("office.partial_preview") : `${t(state.doc.unit === "slides" ? "office.slides" : "office.pages", { count: state.doc.count })} · ${bytes(file.size)}`,
         <Button tone="quiet" onClick={() => setWant("pdf")}>
           {t("office.to_pdf")}
         </Button>,
@@ -239,8 +244,26 @@ function fontFallbacks(css: string, body: Element): string {
   return css.replace(/font-family:\s*([^;}]+)/g, (_, f: string) => `font-family: ${withFallback(f.replace(/\s*!important\s*$/, ""))}${/!important\s*$/.test(f) ? " !important" : ""}`);
 }
 
-async function renderDocx(data: ArrayBuffer): Promise<Rendered> {
+export function checkDocxDomBudget(roots: Element[], maxChars = DOCUMENT_BYTES) {
+  let nodes = 0;
+  let chars = 0;
+  for (const root of roots) {
+    const walker = document.createTreeWalker(root);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (++nodes > 50_000) throw new DocumentPreviewLimit();
+      chars += node.nodeValue?.length ?? 0;
+      if (node instanceof Element) {
+        chars += 2 * node.tagName.length + 5;
+        for (const attr of node.attributes) chars += attr.name.length + attr.value.length + 4;
+      }
+      if (chars > maxChars) throw new DocumentPreviewLimit();
+    }
+  }
+}
+
+async function renderDocx(data: ArrayBuffer, signal: AbortSignal, onPartial: () => void): Promise<Rendered> {
   const { renderAsync } = await import("docx-preview");
+  signal.throwIfAborted();
   // detached containers: the pages are serialized into the frame, never shown in this page
   const body = document.createElement("div");
   const styles = document.createElement("div");
@@ -257,17 +280,33 @@ async function renderDocx(data: ArrayBuffer): Promise<Rendered> {
     renderComments: false,
     experimental: true,
   });
+  signal.throwIfAborted();
+  try { checkDocxDomBudget([body, styles]); }
+  catch (error) {
+    if (!(error instanceof DocumentPreviewLimit)) throw error;
+    onPartial();
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    const prefix = document.createElement("pre");
+    let remaining = 250_000;
+    for (let node = walker.nextNode(); node && remaining > 0; node = walker.nextNode()) {
+      const text = node.nodeValue?.slice(0, remaining);
+      if (text) { prefix.append(text, "\n"); remaining -= text.length + 1; }
+    }
+    return { html: prefix.outerHTML, css: "pre{white-space:pre-wrap;overflow-wrap:anywhere}", count: 1, width: 600, unit: "pages" };
+  }
   tameLinks(body);
   const css = fontFallbacks([...styles.querySelectorAll("style")].map((st) => st.textContent ?? "").join("\n"), body).replace(/</g, "\\3c ");
   const pages = [...body.querySelectorAll("section.docx")] as HTMLElement[];
   const width = Math.max(600, ...pages.map((p) => lengthPx(p.style.width)));
-  return { html: body.innerHTML, css: css + DOCX_CSS, width: Math.round(width), count: pages.length, unit: "pages" };
+  const html = body.innerHTML;
+  if (html.length + css.length > DOCUMENT_BYTES) throw new DocumentPreviewLimit();
+  return { html, css: css + DOCX_CSS, width: Math.round(width), count: pages.length, unit: "pages" };
 }
 
-async function renderPptx(data: ArrayBuffer): Promise<Rendered> {
-  const [{ default: JSZip }, { readPptx, deckHTML, DECK_CSS }] = await Promise.all([import("jszip"), import("../../lib/pptx")]);
-  const zip = await JSZip.loadAsync(data);
-  const deck = await readPptx(zip, (s) => new DOMParser().parseFromString(s, "application/xml"));
+async function renderPptx(data: ArrayBuffer, signal: AbortSignal, onPartial: () => void): Promise<Rendered> {
+  const [zip, { readPptx, deckHTML, DECK_CSS }] = await Promise.all([readDocumentZip(data, signal), import("../../lib/pptx")]);
+  const deck = await readPptx(zip, (s) => new DOMParser().parseFromString(s, "application/xml"), { signal, onPartial });
+  signal.throwIfAborted();
   if (!deck.slides.length) throw new Error(t("office.no_slides"));
-  return { html: deckHTML(deck), css: DECK_CSS, width: deck.width, count: deck.slides.length, unit: "slides" };
+  return { html: deckHTML(deck, DOCUMENT_BYTES, onPartial), css: DECK_CSS, width: deck.width, count: deck.slides.length, unit: "slides" };
 }

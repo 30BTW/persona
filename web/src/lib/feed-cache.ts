@@ -48,7 +48,7 @@ interface OversizedMemo {
   manager: string | undefined;
   history: string | undefined;
   hasMore: boolean;
-  items: Item[];
+  items: WeakRef<Item>[];
 }
 
 let generation = 0;
@@ -131,7 +131,7 @@ function matchesOversized(scope: string, value: FeedCache, hasMore: boolean, raw
   if (!oversized || oversized.scope !== scope || oversized.machineID !== value.machineID || oversized.sessionID !== value.sessionID
     || oversized.manager !== value.manager || oversized.history !== value.history || oversized.hasMore !== hasMore
     || rawItems.length < oversized.items.length) return false;
-  for (let i = 0; i < oversized.items.length; i++) if (rawItems[i] !== oversized.items[i]) return false;
+  for (let i = 0; i < oversized.items.length; i++) if (rawItems[i] !== oversized.items[i].deref()) return false;
   return true;
 }
 
@@ -189,6 +189,25 @@ function withoutImageBodies(this: Record<string, unknown>, name: string, value: 
   return value;
 }
 
+function serializePage(page: FeedCache): string | null {
+  let remaining = FEED_CACHE_MAX_BYTES;
+  const tooLarge = Symbol();
+  try {
+    const raw = JSON.stringify(page, function (name, value) {
+      const clean = withoutImageBodies.call(this, name, value);
+      if (clean !== undefined) {
+        remaining -= 1 + (typeof clean === "string" ? clean.length : 0) + (Array.isArray(this) ? 0 : name.length);
+        if (remaining < 0) throw tooLarge;
+      }
+      return clean;
+    });
+    return exceedsMaxBytes(raw) ? null : raw;
+  } catch (err) {
+    if (err === tooLarge) return null;
+    throw err;
+  }
+}
+
 export function readFeedCache(scope: string | null = feedCacheScope()): FeedCache | null {
   if (!scope || scope !== feedCacheScope()) return null;
   let raw: string | null;
@@ -231,10 +250,12 @@ export function containsCredential(raw: string): boolean {
   return !!token && [token, encodeURIComponent(token), JSON.stringify(token).slice(1, -1)].some((value) => raw.includes(value));
 }
 
-function newestTurnsSlice(items: Item[]): { start: number; items: Item[] } {
+function newestTurnsSlice(items: Item[]): { start: number; items: Item[] } | null {
   const userQuestion = (item: Item) => item.role === "user" && item.kind === "text" && !item.queued && !item.wake && !injectedOf(item);
   let start = items.length, turns = 0;
+  const earliest = Math.max(0, items.length - FEED_CACHE_MAX_ITEMS);
   while (start > 0 && turns < 2) {
+    if (start <= earliest) return null;
     if (userQuestion(items[--start])) turns++;
   }
   // A retained report must not lose the earlier launch it belongs under. Extend the contiguous prefix, including
@@ -242,40 +263,40 @@ function newestTurnsSlice(items: Item[]): { start: number; items: Item[] } {
   let calls: Map<string, string> | undefined;
   const needed = new Set<string>();
   for (let at = items.length - 1; at >= 0 && (at >= start || needed.size); at--) {
+    if (at < earliest) return null;
     const item = items[at];
     if (item.task?.kind === "agent") {
-      const call = item.tool_use_id || (calls ??= taskCalls(items)).get(item.id);
+      const call = item.tool_use_id || item.task.tool_use_id || (calls ??= taskCalls(earliest ? items.slice(earliest) : items)).get(item.id);
+      if (!call && earliest) return null;
       if (call) needed.add(call);
     }
     if (item.kind === "tool_use" && (item.tool_name === "Agent" || item.tool_name === "Task") && needed.delete(item.tool_use_id ?? "") && at < start) {
       start = at;
-      while (start > 0 && !userQuestion(items[start])) start--;
+      while (start > 0 && !userQuestion(items[start])) {
+        if (start <= earliest) return null;
+        start--;
+      }
     }
   }
-  while (start > 0 && items[start].seq === items[start - 1].seq) start--;
+  while (start > 0 && items[start].seq === items[start - 1].seq) {
+    if (start <= earliest) return null;
+    start--;
+  }
   return { start, items: items.slice(start) };
-}
-
-/** Only the newest two user-question turns, matching GET items?turns=2; injected prompts do not consume the budget. */
-function newestTurns(value: FeedCache): FeedCache {
-  const { start, items } = newestTurnsSlice(value.items);
-  return {
-    machineID: value.machineID, sessionID: value.sessionID, manager: value.manager,
-    items: items.map(publicRefusalItem), hasMore: value.hasMore || start > 0, history: value.history,
-  };
 }
 
 export function writeFeedCache(scope: string | null, value: FeedCache): boolean {
   if (conversationDeleted(value.machineID, value.sessionID)) return false;
   if (!scope || scope !== feedCacheScope()) return false;
   try {
-    const { start, items: rawItems } = newestTurnsSlice(value.items);
-    const hasMore = value.hasMore || start > 0;
-    if (rawItems.length > FEED_CACHE_MAX_ITEMS) {
+    const window = newestTurnsSlice(value.items);
+    if (!window) {
       oversized = null;
       discardStaleCache(scope);
       return false;
     }
+    const { start, items: rawItems } = window;
+    const hasMore = value.hasMore || start > 0;
     if (matchesOversized(scope, value, hasMore, rawItems)) {
       discardStaleCache(scope);
       return false;
@@ -284,15 +305,10 @@ export function writeFeedCache(scope: string | null, value: FeedCache): boolean 
       machineID: value.machineID, sessionID: value.sessionID, manager: value.manager,
       items: rawItems.map(publicRefusalItem), hasMore, history: value.history,
     };
-    if (exceedsTextFloor(page.items)) {
+    const raw = exceedsTextFloor(page.items) ? null : serializePage(page);
+    if (raw === null) {
       discardStaleCache(scope);
-      oversized = { scope, machineID: value.machineID, sessionID: value.sessionID, manager: value.manager, history: value.history, hasMore, items: rawItems };
-      return false;
-    }
-    const raw = JSON.stringify(page, withoutImageBodies);
-    if (exceedsMaxBytes(raw)) {
-      discardStaleCache(scope);
-      oversized = { scope, machineID: value.machineID, sessionID: value.sessionID, manager: value.manager, history: value.history, hasMore, items: rawItems };
+      oversized = { scope, machineID: value.machineID, sessionID: value.sessionID, manager: value.manager, history: value.history, hasMore, items: rawItems.map(item => new WeakRef(item)) };
       return false;
     }
     oversized = null;
@@ -335,6 +351,22 @@ export function discardMemoryPage(scope: string | null, mid: string, sid: string
   if (scope) memory.delete(memoryKey(scope, mid, sid));
 }
 
+function fitsMemoryBudget(page: FeedCache): boolean {
+  let remaining = FEED_CACHE_MAX_BYTES;
+  function fits(value: unknown, depth: number): boolean {
+    remaining -= 16 + (typeof value === "string" ? value.length * 2 : 0);
+    if (remaining < 0 || depth > 32) return false;
+    if (value && typeof value === "object") {
+      for (const name in value) {
+        remaining -= 2 * name.length;
+        if (!fits((value as Record<string, unknown>)[name], depth + 1)) return false;
+      }
+    }
+    return true;
+  }
+  return fits(page, 0);
+}
+
 /** An empty page is not kept: it would stand in for the loading state with nothing to show. */
 export function writeMemoryPage(scope: string | null, value: FeedCache): void {
   if (conversationDeleted(value.machineID, value.sessionID)) return;
@@ -342,7 +374,14 @@ export function writeMemoryPage(scope: string | null, value: FeedCache): void {
   const key = memoryKey(scope, value.machineID, value.sessionID);
   memory.delete(key);
   if (!value.items.length) return;
-  memory.set(key, newestTurns(value));
+  const window = newestTurnsSlice(value.items);
+  if (!window) return;
+  const page = {
+    machineID: value.machineID, sessionID: value.sessionID, manager: value.manager, history: value.history,
+    items: window.items.map(publicRefusalItem), hasMore: value.hasMore || window.start > 0,
+  };
+  if (!fitsMemoryBudget(page)) return;
+  memory.set(key, page);
   if (memory.size > MEMORY_PAGES) memory.delete(memory.keys().next().value!);
 }
 

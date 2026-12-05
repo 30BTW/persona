@@ -296,6 +296,13 @@ describe("main conversation feed cache", () => {
     expect(cache.readFeedCache(scope)).toBeNull();
   });
 
+  it("stops serializing nested tool data as soon as the stored page cannot fit", () => {
+    const later = vi.fn(() => "later");
+    const payload = { first: "x".repeat(cache.FEED_CACHE_MAX_BYTES + 1), get second() { return later(); } };
+    expect(cache.writeFeedCache(cache.feedCacheScope(), page({ items: [item(1, "assistant", { tool_input: { payload } })] }))).toBe(false);
+    expect(later).not.toHaveBeenCalled();
+  });
+
   it("still strips oversized inline data-URI images and private refusal bodies before enforcing the byte limit", () => {
     const scope = cache.feedCacheScope();
     const withDataUri = item(1, "assistant", { text: `Preview ![img](data:image/png;base64,${"A".repeat(cache.FEED_CACHE_MAX_BYTES + 2048)})` });
@@ -385,6 +392,19 @@ describe("memory pages of other chats", () => {
   const scope = () => cache.feedCacheScope()!;
   const write = (sid: string) => cache.writeMemoryPage(scope(), page({ sessionID: sid }));
   const has = (sid: string) => cache.readMemoryPage(scope(), "machine-demo", sid) !== null;
+
+  it("falls back to a hub read for an oversized turn, including nested payloads", () => {
+    const large = "x".repeat(cache.FEED_CACHE_MAX_BYTES + 1);
+    for (const items of [[item(1, "assistant", { tool_input: { nested: [large] } })],
+      [item(1, "user", { image: { data: large, mime: "image/png" } })],
+      Array.from({ length: cache.FEED_CACHE_MAX_ITEMS + 1 }, (_, index) => item(index))]) {
+      write("large");
+      cache.writeMemoryPage(scope(), page({ sessionID: "large", items }));
+      expect(has("large")).toBe(false);
+    }
+    write("large");
+    expect(has("large")).toBe(true);
+  });
 
   it("keeps the most recently used chats and never touches storage", () => {
     for (let n = 0; n < cache.MEMORY_PAGES; n++) write(`s${n}`);

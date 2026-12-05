@@ -544,12 +544,16 @@ export function ImageViewer({
 }
 
 async function toPNG(blob: Blob): Promise<Blob> {
-  const bmp = await createImageBitmap(blob);
-  const c = document.createElement("canvas");
-  c.width = bmp.width;
-  c.height = bmp.height;
-  c.getContext("2d")!.drawImage(bmp, 0, 0);
-  return new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("png"))), "image/png"));
+  const canvas = document.createElement("canvas");
+  const bitmap = await createImageBitmap(blob);
+  try {
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+  } finally {
+    bitmap.close();
+  }
+  return new Promise((resolve, reject) => canvas.toBlob(png => png ? resolve(png) : reject(new Error("png")), "image/png"));
 }
 
 function RoundButton({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {

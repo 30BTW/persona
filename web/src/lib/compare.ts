@@ -1,10 +1,12 @@
 // Comparing two versions of a document in the Git panel (docs/web/web.md "Compare", #1437; iOS / Mac: #1299): each side's text
 // by page / paragraph / slide / sheet, then a line diff like code. Pure apart from the readers' parsers, which are
 // passed in or imported lazily by the caller; tested in compare.test.ts.
-import type JSZip from "jszip";
+import type { DocumentParts } from "./document-archive";
 import type { WorkBook } from "xlsx";
 import { t } from "../i18n";
 import { diffLines, type Op } from "./diff-lines";
+import { DOCUMENT_TEXT_CHARS, DocumentPreviewLimit } from "./document-preview-limits";
+import { workbookText, type WorkbookText } from "./workbook-text";
 
 // The line diff lives in diff-lines.ts so a work group's edit rows (ActionRow, on the first screen) get it without
 // this file's document readers and their lib-compare strings.
@@ -77,6 +79,21 @@ export const ROW_SEP = " | "; // marks a unit's start inside the flattened text;
 /** Units into one list of lines, each unit led by a header line, so a diff can say where a change is. */
 export function flatten(units: Unit[]): string[] {
   return units.flatMap((u) => [HEADER + u.label, ...u.lines]);
+}
+
+export function compareDocumentLines(before: Unit[], after: Unit[], maxEdits = 768): Op[] | null {
+  let lines = 0;
+  let chars = 0;
+  for (const side of [before, after]) {
+    for (const unit of side) {
+      lines += 1 + unit.lines.length;
+      if (lines > 12_000) return null;
+      chars += unit.label.length;
+      for (const line of unit.lines) chars += line.length;
+      if (chars > DOCUMENT_TEXT_CHARS) return null;
+    }
+  }
+  return diffLines(flatten(before), flatten(after), 12_000, maxEdits);
 }
 
 /** The changed stretches with `context` unchanged lines around each, labeled by the unit they start in. */
@@ -174,7 +191,7 @@ function cellText(tc: Element): string {
 }
 
 /** A Word document's paragraphs (tables' cells one per line), split into pages where the document breaks them. */
-export async function docxUnits(zip: JSZip, parse: ParseXML): Promise<Unit[]> {
+export async function docxUnits(zip: DocumentParts, parse: ParseXML): Promise<Unit[]> {
   const f = zip.file("word/document.xml");
   if (!f) throw new Error(t("lib-compare.invalid_docx"));
   const doc = parse(await f.async("string"));
@@ -234,9 +251,9 @@ export async function docxUnits(zip: JSZip, parse: ParseXML): Promise<Unit[]> {
 }
 
 /** A deck's text, slide by slide (notes after a marker). */
-export async function pptxUnits(zip: JSZip, parse: ParseXML): Promise<Unit[]> {
+export async function pptxUnits(zip: DocumentParts, parse: ParseXML, signal?: AbortSignal): Promise<Unit[]> {
   const { readPptx } = await import("./pptx"); // with Office previews' own chunk, not the Git panel's
-  const deck = await readPptx(zip, parse);
+  const deck = await readPptx(zip, parse, { images: false, signal });
   return deck.slides.map((s, i) => {
     const lines: string[] = [];
     for (const sh of s.shapes) {
@@ -252,29 +269,46 @@ export async function pptxUnits(zip: JSZip, parse: ParseXML): Promise<Unit[]> {
   });
 }
 
-/** A workbook's sheets as rows of tab-separated cells. */
-export function workbookUnits(XLSX: typeof import("xlsx"), wb: WorkBook): Unit[] {
-  return wb.SheetNames.filter((name) => Boolean(wb.Sheets?.[name])).map((name) => ({
-    label: t("lib-compare.sheet", { name }),
-    lines: linesOf(XLSX.utils.sheet_to_csv(wb.Sheets[name], { FS: "\t", blankrows: false })),
-  }));
+export function workbookTextUnits(sheets: WorkbookText[]): Unit[] {
+  return sheets.map(({ name, text }) => ({ label: t("lib-compare.sheet", { name }), lines: linesOf(text) }));
+}
+
+export function workbookUnits(XLSX: typeof import("xlsx"), wb: WorkBook, maxCells?: number): Unit[] {
+  return workbookTextUnits(workbookText(XLSX, wb, maxCells));
 }
 
 /** A PDF's text page by page, lines as pdf.js sees them end. */
-export async function pdfUnits(data: ArrayBuffer): Promise<Unit[]> {
+export async function pdfUnits(data: ArrayBuffer, signal?: AbortSignal, maxPages = 500): Promise<Unit[]> {
   const pdfjs = await import("pdfjs-dist");
   const { default: worker } = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
   pdfjs.GlobalWorkerOptions.workerSrc = worker;
+  signal?.throwIfAborted();
   const task = pdfjs.getDocument({ data: new Uint8Array(data) });
-  const doc = await task.promise;
-  const units: Unit[] = [];
-  for (let i = 1; i <= Math.min(doc.numPages, 500); i++) {
-    const page = await doc.getPage(i);
-    const content = await page.getTextContent();
-    let text = "";
-    for (const it of content.items) if ("str" in it) text += it.str + (it.hasEOL ? "\n" : "");
-    units.push({ label: t("lib-compare.page", { n: i }), lines: linesOf(text) });
+  let destroying: Promise<void> | undefined;
+  const destroy = () => destroying ??= task.destroy();
+  const abort = () => { void destroy().catch(() => {}); };
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const doc = await task.promise;
+    if (doc.numPages > maxPages) throw new DocumentPreviewLimit();
+    const units: Unit[] = [];
+    let chars = 0;
+    for (let i = 1; i <= doc.numPages; i++) {
+      signal?.throwIfAborted();
+      const page = await doc.getPage(i);
+      const content = await page.getTextContent();
+      let text = "";
+      for (const it of content.items) if ("str" in it) {
+        chars += it.str.length + 1;
+        if (chars > DOCUMENT_TEXT_CHARS) throw new DocumentPreviewLimit();
+        text += it.str + (it.hasEOL ? "\n" : "");
+      }
+      units.push({ label: t("lib-compare.page", { n: i }), lines: linesOf(text) });
+      page.cleanup();
+    }
+    return units;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    await destroy();
   }
-  await task.destroy();
-  return units;
 }

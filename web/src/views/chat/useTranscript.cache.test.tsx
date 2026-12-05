@@ -40,8 +40,8 @@ const item = (id: string, seq: number, text = id, role: Item["role"] = "assistan
 const saved = (patch: Partial<FeedCache> = {}): FeedCache => ({
   machineID: "m", sessionID: "main", items: [item("question", 10, "Question", "user"), item("answer", 11, "Cached answer")], hasMore: true, history: "v1", ...patch,
 });
-function Probe({ sid = "main", main = true, manager = "" }: { sid?: string; main?: boolean; manager?: string }) {
-  shown = useTranscript("m", sid, { cache: main ? { scope, manager } : undefined });
+function Probe({ sid = "main", main = true, manager = "", isFollowing }: { sid?: string; main?: boolean; manager?: string; isFollowing?: () => boolean }) {
+  shown = useTranscript("m", sid, { cache: main ? { scope, manager } : undefined, isFollowing });
   renders.push({ loading: shown.loading, ids: shown.items.map((row) => row.id) });
   return <div>{shown.items.map((row) => row.text).join("|")}</div>;
 }
@@ -73,6 +73,119 @@ afterEach(() => {
 });
 
 describe("main conversation first-screen cache", () => {
+  it("keeps complete line groups in the following window and pages evicted turns back", async () => {
+    let following = true;
+    render({ isFollowing: () => following });
+    await answer({ history: "v1", items: [item("first", 1)], to_seq: 1, has_more: false });
+    const turns = Array.from({ length: 66 }, (_, index) => {
+      const seq = index + 2;
+      return [item(`${seq}#0`, seq, "Question", "user"), item(`${seq}#1`, seq, "Reply")];
+    }).flat();
+    push({ history: "v1", items: turns, from_seq: 1, to_seq: 67 });
+    expect(shown.items.length).toBeLessThanOrEqual(128);
+    expect(shown.items.at(-1)?.id).toBe("67#1");
+    expect(shown.items.slice(0, 2).map(row => row.id)).toEqual([`${shown.items[0].seq}#0`, `${shown.items[0].seq}#1`]);
+    expect(shown.hasMore).toBe(true);
+    const first = shown.items[0].seq;
+    following = false;
+    act(() => { void shown.loadEarlier(); });
+    expect(calls[0].path).toContain(`before_seq=${first}`);
+    await answer({ history: "v1", items: [item("first", 1), ...turns.filter(row => row.seq < first)], has_more: false });
+    push({ history: "v1", items: [item("next", 68, "Next", "user")], from_seq: 67, to_seq: 68 });
+    expect(shown.items[0]?.id).toBe("first");
+    expect(shown.hasMore).toBe(false);
+    expect(shown.items.at(-1)?.id).toBe("next");
+  });
+
+  it("keeps a reader's window when new turns first cross the limit", async () => {
+    let following = false;
+    render({ isFollowing: () => following });
+    await answer({ history: "v1", items: [item("first", 1)], to_seq: 1 });
+    const rows = Array.from({ length: 130 }, (_, index) => item(`turn-${index}`, index + 2, "Question", "user"));
+    push({ history: "v1", items: rows, from_seq: 1, to_seq: 131 });
+    expect(shown.items).toHaveLength(131);
+    following = true;
+    push({ history: "v1", items: [item("next", 132, "Next", "user")], from_seq: 131, to_seq: 132 });
+    expect(shown.items.length).toBeLessThanOrEqual(128);
+    expect(shown.items.at(-1)?.id).toBe("next");
+  });
+
+  it("preserves an older fold while its manually requested details are in flight", async () => {
+    render({ isFollowing: () => true });
+    const fold: Item = { id: "fold", seq: 2, role: "assistant", kind: "fold", fold: { through_seq: 3, items: 2, tools: 2, thoughts: 0 } };
+    await answer({ history: "v1", items: [item("question", 1, "Question", "user"), fold], to_seq: 3 });
+    act(() => { void shown.expandFold(fold); });
+    const rows = Array.from({ length: 130 }, (_, index) => item(`turn-${index}`, index + 4, "Question", "user"));
+    push({ history: "v1", items: rows, from_seq: 3, to_seq: 133 });
+    expect(ids().slice(0, 2)).toEqual(["question", "fold"]);
+    await answer({ history: "v1", items: [item("detail", 2)] });
+    expect(ids().slice(0, 2)).toEqual(["question", "detail"]);
+  });
+
+  it.each(["text", "tool view"])("recovers a discarded replacement tail when %s frames exceed the payload budget", async (field) => {
+    vi.useFakeTimers();
+    render();
+    await answer({ history: "v1", items: [item("previous", 1)], to_seq: 1 });
+    push({ history: "v2", items: [] });
+    for (let seq = 2; seq <= 6; seq++) {
+      const text = "line\n".repeat(14000);
+      const row = field === "text" ? item(`body-${seq}`, seq, text) : { ...item(`tool-${seq}`, seq), tool_views: [{ body: { text } }] };
+      push({ history: "v2", from_seq: seq - 1, to_seq: seq, items: [row] });
+    }
+    await answer({ history: "v2", items: [item("stale", 1)], to_seq: 1 });
+    expect(ids()).toEqual(["previous"]);
+    expect(calls).toHaveLength(1);
+    await answer({ history: "v2", items: [item("current", 1)], to_seq: 1 });
+    await act(async () => void vi.advanceTimersByTime(1500));
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toContain("after_seq=1");
+    await answer({ history: "v2", items: [item("landed", 6)], to_seq: 6 });
+    expect(ids()).toEqual(["current", "landed"]);
+  });
+
+  it("lets the next HTTP read update an item pushed during a failed read", async () => {
+    render();
+    push({ history: "v1", items: [item("reply", 1, "during failed read")] });
+    await fail();
+    act(() => shown.reload());
+    await answer({ history: "v1", items: [item("reply", 1, "corrected")] });
+    expect(shown.items[0]?.text).toBe("corrected");
+  });
+
+  it("keeps a live history rotation when an earlier snapshot arrives afterward", async () => {
+    render();
+    const oldPage = { history: "v1", items: [item("old", 1)], to_seq: 1 };
+    await answer(oldPage);
+    act(() => shown.reload());
+    push({ history: "v2", items: [item("new", 1)], to_seq: 1, has_more: false });
+    expect(ids()).toEqual(["new"]);
+    await answer(oldPage);
+    expect(shown.history).toBe("v2");
+    expect(ids()).toEqual(["new"]);
+    await answer({ history: "v2", items: [item("new", 1)], to_seq: 1 });
+    expect(shown.replacing).toBe(false);
+  });
+
+  it("reads a fresh snapshot once after exhausting the overlap budget", async () => {
+    render();
+    await answer({ history: "v1", items: [item("reply", 1)], to_seq: 1 });
+    act(() => shown.reload());
+    act(() => {
+      for (let seq = 2; seq <= 67; seq++) {
+        listener!.items!({ history: "v1", items: [item(`row-${seq}`, seq)], from_seq: seq - 1, to_seq: seq } as ItemsEvent);
+      }
+    });
+    expect(calls).toHaveLength(1);
+    await answer({ history: "v1", items: [item("reply", 1, "obsolete")], to_seq: 1 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toContain("turns=2");
+    expect(shown.items[0]?.text).toBe("reply");
+    await answer({ history: "v1", items: [item("row-67", 67, "confirmed")], to_seq: 67 });
+    expect(shown.items).toHaveLength(67);
+    expect(shown.items.at(-1)?.text).toBe("confirmed");
+    expect(calls).toHaveLength(0);
+  });
+
   it("keeps the folded latest page when a legacy same-history replay spans several live frames", async () => {
     const fold: Item = { id: "work", seq: 11, kind: "fold", role: "assistant", fold: { items: 9, tools: 2, thoughts: 0, through_seq: 19 } };
     const current = [item("question", 10, "Question", "user"), fold, item("answer", 20)];
@@ -311,7 +424,7 @@ describe("main conversation first-screen cache", () => {
     writeFeedCache(scope, saved());
     render();
     await answer({ items: saved().items, history: "v1", has_more: true });
-    push({ items: [item("new-history", 1)], history: "v2" });
+    push({ items: [item("new-history", 1, "preliminary")], history: "v2" });
     expect(ids()).toEqual(["question", "answer"]);
     expect(shown.loading).toBe(false);
     expect(readFeedCache(scope)).toBeNull();
@@ -321,6 +434,7 @@ describe("main conversation first-screen cache", () => {
     act(() => shown.reload());
     await answer({ items: [item("new-history", 1)], history: "v2", to_seq: 1 });
     expect(ids()).toEqual(["new-history", "during-read"]);
+    expect(shown.items[0].text).toBe("new-history");
     expect(shown.history).toBe("v2");
   });
 

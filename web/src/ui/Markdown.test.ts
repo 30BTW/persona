@@ -390,6 +390,17 @@ describe("Markdown table widths and the copy button (audit item 77)", () => {
 // Finished blocks drawn again from markdown-cache.ts (#2465): a kept tree draws what a fresh one does, and a change of
 // anything a tree is made from (machine, directory, formulas in or out, the path-link set) never draws another's.
 describe("Markdown cache (#2465)", () => {
+  it.each([false, true])("keeps oversized source readable without rich parsing (streaming %s)", async streaming => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { createElement } = await import("react");
+    const { Markdown } = await import("./Markdown");
+    const text = "**start** " + "x".repeat(250_000) + " end";
+    const before = parses.n;
+    const html = renderToStaticMarkup(createElement(Markdown, { text, streaming }));
+    expect(parses.n - before).toBe(0);
+    expect(html.includes(text)).toBe(true);
+  });
+
   const CORPUS = [
     "## 结果 Results\n\n| step | before | after |\n| --- | ---: | ---: |\n| parse | 1,496 ms | $O(n \\log n)$ |\n| 渲染 | **快** | `src/a.ts:12` |",
     "面积 $\\pi r^2$，水是 $\\ce{H2O}$，热量 $\\pu{123 kJ/mol}$，价格 $5\n\n$$\n\\sum_{i=1}^{n} t_i\n$$",

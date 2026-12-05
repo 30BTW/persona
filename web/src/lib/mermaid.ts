@@ -33,20 +33,23 @@ export function cachedMermaid(code: string, dark: boolean): string | undefined {
 }
 
 /** Draws a diagram as SVG markup (sanitized by Mermaid); rejects with Mermaid's own message for a syntax error. */
-export function renderMermaid(code: string, dark: boolean): Promise<string> {
+export function renderMermaid(code: string, dark: boolean, signal?: AbortSignal): Promise<string> {
   const key = `${dark ? 1 : 0}\n${code}`;
   const hit = cache.get(key);
   if (hit) return Promise.resolve(hit);
   const job = queue.then(async () => {
+    signal?.throwIfAborted();
     const again = cache.get(key);
     if (again) return again;
     const m = await load();
+    signal?.throwIfAborted();
     const want = dark ? "dark" : "default";
     if (theme !== want) {
       m.initialize({ startOnLoad: false, securityLevel: "strict", theme: want, fontFamily: FONT, suppressErrorRendering: true, themeVariables: PIE });
       theme = want;
     }
     await m.parse(code); // throws a readable syntax error before render leaves anything behind
+    signal?.throwIfAborted();
     const { svg } = await m.render(`persona-mermaid-${++seq}`, code);
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
     cache.set(key, svg);

@@ -80,11 +80,15 @@ export function resolveRelative(dir: string, ref: string): string {
 }
 
 /** Every url(...) in a style sheet, rewritten by `to` (which returns the replacement, or null to leave it). */
-export function rewriteCssUrls(css: string, to: (url: string) => string | null): string {
-  return css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, _q: string, url: string) => {
-    const r = to(url);
-    return r === null ? m : `url("${r}")`;
-  });
+export async function rewriteCssUrls(css: string, to: (url: string) => Promise<string | null> | string | null): Promise<string> {
+  let result = "";
+  let cursor = 0;
+  for (const match of css.matchAll(CSS_URL)) {
+    const url = await to(match[1] ?? match[2] ?? match[3]);
+    result += css.slice(cursor, match.index) + (url === null ? match[0] : `url("${url}")`);
+    cursor = match.index + match[0].length;
+  }
+  return result + css.slice(cursor);
 }
 
 /** `@import "x.css"` / `@import url(x.css)` targets in a style sheet. */

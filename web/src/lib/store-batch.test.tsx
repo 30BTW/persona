@@ -4,7 +4,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyMachine, connect, endInteraction, getState, refresh, reset, savePins, useStore } from "./store";
+import { applyCompleteSessions, applyMachine, connect, endInteraction, getState, refresh, reset, savePins, useStore } from "./store";
+import type { Session } from "./types";
 import { NO_PINS } from "./pins";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -92,6 +93,12 @@ afterEach(() => {
 });
 
 describe("hub pushes render once per frame", () => {
+  it("accepts summary inventories larger than a function argument list", () => {
+    const row = session("example", "Ready") as unknown as Session;
+    const summaries = Array<Session>(150_000).fill(row);
+    act(() => applyCompleteSessions([row], [], { sessionSummaries: summaries }));
+    expect(getState().sessionSummaries).toBe(summaries);
+  });
   it("a burst is in the state at once and on the page once, at the next frame", () => {
     const s = online();
     renders = 0;

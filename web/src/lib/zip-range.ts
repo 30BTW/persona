@@ -58,8 +58,9 @@ export function readDirectory(dir: Uint8Array, count: number): ZipEntry[] {
   return out;
 }
 
-async function inflate(data: Uint8Array, maxSize: number): Promise<Uint8Array | null> {
-  const stream = new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+export async function inflatePreviewEntry(data: Uint8Array, maxSize: number, signal?: AbortSignal): Promise<Uint8Array | null> {
+  signal?.throwIfAborted();
+  const stream = new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"), { signal });
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -83,6 +84,7 @@ async function inflate(data: Uint8Array, maxSize: number): Promise<Uint8Array | 
     return result;
   } catch {
     await reader.cancel().catch(() => undefined);
+    signal?.throwIfAborted();
     return null;
   } finally {
     reader.releaseLock();
@@ -93,7 +95,7 @@ async function inflate(data: Uint8Array, maxSize: number): Promise<Uint8Array | 
  * The first of `wanted` (names, compared without case) that the zip holds, read with three ranges at most: its tail,
  * its central directory (when not in the tail), and the entry. null when it has none of them or is no zip.
  */
-export async function readZipEntry(read: ReadRange, fileSize: number, wanted: string[], maxSize = 64 << 20): Promise<{ name: string; data: Uint8Array } | null> {
+export async function readZipEntry(read: ReadRange, fileSize: number, wanted: string[], maxSize = 64 << 20, signal?: AbortSignal): Promise<{ name: string; data: Uint8Array } | null> {
   const tailStart = Math.max(0, fileSize - TAIL);
   const tail = await read(tailStart, fileSize);
   const where = findDirectory(tail);
@@ -114,7 +116,7 @@ export async function readZipEntry(read: ReadRange, fileSize: number, wanted: st
     if (dataEnd > fileSize) continue;
     const raw = start + e.compSize <= chunk.length ? chunk.subarray(start, start + e.compSize) : await read(e.offset + start, dataEnd);
     if (raw.length !== e.compSize) continue;
-    const data = e.method === 8 ? await inflate(raw, maxSize) : raw;
+    const data = e.method === 8 ? await inflatePreviewEntry(raw, maxSize, signal) : raw;
     if (data) return { name: e.name, data };
   }
   return null;

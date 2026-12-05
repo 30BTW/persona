@@ -31,20 +31,20 @@ export function MermaidBlock({ code }: { code: string }) {
       setError(null);
       return;
     }
-    let live = true;
-    const t = setTimeout(() => {
-      renderMermaid(code, dark).then(
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      renderMermaid(code, dark, controller.signal).then(
         (s) => {
-          if (!live) return;
+          if (controller.signal.aborted) return;
           setSvg(s);
           setError(null);
         },
-        (e) => live && setError(mermaidProblem(e)),
+        (error) => { if (!controller.signal.aborted) setError(mermaidProblem(error)); },
       );
     }, SETTLE_MS);
     return () => {
-      live = false;
-      clearTimeout(t);
+      controller.abort();
+      clearTimeout(timer);
     };
   }, [code, dark]);
 

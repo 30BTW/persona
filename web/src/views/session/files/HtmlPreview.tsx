@@ -2,6 +2,7 @@
 // off; each can be turned on for this file while it is open. lib/html-preview.ts has the policy.
 import { useEffect, useMemo, useState } from "react";
 import { fileDownloadURL, READ_TIMEOUT_MS } from "../../../lib/api";
+import { boundedBlobReader } from "../../../lib/bounded-blob";
 import { inlineSiblings } from "../../../lib/html-inline";
 import { previewDocument, relativeRefs, sandboxFor } from "../../../lib/html-preview";
 import { cx, IconButton, Loading } from "../../../ui/atoms";
@@ -24,24 +25,24 @@ export function HtmlPreview({ html, title, mid, path }: { html: string; title: s
       setInlined({ html, loaded: 0, missing: 0 });
       return;
     }
-    // Closing the file or reloading aborts the reads still pending; each read also gives up after READ_TIMEOUT_MS like
-    // every other hub read, and a read that fails counts as a missing file, so a stalled machine cannot hold the page.
     const closed = new AbortController();
-    void inlineSiblings(html, path, async (p) => {
-      // a read the inliner starts after the abort (the next @import of a sheet) never begins: the listener would not fire
-      if (closed.signal.aborted) return null;
-      const one = new AbortController();
-      const abort = () => one.abort();
-      closed.signal.addEventListener("abort", abort, { once: true });
-      const timer = setTimeout(abort, READ_TIMEOUT_MS);
+    void inlineSiblings(html, path, async (p, maxBytes) => {
+      closed.signal.throwIfAborted();
+      const timeout = new AbortController();
+      const timer = setTimeout(() => timeout.abort(), READ_TIMEOUT_MS);
+      const signal = AbortSignal.any([closed.signal, timeout.signal]);
       try {
-        const res = await fetch(fileDownloadURL(mid, p, ""), { signal: one.signal });
-        return res.ok ? await res.blob() : null;
+        const res = await fetch(fileDownloadURL(mid, p, ""), { signal });
+        if (!res.ok) {
+          await res.body?.cancel();
+          return null;
+        }
+        const mime = res.headers.get("Content-Type")?.split(";")[0].trim() ?? "";
+        return await boundedBlobReader({ maxBytes, mimeTypes: [mime] })(res, signal);
       } finally {
         clearTimeout(timer);
-        closed.signal.removeEventListener("abort", abort);
       }
-    })
+    }, closed.signal)
       .catch(() => ({ html, loaded: 0, missing: local }))
       .then((r) => live && setInlined(r));
     return () => {

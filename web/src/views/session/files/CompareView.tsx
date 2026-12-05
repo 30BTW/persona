@@ -3,7 +3,12 @@
 // sheet. A version comes from git/blob (written into the node's cache) or the working tree.
 import { useEffect, useState } from "react";
 import { api, enc, errorText, fileDownloadURL, isAbort } from "../../../lib/api";
-import { diffLines, docxUnits, flatten, hunks, pairRows, pdfUnits, pptxUnits, ROW_SEP, shownText, workbookUnits, type Hunk, type Unit } from "../../../lib/compare";
+import { compareDocumentLines, docxUnits, hunks, pairRows, pdfUnits, pptxUnits, ROW_SEP, shownText, workbookTextUnits, type Hunk, type Unit } from "../../../lib/compare";
+import type { WorkbookText } from "../../../lib/workbook-text";
+import { readDocumentZip, prepareWorkbookBytes } from "../../../lib/document-archive";
+import { DOCUMENT_BYTES, DocumentPreviewLimit } from "../../../lib/document-preview-limits";
+import { workerSheets } from "../../../lib/sheet-worker";
+import { previewResponseBytes } from "./file-data";
 import { extOf } from "../../../lib/files";
 import { openPanel } from "../../../lib/panel";
 import { Button, cx, Loading } from "../../../ui/atoms";
@@ -126,17 +131,23 @@ function ImageCompare({ mid, sides }: { mid: string; sides: [Side, Side] }) {
 async function unitsOf(mid: string, side: Side, ext: string, signal: AbortSignal): Promise<Unit[]> {
   if (!side.path) return [];
   const res = await fetch(fileDownloadURL(mid, side.path, ""), { signal });
-  if (!res.ok) throw new Error(t("session-files-compareview.read_failed", { label: side.label, status: res.status }));
-  const data = await res.arrayBuffer();
-  if (ext === "pdf") return pdfUnits(data);
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(t("session-files-compareview.read_failed", { label: side.label, status: res.status }));
+  }
+  const data = await previewResponseBytes(res, signal, DOCUMENT_BYTES);
+  signal.throwIfAborted();
+  if (ext === "pdf") return pdfUnits(data, signal);
   const parse = (s: string) => new DOMParser().parseFromString(s, "application/xml");
   if (ext === "docx" || ext === "pptx") {
-    const { default: JSZip } = await import("jszip");
-    const zip = await JSZip.loadAsync(data);
-    return ext === "docx" ? docxUnits(zip, parse) : pptxUnits(zip, parse);
+    const zip = await readDocumentZip(data, signal);
+    signal.throwIfAborted();
+    return ext === "docx" ? docxUnits(zip, parse) : pptxUnits(zip, parse, signal);
   }
-  const XLSX = await import("xlsx");
-  return workbookUnits(XLSX, XLSX.read(new Uint8Array(data), { type: "array" }));
+  const prepared = await prepareWorkbookBytes(data, ext, signal);
+  signal.throwIfAborted();
+  const sheets = await workerSheets<WorkbookText>(new Worker(new URL("../../../lib/compare-workbook.worker.ts", import.meta.url), { type: "module" }), { bytes: prepared }, signal);
+  return workbookTextUnits(sheets);
 }
 
 function DocCompare({ mid, sides, ext }: { mid: string; sides: [Side, Side]; ext: string }) {
@@ -147,11 +158,15 @@ function DocCompare({ mid, sides, ext }: { mid: string; sides: [Side, Side]; ext
     Promise.all(sides.map((s) => unitsOf(mid, s, ext, ac.signal)))
       .then(([a, b]) => {
         if (ac.signal.aborted) return;
-        const ops = diffLines(flatten(a), flatten(b));
+        const ops = compareDocumentLines(a, b);
         if (!ops) return setState({ tooBig: true });
         setState({ hunks: hunks(ops), added: ops.filter((o) => o.kind === "add").length, removed: ops.filter((o) => o.kind === "del").length });
       })
-      .catch((e) => !isAbort(e) && setState({ error: errorText(e) }));
+      .catch((e) => {
+        if (ac.signal.aborted || isAbort(e)) return;
+        ac.abort();
+        setState(e instanceof DocumentPreviewLimit ? { tooBig: true } : { error: errorText(e) });
+      });
     return () => ac.abort();
   }, [mid, sides, ext]);
   const bar = (
