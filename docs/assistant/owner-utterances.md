@@ -96,6 +96,8 @@ mask is kept exactly as written. Logs name only the computer a refused line came
   A line the owner corrected answers `ErrOwnerUtteranceCorrected`, an unknown id `ErrOwnerUtteranceMissing`, input the
   core refuses `ErrOwnerUtteranceInvalid`.
 - `RunOwnerUtteranceTriage(ctx)` and `TriageOwnerUtterances(ctx)`: the triage's loop, and one round now ("Triage").
+- `TriageOwnerUtteranceWindow(window)` and `LatestOwnerUtteranceWindow(rows)`: a one-off triage of a past window, and
+  the latest one ("Sorting a past window").
 - `CorrectOwnerUtterance(correction)`: the owner's own sorting of a line (to task X, a task it opened, or not a task),
   stored in `corrected` and the line's Task Workspace link; a later triage never overwrites it and reads the latest ten
   as examples. Unsure and not-owner are no correction (`ErrOwnerUtteranceInvalid`).
@@ -173,8 +175,9 @@ It reads the window's lines as the backfill's dry run keeps them (so it needs no
 would, oldest first in batches of 20, with the tasks and links earlier batches would make kept in memory for the later
 ones, and writes nothing (the database opened read-only). It prints the counts per outcome (attached, opened, not a
 task, not sure and how many of those because the answer did not hold, left unsorted), the model calls and their tokens,
-and with `--rows` one JSON line per line for a hand check (its words, masked, cut to 300 characters). Only `--dry-run`
-exists. It cannot see what the live triage would: the open tasks are those open now, not when each line arrived.
+and with `--rows` one JSON line per line for a hand check (its words, masked, cut to 300 characters). Without
+`--dry-run` the same command asks the running manager to sort the window for real ("Sorting a past window"). The dry
+run cannot see what the live triage would: the open tasks are those open now, not when each line arrived.
 `--concurrency N` (1 to 8, default 1) sorts N batches at once, for a run that must finish sooner; each batch then sees
 only what the database holds, so a matter spanning two batches opens two tasks and the session hints start empty.
 
@@ -203,6 +206,62 @@ With `--dry-run` it opens the database read-only (`default_transaction_read_only
 found twice. `--sample N` adds N of the kept lines, spread evenly over the window, each with its time, rule, place and
 masked words cut to 160 characters, for a hand check. Without `--dry-run` it also writes, and counts lines stored and
 lines already there; it needs a build whose manager created the table.
+
+## Sorting a past window
+
+Audience: the owner, through whoever runs the command for them on the hub's machine (the main chat, an Agent asked to).
+A round only takes the last 48 hours, so lines the backfill fills in for an older window would stay pending until the
+retention removes them. A window run sorts such a window once, when the owner asks for it (#23551):
+
+```sh
+personad assistant owner-utterances backfill --since 2026-11-20T00:00:00Z --until 2026-12-04T00:00:00Z --dry-run
+personad assistant owner-utterances backfill --since 2026-11-20T00:00:00Z --until 2026-12-04T00:00:00Z
+personad assistant owner-utterances triage --since 2026-11-20T00:00:00Z --until 2026-12-04T00:00:00Z --max-new 30 --rows
+personad assistant owner-utterances correct --line 123 --task todo_0123456789abcdef
+personad assistant owner-utterances correct --line 123 --not-task
+```
+
+- **Where it runs**: inside the running manager, never in the command: to-dos live in the manager's memory and tasks
+  are created by its create path. The command calls the hub on its own machine from loopback with the hub's own
+  token, as `hub admin` and `extension` do, naming the manager (`--manager`, the built-in `assistant` by default); the
+  hub relays the call to the `task-workspace` module's routes (`docs/assistant/todos.md` "Task Workspace module"),
+  which only a full device's credentials reach. The module's routes check the manager a request names first, as its
+  other routes do. The run itself is `server/internal/assistant/ownerwords/triage` (`window.go`), reached through
+  `modapi.OwnerUtterancePort`, and lives in the background of the triage's loop: with the module off, or the Task
+  Kernel off, it does not start (`503`), and it ends when the loop does (the manager stops, the module is switched
+  off). It does not need the automatic triage's opt-in (`assistant.owner_words_triage_enabled`): the owner asks for
+  this one run.
+- **What it sorts**: the window's pending lines the owner has not corrected, `at` in `[since, until)`, oldest first, in
+  batches of 20 one after another, so a later batch is offered the tasks earlier ones opened. Each batch is sorted as
+  a round sorts it (the same input, prompt, model, checks and writes); a line's session hint counts its session's lines
+  of the day before the batch. Lines outside the window, lines already sorted and lines the owner corrected are left
+  as they are.
+- **The lease**: it holds the rounds' own background lease, `owner-words-triage`, under a holder of its own for its
+  whole run, renewed every third of its ten minutes. While it runs no round sorts; while a round holds the lease it
+  does not start (`409 triage_busy`; the command waits up to ten minutes for the round to end). One window run at a
+  time per manager (`409 window_running`; the command follows the one of the same window).
+- **The limit**: `--max-new N` (30 by default, at most 500) is the most tasks one run opens. It stops before it would
+  open one more: that line and every line after it stay pending, for the main chat to look at the tasks it opened
+  first; running the same command again goes on from there. A rerun is idempotent: sorted lines are no longer pending,
+  and a task's id comes from its line, so a task is never opened twice.
+- **What the command prints**: how the run ended (`done`, `max_new`, or `failed`, `lease_lost`, `stopped`, which exit
+  non-zero), the lines attached, the tasks opened (with their ids and titles), not a task, not sure (and how many of
+  those because the answer did not hold), the window's lines left pending, the model calls and their input, cached
+  and output tokens; with `--rows`, one JSON line per line written, oldest first: its id, time, channel and rule, its
+  words (masked, on one line, cut to 300 characters and an ellipsis), the verdict (`task`, `new_task`, `not_task`, `unsure`), the task,
+  its title and project, and the reason. The rows hold the owner's words: keep them privately. The manager keeps the
+  latest run in memory only, until the next run or a restart, and logs no words. Interrupting the command does not
+  stop the run: the same command follows it again.
+- **Corrections**: `correct` records the owner's own sorting of a line through `CorrectOwnerUtterance` (the line's id is
+  a row's `line`): to a task that exists (`--task`), or not a task (`--not-task`). A later triage never overwrites
+  it, and the triage shows the latest ones as examples. There is no `--unsure`: a correction is the owner's decision,
+  and unsure is no decision (`utteranceadapt.Correction` refuses it). The progress card's confirm page applies the
+  same corrections for the tasks it opened and the unsure lines ("Progress"); the command reaches any line, a wrong
+  attach included.
+- **Removing a task opened by mistake**: correct its lines (`--not-task`), then delete the task as any to-do is
+  deleted, in the app or with `DELETE /api/v1/todos/{id}` from a full device, which removes it from the manager's
+  memory and the database together and tells the apps. Never delete it in the database while the manager runs: the
+  manager keeps its to-dos in memory and would go on showing it.
 
 ## Progress
 

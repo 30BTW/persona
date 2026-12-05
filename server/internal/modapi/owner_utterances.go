@@ -31,6 +31,15 @@ type OwnerUtterancePort interface {
 	// TriageOwnerUtterances runs one round now for the progress conversation. With triage or the Task Kernel off,
 	// it leaves the lines pending and returns an empty report. Without the loop it answers ErrOwnerUtteranceTriageUnavailable.
 	TriageOwnerUtterances(ctx context.Context) (OwnerUtteranceTriageReport, error)
+	// TriageOwnerUtteranceWindow starts a window run (owner_words_window.go) in the background, while the loop runs,
+	// and answers it as it starts. ErrOwnerUtteranceTriageUnavailable without the loop or with the Task Kernel off,
+	// ErrOwnerUtteranceWindowRunning (with the run) while this manager's last one still runs, ErrOwnerUtteranceTriageBusy
+	// while a round holds the triage's lease, ErrOwnerUtteranceInvalid for a window that is not one. It does not need
+	// the automatic triage's opt-in: the owner asks for this one run.
+	TriageOwnerUtteranceWindow(ctx context.Context, w OwnerUtteranceWindow) (OwnerUtteranceWindowRun, error)
+	// LatestOwnerUtteranceWindow is this manager's latest window run since it started, with its rows when rows is
+	// true, and whether there is one.
+	LatestOwnerUtteranceWindow(ctx context.Context, rows bool) (OwnerUtteranceWindowRun, bool)
 	// CorrectOwnerUtterance records the owner's own sorting of a line and attaches it to the task it names (or takes it
 	// off any task for not a task); later triages read the latest corrections as examples and never overwrite one.
 	// ErrOwnerUtteranceMissing for an unknown id, ErrOwnerUtteranceInvalid for a correction the core refuses.

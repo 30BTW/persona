@@ -493,6 +493,7 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/modules/task-workspace/repositories/providers
 -                    GET /api/v1/modules/task-workspace/repositories/{id}
 -                    GET /api/v1/modules/task-workspace/tasks/{id}/trace
+-                    GET /api/v1/modules/task-workspace/triage/window
 -                    GET /api/v1/modules/task-workspace/workspace-profiles
 -                    GET /api/v1/modules/task-workspace/write-conflicts
 -                    GET /api/v1/mutes
@@ -946,6 +947,8 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/modules/task-workspace/retitle
 -                    POST /api/v1/modules/task-workspace/tasks/{id}/merge
 -                    POST /api/v1/modules/task-workspace/tasks/{id}/split
+-                    POST /api/v1/modules/task-workspace/triage/corrections
+-                    POST /api/v1/modules/task-workspace/triage/window
 notify               POST /api/v1/notify
 -                    POST /api/v1/phone/runtime-cli
 -                    POST /api/v1/phone/write-queue/{id}/cancel

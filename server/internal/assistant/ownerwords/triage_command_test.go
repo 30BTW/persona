@@ -86,7 +86,7 @@ func TestTriageCommandChecksTheModelAndWritesNothing(t *testing.T) {
 	window := []string{"triage", "--since", "2026-11-20T00:00:00Z", "--until", "2026-11-21T00:00:00Z"}
 	run := func(extra ...string) (string, error) {
 		var out, errs bytes.Buffer
-		err := ownerwords.Command(ctx, append(append([]string{}, window...), extra...), &out, &errs, open)
+		err := ownerwords.Command(ctx, append(append([]string{}, window...), extra...), &out, &errs, open, nil)
 		return out.String(), err
 	}
 	good := modelFile(t, "launcher.relay", "model-a", url)

@@ -67,6 +67,7 @@ type Host interface {
 type Store interface {
 	PendingOwnerUtterances(ctx context.Context, since time.Time, limit int) ([]db.OwnerUtteranceRow, error)
 	PendingOwnerUtteranceCount(ctx context.Context, since time.Time) (int, error)
+	OwnerUtterances(ctx context.Context, q db.OwnerUtteranceQuery) ([]db.OwnerUtteranceRow, error)
 	OwnerUtteranceCorrections(ctx context.Context, limit int) ([]db.OwnerUtteranceRow, error)
 	SortOwnerUtteranceInto(ctx context.Context, s db.OwnerUtteranceSorting) error
 	OpenTriageTasks(ctx context.Context, limit int) ([]db.TriageTask, error)
@@ -97,6 +98,11 @@ type Triage struct {
 	running atomic.Bool
 	round   sync.Mutex    // one round at a time in this process; the lease keeps others out
 	renew   time.Duration // how often a round renews its lease (renewEvery; shorter in tests)
+	// wmu guards loop (the running loop's context, nil while it does not run: a window run lives in it) and win (the
+	// latest window run, window.go).
+	wmu  sync.Mutex
+	loop context.Context
+	win  *window
 }
 
 // New is the triage of host's queue.
@@ -113,6 +119,14 @@ func (t *Triage) Run(ctx context.Context) error {
 		return modapi.ErrOwnerUtteranceTriageRunning
 	}
 	defer t.running.Store(false)
+	t.wmu.Lock()
+	t.loop = ctx
+	t.wmu.Unlock()
+	defer func() {
+		t.wmu.Lock()
+		t.loop = nil
+		t.wmu.Unlock()
+	}()
 	tk := time.NewTicker(tick)
 	defer tk.Stop()
 	var last time.Time

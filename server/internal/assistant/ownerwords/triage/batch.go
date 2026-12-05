@@ -63,12 +63,21 @@ type ground interface {
 	logf(format string, args ...any)
 }
 
-// judge is the model a batch asks, the language its reasons and titles are written in, and, for a dry run, where the
-// calls and what they spent are counted (nil: not counted).
+// judge is the model a batch asks, the language its reasons and titles are written in, for a dry run or a window run
+// where the calls and what they spent are counted (nil: not counted), and for a window run how many more tasks it may
+// open (nil: no limit).
 type judge struct {
 	model *ai.Client
 	lang  i18n.Lang
 	spent *spending
+	limit *newLimit
+}
+
+// newLimit is how many more tasks a window run may open (left), and whether a batch stopped at a line that would have
+// opened one more (reached).
+type newLimit struct {
+	left    int
+	reached bool
 }
 
 // spending is how many model calls a dry run made and what they spent.
@@ -232,7 +241,8 @@ func turns(rows []db.SearchItemRow) []prompts.OwnerWordsTriageTurn {
 }
 
 // write writes what each line became, through g: a new task is created before the lines that join it, and a line
-// whose new task could not be created stays pending, with the lines that join it.
+// whose new task could not be created stays pending, with the lines that join it. Once j's limit is used up, the line
+// that would open one more task and every line after it stay pending (j.limit.reached).
 func (b *batch) write(ctx context.Context, g ground, j judge, sorted []sortingadapt.Record, model string, report *modapi.OwnerUtteranceTriageReport) {
 	now := time.Now().UTC()
 	opened := map[string]string{} // line id → the task it opened
@@ -254,10 +264,17 @@ func (b *batch) write(ctx context.Context, g ground, j judge, sorted []sortingad
 			s.Triage.Triage = "task:" + task
 			s.Link = &db.TaskWordsLink{UtteranceID: r.ID, TaskID: task, By: db.TaskWordsByTriage, At: now}
 		case modapi.OwnerUtteranceVerdictNewTask:
+			if j.limit != nil && j.limit.left <= 0 {
+				j.limit.reached = true
+				return // a window run opens no more: this line and the rest of the batch stay pending
+			}
 			task := taskIDFor(r.ID)
 			if err := b.open(ctx, g, task, rec, r); err != nil {
 				g.logf("assistant: owner words triage: open a task for a line on %s: %v", r.MachineID, err)
 				continue
+			}
+			if j.limit != nil {
+				j.limit.left--
 			}
 			opened[rec.Line] = task
 			lane := b.lanes[rec.Lane]

@@ -2053,6 +2053,9 @@ A connected manager with the module off returns 404 for every route under `/api/
 | `GET /api/v1/modules/task-workspace/capabilities` | `200` with `["module.task-workspace"]` while loaded. |
 | `GET /api/v1/modules/task-workspace/health` | `204` once the shared to-do inventory and Fleet data are ready, or `503` while waiting for them. |
 | `POST /api/v1/modules/task-workspace/progress` | The Progress button: `202` with `{started, tasks, waiting}` (a progress run started, or the one under way and its counts), `503` while the progress conversation is not available. |
+| `POST /api/v1/modules/task-workspace/triage/window` | Starts a one-off triage of a past window of the owner's words, `{since, until, max_new}`: `202` with the run; `409` `window_running` (with the run) or `triage_busy`; `503` while the triage is unavailable ([owner-utterances.md](owner-utterances.md) "Sorting a past window"). |
+| `GET /api/v1/modules/task-workspace/triage/window` | `200` with the latest window run, and with `?rows=1` what each line became (the owner's words, masked and cut short); `404` `no_window_run` before the first. |
+| `POST /api/v1/modules/task-workspace/triage/corrections` | Records the owner's correction of a line, `{line, verdict, task}` (`task` or `not_task`; `new_task` naming the task it opened): `200`; `404` `no_line` or `no_task`; `400` for a correction the queue refuses. |
 
 The board is fetched on demand. Rows with execution work stay on the board even if they have personal reminder
 fields. It uses the v2 status buckets and the Core terminal phases. A task with a saved completion time and no

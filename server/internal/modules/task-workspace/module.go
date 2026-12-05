@@ -95,7 +95,10 @@ func (m Module) Register(h modapi.Host) error {
 			return err
 		}
 	}
-	return registerProgress(h, words, config)
+	if err := registerProgress(h, words, config); err != nil {
+		return err
+	}
+	return registerWindow(h, words, config, todos)
 }
 
 // ownerWordsTriageJob is the background job that runs the triage of the owner's words.

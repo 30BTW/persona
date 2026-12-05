@@ -63,6 +63,22 @@ func (p port) TriageOwnerUtterances(ctx context.Context) (modapi.OwnerUtteranceT
 	return p.t.Now(ctx)
 }
 
+// TriageOwnerUtteranceWindow starts a window run (triage.Triage.Window).
+func (p port) TriageOwnerUtteranceWindow(ctx context.Context, w modapi.OwnerUtteranceWindow) (modapi.OwnerUtteranceWindowRun, error) {
+	if p.t == nil {
+		return modapi.OwnerUtteranceWindowRun{}, modapi.ErrOwnerUtteranceTriageUnavailable
+	}
+	return p.t.Window(ctx, w)
+}
+
+// LatestOwnerUtteranceWindow is the latest window run (triage.Triage.LatestWindow).
+func (p port) LatestOwnerUtteranceWindow(_ context.Context, rows bool) (modapi.OwnerUtteranceWindowRun, bool) {
+	if p.t == nil {
+		return modapi.OwnerUtteranceWindowRun{}, false
+	}
+	return p.t.LatestWindow(rows)
+}
+
 // CorrectOwnerUtterance records the owner's correction, at the manager's time, and attaches the line to the task it
 // names (or takes it off any task).
 func (p port) CorrectOwnerUtterance(ctx context.Context, c modapi.OwnerUtteranceCorrection) error {

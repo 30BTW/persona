@@ -13,14 +13,16 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/triage"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // The triage's measurement, `assistant owner-utterances triage --since T --until T --dry-run --model-file F`
 // (docs/assistant/owner-utterances.md "Triage"): the lines the backfill would keep for the window, sorted as the triage
-// sorts them (triage.DryRun), with nothing written. Only --dry-run exists: the triage writes through the running
-// manager, never from a command.
+// sorts them (triage.DryRun), with nothing written. Without --dry-run the command writes nothing itself either: it
+// asks the running manager to sort the window (window_command.go), because the triage writes only through it.
 //
 // The model: a command cannot resolve the manager's own (its keys are sealed for the running manager, and may come
 // from a secret provider), so the file names one in PERSONA_LIVE_AI's shape plus its provider. It must be the one the
@@ -59,25 +61,36 @@ type modelFile struct {
 	Bearer     bool   `json:"bearer"`
 }
 
-func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer, open Open) error {
+func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer, open Open, hub Hub) error {
 	flags := flag.NewFlagSet("assistant owner-utterances triage", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	sinceRaw := flags.String("since", "", "the window's start, RFC 3339 (inclusive)")
 	untilRaw := flags.String("until", "", "the window's end, RFC 3339 (exclusive)")
-	dryRun := flags.Bool("dry-run", false, "required: open the database read-only and write nothing")
+	dryRun := flags.Bool("dry-run", false, "open the database read-only, sort with --model-file and write nothing; without it the running manager sorts the window")
 	modelPath := flags.String("model-file", "", "the model to call: JSON with provider, model, api, base_url, api_key_file, bearer")
 	allowOther := flags.Bool("allow-other-model", false, "run even when the file's provider and model are not the triage's stored ones")
 	langRaw := flags.String("lang", string(i18n.ZhHans), "the owner's language, for the reasons and titles (en, zh-Hans, ja)")
 	rows := flags.Bool("rows", false, "also print each line's outcome as a JSON line (holds the owner's words, masked)")
 	concurrency := flags.Int("concurrency", 1, "how many batches of 20 to sort at once (1 to 8); above 1 a batch does not see the tasks earlier batches would open")
+	maxNew := flags.Int("max-new", modapi.OwnerUtteranceWindowDefaultNew, "without --dry-run: the most tasks the run opens; it stops before opening one more, leaving the rest pending")
+	manager := flags.String("manager", assistantwire.AssistantID, "without --dry-run: the manager whose queue to sort")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("assistant owner-utterances triage takes no arguments")
 	}
-	if !*dryRun {
-		return errors.New("only --dry-run exists: the triage writes through the running manager")
+	given := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	for _, name := range []string{"model-file", "allow-other-model", "lang", "concurrency"} {
+		if given[name] && !*dryRun {
+			return fmt.Errorf("--%s is for --dry-run only: the running manager sorts with the triage's own model, in the owner's language, one batch after another", name)
+		}
+	}
+	for _, name := range []string{"max-new", "manager"} {
+		if given[name] && *dryRun {
+			return fmt.Errorf("--%s is for the running manager's triage, not --dry-run", name)
+		}
 	}
 	since, err := time.Parse(time.RFC3339, *sinceRaw)
 	if err != nil {
@@ -89,6 +102,12 @@ func triageCommand(ctx context.Context, args []string, stdout, stderr io.Writer,
 	}
 	if !since.Before(until) {
 		return errors.New("--until must be after --since")
+	}
+	if !*dryRun {
+		if *maxNew < 1 || *maxNew > modapi.OwnerUtteranceWindowMostNew {
+			return fmt.Errorf("--max-new: %d is not 1 to %d", *maxNew, modapi.OwnerUtteranceWindowMostNew)
+		}
+		return windowCommand(ctx, hub, *manager, since.UTC(), until.UTC(), *maxNew, *rows, stdout)
 	}
 	if *concurrency < 1 || *concurrency > maxConcurrency {
 		return fmt.Errorf("--concurrency: %d is not 1 to %d", *concurrency, maxConcurrency)

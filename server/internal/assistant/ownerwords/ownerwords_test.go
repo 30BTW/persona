@@ -340,7 +340,7 @@ func TestCommandFlags(t *testing.T) {
 		"a stray word":   {"backfill", "--since", "2026-11-20T00:00:00Z", "--until", "2026-12-04T00:00:00Z", "now"},
 		"a minus sample": {"backfill", "--since", "2026-11-20T00:00:00Z", "--until", "2026-12-04T00:00:00Z", "--sample", "-1"},
 	} {
-		if err := ownerwords.Command(ctx, args, &out, &errs, open); err == nil {
+		if err := ownerwords.Command(ctx, args, &out, &errs, open, nil); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -348,16 +348,16 @@ func TestCommandFlags(t *testing.T) {
 		t.Fatalf("a refused command opened the database: %v", opened)
 	}
 	if err := ownerwords.Command(ctx, []string{"backfill", "--since", "2026-11-20T00:00:00Z", "--until", "2026-12-04T00:00:00Z",
-		"--dry-run"}, &out, &errs, open); err != nil || !slices.Equal(opened, []bool{true}) || !strings.Contains(out.String(), "dry run") {
+		"--dry-run"}, &out, &errs, open, nil); err != nil || !slices.Equal(opened, []bool{true}) || !strings.Contains(out.String(), "dry run") {
 		t.Fatalf("a dry run: %v, opened %v:\n%s", err, opened, out.String())
 	}
 	// Writing needs the queue's table; a dry run does not.
 	st.NoTable = true
 	args := []string{"backfill", "--since", "2026-11-20T00:00:00Z", "--until", "2026-12-04T00:00:00Z"}
-	if err := ownerwords.Command(ctx, args, &out, &errs, open); err == nil || !strings.Contains(err.Error(), "no owner_utterances") {
+	if err := ownerwords.Command(ctx, args, &out, &errs, open, nil); err == nil || !strings.Contains(err.Error(), "no owner_utterances") {
 		t.Fatalf("a write into a database without the table: %v", err)
 	}
-	if err := ownerwords.Command(ctx, append(args, "--dry-run"), &out, &errs, open); err != nil {
+	if err := ownerwords.Command(ctx, append(args, "--dry-run"), &out, &errs, open, nil); err != nil {
 		t.Fatalf("a dry run without the table: %v", err)
 	}
 }

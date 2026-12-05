@@ -42,7 +42,10 @@
     "POST /api/v1/modules/task-workspace/reorganize",
     "POST /api/v1/modules/task-workspace/retitle",
     "GET /api/v1/modules/task-workspace/tasks/{id}/trace",
-    "POST /api/v1/modules/task-workspace/progress"
+    "POST /api/v1/modules/task-workspace/progress",
+    "POST /api/v1/modules/task-workspace/triage/window",
+    "GET /api/v1/modules/task-workspace/triage/window",
+    "POST /api/v1/modules/task-workspace/triage/corrections"
   ],
   "background_jobs": ["owner-words-triage", "owner-words-progress"],
   "mcp_tools": [

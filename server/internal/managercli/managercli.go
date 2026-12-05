@@ -45,7 +45,7 @@ func Assistant(ctx context.Context, build update.Build, args []string, stdin io.
 		return ownerUtterances(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 {
-		return clitext.UsageError("usage: " + clitext.CommandName() + " assistant [drop-shared-tables [--yes] | north-star [--date D] [--split T] [--tz Z] | search-reindex | owner-utterances backfill --since T --until T [--dry-run] [--sample N] | owner-utterances triage --since T --until T --dry-run --model-file F]")
+		return clitext.UsageError("usage: " + clitext.CommandName() + " assistant [drop-shared-tables [--yes] | north-star [--date D] [--split T] [--tz Z] | search-reindex | owner-utterances backfill --since T --until T [--dry-run] [--sample N] | owner-utterances triage --since T --until T (--dry-run --model-file F | [--max-new N] [--rows]) | owner-utterances correct --line ID (--task T | --not-task)]")
 	}
 	// What a parent left inheritable (an older hub's listening socket) stops here, not in every node, extension and
 	// agent the manager starts. Here, not in main: the sandbox's launcher hands its descriptors on by exec.

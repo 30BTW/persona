@@ -40,6 +40,10 @@ func init() {
 		"POST "+TaskWorkspacePath+"/retitle",
 		"GET "+TaskWorkspacePath+"/tasks/{id}/trace",
 		"POST "+TaskWorkspacePath+"/progress", // the Progress button (docs/assistant/owner-utterances.md "Progress")
+		// The triage of a past window and the owner's corrections, for the command line (owner-utterances.md "Sorting a past window").
+		"POST "+TaskWorkspacePath+"/triage/window",
+		"GET "+TaskWorkspacePath+"/triage/window",
+		"POST "+TaskWorkspacePath+"/triage/corrections",
 	)
 }
 

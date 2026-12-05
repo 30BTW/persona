@@ -50,16 +50,23 @@ var _ BackfillStore = (*db.DB)(nil)
 // yet), else for writing. Its close lets it go.
 type Open func(ctx context.Context, dryRun bool) (st BackfillStore, close func(), err error)
 
-// Command is `assistant owner-utterances backfill --since T --until T [--dry-run] [--sample N]` or `assistant
-// owner-utterances triage --since T --until T --dry-run --model-file F …` (triage_command.go), on the database open
-// opens.
-func Command(ctx context.Context, args []string, stdout, stderr io.Writer, open Open) error {
+// Command is `assistant owner-utterances backfill --since T --until T [--dry-run] [--sample N]` on the database open
+// opens, `assistant owner-utterances triage --since T --until T --dry-run --model-file F …` (triage_command.go) on it
+// read-only, and `assistant owner-utterances triage --since T --until T [--max-new N] [--rows]` and `assistant
+// owner-utterances correct --line ID (--task TASK | --not-task)` (window_command.go) through the running manager, which
+// hub reaches.
+func Command(ctx context.Context, args []string, stdout, stderr io.Writer, open Open, hub Hub) error {
 	if len(args) > 0 && args[0] == "triage" {
-		return triageCommand(ctx, args[1:], stdout, stderr, open)
+		return triageCommand(ctx, args[1:], stdout, stderr, open, hub)
+	}
+	if len(args) > 0 && args[0] == "correct" {
+		return correctCommand(ctx, args[1:], stdout, stderr, hub)
 	}
 	if len(args) == 0 || args[0] != "backfill" {
 		return errors.New("usage: assistant owner-utterances backfill --since RFC3339 --until RFC3339 [--dry-run] [--sample N] | " +
-			"triage --since RFC3339 --until RFC3339 --dry-run --model-file FILE [--allow-other-model] [--lang L] [--rows]")
+			"triage --since RFC3339 --until RFC3339 --dry-run --model-file FILE [--allow-other-model] [--lang L] [--rows] | " +
+			"triage --since RFC3339 --until RFC3339 [--max-new N] [--rows] [--manager ID] | " +
+			"correct --line ID (--task TASK | --not-task) [--manager ID]")
 	}
 	flags := flag.NewFlagSet("assistant owner-utterances backfill", flag.ContinueOnError)
 	flags.SetOutput(stderr)
