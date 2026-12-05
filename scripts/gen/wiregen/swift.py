@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from .model import DEFAULT_HEADER, Def, SchemaError, TypeRef, reserved_keys, unknown_doc
+from .model import DEFAULT_HEADER, Def, Field, SchemaError, TypeRef, legacy_type_ref, reserved_keys, unknown_doc
 from .names import comment, lower_camel, plural, sentence
 
 
@@ -98,21 +98,25 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
             raise SchemaError(f"a required field of union type {t.ref}: not in the subset")
         return f"{swift_name(t.ref)}()"
 
+    def sfield_type(f: Field) -> TypeRef:
+        return legacy_type_ref(f.legacy_type) if f.legacy_type else f.type
+
     def struct(d: Def) -> list[str]:
         name = swift_name(d.name)
         lines = comment("/// ", d.doc)
         lines.append(f"public nonisolated struct {name}: Codable, Hashable, Sendable {{")
         for f in d.fields:
+            ft = sfield_type(f)
             lines += comment("    /// ", f.doc)
-            typ = stype(f.type) + ("" if f.required else "?")
+            typ = stype(ft) + ("" if f.required else "?")
             lines.append(f"    public var {swift_ident(lower_camel(f.name))}: {typ}")
         if d.extra:
             lines += ["    /// Extra keys stay at this object's level on the wire; declared fields always win.",
                       "    public var additionalProperties: [String: JSONValue]"]
         if d.fields:
             lines.append("")
-            params = ", ".join(f"{swift_ident(lower_camel(f.name))}: {stype(f.type)}"
-                               + (f" = {zero(f.type)}" if f.required else "? = nil") for f in d.fields)
+            params = ", ".join(f"{swift_ident(lower_camel(f.name))}: {stype(sfield_type(f))}"
+                               + (f" = {zero(sfield_type(f))}" if f.required else "? = nil") for f in d.fields)
             if d.extra:
                 params += ", additionalProperties: [String: JSONValue] = [:]"
             lines.append(f"    public init({params}) {{")
@@ -131,27 +135,28 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
             else:
                 lines.append("        let c = try decoder.container(keyedBy: CodingKeys.self)")
             for f in d.fields:
+                ft = sfield_type(f)
                 n = lower_camel(f.name)
                 key = swift_ident(n)
                 if d.extra:
-                    value = f"{helper}.decode({stype(f.type)}.self, from: raw[{json.dumps(f.name)}])"
-                    lines.append(f"        self.{n} = {value}" + (f" ?? {zero(f.type)}" if f.required else ""))
+                    value = f"{helper}.decode({stype(ft)}.self, from: raw[{json.dumps(f.name)}])"
+                    lines.append(f"        self.{n} = {value}" + (f" ?? {zero(ft)}" if f.required else ""))
                 elif d.strict:
                     # x-decode "strict": a missing required field or a mistyped one throws; a closed enum's unknown
                     # value still decodes, to .unknown.
                     method = "decode" if f.required else "decodeIfPresent"
-                    lines.append(f"        self.{n} = try c.{method}({stype(f.type)}.self, forKey: .{key})")
+                    lines.append(f"        self.{n} = try c.{method}({stype(ft)}.self, forKey: .{key})")
                 elif d.preserve_required:
                     # New stream envelopes cannot normalize malformed fields into valid operations. Required JSON
                     # values decode null explicitly; optional typed fields reject a present null or wrong type.
-                    decode = f"try c.decode({stype(f.type)}.self, forKey: .{key})"
+                    decode = f"try c.decode({stype(ft)}.self, forKey: .{key})"
                     lines.append(f"        self.{n} = {decode}" if f.required
                                  else f"        self.{n} = c.contains(.{key}) ? {decode} : nil")
                 elif f.required:
-                    lines.append(f"        self.{n} = (try? c.decodeIfPresent({stype(f.type)}.self, forKey: .{key})) "
-                                 f"?? {zero(f.type)}")
+                    lines.append(f"        self.{n} = (try? c.decodeIfPresent({stype(ft)}.self, forKey: .{key})) "
+                                 f"?? {zero(ft)}")
                 else:
-                    lines.append(f"        self.{n} = try? c.decodeIfPresent({stype(f.type)}.self, forKey: .{key})")
+                    lines.append(f"        self.{n} = try? c.decodeIfPresent({stype(ft)}.self, forKey: .{key})")
             if d.extra:
                 keys = ", ".join(json.dumps(k) for k in reserved_keys(defs, d))
                 lines += [f"        let known: Set<String> = [{keys}]",

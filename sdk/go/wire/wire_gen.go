@@ -4,10 +4,17 @@
 package wire
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"time"
 )
+
+// ExprBindings maps JSON field or entry names to their raw $expr binding objects (UI version 14).
+type ExprBindings map[string]json.RawMessage
+
+// ExtraJSON holds additional JSON properties preserved at an object's top level on the wire.
+type ExtraJSON map[string]json.RawMessage
 
 // Values of ActivationEvent.
 const (
@@ -382,7 +389,7 @@ type Contributes struct {
 	CodeIntelligence       []CodeIntelligenceItem     `json:"code_intelligence,omitempty"`
 	Messaging              []MessagingItem            `json:"messaging,omitempty"`
 	// Extra keys stay at this object's level on the wire; they cannot replace declared fields.
-	AdditionalProperties map[string]json.RawMessage `json:"-"`
+	AdditionalProperties ExtraJSON `json:"-"`
 }
 
 func (v *Contributes) UnmarshalJSON(data []byte) error {
@@ -648,7 +655,7 @@ var BuiltinLooks = []string{"persona"}
 // characters (the hub checks).
 type LookTexts struct {
 	// Extra keys stay at this object's level on the wire; they cannot replace declared fields.
-	AdditionalProperties map[string]json.RawMessage `json:"-"`
+	AdditionalProperties ExtraJSON `json:"-"`
 }
 
 func (v *LookTexts) UnmarshalJSON(data []byte) error {
@@ -2647,6 +2654,11 @@ type View struct {
 	// Assistant card details keyed by page name; at most 8. A detail page cannot contain pages itself. Push.page refers
 	// to this root map.
 	Pages map[string]View `json:"pages,omitempty"`
+	// Bounded client-local reactive data store (UI version 14): max 32 KB UTF-8, max 128 keys recursively, max depth 4,
+	// max array length 256, finite leaf primitives only.
+	Model *DataModel `json:"model,omitempty"`
+	// Preferred presentation mode for the card (UI version 14): inline (default), side_panel, or fullscreen.
+	DisplayMode string `json:"display_mode,omitempty"`
 }
 
 type Section struct {
@@ -2800,7 +2812,22 @@ type Component struct {
 	Static bool `json:"static,omitempty"`
 	// When true (or when multiple routes/stops exist without a compact override), shows a companion route/stop list
 	// beneath the map.
-	ShowList bool `json:"show_list,omitempty"`
+	ShowList      bool               `json:"show_list,omitempty"`
+	Cells         []CellItem         `json:"cells,omitempty"`
+	MatrixColumns int                `json:"-"`
+	RowLabels     []BindableString   `json:"row_labels,omitempty"`
+	ColLabels     []BindableString   `json:"col_labels,omitempty"`
+	ViewBox       []float64          `json:"view_box,omitempty"`
+	DiagramNodes  []DiagramNode      `json:"-"`
+	Terms         []FormulaTerm      `json:"terms,omitempty"`
+	Bind          string             `json:"bind,omitempty"`
+	Options       []ControlBarOption `json:"options,omitempty"`
+	Min           *float64           `json:"min,omitempty"`
+	Max           *float64           `json:"max,omitempty"`
+	// Positive step size (> 0, checked by the hub).
+	Step *float64 `json:"step,omitempty"`
+	// Bindings holds $expr bindings decoded from Bindable* fields (UI version 14).
+	Bindings ExprBindings `json:"-"`
 }
 
 // Component types.
@@ -2834,13 +2861,113 @@ const (
 	ComponentGraph         = "graph"
 	ComponentScene         = "scene"
 	ComponentMap           = "map"
+	ComponentCellStrip     = "cell_strip"
+	ComponentMatrixGrid    = "matrix_grid"
+	ComponentDiagram       = "diagram"
+	ComponentFormula       = "formula"
+	ComponentControlBar    = "control_bar"
 )
 
 // ComponentTypes are the types of Component, in order.
-var ComponentTypes = []string{"text", "metric", "progress", "row", "button", "link", "field", "divider", "chart", "stat_grid", "segmented", "markdown", "table", "empty", "loading", "html", "header", "breadcrumb", "file_tree", "code", "diff", "comment_thread", "composer", "image", "grid", "carousel", "graph", "scene", "map"}
+var ComponentTypes = []string{"text", "metric", "progress", "row", "button", "link", "field", "divider", "chart", "stat_grid", "segmented", "markdown", "table", "empty", "loading", "html", "header", "breadcrumb", "file_tree", "code", "diff", "comment_thread", "composer", "image", "grid", "carousel", "graph", "scene", "map", "cell_strip", "matrix_grid", "diagram", "formula", "control_bar"}
+
+func (v *Component) UnmarshalJSON(data []byte) error {
+	if string(bytes.TrimSpace(data)) == "null" {
+		return nil
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var discVal string
+	if b, ok := raw["type"]; ok {
+		_ = json.Unmarshal(b, &discVal)
+	}
+	var dispMatrixColumns int
+	if discVal == "matrix_grid" {
+		if b, ok := raw["columns"]; ok {
+			if err := json.Unmarshal(b, &dispMatrixColumns); err != nil {
+				return err
+			}
+			delete(raw, "columns")
+		}
+	}
+	var dispDiagramNodes []DiagramNode
+	if discVal == "diagram" {
+		if b, ok := raw["nodes"]; ok {
+			if err := json.Unmarshal(b, &dispDiagramNodes); err != nil {
+				return err
+			}
+			delete(raw, "nodes")
+		}
+	}
+	var bindings map[string]json.RawMessage
+	for _, k := range []string{"text", "label", "value", "detail", "tone", "icon_color", "ratio", "title", "subtitle", "caption"} {
+		if b, ok := raw[k]; ok {
+			trimmed := bytes.TrimSpace(b)
+			if len(trimmed) > 0 && trimmed[0] == '{' {
+				if bindings == nil {
+					bindings = map[string]json.RawMessage{}
+				}
+				bindings[k] = append(json.RawMessage(nil), trimmed...)
+				delete(raw, k)
+			}
+		}
+	}
+	rebuilt, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	type plain Component
+	var out plain
+	if err := json.Unmarshal(rebuilt, &out); err != nil {
+		return err
+	}
+	out.Bindings = bindings
+	out.MatrixColumns = dispMatrixColumns
+	out.DiagramNodes = dispDiagramNodes
+	*v = Component(out)
+	return nil
+}
+
+func (v Component) MarshalJSON() ([]byte, error) {
+	type plain Component
+	if len(v.Bindings) == 0 && v.Type != "matrix_grid" && v.Type != "diagram" {
+		return json.Marshal(plain(v))
+	}
+	data, err := json.Marshal(plain(v))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
+	}
+	for k, val := range v.Bindings {
+		fields[k] = val
+	}
+	if v.Type == "matrix_grid" && v.MatrixColumns != 0 {
+		mb, err := json.Marshal(v.MatrixColumns)
+		if err != nil {
+			return nil, err
+		}
+		fields["columns"] = mb
+	}
+	if v.Type == "diagram" && len(v.DiagramNodes) > 0 {
+		mb, err := json.Marshal(v.DiagramNodes)
+		if err != nil {
+			return nil, err
+		}
+		fields["nodes"] = mb
+	}
+	return json.Marshal(fields)
+}
 
 // ComponentSince is the UI version that brought each type.
-var ComponentSince = map[string]int{"text": 1, "metric": 1, "progress": 1, "row": 1, "button": 1, "link": 1, "field": 1, "divider": 1, "chart": 2, "stat_grid": 2, "segmented": 2, "markdown": 3, "table": 3, "empty": 3, "loading": 3, "html": 4, "header": 4, "breadcrumb": 4, "file_tree": 4, "code": 4, "diff": 4, "comment_thread": 4, "composer": 4, "image": 6, "grid": 6, "carousel": 6, "graph": 10, "scene": 11, "map": 12}
+var ComponentSince = map[string]int{"text": 1, "metric": 1, "progress": 1, "row": 1, "button": 1, "link": 1, "field": 1, "divider": 1, "chart": 2, "stat_grid": 2, "segmented": 2, "markdown": 3, "table": 3, "empty": 3, "loading": 3, "html": 4, "header": 4, "breadcrumb": 4, "file_tree": 4, "code": 4, "diff": 4, "comment_thread": 4, "composer": 4, "image": 6, "grid": 6, "carousel": 6, "graph": 10, "scene": 11, "map": 12, "cell_strip": 14, "matrix_grid": 14, "diagram": 14, "formula": 14, "control_bar": 14}
 
 // GraphNode: one node of a graph (UI version 10): a box with a title, a state line, a badge, an icon and a progress
 // bar, in tone's role color or color's named color (never both), with optional timing and inspector details.
@@ -3367,6 +3494,8 @@ type AssistantView struct {
 	View         View      `json:"view"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	// Fail-closed context sensitivity classification for Phase 3 HTML/MCP execution routing.
+	Sensitivity string `json:"sensitivity,omitempty"`
 }
 
 type ViewAction struct {
@@ -3490,9 +3619,92 @@ type Action struct {
 	// Open a page on top of this one instead of calling ui.action (an app of UI version 3; an older one calls ui.action
 	// with id).
 	Push *Push `json:"push,omitempty"`
-	// Values the action carries (UI version 4): sent with the page's and the component's values, these winning on a name
-	// they share. An older app sends none.
+	// Local DataModel mutation map (UI version 14). Mutually exclusive with reply/open/push/pop; cannot combine with
+	// confirm or submit; never consumes persistent reply.
+	Set *SetActionTarget `json:"set,omitempty"`
+	// Values the action carries (UI version 4; BindableString entries in UI version 14): sent with the page's and the
+	// component's values, these winning on a name they share. An older app sends none.
 	Values map[string]string `json:"values,omitempty"`
+	// ValueBindings holds $expr bindings decoded from map entries (UI version 14).
+	ValueBindings ExprBindings `json:"-"`
+}
+
+func (v *Action) UnmarshalJSON(data []byte) error {
+	if string(bytes.TrimSpace(data)) == "null" {
+		return nil
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var valueBindings map[string]json.RawMessage
+	if b, ok := raw["values"]; ok {
+		var entries map[string]json.RawMessage
+		if err := json.Unmarshal(b, &entries); err == nil && entries != nil {
+			plainEntries := map[string]json.RawMessage{}
+			for ek, ev := range entries {
+				trimmed := bytes.TrimSpace(ev)
+				if len(trimmed) > 0 && trimmed[0] == '{' {
+					if valueBindings == nil {
+						valueBindings = map[string]json.RawMessage{}
+					}
+					valueBindings[ek] = append(json.RawMessage(nil), trimmed...)
+				} else {
+					plainEntries[ek] = ev
+				}
+			}
+			if len(plainEntries) == 0 {
+				delete(raw, "values")
+			} else if mb, err := json.Marshal(plainEntries); err == nil {
+				raw["values"] = mb
+			}
+		}
+	}
+	rebuilt, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	type plain Action
+	var out plain
+	if err := json.Unmarshal(rebuilt, &out); err != nil {
+		return err
+	}
+	out.ValueBindings = valueBindings
+	*v = Action(out)
+	return nil
+}
+
+func (v Action) MarshalJSON() ([]byte, error) {
+	type plain Action
+	if len(v.ValueBindings) == 0 {
+		return json.Marshal(plain(v))
+	}
+	data, err := json.Marshal(plain(v))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
+	}
+	if len(v.ValueBindings) > 0 {
+		merged := map[string]json.RawMessage{}
+		if b, ok := fields["values"]; ok {
+			_ = json.Unmarshal(b, &merged)
+		}
+		for k, val := range v.ValueBindings {
+			merged[k] = val
+		}
+		mb, err := json.Marshal(merged)
+		if err != nil {
+			return nil, err
+		}
+		fields["values"] = mb
+	}
+	return json.Marshal(fields)
 }
 
 // Push: A page pushed on the navigation stack: ui.render of the extension's ui (this one when empty; a full page:
@@ -3584,6 +3796,65 @@ type Badge struct {
 	Text  string `json:"text"`
 	Tone  string `json:"tone,omitempty"`
 	Color string `json:"color,omitempty"`
+	// Bindings holds $expr bindings decoded from Bindable* fields (UI version 14).
+	Bindings ExprBindings `json:"-"`
+}
+
+func (v *Badge) UnmarshalJSON(data []byte) error {
+	if string(bytes.TrimSpace(data)) == "null" {
+		return nil
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var bindings map[string]json.RawMessage
+	for _, k := range []string{"text", "tone", "color"} {
+		if b, ok := raw[k]; ok {
+			trimmed := bytes.TrimSpace(b)
+			if len(trimmed) > 0 && trimmed[0] == '{' {
+				if bindings == nil {
+					bindings = map[string]json.RawMessage{}
+				}
+				bindings[k] = append(json.RawMessage(nil), trimmed...)
+				delete(raw, k)
+			}
+		}
+	}
+	rebuilt, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	type plain Badge
+	var out plain
+	if err := json.Unmarshal(rebuilt, &out); err != nil {
+		return err
+	}
+	out.Bindings = bindings
+	*v = Badge(out)
+	return nil
+}
+
+func (v Badge) MarshalJSON() ([]byte, error) {
+	type plain Badge
+	if len(v.Bindings) == 0 {
+		return json.Marshal(plain(v))
+	}
+	data, err := json.Marshal(plain(v))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
+	}
+	for k, val := range v.Bindings {
+		fields[k] = val
+	}
+	return json.Marshal(fields)
 }
 
 type Choice struct {
@@ -3619,6 +3890,65 @@ type Stat struct {
 	Detail string `json:"detail,omitempty"`
 	Tone   string `json:"tone,omitempty"`
 	Spark  *Spark `json:"spark,omitempty"`
+	// Bindings holds $expr bindings decoded from Bindable* fields (UI version 14).
+	Bindings ExprBindings `json:"-"`
+}
+
+func (v *Stat) UnmarshalJSON(data []byte) error {
+	if string(bytes.TrimSpace(data)) == "null" {
+		return nil
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var bindings map[string]json.RawMessage
+	for _, k := range []string{"label", "value", "detail", "tone"} {
+		if b, ok := raw[k]; ok {
+			trimmed := bytes.TrimSpace(b)
+			if len(trimmed) > 0 && trimmed[0] == '{' {
+				if bindings == nil {
+					bindings = map[string]json.RawMessage{}
+				}
+				bindings[k] = append(json.RawMessage(nil), trimmed...)
+				delete(raw, k)
+			}
+		}
+	}
+	rebuilt, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	type plain Stat
+	var out plain
+	if err := json.Unmarshal(rebuilt, &out); err != nil {
+		return err
+	}
+	out.Bindings = bindings
+	*v = Stat(out)
+	return nil
+}
+
+func (v Stat) MarshalJSON() ([]byte, error) {
+	type plain Stat
+	if len(v.Bindings) == 0 {
+		return json.Marshal(plain(v))
+	}
+	data, err := json.Marshal(plain(v))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
+	}
+	for k, val := range v.Bindings {
+		fields[k] = val
+	}
+	return json.Marshal(fields)
 }
 
 // ActionResult: what ui.action answers: a new view, a short message, an https link to open, a page to push or to pop
@@ -3695,6 +4025,326 @@ type CardPart struct {
 	Label string  `json:"label"`
 	Value float64 `json:"value"`
 	Note  string  `json:"note,omitempty"`
+}
+
+// ViewDisplayMode: presentation mode for an assistant or extension card (UI version 14).
+const (
+	ViewDisplayModeInline     = "inline"
+	ViewDisplayModeSidePanel  = "side_panel"
+	ViewDisplayModeFullscreen = "fullscreen"
+)
+
+// ViewDisplayModes are the values of ViewDisplayMode, in order.
+var ViewDisplayModes = []string{"inline", "side_panel", "fullscreen"}
+
+// ViewSensitivity: fail-closed context sensitivity classification for assistant HTML/MCP cards (UI version 14).
+const (
+	ViewSensitivitySensitive    = "sensitive"
+	ViewSensitivityNonSensitive = "non_sensitive"
+)
+
+// ViewSensitivities are the values of ViewSensitivity, in order.
+var ViewSensitivities = []string{"sensitive", "non_sensitive"}
+
+// DataModel: bounded client-local reactive data store for UI version 14 (max 32 KB UTF-8, <= 128 keys total
+// recursively, max depth 4, max array length 256, leaf primitives only).
+type DataModel struct {
+	// Extra keys stay at this object's level on the wire; they cannot replace declared fields.
+	AdditionalProperties ExtraJSON `json:"-"`
+}
+
+func (v *DataModel) UnmarshalJSON(data []byte) error {
+	var extra map[string]json.RawMessage
+	if err := json.Unmarshal(data, &extra); err != nil {
+		return err
+	}
+	declared := map[string]json.RawMessage{}
+	for _, key := range []string{} {
+		if value, ok := extra[key]; ok {
+			declared[key] = value
+			delete(extra, key)
+		}
+	}
+	data, err := json.Marshal(declared)
+	if err != nil {
+		return err
+	}
+	type known DataModel
+	var fields known
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	fields.AdditionalProperties = extra
+	*v = DataModel(fields)
+	return nil
+}
+
+func (v DataModel) MarshalJSON() ([]byte, error) {
+	type known DataModel
+	data, err := json.Marshal(known(v))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	for key, value := range v.AdditionalProperties {
+		fields[key] = value
+	}
+	return json.Marshal(fields)
+}
+
+// ExprOp: exact allowlist of 28 deterministic pure expression operators (UI version 14).
+const (
+	ExprOpAdd     = "add"
+	ExprOpSub     = "sub"
+	ExprOpMul     = "mul"
+	ExprOpDiv     = "div"
+	ExprOpMod     = "mod"
+	ExprOpRound   = "round"
+	ExprOpClamp   = "clamp"
+	ExprOpMin     = "min"
+	ExprOpMax     = "max"
+	ExprOpEq      = "eq"
+	ExprOpNe      = "ne"
+	ExprOpLt      = "lt"
+	ExprOpLte     = "lte"
+	ExprOpGt      = "gt"
+	ExprOpGte     = "gte"
+	ExprOpAnd     = "and"
+	ExprOpOr      = "or"
+	ExprOpNot     = "not"
+	ExprOpIf      = "if"
+	ExprOpFmt     = "fmt"
+	ExprOpConcat  = "concat"
+	ExprOpFixed   = "fixed"
+	ExprOpPercent = "percent"
+	ExprOpGet     = "get"
+	ExprOpLen     = "len"
+	ExprOpMap     = "map"
+	ExprOpIndex   = "index"
+	ExprOpLookup  = "lookup"
+)
+
+// ExprOps are the values of ExprOp, in order.
+var ExprOps = []string{"add", "sub", "mul", "div", "mod", "round", "clamp", "min", "max", "eq", "ne", "lt", "lte", "gt", "gte", "and", "or", "not", "if", "fmt", "concat", "fixed", "percent", "get", "len", "map", "index", "lookup"}
+
+// ExprArg: one element of an $expr S-expression array (operator name, scalar literal, or nested $expr call) (UI
+// version 14).
+// It stays opaque: An $expr array holds an allowlisted operator name followed by JSON scalar literals or recursive
+// $expr AST nodes validated by CheckExpr.
+type ExprArg json.RawMessage
+
+// MarshalJSON writes the JSON as it is (null when empty).
+func (v ExprArg) MarshalJSON() ([]byte, error) { return json.RawMessage(v).MarshalJSON() }
+
+// UnmarshalJSON keeps a copy of the JSON as it is.
+func (v *ExprArg) UnmarshalJSON(data []byte) error { return (*json.RawMessage)(v).UnmarshalJSON(data) }
+
+// ExprCall: deterministic allowlisted expression call node (UI version 14): {"$expr": [op, ...args]} (array length
+// 1..16, max AST depth 8, max 200 nodes).
+type ExprCall struct {
+	Expr []ExprArg `json:"$expr"`
+}
+
+// Deterministic allowlisted expression AST node (max AST depth 8, max 200 nodes). Form: {"$expr": [op, ...args]} or
+// JSON scalar.
+type ExprNode = json.RawMessage
+
+// String literal (<= 2000 chars) or $expr binding (UI version 14).
+type BindableString = json.RawMessage
+
+// Finite number literal or $expr binding (UI version 14).
+type BindableNumber = json.RawMessage
+
+// Boolean literal or $expr binding (UI version 14).
+type BindableBoolean = json.RawMessage
+
+// Semantic Tone or $expr binding (UI version 14).
+type BindableTone = json.RawMessage
+
+// Named Color or $expr binding (UI version 14).
+type BindableColor = json.RawMessage
+
+// SetActionTarget: local DataModel mutation map (UI version 14). Mutates 1..16 keys in View.model locally with zero
+// Hub roundtrip and never consumes persistent reply.
+type SetActionTarget struct {
+	// Extra keys stay at this object's level on the wire; they cannot replace declared fields.
+	AdditionalProperties ExtraJSON `json:"-"`
+}
+
+func (v *SetActionTarget) UnmarshalJSON(data []byte) error {
+	var extra map[string]json.RawMessage
+	if err := json.Unmarshal(data, &extra); err != nil {
+		return err
+	}
+	declared := map[string]json.RawMessage{}
+	for _, key := range []string{} {
+		if value, ok := extra[key]; ok {
+			declared[key] = value
+			delete(extra, key)
+		}
+	}
+	data, err := json.Marshal(declared)
+	if err != nil {
+		return err
+	}
+	type known SetActionTarget
+	var fields known
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	fields.AdditionalProperties = extra
+	*v = SetActionTarget(fields)
+	return nil
+}
+
+func (v SetActionTarget) MarshalJSON() ([]byte, error) {
+	type known SetActionTarget
+	data, err := json.Marshal(known(v))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	for key, value := range v.AdditionalProperties {
+		fields[key] = value
+	}
+	return json.Marshal(fields)
+}
+
+// CellID: stable identifier of a cell within a cell_strip or matrix_grid (UI version 14).
+type CellID string
+
+// String returns the ID as it is on the wire.
+func (v CellID) String() string { return string(v) }
+
+// CellItem: one cell of a cell_strip or matrix_grid (UI version 14).
+type CellItem struct {
+	ID         CellID           `json:"id,omitempty"`
+	Label      BindableString   `json:"label"`
+	Value      *BindableString  `json:"value,omitempty"`
+	Tone       *BindableTone    `json:"tone,omitempty"`
+	Color      *BindableColor   `json:"color,omitempty"`
+	Active     *BindableBoolean `json:"active,omitempty"`
+	WidthRatio *BindableNumber  `json:"width_ratio,omitempty"`
+}
+
+// DiagramNodeKind: allowlisted vector primitive kind inside a diagram component (UI version 14).
+// A value this side does not know keeps its raw string and is not Valid.
+type DiagramNodeKind string
+
+const (
+	DiagramNodeKindRect   DiagramNodeKind = "rect"
+	DiagramNodeKindCircle DiagramNodeKind = "circle"
+	DiagramNodeKindLine   DiagramNodeKind = "line"
+	DiagramNodeKindPath   DiagramNodeKind = "path"
+	DiagramNodeKindText   DiagramNodeKind = "text"
+	DiagramNodeKindGroup  DiagramNodeKind = "group"
+)
+
+// DiagramNodeKinds are the values of DiagramNodeKind, in order.
+var DiagramNodeKinds = []DiagramNodeKind{DiagramNodeKindRect, DiagramNodeKindCircle, DiagramNodeKindLine, DiagramNodeKindPath, DiagramNodeKindText, DiagramNodeKindGroup}
+
+// Valid reports whether v is one of DiagramNodeKinds.
+func (v DiagramNodeKind) Valid() bool {
+	switch v {
+	case DiagramNodeKindRect, DiagramNodeKindCircle, DiagramNodeKindLine, DiagramNodeKindPath, DiagramNodeKindText, DiagramNodeKindGroup:
+		return true
+	}
+	return false
+}
+
+// DiagramTextAnchor: horizontal text alignment inside a diagram node (UI version 14).
+const (
+	DiagramTextAnchorStart  = "start"
+	DiagramTextAnchorMiddle = "middle"
+	DiagramTextAnchorEnd    = "end"
+)
+
+// DiagramTextAnchors are the values of DiagramTextAnchor, in order.
+var DiagramTextAnchors = []string{"start", "middle", "end"}
+
+// DiagramNode: one declarative vector node inside a diagram component (UI version 14). No scripts, external
+// href/url() or foreignObject.
+type DiagramNode struct {
+	Kind        DiagramNodeKind `json:"kind"`
+	X           *BindableNumber `json:"x,omitempty"`
+	Y           *BindableNumber `json:"y,omitempty"`
+	X2          *BindableNumber `json:"x2,omitempty"`
+	Y2          *BindableNumber `json:"y2,omitempty"`
+	W           *BindableNumber `json:"w,omitempty"`
+	H           *BindableNumber `json:"h,omitempty"`
+	R           *BindableNumber `json:"r,omitempty"`
+	Rx          *BindableNumber `json:"rx,omitempty"`
+	D           string          `json:"d,omitempty"`
+	Text        *BindableString `json:"text,omitempty"`
+	TextAnchor  string          `json:"text_anchor,omitempty"`
+	FillTone    *BindableTone   `json:"fill_tone,omitempty"`
+	FillColor   *BindableColor  `json:"fill_color,omitempty"`
+	StrokeTone  *BindableTone   `json:"stroke_tone,omitempty"`
+	StrokeColor *BindableColor  `json:"stroke_color,omitempty"`
+	StrokeWidth *BindableNumber `json:"stroke_width,omitempty"`
+	Opacity     *BindableNumber `json:"opacity,omitempty"`
+	Children    []DiagramNode   `json:"children,omitempty"`
+}
+
+// FormulaTermKind: node kind inside a structured formula component (UI version 14).
+// A value this side does not know keeps its raw string and is not Valid.
+type FormulaTermKind string
+
+const (
+	FormulaTermKindSymbol   FormulaTermKind = "symbol"
+	FormulaTermKindOp       FormulaTermKind = "op"
+	FormulaTermKindValue    FormulaTermKind = "value"
+	FormulaTermKindFraction FormulaTermKind = "fraction"
+	FormulaTermKindGroup    FormulaTermKind = "group"
+)
+
+// FormulaTermKinds are the values of FormulaTermKind, in order.
+var FormulaTermKinds = []FormulaTermKind{FormulaTermKindSymbol, FormulaTermKindOp, FormulaTermKindValue, FormulaTermKindFraction, FormulaTermKindGroup}
+
+// Valid reports whether v is one of FormulaTermKinds.
+func (v FormulaTermKind) Valid() bool {
+	switch v {
+	case FormulaTermKindSymbol, FormulaTermKindOp, FormulaTermKindValue, FormulaTermKindFraction, FormulaTermKindGroup:
+		return true
+	}
+	return false
+}
+
+// FormulaTerm: one structured term of a formula (UI version 14).
+type FormulaTerm struct {
+	Kind     FormulaTermKind `json:"kind"`
+	Text     *BindableString `json:"text,omitempty"`
+	Sub      *BindableString `json:"sub,omitempty"`
+	Sup      *BindableString `json:"sup,omitempty"`
+	Tone     *BindableTone   `json:"tone,omitempty"`
+	Color    *BindableColor  `json:"color,omitempty"`
+	Num      []FormulaTerm   `json:"num,omitempty"`
+	Den      []FormulaTerm   `json:"den,omitempty"`
+	Children []FormulaTerm   `json:"children,omitempty"`
+}
+
+// ControlBarKind: control bar interaction kind (UI version 14): pills or slider.
+const (
+	ControlBarKindPills  = "pills"
+	ControlBarKindSlider = "slider"
+)
+
+// ControlBarKinds are the values of ControlBarKind, in order.
+var ControlBarKinds = []string{"pills", "slider"}
+
+// Scalar value assigned to View.model by a control_bar option (UI version 14).
+type ControlBarValue = json.RawMessage
+
+// ControlBarOption: one selectable pill option of a control_bar (UI version 14).
+type ControlBarOption struct {
+	Label string          `json:"label"`
+	Value ControlBarValue `json:"value"`
 }
 
 // MessagingCapability: what a source supports (docs "3. Capabilities"). The apps show only what is supported; an
@@ -8865,6 +9515,87 @@ func (v UIPageSnapshot) MarshalJSON() ([]byte, error) {
 	})
 }
 
+// SurfaceID: opaque stable identifier of a stream protocol 2 surface (UI version 14). Never an authority claim or a
+// credential.
+type SurfaceID string
+
+// String returns the ID as it is on the wire.
+func (v SurfaceID) String() string { return string(v) }
+
+// SurfaceStreamFrame: one JSONL frame of stream protocol 2 (UI version 14) carrying surface_id and monotonic seq. One
+// struct for every variant: op says which fields mean something.
+type SurfaceStreamFrame struct {
+	Op            string     `json:"op"`
+	Protocol      int        `json:"protocol,omitempty"`
+	SurfaceID     SurfaceID  `json:"surface_id,omitempty"`
+	Seq           int64      `json:"seq,omitempty"`
+	UIVersion     int        `json:"ui_version,omitempty"`
+	Title         string     `json:"title,omitempty"`
+	Fallback      string     `json:"fallback,omitempty"`
+	DisplayMode   string     `json:"display_mode,omitempty"`
+	Model         *DataModel `json:"model,omitempty"`
+	Patch         *DataModel `json:"patch,omitempty"`
+	SectionKey    string     `json:"section_key,omitempty"`
+	Footer        string     `json:"footer,omitempty"`
+	BeforeSection string     `json:"before_section,omitempty"`
+	Remove        bool       `json:"remove,omitempty"`
+	ItemKey       string     `json:"item_key,omitempty"`
+	BeforeItem    string     `json:"before_item,omitempty"`
+	Item          *Component `json:"item,omitempty"`
+	// Set true by the Hub only after CheckAssistantView and durable registration succeed, lifting the read-only lock on
+	// persistent reply/open actions.
+	Registered bool   `json:"registered,omitempty"`
+	ViewKey    string `json:"view_key,omitempty"`
+	Version    int64  `json:"version,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+// SurfaceStreamFrame ops.
+const (
+	SurfaceStreamFrameSurfaceBegin  = "surface_begin"
+	SurfaceStreamFramePatchModel    = "patch_model"
+	SurfaceStreamFramePatchSection  = "patch_section"
+	SurfaceStreamFramePatchItem     = "patch_item"
+	SurfaceStreamFrameSurfaceCommit = "surface_commit"
+	SurfaceStreamFrameSurfaceAbort  = "surface_abort"
+)
+
+// SurfaceStreamFrameOps are the ops of SurfaceStreamFrame, in order.
+var SurfaceStreamFrameOps = []string{"surface_begin", "patch_model", "patch_section", "patch_item", "surface_commit", "surface_abort"}
+
+// SurfaceStreamFrameSince is the UI version that brought each op.
+var SurfaceStreamFrameSince = map[string]int{"surface_begin": 14, "patch_model": 14, "patch_section": 14, "patch_item": 14, "surface_commit": 14, "surface_abort": 14}
+
+// SurfaceStreamEnvelopeType: webSocket event type of a stream protocol 2 surface envelope.
+// A value this side does not know keeps its raw string and is not Valid.
+type SurfaceStreamEnvelopeType string
+
+const (
+	SurfaceStreamEnvelopeTypeAssistantSurfaceStream SurfaceStreamEnvelopeType = "assistant_surface_stream"
+)
+
+// SurfaceStreamEnvelopeTypes are the values of SurfaceStreamEnvelopeType, in order.
+var SurfaceStreamEnvelopeTypes = []SurfaceStreamEnvelopeType{SurfaceStreamEnvelopeTypeAssistantSurfaceStream}
+
+// Valid reports whether v is one of SurfaceStreamEnvelopeTypes.
+func (v SurfaceStreamEnvelopeType) Valid() bool {
+	switch v {
+	case SurfaceStreamEnvelopeTypeAssistantSurfaceStream:
+		return true
+	}
+	return false
+}
+
+// SurfaceStreamEnvelope: hub-relayed WebSocket envelope for assistant stream protocol 2 surface updates.
+type SurfaceStreamEnvelope struct {
+	Type         SurfaceStreamEnvelopeType `json:"type"`
+	Conversation string                    `json:"conversation"`
+	SurfaceID    SurfaceID                 `json:"surface_id"`
+	// True while streaming or aborted; becomes false only on a Hub-verified surface_commit with registered: true.
+	Readonly bool                `json:"readonly"`
+	Frame    *SurfaceStreamFrame `json:"frame,omitempty"`
+}
+
 // TranscriptionErrorCode: error.code of the transcription calls besides permission_denied (data {scope:
 // "transcription"}): invalid_params (a field missing or wrong, audio that is not base64 PCM16 or over 256 KiB a call,
 // a job that is not this extension's or no longer runs); assistant_offline (the manager is away: try again);
@@ -10820,6 +11551,109 @@ func (v requiredJSONComponent) MarshalJSON() ([]byte, error) {
 				return out
 			}(),
 		})
+	case "cell_strip":
+		return json.Marshal(struct {
+			plain
+			Shapes []requiredJSONSceneShape `json:"shapes,omitempty"`
+			Cells  []CellItem               `json:"cells"`
+		}{
+			plain: plain(v),
+			Shapes: func() []requiredJSONSceneShape {
+				if v.Shapes == nil {
+					return nil
+				}
+				out := make([]requiredJSONSceneShape, len(v.Shapes))
+				for i, item := range v.Shapes {
+					out[i] = (requiredJSONSceneShape)(item)
+				}
+				return out
+			}(),
+			Cells: v.Cells,
+		})
+	case "matrix_grid":
+		return json.Marshal(struct {
+			plain
+			Columns []TableColumn            `json:"columns"`
+			Shapes  []requiredJSONSceneShape `json:"shapes,omitempty"`
+			Cells   []CellItem               `json:"cells"`
+		}{
+			plain:   plain(v),
+			Columns: v.Columns,
+			Shapes: func() []requiredJSONSceneShape {
+				if v.Shapes == nil {
+					return nil
+				}
+				out := make([]requiredJSONSceneShape, len(v.Shapes))
+				for i, item := range v.Shapes {
+					out[i] = (requiredJSONSceneShape)(item)
+				}
+				return out
+			}(),
+			Cells: v.Cells,
+		})
+	case "diagram":
+		return json.Marshal(struct {
+			plain
+			Alt     string                   `json:"alt"`
+			Nodes   []GraphNode              `json:"nodes"`
+			Shapes  []requiredJSONSceneShape `json:"shapes,omitempty"`
+			ViewBox []float64                `json:"view_box"`
+		}{
+			plain: plain(v),
+			Alt:   v.Alt,
+			Nodes: v.Nodes,
+			Shapes: func() []requiredJSONSceneShape {
+				if v.Shapes == nil {
+					return nil
+				}
+				out := make([]requiredJSONSceneShape, len(v.Shapes))
+				for i, item := range v.Shapes {
+					out[i] = (requiredJSONSceneShape)(item)
+				}
+				return out
+			}(),
+			ViewBox: v.ViewBox,
+		})
+	case "formula":
+		return json.Marshal(struct {
+			plain
+			Shapes []requiredJSONSceneShape `json:"shapes,omitempty"`
+			Terms  []FormulaTerm            `json:"terms"`
+		}{
+			plain: plain(v),
+			Shapes: func() []requiredJSONSceneShape {
+				if v.Shapes == nil {
+					return nil
+				}
+				out := make([]requiredJSONSceneShape, len(v.Shapes))
+				for i, item := range v.Shapes {
+					out[i] = (requiredJSONSceneShape)(item)
+				}
+				return out
+			}(),
+			Terms: v.Terms,
+		})
+	case "control_bar":
+		return json.Marshal(struct {
+			plain
+			Kind   string                   `json:"kind"`
+			Shapes []requiredJSONSceneShape `json:"shapes,omitempty"`
+			Bind   string                   `json:"bind"`
+		}{
+			plain: plain(v),
+			Kind:  v.Kind,
+			Shapes: func() []requiredJSONSceneShape {
+				if v.Shapes == nil {
+					return nil
+				}
+				out := make([]requiredJSONSceneShape, len(v.Shapes))
+				for i, item := range v.Shapes {
+					out[i] = (requiredJSONSceneShape)(item)
+				}
+				return out
+			}(),
+			Bind: v.Bind,
+		})
 	default:
 		return json.Marshal(plain(v))
 	}
@@ -11153,6 +11987,13 @@ var newDef = map[string]func() any{
 	"PersonaCard":                    func() any { return new(PersonaCard) },
 	"CardAmount":                     func() any { return new(CardAmount) },
 	"CardPart":                       func() any { return new(CardPart) },
+	"DataModel":                      func() any { return new(DataModel) },
+	"ExprCall":                       func() any { return new(ExprCall) },
+	"SetActionTarget":                func() any { return new(SetActionTarget) },
+	"CellItem":                       func() any { return new(CellItem) },
+	"DiagramNode":                    func() any { return new(DiagramNode) },
+	"FormulaTerm":                    func() any { return new(FormulaTerm) },
+	"ControlBarOption":               func() any { return new(ControlBarOption) },
 	"MessagingComposerMode":          func() any { return new(MessagingComposerMode) },
 	"MessagingLink":                  func() any { return new(MessagingLink) },
 	"MessagingItem":                  func() any { return new(MessagingItem) },
@@ -11521,6 +12362,8 @@ var newDef = map[string]func() any{
 	"UIStreamFailure":                func() any { return new(UIStreamFailure) },
 	"UIStreamServerEnvelope":         func() any { return new(UIStreamServerEnvelope) },
 	"UIPageSnapshot":                 func() any { return new(UIPageSnapshot) },
+	"SurfaceStreamFrame":             func() any { return new(SurfaceStreamFrame) },
+	"SurfaceStreamEnvelope":          func() any { return new(SurfaceStreamEnvelope) },
 	"TranscriptionStartParams":       func() any { return new(TranscriptionStartParams) },
 	"TranscriptionStartResult":       func() any { return new(TranscriptionStartResult) },
 	"TranscriptionAudioParams":       func() any { return new(TranscriptionAudioParams) },

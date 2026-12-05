@@ -201,6 +201,9 @@ type Config struct {
 	Public PublicConfig `json:"public,omitempty"`
 	// Preview configures optional isolated wildcard-subdomain origins for web dev-server previews (config_preview.go).
 	Preview PreviewConfig `json:"preview,omitzero"`
+	// SandboxOrigin optionally configures a strictly cross-origin Lane 2C proxy origin for third-party SEP-1865
+	// MCP Apps on pure Web browsers (config_sandbox.go). Empty (default) keeps zero-config single-domain mode.
+	SandboxOrigin string `json:"sandbox_origin,omitempty"`
 
 	Security SecurityConfig `json:"security,omitempty"`
 	// Admin is who may open the admin UI (docs/operations/admin.md).

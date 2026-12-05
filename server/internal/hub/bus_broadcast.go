@@ -55,6 +55,7 @@ var hubMessageTypes = map[string]bool{
 	"mutes": true, "pins": true,
 	"hub_restarting":                           true,
 	"extension_ui_stream":                      true, // reserved targeted transport; never a manager broadcast
+	"assistant_surface_stream":                 true, // hub-validated stream protocol 2 relay (surface_stream.go)
 	string(extwire.EventWebBundleGrantRevoked): true,
 }
 

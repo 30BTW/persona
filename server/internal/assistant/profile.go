@@ -215,7 +215,10 @@ type Settings struct {
 	// AgentsHighlights enables the experimental Agents Highlights tab (#18803). nil is off (the default).
 	AgentsHighlights *bool `json:"agents_highlights,omitempty"`
 	// TimelineHighlights enables experimental important-turn markers on the chat timeline (#18813). nil is off (the default).
-	TimelineHighlights *bool `json:"timeline_highlights,omitempty"`
+	TimelineHighlights   *bool  `json:"timeline_highlights,omitempty"`
+	VisualAnswersDensity string `json:"visual_answers_density,omitempty"`
+	IntelligentUIV1      *bool  `json:"intelligent_ui_v1,omitempty"`
+	VisualAnswersLane2B  *bool  `json:"visual_answers_lane2b,omitempty"`
 	// MemoryExtensionStandingBytes is how many bytes of the memory extension's standing (always-in-context) entries a
 	// standing channel carries when the extension states no budget, and the most it may state above 8192
 	// (memoryExtensionBatch.standingBudget, docs/assistant/health.md "Budgets"): 4096 (4 KB, the default when nil),
@@ -1187,6 +1190,9 @@ type assistantView struct {
 	IntegrationsV2               bool     `json:"integrations_v2"`
 	AgentsHighlights             bool     `json:"agents_highlights"`
 	TimelineHighlights           bool     `json:"timeline_highlights"`
+	VisualAnswersDensity         string   `json:"visual_answers_density"`
+	IntelligentUIV1              bool     `json:"intelligent_ui_v1"`
+	VisualAnswersLane2B          bool     `json:"visual_answers_lane2b"`
 	LabsSeen                     []string `json:"labs_seen"`
 	// MemoryExtensionStandingBytes is in effect: 4096, 8192 or 16384.
 	MemoryExtensionStandingBytes int `json:"memory_extension_standing_bytes"`
@@ -1326,6 +1332,9 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		IntegrationsV2:                  integrationsV2CompatibilityValue,
 		AgentsHighlights:                v.agentsHighlightsOn(),
 		TimelineHighlights:              v.timelineHighlightsOn(),
+		VisualAnswersDensity:            settings.VisualAnswersDensityMode(v.VisualAnswersDensity),
+		IntelligentUIV1:                 settings.BoolOn(v.IntelligentUIV1),
+		VisualAnswersLane2B:             settings.BoolOn(v.VisualAnswersLane2B),
 		MemoryExtensionStandingBytes:    v.memoryExtensionStandingBytes(),
 		LabsSeen:                        append([]string{}, v.LabsSeen...),
 		RecentTaskChats:                 v.RecentTaskChats != nil && *v.RecentTaskChats,

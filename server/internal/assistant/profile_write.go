@@ -37,11 +37,13 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		ExpectedIntegrationsV2     *bool           `json:"expected_integrations_v2"`
 		ExpectedAgentsHighlights   *bool           `json:"expected_agents_highlights"`
 		ExpectedTimelineHighlights *bool           `json:"expected_timeline_highlights"`
-		WorkspaceRulesPatch        json.RawMessage `json:"workspace_rules"`
-		Permission                 json.RawMessage `json:"default_permission_mode"`
-		Readonly                   json.RawMessage `json:"readonly_mode"`
-		OrchestrationPolicyRaw     json.RawMessage `json:"orchestration_policy"`
-		OwnerWordsTriagePatch      json.RawMessage `json:"owner_words_triage_enabled"`
+		settings.VisualAnswersPatch
+		VisualAnswersDensityRaw json.RawMessage `json:"visual_answers_density"`
+		WorkspaceRulesPatch     json.RawMessage `json:"workspace_rules"`
+		Permission              json.RawMessage `json:"default_permission_mode"`
+		Readonly                json.RawMessage `json:"readonly_mode"`
+		OrchestrationPolicyRaw  json.RawMessage `json:"orchestration_policy"`
+		OwnerWordsTriagePatch   json.RawMessage `json:"owner_words_triage_enabled"`
 		// Supervision prompts are saved only after the persona_settings approval. Keep ignoring these keys here.
 		LeaderAcceptancePromptIgnored json.RawMessage `json:"leader_acceptance_prompt"`
 		AutoReviewFocusPromptIgnored  json.RawMessage `json:"auto_review_focus_prompt"`
@@ -107,7 +109,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
 		in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.MemoryExtensionStandingBytes != nil ||
+		in.VisualAnswersPatch.Touched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.MemoryDreaming != nil || in.ApprovalPlainExplain != nil) && !s.explicitSettingsTarget(w, r) {
+		return
+	}
+	if err := in.VisualAnswersPatch.Validate(in.VisualAnswersDensityRaw, &in.VisualAnswersDensity); err != nil {
+		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
 	if in.Readonly != nil {
@@ -286,32 +293,18 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteCode(w, http.StatusBadRequest, codeBadMeetingGuard, err)
 		return
 	}
-	if g := in.DeliveryGate; g != nil && !slices.Contains(deliveryGates, *g) {
-		apierr.Write(w, http.StatusBadRequest, errors.New("delivery_gate must be off, merged or live"))
-		return
-	}
-	if in.AutoSupervisionMode != "" && !slices.Contains(supervisionModes, in.AutoSupervisionMode) {
-		apierr.Write(w, http.StatusBadRequest, errors.New("auto_supervision_mode must be all, outcomes or off"))
-		return
-	}
-	if in.AgentCardSupervision != "" && !slices.Contains(agentCardSupervisionScopes, in.AgentCardSupervision) {
-		apierr.Write(w, http.StatusBadRequest, errors.New("agent_card_supervision must be off, main_only, supervised or all"))
-		return
-	}
-	if in.TodosV2AutoSeen != "" && !slices.Contains(todosV2AutoSeenModes, in.TodosV2AutoSeen) {
-		apierr.Write(w, http.StatusBadRequest, errors.New("todos_v2_auto_seen must be off, subtasks or all_autonomous"))
-		return
-	}
-	if h := in.TodosV2PendingReviewSLAHours; h != nil && !slices.Contains(todosV2PendingReviewSLAOptions, *h) {
-		apierr.Write(w, http.StatusBadRequest, errors.New("todos_v2_pending_review_sla_hours must be 0, 12, 24 or 48"))
-		return
-	}
-	if h := in.TodosV2CanWaitSLAHours; h != nil && !slices.Contains(todosV2CanWaitSLAOptions, *h) {
-		apierr.Write(w, http.StatusBadRequest, errors.New("todos_v2_can_wait_sla_hours must be 0, 24, 48 or 72"))
-		return
-	}
-	if b := in.MemoryExtensionStandingBytes; b != nil && !slices.Contains(memoryExtensionStandingOptions, *b) {
-		apierr.Write(w, http.StatusBadRequest, errors.New(memoryExtensionStandingBytesInvalid))
+	if err := settings.ValidateOptionChecks([]settings.StringOptionCheck{
+		{Ptr: in.DeliveryGate, Allowed: deliveryGates, Message: "delivery_gate must be off, merged or live"},
+		{Value: in.AutoSupervisionMode, Allowed: supervisionModes, Message: "auto_supervision_mode must be all, outcomes or off"},
+		{Value: in.AgentCardSupervision, Allowed: agentCardSupervisionScopes, Message: "agent_card_supervision must be off, main_only, supervised or all"},
+		{Value: in.TodosV2AutoSeen, Allowed: todosV2AutoSeenModes, Message: "todos_v2_auto_seen must be off, subtasks or all_autonomous"},
+	}, []settings.IntOptionCheck{
+		{Value: in.TodosV2PendingReviewSLAHours, Allowed: todosV2PendingReviewSLAOptions, Message: "todos_v2_pending_review_sla_hours must be 0, 12, 24 or 48"},
+		{Value: in.TodosV2CanWaitSLAHours, Allowed: todosV2CanWaitSLAOptions, Message: "todos_v2_can_wait_sla_hours must be 0, 24, 48 or 72"},
+		{Value: in.TodosV2DigestWindowMinutes, Allowed: todosV2DigestWindowOptions, Message: "todos_v2_digest_window_minutes must be 0, 30, 60 or 120"},
+		{Value: in.MemoryExtensionStandingBytes, Allowed: memoryExtensionStandingOptions, Message: memoryExtensionStandingBytesInvalid},
+	}); err != nil {
+		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
 	var todosV2QuietHours string
@@ -328,10 +321,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-	}
-	if m := in.TodosV2DigestWindowMinutes; m != nil && !slices.Contains(todosV2DigestWindowOptions, *m) {
-		apierr.Write(w, http.StatusBadRequest, errors.New("todos_v2_digest_window_minutes must be 0, 30, 60 or 120"))
-		return
 	}
 	if code := s.readMeetingTranscriptionSettings(&in.Settings, in.TranscriptionMode, in.Glossary, in.TranscriptionExtension); code != "" {
 		apierr.WriteCode(w, http.StatusBadRequest, code, i18n.Err("assistant-meeting."+code))
@@ -414,10 +403,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	guideChanged := false
-	errGuideChanged := errors.New("work guide setting changed")
-	errTodosV2Changed := errors.New("todos_v2 setting changed")
-	errAgentsHighlightsChanged := errors.New("agents_highlights setting changed")
-	errTimelineHighlightsChanged := errors.New("timeline_highlights setting changed")
 	var labsSeenChanged bool
 	var beforeTodoSettings Settings
 	var save func(context.Context, Store, Settings) error
@@ -435,17 +420,15 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		labsSeenChanged = len(seen) > len(v.LabsSeen)
 		v.LabsSeen = seen
-		if in.WorkGuide != nil && in.ExpectedWorkGuide != nil && *in.ExpectedWorkGuide != v.workGuideOn() {
-			return errGuideChanged
-		}
-		if in.TodosV2 != nil && in.ExpectedTodosV2 != nil && *in.ExpectedTodosV2 != v.todosV2On() {
-			return errTodosV2Changed
-		}
-		if in.AgentsHighlights != nil && in.ExpectedAgentsHighlights != nil && *in.ExpectedAgentsHighlights != v.agentsHighlightsOn() {
-			return errAgentsHighlightsChanged
-		}
-		if in.TimelineHighlights != nil && in.ExpectedTimelineHighlights != nil && *in.ExpectedTimelineHighlights != v.timelineHighlightsOn() {
-			return errTimelineHighlightsChanged
+		if err := settings.CheckLabsConflicts([]settings.BoolLockCheck{
+			{Name: "work guide", Written: in.WorkGuide, Expected: in.ExpectedWorkGuide, Current: v.workGuideOn()},
+			{Name: "todos_v2", Written: in.TodosV2, Expected: in.ExpectedTodosV2, Current: v.todosV2On()},
+			{Name: "agents_highlights", Written: in.AgentsHighlights, Expected: in.ExpectedAgentsHighlights, Current: v.agentsHighlightsOn()},
+			{Name: "timeline_highlights", Written: in.TimelineHighlights, Expected: in.ExpectedTimelineHighlights, Current: v.timelineHighlightsOn()},
+			{Name: "intelligent_ui_v1", Written: in.IntelligentUIV1, Expected: in.ExpectedIntelligentUIV1, Current: settings.BoolOn(v.IntelligentUIV1)},
+			{Name: "visual_answers_lane2b", Written: in.VisualAnswersLane2B, Expected: in.ExpectedVisualAnswersLane2B, Current: settings.BoolOn(v.VisualAnswersLane2B)},
+		}, in.VisualAnswersDensityRaw, in.ExpectedVisualAnswersDensity, v.VisualAnswersDensity); err != nil {
+			return err
 		}
 		if len(in.WorkspaceRulesPatch) > 0 {
 			rules, err := workspacenaming.Patch(v.WorkspaceRules, in.WorkspaceRulesPatch)
@@ -624,6 +607,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.TimelineHighlights != nil {
 			v.TimelineHighlights = in.TimelineHighlights
 		}
+		settings.ApplyVisualAnswers(&v.VisualAnswersDensity, &v.IntelligentUIV1, &v.VisualAnswersLane2B, in.VisualAnswersDensityRaw, in.VisualAnswersDensity, in.IntelligentUIV1, in.VisualAnswersLane2B)
 		if in.MemoryExtensionStandingBytes != nil {
 			v.MemoryExtensionStandingBytes = in.MemoryExtensionStandingBytes
 		}
@@ -779,7 +763,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}, save)
 	if err != nil {
-		if errors.Is(err, errGuideChanged) || errors.Is(err, errTodosV2Changed) || errors.Is(err, errAgentsHighlightsChanged) || errors.Is(err, errTimelineHighlightsChanged) {
+		if errors.Is(err, settings.ErrLabsConflict) {
 			apierr.WriteCode(w, http.StatusConflict, "configuration_conflict", err)
 			return
 		}
@@ -804,6 +788,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		settingsV2Changed ||
 		saved.agentsHighlightsOn() != beforeTodoSettings.agentsHighlightsOn() ||
 		saved.timelineHighlightsOn() != beforeTodoSettings.timelineHighlightsOn() ||
+		settings.VisualAnswersChanged(beforeTodoSettings.VisualAnswersDensity, saved.VisualAnswersDensity, beforeTodoSettings.IntelligentUIV1, saved.IntelligentUIV1, beforeTodoSettings.VisualAnswersLane2B, saved.VisualAnswersLane2B) ||
 		saved.supervisedTasksQuietUnreadOn() != beforeTodoSettings.supervisedTasksQuietUnreadOn() {
 		s.broadcastEvent(context.WithoutCancel(ctx), assistantwire.SettingsChangedEvent{
 			Type: assistantwire.SettingsChangedEventType, Manager: assistantwire.ManagerID(s.managerIdentity()),

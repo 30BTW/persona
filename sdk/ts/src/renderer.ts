@@ -48,6 +48,11 @@ const fields: { [T in NativeType]: readonly (keyof Omit<Extract<Wire.Component, 
   graph: ["nodes", "edges", "layout", "direction", "selected", "folded"],
   scene: ["alt", "caption", "poster", "camera", "shapes", "labels", "pins"],
   map: ["title", "alt", "caption", "aspect", "viewport", "markers", "routes", "links", "static", "show_list"],
+  cell_strip: ["title", "caption", "cells"],
+  matrix_grid: ["title", "columns", "row_labels", "col_labels", "cells"],
+  diagram: ["alt", "view_box", "aspect", "nodes"],
+  formula: ["title", "terms", "caption"],
+  control_bar: ["kind", "label", "bind", "options", "min", "max", "step", "unit"],
 };
 // Length-prefixed segments stay unambiguous without repeatedly JSON-escaping ancestor paths.
 function pathPart(parent: string, ...segments: string[]): string {

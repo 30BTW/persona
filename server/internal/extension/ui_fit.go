@@ -78,6 +78,9 @@ func fit(v *View, slot UISlot, uiVersion int, unsupported []string, native bool,
 			return dropped, err
 		}
 	}
+	if native || uiVersion < 14 {
+		downgrade14(v, native)
+	}
 	if native || uiVersion < 13 {
 		downgrade13(v)
 	}
@@ -197,6 +200,7 @@ func FitResultFor(res *ActionResult, slot UISlot, uiVersion int, unsupported []s
 		return uiVersion < 10 && e.Type == wire.ComponentGraph ||
 			uiVersion < 11 && e.Type == wire.ComponentScene ||
 			uiVersion < 12 && e.Type == wire.ComponentMap ||
+			uiVersion < 14 && wire.ComponentSince[e.Type] >= 14 ||
 			slices.Contains(unsupported, e.Type)
 	})
 	fitVersion := uiVersion

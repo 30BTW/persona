@@ -52,6 +52,31 @@ Add fields to the existing Action, keeping its original `id`. Assistant actions 
 
 `confirm` continues to use native secondary confirmation; `submit: true` is only for reply and submits the current page's fields. Assistant forms do not support secret fields and cannot collect keys or passwords.
 
+## UI v14 interactive cards and stream protocol 2
+
+UI v14 (`schema/extension/view.schema.json`, `extension.UIVersion = 14`, `x-since: 14`) extends the shared `View` contract with bounded client-side interactivity and five visual primitives while preserving backward compatibility for clients at `ui_version < 14`:
+
+- **Bounded `View.model` (`DataModel`)**: optional local state object for instant slider/pill interaction with zero round-trips. Enforced server-side limits: at most 32,768 UTF-8 bytes, 128 keys total recursively, nesting depth 4 (root is depth 1), array length 256, leaf primitives only (finite number, string up to 2,000 characters, boolean, or null; `NaN`/`Infinity` and prototype-chain keys `__proto__`, `constructor`, `prototype` are rejected).
+- **`View.display_mode`**: optional `"inline" | "side_panel" | "fullscreen"` presentation hint.
+- **Pure `$expr` expressions (`ExprOp`, `ExprCall`, `ExprNode`)**: `{"$expr": [op, ...args]}` (1–16 items) over an exact allowlist of 28 pure operators (`add`, `sub`, `mul`, `div`, `mod`, `round`, `clamp`, `min`, `max`, `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `and`, `or`, `not`, `if`, `fmt`, `concat`, `fixed`, `percent`, `get`, `len`, `map`, `index`, `lookup`). AST limits: max depth 8, max 200 AST nodes, single-level `map` (nested `map` is rejected), prototype-chain keys rejected, safe division-by-zero (`null`). Existing components (`text`, `metric`, `progress`, `row`, `badge`, `stat_grid`) and v14 components accept `BindableString`, `BindableNumber`, `BindableBoolean`, `BindableTone`, and `BindableColor` alongside plain literals.
+- **Local state mutation (`Action.set`, `SetActionTarget`)**: 5th mutually exclusive action mode alongside `reply` / `open` / `push` / `pop` (1–16 keys mapped to `ExprNode`). Cannot attach `confirm` or `submit`, never sends a server submission, and never consumes a card's one-shot `reply`. `Action.values` accepts `BindableString` so a persistent `reply` can submit bound model values (validated against declared keys on the server).
+- **Five new v14 components**: `cell_strip` (1–64 `CellItem`), `matrix_grid` (1–16 columns, 1–256 `CellItem`), `diagram` (allowlisted `rect` / `circle` / `line` / `path` / `text` / `group` with `view_box`; forbids `<script>`, external `href`/`url()`, and `<foreignObject>`), `formula` (1–32 `FormulaTerm`: `symbol` / `op` / `value` / `fraction` / `group`), and `control_bar` (`pills` with 2–8 options or `slider` with `min`/`max`/`step > 0`, bound via `bind` to a `View.model` key). Clients negotiating `ui_version < 14` receive a downgraded view via `extension.Fit` that falls back to plain-text `fallback` whenever v14 features are present.
+- **Stream protocol 2 (`schema/extension/stream.schema.json`)**: progressive assistant surface frames (`surface_begin`, `patch_model` using the RFC 7396 Merge Patch subset, `patch_section`, `patch_item` atomic insert/replace by `section_key` + `item_key`, `surface_commit`, and `surface_abort`), each carrying `surface_id` and monotonic `seq`, relayed on `assistant_surface_stream`. `sdk/go/wire/surfacestream.go` and `server/internal/hub/surface_stream.go` enforce a read-only lock on persistent `reply` / `open` actions until `surface_commit` passes `CheckAssistantView` and completes durable registration; any validation or registration failure turns the commit into a read-only `surface_abort` carrying `fallback`.
+
+### Visual answers settings (Labs defaults off)
+
+The assistant profile (`server/internal/assistant/profile.go`, `profile_write.go`) exposes three settings with conservative defaults so existing chats behave identically unless opted in:
+
+- `visual_answers_density`: `"auto" | "compact" | "text_only"` (default `"auto"`).
+- `intelligent_ui_v1`: boolean Labs flag (default `false`).
+- `visual_answers_lane2b`: boolean Labs flag (default `false`).
+
+### Context sensitivity, sandbox origin, and MCP `ui://`
+
+- **Sensitivity classification (`AssistantView.sensitivity`)**: `server/internal/assistant/visualanswers/view_sensitivity.go` classifies every assistant view as `"sensitive"` or `"non_sensitive"` (fail-closed to `"sensitive"` when unknown). Conversations involving Feishu/Lark, mail, local files, private knowledge-base notes, credentials, or personal to-dos are always `"sensitive"`, keeping them on the offline zero-network lane.
+- **Optional admin `sandbox_origin` (Lane 2C)**: `server/internal/hub/config_sandbox.go` validates an optional `sandbox.origin` entry in `hub.json` (HTTPS, cross-origin from the hub's own origin, no credentials/path/query/fragment) and exposes health/CSP probing (`ProbeSandboxOrigin`). Zero-config single-domain hubs leave it unset and omit both `hello.features["sandbox_origin"]` and `hello.sandbox_origin`.
+- **Server-side MCP `ui://` validation**: `server/internal/assistant/visualanswers/mcp_ui_resource.go` validates `ui://` resource URIs and fetched payloads before clients render them (scheme/host/path hygiene, 512 KB cap, `text/html` MIME allowlist, strict CSP with `default-src 'none'`, static-markup rejection of active script/iframe/external-resource tags, and sensitivity/tier verdict).
+
 Named pages are still Views but cannot declare nested pages. All pages share the root's named-page map; push is limited to 4 levels. Action ids are unique across every page of a card; component keys and field names are unique within their own page.
 
 open accepts only https or explicitly supported `persona://session/<machine>/<session>`, `persona://task/<id>`, `persona://kb/<relative-path>`, and `persona://file/<machine>/<path>` (legacy persona schemes remain compatible). Validate segment count, escaping, and paths separately for each target type, rejecting credential URLs, control characters, invalid escapes, and knowledge-base path traversal. Unsupported targets show an explanation, never falling back to external system opening.

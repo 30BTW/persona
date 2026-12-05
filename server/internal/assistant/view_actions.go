@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/visualanswers"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -386,6 +387,7 @@ func viewReplyMessage(root *wire.View, key string, in viewActionInput) (string, 
 		f := page.Filter
 		fields[f.Name] = wire.Component{Type: "field", Kind: "choice", Label: f.Title, Choices: f.Choices}
 	}
+	visualanswers.MergeActionValueFields(fields, selected)
 	for name, value := range in.Values {
 		field, ok := fields[name]
 		if !ok {

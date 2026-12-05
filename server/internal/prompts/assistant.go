@@ -82,6 +82,9 @@ type AssistantClaudeMD struct {
 	// FullViewGuide retains the complete rich-view procedure for older nodes and nodes where the managed
 	// persona-views skill is not ready. The default is the compact, on-demand form.
 	FullViewGuide bool
+	// VisualAnswersDensity controls how proactively the assistant renders inline visual cards:
+	// "" or "auto" (default), "compact", or "text_only".
+	VisualAnswersDensity string
 	// UrgentCall: the owner turned urgent calls on (docs/assistant/urgent-call.md): when to call and the "what counts
 	// as urgent" rules. nil adds nothing.
 	UrgentCall *UrgentCall

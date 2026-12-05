@@ -14,9 +14,9 @@ import (
 
 func TestStreamContractsDoNotActivateRuntime(t *testing.T) {
 	// 8 is the columns layout (#9158), 9 a tile's gauge (#9337), 10 a graph (#9727), 11 a scene (#12544), 12 a map
-	// (#14730) and 13 a code's navigate, drawn in snapshots: the stream stays an explicit opt-in (context.stream and
-	// extension_ui_stream_v1), never implied by a UI version of 7 or more.
-	if extension.UIVersion != 13 {
+	// (#14730), 13 a code's navigate, and 14 reactive data models / $expr bindings / interactive primitives: the stream
+	// stays an explicit opt-in (context.stream and extension_ui_stream_v1), never implied by a UI version of 7 or more.
+	if extension.UIVersion != 14 {
 		t.Fatalf("contract-only stage changed runtime UI version: %d", extension.UIVersion)
 	}
 	// inbox_group_state is intentionally active: the manager accepts grouped read/replied state and fallback

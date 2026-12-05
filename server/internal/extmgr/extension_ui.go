@@ -737,8 +737,11 @@ func (ps *extensions) setBadge(id string, params json.RawMessage) {
 		}
 	} else {
 		b := extension.Badge{Text: ev.Text, Tone: ev.Tone}
-		if old, had := ps.badges.Swap(key, b); had && old.(extension.Badge) == b {
-			return
+		if old, had := ps.badges.Swap(key, b); had {
+			ob := old.(extension.Badge)
+			if ob.Text == b.Text && ob.Tone == b.Tone && ob.Color == b.Color {
+				return
+			}
 		}
 		badge = &b
 	}

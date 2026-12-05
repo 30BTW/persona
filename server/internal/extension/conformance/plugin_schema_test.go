@@ -603,6 +603,23 @@ func (s schemas) compare(t *testing.T, at string, node map[string]any, g reflect
 	for g.Kind() == reflect.Pointer {
 		g = g.Elem()
 	}
+	switch asString(node["x-legacy-type"]) {
+	case "string":
+		if g.Kind() != reflect.String {
+			t.Errorf("%s: x-legacy-type says string, Go has %s", at, g)
+		}
+		return
+	case "number":
+		if g.Kind() != reflect.Float64 && g.Kind() != reflect.Float32 {
+			t.Errorf("%s: x-legacy-type says number, Go has %s", at, g)
+		}
+		return
+	case "map:string":
+		if g.Kind() != reflect.Map || g.Elem().Kind() != reflect.String {
+			t.Errorf("%s: x-legacy-type says map:string, Go has %s", at, g)
+		}
+		return
+	}
 	if ref, ok := node["$ref"].(string); ok {
 		name, target := s.ref(t, ref)
 		if target["type"] == "string" {
@@ -744,6 +761,11 @@ func (s schemas) compare(t *testing.T, at string, node map[string]any, g reflect
 	case "object":
 		props, _ := node["properties"].(map[string]any)
 		if props == nil && node["additionalProperties"] != false {
+			if g.Kind() == reflect.Struct && g.Implements(marshalerType) && reflect.PointerTo(g).Implements(unmarshalerType) {
+				if f, ok := g.FieldByName("AdditionalProperties"); ok && f.Type.Kind() == reflect.Map {
+					return
+				}
+			}
 			kind(reflect.Map)
 			if ap, ok := node["additionalProperties"].(map[string]any); ok && g.Kind() == reflect.Map {
 				s.compare(t, at+"{}", ap, g.Elem(), seen)

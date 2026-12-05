@@ -2574,6 +2574,13 @@ export interface View {
    * to this root map.
    */
   pages?: Record<string, View>;
+  /**
+   * Bounded client-local reactive data store (UI version 14): max 32 KB UTF-8, max 128 keys recursively, max depth 4,
+   * max array length 256, finite leaf primitives only.
+   */
+  model?: DataModel;
+  /** Preferred presentation mode for the card (UI version 14): inline (default), side_panel, or fullscreen. */
+  display_mode?: ViewDisplayMode;
 }
 
 export interface Section {
@@ -2628,9 +2635,14 @@ export type Component =
   | CarouselComponent
   | GraphComponent
   | SceneComponent
-  | MapComponent;
-export const COMPONENT_TYPES = ["text", "metric", "progress", "row", "button", "link", "field", "divider", "chart", "stat_grid", "segmented", "markdown", "table", "empty", "loading", "html", "header", "breadcrumb", "file_tree", "code", "diff", "comment_thread", "composer", "image", "grid", "carousel", "graph", "scene", "map"] as const;
-export const COMPONENT_SINCE: Record<string, number> = { text: 1, metric: 1, progress: 1, row: 1, button: 1, link: 1, field: 1, divider: 1, chart: 2, stat_grid: 2, segmented: 2, markdown: 3, table: 3, empty: 3, loading: 3, html: 4, header: 4, breadcrumb: 4, file_tree: 4, code: 4, diff: 4, comment_thread: 4, composer: 4, image: 6, grid: 6, carousel: 6, graph: 10, scene: 11, map: 12 };
+  | MapComponent
+  | CellStripComponent
+  | MatrixGridComponent
+  | DiagramComponent
+  | FormulaComponent
+  | ControlBarComponent;
+export const COMPONENT_TYPES = ["text", "metric", "progress", "row", "button", "link", "field", "divider", "chart", "stat_grid", "segmented", "markdown", "table", "empty", "loading", "html", "header", "breadcrumb", "file_tree", "code", "diff", "comment_thread", "composer", "image", "grid", "carousel", "graph", "scene", "map", "cell_strip", "matrix_grid", "diagram", "formula", "control_bar"] as const;
+export const COMPONENT_SINCE: Record<string, number> = { text: 1, metric: 1, progress: 1, row: 1, button: 1, link: 1, field: 1, divider: 1, chart: 2, stat_grid: 2, segmented: 2, markdown: 3, table: 3, empty: 3, loading: 3, html: 4, header: 4, breadcrumb: 4, file_tree: 4, code: 4, diff: 4, comment_thread: 4, composer: 4, image: 6, grid: 6, carousel: 6, graph: 10, scene: 11, map: 12, cell_strip: 14, matrix_grid: 14, diagram: 14, formula: 14, control_bar: 14 };
 
 /**
  * A paragraph.
@@ -2638,7 +2650,7 @@ export const COMPONENT_SINCE: Record<string, number> = { text: 1, metric: 1, pro
 export interface TextComponent {
   type: "text";
   key?: string;
-  text: string;
+  text: BindableString;
   style?: TextStyle;
 }
 
@@ -2648,12 +2660,12 @@ export interface TextComponent {
 export interface MetricComponent {
   type: "metric";
   key?: string;
-  label: string;
-  value: string;
-  detail?: string;
-  tone?: Tone;
+  label: BindableString;
+  value: BindableString;
+  detail?: BindableString;
+  tone?: BindableTone;
   icon?: NavIcon;
-  icon_color?: Color;
+  icon_color?: BindableColor;
   spark?: Spark;
 }
 
@@ -2663,16 +2675,16 @@ export interface MetricComponent {
 export interface ProgressComponent {
   type: "progress";
   key?: string;
-  label: string;
-  ratio: number;
+  label: BindableString;
+  ratio: BindableNumber;
   /**
    * A drawing hint; omitted means bar. Apple Home Screen widgets (small, medium and large) draw ring as a ring; other
    * surfaces draw a bar. Apps that do not recognize this field keep drawing a bar. Native stream does not accept this
    * field.
    */
   style?: ProgressStyle;
-  detail?: string;
-  tone?: Tone;
+  detail?: BindableString;
+  tone?: BindableTone;
 }
 
 /**
@@ -2681,9 +2693,9 @@ export interface ProgressComponent {
 export interface RowComponent {
   type: "row";
   key?: string;
-  title: string;
-  subtitle?: string;
-  value?: string;
+  title: BindableString;
+  subtitle?: BindableString;
+  value?: BindableString;
   badge?: Badge;
   action?: Action;
   /** At most one of icon, avatar and thumbnail. */
@@ -3639,6 +3651,8 @@ export interface AssistantView {
   view: View;
   created_at: string;
   updated_at: string;
+  /** Fail-closed context sensitivity classification for Phase 3 HTML/MCP execution routing. */
+  sensitivity?: ViewSensitivity;
 }
 
 export interface ViewAction {
@@ -3766,10 +3780,15 @@ export interface Action {
    */
   push?: Push;
   /**
-   * Values the action carries (UI version 4): sent with the page's and the component's values, these winning on a
-   * name they share. An older app sends none.
+   * Local DataModel mutation map (UI version 14). Mutually exclusive with reply/open/push/pop; cannot combine with
+   * confirm or submit; never consumes persistent reply.
    */
-  values?: Record<string, string>;
+  set?: SetActionTarget;
+  /**
+   * Values the action carries (UI version 4; BindableString entries in UI version 14): sent with the page's and the
+   * component's values, these winning on a name they share. An older app sends none.
+   */
+  values?: Record<string, BindableString>;
 }
 
 /**
@@ -3859,9 +3878,9 @@ export interface EmptyButton {
 }
 
 export interface Badge {
-  text: string;
-  tone?: Tone;
-  color?: Color;
+  text: BindableString;
+  tone?: BindableTone;
+  color?: BindableColor;
 }
 
 export interface Choice {
@@ -3895,10 +3914,10 @@ export interface ChartPoint {
 }
 
 export interface Stat {
-  label: string;
-  value: string;
-  detail?: string;
-  tone?: Tone;
+  label: BindableString;
+  value: BindableString;
+  detail?: BindableString;
+  tone?: BindableTone;
   spark?: Spark;
 }
 
@@ -3979,6 +3998,285 @@ export interface CardPart {
   label: string;
   value: number;
   note?: string;
+}
+
+/**
+ * Presentation mode for an assistant or extension card (UI version 14).
+ */
+export type ViewDisplayMode = "inline" | "side_panel" | "fullscreen" | (string & {});
+export const VIEW_DISPLAY_MODES = ["inline", "side_panel", "fullscreen"] as const;
+
+/**
+ * Fail-closed context sensitivity classification for assistant HTML/MCP cards (UI version 14).
+ */
+export type ViewSensitivity = "sensitive" | "non_sensitive" | (string & {});
+export const VIEW_SENSITIVITIES = ["sensitive", "non_sensitive"] as const;
+
+/**
+ * Bounded client-local reactive data store for UI version 14 (max 32 KB UTF-8, <= 128 keys total recursively, max
+ * depth 4, max array length 256, leaf primitives only).
+ */
+export interface DataModel {
+  /** Extra keys are opaque JSON; declared properties keep their own types. */
+  [key: string]: unknown;
+}
+
+/**
+ * Exact allowlist of 28 deterministic pure expression operators (UI version 14).
+ */
+export type ExprOp = "add" | "sub" | "mul" | "div" | "mod" | "round" | "clamp" | "min" | "max" | "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "and" | "or" | "not" | "if" | "fmt" | "concat" | "fixed" | "percent" | "get" | "len" | "map" | "index" | "lookup" | (string & {});
+export const EXPR_OPS = ["add", "sub", "mul", "div", "mod", "round", "clamp", "min", "max", "eq", "ne", "lt", "lte", "gt", "gte", "and", "or", "not", "if", "fmt", "concat", "fixed", "percent", "get", "len", "map", "index", "lookup"] as const;
+
+/**
+ * One element of an $expr S-expression array (operator name, scalar literal, or nested $expr call) (UI version 14).
+ * Opaque JSON: An $expr array holds an allowlisted operator name followed by JSON scalar literals or recursive $expr
+ * AST nodes validated by CheckExpr.
+ */
+export type ExprArg = unknown;
+
+/**
+ * Deterministic allowlisted expression call node (UI version 14): {"$expr": [op, ...args]} (array length 1..16, max
+ * AST depth 8, max 200 nodes).
+ */
+export interface ExprCall {
+  $expr: ExprArg[];
+}
+
+/**
+ * Deterministic allowlisted expression AST node (max AST depth 8, max 200 nodes). Form: {"$expr": [op, ...args]} or
+ * JSON scalar.
+ */
+export type ExprNode = ExprCall | string | number | boolean | null;
+
+/**
+ * String literal (<= 2000 chars) or $expr binding (UI version 14).
+ */
+export type BindableString = string | ExprCall;
+
+/**
+ * Finite number literal or $expr binding (UI version 14).
+ */
+export type BindableNumber = number | ExprCall;
+
+/**
+ * Boolean literal or $expr binding (UI version 14).
+ */
+export type BindableBoolean = boolean | ExprCall;
+
+/**
+ * Semantic Tone or $expr binding (UI version 14).
+ */
+export type BindableTone = Tone | ExprCall;
+
+/**
+ * Named Color or $expr binding (UI version 14).
+ */
+export type BindableColor = Color | ExprCall;
+
+/**
+ * Local DataModel mutation map (UI version 14). Mutates 1..16 keys in View.model locally with zero Hub roundtrip and
+ * never consumes persistent reply.
+ */
+export interface SetActionTarget {
+  /** Extra keys are opaque JSON; declared properties keep their own types. */
+  [key: string]: unknown;
+}
+
+/**
+ * Stable identifier of a cell within a cell_strip or matrix_grid (UI version 14).
+ */
+export type CellID = string & { readonly __brand: "CellID" };
+/** A CellID from its raw string. */
+export function cellID(raw: string): CellID {
+  return raw as CellID;
+}
+
+/**
+ * One cell of a cell_strip or matrix_grid (UI version 14).
+ */
+export interface CellItem {
+  id?: CellID;
+  label: BindableString;
+  value?: BindableString;
+  tone?: BindableTone;
+  color?: BindableColor;
+  active?: BindableBoolean;
+  width_ratio?: BindableNumber;
+}
+
+/**
+ * A horizontal strip of proportional or uniform cells for byte masks, SIMD lanes, cache lines and traffic splits (UI
+ * version 14).
+ */
+export interface CellStripComponent {
+  type: "cell_strip";
+  key?: string;
+  title?: BindableString;
+  caption?: BindableString;
+  cells: CellItem[];
+}
+
+/**
+ * A 2D grid of cells with optional row and column labels for matrices, attention weights and memory layouts (UI
+ * version 14).
+ */
+export interface MatrixGridComponent {
+  type: "matrix_grid";
+  key?: string;
+  title?: BindableString;
+  columns: number;
+  row_labels?: BindableString[];
+  col_labels?: BindableString[];
+  cells: CellItem[];
+}
+
+/**
+ * Allowlisted vector primitive kind inside a diagram component (UI version 14).
+ */
+export type DiagramNodeKind = "rect" | "circle" | "line" | "path" | "text" | "group";
+export const DIAGRAM_NODE_KINDS: readonly DiagramNodeKind[] = ["rect", "circle", "line", "path", "text", "group"];
+
+/** A DiagramNodeKind this app does not know, kept as it came. */
+export interface UnknownDiagramNodeKind {
+  unknown: string;
+}
+
+/** A raw DiagramNodeKind: one this app knows, or UnknownDiagramNodeKind with the raw value. */
+export function parseDiagramNodeKind(raw: string): DiagramNodeKind | UnknownDiagramNodeKind {
+  const known = DIAGRAM_NODE_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownDiagramNodeKind = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Horizontal text alignment inside a diagram node (UI version 14).
+ */
+export type DiagramTextAnchor = "start" | "middle" | "end" | (string & {});
+export const DIAGRAM_TEXT_ANCHORS = ["start", "middle", "end"] as const;
+
+/**
+ * One declarative vector node inside a diagram component (UI version 14). No scripts, external href/url() or
+ * foreignObject.
+ */
+export interface DiagramNode {
+  kind: DiagramNodeKind;
+  x?: BindableNumber;
+  y?: BindableNumber;
+  x2?: BindableNumber;
+  y2?: BindableNumber;
+  w?: BindableNumber;
+  h?: BindableNumber;
+  r?: BindableNumber;
+  rx?: BindableNumber;
+  d?: string;
+  text?: BindableString;
+  text_anchor?: DiagramTextAnchor;
+  fill_tone?: BindableTone;
+  fill_color?: BindableColor;
+  stroke_tone?: BindableTone;
+  stroke_color?: BindableColor;
+  stroke_width?: BindableNumber;
+  opacity?: BindableNumber;
+  children?: DiagramNode[];
+}
+
+/**
+ * An allowlisted declarative vector diagram rendered natively on every client (UI version 14).
+ */
+export interface DiagramComponent {
+  type: "diagram";
+  key?: string;
+  alt: string;
+  view_box: number[];
+  aspect?: ImageAspect;
+  nodes: DiagramNode[];
+}
+
+/**
+ * Node kind inside a structured formula component (UI version 14).
+ */
+export type FormulaTermKind = "symbol" | "op" | "value" | "fraction" | "group";
+export const FORMULA_TERM_KINDS: readonly FormulaTermKind[] = ["symbol", "op", "value", "fraction", "group"];
+
+/** A FormulaTermKind this app does not know, kept as it came. */
+export interface UnknownFormulaTermKind {
+  unknown: string;
+}
+
+/** A raw FormulaTermKind: one this app knows, or UnknownFormulaTermKind with the raw value. */
+export function parseFormulaTermKind(raw: string): FormulaTermKind | UnknownFormulaTermKind {
+  const known = FORMULA_TERM_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownFormulaTermKind = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * One structured term of a formula (UI version 14).
+ */
+export interface FormulaTerm {
+  kind: FormulaTermKind;
+  text?: BindableString;
+  sub?: BindableString;
+  sup?: BindableString;
+  tone?: BindableTone;
+  color?: BindableColor;
+  num?: FormulaTerm[];
+  den?: FormulaTerm[];
+  children?: FormulaTerm[];
+}
+
+/**
+ * A structured mathematical or compute formula block with live $expr-bound values (UI version 14).
+ */
+export interface FormulaComponent {
+  type: "formula";
+  key?: string;
+  title?: BindableString;
+  terms: FormulaTerm[];
+  caption?: BindableString;
+}
+
+/**
+ * Control bar interaction kind (UI version 14): pills or slider.
+ */
+export type ControlBarKind = "pills" | "slider" | (string & {});
+export const CONTROL_BAR_KINDS = ["pills", "slider"] as const;
+
+/**
+ * Scalar value assigned to View.model by a control_bar option (UI version 14).
+ */
+export type ControlBarValue = string | number | boolean;
+
+/**
+ * One selectable pill option of a control_bar (UI version 14).
+ */
+export interface ControlBarOption {
+  label: string;
+  value: ControlBarValue;
+}
+
+/**
+ * A client-local reactive control bar (pills or slider) bound to a View.model key with zero Hub roundtrip (UI version
+ * 14).
+ */
+export interface ControlBarComponent {
+  type: "control_bar";
+  key?: string;
+  kind: ControlBarKind;
+  label?: string;
+  bind: string;
+  options?: ControlBarOption[];
+  min?: number;
+  max?: number;
+  /** Positive step size (> 0, checked by the hub). */
+  step?: number;
+  unit?: string;
 }
 
 /**
@@ -9363,6 +9661,150 @@ export interface UIPageSnapshot {
   rootKey: string;
   view: View;
 }
+
+/**
+ * Opaque stable identifier of a stream protocol 2 surface (UI version 14). Never an authority claim or a credential.
+ */
+export type SurfaceID = string & { readonly __brand: "SurfaceID" };
+/** A SurfaceID from its raw string. */
+export function surfaceID(raw: string): SurfaceID {
+  return raw as SurfaceID;
+}
+
+/**
+ * Opens a stream protocol 2 surface in read-only mode (persistent reply/open actions locked until surface_commit
+ * passes CheckAssistantView and registration).
+ */
+export interface SurfaceBeginFrame {
+  op: "surface_begin";
+  protocol: 2;
+  surface_id: SurfaceID;
+  seq: number;
+  ui_version: number;
+  title?: string;
+  fallback: string;
+  display_mode?: ViewDisplayMode;
+  model?: DataModel;
+}
+
+/**
+ * Applies an RFC 7396 Merge Patch subset to View.model while enforcing UI v14 DataModel budgets and prototype-key
+ * rejection.
+ */
+export interface SurfacePatchModelFrame {
+  op: "patch_model";
+  protocol: 2;
+  surface_id: SurfaceID;
+  seq: number;
+  patch: DataModel;
+}
+
+/**
+ * Creates, updates, reorders or removes a keyed section in a stream protocol 2 surface.
+ */
+export interface SurfacePatchSectionFrame {
+  op: "patch_section";
+  protocol: 2;
+  surface_id: SurfaceID;
+  seq: number;
+  section_key: string;
+  title?: string;
+  footer?: string;
+  before_section?: string;
+  remove?: boolean;
+}
+
+/**
+ * Atomically inserts, replaces or removes a complete component node by section_key and item_key (never partial
+ * property merges).
+ */
+export interface SurfacePatchItemFrame {
+  op: "patch_item";
+  protocol: 2;
+  surface_id: SurfaceID;
+  seq: number;
+  section_key: string;
+  item_key: string;
+  before_item?: string;
+  item?: Component;
+  remove?: boolean;
+}
+
+/**
+ * Finalizes a stream protocol 2 surface, triggering full CheckAssistantView validation and registration.
+ */
+export interface SurfaceCommitFrame {
+  op: "surface_commit";
+  protocol: 2;
+  surface_id: SurfaceID;
+  seq: number;
+  /**
+   * Set true by the Hub only after CheckAssistantView and durable registration succeed, lifting the read-only lock on
+   * persistent reply/open actions.
+   */
+  registered?: boolean;
+  view_key?: string;
+  version?: number;
+}
+
+/**
+ * Aborts a stream protocol 2 surface safely to plain-text fallback while keeping persistent actions locked.
+ */
+export interface SurfaceAbortFrame {
+  op: "surface_abort";
+  protocol: 2;
+  surface_id: SurfaceID;
+  seq: number;
+  reason?: string;
+  fallback?: string;
+}
+
+/**
+ * One JSONL frame of stream protocol 2 (UI version 14) carrying surface_id and monotonic seq.
+ */
+export type SurfaceStreamFrame =
+  | SurfaceBeginFrame
+  | SurfacePatchModelFrame
+  | SurfacePatchSectionFrame
+  | SurfacePatchItemFrame
+  | SurfaceCommitFrame
+  | SurfaceAbortFrame;
+export const SURFACE_STREAM_FRAME_OPS = ["surface_begin", "patch_model", "patch_section", "patch_item", "surface_commit", "surface_abort"] as const;
+export const SURFACE_STREAM_FRAME_SINCE: Record<string, number> = { surface_begin: 14, patch_model: 14, patch_section: 14, patch_item: 14, surface_commit: 14, surface_abort: 14 };
+
+/**
+ * WebSocket event type of a stream protocol 2 surface envelope.
+ */
+export type SurfaceStreamEnvelopeType = "assistant_surface_stream";
+export const SURFACE_STREAM_ENVELOPE_TYPES: readonly SurfaceStreamEnvelopeType[] = ["assistant_surface_stream"];
+
+/** A SurfaceStreamEnvelopeType this app does not know, kept as it came. */
+export interface UnknownSurfaceStreamEnvelopeType {
+  unknown: string;
+}
+
+/** A raw SurfaceStreamEnvelopeType: one this app knows, or UnknownSurfaceStreamEnvelopeType with the raw value. */
+export function parseSurfaceStreamEnvelopeType(raw: string): SurfaceStreamEnvelopeType | UnknownSurfaceStreamEnvelopeType {
+  const known = SURFACE_STREAM_ENVELOPE_TYPES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownSurfaceStreamEnvelopeType = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Hub-relayed WebSocket envelope for assistant stream protocol 2 surface updates.
+ */
+export type SurfaceStreamEnvelope = {
+  type: SurfaceStreamEnvelopeType;
+  conversation: string;
+  surface_id: SurfaceID;
+  /** True while streaming or aborted; becomes false only on a Hub-verified surface_commit with registered: true. */
+  readonly: boolean;
+} & (
+  | { frame: SurfaceStreamFrame }
+);
 
 /**
  * error.code of the transcription calls besides permission_denied (data {scope: "transcription"}): invalid_params (a
