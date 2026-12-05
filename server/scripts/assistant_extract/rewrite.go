@@ -67,17 +67,21 @@ func (pl *plan) rewrite() error {
 	git.Dir = pl.p.dir
 	useGit := git.Run() == nil
 	for _, n := range pl.set {
-		src, dst := filepath.Join(pl.o.dir, n), filepath.Join(pl.o.to, n)
-		if useGit {
-			if b, err := exec.Command("git", "mv", src, dst).CombinedOutput(); err != nil {
-				return fmt.Errorf("git mv %s %s: %v: %s", src, dst, err, b)
-			}
-		} else if err := os.Rename(src, dst); err != nil {
+		dst := filepath.Join(pl.o.to, n)
+		if err := move(filepath.Join(pl.o.dir, n), dst, useGit); err != nil {
 			return err
 		}
 		if err := os.WriteFile(dst, out[n], 0o644); err != nil {
 			return err
 		}
+	}
+	for _, e := range pl.embeds {
+		src, dst := filepath.Join(pl.o.dir, e.path), filepath.Join(pl.o.to, e.path)
+		if err := move(src, dst, useGit); err != nil {
+			return err
+		}
+		pl.todo[fmt.Sprintf("%s: moved to %s with %s (//go:embed): update what names its old path outside the package",
+			src, dst, strings.Join(e.by, ", "))] = true
 	}
 	for _, n := range changed {
 		if err := os.WriteFile(filepath.Join(pl.o.dir, n), rest[n], 0o644); err != nil {
@@ -126,11 +130,7 @@ func (pl *plan) moveOther(useGit bool) error {
 		}
 		at, end := fset.Position(f.Name.Pos()).Offset, fset.Position(f.Name.End()).Offset
 		b = append(append(append([]byte(nil), b[:at]...), pl.toName...), b[end:]...)
-		if useGit {
-			if out, err := exec.Command("git", "mv", src, dst).CombinedOutput(); err != nil {
-				return fmt.Errorf("git mv %s %s: %v: %s", src, dst, err, out)
-			}
-		} else if err := os.Rename(src, dst); err != nil {
+		if err := move(src, dst, useGit); err != nil {
 			return err
 		}
 		if err := os.WriteFile(dst, b, 0o644); err != nil {
@@ -139,6 +139,32 @@ func (pl *plan) moveOther(useGit bool) error {
 		pl.todo[n+": left out on this platform: moved with its package clause rewritten only; build it where it builds"] = true
 	}
 	return nil
+}
+
+// move moves a file or directory, with git mv in a git checkout.
+func move(src, dst string, useGit bool) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if !useGit {
+		return os.Rename(src, dst)
+	}
+	if b, err := exec.Command("git", "mv", src, dst).CombinedOutput(); err != nil {
+		return fmt.Errorf("git mv %s %s: %v: %s", src, dst, err, b)
+	}
+	return nil
+}
+
+// renameDoc renames a declaration's doc comment's first word where it is the declared name.
+func (pl *plan) renameDoc(fe *fileEdit, doc *ast.CommentGroup, from, to string) {
+	if doc == nil || len(doc.List) == 0 {
+		return
+	}
+	c := doc.List[0]
+	if rest, ok := strings.CutPrefix(c.Text, "// "+from); ok && (rest == "" || strings.IndexAny(rest[:1], " ,:.") == 0) {
+		at := c.Pos() + token.Pos(len("// "))
+		pl.replace(fe, at, at+token.Pos(len(from)), to)
+	}
 }
 
 // rewriteSet plans one set file's edits.
@@ -246,13 +272,12 @@ func (pl *plan) rewriteSet(name string) *fileEdit {
 		}
 		if e, ok := pl.exported[obj]; ok {
 			pl.replace(fe, id.Pos(), id.End(), e)
-			if doc := docs[id]; doc != nil && len(doc.List) > 0 {
-				c := doc.List[0]
-				if rest, ok := strings.CutPrefix(c.Text, "// "+id.Name); ok && (rest == "" || strings.IndexAny(rest[:1], " ,:.") == 0) {
-					at := c.Pos() + token.Pos(len("// "))
-					pl.replace(fe, at, at+token.Pos(len(id.Name)), e)
-				}
-			}
+			pl.renameDoc(fe, docs[id], id.Name, e)
+			return true
+		}
+		if n, ok := pl.renamed(obj); ok {
+			pl.replace(fe, id.Pos(), id.End(), n)
+			pl.renameDoc(fe, docs[id], id.Name, n)
 			return true
 		}
 		if obj == pl.svc.Obj() && p.info.Uses[id] != nil {
@@ -275,6 +300,15 @@ func (pl *plan) rewriteSet(name string) *fileEdit {
 		}
 		return true
 	})
+	for fl, keys := range pl.tags {
+		switch {
+		case p.fileOf(fl.Pos()) != name:
+		case fl.Tag != nil:
+			pl.replace(fe, fl.Tag.Pos(), fl.Tag.End(), tagEdit(fl, keys))
+		default:
+			pl.replace(fe, fl.Type.End(), fl.Type.End(), " "+tagEdit(fl, keys))
+		}
+	}
 	return fe
 }
 
@@ -287,7 +321,11 @@ func (pl *plan) rewriteRest(name string) *fileEdit {
 		case *ast.SelectorExpr:
 			sel := p.info.Selections[x]
 			if (pl.serviceMember(sel) || pl.promotedServiceMember(sel)) && sel.Kind() == types.MethodVal && pl.declaredInSet(sel.Obj()) {
-				if e, ok := pl.exported[sel.Obj()]; ok {
+				e, ok := pl.exported[sel.Obj()]
+				if !ok && sel.Obj().Exported() {
+					e, ok = sel.Obj().Name(), true // a method already exported: called through the component all the same
+				}
+				if ok {
 					pl.replace(fe, x.Sel.Pos(), x.Sel.End(), pl.o.field+"."+e)
 					fe.handled[x.Sel] = true
 				}
@@ -297,6 +335,10 @@ func (pl *plan) rewriteRest(name string) *fileEdit {
 				return true
 			}
 			obj := p.info.Uses[x]
+			if n, ok := pl.renamed(obj); ok {
+				pl.replace(fe, x.Pos(), x.End(), n)
+				return true
+			}
 			if !pl.packageLevel(obj) || !pl.declaredInSet(obj) || strings.HasSuffix(p.fileOf(obj.Pos()), "_test.go") {
 				return true
 			}
@@ -500,9 +542,19 @@ func (pl *plan) dropUnusedImports(name string, out []byte) []byte {
 	return out
 }
 
-// declDocs maps each declared name to the doc comment that starts with it, where one does.
+// declDocs maps each declared name, a struct field's too, to the doc comment that starts with it, where one does.
 func declDocs(f *ast.File) map[*ast.Ident]*ast.CommentGroup {
 	out := map[*ast.Ident]*ast.CommentGroup{}
+	ast.Inspect(f, func(x ast.Node) bool {
+		if st, ok := x.(*ast.StructType); ok {
+			for _, fl := range st.Fields.List {
+				for _, id := range fl.Names {
+					out[id] = fl.Doc
+				}
+			}
+		}
+		return true
+	})
 	for _, d := range f.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:

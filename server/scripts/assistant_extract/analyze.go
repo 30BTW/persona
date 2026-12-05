@@ -61,7 +61,11 @@ type plan struct {
 	// What the rest of the package takes from the set.
 	exports        map[types.Object]*use
 	restState      map[string]*use
-	restMembers    map[types.Object]*use // methods and fields of set types, which stay unexported
+	restMembers    map[types.Object]*use // fields and methods of set types; exported with -export-members
+	memberSites    map[types.Object][]token.Pos
+	members        map[types.Object]string // the fields and methods -export-members exports, by their new names
+	tags           map[*ast.Field][]string // the tag keys an exported field's declaration gets `key:"-"` for
+	embeds         []embedMove             // the files and directories the set's //go:embed lines name
 	restFiles      map[string]int
 	forwarders     map[types.Object]forward
 	exported       map[types.Object]string
@@ -164,7 +168,8 @@ func analyze(p *pkg, o options, m mapping, toPath string) (*plan, error) {
 	pl := &plan{p: p, o: o, m: m, toPath: toPath, toName: path.Base(toPath), inSet: map[string]bool{},
 		fields: map[string]*types.Var{}, state: map[string]bool{}, hostMethods: map[string]*use{}, hostFields: map[string]*use{},
 		rootObjs: map[types.Object]*use{}, implicitTypes: map[types.Object]*use{}, exports: map[types.Object]*use{},
-		restState: map[string]*use{}, restMembers: map[types.Object]*use{}, restFiles: map[string]int{},
+		restState: map[string]*use{}, restMembers: map[types.Object]*use{}, memberSites: map[types.Object][]token.Pos{},
+		members: map[types.Object]string{}, tags: map[*ast.Field][]string{}, restFiles: map[string]int{},
 		forwarders: map[types.Object]forward{}, exported: map[types.Object]string{}, todo: map[string]bool{},
 		keepRecvName: map[*ast.FuncDecl]bool{}, recvOf: map[types.Object]*ast.FuncDecl{}}
 	if o.base != "" {
@@ -242,6 +247,19 @@ func analyze(p *pkg, o options, m mapping, toPath string) (*plan, error) {
 		pl.scanRest(n)
 	}
 	pl.nameExports()
+	if o.exportMembers {
+		pl.nameMembers()
+	}
+	for _, obj := range sortedObjs(pl.restMembers) {
+		if _, ok := pl.members[obj]; !ok {
+			for _, pos := range pl.memberSites[obj] {
+				pl.todof(pos, "%s of a set type stays unexported: export it or add a component method", obj.Name())
+			}
+		}
+	}
+	if err := pl.findEmbeds(); err != nil {
+		return nil, err
+	}
 	return pl, nil
 }
 
@@ -326,16 +344,8 @@ func (pl *plan) findReceivers() {
 }
 
 func (pl *plan) isServiceRecv(fn *types.Func) bool {
-	sig := fn.Type().(*types.Signature)
-	if sig.Recv() == nil {
-		return false
-	}
-	t := sig.Recv().Type()
-	if ptr, ok := t.(*types.Pointer); ok {
-		t = ptr.Elem()
-	}
-	n, ok := types.Unalias(t).(*types.Named)
-	return ok && n.Obj() == pl.svc.Obj()
+	n := recvNamed(fn)
+	return n != nil && n.Obj() == pl.svc.Obj()
 }
 
 // isServiceMethod: obj is a method of Service.
@@ -366,6 +376,12 @@ func (pl *plan) scanSet(name string) {
 	p := pl.p
 	ast.Inspect(p.files[name], func(x ast.Node) bool {
 		switch x := x.(type) {
+		case *ast.FuncDecl:
+			if fn, _ := p.info.Defs[x.Name].(*types.Func); fn != nil {
+				if n := recvNamed(fn); n != nil && n.Obj() != pl.svc.Obj() && !pl.declaredInSet(n.Obj()) {
+					pl.todof(x.Pos(), "%s is a method of the root's %s: move it to the root or make it a function", x.Name.Name, n.Obj().Name())
+				}
+			}
 		case *ast.SelectorExpr:
 			sel := p.info.Selections[x]
 			if sel == nil {
@@ -414,6 +430,12 @@ func (pl *plan) scanRest(name string) {
 		switch x := x.(type) {
 		case *ast.Field:
 			return !skip[x]
+		case *ast.FuncDecl:
+			if fn, _ := p.info.Defs[x.Name].(*types.Func); fn != nil {
+				if n := recvNamed(fn); n != nil && pl.declaredInSet(n.Obj()) {
+					pl.todof(x.Pos(), "%s is a method of the set's %s: move it with the set or make it a function", x.Name.Name, n.Obj().Name())
+				}
+			}
 		case *ast.SelectorExpr:
 			sel := p.info.Selections[x]
 			if sel == nil {
@@ -432,14 +454,19 @@ func (pl *plan) scanRest(name string) {
 				}
 				return true
 			}
-			if pl.declaredInSet(member) && !pl.packageLevel(member) && !member.Exported() {
-				count(pl.restMembers, member, member, p, x.Pos())
-				pl.restFiles[name]++
-				pl.todof(x.Pos(), "%s of a set type stays unexported: export it or add a component method", member.Name())
-			}
 		case *ast.Ident:
 			obj := p.info.Uses[x]
-			if pl.packageLevel(obj) && pl.declaredInSet(obj) {
+			if member := origin(obj); pl.setMember(member) {
+				// A field or method of a set type, selected or a composite literal's key. A field embedding a set
+				// type is named after it: with -export-members the type is exported, and the field with it.
+				if tn := pl.embeddedSetType(member); tn != nil && pl.o.exportMembers {
+					count(pl.exports, tn, tn, p, x.Pos())
+				} else {
+					count(pl.restMembers, member, member, p, x.Pos())
+					pl.memberSites[member] = append(pl.memberSites[member], x.Pos())
+				}
+				pl.restFiles[name]++
+			} else if pl.packageLevel(obj) && pl.declaredInSet(obj) {
 				count(pl.exports, obj, obj, p, x.Pos())
 				pl.restFiles[name]++
 				if strings.HasSuffix(p.fileOf(obj.Pos()), "_test.go") {
@@ -451,15 +478,18 @@ func (pl *plan) scanRest(name string) {
 	})
 }
 
-// nameExports names what the rest uses (and Service methods of the set it calls), and reports a clash.
+// nameExports names what the rest uses (and Service methods of the set it calls), and reports a clash. Service
+// methods become Component methods, so they clash only with each other: a method may share a package-level name.
 func (pl *plan) nameExports() {
-	taken := map[string]types.Object{}
+	taken, methods := map[string]types.Object{}, map[string]types.Object{}
 	for _, n := range pl.set {
 		for _, d := range pl.p.files[n].Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
-				if obj := pl.p.info.Defs[d.Name]; obj != nil && (d.Recv == nil || pl.isServiceMethod(obj)) {
+				if obj := pl.p.info.Defs[d.Name]; obj != nil && d.Recv == nil {
 					taken[d.Name.Name] = obj
+				} else if obj != nil && pl.isServiceMethod(obj) {
+					methods[d.Name.Name] = obj
 				}
 			case *ast.GenDecl:
 				for _, s := range d.Specs {
@@ -484,12 +514,15 @@ func (pl *plan) nameExports() {
 		if obj.Exported() {
 			continue
 		}
-		name := pl.exportName(obj.Name())
-		if other := taken[name]; other != nil && other != obj {
+		name, names := pl.exportName(obj.Name()), taken
+		if pl.isServiceMethod(obj) {
+			names = methods
+		}
+		if other := names[name]; other != nil && other != obj {
 			pl.todof(obj.Pos(), "%s cannot be exported as %s: the name is taken (an export line in -map picks another)", obj.Name(), name)
 			continue
 		}
-		taken[name] = obj
+		names[name] = obj
 		pl.exported[obj] = name
 	}
 }
