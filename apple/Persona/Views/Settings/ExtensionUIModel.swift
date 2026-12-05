@@ -105,6 +105,11 @@ nonisolated extension ExtensionComponent {
         case .graph(let c): c.key
         case .scene(let c): c.key
         case .map(let c): c.key
+        case .cellStrip(let c): c.key
+        case .matrixGrid(let c): c.key
+        case .diagram(let c): c.key
+        case .formula(let c): c.key
+        case .controlBar(let c): c.key
         case .unknown: nil
         }
     }

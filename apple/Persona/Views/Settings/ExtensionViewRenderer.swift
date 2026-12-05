@@ -418,7 +418,7 @@ struct ExtensionItemRow: View {
             #else
             EmptyView()
             #endif
-        case .divider, .unknown: EmptyView()
+        case .divider, .unknown, .cellStrip, .matrixGrid, .diagram, .formula, .controlBar: EmptyView()
         // UI version 4–5's code-hosting components: a whole page with them is drawn by the code page (`ExtensionCodePage`,
         // #2961); a card or a section says what they say (`ExtensionCodeSummary`).
         case .header, .breadcrumb, .fileTree, .code, .diff, .commentThread, .composer:
