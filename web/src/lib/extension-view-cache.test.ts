@@ -188,3 +188,87 @@ describe("an extension page's last view", () => {
     expect(cache.readKeptView(page, [8], "m-1")).toBeNull();
   });
 });
+
+describe("an extension page's remembered state", () => {
+  const stateKey = (patch: Partial<import("./extension-view-cache").KeptStateKey> = {}) => ({
+    extension: "steam",
+    ui: "steam",
+    manager: "m-1",
+    ...patch,
+  });
+  const keptStates = () => [...stored.keys()].filter((k) => k.includes(":ext-state"));
+
+  it("persists and restores per extension, ui, and manager across reloads and clears on empty state", async () => {
+    expect(cache.keepState(stateKey(), "tab=library")).toBe(true);
+    vi.resetModules();
+    await load();
+    expect(cache.readKeptState(stateKey())).toBe("tab=library");
+    expect(cache.readKeptState(stateKey({ ui: "other" }))).toBeNull();
+    expect(cache.readKeptState(stateKey({ extension: "other" }))).toBeNull();
+    expect(cache.readKeptState(stateKey({ manager: "m-2" }))).toBeNull();
+    expect(JSON.stringify([...stored.keys()])).not.toContain(token);
+
+    // Clearing via empty state or explicit clearKeptState removes the entry.
+    expect(cache.keepState(stateKey(), "")).toBe(true);
+    expect(cache.readKeptState(stateKey())).toBeNull();
+
+    expect(cache.keepState(stateKey(), "tab=mahjong")).toBe(true);
+    cache.clearKeptState(stateKey());
+    expect(cache.readKeptState(stateKey())).toBeNull();
+  });
+
+  it("evicts least recently used state entries beyond STATE_MAX_ENTRIES", () => {
+    for (let i = 0; i < cache.STATE_MAX_ENTRIES; i++) {
+      expect(cache.keepState(stateKey({ ui: `page-${i}` }), `tab=${i}`)).toBe(true);
+    }
+    // Touch page-0 so page-1 becomes the oldest.
+    expect(cache.keepState(stateKey({ ui: "page-0" }), "tab=0-again")).toBe(true);
+    expect(cache.keepState(stateKey({ ui: "extra" }), "tab=extra")).toBe(true);
+    expect(keptStates().filter((k) => !k.endsWith(":ext-states"))).toHaveLength(cache.STATE_MAX_ENTRIES);
+    expect(cache.readKeptState(stateKey({ ui: "page-1" }))).toBeNull();
+    expect(cache.readKeptState(stateKey({ ui: "page-0" }))).toBe("tab=0-again");
+    expect(cache.readKeptState(stateKey({ ui: "extra" }))).toBe("tab=extra");
+  });
+
+  it("enforces STATE_MAX_BYTES (UTF-8), rejects credentials and secret field values, and drops stale copy", () => {
+    expect(cache.keepState(stateKey(), "tab=library")).toBe(true);
+    expect(cache.keepState(stateKey(), "x".repeat(cache.STATE_MAX_BYTES + 1))).toBe(false);
+    expect(cache.readKeptState(stateKey())).toBeNull();
+    expect(cache.keepState(stateKey(), "界".repeat(Math.ceil(cache.STATE_MAX_BYTES / 3) + 1))).toBe(false);
+
+    expect(cache.keepState(stateKey(), "tab=library")).toBe(true);
+    expect(cache.keepState(stateKey(), `token=${token}`)).toBe(false);
+    expect(cache.readKeptState(stateKey())).toBeNull();
+
+    const secretView: UIView = {
+      sections: [{ items: [{ type: "field", kind: "secret", name: "api_key", value: "sk-secret-999" }] }],
+    };
+    const secrets = cache.secretFieldValues(secretView);
+    expect(secrets).toEqual(["sk-secret-999"]);
+    expect(cache.keepState(stateKey(), "tab=library")).toBe(true);
+    expect(cache.keepState(stateKey(), "key=sk-secret-999", undefined, secrets)).toBe(false);
+    expect(cache.readKeptState(stateKey())).toBeNull();
+  });
+
+  it("isolates remembered state across sign-out, credential changes, hubs, and retired scopes", async () => {
+    const oldScope = feed.feedCacheScope();
+    expect(cache.keepState(stateKey(), "tab=library", oldScope)).toBe(true);
+    feed.clearFeedCache();
+    expect(keptStates()).toHaveLength(0);
+    expect(cache.readKeptState(stateKey())).toBeNull();
+
+    const scopeA = feed.feedCacheScope();
+    expect(cache.keepState(stateKey(), "tab=mahjong", scopeA)).toBe(true);
+    stored.set("persona.token", "jd_other_account");
+    expect(cache.keepState(stateKey(), "late", scopeA)).toBe(false);
+    expect(cache.readKeptState(stateKey())).toBeNull();
+    expect(cache.keepState(stateKey(), "tab=deals")).toBe(true);
+    expect(cache.readKeptState(stateKey(), scopeA)).toBeNull();
+    expect(cache.readKeptState(stateKey())).toBe("tab=deals");
+
+    vi.stubGlobal("location", { origin: "https://other.example.com", pathname: "/" });
+    vi.resetModules();
+    await load();
+    expect(cache.readKeptState(stateKey())).toBeNull();
+  });
+});

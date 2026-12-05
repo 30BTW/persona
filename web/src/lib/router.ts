@@ -436,6 +436,9 @@ export function navigate(r: Route | string, replace = false, state: Record<strin
     return;
   }
   if (!replace && typeof r !== "string" && r.name === "machine") state = { ...state, machineBack: location.pathname + location.search };
+  if (!replace && (typeof r === "string" ? /^\/(?:extension|plugin)\//.test(r) : r.name === "extension")) {
+    state = { ...state, extensionBack: location.pathname + location.search };
+  }
   returnedTo = "";
   // From inside an open overlay (a drawer's link, a sheet's action): the new page takes the overlay's entry, so Back
   // from it goes to the page under the overlay, not to a dead copy of it (#1996). A replace keeps the entry's state:

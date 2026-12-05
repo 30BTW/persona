@@ -5,9 +5,9 @@
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PAGES_INDEX, PAGES_UI, uiIcon, type UIIcon, type UITone } from "../../lib/extension-ui-slots";
 import type { UIPush } from "../../lib/extension-ui";
-import { useExtensionPlaceLookup } from "../../lib/extension-slots";
+import { useExtensionPlaceLookup, useExtensionSlot } from "../../lib/extension-slots";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
-import { navigate, stripExtensionState, type Route } from "../../lib/router";
+import { navigate, routeAt, stripExtensionState, type Route } from "../../lib/router";
 import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { t } from "../../i18n";
 import { Button, cx, IconButton, Loading } from "../../ui/atoms";
@@ -48,6 +48,7 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   const knownDefault = useKnownDefault();
   const slotManager = picked ?? undefined;
   const findPlace = useExtensionPlaceLookup(slotManager);
+  const navPages = useExtensionSlot("nav_page", slotManager);
   const place = findPlace(extension, ui);
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "offline");
   const [n, setN] = useState(0);
@@ -77,6 +78,18 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   // title that Persona keeps it, in the app's words at every width: the page's own words cannot pass for the app's.
   const pages = extension === PAGES_UI;
   const owned = pages && ui !== PAGES_INDEX;
+  const isNavPage = place?.placement === "nav_page" || (pages && ui === PAGES_INDEX) || navPages.some((p) => p.extension === extension && p.id === ui);
+  const fallbackUi = place?.fallback_ui && place.fallback_ui !== ui ? place.fallback_ui : undefined;
+  const parentUi = fallbackUi ?? navPages.find((p) => p.extension === extension && p.id !== ui)?.id;
+  const isSubpage = !isNavPage && (place?.placement === "extension_page" || place?.placement === "plugin_page" || Boolean(parentUi));
+  const goBack = useCallback(() => {
+    const previous = (history.state as { extensionBack?: unknown } | null)?.extensionBack;
+    if (typeof previous === "string" && previous.startsWith("/") && !previous.startsWith("//") && routeAt(previous) && history.length > 1) {
+      history.back();
+      return;
+    }
+    navigate(parentUi ? pageRoute(extension, parentUi) : { name: "persona" });
+  }, [extension, parentUi]);
   // the title its view gave, for the page and assistant it was given for (this page stays mounted from one page to the next)
   const at = `${switchKey}\0${extension}/${ui}`;
   const [drawn, setDrawn] = useState<{ at: string; title?: string }>();
@@ -115,6 +128,7 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
     <div className="flex h-full flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
         <IconButton icon="sidebar" label={t("extensions-extensionslots.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
+        {isSubpage && <IconButton icon="arrowLeft" label={t("extensions-extensionslots.back")} onClick={goBack} />}
         <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-field text-ink-2">
           <NavPageIcon
             icon={navIcon(place?.icon ?? (pages ? "chart" : undefined))}

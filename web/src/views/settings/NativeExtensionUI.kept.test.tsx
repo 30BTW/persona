@@ -88,4 +88,32 @@ describe("a page drawn over the socket on reload", () => {
     expect(top().textContent).toContain("Second");
     expect(onView).toHaveBeenCalledTimes(1);
   });
+
+  it("opens the root native stream with rememberedState and falls back once to empty state on initial open error", async () => {
+    const onFailed = vi.fn();
+    await act(async () => root.render(
+      <NativeExtensionUI
+        extension="example"
+        ui="main"
+        bare
+        rememberedState="tab=library"
+        onRememberedStateFailed={onFailed}
+        onView={onView}
+        legacy={(props) => <LegacyExtensionUI {...props} />}
+      />,
+    ));
+    await act(async () => seam.roster());
+    expect(seam.entries).toHaveLength(1);
+    const firstOpen = seam.entries[0].sent.find((r) => r.request === "open")!;
+    expect(firstOpen.state).toBe("tab=library");
+
+    // Initial open fails before any snapshot -> clears remembered state and reopens with "".
+    await act(async () => seam.entries[0].frame({ kind: "error", request_id: firstOpen.request_id, code: "bad_state", message: "Stale state" }));
+    expect(onFailed).toHaveBeenCalledWith("manager");
+    expect(seam.entries).toHaveLength(2);
+    const retryOpen = seam.entries[1].sent.find((r) => r.request === "open")!;
+    expect(retryOpen.state).toBe("");
+    await snapshot(1, "Recovered view");
+    expect(top().textContent).toContain("Recovered view");
+  });
 });
