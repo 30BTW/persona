@@ -4,5 +4,10 @@
   "every_hours": "每 {n} 小时",
   "every_day": "每天",
   "every_days": "每 {n} 天",
-  "cron_custom": "按自定义时间"
+  "cron_custom": "按自定义时间",
+  "status_ok": "已完成",
+  "status_failed": "失败",
+  "status_interrupted": "已中断",
+  "status_skipped": "已跳过",
+  "status_running": "运行中"
 }

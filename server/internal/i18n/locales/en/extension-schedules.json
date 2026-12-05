@@ -4,5 +4,10 @@
   "every_hours": "Every {n} hours",
   "every_day": "Every day",
   "every_days": "Every {n} days",
-  "cron_custom": "On a custom schedule"
+  "cron_custom": "On a custom schedule",
+  "status_ok": "Done",
+  "status_failed": "Failed",
+  "status_interrupted": "Interrupted",
+  "status_skipped": "Skipped",
+  "status_running": "Running"
 }
