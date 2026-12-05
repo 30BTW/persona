@@ -1777,7 +1777,8 @@ func parseGateCall(g proto.CommandGate, args []string, vars map[string]string, e
 	if len(rest) > 0 && (strings.HasPrefix(rest[0], "{") || strings.HasPrefix(rest[0], "[")) {
 		c.Body, rest, restAt, hasData, bodyArg = rest[0], rest[1:], 3, true, 2
 	} else if len(rest) > 0 && strings.HasPrefix(rest[0], "@") {
-		c.Body, c.fileBody, c.relFile, rest, restAt = readBodyFile(rest[0][1:], cwd), true, !filepath.IsAbs(rest[0][1:]), rest[1:], 3
+		c.Body, c.fileBodyTruncated, c.fileBodyAmbiguous = readBodyFileMeta(rest[0][1:], cwd)
+		c.fileBody, c.relFile, rest, restAt = true, !filepath.IsAbs(rest[0][1:]), rest[1:], 3
 		hasData, bodyArg = true, 2
 	}
 	for i := 0; i < len(rest); i++ {
@@ -2224,8 +2225,13 @@ func readSafeRegularBodyFile(p string) ([]byte, error) {
 }
 
 func readBodyFile(p, cwd string) string {
+	clipped, _, _ := readBodyFileMeta(p, cwd)
+	return clipped
+}
+
+func readBodyFileMeta(p, cwd string) (clipped string, truncated, ambiguous bool) {
 	if p == "" || p == "-" {
-		return "（读不到 " + p + "）"
+		return "（读不到 " + p + "）", false, false
 	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(cwd, p)
@@ -2233,9 +2239,15 @@ func readBodyFile(p, cwd string) string {
 	p = filepath.Clean(p)
 	b, err := readSafeRegularBodyFile(p)
 	if err != nil {
-		return "（读不到 " + p + "）"
+		return "（读不到 " + p + "）", false, false
 	}
-	return textfmt.Clip(string(b), 4000)
+	raw := string(b)
+	clipped = textfmt.Clip(raw, 4000)
+	truncated = clipped != raw
+	if _, ok := decodeGateJSON(b); !ok && isAmbiguousJSONPayload(b) {
+		ambiguous = true
+	}
+	return clipped, truncated, ambiguous
 }
 
 var httpMethod = lazyre.New(`^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$`)

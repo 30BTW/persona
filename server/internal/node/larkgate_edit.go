@@ -122,6 +122,9 @@ func (n *Node) editableLarkCall(cfg proto.AssistantLark, command, cwd string) (l
 // editableTextFields accepts only a JSON object with one top-level text field. Every other field stays as raw JSON so
 // mentions and ids are not reserialized or converted through float64. Duplicate keys are not an editable object.
 func editableTextFields(body string) (map[string]json.RawMessage, string, bool) {
+	if !inspectableJSONObject([]byte(body)) {
+		return nil, "", false
+	}
 	dec := json.NewDecoder(strings.NewReader(body))
 	dec.UseNumber()
 	tok, err := dec.Token()
@@ -319,15 +322,9 @@ func (n *Node) grantEditedWithRewrite(cfg proto.AssistantLark, session string, c
 	if c.Gate < 0 || c.Gate >= len(cfg.Gates) || cfg.Gates[c.Gate].Auth == nil {
 		return fmt.Errorf("the edited command has no authenticated gate")
 	}
-	var body any
-	dec := json.NewDecoder(strings.NewReader(c.Body))
-	dec.UseNumber()
-	if err := dec.Decode(&body); err != nil {
-		return err
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("unexpected trailing JSON in body")
+	body, ok := decodeGateJSON([]byte(c.Body))
+	if !ok {
+		return fmt.Errorf("edited body is not unambiguous JSON")
 	}
 	g := gateGrant{command: cfg.Gates[c.Gate].Command, method: strings.ToUpper(c.Method), path: c.Path, query: gateQueryKey(c.Query), account: c.Account,
 		body: body, bodyBound: true, rewriteBody: bytes.Clone(rewriteBody), until: time.Now().Add(gateGrantFor), session: session, through: through}

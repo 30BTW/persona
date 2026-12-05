@@ -2,10 +2,11 @@ package node
 
 import (
 	"encoding/json"
-	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -33,8 +34,14 @@ func larkDecision(cfg proto.AssistantLark, c larkCall) string {
 		return "confirm"
 	}
 	g := cfg.Gates[c.Gate]
+	if c.opaqueBody {
+		return decideLarkOpaqueBody(g, c)
+	}
 	if c.fileBody && g.Auth == nil {
 		return decideLarkFileBody(g.Rules, c)
+	}
+	if hasAmbiguousOrOpaqueRuleBody(g, c) {
+		return decideLarkOpaqueBody(g, c)
 	}
 	rules := g.Rules
 	read := larkGateRead(g, c)
@@ -73,6 +80,71 @@ func larkDecision(cfg proto.AssistantLark, c larkCall) string {
 	return "confirm"
 }
 
+// decideLarkOpaqueBody decides a command-gate call whose HTTP body could not be inspected as an unambiguous,
+// bounded JSON object (non-JSON/omitted Content-Type with a body, Content-Encoding set, body over gateBodyMax,
+// malformed/non-object JSON, trailing data, or duplicate keys). An opaque body cannot satisfy a body-scoped allow
+// rule and cannot silently skip an earlier matching body-scoped deny or confirm rule.
+func decideLarkOpaqueBody(g proto.CommandGate, c larkCall) string {
+	rules := g.Rules
+	read := larkGateRead(g, c)
+	bodyScoped := read && slices.ContainsFunc(rules, func(candidate proto.LarkRule) bool {
+		return len(candidate.Body) > 0 &&
+			(candidate.Method == "*" || strings.EqualFold(candidate.Method, c.Method)) &&
+			pathMatches(candidate.Path, c.Path)
+	})
+	cardFreeRead := read && !bodyScoped && !larkDeletionCall(c)
+	sawBodyDeny := false
+	sawBodyConfirm := false
+	for _, r := range rules {
+		if (r.Method != "*" && !strings.EqualFold(r.Method, c.Method)) || !pathMatches(r.Path, c.Path) {
+			continue
+		}
+		if len(r.Body) > 0 {
+			switch r.Action {
+			case "deny":
+				sawBodyDeny = true
+			case "allow":
+				// An uninspectable body cannot prove it satisfies a body-scoped allow rule.
+			default:
+				sawBodyConfirm = true
+			}
+			continue
+		}
+		switch r.Action {
+		case "deny":
+			return "deny"
+		case "allow":
+			if sawBodyDeny {
+				return "deny"
+			}
+			if sawBodyConfirm {
+				return "confirm"
+			}
+			if !read && strings.Trim(r.Path, "/") == "**" &&
+				(c.Method == http.MethodGet && strings.EqualFold(r.Method, http.MethodGet) ||
+					c.Method == http.MethodHead && strings.EqualFold(r.Method, http.MethodHead)) {
+				return "confirm"
+			}
+			return "allow"
+		default:
+			if sawBodyDeny {
+				return "deny"
+			}
+			if read && r.Action == "confirm" && r.Method == "*" && strings.Trim(r.Path, "/") == "**" && cardFreeRead {
+				return "allow"
+			}
+			return r.Action
+		}
+	}
+	if sawBodyDeny {
+		return "deny"
+	}
+	if cardFreeRead {
+		return "allow"
+	}
+	return "confirm"
+}
+
 // decideLarkFileBody decides a command-gate call whose body comes from @file on a gate without Auth.
 // Without a proxy to enforce rules on the actual HTTP body at send time, check-time @file contents
 // cannot select a body-scoped allow rule or silently clear an earlier body-scoped deny/confirm rule.
@@ -91,6 +163,9 @@ func decideLarkFileBody(rules []proto.LarkRule, c larkCall) string {
 			if bodyMatches(r.Body, c.Body) {
 				return r.Action
 			}
+			if r.Action == "deny" && fileBodyTriggersDeny(r.Body, c) {
+				return "deny"
+			}
 			sawBodyRestriction = true
 			continue
 		}
@@ -100,6 +175,25 @@ func decideLarkFileBody(rules []proto.LarkRule, c larkCall) string {
 		return r.Action
 	}
 	return "confirm"
+}
+
+func fileBodyTriggersDeny(want map[string]any, c larkCall) bool {
+	if c.fileBodyAmbiguous {
+		return true
+	}
+	if c.fileBodyTruncated || strings.TrimSpace(c.Body) == "" ||
+		strings.HasPrefix(c.Body, "（") || strings.HasPrefix(c.Body, "-d ") {
+		return false
+	}
+	v, ok := decodeGateJSON([]byte(c.Body))
+	if !ok {
+		return true
+	}
+	obj, isObj := v.(map[string]any)
+	if !isObj {
+		return true
+	}
+	return hasCaseVariantRuleKey(want, obj)
 }
 
 // larkRead: a call that only reads (lark-cli's own read risk via the lark module, or an HTTP GET / HEAD).
@@ -135,6 +229,20 @@ func matchLark(rules []proto.LarkRule, c larkCall) (string, bool) {
 	return r.Action, ok
 }
 
+// firstLarkForGate returns the rule that authorized c on gate g, skipping body-scoped rules when c was decided via
+// decideLarkOpaqueBody so ledger attribution matches the actual authorizing rule.
+func firstLarkForGate(g proto.CommandGate, c larkCall) (proto.LarkRule, bool) {
+	if c.opaqueBody || hasAmbiguousOrOpaqueRuleBody(g, c) {
+		for _, r := range g.Rules {
+			if len(r.Body) == 0 && (r.Method == "*" || strings.EqualFold(r.Method, c.Method)) && pathMatches(r.Path, c.Path) {
+				return r, true
+			}
+		}
+		return proto.LarkRule{}, false
+	}
+	return firstLark(g.Rules, c)
+}
+
 // firstLark is the first rule that matches the call.
 func firstLark(rules []proto.LarkRule, c larkCall) (proto.LarkRule, bool) {
 	for _, r := range rules {
@@ -159,20 +267,147 @@ func pathMatches(pattern, path string) bool {
 	return len(p) == len(s)
 }
 
+// hasAmbiguousOrOpaqueRuleBody reports whether c carries a non-empty body on a route with body-scoped rules
+// that either cannot be decoded unambiguously (duplicate/case-folded keys, depth limit, invalid UTF-8, non-object)
+// or uses a case-variant top-level key (e.g. "RECEIVE_ID" for a rule on "receive_id") that case-insensitive
+// upstreams (such as Go's encoding/json) can still bind to the restricted field.
+func hasAmbiguousOrOpaqueRuleBody(g proto.CommandGate, c larkCall) bool {
+	if c.fileBody || c.dataInQuery || strings.TrimSpace(c.Body) == "" {
+		return false
+	}
+	hasBodyRule := false
+	for _, r := range g.Rules {
+		if len(r.Body) > 0 && (r.Method == "*" || strings.EqualFold(r.Method, c.Method)) && pathMatches(r.Path, c.Path) {
+			hasBodyRule = true
+			break
+		}
+	}
+	if !hasBodyRule {
+		return false
+	}
+	v, ok := decodeGateJSON([]byte(c.Body))
+	if !ok {
+		return g.Auth == nil || c.bodyLiteral || !strings.Contains(c.Body, "$")
+	}
+	obj, isObj := v.(map[string]any)
+	if !isObj {
+		return g.Auth == nil || c.bodyLiteral || !strings.Contains(c.Body, "$")
+	}
+	for _, r := range g.Rules {
+		if len(r.Body) == 0 || (r.Method != "*" && !strings.EqualFold(r.Method, c.Method)) || !pathMatches(r.Path, c.Path) {
+			continue
+		}
+		if hasCaseVariantRuleKey(r.Body, obj) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasCaseVariantRuleKey reports whether got contains a key that matches a required key in want case-insensitively
+// without exact case equality, recursively across nested objects and arrays.
+func hasCaseVariantRuleKey(want, got any) bool {
+	switch w := want.(type) {
+	case map[string]any:
+		g, ok := got.(map[string]any)
+		if !ok {
+			return false
+		}
+		for wk, wv := range w {
+			if gv, exact := g[wk]; exact {
+				if hasCaseVariantRuleKey(wv, gv) {
+					return true
+				}
+				continue
+			}
+			for gk := range g {
+				if strings.EqualFold(gk, wk) {
+					return true
+				}
+			}
+		}
+	case []any:
+		g, ok := got.([]any)
+		if !ok {
+			return false
+		}
+		for i := 0; i < len(w) && i < len(g); i++ {
+			if hasCaseVariantRuleKey(w[i], g[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func bodyMatches(want map[string]any, body string) bool {
 	if len(want) == 0 {
 		return true
 	}
-	var got map[string]any
-	if json.Unmarshal([]byte(body), &got) != nil {
+	v, ok := decodeGateJSON([]byte(body))
+	if !ok {
 		return false
 	}
-	for k, v := range want {
-		if fmt.Sprint(got[k]) != fmt.Sprint(v) {
+	got, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, w := range want {
+		gv, exists := got[k]
+		if !exists || !gateRuleValueEqual(w, gv) {
 			return false
 		}
 	}
 	return true
+}
+
+func normalizeRuleJSONValue(v any) (any, bool) {
+	switch x := v.(type) {
+	case nil, bool, string, json.Number:
+		return x, true
+	case int:
+		return json.Number(strconv.Itoa(x)), true
+	case int64:
+		return json.Number(strconv.FormatInt(x, 10)), true
+	case uint64:
+		return json.Number(strconv.FormatUint(x, 10)), true
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, false
+		}
+		return json.Number(strconv.FormatFloat(x, 'f', -1, 64)), true
+	case []any:
+		out := make([]any, len(x))
+		for i, elem := range x {
+			nv, ok := normalizeRuleJSONValue(elem)
+			if !ok {
+				return nil, false
+			}
+			out[i] = nv
+		}
+		return out, true
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, elem := range x {
+			nv, ok := normalizeRuleJSONValue(elem)
+			if !ok {
+				return nil, false
+			}
+			out[k] = nv
+		}
+		return out, true
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, false
+		}
+		return decodeGateJSON(b)
+	}
+}
+
+func gateRuleValueEqual(want, got any) bool {
+	nw, ok := normalizeRuleJSONValue(want)
+	return ok && gateJSONEqual(nw, got)
 }
 
 // larkPattern: the call's route with its ids blanked, what "Always allow for this session" remembers.
@@ -283,8 +518,7 @@ func larkSummaryWithContext(gates []proto.CommandGate, calls []larkCall, context
 }
 
 func prettyBody(body string) string {
-	var v any
-	if json.Unmarshal([]byte(body), &v) == nil {
+	if v, ok := decodeGateJSON([]byte(body)); ok {
 		if b, err := json.MarshalIndent(v, "", "  "); err == nil {
 			body = string(b)
 		}

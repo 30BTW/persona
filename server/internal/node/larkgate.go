@@ -52,13 +52,16 @@ type larkCall struct {
 	Risk string   // lark-cli's own risk level for a "CLI" call: read | write | high-risk-write ("" unknown, larkCLIMissing)
 	Args []string // lark-cli's arguments, for the phone card
 
-	downloadLocal bool // the message resource shortcut and its inputs describe a local file save
-	fileBody      bool // an @file body input whose content can change between check time and send time (#8413)
-	bodyLiteral   bool // the shell passes Body on as read: a $ in it is literal, not an expansion (#22201)
-	relFile       bool // a relative @file body or query input, read from the conversation's directory (classifyLark, #8404)
-	queryUnknown  bool // execution-time stdin, expansion, or -G data cannot be bound to a query-confirmed grant
-	dataInQuery   bool // -G moved the parsed data argument to the query, leaving the actual request body empty
-	unverified    bool // call carried dynamic flags/paths, unsafe argument substitutions, or unverified remote/relative-file context
+	downloadLocal     bool // the message resource shortcut and its inputs describe a local file save
+	fileBody          bool // an @file body input whose content can change between check time and send time (#8413)
+	fileBodyTruncated bool // true only when readBodyFileMeta actually clipped @file past 4000 runes
+	fileBodyAmbiguous bool // true when the full @file bytes failed decodeGateJSON as an ambiguous/non-canonical JSON payload
+	opaqueBody        bool // HTTP request body could not be inspected as an unambiguous bounded JSON object (gateproxy.go)
+	bodyLiteral       bool // the shell passes Body on as read: a $ in it is literal, not an expansion (#22201)
+	relFile           bool // a relative @file body or query input, read from the conversation's directory (classifyLark, #8404)
+	queryUnknown      bool // execution-time stdin, expansion, or -G data cannot be bound to a query-confirmed grant
+	dataInQuery       bool // -G moved the parsed data argument to the query, leaving the actual request body empty
+	unverified        bool // call carried dynamic flags/paths, unsafe argument substitutions, or unverified remote/relative-file context
 }
 
 // larkVerdict: what the gate makes of a whole Bash command.
