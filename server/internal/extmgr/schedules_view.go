@@ -214,13 +214,14 @@ func scheduleStatusText(l i18n.Lang, status extwire.ExtensionScheduleRunStatus) 
 
 // scheduleOwnerLocation is the owner's time zone the scheduler reads every rule in (Manager.userLocation: the
 // configured owner zone, else this machine's) — the exact zone the planner matches cron rules in and the zone the
-// next-run words must use, so rule_text and next_text agree. A nil manager in a unit-built view falls back to
-// time.Local, the same default userLocation applies.
+// next-run words must use, so rule_text and next_text agree. A unit-built view without a manager gets userLocation's
+// own default.
 func (ps *extensions) scheduleOwnerLocation() *time.Location {
-	if ps != nil && ps.h != nil {
-		return ps.h.userLocation()
+	var h *Manager
+	if ps != nil {
+		h = ps.h
 	}
-	return time.Local
+	return h.userLocation()
 }
 
 // scheduleNextText words a next-run instant as one owner-facing phrase in l and loc: the localized weekday, month,
@@ -230,8 +231,8 @@ func (ps *extensions) scheduleOwnerLocation() *time.Location {
 // English and are deliberately not used. The offset is read from the instant after converting to loc, so a DST
 // transition carries the offset actually in effect at the next run.
 func scheduleNextText(l i18n.Lang, next time.Time, loc *time.Location) string {
-	if loc == nil {
-		loc = time.Local
+	if loc == nil { // no caller passes none (scheduleOwnerLocation never is); the offset label keeps a UTC phrase true
+		loc = time.UTC
 	}
 	t := next.In(loc)
 	when := i18n.T(l, "extension-schedules.next_when", i18n.Args{
