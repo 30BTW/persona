@@ -34,6 +34,8 @@
     <!-- #4314: a background round of the main conversation folded into one line. -->
     <string name="chat_background_round">%1$s · 后台回报</string>
     <string name="chat_background_round_live">%1$s · 后台处理中…</string>
+    <string name="chat_card_review">已后台审核卡片（%1$s）</string>
+    <string name="chat_card_review_live">正在后台审核卡片（%1$s）…</string>
     <!-- Needs you grouped by supervising conversation: a conversation without a title. -->
     <string name="chat_tray_other_conversation">其他对话</string>
 </resources>

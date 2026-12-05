@@ -19,7 +19,8 @@ import persona.core.domain.lines.isTurnInterrupt
  * only: every line stays in the transcript, under that line. [open] holds the fold lines the user opened (the chat's
  * open-line set); [reveal] is an item a search or a link lands on, whose round is drawn open. [rounds]: background rounds
  * fold (the main conversation with the hub's switch on); without it only supervision rounds fold, on Glass
- * ([AssistantConversation.project]'s `inline`, iOS `SupervisionRecordLine`).
+ * ([AssistantConversation.project]'s `inline`, iOS `SupervisionRecordLine`). A routed internal card review
+ * ([InternalCardReview], web #22683) folds whatever [rounds] says.
  */
 data class BackgroundFolding(val open: Set<String> = emptySet(), val reveal: String? = null, val rounds: Boolean = true) {
     companion object {
@@ -71,6 +72,9 @@ data class BackgroundRound(
 ) {
     /** A quiet supervision round (Glass), drawn "Handled in the background" rather than with a source mention. */
     val supervision: Boolean get() = source.kind == BackgroundFolding.supervision.kind
+
+    /** A routed internal card review ([InternalCardReview]), drawn "Reviewed background card (…)"; [MessageSource.title] is the card's source. */
+    val cardReview: Boolean get() = source.kind == InternalCardReview.KIND
 }
 
 /** Only Persona's visibility tools, not similarly named tools of another MCP server (web `supervisionTool`). */

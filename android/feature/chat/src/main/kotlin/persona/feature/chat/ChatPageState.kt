@@ -354,7 +354,8 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
     // line there rather than moving it to the background record; Brief and Board keep both behind the trays.
     val inlineRecords = PersonaTheme.style == AppStyle.Glass
     val resolvedJumpItem = jumpItem?.let(snapshot.canonicalItemIds::displayItemId)
-    val backgroundFolding = if (foldsBackground || ((inlineRecords || !supervisingConversation) && renderStyle.compactToolSummary))
+    // Every Persona conversation folds a routed internal card review (web #22683), whatever the background rounds switch says.
+    val backgroundFolding = if (renderStyle.compactToolSummary)
         persona.core.domain.tasks.BackgroundFolding(openWork, search.selected?.itemId ?: resolvedJumpItem, rounds = foldsBackground) else null
     val assistantPresentation = remember(projection, snapshot.items, feed, renderStyle, backgroundFolding, inlineRecords, supervisingConversation) {
         if (renderStyle.compactToolSummary) {

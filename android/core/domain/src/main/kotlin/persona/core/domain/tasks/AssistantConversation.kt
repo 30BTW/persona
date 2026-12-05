@@ -11,7 +11,8 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
     companion object {
         /**
          * [folding]: the main and leader conversations fold their background rounds (#4314, #6595, [BackgroundFolding]); null
-         * leaves every round as it was. [inline] (Glass, #4339 C13, iOS `ChatLines.lines`): a quiet round stays in the
+         * leaves every round as it was; with any [folding], a routed internal card review ([InternalCardReview]) folds into
+         * one line whatever [BackgroundFolding.rounds] says. [inline] (Glass, #4339 C13, iOS `ChatLines.lines`): a quiet round stays in the
          * conversation rather than going to the background record: a supervision round folds into one "Handled in the
          * background" line (with [folding]), and the scheduled and follow-up rounds read as they are unless the background
          * rounds fold. [supervisingConversation]: true for the main and leader conversations; a standalone scheduled or
@@ -51,8 +52,10 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
                                 injected?.kind in setOf("routine", "patrol", "schedule"))
                         val quietCandidate = !inline && (isSupervision || (supervisingConversation && isScheduledOrFollowup))
                         // A round lasts until the next genuine input, a queued one included; a folded one is drawn, not moved.
+                        // A routed internal card review (web #22683) folds whatever the background rounds switch says.
                         round = folding?.let { f ->
-                            BackgroundFolding.supervision.takeIf { (inline || !supervisingConversation) && isSupervision }
+                            InternalCardReview.of(item)?.messageSource
+                                ?: BackgroundFolding.supervision.takeIf { (inline || !supervisingConversation) && isSupervision }
                                 ?: BackgroundFolding.sourceOf(item)?.takeIf { f.rounds }
                         }?.let { folded ->
                             rounds[item.id] = folded to mutableListOf()
@@ -152,7 +155,8 @@ data class AssistantConversation(val foreground: List<ChatLine>, val background:
                 i = end + 1
                 val live = members.any { it is ChatLine.Work && it.live }
                 val (source, ordered) = rounds.getValue(id)
-                if (supervisionVisible(ordered, results, live)) { out += members; continue }
+                // A card review round always folds, as on the web: what it decided is the card's, not a message to the user.
+                if (source.kind != InternalCardReview.KIND && supervisionVisible(ordered, results, live)) { out += members; continue }
                 val lineId = BackgroundFolding.lineId(id)
                 val open = lineId in folding.open || ordered.any { it.id == folding.reveal }
                 out += ChatLine.Extra(lineId, BackgroundRound(lineId, source, live, open, members.toList()))

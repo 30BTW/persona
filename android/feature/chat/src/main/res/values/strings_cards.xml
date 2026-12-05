@@ -36,6 +36,9 @@
     <!-- #4314: a background round of the main conversation folded into one line. -->
     <string name="chat_background_round">%1$s · Reported from the background</string>
     <string name="chat_background_round_live">%1$s · Working in the background…</string>
+    <!-- Web #22683: a routed internal card review folded into one line; %1$s is the card's source (agent_question). -->
+    <string name="chat_card_review">Reviewed background card (%1$s)</string>
+    <string name="chat_card_review_live">Reviewing background card (%1$s)…</string>
     <!-- Needs you grouped by supervising conversation: a conversation without a title. -->
     <string name="chat_tray_other_conversation">Another conversation</string>
 </resources>

@@ -34,6 +34,8 @@
     <!-- #4314: a background round of the main conversation folded into one line. -->
     <string name="chat_background_round">%1$s · バックグラウンドからの報告</string>
     <string name="chat_background_round_live">%1$s · バックグラウンドで作業中…</string>
+    <string name="chat_card_review">バックグラウンドのカードを確認しました（%1$s）</string>
+    <string name="chat_card_review_live">バックグラウンドのカードを確認中（%1$s）…</string>
     <!-- Needs you grouped by supervising conversation: a conversation without a title. -->
     <string name="chat_tray_other_conversation">別の会話</string>
 </resources>
