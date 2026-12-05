@@ -114,10 +114,29 @@
     }
   }
 
+  function applyTheme(t) {
+    if (!t || typeof t !== "object") return;
+    if (typeof t.dark === "boolean") {
+      D.documentElement.style.colorScheme = t.dark ? "dark" : "light";
+    }
+    var vars = t.vars;
+    if (vars && typeof vars === "object") {
+      for (var k in vars) {
+        if (Object.prototype.hasOwnProperty.call(vars, k) && /^--p-[a-z0-9-]+$/.test(k)) {
+          var val = String(vars[k]);
+          if (val.length <= 256 && !/[;{}<>\\]|url\s*\(|@import|javascript:/i.test(val)) {
+            D.documentElement.style.setProperty(k, val);
+          }
+        }
+      }
+    }
+  }
+
   window.addEventListener("message", function (e) {
     var m = e.data;
     if (e.source !== P || !m || m.n !== N) return;
     if (m.hover === true) enableHover();
+    if (m.theme) applyTheme(m.theme);
     if (m.ops) for (var i = 0; i < m.ops.length; i++) apply(m.ops[i]);
     if (m.bm) {
       var c = nodes.get(m.bm);

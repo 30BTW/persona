@@ -132,5 +132,22 @@
   "sidebar_main_tasks_title": "Expand main chat tasks in the sidebar",
   "sidebar_main_tasks_hint": "In the wide sidebar, expand the main chat row to see its open tasks and their Agents, just like a pinned row.",
   "sidebar_main_tasks_activation": "Immediately.",
-  "sidebar_main_tasks_rollback": "Turn it off to restore the original sidebar."
+  "sidebar_main_tasks_rollback": "Turn it off to restore the original sidebar.",
+  "visual_answers_group": "Visual answers",
+  "visual_answers_density_title": "Visual answer density",
+  "visual_answers_density_hint": "Choose how interactive cards and diagrams appear in assistant replies.",
+  "visual_answers_density_auto": "Auto",
+  "visual_answers_density_compact": "Compact",
+  "visual_answers_density_text_only": "Text only",
+  "visual_answers_density_rollback": "Choose Auto to show interactive cards and diagrams again. Nothing is lost.",
+  "intelligent_ui_v1_title": "Seamless visual cards & automatic theme sync",
+  "intelligent_ui_v1_hint": "Use the streamlined card frame with floating controls, display mode switching (inline, side panel, fullscreen), and live theme token injection.",
+  "intelligent_ui_v1_rollback": "Turn this off anytime to return to the classic card frame immediately.",
+  "visual_answers_lane2b_title": "Native sandbox for non-sensitive diagrams (Web)",
+  "visual_answers_lane2b_hint": "Run explicitly non-sensitive technical visualizations in an opaque-origin browser sandbox with streaming DOM updates. Sensitive chats (Feishu, mail, local files, private notes, credentials, personal to-dos) always stay in strict isolated execution.",
+  "visual_answers_lane2b_rollback": "Turn this off anytime to run all browser HTML cards in the strict QuickJS isolated runtime.",
+  "visual_answers_scope": "This assistant, across your devices.",
+  "visual_answers_activation": "Takes effect immediately on open and newly received cards.",
+  "visual_answers_saved": "Saved. Open chats update immediately.",
+  "visual_answers_unsupported": "Update this assistant to change this setting."
 }

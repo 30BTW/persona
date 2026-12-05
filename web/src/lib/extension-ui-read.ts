@@ -38,6 +38,9 @@ export function readAction(raw: unknown): UIAction | undefined {
     const values = Object.fromEntries(Object.entries(raw.values).filter((e): e is [string, string] => typeof e[1] === "string"));
     if (Object.keys(values).length) a.values = values;
   }
+  if (isObject(raw.set) && Object.keys(raw.set).length > 0) {
+    a.set = raw.set;
+  }
   return a;
 }
 

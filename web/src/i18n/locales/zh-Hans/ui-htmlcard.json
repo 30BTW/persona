@@ -21,5 +21,17 @@
   "open": "打开",
   "changed": "卡片已更新，未发送任何内容",
   "elsewhere": "此卡片已在其他设备上回复",
-  "failed": "发送失败：{error}"
+  "failed": "发送失败：{error}",
+  "badge_short": "助手绘制",
+  "mode_inline": "内联",
+  "mode_side_panel": "侧栏",
+  "mode_fullscreen": "全屏",
+  "close": "关闭",
+  "run_native_sandbox": "在原生沙箱中运行",
+  "lane_tier1": "桌面原生沙箱",
+  "lane_2a": "严格隔离 QuickJS",
+  "lane_2b": "原生沙箱",
+  "lane_2c": "独立域沙箱",
+  "compact_expand": "展开交互图解",
+  "compact_collapse": "收起图解"
 }

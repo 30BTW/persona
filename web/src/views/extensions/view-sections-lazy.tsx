@@ -27,7 +27,7 @@ type CanvasProps = {
 export const GraphCanvas = lazyPage<CanvasProps>(() => import("./ViewBody10").then((m) => m.GraphCanvas));
 export const SceneCanvas = lazyPage<CanvasProps>(() => import("./ViewBody11").then((m) => m.SceneCanvas));
 
-type SectionsProps = ViewHandlers & { view: UIView; embedded?: boolean; compact?: boolean };
+type SectionsProps = ViewHandlers & { view: UIView; embedded?: boolean; compact?: boolean; unified?: boolean };
 
 const Sections = lazyPage<SectionsProps>(() => import("./ViewBody").then((m) => m.ViewSections), { idle: true });
 

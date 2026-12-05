@@ -7,6 +7,7 @@
 import { normalizeBundleAssetPath } from "./bundle-assets";
 import { CANVAS_AREA_MOST, CANVAS_SIDE_MOST, IMAGE_BYTES_MOST, LIMITS_CARD, type SanitizerLimits } from "./limits";
 import { BODY_ID, HEAD_ID, HTML_ID, type Op } from "./protocol";
+import { serializeThemeVarsCss } from "./theme-tokens";
 
 
 /** HTML elements drawn as they are. */
@@ -481,19 +482,20 @@ export function frameNonce(): string {
  * an opaque origin, without the app's storage, cookies or DOM. The card's code never runs here (it runs in QuickJS in a
  * worker); this frame's script only draws what the page checked and tells the page what the user did.
  */
-export function frameShell(dark: boolean, nonce: string, script: string): string {
+export function frameShell(dark: boolean, nonce: string, script: string, themeVars: Readonly<Record<string, string>> = {}): string {
   // the frame's own script (frame.js), never anything else: nothing in it may end or open a script element
   if (/<\/script|<script|<!--/i.test(script)) throw new Error("frame script: must not contain <script, </script or <!--");
   if (!/^[A-Za-z0-9_-]{16,}$/.test(nonce)) throw new Error("frame nonce: at least 16 URL-safe characters");
   const csp = frameCsp(nonce);
   const ink = dark ? "#f2f2f4" : "#1c1c1e";
   const link = dark ? "#6cb4ff" : "#0a66c2";
+  const rootCss = serializeThemeVarsCss(dark, themeVars);
   return (
     `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}">` +
     `<meta name="color-scheme" content="${dark ? "dark" : "light"}">` +
-    `<style>:root{color-scheme:${dark ? "dark" : "light"}}html,body{background:transparent}` +
-    `body{display:flow-root;margin:0;padding:12px;font:13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:${ink};overflow:auto;-webkit-text-size-adjust:100%}` +
-    `a{color:${link};text-decoration:underline;cursor:pointer}</style></head>` +
+    `<style>${rootCss}html,body{background:transparent}` +
+    `body{display:flow-root;margin:0;padding:12px;font:13px/1.5 var(--p-font-sans,system-ui,-apple-system,"Segoe UI",sans-serif);color:var(--p-ink,${ink});overflow:auto;-webkit-text-size-adjust:100%}` +
+    `a{color:var(--p-accent-ink,${link});text-decoration:underline;cursor:pointer}</style></head>` +
     `<body><script nonce="${nonce}">${script}</script></body></html>`
   );
 }

@@ -29,11 +29,11 @@ export * from "./extension-ui-slots";
 export * from "./extension-ui-presentation";
 
 /**
- * The UI version the web draws (context.ui_version): all of 13, including a code's navigate (CodeViews.tsx), the map
- * canvas (ViewBody12.tsx), the lazy 3D scene (ViewBody11.tsx), the graph canvas (ViewBody10.tsx), the columns layout
- * (ViewBody8.tsx) and a tile's gauge (ViewBody9.tsx).
+ * The UI version the web draws (context.ui_version): all of 14, including UI v14 reactive DataModel / `$expr` /
+ * `Action.set` and native primitives (`cell_strip`, `matrix_grid`, `diagram`, `formula`, `control_bar`), plus
+ * code navigate (v13), map canvas (v12), 3D scene (v11), graph canvas (v10), tile gauge (v9), and columns layout (v8).
  */
-export const UI_VERSION = 13;
+export const UI_VERSION = 14;
 
 export interface UIAction {
   id: string;
@@ -47,6 +47,8 @@ export interface UIAction {
   push?: UIPush;
   /** UI version 4: values the action carries, sent with the fields' and the component's (these win on a name). */
   values?: Record<string, string>;
+  /** UI version 14: local DataModel mutation map (zero Hub roundtrip). */
+  set?: Record<string, unknown>;
 }
 
 /** A page pushed on the navigation stack (docs/extensions/extensions.md "Page navigation"): drawn with this state, by this ui (the same one
@@ -422,6 +424,10 @@ export interface UIView {
   layout?: "stack" | "split" | "columns" | string;
   /** UI version 5: the pending review's bar */
   review?: UIReview;
+  /** UI version 14: bounded client-local reactive DataModel. */
+  model?: Record<string, unknown>;
+  /** UI version 14: preferred display mode ("inline" | "side_panel" | "fullscreen"). */
+  display_mode?: "inline" | "side_panel" | "fullscreen" | string;
 }
 
 /** The pending review (UI version 5): how many drafts, a summary sent as name with the button pressed, discard. */
@@ -711,6 +717,7 @@ export const KNOWN_ITEMS: readonly string[] = [
   "graph", // UI version 10
   "scene", // UI version 11
   "map", // UI version 12
+  "cell_strip", "matrix_grid", "diagram", "formula", "control_bar", // UI version 14
 ];
 
 /** An item the web can draw: a known type with what it needs to be drawn at all (a chart with points, a grid with stats). */
@@ -759,6 +766,17 @@ function drawable(it: unknown): it is UIItem {
     // UI version 12: an interactive map with required alt text and valid geometry
     case "map":
       return Boolean(readMap(it));
+    // UI version 14: reactive visual primitives & local controls
+    case "cell_strip":
+      return Array.isArray(it.cells) && it.cells.length > 0 && it.cells.every(isObject);
+    case "matrix_grid":
+      return typeof it.columns === "number" && it.columns >= 1 && Array.isArray(it.cells) && it.cells.length > 0;
+    case "diagram":
+      return typeof it.alt === "string" && !!it.alt && Array.isArray(it.view_box) && it.view_box.length === 4 && Array.isArray(it.nodes) && it.nodes.length > 0;
+    case "formula":
+      return Array.isArray(it.terms) && it.terms.length > 0;
+    case "control_bar":
+      return (it.kind === "pills" || it.kind === "slider") && typeof it.bind === "string" && !!it.bind;
     default:
       return true;
   }
@@ -795,6 +813,10 @@ export function readView(raw: unknown, opts: { html?: boolean } = {}): UIView {
   if (typeof raw.title === "string") view.title = raw.title;
   if (typeof raw.state === "string") view.state = raw.state;
   if (typeof raw.refresh_after === "number") view.refresh_after = raw.refresh_after;
+  if (isObject(raw.model)) view.model = raw.model;
+  if (raw.display_mode === "inline" || raw.display_mode === "side_panel" || raw.display_mode === "fullscreen") {
+    view.display_mode = raw.display_mode;
+  }
   if (isObject(raw.search) && readAction(raw.search.action)) {
     view.search = {
       action: readAction(raw.search.action)!,

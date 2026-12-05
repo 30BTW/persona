@@ -30,6 +30,8 @@ export const CardItem = createContext<{ id: string; text: string } | null>(null)
 
 /** Whether html components run here: matches WEB_HTML_RUNTIME_VERIFIED (dev pages and tests may set it for themselves). */
 export const HtmlRuntime = createContext<boolean>(true);
+/** Export / Share as Image mode: renders UI v14 live `View.model` state directly as static visuals without interactive chrome. */
+export const CardExportMode = createContext<boolean>(false);
 
 const AssistantCardBody = lazyPage(() => import("./AssistantCardBody").then((m) => m.AssistantCardBody));
 const LiveCardBody = lazyPage(() => import("./AssistantCardBody").then((m) => m.LiveCardBody));

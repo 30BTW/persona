@@ -132,5 +132,22 @@
   "sidebar_main_tasks_title": "侧栏主对话展开任务",
   "sidebar_main_tasks_hint": "在宽屏侧栏里，主对话行和常驻行一样，可以展开查看在办任务及其 Agent。",
   "sidebar_main_tasks_activation": "立即生效。",
-  "sidebar_main_tasks_rollback": "关闭后侧栏立即恢复原样。"
+  "sidebar_main_tasks_rollback": "关闭后侧栏立即恢复原样。",
+  "visual_answers_group": "智能可视化卡片",
+  "visual_answers_density_title": "视觉卡片展示密度",
+  "visual_answers_density_hint": "控制助手回复中交互卡片与图解的呈现方式。",
+  "visual_answers_density_auto": "自动",
+  "visual_answers_density_compact": "精简",
+  "visual_answers_density_text_only": "仅文本",
+  "visual_answers_density_rollback": "切换回「自动」即可恢复展示完整交互卡片与图解，不会丢失任何内容。",
+  "intelligent_ui_v1_title": "无边框去噪卡片与实时主题同步",
+  "intelligent_ui_v1_hint": "使用轻量悬浮操作栏、三态展示切换（内联 / 侧栏 / 全屏）以及自动主题色变量热更新。",
+  "intelligent_ui_v1_rollback": "随时关闭即可立即恢复经典卡片边框样式。",
+  "visual_answers_lane2b_title": "非敏感技术图解原生沙箱（纯 Web）",
+  "visual_answers_lane2b_hint": "在纯 Web 端将明确标注为非敏感的技术原理图解与算力模拟运行在不透明源浏览器沙箱中并启用流式 DOM 更新。涉及飞书、邮件、本地文件、私有笔记、凭据或个人待办的高敏对话始终锁定在严格隔离模式。",
+  "visual_answers_lane2b_rollback": "随时关闭即可让所有纯 Web HTML 卡片回归严格 QuickJS 隔离运行时。",
+  "visual_answers_scope": "此助手，同步至你的全部设备。",
+  "visual_answers_activation": "立即生效，作用于当前已打开及新收到的卡片。",
+  "visual_answers_saved": "已保存，当前对话立即更新。",
+  "visual_answers_unsupported": "请更新此助手后再修改该设置。"
 }

@@ -1416,6 +1416,12 @@ export interface AssistantInfo extends TodoReadMetadata {
   agents_highlights?: boolean;
   /** Settings preview Labs toggle (#23352); off by default and absent from older hubs. */
   settings_v2?: boolean;
+  /** Visual answer density preference: "auto" (default), "compact", or "text_only". */
+  visual_answers_density?: "auto" | "compact" | "text_only";
+  /** Phase 1 borderless container & semantic `--p-*` theme injection Lab toggle; off by default. */
+  intelligent_ui_v1?: boolean;
+  /** Phase 3 pure-Web Lane 2B opaque-origin srcdoc sandbox Lab toggle for non-sensitive visuals; off by default. */
+  visual_answers_lane2b?: boolean;
   /** Additive receipts for Labs experiments. Older managers omit the field. */
   labs_seen?: string[];
   conversations: Session[];

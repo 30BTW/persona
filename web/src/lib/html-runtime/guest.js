@@ -1035,7 +1035,14 @@
     const id = ++bridgeSeq;
     return new Promise((resolve) => { pending.set(id, resolve); H.bridge(id, kind, value); });
   }
+  const personaHost = Object.freeze({
+    bridgeVersion: "1.1",
+    displayModes: Object.freeze(["inline", "side_panel", "fullscreen"]),
+    tier: "lane2a",
+    mcpAppsReady: false,
+  });
   const persona = Object.freeze({
+    host: personaHost,
     reply(text) {
       if (typeof text !== "string") return Promise.reject(new TypeError("persona.reply: text must be a string"));
       return bridgeCall("reply", text);

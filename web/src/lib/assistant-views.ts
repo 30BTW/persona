@@ -33,6 +33,8 @@ export interface CardDraft {
   values: Record<string, string>;
   /** Named pages pushed, the top last (empty: the root). */
   stack: string[];
+  /** UI v14 client-local reactive DataModel overrides (never synced to hub until explicit reply submit). */
+  model?: Record<string, unknown>;
   /** A submit under way or failed, kept for "Retry" with the same client_msg_id. */
   sending?: Sending;
   /** The last thing that went wrong, shown on the card. */

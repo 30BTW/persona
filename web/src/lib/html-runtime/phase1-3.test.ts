@@ -1,0 +1,375 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMcpAppsHostBridge, sanitizeToolInput, SEP_1865_PROTOCOL_VERSION } from "./mcp-apps-bridge";
+import { createThrottledHtmlMorpher, extractStreamingHtmlParts } from "./morphdom";
+import { buildLane2CProxyUrl, buildNativeSandboxDocument, NATIVE_SANDBOX_CSP } from "./native-frame";
+import { frameShell } from "./sanitize";
+import {
+  defaultThemeTokens,
+  observePageThemeTokens,
+  P_TOKEN_NAMES,
+  readPageThemeTokens,
+  sanitizeThemeValue,
+  serializeThemeVarsCss,
+} from "./theme-tokens";
+import {
+  buildPersonaHostCapability,
+  effectiveDisplayMode,
+  isValidCrossOriginSandbox,
+  resolveHtmlExecutionLane,
+} from "./tier-router";
+import { visualAnswersLabsSource } from "../labs-visual-answers";
+import { parseDocument } from "../configuration/contract";
+
+describe("Phase 1: --p-* semantic theme tokens & hot-updates", () => {
+  beforeEach(() => {
+    document.documentElement.className = "";
+    document.documentElement.removeAttribute("style");
+    document.documentElement.removeAttribute("data-light-theme");
+    document.documentElement.removeAttribute("data-dark-theme");
+  });
+
+  it("injects all 25 --p-* semantic variables into frameShell while preserving frameShell invariants", () => {
+    expect(P_TOKEN_NAMES).toHaveLength(25);
+    const vars = defaultThemeTokens(true);
+    const html = frameShell(true, "N0nceN0nceN0nce0", "/*script*/", vars);
+    expect(frameShell.length).toBe(3);
+    for (const token of P_TOKEN_NAMES) {
+      expect(html, token).toContain(`${token}:`);
+    }
+    expect(html.endsWith('</style></head><body><script nonce="N0nceN0nceN0nce0">/*script*/</script></body></html>')).toBe(true);
+  });
+
+  it("strips unsafe CSS values and observes live theme changes without reloading", async () => {
+    expect(sanitizeThemeValue("#112233")).toBe("#112233");
+    expect(sanitizeThemeValue("url(https://evil.test/x)")).toBe("");
+    expect(sanitizeThemeValue("red; } body { background: url(x)")).toBe("");
+    expect(serializeThemeVarsCss(false, { "--p-accent": "url(https://evil.test)" })).not.toContain("evil.test");
+
+    document.documentElement.style.setProperty("--accent", "#ff5500");
+    expect(readPageThemeTokens().vars["--p-accent"]).toBe("#ff5500");
+
+    const updates: boolean[] = [];
+    const stop = observePageThemeTokens((snap) => updates.push(snap.dark));
+    expect(updates).toEqual([false]);
+
+    document.documentElement.classList.add("dark");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(updates).toEqual([false, true]);
+    stop();
+  });
+});
+
+describe("Phase 1 & 3: 3-Tier & sensitivity router + Desktop Tier 1", () => {
+  it("routes verified Electron Desktop to Tier 1 and falls back unverified Desktop to Lane 2A", () => {
+    const verified = resolveHtmlExecutionLane({
+      desktopSandbox: { mode: "electron-webrequest", verified: true, frameMarker: "__p:", partition: "persona-assistant-html" },
+      sensitivity: "sensitive",
+    });
+    expect(verified.lane).toBe("tier1");
+
+    const unverified = resolveHtmlExecutionLane({
+      desktopSandbox: { mode: "electron-webrequest", verified: false, frameMarker: "__p:", partition: "persona-assistant-html" },
+      sensitivity: "sensitive",
+    });
+    expect(unverified.lane).toBe("lane2a");
+  });
+
+  it("locks sensitive or unclassified cards to Lane 2A even when visual_answers_lane2b is ON", () => {
+    expect(
+      resolveHtmlExecutionLane({ sensitivity: "sensitive", lane2bLabEnabled: true, userApprovedLane2b: true }).lane,
+    ).toBe("lane2a");
+    expect(resolveHtmlExecutionLane({ sensitivity: undefined, lane2bLabEnabled: true }).lane).toBe("lane2a");
+  });
+
+  it("routes non_sensitive to Lane 2B on Lab toggle or explicit user approval, and Lane 2C on valid cross-origin sandbox_origin", () => {
+    const defaultNonSens = resolveHtmlExecutionLane({ sensitivity: "non_sensitive", lane2bLabEnabled: false });
+    expect(defaultNonSens.lane).toBe("lane2a");
+    expect(defaultNonSens.canOfferLane2bUpgrade).toBe(true);
+
+    expect(resolveHtmlExecutionLane({ sensitivity: "non_sensitive", lane2bLabEnabled: true }).lane).toBe("lane2b");
+    expect(resolveHtmlExecutionLane({ sensitivity: "non_sensitive", userApprovedLane2b: true }).lane).toBe("lane2b");
+
+    expect(isValidCrossOriginSandbox("https://sandbox.example.com", "https://hub.example.com")).toBe("https://sandbox.example.com");
+    expect(isValidCrossOriginSandbox("https://hub.example.com", "https://hub.example.com")).toBeNull();
+    expect(
+      resolveHtmlExecutionLane({
+        sandboxOrigin: "https://sandbox.example.com",
+        pageOrigin: "https://hub.example.com",
+        sensitivity: "non_sensitive",
+      }).lane,
+    ).toBe("lane2c");
+    expect(buildLane2CProxyUrl("https://sandbox.example.com", "nonce123")).toContain("nonce=nonce123");
+  });
+
+  it("falls back side_panel to fullscreen on narrow screens and freezes window.persona.host v1.1", () => {
+    expect(effectiveDisplayMode("side_panel", 1280)).toBe("side_panel");
+    expect(effectiveDisplayMode("side_panel", 640)).toBe("fullscreen");
+    const cap = buildPersonaHostCapability("lane2b");
+    expect(cap).toEqual({
+      bridgeVersion: "1.1",
+      displayModes: ["inline", "side_panel", "fullscreen"],
+      tier: "lane2b",
+      mcpAppsReady: true,
+    });
+    expect(Object.isFrozen(cap)).toBe(true);
+  });
+});
+
+describe("Phase 3: 50–100 ms throttled morphdom streaming diff", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("diffs styles & DOM incrementally, preserves focused input state, and defers <script> until commit()", () => {
+    const parts = extractStreamingHtmlParts("<style>.a{color:red}</style><p>hi</p><script>incomplete(");
+    expect(parts.styles).toEqual([".a{color:red}"]);
+    expect(parts.bodyHtml).toContain("<p>hi</p>");
+    expect(parts.bodyHtml).not.toContain("<script");
+    expect(parts.hasOpenScript).toBe(true);
+
+    const container = document.createElement("div");
+    const styleEl = document.createElement("style");
+    document.body.append(styleEl, container);
+    const committedScripts: string[] = [];
+
+    const morpher = createThrottledHtmlMorpher({
+      targetRoot: container,
+      styleElement: styleEl,
+      intervalMs: 75,
+      onCommitScripts: (scripts) => committedScripts.push(...scripts),
+    });
+
+    morpher.push(`<style>.x{color:red}</style><div id="k"><input id="in" value="initial" /><span>step1</span></div><script>run1()</script>`);
+    expect(morpher.appliedCount).toBe(1);
+    expect(committedScripts).toEqual([]); // deferred!
+    expect(styleEl.textContent).toBe(".x{color:red}");
+
+    const input = container.querySelector<HTMLInputElement>("#in")!;
+    input.focus();
+    input.value = "user-typed";
+
+    // Rapid pushes within 75 ms window coalesce
+    morpher.push(`<style>.x{color:blue}</style><div id="k"><input id="in" value="initial" /><span>step2</span></div>`);
+    morpher.push(`<style>.x{color:green}</style><div id="k"><input id="in" value="initial" /><span>step3</span></div>`);
+    expect(morpher.appliedCount).toBe(1);
+
+    vi.advanceTimersByTime(80);
+    expect(morpher.appliedCount).toBe(2);
+    expect(container.querySelector("#in")).toBe(input);
+    expect(input.value).toBe("user-typed");
+    expect(container.textContent).toContain("step3");
+    expect(styleEl.textContent).toBe(".x{color:green}");
+    expect(committedScripts).toEqual([]);
+
+    morpher.commit(`<style>.x{color:green}</style><div id="k"><input id="in" value="initial" /><span>done</span></div><script>hydrate()</script>`);
+    expect(committedScripts).toEqual(["hydrate()"]);
+    morpher.dispose();
+    container.remove();
+    styleEl.remove();
+  });
+});
+
+describe("Phase 3: SEP-1865 JSON-RPC 2.0 Host Bridge Adapter", () => {
+  it("handles all 8 SEP-1865 lifecycle methods/notifications with native confirmation & security checks", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const onMessage = vi.fn(async () => true);
+    const onOpenLink = vi.fn(async () => true);
+    const onSizeChanged = vi.fn();
+    let mode: "inline" | "side_panel" | "fullscreen" = "inline";
+
+    const bridge = createMcpAppsHostBridge({
+      nonce: "nonce-abc",
+      getContext: () => ({
+        theme: "dark",
+        themeVars: defaultThemeTokens(true),
+        locale: "en",
+        containerWidth: 480,
+        displayMode: mode,
+        availableDisplayModes: ["inline", "side_panel", "fullscreen"],
+        tier: "lane2b",
+        networkBlocked: true,
+      }),
+      postToGuest: (m) => sent.push(m),
+      onMessage,
+      onOpenLink,
+      onSizeChanged,
+      onRequestDisplayMode: (next) => {
+        mode = next;
+        return next;
+      },
+      getViewportWidth: () => 1280,
+    });
+
+    // 1. ui/initialize
+    await bridge.handleGuestMessage({ jsonrpc: "2.0", id: 1, method: "ui/initialize", n: "nonce-abc" });
+    expect(bridge.initialized).toBe(true);
+    expect(sent.at(-1)).toMatchObject({
+      jsonrpc: "2.0",
+      id: 1,
+      result: {
+        protocolVersion: SEP_1865_PROTOCOL_VERSION,
+        hostContext: { theme: "dark", tier: "lane2b", networkBlocked: true },
+      },
+    });
+
+    // 2. ui/notifications/tool-input-partial locks writes & strips secrets
+    bridge.sendToolInputPartial({ query: "roofline", hub_token: "secret-leak" });
+    expect(bridge.streamingLocked).toBe(true);
+    expect(sent.at(-1)).toMatchObject({
+      method: "ui/notifications/tool-input-partial",
+      params: { arguments: { query: "roofline" } },
+    });
+    expect(sanitizeToolInput({ cookie: "x", ok: 1 })).toEqual({ ok: 1 });
+
+    // ui/message rejected while streamingLocked
+    await bridge.handleGuestMessage({ jsonrpc: "2.0", id: 2, method: "ui/message", params: { text: "hi" }, n: "nonce-abc" });
+    expect(onMessage).not.toHaveBeenCalled();
+    expect((sent.at(-1) as { error?: { code: number } }).error?.code).toBe(-32001);
+
+    // 3. ui/notifications/tool-input unlocks writes
+    bridge.sendToolInput({ query: "roofline", batch: 128 });
+    expect(bridge.streamingLocked).toBe(false);
+
+    // 4. ui/message routes to Persona native confirmation
+    await bridge.handleGuestMessage({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "ui/message",
+      params: { content: { type: "text", text: "Apply B=128" } },
+      n: "nonce-abc",
+    });
+    expect(onMessage).toHaveBeenCalledWith("Apply B=128");
+    expect(sent.at(-1)).toMatchObject({ id: 3, result: { accepted: true, isError: false } });
+
+    // 5. ui/open-link blocks javascript: and allows https://
+    await bridge.handleGuestMessage({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "ui/open-link",
+      params: { url: "javascript:alert(1)" },
+      n: "nonce-abc",
+    });
+    expect(onOpenLink).not.toHaveBeenCalled();
+    expect((sent.at(-1) as { error?: { code: number } }).error?.code).toBe(-32602);
+
+    await bridge.handleGuestMessage({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "ui/open-link",
+      params: { url: "https://example.com/docs" },
+      n: "nonce-abc",
+    });
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.com/docs");
+
+    // 6. ui/size-changed clamps to [44..640] in inline mode
+    await bridge.handleGuestMessage({ jsonrpc: "2.0", method: "ui/size-changed", params: { height: 9999 }, n: "nonce-abc" });
+    expect(onSizeChanged).toHaveBeenCalledWith(640);
+
+    // 7. ui/request-display-mode maps pip -> side_panel on wide viewport
+    await bridge.handleGuestMessage({ jsonrpc: "2.0", id: 6, method: "ui/request-display-mode", params: { mode: "pip" }, n: "nonce-abc" });
+    expect(sent.at(-1)).toMatchObject({ id: 6, result: { mode: "side_panel" } });
+
+    // 8. ui/notifications/host-context-changed
+    bridge.sendHostContextChanged({ theme: "light" });
+    expect(sent.at(-1)).toMatchObject({
+      method: "ui/notifications/host-context-changed",
+      params: { theme: "light" },
+    });
+
+    // Wrong nonce ignored
+    expect(await bridge.handleGuestMessage({ jsonrpc: "2.0", id: 7, method: "ui/initialize", n: "wrong" })).toBe(false);
+    bridge.dispose();
+
+    // Verify native sandbox document carries strict default-src 'none' CSP & --p-* tokens
+    const doc = buildNativeSandboxDocument({ html: "<p>hello</p>", nonce: "n1234567890abcdef", tier: "lane2b", dark: false });
+    expect(doc).toContain(NATIVE_SANDBOX_CSP);
+    expect(doc).toContain("--p-accent:");
+    expect(doc).toContain('bridgeVersion:"1.1"');
+  });
+
+  it("recursively redacts sensitive keys inside arrays and enforces depth cap", () => {
+    expect(
+      sanitizeToolInput({
+        accounts: [
+          { user: "alice", password: "p1", nested: { access_token: "t1", role: "reader" } },
+          { user: "bob", secret: "s2", tags: ["ops", { authorization: "Bearer x", ok: 1 }] },
+        ],
+        matrix: [[{ cookie: "c=1", label: "cell" }]],
+        primitives: [1, "two", false, null],
+      }),
+    ).toEqual({
+      accounts: [
+        { user: "alice", nested: { role: "reader" } },
+        { user: "bob", tags: ["ops", { ok: 1 }] },
+      ],
+      matrix: [[{ label: "cell" }]],
+      primitives: [1, "two", false, null],
+    });
+
+    // Deeply nested arrays beyond depth cap never leak raw secrets
+    const deep = {
+      l1: { l2: { l3: { l4: { l5: { l6: [{ password: "leak", keep: 1 }] } } } } },
+    };
+    const sanitized = sanitizeToolInput(deep);
+    expect(JSON.stringify(sanitized)).not.toContain("leak");
+    expect(JSON.stringify(sanitized)).not.toContain("password");
+  });
+});
+
+describe("Phase 1: Settings › Labs visualAnswersLabsSource", () => {
+  it("reads and updates visual_answers_density, intelligent_ui_v1, and visual_answers_lane2b with CAS expected_* fields", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          manager: "assistant",
+          visual_answers_density: "auto",
+          intelligent_ui_v1: false,
+          visual_answers_lane2b: false,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const source = visualAnswersLabsSource("assistant");
+    const doc = parseDocument(await source.read()).doc;
+    expect(doc.values).toEqual({
+      visual_answers_density: "auto",
+      intelligent_ui_v1: false,
+      visual_answers_lane2b: false,
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          manager: "assistant",
+          visual_answers_density: "compact",
+          intelligent_ui_v1: true,
+          visual_answers_lane2b: false,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const updated = parseDocument(
+      await source.update({
+        schema_version: doc.schema_version,
+        id: doc.id,
+        revision: doc.revision,
+        changes: { visual_answers_density: "compact", intelligent_ui_v1: true },
+      }),
+    ).doc;
+    expect(updated.values.visual_answers_density).toBe("compact");
+    expect(updated.values.intelligent_ui_v1).toBe(true);
+    const [, init] = fetchMock.mock.calls[1];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      visual_answers_density: "compact",
+      expected_visual_answers_density: "auto",
+      intelligent_ui_v1: true,
+      expected_intelligent_ui_v1: false,
+    });
+    fetchMock.mockRestore();
+  });
+});

@@ -19,6 +19,7 @@ import { getSession } from "../../lib/store";
 import { agentLabel } from "../../lib/mentions";
 import { Button, Dialog, Spinner, Switch, toast } from "../../ui/atoms";
 import { SessionMark } from "../../ui/AgentMark";
+import { CardConversation, CardExportMode, CardItem } from "../../ui/AssistantCard";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { ReplyPicturesExport } from "../../ui/ReplyImages";
@@ -243,6 +244,7 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
 /** What html-to-image draws: not a code block's Copy (ReplyBlocks CodeBar, its language stays) nor a diagram's tools
  *  (Mermaid, always shown on a touch screen); a card's controls are drawn as they look elsewhere. */
 function keep(node: HTMLElement): boolean {
+  if (node instanceof HTMLElement && node.closest("[data-html-floating-bar]")) return false;
   return !(node instanceof HTMLButtonElement && node.closest("pre, [data-code-bar], [data-mermaid]"));
 }
 
@@ -296,11 +298,17 @@ function ExportMessageView({ message: m, chat }: { message: ExportMessage; chat:
         {m.role === "persona" ? <PersonaAvatar size={16} /> : m.role === "agent" && session ? <SessionMark s={session} size={16} /> : <Icon name="chat" size={14} />}
         {m.author}
       </span>
-      <ReplyPicturesExport.Provider value>
-        <div className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]!">
-          <Markdown text={m.text} mid={chat.mid} cwd={session?.cwd} lineBreaks />
-        </div>
-      </ReplyPicturesExport.Provider>
+      <CardExportMode.Provider value>
+        <CardConversation.Provider value={chat.sid}>
+          <CardItem.Provider value={{ id: m.id, text: m.text }}>
+            <ReplyPicturesExport.Provider value>
+              <div className="[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]!">
+                <Markdown text={m.text} mid={chat.mid} cwd={session?.cwd} lineBreaks />
+              </div>
+            </ReplyPicturesExport.Provider>
+          </CardItem.Provider>
+        </CardConversation.Provider>
+      </CardExportMode.Provider>
     </div>
   );
 }

@@ -83,6 +83,8 @@ export interface State {
   readOnlySession: boolean;
   /** RFC3339 expiry timestamp announced by the hub for a read-only session (`hello.expires_at`). */
   readOnlyExpiresAt: string;
+  /** Optional cross-origin sandbox host advertised by `hello.sandbox_origin` for Lane 2C dual-iframe proxy. */
+  sandboxOrigin: string;
   /** This hub's name and its interconnected group (docs/archive/operations/plan-hub-mesh.md 2.6); empty on older hubs. */
   hubName: string;
   mesh: MeshHub[];
@@ -182,6 +184,7 @@ let state: State = {
   pushGrading: false,
   readOnlySession: isTemporaryViewSession(),
   readOnlyExpiresAt: "",
+  sandboxOrigin: "",
   hubName: "",
   mesh: [],
   machines: [],
@@ -1201,6 +1204,7 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
         pushGrading: msg.push_grading === true,
         readOnlySession: msg.read_only === true || isTemporaryViewSession(),
         readOnlyExpiresAt: typeof msg.expires_at === "string" ? msg.expires_at : "",
+        sandboxOrigin: typeof msg.sandbox_origin === "string" ? msg.sandbox_origin : "",
         hubName: typeof msg.hub_name === "string" ? msg.hub_name : "",
         mesh: Array.isArray(mesh) ? mesh : [],
       });
@@ -2650,6 +2654,7 @@ export function reset() {
     pushGrading: false,
     readOnlySession: isTemporaryViewSession(),
     readOnlyExpiresAt: "",
+    sandboxOrigin: "",
     conn: "connecting",
     link: { ...NO_LINK, networkUp: networkUp() },
   });

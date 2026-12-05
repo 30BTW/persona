@@ -53,12 +53,16 @@ export interface RunOptions {
   bundleResources?: BundleResources;
   /** A privileged bundle action from one live, trusted click. */
   onAction?: (action: string, payload: ActionPayload, signal: AbortSignal) => Promise<ActionResult | false>;
+  /** Semantic `--p-*` theme variables injected into the initial frame shell. */
+  themeVars?: Readonly<Record<string, string>>;
   /** Made for tests: another worker (the same code, another URL). */
   worker?: () => Worker;
 }
 
 export interface RunningCard {
   stop(): void;
+  /** Hot-updates `--p-*` theme variables and color-scheme inside the running display frame without reloading. */
+  updateTheme?(dark: boolean, vars: Readonly<Record<string, string>>): void;
 }
 
 const newWorker = () => new Worker(new URL("./html-runtime.worker.ts", import.meta.url), { type: "module", name: "persona-html-card" });
@@ -72,9 +76,14 @@ export function runCard(o: RunOptions): RunningCard {
   const batches: number[] = [];
   const actionController = new AbortController();
 
+  let sendTheme: ((dark: boolean, vars: Readonly<Record<string, string>>) => void) | null = null;
+  let queuedTheme: { dark: boolean; vars: Readonly<Record<string, string>> } | null = null;
+
   const finish = (reason: StopReason | "user") => {
     if (done) return;
     done = true;
+    sendTheme = null;
+    queuedTheme = null;
     worker?.terminate();
     worker = null;
     actionController.abort();
@@ -111,6 +120,11 @@ export function runCard(o: RunOptions): RunningCard {
     let frameReady = false;
     const pending: Clean[][] = [];
     const toFrame = (m: Record<string, unknown>, transfer: Transferable[] = []) => o.frame.contentWindow?.postMessage({ ...m, n: nonce }, "*", transfer);
+    sendTheme = (dark, vars) => {
+      if (done) return;
+      if (frameReady) toFrame({ theme: { dark, vars } });
+      else queuedTheme = { dark, vars };
+    };
     // The frame's messages: from this frame's window only (its origin is "null", so never judged by origin), carrying
     // its nonce, in the shape frame.js sends, within a rate. Only an actual
     // click in this display can mint a one-use action permit.
@@ -129,6 +143,10 @@ export function runCard(o: RunOptions): RunningCard {
       if (m.ready === true && !frameReady) {
         frameReady = true;
         if (allowHover) toFrame({ hover: true });
+        if (queuedTheme) {
+          toFrame({ theme: queuedTheme });
+          queuedTheme = null;
+        }
         for (const ops of pending.splice(0)) toFrame({ ops });
         return;
       }
@@ -148,7 +166,7 @@ export function runCard(o: RunOptions): RunningCard {
     };
     window.addEventListener("message", onFrame);
     cleanups.push(() => window.removeEventListener("message", onFrame));
-    o.frame.srcdoc = frameShell(o.info.dark, nonce, FRAME_SCRIPT);
+    o.frame.srcdoc = frameShell(o.info.dark, nonce, FRAME_SCRIPT, o.themeVars);
 
     worker = (o.worker ?? newWorker)();
     worker.onerror = () => finish("crash");
@@ -248,7 +266,14 @@ export function runCard(o: RunOptions): RunningCard {
     post({ type: "start", module, html: o.html, info: startInfo, profile, resources });
   })().catch(() => finish("crash"));
 
-  return { stop: () => finish("user") };
+  return {
+    stop: () => finish("user"),
+    updateTheme: (dark, vars) => {
+      if (done) return;
+      if (sendTheme) sendTheme(dark, vars);
+      else queuedTheme = { dark, vars };
+    },
+  };
 }
 
 const EVENT_TYPES = new Set(["click", "input", "change", "keydown", "toggle", "focus"]);

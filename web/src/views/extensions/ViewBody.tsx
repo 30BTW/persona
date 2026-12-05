@@ -28,6 +28,13 @@ import { SegmentedTrack } from "../../ui/Segmented";
 import { colorOf, hue, hueTint } from "../../lib/extension-ui-v6";
 import { Badge, Carousel, DateInput, glyphOf, Grid, ImageItem, MultiChoice, MultilineInput, SliderLine, Sparkline, TrailingControl, useImage, useRowMenu, type V6Handlers } from "./ViewBody6";
 
+const ViewBody14Item = lazyPage<{
+  item: UIItem;
+  model?: Record<string, unknown>;
+  onModelChange?: (key: string, value: string | number | boolean) => void;
+  exportMode?: boolean;
+}>(() => import("./ViewBody14").then((m) => m.ViewBody14Item));
+
 // UI version 4's code hosting items (CodeViews.tsx, DiffReview.tsx) are their own chunks too: only an extension's code
 // review or file browser draws them, never the assistant's cards (ui/AssistantCard.tsx), which bring this file into the
 // app's first chunk (#1794). They load with the first such item, not at idle (lib/lazy-page.ts), and each is drawn under
@@ -108,6 +115,11 @@ export interface ViewHandlers extends V6Handlers {
   renderHtml?: (item: UIItem) => ReactNode;
   /** UI version 8 (ViewBody8.tsx): a section's title with its icon and link, or undefined for the plain one. */
   head?: (at: SectionHeadAt, handlers: ViewHandlers) => ReactNode;
+  /** UI version 14: client-local reactive DataModel snapshot and zero-roundtrip mutator. */
+  model?: Record<string, unknown>;
+  onModelChange?: (key: string, value: string | number | boolean) => void;
+  /** Export / Share as Image mode: renders live state cleanly while disabling interactive controls. */
+  exportMode?: boolean;
 }
 
 /** Where a section's title is drawn: the section, the kind of place it is in, and whether it heads several cards. */
@@ -115,18 +127,15 @@ export type SectionHeadAt = { section: UISection; card?: boolean; compact?: bool
 
 export { INERT } from "./view-sections-lazy";
 
-/** A view's sections. `embedded`: inside another page (lighter); `compact`: a card (no chrome, small charts). */
-export function ViewSections({ view, embedded, compact, ...handlers }: ViewHandlers & { view: UIView; embedded?: boolean; compact?: boolean }) {
+/** A view's sections. `embedded`: inside another page (lighter); `compact`: a card (no chrome, small charts); `unified`: single outer UI v14 card with 1px hairlines. */
+export function ViewSections({ view, embedded, compact, unified, ...handlers }: ViewHandlers & { view: UIView; embedded?: boolean; compact?: boolean; unified?: boolean }) {
   if (!handlers.head && (view.layout === "columns" || view.sections.some((s) => s.icon || s.link || s.columns)))
     return <Suspense fallback={<Loading />}><Sections8 view={view} embedded={embedded} compact={compact} {...handlers} /></Suspense>;
   if (view.layout === "split" && !compact && !embedded) return <SplitSections view={view} {...handlers} />;
-  return (
-    <>
-      {view.sections.map((s, i) => (
-        <Section key={s.key ?? i} section={s} embedded={embedded} compact={compact} {...handlers} />
-      ))}
-    </>
-  );
+  const body = view.sections.map((s, i) => (
+    <Section key={s.key ?? i} section={s} embedded={embedded} compact={compact} unified={unified} {...handlers} />
+  ));
+  return unified ? <div className="p-v14-sections">{body}</div> : <>{body}</>;
 }
 
 /** Scrolls the page to a file's diff (a file tree without an action, on a page of diffs). */
@@ -186,6 +195,8 @@ interface SectionProps extends ViewHandlers {
   section: UISection;
   embedded?: boolean;
   compact?: boolean;
+  /** Unified UI v14 single-card mode: no nested section boxes, separated by 1px hairlines. */
+  unified?: boolean;
   /** In a split view's side pane: no card of its own (the pane is one). */
   bare?: boolean;
   /** UI version 8: in a card of a columns view (ViewBody8.tsx draws the card and the title): no card of its own. */
@@ -197,7 +208,7 @@ interface SectionProps extends ViewHandlers {
 /** The components drawn as cards of their own, one under another, not inside the section's card. */
 const STANDALONE = new Set(["code", "diff", "comment_thread", "grid", "carousel", "html"]);
 
-export function Section({ section, embedded, compact, bare, card, onPicked, ...rest }: SectionProps) {
+export function Section({ section, embedded, compact, unified, bare, card, onPicked, ...rest }: SectionProps) {
   // Section-level callbacks (including MoreLine) use the section's key under the explicit stream adapter.
   if (section.key && rest.nodeHandlers) rest = { ...rest, ...rest.nodeHandlers(section.key), nodeHandlers: rest.nodeHandlers };
   const items = section.items ?? [];
@@ -205,7 +216,7 @@ export function Section({ section, embedded, compact, bare, card, onPicked, ...r
   // runs of ordinary items share the section's card; a code, a diff or a thread is a card of its own
   const runs: { standalone: boolean; items: UIItem[] }[] = [];
   for (const it of items) {
-    const standalone = STANDALONE.has(it.type) && !compact && !bare && !card;
+    const standalone = STANDALONE.has(it.type) && !compact && !unified && !bare && !card;
     const last = runs[runs.length - 1];
     if (last && !standalone && !last.standalone) last.items.push(it);
     else runs.push({ standalone, items: [it] });
@@ -214,14 +225,24 @@ export function Section({ section, embedded, compact, bare, card, onPicked, ...r
   const head = rest.head?.({ section, card, compact, embedded, bare, runs: runs.length }, rest);
   return (
     <section style={{ animation: `fade-up 280ms ${EASE} both` }} className={cx(runs.length > 1 && "flex flex-col gap-3", bare && "py-0.5")}>
-      {head ?? (section.title && <h3 className={cx("font-medium text-ink-3", compact ? "px-4 pt-1 text-[11.5px]" : embedded ? "mb-1.5 px-1 text-[11.5px]" : bare ? "px-3 pt-2 pb-0.5 text-[11.5px]" : "mb-1.5 px-1 text-[12px]", runs.length > 1 && "-mb-1.5")}>{section.title}</h3>)}
+      {head ?? (section.title && (
+        <h3
+          className={
+            unified
+              ? "p-v14-section-title"
+              : cx("font-medium text-ink-3", compact ? "px-4 pt-1 text-[11.5px]" : embedded ? "mb-1.5 px-1 text-[11.5px]" : bare ? "px-3 pt-2 pb-0.5 text-[11.5px]" : "mb-1.5 px-1 text-[12px]", runs.length > 1 && "-mb-1.5")
+          }
+        >
+          {section.title}
+        </h3>
+      ))}
       {runs.map((run, ri) =>
         run.standalone ? (
           <div key={run.items[0].key ?? `s${ri}`}>
-            <Item item={run.items[0]} compact={compact} onPicked={onPicked} {...rest} />
+            <Item item={run.items[0]} compact={compact} unified={unified} onPicked={onPicked} {...rest} />
           </div>
         ) : (
-          <Run key={run.items[0]?.key ?? `r${ri}`} items={run.items} embedded={embedded} compact={compact} bare={bare || card} cols={section.columns} onPicked={onPicked} more={ri === runs.length - 1 ? more : undefined} {...rest} />
+          <Run key={run.items[0]?.key ?? `r${ri}`} items={run.items} embedded={embedded} compact={compact} unified={unified} bare={bare || card || unified} cols={section.columns} onPicked={onPicked} more={ri === runs.length - 1 ? more : undefined} {...rest} />
         ),
       )}
       {more && runs[runs.length - 1].standalone && <MoreLine more={more} busy={rest.busy} onMore={rest.onMore!} onObserveMore={rest.onObserveMore} preserveObserver={!!rest.nodeHandlers} divided={false} />}
@@ -234,7 +255,7 @@ export function Section({ section, embedded, compact, bare, card, onPicked, ...r
 // across the whole width; side by side, rows have no hairlines between them
 const COLS: Record<number, string> = { 2: "grid @min-[36rem]:grid-cols-2", 3: "grid @min-[36rem]:grid-cols-2 @min-[54rem]:grid-cols-3" };
 
-function Run({ items, embedded, compact, bare, onPicked, more, cols, ...rest }: Omit<SectionProps, "section"> & { items: UIItem[]; more?: UIMore; cols?: number }) {
+function Run({ items, embedded, compact, unified, bare, onPicked, more, cols, ...rest }: Omit<SectionProps, "section"> & { items: UIItem[]; more?: UIMore; cols?: number }) {
   const bs = blocks(items);
   // the first row of the run: a row after it begins the list's next entry even when the one before has more lines under
   // its row (a progress, a text: an account and its quota), so the hairline goes above it too
@@ -250,19 +271,27 @@ function Run({ items, embedded, compact, bare, onPicked, more, cols, ...rest }: 
     // UI version 8: with rows side by side, anything else takes the whole width
     const span = cols ? (b.kind === "item" && b.item.type === "row" ? "@min-[36rem]:border-t-0" : "col-span-full") : undefined;
     if (b.kind === "metrics" && !rest.renderItem) return { key, draw: (style) => <Metrics key={key} items={b.items} style={style} className={span} /> };
-    if (b.kind === "metrics") return { key, draw: (style) => <div key={key} className={span} style={style}>{b.items.map((item) => <Item key={item.key} item={item} {...rest} />)}</div> };
+    if (b.kind === "metrics") return { key, draw: (style) => <div key={key} className={span} style={style}>{b.items.map((item) => <Item key={item.key} item={item} unified={unified} {...rest} />)}</div> };
     if (b.kind === "buttons")
       return { key, draw: (style) => (
-        <div key={key} className={cx("flex flex-wrap items-center gap-2 px-4 py-2.5", span)} style={style}>
+        <div key={key} className={cx(unified ? "p-v14-action-row" : "flex flex-wrap items-center gap-2 px-4 py-2.5", span)} style={style}>
           {b.items.map((it, j) => (
-            <ItemButton key={it.key ?? j} item={it} busy={rest.busy} onPress={rest.onPress} nodeHandlers={rest.nodeHandlers} canPress={rest.canPress} chosen={rest.chosen} />
+            <ItemButton key={it.key ?? j} item={it} unified={unified} busy={rest.busy} onPress={rest.onPress} nodeHandlers={rest.nodeHandlers} canPress={rest.canPress} chosen={rest.chosen} />
           ))}
         </div>
       ) };
     const divided = afterRow || (b.kind === "item" && i > 0 && b.item.type === "composer");
+    const isControlStack = unified && b.item.type === "control_bar";
+    const unifiedSplit = unified && !isControlStack;
     return { key, draw: (style) => (
-      <div key={key} className={cx(divided && "border-t border-line", span)} style={style}>
-        <Item item={b.item} compact={compact} onPicked={onPicked} {...rest} />
+      <div
+        key={key}
+        data-v14-item-wrap={unifiedSplit ? "" : undefined}
+        data-v14-control-stack={isControlStack ? "" : undefined}
+        className={cx(divided && !unified && "border-t border-line", span)}
+        style={style}
+      >
+        <Item item={b.item} compact={compact} unified={unified} onPicked={onPicked} {...rest} />
       </div>
     ) };
   });
@@ -337,21 +366,38 @@ function Metrics({ items, style, className }: { items: UIItem[]; style?: React.C
   );
 }
 
-function ItemButton(props: { item: UIItem; busy: string; onPress: SectionProps["onPress"]; canPress?: ViewHandlers["canPress"]; chosen?: string; nodeHandlers?: ViewHandlers["nodeHandlers"] }) {
+function ItemButton(props: { item: UIItem; unified?: boolean; busy: string; onPress: SectionProps["onPress"]; canPress?: ViewHandlers["canPress"]; chosen?: string; nodeHandlers?: ViewHandlers["nodeHandlers"] }) {
   const scoped = props.item.key ? props.nodeHandlers?.(props.item.key) : undefined;
   return <NativeItemButton {...props} {...scoped} />;
 }
 
-function NativeItemButton({ item, busy, onPress, canPress, chosen }: { item: UIItem; busy: string; onPress: SectionProps["onPress"]; canPress?: ViewHandlers["canPress"]; chosen?: string }) {
+function NativeItemButton({ item, unified, busy, onPress, canPress, chosen }: { item: UIItem; unified?: boolean; busy: string; onPress: SectionProps["onPress"]; canPress?: ViewHandlers["canPress"]; chosen?: string }) {
   if (!item.action) return null;
   const destructive = item.role === "destructive";
   const picked = !!chosen && chosen === item.action.id;
+  const disabled = (!!busy && busy !== item.action.id) || (canPress ? !canPress(item.action) : false);
+  if (unified) {
+    return (
+      <button
+        type="button"
+        disabled={disabled || busy === item.action.id}
+        aria-busy={busy === item.action.id || undefined}
+        onClick={() => onPress(item.action!, destructive)}
+        title={item.title}
+        data-primary={item.action.submit ? "true" : undefined}
+        className={cx("p-v14-cta-btn", destructive && "text-red")}
+      >
+        {busy === item.action.id ? <Spinner /> : picked ? <Icon name="check" size={14} stroke={2.1} /> : null}
+        <span className="truncate">{item.title}</span>
+      </button>
+    );
+  }
   return (
     <Button
       tone={item.action.submit ? "primary" : "secondary"}
       busy={busy === item.action.id}
       icon={picked ? "check" : undefined}
-      disabled={(!!busy && busy !== item.action.id) || (canPress ? !canPress(item.action) : false)}
+      disabled={disabled}
       onClick={() => onPress(item.action!, destructive)}
       title={item.title}
       className={cx("max-w-full min-w-0", destructive && "text-red")}
@@ -370,7 +416,7 @@ function Item(props: Omit<SectionProps, "section" | "embedded" | "onMore" | "bar
   return <div data-native-key={props.item.key}>{custom === undefined ? <NativeItem {...handlers} /> : custom}</div>;
 }
 
-function NativeItem({ item: it, compact, values, setValue, busy, onPress, onChoose, canPress, chosen, locked, onAct, onPicked, draft, local, nativeFetch, nativeAvailable, renderHtml, ...v6 }: Omit<SectionProps, "section" | "embedded" | "onMore" | "bare"> & { item: UIItem }) {
+function NativeItem({ item: it, compact, unified, values, setValue, busy, onPress, onChoose, canPress, chosen, locked, onAct, onPicked, draft, local, nativeFetch, nativeAvailable, renderHtml, model, onModelChange, exportMode, ...v6 }: Omit<SectionProps, "section" | "embedded" | "onMore" | "bare"> & { item: UIItem }) {
   const manager = useLinkManager();
   const pressable = (a: UIAction) => (canPress ? canPress(a) : true);
   const tiles = { glyphs: ROW_ICON, busy, onPress, canPress, ...v6 };
@@ -448,7 +494,7 @@ function NativeItem({ item: it, compact, values, setValue, busy, onPress, onChoo
         </Suspense>
       );
     case "stat_grid":
-      return <StatGrid item={it} compact={compact} />;
+      return <StatGrid item={it} compact={compact} unified={unified} exportMode={exportMode} />;
     case "segmented":
       return <Segmented item={it} value={values[it.name ?? ""] ?? it.value ?? ""} busy={!!busy || locked || (it.action ? !pressable(it.action) : false)} pending={busy === it.action?.id} onChoose={(v) => onChoose(it, v)} />;
     case "text": {
@@ -491,8 +537,8 @@ function NativeItem({ item: it, compact, values, setValue, busy, onPress, onChoo
       return <Row item={it} busy={busy} onPress={onPress} pressable={pressable} chosen={chosen} h={v6} />;
     case "button":
       return (
-        <div className="px-4 py-2.5">
-          <ItemButton item={it} busy={busy} onPress={onPress} canPress={canPress} chosen={chosen} />
+        <div className={unified ? "p-v14-action-row" : "px-4 py-2.5"}>
+          <ItemButton item={it} unified={unified} busy={busy} onPress={onPress} canPress={canPress} chosen={chosen} />
         </div>
       );
     case "link": {
@@ -520,6 +566,17 @@ function NativeItem({ item: it, compact, values, setValue, busy, onPress, onChoo
       return <><Field item={it} value={values[it.name ?? ""] ?? ""} locked={locked || !!local && it.kind === "secret"} onChange={(v) => it.name && setValue(it.name, v)} />{local && it.detail !== undefined && <p className="px-4 pb-2 text-xs text-ink-3">{it.detail}</p>}</>;
     case "divider":
       return <div role="separator" className="mx-4 my-1 border-t border-line" />;
+    // UI version 14: native reactive visual primitives & local control bar (lazy chunk, off idle tier)
+    case "cell_strip":
+    case "matrix_grid":
+    case "diagram":
+    case "formula":
+    case "control_bar":
+      return (
+        <Suspense fallback={null}>
+          <ViewBody14Item item={it} model={model} onModelChange={onModelChange} exportMode={exportMode} />
+        </Suspense>
+      );
     default:
       return null;
   }
@@ -536,8 +593,54 @@ const STAT_COLS: Record<number, string> = {
   6: "grid-cols-2 @xs:grid-cols-3 @2xl:grid-cols-6",
 };
 
-function StatGrid({ item, compact }: { item: UIItem; compact?: boolean }) {
+const STAT_UNIT_SPACE_RE = /^([+-]?\d[\d,.]*)(\s+)([A-Za-z/%][A-Za-z0-9/%._-]*|\/\s*\d+)$/;
+const STAT_UNIT_PCT_RE = /^([+-]?\d[\d,.]*)(%)$/;
+
+function splitStatValue(raw: string): { main: string; sep: string; unit: string } | null {
+  const m1 = STAT_UNIT_SPACE_RE.exec(raw);
+  if (m1) return { main: m1[1], sep: m1[2], unit: m1[3] };
+  const m2 = STAT_UNIT_PCT_RE.exec(raw);
+  if (m2) return { main: m2[1], sep: "", unit: m2[2] };
+  return null;
+}
+
+function StatGrid({ item, compact, unified, exportMode }: { item: UIItem; compact?: boolean; unified?: boolean; exportMode?: boolean }) {
   const stats = (item.stats ?? []).slice(0, 6);
+  if (unified) {
+    return (
+      <div className="@container">
+        <div className="p-v14-stat-grid" data-cols={Math.min(3, Math.max(1, stats.length))}>
+          {stats.map((st, i) => {
+            const tone = toneOf(st.tone);
+            const parts = splitStatValue(st.value);
+            return (
+              <div key={i} className="p-v14-stat-cell">
+                <div className="p-v14-stat-label truncate">{st.label}</div>
+                <div className="p-v14-stat-value-row" title={st.value}>
+                  {parts ? (
+                    <>
+                      <span className="p-v14-stat-num">{exportMode ? parts.main : <Rolling value={parts.main} />}</span>
+                      {parts.sep}
+                      <span className="p-v14-stat-unit" data-tight={parts.sep ? undefined : "1"}>{parts.unit}</span>
+                    </>
+                  ) : (
+                    <span className="p-v14-stat-num truncate">{exportMode ? st.value : <Rolling value={st.value} />}</span>
+                  )}
+                </div>
+                {st.spark && <Sparkline spark={st.spark} width={64} height={18} className="mt-1.5" />}
+                {st.detail && (
+                  <div className="p-v14-stat-detail" data-tone={tone}>
+                    {tone !== "neutral" && <span className="p-v14-dot" data-tone={tone} aria-hidden="true" />}
+                    <span className="truncate">{st.detail}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="@container">
       <div className={cx("grid gap-x-4 gap-y-3 px-4", compact ? "py-2" : "py-3", STAT_COLS[stats.length] ?? STAT_COLS[6])}>
@@ -547,7 +650,7 @@ function StatGrid({ item, compact }: { item: UIItem; compact?: boolean }) {
             <div key={i} className="min-w-0">
               <div className="truncate text-[11.5px] text-ink-3">{st.label}</div>
               <div className={cx("mt-0.5 truncate leading-tight font-semibold text-ink", compact ? "text-[18px]" : "text-[20px]")} title={st.value}>
-                <Rolling value={st.value} />
+                {exportMode ? st.value : <Rolling value={st.value} />}
               </div>
               {/* UI version 6: the stat's trend, under its number (beside it, a narrow column would cut the number short) */}
               {st.spark && <Sparkline spark={st.spark} width={64} height={18} className="mt-1" />}

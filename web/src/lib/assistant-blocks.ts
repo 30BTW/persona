@@ -9,6 +9,7 @@
 
 import { isObject, openTarget } from "./assistant-card-actions";
 import { KNOWN_ITEMS } from "./extension-ui";
+import { isForbiddenProtoKey, SET_ACTION_KEYS_MOST, validateDataModel, validateExprNode } from "./view-expr";
 
 export { cardReply, openTarget, type CardReply, type OpenTarget } from "./assistant-card-actions";
 
@@ -126,6 +127,10 @@ export function checkCard(code: string): { raw: Record<string, unknown> } | { pr
   }
   const view = raw as Record<string, unknown>;
   if (!Array.isArray(view.sections)) return { problem: "sections", fallback };
+  if (view.model !== undefined) {
+    const modelCheck = validateDataModel(view.model);
+    if (!modelCheck.ok) return { problem: "model", fallback };
+  }
   const pages = isObject(view.pages) ? view.pages : {};
   if (Object.keys(pages).length > PAGES_MOST) return { problem: "pages", fallback };
   const ids = new Set<string>();
@@ -165,12 +170,28 @@ export function cardKnown(raw: Record<string, unknown>): boolean {
   });
 }
 
-/** checkAssistantAction: exactly one of reply, open, push (a root page) or pop; submit only with reply. */
+/** checkAssistantAction: exactly one of reply, open, push (a root page), pop, or set (UI v14); submit only with reply; set cannot carry confirm or submit. */
 function actionProblem(a: Record<string, unknown>, pages: Record<string, unknown>): string {
   const push = isObject(a.push) ? a.push : undefined;
-  const kinds = [typeof a.reply === "string" && a.reply !== "", typeof a.open === "string" && a.open !== "", !!push, a.pop === true].filter(Boolean).length;
+  const setTarget = isObject(a.set) ? a.set : undefined;
+  const kinds = [
+    typeof a.reply === "string" && a.reply !== "",
+    typeof a.open === "string" && a.open !== "",
+    !!push,
+    a.pop === true,
+    !!setTarget,
+  ].filter(Boolean).length;
   if (kinds !== 1) return "action_kind";
   if (a.submit === true && !a.reply) return "action_submit";
+  if (setTarget) {
+    if (a.confirm !== undefined && a.confirm !== "") return "action_set_confirm";
+    const entries = Object.entries(setTarget);
+    if (entries.length < 1 || entries.length > SET_ACTION_KEYS_MOST) return "action_set";
+    for (const [k, v] of entries) {
+      if (!k || isForbiddenProtoKey(k)) return "action_set";
+      if (!validateExprNode(v).ok) return "action_set";
+    }
+  }
   if (typeof a.reply === "string" && a.reply && !a.reply.trim()) return "action_reply";
   if (typeof a.open === "string" && a.open && openProblem(a.open)) return "action_open";
   if (push && (typeof push.page !== "string" || !push.page || push.ui || push.state || !(push.page in pages))) return "action_push";

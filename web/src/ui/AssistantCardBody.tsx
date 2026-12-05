@@ -2,7 +2,7 @@
 // a reply actually contains a ```persona-view / ```persona-card block or a feed mounts a LiveCard. Keeping this module
 // and its static imports (lib/assistant-view.ts, lib/assistant-html.ts, views/extensions/view-sections-lazy.tsx) out of
 // the cold first screen reduces first-screen bytes without adding anything to IDLE_TIER_BUDGET.
-import { lazy, Suspense, useContext, useMemo, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useState } from "react";
 import { assistantView, cardText } from "../lib/assistant-view";
 import { blockKey, blockOf, cardKnown, checkCard } from "../lib/assistant-blocks";
 import { hasHtml, HTML_BRIDGE_FEATURE } from "../lib/assistant-html";
@@ -12,23 +12,54 @@ import { fieldValues, numberProblem, readView, type UIAction, type UIItem, type 
 import { ExtensionOwnerScope } from "../lib/extension-owner";
 import { useLinkManager } from "../lib/manager-choice";
 import { hubHas, useStore } from "../lib/store";
+import {
+  applySetAction,
+  evaluateActionValues,
+  isForbiddenProtoKey,
+  resolvePageBindings,
+  validateDataModel,
+  type DataModelMap,
+} from "../lib/view-expr";
 import { INERT, ViewSections } from "../views/extensions/view-sections-lazy";
 import { t } from "../i18n";
-import { CardConversation, CardItem, HtmlRuntime, openTargetOf, VIEWS_FEATURE } from "./AssistantCard";
+import { CardConversation, CardExportMode, CardItem, HtmlRuntime, openTargetOf, VIEWS_FEATURE } from "./AssistantCard";
+import { CardDisplayModal, effectiveCardDisplayMode, type CardDisplayMode } from "./CardDisplayModal";
 import { Button, cx, Dialog, toast } from "./atoms";
 import { Icon } from "./icons";
+import "./intelligent-card.css";
 
 /** How deep push goes (docs/assistant/assistant-views.md "Actions and multiple pages"). */
 const STACK_MOST = 4;
 
 const HtmlCard = lazy(() => import("./HtmlCard"));
 
+const COMPLEX_VISUAL_TYPES = new Set(["html", "diagram", "matrix_grid", "cell_strip", "formula", "chart", "graph", "scene", "map"]);
+const V14_UNIFIED_TYPES = new Set(["control_bar", "diagram", "matrix_grid", "cell_strip", "formula"]);
+
 /** A card's html components run when the runtime may, the hub has the bridge (assistant_html_bridge), and the card is
  *  one the hub keeps (a conversation and a key). Otherwise the whole card is its fallback. */
 function useHtmlRuns(keyed: boolean): boolean {
   const verified = useContext(HtmlRuntime);
+  const exportMode = useContext(CardExportMode);
   const hubAllows = useStore((s) => hubHas(s.features, HTML_BRIDGE_FEATURE));
-  return verified && hubAllows && keyed;
+  // Export as Image cannot capture opaque-origin iframes; HTML cards degrade to fallback in export, while UI v14 native cards draw live.
+  return !exportMode && verified && hubAllows && keyed;
+}
+
+function hasComplexVisual(raw: Record<string, unknown>): boolean {
+  const sections = Array.isArray(raw.sections) ? raw.sections : [];
+  return sections.some(
+    (s) => isObject(s) && Array.isArray(s.items) && s.items.some((it) => isObject(it) && typeof it.type === "string" && COMPLEX_VISUAL_TYPES.has(it.type)),
+  );
+}
+
+function isUnifiedV14Card(raw: Record<string, unknown>): boolean {
+  if (hasHtml(raw)) return false;
+  if (isObject(raw.model) && Object.keys(raw.model).length > 0) return true;
+  const sections = Array.isArray(raw.sections) ? raw.sections : [];
+  return sections.some(
+    (s) => isObject(s) && Array.isArray(s.items) && s.items.some((it) => isObject(it) && typeof it.type === "string" && V14_UNIFIED_TYPES.has(it.type)),
+  );
 }
 
 export function AssistantCardBody({ lang, code, fallback }: { lang: string; code: string; fallback: React.ReactNode }) {
@@ -97,7 +128,17 @@ function HtmlFallback({ text, title }: { text: string; title?: string }) {
 
 /** One html component of a card that runs them: nothing while the card's code loads (the first card only), its words for
  *  a component without a key (no bridge). */
-function HtmlItem(p: { item: UIItem; conversation: string; cardKey: string; version: number; page: string; fallback: string }) {
+function HtmlItem(p: {
+  item: UIItem;
+  conversation: string;
+  cardKey: string;
+  version: number;
+  page: string;
+  fallback: string;
+  displayMode?: CardDisplayMode;
+  intelligentUI?: boolean;
+  lane2bEnabled?: boolean;
+}) {
   return p.item.key ? <Suspense fallback={null}><HtmlCard {...p} /></Suspense> : <HtmlFallback text={p.fallback} title={p.item.title} />;
 }
 
@@ -109,6 +150,8 @@ interface CardAction {
   open?: string;
   page?: string;
   pop?: boolean;
+  set?: Record<string, unknown>;
+  rawValues?: Record<string, unknown>;
   confirm?: string;
   submit?: boolean;
 }
@@ -126,11 +169,15 @@ function cardActions(raw: Record<string, unknown>): Map<string, CardAction> {
         for (const a of [it.action, isObject(it.button) ? it.button.action : undefined]) {
           if (!isObject(a) || typeof a.id !== "string") continue;
           const push = isObject(a.push) ? a.push : undefined;
+          const setTarget = isObject(a.set) && Object.keys(a.set).length > 0 ? a.set : undefined;
+          const rawValues = isObject(a.values) && Object.keys(a.values).length > 0 ? a.values : undefined;
           out.set(a.id, {
             ...(typeof a.reply === "string" && a.reply ? { reply: a.reply } : {}),
             ...(typeof a.open === "string" && a.open ? { open: a.open } : {}),
             ...(push && typeof push.page === "string" ? { page: push.page } : {}),
             ...(a.pop === true ? { pop: true } : {}),
+            ...(setTarget ? { set: setTarget } : {}),
+            ...(rawValues ? { rawValues } : {}),
             ...(typeof a.confirm === "string" && a.confirm.trim() ? { confirm: a.confirm } : {}),
             ...(a.submit === true ? { submit: true } : {}),
           });
@@ -141,28 +188,37 @@ function cardActions(raw: Record<string, unknown>): Map<string, CardAction> {
   return out;
 }
 
-/** A page of the card as the renderer draws it ("" the root); one that does not read draws nothing. `html`: its html
- *  components are kept, for a card that runs them. */
-function pageView(raw: Record<string, unknown>, name: string, html: boolean): UIView | null {
+/** A page of the card as the renderer draws it ("" the root), resolving UI v14 `$expr` bindings against `model`. */
+function pageView(raw: Record<string, unknown>, name: string, html: boolean, model: DataModelMap): { view: UIView | null; elapsedMs: number } {
   const page = name ? (isObject(raw.pages) ? raw.pages[name] : undefined) : raw;
-  if (!isObject(page)) return null;
+  if (!isObject(page)) return { view: null, elapsedMs: 0 };
   try {
-    return readView(typeof page.type === "string" ? { sections: [{ items: [page] }] } : page, { html });
+    const normalized = typeof page.type === "string" ? { sections: [{ items: [page] }] } : page;
+    const { resolved, elapsedMs } = resolvePageBindings(normalized, model);
+    return { view: readView(resolved, { html }), elapsedMs };
   } catch {
-    return null;
+    return { view: null, elapsedMs: 0 };
   }
 }
 
-/** The values a reply action sends: a submit, every field of the page (and its search / filter); a segmented, its own. */
-function replyValues(view: UIView, values: Record<string, string>, a: UIAction, sem: CardAction, chosen?: { item: UIItem; value: string }): Record<string, string> {
-  if (chosen?.item.name) return { [chosen.item.name]: chosen.value };
-  if (!sem.submit) return {};
+/** The values a reply action sends: explicit evaluated `Action.values` + submit fields + segmented choice. */
+function replyValues(
+  view: UIView,
+  values: Record<string, string>,
+  a: UIAction,
+  sem: CardAction,
+  model: DataModelMap,
+  chosen?: { item: UIItem; value: string },
+): Record<string, string> {
+  const evaluatedActionValues = evaluateActionValues(sem.rawValues, model);
+  if (chosen?.item.name) return { ...evaluatedActionValues, [chosen.item.name]: chosen.value };
+  if (!sem.submit) return evaluatedActionValues;
   const start = fieldValues(view);
   const out: Record<string, string> = {};
   for (const s of view.sections) for (const it of s.items) if (it.type === "field" && it.name) out[it.name] = values[it.name] ?? start[it.name] ?? "";
   if (view.search && (sem.submit || view.search.action.id === a.id)) out.q = values.q ?? view.search.value ?? "";
   if (view.filter) out[view.filter.name] = values[view.filter.name] ?? view.filter.value ?? view.filter.choices[0]?.value ?? "";
-  return out;
+  return { ...out, ...evaluatedActionValues };
 }
 
 interface Asking {
@@ -176,9 +232,49 @@ interface Asking {
 
 const NO_DRAFT: CardDraft = { values: {}, stack: [] };
 
-function CardBody({ raw, conversation, cardKey, version, source, htmlRuns }: { raw: Record<string, unknown>; conversation: string; cardKey: string; version: number; source: "text" | "live"; htmlRuns?: boolean }) {
+export interface CardBodyProps {
+  raw: Record<string, unknown>;
+  conversation: string;
+  cardKey: string;
+  version: number;
+  source: "text" | "live";
+  htmlRuns?: boolean;
+  /** Stream protocol 2 read-only lock: blocks persistent `reply`/`open` while keeping local `Action.set` / `control_bar` active. */
+  readOnlyLock?: boolean;
+  /** Optional local override for `visual_answers_density` (Demo Showcase / tests). */
+  densityOverride?: "auto" | "compact" | "text_only";
+  /** Optional local override for `intelligent_ui_v1` (Demo Showcase / tests). */
+  intelligentUIOverride?: boolean;
+  /** Optional local override for `visual_answers_lane2b` (Demo Showcase / tests). */
+  lane2bOverride?: boolean;
+  /** Optional local reply callback (Demo Showcase preview without calling Hub). */
+  onLocalReply?: (payload: { actionId: string; reply: string; values: Record<string, string> }) => void;
+  /** Optional observer notified of live `View.model` state and `$expr` evaluation timing. */
+  onEvalMetrics?: (metrics: { elapsedMs: number; model: DataModelMap }) => void;
+}
+
+export function CardBody({
+  raw,
+  conversation,
+  cardKey,
+  version,
+  source,
+  htmlRuns,
+  readOnlyLock = false,
+  densityOverride,
+  intelligentUIOverride,
+  lane2bOverride,
+  onLocalReply,
+  onEvalMetrics,
+}: CardBodyProps) {
   const manager = useLinkManager();
+  const exportMode = useContext(CardExportMode);
   const takesAnswers = useStore((s) => hubHas(s.features, VIEWS_FEATURE));
+  const storeDensity = useStore((s) => s.assistant?.visual_answers_density ?? "auto");
+  const storeIntelligentUI = useStore((s) => s.assistant?.intelligent_ui_v1 === true);
+  const density = densityOverride ?? storeDensity;
+  const intelligentUI = intelligentUIOverride ?? storeIntelligentUI;
+
   const keyed = !!conversation && !!cardKey;
   const registered = useCards((s) => keyed && (source === "live" || !!conversationCards(conversation, s).blocks[cardKey]));
   const answer: ViewAction | undefined = useCards((s) => (keyed ? conversationCards(conversation, s).actions[cardKey] : undefined));
@@ -188,6 +284,25 @@ function CardBody({ raw, conversation, cardKey, version, source, htmlRuns }: { r
   const draft = keyed ? (stored ?? NO_DRAFT) : own;
   const patch = (f: (d: CardDraft) => CardDraft) => (keyed ? updateDraft(conversation, cardKey, f) : setOwn(f));
   const [asking, setAsking] = useState<Asking | null>(null);
+  const [compactExpanded, setCompactExpanded] = useState(false);
+
+  const initialMode: CardDisplayMode =
+    raw.display_mode === "side_panel" || raw.display_mode === "fullscreen" ? raw.display_mode : "inline";
+  const [requestedMode, setRequestedMode] = useState<CardDisplayMode>(initialMode);
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1280));
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const displayMode = effectiveCardDisplayMode(requestedMode, viewportWidth);
+
+  const baseModel: DataModelMap = useMemo(() => (isObject(raw.model) ? (raw.model as DataModelMap) : {}), [raw.model]);
+  const liveModel: DataModelMap = useMemo(
+    () => (draft.model ? { ...baseModel, ...draft.model } : baseModel),
+    [baseModel, draft.model],
+  );
 
   const actions = useMemo(() => cardActions(raw), [raw]);
   // the pages still there in this version (an update may take one away): the stack keeps what still reads
@@ -196,32 +311,82 @@ function CardBody({ raw, conversation, cardKey, version, source, htmlRuns }: { r
   for (const p of draft.stack) if (p in pages) stack.push(p);
   else break;
   const page = stack.at(-1) ?? "";
-  const view = useMemo(() => pageView(raw, page, !!htmlRuns), [raw, page, htmlRuns]);
+  const { view, elapsedMs } = useMemo(() => pageView(raw, page, !!htmlRuns, liveModel), [raw, page, htmlRuns, liveModel]);
+
+  useEffect(() => {
+    onEvalMetrics?.({ elapsedMs, model: liveModel });
+  }, [elapsedMs, liveModel, onEvalMetrics]);
+
   const rootTitle = typeof raw.title === "string" ? raw.title : undefined;
-  if (!view) return <FallbackCard text={String(raw.fallback ?? "")} />;
+  const fallbackText = String(raw.fallback ?? "");
+
+  // Settings › Labs `visual_answers_density`:
+  // - `text_only`: always render plain-text fallback.
+  // - `compact`: collapse complex visual cards to title + fallback with an explicit expand toggle.
+  if (density === "text_only") {
+    return <FallbackCard text={fallbackText} />;
+  }
+  if (density === "compact" && !compactExpanded && !exportMode && hasComplexVisual(raw)) {
+    return (
+      <div className="card-ui my-3 rounded-card bg-surface px-4 py-3 shadow-card" data-assistant-card="compact">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            {rootTitle && <p className="mb-1 text-meta font-semibold text-ink">{rootTitle}</p>}
+            <p className="text-meta leading-relaxed whitespace-pre-wrap break-words text-ink-2 select-text">{fallbackText}</p>
+          </div>
+          <Button tone="quiet" onClick={() => setCompactExpanded(true)} className="shrink-0">
+            <span className="truncate">{t("ui-htmlcard.compact_expand")}</span>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!view) return <FallbackCard text={fallbackText} />;
 
   const answered = !!answer;
   // what was sent shows once answered (the hub's record wins); else the card's own, under what was typed
   const values = answered && (answer.page ?? "") === page ? { ...fieldValues(view), ...(answer.values ?? {}) } : { ...fieldValues(view), ...draft.values };
   const sending = draft.sending;
-  const canReply = keyed && registered && takesAnswers && !answered && !sending?.inFlight;
+  const canReply = !readOnlyLock && !exportMode && ((keyed && registered && takesAnswers && !answered && !sending?.inFlight) || Boolean(onLocalReply));
+  const canOpen = !readOnlyLock && !exportMode;
+
   const canPress = (a: UIAction) => {
     const sem = actions.get(a.id);
     if (!sem) return false;
+    if (sem.set) return !exportMode;
     if (sem.reply) return canReply;
-    return true; // open, push, pop
+    if (sem.open) return canOpen;
+    return !exportMode; // push, pop
+  };
+
+  const onModelChange = (key: string, value: string | number | boolean) => {
+    if (exportMode || !key || isForbiddenProtoKey(key)) return;
+    const candidate = { ...liveModel, [key]: value };
+    if (!validateDataModel(candidate).ok) return;
+    patch((d) => ({ ...d, model: { ...(d.model ?? {}), [key]: value } }));
   };
 
   const go = (a: UIAction, chosen?: { item: UIItem; value: string }) => {
     const sem = actions.get(a.id);
     if (!sem) return;
+    if (sem.set) {
+      // UI v14 zero-roundtrip local DataModel mutation; never consumes persistent reply or asks confirm.
+      const res = applySetAction(liveModel, sem.set);
+      if (res.ok) patch((d) => ({ ...d, model: res.model }));
+      return;
+    }
     if (sem.pop) return patch((d) => ({ ...d, stack: stack.slice(0, -1) }));
     if (sem.page) return stack.length < STACK_MOST && patch((d) => ({ ...d, stack: [...stack, sem.page!] }));
-    if (sem.open) return openTargetOf(sem.open, manager);
+    if (sem.open) return canOpen ? openTargetOf(sem.open, manager) : undefined;
     if (!sem.reply || !canReply) return;
-    const sent = replyValues(view, values, a, sem, chosen);
+    const sent = replyValues(view, values, a, sem, liveModel, chosen);
     const bad = Object.entries(sent).find(([name]) => view.sections.some((s) => s.items.some((it) => it.type === "field" && it.name === name && it.kind === "number")) && numberProblem(sent[name]));
     if (bad) return patch((d) => ({ ...d, error: t("ui-assistantcard.check_number") }));
+    if (onLocalReply) {
+      onLocalReply({ actionId: a.id, reply: sem.reply, values: sent });
+      return;
+    }
     // a confirm, or a card that changed under the last submit: asked natively first, at the version shown now
     if (sem.confirm || draft.changed) return setAsking({ action: a, sem, page, values: sent, version });
     void send({ action: a, sem, page, values: sent, version }, false);
@@ -240,14 +405,64 @@ function CardBody({ raw, conversation, cardKey, version, source, htmlRuns }: { r
   };
 
   const title = view.title ?? rootTitle;
+  const unified = isUnifiedV14Card(raw);
   const replies = [...actions.values()].some((a) => a.reply);
-  const hint = !keyed || !replies || answered ? undefined : !registered ? "waiting" : !takesAnswers ? "unsupported" : undefined;
+  const hint = !keyed || !replies || answered || onLocalReply ? undefined : !registered ? "waiting" : !takesAnswers ? "unsupported" : undefined;
+
+  const sectionsNode = (
+    <ViewSections
+      view={view}
+      unified={unified}
+      values={values}
+      setValue={(name, v) => !answered && patch((d) => ({ ...d, values: { ...d.values, [name]: v }, error: undefined }))}
+      busy={sending?.inFlight ? sending.action : ""}
+      onPress={(a) => go(a)}
+      onChoose={(it, v) => {
+        if (answered) return;
+        patch((d) => ({ ...d, values: { ...d.values, [it.name ?? ""]: v } }));
+        if (it.action) go(it.action, { item: it, value: v });
+      }}
+      canPress={canPress}
+      // an html reply's action is the component's key, not one of the card's actions: nothing to mark
+      chosen={answer && answer.kind !== "html" ? answer.action : undefined}
+      locked={answered || !!sending?.inFlight || exportMode}
+      model={liveModel}
+      onModelChange={onModelChange}
+      exportMode={exportMode}
+      renderHtml={htmlRuns ? (it) => (
+        <HtmlItem
+          key={`${cardKey}/${version}/${page}/${it.key ?? ""}`}
+          item={it}
+          conversation={conversation}
+          cardKey={cardKey}
+          version={version}
+          page={page}
+          fallback={fallbackText}
+          displayMode={initialMode}
+          intelligentUI={intelligentUIOverride}
+          lane2bEnabled={lane2bOverride}
+        />
+      ) : undefined}
+    />
+  );
+
+  const showModeButtons = intelligentUI && !exportMode && hasComplexVisual(raw) && !hasHtml(raw) && displayMode === "inline";
+  const showHeader = Boolean(title || stack.length > 0 || (density === "compact" && compactExpanded) || showModeButtons);
+
   // Whose card this is scopes what a graph's `key` keeps (lib/extension-owner.tsx): the conversation and the card's
   // key, so two cards' graphs never share one entry even when the same extension drew them.
   return (
     <ExtensionOwnerScope owner={`${conversation}/${cardKey}`}>
-      <div className="card-ui my-3 flex flex-col gap-3 text-meta leading-normal" data-assistant-card="persona-view" data-card-key={keyed ? cardKey : undefined} data-card-version={version}>
-        {(title || stack.length > 0) && (
+      <div
+        className={cx("card-ui my-3 flex flex-col text-meta leading-normal", unified ? "gap-2" : "gap-3")}
+        data-assistant-card="persona-view"
+        data-card-key={keyed ? cardKey : undefined}
+        data-card-version={version}
+        data-card-readonly={readOnlyLock ? "1" : undefined}
+        data-card-display-mode={displayMode}
+        data-card-unified={unified ? "1" : undefined}
+      >
+        {!unified && showHeader && (
           <div className="flex min-w-0 items-center gap-1 px-1">
             {stack.length > 0 && (
               <Button tone="quiet" icon="chevronLeft" onClick={() => patch((d) => ({ ...d, stack: stack.slice(0, -1) }))} className="-ml-2 shrink-0">
@@ -255,25 +470,69 @@ function CardBody({ raw, conversation, cardKey, version, source, htmlRuns }: { r
               </Button>
             )}
             {title && <p className="min-w-0 flex-1 truncate text-meta font-semibold text-ink">{title}</p>}
+            {density === "compact" && compactExpanded && !exportMode && (
+              <Button tone="quiet" onClick={() => setCompactExpanded(false)} className="h-6 shrink-0 px-2 text-submeta">
+                {t("ui-htmlcard.compact_collapse")}
+              </Button>
+            )}
+            {showModeButtons && (
+              <>
+                <Button tone="quiet" onClick={() => setRequestedMode("side_panel")} className="hidden h-6 shrink-0 px-1.5 text-submeta sm:inline-flex">
+                  {t("ui-htmlcard.mode_side_panel")}
+                </Button>
+                <Button tone="quiet" onClick={() => setRequestedMode("fullscreen")} className="h-6 shrink-0 px-1.5 text-submeta">
+                  {t("ui-htmlcard.mode_fullscreen")}
+                </Button>
+              </>
+            )}
           </div>
         )}
-        <ViewSections
-          view={view}
-          values={values}
-          setValue={(name, v) => !answered && patch((d) => ({ ...d, values: { ...d.values, [name]: v }, error: undefined }))}
-          busy={sending?.inFlight ? sending.action : ""}
-          onPress={(a) => go(a)}
-          onChoose={(it, v) => {
-            if (answered) return;
-            patch((d) => ({ ...d, values: { ...d.values, [it.name ?? ""]: v } }));
-            if (it.action) go(it.action, { item: it, value: v });
-          }}
-          canPress={canPress}
-          // an html reply's action is the component's key, not one of the card's actions: nothing to mark
-          chosen={answer && answer.kind !== "html" ? answer.action : undefined}
-          locked={answered || !!sending?.inFlight}
-          renderHtml={htmlRuns ? (it) => <HtmlItem key={`${cardKey}/${version}/${page}/${it.key ?? ""}`} item={it} conversation={conversation} cardKey={cardKey} version={version} page={page} fallback={String(raw.fallback ?? "")} /> : undefined}
-        />
+        {displayMode === "inline" || exportMode ? (
+          unified ? (
+            <div className="p-v14-card">
+              {showHeader && (
+                <div className="p-v14-head">
+                  {stack.length > 0 && (
+                    <Button tone="quiet" icon="chevronLeft" onClick={() => patch((d) => ({ ...d, stack: stack.slice(0, -1) }))} className="-ml-2 shrink-0">
+                      <span className="truncate">{t("ui-assistantcard.back")}</span>
+                    </Button>
+                  )}
+                  {title && <h3 className="p-v14-title truncate">{title}</h3>}
+                  {density === "compact" && compactExpanded && !exportMode && (
+                    <button type="button" onClick={() => setCompactExpanded(false)} className="p-v14-mode-btn shrink-0">
+                      {t("ui-htmlcard.compact_collapse")}
+                    </button>
+                  )}
+                  {showModeButtons && (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button type="button" onClick={() => setRequestedMode("side_panel")} className="p-v14-mode-btn hidden sm:inline-flex">
+                        {t("ui-htmlcard.mode_side_panel")}
+                      </button>
+                      <button type="button" onClick={() => setRequestedMode("fullscreen")} className="p-v14-mode-btn">
+                        {t("ui-htmlcard.mode_fullscreen")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {sectionsNode}
+            </div>
+          ) : (
+            sectionsNode
+          )
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-2 rounded-[16px] px-5 py-3.5 text-tree-row text-ink-3" style={{ backgroundColor: "var(--v14-card-bg)" }}>
+              <span className="truncate">{title || t("ui-htmlcard.badge_short")} · {t(displayMode === "fullscreen" ? "ui-htmlcard.mode_fullscreen" : "ui-htmlcard.mode_side_panel")}</span>
+              <button type="button" onClick={() => setRequestedMode("inline")} className="p-v14-mode-btn shrink-0">
+                {t("ui-htmlcard.mode_inline")}
+              </button>
+            </div>
+            <CardDisplayModal mode={displayMode} title={title || t("ui-htmlcard.badge_short")} onModeChange={setRequestedMode}>
+              {unified ? <div className="p-v14-card">{sectionsNode}</div> : sectionsNode}
+            </CardDisplayModal>
+          </>
+        )}
         <CardStatus answer={answer} draft={draft} hint={hint} onRetry={retry} />
         {asking && (
           <Dialog
@@ -283,27 +542,28 @@ function CardBody({ raw, conversation, cardKey, version, source, htmlRuns }: { r
             title={t("ui-assistantcard.confirm_title")}
             footer={
               <>
-                <Button tone="quiet" onClick={() => setAsking(null)}>
+                <button type="button" onClick={() => setAsking(null)} className="p-v14-confirm-cancel">
                   <span className="truncate">{t("common.cancel")}</span>
-                </Button>
-                <Button
-                  tone="primary"
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     const x = asking;
                     setAsking(null);
                     void send(x, true);
                   }}
+                  className="p-v14-confirm-send"
                 >
                   <span className="truncate">{t("ui-assistantcard.send")}</span>
-                </Button>
+                </button>
               </>
             }
           >
-            <div className="flex flex-col gap-2 text-meta leading-relaxed break-words text-ink-2">
+            <div className="flex flex-col gap-2.5 text-meta leading-relaxed break-words text-ink-2" data-v14-confirm="">
               {draft.changed && <p className="text-orange">{t("ui-assistantcard.changed_confirm")}</p>}
               {asking.sem.confirm && <p>{asking.sem.confirm}</p>}
               <p className="text-label text-ink-3">{t("ui-assistantcard.will_send")}</p>
-              <p className="rounded-control bg-inset px-3 py-2 whitespace-pre-wrap text-ink shadow-hairline select-text">
+              <p className="p-v14-confirm-quote whitespace-pre-wrap select-text">
                 {replyPreview(asking.sem.reply ?? "", view, asking.values)}
               </p>
             </div>

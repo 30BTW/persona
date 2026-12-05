@@ -132,5 +132,22 @@
   "sidebar_main_tasks_title": "サイドバーのメインチャットでタスクを展開",
   "sidebar_main_tasks_hint": "画面が広いときは、常駐チャットと同じようにメインチャットの行を展開して、未完了のタスクと担当エージェントを確認できます。",
   "sidebar_main_tasks_activation": "すぐに反映されます。",
-  "sidebar_main_tasks_rollback": "オフにすると、サイドバーが元の表示に戻ります。"
+  "sidebar_main_tasks_rollback": "オフにすると、サイドバーが元の表示に戻ります。",
+  "visual_answers_group": "ビジュアル回答",
+  "visual_answers_density_title": "ビジュアル回答の密度",
+  "visual_answers_density_hint": "アシスタントの返信におけるインタラクティブカードと図解の表示方法を選びます。",
+  "visual_answers_density_auto": "自動",
+  "visual_answers_density_compact": "コンパクト",
+  "visual_answers_density_text_only": "テキストのみ",
+  "visual_answers_density_rollback": "「自動」に戻すと、インタラクティブカードと図解が再び表示されます。データは失われません。",
+  "intelligent_ui_v1_title": "シームレスカードと自動テーマ同期",
+  "intelligent_ui_v1_hint": "フローティング操作付きのすっきりしたカード枠、表示モード切替（インライン・サイドパネル・全画面）、ライブテーマ変数注入を有効にします。",
+  "intelligent_ui_v1_rollback": "いつでもオフにすると、従来のカード枠にすぐ戻ります。",
+  "visual_answers_lane2b_title": "非機密図解向けネイティブサンドボックス（Web）",
+  "visual_answers_lane2b_hint": "明示的に非機密と分類された技術図解を、不透明オリジンのブラウザサンドボックスとストリーミング DOM 更新で実行します。機密会話（Feishu、メール、ローカルファイル、私的メモ、認証情報、個人 ToDo）は常に厳格な隔離実行に固定されます。",
+  "visual_answers_lane2b_rollback": "いつでもオフにすると、すべてのブラウザ HTML カードが厳格な QuickJS 隔離ランタイムに戻ります。",
+  "visual_answers_scope": "このアシスタント（すべてのデバイスで同期）。",
+  "visual_answers_activation": "開いているチャットと新しいカードにすぐ反映されます。",
+  "visual_answers_saved": "保存しました。開いているチャットがすぐに更新されます。",
+  "visual_answers_unsupported": "この設定を変更するにはアシスタントを更新してください。"
 }

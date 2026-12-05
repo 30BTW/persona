@@ -21,5 +21,17 @@
   "open": "開く",
   "changed": "カードが更新されたため、送信していません",
   "elsewhere": "このカードは別のデバイスで回答済みです",
-  "failed": "送信できませんでした：{error}"
+  "failed": "送信できませんでした：{error}",
+  "badge_short": "アシスタント描画",
+  "mode_inline": "インライン",
+  "mode_side_panel": "サイドパネル",
+  "mode_fullscreen": "全画面",
+  "close": "閉じる",
+  "run_native_sandbox": "ネイティブサンドボックスで実行",
+  "lane_tier1": "デスクトップ Tier 1",
+  "lane_2a": "厳格隔離 QuickJS",
+  "lane_2b": "ネイティブサンドボックス",
+  "lane_2c": "別オリジンサンドボックス",
+  "compact_expand": "インタラクティブ図解を表示",
+  "compact_collapse": "図解を折りたたむ"
 }
