@@ -130,12 +130,14 @@ func (n *Node) renameFile(path, cwd, name string) (map[string]any, error) {
 	if err := n.writableTree(to); err != nil {
 		return nil, err
 	}
-	if st, err := os.Lstat(to); err == nil && os.SameFile(st, e.info) {
-		// Only the case changes, on a disk that ignores case: the same file under the other name.
-		if err := os.Rename(e.real, to); err != nil {
-			return nil, err
+	if strings.EqualFold(filepath.Base(e.real), name) {
+		if st, err := os.Lstat(to); err == nil && os.SameFile(st, e.info) {
+			// Only the case changes, on a disk that ignores case: the same file under the other name.
+			if err := os.Rename(e.real, to); err != nil {
+				return nil, err
+			}
+			return map[string]any{"path": shown}, nil
 		}
-		return map[string]any{"path": shown}, nil
 	}
 	if err := renameExcl(e.real, to); err != nil {
 		if errors.Is(err, os.ErrExist) {
@@ -145,6 +147,20 @@ func (n *Node) renameFile(path, cwd, name string) (map[string]any, error) {
 	}
 	n.logger.Printf("renamed from the phone: %s", to)
 	return map[string]any{"path": shown}, nil
+}
+
+// isSameOrSubdir reports whether dir is parent or a descendant of parent under separator sep.
+func isSameOrSubdir(dir, parent string, sep byte) bool {
+	if parent == "" {
+		return false
+	}
+	if dir == parent {
+		return true
+	}
+	if parent[len(parent)-1] == sep {
+		return strings.HasPrefix(dir, parent)
+	}
+	return strings.HasPrefix(dir, parent+string(sep))
 }
 
 // moveFiles moves paths into dir. Without a conflict policy a taken name refuses the whole move before anything
@@ -174,7 +190,7 @@ func (n *Node) moveFiles(paths []string, cwd, dir, conflict string) (map[string]
 		if err != nil {
 			return nil, err
 		}
-		if e.info.IsDir() && (realDir == e.real || strings.HasPrefix(realDir, e.real+"/")) {
+		if e.info.IsDir() && isSameOrSubdir(realDir, e.real, filepath.Separator) {
 			return nil, fmt.Errorf("%s can't be moved into itself", e.shown)
 		}
 		name := filepath.Base(e.real)

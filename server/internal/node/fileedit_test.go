@@ -126,6 +126,44 @@ func TestRenameFile(t *testing.T) {
 	}
 }
 
+func TestRenameFileHardLinkRefused(t *testing.T) {
+	n, home := writeNode(t)
+	aPath := filepath.Join(home, "proj", "a.txt")
+	bPath := filepath.Join(home, "proj", "b.txt")
+	makeFile(t, aPath, "shared")
+	if err := os.Link(aPath, bPath); err != nil {
+		t.Skipf("hard links unsupported in temp dir: %v", err)
+	}
+	_, err := editCall(t, n, "file.rename", map[string]any{"path": "~/proj/a.txt", "name": "b.txt"})
+	wantCode(t, err, proto.CodeExists)
+	if fileText(t, aPath) != "shared" || fileText(t, bPath) != "shared" {
+		t.Fatal("refused hard-link rename altered files")
+	}
+}
+
+func TestIsSameOrSubdir(t *testing.T) {
+	cases := []struct {
+		dir, parent string
+		sep         byte
+		want        bool
+	}{
+		{"/a/b", "/a/b", '/', true},
+		{"/a/b/c", "/a/b", '/', true},
+		{"/a/b2", "/a/b", '/', false},
+		{"/a", "/", '/', true},
+		{`C:\Users\proj`, `C:\Users\proj`, '\\', true},
+		{`C:\Users\proj\sub`, `C:\Users\proj`, '\\', true},
+		{`C:\Users\proj2`, `C:\Users\proj`, '\\', false},
+		{`C:\Users\proj`, `C:\`, '\\', true},
+		{"/a", "", '/', false},
+	}
+	for _, tc := range cases {
+		if got := isSameOrSubdir(tc.dir, tc.parent, tc.sep); got != tc.want {
+			t.Errorf("isSameOrSubdir(%q, %q, %q) = %v, want %v", tc.dir, tc.parent, tc.sep, got, tc.want)
+		}
+	}
+}
+
 // Nothing outside what an upload may write is renamed, moved or trashed: Persona's folders, the Library, the home
 // itself, anything outside the home, and not into those either.
 func TestFileEditStaysInTheHome(t *testing.T) {
