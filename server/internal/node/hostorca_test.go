@@ -145,6 +145,10 @@ func TestMain(m *testing.M) {
 	os.Unsetenv("HC_SESSION")
 	// Nor the user's login shell: herdr's panes run zsh, whatever the machine's is (a test that wants another sets it).
 	herdrPaneShell = func() string { return "/bin/zsh" }
+	// Nor the user's herdr config on Windows, where a restored pane's shell is its [terminal] default_shell
+	// (herdrstart_windows.go): a restored pane runs herdrPaneShell's shell, as on macOS and Linux. A test that wants
+	// Windows' sets it (withWindowsRestore).
+	herdrRestoreShells = func(string) []string { return []string{herdrPaneShell()} }
 	// A send looks at the box once after typing and confirms nothing: most fakes never write what was typed into the
 	// transcript, and would wait out the window (#6428). sendconfirm_test.go turns it on (withSubmitWindow).
 	submitWindow = 0

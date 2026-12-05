@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -29,7 +30,8 @@ import (
 )
 
 // Against a real herdr on Windows (#8107): what the node types into a new herdr pane whose shell is Windows
-// PowerShell 5.1, PowerShell 7, Git Bash or cmd.exe, and what the Claude Code or Codex it starts was given. It uses the
+// PowerShell 5.1, PowerShell 7, Git Bash or cmd.exe, and what the Claude Code or Codex it starts was given; and herdr's
+// own restore after its server restarts (#9853), whose resume_argv the node registers for that shell. It uses the
 // machine's real Claude Code, Git for Windows and Codex, in a herdr of its own: never the user's herdr, never a running
 // node. From a PowerShell whose environment points at that herdr (HERDR_CONFIG_PATH; no PERSONA_HOME), with the herdr
 // server running:
@@ -46,7 +48,9 @@ import (
 // node resolves the pane's shell as in production (foreground program, then that key). The node reaches herdr through a
 // pipe that records every pane.send_input, which is the line the node typed. A started Agent's command line is read
 // from Win32_Process and split with CommandLineToArgvW's rules. The multiline and codex cases each send one short
-// message, which costs a model call. Log lines show the user's profile directory as %USERPROFILE%.
+// message, which costs a model call; each restore case sends two. The restore cases stop and start that herdr's
+// server and attach a client of their own (restartHerdr). Log lines show the user's profile directory as
+// %USERPROFILE%.
 func TestLiveWindowsHerdrStart(t *testing.T) {
 	run := os.Getenv("PERSONA_HERDR_WINDOWS_LIVE")
 	// TestMain points HERDR_SOCKET_PATH nowhere for the unit tests; the test herdr's socket comes under its own name.
@@ -56,14 +60,15 @@ func TestLiveWindowsHerdrStart(t *testing.T) {
 		t.Skip("PERSONA_HERDR_WINDOWS_LIVE, PERSONA_LIVE_PERSONAD, PERSONA_LIVE_HERDR, PERSONA_LIVE_HERDR_SOCKET and HERDR_CONFIG_PATH not set")
 	}
 	// What TestMain and the test files' init changed for the unit tests goes back to production for this run: herdr
-	// on Windows names no pane shell (herdrstart_windows.go), a send waits for the transcript to take a prompt
-	// (sendsafe_submit.go), claude's version is asked of the login shell (it decides --plugin-dir), and herdr orders
-	// the node's reports by time.
-	oldPaneShell, oldSubmit, oldVersion, oldSeq := herdrPaneShell, submitWindow, claudeVersionOf, herdr.ReportSeq
-	herdrPaneShell, submitWindow, claudeVersionOf = func() string { return "" }, 15*time.Second, claudeVersion
+	// on Windows names no pane shell (herdrstart_windows.go) and restores a pane into its configured or default shell
+	// (windowsRestoreShells), a send waits for the transcript to take a prompt (sendsafe_submit.go), claude's version
+	// is asked of the login shell (it decides --plugin-dir), and herdr orders the node's reports by time.
+	oldPaneShell, oldRestore, oldSubmit, oldVersion, oldSeq := herdrPaneShell, herdrRestoreShells, submitWindow, claudeVersionOf, herdr.ReportSeq
+	herdrPaneShell, herdrRestoreShells = func() string { return "" }, windowsRestoreShells
+	submitWindow, claudeVersionOf = 15*time.Second, claudeVersion
 	herdr.ReportSeq = func() int64 { return time.Now().UnixNano() }
 	t.Cleanup(func() {
-		herdrPaneShell, submitWindow, claudeVersionOf, herdr.ReportSeq = oldPaneShell, oldSubmit, oldVersion, oldSeq
+		herdrPaneShell, herdrRestoreShells, submitWindow, claudeVersionOf, herdr.ReportSeq = oldPaneShell, oldRestore, oldSubmit, oldVersion, oldSeq
 	})
 	if os.Getenv("PERSONA_HOME") != "" || os.Getenv("CLAUDECODE") != "" {
 		t.Fatal("PERSONA_HOME or CLAUDECODE is set: run from the test herdr's environment, never a node's or an Agent's")
@@ -510,6 +515,317 @@ func TestLiveWindowsHerdrStart(t *testing.T) {
 			t.Logf("pane after the start:\n%s", redact(readTail(c, log.lastPane())))
 		})
 	}
+
+	// 9. herdr's own restore after its server restarts (#9853), in a pane of each shell herdr can restore into: a Claude
+	// with one finished turn, the resume_argv the node registered for that shell, herdr stopped and started again, a
+	// client attached, and the same conversation going on in the restored pane.
+	pwsh := os.Getenv("PERSONA_LIVE_PWSH7")
+	for _, rc := range []struct{ name, shell, exe string }{
+		{"restore-powershell51", "", "powershell.exe"},
+		{"restore-pwsh7", filepath.ToSlash(pwsh), "pwsh.exe"},
+		{"restore-gitbash", filepath.ToSlash(bash), ""},
+	} {
+		if !want(rc.name) || rc.name == "restore-pwsh7" && pwsh == "" {
+			continue
+		}
+		t.Run(rc.name, func(t *testing.T) {
+			setShell(t, rc.shell)
+			n := newLiveNode(t, mkdir(t, rc.name, ".persona"))
+			cwd := mkdir(t, rc.name, "work")
+			first := "This is an automated test of herdr's restore. Reply with the single word OK and do nothing else."
+			before := log.count()
+			id, _, err := start(t, n, map[string]any{"cwd": cwd, "prompt": first})
+			if err != nil {
+				t.Fatalf("start: %v\n%s", err, redact(readTail(c, log.lastPane())))
+			}
+			defer stop(t, n, id)
+			waitTurn(t, n, id, first)
+			pane, argv := log.resumeFor(before, id)
+			if pane == "" {
+				t.Fatalf("the node reported no resume_argv for %s", id)
+			}
+			t.Logf("resume_argv the node registered for pane %s (%d elements): %q", pane, len(argv), redactAll(argv))
+			if rc.exe == "" {
+				if len(argv) != 2 || argv[0] != "eval" || !strings.Contains(argv[1], " --resume "+id) {
+					t.Fatalf("a Git Bash pane's resume_argv is not the eval line")
+				}
+			} else {
+				if len(argv) != 4 || argv[0] != "." || argv[1] != bash || argv[2] != "-ic" || !strings.HasPrefix(argv[3], ". <(base64 -d <<< ") {
+					t.Fatalf("a PowerShell pane's resume_argv is not the Git Bash handoff")
+				}
+				b64 := strings.TrimSuffix(strings.TrimPrefix(argv[3], ". <(base64 -d <<< "), ")")
+				cmd, err := base64.StdEncoding.DecodeString(b64)
+				if err != nil {
+					t.Fatalf("base64: %v", err)
+				}
+				t.Logf("Git Bash is handed (%d bytes): %s", len(cmd), redact(string(cmd)))
+				if !strings.Contains(string(cmd), " --resume "+id) || !strings.Contains(string(cmd), "PERSONA_HOME=") {
+					t.Errorf("the handed-off command does not resume %s with the node's PERSONA_HOME", id)
+				}
+			}
+			waitSavedResume(t, filepath.Dir(cfg), argv)
+			restartHerdr(t, herdrBin, realSock, id)
+			resumed := waitProcess(t, "claude.exe", "--resume", id, 3*time.Minute)
+			ch := chain(winProcesses(t), resumed)
+			t.Logf("after the restart: %s", ch)
+			if !restoredUnder(ch, rc.exe) {
+				t.Errorf("claude.exe is not under Git Bash in a pane of %q: %s", rc.exe, ch)
+			}
+			argvNow, err := windows.DecomposeCommandLine(resumed.CommandLine)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkClaudeArgs(t, n, argvNow, "--resume", id)
+			second := "This is the same automated test after herdr restarted. Reply with the single word AGAIN and do nothing else."
+			sendResumed(t, n, c, pane, id, second)
+			waitTurn(t, n, id, second)
+			if got := firstUserText(t, n, id); got != first {
+				t.Errorf("the transcript's first message is %q, want %q", got, first)
+			}
+			t.Logf("restored pane after the second turn:\n%s", redact(readTail(c, pane)))
+		})
+	}
+}
+
+// waitTurn waits until id's transcript has a user message holding text and an assistant message after it.
+func waitTurn(t *testing.T, n *Node, id, text string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		if p := n.transcriptPath(id); p != "" {
+			if b, err := os.ReadFile(p); err == nil && answered(b, text) {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no answered turn %q in %s's transcript", text, id)
+		}
+		time.Sleep(time.Second) // sleep-ok: the real Claude Code's transcript, polled
+	}
+}
+
+// answered: a user line of transcript holds text and an assistant line follows it.
+func answered(transcript []byte, text string) bool {
+	asked := false
+	for _, line := range bytes.Split(transcript, []byte("\n")) {
+		var e struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		switch {
+		case e.Type == "user" && bytes.Contains(line, []byte(text)):
+			asked = true
+		case e.Type == "assistant" && asked:
+			return true
+		}
+	}
+	return false
+}
+
+// restoredUnder: chain (chain's form, innermost first) is claude.exe under Git Bash (its binash.exe launcher and the
+// bash.exe processes under it), under shellExe when that is not "", directly in herdr's pane.
+func restoredUnder(chain, shellExe string) bool {
+	parts := strings.Split(strings.ToLower(chain), " ← ")
+	if len(parts) < 3 || parts[0] != "claude.exe" || parts[1] != "bash.exe" {
+		return false
+	}
+	i := 1
+	for i < len(parts) && parts[i] == "bash.exe" {
+		i++
+	}
+	if shellExe != "" {
+		if i >= len(parts) || parts[i] != strings.ToLower(shellExe) {
+			return false
+		}
+		i++
+	}
+	return i < len(parts) && parts[i] == "herdr.exe"
+}
+
+// waitSavedResume waits until herdr's session state in dir (session.json) keeps argv as a pane's agent_resume: what it
+// types into that pane after a restart.
+func waitSavedResume(t *testing.T, dir string, argv []string) {
+	t.Helper()
+	path := filepath.Join(dir, "session.json")
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		b, err := os.ReadFile(path)
+		if err == nil {
+			var state any
+			if json.Unmarshal(b, &state) == nil && savedResume(state, argv) {
+				t.Logf("herdr saved the resume_argv in %s", redact(path))
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("herdr's %s does not keep the reported resume_argv (%v)", redact(path), err)
+		}
+		time.Sleep(500 * time.Millisecond) // sleep-ok: herdr saves its session state a moment after a change
+	}
+}
+
+func savedResume(v any, argv []string) bool {
+	switch v := v.(type) {
+	case map[string]any:
+		if r, ok := v["agent_resume"].(map[string]any); ok {
+			if got, ok := r["argv"].([]any); ok && len(got) == len(argv) {
+				same := true
+				for i := range argv {
+					same = same && got[i] == argv[i]
+				}
+				if same {
+					return true
+				}
+			}
+		}
+		for _, x := range v {
+			if savedResume(x, argv) {
+				return true
+			}
+		}
+	case []any:
+		for _, x := range v {
+			if savedResume(x, argv) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// restartHerdr stops the test herdr's server, waits for the claude of id to end with it, starts the server again
+// hidden, and attaches a client in a hidden console of its own, as a user opening herdr would. herdr restores its
+// panes when its server starts and types each one's resume command into the shell it opens for it
+// (src/app/agent_resume.rs, v0.9.5). The client is ended when the test ends; the server keeps running, as it was found.
+func restartHerdr(t *testing.T, herdrBin, sock, id string) {
+	t.Helper()
+	env := liveHerdrEnv(sock)
+	stop := exec.Command(herdrBin, "server", "stop")
+	stop.Env = env
+	if out, err := stop.CombinedOutput(); err != nil {
+		t.Fatalf("herdr server stop: %v\n%s", err, out)
+	}
+	waitPipe(t, sock, false)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		left := false
+		for _, p := range winProcesses(t) {
+			left = left || strings.EqualFold(p.Name, "claude.exe") && strings.Contains(p.CommandLine, id)
+		}
+		if !left {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the claude of %s outlived its herdr server", id)
+		}
+		time.Sleep(500 * time.Millisecond) // sleep-ok: the real Windows process table, polled
+	}
+	t.Logf("herdr server stopped; the claude of %s ended with it", id)
+	hidden := func(args ...string) *exec.Cmd {
+		cmd := exec.Command(herdrBin, args...)
+		cmd.Env = env
+		cmd.Dir = os.Getenv("HOME")
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE}
+		return cmd
+	}
+	server := hidden("server")
+	if err := server.Start(); err != nil {
+		t.Fatalf("herdr server: %v", err)
+	}
+	_ = server.Process.Release()
+	waitPipe(t, sock, true)
+	client := hidden()
+	if err := client.Start(); err != nil {
+		t.Fatalf("herdr client: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = client.Process.Kill()
+		_, _ = client.Process.Wait()
+	})
+	t.Logf("herdr server started again; a client attached")
+}
+
+// liveHerdrEnv is this process's environment for the test herdr's own server and client: its socket instead of the
+// recorder's, and none of the variables TestMain or the runner set for the node.
+func liveHerdrEnv(sock string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		switch {
+		case strings.EqualFold(k, "HERDR_SOCKET_PATH"), strings.HasPrefix(strings.ToUpper(k), "PERSONA_"),
+			strings.HasPrefix(strings.ToUpper(k), "ORCA_"), strings.HasPrefix(strings.ToUpper(k), "HC_"),
+			strings.EqualFold(k, "PASEO_HOME"), strings.EqualFold(k, "CINDY_HOME"), strings.EqualFold(k, "T3CODE_HOME"):
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "HERDR_SOCKET_PATH="+sock)
+}
+
+// waitPipe waits until herdr's named pipe for sock is up (or, with up false, gone).
+func waitPipe(t *testing.T, sock string, up bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		conn, err := herdr.Dial(ctx, sock)
+		cancel()
+		if err == nil {
+			_ = conn.Close()
+		}
+		if (err == nil) == up {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("herdr's pipe still up=%v after 20s", !up)
+		}
+		time.Sleep(200 * time.Millisecond) // sleep-ok: the real herdr server starting or stopping
+	}
+}
+
+// waitProcess is the process named exe whose command line has flag and then id, under the test herdr.
+func waitProcess(t *testing.T, exe, flag, id string, within time.Duration) winProcess {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		procs := winProcesses(t)
+		for _, p := range procs {
+			if strings.EqualFold(p.Name, exe) && strings.Contains(p.CommandLine, flag+" "+id) && descendsFromPane(procs, p) {
+				return p
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s with %s %s under herdr after %s", exe, flag, id, within)
+		}
+		time.Sleep(time.Second) // sleep-ok: the real Windows process table, polled
+	}
+}
+
+// sendResumed sends text to the resumed Agent the way the app does (session.send), once the node has listed the
+// restored pane and the resumed Claude Code shows its input box.
+func sendResumed(t *testing.T, n *Node, c *herdr.Client, pane, id, text string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		if _, err := request(t, n, "sessions.list", map[string]any{}); err != nil {
+			t.Logf("sessions.list: %v", err)
+		}
+		_, running := n.agent(id)
+		if running && strings.Contains(readTail(c, pane), "single word OK") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the node does not list %s running in the restored pane:\n%s", id, redact(readTail(c, pane)))
+		}
+		time.Sleep(2 * time.Second) // sleep-ok: the real node and herdr, polled between session lists
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if _, err := requestCtx(t, ctx, n, "session.send", map[string]any{"session_id": id, "text": text}); err != nil {
+		t.Fatalf("session.send after the restart: %v\n%s", err, redact(readTail(c, pane)))
+	}
 }
 
 // checkPowerShellStart checks a Claude start in a new PowerShell pane: the one line typed is the Git Bash handoff, the
@@ -839,6 +1155,8 @@ type sendLog struct {
 
 type sentCall struct {
 	method, pane, text string
+	session            string   // pane.report_agent_session's agent_session_id
+	argv               []string // and its resume_argv
 }
 
 func newSendLog(t *testing.T, realSock, path string) *sendLog {
@@ -906,16 +1224,30 @@ func (s *sendLog) note(line []byte) {
 	var req struct {
 		Method string `json:"method"`
 		Params struct {
-			PaneID string `json:"pane_id"`
-			Text   string `json:"text"`
+			PaneID  string   `json:"pane_id"`
+			Text    string   `json:"text"`
+			Session string   `json:"agent_session_id"`
+			Argv    []string `json:"resume_argv"`
 		} `json:"params"`
 	}
 	if json.Unmarshal(line, &req) != nil {
 		return
 	}
 	s.mu.Lock()
-	s.all = append(s.all, sentCall{req.Method, req.Params.PaneID, req.Params.Text})
+	s.all = append(s.all, sentCall{req.Method, req.Params.PaneID, req.Params.Text, req.Params.Session, req.Params.Argv})
 	s.mu.Unlock()
+}
+
+// resumeFor is the pane and resume_argv of the last pane.report_agent_session for session id since call i.
+func (s *sendLog) resumeFor(i int, id string) (pane string, argv []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.all[i:] {
+		if c.method == "pane.report_agent_session" && c.session == id && len(c.argv) > 0 {
+			pane, argv = c.pane, c.argv
+		}
+	}
+	return pane, argv
 }
 
 func (s *sendLog) count() int {
