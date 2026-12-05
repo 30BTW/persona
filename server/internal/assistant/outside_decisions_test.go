@@ -92,8 +92,8 @@ func TestOutsideDecisionRaiseAnswerAndPush(t *testing.T) {
 		t.Fatalf("Needs you ask: %v", ask)
 	}
 	background, _ := ask["background"].(string)
-	if !strings.Contains(background, "nightly") || !strings.Contains(background, in.Background) {
-		t.Fatalf("source and background: %q", background)
+	if outside, _ := json.Marshal(ask["outside"]); !strings.Contains(background, "nightly") || !strings.Contains(background, in.Background) || string(outside) != `{"kind":"extension","name":"nightly"}` || ask["stands"] != in.Background || ask["from"] != nil {
+		t.Fatalf("source and background: %q, outside %s, stands %v, from %v (#23241)", background, outside, ask["stands"], ask["from"])
 	}
 	responses, _ := json.Marshal(ask["responses"])
 	if string(responses) != `["decide_yourself","not_what_i_asked","explain_first"]` {

@@ -475,17 +475,20 @@ func (s *Service) decisionStands(t Todo) string {
 	return clip(oneLine(stands), 200)
 }
 
+// outsideKind is the authenticated kind of an outside decision's caller as its card and its to-do say it: a script, an
+// extension, else an app.
+func outsideKind(a *acceptAsk) assistantwire.TodoDecisionOutsideKind {
+	if k := assistantwire.TodoDecisionOutsideKind(a.OutsideKind); k.Valid() {
+		return k
+	}
+	return assistantwire.TodoDecisionOutsideKindApp
+}
+
 // decisionOriginShort returns a concise source title + date reference without quoting brief.Request.Text.
 // Full request context and stands live in backgroundText (inside the card's collapsible panel).
 func decisionOriginShort(l i18n.Lang, loc *time.Location, a *acceptAsk) string {
 	if a.OutsideID != "" {
-		kind := a.OutsideKind
-		switch kind {
-		case "script", "extension":
-		default:
-			kind = "app"
-		}
-		return i18n.T(l, "assistant-reports.decision_outside_source_"+kind, i18n.Args{"source": a.OutsideSource})
+		return i18n.T(l, "assistant-reports.decision_outside_source_"+string(outsideKind(a)), i18n.Args{"source": a.OutsideSource})
 	}
 	f := a.From
 	if f == nil {
@@ -508,13 +511,7 @@ func decisionOriginShort(l i18n.Lang, loc *time.Location, a *acceptAsk) string {
 // an ask that has none (not a decision, or one from before #3804).
 func backgroundText(l i18n.Lang, loc *time.Location, a *acceptAsk) string {
 	if a.OutsideID != "" {
-		kind := a.OutsideKind
-		switch kind {
-		case "script", "extension":
-		default:
-			kind = "app"
-		}
-		line := i18n.T(l, "assistant-reports.decision_outside_source_"+kind, i18n.Args{"source": a.OutsideSource})
+		line := i18n.T(l, "assistant-reports.decision_outside_source_"+string(outsideKind(a)), i18n.Args{"source": a.OutsideSource})
 		if a.OutsideBackground != "" {
 			line += " · " + a.OutsideBackground
 		}

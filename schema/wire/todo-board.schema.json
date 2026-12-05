@@ -263,6 +263,21 @@
         "started_by": {"type": "string"}
       }
     },
+    "TodoDecisionOutsideKind": {
+      "description": "The authenticated kind of the caller that raised a decision outside a supervisor.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["script", "extension", "app"]
+    },
+    "TodoDecisionOutside": {
+      "description": "The caller that raised a decision outside a supervisor (an extension, a script on a connected computer, an app), as the hub authenticated it; never text from the caller's request.",
+      "type": "object",
+      "required": ["kind", "name"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/TodoDecisionOutsideKind"},
+        "name": {"type": "string"}
+      }
+    },
     "TodoDecisionTerminal": {
       "type": "object",
       "required": ["machine_id", "session_id"],
@@ -336,6 +351,10 @@
         "options": {"type": "array", "items": {"$ref": "#/$defs/TodoDecisionOption"}},
         "cost_of_waiting": {"type": "string"},
         "from": {"$ref": "#/$defs/TodoDecisionOrigin"},
+        "outside": {
+          "$ref": "#/$defs/TodoDecisionOutside",
+          "description": "Who raised a decision outside a supervisor; such a decision has no from, and its stands is the background its caller gave."
+        },
         "stands": {"type": "string"},
         "background": {"type": "string"},
         "deadline": {"type": "string", "format": "date-time"},

@@ -335,6 +335,36 @@ export interface TodoDecisionOrigin {
   started_by?: string;
 }
 
+/**
+ * The authenticated kind of the caller that raised a decision outside a supervisor.
+ */
+export type TodoDecisionOutsideKind = "script" | "extension" | "app";
+export const TODO_DECISION_OUTSIDE_KINDS: readonly TodoDecisionOutsideKind[] = ["script", "extension", "app"];
+
+/** A TodoDecisionOutsideKind this app does not know, kept as it came. */
+export interface UnknownTodoDecisionOutsideKind {
+  unknown: string;
+}
+
+/** A raw TodoDecisionOutsideKind: one this app knows, or UnknownTodoDecisionOutsideKind with the raw value. */
+export function parseTodoDecisionOutsideKind(raw: string): TodoDecisionOutsideKind | UnknownTodoDecisionOutsideKind {
+  const known = TODO_DECISION_OUTSIDE_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownTodoDecisionOutsideKind = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * The caller that raised a decision outside a supervisor (an extension, a script on a connected computer, an app), as
+ * the hub authenticated it; never text from the caller's request.
+ */
+export interface TodoDecisionOutside {
+  kind: TodoDecisionOutsideKind;
+  name: string;
+}
+
 export interface TodoDecisionTerminal {
   machine_id: MachineID;
   session_id: SessionID;
@@ -419,6 +449,11 @@ export interface TodoDecisionAsk {
   options?: TodoDecisionOption[];
   cost_of_waiting?: string;
   from?: TodoDecisionOrigin;
+  /**
+   * Who raised a decision outside a supervisor; such a decision has no from, and its stands is the background its
+   * caller gave.
+   */
+  outside?: TodoDecisionOutside;
   stands?: string;
   background?: string;
   deadline?: string;

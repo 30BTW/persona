@@ -999,6 +999,69 @@ public nonisolated struct TodoDecisionOrigin: Codable, Hashable, Sendable {
     }
 }
 
+/// The authenticated kind of the caller that raised a decision outside a supervisor.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum TodoDecisionOutsideKind: Codable, Hashable, Sendable {
+    case script
+    case `extension`
+    case app
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [TodoDecisionOutsideKind] = [.script, .`extension`, .app]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "script": self = .script
+        case "extension": self = .`extension`
+        case "app": self = .app
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .script: "script"
+        case .`extension`: "extension"
+        case .app: "app"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// The caller that raised a decision outside a supervisor (an extension, a script on a connected computer, an app),
+/// as the hub authenticated it; never text from the caller's request.
+public nonisolated struct TodoDecisionOutside: Codable, Hashable, Sendable {
+    public var kind: TodoDecisionOutsideKind
+    public var name: String
+
+    public init(kind: TodoDecisionOutsideKind = .unknown(""), name: String = "") {
+        self.kind = kind
+        self.name = name
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case name
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.kind = (try? c.decodeIfPresent(TodoDecisionOutsideKind.self, forKey: .kind)) ?? .unknown("")
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+    }
+}
+
 public nonisolated struct TodoDecisionTerminal: Codable, Hashable, Sendable {
     public var machineId: MachineID
     public var sessionId: SessionID
@@ -1188,6 +1251,9 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
     public var options: [TodoDecisionOption]?
     public var costOfWaiting: String?
     public var from: TodoDecisionOrigin?
+    /// Who raised a decision outside a supervisor; such a decision has no from, and its stands is the background its
+    /// caller gave.
+    public var outside: TodoDecisionOutside?
     public var stands: String?
     public var background: String?
     public var deadline: String?
@@ -1197,7 +1263,7 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
     public var suggestion: TodoDecisionRuleSuggestion?
     public var forBriefing: Bool?
 
-    public init(outcome: String? = nil, verdict: String = "", summary: String? = nil, recommend: String? = nil, link: String? = nil, askedAt: String = "", risk: String? = nil, resumeTerminal: TodoDecisionTerminal? = nil, terminalOption: String? = nil, question: String? = nil, headline: String? = nil, detail: String? = nil, followUpPreview: String? = nil, whyOwner: String? = nil, options: [TodoDecisionOption]? = nil, costOfWaiting: String? = nil, from: TodoDecisionOrigin? = nil, stands: String? = nil, background: String? = nil, deadline: String? = nil, `default`: String? = nil, responses: [String]? = nil, response: String? = nil, suggestion: TodoDecisionRuleSuggestion? = nil, forBriefing: Bool? = nil) {
+    public init(outcome: String? = nil, verdict: String = "", summary: String? = nil, recommend: String? = nil, link: String? = nil, askedAt: String = "", risk: String? = nil, resumeTerminal: TodoDecisionTerminal? = nil, terminalOption: String? = nil, question: String? = nil, headline: String? = nil, detail: String? = nil, followUpPreview: String? = nil, whyOwner: String? = nil, options: [TodoDecisionOption]? = nil, costOfWaiting: String? = nil, from: TodoDecisionOrigin? = nil, outside: TodoDecisionOutside? = nil, stands: String? = nil, background: String? = nil, deadline: String? = nil, `default`: String? = nil, responses: [String]? = nil, response: String? = nil, suggestion: TodoDecisionRuleSuggestion? = nil, forBriefing: Bool? = nil) {
         self.outcome = outcome
         self.verdict = verdict
         self.summary = summary
@@ -1215,6 +1281,7 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
         self.options = options
         self.costOfWaiting = costOfWaiting
         self.from = from
+        self.outside = outside
         self.stands = stands
         self.background = background
         self.deadline = deadline
@@ -1243,6 +1310,7 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
         case options
         case costOfWaiting = "cost_of_waiting"
         case from
+        case outside
         case stands
         case background
         case deadline
@@ -1272,6 +1340,7 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
         self.options = try? c.decodeIfPresent([TodoDecisionOption].self, forKey: .options)
         self.costOfWaiting = try? c.decodeIfPresent(String.self, forKey: .costOfWaiting)
         self.from = try? c.decodeIfPresent(TodoDecisionOrigin.self, forKey: .from)
+        self.outside = try? c.decodeIfPresent(TodoDecisionOutside.self, forKey: .outside)
         self.stands = try? c.decodeIfPresent(String.self, forKey: .stands)
         self.background = try? c.decodeIfPresent(String.self, forKey: .background)
         self.deadline = try? c.decodeIfPresent(String.self, forKey: .deadline)

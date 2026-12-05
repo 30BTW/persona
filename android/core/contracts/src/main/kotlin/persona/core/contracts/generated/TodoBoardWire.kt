@@ -553,6 +553,57 @@ data class TodoDecisionOrigin(
     @SerialName("started_by") val startedBy: String? = null,
 )
 
+/**
+ * The authenticated kind of the caller that raised a decision outside a supervisor. A value this app does not know
+ * decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = TodoDecisionOutsideKindSerializer::class)
+sealed interface TodoDecisionOutsideKind {
+    val raw: String
+
+    data object Script : TodoDecisionOutsideKind { override val raw: String = "script" }
+    data object Extension : TodoDecisionOutsideKind { override val raw: String = "extension" }
+    data object App : TodoDecisionOutsideKind { override val raw: String = "app" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : TodoDecisionOutsideKind
+
+    companion object {
+        val ALL: List<TodoDecisionOutsideKind> = listOf(TodoDecisionOutsideKind.Script, TodoDecisionOutsideKind.Extension, TodoDecisionOutsideKind.App)
+
+        fun of(raw: String): TodoDecisionOutsideKind = when (raw) {
+            "script" -> TodoDecisionOutsideKind.Script
+            "extension" -> TodoDecisionOutsideKind.Extension
+            "app" -> TodoDecisionOutsideKind.App
+            else -> TodoDecisionOutsideKind.Unknown(raw)
+        }
+    }
+}
+
+object TodoDecisionOutsideKindSerializer : KSerializer<TodoDecisionOutsideKind> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.TodoDecisionOutsideKind", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): TodoDecisionOutsideKind {
+        val raw = decoder.decodeString()
+        val value = TodoDecisionOutsideKind.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: TodoDecisionOutsideKind) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * The caller that raised a decision outside a supervisor (an extension, a script on a connected computer, an app), as
+ * the hub authenticated it; never text from the caller's request.
+ */
+@Serializable
+data class TodoDecisionOutside(
+    val kind: TodoDecisionOutsideKind = TodoDecisionOutsideKind.Unknown(""),
+    val name: String = "",
+)
+
 @Serializable
 data class TodoDecisionTerminal(
     @SerialName("machine_id") val machineId: MachineID = MachineID(""),
@@ -664,6 +715,11 @@ data class TodoDecisionAsk(
     val options: List<TodoDecisionOption>? = null,
     @SerialName("cost_of_waiting") val costOfWaiting: String? = null,
     val from: TodoDecisionOrigin? = null,
+    /**
+     * Who raised a decision outside a supervisor; such a decision has no from, and its stands is the background its
+     * caller gave.
+     */
+    val outside: TodoDecisionOutside? = null,
     val stands: String? = null,
     val background: String? = null,
     val deadline: String? = null,

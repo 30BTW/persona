@@ -353,6 +353,35 @@ type TodoDecisionOrigin struct {
 	StartedBy    string                 `json:"started_by,omitempty"`
 }
 
+// TodoDecisionOutsideKind: the authenticated kind of the caller that raised a decision outside a supervisor.
+// A value this side does not know keeps its raw string and is not Valid.
+type TodoDecisionOutsideKind string
+
+const (
+	TodoDecisionOutsideKindScript    TodoDecisionOutsideKind = "script"
+	TodoDecisionOutsideKindExtension TodoDecisionOutsideKind = "extension"
+	TodoDecisionOutsideKindApp       TodoDecisionOutsideKind = "app"
+)
+
+// TodoDecisionOutsideKinds are the values of TodoDecisionOutsideKind, in order.
+var TodoDecisionOutsideKinds = []TodoDecisionOutsideKind{TodoDecisionOutsideKindScript, TodoDecisionOutsideKindExtension, TodoDecisionOutsideKindApp}
+
+// Valid reports whether v is one of TodoDecisionOutsideKinds.
+func (v TodoDecisionOutsideKind) Valid() bool {
+	switch v {
+	case TodoDecisionOutsideKindScript, TodoDecisionOutsideKindExtension, TodoDecisionOutsideKindApp:
+		return true
+	}
+	return false
+}
+
+// TodoDecisionOutside: the caller that raised a decision outside a supervisor (an extension, a script on a connected
+// computer, an app), as the hub authenticated it; never text from the caller's request.
+type TodoDecisionOutside struct {
+	Kind TodoDecisionOutsideKind `json:"kind"`
+	Name string                  `json:"name"`
+}
+
 type TodoDecisionTerminal struct {
 	MachineID wireids.MachineID `json:"machine_id"`
 	SessionID wireids.SessionID `json:"session_id"`
@@ -425,19 +454,22 @@ type TodoDecisionAsk struct {
 	Detail string `json:"detail,omitempty"`
 	// What choosing an option sends as a one-shot bot message, and where, in the words question appends; absent when no
 	// option sends one.
-	FollowUpPreview string                      `json:"follow_up_preview,omitempty"`
-	WhyOwner        string                      `json:"why_owner,omitempty"`
-	Options         []TodoDecisionOption        `json:"options,omitempty"`
-	CostOfWaiting   string                      `json:"cost_of_waiting,omitempty"`
-	From            *TodoDecisionOrigin         `json:"from,omitempty"`
-	Stands          string                      `json:"stands,omitempty"`
-	Background      string                      `json:"background,omitempty"`
-	Deadline        time.Time                   `json:"deadline,omitzero"`
-	Default         string                      `json:"default,omitempty"`
-	Responses       []string                    `json:"responses,omitempty"`
-	Response        string                      `json:"response,omitempty"`
-	Suggestion      *TodoDecisionRuleSuggestion `json:"suggestion,omitempty"`
-	ForBriefing     bool                        `json:"for_briefing,omitempty"`
+	FollowUpPreview string               `json:"follow_up_preview,omitempty"`
+	WhyOwner        string               `json:"why_owner,omitempty"`
+	Options         []TodoDecisionOption `json:"options,omitempty"`
+	CostOfWaiting   string               `json:"cost_of_waiting,omitempty"`
+	From            *TodoDecisionOrigin  `json:"from,omitempty"`
+	// Who raised a decision outside a supervisor; such a decision has no from, and its stands is the background its
+	// caller gave.
+	Outside     *TodoDecisionOutside        `json:"outside,omitempty"`
+	Stands      string                      `json:"stands,omitempty"`
+	Background  string                      `json:"background,omitempty"`
+	Deadline    time.Time                   `json:"deadline,omitzero"`
+	Default     string                      `json:"default,omitempty"`
+	Responses   []string                    `json:"responses,omitempty"`
+	Response    string                      `json:"response,omitempty"`
+	Suggestion  *TodoDecisionRuleSuggestion `json:"suggestion,omitempty"`
+	ForBriefing bool                        `json:"for_briefing,omitempty"`
 }
 
 // TodoPendingDecision: A batch-answerable decision and its exact ask round, selected by the manager.
@@ -571,6 +603,7 @@ var todoBoardDefs = map[string]func() any{
 	"TodoSharedBlocker":          func() any { return new(TodoSharedBlocker) },
 	"TodoDecisionOption":         func() any { return new(TodoDecisionOption) },
 	"TodoDecisionOrigin":         func() any { return new(TodoDecisionOrigin) },
+	"TodoDecisionOutside":        func() any { return new(TodoDecisionOutside) },
 	"TodoDecisionTerminal":       func() any { return new(TodoDecisionTerminal) },
 	"TodoDecisionRuleScope":      func() any { return new(TodoDecisionRuleScope) },
 	"TodoDecisionRuleSuggestion": func() any { return new(TodoDecisionRuleSuggestion) },
