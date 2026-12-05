@@ -14,7 +14,8 @@ const ASSISTANT = {
   delivery_gate: "merged",
   orchestration_policy: "guided",
   claude_interactive: false,
-  cache_keepalive: true,
+  // keeping idle chats ready is opt-in since #20877: off is the default
+  cache_keepalive: false,
   cache_keepalive_minutes: 55,
   cache_keepalive_max: 24,
   work_guide: true,
@@ -25,16 +26,16 @@ test("settings search opens the Advanced automation fold and lands on the row", 
   await page.route("**/api/v1/assistant", (route) => route.fulfill({ json: ASSISTANT }));
 
   const search = page.getByRole("textbox", { name: "Search settings" });
-  const result = page.getByRole("button", { name: /PR\/Issue task closeout gate/ });
+  const result = page.getByRole("button", { name: /When a code task can close/ });
   const disclosure = page.locator('[data-settings-group="advanced-automation"] button[aria-expanded]');
   const row = page.locator('[data-settings-row="delivery-gate"]');
 
-  await search.fill("PR/Issue task closeout gate");
+  await search.fill("When a code task can close");
   await result.click();
   await expect(page).toHaveURL(/\/settings\?tab=persona$/);
   await expect(disclosure).toHaveAttribute("aria-expanded", "true");
   await expect(row).toBeVisible();
-  await expect(row).toContainText("PR/Issue task closeout gate");
+  await expect(row).toContainText("When a code task can close");
   // the search's anchor scrolled it into view and lit it (Settings.tsx's scroll anchor)
   const viewport = page.viewportSize()!;
   const at = await row.boundingBox();
@@ -49,7 +50,7 @@ test("settings search opens the Advanced automation fold and lands on the row", 
   // a manual fold, then the same search again, opens it again
   await disclosure.click();
   await expect(disclosure).toHaveAttribute("aria-expanded", "false");
-  await search.fill("PR/Issue task closeout gate");
+  await search.fill("When a code task can close");
   await result.click();
   await expect(disclosure).toHaveAttribute("aria-expanded", "true");
   await expect(row).toBeVisible();
@@ -100,7 +101,7 @@ test("legacy non-default automation values can be restored from a single grouped
 
     state = {
       ...state,
-      cache_keepalive: false,
+      cache_keepalive: true,
       cache_keepalive_minutes: 30,
       cache_keepalive_max: 12,
       work_guide: false,
@@ -123,7 +124,7 @@ test("legacy non-default automation values can be restored from a single grouped
     await expect(workButton).toHaveCount(0);
     await expect(disclosure).not.toContainText("Customized");
     expect(writes).toEqual([
-      { cache_keepalive: true, cache_keepalive_minutes: 55, cache_keepalive_max: 24 },
+      { cache_keepalive: false, cache_keepalive_minutes: 55, cache_keepalive_max: 24 },
       { work_guide: true, expected_work_guide: false },
     ]);
   }

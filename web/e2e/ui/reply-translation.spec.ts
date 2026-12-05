@@ -243,9 +243,6 @@ for (const theme of ["light", "dark"] as const) {
   test(`Settings › Translation sets how a reply's translation shows, ${theme}`, async ({ openApp }) => {
     const page = await openApp({ theme, viewport: { width: 1280, height: 900 } });
     await page.addInitScript(() => localStorage.setItem("persona.language", "zh-Hans"));
-    // The shared mock answers every read with {}, which the translation model's row cannot read: a purpose with no model.
-    await page.route("**/api/v1/model-config/purposes/translate", (route) => route.fulfill({ status: 200, contentType: "application/json",
-      body: JSON.stringify({ purpose: { id: "translate", name: "Translation", group: "assistant", kind: "api" }, providers: [] }) }));
     await page.goto("/settings?tab=general");
     const select = page.getByRole("combobox", { name: "译文显示方式" });
     await expect(select).toHaveValue("bilingual");
