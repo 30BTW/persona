@@ -206,9 +206,8 @@ describe("Inbox History tab", () => {
     // Newest first. The waiting card (ix_live) and the open decision (todo_need) are Needs you's: not here (#22964).
     const rows = () => [...host.querySelectorAll<HTMLElement>("[data-notification-row]")].map((el) => el.dataset.notificationRow);
     expect(rows()).toEqual(["ntf:ntf_alert", "ix:ix_replied", "ntf:run_failed"]);
-    // No handled state and no filter for it any more (#23235), and no counts on the kind chips (#22964).
+    // No handled state and no filter for it any more (#23235).
     expect(host.querySelector("[data-filter-status]")).toBeNull();
-    for (const el of host.querySelectorAll<HTMLElement>("[data-filter-type]")) expect(el.textContent).not.toMatch(/\d/);
 
     // Every day has a heading: today's is named, an earlier day's is its date by the one time rule.
     const days = [...host.querySelectorAll<HTMLElement>("[data-history-day]")];
@@ -223,6 +222,18 @@ describe("Inbox History tab", () => {
     expect(words("ix:ix_replied")).toBe(when(ago(3 * HOUR)));
     expect(row("ntf:run_failed").querySelector("time")).toBeNull();
 
+    // The row's words come in two halves, which a phone draws as its two lines (#23839): the title with the time, then
+    // the state word with the summary. A wide screen lays the same four out in one line.
+    const half = (id: string, pick: string) => row(id).querySelector(pick)!.parentElement!;
+    const titleLine = half("ix:ix_replied", "time");
+    const wordsLine = half("ix:ix_replied", "[data-notification-state]");
+    expect(titleLine).not.toBe(wordsLine);
+    expect(titleLine.textContent).toContain("Target branch");
+    expect(titleLine.textContent).not.toContain(t("notifications.state_answered"));
+    expect(wordsLine.textContent).toContain(t("notifications.state_answered"));
+    expect(wordsLine.querySelector("[data-notification-answered-via]")).not.toBeNull();
+    expect(wordsLine.querySelector("time")).toBeNull();
+
     // The tile's tone says the type and how it went; the word after the title says where it stands.
     expect(days[0].querySelectorAll("[data-notification-tone]").length).toBe(2);
     expect(row("ntf:ntf_alert").dataset.notificationTone).toBe("notice");
@@ -233,8 +244,35 @@ describe("Inbox History tab", () => {
     expect(row("ntf:run_failed").dataset.notificationTone).toBe("failed");
     expect(row("ntf:run_failed").querySelector("[data-notification-state]")?.textContent).toBe(t("notifications.routine_run_failed"));
 
-    // The whole row is the way to where the record came from.
-    expect(row("ntf:ntf_alert").querySelector<HTMLAnchorElement>("[data-notification-primary-link]")?.getAttribute("href")).toBe("/persona/sched-canary?machine=mac-1");
+    // The whole row opens what the record says, without leaving the list (#23839); the way out is the panel's footer.
+    await act(async () => {
+      row("ntf:ntf_alert").querySelector<HTMLButtonElement>("[data-notification-open]")!.click();
+    });
+    const panel = () => host.querySelector<HTMLElement>("[data-history-details]")!;
+    expect(panel().dataset.historyDetails).toBe("ntf:ntf_alert");
+    const facts = panel().querySelector("[data-history-facts]")!.textContent!;
+    expect(facts).toContain(t("notifications.details_when"));
+    expect(facts).toContain(whenExact(ago(10 * MIN)));
+    expect(facts).toContain("Canary Watch");
+    expect(panel().textContent).toContain("All regions healthy");
+
+    // the answered card says its question and the answer it got
+    await act(async () => {
+      row("ix:ix_replied").querySelector<HTMLButtonElement>("[data-notification-open]")!.click();
+    });
+    expect(panel().dataset.historyDetails).toBe("ix:ix_replied");
+    const answers = panel().querySelector("[data-history-answers]")!.textContent!;
+    expect(answers).toContain("Merge to main?");
+    expect(answers).toContain("Yes");
+    expect(panel().querySelector("[data-history-facts]")!.textContent).toContain("在「Work browser」上");
+
+    const ways = [...panel().querySelectorAll("button")].filter((b) => b.textContent === t("notifications.open_conversation"));
+    expect(ways).toHaveLength(1);
+    window.history.replaceState(null, "", "/inbox?view=history");
+    await act(async () => {
+      ways[0].click();
+    });
+    expect(location.pathname + location.search).toBe("/persona/chat-main?machine=mac-1");
 
     // The two successes of one task are one row that opens in place.
     const runRow = host.querySelector<HTMLElement>("[data-notification-run]")!;
@@ -257,6 +295,142 @@ describe("Inbox History tab", () => {
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
     expect(menu.textContent).toContain(whenExact(ago(DAY + 2 * HOUR)));
     expect([...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual([t("notifications.open_conversation")]);
+  });
+
+  it("filters by kind through one menu whose trigger says the kind on show, with no counts", async () => {
+    const notifications: AssistantNotification[] = [
+      { id: "ntf_alert", kind: "notify_user", title: "Canary finished", at: ago(10 * MIN), ack: { state: "unhandled" } },
+      { id: "run_ok", kind: "routine_push", title: "Daily summary", at: ago(2 * HOUR), task_title: "Daily summary", run_status: "ok", ack: { state: "handled", at: ago(2 * HOUR) } },
+    ];
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/assistant/notifications")) return { notifications };
+      if (path.startsWith("/interactions/history")) return { interactions: [] };
+      throw new Error(`unexpected api call: ${path}`);
+    });
+    await act(async () => {
+      root.render(<InboxHistory />);
+    });
+    await flush();
+
+    const rows = () => [...host.querySelectorAll<HTMLElement>("[data-notification-row]")].map((el) => el.dataset.notificationRow);
+    const trigger = () => host.querySelector<HTMLButtonElement>("[data-history-filter]")!;
+    expect(trigger().dataset.historyFilter).toBe("all");
+    expect(trigger().textContent).toBe(t("notifications.type_all"));
+    expect(rows()).toEqual(["ntf:ntf_alert", "ntf:run_ok"]);
+    // the chips are gone: one menu now
+    expect(host.querySelectorAll("[data-filter-type]")).toHaveLength(0);
+
+    await act(async () => {
+      trigger().click();
+    });
+    const choices = [...document.querySelectorAll('[role="menu"] [role="menuitemradio"]')];
+    expect(choices.map((el) => el.textContent)).toEqual([
+      t("notifications.type_all"),
+      t("notifications.type_notify_user"),
+      t("notifications.type_needs_user"),
+      t("notifications.type_interaction"),
+      t("notifications.type_routine_push"),
+    ]);
+    // no counts on the choices (#22964)
+    for (const el of choices) expect(el.textContent).not.toMatch(/\d/);
+    expect(choices.map((el) => el.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false", "false"]);
+
+    await act(async () => {
+      (choices[4] as HTMLElement).click();
+    });
+    await flush();
+    expect(rows()).toEqual(["ntf:run_ok"]);
+    expect(trigger().dataset.historyFilter).toBe("routine_push");
+    expect(trigger().textContent).toBe(t("notifications.type_routine_push"));
+  });
+
+  it("shows a permission card's request as it came, with a way to copy it", async () => {
+    const history: InteractionHistoryRecord[] = [
+      {
+        interaction: {
+          id: "ix_perm",
+          kind: "permission",
+          machine_id: "mac-1",
+          session_id: "chat-main",
+          tool_name: "todo_complete",
+          tool_input: { id: "td_42" },
+          created_at: ago(40 * MIN),
+        },
+        status: "resolved",
+        resolved_at: ago(39 * MIN),
+        resolution: { allow: true },
+      },
+      {
+        interaction: {
+          id: "ix_cmd",
+          kind: "permission",
+          machine_id: "mac-1",
+          session_id: "chat-main",
+          tool_name: "Bash",
+          tool_input: { command: "npm test" },
+          created_at: ago(55 * MIN),
+        },
+        status: "resolved",
+        resolved_at: ago(54 * MIN),
+        resolution: { allow: false },
+      },
+      {
+        interaction: {
+          id: "ix_own",
+          kind: "permission",
+          machine_id: "mac-1",
+          session_id: "chat-main",
+          tool_name: "todo_complete",
+          questions: [{ header: "Close the storage rollout to-do?", question: "Mark the storage rollout to-do done?" }],
+          tool_input: { id: "td_43" },
+          created_at: ago(50 * MIN),
+        },
+        status: "resolved",
+        resolved_at: ago(49 * MIN),
+        resolution: { allow: true },
+      },
+    ];
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/assistant/notifications")) return { notifications: [] };
+      if (path.startsWith("/interactions/history")) return { interactions: history };
+      throw new Error(`unexpected api call: ${path}`);
+    });
+    await act(async () => {
+      root.render(<InboxHistory />);
+    });
+    await flush();
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-notification-row="ix:ix_perm"] [data-notification-open]')!.click();
+    });
+    // the row says what the card is about in the owner's words, not "todo_complete" (#23839)
+    expect(host.querySelector('[data-notification-row="ix:ix_perm"]')!.textContent).toContain(t("notifications.permission_todo_complete"));
+    expect(host.querySelector('[data-notification-row="ix:ix_perm"]')!.textContent).not.toContain("todo_complete");
+
+    // words written about this card win over the table, as on iPhone (#23884): the hub's own sentence will come the
+    // same way (#20160). Only a bare tool name is stood in for.
+    const own = host.querySelector('[data-notification-row="ix:ix_own"]')!;
+    expect(own.textContent).toContain("Close the storage rollout to-do?");
+    expect(own.textContent).not.toContain(t("notifications.permission_todo_complete"));
+
+    // the row whose details are on show stays marked while the panel is open
+    expect(host.querySelector<HTMLElement>('[data-notification-row="ix:ix_perm"]')!.dataset.notificationSelected).toBe("true");
+    expect(host.querySelector<HTMLElement>('[data-notification-row="ix:ix_own"]')!.dataset.notificationSelected).toBeUndefined();
+
+    const panel = host.querySelector<HTMLElement>("[data-history-details]")!;
+    expect(panel.querySelector("[data-history-raw]")?.textContent).toBe('todo_complete\n{\n  "id": "td_42"\n}');
+
+    expect(panel.querySelector(`button[aria-label="${t("notifications.details_copy")}"]`)).not.toBeNull();
+    // a permission card answers no question, so where it stands is a fact of its own
+    expect(panel.querySelector("[data-history-facts]")?.textContent).toContain(t("notifications.outcome_allowed"));
+    expect(panel.querySelector("[data-history-answers]")).toBeNull();
+    // the command is in the card as it came: the panel does not also say it as the record's summary
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-notification-row="ix:ix_cmd"] [data-notification-open]')!.click();
+    });
+    const shown = host.querySelector<HTMLElement>("[data-history-details]")!;
+    expect(shown.querySelector("[data-history-raw]")?.textContent).toContain("npm test");
+    expect(shown.querySelector("[data-history-said]")).toBeNull();
   });
 
   it("opens the merged row that holds the record a link names", async () => {
@@ -345,7 +519,14 @@ describe("Inbox History tab", () => {
 
     const rows = [...host.querySelectorAll<HTMLElement>("[data-notification-row]")];
     expect(rows.map((el) => el.dataset.notificationRow)).toEqual(["ntf:run:r_legacy"]);
-    expect(rows[0].querySelector<HTMLAnchorElement>("[data-notification-primary-link]")?.getAttribute("href")).toBe("/persona/sched-legacy?machine=mac-1");
+    await act(async () => {
+      rows[0].querySelector<HTMLButtonElement>("[data-notification-open]")!.click();
+    });
+    window.history.replaceState(null, "", "/inbox?view=history");
+    await act(async () => {
+      [...host.querySelectorAll<HTMLButtonElement>("[data-history-details] button")].find((b) => b.textContent === t("notifications.open_conversation"))!.click();
+    });
+    expect(location.pathname + location.search).toBe("/persona/sched-legacy?machine=mac-1");
   });
 
   it("shows localized plain-language held reasons in en, zh-Hans, and ja, falls back on unknown reasons, and hides them when not held", async () => {
