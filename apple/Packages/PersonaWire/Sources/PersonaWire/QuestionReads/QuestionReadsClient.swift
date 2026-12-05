@@ -66,7 +66,6 @@ public nonisolated struct QuestionReadsClient: Sendable {
     }
 
     static let batchLimit = 200
-    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     /// Returns the successful response body through the app's authenticated Hub transport.
     public typealias Send = @Sendable (Request) async throws -> Data
@@ -77,16 +76,9 @@ public nonisolated struct QuestionReadsClient: Sendable {
     }
 
     public static func path(for session: AgentRef) -> String {
-        let machine = pathSegment(session.machine.rawValue)
-        let id = pathSegment(session.session.rawValue)
+        let machine = HubPath.segment(session.machine.rawValue)
+        let id = HubPath.segment(session.session.rawValue)
         return "/api/v1/sessions/\(machine)/\(id)/question-reads"
-    }
-
-    private static func pathSegment(_ id: String) -> String {
-        // Go's mux cleans literal dot segments before matching the route.
-        if id == "." { return "%2E" }
-        if id == ".." { return "%2E%2E" }
-        return id.addingPercentEncoding(withAllowedCharacters: unreserved)!
     }
 
     func load(_ session: AgentRef) async throws -> LoadedReads {
