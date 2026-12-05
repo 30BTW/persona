@@ -23,6 +23,9 @@ func (p *Peer) ResumePoint() (token string, read uint64, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	rs := p.resume
+	if rs != nil && rs.finalPoint.Token != "" {
+		return rs.finalPoint.Token, rs.finalPoint.Read, true
+	}
 	if rs == nil || !rs.on || rs.fr == nil || rs.token == "" {
 		return "", 0, false
 	}
@@ -145,5 +148,6 @@ func unreadEvent(line []byte) (UnreadEvent, bool) {
 
 // NotifyUnread writes e again, as it was written on the old connection, on the lane its name takes here.
 func (p *Peer) NotifyUnread(ctx context.Context, e UnreadEvent) error {
-	return p.writeContext(ctx, message{Event: e.Event, Params: e.Params}, p.lanes.eventRoute(e.Event))
+	_, err := p.writeMessage(ctx, message{Event: e.Event, Params: e.Params}, p.lanes.eventRoute(e.Event))
+	return err
 }
