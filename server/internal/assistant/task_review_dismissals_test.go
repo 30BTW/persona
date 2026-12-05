@@ -257,7 +257,7 @@ func TestTaskReviewDismissalAcceptFailsClosed(t *testing.T) {
 	st := &memStore{}
 	e := dismissalEnv(t, st, at, true)
 	a, _ := e.s.askCopy("task")
-	st.failKey(taskReviewDismissalsKey, errors.New("read failed"))
+	st.FailKey(taskReviewDismissalsKey, errors.New("read failed"))
 	body, _ := json.Marshal(map[string]string{"asked_at": a.AskedAt.Format(time.RFC3339Nano)})
 	if w := e.do("POST", "/api/v1/todos/task/accept", string(body)); w.Code != 503 {
 		t.Fatalf("unread dismissal book accepted: %d %s", w.Code, w.Body)
@@ -281,7 +281,7 @@ func TestTaskReviewDismissalFailuresAndValidation(t *testing.T) {
 			t.Fatalf("invalid: %d", w.Code)
 		}
 	}
-	st.failKey(taskReviewDismissalsKey, errors.New("read failed"))
+	st.FailKey(taskReviewDismissalsKey, errors.New("read failed"))
 	if w := e.do("GET", "/api/v1/todos", ""); w.Code != 503 {
 		t.Fatalf("failed read exposed decision: %d", w.Code)
 	}
@@ -291,24 +291,24 @@ func TestTaskReviewDismissalFailuresAndValidation(t *testing.T) {
 	if e.s.reviewDismissals.loaded {
 		t.Fatal("failed read marked loaded")
 	}
-	st.failKey(taskReviewDismissalsKey, nil)
-	st.setFailPut(errors.New("write failed"))
+	st.FailKey(taskReviewDismissalsKey, nil)
+	st.FailPuts(errors.New("write failed"))
 	if w := e.do("POST", "/api/v1/todos/task/decision-dismiss", body); w.Code != 503 {
 		t.Fatalf("failed write dismissed: %d", w.Code)
 	}
 	if len(e.s.reviewDismissals.byTodo) != 0 {
 		t.Fatal("failed write not rolled back")
 	}
-	st.setFailPut(nil)
+	st.FailPuts(nil)
 	d := dismissReview(t, e, at)
-	st.setFailPut(errors.New("undo failed"))
+	st.FailPuts(errors.New("undo failed"))
 	if w := e.do("POST", "/api/v1/todos/task/decision-undo-dismiss", dismissalBody(at, d.DismissalID)); w.Code != 503 {
 		t.Fatalf("failed undo: %d", w.Code)
 	}
 	if e.s.reviewDismissals.byTodo["task"].Undone {
 		t.Fatal("failed undo not rolled back")
 	}
-	st.setFailPut(nil)
+	st.FailPuts(nil)
 	for _, mutate := range []func(*Todo){func(t *Todo) { t.Supervision.State = reviewPending }, func(t *Todo) { t.DoneAt = &at }} {
 		mutate(e.s.todos.todos["task"])
 		if w := e.do("POST", "/api/v1/todos/task/decision-dismiss", body); w.Code != 409 {

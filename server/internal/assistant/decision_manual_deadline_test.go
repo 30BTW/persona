@@ -94,7 +94,7 @@ func TestLegacyTerminalResumePressRefusedBeforeAnyWrite(t *testing.T) {
 			}
 			dismissed := dismissReview(t, e, at)
 			before, _ := e.s.askCopy("task")
-			puts, calls := st.putCount(), e.f.callCount()
+			puts, calls := st.Puts(), e.f.callCount()
 			if recommended {
 				if _, err := e.s.acceptTry(t.Context(), "task", ""); !manualResumeRefused(err) {
 					t.Fatalf("OK on a terminal Resume: %v", err)
@@ -103,7 +103,7 @@ func TestLegacyTerminalResumePressRefusedBeforeAnyWrite(t *testing.T) {
 			if _, err := e.s.chooseOption(t.Context(), "task", before.AskedAt.Format(timeKeyLayout), legacyTerminalOption); !manualResumeRefused(err) {
 				t.Fatalf("terminal Resume chosen: %v", err)
 			}
-			if got := st.putCount(); got != puts {
+			if got := st.Puts(); got != puts {
 				t.Fatalf("a refused press wrote %d settings", got-puts)
 			}
 			if after, _ := e.s.askCopy("task"); !reflect.DeepEqual(before, after) {

@@ -95,7 +95,7 @@ func TestSavedPoolsKeepExecutionPoolsOn(t *testing.T) {
 
 	// A pools row that cannot be read may hold pools: the module stays on for this start, and nothing is written.
 	unread := &memStore{}
-	unread.failKey(execpoolhost.PoolsSettingKey, errors.New("database hiccup"))
+	unread.FailKey(execpoolhost.PoolsSettingKey, errors.New("database hiccup"))
 	if got := ReadModuleSwitch(ctx, unread, t.Logf); !slices.Equal(got, otherOptIn) {
 		t.Fatalf("unreadable pools row switched off %v, want %v", got, otherOptIn)
 	}

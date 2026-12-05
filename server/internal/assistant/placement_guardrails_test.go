@@ -339,7 +339,7 @@ func TestPlacementAssignBlockedReturns422AndForceStartsOnce(t *testing.T) {
 	if auditID == "" {
 		t.Fatalf("forced audit not returned: %s", auditRec.Body.String())
 	}
-	rawAudit, ok := e.store.rawSetting("placement." + auditID)
+	rawAudit, ok := e.store.Raw("placement." + auditID)
 	if !ok {
 		t.Fatal("forced assignment audit event was not persisted")
 	}

@@ -354,12 +354,12 @@ func TestTrustFailedReadKeepsRememberedKinds(t *testing.T) {
 	s := newServiceOn(t, newFakeHub(), st)
 	s.trustKinds(ctx, []PlanTask{{Machine: "m1", Cwd: "/a"}, {Machine: "m1", Cwd: "/b", Readonly: true}})
 
-	st.failKey(trustSetting, errors.New("db blip"))
+	st.FailKey(trustSetting, errors.New("db blip"))
 	s.trustKinds(ctx, []PlanTask{{Machine: "m2", Cwd: "/c"}})
 	if s.planStartsAtOnce(ctx, []PlanTask{{Machine: "m1", Cwd: "/a"}}) {
 		t.Fatal("a plan started at once on a trust list that could not be read")
 	}
-	st.failKey(trustSetting, nil)
+	st.FailKey(trustSetting, nil)
 
 	want := []string{"m1|/a|edit", "m1|/b|read"}
 	if got := storedTrust(t, st); !reflect.DeepEqual(got, want) {
@@ -416,11 +416,11 @@ func TestTrustForgetWithFailedReadKeepsTheList(t *testing.T) {
 	s := newServiceOn(t, newFakeHub(), st)
 	s.trustKinds(ctx, []PlanTask{{Machine: "box", Cwd: "/a"}, {Machine: "box", Cwd: "/b"}})
 
-	st.failKey(trustSetting, errors.New("db blip"))
+	st.FailKey(trustSetting, errors.New("db blip"))
 	if ok, err := s.forgetTrust(ctx, "box|/a|edit"); err == nil || ok {
 		t.Fatalf("forget on a failed read: %v %v, want an error", ok, err)
 	}
-	st.failKey(trustSetting, nil)
+	st.FailKey(trustSetting, nil)
 
 	want := []string{"box|/a|edit", "box|/b|edit"}
 	if got := storedTrust(t, st); !reflect.DeepEqual(got, want) {

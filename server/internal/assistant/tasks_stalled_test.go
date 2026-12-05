@@ -761,7 +761,7 @@ func TestTaskStalledHandledStoreReadFailureFailsSafe(t *testing.T) {
 	store := &memStore{}
 	s, f, todo, _, base := stalledTaskFixtureOn(t, store, 0)
 	ctx := context.Background()
-	store.failKey(supervisionStallsHandledKey, errors.New("synthetic store read failure"))
+	store.FailKey(supervisionStallsHandledKey, errors.New("synthetic store read failure"))
 	s.superviseWatch(ctx, base)
 	s.superviseWatch(ctx, base.Add(time.Hour))
 	if calls := retireCalls(f); len(calls) != 0 {

@@ -210,12 +210,12 @@ func TestProfileLeavesKeepOutWhenPlacementsCannotBeRead(t *testing.T) {
 			if got := directionKeepNow(t, e.s, e.f); !directionKeepHas(got, want) {
 				t.Fatalf("precondition: keep %+v", got)
 			}
-			st.failKey(tc.key, errDown)
+			st.FailKey(tc.key, errDown)
 			tc.reread(e.s)
 			if got := directionKeepNow(t, e.s, e.f); got != nil {
 				t.Fatalf("keep with %s unreadable: %+v, want it left out", tc.key, got)
 			}
-			st.failKey(tc.key, nil)
+			st.FailKey(tc.key, nil)
 			if got := directionKeepNow(t, e.s, e.f); !directionKeepHas(got, want) {
 				t.Fatalf("keep once %s reads again: %+v", tc.key, got)
 			}
@@ -356,7 +356,7 @@ func TestAutoArchiveArchivesNothingWhenTheBookCannotBeRead(t *testing.T) {
 	ft.f.mu.Unlock()
 	directionFleetComputer(t, ft, "box", directionClosedAgent("agent-filed"), directionClosedAgent("agent-free"))
 	directionFilingMustPut(t, ft.s, "box", "agent-filed", "conv_lead_a")
-	st.failKey(directionSessionsKey, errors.New("synthetic read failure"))
+	st.FailKey(directionSessionsKey, errors.New("synthetic read failure"))
 	ft.s.directionFilings.mu.Lock()
 	ft.s.directionFilings.loaded = false
 	ft.s.directionFilings.mu.Unlock()
@@ -366,7 +366,7 @@ func TestAutoArchiveArchivesNothingWhenTheBookCannotBeRead(t *testing.T) {
 	if n := ft.s.archiveClosedSessions(ctx, time.Now()); n != 0 || len(archivedIDs(t, ft.s)) != 0 {
 		t.Fatalf("archived %d with the book unreadable: %v", n, archivedIDs(t, ft.s))
 	}
-	st.failKey(directionSessionsKey, nil)
+	st.FailKey(directionSessionsKey, nil)
 	if n := ft.s.archiveClosedSessions(ctx, time.Now()); n != 1 || !archivedIDs(t, ft.s)["agent-free"] {
 		t.Fatalf("archived %d once the book reads: %v", n, archivedIDs(t, ft.s))
 	}

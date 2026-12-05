@@ -44,7 +44,7 @@ func TestTodosV2SettingsBroadcastOnlyAfterEffectiveChanges(t *testing.T) {
 		{`{"todos_v2":true}`, http.StatusInternalServerError, false},
 	} {
 		if tc.code == http.StatusInternalServerError {
-			st.setFailPut(errors.New("settings unavailable"))
+			st.FailPuts(errors.New("settings unavailable"))
 		}
 		w := putAssistantSettingsReq(s, tc.body, true)
 		if w.Code != tc.code {

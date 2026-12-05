@@ -54,7 +54,7 @@ func TestTaskReviewDismissalInvalidAcceptanceKeepsIt(t *testing.T) {
 				e.s.todos.todos["task"].Supervision.State = reviewRework
 			case "ask read failure":
 				e.s.accept.loaded = false
-				st.failKey(acceptanceKey, errors.New("ask read failed"))
+				st.FailKey(acceptanceKey, errors.New("ask read failed"))
 			}
 			result, err := e.s.acceptTry(context.Background(), "task", card)
 			if result.taken || kind == "ask read failure" && !errors.Is(err, errAcceptStore) || kind != "ask read failure" && err != nil {
@@ -145,9 +145,9 @@ func TestTaskReviewDismissalAnswerDelivery(t *testing.T) {
 				switch failure {
 				case "dismissal read":
 					e.s.reviewDismissals.loaded = false
-					st.failKey(taskReviewDismissalsKey, errors.New("read failed"))
+					st.FailKey(taskReviewDismissalsKey, errors.New("read failed"))
 				case "dismissal write":
-					st.setFailPut(errors.New("write failed"))
+					st.FailPuts(errors.New("write failed"))
 				case "delivery":
 					e.f.failSend = errors.New("send refused")
 				}
@@ -156,8 +156,8 @@ func TestTaskReviewDismissalAnswerDelivery(t *testing.T) {
 					if ok || err == nil || failure != "delivery" && !errors.Is(err, errAcceptStore) {
 						t.Fatalf("failed answer: %v, %v", ok, err)
 					}
-					st.failKey(taskReviewDismissalsKey, nil)
-					st.setFailPut(nil)
+					st.FailKey(taskReviewDismissalsKey, nil)
+					st.FailPuts(nil)
 					assertAnswerDismissal(t, e.s, st, "task", before)
 					if len(sentToAgent(e.f)) != 0 {
 						t.Fatal("a failed answer was delivered")

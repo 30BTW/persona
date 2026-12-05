@@ -146,15 +146,11 @@ func TestDirectionArchiveFailureAndStaleApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := s.store().(*memStore)
-	store.mu.Lock()
-	store.failPut = errors.New("write failed")
-	store.mu.Unlock()
+	store.FailPuts(errors.New("write failed"))
 	if _, err := s.setArchived(ctx, "server", "first", true, titleByUser); err == nil || s.isArchived("first") || !s.isLeader(ctx, "first") {
 		t.Fatalf("archive write failure: %v, leaders %v", err, s.settings(ctx).Leaders)
 	}
-	store.mu.Lock()
-	store.failPut = nil
-	store.mu.Unlock()
+	store.FailPuts(nil)
 	if _, err := s.setArchived(ctx, "server", "second", true, titleByUser); err != nil {
 		t.Fatal(err)
 	}

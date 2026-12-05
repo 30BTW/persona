@@ -790,7 +790,7 @@ func TestOrganizationSnapshotOwnerOnlyMethodsAndRepeatedReads(t *testing.T) {
 	starts, sends, agentSent, sentOnce := len(e.f.starts), len(e.f.sends), len(e.f.agentSent), len(e.f.sentOnce)
 	pushes, told := len(e.f.pushes), len(e.f.told)
 	e.f.mu.Unlock()
-	puts := store.putCount()
+	puts := store.Puts()
 	e.s.admission.mu.Lock()
 	claims := maps.Clone(e.s.admission.machineClaims)
 	directionClaims := maps.Clone(e.s.admission.directionClaims)
@@ -824,8 +824,8 @@ func TestOrganizationSnapshotOwnerOnlyMethodsAndRepeatedReads(t *testing.T) {
 	afterClaims := maps.Clone(e.s.admission.machineClaims)
 	afterDirectionClaims := maps.Clone(e.s.admission.directionClaims)
 	e.s.admission.mu.Unlock()
-	if !unchanged || puts != store.putCount() || !maps.Equal(claims, afterClaims) || !maps.Equal(directionClaims, afterDirectionClaims) {
-		t.Fatalf("repeated reads caused side effects: puts %d/%d claims %v/%v direction %v/%v", puts, store.putCount(), claims, afterClaims, directionClaims, afterDirectionClaims)
+	if !unchanged || puts != store.Puts() || !maps.Equal(claims, afterClaims) || !maps.Equal(directionClaims, afterDirectionClaims) {
+		t.Fatalf("repeated reads caused side effects: puts %d/%d claims %v/%v direction %v/%v", puts, store.Puts(), claims, afterClaims, directionClaims, afterDirectionClaims)
 	}
 	for _, call := range e.f.calls {
 		switch call.Method {
@@ -847,8 +847,8 @@ func TestOrganizationSnapshotColdReadHasNoSideEffects(t *testing.T) {
 			t.Fatalf("cold GET: %d %s", recorder.Code, recorder.Body)
 		}
 	}
-	if store.putCount() != 0 {
-		t.Fatalf("cold read seeded or changed settings: %d writes", store.putCount())
+	if store.Puts() != 0 {
+		t.Fatalf("cold read seeded or changed settings: %d writes", store.Puts())
 	}
 	hub.mu.Lock()
 	defer hub.mu.Unlock()

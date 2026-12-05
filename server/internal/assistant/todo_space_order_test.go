@@ -36,7 +36,7 @@ type workspaceStore struct {
 
 func newWorkspaceStore() *workspaceStore {
 	now := time.Now().UTC()
-	return &workspaceStore{Store: &memStore{vals: map[string][]byte{}}, rows: []db.TodoRow{
+	return &workspaceStore{Store: &memStore{}, rows: []db.TodoRow{
 		{ID: "task_a", Title: "Task A", CreatedAt: now, UpdatedAt: now},
 		{ID: "task_b", Title: "Task B", CreatedAt: now, UpdatedAt: now}}, spaces: map[string]db.TodoSpaceRow{}}
 }

@@ -199,7 +199,7 @@ func TestOutsideDirectionWriteFailuresAreNotSuccess(t *testing.T) {
 	e := outsideDirectionEnv(t, st)
 	created := outsideLeader(t, outsideRequest(t, e, roleExtension, http.MethodPost, "/api/v1/assistant/directions", `{"name":"Release parity","project":"release"}`))
 	e.syncLeaders()
-	st.setFailPut(errors.New("write refused"))
+	st.FailPuts(errors.New("write refused"))
 	if w := outsideRequest(t, e, roleExtension, http.MethodPost, "/api/v1/assistant/directions/"+created.ID+"/progress", `{"reached":"not durable"}`); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("failed progress save: %d %s", w.Code, w.Body)
 	}
