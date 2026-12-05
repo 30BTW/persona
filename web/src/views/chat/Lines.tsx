@@ -105,7 +105,7 @@ function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, 
         />
       );
     case "notice":
-      return <LineNotice item={line.item} assistant={assistant} />;
+      return <LineNotice item={line.item} assistant={assistant} onDivider={line.onDivider} />;
     case "compact":
       return <CompactDivider item={line.item} />;
     case "recaps":
@@ -151,9 +151,13 @@ function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLin
 }
 
 /** A notice on a line of its own: a wake opening new work (a hairline divider), "Interrupted", or a long local command's output. */
-function LineNotice({ item, assistant }: { item: Item; assistant?: boolean }) {
+function LineNotice({ item, assistant, onDivider }: { item: Item; assistant?: boolean; onDivider?: boolean }) {
   const [open, setOpen] = useState(false);
-  if (item.model_refusal) return <Suspense fallback={null}><RefusalNotice item={item} plain={assistant} /></Suspense>;
+  if (item.model_refusal) {
+    // a Persona conversation's refusal whose switch the exchange's model divider already says, with its reason (#23233)
+    if (assistant && onDivider) return null;
+    return <Suspense fallback={null}><RefusalNotice item={item} plain={assistant} /></Suspense>;
+  }
   if (item.wake) {
     const w = wakeSummary(item);
     return (
@@ -271,7 +275,7 @@ const CLOSED_RECAPS = "persona.closedRecaps";
 const DISMISSED_ERRORS = "persona.dismissedErrors";
 
 /** What was closed in one conversation (`key`), by id, kept in this browser: the newest 200 or so conversations. */
-function closedIn(store: string, key: string): string | undefined {
+export function closedIn(store: string, key: string): string | undefined {
   try {
     return (JSON.parse(localStorage.getItem(store) ?? "{}") as Record<string, string>)[key];
   } catch {
@@ -279,7 +283,7 @@ function closedIn(store: string, key: string): string | undefined {
   }
 }
 
-function closeIn(store: string, key: string, id: string) {
+export function closeIn(store: string, key: string, id: string) {
   let all: Record<string, string> = {};
   try {
     all = JSON.parse(localStorage.getItem(store) ?? "{}");

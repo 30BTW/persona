@@ -7,7 +7,7 @@
 // machines page's own flow (views/machines/AddComputer.tsx) in place where the hub has it (machines_add, machine_trust).
 import { useEffect } from "react";
 import { actionLabel, knownAction, runAction, stepActions, type CodedFailure, type HelpTopic, type ReadinessStep } from "../../lib/readiness";
-import { Button, copyText, cx } from "../../ui/atoms";
+import { Button, cx } from "../../ui/atoms";
 import { ErrorDetailsText, ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon, type IconName } from "../../ui/icons";
 import { t } from "../../i18n";
@@ -122,17 +122,8 @@ export function FailureCard({ failure, onClose, onHelp, onConfirm, onRetry, retr
           )}
         </>
       }
-      details={
-        raw ? (
-          <div className="flex flex-col gap-1.5">
-            <ErrorDetailsText text={raw} />
-            <button type="button" onClick={() => void copyText(raw)} className="touch-hit flex w-fit items-center gap-1 text-label font-medium whitespace-nowrap text-accent-ink hover:underline">
-              <Icon name="copy" size={12} />
-              {t("assistant-readiness.copy_details")}
-            </button>
-          </div>
-        ) : undefined
-      }
+      details={raw ? <ErrorDetailsText text={raw} /> : undefined}
+      detailsKind="raw"
     />
   );
 }

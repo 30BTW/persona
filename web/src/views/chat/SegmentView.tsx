@@ -667,7 +667,8 @@ export const SegmentView = memo(function SegmentView({
           : isLoopTick(seg.user) ? <LoopTick msg={seg.user} />
           : <UserBubble msg={seg.user} mid={mid} sid={sid} />))}
       {/* the reply below came from another model than the one before it (cindy: after the message that started it) */}
-      {seg.modelChange && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} />}
+      {/* a Persona conversation's upstream refusal says why on this line, its notice drawing nothing (#23233) */}
+      {seg.modelChange && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={lineStyle === "assistant" ? seg.modelChange.refusal : undefined} />}
       {live && <Fragment key="before-words">{beforeWords}</Fragment>}
       <WorkNodes nodes={nodes.slice(0, cut)} p={p} live={live} fade liveAnswerTarget={moveAnswer && narrationInWork ? workAnswer : undefined} />
       {liveRow}

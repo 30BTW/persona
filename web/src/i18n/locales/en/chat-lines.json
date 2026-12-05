@@ -26,6 +26,7 @@
   "background_done": "Reported from the background",
   "background_running": "Working in the background…",
   "model_changed": "Model changed from {from} to {to}",
+  "model_refused": "Refused",
   "engine_switched": "Switched from {from} to {to}",
   "engine_handoff_view": "View handoff context",
   "engine_continued": "Continued from summary",

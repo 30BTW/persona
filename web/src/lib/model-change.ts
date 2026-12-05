@@ -7,10 +7,12 @@ import { modelName } from "./launcher-models";
 import type { ChatLine, Segment } from "./turns";
 import type { Item } from "./types";
 
-/** The model the replies were written by before an exchange (`from`) and in it (`to`), as the transcript names them. */
+/** The model the replies were written by before an exchange (`from`) and in it (`to`), as the transcript names them.
+ *  `refusal`: the switch was an upstream refusal's fallback (#23233), the refusal record's category with it. */
 export interface ModelChange {
   from: string;
   to: string;
+  refusal?: { category?: string };
 }
 
 /** A model id without what only says where it runs or which snapshot it is, its case kept: a gateway's vendor path
@@ -72,21 +74,61 @@ export function replyModel(seg: Segment): string | undefined {
   return latest?.model;
 }
 
+/** The switch an upstream refusal's fallback record names (#2528): the model it moved to; undefined for any other
+ *  notice, a refusal without a fallback, or one whose fallback model is not recorded. */
+function refusalSwitch(item: Item): { to: string; category?: string } | undefined {
+  const r = item.model_refusal;
+  return r?.subtype === "model_refusal_fallback" && r.fallback_model ? { to: r.fallback_model, category: r.category } : undefined;
+}
+
+const sameModel = (a: ModelIdentity, b: ModelIdentity) => a.canonical === b.canonical || a.name === b.name;
+
 /** `lines` with each visible exchange whose reply's model differs from the previous visible reply's marked
  *  (Segment.modelChange). The same model written another way is no change (modelIdentity), nor are two ids the chat
  *  names alike. A folded round (supervision, background) is no visible reply; an exchange whose model is unknown
  *  neither gets a mark nor ends the run. The first exchange on another engine (Segment.engineSwitch, #5054) gets none:
- *  its switch divider names the model already; the next exchange is compared with it. */
+ *  its switch divider names the model already; the next exchange is compared with it.
+ *  An upstream refusal's fallback notice after an exchange whose divider names the same switch puts its reason on that
+ *  divider (`refusal`) and is marked `onDivider`, so a Persona conversation says the switch once (#23233); one with no
+ *  such divider is the switch's mark itself, so the next reply on its model gets none. */
 export function markModelChanges(lines: ChatLine[]): ChatLine[] {
   let previous: { id: string; identity: ModelIdentity } | undefined;
-  return lines.map((line) => {
-    if (line.kind !== "segment") return line;
+  let lastSegment = -1;
+  const out: ChatLine[] = [];
+  for (const line of lines) {
+    if (line.kind === "notice") {
+      const refused = refusalSwitch(line.item);
+      if (refused) {
+        const to = modelIdentity(refused.to);
+        const seg = out[lastSegment];
+        const change = seg?.kind === "segment" ? seg.seg.modelChange : undefined;
+        if (seg?.kind === "segment" && change && sameModel(modelIdentity(change.to), to)) {
+          out[lastSegment] = { ...seg, seg: { ...seg.seg, modelChange: { ...change, refusal: { category: refused.category } } } };
+          out.push({ ...line, onDivider: true });
+          continue;
+        }
+        previous = { id: refused.to, identity: to };
+      }
+      out.push(line);
+      continue;
+    }
+    if (line.kind !== "segment") {
+      out.push(line);
+      continue;
+    }
     const model = replyModel(line.seg);
-    if (!model) return line;
-    const from = previous;
-    const identity = modelIdentity(model);
-    previous = { id: model, identity };
-    if (!from || line.seg.engineSwitch || from.identity.canonical === identity.canonical || from.identity.name === identity.name) return line;
-    return { ...line, seg: { ...line.seg, modelChange: { from: from.id, to: model } } };
-  });
+    if (model) {
+      const from = previous;
+      const identity = modelIdentity(model);
+      previous = { id: model, identity };
+      if (from && !line.seg.engineSwitch && !sameModel(from.identity, identity)) {
+        out.push({ ...line, seg: { ...line.seg, modelChange: { from: from.id, to: model } } });
+        lastSegment = out.length - 1;
+        continue;
+      }
+    }
+    out.push(line);
+    lastSegment = out.length - 1;
+  }
+  return out;
 }

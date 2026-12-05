@@ -983,8 +983,9 @@ export type ChatLine =
     activity?: true; start?: string; until?: string }
   /** A message (or none), one work row for what the agent did after it, the agent's last words. */
   | { kind: "segment"; id: string; seg: Segment; live: boolean }
-  /** A notice of its own line, such as a wake, an interruption or a /compact command. */
-  | { kind: "notice"; id: string; item: Item }
+  /** A notice of its own line, such as a wake, an interruption or a /compact command. `onDivider`: an upstream
+   *  refusal whose switch the exchange's model divider already says (lib/model-change.ts, #23233). */
+  | { kind: "notice"; id: string; item: Item; onDivider?: true }
   /** Where the context was compacted: a divider across the chat (lib/compaction.ts). */
   | { kind: "compact"; id: string; item: Item }
   /** One or more "while you were away" recaps in a row. */

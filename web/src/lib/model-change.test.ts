@@ -154,3 +154,37 @@ describe("model change divider placement", () => {
     expect(again.every((l, i) => l === lines[i])).toBe(true);
   });
 });
+
+describe("an upstream refusal's fallback and the model divider (#23233)", () => {
+  const FALLBACK = "claude-opus-5";
+  const refused = (seq: number, extra: Record<string, unknown> = {}): Item =>
+    ({ id: `n${seq}#0`, seq, role: "system", kind: "notice", text: "refused", model_refusal: { subtype: "model_refusal_fallback", original_model: OPUS, fallback_model: FALLBACK, category: "frontier_llm", scope: "session", ...extra } }) as Item;
+  const notice = (lines: ChatLine[]) => lines.find((l) => l.kind === "notice") as Extract<ChatLine, { kind: "notice" }>;
+
+  it("puts the refusal's reason on the exchange's divider when it names the same switch, and marks the notice drawn there", () => {
+    const lines = markModelChanges(chatLines([user(1, "first"), said(2, OPUS), user(3, "second"), refused(4), said(5, FALLBACK)]));
+    const seg = lines.filter((l) => l.kind === "segment")[1];
+    expect(seg.kind === "segment" && seg.seg.modelChange).toEqual({ from: OPUS, to: FALLBACK, refusal: { category: "frontier_llm" } });
+    expect(notice(lines).onDivider).toBe(true);
+  });
+
+  it("without such a divider the notice is the switch's mark: the next reply on its model gets none", () => {
+    // the fallback's own reply names no model (an error the runtime wrote), so the exchange has no divider of its own
+    const lines = markModelChanges(chatLines([user(1, "first"), said(2, OPUS), user(3, "second"), refused(4), said(5), user(6, "third"), said(7, FALLBACK)]));
+    expect(notice(lines).onDivider).toBeUndefined();
+    expect(marks(lines)).toEqual(["first", "second", "notice", "third"]);
+  });
+
+  it("keeps a divider whose switch is another than the refusal's, with no reason, and the notice its own line", () => {
+    const lines = markModelChanges(chatLines([user(1, "first"), said(2, OPUS), user(3, "second"), refused(4, { fallback_model: "claude-haiku-5-5" }), said(5, SONNET)]));
+    const seg = lines.filter((l) => l.kind === "segment")[1];
+    expect(seg.kind === "segment" && seg.seg.modelChange).toEqual({ from: OPUS, to: SONNET });
+    expect(notice(lines).onDivider).toBeUndefined();
+  });
+
+  it("leaves a refusal without a switch alone", () => {
+    const lines = markModelChanges(chatLines([user(1, "first"), said(2, OPUS), refused(3, { subtype: "model_refusal", fallback_model: undefined })]));
+    expect(notice(lines).onDivider).toBeUndefined();
+    expect(marks(lines)).toEqual(["first", "notice"]);
+  });
+});

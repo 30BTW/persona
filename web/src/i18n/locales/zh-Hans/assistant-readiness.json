@@ -2,7 +2,6 @@
   "one_more_step": "还差一步",
   "chat_only": "当前仅支持对话。连接你的电脑后，Persona 就能在电脑上为你执行任务。",
   "request_id": "请求 ID：{id}",
-  "copy_details": "复制详情",
   "copy": "复制",
   "that_computer": "那台电脑",
   "got_it": "知道了",

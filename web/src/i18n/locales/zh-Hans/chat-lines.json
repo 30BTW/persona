@@ -23,6 +23,7 @@
   "background_done": "后台汇报",
   "background_running": "后台处理中…",
   "model_changed": "模型已从 {from} 切换到 {to}",
+  "model_refused": "被拒绝",
   "engine_switched": "已从 {from} 切换到 {to}",
   "engine_handoff_view": "查看交接内容",
   "engine_continued": "已通过摘要继续",

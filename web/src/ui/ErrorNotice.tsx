@@ -4,7 +4,7 @@
 // ring: red marks only the state. The caller keeps every decision about recovering and dismissing; this only lays it out.
 import { useState, type HTMLAttributes, type ReactNode } from "react";
 import { copyText, cx } from "./atoms";
-import { DisclosureButton, DisclosurePanel } from "./Disclosure";
+import { DisclosureButton, DisclosurePanel, type DisclosureKind } from "./Disclosure";
 import { Icon } from "./icons";
 import { t } from "../i18n";
 
@@ -13,6 +13,7 @@ export function ErrorNotice({
   description,
   actions,
   details,
+  detailsKind = "details",
   icon,
   onDismiss,
   dismissLabel,
@@ -25,8 +26,12 @@ export function ErrorNotice({
   description?: ReactNode;
   /** Buttons, in order; the row is not drawn when there are none and no details. */
   actions?: ReactNode;
-  /** What only someone digging needs (the raw error, ids): folded until "Details" is pressed. */
+  /** What only someone digging needs (plain facts, the raw error under its own Original fold): folded until "Details"
+   *  is pressed. */
   details?: ReactNode;
+  /** "raw": the details are only an original (a terminal's last lines), so their one fold is named Original
+   *  (DESIGN_SYSTEM.md 3.10.1). */
+  detailsKind?: Extract<DisclosureKind, "details" | "raw">;
   /** Replaces the red mark (a caller whose state is not a failure). */
   icon?: ReactNode;
   /** A ✕ at the top end that puts the notice away (cindy's banner); the caller decides what that means. */
@@ -48,7 +53,7 @@ export function ErrorNotice({
         {description && <div className="mt-1 text-[12px] leading-5 text-ink-2">{description}</div>}
         <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">
           {actions}
-          {details && <DisclosureButton open={open} onToggle={() => setOpen((o) => !o)} />}
+          {details && <DisclosureButton kind={detailsKind} open={open} onToggle={() => setOpen((o) => !o)} />}
         </div>
         {details && (
           <DisclosurePanel open={open}>

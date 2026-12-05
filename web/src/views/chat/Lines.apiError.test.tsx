@@ -177,6 +177,11 @@ describe("a model error is cindy's error notice (#5157)", () => {
     expect(details.textContent).toContain("1ebd0000:7e470000");
     expect(details.textContent).toContain("502");
     expect(details.textContent).toContain("连续 3 次");
+    // the raw text is the second fold, Original, closed until asked for (DESIGN_SYSTEM.md 3.10.1)
+    expect(details.querySelector("pre")).toBeNull();
+    const original = [...details.querySelectorAll("button")].find((b) => b.textContent === "原文")!;
+    expect(original.getAttribute("aria-expanded")).toBe("false");
+    act(() => original.click());
     expect(details.querySelector("pre")!.textContent).toBe(gpu);
     // the original's well copies it (one Copy, in its corner)
     expect(details.querySelectorAll("[data-copy-original]")).toHaveLength(1);
@@ -318,7 +323,7 @@ describe("image-limit turn failures (#13045)", () => {
     "API Error: 400 At least one of the image dimensions exceed max allowed size for many-image requests: 2000 pixels",
   ];
 
-  it("shows one plain localized sentence in both Persona and Agent chats, keeps raw text under Details, and suppresses Retry", () => {
+  it("shows one plain localized sentence in both Persona and Agent chats, keeps raw text under Details › Original, and suppresses Retry", () => {
     for (const raw of samples) {
       for (const assistant of [true, false]) {
         const host = document.createElement("div");
@@ -344,8 +349,9 @@ describe("image-limit turn failures (#13045)", () => {
         expect(compactBtn?.textContent).toBe("压缩并重发");
         act(() => compactBtn!.click());
         expect(onCompactAndResend).toHaveBeenCalledTimes(1);
-        // Raw error text is kept under Details.
+        // Raw error text is kept under Details › Original.
         act(() => buttons.find((b) => b.textContent === "详情")!.click());
+        act(() => [...host.querySelectorAll<HTMLButtonElement>("[data-error-details] button")].find((b) => b.textContent === "原文")!.click());
         expect(host.querySelector("[data-error-details] pre")!.textContent).toBe(raw);
         act(() => root.unmount());
         host.remove();

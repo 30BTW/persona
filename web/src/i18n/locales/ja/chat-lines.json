@@ -23,6 +23,7 @@
   "background_done": "バックグラウンドからの報告",
   "background_running": "バックグラウンドで作業中…",
   "model_changed": "モデルが {from} から {to} に変わりました",
+  "model_refused": "拒否されました",
   "engine_switched": "{from} から {to} に切り替えました",
   "engine_handoff_view": "引き継ぎ内容を表示",
   "engine_continued": "要約から続行",
