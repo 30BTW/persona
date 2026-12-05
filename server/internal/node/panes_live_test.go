@@ -44,11 +44,11 @@ func TestLivePanes(t *testing.T) {
 		t.Fatal("a herdr with workspaces and shells is expected")
 	}
 
-	res, err := n.newShell(ctx, host.Herdr, h.Workspaces[0].ID, "")
+	res, err := n.newShell(ctx, host.Herdr, string(h.Workspaces[0].ID), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = client.TabClose(context.Background(), res.TabID) })
+	t.Cleanup(func() { _ = client.TabClose(context.Background(), string(res.TabID)) })
 	t.Logf("opened %s in tab %s", res.Terminal, res.TabID)
 
 	n2hR, n2hW := io.Pipe()

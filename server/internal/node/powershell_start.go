@@ -28,7 +28,8 @@ func windowsPowerShellProgram(shell string) bool {
 	return shell == "powershell" || shell == "pwsh"
 }
 
-// windowsShellProgram includes cmd and Windows PowerShell for the classic pane's dispatch decision.
+// windowsShellProgram includes cmd and Windows PowerShell for the classic pane's dispatch decision, and on Windows for
+// whether a pane's shell is at rest (paneShellProgram).
 func windowsShellProgram(shell string) bool {
 	name := windowsShellName(shell)
 	return name == "cmd" || name == "powershell" || shells[name]

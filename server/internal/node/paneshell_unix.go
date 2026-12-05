@@ -14,6 +14,10 @@ import (
 // before, and no Git Bash handoff. A var for tests, which put Windows' windowsAdoptedPaneShells in its place.
 var adoptedPaneShells = func(names []string) []string { return names }
 
+// paneShellProgram is shellProgram on Unix: whether a program in front of a pane is its shell (shellBackOrUnknown).
+// A var for tests, which put Windows' windowsShellProgram in its place.
+var paneShellProgram = shellProgram
+
 // freshPaneShells resolves the shell that reads a new pane's typed line. A classic herdr pane's original shell
 // can run another shell while reading startup files. When the pane shell is unknown, use herdr's configured default.
 // Other hosts keep their existing fallback: herdr's terminal configuration does not describe their panes.

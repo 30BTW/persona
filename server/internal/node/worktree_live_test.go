@@ -89,9 +89,9 @@ func TestLiveWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	made = res.WorkspaceID
+	made = string(res.WorkspaceID)
 	t.Logf("create: %+v", res)
-	if res.WorkspaceID == "" || res.WorkspaceID == wsID || res.Path != dest || !strings.HasPrefix(res.Terminal, "pane:") {
+	if res.WorkspaceID == "" || string(res.WorkspaceID) == wsID || res.Path != dest || !strings.HasPrefix(res.Terminal, "pane:") {
 		t.Errorf("create = %+v", res)
 	}
 	if got := runPullGit(t, dest, "branch", "--show-current"); got != "persona-live/worktree" {
@@ -104,7 +104,7 @@ func TestLiveWorktree(t *testing.T) {
 		t.Errorf("the checkout herdr made lacks the .env .worktreeinclude names: %q %v", b, err)
 	}
 	out, err := exec.Command("herdr", "worktree", "list", "--workspace", wsID).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), res.WorkspaceID) || !strings.Contains(string(out), "persona-live/worktree") {
+	if err != nil || !strings.Contains(string(out), string(res.WorkspaceID)) || !strings.Contains(string(out), "persona-live/worktree") {
 		t.Errorf("herdr does not list the worktree as open: %v %s", err, out)
 	}
 	if _, err := n.worktreeCreate(ctx, host.Herdr, wsID, repo, "persona-live/other", dest, "", nil); err == nil {

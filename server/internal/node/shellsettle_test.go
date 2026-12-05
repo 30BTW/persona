@@ -59,6 +59,62 @@ func TestShellSettlesOnWindowsGitBash(t *testing.T) {
 	}
 }
 
+// A new Windows pane at its Windows PowerShell or cmd.exe prompt is a shell at rest once its screen is quiet, as a pwsh
+// or Git Bash pane is: herdr's default PowerShell pane no longer waits out shellSettleWait before a start types, and a
+// cmd.exe pane's refusal comes at once (#8107). Windows' paneShellProgram stands in on every OS; a program that is no
+// shell still holds the wait to its end.
+func TestShellSettlesOnWindowsPowerShellAndCmd(t *testing.T) {
+	old := paneShellProgram
+	paneShellProgram = windowsShellProgram
+	t.Cleanup(func() { paneShellProgram = old })
+	for _, tc := range []struct {
+		name, argv0, screen string
+		shell               bool
+	}{
+		{"powershell.exe", `C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe`, `PS C:\work> `, true},
+		{"POWERSHELL.EXE", `C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.EXE`, `PS C:\work> `, true},
+		{"cmd.exe", `C:\WINDOWS\system32\cmd.exe`, `C:\work>`, true},
+		{"node.exe", `C:\Program Files\nodejs\node.exe`, `> `, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, f, _ := herdrNode(t)
+			watchShell(n)
+			n.shellSettle, n.shellQuiet = 2*time.Second, 300*time.Millisecond
+			f.setScreen("w1:p2", tc.screen)
+			f.handle("pane.process_info", func(map[string]any) any {
+				return foreground([2]string{tc.name, tc.argv0})
+			})
+			began := time.Now()
+			if err := n.settleShell(context.Background(), "w1:p2"); err != nil {
+				t.Fatal(err)
+			}
+			elapsed := time.Since(began)
+			if tc.shell && (elapsed < n.shellQuiet || elapsed >= n.shellSettle) {
+				t.Errorf("%s at its prompt settled after %v, want once quiet (%v), before %v", tc.name, elapsed, n.shellQuiet, n.shellSettle)
+			}
+			if !tc.shell && elapsed < n.shellSettle {
+				t.Errorf("%s in front settled after %v, before the wait's end %v", tc.name, elapsed, n.shellSettle)
+			}
+		})
+	}
+}
+
+// Only Windows takes Windows PowerShell and cmd.exe for a pane's shell at rest; every platform takes the shared shells
+// and no other program.
+func TestPaneShellProgramByPlatform(t *testing.T) {
+	windows := runtime.GOOS == "windows"
+	for name, want := range map[string]bool{
+		"powershell.exe": windows, `C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe`: windows,
+		"cmd.exe": windows, "CMD.EXE": windows,
+		"pwsh": true, "/bin/bash": true, "-zsh": true,
+		"claude.exe": false, "node": false, "bash.exe.bak": false, "": false,
+	} {
+		if got := paneShellProgram(name); got != want {
+			t.Errorf("paneShellProgram(%q) on %s = %t, want %t", name, runtime.GOOS, got, want)
+		}
+	}
+}
+
 // The last lines a fresh shell's startup files leave on screen while they wait for a key, and prompts that do not.
 func TestShellQuestion(t *testing.T) {
 	for _, tc := range []struct {

@@ -535,7 +535,7 @@ func (n *Node) shellBackOrUnknown(ctx context.Context, pane string) bool {
 		return true
 	}
 	for _, name := range names {
-		if !shellProgram(name) {
+		if !paneShellProgram(name) {
 			return false
 		}
 	}
