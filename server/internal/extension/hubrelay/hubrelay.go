@@ -42,15 +42,18 @@ type Options struct {
 	// against the manager's address.
 	Ready func() bool
 	// Connection is the manager's bus connection now: a comparable value that is another one for each connection
-	// whose handshake went through (nil: none known). When the hub's auth layer refuses a token the relay knows (401,
-	// or 503 manager_offline, with extwire.HeaderAuthRefused), it does not know the manager on that connection (the hub restarted, the connection is half
-	// open and the manager has not noticed yet): the relay then answers 503 itself until Connection is another one,
-	// or for suspendMost at most (a refusal that was not about the connection).
+	// whose handshake went through (nil: none known). When the hub's auth layer refuses a live token on that connection
+	// (401 or 503 manager_offline), the relay holds requests until Connection is another one, up to suspendMost.
+	// A 401 marked manager_offline also gets a 503 answer; a plain token 401 (a revoked or unknown token) passes on.
 	Connection func() any
 	Logf       func(format string, args ...any)
 	// Now is the clock (tests); nil: time.Now.
 	Now func() time.Time
 }
+
+// errManagerAway tells ErrorHandler that ModifyResponse saw a retryable hub auth 401 for a manager still in its
+// roster but off its bus. The extension gets 503 manager_offline instead of a terminal-looking token refusal.
+var errManagerAway = errors.New("the hub's manager is away")
 
 // Handler is the relay.
 func Handler(o Options) (http.Handler, error) {
@@ -94,18 +97,28 @@ func Handler(o Options) (http.Handler, error) {
 		FlushInterval: -1, // streams (a chat's feed, events) as they come
 		ModifyResponse: func(res *http.Response) error {
 			skew.check(res, o)
-			// (A token the relay no longer knows went meanwhile, with its extension: that refusal is no news. Nor is one
-			// of a request sent on another connection than the manager's now: it came back after a reconnect.)
+			// A token the relay no longer knows went with its extension. Pass that refusal through without a hold.
+			if !refused(res) || !o.Knows(tokenOf(res.Request)) {
+				return nil
+			}
+			// A refusal that came back after a reconnect holds nothing on the new connection.
 			sentOn, _ := res.Request.Context().Value(connKey{}).(connAt)
-			if refused(res) && o.Knows(tokenOf(res.Request)) && sentOn.conn == o.Connection() &&
-				held.hold(sentOn.conn, o.Now()) {
+			if sentOn.conn == o.Connection() && held.hold(sentOn.conn, o.Now()) {
 				o.Logf("the hub's API: the hub does not know this manager on its bus connection now: its extensions' " +
 					"requests wait for the next connection")
+			}
+			if res.StatusCode == http.StatusUnauthorized &&
+				res.Header.Get(extwire.HeaderAuthRefused) == extwire.RefusedManagerOffline {
+				return errManagerAway
 			}
 			return nil
 		},
 		ErrorLog: log.New(io.Discard, "", 0),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, errManagerAway) {
+				answerManagerOffline(w)
+				return
+			}
 			if r.Context().Err() == nil {
 				// The method only: a path or query may hold what the extension put there, an error may quote it.
 				o.Logf("the hub's API: a %s through the relay failed: %s", r.Method,
@@ -125,13 +138,18 @@ func Handler(o Options) (http.Handler, error) {
 		}
 		conn := o.Connection()
 		if !o.Ready() || held.held(conn, o.Now()) {
-			w.Header().Set("Retry-After", "5")
-			apierr.WriteCode(w, http.StatusServiceUnavailable, extwire.CodeManagerOffline,
-				errors.New("the manager is not connected to the hub right now: try again shortly"))
+			answerManagerOffline(w)
 			return
 		}
 		proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), connKey{}, connAt{conn})))
 	}), nil
+}
+
+// answerManagerOffline sends 503 manager_offline with a 5-second retry delay when the manager is off the hub's bus or on hold.
+func answerManagerOffline(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	apierr.WriteCode(w, http.StatusServiceUnavailable, extwire.CodeManagerOffline,
+		errors.New("the manager is not connected to the hub right now: try again shortly"))
 }
 
 // Start serves the relay on the loopback, on a port the system picks, until ctx ends: its base URL.
@@ -183,14 +201,15 @@ func codeOf(res *http.Response) string {
 	return e.Code
 }
 
-// refused says whether res is the hub's auth layer refusing the token it was sent with as nobody's (401), or saying
-// its manager is not on its bus (503 manager_offline): extwire.HeaderAuthRefused, which the hub puts on those and takes
-// off any other response. A 401 from further on (a manager's or an extension's route whose own upstream refused it)
-// holds nothing.
+// refused says whether res is the hub's auth layer refusing the token it was sent with as nobody's (401 token), or
+// saying its manager is not on its bus (503 manager_offline, or a retryable 401 manager_offline):
+// extwire.HeaderAuthRefused, which the hub puts on those and takes off any other response. Both kinds of 401 start a
+// hold, but only manager_offline is rewritten to 503; token stays a terminal 401 for revocation and unknown tokens.
+// A 401 from further on (a route whose own upstream refused its token) passes through and holds nothing.
 func refused(res *http.Response) bool {
 	switch v := res.Header.Get(extwire.HeaderAuthRefused); res.StatusCode {
 	case http.StatusUnauthorized:
-		return v == extwire.RefusedToken
+		return v == extwire.RefusedToken || v == extwire.RefusedManagerOffline
 	case http.StatusServiceUnavailable:
 		return v == extwire.RefusedManagerOffline
 	}

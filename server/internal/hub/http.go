@@ -248,7 +248,13 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 				failures = failed.fail(authSourceKey(r), time.Now(), h.cfg.Security)
 			}
 			if ext && sure { // nobody's: a manager's relay holds its extensions' requests till its next bus connection
-				authRefused(w, r, extwire.RefusedToken)
+				if h.proofNamesAnAwayManager(r.Context(), proof) {
+					// Still enrolled but unreachable: the relay may turn the 401 into a retryable 503. Revocation
+					// removes the roster identity first, so its token refusal stays terminal.
+					authRefused(w, r, extwire.RefusedManagerOffline)
+				} else {
+					authRefused(w, r, extwire.RefusedToken)
+				}
 			}
 			h.securityError(w, r, http.StatusUnauthorized, "", failures)
 			return

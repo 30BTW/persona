@@ -699,6 +699,39 @@ func TestRevokingAManagerForgetsItsRosterAnswer(t *testing.T) {
 	}
 }
 
+// A counted 401 still distinguishes an enrolled manager that is merely off its bus from a revoked manager. A relay
+// can retry the first, but must pass the second through as the terminal token refusal.
+func TestAnAwayManagers401IsMarkedRetryableUntilRevoked(t *testing.T) {
+	f := newProofTestHub(t)
+	const path = "/api/v1/machines"
+	proof := extwire.SignProof(extwire.ProofKey(f.b.token), "m-0b0b0b", "GET", path, f.bTok, time.Now())
+	request := func() *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.RemoteAddr = "127.0.0.1:1" // the relay's LAN/local path skips the early public 503 check
+		r.Header.Set("Authorization", "Bearer "+f.bTok)
+		r.Header.Set(extwire.HeaderManagerProof, proof)
+		w := httptest.NewRecorder()
+		f.routes.ServeHTTP(w, r)
+		return w
+	}
+
+	f.h.busHangUp("m-0b0b0b", websocket.StatusGoingAway, "test: the hub lost it")
+	eventually(t, 5*time.Second, "B off the bus", func() bool { return f.h.busConnOf("m-0b0b0b") == nil })
+	w := request()
+	if w.Code != http.StatusUnauthorized || w.Header().Get(extwire.HeaderAuthRefused) != extwire.RefusedManagerOffline {
+		t.Fatalf("an enrolled manager away: %d %q %s", w.Code, w.Header().Get(extwire.HeaderAuthRefused), w.Body.String())
+	}
+
+	if w := securityRequest(f.routes, "DELETE", "/api/v1/managers/m-0b0b0b", f.h.cfg.Token, "", "127.0.0.1:1", false); w.Code != 200 {
+		t.Fatalf("revoke: %d %s", w.Code, w.Body.String())
+	}
+	w = request()
+	if w.Code != http.StatusUnauthorized || w.Header().Get(extwire.HeaderAuthRefused) != extwire.RefusedToken {
+		t.Fatalf("after revocation: %d %q %s", w.Code, w.Header().Get(extwire.HeaderAuthRefused), w.Body.String())
+	}
+}
+
 // A manager that does not answer whose a token is (it timed out, it is not ready yet) gives no verdict: the hub answers
 // 503 without counting it or marking the token as nobody's (which would hold that manager's extensions). From the
 // internet only when a manager's proof vouches for the request; otherwise counted as ever, and still not marked.
