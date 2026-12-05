@@ -107,9 +107,12 @@ func (h *Manager) reconcileIMessageAI(ctx context.Context) {
 		if err := h.imessageArchive.enable(ctx); err != nil {
 			return
 		}
-		s.SetAI(true)
+		h.setIMessageAI(ctx, s, true)
 	} else {
-		s.SetAI(false)
+		// Fail closed: flip the surface and reconcile the package registry hold before the fallible fence disable
+		// so a fence error returns with the package already stopped (the lock order imessageSettingsMu ->
+		// connectorChange.mu holds). For the module Remote this only flips its in-module AI flag.
+		h.setIMessageAI(ctx, s, false)
 		if err := h.imessageArchive.disable(ctx); err != nil {
 			return
 		}
@@ -197,14 +200,18 @@ func (h *Manager) imessageRoutes(api *http.ServeMux) {
 			return
 		}
 		if *in.AI && h.inboxVisibilityBlocksSource(imessagewire.ID) {
-			s.SetAI(false)
+			// The enable is refused by the visibility policy; record the off state and reconcile the package hold
+			// immediately so the registry cannot stay enabled while the block is active.
+			h.setIMessageAI(ctx, s, false)
 			writeErr(w, http.StatusConflict, errors.New("iMessage cannot preflight inbox_visibility; remove it from visibility.sources before enabling AI reads"))
 			return
 		}
 		h.imessageAIPending.Store(true)
 		if *in.AI {
 			if err := h.store.PutSetting(ctx, imessageAIKey, true); err != nil {
-				s.SetAI(false)
+				// The persisted enable failed: fail closed with the surface and registry held off before the
+				// best-effort archive retire and the error response.
+				h.setIMessageAI(ctx, s, false)
 				retireCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 				_, _ = h.imessageArchive.retire(retireCtx)
 				cancel()
@@ -215,9 +222,11 @@ func (h *Manager) imessageRoutes(api *http.ServeMux) {
 				writeErr(w, http.StatusServiceUnavailable, errors.New(http.StatusText(http.StatusServiceUnavailable)))
 				return
 			}
-			s.SetAI(true)
+			h.setIMessageAI(ctx, s, true)
 		} else {
-			s.SetAI(false)
+			// Flip the surface and reconcile the package hold immediately, before the fallible archive retire, the
+			// settings write and the drain wait: any failure below must leave the package stopped (fail-closed).
+			h.setIMessageAI(ctx, s, false)
 			// Retire even an off write whose database acknowledgement is lost.
 			drained, err := h.imessageArchive.retire(ctx)
 			if putErr := h.store.PutSetting(ctx, imessageAIKey, false); putErr != nil {
@@ -303,7 +312,10 @@ func (h *Manager) deleteIMessage(w http.ResponseWriter, r *http.Request, archive
 		writeCode(w, http.StatusConflict, "ai_on", i18n.T(lang, "hub-imessage.ai_on"), nil)
 		return
 	}
-	s.SetAI(false)
+	// The stored choice is off; flip the surface and reconcile the package hold before the fallible fence disable
+	// so a fence failure returns 503 with the package already stopped (fail-closed). For the module Remote this is
+	// only its in-module AI flip, exactly as before the host hold machinery.
+	h.setIMessageAI(ctx, s, false)
 	if err := h.imessageArchive.disable(ctx); err != nil {
 		h.logf("imessage: archive disable did not finish: %v", err)
 		writeErrCode(w, http.StatusServiceUnavailable, "imessage_archive_pending", i18n.Err("hub-imessage.archive_pending"))

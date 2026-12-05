@@ -197,6 +197,10 @@ func TestMain(m *testing.M) {
 		serveMCPToolsExtensionForTest()
 		return
 	}
+	if os.Getenv("PERSONA_TEST_PLUGIN") == "imessageai" { // imessage_provider_ai_test.go: records connector calls while held
+		serveIMessageAIPluginForTest()
+		return
+	}
 	// The official market (#2351) is added only by the tests about it: the others' markets are their own.
 	extension.Official = extension.OfficialMarket{}
 	// A program that has not exited host.StopGrace after its stdin closed gets SIGTERM, and SIGKILL as long again

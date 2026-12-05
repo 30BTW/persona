@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -1049,13 +1050,22 @@ func (h *Manager) nodesCall(ctx context.Context, id string, params json.RawMessa
 	}
 	if builtinNodeHandoff(id) {
 		// #16271: only the approved official Messages package may use the imessage node contract, and its calls are
-		// scoped to the reader's list and contact-scoped content reads (imessageNodeCallScope). The Hand to Persona
-		// condition on content reads (not_handed) follows in T16271-7.
+		// scoped to the reader's list and contact-scoped content reads (imessageNodeCallScope).
 		if !approvedIMessageProvider(pl.Record, h.marketSpec) {
 			return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "nodes.call: only the official Messages extension may read Messages"}
 		}
 		if err := imessageNodeCallScope(p.Method, p.Params); err != nil {
 			return nil, err
+		}
+		// Hand to Persona is enforced by the host, not trusted to the package (design §5):
+		// imessageContentHanded is a lock-free atomic snapshot of the bridge (presence + the live Hand-to-Persona
+		// AI flag), the live visibility config combined with the record's published capability bit, and the derived
+		// Package record E (the switch applied to the registry under the per-id lock). It never takes the connector
+		// Registry lock, so an off AI/visibility flip closes the gate before its reconcile runs. Otherwise the four
+		// content reads answer not_handed (including the pre-reconciliation window and a generic switch changed
+		// while held). connector.list stays allowed via scope.
+		if imessageContentMethod(p.Method) && !h.imessageContentHanded() {
+			return nil, &rpc.Error{Code: imessagewire.CodeNotHanded, Message: "Hand to Persona is off for Messages"}
 		}
 	}
 	if !m.isOnline() {

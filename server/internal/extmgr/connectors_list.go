@@ -29,11 +29,42 @@ func (h *Manager) listedConnectors(ctx context.Context, all bool) []connector.In
 			info.SyncHealth = h.projectConnectorSync(info.ID, info.SyncHealth, info.Inbox, info.Archive)
 		}
 		h.enrichConnectorInfo(&info)
+		h.presentIMessageHold(ctx, &info)
 		if all || !legacyConnectors[info.ID] {
 			out = append(out, info)
 		}
 	}
 	return out
+}
+
+// presentIMessageHold keeps the Settings › Connectors Messages row truthful while only the Hand-to-Persona hold
+// (imessage.ai off or Inbox visibility blocking imessage) forces the official package's effective registry switch
+// E off (#16271, T16271-7). It reads the single derived switch record (no store read, no settings lock): only in
+// the Package regime with E off but the owner's switch S on (the stored generic choice is on and known) and a live
+// bridge that is held for AI/visibility does it re-present the row as enabled=true with the providerReader's last
+// check (status, error, guide, via) and the Mac's display name as the module Remote's Status sets Account. A
+// genuinely off stored generic switch gives S=false and the row stays disabled as the user set it; a pre-bridge
+// readiness-only state (bridge nil) leaves the registry's own presentation. The built-in module Remote is never in
+// the Package regime, so its row is untouched.
+func (h *Manager) presentIMessageHold(_ context.Context, info *connector.Info) {
+	if info == nil || info.ID != imessagewire.ID {
+		return
+	}
+	rec := h.imessageSwitch.Load()
+	if rec == nil || rec.regime != imessageRegimePackage || rec.effective || !h.connectorSwitchShown(info.ID) {
+		return
+	}
+	p := h.imessageProvider.Load()
+	if p == nil || !h.imessageHeldBy(p) {
+		return
+	}
+	status, errText, guide, via := p.lastCheck()
+	info.Enabled = true
+	info.Status = status
+	info.Error = errText
+	info.Guide = guide
+	info.Via = via
+	info.Account = p.name
 }
 
 // enrichConnectorInfo populates authoritative config_source and auth_mode from the live connector

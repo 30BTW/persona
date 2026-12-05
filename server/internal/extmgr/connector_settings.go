@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/imessagewire"
 )
 
 // Keep the existing settings format so an older manager can restore the choices.
@@ -70,11 +71,27 @@ type connectorChange struct {
 
 // connectorOnForProgram says whether connector id is on, for the initialize of the extension program that owns it. It
 // waits out a registration in progress (addExtensionConnector), whose transient off state is not the user's switch:
-// without that, a restart for a connector just switched on could list it as off to the program it starts.
+// without that, a restart for a connector just switched on could list it as off to the program it starts. For the
+// Messages package it reports the owner's stored generic switch (connectorSwitchShown), not the derived effective
+// registry switch that the Hand-to-Persona/visibility/readiness hold can force off while the owner's choice stays on.
 func (h *Manager) connectorOnForProgram(id string) bool {
 	ch := h.connectorChange(id)
 	ch.registering.Lock()
 	defer ch.registering.Unlock()
+	return h.connectorSwitchShown(id)
+}
+
+// connectorSwitchShown is the owner's switch for id: the persisted generic choice G (the Settings › Connectors row,
+// the extension contribution toggle and the program's active.connectors), kept separate from the effective registry
+// switch E. For the Messages package regime the record's hostOff marks that the registry switch is the derived one
+// and may differ from G; there S is rec.known ∧ rec.generic ∧ ¬rec.unread. For every other id — and for the
+// built-in/other regimes — S is the registry switch itself, so all non-Messages behaviour is unchanged.
+func (h *Manager) connectorSwitchShown(id string) bool {
+	if id == imessagewire.ID {
+		if rec := h.imessageSwitch.Load(); rec != nil && rec.hostOff {
+			return rec.known && rec.generic && !rec.unread
+		}
+	}
 	return h.connectors.Enabled(id)
 }
 
@@ -83,12 +100,19 @@ func (h *Manager) connectorChange(id string) *connectorChange {
 	return ch.(*connectorChange)
 }
 
-// Unread preferences keep a connector stopped until its saved switches can be recovered.
+// Unread preferences keep a connector stopped until its saved switches can be recovered. The Messages switch is
+// derived through the single regime equation in imessageSwitchLocked (readiness is an input, so a pre-bridge
+// package with a nil bridge stays off); every restore path — startup, retry, commit re-restore, registration and
+// restoreOwnConnector — goes through this same function, so a transient read failure during registration is retained
+// as unread transition state and retried by retryConnectorPreferences rather than releasing the package early.
 func (h *Manager) restoreConnectorPreferences(c connector.Connector, cs connectorSettings, readErr error, ch *connectorChange) {
 	ch.preferencesUnread = readErr != nil
 	if readErr != nil {
 		h.connectors.StartOff(c.ID())
 		h.connectorSettingsPending.Store(true)
+		if c.ID() == imessagewire.ID {
+			h.imessageSwitchLocked(c, false, true)
+		}
 		return
 	}
 	h.restoreSwitchesOf(c, cs)
@@ -386,12 +410,24 @@ func (h *Manager) commitConnectorPreferences(ctx context.Context, id string, pat
 		}
 	}
 	if patch.Enabled != nil {
+		// The persisted generic switch is the owner's Settings › Connectors choice G. For id imessage the effective
+		// registry switch E is derived through the single regime equation (which can stay off while the package is
+		// held by Hand to Persona/visibility/readiness); the stored value is saved as the user chose it, so
+		// releasing the hold restores G without another user action. The restart trigger compares the OWNER's
+		// switch S (connectorSwitchShown), not the effective registry state: a G change made while the package is
+		// held still restarts the owning extension so its initialize's active.connectors matches the choice
+		// (Round-3 generic-switch finding). For every other id S is the registry switch and this equals the base
+		// Enabled comparison.
 		on := saved.Switch[id]
-		enabledChanged = h.connectors.Enabled(id) != on
+		shownBefore := h.connectorSwitchShown(id)
+		if id == imessagewire.ID {
+			on = h.imessageSwitchLocked(c, on, false)
+		}
 		if err := h.connectors.SetEnabled(id, on); err != nil {
 			h.kbPostsMu.Unlock()
 			return false, err
 		}
+		enabledChanged = shownBefore != h.connectorSwitchShown(id)
 	}
 	if batchesChange {
 		h.kbPostsMu.Unlock()

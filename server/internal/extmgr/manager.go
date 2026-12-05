@@ -190,19 +190,46 @@ type Manager struct {
 	connectorSettingsPending atomic.Bool
 	larkCLIRefreshMu         sync.Mutex
 	larkCLIRecovery          larkCLIRecovery
-	// imessageSettingsMu serializes the Messages settings/delete transitions with applyIMessage. Lock order:
-	// imessageSettingsMu first, then connectorChange(imessage).mu (the per-id connector preference lock); never the
-	// reverse. addExtensionConnector and removeExtensionConnector hold connectorChange(imessage).mu and deliberately
-	// do not take this lock; removeExtensionConnector re-runs applyIMessage only after releasing it.
+	// imessageSettingsMu serializes the Messages settings/delete transitions with applyIMessage. The documented
+	// lock order for the Messages switch machinery is:
+	//
+	//	connectorChange(imessage).restart -> runtime lock(id) (extensions.lockRuntime) -> imessageSettingsMu ->
+	//	connectorChange(imessage).mu -> connectorChange(imessage).registering -> the leaf locks
+	//	(extensions.ps.mu via ownerOf, connector.Registry.mu, the extension registry lock, the markets lock,
+	//	providerReader.mu, kbPostsMu).
+	//
+	// addExtensionConnector and removeExtensionConnector hold connectorChange(imessage).mu and deliberately do not
+	// take imessageSettingsMu; removeExtensionConnector re-runs applyIMessage only after releasing that lock. The
+	// preference reconciler (retryConnectorPreferences, listedConnectors) runs under ch.mu and never takes
+	// imessageSettingsMu, the runtime lock or ch.restart. AI paths never restart the extension, so they never take
+	// the runtime lock. Lock-free readers (the nodes.call content gate, imessageHeld, the connectors presentation,
+	// extension contributions) take no lock beyond connectorOnForProgram's registering.
 	imessageSettingsMu imessageContextLock
 	imessageArchive    imessageArchiveFence
 	imessageAIPending  atomic.Bool
 	// imessageProvider is the host-side reader bridge for the approved official imessage package row (#16271,
 	// T16271-6): it asks the picked Mac directly with the scoped list/chats/older reads and serves the same
-	// /api/v1/imessage routes as the module Remote. The pointer is guarded by imessageSettingsMu, which
-	// applyIMessage holds while filling or replacing it; the providerReader's own status fields have their mutex.
-	imessageProvider *providerReader
-	subs             *subscriptions.Service // source subscriptions (subscriptions.go); nil until Run
+	// /api/v1/imessage routes as the module Remote. The pointer is published through atomic.Pointer so the
+	// lock-free decision reads (imessageHeld, the nodes.call gate, the route surface) each load one snapshot even
+	// while applyIMessage replaces or stops the bridge under imessageSettingsMu; the providerReader's own status
+	// fields have their mutex.
+	imessageProvider atomic.Pointer[providerReader]
+	// imessageSwitch is the single derived switch record for id imessage (#16271, T16271-7): the connector
+	// regime (none/builtin/package/other/outgoing), the owner's stored generic choice G and whether it is known,
+	// the preferences-unread flag, bridge readiness, the effective registry switch E, hostOff (the last registry
+	// write was the package derivation and may differ from G), the published Inbox-visibility capability bit and
+	// the sampled V. It is written only under connectorChange(imessage).mu by imessageSwitchLocked; lock-free
+	// readers (imessageHeld, imessageContentHanded, connectorSwitchShown, the list presentation) load one snapshot
+	// and read config/atomics only — they never call connector.Registry.Get/Enabled. imessageSwitchTrace is a test
+	// seam invoked under that same lock; production leaves it nil.
+	imessageSwitch      atomic.Pointer[imessageSwitchRecord]
+	imessageSwitchTrace func(imessageSwitchRecord)
+	// imessageRestartTrace is a test seam invoked whenever the Messages owning extension is restarted through the
+	// connector-switch path (connectorSwitched). Production leaves it nil; the generic-switch-while-held regression
+	// counts restarts through it because a held (effective-off) connector's replacement process does not initialize
+	// until the hold releases.
+	imessageRestartTrace func(id string)
+	subs                 *subscriptions.Service // source subscriptions (subscriptions.go); nil until Run
 	// subsLive is subs once it runs, for the connectors' events, which start before it (connectorChanged).
 	subsLive         atomic.Pointer[subscriptions.Service]
 	connectorsOff    sync.Map // connector ID -> true for connectors that default to off

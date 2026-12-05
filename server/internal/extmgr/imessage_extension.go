@@ -163,6 +163,14 @@ func (h *Manager) applyIMessage() {
 	// The row is the compiled-in built-in (or absent on a build with the module): any providerReader bridge from a
 	// previous installed package (rollback, removal or a non-approved row) is stopped; the module Remote serves.
 	h.replaceIMessageProviderLocked(nil)
+	// Reconcile the id switch on EVERY exit of the built-in branch (no-Mac removal, the same-Mac fast path, a
+	// Remote build error, a Replace error or success). After a package -> built-in rollback the record carries
+	// hostOff from the package derivation and Registry.off may be inherited off; the reconciler then restores the
+	// stored generic switch G exactly as the base path would. In a pure built-in flow hostOff is false and the
+	// reconciler is a no-op (no store read), so the built-in path stays unchanged. This defer runs while
+	// imessageSettingsMu is still held (its unlock defer was registered first), preserving the lock order
+	// imessageSettingsMu -> connectorChange(imessage).mu.
+	defer h.applyIMessageHold(context.Background())
 	want := h.imessageMachine()
 	if want == "" {
 		// No Mac to read (the built-in row is off or has no picked Mac and manager.json has no fallback): the
@@ -174,7 +182,7 @@ func (h *Manager) applyIMessage() {
 		return
 	}
 	if cur := h.imessage(); cur != nil && cur.Machine() == want {
-		return // the module Remote already serves the wanted Mac
+		return // the module Remote already serves the wanted Mac (the deferred hold restores G after a rollback)
 	}
 	remote, err := h.newIMessageRemote(imessagewire.Config{Machine: want})
 	if err != nil {
@@ -184,9 +192,11 @@ func (h *Manager) applyIMessage() {
 	// Atomic proc.Conn -> Remote (or a stale Remote -> a fresh Remote for a changed Mac) hand-off. The hub-tool
 	// shadow check and Registry.Replace's validation run before the incumbent is dropped; the swap itself is one
 	// registry lock, so readers never see the id missing or duplicated, and a rejected replacement leaves the
-	// incumbent serving.
+	// incumbent serving. Registry.Replace inherits the id's persisted off state; the deferred hold re-applies the
+	// stored generic switch (the built-in enforces Hand to Persona inside its own Remote with the stored AI flag).
 	if err := h.replaceConnector(remote); err != nil {
 		h.logf("imessage connector: %v", err)
+		return
 	}
 }
 

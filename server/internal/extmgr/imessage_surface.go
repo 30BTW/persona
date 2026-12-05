@@ -100,7 +100,7 @@ func (h *Manager) imessageSurfaceLocked() imessageSurface {
 		}
 		return nil
 	}
-	p := h.imessageProvider
+	p := h.imessageProvider.Load()
 	if p == nil || !row.Record.Enabled || !approvedIMessageProvider(row.Record, h.marketSpec) {
 		return nil
 	}
@@ -135,7 +135,7 @@ func (h *Manager) imessageProviderMachineOnline(machine string) {
 		return
 	}
 	defer h.imessageSettingsMu.unlock()
-	if p := h.imessageProvider; p != nil {
+	if p := h.imessageProvider.Load(); p != nil {
 		p.MachineOnline(machine)
 	}
 }

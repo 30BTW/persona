@@ -43,6 +43,14 @@ var (
 // host's pluginNotRunning code). The manager maps it to ErrReaderNotRunning before the generic call wrap.
 const CodeReaderNotRunning = "not_running"
 
+// CodeNotHanded is the nodes.call error code the manager answers for id imessage content reads (connector.chats,
+// .older, .changes, .search) while "Hand to Persona" is off for the official Messages package — the stored
+// imessage.ai choice is off or Inbox visibility blocks the source. The registry hold already keeps the package's
+// connector switched off (no loop, tools, Inbox, knowledge base or catalog); this gate is the second, host-enforced
+// boundary so the package cannot read message bodies through nodes.call even if it calls directly. connector.list
+// (the status read) stays allowed. The package treats not_handed as the built-in treated Hand to Persona off.
+const CodeNotHanded = "not_handed"
+
 // Caller asks the Mac's node: method with params, the result decoded into out.
 type Caller func(ctx context.Context, method string, params, out any) error
 

@@ -50,7 +50,9 @@ func (ps *extensions) contributionViews(p *extension.Extension) []ContributionVi
 	return out
 }
 
-// connectorOn is whether the connector that a contribution goes with is switched on.
+// connectorOn is whether the connector that a contribution goes with is switched on. For id imessage it reports
+// the owner's stored generic switch (connectorSwitchShown), so the Settings › Extensions › Messages connector toggle
+// shows the user's choice rather than the package-only Hand-to-Persona hold; every other id reads the registry switch.
 func (ps *extensions) connectorOn(m *extension.Manifest, point, id string) bool {
 	if ps.h == nil || ps.h.connectors == nil {
 		return true
@@ -62,7 +64,7 @@ func (ps *extensions) connectorOn(m *extension.Manifest, point, id string) bool 
 			}
 		}
 	}
-	return ps.h.connectors.Enabled(id)
+	return ps.h.connectorSwitchShown(id)
 }
 
 // contributionRoutes: PUT /api/v1/extensions/{id}/-/contributions/{point}/{cid} {enabled} switches one contribution and

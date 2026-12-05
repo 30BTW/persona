@@ -17,7 +17,9 @@ import (
 // imessageNodeScopeHub builds the fixture hub for the node-scope tests: the built-in iMessage module is switched off
 // so the package row owns the imessage id on every build tag (on a build with the reader the production hand-off
 // allowance is wired in T16271-8), a darwin/arm64 fake Mac records the RPCs it is asked, and the Mac id "mac" is
-// picked in the package configuration. official selects the approved official row or a non-official local row.
+// picked in the package configuration. official selects the approved official row or a non-official local row. The
+// harness also runs applyIMessage as a real manager startup does after attaching extensions, so the providerReader
+// bridge (and its Hand-to-Persona state the T16271-7 nodes.call gate reads) exists.
 func imessageNodeScopeHub(t *testing.T, official bool) (*Manager, *Machine, func() []browserCallSeen) {
 	t.Helper()
 	h, _ := imessageMarketHub(t)
@@ -26,18 +28,25 @@ func imessageNodeScopeHub(t *testing.T, official bool) (*Manager, *Machine, func
 	cfg := `{"machines":["mac"]}`
 	if official {
 		withOfficialIMessage(t, h, cfg)
-		return h, m, seen
+	} else {
+		key := newMarketKey(t)
+		useOfficialMarket(t, "github:example/plugins", key.text)
+		dir := imessagePackageDir(t, imessageTestVersion)
+		placeIMessagePackage(t, h, dir, imessageTestVersion)
+		row := officialIMessageRow(imessageTestMarket, false, cfg)
+		row.Origin, row.MarketKey = "", "" // a local upload of the same id: never the approved provider
+		if err := h.store.(extension.Store).PutExtension(context.Background(), row); err != nil {
+			t.Fatal(err)
+		}
+		restartExtensions(h)
 	}
-	key := newMarketKey(t)
-	useOfficialMarket(t, "github:example/plugins", key.text)
-	dir := imessagePackageDir(t, imessageTestVersion)
-	placeIMessagePackage(t, h, dir, imessageTestVersion)
-	row := officialIMessageRow(imessageTestMarket, false, cfg)
-	row.Origin, row.MarketKey = "", "" // a local upload of the same id: never the approved provider
-	if err := h.store.(extension.Store).PutExtension(context.Background(), row); err != nil {
-		t.Fatal(err)
-	}
-	restartExtensions(h)
+	h.applyIMessage()
+	t.Cleanup(func() {
+		if err := h.imessageSettingsMu.lock(context.Background()); err == nil {
+			h.replaceIMessageProviderLocked(nil)
+			h.imessageSettingsMu.unlock()
+		}
+	})
 	return h, m, seen
 }
 

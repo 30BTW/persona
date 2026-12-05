@@ -71,7 +71,7 @@ func TestIMessageSurfaceArbitrationRejectedRegistration(t *testing.T) {
 	stopIMessageProviderOnCleanup(t, h)
 	h.applyIMessage() // the row-change tail: installed row -> applyIMessageProvider fills the bridge
 
-	if p := h.imessageProvider; p == nil {
+	if p := h.imessageProvider.Load(); p == nil {
 		t.Fatal("precondition: the approved row filled the provider bridge")
 	}
 	live := requireOneIMessage(t, h)
@@ -103,7 +103,7 @@ func TestIMessageSurfaceArbitrationMissingConnector(t *testing.T) {
 	}
 	h.applyIMessage() // fills the bridge for the approved row; the installed branch never registers a connector itself
 
-	if p := h.imessageProvider; p == nil {
+	if p := h.imessageProvider.Load(); p == nil {
 		t.Fatal("precondition: applyIMessage filled the provider bridge")
 	}
 	if c := h.connectors.Get(imessagewire.ID); c != nil {
@@ -168,7 +168,7 @@ func TestIMessageSurfaceArbitrationDisabledContribution(t *testing.T) {
 		t.Fatalf("a disabled connector contribution must register no imessage connector, got %T", c)
 	}
 	h.imessageSettingsMu.lock(context.Background())
-	p := h.imessageProvider
+	p := h.imessageProvider.Load()
 	h.imessageSettingsMu.unlock()
 	if p == nil {
 		t.Fatal("precondition: the enabled approved row still fills the provider bridge")
@@ -218,7 +218,7 @@ func TestIMessageProviderStopsOnManagerShutdown(t *testing.T) {
 	}
 
 	h.imessageSettingsMu.lock(context.Background())
-	remaining := h.imessageProvider
+	remaining := h.imessageProvider.Load()
 	h.imessageSettingsMu.unlock()
 	if remaining != nil {
 		t.Fatal("Manager.Run shutdown left h.imessageProvider set; the bridge was not canceled and cleared")
