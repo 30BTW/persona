@@ -85,6 +85,7 @@ go server/internal/archguard/domainrules core
 go server/internal/archguard/wirecount core
 go server/internal/assistant core
 go server/internal/assistant/agentdays core
+go server/internal/assistant/agentdelivery core
 go server/internal/assistant/agenthighlights core
 go server/internal/assistant/agenthighlights/agenthighlightsadapt core
 go server/internal/assistant/agenthighlights/agenthighlightstest core

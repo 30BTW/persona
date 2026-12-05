@@ -2,8 +2,6 @@ package assistant
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -447,6 +446,8 @@ func (s *Service) reanswer(ctx context.Context, id string, answers map[string]st
 	return s.reanswerFor(ctx, id, answers, false)
 }
 
+type reanswerReservations = agentdelivery.Reservations
+
 func (s *Service) reanswerFor(ctx context.Context, id string, answers map[string]string, ext bool) (int, error) {
 	st, ok := s.store().(interactionRecorder)
 	if !ok {
@@ -482,34 +483,33 @@ func (s *Service) reanswerFor(ctx context.Context, id string, answers map[string
 	text := prompts.RenderAgentReanswer(prompts.AgentReanswer{Language: answerLanguage(s.hello(ctx).Locale), Items: items})
 	// Delivery language is not the identity of the user's answer. Keep the legacy
 	// key so a locale change or upgrade cannot redeliver an already-sent override.
-	sum := sha256.Sum256([]byte(prompts.RenderAgentReanswer(prompts.AgentReanswer{Items: items})))
-	key := id + "_" + hex.EncodeToString(sum[:6])
-	s.fleet.mu.Lock()
-	sent := s.fleet.reanswered[key]
-	s.fleet.mu.Unlock()
-	if sent {
-		return 0, nil // the same answer again: it went already
-	}
-	parts := make([]string, 0, len(items))
-	for _, it := range items {
-		parts = append(parts, it.Answer)
-	}
-	if handedOff, broken := s.handoffBrokenModelAnswer(ctx, ix, strings.Join(parts, "; ")); broken {
-		if !handedOff {
-			return http.StatusConflict, errModelRouteUnavailable
+	key := agentdelivery.ReanswerKey(id, prompts.RenderAgentReanswer(prompts.AgentReanswer{Items: items}))
+	status := http.StatusBadGateway
+	delivered, err := s.fleet.reanswered.Do(key, func() error {
+		parts := make([]string, 0, len(items))
+		for _, it := range items {
+			parts = append(parts, it.Answer)
 		}
-		if err := s.deferWorkCard(ctx, ix, workT(s.lang(ctx), "you_skipped")); err != nil {
-			return http.StatusInternalServerError, err
+		if handedOff, broken := s.handoffBrokenModelAnswer(ctx, ix, strings.Join(parts, "; ")); broken {
+			if !handedOff {
+				status = http.StatusConflict
+				return errModelRouteUnavailable
+			}
+			if err := s.deferWorkCard(ctx, ix, workT(s.lang(ctx), "you_skipped")); err != nil {
+				status = http.StatusInternalServerError
+				return err
+			}
+		} else if err := s.sendWorkText(ctx, ix.MachineID, ix.SessionID, text, false, agentdelivery.ReanswerMessageID(key)); err != nil {
+			return err
 		}
-	} else if err := s.sendToSession(ctx, ix.MachineID, ix.SessionID, text); err != nil {
-		return http.StatusBadGateway, err
+		return nil
+	})
+	if err != nil {
+		return status, err
 	}
-	s.fleet.mu.Lock()
-	if s.fleet.reanswered == nil {
-		s.fleet.reanswered = map[string]bool{}
+	if !delivered {
+		return 0, nil // the same answer is sent or went already
 	}
-	s.fleet.reanswered[key] = true
-	s.fleet.mu.Unlock()
 	res := proto.Resolution{Answers: kept}
 	s.broadcastEvent(ctx, assistantwire.InteractionReansweredEvent{ID: wireids.InteractionID(id), Resolution: res, Type: assistantwire.InteractionReanswered})
 	s.interactionResolvedSoon(context.WithoutCancel(ctx), InteractionResolved{Interaction: ix, Resolution: res, Status: "resolved"})

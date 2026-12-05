@@ -173,8 +173,8 @@ type fleetBook struct {
 	// (reconcilePhoneAsks, #21671).
 	preparedEnded map[string]time.Time
 
-	// reanswered: the "Change answer" messages sent to agents, by interaction and answers (fleet_delegate.go): each goes once.
-	reanswered map[string]bool
+	// reanswered: "Change answer" deliveries reserved or sent, by interaction and answers (fleet_delegate.go): each goes once.
+	reanswered reanswerReservations
 
 	undelivered heldActs // answers the manager's own Action did not take yet
 

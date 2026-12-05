@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -366,44 +367,24 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		}
 		return
 	}
-	// Keep a durable due row until acknowledgement. A crash before dispatch or
-	// after uncertain delivery retries the same hub once-only message id.
-	if kind != "continued" {
-		e.WakeAt, e.Work.WakeAt = nil, time.Time{}
-		s.putWork(ctx, e)
-	}
-	if latest, ok := s.workEntry(k); !ok || !latest.Work.RetiredAt.IsZero() || latest.Work.Deferred || !latest.TurnAt.Equal(e.TurnAt) {
-		return
-	}
-	send := func() error { return s.sendWorkText(ctx, k[0], c.SessionID, text, kind == "limit_continued") }
-	if kind == "continued" {
-		send = func() error { return s.sendModelRetry(ctx, e, text) }
-	}
-	if err := send(); err != nil {
-		s.logf("work %s/%s: %s: %v", k[0], short(k[1]), kind, err)
-		at := now.Add(2 * time.Minute).UTC()
-		e.WakeAt, e.Work.WakeAt = &at, at
-		if kind == "woke" {
-			e.Wakes--
-		} else {
-			e.Retries--
-		}
-		s.putWork(ctx, e)
-		return
-	}
-	if kind == "continued" {
-		current, ok := s.workEntry(k)
-		if ok && current.TurnAt.Equal(e.TurnAt) && current.Work.RetiredAt.IsZero() {
-			if transientRateLimited(c) {
-				e.RateLimitRetries++
-				e.RateLimitLauncher = c.Launcher
+	attempt, delivered, err := agentdelivery.DeliverWake(ctx, e, kind, now, kind == "continued" && transientRateLimited(c), c.Launcher,
+		func() (db.SessionWork, bool) { return s.workEntry(k) },
+		func(e db.SessionWork) { s.putWork(ctx, e) },
+		func(ctx context.Context, id string) error {
+			if kind == "continued" {
+				return s.sendModelRetry(ctx, e, text)
 			}
-			clearWorkWake(&e)
-			s.putWork(ctx, e)
-		}
+			return s.sendWorkText(ctx, k[0], c.SessionID, text, kind == "limit_continued", id)
+		})
+	if err != nil {
+		s.logf("work %s/%s: %s: %v", k[0], short(k[1]), kind, err)
+		return
 	}
-	s.logf("work %s/%s: %s (%d)", k[0], short(k[1]), kind, max(e.Retries, e.Wakes))
-	s.workEvent(k[0], k[1], kind, map[string]any{"attempt": max(e.Retries, e.Wakes), "after": now.Sub(e.TurnAt).Seconds()})
+	if !delivered {
+		return
+	}
+	s.logf("work %s/%s: %s (%d)", k[0], short(k[1]), kind, attempt)
+	s.workEvent(k[0], k[1], kind, map[string]any{"attempt": attempt, "after": now.Sub(e.TurnAt).Seconds()})
 }
 
 // continues: w's wake goes on with what the turn was doing ("Continue" after a transient error, or once a usage limit
