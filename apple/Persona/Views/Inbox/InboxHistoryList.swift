@@ -2,31 +2,6 @@
 import BeautifulUI
 import SwiftUI
 
-/// Cached timestamp formatter for notification rows so `body` never creates a formatter (P4).
-private enum AssistantNotificationTime {
-    private static let relative: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .abbreviated
-        return f
-    }()
-
-    private static let shortDateTime: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .short
-        f.timeStyle = .short
-        return f
-    }()
-
-    static func text(for date: Date?, now: Date = .now) -> String? {
-        guard let date else { return nil }
-        let delta = abs(now.timeIntervalSince(date))
-        if delta < 24 * 60 * 60 {
-            return relative.localizedString(for: date, relativeTo: now)
-        }
-        return shortDateTime.string(from: date)
-    }
-}
-
 /// The Inbox's History tab (#22964; the Notifications page before): what Persona told you, from
 /// `GET /api/v1/assistant/notifications`, newest first. Shows silent and held notifications even when push grading is
 /// off, explains in plain words why each held one did not ring, opens the source conversation on tap, and marks a record
@@ -213,8 +188,9 @@ private struct AssistantNotificationRow: View {
     var focused = false
     let onToggleAck: () -> Void
 
-    private var timeText: String? {
-        AssistantNotificationTime.text(for: entry.date)
+    /// The one time rule (`WhenText`, DESIGN_SYSTEM.md "5.8 Times"); VoiceOver reads the exact time.
+    private var time: (text: String, exact: String)? {
+        entry.date.map { (WhenText.text($0), WhenText.exact($0)) }
     }
 
     var body: some View {
@@ -312,12 +288,13 @@ private struct AssistantNotificationRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: Theme.Space.xs)
-                if let timeText {
-                    Text(timeText)
+                if let time {
+                    Text(time.text)
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
+                        .accessibilityLabel(time.exact)
                 }
             }
 

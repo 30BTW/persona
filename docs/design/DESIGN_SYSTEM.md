@@ -3417,6 +3417,23 @@ Every token count goes through its platform's one formatter, a new display inclu
 万 / 亿 / 億; `web/src/i18n/token-units.test.ts` and `TokenUsageTests.tokenStringsUseNoLocalUnits` do the same for the web's
 catalogs and `Localizable.xcstrings`.
 
+### 5.8 Times
+
+When something happened reads one way on every screen and client (the card audit's D12, decided 2026-12-05):
+
+- Within today: "Just now" under 45 seconds, then whole minutes ("18 min. ago", 18分钟前), then whole hours ("3 hr. ago",
+  3小时前), each rounded to the nearest; a rounding that reaches 60 minutes reads 1 hour, and today's hours stop at 23.
+- Before today: the date ("Dec 4", 12月4日), with the year when it is not this year ("Dec 30, 2025", 2025年12月30日).
+  Never "Yesterday", a weekday or a clock time.
+- Days split by the calendar in the device's time zone, never by 24 hours: yesterday afternoon is a date even 19 hours
+  later, so all the records of one day read alike instead of "19 hr. ago" beside "12/4/26, 2:09 AM".
+- The exact time (date and minute) is the long-press (Apple, Android), the tooltip (web) and the screen-reader label.
+- Not covered: times ahead (a deadline, a next run) and durations keep their own wording.
+
+`spec/fixtures/time-rule/cases.json` pins the rule (the audit's eight moments and the edges); Apple's `WhenText`
+(`apple/Persona/DesignSystem/WhenText.swift`, `PersonaTests/WhenTextTests`) replays it. The Inbox History list uses it
+first; the other time formats move over in batches, each with its own issue.
+
 ## 6. Dark mode, Dynamic Type, accessibility baseline
 
 ### 6.1 Dark mode
