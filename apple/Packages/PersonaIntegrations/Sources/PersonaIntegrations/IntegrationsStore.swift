@@ -45,7 +45,7 @@ public enum IntegrationsAction: Sendable {
     case refreshCatalog(IntegrationManagerID)
     case openDetail(IntegrationRef)
     case closeDetail(IntegrationRef)
-    case openEditor(IntegrationRef)
+    case showEditor(IntegrationRef)
     case closeEditor(IntegrationRef)
     case edit(IntegrationRef, IntegrationDraft)
     case discardDraft(IntegrationRef)
@@ -100,7 +100,7 @@ public final class IntegrationsStore {
             closeEditor()
             detailRequest = UUID()
             detail = nil
-        case .openEditor(let ref):
+        case .showEditor(let ref):
             guard ref.manager == manager, case .loaded = catalog, [.channel, .extension].contains(ref.kind) else { return }
             if editor != ref { closeEditor() }
             editor = ref
