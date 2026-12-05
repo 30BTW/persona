@@ -2,6 +2,7 @@ import type { TodoJourney, TodoJourneyTarget } from "./journey-client";
 import { journeyActionText, journeyActionTone, journeyAgeText, journeyReasonText, journeyStageSteps, journeyTarget } from "./journey-model";
 import { t } from "../../../i18n";
 import { Button, cx } from "../../../ui/atoms";
+import { scrollBehavior } from "../../../ui/stream/motion";
 
 const TONE_TEXT = {
   accent: "text-accent-ink",
@@ -26,7 +27,7 @@ export function focusJourneyTarget(target: TodoJourneyTarget): boolean {
     if (!id) continue;
     const element = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
     if (!element) continue;
-    element.scrollIntoView({ block: "center", behavior: "smooth" });
+    element.scrollIntoView({ block: "center", behavior: scrollBehavior() });
     const focusable = element.matches("button, input, textarea, select, a[href], [tabindex]")
       ? element
       : element.querySelector<HTMLElement>("button:not([disabled]), input, textarea, select, a[href], [tabindex]");

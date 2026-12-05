@@ -28,7 +28,6 @@
   "status_open": "待处理",
   "status_working": "进行中",
   "status_blocked": "已阻塞",
-  "status_needs_you": "需要你",
   "status_done": "已完成",
   "status_failed": "失败",
   "status_cancelled": "已取消",

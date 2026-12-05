@@ -28,7 +28,6 @@
   "status_open": "Open",
   "status_working": "In progress",
   "status_blocked": "Blocked",
-  "status_needs_you": "Needs you",
   "status_done": "Done",
   "status_failed": "Failed",
   "status_cancelled": "Cancelled",

@@ -1,4 +1,5 @@
 import { t } from "../../../i18n";
+import { stateName } from "../../../lib/state-labels";
 import { normalizeTraceFlowValue, traceFlowStatusKind, type TraceFlowStatusKind } from "./traceflow-model";
 import type { TodoJourneyNode } from "./traceflow-types";
 
@@ -52,7 +53,7 @@ export function traceFlowStatusLabel(status?: string): string {
     case "blocked":
       return t("todo-traceflow.status_blocked");
     case "needs_you":
-      return t("todo-traceflow.status_needs_you");
+      return stateName("needs_you");
     case "done":
       return t("todo-traceflow.status_done");
     case "failed":
