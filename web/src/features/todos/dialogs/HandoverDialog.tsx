@@ -439,7 +439,7 @@ export function HandoverDialog({
             type="button"
             onClick={() => setTab("persona")}
             className={cx(
-              "flex-1 whitespace-nowrap rounded-[6px] py-1 text-meta font-medium transition-colors pointer-coarse:min-h-11",
+              "flex-1 whitespace-nowrap rounded-chip py-1 text-meta font-medium transition-colors pointer-coarse:min-h-11",
               tab === "persona" ? "bg-surface text-ink shadow-hairline" : "text-ink-3 hover:text-ink-2",
             )}
           >
@@ -449,7 +449,7 @@ export function HandoverDialog({
             type="button"
             onClick={() => setTab("new")}
             className={cx(
-              "flex-1 whitespace-nowrap rounded-[6px] py-1 text-meta font-medium transition-colors pointer-coarse:min-h-11",
+              "flex-1 whitespace-nowrap rounded-chip py-1 text-meta font-medium transition-colors pointer-coarse:min-h-11",
               tab === "new" ? "bg-surface text-ink shadow-hairline" : "text-ink-3 hover:text-ink-2",
             )}
           >
@@ -459,7 +459,7 @@ export function HandoverDialog({
             type="button"
             onClick={() => setTab("existing")}
             className={cx(
-              "flex-1 whitespace-nowrap rounded-[6px] py-1 text-meta font-medium transition-colors pointer-coarse:min-h-11",
+              "flex-1 whitespace-nowrap rounded-chip py-1 text-meta font-medium transition-colors pointer-coarse:min-h-11",
               tab === "existing" ? "bg-surface text-ink shadow-hairline" : "text-ink-3 hover:text-ink-2",
             )}
           >

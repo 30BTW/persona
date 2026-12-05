@@ -509,7 +509,7 @@ export function ReviewPanel({ mid, sid, cwd, scope, base, target: targetHash, li
         <div className="flex shrink-0 items-center gap-2 border-b border-line bg-accent-tint/50 px-3 py-1.5 text-[12px] text-accent-ink" data-review-stale="">
           <Icon name="info" size={13} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t("review.stale")}</span>
-          <button type="button" onClick={reload} className="h-6 shrink-0 rounded-[6px] px-2 font-medium whitespace-nowrap transition-colors hover:bg-hover">
+          <button type="button" onClick={reload} className="h-6 shrink-0 rounded-chip px-2 font-medium whitespace-nowrap transition-colors hover:bg-hover">
             {t("review.reload")}
           </button>
         </div>
@@ -644,7 +644,7 @@ function ReviewWorkspace({
               role="switch"
               aria-checked={singleFile}
               onClick={onToggleSingleFile}
-              className={cx("flex h-7 items-center gap-1.5 rounded-[8px] px-2 whitespace-nowrap transition-colors hover:bg-hover", singleFile ? "text-accent-ink" : "text-ink-3")}
+              className={cx("flex h-7 items-center gap-1.5 rounded-control px-2 whitespace-nowrap transition-colors hover:bg-hover", singleFile ? "text-accent-ink" : "text-ink-3")}
               data-review-single-file=""
             >
               <Icon name={singleFile ? "fileDiff" : "list"} size={13} />
@@ -652,11 +652,11 @@ function ReviewWorkspace({
             </button>
             {singleFile && wide && (
               <div className="flex items-center gap-0.5" aria-label={t("review.one_file")}>
-                <button type="button" aria-label={t("review.previous_file")} onClick={() => onStepFile(-1)} disabled={activeIndex <= 0} className="flex size-7 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover disabled:text-ink-3">
+                <button type="button" aria-label={t("review.previous_file")} onClick={() => onStepFile(-1)} disabled={activeIndex <= 0} className="flex size-7 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-hover disabled:text-ink-3">
                   <Icon name="chevronLeft" size={14} />
                 </button>
                 <span className="min-w-[4.5ch] text-center text-tree-row text-ink-2 tabular-nums">{Math.max(0, activeIndex + 1)} / {treeProps.files.length}</span>
-                <button type="button" aria-label={t("review.next_file")} onClick={() => onStepFile(1)} disabled={activeIndex < 0 || activeIndex >= treeProps.files.length - 1} className="flex size-7 items-center justify-center rounded-[8px] text-ink-2 transition-colors hover:bg-hover disabled:text-ink-3">
+                <button type="button" aria-label={t("review.next_file")} onClick={() => onStepFile(1)} disabled={activeIndex < 0 || activeIndex >= treeProps.files.length - 1} className="flex size-7 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-hover disabled:text-ink-3">
                   <Icon name="chevronRight" size={14} />
                 </button>
               </div>
@@ -856,7 +856,7 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
           }}
           type="button"
           onClick={(e) => void openCommits(e.currentTarget)}
-          className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] px-2 text-left text-[12px] text-ink-2 transition-colors hover:bg-hover"
+          className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-2 text-left text-[12px] text-ink-2 transition-colors hover:bg-hover"
           data-review-commit=""
         >
           <Icon name="commit" size={13} className="shrink-0 text-ink-3" />
@@ -873,7 +873,7 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
           <button
             type="button"
             onClick={(e) => void openBaseBranches(e.currentTarget)}
-            className="inline-flex h-7 max-w-[180px] items-center gap-1 rounded-[8px] border border-line bg-surface px-2 text-left text-label text-ink-2 transition-colors hover:bg-hover"
+            className="inline-flex h-7 max-w-[180px] items-center gap-1 rounded-control border border-line bg-surface px-2 text-left text-label text-ink-2 transition-colors hover:bg-hover"
             data-review-branch-base=""
             title={t("review.branch_base_header")}
           >
@@ -885,7 +885,7 @@ function ScopeBar({ mid, cwd, target, res, onChange }: { mid: string; cwd: strin
           <button
             type="button"
             onClick={(e) => void openTargetBranches(e.currentTarget)}
-            className="inline-flex h-7 max-w-[180px] items-center gap-1 rounded-[8px] border border-line bg-surface px-2 text-left text-label text-ink-2 transition-colors hover:bg-hover"
+            className="inline-flex h-7 max-w-[180px] items-center gap-1 rounded-control border border-line bg-surface px-2 text-left text-label text-ink-2 transition-colors hover:bg-hover"
             data-review-branch-target=""
             title={t("review.branch_target_header")}
           >
