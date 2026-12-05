@@ -42,12 +42,13 @@ func (h *Manager) builtinMarketUpgrade(rec extension.MarketRecord, entry *extens
 }
 
 // voiceStaysBuiltin says whether the built-in voice extension has something its official package cannot take over,
-// so no upgrade is offered and the hub keeps the built-in (#16264): a quota gateway's upstream, which only the built-in
-// is given (voiceSpec), or a computer to archive calls on, which the package's first version does not write. A
+// so no upgrade is offered and the hub keeps the built-in (#16264): a quota gateway's or Volcengine Speech's upstream
+// (#1229), which only the built-in is given (voiceSpec), or a computer to archive calls on, which the package's first
+// version does not write. A
 // verified successor is past that choice: upgrading it again is the package's own update.
 func (ps *extensions) voiceStaysBuiltin(ctx context.Context, old *extension.Extension) bool {
 	if !ps.isVoice(old) {
 		return false
 	}
-	return ps.voiceGatewayState(ctx) != nil || voiceArchiveSet(ps.reg.SavedConfig(old))
+	return ps.voiceGatewayState(ctx) != nil || ps.voiceVolcSpec(ctx, false) != nil || voiceArchiveSet(ps.reg.SavedConfig(old))
 }

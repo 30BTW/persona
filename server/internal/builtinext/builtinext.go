@@ -104,6 +104,9 @@ type Voice struct {
 	// GatewayProvider is the upstream a quota gateway extension's settings give the extension (config, its name and
 	// API key), serialized as the extension reads PERSONA_VOICE_GATEWAY_CONFIG; false when they give none.
 	GatewayProvider func(config json.RawMessage, name, key string) (json.RawMessage, bool)
+	// VolcProvider is the upstream the Volcengine Speech extension's key gives the extension (its name, its key; #1229):
+	// one key for meetings and calls.
+	VolcProvider func(name, key string) (json.RawMessage, bool)
 	// State is what the extension lacks before a conversation can start ("" nothing) and the settings it does not
 	// take, merged as the extension merges them; an error when they do not merge (the extension says why itself).
 	State func(VoiceSources) (setup string, warnings []string, err error)
@@ -122,8 +125,9 @@ type VoiceSources struct {
 	Form   json.RawMessage
 	Key    string
 	TTSKey string
-	// HubJSON is the config of the hub.json entry the extension took over; Gateway the upstream a quota gateway gives.
-	HubJSON, Gateway json.RawMessage
+	// HubJSON is the config of the hub.json entry the extension took over; Gateway the upstream a quota gateway gives;
+	// Volc the upstream the Volcengine Speech extension's key gives.
+	HubJSON, Gateway, Volc json.RawMessage
 }
 
 var voice = moduleswitch.NewPort[Voice]("builtinext.ProvideVoice")

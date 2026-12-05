@@ -453,7 +453,11 @@ func dialUpstream(ctx context.Context, p *Provider, w wire, model string) (upLin
 		return nil, err
 	}
 	header := w.header()
-	if key != "" {
+	switch {
+	case key == "":
+	case p.Dialect == DialectVolc: // Volcengine's new console key: never a Bearer (volc_wire.go)
+		header.Set("X-Api-Key", key)
+	default:
 		header.Set("Authorization", "Bearer "+key)
 	}
 	opts := &websocket.DialOptions{HTTPHeader: header, HTTPClient: p.httpClient()}

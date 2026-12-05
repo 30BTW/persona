@@ -1117,6 +1117,8 @@ Reject (ii), "add realtime type to model providers": it would need a new API ret
 | `PERSONA_EXTENSION_CONFIG` | Form config |
 | `PERSONA_EXTENSION_SECRETS` | `{"key": "…", "tts_key": "…"}` (decrypted only in process environment) |
 | `PERSONA_VOICE_HUB_CONFIG` (new) | Adopted entry's original `config` (`providers`, `default`, `owner`, `notes`, `archive_*`, `tts_*` except `tts_key`); entry `env` also retained |
+| `PERSONA_VOICE_GATEWAY_CONFIG` | The upstream a quota gateway extension's `gateway_url` and API key give (id `gateway`, codex dialect) |
+| `PERSONA_VOICE_VOLC_CONFIG` | The upstream the built-in Volcengine Speech extension's key gives (id `volc`, volc dialect, #1229, 5.11): only while that extension is on with a new-console key (an old console's App ID gives none). A change of it restarts the voice extension |
 | `PERSONA_HUB_URL` / `PERSONA_HUB_TOKEN` | Unchanged |
 
 ### 5.5 Merge (`voice.LoadConfig`)
@@ -1146,6 +1148,26 @@ Reject (ii), "add realtime type to model providers": it would need a new API ret
 - **Model**: purpose `plugin.<id>`; App sends `effective.model` as `start.model` (matching Android `resolveVoiceModel`). Change in call "⋯" with `.modelConfigurationSheet(isPresented:purposeID:)`.
 - **Voice**: read `/voices?model=`, select in the call's "⋯" or outside a call on the voice extension's settings page (6.7), remembered on the device per group of hubs, extension and the manager it runs on (`VoiceTimbre`, 6.7) and sent as `start.voice`. Changing it during a call keeps the call: a new connection picks it up where it was (resume), and the new name shows at once.
 - **The list when the service's cannot be read** (#2411): `catalog.voices` (`server/internal/modules/voice/models.go`) answers with the last good list for that model, else the dialect's built-in one (the public GPT-Live voices, Codex's for codex), with `"stale": true`, never 502. Good lists are kept 10 minutes; a failure is never kept as an answer, so the next request asks the service again. A service that has no list (404 / 405 / 501) gets the built-in one as its list (not stale, kept). With no model named and the service's model list unreadable (no default model to find), it answers with the last good list of any of the first upstream's models, else the built-in one, stale. The last good model list also stands in for `/models` and a call's default model. Each failing list is logged once until it reads again, with the status or the network error only (never the credential, the key command's output, the service's answer or its address). Only an unknown provider (404), no upstream (503 `no_upstream`) and a malformed model id (400) are errors.
+
+### 5.11 Volcengine upstream (#1229)
+
+The `volc` dialect (`server/internal/modules/voice/volc_wire.go`) speaks Volcengine's realtime dialogue (Seeduplex,
+the Doubao realtime speech model 3.0) at `wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue`, model
+`1.2.6.1`. Its upstream is never typed in: the manager hands the voice extension the key the owner saved in Volcengine
+Speech (`docs/extensions/volcengine-speech.md`) as `PERSONA_VOICE_VOLC_CONFIG` (5.4), so one key covers meetings and
+calls, and with only that key saved a call connects (`/info.setup` empty, the extension not `needs_setup`).
+
+- **Wire**: the key as `X-Api-Key`, never a Bearer. `session.create` with PCM16 in at 16 kHz, `pcm_s16le` out at 24 kHz,
+  a voice of its own (`zh_female_vv_jupiter_bigtts` unless the call names one of its voices), the instructions and
+  Persona's tools as flat function schemas. Audio goes up as `input_audio_buffer.append`; the service detects turns
+  itself and answers without `response.create`.
+- **Mapping**: `response.output_audio.delta` is the model's audio, `response.output_text.delta` its captions,
+  `conversation.item.input_audio_transcription.*` the user's, `response.output_audio.started` / `response.done` a
+  reply's start and end, `response.canceled` the user cutting it off, `response.function_call_arguments.done` a tool
+  call (its `items`, or the call itself), answered with a `conversation.item.create` tool item by `call_id`; something
+  to speak about now is a user item followed by `input_audio_buffer.commit`; `error` keeps the service's numeric code.
+- **Voices**: its own list (`builtinVoices`), Vivi first.
+- What is documented and what is assumed, and the real-key check: `docs/lessons/voice.md` "Volcengine (#1229)".
 
 ### 5.8 Migration and rollback
 

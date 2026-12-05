@@ -303,3 +303,66 @@ func TestVolcMeetingsSwitch(t *testing.T) {
 		t.Fatalf("stored row %s %s", row.Source, row.Config)
 	}
 }
+
+// With the built-in Volcengine Speech extension on and its key saved, the built-in voice extension gets that key's
+// upstream (PERSONA_VOICE_VOLC_CONFIG, #1229) and needs no setup of its own, so one key covers meetings and calls; the
+// old console's App ID gives none (its token is not a realtime key), nor does the extension switched off.
+func TestVoiceGetsTheVolcengineUpstream(t *testing.T) {
+	needsVoiceModule(t)
+	h, _, _ := volcHub(t)
+	volc := needsVolcModule(t)
+	mux, tok := h.routes(), h.cfg.Token
+	ctx := context.Background()
+	base := "/api/v1/extensions/volc/-/"
+	vp := h.extensions.reg.Get(voiceExtensionID)
+	if setup, _ := h.extensions.voiceState(ctx, vp); setup == "" {
+		t.Fatal("the voice extension needs nothing before any key")
+	}
+	if code, out := call(t, mux, "PUT", base+"enabled", tok, `{"enabled": true}`); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	waitLong(t, "the program to run", func() bool {
+		hp := h.extensions.get(volc.ExtensionID)
+		return hp != nil && hp.proc != nil && hp.healthy(ctx)
+	})
+	if code, out := call(t, mux, "PUT", base+"secrets/key", tok, `{"value": "test-key-0123456789"}`); code != 200 {
+		t.Fatalf("key: %d %v", code, out)
+	}
+	if setup, warns := h.extensions.voiceState(ctx, vp); setup != "" || len(warns) != 0 {
+		t.Fatalf("with the Volcengine key: setup %q, warnings %v", setup, warns)
+	}
+	var up struct{ ID, URL, Dialect, Key string }
+	env := envOf(t, h, voiceExtensionID)
+	if err := json.Unmarshal([]byte(env["PERSONA_VOICE_VOLC_CONFIG"]), &up); err != nil || up.ID != "volc" || up.Dialect != "volc" ||
+		up.Key != "test-key-0123456789" || !strings.HasPrefix(up.URL, "wss://openspeech.bytedance.com/") {
+		t.Fatalf("PERSONA_VOICE_VOLC_CONFIG = %q (%v)", env["PERSONA_VOICE_VOLC_CONFIG"], err)
+	}
+	if strings.Contains(string(h.extensions.voiceVolcSpec(ctx, false)), "test-key") {
+		t.Fatal("the state shows the key")
+	}
+	// Only the built-in is given that upstream: its official package is not offered over it.
+	if !h.extensions.voiceStaysBuiltin(ctx, vp) {
+		t.Fatal("the voice extension would move to its package and lose the Volcengine upstream")
+	}
+
+	// The old console: no upstream for calls.
+	if code, out := putTestExtensionConfig(t, mux, base+"config", tok, `{"config": {"advanced": {"app_id": "1234567"}}}`); code != 200 {
+		t.Fatalf("app id: %d %v", code, out)
+	}
+	if raw := h.extensions.voiceVolcSpec(ctx, true); raw != nil {
+		t.Fatalf("with an App ID: %s", raw)
+	}
+	if code, out := putTestExtensionConfig(t, mux, base+"config", tok, `{"config": {"advanced": {"app_id": ""}}}`); code != 200 {
+		t.Fatalf("no app id: %d %v", code, out)
+	}
+	// Off: none.
+	if code, out := call(t, mux, "PUT", base+"enabled", tok, `{"enabled": false}`); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	if raw := h.extensions.voiceVolcSpec(ctx, true); raw != nil {
+		t.Fatalf("switched off: %s", raw)
+	}
+	if h.extensions.voiceStaysBuiltin(ctx, vp) {
+		t.Fatal("kept built-in with nothing only it is given")
+	}
+}

@@ -146,3 +146,54 @@ func TestSpeechSetupWithoutAssistantAndForExtensions(t *testing.T) {
 		}
 	}
 }
+
+// The calls offer (#23457 with #1229): while no voice extension can take a call, the Volcengine steps and a key; its
+// button turns Volcengine Speech on, saves the key and turns the built-in voice extension on, which takes that key as
+// its upstream; with a key saved and the voice extension off, a button that only turns it on; nothing once both are on.
+func TestSpeechSetupCallsOffer(t *testing.T) {
+	needsVoiceModule(t)
+	h, _, _ := volcHub(t)
+	volc := needsVolcModule(t)
+	wait := speechSetupReadyWait
+	speechSetupReadyWait = 0 // whether the voice program runs here is not what this tests
+	t.Cleanup(func() { speechSetupReadyWait = wait })
+	mux, tok := h.routes(), h.cfg.Token
+	const post = speechSetupPath + "/calls"
+	enabled := func(id string) bool { return h.extensions.reg.Get(id).Record.Enabled }
+
+	got := speechSetupIn(t, mux, i18n.En, tok)
+	o := got.Calls.Offer
+	if got.Calls.Ready || o == nil || !o.AsksKey || len(o.Steps) != 3 || o.Title != i18n.T(i18n.En, "hub-volc_extension.setup_calls_title") ||
+		o.Steps[2].Description != i18n.T(i18n.En, "hub-volc_extension.setup_step_paste_calls_description") || o.Note == "" {
+		t.Fatalf("calls, nothing set up: %+v", got.Calls)
+	}
+	if code, out := call(t, mux, "POST", post, tok, `{}`); code != http.StatusBadRequest || out["code"] != "needs_key" || enabled(volc.ExtensionID) {
+		t.Fatalf("no key: %d %v", code, out)
+	}
+	if code, out := call(t, mux, "POST", post, tok, `{"key": "test-key-0123456789"}`); code != http.StatusOK ||
+		!enabled(volc.ExtensionID) || !enabled(voiceExtensionID) {
+		t.Fatalf("key: %d %v", code, out)
+	}
+	if o := speechSetupIn(t, mux, i18n.En, tok).Calls.Offer; o != nil {
+		t.Fatalf("both on with the key: %+v", o)
+	}
+	if code, out := call(t, mux, "PUT", "/api/v1/extensions/voice/-/enabled", tok, `{"enabled": false}`); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	if o := speechSetupIn(t, mux, i18n.En, tok).Calls.Offer; o == nil || o.AsksKey || len(o.Steps) != 0 {
+		t.Fatalf("voice off, key saved: %+v", o)
+	}
+	if code, out := call(t, mux, "POST", post, tok, `{}`); code != http.StatusOK || !enabled(voiceExtensionID) {
+		t.Fatalf("use: %d %v", code, out)
+	}
+	// The old console's App ID: its token is no realtime key, so the button says to clear it first and sets nothing up.
+	if code, out := putTestExtensionConfig(t, mux, "/api/v1/extensions/volc/-/config", tok, `{"config": {"advanced": {"app_id": "1234567"}}}`); code != 200 {
+		t.Fatalf("app id: %d %v", code, out)
+	}
+	if o := speechSetupIn(t, mux, i18n.En, tok).Calls.Offer; o == nil || !o.AsksKey {
+		t.Fatalf("old console: %+v", o)
+	}
+	if code, out := call(t, mux, "POST", post, tok, `{"key": "test-key-0123456789"}`); code != http.StatusConflict || out["code"] != "old_console" {
+		t.Fatalf("old console: %d %v", code, out)
+	}
+}

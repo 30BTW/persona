@@ -18,8 +18,8 @@ import (
 // meetings and calls need, and, when it cannot, the service it recommends with a few steps, so the web and the phone
 // say so where speech is turned on without deciding it themselves; and the offer's one button, which sets it up here.
 // Meetings: the assistant's readiness (meeting_transcription_ready); the offer is the built-in Volcengine extension,
-// which needs one key. Calls: a voice extension runs with an upstream; nothing is offered for them until a voice
-// upstream takes that key (#1229).
+// which needs one key. Calls: a voice extension runs with an upstream; the same extension's key gives the built-in voice
+// extension its Volcengine upstream (#1229), so it is offered for calls too.
 
 // Volcengine's console pages the steps open (docs/extensions/volcengine-speech.md "Setting it up").
 const (
@@ -42,6 +42,7 @@ func (h *Manager) speechSetupRoutes(api *http.ServeMux) {
 		writeJSON(w, h.speechSetup(r.Context(), h.requestLang(r)))
 	})
 	api.HandleFunc("POST /api/v1/extensions/-/speech-setup/meetings", h.setUpMeetingsSpeech)
+	api.HandleFunc("POST /api/v1/extensions/-/speech-setup/calls", h.setUpCallsSpeech)
 }
 
 // speechSetup is the answer in language l.
@@ -60,6 +61,9 @@ func (h *Manager) speechSetup(ctx context.Context, l i18n.Lang) extwire.SpeechSe
 			out.Calls.Ready = true
 			break
 		}
+	}
+	if !out.Calls.Ready {
+		out.Calls.Offer = h.volcCallsOffer(ctx, l)
 	}
 	choice, known := h.meetingChoice(ctx)
 	out.Meetings.Ready = known && choice.Ready
@@ -102,6 +106,35 @@ func (h *Manager) volcMeetingsOffer(ctx context.Context, choice assistantwire.Me
 		{Title: t("step_service_title"), Description: t("step_service_description"), URL: volcConsoleURL, LinkLabel: t("step_service_link")},
 		{Title: t("step_key_title"), Description: t("step_key_description"), URL: volcKeysURL, LinkLabel: t("step_key_link")},
 		{Title: t("step_paste_title"), Description: t("step_paste_description")},
+	}
+	return offer
+}
+
+// volcCallsOffer is what the built-in Volcengine extension offers calls while no voice extension can take one: the
+// steps and a key while it has no new-console key, a button that turns it and the built-in voice extension on while it
+// has one, and nothing once both are on with it (then it is set up but failing) or without either in this build.
+func (h *Manager) volcCallsOffer(ctx context.Context, l i18n.Lang) *extwire.SpeechSetupOffer {
+	ps := h.extensions
+	p, vp := ps.reg.Get(volcID(ps.modules())), ps.reg.Get(ps.voiceID)
+	if !isVolc(ps.modules(), p) || p.Problem != "" || !ps.isVoice(vp) || vp.Problem != "" {
+		return nil
+	}
+	keyed := ps.reg.SecretsSet(ctx, p)[volcSecretKey(ps.modules())] && !volcOldConsole(ps.reg.Config(p))
+	if keyed && p.Record.Enabled && vp.Record.Enabled {
+		return nil
+	}
+	t := func(key string) string { return i18n.T(l, "hub-volc_extension.setup_"+key) }
+	offer := &extwire.SpeechSetupOffer{Extension: wireids.ExtensionID(p.Record.ID), Name: volcName(p, l), Title: t("calls_title"),
+		Note: t("calls_note"), Steps: []extwire.SpeechSetupStep{}}
+	if keyed {
+		offer.Summary, offer.Action = t("calls_use_summary"), t("action_use")
+		return offer
+	}
+	offer.Summary, offer.Action, offer.AsksKey, offer.KeyTitle = t("calls_summary"), t("action_key"), true, t("key")
+	offer.Steps = []extwire.SpeechSetupStep{
+		{Title: t("step_service_title"), Description: t("step_service_description"), URL: volcConsoleURL, LinkLabel: t("step_service_link")},
+		{Title: t("step_key_title"), Description: t("step_key_description"), URL: volcKeysURL, LinkLabel: t("step_key_link")},
+		{Title: t("step_paste_title"), Description: t("step_paste_calls_description")},
 	}
 	return offer
 }
@@ -168,6 +201,75 @@ func (h *Manager) setUpMeetingsSpeech(w http.ResponseWriter, r *http.Request) {
 	h.logf("plugin %s: set up for meetings by %s", p.Record.ID, actor(r))
 	for end := time.Now().Add(speechSetupReadyWait); time.Now().Before(end); {
 		if c, ok := h.meetingChoice(ctx); ok && c.Ready || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	writeJSON(w, h.speechSetup(ctx, h.requestLang(r)))
+}
+
+// setUpCallsSpeech answers POST /api/v1/extensions/-/speech-setup/calls {key?}: the calls offer's button. It turns the
+// built-in Volcengine extension on when it is off and saves the key when one is given (checked first, as Settings saves
+// it), then turns the built-in voice extension on, which takes that key as its upstream (#1229). It waits a little for
+// the voice extension to run, then answers SpeechSetup as it is.
+func (h *Manager) setUpCallsSpeech(w http.ResponseWriter, r *http.Request) {
+	if principalOf(r.Context()).Role != roleFull {
+		writeExtensionResponseErr(w, r, http.StatusForbidden, i18n.ErrEnglish("extension-status.read_only_device"))
+		return
+	}
+	var in struct {
+		Key string `json:"key"`
+	}
+	if !readExtensionJSON(w, r, &in) {
+		return
+	}
+	ctx := r.Context()
+	ps := h.extensions
+	var p, vp *extension.Extension
+	if ps != nil && ps.reg != nil {
+		p, vp = ps.reg.Get(volcID(ps.modules())), ps.reg.Get(ps.voiceID)
+	}
+	if ps == nil || !isVolc(ps.modules(), p) || p.Problem != "" || !ps.isVoice(vp) || vp.Problem != "" {
+		writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", i18n.Err("hub-volc_extension.setup_unavailable"))
+		return
+	}
+	secret := volcSecretKey(ps.modules())
+	// The old console's App ID makes the key its Access Token, which the realtime dialogue does not take (#1229): the
+	// owner clears it in the extension's settings first, which this route does not do for them.
+	if volcOldConsole(ps.reg.Config(p)) {
+		writeExtensionResponseError(w, r, http.StatusConflict, "old_console", i18n.Err("hub-volc_extension.setup_old_console"))
+		return
+	}
+	if in.Key == "" && !ps.reg.SecretsSet(ctx, p)[secret] {
+		writeExtensionResponseError(w, r, http.StatusBadRequest, "needs_key", i18n.Err("hub-volc_extension.setup_needs_key"))
+		return
+	}
+	if !p.Record.Enabled {
+		if _, ok := h.switchExtension(w, r, p, true, false, actor(r)); !ok {
+			return
+		}
+	}
+	if in.Key != "" {
+		if !h.waitHealthy(ctx, p.Record.ID, speechSetupStartWait) {
+			writeExtensionResponseError(w, r, http.StatusServiceUnavailable, "starting", i18n.Err("hub-volc_extension.setup_starting"))
+			return
+		}
+		if err := ps.reg.SetSecret(ctx, p.Record.ID, secret, in.Key, actor(r)); err != nil {
+			if writeSettingsCheckError(w, r, err) {
+				return
+			}
+			writeExtensionResponseError(w, r, http.StatusBadRequest, "invalid_secret", err)
+			return
+		}
+	}
+	if vp = ps.reg.Get(ps.voiceID); !vp.Record.Enabled {
+		if _, ok := h.switchExtension(w, r, vp, true, false, actor(r)); !ok {
+			return
+		}
+	}
+	h.logf("plugin %s: set up for calls by %s", p.Record.ID, actor(r))
+	for end := time.Now().Add(speechSetupReadyWait); time.Now().Before(end) && ctx.Err() == nil; {
+		if h.speechSetup(ctx, h.requestLang(r)).Calls.Ready {
 			break
 		}
 		time.Sleep(200 * time.Millisecond)

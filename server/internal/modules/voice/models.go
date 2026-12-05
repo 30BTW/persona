@@ -135,7 +135,7 @@ type providerModels struct {
 
 // providerModels: the configured models, else the service's own list (live dialect), else the dialect's default.
 func (c *catalog) providerModels(ctx context.Context, p *Provider) (providerModels, error) {
-	if len(p.Models) > 0 || p.Dialect == DialectCodex || p.Dialect == DialectRealtime || p.Dialect == DialectFake {
+	if len(p.Models) > 0 || p.Dialect == DialectCodex || p.Dialect == DialectRealtime || p.Dialect == DialectFake || p.Dialect == DialectVolc {
 		ids := p.Models
 		if len(ids) == 0 {
 			if p.Dialect == DialectRealtime {
@@ -275,7 +275,7 @@ func (c *catalog) voices(ctx context.Context, id string) (voiceList, error) {
 		return stale(builtinVoices(p.Dialect)), nil
 	}
 	switch p.Dialect {
-	case DialectCodex, DialectRealtime, DialectFake:
+	case DialectCodex, DialectRealtime, DialectFake, DialectVolc:
 		return builtinVoices(p.Dialect), nil
 	}
 	key := "voices:" + p.ID + "/" + model
@@ -447,6 +447,8 @@ func builtinVoices(dialect string) voiceList {
 		ids, def = codexVoices, "cove"
 	case DialectFake:
 		return voiceList{Voices: []VoiceChoice{}}
+	case DialectVolc:
+		return voiceList{Default: volcDefaultVoice, Voices: append([]VoiceChoice{}, volcVoices...)}
 	}
 	out := voiceList{Default: def, Voices: make([]VoiceChoice, 0, len(ids))}
 	for _, v := range ids {

@@ -274,12 +274,53 @@ func (ps *extensions) voiceSpec(p *extension.Extension, s *host.Spec) {
 		}
 	}
 	raw := ps.voiceGatewaySpec(context.Background())
+	volc := ps.voiceVolcSpec(context.Background(), true)
 	ps.mu.Lock()
-	ps.voiceGatewaySent = string(raw)
+	ps.voiceGatewaySent, ps.voiceVolcSent = string(raw), string(volc)
 	ps.mu.Unlock()
 	if len(raw) > 0 {
 		s.Env = append(s.Env, "PERSONA_VOICE_GATEWAY_CONFIG="+string(raw))
 	}
+	if len(volc) > 0 {
+		s.Env = append(s.Env, "PERSONA_VOICE_VOLC_CONFIG="+string(volc))
+	}
+}
+
+// volcOldConsole says the Volcengine Speech extension holds the old console's App ID and Access Token (its advanced.app_id):
+// that token is not a key the realtime dialogue takes as X-Api-Key, so calls get no upstream from it.
+func volcOldConsole(config json.RawMessage) bool {
+	var c struct {
+		Advanced struct {
+			AppID string `json:"app_id"`
+		} `json:"advanced"`
+	}
+	_ = json.Unmarshal(config, &c)
+	return strings.TrimSpace(c.Advanced.AppID) != ""
+}
+
+// voiceVolcSpec is the upstream the built-in Volcengine Speech extension's key gives the voice extension (#1229,
+// docs/extensions/volcengine-speech.md "Relation to #1229"): one key for meetings and calls, while that extension is
+// on with its key. withKey false only says whether there is one (the key as "set"), without unsealing it.
+func (ps *extensions) voiceVolcSpec(ctx context.Context, withKey bool) json.RawMessage {
+	voice, ok := builtinext.VoiceExtension(ps.modules())
+	if ps == nil || ps.reg == nil || !ok || voice.VolcProvider == nil {
+		return nil
+	}
+	p := ps.reg.Get(volcID(ps.modules()))
+	name := volcSecretKey(ps.modules())
+	if !isVolc(ps.modules(), p) || !p.Record.Enabled || !ps.reg.SecretsSet(ctx, p)[name] || volcOldConsole(ps.reg.Config(p)) {
+		return nil
+	}
+	key := "set"
+	if withKey {
+		secrets, err := ps.programSecrets(ctx, p.Record.ID)
+		if err != nil {
+			return nil
+		}
+		key = secrets[name]
+	}
+	b, _ := voice.VolcProvider(p.Full.Name, key)
+	return b
 }
 
 // voiceGatewaySpec returns the serialized provider (the extension's Provider) derived from an enabled quota gateway extension's settings
@@ -354,7 +395,7 @@ func (ps *extensions) voiceState(ctx context.Context, p *extension.Extension) (s
 	if !ok {
 		return "", nil
 	}
-	setup, warnings, err := voice.State(builtinext.VoiceSources{Form: ps.reg.Config(p), Key: key, TTSKey: ttsKey, HubJSON: ps.voiceHubJSON(), Gateway: ps.voiceGatewayState(ctx)})
+	setup, warnings, err := voice.State(builtinext.VoiceSources{Form: ps.reg.Config(p), Key: key, TTSKey: ttsKey, HubJSON: ps.voiceHubJSON(), Gateway: ps.voiceGatewayState(ctx), Volc: ps.voiceVolcSpec(ctx, false)})
 	if err != nil {
 		return "", nil // the extension does not start and says why itself
 	}

@@ -38,6 +38,10 @@ const (
 	// DialectFake: no service at all, for development (fake.go; hub.json only, never the settings form): what the app
 	// types is handed over as it is, and what the model would be told comes back as its words.
 	DialectFake = "fake"
+	// DialectVolc: Volcengine's realtime dialogue, Seeduplex (volc_wire.go, #1229): session.create, the key as
+	// X-Api-Key, input_audio_buffer.append, conversation.item.create, response.function_call_arguments.done. Its upstream
+	// comes from the Volcengine Speech extension's key (VolcProvider), not from the settings form.
+	DialectVolc = "volc"
 )
 
 // Config is the plugin's configuration: the upstreams of the hub.json entry the hub took over and of the settings
@@ -126,6 +130,8 @@ type Sources struct {
 	// Gateway is an upstream provider derived from a quota gateway extension's settings
 	// (PERSONA_VOICE_GATEWAY_CONFIG) when the extension has a gateway_url and an API key.
 	Gateway json.RawMessage
+	// Volc is the upstream the Volcengine Speech extension's key gives (PERSONA_VOICE_VOLC_CONFIG, VolcProvider).
+	Volc json.RawMessage
 }
 
 // Merge makes one configuration of the sources: hub.json's upstreams first, then the form's (id custom) once it has
@@ -198,16 +204,23 @@ func Merge(s Sources) (Config, error) {
 		}
 		c.Providers = append(c.Providers, p)
 	}
-	if raw := bytes.TrimSpace(s.Gateway); len(raw) > 0 {
-		var gw Provider
-		if err := json.Unmarshal(raw, &gw); err != nil {
-			return Config{}, fmt.Errorf("gateway config: %w", err)
+	for _, given := range []struct {
+		what string
+		raw  json.RawMessage
+	}{{"gateway", s.Gateway}, {"volc", s.Volc}} {
+		raw := bytes.TrimSpace(given.raw)
+		if len(raw) == 0 {
+			continue
 		}
-		if err := gw.validate(); err != nil {
-			return Config{}, fmt.Errorf("gateway %w", err)
+		var up Provider
+		if err := json.Unmarshal(raw, &up); err != nil {
+			return Config{}, fmt.Errorf("%s config: %w", given.what, err)
 		}
-		if !slices.ContainsFunc(c.Providers, func(p Provider) bool { return p.ID == gw.ID }) {
-			c.Providers = append(c.Providers, gw)
+		if err := up.validate(); err != nil {
+			return Config{}, fmt.Errorf("%s %w", given.what, err)
+		}
+		if !slices.ContainsFunc(c.Providers, func(p Provider) bool { return p.ID == up.ID }) {
+			c.Providers = append(c.Providers, up)
 		}
 	}
 	if c.Default != "" {
@@ -277,7 +290,8 @@ func LoadConfig() (Config, error) {
 	}
 	return Merge(Sources{Form: json.RawMessage(extensionEnv("CONFIG")), Key: secrets["key"], TTSKey: secrets["tts_key"],
 		HubJSON: json.RawMessage(identity.Getenv("PERSONA_VOICE_HUB_CONFIG")),
-		Gateway: json.RawMessage(identity.Getenv("PERSONA_VOICE_GATEWAY_CONFIG"))})
+		Gateway: json.RawMessage(identity.Getenv("PERSONA_VOICE_GATEWAY_CONFIG")),
+		Volc:    json.RawMessage(identity.Getenv("PERSONA_VOICE_VOLC_CONFIG"))})
 }
 
 // isLoopbackHost reports whether h is a loopback host on this machine (127.0.0.1, localhost or ::1).
@@ -452,8 +466,8 @@ func (p *Provider) validate() error {
 			p.Dialect = DialectLive
 		}
 	}
-	if p.Dialect != DialectLive && p.Dialect != DialectCodex && p.Dialect != DialectRealtime && p.Dialect != DialectFake {
-		return fmt.Errorf("config: provider %s: dialect %q (live, codex, realtime or fake)", p.ID, p.Dialect)
+	if p.Dialect != DialectLive && p.Dialect != DialectCodex && p.Dialect != DialectRealtime && p.Dialect != DialectFake && p.Dialect != DialectVolc {
+		return fmt.Errorf("config: provider %s: dialect %q (live, codex, realtime, volc or fake)", p.ID, p.Dialect)
 	}
 	if p.Dialect == DialectFake {
 		if p.URL != "" || p.SSH != "" {
@@ -484,7 +498,7 @@ func (p *Provider) name() string {
 // unset): only then does a session the service refuses them on start again without them (connect).
 func (p *Provider) toolsMode() (declare, auto bool) {
 	switch {
-	case p.Dialect != DialectLive && p.Dialect != DialectRealtime:
+	case p.Dialect != DialectLive && p.Dialect != DialectRealtime && p.Dialect != DialectVolc:
 		return false, false
 	case p.Tools == nil:
 		return true, true
@@ -514,6 +528,8 @@ func (p *Provider) defaultModel() string {
 		return "gpt-live-1-codex"
 	case p.Dialect == DialectRealtime:
 		return "gpt-realtime"
+	case p.Dialect == DialectVolc:
+		return volcModel
 	case p.Dialect == DialectFake:
 		return "fake"
 	}

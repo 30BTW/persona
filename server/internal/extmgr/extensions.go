@@ -298,6 +298,8 @@ type extensions struct {
 	voice            *ExtensionConfig
 	voiceID          string
 	voiceGatewaySent string
+	// voiceVolcSent is the Volcengine upstream the built-in voice extension was last started with (voiceVolcSpec).
+	voiceVolcSent string
 	// hubRelay is how a relayed manager's extensions reach the hub's API (hub_relay.go).
 	hubRelay hubRelay
 	// moduleSwitch is the manager's run-time module switch (Options.Modules), given when it made the extensions.
@@ -735,13 +737,13 @@ func (ps *extensions) changed(c extension.Change) {
 	ps.notifyAssistantGateChange(ctx, c, p, hp)
 	ps.notifyModelChannelsLifecycle(ctx, c, p, hp)
 	if ps.voiceID != "" && c.ID != ps.voiceID {
-		next := string(ps.voiceGatewaySpec(ctx))
+		next, nextVolc := string(ps.voiceGatewaySpec(ctx)), string(ps.voiceVolcSpec(ctx, true))
 		ps.mu.Lock()
-		changedGW := next != ps.voiceGatewaySent
+		changedGW := next != ps.voiceGatewaySent || nextVolc != ps.voiceVolcSent
 		ps.mu.Unlock()
 		if changedGW {
-			// Only the built-in is given the gateway's upstream (voiceSpec): a package that took its id is not
-			// restarted, which would drop its calls.
+			// Only the built-in is given the gateway's and Volcengine's upstreams (voiceSpec): a package that took its id
+			// is not restarted, which would drop its calls.
 			if vp := ps.reg.Get(ps.voiceID); vp != nil && vp.Record.Enabled && ps.isVoice(vp) {
 				ps.apply(ctx, ps.voiceID)
 			}

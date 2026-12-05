@@ -592,3 +592,30 @@ same audio (a two-minute meeting of 24 sentences in Chinese, English and both mi
 - **A short reference hid the opening**: in the final pass the first window's reference was the live caption, 22
   characters over 14 s of speech, while the sessions heard 164–204; checked against it, both were dropped and the
   first 18 s were lost. A reference much shorter than the sessions' text no longer counts.
+
+## Volcengine (#1229)
+
+The `volc` dialect was written from Volcengine's documentation of its realtime dialogue (the full-duplex end-to-end realtime speech
+page, updated 2026-12-04, and its "must read" page), without a key: its tests replay frames written from those pages
+(`server/internal/modules/voice/testdata/volc`).
+
+- **Documented**: the endpoint and `X-Api-Key`; `session.create` with model `1.2.6.1`, input PCM at 16 kHz only, output
+  `pcm_s16le` at 24 kHz and a required voice; `input_audio_buffer.append` in Base64; tool results as `conversation.item.create`
+  items with `call_id`, `role: tool` and `input_text` content; the server events the dialect reads; `session.close` before closing
+  the socket (else error 55000001); 10 minutes without interaction ends the session (45000003); audio in 20 ms packets at real-time
+  pace (faster or slower is an error); `input_audio_mute.commit` / `input_audio_unmute.commit` around a microphone that stops sending.
+- **Assumed, to check on a real key**:
+  1. A typed line (`conversation.item.create` alone) gets an answer; if not, the dialect adds `input_audio_buffer.commit` as `say` does.
+  2. The up to 3 s of audio buffered before `ready` (voice.md 1.2, sent faster than real time) is taken; if the service refuses it,
+     the dialect paces it.
+  3. The four `*_jupiter_bigtts` voices are accepted for this model.
+  4. A refused key fails the WebSocket handshake (401/403, `upstream_forbidden`) rather than an `error` frame after it.
+  5. A held call or a paused upstream that stops sending audio needs `input_audio_mute.commit`.
+- **Real-key check, after a hub deploy with #1229** (no key is read by whoever runs it; it stays in Volcengine Speech):
+  1. Settings › Extensions › Volcengine Speech: on, the key saved (the connection test passes).
+  2. The voice extension's page shows no "Still needed"; `GET /api/v1/extensions/voice/info` has no `setup`.
+  3. On the iPhone, call the main chat: speak a line, hear the answer, see both captions; interrupt it while it speaks; ask it to
+     hand something to an agent and hear the result; type a line; put the call on hold for a minute and take it back; end it.
+  4. On the hub machine, `journalctl --user -u personad -o cat | grep "plugin voice"` for the call's lines: the upstream `volc`, no
+     `error` codes (note any with its code and the step), never the key.
+  5. Record the outcome of each assumption above here, and replace `testdata/volc` with the frames the call logged if they differ.
