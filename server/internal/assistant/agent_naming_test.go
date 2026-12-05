@@ -31,12 +31,12 @@ func TestBadAgentNames(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"请求重试机制", "请求限流", "请假审批"} {
-		if !validAgentName(name) {
+		if !ValidAgentName(name) {
 			t.Errorf("meaningful model name rejected: %q", name)
 		}
 	}
 	for _, name := range []string{"◐ 修复导出", "# 修复导出", "Claude Code", strings.Repeat("名", 41), "two\nlines", "<title>"} {
-		if validAgentName(name) {
+		if ValidAgentName(name) {
 			t.Errorf("invalid model name accepted: %q", name)
 		}
 	}

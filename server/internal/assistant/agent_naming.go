@@ -155,7 +155,7 @@ func badAgentName(title, cwd string) bool {
 	return strings.ContainsAny(title, "\r\n") || strings.HasPrefix(title, "## ")
 }
 
-func validAgentName(title string) bool {
+func ValidAgentName(title string) bool {
 	if title == "" || utf8.RuneCountInString(title) > agentNamingTitleRunes || badAgentName(title, "") {
 		return false
 	}
@@ -573,7 +573,7 @@ func (s *Service) agentNameFromDialogue(ctx context.Context, first, recent strin
 		reason = "model_not_configured"
 	}
 	title = strings.TrimSpace(strings.Trim(strings.TrimSpace(reply.Text), "\"“”『』")) // i18n-ignore: punctuation normalization
-	if err == nil && (reply.Truncated || !validAgentName(title)) {
+	if err == nil && (reply.Truncated || !ValidAgentName(title)) {
 		err = errors.New("invalid name")
 		reason = "invalid_name"
 		if reply.Truncated {

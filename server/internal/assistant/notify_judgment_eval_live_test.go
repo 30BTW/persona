@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/modeleval"
 )
 
 // TestNotifyJudgmentLiveEval runs the notify judgment sets against an explicit model endpoint configured through
@@ -43,7 +45,7 @@ func TestNotifyJudgmentLiveEval(t *testing.T) {
 		f := os.Getenv("NOTIFY_EVAL_CASES")
 		return f == "" || strings.Contains(","+f+",", ","+id+",")
 	}
-	tools := behaviourTools(t)
+	tools := modeleval.Tools(t, filepath.Join("..", "hub"))
 	client := ai.New(cfg)
 	// A filter that names nothing that exists is a mistake, not an empty pass.
 	sets := loadNotifyEvalSets(t)
@@ -115,7 +117,7 @@ func TestNotifyJudgmentLiveEval(t *testing.T) {
 						go func() {
 							defer wg.Done()
 							defer func() { <-slots }()
-							calls, _, err := runBehaviour(cfg, system, user, tools, nil)
+							calls, _, err := modeleval.Run(cfg, system, user, tools, nil)
 							p := s.predict(c.ID, calls, "")
 							if err != nil {
 								p.Invalid = append(p.Invalid, "error: "+err.Error())

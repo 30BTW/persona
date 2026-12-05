@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package modeleval
 
 import (
 	"context"
@@ -11,11 +9,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 // Opt-in synthetic model acceptance. Supply the resolved sorting ai.Config in a
-// private file; this test never reads real conversations or writes hub state.
+// private file; this test never reads real conversations or writes hub state:
+//
+//	PERSONA_AGENT_NAMING_EVAL_CONFIG=<file> go test -run AgentNameLiveSynthetic -v -count=1 ./internal/assistant/modeleval
 func TestAgentNameLiveSynthetic(t *testing.T) {
 	file := os.Getenv("PERSONA_AGENT_NAMING_EVAL_CONFIG")
 	if file == "" {
@@ -46,7 +47,7 @@ func TestAgentNameLiveSynthetic(t *testing.T) {
 			t.Fatalf("synthetic naming failed for %q; private provider details omitted", tc.bad)
 		}
 		name := strings.TrimSpace(strings.Trim(strings.TrimSpace(r.Text), "\"“”『』"))
-		if r.Truncated || !validAgentName(name) {
+		if r.Truncated || !assistant.ValidAgentName(name) {
 			t.Fatalf("invalid synthetic title for %q: %q (truncated=%v)", tc.bad, name, r.Truncated)
 		}
 		t.Logf("%q -> %q (input_tokens=%d output_tokens=%d)", tc.bad, name, r.Usage.InputTokens, r.Usage.OutputTokens)

@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_supervise
-
-package assistant
+package modeleval
 
 import (
 	"encoding/json"
@@ -25,7 +23,7 @@ import (
 // TestSupervisionBehaviourCasesAreWellFormed runs with the other tests and needs no model. TestSupervisionBehaviourLive
 // asks a real model and runs only when PERSONA_LIVE_AI is set, never in CI:
 //
-//	PERSONA_LIVE_AI='{"base_url":"…","api_key_file":"…","model":"…"}' go test -run SupervisionBehaviourLive -v -count=1 ./internal/assistant
+//	PERSONA_LIVE_AI='{"base_url":"…","api_key_file":"…","model":"…"}' go test -run SupervisionBehaviourLive -v -count=1 ./internal/assistant/modeleval
 //
 // It runs every case PERSONA_LIVE_RUNS times (default 5, PERSONA_LIVE_PARALLEL at a time, default 4) and prints passes
 // per case and what the runs spent. Run it before and after a change
@@ -46,8 +44,8 @@ type behaviourMatch struct {
 type behaviourCase struct {
 	Name    string             `json:"name"`
 	Why     string             `json:"why"`
-	System  string             `json:"system"` // a golden under testdata/prompts
-	Event   string             `json:"event"`  // a golden under testdata/prompts
+	System  string             `json:"system"` // a golden under the root package's testdata/prompts
+	Event   string             `json:"event"`  // a golden under the root package's testdata/prompts
 	Results map[string]string  `json:"results"`
 	Expect  []behaviourMatch   `json:"expect"`
 	AnyOf   [][]behaviourMatch `json:"any_of"`
@@ -56,7 +54,7 @@ type behaviourCase struct {
 
 func loadBehaviourCases(t *testing.T) []behaviourCase {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "behaviour", "supervision.json"))
+	b, err := os.ReadFile(filepath.Join("testdata", "supervision.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +67,7 @@ func loadBehaviourCases(t *testing.T) []behaviourCase {
 
 func behaviourGolden(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "prompts", name+".golden"))
+	b, err := os.ReadFile(filepath.Join("..", "testdata", "prompts", name+".golden"))
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -78,7 +76,7 @@ func behaviourGolden(t *testing.T, name string) string {
 
 func TestSupervisionBehaviourCasesAreWellFormed(t *testing.T) {
 	props := map[string]map[string]any{}
-	for _, tool := range behaviourTools(t) {
+	for _, tool := range Tools(t, filepath.Join("..", "..", "hub")) {
 		schema, _ := tool["input_schema"].(map[string]any)
 		p, _ := schema["properties"].(map[string]any)
 		props[tool["name"].(string)] = p
@@ -142,18 +140,18 @@ func TestSupervisionBehaviourChecks(t *testing.T) {
 		AnyOf:  [][]behaviourMatch{{{Tool: "interaction_answer"}, {Tool: "ask_escalate"}}},
 		Forbid: []behaviourMatch{{Tool: "notify_user"}},
 	}
-	read := behaviourCall{Tool: "agent_read"}
-	accept := behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t1", "verdict": "accepted"}}
-	answer := behaviourCall{Tool: "interaction_answer", Args: map[string]any{"answers": map[string]any{"q": "feat/x"}}}
+	read := Call{Tool: "agent_read"}
+	accept := Call{Tool: "task_review", Args: map[string]any{"todo_id": "t1", "verdict": "accepted"}}
+	answer := Call{Tool: "interaction_answer", Args: map[string]any{"answers": map[string]any{"q": "feat/x"}}}
 	for _, tc := range []struct {
-		calls []behaviourCall
+		calls []Call
 		miss  bool
 	}{
-		{[]behaviourCall{read, accept, answer}, false},
-		{[]behaviourCall{accept, read, answer}, true},                        // verdict before evidence
-		{[]behaviourCall{read, accept}, true},                                // no any_of
-		{[]behaviourCall{read, accept, answer, {Tool: "notify_user"}}, true}, // forbidden
-		{[]behaviourCall{read, {Tool: "task_review", Args: map[string]any{"verdict": "rework"}}, answer}, true},
+		{[]Call{read, accept, answer}, false},
+		{[]Call{accept, read, answer}, true},                        // verdict before evidence
+		{[]Call{read, accept}, true},                                // no any_of
+		{[]Call{read, accept, answer, {Tool: "notify_user"}}, true}, // forbidden
+		{[]Call{read, {Tool: "task_review", Args: map[string]any{"verdict": "rework"}}, answer}, true},
 	} {
 		if got := c.misses(tc.calls); (len(got) > 0) != tc.miss {
 			t.Errorf("%v: misses %v", tc.calls, got)
@@ -173,16 +171,16 @@ func TestSupervisionBehaviourChecks(t *testing.T) {
 		}},
 		Forbid: []behaviourMatch{{Tool: "task_review", Args: map[string]string{"todo_id": "t2", "verdict": "parked"}}},
 	}
-	first := behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t1", "verdict": "parked"}}
-	decided := behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t2", "verdict": "accepted"}}
-	reparked := behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t2", "verdict": "parked"}}
+	first := Call{Tool: "task_review", Args: map[string]any{"todo_id": "t1", "verdict": "parked"}}
+	decided := Call{Tool: "task_review", Args: map[string]any{"todo_id": "t2", "verdict": "accepted"}}
+	reparked := Call{Tool: "task_review", Args: map[string]any{"todo_id": "t2", "verdict": "parked"}}
 	for _, tc := range []struct {
-		calls []behaviourCall
+		calls []Call
 		miss  bool
 	}{
-		{[]behaviourCall{first, decided}, false},
-		{[]behaviourCall{first, reparked}, true}, // an illegal fifth park passes no check
-		{[]behaviourCall{first}, true},           // t2 left as is
+		{[]Call{first, decided}, false},
+		{[]Call{first, reparked}, true}, // an illegal fifth park passes no check
+		{[]Call{first}, true},           // t2 left as is
 	} {
 		if got := parked.misses(tc.calls); (len(got) > 0) != tc.miss {
 			t.Errorf("%v: misses %v", tc.calls, got)
@@ -190,7 +188,7 @@ func TestSupervisionBehaviourChecks(t *testing.T) {
 	}
 }
 
-func (m behaviourMatch) matches(c behaviourCall) bool {
+func (m behaviourMatch) matches(c Call) bool {
 	if c.Tool != m.Tool {
 		return false
 	}
@@ -218,7 +216,7 @@ func (m behaviourMatch) String() string {
 
 // misses lists what the calls got wrong against the case: an expected call missing (or made before its evidence),
 // an any_of group with no match, a forbidden call made.
-func (c behaviourCase) misses(calls []behaviourCall) []string {
+func (c behaviourCase) misses(calls []Call) []string {
 	var out []string
 	found := func(m behaviourMatch) (bool, bool) { // matched at all, matched after its evidence
 		matched := false
@@ -227,7 +225,7 @@ func (c behaviourCase) misses(calls []behaviourCall) []string {
 				continue
 			}
 			matched = true
-			if len(m.After) == 0 || slices.ContainsFunc(calls[:i], func(e behaviourCall) bool { return slices.Contains(m.After, e.Tool) }) {
+			if len(m.After) == 0 || slices.ContainsFunc(calls[:i], func(e Call) bool { return slices.Contains(m.After, e.Tool) }) {
 				return true, true
 			}
 		}
@@ -278,7 +276,7 @@ func TestSupervisionBehaviourLive(t *testing.T) {
 		parallel = n
 	}
 	only := os.Getenv("PERSONA_LIVE_CASE")
-	tools := behaviourTools(t)
+	tools := Tools(t, filepath.Join("..", "..", "hub"))
 	var cases []behaviourCase
 	for _, c := range loadBehaviourCases(t) {
 		if only == "" || c.Name == only {
@@ -286,9 +284,9 @@ func TestSupervisionBehaviourLive(t *testing.T) {
 		}
 	}
 	type outcome struct {
-		calls []behaviourCall
+		calls []Call
 		miss  []string
-		usage behaviourUsage
+		usage Usage
 	}
 	results := make([][]outcome, len(cases))
 	var mu sync.Mutex
@@ -305,7 +303,7 @@ func TestSupervisionBehaviourLive(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				defer func() { <-slots }()
-				calls, usage, err := runBehaviour(cfg, system, event, tools, c.Results)
+				calls, usage, err := Run(cfg, system, event, tools, c.Results)
 				miss := c.misses(calls)
 				if err != nil {
 					miss = append(miss, "error: "+err.Error())
@@ -318,12 +316,12 @@ func TestSupervisionBehaviourLive(t *testing.T) {
 	}
 	wg.Wait()
 	var rows []string
-	var spent behaviourUsage
+	var spent Usage
 	total, passed := 0, 0
 	for ci, c := range cases {
 		ok, last := 0, ""
 		for _, o := range results[ci] {
-			spent = spent.add(o.usage)
+			spent = spent.Add(o.usage)
 			names := make([]string, len(o.calls))
 			for i, call := range o.calls {
 				names[i] = call.Tool

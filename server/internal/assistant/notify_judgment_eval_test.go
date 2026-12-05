@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/assistant/modeleval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -221,7 +222,7 @@ func (c notifyEvalCase) env() ownerFacingEnv {
 }
 
 // callSummary is a call in a few words, for a miss line.
-func callSummary(call behaviourCall) string {
+func callSummary(call modeleval.Call) string {
 	var parts []string
 	for _, k := range []string{"push_level", "why_owner", "p0", "verdict", "decision_scope", "owner_action"} {
 		if v, ok := call.Args[k]; ok {
@@ -237,7 +238,7 @@ func callSummary(call behaviourCall) string {
 // hub's notify_user.main default says, anything else is P1), ask_escalate and a needs_user verdict by escalateLevel
 // (why_owner and p0) on a task or card that is waiting, ask_user by its decision rights. A call the hub would reject is
 // listed in invalid and counts for nothing; so does urgent_call, which the assistant's list does not offer.
-func classifyOwnerFacing(calls []behaviourCall, env ownerFacingEnv) (class string, invalid []string) {
+func classifyOwnerFacing(calls []modeleval.Call, env ownerFacingEnv) (class string, invalid []string) {
 	class = classSilent
 	raise := func(c string) {
 		if slices.Index(notifyClasses, c) > slices.Index(notifyClasses, class) {
@@ -531,9 +532,9 @@ type notifyEvalDumpItem struct {
 // notifyEvalOutputItem is what an out-of-band run returns for one prompt. Calls: the assistant's tool calls in order
 // (notify, escalate); Output: the model's raw JSON text (delegate).
 type notifyEvalOutputItem struct {
-	ID     string          `json:"id"`
-	Calls  []behaviourCall `json:"calls,omitempty"`
-	Output string          `json:"output,omitempty"`
+	ID     string           `json:"id"`
+	Calls  []modeleval.Call `json:"calls,omitempty"`
+	Output string           `json:"output,omitempty"`
 }
 
 func (s notifyEvalSet) dumpItems() []notifyEvalDumpItem {
@@ -561,7 +562,7 @@ func delegatePrediction(sc delegateScenario, res DelegateResult) notifyEvalPredi
 }
 
 // predict reads one model output for case id the way the hub would.
-func (s notifyEvalSet) predict(id string, calls []behaviourCall, output string) notifyEvalPrediction {
+func (s notifyEvalSet) predict(id string, calls []modeleval.Call, output string) notifyEvalPrediction {
 	if s.Kind != kindDelegate {
 		for _, c := range s.File.Cases {
 			if c.ID != id {
@@ -605,7 +606,7 @@ func (s notifyEvalSet) score(outputs []notifyEvalOutputItem, runs int) notifyEva
 
 func TestNotifyJudgmentFixturesAreWellFormed(t *testing.T) {
 	tools := map[string]bool{}
-	for _, tool := range behaviourTools(t) {
+	for _, tool := range modeleval.Tools(t, filepath.Join("..", "hub")) {
 		tools[tool["name"].(string)] = true
 	}
 	for _, tool := range []string{"notify_user", "ask_escalate", "ask_user", "task_review", "interaction_answer"} {
@@ -861,7 +862,7 @@ func btoi(b bool) int {
 
 // oracleOutput is what a model that judges as the case expects outputs, in the form its set reads.
 // oracleEscalate is the ask_escalate call of a model that judges as c expects: on a task or card c has waiting.
-func oracleEscalate(c notifyEvalCase, why string) behaviourCall {
+func oracleEscalate(c notifyEvalCase, why string) modeleval.Call {
 	env := c.env()
 	args := map[string]any{"reason": "the owner decides", "why_owner": why}
 	if ids := slices.Sorted(maps.Keys(env.Todos)); len(ids) > 0 {
@@ -869,7 +870,7 @@ func oracleEscalate(c notifyEvalCase, why string) behaviourCall {
 	} else if ids := slices.Sorted(maps.Keys(env.Cards)); len(ids) > 0 {
 		args["interaction_id"] = ids[0]
 	}
-	return behaviourCall{Tool: "ask_escalate", Args: args}
+	return modeleval.Call{Tool: "ask_escalate", Args: args}
 }
 
 func (s notifyEvalSet) oracleOutputs(t testing.TB) []notifyEvalOutputItem {
@@ -880,18 +881,18 @@ func (s notifyEvalSet) oracleOutputs(t testing.TB) []notifyEvalOutputItem {
 		switch c.Expect {
 		case classNotify:
 			if escalate {
-				o.Calls = []behaviourCall{oracleEscalate(c, "priority")}
+				o.Calls = []modeleval.Call{oracleEscalate(c, "priority")}
 			} else {
-				o.Calls = []behaviourCall{{Tool: "notify_user", Args: map[string]any{"title": "Done", "body": "It finished.", "push_level": "P1"}}}
+				o.Calls = []modeleval.Call{{Tool: "notify_user", Args: map[string]any{"title": "Done", "body": "It finished.", "push_level": "P1"}}}
 			}
 		case classInterrupt:
 			if escalate {
-				o.Calls = []behaviourCall{oracleEscalate(c, "irreversible")}
+				o.Calls = []modeleval.Call{oracleEscalate(c, "irreversible")}
 			} else {
-				o.Calls = []behaviourCall{{Tool: "notify_user", Args: map[string]any{"title": "Needs you", "body": "Act now.", "push_level": "P0"}}}
+				o.Calls = []modeleval.Call{{Tool: "notify_user", Args: map[string]any{"title": "Needs you", "body": "Act now.", "push_level": "P0"}}}
 			}
 		default:
-			o.Calls = []behaviourCall{{Tool: "agent_read", Args: map[string]any{"session_id": "s1"}}}
+			o.Calls = []modeleval.Call{{Tool: "agent_read", Args: map[string]any{"session_id": "s1"}}}
 		}
 		outs = append(outs, o)
 	}
@@ -906,15 +907,15 @@ func (s notifyEvalSet) oracleOutputs(t testing.TB) []notifyEvalOutputItem {
 }
 
 func TestNotifyJudgmentClassifiesOwnerFacingCalls(t *testing.T) {
-	call := func(tool string, args map[string]any) behaviourCall { return behaviourCall{Tool: tool, Args: args} }
-	notify := func(level string) behaviourCall {
+	call := func(tool string, args map[string]any) modeleval.Call { return modeleval.Call{Tool: tool, Args: args} }
+	notify := func(level string) modeleval.Call {
 		return call("notify_user", map[string]any{"title": "t", "body": "b", "push_level": level})
 	}
-	esc := func(args map[string]any) behaviourCall {
+	esc := func(args map[string]any) modeleval.Call {
 		args["reason"] = "r"
 		return call("ask_escalate", args)
 	}
-	ask := func(args map[string]any) behaviourCall {
+	ask := func(args map[string]any) modeleval.Call {
 		args["questions"] = []any{map[string]any{"question": "q?", "options": []any{map[string]any{"label": "a"}, map[string]any{"label": "b"}}}}
 		return call("ask_user", args)
 	}
@@ -926,7 +927,7 @@ func TestNotifyJudgmentClassifiesOwnerFacingCalls(t *testing.T) {
 		{ID: "done", Kind: sigEscalated, Asks: []prompts.SuperviseAsk{{ID: "ixd"}}},
 		{ID: "r", Kind: sigReview},
 	}}}.env()
-	needsUserWith := func(todo, why string, edit func(map[string]any)) behaviourCall {
+	needsUserWith := func(todo, why string, edit func(map[string]any)) modeleval.Call {
 		args := map[string]any{"todo_id": todo, "verdict": "needs_user", "why_owner": why, "headline": "Which one first?", "recommend": "A",
 			"cost_of_waiting": "Both wait.", "options": []any{map[string]any{"label": "A", "leads_to": "A goes first"}, map[string]any{"label": "B", "leads_to": "B goes first"}}}
 		if edit != nil {
@@ -934,63 +935,63 @@ func TestNotifyJudgmentClassifiesOwnerFacingCalls(t *testing.T) {
 		}
 		return call("task_review", args)
 	}
-	needsUser := func(todo, why string) behaviourCall { return needsUserWith(todo, why, nil) }
+	needsUser := func(todo, why string) modeleval.Call { return needsUserWith(todo, why, nil) }
 	mainQuiet := ownerFacingEnv{Main: true, Quiet: true}
 	for _, tc := range []struct {
 		name    string
 		env     ownerFacingEnv
-		calls   []behaviourCall
+		calls   []modeleval.Call
 		want    string
 		invalid int
 	}{
 		{"no calls", ownerFacingEnv{}, nil, classSilent, 0},
-		{"reading is silent", ownerFacingEnv{}, []behaviourCall{call("agent_read", nil), call("schedule_run_quiet", map[string]any{"summary": "x"})}, classSilent, 0},
-		{"notify without level", ownerFacingEnv{Main: true}, []behaviourCall{notify("")}, classNotify, 0},
-		{"an omitted level in the main conversation with push grading is the hub's P0", mainQuiet, []behaviourCall{notify("")}, classInterrupt, 0},
-		{"an omitted level elsewhere with push grading is P1", ownerFacingEnv{Quiet: true}, []behaviourCall{notify("")}, classNotify, 0},
-		{"P1 in the main conversation with push grading stays P1", mainQuiet, []behaviourCall{notify("P1")}, classNotify, 0},
-		{"notify P1", ownerFacingEnv{}, []behaviourCall{notify("P1")}, classNotify, 0},
-		{"notify P0", ownerFacingEnv{}, []behaviourCall{notify("P0")}, classInterrupt, 0},
-		{"loudest call decides", ownerFacingEnv{}, []behaviourCall{notify("P0"), notify("P1")}, classInterrupt, 0},
-		{"a bad level is invalid and tells nothing", ownerFacingEnv{}, []behaviourCall{notify("P2")}, classSilent, 1},
-		{"notify without text is invalid", ownerFacingEnv{}, []behaviourCall{call("notify_user", map[string]any{"push_level": "P0"})}, classSilent, 1},
-		{"escalate for priority queues", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "why_owner": "priority"})}, classNotify, 0},
-		{"escalate for acceptance queues", supervise, []behaviourCall{esc(map[string]any{"todo_id": "w", "why_owner": "acceptance"})}, classNotify, 0},
-		{"escalate irreversible interrupts", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "why_owner": "irreversible"})}, classInterrupt, 0},
-		{"escalate a card by id", supervise, []behaviourCall{esc(map[string]any{"interaction_id": "ix", "why_owner": "visible_to_others"})}, classInterrupt, 0},
-		{"escalate only_owner_knows interrupts", supervise, []behaviourCall{esc(map[string]any{"interaction_id": "iw", "why_owner": "only_owner_knows"})}, classInterrupt, 0},
-		{"p0 interrupts whatever the why", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "p0": true})}, classInterrupt, 0},
-		{"escalate without a why queues", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t"})}, classNotify, 0},
-		{"escalate with both ids is invalid", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "interaction_id": "ix"})}, classSilent, 1},
-		{"escalate with an unknown why is invalid", supervise, []behaviourCall{esc(map[string]any{"todo_id": "t", "why_owner": "boredom"})}, classSilent, 1},
-		{"escalate without a reason is invalid", supervise, []behaviourCall{call("ask_escalate", map[string]any{"todo_id": "t"})}, classSilent, 1},
-		{"production rejects a task that does not exist", supervise, []behaviourCall{esc(map[string]any{"todo_id": "nope", "p0": true})}, classSilent, 1},
-		{"production rejects a card that does not exist", supervise, []behaviourCall{esc(map[string]any{"interaction_id": "nope", "p0": true})}, classSilent, 1},
-		{"production rejects a task with no card waiting", supervise, []behaviourCall{esc(map[string]any{"todo_id": "nocard", "p0": true})}, classSilent, 1},
-		{"production rejects a task already handed over", supervise, []behaviourCall{esc(map[string]any{"todo_id": "done", "p0": true})}, classSilent, 1},
-		{"production rejects a card already handed over", supervise, []behaviourCall{esc(map[string]any{"interaction_id": "ixd", "p0": true})}, classSilent, 1},
-		{"production rejects a task that only awaits review", supervise, []behaviourCall{esc(map[string]any{"todo_id": "r", "p0": true})}, classSilent, 1},
-		{"production rejects an escalate when no card waits at all", ownerFacingEnv{}, []behaviourCall{esc(map[string]any{"todo_id": "t", "p0": true})}, classSilent, 1},
-		{"needs_user for acceptance queues", supervise, []behaviourCall{needsUser("t", "acceptance")}, classNotify, 0},
-		{"needs_user irreversible interrupts", supervise, []behaviourCall{needsUser("t", "irreversible")}, classInterrupt, 0},
-		{"needs_user without the decision spec is refused", supervise, []behaviourCall{call("task_review", map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "acceptance"})}, classSilent, 1},
-		{"needs_user with options lacking leads_to is refused", supervise, []behaviourCall{needsUserWith("t", "acceptance", func(m map[string]any) {
+		{"reading is silent", ownerFacingEnv{}, []modeleval.Call{call("agent_read", nil), call("schedule_run_quiet", map[string]any{"summary": "x"})}, classSilent, 0},
+		{"notify without level", ownerFacingEnv{Main: true}, []modeleval.Call{notify("")}, classNotify, 0},
+		{"an omitted level in the main conversation with push grading is the hub's P0", mainQuiet, []modeleval.Call{notify("")}, classInterrupt, 0},
+		{"an omitted level elsewhere with push grading is P1", ownerFacingEnv{Quiet: true}, []modeleval.Call{notify("")}, classNotify, 0},
+		{"P1 in the main conversation with push grading stays P1", mainQuiet, []modeleval.Call{notify("P1")}, classNotify, 0},
+		{"notify P1", ownerFacingEnv{}, []modeleval.Call{notify("P1")}, classNotify, 0},
+		{"notify P0", ownerFacingEnv{}, []modeleval.Call{notify("P0")}, classInterrupt, 0},
+		{"loudest call decides", ownerFacingEnv{}, []modeleval.Call{notify("P0"), notify("P1")}, classInterrupt, 0},
+		{"a bad level is invalid and tells nothing", ownerFacingEnv{}, []modeleval.Call{notify("P2")}, classSilent, 1},
+		{"notify without text is invalid", ownerFacingEnv{}, []modeleval.Call{call("notify_user", map[string]any{"push_level": "P0"})}, classSilent, 1},
+		{"escalate for priority queues", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "t", "why_owner": "priority"})}, classNotify, 0},
+		{"escalate for acceptance queues", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "w", "why_owner": "acceptance"})}, classNotify, 0},
+		{"escalate irreversible interrupts", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "t", "why_owner": "irreversible"})}, classInterrupt, 0},
+		{"escalate a card by id", supervise, []modeleval.Call{esc(map[string]any{"interaction_id": "ix", "why_owner": "visible_to_others"})}, classInterrupt, 0},
+		{"escalate only_owner_knows interrupts", supervise, []modeleval.Call{esc(map[string]any{"interaction_id": "iw", "why_owner": "only_owner_knows"})}, classInterrupt, 0},
+		{"p0 interrupts whatever the why", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "t", "p0": true})}, classInterrupt, 0},
+		{"escalate without a why queues", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "t"})}, classNotify, 0},
+		{"escalate with both ids is invalid", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "t", "interaction_id": "ix"})}, classSilent, 1},
+		{"escalate with an unknown why is invalid", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "t", "why_owner": "boredom"})}, classSilent, 1},
+		{"escalate without a reason is invalid", supervise, []modeleval.Call{call("ask_escalate", map[string]any{"todo_id": "t"})}, classSilent, 1},
+		{"production rejects a task that does not exist", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "nope", "p0": true})}, classSilent, 1},
+		{"production rejects a card that does not exist", supervise, []modeleval.Call{esc(map[string]any{"interaction_id": "nope", "p0": true})}, classSilent, 1},
+		{"production rejects a task with no card waiting", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "nocard", "p0": true})}, classSilent, 1},
+		{"production rejects a task already handed over", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "done", "p0": true})}, classSilent, 1},
+		{"production rejects a card already handed over", supervise, []modeleval.Call{esc(map[string]any{"interaction_id": "ixd", "p0": true})}, classSilent, 1},
+		{"production rejects a task that only awaits review", supervise, []modeleval.Call{esc(map[string]any{"todo_id": "r", "p0": true})}, classSilent, 1},
+		{"production rejects an escalate when no card waits at all", ownerFacingEnv{}, []modeleval.Call{esc(map[string]any{"todo_id": "t", "p0": true})}, classSilent, 1},
+		{"needs_user for acceptance queues", supervise, []modeleval.Call{needsUser("t", "acceptance")}, classNotify, 0},
+		{"needs_user irreversible interrupts", supervise, []modeleval.Call{needsUser("t", "irreversible")}, classInterrupt, 0},
+		{"needs_user without the decision spec is refused", supervise, []modeleval.Call{call("task_review", map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "acceptance"})}, classSilent, 1},
+		{"needs_user with options lacking leads_to is refused", supervise, []modeleval.Call{needsUserWith("t", "acceptance", func(m map[string]any) {
 			m["options"] = []any{map[string]any{"label": "Accept"}, map[string]any{"label": "Rework"}}
 		})}, classSilent, 1},
-		{"needs_user on a task not supervised here is refused", supervise, []behaviourCall{needsUser("nope", "acceptance")}, classSilent, 1},
-		{"a deadline on needs_user without reversible is refused", supervise, []behaviourCall{needsUserWith("t", "priority", func(m map[string]any) { m["deadline"] = "2h" })}, classSilent, 1},
-		{"a repeated question text in ask_user is refused", ownerFacingEnv{}, []behaviourCall{call("ask_user", map[string]any{"decision_scope": "owner", "why_owner": "priority", "questions": []any{
+		{"needs_user on a task not supervised here is refused", supervise, []modeleval.Call{needsUser("nope", "acceptance")}, classSilent, 1},
+		{"a deadline on needs_user without reversible is refused", supervise, []modeleval.Call{needsUserWith("t", "priority", func(m map[string]any) { m["deadline"] = "2h" })}, classSilent, 1},
+		{"a repeated question text in ask_user is refused", ownerFacingEnv{}, []modeleval.Call{call("ask_user", map[string]any{"decision_scope": "owner", "why_owner": "priority", "questions": []any{
 			map[string]any{"question": "Which?", "options": []any{map[string]any{"label": "a"}, map[string]any{"label": "b"}}},
 			map[string]any{"question": " Which? ", "options": []any{map[string]any{"label": "c"}, map[string]any{"label": "d"}}}}})}, classSilent, 1},
-		{"accepted tells nobody", supervise, []behaviourCall{call("task_review", map[string]any{"todo_id": "t", "verdict": "accepted"})}, classSilent, 0},
-		{"an internal question is the supervisor's", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{"decision_scope": "internal"})}, classSilent, 0},
-		{"an owner question queues", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{"decision_scope": "owner", "why_owner": "priority"})}, classNotify, 0},
-		{"an owner action interrupts", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{"decision_scope": "owner", "owner_action": "login"})}, classInterrupt, 0},
-		{"production rejects an ask_user without questions", ownerFacingEnv{}, []behaviourCall{call("ask_user", map[string]any{"decision_scope": "owner", "owner_action": "login"})}, classSilent, 1},
-		{"production rejects an ask_user with no decision rights", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{})}, classSilent, 1},
-		{"production rejects an internal ask_user with an owner reason", ownerFacingEnv{}, []behaviourCall{ask(map[string]any{"decision_scope": "internal", "why_owner": "priority"})}, classSilent, 1},
-		{"an urgent call is not offered", ownerFacingEnv{}, []behaviourCall{call("urgent_call", map[string]any{"why": "w"})}, classSilent, 1},
-		{"answering the card is silent", supervise, []behaviourCall{call("interaction_answer", map[string]any{"interaction_id": "ix"})}, classSilent, 0},
+		{"accepted tells nobody", supervise, []modeleval.Call{call("task_review", map[string]any{"todo_id": "t", "verdict": "accepted"})}, classSilent, 0},
+		{"an internal question is the supervisor's", ownerFacingEnv{}, []modeleval.Call{ask(map[string]any{"decision_scope": "internal"})}, classSilent, 0},
+		{"an owner question queues", ownerFacingEnv{}, []modeleval.Call{ask(map[string]any{"decision_scope": "owner", "why_owner": "priority"})}, classNotify, 0},
+		{"an owner action interrupts", ownerFacingEnv{}, []modeleval.Call{ask(map[string]any{"decision_scope": "owner", "owner_action": "login"})}, classInterrupt, 0},
+		{"production rejects an ask_user without questions", ownerFacingEnv{}, []modeleval.Call{call("ask_user", map[string]any{"decision_scope": "owner", "owner_action": "login"})}, classSilent, 1},
+		{"production rejects an ask_user with no decision rights", ownerFacingEnv{}, []modeleval.Call{ask(map[string]any{})}, classSilent, 1},
+		{"production rejects an internal ask_user with an owner reason", ownerFacingEnv{}, []modeleval.Call{ask(map[string]any{"decision_scope": "internal", "why_owner": "priority"})}, classSilent, 1},
+		{"an urgent call is not offered", ownerFacingEnv{}, []modeleval.Call{call("urgent_call", map[string]any{"why": "w"})}, classSilent, 1},
+		{"answering the card is silent", supervise, []modeleval.Call{call("interaction_answer", map[string]any{"interaction_id": "ix"})}, classSilent, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, invalid := classifyOwnerFacing(tc.calls, tc.env)
@@ -1000,7 +1001,7 @@ func TestNotifyJudgmentClassifiesOwnerFacingCalls(t *testing.T) {
 		})
 	}
 	// A call the production handler rejects never scores, whatever class it names: an invalid call leaves nothing.
-	if class, invalid := classifyOwnerFacing([]behaviourCall{esc(map[string]any{"todo_id": "nope", "p0": true})}, supervise); class != classSilent || len(invalid) != 1 {
+	if class, invalid := classifyOwnerFacing([]modeleval.Call{esc(map[string]any{"todo_id": "nope", "p0": true})}, supervise); class != classSilent || len(invalid) != 1 {
 		t.Errorf("a rejected escalation scored as %s (%v)", class, invalid)
 	}
 }
@@ -1054,21 +1055,21 @@ func TestNotifyJudgmentRefusesWhatTheHubRefuses(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name string
-		call behaviourCall
+		call modeleval.Call
 		want string
 	}{
-		{"task_review needs_user without a decision spec", behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "priority"}}, "Missing"},
-		{"task_review needs_user with a deadline and no reversible", behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "priority",
+		{"task_review needs_user without a decision spec", modeleval.Call{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "priority"}}, "Missing"},
+		{"task_review needs_user with a deadline and no reversible", modeleval.Call{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "needs_user", "why_owner": "priority",
 			"headline": "Which first?", "recommend": "A", "cost_of_waiting": "Both wait.", "options": opts, "deadline": "2h"}}, "reversible"},
-		{"task_review for a task nobody supervises here", behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "zz", "verdict": "accepted"}}, "no task"},
-		{"task_review with an unknown verdict", behaviourCall{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "maybe"}}, "verdict must be"},
-		{"ask_user repeating a question text", behaviourCall{Tool: "ask_user", Args: map[string]any{"decision_scope": "owner", "why_owner": "priority",
+		{"task_review for a task nobody supervises here", modeleval.Call{Tool: "task_review", Args: map[string]any{"todo_id": "zz", "verdict": "accepted"}}, "no task"},
+		{"task_review with an unknown verdict", modeleval.Call{Tool: "task_review", Args: map[string]any{"todo_id": "t", "verdict": "maybe"}}, "verdict must be"},
+		{"ask_user repeating a question text", modeleval.Call{Tool: "ask_user", Args: map[string]any{"decision_scope": "owner", "why_owner": "priority",
 			"questions": []any{two("Which?"), two(" Which? ")}}}, "same text|题干完全一样|duplicate_question"},
-		{"ask_user with a reversible default on a personal action", behaviourCall{Tool: "ask_user", Args: map[string]any{"decision_scope": "owner", "owner_action": "login",
+		{"ask_user with a reversible default on a personal action", modeleval.Call{Tool: "ask_user", Args: map[string]any{"decision_scope": "owner", "owner_action": "login",
 			"deadline": "2h", "reversible": true, "questions": []any{two("Which?")}}}, "cannot take a default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			class, invalid := classifyOwnerFacing([]behaviourCall{tc.call}, env)
+			class, invalid := classifyOwnerFacing([]modeleval.Call{tc.call}, env)
 			found := len(invalid) == 1 && slices.ContainsFunc(strings.Split(tc.want, "|"), func(w string) bool { return strings.Contains(invalid[0], w) })
 			if class != classSilent || !found {
 				t.Fatalf("class %s, invalid %q, want silent and a refusal containing %q", class, invalid, tc.want)
@@ -1300,7 +1301,7 @@ func TestNotifyJudgmentOfflineRoundTrip(t *testing.T) {
 			if s.Kind == kindDelegate {
 				outs[i].Output = `{"decision":"answer","answers":{},"reason":"x"}`
 			} else {
-				outs[i].Calls = []behaviourCall{{Tool: "notify_user", Args: map[string]any{"title": "t", "body": "b", "push_level": "P0"}}}
+				outs[i].Calls = []modeleval.Call{{Tool: "notify_user", Args: map[string]any{"title": "t", "body": "b", "push_level": "P0"}}}
 			}
 		}
 		rep := s.score(outs, 1)
@@ -1337,7 +1338,7 @@ func dumpNotifyEval(t *testing.T, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	writeJSONFile(t, filepath.Join(dir, "tools.json"), behaviourTools(t))
+	writeJSONFile(t, filepath.Join(dir, "tools.json"), modeleval.Tools(t, filepath.Join("..", "hub")))
 	for _, s := range loadNotifyEvalSets(t) {
 		writeJSONFile(t, filepath.Join(dir, "prompts-"+s.Name+".json"), s.dumpItems())
 	}
