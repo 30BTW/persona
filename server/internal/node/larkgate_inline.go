@@ -18,8 +18,11 @@ import (
 // becomes that command, and a command path assigned with ~ or $HOME resolves like an absolute one. They are for
 // classification only; nothing is run.
 
-// larkInlineSyntax applies the first two rewrites to tree; true when it changed anything.
-func larkInlineSyntax(tree *syntax.File, gates []proto.CommandGate) bool {
+// larkInlineSyntax applies the first two rewrites to tree; true when it changed anything. stdinPrograms, when not
+// nil, gets the text (as printed, trimmed) of each python program rewritten from a quoted here-document whose only
+// expansions are plain quoted variables among the arguments after `-` (larkStdinDataVars): only those words, and only
+// in a segment with exactly that text, may vary for staticSelfContainedSegment (#23867).
+func larkInlineSyntax(tree *syntax.File, gates []proto.CommandGate, stdinPrograms map[string]bool) bool {
 	changed := false
 	syntax.Walk(tree, func(node syntax.Node) bool {
 		stmt, ok := node.(*syntax.Stmt)
@@ -29,12 +32,76 @@ func larkInlineSyntax(tree *syntax.File, gates []proto.CommandGate) bool {
 		if larkInlineGroup(stmt, gates) {
 			changed = true
 		}
-		if larkInlineStdinProgram(stmt) {
+		if dataFrom, ok := larkInlineStdinProgram(stmt); ok {
 			changed = true
+			if stdinPrograms != nil && larkStdinDataVars(stmt, dataFrom) {
+				var text bytes.Buffer
+				if syntax.NewPrinter().Print(&text, stmt) == nil {
+					stdinPrograms[strings.TrimSpace(text.String())] = true
+				}
+			}
 		}
 		return true
 	})
 	return changed
+}
+
+// larkStdinDataVars: in a python program just rewritten from a quoted here-document, every word with a shell expansion
+// is an argument after the program (index dataFrom on, what python reads as sys.argv) and one double-quoted string of
+// literal text and plain variables (larkQuotedPlainVars); and there is at least one.
+func larkStdinDataVars(stmt *syntax.Stmt, dataFrom int) bool {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || dataFrom < 0 {
+		return false
+	}
+	found := false
+	for i, w := range call.Args {
+		if !wordHasDynamicOrGlobOrBrace(w) {
+			continue
+		}
+		if i < dataFrom || !larkQuotedPlainVars(w) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// larkQuotedPlainVars: a word that is one double-quoted string of literal text and plain variables ("$d/a.output",
+// "${name}"). The shell makes it exactly one argument and expands nothing else in it: no command substitution
+// ($(…), `…`), no arithmetic, no glob or brace expansion, no variable with an operator (${x:-y}, ${!x}, ${#x}, ${x/a/b},
+// ${x[0]}, ${x:1}), no positional or special parameter ($1, $@, $*).
+func larkQuotedPlainVars(word *syntax.Word) bool {
+	if word == nil || len(word.Parts) != 1 {
+		return false
+	}
+	q, ok := word.Parts[0].(*syntax.DblQuoted)
+	if !ok || q.Dollar {
+		return false
+	}
+	for _, part := range q.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+		case *syntax.ParamExp:
+			if p.Param == nil || !larkShellName(p.Param.Value) || p.Excl || p.Length || p.Width || p.Index != nil ||
+				p.Slice != nil || p.Repl != nil || p.Exp != nil || p.Names != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// larkShellName: a shell variable name (a letter or _, then letters, digits or _).
+func larkShellName(s string) bool {
+	for i, c := range s {
+		if c != '_' && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // larkInlineGroup turns `( cmd )` or `{ cmd; }` holding one statement into that statement. Only when the statement
@@ -100,31 +167,33 @@ var larkShellState = map[string]bool{"cd": true, "pushd": true, "popd": true, "e
 // larkInlineStdinProgram turns `[wrappers] python3 [flags] - [args…] <<'EOF' … EOF` (or `node -`) into
 // `python3 [flags] -c '…' [args…]`: the program is all in the command either way. Only a here-document whose
 // delimiter is quoted, so the shell expands nothing in it, and only when nothing else feeds the interpreter's input.
-func larkInlineStdinProgram(stmt *syntax.Stmt) bool {
+// dataFrom is the index in the rewritten arguments of python's first program argument (after the code; python reads
+// no option after `-`), -1 for node and for a python program with no `-`.
+func larkInlineStdinProgram(stmt *syntax.Stmt) (dataFrom int, ok bool) {
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
-		return false
+		return -1, false
 	}
 	doc := -1
 	for i, r := range stmt.Redirs {
 		switch r.Op {
 		case syntax.Hdoc, syntax.DashHdoc:
 			if doc >= 0 || r.N != nil && r.N.Value != "0" {
-				return false
+				return -1, false
 			}
 			doc = i
 		case syntax.RdrIn, syntax.RdrInOut, syntax.WordHdoc, syntax.DplIn:
 			if r.N == nil || r.N.Value == "0" {
-				return false
+				return -1, false
 			}
 		}
 	}
 	if doc < 0 {
-		return false
+		return -1, false
 	}
 	body, ok := larkQuotedHeredoc(stmt.Redirs[doc])
 	if !ok {
-		return false
+		return -1, false
 	}
 	words := make([]string, len(call.Args))
 	for i, w := range call.Args {
@@ -135,7 +204,7 @@ func larkInlineStdinProgram(stmt *syntax.Stmt) bool {
 	}
 	rest, parsed := unwrapCommand(words)
 	if !parsed || len(rest) == 0 {
-		return false
+		return -1, false
 	}
 	at := len(words) - len(rest) // the interpreter
 	base := filepath.Base(rest[0])
@@ -145,7 +214,7 @@ func larkInlineStdinProgram(stmt *syntax.Stmt) bool {
 	case base == "node" || base == "nodejs":
 		flag, flags = "-e", nil
 	default:
-		return false
+		return -1, false
 	}
 	i := 1
 	for i < len(rest) && rest[i] != "-" && flags != nil && flags.MatchString(rest[i]) {
@@ -155,24 +224,28 @@ func larkInlineStdinProgram(stmt *syntax.Stmt) bool {
 	case i < len(rest) && rest[i] == "-": // the program from input, then its arguments
 	case i == len(rest): // no script named: the program from input
 	default:
-		return false // a script file, a module, inline code already, or a flag read differently
+		return -1, false // a script file, a module, inline code already, or a flag read differently
 	}
 	code, err := syntax.NewParser().Parse(strings.NewReader("x "+larkSingleQuote(body)), "")
 	if err != nil || len(code.Stmts) != 1 {
-		return false
+		return -1, false
 	}
 	codeCall, ok := code.Stmts[0].Cmd.(*syntax.CallExpr)
 	if !ok || len(codeCall.Args) != 2 {
-		return false
+		return -1, false
 	}
 	args := append([]*syntax.Word{}, call.Args[:at+i]...)
 	args = append(args, &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: flag}}}, codeCall.Args[1])
+	dataFrom = -1
 	if i < len(rest) {
 		args = append(args, call.Args[at+i+1:]...)
+		if flag == "-c" {
+			dataFrom = at + i + 2
+		}
 	}
 	call.Args = args
 	stmt.Redirs = append(stmt.Redirs[:doc:doc], stmt.Redirs[doc+1:]...)
-	return true
+	return dataFrom, true
 }
 
 // larkPythonStdinFlags: python options before `-` that take no value and change neither where the program comes

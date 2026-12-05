@@ -18,7 +18,7 @@ import (
 // groups as written inline (larkgate_inline.go) and resolves immediately preceding literal command assignments
 // solely for classification. It never executes the input.
 func normalizeLarkCommand(cmd, cwd string, gates []proto.CommandGate) string {
-	return normalizeLarkCommandRelaxed(cmd, cwd, gates, nil, false)
+	return normalizeLarkCommandRelaxed(cmd, cwd, gates, nil, nil, false)
 }
 
 // resolved, when non-nil, records the normalized segment positions whose executable came from a proven assignment.
@@ -27,12 +27,15 @@ func normalizeLarkCommand(cmd, cwd string, gates []proto.CommandGate) string {
 // relax (a bypass conversation, classifyLarkRelaxed) also lets a here-document's file be named through a literal
 // variable set earlier in the list (`d=~/notes; cat > $d/note.md <<'EOF'`) and sit in a directory that does not exist
 // yet (made by mkdir in the same list), #15860.
-func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, resolved map[int]bool, relax bool) string {
+// stdinPrograms, when non-nil, records the python here-document programs whose quoted variable arguments may vary
+// (larkInlineSyntax), keyed by the rewritten segment's text: a -c written by hand matches only when the same command
+// holds that here-document program word for word, which runs the same literal program with the same arguments.
+func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, resolved map[int]bool, stdinPrograms map[string]bool, relax bool) string {
 	tree, err := syntax.NewParser().Parse(strings.NewReader(cmd), "")
 	if err != nil {
 		return cmd
 	}
-	inlined := larkInlineSyntax(tree, gates)
+	inlined := larkInlineSyntax(tree, gates, stdinPrograms)
 	if inlined {
 		var out bytes.Buffer
 		if syntax.NewPrinter().Print(&out, tree) != nil {

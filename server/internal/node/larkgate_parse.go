@@ -259,7 +259,8 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 		return v
 	}
 	resolvedPrefixes := map[int]bool{}
-	cmd = normalizeLarkCommandRelaxed(cmd, cwd, gates, resolvedPrefixes, relax)
+	stdinPrograms := map[string]bool{}
+	cmd = normalizeLarkCommandRelaxed(cmd, cwd, gates, resolvedPrefixes, stdinPrograms, relax)
 	v.unknown = shellCommandUnknown(cmd, false, depth)
 	segs, ok := shellcmd.Split(cmd)
 	if !ok {
@@ -756,7 +757,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			}
 			// A program whose code the command does not show may run lark-cli; inline code that runs nothing
 			// else is read by its own words above, provided no shell expansion, glob/brace, xargs, or unsafe env can alter it.
-			staticSeg := staticSelfContainedSegment(s.Text, s.Words, words)
+			staticSeg := staticSelfContainedSegment(s.Text, s.Words, words, stdinPrograms[s.Text])
 			seg.opaque = (indirectLarkCommand(name) || sortExecutesProgram(words)) && !(staticSeg && (selfContainedCode(words) || inert))
 			// Code the shell fills in at run time ("$CODE", "${CODE}") is not the code inertPythonCode read.
 			// The splitter's Words have quotes removed, so a character scan would also flag '$'/'`' that are

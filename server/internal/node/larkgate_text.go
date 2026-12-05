@@ -292,7 +292,11 @@ func wordHasDynamicOrGlobOrBrace(word *syntax.Word) bool {
 // staticSelfContainedSegment reports whether a raw shell segment has no xargs wrapper, no dynamic or
 // non-inert env assignments, and no runtime shell expansions, brace expansions, or unquoted globs in its
 // argument words. Leading control keywords (do/then/else) and time clauses are unwrapped before inspection.
-func staticSelfContainedSegment(rawText string, rawWords, unwrappedWords []string) bool {
+// stdinProgram says the segment is, word for word, a python program the gate read from a quoted here-document
+// (larkInlineSyntax): then, and only then, its arguments after the program may be double-quoted plain variables
+// (larkQuotedPlainVars). Python reads no option after `-`, so they are sys.argv data: they change neither the program
+// the gate read nor the interpreter's options (#23867). Nothing before them may vary.
+func staticSelfContainedSegment(rawText string, rawWords, unwrappedWords []string, stdinProgram bool) bool {
 	prefixLen := len(rawWords) - len(unwrappedWords)
 	if prefixLen < 0 {
 		return false
@@ -330,7 +334,14 @@ func staticSelfContainedSegment(rawText string, rawWords, unwrappedWords []strin
 			return false
 		}
 	}
-	for _, arg := range call.Args {
+	dataFrom := len(call.Args)
+	if stdinProgram && len(call.Args) == len(rawWords) {
+		dataFrom = larkPythonInlineDataFrom(call.Args, prefixLen)
+	}
+	for i, arg := range call.Args {
+		if i >= dataFrom && larkQuotedPlainVars(arg) {
+			continue
+		}
 		if wordHasDynamicOrGlobOrBrace(arg) {
 			return false
 		}
@@ -338,9 +349,44 @@ func staticSelfContainedSegment(rawText string, rawWords, unwrappedWords []strin
 	return true
 }
 
+// larkPythonInlineDataFrom is the index of the first program argument in args when args[at:] is
+// `python [stdin flags] -c CODE …` with every word up to CODE static, else len(args).
+func larkPythonInlineDataFrom(args []*syntax.Word, at int) int {
+	static := func(i int) (string, bool) {
+		if i >= len(args) || wordHasDynamicOrGlobOrBrace(args[i]) {
+			return "", false
+		}
+		v, _ := executionWord(args[i])
+		return v, true
+	}
+	name, ok := static(at)
+	if base := filepath.Base(name); !ok || !strings.HasPrefix(base, "python") || !larkInterpreter.MatchString(base) {
+		return len(args)
+	}
+	i := at + 1
+	for {
+		w, ok := static(i)
+		if !ok {
+			return len(args)
+		}
+		if w == "-c" {
+			break
+		}
+		if !larkPythonStdinFlags.MatchString(w) {
+			return len(args)
+		}
+		i++
+	}
+	if _, ok := static(i + 1); !ok {
+		return len(args)
+	}
+	return i + 2
+}
+
 // selfContainedSegment requires both selfContainedCode(words) and staticSelfContainedSegment(rawText, rawWords, words).
+// It is used for substitution filters (larkSubstitutionFilter), which never get the here-document exception.
 func selfContainedSegment(words, rawWords []string, rawText string) bool {
-	return selfContainedCode(words) && staticSelfContainedSegment(rawText, rawWords, words)
+	return selfContainedCode(words) && staticSelfContainedSegment(rawText, rawWords, words, false)
 }
 
 // larkCodeRuns: what in inline code starts a program, evaluates code or loads it from elsewhere: calls, not words in
