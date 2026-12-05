@@ -234,7 +234,7 @@ func TestTaskLinkLifecycleGovernance(t *testing.T) {
 		return TaskLinkRow{
 			ID: id, TaskID: taskID, Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-1",
 			TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), Label: "Inbox item", MetaJSON: meta},
-			State: state, SourceKind: source, Confidence: conf, CreatedAt: at, UpdatedAt: at,
+			State:              state, SourceKind: source, Confidence: conf, CreatedAt: at, UpdatedAt: at,
 		}
 	}
 
@@ -325,7 +325,7 @@ func TestTaskLinkRebindAtomicAndRollback(t *testing.T) {
 	_, err := store.SaveInboxTaskLink(ctx, TaskLinkRow{
 		ID: "link-a", TaskID: "task-a", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-rebind",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: meta},
-		State: TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual, CreatedAt: t0, UpdatedAt: t0,
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual, CreatedAt: t0, UpdatedAt: t0,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -409,14 +409,14 @@ func TestTaskLinkCanonicalConflictsLegacyRowsIsolationAndConcurrency(t *testing.
 	if _, err := store.CreateLink(ctx, TaskLinkRow{
 		ID: "legacy-noncanon-1", TaskID: "task-a", Kind: "pull_request", ExternalRef: TaskLinkInboxRefPrefix + "item-dup",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: dupMeta},
-		State: TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceMedium, CreatedAt: t0, UpdatedAt: t0,
+		State:              TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceMedium, CreatedAt: t0, UpdatedAt: t0,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	autoOut, err := store.UpsertGovernedInboxTaskLink(ctx, TaskLinkRow{
 		ID: "canon-dup-id", TaskID: "task-a", Kind: "pull_request", ExternalRef: TaskLinkInboxRefPrefix + "item-dup",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: dupMeta},
-		State: TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceHigh, CreatedAt: t0.Add(time.Second), UpdatedAt: t0.Add(time.Second),
+		State:              TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceHigh, CreatedAt: t0.Add(time.Second), UpdatedAt: t0.Add(time.Second),
 	}, false)
 	if err != nil || !autoOut.Applied || autoOut.Row.ID != "canon-dup-id" || autoOut.Row.State != TaskLinkStateSuggested {
 		t.Fatalf("auto upsert replacing non-canonical suggested row: %+v, err=%v", autoOut, err)
@@ -425,7 +425,7 @@ func TestTaskLinkCanonicalConflictsLegacyRowsIsolationAndConcurrency(t *testing.
 	if _, err := store.CreateLink(ctx, TaskLinkRow{
 		ID: "legacy-noncanon-2", TaskID: "task-a", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-dup",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: dupMeta},
-		State: TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, CreatedAt: t0, UpdatedAt: t0,
+		State:              TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, CreatedAt: t0, UpdatedAt: t0,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +445,7 @@ func TestTaskLinkCanonicalConflictsLegacyRowsIsolationAndConcurrency(t *testing.
 	if _, err := store.CreateLink(ctx, TaskLinkRow{
 		ID: "legacy-no-meta", TaskID: "task-a", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + "item-hist",
 		TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: json.RawMessage(`{}`)},
-		State: TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual, CreatedAt: t0, UpdatedAt: t0,
+		State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual, CreatedAt: t0, UpdatedAt: t0,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestTaskLinkCanonicalConflictsLegacyRowsIsolationAndConcurrency(t *testing.
 			_, err := store.UpsertGovernedInboxTaskLink(ctx, TaskLinkRow{
 				ID: canonID, TaskID: "task-b", Kind: TaskLinkInboxItemKind, ExternalRef: TaskLinkInboxRefPrefix + itemID,
 				TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: raceMeta},
-				State: TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceHigh, CreatedAt: t0, UpdatedAt: t0,
+				State:              TaskLinkStateSuggested, SourceKind: TaskLinkSourceJudge, Confidence: TaskLinkConfidenceHigh, CreatedAt: t0, UpdatedAt: t0,
 			}, false)
 			if err != nil {
 				errs <- fmt.Errorf("judge: %w", err)
@@ -495,7 +495,7 @@ func TestTaskLinkCanonicalConflictsLegacyRowsIsolationAndConcurrency(t *testing.
 			_, err := store.UpsertGovernedInboxTaskLink(ctx, TaskLinkRow{
 				ID: canonID, TaskID: "task-b", Kind: "pull_request", ExternalRef: TaskLinkInboxRefPrefix + itemID,
 				TaskLinkAttributes: TaskLinkAttributes{Role: TaskLinkContext(), MetaJSON: raceMeta},
-				State: TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual, CreatedAt: t0, UpdatedAt: t0,
+				State:              TaskLinkStateConfirmed, SourceKind: TaskLinkSourceManual, CreatedAt: t0, UpdatedAt: t0,
 			}, true)
 			if err != nil {
 				errs <- fmt.Errorf("confirm: %w", err)

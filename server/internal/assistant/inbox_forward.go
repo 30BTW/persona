@@ -130,9 +130,13 @@ func normalizeGitHubTaskURL(raw string) (string, string, bool) {
 	return taskapp.NormalizeGitHubTaskURL(raw)
 }
 
-func githubCanonicalRepoNum(canonical string) string { return taskapp.GitHubCanonicalRepoNum(canonical) }
+func githubCanonicalRepoNum(canonical string) string {
+	return taskapp.GitHubCanonicalRepoNum(canonical)
+}
 
-func normalizeTaskLinkURL(raw string) (string, string, bool) { return taskapp.NormalizeTaskLinkURL(raw) }
+func normalizeTaskLinkURL(raw string) (string, string, bool) {
+	return taskapp.NormalizeTaskLinkURL(raw)
+}
 
 func extractInboxTaskURLs(it *InboxItem) (prs, issues, fallbackRepoNums []string) {
 	return extractInboxURLs(it, false)

@@ -220,7 +220,9 @@ func TestInboxSignalFromTheTwinsPass(t *testing.T) {
 				}
 				return
 			}
-			waitFor(t, "the message", func() bool { return strings.Contains(strings.Join(f.notices(), "\n"), "收件箱事件 lark:f1:12「客户端发版群」") })
+			waitFor(t, "the message", func() bool {
+				return strings.Contains(strings.Join(f.notices(), "\n"), "收件箱事件 lark:f1:12「客户端发版群」")
+			})
 		})
 	}
 }

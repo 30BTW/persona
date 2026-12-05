@@ -513,11 +513,11 @@ func TestRunBackgroundKeyIsolation(t *testing.T) {
 		items []proto.Item
 		want  int
 	}{
-		"another run's work":       {[]proto.Item{prompt("old"), agent}, 0},
-		"no prompt":                {[]proto.Item{agent}, 0},
-		"after a later message":    {[]proto.Item{prompt("k"), agent, user("📋 督办"), shell}, 2},
+		"another run's work":        {[]proto.Item{prompt("old"), agent}, 0},
+		"no prompt":                 {[]proto.Item{agent}, 0},
+		"after a later message":     {[]proto.Item{prompt("k"), agent, user("📋 督办"), shell}, 2},
 		"after the run's key typed": {[]proto.Item{prompt("k"), agent, user(typedRunKey("k")), shell}, 2},
-		"after another key typed":  {[]proto.Item{prompt("k"), agent, user(typedRunKey("old"))}, 1},
+		"after another key typed":   {[]proto.Item{prompt("k"), agent, user(typedRunKey("old"))}, 1},
 	} {
 		if got := runBackground(tc.items, "k"); got != tc.want {
 			t.Errorf("%s: got %d, want %d", name, got, tc.want)

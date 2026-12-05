@@ -79,10 +79,10 @@ func (s *Service) inboxTodoSummaries(ctx context.Context, ids, backlinks map[str
 
 var inboxTaskURL = lazyre.New(`https?://[^\s<>"\x60]+`)
 
-func githubRef(repo string, n uint64) string         { return taskapp.GitHubRef(repo, n) }
-func inboxLinkRef(raw string) (string, string)       { return taskapp.InboxLinkRef(raw) }
+func githubRef(repo string, n uint64) string          { return taskapp.GitHubRef(repo, n) }
+func inboxLinkRef(raw string) (string, string)        { return taskapp.InboxLinkRef(raw) }
 func inboxRefs(text string, issuesOnly bool) []string { return taskapp.InboxRefs(text, issuesOnly) }
-func inboxBareRefs(text string) []uint64             { return taskapp.InboxBareRefs(text) }
+func inboxBareRefs(text string) []uint64              { return taskapp.InboxBareRefs(text) }
 
 func inboxItemLinkMeta(it *InboxItem) (source, title, rawURL string, provider assistantwire.ExternalProvider) {
 	if it == nil {

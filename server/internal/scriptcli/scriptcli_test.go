@@ -333,9 +333,9 @@ func TestNotifyUnsentReasons(t *testing.T) {
 
 func TestNotifyUsage(t *testing.T) {
 	for name, args := range map[string][]string{
-		"no title":      {},
-		"empty title":   {" "},
-		"three words":   {"a", "b", "c"},
+		"no title":         {},
+		"empty title":      {" "},
+		"three words":      {"a", "b", "c"},
 		"unknown flag":     {"a", "--loud"},
 		"strict, empty":    {"--strict"},
 		"bad push level":   {"a", "--push-level", "P9"},

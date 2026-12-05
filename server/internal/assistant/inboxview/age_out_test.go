@@ -261,19 +261,19 @@ func TestInboxNoiseAgeOutIgnoresRejectedTombstonesAndSuggestedLinks(t *testing.T
 	for _, row := range []db.TaskLinkRow{
 		{ID: "l-rej-only", TaskID: "task-rej", Kind: "inbox_item", ExternalRef: "inbox:rejected-only",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"rejected-only"}`)},
-			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
 		{ID: "l-rej-backlink", TaskID: "task-rej", Kind: "inbox_item", ExternalRef: "inbox:rejected-backlink",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"rejected-backlink"}`)},
-			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
 		{ID: "l-rej-plus", TaskID: "task-rej", Kind: "inbox_item", ExternalRef: "inbox:rejected-plus-active",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"rejected-plus-active"}`)},
-			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
 		{ID: "l-sugg", TaskID: "task-active", Kind: "inbox_item", ExternalRef: "inbox:suggested-only",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"suggested-only"}`)},
-			State: db.TaskLinkStateSuggested, SourceKind: db.TaskLinkSourceJudge, Confidence: db.TaskLinkConfidenceHigh, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateSuggested, SourceKind: db.TaskLinkSourceJudge, Confidence: db.TaskLinkConfidenceHigh, CreatedAt: now, UpdatedAt: now},
 		{ID: "l-conf", TaskID: "task-active", Kind: "inbox_item", ExternalRef: "inbox:confirmed-keep",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: []byte(`{"inbox_item_id":"confirmed-keep"}`)},
-			State: db.TaskLinkStateConfirmed, SourceKind: db.TaskLinkSourceManual, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateConfirmed, SourceKind: db.TaskLinkSourceManual, CreatedAt: now, UpdatedAt: now},
 	} {
 		if _, err := st.TaskLinks().CreateLink(ctx, row); err != nil {
 			t.Fatal(err)

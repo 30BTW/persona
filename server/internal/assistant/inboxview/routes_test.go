@@ -375,22 +375,22 @@ func TestInboxProjectionSuppressesRejectedTombstonesAndShowsSuggested(t *testing
 	for _, row := range []db.TaskLinkRow{
 		{ID: "l-confirmed", TaskID: "confirmed-keep", Kind: "inbox_item", ExternalRef: "inbox:inbox-gov",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"inbox-gov"}`)},
-			State: db.TaskLinkStateConfirmed, SourceKind: db.TaskLinkSourceManual, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateConfirmed, SourceKind: db.TaskLinkSourceManual, CreatedAt: now, UpdatedAt: now},
 		{ID: "l-rej-entity", TaskID: "entity-follow", Kind: "inbox_item", ExternalRef: "inbox:inbox-gov",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"inbox-gov"}`)},
-			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
 		{ID: "l-suggested", TaskID: "suggested-show", Kind: "inbox_item", ExternalRef: "inbox:inbox-gov",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"inbox-gov"}`)},
-			State: db.TaskLinkStateSuggested, SourceKind: db.TaskLinkSourceJudge, Confidence: db.TaskLinkConfidenceHigh, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateSuggested, SourceKind: db.TaskLinkSourceJudge, Confidence: db.TaskLinkConfidenceHigh, CreatedAt: now, UpdatedAt: now},
 		{ID: "l-rej-backlink", TaskID: "rejected-backlink", Kind: "inbox_item", ExternalRef: "inbox:inbox-gov",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"inbox-gov"}`)},
-			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
 		{ID: "l-rej-agent", TaskID: "rejected-agent", Kind: "inbox_item", ExternalRef: "inbox:inbox-gov",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"inbox-gov"}`)},
-			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
 		{ID: "l-rej-forward", TaskID: "rejected-forward", Kind: "inbox_item", ExternalRef: "inbox:inbox-gov",
 			TaskLinkAttributes: db.TaskLinkAttributes{Role: db.TaskLinkContext(), MetaJSON: json.RawMessage(`{"inbox_item_id":"inbox-gov"}`)},
-			State: db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
+			State:              db.TaskLinkStateRejected, SourceKind: db.TaskLinkSourceManual, RejectedAt: &rejectedAt, CreatedAt: now, UpdatedAt: now},
 	} {
 		if _, err := st.TaskLinks().CreateLink(ctx, row); err != nil {
 			t.Fatal(err)
