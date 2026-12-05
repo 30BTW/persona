@@ -194,13 +194,18 @@ func (n *Node) writeAgentMCPConfig() error {
 }
 
 // writeGeneratedConfig writes the hooks, MCP config and skills plugin that sessions Persona starts load into dir,
-// for a claude whose hook program is bin: what the node does at each start, and what `node doctor --fix` does.
+// for a claude whose hook program is bin, at node startup.
 // legacy is the MCP namespace policy passed to generatedFiles (see its doc).
 func writeGeneratedConfig(dir, bin string, legacy bool) error {
 	files, err := generatedFiles(bin, dir, legacy)
 	if err != nil {
 		return err
 	}
+	return writeGeneratedFiles(dir, files)
+}
+
+// writeGeneratedFiles writes the supplied config files, the op guard and the skills plugin.
+func writeGeneratedFiles(dir string, files []generatedFile) error {
 	for _, f := range files {
 		path := filepath.Join(dir, f.Rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

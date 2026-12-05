@@ -196,11 +196,11 @@ permission rules never diverge. With the announcement present the file contains 
 allow list names only `mcp__persona__<AgentOwnTools>`; without it (old hub, absent feature list, capabilities not
 yet arrived) the file keeps the identical built-in handler under both `persona` and `jarvis` and the allow list
 names both spellings. Node startup (`writeClaudeConfig`) still writes the dual file before the hub handshake, which
-is the safe default for the first connection; the in-node doctor check and `node.doctor.fix` use the live snapshot
-(`DoctorOptions.MCPContracts`, wired in `Node.doctorOptions`), while the standalone `personad node doctor` without a
-connected snapshot keeps the dual registration. The file path and the OffLauncher path matching
-(`mcpConfigsHold` against `agentMCPConfig`) are unchanged, so launcher detection and automatic resumes behave exactly
-as before in both policies.
+is the safe default for the first connection. The in-node doctor check and `node.doctor.fix` use the live snapshot
+(`DoctorOptions.MCPContracts`, wired in `Node.doctorOptions`). Standalone `personad node doctor` accepts either
+generated form and `--fix` writes the dual form when the file is missing or matches neither. The file path and the
+OffLauncher path matching (`mcpConfigsHold` against `agentMCPConfig`) are unchanged, so launcher detection and
+automatic resumes behave exactly as before in both policies.
 
 Registration and historical recognition are separate: transcript readers, task completion and supervision folding
 continue accepting `mcp__persona__*` and `mcp__jarvis__*` forever. Extension namespaces and their permission rules are

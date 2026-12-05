@@ -1,6 +1,8 @@
 package node
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -155,8 +157,7 @@ func mcpFlag(t *testing.T, flags []string, key string) string {
 // The shared Agent mcp.json follows the same hub-capability snapshot as the Agent --allowedTools list and the
 // in-node doctor check: a hub that announced persona_contracts_v1 yields the single persona namespace, while an
 // old or unknown hub keeps both persona and compat.MCPServer. The doctor's expected file uses the same policy
-// (DoctorOptions.MCPContracts, wired from the live snapshot in Node.doctorOptions), so the mcp.json check stays
-// "current" after writeClaudeConfig in either mode.
+// (DoctorOptions.MCPContracts, wired from the live snapshot in Node.doctorOptions) for both checking and fixing.
 func TestDoctorMCPRegistrationFollowsContractsSnapshot(t *testing.T) {
 	for _, contracts := range []bool{false, true} {
 		name := "legacy-dual"
@@ -166,14 +167,10 @@ func TestDoctorMCPRegistrationFollowsContractsSnapshot(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newDoctorEnv(t)
 			e.n.hubPersonaContracts.Store(contracts)
-			e.opts.MCPContracts = contracts // Node.doctorOptions sets this from hubSupportsPersonaContracts
-			if err := e.n.writeClaudeConfig(); err != nil {
-				t.Fatal(err)
-			}
-			raw, err := os.ReadFile(filepath.Join(e.opts.Dir, "mcp.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			e.healthy(t)
+			e.opts.MCPContracts = e.n.doctorOptions().MCPContracts
+			mcp := filepath.Join(e.opts.Dir, "mcp.json")
+			raw := mustRead(t, mcp)
 			var config struct {
 				Servers map[string]any `json:"mcpServers"`
 			}
@@ -193,10 +190,25 @@ func TestDoctorMCPRegistrationFollowsContractsSnapshot(t *testing.T) {
 			if len(config.Servers) != wantCount {
 				t.Fatalf("server count = %d, want %d: %s", len(config.Servers), wantCount, raw)
 			}
-			for _, check := range checkGenerated(e.opts) {
-				if check.Name == "mcp.json" && (check.Status != DoctorOK || check.State != "current") {
-					t.Fatalf("doctor disagrees with the generated mcp.json (contracts=%v): %+v", contracts, check)
-				}
+			ctx := context.Background()
+			wantStatus(t, RunDoctor(ctx, e.opts), "mcp.json", DoctorOK, "current")
+
+			other, err := agentMCPGeneratedFile(e.opts.Bin, e.opts.Dir, contracts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(mcp, other.Content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			wantStatus(t, RunDoctor(ctx, e.opts), "mcp.json", DoctorWarn, "stale")
+			e.opts.Fix = true
+			rep := RunDoctor(ctx, e.opts)
+			wantStatus(t, rep, "mcp.json", DoctorOK, "current")
+			if !slices.Equal(rep.Fixed, []string{"mcp.json"}) {
+				t.Errorf("fixed %v, want [mcp.json]", rep.Fixed)
+			}
+			if got := mustRead(t, mcp); !bytes.Equal(got, raw) {
+				t.Errorf("mcp.json after fix = %s, want %s", got, raw)
 			}
 		})
 	}
