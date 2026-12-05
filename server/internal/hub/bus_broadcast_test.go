@@ -233,6 +233,8 @@ func managerSentTypes(t *testing.T) []string {
 						pkg == "assistant" && recv != nil && recv.Name == "s" && sel.Sel.Name == "Event" && len(call.Args) == 2,
 						// a package moved out of assistant sends through the Host's Event, with the same two arguments
 						(pkg == "assistant/saved" || pkg == "assistant/knowledge") && sel.Sel.Name == "Event" && len(call.Args) == 2,
+						// The settings component sends its Labs receipts through its Host (assistant/settings/labs_seen.go).
+						pkg == "assistant/settings" && sel.Sel.Name == "BroadcastLabsSeen" && len(call.Args) == 2,
 						// These modules send through their Host the same way (their event, as the assistant's).
 						(pkg == "modules/recording" || pkg == "modules/health") && sel.Sel.Name == "event" && len(call.Args) == 2,
 						(pkg == "extmgr" || pkg == "devices") && sel.Sel.Name == "broadcast" && len(call.Args) == 1:
