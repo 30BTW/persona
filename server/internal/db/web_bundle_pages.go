@@ -325,7 +325,8 @@ func (d *DB) WebBundleOwnerCommand(ctx context.Context, caller devicewire.Caller
 				return err
 			}
 		}
-		if op != extwire.WebBundleQuery && (p.PageRevision != intent.PageRevision || p.snapshot.Digest != intent.Digest) {
+		implicitReview := op == extwire.WebBundleReview && intent == (extwire.WebBundleIntent{})
+		if op != extwire.WebBundleQuery && !implicitReview && (p.PageRevision != intent.PageRevision || p.snapshot.Digest != intent.Digest) {
 			decisionErr = ErrWebBundleStale
 			return nil // Commit the current snapshot even when the owner's click was stale.
 		}

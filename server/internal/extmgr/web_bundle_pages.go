@@ -3,7 +3,9 @@ package extmgr
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -13,7 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func (h *Manager) webBundleManagerID() string {
@@ -47,21 +48,34 @@ func (h *Manager) webBundleOwner(w http.ResponseWriter, r *http.Request, op extw
 		return
 	}
 	var run func(context.Context, extwire.WebBundleReviewRun) extwire.WebBundleReviewResult
+	var reviewErr error
 	var out extwire.WebBundleOwnerReply
 	lang := h.requestLang(r)
+	ctx := i18n.With(r.Context(), lang)
+	if op == extwire.WebBundleReview {
+		// For review the Hub forwards only the validated selector, if any.
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&p.Reviewer); err != io.EOF && (err != nil || p.Reviewer == nil || dec.Decode(new(any)) != io.EOF) {
+			writeExtensionResponseError(w, r, http.StatusBadRequest, extwire.CodeWebBundleInvalidReviewer, i18n.Err("web-bundle.invalid_request"))
+			return
+		}
+		// Model resolution can open a credential. Finish it before taking
+		// the registry operation lock that fences the sealed activation.
+		if h.opts.WebBundleReviewer != nil {
+			p.MachineID, run, reviewErr = h.opts.WebBundleReviewer(ctx, p.Reviewer)
+			p.RunOnManager = p.MachineID == ""
+		}
+	}
 	err := h.extensions.reg.WithWebBundleExtension(r.PathValue("id"), func(ext *extension.Extension) error {
 		p.Current = ext.WebBundleReviewSnapshot(h.webBundleManagerID(), r.PathValue("page"))
 		if p.Current != nil && op == extwire.WebBundleReview {
-			if h.opts.WebBundleReviewer == nil {
+			if reviewErr != nil {
+				return reviewErr
+			}
+			if run == nil {
 				return &rpc.Error{Code: string(extwire.ReviewUnavailable), Message: "the isolated reviewer is unavailable"}
 			}
-			var machine string
-			var err error
-			machine, run, err = h.opts.WebBundleReviewer(r.Context())
-			if err != nil || run == nil {
-				return &rpc.Error{Code: string(extwire.ReviewUnavailable), Message: "the isolated reviewer is unavailable"}
-			}
-			p.MachineID = wireids.MachineID(machine)
 		}
 		var err error
 		out, err = buswire.Call(r.Context(), h.opts.Hub, extwire.WebBundleOwnerMethod, p)
@@ -86,6 +100,9 @@ func (h *Manager) webBundleOwner(w http.ResponseWriter, r *http.Request, op extw
 	if out.Run != nil && run != nil {
 		go h.runWebBundleReview(*out.Run, run)
 	}
+	if op == extwire.WebBundleQuery && h.opts.WebBundleReviewOptions != nil {
+		out.Status.ReviewOptions = h.opts.WebBundleReviewOptions(ctx)
+	}
 	out.Status.RiskReport = webBundleRiskReport(out.Status, lang)
 	if op == extwire.WebBundleReview && out.Status.ReviewJobID != "" {
 		w.Header().Set("Content-Type", "application/json")
@@ -98,6 +115,9 @@ func writeWebBundleError(w http.ResponseWriter, r *http.Request, err error) {
 	var re *rpc.Error
 	if errors.As(err, &re) {
 		switch re.Code {
+		case extwire.CodeWebBundleInvalidReviewer:
+			writeExtensionResponseError(w, r, http.StatusBadRequest, re.Code, i18n.Err("web-bundle.invalid_request"))
+			return
 		case string(extwire.ReviewUnavailable):
 			writeExtensionResponseError(w, r, http.StatusServiceUnavailable, re.Code, i18n.Err("web-bundle.review_unavailable"))
 			return

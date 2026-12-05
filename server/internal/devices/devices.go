@@ -1014,8 +1014,9 @@ func (d *Devices) summaryOf(m *Machine) Summary {
 	m.mu.Lock()
 	s := Summary{ID: m.cfg.ID, Name: m.name(), Kind: m.cfg.Kind, SSHHost: m.cfg.SSHHost, Home: m.info.Home,
 		HomeReal: m.info.HomeReal, DataDir: m.info.DataDir, Executable: m.info.Executable,
-		Online:       m.online || m.warmLocked(time.Now()),
-		RepoAdapters: m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.RepoAdapters)}
+		Online:                m.online || m.warmLocked(time.Now()),
+		RepoAdapters:          m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.RepoAdapters),
+		WebBundleReviewModels: m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.WebBundleReviewModels)}
 	m.mu.Unlock()
 	s.Reachable = m.reachable()
 	return s
@@ -1119,9 +1120,10 @@ type Summary struct {
 	// Executable is the file its node runs from (proto.NodeInfo.Executable), as the node.info its connection began with
 	// said: the same for as long as that connection lasts. "" from a node that does not say. The assistant names it to
 	// the Agents there without asking the node again (assistant/task_handoff.go, nodeExecutable).
-	Executable        string
-	Online, Reachable bool
-	RepoAdapters      bool // the online node advertised a local repository adapter
+	Executable            string
+	Online, Reachable     bool
+	RepoAdapters          bool // the online node advertised a local repository adapter
+	WebBundleReviewModels bool
 }
 
 // Shown is how a machine's sessions are shown now, for a reader that takes them as the computer's word (the assistant's

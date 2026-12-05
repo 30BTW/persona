@@ -1,10 +1,12 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -24,10 +26,11 @@ import (
 // storage call. The relay only carries the opaque proof. A manager cannot
 // substitute another owner, operation, page, revision or digest.
 type webBundleOwnerAdmission struct {
-	caller devicewire.Caller
-	ref    extwire.PageSnapshotRef
-	op     extwire.WebBundleOperation
-	intent extwire.WebBundleIntent
+	caller   devicewire.Caller
+	ref      extwire.PageSnapshotRef
+	op       extwire.WebBundleOperation
+	intent   extwire.WebBundleIntent
+	reviewer *extwire.WebBundleReviewerSelection
 }
 
 type webBundleOwnerProofKey struct{}
@@ -105,9 +108,37 @@ func admitWebBundleRequest(w http.ResponseWriter, r *http.Request, a *webBundleO
 	case extwire.WebBundleServe:
 		a.intent.Digest = extwire.PageDigest(r.URL.Query().Get("digest"))
 		return a.intent.Digest.Valid()
+	case extwire.WebBundleReview:
+		return readWebBundleReviewRequest(w, r, a)
 	default:
 		return readWebBundleIntent(w, r, &a.intent)
 	}
+}
+
+func readWebBundleReviewRequest(w http.ResponseWriter, r *http.Request, a *webBundleOwnerAdmission) bool {
+	body := http.MaxBytesReader(w, r.Body, 4096)
+	defer body.Close()
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return false
+	}
+	r.Body, r.ContentLength, r.TransferEncoding = http.NoBody, 0, nil
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return true
+	}
+	var request *extwire.WebBundleReviewRequest
+	if jsonv2.Unmarshal(raw, &request, jsonv2.RejectUnknownMembers(true)) != nil || request == nil ||
+		request.WebBundleIntent != (extwire.WebBundleIntent{}) && (request.PageRevision == "" || !request.Digest.Valid()) {
+		return false
+	}
+	a.intent, a.reviewer = request.WebBundleIntent, request.Reviewer
+	if a.reviewer != nil {
+		// The manager receives only the selection. The proof retains the page
+		// binding and prevents an older manager from silently ignoring the choice.
+		forward, _ := json.Marshal(a.reviewer)
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(forward)), int64(len(forward))
+	}
+	return true
 }
 
 func readWebBundleIntent(w http.ResponseWriter, r *http.Request, intent *extwire.WebBundleIntent) bool {
@@ -194,8 +225,12 @@ func (h *Hub) busWebBundleOwner(ctx context.Context, c *busConn, p extwire.WebBu
 		}
 		current = &bound
 	}
-	if machine := string(p.MachineID); current != nil && a.op == extwire.WebBundleReview && (h.machineByID(machine) == nil || h.machineOwner(machine) != manager || h.machineUntrusted(machine)) {
-		return extwire.WebBundleOwnerReply{}, &rpc.Error{Code: string(extwire.ReviewUnavailable), Message: "the isolated reviewer is unavailable"}
+	if current != nil && a.op == extwire.WebBundleReview {
+		machine := string(p.MachineID)
+		if !sameWebBundleReviewer(a.reviewer, p.Reviewer) || p.RunOnManager != (machine == "") ||
+			machine != "" && !h.webBundleReviewMachineTrusted(manager, machine) {
+			return extwire.WebBundleOwnerReply{}, &rpc.Error{Code: string(extwire.ReviewUnavailable), Message: "the isolated reviewer is unavailable"}
+		}
 	}
 	out, revoked, err := s.WebBundleOwnerCommand(ctx, a.caller, a.ref, current, a.op, a.intent, p.MachineID)
 	if err == nil || errors.Is(err, db.ErrWebBundleStale) {
@@ -203,6 +238,17 @@ func (h *Hub) busWebBundleOwner(ctx context.Context, c *busConn, p extwire.WebBu
 		h.webBundleGrantRevoked(manager, revoked)
 	}
 	return out, webBundleBusError(err)
+}
+
+func sameWebBundleReviewer(want, got *extwire.WebBundleReviewerSelection) bool {
+	if want == nil || got == nil {
+		return want == got
+	}
+	return *want == *got
+}
+
+func (h *Hub) webBundleReviewMachineTrusted(manager, machine string) bool {
+	return h.machineByID(machine) != nil && h.machineOwner(machine) == manager && !h.machineUntrusted(machine)
 }
 
 func (h *Hub) busWebBundleFinish(ctx context.Context, c *busConn, p extwire.WebBundleReviewCompletion) (buswire.None, error) {
@@ -213,7 +259,9 @@ func (h *Hub) busWebBundleFinish(ctx context.Context, c *busConn, p extwire.WebB
 	if err != nil {
 		return buswire.None{}, err
 	}
-	if machine := string(p.Binding.MachineID); p.Result.Verdict == extwire.WebBundlePass && (h.machineByID(machine) == nil || h.machineOwner(machine) != c.managerID() || h.machineUntrusted(machine)) {
+	// A manager-local review has no node to recheck. The ledger still requires
+	// an exact match, including the empty machine ID of the admitted job.
+	if machine := string(p.Binding.MachineID); p.Result.Verdict == extwire.WebBundlePass && machine != "" && !h.webBundleReviewMachineTrusted(c.managerID(), machine) {
 		p.Result = extwire.IncompleteWebBundleReview(extwire.ReviewUnavailable)
 	}
 	return buswire.None{}, webBundleBusError(s.FinishWebBundleReview(ctx, p))

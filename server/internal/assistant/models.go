@@ -486,6 +486,22 @@ func viewAgent(v LauncherView) string {
 }
 
 func (s *Service) modelProviders(ctx context.Context) []ModelProvider {
+	launchers := s.zshrcLaunchers(ctx, false)
+	out := s.connectionProviders(ctx, launchers)
+	if p, ok := s.claudeDesktopProvider(ctx, launchers, out); ok {
+		out = append(out, p) // Agents' only (models_desktop.go)
+	}
+	for _, p := range s.voicePlugins(ctx) {
+		models := make([]proto.ProviderModel, len(p.Models))
+		for i, m := range p.Models {
+			models[i] = proto.ProviderModel{ID: m.ID, Name: m.Name}
+		}
+		out = append(out, ModelProvider{ID: "plugin." + p.ID, Name: p.Name, Kind: "plugin", Model: p.Default, Models: models, Status: p.Error})
+	}
+	return out
+}
+
+func (s *Service) connectionProviders(ctx context.Context, launchers []zshrcLaunchers) []ModelProvider {
 	l := s.requestCtxLang(ctx)
 	out := []ModelProvider{}
 	for _, x := range []struct{ id, name string }{{"legacy.ai", mc(l, "provider_legacy_ai")}, {"legacy.triage", mc(l, "provider_legacy_triage")}, {"legacy.judge", mc(l, "provider_legacy_judge")}, {"legacy.kb", mc(l, "provider_legacy_kb")}} {
@@ -499,7 +515,7 @@ func (s *Service) modelProviders(ctx context.Context) []ModelProvider {
 		}
 		out = append(out, ModelProvider{ID: x.id, Name: x.name, Kind: "api", API: apiName, ChatEffort: apiName == "chat", Model: c.Model, HasKey: c.APIKeyFile != "" || c.APIKey != ""})
 	}
-	for _, v := range s.launcherViews(ctx) {
+	for _, v := range s.launcherViewsOf(ctx, launchers) {
 		kind := v.Kind
 		if kind == "" {
 			kind = "launcher"
@@ -531,20 +547,10 @@ func (s *Service) modelProviders(ctx context.Context) []ModelProvider {
 	}
 	if !slices.ContainsFunc(out, func(p ModelProvider) bool { return p.ID == "launcher.claude" }) {
 		p := ModelProvider{ID: "launcher.claude", Name: mc(l, "provider_claude_default"), Kind: "launcher", Source: "builtin", Agent: "claude"}
-		if b, ok := s.builtinClaude(ctx, s.zshrcLaunchers(ctx, false)); ok {
+		if b, ok := s.builtinClaude(ctx, launchers); ok {
 			p.Machines = b.Machines // where plain claude is: Settings › Model Providers lists it by machine
 		}
 		out = append(out, p)
-	}
-	if p, ok := s.claudeDesktopProvider(ctx, s.zshrcLaunchers(ctx, false), out); ok {
-		out = append(out, p) // Agents' only (models_desktop.go)
-	}
-	for _, p := range s.voicePlugins(ctx) {
-		models := make([]proto.ProviderModel, len(p.Models))
-		for i, m := range p.Models {
-			models[i] = proto.ProviderModel{ID: m.ID, Name: m.Name}
-		}
-		out = append(out, ModelProvider{ID: "plugin." + p.ID, Name: p.Name, Kind: "plugin", Model: p.Default, Models: models, Status: p.Error})
 	}
 	return out
 }

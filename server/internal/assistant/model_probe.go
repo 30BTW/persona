@@ -141,9 +141,9 @@ func modelProbeRuntimeEffortEncoding(api string, models []proto.ProviderModel, m
 	}
 	runtimeEffort := effort
 	if api == "chat" {
-		runtimeEffort = chatEffortForModel(models, model, effort)
+		runtimeEffort = ai.ChatEffortForModel(models, model, effort)
 	} else if messagesAPI(api) {
-		runtimeEffort = messagesEffortForModel(models, model, effort)
+		runtimeEffort = ai.MessagesEffortForModel(models, model, effort)
 	}
 	body := map[string]any{}
 	if !ai.ApplyReasoningEffort(body, api, model, runtimeEffort) {
@@ -226,7 +226,7 @@ func (s *Service) toolModelProbe(ctx context.Context, args json.RawMessage) (str
 	}
 	requestedEffort := t.effort
 	if t.api == "chat" {
-		t.effort = chatEffortForModel(t.models, t.model, t.effort)
+		t.effort = ai.ChatEffortForModel(t.models, t.model, t.effort)
 	}
 	if strings.TrimSpace(t.model) == "" {
 		return "", i18n.Err("assistant-models_launchers.err_model_required")

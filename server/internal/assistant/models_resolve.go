@@ -11,9 +11,12 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func (s *Service) modelBaseline(ctx context.Context, p ModelPurpose) (ModelBinding, string, error) {
@@ -313,105 +316,6 @@ func launcherProvider(name string) string {
 	return "launcher." + name
 }
 
-// providerModelCapabilities returns the declared thinking levels (AllEfforts when present, else Efforts) and
-// explicit NoEffort flag for model from the provider's catalog. An unlisted model or empty list means unknown.
-func providerModelCapabilities(models []proto.ProviderModel, model string) (efforts []string, noEffort bool) {
-	for _, candidate := range models {
-		if candidate.ID != model {
-			continue
-		}
-		if candidate.NoEffort {
-			return nil, true
-		}
-		if len(candidate.AllEfforts) > 0 {
-			return slices.Clone(candidate.AllEfforts), false
-		}
-		if len(candidate.Efforts) > 0 {
-			return slices.Clone(candidate.Efforts), false
-		}
-		return nil, false
-	}
-	return nil, false
-}
-
-// messagesEffortForModel applies the provider's declared model capabilities on the Messages API.
-// Three capability states apply when thinking-off is requested:
-//  1. NoEffort == true: omit thinking and output_config.
-//  2. Declared efforts non-empty: Claude models and models whose declared catalog explicitly lists off/none/disabled
-//     preserve "off" (thinking.disabled, or Claude's model-specific fallback); other non-Claude models degrade to the
-//     lowest declared Messages-supported level rather than thinking.disabled.
-//  3. Unknown catalog (unlisted model or empty efforts with !NoEffort): preserve the requested effort so "off" sends
-//     thinking.disabled and relies on the HTTP 400 strip-and-retry cache if a gateway rejects it.
-func messagesEffortForModel(models []proto.ProviderModel, model, effort string) string {
-	effort = strings.TrimSpace(effort)
-	if effort == "" {
-		return ""
-	}
-	for _, candidate := range models {
-		if candidate.ID != model {
-			continue
-		}
-		if candidate.NoEffort {
-			return ""
-		}
-		levels := candidate.Efforts
-		if len(candidate.AllEfforts) > 0 {
-			levels = candidate.AllEfforts
-		}
-		if len(levels) == 0 {
-			return effort
-		}
-		if ai.ChatNoThinking(effort) {
-			if ai.MessagesClaudeModel(model) || slices.ContainsFunc(levels, ai.ChatNoThinking) {
-				return effort
-			}
-			return ai.MessagesLowestEffort(levels)
-		}
-		if slices.ContainsFunc(levels, func(v string) bool { return strings.EqualFold(strings.TrimSpace(v), strings.TrimSpace(effort)) }) {
-			return effort
-		}
-		return ""
-	}
-	return effort
-}
-
-// chatEffortForModel applies the provider's declared model capabilities without treating an empty list as a
-// declaration of "no efforts" (empty currently means unknown). NoEffort is explicit and always wins. AllEfforts is
-// the direct API's complete list when present; older Efforts-only entries keep off as a separate control.
-func chatEffortForModel(models []proto.ProviderModel, model, effort string) string {
-	if effort == "" {
-		return ""
-	}
-	for _, candidate := range models {
-		if candidate.ID != model {
-			continue
-		}
-		if candidate.NoEffort {
-			return ""
-		}
-		levels, direct := candidate.Efforts, len(candidate.AllEfforts) > 0
-		if direct {
-			levels = candidate.AllEfforts
-		}
-		if len(levels) == 0 {
-			return effort
-		}
-		wanted := effort
-		switch strings.ToLower(strings.TrimSpace(effort)) {
-		case "off", "none", "disabled":
-			if !direct {
-				return effort
-			}
-			wanted = "none"
-		}
-		if slices.Contains(levels, wanted) {
-			return effort
-		}
-		return ""
-	}
-	return effort
-}
-
 // apiConfig is the connection an API binding calls, with its key opened.
 func (s *Service) apiConfig(ctx context.Context, b ModelBinding) (ai.Config, error) {
 	var c ai.Config
@@ -504,13 +408,78 @@ func (s *Service) apiConfig(ctx context.Context, b ModelBinding) (ai.Config, err
 	if c.API != "" && c.API != "messages" && c.API != "responses" && c.API != "chat" {
 		return c, i18n.Err("assistant-models.err_api_protocol")
 	}
-	c.ModelEfforts, c.ModelNoEffort = providerModelCapabilities(providerModels, c.Model)
+	c.ModelEfforts, c.ModelNoEffort = ai.ProviderModelCapabilities(providerModels, c.Model)
 	if c.API == "chat" {
-		c.ReasoningEffort = chatEffortForModel(providerModels, c.Model, c.ReasoningEffort)
+		c.ReasoningEffort = ai.ChatEffortForModel(providerModels, c.Model, c.ReasoningEffort)
 	} else if messagesAPI(c.API) {
-		c.ReasoningEffort = messagesEffortForModel(providerModels, c.Model, c.ReasoningEffort)
+		c.ReasoningEffort = ai.MessagesEffortForModel(providerModels, c.Model, c.ReasoningEffort)
 	}
 	return c, nil
+}
+
+func (s *Service) webBundleReviewCatalog(ctx context.Context, fleet webbundlereview.Fleet) webbundlereview.Catalog {
+	ctx = withSettingsMemo(ctx)
+	binding, err := s.resolveModel(ctx, "assistant")
+	if err != nil {
+		binding = ModelBinding{}
+	}
+	catalog := webbundlereview.NewCatalog(binding)
+	machine, trusted := webbundlereview.TrustedMachine(ctx, fleet, s.mainMachine(ctx))
+	directAllowed, lang := s.hello(ctx).WebBundleReviewSelection, s.requestCtxLang(ctx)
+	var launchers []zshrcLaunchers
+	var local zshrcLaunchers
+	if trusted {
+		list := s.zshrcLaunchers(ctx, false)
+		if i := slices.IndexFunc(list, func(m zshrcLaunchers) bool { return m.MachineID == machine.ID }); i >= 0 {
+			local, launchers = list[i], list[i:i+1]
+		}
+	}
+	providers, hidden := s.connectionProviders(ctx, launchers), s.hiddenLaunchers(ctx)
+	claude := local.webBundleClaudeLauncher()
+	for _, p := range providers {
+		name, _ := strings.CutPrefix(p.ID, "launcher.")
+		if p.Hidden || slices.Contains(hidden, name) || proto.IsExternalLauncher(name) {
+			continue
+		}
+		option := extwire.WebBundleReviewOption{Label: p.Name,
+			WebBundleReviewerSelection: extwire.WebBundleReviewerSelection{Provider: p.ID, Model: p.Model, Effort: p.Effort}}
+		direct := p.Kind == "api"
+		if directAllowed && p.Source == "persona" && p.HasKey && messagesAPI(p.API) {
+			l, ok := s.managedNamed(ctx, name)
+			direct = direct || ok && l.BaseURL != "" && (l.Model != "" || binding.Provider == p.ID && binding.Model != "")
+		}
+		switch {
+		case directAllowed && direct:
+			catalog.Offer(option, true, func(b extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
+				return webbundlereview.APIReviewer(ctx, fleet, s.id, b, lang, func(ctx context.Context) (ai.Config, error) {
+					return s.apiConfig(ctx, ModelBinding{Provider: b.Provider, Model: b.Model, Effort: b.Effort})
+				}, s.aiClient)
+			})
+		case trusted && p.Kind == "launcher":
+			agent := cmp.Or(p.Agent, "claude")
+			switch {
+			case agent == "claude" && name == "claude" && p.Source == "builtin" && claude,
+				agent == "claude" && p.Source == "persona" && (claude || local.ClaudeVersion != "") && s.launcherScopeErr(ctx, machine.ID, name) == nil,
+				machine.WebBundleReviewModels && (name == "codex" || name == "agy") && agent == name &&
+					slices.Contains(p.modelRunMachines, machine.ID):
+				catalog.Offer(option, false, func(b extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
+					return webbundlereview.LocalReviewer(fleet, s.id, machine.ID, agent, p.Models, b, lang)
+				})
+			}
+		}
+	}
+	return catalog
+}
+
+// A runtime can offer a launcher named claude even when the computer has the
+// real CLI installed. The plain choice must refer to the local launcher.
+func (m zshrcLaunchers) webBundleClaudeLauncher() bool {
+	for _, l := range m.Launchers {
+		if l.Name == "claude" {
+			return !l.RemoteAgent && cmp.Or(l.Agent, "claude") == "claude" && !runtimeSource(l.Source)
+		}
+	}
+	return m.ClaudeVersion != ""
 }
 
 // purposeModel is purpose id's model, resolved at the start of every request.

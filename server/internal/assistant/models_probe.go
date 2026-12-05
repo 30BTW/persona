@@ -599,9 +599,9 @@ func (s *Service) providerTest(ctx context.Context, in probeInput) map[string]an
 		t.model = model
 	}
 	if t.api == "chat" {
-		t.effort = chatEffortForModel(t.models, t.model, t.effort)
+		t.effort = ai.ChatEffortForModel(t.models, t.model, t.effort)
 	} else if messagesAPI(t.api) {
-		t.effort = messagesEffortForModel(t.models, t.model, t.effort)
+		t.effort = ai.MessagesEffortForModel(t.models, t.model, t.effort)
 	}
 	if out["model"] = t.model; t.model == "" {
 		out["error"] = i18n.T(i18n.From(ctx), "assistant-models_launchers.err_model_required")

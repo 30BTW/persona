@@ -11,9 +11,6 @@ import (
 )
 
 func startWebBundleReview(ctx context.Context, tx pgx.Tx, p webBundlePage, machine wireids.MachineID, out *extwire.WebBundleOwnerReply) error {
-	if machine == "" {
-		return ErrWebBundleStale
-	}
 	if err := p.loadContents(ctx, tx); err != nil {
 		return err
 	}

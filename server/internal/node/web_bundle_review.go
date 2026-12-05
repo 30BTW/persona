@@ -3,20 +3,18 @@ package node
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 var errWebBundleReviewSession = i18n.Err("web-bundle.restricted_session")
@@ -25,15 +23,12 @@ func webBundleSessionReserved(ids ...string) bool {
 	return slices.ContainsFunc(ids, extwire.IsWebBundleReviewSession)
 }
 
-const webBundleReviewSchema = `{"type":"object","properties":{"verdict":{"type":"string","enum":["PASS","HIGH_RISK","INCOMPLETE"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"string"}}},"required":["verdict","summary","findings"],"additionalProperties":false}`
-
 func init() { nodeRPC(extwire.DeviceWebBundleReview, (*Node).webBundleReview) }
 
 func (n *Node) webBundleReview(ctx context.Context, req extwire.WebBundleNodeReview) (extwire.WebBundleReviewCompletion, error) {
-	s, job := req.Run.Snapshot, req.Run.Job
+	job := req.Run.Job
 	b := job.Binding
-	if b.Identity != s.Identity || b.Digest != s.Digest || b.ActivationID == "" || b.JobID == "" || b.RunID == "" ||
-		b.MachineID == "" || !extwire.IsWebBundleReviewSession(string(b.SessionID)) || !s.Valid() {
+	if b.MachineID == "" || !req.Run.Valid() {
 		return extwire.WebBundleReviewCompletion{}, errors.New("invalid custom Web review binding")
 	}
 	ctx, cancel := context.WithDeadline(ctx, job.ExpiresAt)
@@ -45,16 +40,9 @@ func (n *Node) webBundleReview(ctx context.Context, req extwire.WebBundleNodeRev
 
 func (n *Node) runWebBundleReview(ctx context.Context, req extwire.WebBundleNodeReview) extwire.WebBundleReviewResult {
 	incomplete := extwire.IncompleteWebBundleReview
-	s, cliID := req.Run.Snapshot, string(req.Run.Job.Binding.SessionID)
-	if s.EvidenceTooLarge {
-		return incomplete(extwire.ReviewTruncated)
-	}
-	if !s.CompleteFiles() {
-		return incomplete(extwire.ReviewMissing)
-	}
-	input := webBundleReviewData(s)
-	if len(input) == 0 || len(input) > extwire.WebBundleReviewEvidenceLimit {
-		return incomplete(extwire.ReviewTruncated)
+	input, failure := extwire.WebBundleReviewData(req.Run.Snapshot)
+	if failure != "" {
+		return incomplete(failure)
 	}
 	select {
 	case modelRunSlots <- struct{}{}:
@@ -62,15 +50,12 @@ func (n *Node) runWebBundleReview(ctx context.Context, req extwire.WebBundleNode
 	case <-ctx.Done():
 		return incomplete(extwire.ReviewTimeout)
 	}
-	env, ok := n.webBundleReviewEnv(ctx, req.Launcher)
-	if !ok {
+	agent := n.webBundleReviewAgent(req.Launcher)
+	if agent == "" {
 		return incomplete(extwire.ReviewIsolation)
 	}
-	if (modelExecution{Model: req.Model}).checkModel() != nil || validModesFor("claude", "", req.Effort) != nil {
-		return incomplete(extwire.ReviewUnavailable)
-	}
-	bin := agentExecutableOnDisk("claude")
-	if !filepath.IsAbs(bin) {
+	if (modelExecution{Model: req.Model}).checkModel() != nil || validModesFor(agent, "", req.Effort) != nil ||
+		agent == agyAgent && proto.IsOrchestratorModelID(req.Model) {
 		return incomplete(extwire.ReviewUnavailable)
 	}
 	dir, err := mkModelRunTempDir()
@@ -78,20 +63,12 @@ func (n *Node) runWebBundleReview(ctx context.Context, req extwire.WebBundleNode
 		return incomplete(extwire.ReviewUnavailable)
 	}
 	defer os.RemoveAll(dir)
-	args := webBundleReviewArgs(cliID, req.Lang)
-	if req.Model != "" {
-		args = append(args, "--model", req.Model)
+	cmd, failure := n.webBundleReviewCommand(ctx, dir, agent, req, input)
+	if failure != "" {
+		return incomplete(failure)
 	}
-	if req.Effort != "" {
-		args = append(args, "--effort", req.Effort)
-	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir = dir
-	cmd.Env = append(env, "PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"), "CLAUDE_CONFIG_DIR="+dir,
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1", "DISABLE_AUTO_COMPACT=1", "DISABLE_AUTOUPDATER=1")
-	cmd.Stdin = bytes.NewReader(input)
-	output := &cappedBuffer{max: 256 << 10}
-	cmd.Stdout = output
+	output, stderr := &cappedBuffer{max: 256 << 10}, &cappedBuffer{max: 32 << 10}
+	cmd.Stdout, cmd.Stderr = output, stderr
 	killGroupOnCancel(cmd)
 	err = cmd.Run()
 	switch {
@@ -100,17 +77,133 @@ func (n *Node) runWebBundleReview(ctx context.Context, req extwire.WebBundleNode
 	case output.dropped > 0:
 		return incomplete(extwire.ReviewTruncated)
 	case err != nil || ctx.Err() != nil:
+		if diagnostic := string(stderr.buf); isIsolationFlagError(diagnostic) || agent == agyAgent && isAgyMissingAgentError(diagnostic) ||
+			agent == "codex" && codexReviewIsolationError(diagnostic) {
+			return incomplete(extwire.ReviewIsolation)
+		}
 		return incomplete(extwire.ReviewUnavailable)
+	}
+	switch agent {
+	case "claude":
+		return decodeWebBundleReview(output.buf, string(req.Run.Job.Binding.SessionID))
+	case "codex":
+		if codexReviewIsolationError(string(stderr.buf)) {
+			return incomplete(extwire.ReviewIsolation)
+		}
+		return decodeCodexWebBundleReview(output.buf)
 	default:
-		return decodeWebBundleReview(output.buf, cliID)
+		return decodeAgyWebBundleReview(output.buf)
 	}
 }
 
-func webBundleReviewArgs(cliID, lang string) []string {
+// Run only verified local CLIs. A wrapper could append flags that load tools or
+// run hooks, so use the executable itself with only the credential and transport
+// settings needed for the selected launcher.
+func (n *Node) webBundleReviewAgent(launcher string) string {
+	if proto.IsExternalLauncher(launcher) || n.launcherRemoteAgent(launcher) {
+		return ""
+	}
+	if l, managed := n.managedLauncher(launcher); managed {
+		if l.AgentType() == "claude" && l.Kind != "api" {
+			return "claude"
+		}
+		return ""
+	}
+	if rt := n.runtimeOf(launcher); rt != nil {
+		if launcher == agyAgent && n.isBuiltinAgyRuntime(rt) {
+			return agyAgent
+		}
+		return ""
+	}
+	switch launcher {
+	case "claude", "codex", agyAgent:
+		return launcher
+	default:
+		return ""
+	}
+}
+
+func (n *Node) webBundleReviewCommand(ctx context.Context, dir, agent string, req extwire.WebBundleNodeReview, input []byte) (*exec.Cmd, extwire.WebBundleReviewFailure) {
+	var args, env []string
+	var bin string
+	p := proto.ModelRunParams{Model: req.Model, Effort: req.Effort, System: prompts.RenderWebBundleReview(prompts.WebBundleReview{Language: req.Lang})}
+	switch agent {
+	case "claude":
+		var ok bool
+		env, ok = n.webBundleReviewEnv(ctx, req.Launcher)
+		if !ok {
+			return nil, extwire.ReviewIsolation
+		}
+		bin = agentExecutableOnDisk(agent)
+		args = webBundleReviewArgs(string(req.Run.Job.Binding.SessionID), p.System)
+		if p.Model != "" {
+			args = append(args, "--model", p.Model)
+		}
+		if p.Effort != "" && p.Effort != effortAuto {
+			args = append(args, "--effort", p.Effort)
+		}
+		env = append(env, "CLAUDE_CONFIG_DIR="+dir, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+			"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1", "DISABLE_AUTO_COMPACT=1", "DISABLE_AUTOUPDATER=1")
+	case "codex":
+		bin = agentExecutableOnDisk(agent)
+		if bin == "" {
+			bin = bundledCodexCLI()
+		}
+		if p.Effort == effortAuto {
+			p.Effort = ""
+		}
+		env = webBundleReviewProcessEnv("HOME", "USERPROFILE", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")
+		var failure extwire.WebBundleReviewFailure
+		args, failure = codexWebBundleReviewArgs(ctx, bin, dir, p)
+		if failure != "" {
+			return nil, failure
+		}
+		args = append(codexProviderArgs(nil, env, ""), args...)
+	case agyAgent:
+		bin = n.builtinAgyExecutable()
+		settings, err := n.writeAgyModelRunFiles(dir, p.System, "", nil, nil)
+		if err != nil {
+			return nil, extwire.ReviewUnavailable
+		}
+		home, err := n.prepareAgyIsolatedHome(dir, true)
+		if err != nil {
+			return nil, extwire.ReviewUnavailable
+		}
+		args = agyModelRunArgs(p, settings)
+		input = agyModelRunInput(string(input))
+		env = webBundleReviewProcessEnv("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
+		env = append(env, "HOME="+home, "USERPROFILE="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
+			"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
+			"AGY_CLI_DISABLE_AUTO_UPDATE=true")
+		env = withAgyFileSignIn(env, filepath.Join(home, ".gemini", "antigravity-cli"))
+	}
+	if !filepath.IsAbs(bin) {
+		return nil, extwire.ReviewUnavailable
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir, cmd.Stdin = dir, bytes.NewReader(input)
+	cmd.Env = append(env, "PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return cmd, ""
+}
+
+func webBundleReviewProcessEnv(extra ...string) []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS",
+			"SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT", "SystemRoot", "TMP", "TEMP", "TMPDIR", "LANG":
+			return false
+		default:
+			return !slices.Contains(extra, name)
+		}
+	})
+}
+
+func webBundleReviewArgs(cliID, system string) []string {
 	return []string{"--bare", "--print", "--tools", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
 		"--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--disable-slash-commands",
 		"--no-session-persistence", "--session-id", cliID, "--max-turns", "1", "--output-format", "stream-json", "--verbose",
-		"--json-schema", webBundleReviewSchema, "--system-prompt", prompts.RenderWebBundleReview(prompts.WebBundleReview{Language: lang})}
+		"--json-schema", extwire.WebBundleReviewSchema, "--system-prompt", system}
 }
 
 // webBundleReviewEnv keeps model and transport configuration from a local
@@ -169,26 +262,6 @@ func (n *Node) webBundleReviewEnv(ctx context.Context, launcher string) ([]strin
 	}), true
 }
 
-func webBundleReviewData(s extwire.PageSnapshot) []byte {
-	type content struct {
-		Encoding string `json:"encoding"`
-		Data     string `json:"data"`
-	}
-	files := make(map[string]content, len(s.Contents))
-	for p, b := range s.Contents {
-		if utf8.Valid(b) {
-			files[p] = content{Encoding: "utf-8", Data: string(b)}
-		} else {
-			files[p] = content{Encoding: "base64", Data: base64.StdEncoding.EncodeToString(b)}
-		}
-	}
-	data, _ := json.Marshal(struct {
-		extwire.PageSnapshot
-		Contents map[string]content `json:"contents"`
-	}{s, files})
-	return data
-}
-
 func decodeWebBundleReview(raw []byte, cliID string) extwire.WebBundleReviewResult {
 	incomplete := extwire.IncompleteWebBundleReview
 	var result extwire.WebBundleReviewResult
@@ -230,10 +303,9 @@ func decodeWebBundleReview(raw []byte, cliID string) extwire.WebBundleReviewResu
 		if result.Verdict != "" || e.Subtype != "success" || e.IsError == nil || *e.IsError || e.StopReason != "tool_use" {
 			return incomplete(extwire.ReviewTruncated)
 		}
-		dec := json.NewDecoder(bytes.NewReader(e.Structured))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&result) != nil || dec.Decode(new(any)) != io.EOF || result.Failure != "" || !result.Valid() {
-			return incomplete(extwire.ReviewTruncated)
+		result = extwire.DecodeWebBundleReviewResult(e.Structured)
+		if result.Failure != "" {
+			return result
 		}
 	}
 	if !isolated || !result.Valid() {

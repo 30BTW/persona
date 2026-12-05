@@ -27,7 +27,11 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+var fixtureWebBundleAPIReviewer = extwire.WebBundleReviewerSelection{Provider: "launcher.fixture-api", Model: "fixture-model", Effort: "high"}
 
 func webBundleManager(t *testing.T, h *Hub, srv *httptest.Server, id string, review func(context.Context, extwire.WebBundleReviewRun) extwire.WebBundleReviewResult) (*extmgr.Manager, *rawBus) {
 	t.Helper()
@@ -46,8 +50,21 @@ func webBundleManager(t *testing.T, h *Hub, srv *httptest.Server, id string, rev
 		DialRelay: func(ctx context.Context, q string) (*websocket.Conn, error) {
 			return bus.DialAt(ctx, srv.URL, token, srv.Client(), devicewire.RelayPath, q)
 		},
-		WebBundleReviewer: func(context.Context) (string, func(context.Context, extwire.WebBundleReviewRun) extwire.WebBundleReviewResult, error) {
-			return "fixture-computer", review, nil
+		WebBundleReviewOptions: func(context.Context) []extwire.WebBundleReviewOption {
+			return []extwire.WebBundleReviewOption{
+				{WebBundleReviewerSelection: extwire.WebBundleReviewerSelection{Provider: "launcher.codex"}, Label: "Codex", Default: true},
+				{WebBundleReviewerSelection: fixtureWebBundleAPIReviewer, Label: "Fixture API"},
+			}
+		},
+		WebBundleReviewer: func(_ context.Context, wanted *extwire.WebBundleReviewerSelection) (wireids.MachineID, func(context.Context, extwire.WebBundleReviewRun) extwire.WebBundleReviewResult, error) {
+			switch {
+			case wanted == nil:
+				return "fixture-computer", review, nil
+			case *wanted == fixtureWebBundleAPIReviewer:
+				return "", review, nil
+			default:
+				return "", nil, &rpc.Error{Code: extwire.CodeWebBundleInvalidReviewer}
+			}
 		},
 	})
 	manager.Store(m)
@@ -239,6 +256,10 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceAndReview(t *testing.T) {
 		!strings.Contains(body, "script_element") || strings.Contains(body, `"contents"`) {
 		t.Fatalf("page status: %d %s", code, body)
 	}
+	if opts := initial.ReviewOptions; len(opts) != 2 || !opts[0].Default || opts[0].Provider != "launcher.codex" ||
+		opts[1].Default || opts[1].WebBundleReviewerSelection != fixtureWebBundleAPIReviewer {
+		t.Fatalf("typed review options: %+v", opts)
+	}
 	intent, _ := json.Marshal(initial.WebBundleIntent)
 	const runtimePath = "/api/v1/extensions/fixture-extension/web-bundles/page"
 	payloadPath := runtimePath + "/payload?digest=" + string(initial.Digest)
@@ -272,6 +293,20 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceAndReview(t *testing.T) {
 	if code, body := request(http.MethodPost, "/review", ownerToken, assistantwire.AssistantID, withSession); code != http.StatusBadRequest {
 		t.Fatalf("caller supplied reviewer session: %d %s", code, body)
 	}
+	for _, invalid := range []string{
+		`{"reviewer":{"provider":"launcher.fixture-api","machine_id":"another-computer"}}`,
+		`{"reviewer":{"provider":"launcher.fixture-api","provider":"launcher.codex"}}`,
+		`{"page_revision":"invalid","reviewer":{"provider":"launcher.fixture-api"}}`,
+		`{"reviewer":{"provider":"launcher.unconfigured"}}`,
+	} {
+		if code, body := request(http.MethodPost, "/review", ownerToken, assistantwire.AssistantID, []byte(invalid)); code != http.StatusBadRequest {
+			t.Fatalf("invalid reviewer %s: %d %s", invalid, code, body)
+		}
+	}
+	managerSelection, _ := json.Marshal(extwire.WebBundleReviewRequest{WebBundleIntent: initial.WebBundleIntent, Reviewer: &fixtureWebBundleAPIReviewer})
+	if code, body := request(http.MethodPost, "/review", fullToken, assistantwire.AssistantID, managerSelection); code != http.StatusForbidden {
+		t.Fatalf("configured reviewer without owner proof: %d %s", code, body)
+	}
 	if code, body := request(http.MethodPost, "/review", ownerToken, assistantwire.AssistantID, intent); code != http.StatusAccepted || !strings.Contains(body, `"review_job_id"`) {
 		t.Fatalf("start review: %d %s", code, body)
 	}
@@ -286,6 +321,11 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceAndReview(t *testing.T) {
 	if err := b.call(extwire.WebBundleFinishMethod.Name, forged, nil); err == nil {
 		t.Fatal("another manager finished the review")
 	}
+	forged.Binding.MachineID = ""
+	if err := a.call(extwire.WebBundleFinishMethod.Name, forged, nil); err == nil {
+		t.Fatal("a node job was completed as an in-manager review")
+	}
+	forged.Binding = binding
 	forged.Binding.RunID = "unbound-run"
 	if err := a.call(extwire.WebBundleFinishMethod.Name, forged, nil); err == nil {
 		t.Fatal("the manager submitted a completion for an unbound run")
@@ -377,11 +417,18 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceAndReview(t *testing.T) {
 	if code, body := api(http.MethodGet, payloadPath, ownerToken, assistantwire.AssistantID, nil); code != http.StatusConflict {
 		t.Fatalf("obsolete payload after replacement: %d %s", code, body)
 	}
-	upgradedIntent, _ := json.Marshal(upgraded.WebBundleIntent)
-	if code, body := request(http.MethodPost, "/review", ownerToken, assistantwire.AssistantID, upgradedIntent); code != http.StatusAccepted {
+	if code, body := request(http.MethodPost, "/review", ownerToken, assistantwire.AssistantID, managerSelection); code != http.StatusConflict ||
+		!strings.Contains(body, extwire.CodeWebBundleStale) {
+		t.Fatalf("stale explicit review started on replacement: %d %s", code, body)
+	}
+	upgradedSelection, _ := json.Marshal(extwire.WebBundleReviewRequest{WebBundleIntent: upgraded.WebBundleIntent, Reviewer: &fixtureWebBundleAPIReviewer})
+	if code, body := request(http.MethodPost, "/review", ownerToken, assistantwire.AssistantID, upgradedSelection); code != http.StatusAccepted {
 		t.Fatalf("review replacement: %d %s", code, body)
 	}
 	late := waitForReview()
+	if b := late.run.Job.Binding; b.MachineID != "" || b.ActivationID != upgraded.ActivationID || b.Digest != upgraded.Digest {
+		t.Fatalf("manager review binding: %+v", b)
+	}
 	addDev(content)
 	close(late.complete)
 	forged.Binding = late.run.Job.Binding

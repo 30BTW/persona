@@ -575,8 +575,8 @@ func TestMessagesEffortForModelWhitespaceAndCase(t *testing.T) {
 		{"trimmed explicit high matches folded catalog", "acme/low-only", " HIGH ", "HIGH"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := messagesEffortForModel(models, tc.model, tc.effort); got != tc.want {
-				t.Fatalf("messagesEffortForModel(%q, %q) = %q, want %q", tc.model, tc.effort, got, tc.want)
+			if got := ai.MessagesEffortForModel(models, tc.model, tc.effort); got != tc.want {
+				t.Fatalf("ai.MessagesEffortForModel(%q, %q) = %q, want %q", tc.model, tc.effort, got, tc.want)
 			}
 		})
 	}

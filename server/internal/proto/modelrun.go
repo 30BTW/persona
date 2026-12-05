@@ -2,6 +2,7 @@ package proto
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -13,6 +14,23 @@ import (
 
 // MethodModelRun is the node method.
 const MethodModelRun = "model.run"
+
+// ValidModelRunEffort is the node's vocabulary for a local model selection.
+func ValidModelRunEffort(agent, effort string) bool {
+	if effort == "" {
+		return true
+	}
+	switch agent {
+	case "codex":
+		return effort == "auto" || slices.Contains(CodexEffortLevels, effort)
+	case "traex":
+		return slices.Contains(CodexEffortLevels, effort)
+	case "agy":
+		return slices.Contains(EffortLevels, effort)
+	default:
+		return effort == "auto" || slices.Contains(EffortLevels, effort)
+	}
+}
 
 // model.run's error codes (rpc.Error.Code), for the manager to say in the user's language.
 const (

@@ -2,17 +2,26 @@ package webbundlereview_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -23,8 +32,10 @@ type reviewFleet struct {
 }
 
 func (*reviewFleet) Summary(id string) (devices.Summary, bool) {
-	return devices.Summary{ID: id}, id == "fixture-computer"
+	return devices.Summary{ID: id, Online: true}, id == "fixture-computer"
 }
+
+func (*reviewFleet) ConnectedNodeIDs() []string { return []string{"fixture-computer"} }
 
 func (n *reviewFleet) PendingMachineIDs(context.Context) ([]string, error) { return n.pending, n.err }
 
@@ -36,28 +47,22 @@ func TestWebBundleReviewUsesConfiguredAgentAndBoundComputer(t *testing.T) {
 	ctx := t.Context()
 	const manager, computer = "fixture-manager", "fixture-computer"
 	fleet := &reviewFleet{pending: []string{computer}}
-	resolve := func(_ context.Context, purpose string) (assistantwire.ModelBinding, error) {
-		if purpose != "assistant" {
-			t.Fatalf("review resolved model for %q", purpose)
-		}
-		return assistantwire.ModelBinding{Provider: "launcher.fixture-launcher", Model: "fixture-model"}, nil
-	}
-	if _, _, err := webbundlereview.Select(ctx, fleet, manager, computer, resolve, "en"); err == nil {
+	if _, ok := webbundlereview.TrustedMachine(ctx, fleet, computer); ok {
 		t.Fatal("an unconfirmed computer could receive the snapshot")
 	}
 	fleet.pending = nil
-	machine, run, err := webbundlereview.Select(ctx, fleet, manager, computer, resolve, "en")
+	model := extwire.WebBundleReviewerSelection{Provider: "launcher.codex", Model: "fixture-model", Effort: "high"}
+	machine, run, err := webbundlereview.LocalReviewer(fleet, manager, computer, "codex", nil, model, "en")
 	if err != nil || machine != computer {
 		t.Fatalf("configured reviewer: %q %v", machine, err)
 	}
-	binding := extwire.WebBundleReviewBinding{Identity: extwire.PageSnapshotIdentity{PageSnapshotRef: extwire.PageSnapshotRef{
-		Manager: manager,
-	}}, MachineID: wireids.MachineID(machine), JobID: "review-job", SessionID: extwire.WebBundleReviewSessionID([10]byte{3}), RunID: "review-run"}
+	job := reviewJob(manager, machine)
+	binding := job.Job.Binding
 	var otherRun bool
 	fleet.call = func(mid, method string, raw json.RawMessage) (json.RawMessage, error) {
 		var p extwire.WebBundleNodeReview
-		if err := json.Unmarshal(raw, &p); err != nil || p.Launcher != "fixture-launcher" || p.Model != "fixture-model" ||
-			mid != machine || method != extwire.DeviceWebBundleReview || p.Run.Job.Binding != binding {
+		if err := json.Unmarshal(raw, &p); err != nil || p.Launcher != "codex" || p.Model != model.Model || p.Effort != model.Effort ||
+			mid != string(machine) || method != extwire.DeviceWebBundleReview || p.Run.Job.Binding != binding {
 			t.Fatalf("dispatched review: %s %s %+v %v", mid, method, p, err)
 		}
 		done := extwire.WebBundleReviewCompletion{Binding: p.Run.Job.Binding, Result: extwire.WebBundleReviewResult{
@@ -68,7 +73,6 @@ func TestWebBundleReviewUsesConfiguredAgentAndBoundComputer(t *testing.T) {
 		}
 		return json.Marshal(done)
 	}
-	job := extwire.WebBundleReviewRun{Job: extwire.WebBundleReviewJob{Binding: binding, ExpiresAt: time.Now().Add(time.Minute)}}
 	if got := run(ctx, job); got.Verdict != extwire.WebBundlePass {
 		t.Fatalf("bound completion: %+v", got)
 	}
@@ -88,6 +92,130 @@ func TestWebBundleReviewUsesConfiguredAgentAndBoundComputer(t *testing.T) {
 	fleet.err = errors.New("unknown trust")
 	if got := run(ctx, job); got.Verdict != extwire.WebBundleIncomplete {
 		t.Fatalf("unknown node trust: %+v", got)
+	}
+}
+
+func reviewJob(manager string, machine wireids.MachineID) extwire.WebBundleReviewRun {
+	const html = "<main>Sealed page.</main>"
+	snapshot := extwire.PageSnapshot{Identity: extwire.PageSnapshotIdentity{PageSnapshotRef: extwire.PageSnapshotRef{
+		Owner: "fixture-owner", Manager: manager, ExtensionID: "fixture-extension", PageID: "example",
+	}, InstallID: "fixture-install"}, Digest: extwire.PageDigest(strings.Repeat("a", 64)),
+		Tier: extwire.WebBundleStatic, Entry: "index.html", ActionContract: extwire.NewPageActionContract(nil),
+		Files:    []extwire.PageSnapshotFile{{Path: "index.html", Bytes: len(html), SHA256: extwire.PageDigest(fmt.Sprintf("%x", sha256.Sum256([]byte(html))))}},
+		Contents: map[string][]byte{"index.html": []byte(html)},
+	}
+	return extwire.WebBundleReviewRun{Snapshot: snapshot, Job: extwire.WebBundleReviewJob{ExpiresAt: time.Now().Add(time.Minute),
+		Binding: extwire.WebBundleReviewBinding{Identity: snapshot.Identity, ActivationID: "active", Digest: snapshot.Digest,
+			MachineID: machine, SessionID: extwire.WebBundleReviewSessionID([10]byte{2}), JobID: "job", RunID: "run"},
+	}}
+}
+
+func TestWebBundleReviewerCatalogPrefersAssistantAndFallsBack(t *testing.T) {
+	const machine = "fixture-computer"
+	ctx := t.Context()
+	fleet := &reviewFleet{}
+	for _, tc := range []struct {
+		preferred assistantwire.ModelBinding
+		want      string
+		machine   wireids.MachineID
+	}{
+		{assistantwire.ModelBinding{Provider: "launcher.codex", Model: "chosen-model", Effort: "ultra"}, "launcher.codex", machine},
+		{assistantwire.ModelBinding{Provider: "launcher.external"}, "launcher.api", ""},
+	} {
+		c := webbundlereview.NewCatalog(tc.preferred)
+		c.Offer(extwire.WebBundleReviewOption{WebBundleReviewerSelection: extwire.WebBundleReviewerSelection{Provider: "launcher.codex", Model: "codex-default"}, Label: "Codex"}, false,
+			func(b extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
+				return webbundlereview.LocalReviewer(fleet, "fixture-manager", machine, "codex",
+					[]proto.ProviderModel{{ID: "codex-default", Efforts: []string{"high"}}}, b, "en")
+			})
+		c.Offer(extwire.WebBundleReviewOption{WebBundleReviewerSelection: extwire.WebBundleReviewerSelection{Provider: "launcher.api", Model: "api-default"}, Label: "API provider"}, true,
+			func(b extwire.WebBundleReviewerSelection) (wireids.MachineID, webbundlereview.Run, error) {
+				return webbundlereview.APIReviewer(ctx, nil, "fixture-manager", b, "en", func(context.Context) (ai.Config, error) {
+					return ai.Config{BaseURL: "https://fixture.example", Model: b.Model, APIKey: "fixture-key", ReasoningEffort: b.Effort}, nil
+				}, ai.New)
+			})
+		opts := c.Options()
+		i := slices.IndexFunc(opts, func(o extwire.WebBundleReviewOption) bool { return o.Default })
+		if i < 0 || opts[i].Provider != tc.want || len(opts) != 2 || tc.want == "launcher.codex" && (opts[i].Model != "chosen-model" || opts[i].Effort != "ultra") {
+			t.Fatalf("catalog for %+v: %+v", tc.preferred, opts)
+		}
+		if mid, run, err := c.Select(nil); err != nil || run == nil || mid != tc.machine {
+			t.Fatalf("automatic reviewer: %q %v", mid, err)
+		}
+		if mid, run, err := c.Select(&extwire.WebBundleReviewerSelection{Provider: "launcher.codex", Model: "codex-default", Effort: "high"}); err != nil || run == nil || mid != machine {
+			t.Fatalf("explicit reviewer: %q %v", mid, err)
+		}
+		for _, invalid := range []extwire.WebBundleReviewerSelection{
+			{}, {Provider: "launcher.unconfigured"}, {Provider: "launcher.codex", Model: "--help"},
+			{Provider: "launcher.codex", Model: "codex-default", Effort: "ultra"},
+			{Provider: "launcher.api", Effort: "bypassPermissions"},
+		} {
+			_, _, err := c.Select(&invalid)
+			var re *rpc.Error
+			if !errors.As(err, &re) || re.Code != extwire.CodeWebBundleInvalidReviewer {
+				t.Errorf("selection %+v: %v", invalid, err)
+			}
+		}
+	}
+}
+
+func TestWebBundleReviewDirectAPIUsesOnlyTheBoundEvidenceAndPrompt(t *testing.T) {
+	const pass = `{"verdict":"PASS","summary":"Reviewed.","findings":[]}`
+	for _, tc := range []struct {
+		name, answer, stop string
+		want               extwire.WebBundleReviewFailure
+	}{
+		{"pass", pass, "end_turn", ""},
+		{"unknown field", strings.TrimSuffix(pass, "}") + `,"other":true}`, "end_turn", extwire.ReviewTruncated},
+		{"truncated reply", pass, "max_tokens", extwire.ReviewTruncated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := reviewJob("fixture-manager", "")
+			evidence, _ := extwire.WebBundleReviewData(job.Snapshot)
+			calls := make(chan struct{}, 2)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls <- struct{}{}
+				var input struct {
+					System     string          `json:"system"`
+					Messages   []ai.Message    `json:"messages"`
+					Tools      json.RawMessage `json:"tools"`
+					ToolChoice json.RawMessage `json:"tool_choice"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&input); err != nil || r.URL.Path != "/v1/messages" ||
+					len(input.Tools) != 0 || len(input.ToolChoice) != 0 ||
+					!strings.Contains(input.System, "untrusted JSON evidence") || !strings.Contains(input.System, "Japanese") ||
+					!slices.Equal(input.Messages, []ai.Message{{Role: ai.RoleUser, Content: string(evidence)}}) {
+					t.Errorf("review request: %+v, %v", input, err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"model":"fixture-model","stop_reason":%q,"content":[{"type":"text","text":%q}]}`, tc.stop, tc.answer)
+			}))
+			defer srv.Close()
+			mid, run, err := webbundlereview.APIReviewer(t.Context(), nil, "fixture-manager", extwire.WebBundleReviewerSelection{Provider: "launcher.api"}, "ja",
+				func(context.Context) (ai.Config, error) {
+					return ai.Config{BaseURL: srv.URL, Model: "fixture-model", APIKey: "fixture-key"}, nil
+				}, ai.New)
+			if err != nil || mid != "" {
+				t.Fatalf("manager-local reviewer: %q %v", mid, err)
+			}
+			if got := run(t.Context(), job); got.Failure != tc.want || tc.want == "" && got.Verdict != extwire.WebBundlePass {
+				t.Fatalf("review result: %+v", got)
+			}
+			missing := job
+			missing.Snapshot.Contents = maps.Clone(job.Snapshot.Contents)
+			delete(missing.Snapshot.Contents, "index.html")
+			if got := run(t.Context(), missing); got.Failure != extwire.ReviewMissing {
+				t.Errorf("missing evidence: %+v", got)
+			}
+			other := job
+			other.Job.Binding.MachineID = "some-node"
+			if got := run(t.Context(), other); got.Failure != extwire.ReviewUnavailable {
+				t.Errorf("unbound manager review: %+v", got)
+			}
+			if len(calls) != 1 {
+				t.Fatalf("expected one tool-free API request, sent %d", len(calls))
+			}
+		})
 	}
 }
 

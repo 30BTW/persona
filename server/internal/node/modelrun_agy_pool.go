@@ -1285,7 +1285,7 @@ func (n *Node) startAgyWarmWorker(
 		return nil, agyWarmStartError, err
 	}
 
-	isoHome, err := n.prepareAgyIsolatedHome(workerDir)
+	isoHome, err := n.prepareAgyIsolatedHome(workerDir, false)
 	if err != nil {
 		return nil, agyWarmStartError, err
 	}

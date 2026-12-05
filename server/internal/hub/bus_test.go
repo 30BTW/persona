@@ -239,9 +239,10 @@ func TestBusHello(t *testing.T) {
 			// the finished push's timings: the manager's to apply (fleet_push.go there)
 			Notify:      assistantwire.NotifyTimings{DoneDelayMS: 60000, LongTurnMS: 60000, BackgroundHoldMS: 7200000},
 			PersonaView: true, HTMLViews: true, // the cards, always on, for a manager from before #5509
-			SecretHandoffGate: true,  // this hub checks who approves a hand-off card (secret_handoff.go)
-			ArchivedApart:     true,  // it takes a machine's archived rows apart from its list (fleet.archived, #6836)
-			ApprovalMirrors:   true}} // display-only approval copies are capability-negotiated per client
+			SecretHandoffGate:        true, // this hub checks who approves a hand-off card (secret_handoff.go)
+			ArchivedApart:            true, // it takes a machine's archived rows apart from its list (fleet.archived, #6836)
+			ApprovalMirrors:          true, // display-only approval copies are capability-negotiated per client
+			WebBundleReviewSelection: true}}
 	// Push grading is on unless the owner switched it off (#22529): the hello carries the switch and the cards section.
 	want.Hello.QuietPush, want.Hello.PushGradingCards = h.pushGradingForHello(t.Context(), assistantwire.AssistantID)
 	if !want.Hello.QuietPush || want.Hello.PushGradingCards == nil {

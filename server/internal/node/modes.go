@@ -150,16 +150,7 @@ func validModesFor(launcher, mode, effort string) error {
 	if mode != "" && !slices.Contains(permissionModes, mode) {
 		return fmt.Errorf("unknown permission mode %q", mode)
 	}
-	levels := effortLevels
-	switch launcherAgentType(launcher) {
-	case "codex":
-		levels = append([]string{effortAuto}, proto.CodexEffortLevels...)
-	case traexAgent:
-		levels = proto.CodexEffortLevels
-	case agyAgent:
-		levels = proto.EffortLevels
-	}
-	if effort != "" && !slices.Contains(levels, effort) {
+	if !proto.ValidModelRunEffort(launcherAgentType(launcher), effort) {
 		return fmt.Errorf("unknown effort level %q", effort)
 	}
 	return nil

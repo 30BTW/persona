@@ -77,9 +77,17 @@ func TestWebBundleSingleOwnerAPI(t *testing.T) {
 		}
 		intent, _ := json.Marshal(map[string]any{"page_revision": initial["page_revision"], "digest": initial["digest"]})
 		do(http.StatusConflict, http.MethodPost, ownerPath+"/authorize", tc.ownerToken, string(intent))
-		do(http.StatusAccepted, http.MethodPost, ownerPath+"/review", tc.ownerToken, string(intent))
+		reviewBody, machine := "", "fixture-computer"
+		if tc.page == "device" {
+			body, _ := json.Marshal(extwire.WebBundleReviewRequest{Reviewer: &fixtureWebBundleAPIReviewer})
+			reviewBody, machine = string(body), ""
+		}
+		do(http.StatusAccepted, http.MethodPost, ownerPath+"/review", tc.ownerToken, reviewBody)
 		eventually(t, 5*time.Second, "passing review shared by both owner credentials", func() bool {
-			return do(http.StatusOK, http.MethodGet, ownerPath, tc.otherToken, "")["state"] == string(extwire.WebBundlePendingOwner)
+			status := do(http.StatusOK, http.MethodGet, ownerPath, tc.otherToken, "")
+			receipt, _ := status["receipt"].(map[string]any)
+			return status["state"] == string(extwire.WebBundlePendingOwner) && receipt["machine_id"] == machine &&
+				receipt["digest"] == initial["digest"] && receipt["activation_id"] == initial["activation_id"]
 		})
 		if got := do(http.StatusOK, http.MethodPost, ownerPath+"/authorize", tc.ownerToken, string(intent)); got["state"] != string(extwire.WebBundleEnabled) {
 			t.Fatalf("enabled status: %v", got)
