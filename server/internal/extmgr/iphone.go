@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -717,6 +718,10 @@ const iphoneApprovals = 8
 
 // callIPhoneTool runs iphone_status, iphone_look or iphone_do for the assistant's conversation sessionID.
 func (h *Manager) callIPhoneTool(ctx context.Context, sessionID, name string, args json.RawMessage) proto.ToolResult {
+	return h.callIPhoneToolFrom(ctx, "", sessionID, name, args)
+}
+
+func (h *Manager) callIPhoneToolFrom(ctx context.Context, callerMachine, sessionID, name string, args json.RawMessage) proto.ToolResult {
 	var a struct {
 		Phone      string          `json:"phone"`
 		Screenshot *bool           `json:"screenshot"`
@@ -758,7 +763,7 @@ func (h *Manager) callIPhoneTool(ctx context.Context, sessionID, name string, ar
 		}
 	}
 	raw, _ := json.Marshal(in)
-	by := h.assistantAsker(sessionID, m.cfg.ID)
+	by := h.callerAsker(callerMachine, sessionID, m.cfg.ID)
 	what := iphoneLogWhat(op, a.Steps)
 	if op == "do" {
 		// One do at a time on this iPhone, held until its approvals are answered and it is done: while a card waits
@@ -782,9 +787,10 @@ func (h *Manager) callIPhoneTool(ctx context.Context, sessionID, name string, ar
 			break
 		}
 		card, input := iphoneCard(h.userLang(), d.Name, res.Approval)
-		if ok, outcome := h.approveOutcome(ctx, by, name, card, input); !ok {
-			h.logf("[%s] %s %s (%s, step %d %s)", m.cfg.ID, name, refusalWord(outcome), what, res.Approval.Step, res.Approval.Action)
-			return notApproved(outcome)
+		class := devicecontrol.IPhoneApprovalDecisionClass(res.Approval)
+		if r, _ := h.approveCardWithClass(ctx, by, name, card, input, class, false); r.Allow == nil || !*r.Allow {
+			h.logf("[%s] %s %s (%s, step %d %s)", m.cfg.ID, name, refusalWord(r.Outcome()), what, res.Approval.Step, res.Approval.Action)
+			return notApprovedResolution(r)
 		}
 		// Resumed with the approval alone: the node holds the pending do. A phone busy with another call keeps the
 		// approval pending: the same id is tried again, without asking the owner again.

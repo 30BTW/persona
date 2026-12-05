@@ -187,6 +187,18 @@ func (s *Service) custodyChain(ctx context.Context, machine, session string) (cu
 	return chain, f == nil
 }
 
+func (s *Service) custodyConversationChain(ctx context.Context, conversation string) (custody.Chain, bool) {
+	var zero custody.Chain
+	main := s.settings(ctx).Main
+	if main == "" || conversation == "" {
+		return zero, false
+	}
+	var facts custodyadapt.Facts
+	s.custodyPlaces(ctx, map[string]bool{conversation: true}, &facts)
+	chain, f := kitoutcome.Unpack(facts.ResolveConversation(main, conversation))
+	return chain, f == nil
+}
+
 func (s *Service) custodyFacts(ctx context.Context, machine, session string) (string, custodyadapt.Facts) {
 	main := s.settings(ctx).Main
 	var rows []db.CustodyRow

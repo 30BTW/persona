@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lcuconfirm"
@@ -363,6 +364,10 @@ const computerMost = 60000
 
 // callComputerTool runs computer_state or computer_run for the assistant's conversation sessionID.
 func (h *Manager) callComputerTool(ctx context.Context, sessionID, name string, args json.RawMessage) proto.ToolResult {
+	return h.callComputerToolFrom(ctx, "", sessionID, name, args)
+}
+
+func (h *Manager) callComputerToolFrom(ctx context.Context, callerMachine, sessionID, name string, args json.RawMessage) proto.ToolResult {
 	var a struct {
 		Machine    string          `json:"machine"`
 		App        string          `json:"app"`
@@ -414,14 +419,15 @@ func (h *Manager) callComputerTool(ctx context.Context, sessionID, name string, 
 			return proto.TextResult(err.Error(), true)
 		}
 	}
-	declined := func(what, outcome string) proto.ToolResult {
-		h.logf("[%s] %s %s (%s)", m.cfg.ID, name, refusalWord(outcome), what)
-		return notApproved(outcome)
+	declined := func(what string, r proto.Resolution) proto.ToolResult {
+		h.logf("[%s] %s %s (%s)", m.cfg.ID, name, refusalWord(r.Outcome()), what)
+		return notApprovedResolution(r)
 	}
+	by := h.callerAsker(callerMachine, sessionID, m.cfg.ID)
 	apps, whole := callApps(name, a.App, a.Script, a.Steps)
 	if name == "computer_state" {
-		if _, ok, outcome := h.approveAppsOutcome(ctx, m, h.assistantAsker(sessionID, m.cfg.ID), name, apps, whole, args, nil); !ok {
-			return declined("look", outcome)
+		if _, ok, r := h.approveAppsResolution(ctx, m, by, name, apps, whole, args, nil); !ok {
+			return declined("look", r)
 		}
 		shot := a.Screenshot == nil || *a.Screenshot
 		return h.computerState(ctx, m, session, sessionID, a.App, a.Query, shot, a.PID, a.WindowID)
@@ -500,12 +506,14 @@ func (h *Manager) callComputerTool(ctx context.Context, sessionID, name string, 
 		return refuse(v)
 	}
 	what := computerSummary(h.userLang(), m.name(), tool, a.Script, a.Steps)
-	asked, ok, outcome := h.approveAppsOutcome(ctx, m, h.assistantAsker(sessionID, m.cfg.ID), name, apps, whole, args, known)
+	asked, ok, r := h.approveAppsResolution(ctx, m, by, name, apps, whole, args, known)
 	if ok && h.cua().Confirm && !asked {
-		ok, outcome = h.approveOutcome(ctx, h.assistantAsker(sessionID, m.cfg.ID), name, what, args)
+		class := devicecontrol.ComputerDecisionClass(name, nil, apps, args)
+		r, _ = h.approveCardWithClass(ctx, by, name, what, args, class, false)
+		ok = r.Allow != nil && *r.Allow
 	}
 	if !ok {
-		return declined(computerLogWhat(tool, a.Script, a.Steps), outcome)
+		return declined(computerLogWhat(tool, a.Script, a.Steps), r)
 	}
 	if asked || h.cua().Confirm { // a card may have waited minutes: look again
 		if v := guard(tool, in); v.Why != "" {

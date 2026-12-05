@@ -20,6 +20,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -432,6 +434,19 @@ func notApproved(outcome string) proto.ToolResult {
 	return proto.TextResult(prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{Outcome: outcome, Nothing: "nothing was done"}), true)
 }
 
+// notApprovedResolution surfaces an explicit supervisor denial (with its reason, never claiming the user declined it)
+// while keeping notApproved's exact contract for user declines and unanswered outcomes.
+func notApprovedResolution(r proto.Resolution) proto.ToolResult {
+	if devicecontrol.SupervisorDenied(r) {
+		reason := strings.TrimSpace(r.Reason)
+		if reason != "" {
+			return proto.TextResult("The supervisor denied this device-control request (the user did NOT decline it): "+reason+". Nothing was done.", true)
+		}
+		return proto.TextResult("The supervisor denied this device-control request (the user did NOT decline it); nothing was done.", true)
+	}
+	return notApproved(r.Outcome())
+}
+
 // refusalWord is how the log says a card ended that did not let a call go: "declined" only for the user's own decline.
 func refusalWord(outcome string) string {
 	if outcome == proto.OutcomeDeclined {
@@ -479,7 +494,7 @@ func (h *Manager) waitInteraction(ctx context.Context, ix proto.Interaction) (pr
 		return proto.Resolution{}, errAssistantOffline
 	}
 	r, err := h.opts.Ask(ctx, ix)
-	if r.Allow != nil && *r.Allow && !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) {
+	if r.Allow != nil && *r.Allow && !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !devicecontrol.SupervisorAllowed(ix, r, time.Now()) {
 		r.Allow = nil
 	}
 	if proto.InternalMaintenanceApproval(ix) && r.Remembered {

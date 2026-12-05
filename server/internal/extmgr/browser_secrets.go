@@ -254,9 +254,9 @@ func (h *Manager) callBrowserWithSecrets(ctx context.Context, m *Machine, sessio
 	if approvedBy == "rule" && h.machineExtension(egoExtensionID).Confirm {
 		first, _, _ := strings.Cut(strings.TrimSpace(script), "\n")
 		args, _ := json.Marshal(map[string]any{"machine": m.cfg.ID, "script": script})
-		if ok, outcome := h.approveOutcome(ctx, by, "browser_run", i18n.T(h.userLang(), "hub-browser.confirm_script",
-			i18n.Args{"machine": m.name(), "line": first}), args); !ok {
-			return notApproved(outcome)
+		if r, _ := h.approveCardWithClass(ctx, by, "browser_run", i18n.T(h.userLang(), "hub-browser.confirm_script",
+			i18n.Args{"machine": m.name(), "line": first}), args, proto.DecisionInPerson, false); r.Allow == nil || !*r.Allow {
+			return notApprovedResolution(r)
 		}
 	}
 	host := site[strings.Index(site, "://")+3:]

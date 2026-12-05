@@ -888,13 +888,13 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 	case assistant && name == larkImageTool:
 		return h.callLarkImage(ctx, args), true
 	case assistant && isComputerTool(name):
-		return h.callComputerTool(ctx, session, name, args), true
+		return h.callComputerToolFrom(ctx, machine, session, name, args), true
 	case assistant && isBrowserTool(name):
 		return h.callBrowserTool(ctx, machine, session, name, args), true
 	case assistant && isCloudTool(name):
 		return h.callCloudTool(ctx, session, name, args), true
 	case assistant && isIPhoneTool(name):
-		return h.callIPhoneTool(ctx, session, name, args), true
+		return h.callIPhoneToolFrom(ctx, machine, session, name, args), true
 	case assistant && isSubscriptionTool(name):
 		return h.callSubscriptionTool(ctx, asker{machine, session}, name, args), true
 	case assistant && isOrcaBotTool(name):

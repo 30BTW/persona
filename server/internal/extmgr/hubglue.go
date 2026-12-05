@@ -92,6 +92,14 @@ func (h *Manager) assistantAsker(sessionID, machine string) asker {
 	return asker{machine, ""}
 }
 
+// callerAsker preserves the calling conversation's actual machine when known, falling back to assistantAsker.
+func (h *Manager) callerAsker(callerMachine, sessionID, targetMachine string) asker {
+	if sessionID != "" && callerMachine != "" {
+		return asker{callerMachine, sessionID}
+	}
+	return h.assistantAsker(sessionID, targetMachine)
+}
+
 // assistantToolsNow are the assistant's tools as it last listed them (none before it connects): a connector's tool
 // may not shadow one (builtinTools).
 func (h *Manager) assistantToolsNow() []proto.Tool {

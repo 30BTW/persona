@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -648,7 +649,7 @@ func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.
 		if _, ok := parkWatchReviewInput(ix); ok {
 			checked.Summary = ""
 		}
-		why := userApproval(checked)
+		why := devicecontrol.OwnerRefusalRequired(checked, userApproval(checked))
 		if why == "" && s.ownersOwnCard(ctx, checked) {
 			why = "is the owner's own decision"
 		}

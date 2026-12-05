@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -2466,6 +2467,15 @@ func (s *Service) ownCard(ctx context.Context, ix proto.Interaction) proto.Inter
 		return ix
 	}
 	ix.NoHandBack = true
+	if devicecontrol.IsTool(ix.ToolName) && !ix.DecisionClass.Valid() && !secretOrForm(ix) && !ix.OutwardWrite {
+		class := devicecontrol.OwnerDecisionClass(ix)
+		if !devicecontrol.IsReadOnlyTool(ix.ToolName) {
+			class = proto.HigherDecisionClass(class, permissionDecisionClass(ix))
+		}
+		if class.Valid() {
+			ix.DecisionClass, ix.OutwardWrite = class, class == proto.DecisionOutward
+		}
+	}
 	kept := strings.TrimSpace(ix.AlwaysLabel) != ""
 	ix.AlwaysHonored = &kept
 	if ix.ToolTitle == "" {

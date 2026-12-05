@@ -129,7 +129,7 @@ func (s *Service) ownerKeepsAgentCard(ctx context.Context, ix proto.Interaction)
 		return false
 	}
 	switch s.inputCardSource(ix, false) {
-	case cardConfirmOutbound, cardExtensionApproval, cardToolPermission:
+	case cardConfirmOutbound, cardExtensionApproval, cardToolPermission, cardDeviceControl:
 		return false
 	}
 	if cfg.supervisorConversation(ix.SessionID) {

@@ -3,7 +3,6 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -11,9 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -252,69 +253,16 @@ func cardGateClass(source string, n Notification) assistantwire.PushGateClass {
 	return assistantwire.PushGateSilent
 }
 
-// cardPushLevel derives a card's push level from its existing ledger category and ask_user decision rights.
-// Owner decisions interrupt, except a priority question, which can wait. Subscribed alerts and non-owner cards are P1.
-// Explicit escalation levels are handled by notifyInteractionAt, before this helper is called.
 func cardPushLevel(ix proto.Interaction) string {
 	return cardPushLevelForSource(inputCardSourceWithWhy(ix, false, ""), ix)
 }
 
-// cardPushLevelForSource is the pure level rule, kept apart from the source table so every category shares one switch.
 func cardPushLevelForSource(source string, ix proto.Interaction) string {
-	if ix.ToolName == cardAskUser {
-		if source == cardDecisionDirection {
-			var rights struct {
-				WhyOwner string `json:"why_owner"`
-			}
-			_ = json.Unmarshal(ix.ToolInput, &rights)
-			if strings.TrimSpace(rights.WhyOwner) == whyPriority {
-				return assistantwire.LevelP1
-			}
-		}
-		if source == cardAskUser && ix.DecisionClass == "" {
-			return assistantwire.LevelP1
-		}
-		return assistantwire.LevelP0
-	}
-	if cat := cardCategoryOf(source); cat >= cardCatDirection && cat <= cardCatInPerson {
-		return assistantwire.LevelP0
-	}
-	return assistantwire.LevelP1
+	return cardpolicy.PushLevelForSource(source, cardCategoryOf(source), ix)
 }
 
-// decisionCardSource maps a decision's why_owner to its fixed ledger source constant.
-// Empty or unknown why_owner falls back to legacy cardDecision (kind 1).
-func decisionCardSource(whyOwner string) string {
-	switch strings.TrimSpace(whyOwner) {
-	case whyPriority, whyAcceptance:
-		return cardDecisionDirection
-	case whyOnlyOwnerKnow:
-		return cardDecisionOwnerKnows
-	case whyVisible:
-		return cardDecisionOutward
-	case whyIrreversible:
-		return cardDecisionIrreversible
-	default:
-		return cardDecision
-	}
-}
-
-// escalatedCardSource maps an ask_escalate why_owner to its fixed ledger source constant.
-// Empty or unknown why_owner falls back to legacy cardAskEscalated (kind 1).
-func escalatedCardSource(whyOwner string) string {
-	switch strings.TrimSpace(whyOwner) {
-	case whyPriority, whyAcceptance:
-		return cardAskEscalatedDirection
-	case whyOnlyOwnerKnow:
-		return cardAskEscalatedOwnerKnows
-	case whyVisible:
-		return cardAskEscalatedOutward
-	case whyIrreversible:
-		return cardAskEscalatedIrreversible
-	default:
-		return cardAskEscalated
-	}
-}
+func decisionCardSource(whyOwner string) string  { return cardpolicy.DecisionCardSource(whyOwner) }
+func escalatedCardSource(whyOwner string) string { return cardpolicy.EscalatedCardSource(whyOwner) }
 
 type cardSourceKey struct{}
 
@@ -329,44 +277,12 @@ func cardSourceOf(ctx context.Context) string {
 	return s
 }
 
-// settingsDecisionCardSource maps a trusted DecisionClass stamped on a persona_settings card to its fixed ledger source.
 func settingsDecisionCardSource(class proto.DecisionClass) string {
-	switch class {
-	case proto.DecisionDirection:
-		return cardSettingsDirection
-	case proto.DecisionOwnerKnows:
-		return cardSettingsOwnerKnows
-	case proto.DecisionOutward:
-		return cardSettingsOutward
-	case proto.DecisionMoney:
-		return cardSettingsMoney
-	case proto.DecisionIrreversible:
-		return cardSettingsIrreversible
-	case proto.DecisionInPerson:
-		return cardSettingsInPerson
-	default:
-		return ""
-	}
+	return cardpolicy.SettingsDecisionCardSource(class)
 }
 
-// decisionClassCardSource maps a trusted server-produced DecisionClass to its fixed ledger source.
 func decisionClassCardSource(class proto.DecisionClass) string {
-	switch class {
-	case proto.DecisionDirection:
-		return cardOwnerDirection
-	case proto.DecisionOwnerKnows:
-		return cardOwnerKnows
-	case proto.DecisionOutward:
-		return cardOutboundWrite
-	case proto.DecisionMoney:
-		return cardOwnerMoney
-	case proto.DecisionIrreversible:
-		return cardOwnerIrreversible
-	case proto.DecisionInPerson:
-		return cardOwnerInPerson
-	default:
-		return ""
-	}
+	return cardpolicy.DecisionClassCardSource(class)
 }
 
 // ownCardSource is the source of a card the manager asks itself (ask) when its caller named none.
@@ -427,13 +343,14 @@ func hubCardSource(ix proto.Interaction) string {
 	case "subscription_save":
 		return cardSubscriptionSave
 	}
-	if ix.Kind != proto.IxPermission || ix.SessionTitle != "Persona" {
+	if ix.Kind != proto.IxPermission {
 		return ""
 	}
-	for _, p := range []string{"iphone_", "computer_", "browser_"} {
-		if strings.HasPrefix(ix.ToolName, p) {
-			return cardDeviceControl
-		}
+	if devicecontrol.IsTool(ix.ToolName) && !ix.OutwardWrite && !secretOrForm(ix) {
+		return cardDeviceControl
+	}
+	if ix.SessionTitle != "Persona" {
+		return ""
 	}
 	if ix.OutwardWrite || slices.Contains(outboundVerbs, connector.WriteVerb(ix.ToolName)) {
 		return cardOutboundWrite
@@ -474,6 +391,8 @@ func inputCardSourceWithWhy(ix proto.Interaction, escalated bool, whyOwner strin
 	switch {
 	case secretOrForm(ix):
 		return cardAgentSecretForm
+	case ownerAuthLinkQuestion(ix):
+		return cardOwnerInPerson
 	case ix.Kind == proto.IxPermission && ix.OutwardWrite:
 		return cardOutboundWrite
 	case escalated:
