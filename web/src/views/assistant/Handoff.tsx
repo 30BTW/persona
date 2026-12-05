@@ -8,7 +8,7 @@ import { openAgent, openTask } from "../../lib/handoff";
 import { field, sentByPersona, startFailure, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { startFailureCardLine } from "../../lib/start-failure";
 import { interruption, todoStatusLabel, TODO_STATUS_INFO, type Todo, type TodoAgent, type TodoStatus } from "../../lib/todos";
-import { ago, stateOf } from "../../lib/format";
+import { stateOf, when } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
 import { taskSessionLookup, useStore, type State } from "../../lib/store";
 import { PHONE, useMedia } from "../../lib/viewport";
@@ -136,10 +136,10 @@ export function lastActive(session: Pick<Session, "activity_at" | "updated_at"> 
   const at = session?.activity_at || session?.updated_at;
   const ts = at ? Date.parse(at) : NaN;
   if (!Number.isFinite(ts)) return undefined;
-  if (compact) return ago(at, now, "short") || undefined;
+  if (compact) return when(at, now) || undefined;
   if (now - ts < 45_000) return t("assistant-tasks.handoff_active_now");
-  const when = ago(at, now);
-  return when ? t("assistant-tasks.handoff_last_active", { when }) : undefined;
+  const words = when(at, now);
+  return words ? t("assistant-tasks.handoff_last_active", { when: words }) : undefined;
 }
 
 /** `row`: one row of a hand-off group's card (HandoffGroup.tsx), no card of its own, its open arrow on hover. */

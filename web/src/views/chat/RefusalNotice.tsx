@@ -1,7 +1,7 @@
 // A Claude Code model_refusal_* record (#2528), loaded only when such a record is in the transcript. Keeping this
 // notice and its words outside the eagerly loaded Lines module keeps rare recovery UI off the first screen.
 import { refusalFacts } from "../../lib/model-fallback";
-import { clock } from "../../lib/format";
+import { whenExact } from "../../lib/format";
 import type { Item } from "../../lib/types";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
@@ -19,7 +19,7 @@ export function RefusalNotice({ item, plain }: { item: Item; plain?: boolean }) 
   if (plain) {
     if (fallback) return <ModelChangeDivider from={f.original} to={f.fallback!} refusal={{ category: f.category }} />;
     return (
-      <div role="separator" aria-label={t("chat-refusal.plain_refused")} title={clock(item.ts)} data-testid="refusal-notice" className="flex min-w-0 items-center gap-2.5 py-2 text-submeta text-orange select-none">
+      <div role="separator" aria-label={t("chat-refusal.plain_refused")} title={whenExact(item.ts)} data-testid="refusal-notice" className="flex min-w-0 items-center gap-2.5 py-2 text-submeta text-orange select-none">
         <span aria-hidden className="h-px min-w-4 flex-1 bg-line-strong" />
         <span aria-hidden className="flex min-w-0 items-center gap-1.5">
           <Icon name="warning" size={12} className="shrink-0" />
@@ -50,7 +50,7 @@ export function RefusalNotice({ item, plain }: { item: Item; plain?: boolean }) 
     </>
   );
   return (
-    <div role="note" data-testid="refusal-notice" title={clock(item.ts)} className="flex w-full items-start gap-2 rounded-card bg-orange-tint px-3 py-2 text-left shadow-hairline">
+    <div role="note" data-testid="refusal-notice" title={whenExact(item.ts)} className="flex w-full items-start gap-2 rounded-card bg-orange-tint px-3 py-2 text-left shadow-hairline">
       <Icon name="warning" size={13} className="mt-[3px] shrink-0 text-orange" />
       <span className="flex min-w-0 flex-col gap-0.5 text-label leading-relaxed text-ink-2">
         <span className="font-semibold text-ink">{t("chat-refusal.refusal_title")}</span>

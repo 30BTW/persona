@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FeedItem } from "../../lib/feed";
 import { draftTasks } from "./Tasks";
 import MessageDraft from "./MessageDraft";
+import { when, whenExact } from "../../lib/format";
 
 // The card "Reply drafted from the task's progress" (#1519): drawn from what the hub records on it, so a reload keeps it sent.
 describe("a message card", () => {
@@ -41,6 +42,16 @@ describe("a message card", () => {
     expect(html).not.toContain("<textarea");
     expect(html).not.toContain("发送");
     expect(html).not.toContain("稍后");
+  });
+
+  it("writes the send's time by the one time rule, with the exact time for hover and screen readers", () => {
+    const at = "2026-11-04T10:23:00Z";
+    const html = renderToStaticMarkup(<MessageDraft tasks={draftTasks} item={card({ sent_at: at, sent: "确实是 bug，谢谢指出（改过）" })} />);
+    expect(html).toContain("<time");
+    expect(html).toContain(at); // the moment itself, for anything reading the markup
+    expect(html).toContain(`title="${whenExact(at)}"`); // hover
+    expect(html).toContain(`<span class="sr-only">${whenExact(at)}</span>`); // screen readers
+    expect(html).toContain(`>${when(at)}<`); // the words on screen: how long ago today, the date before today
   });
 
   it("keeps a recorded send without showing the draft as the sent text", () => {

@@ -12,6 +12,7 @@ vi.hoisted(() => {
 });
 
 import { currentLanguage, initI18n, t } from "../../i18n";
+import { when } from "../../lib/format";
 import { getFeedState, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { handoffFrom } from "../../lib/handoff";
 import { setAgentOpenMode } from "../../lib/agent-open";
@@ -385,6 +386,20 @@ describe("the card's words", () => {
     expect(lastActive({ activity_at: new Date(now - 10_000).toISOString() }, now)).toBe(t("assistant-tasks.handoff_active_now"));
     expect(lastActive({ updated_at: new Date(now - 5 * 60_000).toISOString() }, now)).toMatch(/5/);
     expect(lastActive({}, now)).toBeUndefined();
+  });
+
+  it("writes that time by the one time rule: within today how long ago, before today the date", () => {
+    // 2026-11-10 10:00 local, so the hours below stay inside the same calendar day whatever the test machine's zone
+    const now = new Date(2026, 10, 10, 10, 0, 0).getTime();
+    const hoursAgo = new Date(now - 3 * 3600_000).toISOString();
+    const beforeToday = new Date(2026, 10, 4, 21, 30, 0).toISOString();
+    expect(lastActive({ updated_at: hoursAgo }, now)).toBe(t("assistant-tasks.handoff_last_active", { when: when(hoursAgo, now) }));
+    expect(lastActive({ updated_at: hoursAgo }, now)).toContain(t("lib-format.hours_ago", { count: 3 }));
+    // the date, never "6 days ago" or a weekday
+    expect(lastActive({ updated_at: beforeToday }, now)).toContain(when(beforeToday, now));
+    expect(lastActive({ updated_at: beforeToday }, now)).not.toMatch(/ago|前|日前/);
+    // the phone's narrow card writes the same words, not a short style of its own
+    expect(lastActive({ updated_at: beforeToday }, now, true)).toBe(when(beforeToday, now));
   });
 });
 
