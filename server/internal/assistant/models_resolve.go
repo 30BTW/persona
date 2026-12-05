@@ -342,7 +342,20 @@ func (s *Service) apiConfig(ctx context.Context, b ModelBinding) (ai.Config, err
 					return c, err
 				}
 				c.Model, b.Model = model, ""
-				key, err := s.openManagedKey(ctx, l, l.KeySealed, "")
+				// A launcher routed through another computer uses that
+				// machine's own key override when it has one (#23745);
+				// manager-owned calls keep the launcher global key.
+				effectiveSealed := l.KeySealed
+				keyMachine := ""
+				if via := strings.TrimSpace(l.ViaMachine); via != "" {
+					keyMachine = via
+					machineKeys, kerr := s.launcherMachineKeys(ctx)
+					if kerr != nil {
+						return c, kerr
+					}
+					effectiveSealed = s.keySealedFor(l, machineKeys[l.Name], via)
+				}
+				key, err := s.openManagedKey(ctx, l, effectiveSealed, keyMachine)
 				if err != nil {
 					return c, err
 				}
