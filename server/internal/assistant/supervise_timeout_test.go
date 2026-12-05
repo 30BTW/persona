@@ -309,7 +309,7 @@ func TestSupervisorTimeoutKeepsSourceWhenCheckpointFails(t *testing.T) {
 	if err := failed.PutSetting(context.Background(), settingsKey, s.settings(context.Background())); err != nil {
 		t.Fatal(err)
 	}
-	failed.failPut = errors.New("synthetic checkpoint failure")
+	failed.FailPuts(errors.New("synthetic checkpoint failure"))
 	s.setStore(func() Store { return failed })
 	s.drainHeldRelays(context.Background(), time.Now())
 	if s.queuedFor("conv2") != 1 || s.queuedFor("conv1") != 0 || len(f.notices()) != 0 {

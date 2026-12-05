@@ -150,7 +150,7 @@ func TestDigestTakenKeyIsToldAfterARestartOrAPutBack(t *testing.T) {
 		s, f := newQuietServiceOn(t, st)
 		_, g := reviewWaitingTodo(t, s)
 		let := heldDigest(t, s, func() { s.signal(g) })
-		st.failKey(superviseDedupKey, errors.New("database away"))
+		st.FailKey(superviseDedupKey, errors.New("database away"))
 		let()
 		b := &s.supervise
 		waitFor(t, "the signal put back", func() bool {
@@ -164,7 +164,7 @@ func TestDigestTakenKeyIsToldAfterARestartOrAPutBack(t *testing.T) {
 		b.digestMu.Lock()
 		g.Detail = "做完了，PR 也更新了"
 		s.signal(g)
-		st.failKey(superviseDedupKey, nil)
+		st.FailKey(superviseDedupKey, nil)
 		b.digestMu.Unlock()
 		waitFor(t, "the message", func() bool { return len(f.notices()) >= 1 })
 		settledDigests(t, s)

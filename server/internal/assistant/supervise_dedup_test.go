@@ -234,17 +234,13 @@ func TestSupervisionPRConflictReservationRollbackAndFailure(t *testing.T) {
 	if err != nil || len(out) != 1 {
 		t.Fatalf("rolled-back conflict was lost after restart: %v, %v", out, err)
 	}
-	st.mu.Lock()
-	st.failPut = errors.New("synthetic dedup write failure")
-	st.mu.Unlock()
+	st.FailPuts(errors.New("synthetic dedup write failure"))
 	g.Key = "https://github.com/example/app/pull/12@head-b"
 	_, kept, _, err := restarted.reserveSupervision(ctx, []prompts.SuperviseEntry{e}, []superviseSignal{g}, now.Add(2*time.Hour))
 	if err == nil || len(kept) != 1 {
 		t.Fatalf("unpersisted reservation was accepted: %v, %v", kept, err)
 	}
-	st.mu.Lock()
-	st.failPut = nil
-	st.mu.Unlock()
+	st.FailPuts(nil)
 	out, _, _, err = restarted.reserveSupervision(ctx, []prompts.SuperviseEntry{e}, []superviseSignal{g}, now.Add(3*time.Hour))
 	if err != nil || len(out) != 1 {
 		t.Fatalf("failed reservation poisoned the new head: %v, %v", out, err)
@@ -253,7 +249,7 @@ func TestSupervisionPRConflictReservationRollbackAndFailure(t *testing.T) {
 
 func TestSupervisionPRConflictFailedDispatchReleasesReservation(t *testing.T) {
 	st := &memStore{}
-	st.failKey(relayKey, errors.New("synthetic relay queue read failure"))
+	st.FailKey(relayKey, errors.New("synthetic relay queue read failure"))
 	s, f, task := newPRConflictTask(t, st)
 	ctx := context.Background()
 	if err := s.applyPRStatus(ctx, task, TodoPRStatus{
@@ -271,7 +267,7 @@ func TestSupervisionPRConflictFailedDispatchReleasesReservation(t *testing.T) {
 	if s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{g}, "", time.Now(), time.Time{}) {
 		t.Fatal("failed dispatch and queue admission were accepted")
 	}
-	st.failKey(relayKey, nil)
+	st.FailKey(relayKey, nil)
 	f.mu.Lock()
 	f.failAssistant = nil
 	f.mu.Unlock()

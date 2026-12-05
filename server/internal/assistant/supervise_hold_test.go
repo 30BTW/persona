@@ -442,7 +442,7 @@ func TestSupervisionHoldClearFailurePreventsOwnerSendUntilRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeErr := errors.New("synthetic hold clear failure")
-	st.setFailPut(writeErr)
+	st.FailPuts(writeErr)
 	send := func() error {
 		_, err := s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "conv1",
 			Params: map[string]any{"text": "Show the latest result."}})
@@ -451,7 +451,7 @@ func TestSupervisionHoldClearFailurePreventsOwnerSendUntilRetry(t *testing.T) {
 	if err := send(); !errors.Is(err, writeErr) || s.supervising("conv1") {
 		t.Fatalf("owner send with an uncleared durable hold = %v", err)
 	}
-	st.setFailPut(nil)
+	st.FailPuts(nil)
 	if err := send(); err != nil {
 		t.Fatal(err)
 	}

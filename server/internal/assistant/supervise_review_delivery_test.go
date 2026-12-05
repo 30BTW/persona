@@ -321,15 +321,11 @@ func TestForgetTaskPRKeepsStateOnWriteFailure(t *testing.T) {
 	}
 	pr := "https://github.com/o/r/pull/9"
 	s.setTaskStage(ctx, todo.ID, "review", pr)
-	st.mu.Lock()
-	st.failPut = errors.New("database unavailable")
-	st.mu.Unlock()
+	st.FailPuts(errors.New("database unavailable"))
 	if err := s.forgetTaskPR(ctx, todo.ID, pr, "https://github.com/o/r/pull/8"); err == nil {
 		t.Fatal("non-PR removal succeeded without persisting it")
 	}
-	st.mu.Lock()
-	st.failPut = nil
-	st.mu.Unlock()
+	st.FailPuts(nil)
 	if got := todoNow(s, todo.ID); got.PRURL != pr {
 		t.Fatalf("in-memory task changed on failed write: %+v", got)
 	}

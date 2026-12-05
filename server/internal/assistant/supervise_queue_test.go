@@ -136,7 +136,8 @@ func TestQueuedDigestKeepsUnreadableTasks(t *testing.T) {
 func TestQueuedDigestKeepsFailedCheckpoint(t *testing.T) {
 	s, f, tasks := queuedDigestFixture(t, "Accepted example", "Recoverable example")
 	closeTodo(t, s, tasks[0].ID)
-	st := &memStore{failPut: errors.New("synthetic checkpoint failure")}
+	st := &memStore{}
+	st.FailPuts(errors.New("synthetic checkpoint failure"))
 	oldStore := s.storeAccessor()
 	s.setStore(func() Store { return st })
 	drainQueuedDigest(t, s, f)

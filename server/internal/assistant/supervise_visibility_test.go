@@ -227,7 +227,7 @@ func TestSupervisionReservationRollbackAndFailure(t *testing.T) {
 	if err != nil || len(out) != 1 {
 		t.Fatalf("failed delivery poisoned retry: %v, %v", out, err)
 	}
-	st.failKey(superviseDedupKey, errors.New("synthetic read failure"))
+	st.FailKey(superviseDedupKey, errors.New("synthetic read failure"))
 	_, kept, _, err := s.reserveSupervision(ctx, []prompts.SuperviseEntry{e}, []superviseSignal{g}, now.Add(time.Minute))
 	if err == nil || len(kept) != 1 {
 		t.Fatal("read failure was treated as an empty successful history")

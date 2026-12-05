@@ -358,12 +358,12 @@ func TestConversationSendWithoutWakeSurvivesRestartAndFailedSave(t *testing.T) {
 	if n, ok := s.keepRelayLater("conv1", msg); !ok || n != 1 {
 		t.Fatalf("keep = %d, %v", n, ok)
 	}
-	st.setFailPut(errors.New("database unavailable"))
+	st.FailPuts(errors.New("database unavailable"))
 	msg.Text = "Not saved."
 	if _, ok := s.keepRelayLater("conv1", msg); ok {
 		t.Fatal("a failed save was acknowledged")
 	}
-	st.setFailPut(nil)
+	st.FailPuts(nil)
 	// The failed write must not leak an unacknowledged message into the next delivery.
 	text, _ := s.relayLaterFor(context.Background(), "conv1")
 	if !strings.Contains(text, "Acknowledged.") || strings.Contains(text, "Not saved.") {
@@ -460,7 +460,7 @@ func TestQuietRelayRetryKeepsItsOriginalCarryAcrossRestart(t *testing.T) {
 func TestQuietRelayCarrySaveFailureStopsBeforeTheNodeWrite(t *testing.T) {
 	st := &memStore{}
 	s, f := newQuietServiceOn(t, st)
-	st.setFailPut(errors.New("database unavailable"))
+	st.FailPuts(errors.New("database unavailable"))
 	err := s.call(context.Background(), "server", DeviceAssistantSend,
 		map[string]any{"session_id": "conv1", "once_id": "delivery-one", "text": "Please check the build.", "resume_only": true}, nil)
 	if err == nil || f.sentTo("conv1") != 0 {
