@@ -26,11 +26,11 @@ func TestOwnerMessagesToolIsTheOwnersOnly(t *testing.T) {
 	run := func() (string, error) {
 		return r.answerOwners(context.Background(), json.RawMessage(`{"since":"2026-11-20T00:00:00Z","until":"2026-11-27T00:00:00Z"}`))
 	}
-	if out, err := run(); err == nil || !strings.Contains(err.Error(), "only available") || len(h.reads) != 0 {
-		t.Fatalf("a call that is not the owner's own: %q, %v, reads %v", out, err, h.reads)
+	if out, err := run(); err == nil || !strings.Contains(err.Error(), "only available") || len(h.readList()) != 0 {
+		t.Fatalf("a call that is not the owner's own: %q, %v, reads %v", out, err, h.readList())
 	}
 	h.owners = true
-	if out, err := run(); err != nil || !strings.Contains(out, `"owner_typed":1`) || len(h.diskAsks) != 1 {
-		t.Fatalf("the owner's own call: %q, %v, disk %v", out, err, h.diskAsks)
+	if out, err := run(); err != nil || !strings.Contains(out, `"owner_typed":1`) || len(h.diskList()) != 1 {
+		t.Fatalf("the owner's own call: %q, %v, disk %v", out, err, h.diskList())
 	}
 }

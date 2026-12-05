@@ -6,7 +6,9 @@ import (
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -288,9 +290,26 @@ type fakeHost struct {
 	persona  []proto.Session
 	pages    *ownerPages
 	senders  map[string]func(proto.SendersRequest) (proto.SendersResult, error)
+	owners   bool
+	// The node calls a scan makes run at once (one per machine), so what they note is kept under mu: read it through
+	// readList and diskList.
+	mu       sync.Mutex
 	reads    []string
 	diskAsks []proto.SenderQuery
-	owners   bool
+}
+
+// readList is the sessions read so far, as machine/session.
+func (h *fakeHost) readList() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.reads)
+}
+
+// diskList is the lines asked of the computers' disks so far.
+func (h *fakeHost) diskList() []proto.SenderQuery {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.diskAsks)
 }
 
 type fakeMachine struct {
@@ -315,14 +334,18 @@ func (h *fakeHost) start(t *testing.T) *fakeHost {
 			p := params.(map[string]any)
 			session, _ := p["session_id"].(string)
 			before, _ := p["before_seq"].(int)
+			h.mu.Lock()
 			h.reads = append(h.reads, machine+"/"+session)
+			h.mu.Unlock()
 			return h.pages.read(ctx, machine, session, before)
 		case proto.MethodSessionsSenders:
 			req := params.(proto.SendersRequest)
 			if !req.Valid() {
 				return nil, errors.New("invalid request")
 			}
+			h.mu.Lock()
 			h.diskAsks = append(h.diskAsks, req.Lines...)
+			h.mu.Unlock()
 			if f := h.senders[machine]; f != nil {
 				return f(req)
 			}
@@ -418,22 +441,22 @@ func TestOwnerMessagesTool(t *testing.T) {
 	if strings.Join(res.Unread, "|") != "Studio: offline" {
 		t.Fatalf("unread %q", res.Unread)
 	}
-	for _, s := range h.reads {
+	for _, s := range h.readList() {
 		if s != "mac/web" && s != "mac/lane" && s != "old/box" {
 			t.Fatalf("read %s", s)
 		}
 	}
 	// Only the lines nothing read proves went to the disk, with the receiving session's pane.
-	if len(h.diskAsks) != 3 || h.diskAsks[0].Session != "web" || h.diskAsks[0].Pane != "w1:p2" || h.diskAsks[0].Lookback != 1800 {
-		t.Fatalf("asked the disk about %+v", h.diskAsks)
+	if disk := h.diskList(); len(disk) != 3 || disk[0].Session != "web" || disk[0].Pane != "w1:p2" || disk[0].Lookback != 1800 {
+		t.Fatalf("asked the disk about %+v", disk)
 	}
-	reads := len(h.reads)
+	reads := len(h.readList())
 	next := call(map[string]any{"since": "2026-11-20T00:00:00Z", "until": "2026-12-04T00:00:00Z", "sources": []string{ownerSourceAgent}, "limit": 1, "cursor": res.NextCursor})
 	if len(next.Messages) != 1 || next.Messages[0].Text == res.Messages[0].Text || next.NextCursor != "" {
 		t.Fatalf("second page %+v next %q", next.Messages, next.NextCursor)
 	}
-	if len(h.reads) != reads {
-		t.Fatalf("the second page read the fleet again (%d reads, then %d)", reads, len(h.reads))
+	if again := len(h.readList()); again != reads {
+		t.Fatalf("the second page read the fleet again (%d reads, then %d)", reads, again)
 	}
 	byText := map[string]ownerRow{}
 	for _, row := range call(map[string]any{"since": "2026-11-20T00:00:00Z", "until": "2026-12-04T00:00:00Z"}).Messages {
