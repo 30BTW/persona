@@ -286,6 +286,7 @@ func startData(t *testing.T, err error) map[string]string {
 // with shell_waiting, the question, the tab's last lines and where the tab is kept. The tab stays open, until it
 // expires; then it is closed.
 func TestStartLeavesAStartupQuestionAndKeepsTheTab(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	withPaneShell(t, "/bin/zsh")
 	n, f, home := herdrNode(t)
 	watchShell(n)
@@ -334,6 +335,7 @@ func TestStartLeavesAStartupQuestionAndKeepsTheTab(t *testing.T) {
 
 // A kept tab an agent came up in after all is not closed when its time is up.
 func TestKeptStartTabWithAnAgentStays(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	withPaneShell(t, "/bin/zsh")
 	n, f, home := herdrNode(t)
 	watchShell(n)
@@ -357,6 +359,7 @@ func TestKeptStartTabWithAnAgentStays(t *testing.T) {
 // A question that goes away (someone answered it, or it timed out by itself) is not a failed start: the line is typed
 // once the shell is back at its prompt.
 func TestStartTypesOnceTheQuestionIsAnswered(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	withPaneShell(t, "/bin/zsh")
 	n, f, home := herdrNode(t)
 	watchShell(n)
@@ -381,6 +384,7 @@ func TestStartTypesOnceTheQuestionIsAnswered(t *testing.T) {
 // nor is one whose prompt is being drawn again (powerlevel10k's instant prompt, then the real one). The start types once
 // only the shell is in front and the screen has stayed the same for a moment.
 func TestStartWaitsForTheShellToSettle(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	withPaneShell(t, "/bin/zsh")
 	n, f, home := herdrNode(t)
 	watchShell(n)
@@ -409,6 +413,7 @@ func TestStartWaitsForTheShellToSettle(t *testing.T) {
 
 // bash and fish at their prompts settle as zsh does, and fish gets its source line.
 func TestStartSettlesOnBashAndFish(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	for _, tc := range []struct{ shell, prompt, verb string }{
 		{"bash", "user@host:~/proj$ ", ". "},
 		{"fish", "user@host ~/proj> ", "source "},
@@ -439,6 +444,7 @@ func TestStartSettlesOnBashAndFish(t *testing.T) {
 // Something ate the typed line's head after all (a question the settle wait could not see): the shell's answer for
 // what was left ends the wait at once, the same line is typed again once the shell is at rest, and the start goes on.
 func TestStartTypesARejectedLineAgain(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	withPaneShell(t, "/bin/zsh")
 	n, f, home := herdrNode(t)
 	watchShell(n)
@@ -488,6 +494,7 @@ func TestStartTypesARejectedLineAgain(t *testing.T) {
 // A line the shell refuses twice ends the start with start_line_rejected and the shell's line, within seconds, and
 // closes the tab.
 func TestStartLineRejectedTwiceClosesTheTab(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	withPaneShell(t, "/bin/zsh")
 	n, f, home := herdrNode(t)
 	watchShell(n)
