@@ -287,7 +287,9 @@
                   "verdict": "Choose a release window",
                   "asked_at": "2026-10-05T10:00:00Z",
                   "recommend": "Proceed",
-                  "question": "Release today?",
+                  "question": "Release today?\n\nThe release checks passed; the rollout takes about an hour.",
+                  "headline": "Release today?",
+                  "detail": "The release checks passed; the rollout takes about an hour.",
                   "options": [
                     {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout"},
                     {"label": "Hold", "leads_to": "Review tomorrow"}
@@ -453,7 +455,9 @@
                     "verdict": "Choose a release window",
                     "asked_at": "2026-10-05T10:00:00Z",
                     "recommend": "Proceed",
-                    "question": "Release today?",
+                    "question": "Release today?\n\nThe release checks passed; the rollout takes about an hour.",
+                    "headline": "Release today?",
+                    "detail": "The release checks passed; the rollout takes about an hour.",
                     "options": [
                       {
                         "id": "opt_proceed",
@@ -754,7 +758,9 @@
                 "verdict": "Choose a release window",
                 "asked_at": "2026-10-05T10:00:00Z",
                 "recommend": "Proceed",
-                "question": "Release today?",
+                "question": "Release today?\n\nThe release checks passed; the rollout takes about an hour.",
+                "headline": "Release today?",
+                "detail": "The release checks passed; the rollout takes about an hour.",
                 "options": [
                   {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout"},
                   {"label": "Hold", "leads_to": "Review tomorrow"}
@@ -997,7 +1003,9 @@
                   "verdict": "Choose a release window",
                   "asked_at": "2026-10-05T10:00:00Z",
                   "recommend": "Proceed",
-                  "question": "Release today?",
+                  "question": "Release today?\n\nThe release checks passed; the rollout takes about an hour.",
+                  "headline": "Release today?",
+                  "detail": "The release checks passed; the rollout takes about an hour.",
                   "options": [
                     {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout"},
                     {"label": "Hold", "leads_to": "Review tomorrow"}

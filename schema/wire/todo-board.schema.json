@@ -320,6 +320,18 @@
         "resume_terminal": {"$ref": "#/$defs/TodoDecisionTerminal"},
         "terminal_option": {"type": "string"},
         "question": {"type": "string"},
+        "headline": {
+          "type": "string",
+          "description": "A decision's question in one sentence, the words its card leads with. Absent from an older manager: clients draw question."
+        },
+        "detail": {
+          "type": "string",
+          "description": "The rest of a decision's question (the headline's overflow, the reason, the evidence), without the follow-up preview or the visual evidence; absent when the headline says it all."
+        },
+        "follow_up_preview": {
+          "type": "string",
+          "description": "What choosing an option sends as a one-shot bot message, and where, in the words question appends; absent when no option sends one."
+        },
         "why_owner": {"type": "string"},
         "options": {"type": "array", "items": {"$ref": "#/$defs/TodoDecisionOption"}},
         "cost_of_waiting": {"type": "string"},

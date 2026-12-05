@@ -28,11 +28,12 @@ import (
 // to-do's own /todos/<id> page.
 //
 // A decision also carries what makes it answerable where it is listed (#3804, decision.go): question, what is to be
-// decided; why_owner, why only the owner can decide; options, the recommended first, each with what it leads to;
-// cost_of_waiting; from and stands, where the task came from and where it stands, as the hub knows them, and background,
-// both in one line in the request's language; deadline, and default: "taken" when the recommendation is taken at the
-// deadline, "never" when it never is; responses, the fixed answers the accept route takes besides an option. A
-// decision from before #3804 has none of them.
+// decided, in one text for older clients, and the same apart: headline (one sentence), detail (the rest) and
+// follow_up_preview (what an option sends, #23229); why_owner, why only the owner can decide; options, the recommended
+// first, each with what it leads to; cost_of_waiting; from and stands, where the task came from and where it stands, as
+// the hub knows them, and background, both in one line in the request's language; deadline, and default: "taken" when
+// the recommendation is taken at the deadline, "never" when it never is; responses, the fixed answers the accept route
+// takes besides an option. A decision from before #3804 has none of them.
 type todoAsk struct {
 	assistantwire.TodoDecisionAsk
 	// Questions retains an expired ask_user card's original form, including multiple questions/selections.
@@ -183,23 +184,16 @@ func (s *Service) todoAsksInZone(ctx context.Context, loc *time.Location, ids ma
 				}
 			}
 			a.Question, a.Responses, a.Response = decisionFullQuestion(&w.ask), ownerResponses, w.ask.Response
-			if hasOptionFollowUps(&w.ask) {
-				if preview := formatCompositeFollowUpsSection(l, &w.ask, nil, false); preview != "" {
-					if a.Question != "" {
-						a.Question += "\n\n" + preview
-					} else {
-						a.Question = preview
-					}
-				}
+			a.Headline, a.Detail = decisionHeadlineAndDetail(&w.ask)
+			// question goes on with the follow-up preview and the visual evidence, which the parts leave to their own fields.
+			a.FollowUpPreview = formatCompositeFollowUpsSection(l, &w.ask, nil, false)
+			if a.FollowUpPreview != "" {
+				a.Question = strings.TrimPrefix(a.Question+"\n\n"+a.FollowUpPreview, "\n\n")
 			}
 			if w.ask.VisualEvidence.HasAny() {
 				a.VisualEvidence = w.ask.VisualEvidence.ToTodoView()
 				if plain := formatVisualEvidencePlain(l, w.ask.VisualEvidence); plain != "" {
-					if a.Question != "" {
-						a.Question += "\n\n" + plain
-					} else {
-						a.Question = plain
-					}
+					a.Question = strings.TrimPrefix(a.Question+"\n\n"+plain, "\n\n")
 				}
 			}
 			a.ForBriefing = w.ask.ForBriefing

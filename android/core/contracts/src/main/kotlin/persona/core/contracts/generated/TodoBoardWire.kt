@@ -645,6 +645,21 @@ data class TodoDecisionAsk(
     @SerialName("resume_terminal") val resumeTerminal: TodoDecisionTerminal? = null,
     @SerialName("terminal_option") val terminalOption: String? = null,
     val question: String? = null,
+    /**
+     * A decision's question in one sentence, the words its card leads with. Absent from an older manager: clients
+     * draw question.
+     */
+    val headline: String? = null,
+    /**
+     * The rest of a decision's question (the headline's overflow, the reason, the evidence), without the follow-up
+     * preview or the visual evidence; absent when the headline says it all.
+     */
+    val detail: String? = null,
+    /**
+     * What choosing an option sends as a one-shot bot message, and where, in the words question appends; absent when
+     * no option sends one.
+     */
+    @SerialName("follow_up_preview") val followUpPreview: String? = null,
     @SerialName("why_owner") val whyOwner: String? = null,
     val options: List<TodoDecisionOption>? = null,
     @SerialName("cost_of_waiting") val costOfWaiting: String? = null,

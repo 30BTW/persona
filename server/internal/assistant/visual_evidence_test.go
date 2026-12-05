@@ -409,8 +409,8 @@ func TestVisualEvidenceDecisionCardEndToEndAllLocales(t *testing.T) {
 			}
 			q, _ := listed["question"].(string)
 			for _, want := range []string{"LCP (p95)", "https://preview.example.com/staging", "Overview (pre-uploaded)"} {
-				if !strings.Contains(q, want) {
-					t.Errorf("todoAsk.question missing visual plain summary %q:\n%s", want, q)
+				if head, _ := listed["headline"].(string); !strings.Contains(q, want) || head == "" || strings.Contains(head, want) || listed["detail"] != nil {
+					t.Errorf("todoAsk question %q, headline %q, detail %v: want visual plain summary %q in the question alone (#23229)", q, head, listed["detail"], want)
 				}
 			}
 		})

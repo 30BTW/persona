@@ -1175,6 +1175,15 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
     public var resumeTerminal: TodoDecisionTerminal?
     public var terminalOption: String?
     public var question: String?
+    /// A decision's question in one sentence, the words its card leads with. Absent from an older manager: clients
+    /// draw question.
+    public var headline: String?
+    /// The rest of a decision's question (the headline's overflow, the reason, the evidence), without the follow-up
+    /// preview or the visual evidence; absent when the headline says it all.
+    public var detail: String?
+    /// What choosing an option sends as a one-shot bot message, and where, in the words question appends; absent when
+    /// no option sends one.
+    public var followUpPreview: String?
     public var whyOwner: String?
     public var options: [TodoDecisionOption]?
     public var costOfWaiting: String?
@@ -1188,7 +1197,7 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
     public var suggestion: TodoDecisionRuleSuggestion?
     public var forBriefing: Bool?
 
-    public init(outcome: String? = nil, verdict: String = "", summary: String? = nil, recommend: String? = nil, link: String? = nil, askedAt: String = "", risk: String? = nil, resumeTerminal: TodoDecisionTerminal? = nil, terminalOption: String? = nil, question: String? = nil, whyOwner: String? = nil, options: [TodoDecisionOption]? = nil, costOfWaiting: String? = nil, from: TodoDecisionOrigin? = nil, stands: String? = nil, background: String? = nil, deadline: String? = nil, `default`: String? = nil, responses: [String]? = nil, response: String? = nil, suggestion: TodoDecisionRuleSuggestion? = nil, forBriefing: Bool? = nil) {
+    public init(outcome: String? = nil, verdict: String = "", summary: String? = nil, recommend: String? = nil, link: String? = nil, askedAt: String = "", risk: String? = nil, resumeTerminal: TodoDecisionTerminal? = nil, terminalOption: String? = nil, question: String? = nil, headline: String? = nil, detail: String? = nil, followUpPreview: String? = nil, whyOwner: String? = nil, options: [TodoDecisionOption]? = nil, costOfWaiting: String? = nil, from: TodoDecisionOrigin? = nil, stands: String? = nil, background: String? = nil, deadline: String? = nil, `default`: String? = nil, responses: [String]? = nil, response: String? = nil, suggestion: TodoDecisionRuleSuggestion? = nil, forBriefing: Bool? = nil) {
         self.outcome = outcome
         self.verdict = verdict
         self.summary = summary
@@ -1199,6 +1208,9 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
         self.resumeTerminal = resumeTerminal
         self.terminalOption = terminalOption
         self.question = question
+        self.headline = headline
+        self.detail = detail
+        self.followUpPreview = followUpPreview
         self.whyOwner = whyOwner
         self.options = options
         self.costOfWaiting = costOfWaiting
@@ -1224,6 +1236,9 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
         case resumeTerminal = "resume_terminal"
         case terminalOption = "terminal_option"
         case question
+        case headline
+        case detail
+        case followUpPreview = "follow_up_preview"
         case whyOwner = "why_owner"
         case options
         case costOfWaiting = "cost_of_waiting"
@@ -1250,6 +1265,9 @@ public nonisolated struct TodoDecisionAsk: Codable, Hashable, Sendable {
         self.resumeTerminal = try? c.decodeIfPresent(TodoDecisionTerminal.self, forKey: .resumeTerminal)
         self.terminalOption = try? c.decodeIfPresent(String.self, forKey: .terminalOption)
         self.question = try? c.decodeIfPresent(String.self, forKey: .question)
+        self.headline = try? c.decodeIfPresent(String.self, forKey: .headline)
+        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
+        self.followUpPreview = try? c.decodeIfPresent(String.self, forKey: .followUpPreview)
         self.whyOwner = try? c.decodeIfPresent(String.self, forKey: .whyOwner)
         self.options = try? c.decodeIfPresent([TodoDecisionOption].self, forKey: .options)
         self.costOfWaiting = try? c.decodeIfPresent(String.self, forKey: .costOfWaiting)

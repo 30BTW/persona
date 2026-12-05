@@ -400,6 +400,21 @@ export interface TodoDecisionAsk {
   resume_terminal?: TodoDecisionTerminal;
   terminal_option?: string;
   question?: string;
+  /**
+   * A decision's question in one sentence, the words its card leads with. Absent from an older manager: clients draw
+   * question.
+   */
+  headline?: string;
+  /**
+   * The rest of a decision's question (the headline's overflow, the reason, the evidence), without the follow-up
+   * preview or the visual evidence; absent when the headline says it all.
+   */
+  detail?: string;
+  /**
+   * What choosing an option sends as a one-shot bot message, and where, in the words question appends; absent when no
+   * option sends one.
+   */
+  follow_up_preview?: string;
   why_owner?: string;
   options?: TodoDecisionOption[];
   cost_of_waiting?: string;

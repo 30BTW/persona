@@ -407,28 +407,37 @@ type TodoDecisionRuleSuggestion struct {
 
 // TodoDecisionAsk: the to-do's own answerable ask. Expired multi-question forms are handled separately on the to-do.
 type TodoDecisionAsk struct {
-	Outcome        string                      `json:"outcome,omitempty"`
-	Verdict        string                      `json:"verdict"`
-	Summary        string                      `json:"summary,omitempty"`
-	Recommend      string                      `json:"recommend,omitempty"`
-	Link           string                      `json:"link,omitempty"`
-	AskedAt        time.Time                   `json:"asked_at"`
-	Risk           string                      `json:"risk,omitempty"`
-	ResumeTerminal *TodoDecisionTerminal       `json:"resume_terminal,omitempty"`
-	TerminalOption string                      `json:"terminal_option,omitempty"`
-	Question       string                      `json:"question,omitempty"`
-	WhyOwner       string                      `json:"why_owner,omitempty"`
-	Options        []TodoDecisionOption        `json:"options,omitempty"`
-	CostOfWaiting  string                      `json:"cost_of_waiting,omitempty"`
-	From           *TodoDecisionOrigin         `json:"from,omitempty"`
-	Stands         string                      `json:"stands,omitempty"`
-	Background     string                      `json:"background,omitempty"`
-	Deadline       time.Time                   `json:"deadline,omitzero"`
-	Default        string                      `json:"default,omitempty"`
-	Responses      []string                    `json:"responses,omitempty"`
-	Response       string                      `json:"response,omitempty"`
-	Suggestion     *TodoDecisionRuleSuggestion `json:"suggestion,omitempty"`
-	ForBriefing    bool                        `json:"for_briefing,omitempty"`
+	Outcome        string                `json:"outcome,omitempty"`
+	Verdict        string                `json:"verdict"`
+	Summary        string                `json:"summary,omitempty"`
+	Recommend      string                `json:"recommend,omitempty"`
+	Link           string                `json:"link,omitempty"`
+	AskedAt        time.Time             `json:"asked_at"`
+	Risk           string                `json:"risk,omitempty"`
+	ResumeTerminal *TodoDecisionTerminal `json:"resume_terminal,omitempty"`
+	TerminalOption string                `json:"terminal_option,omitempty"`
+	Question       string                `json:"question,omitempty"`
+	// A decision's question in one sentence, the words its card leads with. Absent from an older manager: clients draw
+	// question.
+	Headline string `json:"headline,omitempty"`
+	// The rest of a decision's question (the headline's overflow, the reason, the evidence), without the follow-up
+	// preview or the visual evidence; absent when the headline says it all.
+	Detail string `json:"detail,omitempty"`
+	// What choosing an option sends as a one-shot bot message, and where, in the words question appends; absent when no
+	// option sends one.
+	FollowUpPreview string                      `json:"follow_up_preview,omitempty"`
+	WhyOwner        string                      `json:"why_owner,omitempty"`
+	Options         []TodoDecisionOption        `json:"options,omitempty"`
+	CostOfWaiting   string                      `json:"cost_of_waiting,omitempty"`
+	From            *TodoDecisionOrigin         `json:"from,omitempty"`
+	Stands          string                      `json:"stands,omitempty"`
+	Background      string                      `json:"background,omitempty"`
+	Deadline        time.Time                   `json:"deadline,omitzero"`
+	Default         string                      `json:"default,omitempty"`
+	Responses       []string                    `json:"responses,omitempty"`
+	Response        string                      `json:"response,omitempty"`
+	Suggestion      *TodoDecisionRuleSuggestion `json:"suggestion,omitempty"`
+	ForBriefing     bool                        `json:"for_briefing,omitempty"`
 }
 
 // TodoPendingDecision: A batch-answerable decision and its exact ask round, selected by the manager.

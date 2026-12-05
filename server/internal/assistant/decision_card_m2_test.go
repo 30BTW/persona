@@ -324,8 +324,8 @@ func TestDecisionSchemaHeadlineAndEvidenceDetailSplit(t *testing.T) {
 		}
 		// Web / API listedAsk.question preserves both headline and evidence_detail (no Web degradation).
 		ask := listedAsk(t, s, todo.ID)
-		if ask == nil || ask["question"] != head+"\n\n"+detail {
-			t.Fatalf("listed ask.question = %v, want headline + evidence_detail", ask["question"])
+		if ask == nil || ask["question"] != head+"\n\n"+detail || ask["headline"] != head || ask["detail"] != detail {
+			t.Fatalf("listed ask = %v, want question headline + evidence_detail, and both apart (#23229)", ask)
 		}
 		// Feishu card keeps evidence_detail inside collapsible_panel only.
 		after := posts()[before:]
@@ -366,8 +366,8 @@ func TestDecisionSchemaHeadlineAndEvidenceDetailSplit(t *testing.T) {
 			t.Fatalf("overflow missing from EvidenceDetail: %q", a.EvidenceDetail)
 		}
 		// Full legacy reason preserved on API for Web/Android/Apple.
-		if ask := listedAsk(t, s, todo.ID); ask == nil || ask["question"] != legacyReason {
-			t.Fatalf("listed ask.question = %v, want full legacy reason", ask["question"])
+		if ask := listedAsk(t, s, todo.ID); ask == nil || ask["question"] != legacyReason || ask["headline"] != wantHead || ask["detail"] != strings.TrimPrefix(legacyReason, wantHead+" ") {
+			t.Fatalf("listed ask = %v, want question the full legacy reason, headline its first sentence, detail the rest", ask)
 		}
 		after := posts()[before:]
 		if len(after) != 1 || !strings.Contains(after[0], `"tag":"collapsible_panel"`) {
@@ -900,8 +900,8 @@ func TestDecisionM2FullQuestionPreservesEvidenceAndNoDuplicate(t *testing.T) {
 			t.Fatalf("decisionFullQuestion =\n%q\nwant:\n%q", got, want)
 		}
 		ask := listedAsk(t, s, todo.ID)
-		if ask == nil || ask["question"] != want {
-			t.Fatalf("listed ask.question =\n%v\nwant:\n%q", ask["question"], want)
+		if ask == nil || ask["question"] != want || ask["headline"] != headline || ask["detail"] != reason+"\n\n"+detail {
+			t.Fatalf("listed ask =\n%v\nwant question:\n%q\nand the headline and the rest apart (#23229)", ask, want)
 		}
 	})
 }

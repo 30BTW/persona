@@ -348,8 +348,8 @@ func TestCompositeOneShotHappyPathCardPreviewAndSingleUse(t *testing.T) {
 			t.Fatalf("askView.Risk = %q, want %q", askView.Risk, assistantwire.OwnerAskRiskOpen)
 		}
 		for _, want := range []string{targetGroup, approvedMsg, "larkcli"} {
-			if !strings.Contains(askView.Question, want) {
-				t.Errorf("todoAsk.Question missing preview %q:\n%s", want, askView.Question)
+			if !strings.Contains(askView.Question, want) || !strings.Contains(askView.FollowUpPreview, want) || askView.Headline == "" || strings.Contains(askView.Headline+askView.Detail, want) {
+				t.Errorf("todoAsk question %q, follow_up_preview %q, headline + detail %q: want preview %q in the question and apart (#23229)", askView.Question, askView.FollowUpPreview, askView.Headline+askView.Detail, want)
 			}
 		}
 
