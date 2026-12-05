@@ -98,7 +98,7 @@ internal fun ChatMessageActions(
                         val draft = starredChat.draft(item, target) ?: return@launch
                         val loadText: (suspend () -> String)? = if (item.fullSize != null) {
                             {
-                                val raw = repository.fullText(key, item.id)
+                                val raw = repository.fullText(key, source.itemId)
                                 if (target.user) messageModel(raw, item.from, user = true).plain else raw
                             }
                         } else null

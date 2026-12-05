@@ -137,6 +137,7 @@ internal fun ChatPageListEffects(
     jumpItem: MutableState<String?>, headerFold: ChatHeaderFold, foldsHeader: Boolean, reduceMotion: Boolean,
     headerBusy: Boolean, list: LazyListState, seenBlocked: Boolean, currentLinesByKey: State<Map<String, ChatLine>>,
     reportedSeen: MutableState<Item?>,
+    canonicalItemIds: Map<String, String> = emptyMap(),
 ) {
     val busy by rememberUpdatedState(headerBusy)
     LaunchedEffect(headerFold, foldsHeader, reduceMotion) {
@@ -160,7 +161,7 @@ internal fun ChatPageListEffects(
     ChatSearchNavigation(search, chatList, lines, foldErrors)
     JumpToDecisionSource(key, decisionSource, repository, offline = offline)
     ChatMessageJump(key, repository, chatList, lines, hasOlder, loading || loadingOlder, search,
-        onItem = { jumpItem.value = it }, onNotice = { notice.value = it })
+        onItem = { jumpItem.value = it }, onNotice = { notice.value = it }, canonicalItemIds = canonicalItemIds)
     val linesByKey by currentLinesByKey
     var seen by reportedSeen
     LaunchedEffect(list, seenBlocked) {

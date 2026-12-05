@@ -97,7 +97,7 @@ internal fun replyQuickActions(
     return buildList {
         add(QuickAction.Copy)
         if (canQuote) add(QuickAction.Quote)
-        if (canFork && Rewind.forkable(target.id)) add(QuickAction.Fork)
+        if (canFork && Rewind.forkable(target.canonicalId)) add(QuickAction.Fork)
         add(QuickAction.More)
     }
 }
@@ -319,7 +319,7 @@ private fun QuickActionRow(
                         }
                         QuickAction.Quote -> menu.quote?.invoke(target)
                         QuickAction.Edit -> menu.editTarget?.invoke(target) ?: menu.edit?.invoke(target.editText)
-                        QuickAction.Fork -> menu.fork?.invoke(target.id)
+                        QuickAction.Fork -> menu.fork?.invoke(target.canonicalId)
                         QuickAction.More -> menu.open(target)
                     }
                 },

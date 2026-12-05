@@ -597,6 +597,7 @@ internal fun rememberChatPageRewindEdit(
             items = branchView.visibleItems,
             liveText = if (branchView.viewingHistory) emptyMap() else snapshot.liveText,
             streamingItemIds = if (branchView.viewingHistory) emptySet() else snapshot.streamingItemIds,
+            canonicalItemIds = if (branchView.viewingHistory) emptyMap() else snapshot.canonicalItemIds,
             hasOlder = if (branchView.viewingHistory) false else snapshot.hasOlder,
         )
     }

@@ -74,7 +74,8 @@ internal fun currentEngineSnapshot(snapshot: ChatSnapshot, windows: List<EngineH
     val ids = items.mapTo(hashSetOf()) { it.id }
     return snapshot.copy(items = items, hasOlder = snapshot.hasOlder && !complete,
         loadingOlder = snapshot.loadingOlder && !complete,
-        liveText = snapshot.liveText.filterKeys { it in ids }, streamingItemIds = snapshot.streamingItemIds.intersect(ids))
+        liveText = snapshot.liveText.filterKeys { it in ids }, streamingItemIds = snapshot.streamingItemIds.intersect(ids),
+        canonicalItemIds = snapshot.canonicalItemIds.filterKeys { it in ids })
 }
 
 /** Each load reads one page on demand. It neither subscribes to stopped sessions nor marks old messages seen. */

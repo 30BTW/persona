@@ -160,7 +160,8 @@ object Rewind {
      * "Branch to new chat" is offered on a reply that is a transcript line of its own (`<uuid>#<n>`): lines without a uuid are
      * `line<seq>`, which the node cannot find (web `moreActions`).
      */
-    fun forkable(itemId: String): Boolean = itemId.contains('#') && !itemId.startsWith("line")
+    fun forkable(itemId: String): Boolean =
+        itemId.contains('#') && !itemId.startsWith("line") && !itemId.startsWith("realtime-")
 
     /** Evaluates the shared rewind/edit eligibility contract (`spec/fixtures/rewind-edit/eligibility.json`, #18238). */
     fun evaluate(input: RewindEligibilityInput): RewindEligibility = evaluateEligibility(input)

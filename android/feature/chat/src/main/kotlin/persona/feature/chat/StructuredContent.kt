@@ -45,6 +45,16 @@ import persona.core.designsystem.icons.PhIcons
 
 
 /**
+ * Display-ID -> canonical server transcript-ID aliases for settled streaming replies.
+ * Keeps LazyColumn/message rendering keys on stable display IDs while server-keyed lookups resolve canonical IDs.
+ */
+internal val LocalCanonicalItemIds = compositionLocalOf<Map<String, String>> { emptyMap() }
+
+internal fun Map<String, String>.canonicalItemId(id: String): String = this[id] ?: id
+
+internal fun Map<String, String>.displayItemId(id: String): String = entries.firstOrNull { it.value == id }?.key ?: id
+
+/**
  * An agent's words (a reply, or narration inside a work line): Markdown, its file paths as chips, a long press for the
  * message menu. A text the hub cut (`full_size`) shows the part the page carries and "Show full text (N KB)", which loads the
  * rest in place (R3).
@@ -64,11 +74,12 @@ internal fun MessageContent(item: Item, user: Boolean, update: ChatTextUpdate? =
         ancillaryStream.update(text, hostnames = LocalChatPorts.current?.hostnames.orEmpty(), linkable = emptySet())
     } else null
     val model = ancillary?.model ?: remember(text, item.from, user) { messageModel(text, item.from, user) }
+    val canonicalId = LocalCanonicalItemIds.current.canonicalItemId(item.id)
     val uri = LocalUriHandler.current
     // Forward (#3901) takes the transcript's text and who wrote it when that is another session (a relay, its "From" card).
     val target = MessageTarget(item.id, model.plain, user, model.editText(), raw = text,
         from = item.from?.takeIf { it.isNotBlank() } ?: (model.parts.singleOrNull() as? MessagePart.Source)?.name?.takeIf { it.isNotBlank() },
-        time = item.ts, cut = item.id.takeIf { cut }, starItem = item)
+        time = item.ts, cut = canonicalId.takeIf { cut }, starItem = item, canonicalId = canonicalId)
     val ownReply = item.role == "assistant" && item.from.isNullOrBlank() && item.source == null
     val preparedImages = if (user) PreparedReplyImages(null, model.files)
         else rememberPreparedReplyImages(model, ownReply, LocalChatRowActions.current)
@@ -83,7 +94,7 @@ internal fun MessageContent(item: Item, user: Boolean, update: ChatTextUpdate? =
                     SelectableWords(target) {
                         Column(Modifier.fillMaxWidth()) {
                             MessageParts(model.parts, user, item.id, boxed = boxed, streaming = update?.streaming == true,
-                                ancillaryCards = ancillary?.cards, ownReply = ownReply)
+                                ancillaryCards = ancillary?.cards, ownReply = ownReply, canonicalId = canonicalId)
                         }
                     }
                 }
@@ -121,7 +132,8 @@ private fun StreamingCursor() {
 
 @Composable
 private fun MessageParts(parts: List<MessagePart>, user: Boolean, id: String, onLastLine: ((Int) -> Unit)? = null, boxed: Boolean = false,
-    streaming: Boolean? = null, ancillaryCards: List<persona.core.domain.views.AssistantFence>? = null, ownReply: Boolean = false) {
+    streaming: Boolean? = null, ancillaryCards: List<persona.core.domain.views.AssistantFence>? = null, ownReply: Boolean = false,
+    canonicalId: String = id) {
     // Bubble padding below the last text line, so the reported extent reaches the bottom of the row.
     val bottomPadding = with(LocalDensity.current) { Tokens.Space.m.roundToPx() }
     // A reply's ```persona-view blocks are numbered across the whole text item: `<item id>/<n>`, the hub's key.
@@ -149,7 +161,7 @@ private fun MessageParts(parts: List<MessagePart>, user: Boolean, id: String, on
                     })
             } else AssistantAnswerFrame(boxed) {
                     ReplyMarkdown(part.text, "$id/$index", ownReply,
-                        viewKeys = { n -> persona.core.domain.views.AssistantFences.key(id, firstCard[index] + n) }, streaming = streaming)
+                        viewKeys = { n -> persona.core.domain.views.AssistantFences.key(canonicalId, firstCard[index] + n) }, streaming = streaming)
                 }
             is MessagePart.Source -> JGroupItem(GroupPosition.Single) {
                 Column(Modifier.fillMaxWidth().padding(10.dp.dense)) {

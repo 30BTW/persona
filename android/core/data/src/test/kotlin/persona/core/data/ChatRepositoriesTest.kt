@@ -539,6 +539,7 @@ class ChatRepositoriesTest {
         event(DeltaEvent(key.machineId, key.sessionId))
         assertEquals(draftId, snapshot.items.last().id)
         assertTrue(snapshot.streamingItemIds.isEmpty())
+        assertEquals(emptyMap<String, String>(), snapshot.canonicalItemIds)
 
         val args = buildJsonObject { put("query", "示例参数") }
         event(ToolCallEvent("call", "phone_example", args))
@@ -548,6 +549,7 @@ class ChatRepositoriesTest {
         transcript = listOf(user, tool, reply)
         event(ItemsEvent(key.machineId, key.sessionId, listOf(tool, reply), "h", 1, 3))
         assertEquals(listOf(user.id, tool.id, draftId), snapshot.items.map { it.id })
+        assertEquals(mapOf(draftId to reply.id), snapshot.canonicalItemIds)
         assertEquals(reply.text, snapshot.items.last().text)
         assertEquals("phone_example", snapshot.items[1].toolName)
         assertEquals(args, snapshot.items[1].toolInput)
@@ -557,6 +559,8 @@ class ChatRepositoriesTest {
         assertEquals(draftId, repository.observe(key).first().lastSeenMessageId)
         repository.fullText(key, draftId)
         assertEquals(reply.id, transport.fullItemId)
+        repository.loadImage(key, draftId)
+        assertEquals(reply.id, transport.imageItemId)
         // #5305: forking the shown reply sends the node its transcript id.
         var forkedAt: String? = null
         repository.trackActions(object : ChatActions {
@@ -595,11 +599,13 @@ class ChatRepositoriesTest {
         assertEquals(nextReply.text, snapshot.items.last().text)
         event(DeltaEvent(key.machineId, key.sessionId))
         assertEquals(nextDraftId, snapshot.items.last().id)
+        assertEquals(mapOf(draftId to reply.id, nextDraftId to nextReply.id), snapshot.canonicalItemIds)
         assertEquals(2, snapshot.items.count { it.role == "assistant" && it.kind == "text" })
 
         event(DeltaEvent(key.machineId, key.sessionId, "尚未落盘"))
         event(ItemsEvent(key.machineId, key.sessionId, listOf(user), "new-history", 0, 1))
         assertEquals(listOf(user), snapshot.items)
+        assertEquals(emptyMap<String, String>(), snapshot.canonicalItemIds)
         assertFalse(snapshot.ended)
     }
 

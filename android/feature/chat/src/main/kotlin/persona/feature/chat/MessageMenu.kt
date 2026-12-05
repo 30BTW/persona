@@ -58,6 +58,7 @@ internal data class MessageTarget(
     val starItem: persona.core.contracts.Item? = null,
     val hasImages: Boolean = false,
     val imageOnly: Boolean = false,
+    val canonicalId: String = id,
 )
 
 /** Which message the long-press menu is open for (iOS `MessageMenu`); the page shows the menu, rows open it. */
@@ -240,7 +241,7 @@ internal fun MessageMenuSheet(
     )
     // The modules' message actions (#13847), last, while a message's menu is open.
     val moduleActions = if (target == null || target.text.isBlank()) emptyList() else persona.core.moduleapi.LocalModuleActions.current.actions(
-        persona.core.moduleapi.MenuSlot.MessageActions, persona.core.moduleapi.ModuleActionTarget(messageId = target.id, text = target.text))
+        persona.core.moduleapi.MenuSlot.MessageActions, persona.core.moduleapi.ModuleActionTarget(messageId = target.canonicalId, text = target.text))
     val resolvedActions = if (target != null) {
         messageMenuActions(target, writes, onForward != null, resources, extras) { action ->
             when (action) {
@@ -257,7 +258,7 @@ internal fun MessageMenuSheet(
                 MessageAction.Context -> onContext(target.text)
                 MessageAction.Edit -> onEditTarget?.invoke(target) ?: onEdit(target.editText)
                 MessageAction.EditAsNew -> onEdit(target.editText)
-                MessageAction.Fork -> onFork?.invoke(target.id)
+                MessageAction.Fork -> onFork?.invoke(target.canonicalId)
                 MessageAction.Rewind -> rewinding = target
                 MessageAction.Delete -> onDelete?.invoke(target)
             }
@@ -359,14 +360,14 @@ internal fun messageActions(target: MessageTarget, writes: Boolean, forward: Boo
                     EditActionLabel.None -> Unit
                 }
             }
-            if (extras.fork && !target.user && Rewind.forkable(target.id)) add(MessageAction.Fork)
+            if (extras.fork && !target.user && Rewind.forkable(target.canonicalId)) add(MessageAction.Fork)
             if (extras.rewind && target.user && (eligibility.canRewind || (eligibility.isTransientBlock && !target.imageOnly))) {
                 add(MessageAction.Rewind)
             }
         } else {
             if (writes && target.user && target.text.isNotBlank()) add(MessageAction.Edit)
             // "Branch to new chat" on a reply that is a transcript line of its own; "Rewind to here" on your messages.
-            if (extras.fork && !target.user && Rewind.forkable(target.id)) add(MessageAction.Fork)
+            if (extras.fork && !target.user && Rewind.forkable(target.canonicalId)) add(MessageAction.Fork)
             if (extras.rewind && writes && target.user) add(MessageAction.Rewind)
         }
     }

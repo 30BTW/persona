@@ -345,8 +345,9 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
     // Glass draws the hub's task records among the lines, as iOS does (#4339 C13), and folds a supervision round into one
     // line there rather than moving it to the background record; Brief and Board keep both behind the trays.
     val inlineRecords = PersonaTheme.style == AppStyle.Glass
+    val resolvedJumpItem = jumpItem?.let(snapshot.canonicalItemIds::displayItemId)
     val backgroundFolding = if (foldsBackground || ((inlineRecords || !supervisingConversation) && renderStyle.compactToolSummary))
-        persona.core.domain.tasks.BackgroundFolding(openWork, search.selected?.itemId ?: jumpItem, rounds = foldsBackground) else null
+        persona.core.domain.tasks.BackgroundFolding(openWork, search.selected?.itemId ?: resolvedJumpItem, rounds = foldsBackground) else null
     val assistantPresentation = remember(projection, snapshot.items, feed, renderStyle, backgroundFolding, inlineRecords, supervisingConversation) {
         if (renderStyle.compactToolSummary) {
             val presentation = persona.core.domain.tasks.AssistantConversation.project(projection.lines, snapshot.items, backgroundFolding,
@@ -366,9 +367,9 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
     val childPlaces = remember(key) { persona.core.domain.lines.ChildSessionPlaces() }
     val places = remember(children) { childPlaces.places(children) }
     val earliest = remember(snapshot.hasOlder, snapshot.items) { loadedEarliest(snapshot.items, snapshot.hasOlder) }
-    val baseLines = remember(assistantPresentation, search.selected, jumpItem, feed, tasks, taskPlans, taskTodos,
+    val baseLines = remember(assistantPresentation, search.selected, resolvedJumpItem, feed, tasks, taskPlans, taskTodos,
         taskCardProjection, renderStyle, inlineRecords, nestedSubagents, viewedStrips, modelChanges, places, snapshot.hasOlder, earliest, openWork) {
-        searchVisibleLines(assistantPresentation.foreground, search.selected?.itemId ?: jumpItem)
+        searchVisibleLines(assistantPresentation.foreground, search.selected?.itemId ?: resolvedJumpItem)
             .let {
                 when {
                     tasks == null -> it
@@ -981,7 +982,8 @@ internal fun rememberChatPageForkRewind(key: SessionKey, chrome: ChatChromeBindi
     canSend: Boolean, localSending: Boolean, localQueued: Boolean, items: List<Item>, composer: ChatComposerState,
     flags: ChatPageFlags, notice: MutableState<String?>, res: android.content.res.Resources,
     scope: kotlinx.coroutines.CoroutineScope, sessions: SessionsRepository,
-    history: String? = null, viewingHistory: Boolean = false): ChatPageForkRewind {
+    history: String? = null, viewingHistory: Boolean = false,
+    canonicalItemIds: Map<String, String> = emptyMap()): ChatPageForkRewind {
     var forking by flags.forking
     var rewindBusy by flags.rewindBusy
     var shownNotice by notice
@@ -995,7 +997,7 @@ internal fun rememberChatPageForkRewind(key: SessionKey, chrome: ChatChromeBindi
             forking = true
             scope.launch {
                 try {
-                    val id = forkService.fork(from, itemId)
+                    val id = forkService.fork(from, canonicalItemIds.canonicalItemId(itemId))
                     shownNotice = res.getString(R.string.chat_menu_forked)
                     try { sessions.refresh() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
                     openFork(SessionKey(from.machineId, id))

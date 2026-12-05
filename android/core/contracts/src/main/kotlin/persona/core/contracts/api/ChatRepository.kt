@@ -31,6 +31,11 @@ data class ChatSnapshot(
     val streamingItemIds: Set<String> = emptySet(),
     /** Current text for streaming items. Structural observation leaves their row's Item at the last structural event. */
     val liveText: Map<String, StateFlow<String>> = emptyMap(),
+    /**
+     * Maps stable UI display IDs (such as `realtime-delta:...`) to their settled canonical server transcript IDs.
+     * UI rows stay keyed by display ID to avoid list flicker, while server-keyed lookups resolve through this map.
+     */
+    val canonicalItemIds: Map<String, String> = emptyMap(),
     val history: String? = null,
     val recordedTurnDurations: Map<String, Long> = emptyMap(),
     /** The oldest page boundary can survive in the cache before a fresh subscription verifies the latest items. */

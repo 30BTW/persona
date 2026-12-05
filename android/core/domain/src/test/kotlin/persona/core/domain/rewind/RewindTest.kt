@@ -187,5 +187,7 @@ class RewindTest {
         assertTrue(Rewind.forkable("6f1c2a#3"))
         assertFalse(Rewind.forkable("line12"))
         assertFalse(Rewind.forkable("no-separator"))
+        assertFalse(Rewind.forkable("realtime-delta:m1/s1:1#0"))
+        assertFalse(Rewind.forkable("realtime-screen:m1/s1#0"))
     }
 }
