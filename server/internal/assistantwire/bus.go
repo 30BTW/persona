@@ -288,13 +288,15 @@ type HTTPRequest struct {
 	Path       string              `json:"path"`
 	Query      string              `json:"query,omitempty"`
 	Header     map[string][]string `json:"header,omitempty"`
+	// AcceptBodyGzip is set by the hub for buffered replies it can pass through to a gzip-capable app.
+	AcceptBodyGzip bool `json:"accept_body_gzip,omitempty"`
 	// BodyStream is set on MethodHTTPStreamed only, in place of Body: where the body comes from.
 	BodyStream *BodyStream `json:"body_stream,omitempty"`
 	// Body stays the last field: hub/bus_forward.go httpParams appends it to the rest as written.
 	Body []byte `json:"body,omitempty"`
 }
 
-// HTTPResponse is http.request's answer, written back to the app unchanged.
+// HTTPResponse is http.request's answer. Body uses the coding declared in Header, if any.
 type HTTPResponse struct {
 	ShareAuthority *devicewire.ShareAuthority `json:"share_authority,omitempty"`
 	Status         int                        `json:"status"`

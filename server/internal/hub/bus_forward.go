@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -223,6 +224,65 @@ func relayHTTPTimeout(pattern string) time.Duration {
 	}
 }
 
+// readsBusReply covers in-place body handling and the writers that capture replies for a merge or a receipt.
+func readsBusReply(w http.ResponseWriter, r *http.Request) bool {
+	path := r.URL.Path
+	switch {
+	case r.Method == http.MethodGet && path == "/api/v1/assistant/search",
+		strings.HasPrefix(path, "/api/v1/inbox"), strings.HasPrefix(path, "/api/v1/translate"),
+		strings.HasPrefix(path, "/api/v1/machines/") && strings.HasSuffix(path, "/deploy"):
+		return true
+	case r.Method == http.MethodDelete:
+		if id, ok := strings.CutPrefix(path, "/api/v1/assistant/conversations/"); ok && id != "" && !strings.Contains(id, "/") {
+			return true
+		}
+	}
+	for {
+		switch x := w.(type) {
+		case *bufferedWriter, *clientOpWriter, *keptRecorder, *bufferedResponse:
+			return true
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = x.Unwrap()
+		default:
+			return false
+		}
+	}
+}
+
+// decodeBusReplyGzip restores identity before any headers are committed. A partial response's range is in encoded
+// bytes, and a bodyless response has no gzip member to decode.
+func decodeBusReplyGzip(res *assistantwire.HTTPResponse) error {
+	h := http.Header(res.Header)
+	codings := h.Values("Content-Encoding")
+	if len(codings) != 1 || !strings.EqualFold(strings.TrimSpace(codings[0]), "gzip") ||
+		len(res.Body) == 0 || res.Status == http.StatusPartialContent || h.Get("Content-Range") != "" {
+		return nil
+	}
+	z, err := gzip.NewReader(bytes.NewReader(res.Body))
+	if err != nil {
+		return err
+	}
+	defer z.Close()
+	body, err := io.ReadAll(io.LimitReader(z, bus.MaxMessage+1))
+	defer memtrim.AfterLarge(len(body))
+	if err != nil {
+		return err
+	}
+	if len(body) > bus.MaxMessage {
+		return errors.New("manager gzip response exceeds the decoded size limit")
+	}
+	h.Del("Content-Encoding")
+	h.Del("Content-Length")
+	h.Del("Content-Digest")
+	h.Del("Repr-Digest")
+	h.Del("Content-MD5")
+	if tag := h.Get("ETag"); tag != "" && !strings.HasPrefix(tag, "W/") {
+		h.Set("ETag", "W/"+tag)
+	}
+	res.Body = body
+	return nil
+}
+
 func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send, admin bool) {
 	large := r.Body != nil && r.Body != http.NoBody && r.ContentLength >= bodyStreamMin && r.ContentLength <= relayLimit(r) && r.Method != http.MethodDelete
 	caller, direct := h.httpCaller(r.Context(), id, large)
@@ -251,6 +311,8 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		return
 	}
 	req := assistantwire.HTTPRequest{Method: r.Method, Path: r.URL.EscapedPath(), Query: r.URL.RawQuery, Header: make(map[string][]string, len(r.Header)+2), Body: body}
+	// Check actual size too: an upload without a declared length may still go through http.request_streamed.
+	req.AcceptBodyGzip = !admin && !large && len(body) < bodyStreamMin && gzipWanted(r) && !readsBusReply(w, r)
 	for k, v := range r.Header {
 		name := http.CanonicalHeaderKey(k)
 		if hopHeaders[name] {
@@ -348,6 +410,12 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		h.logf("bus: [%s] http.request %s %s: answered HTTP status %d, the app gets 502", id, r.Method, r.URL.Path, res.Status)
 		writeErr(w, http.StatusBadGateway, fmt.Errorf("the manager answered HTTP status %d", res.Status))
 		return
+	}
+	if !acceptsGzip(r.Header.Values("Accept-Encoding")) {
+		if err := decodeBusReplyGzip(&res); err != nil {
+			writeErr(w, http.StatusBadGateway, fmt.Errorf("decode manager gzip response: %w", err))
+			return
+		}
 	}
 	if err := h.acceptConversationDeletionReply(id, r, body, res); err != nil {
 		writeErr(w, http.StatusBadGateway, err)

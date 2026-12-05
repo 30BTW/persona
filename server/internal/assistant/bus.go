@@ -731,7 +731,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			if err != nil {
 				return assistantwire.HTTPResponse{}, &rpc.Error{Code: assistantwire.CodeBodyIncomplete, Message: method + ": " + err.Error()}
 			}
-			p.Body, p.BodyStream = body, nil
+			p.Body, p.BodyStream, p.AcceptBodyGzip = body, nil, false
 			defer memtrim.AfterLarge(len(p.Body))
 			return serveHTTP(ctx, b.httpHandler(s), p, s.lang)
 		})
@@ -1115,7 +1115,7 @@ func serveHTTP(ctx context.Context, s http.Handler, p assistantwire.HTTPRequest,
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	return assistantwire.HTTPResponse{ShareAuthority: w.shareAuthority, Status: w.status, Header: w.header, Body: w.body.Bytes()}, nil
+	return assistantwire.HTTPResponse{ShareAuthority: w.shareAuthority, Status: w.status, Header: w.header, Body: w.body.Bytes()}.WithBodyGzip(p.AcceptBodyGzip), nil
 }
 
 // recorder keeps a response to send back whole.
