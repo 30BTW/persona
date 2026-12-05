@@ -262,6 +262,7 @@ func TestEnglishCommandPathsHaveNoCJKOrUnfilledPlaceholders(t *testing.T) {
 		{"Windows task texts", func(t *testing.T, f *fakeEnv) error {
 			for _, state := range []*serviceState{
 				{Manager: "schtasks", Unit: taskName, File: f.taskFile()},
+				{Manager: "schtasks", Unit: taskName, File: f.taskFile(), Active: "Running"},
 				{Manager: "schtasks", Unit: taskName, File: f.taskFile(), Installed: true},
 				{Manager: "schtasks", Unit: taskName, File: f.taskFile(), Installed: true, Active: "Running"},
 				{Manager: "schtasks", Unit: taskName, File: f.taskFile(), Installed: true, Active: "registered"},

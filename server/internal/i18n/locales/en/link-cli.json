@@ -210,6 +210,7 @@
   "windows_service_installed": "Background service: scheduled task “{task}” · {active} · starts at sign-in",
   "windows_service_unregistered": "Background service: scheduled task “{task}” is gone ({path} remains): run persona-link install again",
   "windows_task_delete_error": "Error deleting the scheduled task: {error}",
+  "windows_task_other_home": "Note: scheduled task “{task}” on this computer was not installed from this data directory ({dir}); it is not this persona-link's background service",
   "windows_task_installed": "Installed and started scheduled task “{task}” ({path}): starts when you sign in to Windows, restarts {programs} within seconds after exit, opens no window; logs are in {log}.",
   "windows_task_missing": "Scheduled task “{task}” is not installed.",
   "windows_task_programs": "the resident node and persona-link",

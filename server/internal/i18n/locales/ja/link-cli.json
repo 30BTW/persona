@@ -210,6 +210,7 @@
   "windows_service_installed": "バックグラウンドサービス：スケジュールされたタスク「{task}」· {active} · サインイン時に起動",
   "windows_service_unregistered": "バックグラウンドサービス：スケジュールされたタスク「{task}」がありません（{path} は残っています）。persona-link install を再実行してください",
   "windows_task_delete_error": "スケジュールされたタスクの削除中にエラーが発生しました：{error}",
+  "windows_task_other_home": "注意：このコンピューターのスケジュールされたタスク「{task}」は、このデータディレクトリ（{dir}）からインストールされたものではなく、この persona-link のバックグラウンドサービスではありません",
   "windows_task_installed": "スケジュールされたタスク「{task}」（{path}）をインストールして起動しました。Windows へのサインイン時に起動し、{programs}が終了すると数秒以内に再起動します。ウィンドウは表示しません。ログは {log} にあります。",
   "windows_task_missing": "スケジュールされたタスク「{task}」はインストールされていません。",
   "windows_task_programs": "常駐 node と persona-link",

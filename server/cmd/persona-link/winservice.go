@@ -287,11 +287,16 @@ func windowsTaskActiveText(active string) string {
 	return active
 }
 
-// taskText is the report's line about the scheduled task.
+// taskText is the report's line about the scheduled task. Installed (this data directory's task file, what status
+// --json says too) decides it: the task's name is the same for every data directory, so a task that answers schtasks
+// without one here was installed from another data directory and is not this persona-link's service (#23171).
 func taskText(s *serviceState, line func(string, ...any)) {
 	switch {
-	case s.Active == "" && !s.Installed:
+	case !s.Installed:
 		line("%s", terminalText("link-cli.service_not_installed"))
+		if s.Active != "" {
+			line("%s", terminalText("link-cli.windows_task_other_home", i18n.Args{"task": s.Unit, "dir": filepath.Dir(s.File)}))
+		}
 	case s.Active == "":
 		line("%s", terminalText("link-cli.windows_service_unregistered", i18n.Args{"task": s.Unit, "path": s.File}))
 	default:

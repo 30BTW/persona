@@ -210,6 +210,7 @@
   "windows_service_installed": "后台服务：计划任务「{task}」· {active} · 登录时启动",
   "windows_service_unregistered": "后台服务：计划任务「{task}」不在了（{path} 还在）：再 persona-link install",
   "windows_task_delete_error": "删计划任务时出错：{error}",
+  "windows_task_other_home": "注意：这台电脑上的计划任务「{task}」不是这个数据目录（{dir}）装的，不算这个 persona-link 的后台服务",
   "windows_task_installed": "装好了计划任务「{task}」（{path}），已启动：登录 Windows 时启动，{programs}退出了几秒内重启，不弹窗口；日志在 {log}。",
   "windows_task_missing": "没装计划任务「{task}」。",
   "windows_task_programs": "常驻 node 和 persona-link",

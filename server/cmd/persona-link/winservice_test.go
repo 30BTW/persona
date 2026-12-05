@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -281,5 +282,49 @@ func TestStatusAndNodeOnWindows(t *testing.T) {
 		if err := nodeCmd(f.env, []string{sub}); err == nil || !strings.Contains(err.Error(), "同一个计划任务") {
 			t.Errorf("node %s: %v", sub, err)
 		}
+	}
+}
+
+// A "Persona Link" task installed from another data directory answers schtasks under the same name; status here must
+// not take it for its own background service, and the text has to agree with status --json (#23171).
+func TestStatusOnWindowsWithAnotherDataDirectorysTask(t *testing.T) {
+	f, registered := newWindowsEnv(t)
+	other := filepath.Join(t.TempDir(), ".persona")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeUTF16(filepath.Join(other, "persona-link-task.xml"), taskXML(f.user, filepath.Join(other, "bin", serviceExe), "supervise", f.now())); err != nil {
+		t.Fatal(err)
+	}
+	*registered = true
+
+	statusOf := func() (installed bool, text string) {
+		t.Helper()
+		f.out.Reset()
+		if err := status(f.env, []string{"--json"}); err != nil && codeOf(err) != 1 {
+			t.Fatal(err)
+		}
+		var r struct {
+			Service *serviceState `json:"service"`
+		}
+		if err := json.Unmarshal(f.out.Bytes(), &r); err != nil || r.Service == nil {
+			t.Fatalf("%v: %s", err, f.out)
+		}
+		f.out.Reset()
+		_ = status(f.env, nil)
+		return r.Service.Installed, f.out.String()
+	}
+
+	installed, text := statusOf()
+	if installed || strings.Contains(text, "登录时启动") || !strings.Contains(text, "后台服务：没装") || !strings.Contains(text, "不是这个数据目录（") {
+		t.Fatalf("another data directory's task: installed = %v\n%s", installed, text)
+	}
+
+	if err := writeUTF16(f.taskFile(), taskXML(f.user, f.serviceExePath(), "supervise", f.now())); err != nil {
+		t.Fatal(err)
+	}
+	installed, text = statusOf()
+	if !installed || !strings.Contains(text, "后台服务：计划任务「Persona Link」· Running · 登录时启动") || strings.Contains(text, "不是这个数据目录（") {
+		t.Fatalf("this data directory's task: installed = %v\n%s", installed, text)
 	}
 }
