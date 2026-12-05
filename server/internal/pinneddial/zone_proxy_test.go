@@ -2,7 +2,6 @@ package pinneddial
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net"
 	"net/url"
@@ -13,10 +12,7 @@ import (
 
 func TestThroughProxyRejectsZonedIPv6BeforeDialingProxy(t *testing.T) {
 	var dials atomic.Int32
-	dial := func(_ context.Context, _, target string) (net.Conn, error) {
-		dials.Add(1)
-		return nil, errors.New("unexpected proxy dial to " + target)
-	}
+	dial := unexpectedDial(&dials)
 
 	zonedTargets := []string{
 		"[fe80::1%en0]:443",
@@ -39,9 +35,7 @@ func TestThroughProxyRejectsZonedIPv6BeforeDialingProxy(t *testing.T) {
 
 func TestThroughProxySOCKS5NeverSendsDomainNameForZonedIPv6(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
+	requiref(t, err == nil, "Listen: %v", err)
 	defer ln.Close()
 
 	seenATYP := make(chan byte, 1)
@@ -76,9 +70,7 @@ func TestThroughProxySOCKS5NeverSendsDomainNameForZonedIPv6(t *testing.T) {
 	if conn != nil {
 		_ = conn.Close()
 	}
-	if err == nil {
-		t.Fatal("ThroughProxy succeeded for zoned IPv6 target through SOCKS5")
-	}
+	requiref(t, err != nil, "ThroughProxy succeeded for zoned IPv6 target through SOCKS5")
 	select {
 	case atyp := <-seenATYP:
 		t.Fatalf("SOCKS5 proxy received CONNECT request with ATYP=0x%02x for zoned IPv6 target (expected pre-dial rejection)", atyp)
@@ -95,19 +87,12 @@ func TestThroughProxyDirectAllowsValidZoneRejectsControlChars(t *testing.T) {
 		gotTarget = target
 		return c1, nil
 	})
-	if err != nil {
-		t.Fatalf("direct ThroughProxy rejected valid zoned link-local IPv6: %v", err)
-	}
+	requiref(t, err == nil, "direct ThroughProxy rejected valid zoned link-local IPv6: %v", err)
 	_ = conn.Close()
-	if gotTarget != "[fe80::1%en0]:443" {
-		t.Fatalf("direct ThroughProxy dialed %q, want %q", gotTarget, "[fe80::1%en0]:443")
-	}
+	requiref(t, gotTarget == "[fe80::1%en0]:443", "direct ThroughProxy dialed %q, want %q", gotTarget, "[fe80::1%en0]:443")
 
 	var badDials atomic.Int32
-	rejectDial := func(_ context.Context, _, target string) (net.Conn, error) {
-		badDials.Add(1)
-		return nil, errors.New("unexpected dial to " + target)
-	}
+	rejectDial := unexpectedDial(&badDials)
 	for _, bad := range []string{
 		"[fe80::1%en0\r\nX-Injected: 1]:443",
 		"[fe80::1%a b]:443",

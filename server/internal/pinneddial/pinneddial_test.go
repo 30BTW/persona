@@ -14,6 +14,23 @@ import (
 	"time"
 )
 
+func unexpectedDial(calls *atomic.Int32) ContextDial {
+	return func(_ context.Context, _, target string) (net.Conn, error) {
+		calls.Add(1)
+		return nil, errors.New("unexpected dial to " + target)
+	}
+}
+
+func TestUnsupportedProxyNeedsExplicitPort(t *testing.T) {
+	var calls atomic.Int32
+	for host, want := range map[string]string{"proxy.example": "invalid proxy", "proxy.example:21": "unsupported proxy scheme"} {
+		_, err := ThroughProxy(t.Context(), &url.URL{Scheme: "ftp", Host: host}, "tcp", "[::1]:443", unexpectedDial(&calls))
+		if err == nil || err.Error() != want || calls.Load() != 0 {
+			t.Fatalf("host %q: %v, dials %d", host, err, calls.Load())
+		}
+	}
+}
+
 func TestPinnedPreservesIPv6Zone(t *testing.T) {
 	var gotTarget string
 	c1, c2 := net.Pipe()
@@ -29,14 +46,10 @@ func TestPinnedPreservesIPv6Zone(t *testing.T) {
 			return c1, nil
 		},
 	)
-	if err != nil {
-		t.Fatalf("Pinned returned unexpected error: %v", err)
-	}
+	requiref(t, err == nil, "Pinned returned unexpected error: %v", err)
 	defer conn.Close()
 
-	if gotTarget != "[fe80::1%en0]:443" {
-		t.Fatalf("Pinned dial target = %q, want %q", gotTarget, "[fe80::1%en0]:443")
-	}
+	requiref(t, gotTarget == "[fe80::1%en0]:443", "Pinned dial target = %q, want %q", gotTarget, "[fe80::1%en0]:443")
 }
 
 func TestPinnedRejectsNilConnNilErrDialer(t *testing.T) {
@@ -49,16 +62,12 @@ func TestPinnedRejectsNilConnNilErrDialer(t *testing.T) {
 			return nil, nil
 		},
 	)
-	if conn != nil || err == nil {
-		t.Fatalf("Pinned with (nil, nil) dialer = (%v, %v), want (nil, non-nil error)", conn, err)
-	}
+	requiref(t, conn == nil && err != nil, "Pinned with (nil, nil) dialer = (%v, %v), want (nil, non-nil error)", conn, err)
 }
 
 func TestThroughProxyNormalizesUppercaseScheme(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
+	requiref(t, err == nil, "Listen: %v", err)
 	defer ln.Close()
 
 	done := make(chan struct{})
@@ -79,9 +88,7 @@ func TestThroughProxyNormalizesUppercaseScheme(t *testing.T) {
 	upstream := &url.URL{Scheme: "HTTP", Host: ln.Addr().String()}
 	var dialer net.Dialer
 	conn, err := ThroughProxy(context.Background(), upstream, "tcp", "93.184.216.34:443", dialer.DialContext)
-	if err != nil {
-		t.Fatalf("ThroughProxy with uppercase HTTP scheme failed: %v", err)
-	}
+	requiref(t, err == nil, "ThroughProxy with uppercase HTTP scheme failed: %v", err)
 	defer conn.Close()
 
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -97,10 +104,7 @@ func TestThroughProxyNormalizesUppercaseScheme(t *testing.T) {
 
 func TestPinnedRejectsEmptyIPAddrInvalidPortAndCanceledContext(t *testing.T) {
 	var dials atomic.Int32
-	dial := func(_ context.Context, _, target string) (net.Conn, error) {
-		dials.Add(1)
-		return nil, errors.New("unexpected dial to " + target)
-	}
+	dial := unexpectedDial(&dials)
 
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -130,10 +134,7 @@ func TestPinnedRejectsEmptyIPAddrInvalidPortAndCanceledContext(t *testing.T) {
 
 func TestThroughProxyValidatesNumericTargetAndProxyPort(t *testing.T) {
 	var dials atomic.Int32
-	dial := func(_ context.Context, _, target string) (net.Conn, error) {
-		dials.Add(1)
-		return nil, errors.New("unexpected dial to " + target)
-	}
+	dial := unexpectedDial(&dials)
 
 	for _, scheme := range []string{"http", "socks5"} {
 		upstream := &url.URL{Scheme: scheme, Host: "127.0.0.1:8080"}
@@ -196,9 +197,7 @@ func TestThroughProxyUnbuffersWireAfterPrefetchedBytes(t *testing.T) {
 	conn, err := ThroughProxy(context.Background(), upstream, "tcp", "93.184.216.34:443", func(_ context.Context, _, _ string) (net.Conn, error) {
 		return rec, nil
 	})
-	if err != nil {
-		t.Fatalf("ThroughProxy: %v", err)
-	}
+	requiref(t, err == nil, "ThroughProxy: %v", err)
 	defer conn.Close()
 
 	pre := make([]byte, 2)
@@ -222,4 +221,11 @@ func TestThroughProxyUnbuffersWireAfterPrefetchedBytes(t *testing.T) {
 		t.Fatalf("wire.Read buffer sizes after prefetched bytes = %v, want [5] (live wire remained wrapped in bufio/LimitReader)", sizes)
 	}
 	<-done
+}
+
+func requiref(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Fatalf(format, args...)
+	}
 }

@@ -1,36 +1,333 @@
 package hubedge
 
 import (
-	"bufio"
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
-	"net/netip"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proxyproto"
 )
 
-// edgeHeaderTimeout bounds reading the edge's own PROXY v2 header over the local Unix socket, so callers
-// that inspect RemoteAddr() before setting a deadline (such as proxyproto.Listener.Accept) can never block
-// forever (#22224).
-const edgeHeaderTimeout = 2 * time.Second
+// Slot environment inherited from the edge and cleared before launching children.
+const (
+	EnvSlot    = "PERSONA_HUB_SLOT"         // the slot's name: a or b
+	EnvRole    = "PERSONA_HUB_SLOT_ROLE"    // standby (wait for activate) or active (serve at once)
+	EnvSockets = "PERSONA_HUB_SLOT_SOCKETS" // port=path;port=path: where to listen for each of the edge's ports
+)
 
-// SlotListener is a slot's end of one of the edge's ports: a Unix socket only the edge connects to. Every connection
-// starts with the edge's PROXY v2 header naming the client and the address it connected to; Accept's connections
-// answer RemoteAddr and LocalAddr with those, so the hub judges sources (loopback, LAN, VPN interface, a user's own
-// PROXY protocol upstream behind the edge) exactly as when it listened itself. Addr is the edge's TCP address, the
-// port the hub reports and pins.
+// The slot's ends of the two pipes: fd 3 reads what the edge says, fd 4 writes to it.
+const (
+	slotReadFD  = 3
+	slotWriteFD = 4
+)
+
+// RespawnCode requests an immediate restart on the same path after restoring an update.
+const RespawnCode = 75
+
+// ErrReleased: the edge told the slot to stop (or went away) before it was activated.
+var ErrReleased = errors.New("hubedge: released")
+
+// ErrNoSocket means the edge holds no listener for the requested port.
+var ErrNoSocket = errors.New("hubedge: the edge has no socket for this port")
+
+// Slot serves on the sockets assigned by its edge, over inherited pipes or a registered control connection.
+type Slot struct {
+	Name    string
+	Standby bool              // started as a standby: StandbyReady before serving
+	sockets map[string]string // port -> socket path
+
+	out      *lineWriter
+	closeFn  func() error // external control connection
+	activate chan struct{}
+	released chan struct{}
+
+	serving  atomic.Bool
+	actOnce  sync.Once
+	relOnce  sync.Once
+	switchMu sync.Mutex
+	pending  *switchReceipt // owned until its reply, even if its caller leaves
+}
+
+// FromEnv is the slot this process is, or nil when the edge did not start it.
+func FromEnv() (*Slot, error) {
+	name := os.Getenv(EnvSlot)
+	if name == "" {
+		return nil, nil
+	}
+	s := &Slot{Name: name, Standby: os.Getenv(EnvRole) == "standby",
+		sockets: map[string]string{}, activate: make(chan struct{}), released: make(chan struct{})}
+	for kv := range strings.SplitSeq(os.Getenv(EnvSockets), ";") {
+		if port, path, ok := strings.Cut(kv, "="); ok && port != "" && path != "" {
+			s.sockets[port] = path
+		}
+	}
+	for _, k := range []string{EnvSlot, EnvRole, EnvSockets} {
+		_ = os.Unsetenv(k)
+	}
+	in, out, err := slotPipes()
+	if err != nil {
+		return nil, err
+	}
+	s.connect(in, out)
+	return s, nil
+}
+
+// Register connects an external slot to the edge and adopts its assigned role and sockets.
+func Register(ctx context.Context, control, name string, standby bool, version string, build int64) (*Slot, error) {
+	if name == "" {
+		return nil, errors.New("hubedge: slot name is required")
+	}
+	dialer := net.Dialer{Timeout: 2 * time.Second}
+	var c net.Conn
+	for {
+		var err error
+		c, err = dialer.DialContext(ctx, "unix", control)
+		if err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("hubedge: register slot %s on %s: %w", name, control, ctx.Err())
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	request := Msg{T: MsgRegister, Proto: Proto, Slot: name, Standby: standby, Version: version, Build: build, PID: os.Getpid()}
+	if err := (&lineWriter{w: c}).send(request); err != nil {
+		stop()
+		_ = c.Close()
+		return nil, fmt.Errorf("hubedge: send register: %w", err)
+	}
+	reply, br, err := readFirstControl(c)
+	switch {
+	case !stop():
+		err = ctx.Err()
+	case err != nil:
+		err = fmt.Errorf("hubedge: read registered reply: %w", err)
+	case reply.T != MsgRegistered:
+		err = errors.New("hubedge: unexpected register response from edge")
+	case !reply.OK:
+		err = fmt.Errorf("hubedge: register slot %s refused: %s", name, reply.Reason)
+	}
+	if err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	_ = c.SetDeadline(time.Time{})
+	s := &Slot{Name: reply.Slot, Standby: reply.Standby, sockets: reply.Sockets,
+		closeFn: c.Close, activate: make(chan struct{}), released: make(chan struct{})}
+	s.connect(io.NopCloser(io.MultiReader(br, c)), c)
+	return s, nil
+}
+
+// Close ends an externally registered slot's control connection.
+func (s *Slot) Close() error {
+	if s == nil || s.closeFn == nil {
+		return nil
+	}
+	return s.closeFn()
+}
+
+func (s *Slot) connect(in io.ReadCloser, out io.WriteCloser) {
+	s.out = &lineWriter{w: out}
+	go func() {
+		defer in.Close()
+		defer out.Close()
+		defer s.release()
+		scanMsgs(in, s.receive)
+	}()
+}
+
+func (s *Slot) receive(m Msg) {
+	switch m.T {
+	case MsgActivate:
+		s.actOnce.Do(func() { close(s.activate) })
+	case MsgRelease, MsgSwitchFailed:
+		s.switchMu.Lock()
+		if m.T == MsgRelease {
+			s.release()
+		}
+		if r := s.pending; r != nil {
+			if m.T == MsgSwitchFailed {
+				r.err = errors.New(m.Reason)
+			}
+			close(r.done)
+			s.pending = nil
+		}
+		s.switchMu.Unlock()
+	}
+}
+
+func (s *Slot) release() { s.relOnce.Do(func() { close(s.released) }) }
+
+// Released is closed once the edge says stop, or goes away.
+func (s *Slot) Released() <-chan struct{} { return s.released }
+
+func (s *Slot) send(m Msg) {
+	if err := s.out.send(m); err != nil {
+		s.release()
+	}
+}
+
+// Hello says who this slot is; first thing, before anything can fail.
+func (s *Slot) Hello(version string, build int64) {
+	s.send(Msg{T: MsgHello, Proto: Proto, Version: version, Build: build, PID: os.Getpid(), Slot: s.Name})
+}
+
+// Ready says the slot listens on its sockets: the route may move to it.
+func (s *Slot) Ready() {
+	s.serving.Store(true)
+	s.send(Msg{T: MsgReady})
+}
+
+// Serving: Ready was said (the slot may hand over to a new binary; before that it can only exit).
+func (s *Slot) Serving() bool { return s.serving.Load() }
+
+// Failed says the slot cannot start, why; it exits right after.
+func (s *Slot) Failed(reason string) { s.send(Msg{T: MsgFailed, Reason: reason}) }
+
+// Confirmed says the update this slot is the result of is confirmed: the edge's own check of it ends.
+func (s *Slot) Confirmed() { s.send(Msg{T: MsgConfirmed}) }
+
+// StandbyReady says a standby slot checked itself, then waits for activate. ErrReleased: told to stop instead.
+func (s *Slot) StandbyReady(ctx context.Context) error {
+	s.send(Msg{T: MsgStandby})
+	select {
+	case <-s.activate:
+		return nil
+	case <-s.released:
+		return ErrReleased
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Switch waits for release or the failure receipt for its own request.
+func (s *Slot) Switch(ctx context.Context, binary, prev, kind string, expect int64) error {
+	return s.switchRequest(ctx, Msg{T: MsgSwitch, Binary: binary, Prev: prev, Kind: kind, Expect: expect})
+}
+
+// SwitchControlled holds the Edge's route through the candidate's stopped backup and migration.
+func (s *Slot) SwitchControlled(ctx context.Context, binary string, expect int64) error {
+	return s.switchRequest(ctx, Msg{T: MsgSwitch, Binary: binary, Kind: KindUpdate, Expect: expect, Controlled: true})
+}
+
+type switchReceipt struct {
+	done chan struct{}
+	err  error // published before done closes
+}
+
+func (s *Slot) switchRequest(ctx context.Context, m Msg) error {
+	for {
+		select {
+		case <-s.released:
+			return ErrReleased
+		default:
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.switchMu.Lock()
+		r := s.pending
+		var own *switchReceipt
+		if r == nil {
+			r = &switchReceipt{done: make(chan struct{})}
+			s.pending, own = r, r
+		}
+		s.switchMu.Unlock()
+		if own != nil {
+			if err := s.sendSwitch(m); err != nil {
+				s.release()
+				return fmt.Errorf("hubedge: send switch: %w", err)
+			}
+		}
+		select {
+		case <-r.done:
+			if own != nil {
+				return r.err
+			}
+		case <-s.released:
+			return s.releaseResult(own)
+		case <-ctx.Done():
+			// A release cancels the slot's context. Prefer its explicit receipt.
+			select {
+			case <-s.released:
+				return s.releaseResult(own)
+			default:
+				return ctx.Err()
+			}
+		}
+	}
+}
+
+func (s *Slot) sendSwitch(m Msg) error {
+	s.out.mu.Lock()
+	defer s.out.mu.Unlock()
+	select {
+	case <-s.released:
+		return ErrReleased
+	default:
+		return s.out.writeLocked(m)
+	}
+}
+
+func (s *Slot) releaseResult(r *switchReceipt) error {
+	if r == nil {
+		return ErrReleased
+	}
+	s.switchMu.Lock() // finish dispatching the release before checking its owner's receipt
+	defer s.switchMu.Unlock()
+	select {
+	case <-r.done:
+		return r.err // the reply for this request, including a rejection before a later release
+	default:
+		return errors.New("hubedge: edge connection closed before release")
+	}
+}
+
+// Listen is the slot's listener for the edge's port at addr (host:port as in hub.json).
+func (s *Slot) Listen(addr string) (net.Listener, error) {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %q: %w", addr, err)
+	}
+	path, ok := s.sockets[port]
+	if !ok {
+		return nil, fmt.Errorf("listen %q: %w (port %s; restart the hub service after changing its addresses)", addr, ErrNoSocket, port)
+	}
+	tcp, err := net.ResolveTCPAddr("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return ListenSlot(path, tcp)
+}
+
+// SlotListener exposes the public TCP addresses from the private socket’s mandatory PROXY header.
 type SlotListener struct {
 	ln   net.Listener
 	addr net.Addr
-	path string
 }
 
 // ListenSlot listens on path (a stale socket file is removed first) for the edge's port addr.
 func ListenSlot(path string, addr net.Addr) (*SlotListener, error) {
+	ln, err := listenPrivate(path)
+	if err != nil {
+		return nil, err
+	}
+	return &SlotListener{ln: ln, addr: addr}, nil
+}
+
+// All edge sockets are owner-only and live in the private run directory.
+func listenPrivate(path string) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -42,7 +339,7 @@ func ListenSlot(path string, addr net.Addr) (*SlotListener, error) {
 		_ = ln.Close()
 		return nil, err
 	}
-	return &SlotListener{ln: ln, addr: addr, path: path}, nil
+	return ln, nil
 }
 
 func (l *SlotListener) Accept() (net.Conn, error) {
@@ -50,130 +347,9 @@ func (l *SlotListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &relayed{Conn: c}, nil
+	return proxyproto.WrapConn(c, 0), nil
 }
 
-func (l *SlotListener) Close() error {
-	err := l.ln.Close()
-	_ = os.Remove(l.path)
-	return err
-}
+func (l *SlotListener) Close() error { return l.ln.Close() }
 
 func (l *SlotListener) Addr() net.Addr { return l.addr }
-
-// relayed is one connection the edge relays. The header is read on first use, in the connection's own goroutine, so
-// Accept never waits on it.
-type relayed struct {
-	net.Conn
-	headerTimeout time.Duration // zero uses edgeHeaderTimeout (tests shrink it)
-	once          sync.Once
-	br            *bufio.Reader
-	remote, local net.Addr
-	err           error
-
-	dlMu           sync.Mutex
-	parsing        bool
-	headerDeadline time.Time
-	readDeadline   time.Time
-}
-
-func (c *relayed) header() error {
-	c.once.Do(func() {
-		timeout := c.headerTimeout
-		if timeout <= 0 {
-			timeout = edgeHeaderTimeout
-		}
-		limit := time.Now().Add(timeout)
-		c.dlMu.Lock()
-		c.parsing = true
-		c.headerDeadline = limit
-		effective := limit
-		if !c.readDeadline.IsZero() && c.readDeadline.Before(effective) {
-			effective = c.readDeadline
-		}
-		_ = c.Conn.SetReadDeadline(effective)
-		c.dlMu.Unlock()
-
-		c.br = bufio.NewReaderSize(c.Conn, 512)
-		h, err := proxyproto.Read(c.br)
-
-		c.dlMu.Lock()
-		c.parsing = false
-		_ = c.Conn.SetReadDeadline(c.readDeadline)
-		c.dlMu.Unlock()
-
-		switch {
-		case err != nil:
-			c.err = err
-		case h.Local || !h.Source.IsValid():
-			c.err = proxyproto.ErrNoAddress
-		default:
-			c.remote = tcpAddr(h.Source)
-			c.local = tcpAddr(h.Destination)
-		}
-		if c.err != nil {
-			_ = c.Conn.Close()
-		}
-	})
-	return c.err
-}
-
-func (c *relayed) SetDeadline(t time.Time) error {
-	if err := c.SetReadDeadline(t); err != nil {
-		return err
-	}
-	return c.Conn.SetWriteDeadline(t)
-}
-
-func (c *relayed) SetReadDeadline(t time.Time) error {
-	c.dlMu.Lock()
-	defer c.dlMu.Unlock()
-	c.readDeadline = t
-	if c.parsing && (t.IsZero() || c.headerDeadline.Before(t)) {
-		t = c.headerDeadline
-	}
-	return c.Conn.SetReadDeadline(t)
-}
-
-func tcpAddr(ap netip.AddrPort) *net.TCPAddr {
-	return net.TCPAddrFromAddrPort(netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()))
-}
-
-func (c *relayed) Read(p []byte) (int, error) {
-	if err := c.header(); err != nil {
-		return 0, err
-	}
-	if c.br.Buffered() > 0 {
-		return c.br.Read(p)
-	}
-	return c.Conn.Read(p)
-}
-
-func (c *relayed) Write(p []byte) (int, error) {
-	if err := c.header(); err != nil {
-		return 0, err
-	}
-	return c.Conn.Write(p)
-}
-
-func (c *relayed) RemoteAddr() net.Addr {
-	if c.header() != nil {
-		return &net.TCPAddr{} // refused: nobody's address
-	}
-	return c.remote
-}
-
-func (c *relayed) LocalAddr() net.Addr {
-	if c.header() != nil {
-		return &net.TCPAddr{}
-	}
-	return c.local
-}
-
-// CloseWrite passes a half-close on (the edge relays it to the client).
-func (c *relayed) CloseWrite() error {
-	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
-		return cw.CloseWrite()
-	}
-	return nil
-}

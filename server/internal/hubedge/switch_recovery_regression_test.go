@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +26,6 @@ func TestSlotSwitchFailsWhenEdgePipeBreaksOrClosesWithoutRelease(t *testing.T) {
 			out:      &lineWriter{w: errWriter{err: writeErr}},
 			activate: make(chan struct{}),
 			released: make(chan struct{}),
-			failed:   make(chan string, 1),
 		}
 		err := s.Switch(context.Background(), "/bin/true", "", KindUpdate, 2)
 		if err == nil {
@@ -43,124 +41,56 @@ func TestSlotSwitchFailsWhenEdgePipeBreaksOrClosesWithoutRelease(t *testing.T) {
 		}
 	})
 
-	t.Run("eof_without_release", func(t *testing.T) {
-		var out bytes.Buffer
-		msgs := make(chan Msg, 2)
-		s := &Slot{
-			Name:     "a",
-			out:      &lineWriter{w: &out},
-			activate: make(chan struct{}),
-			released: make(chan struct{}),
-			failed:   make(chan string, 1),
-		}
-		go s.dispatch(msgs)
-
-		done := make(chan error, 1)
-		go func() {
-			done <- s.Switch(context.Background(), "/bin/true", "", KindUpdate, 2)
-		}()
-
-		// Closing msgs without MsgRelease simulates the edge dying before approving the handover.
-		close(msgs)
-
-		select {
-		case err := <-done:
-			if err == nil {
-				t.Fatal("Switch returned nil when edge closed pipe without MsgRelease")
+	for _, tc := range []struct {
+		name    string
+		release bool
+	}{{"eof_without_release", false}, {"explicit_release_succeeds", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			in, edgeOut, err := os.Pipe()
+			requireNoError(t, err)
+			edgeIn, out, err := os.Pipe()
+			requireNoError(t, err)
+			defer edgeIn.Close()
+			defer edgeOut.Close()
+			s := &Slot{Name: "a", activate: make(chan struct{}), released: make(chan struct{})}
+			s.connect(in, out)
+			done := make(chan error, 1)
+			go func() { done <- s.Switch(t.Context(), "/bin/true", "", KindUpdate, 2) }()
+			var sent Msg
+			requireNoError(t, json.NewDecoder(edgeIn).Decode(&sent))
+			if sent.T != MsgSwitch || sent.Expect != 2 {
+				t.Fatalf("switch frame = %+v", sent)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("Switch did not return after edge EOF")
-		}
-	})
-
-	t.Run("explicit_release_succeeds", func(t *testing.T) {
-		var out bytes.Buffer
-		msgs := make(chan Msg, 2)
-		s := &Slot{
-			Name:     "a",
-			out:      &lineWriter{w: &out},
-			activate: make(chan struct{}),
-			released: make(chan struct{}),
-			failed:   make(chan string, 1),
-		}
-		go s.dispatch(msgs)
-
-		done := make(chan error, 1)
-		go func() {
-			done <- s.Switch(context.Background(), "/bin/true", "", KindUpdate, 2)
-		}()
-
-		msgs <- Msg{T: MsgRelease}
-		close(msgs)
-
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("Switch returned %v after explicit MsgRelease, want nil", err)
+			if tc.release {
+				requireNoError(t, json.NewEncoder(edgeOut).Encode(Msg{T: MsgRelease}))
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("Switch did not return after MsgRelease")
-		}
-	})
+			edgeOut.Close()
+			if err := receiveWithin(t, done, 5*time.Second, "Switch did not return"); (err == nil) != tc.release {
+				t.Fatalf("release %t, Switch returned %v", tc.release, err)
+			}
+		})
+	}
 }
 
 func TestUnconfirmedPropagatesUpdateRecoveryFailure(t *testing.T) {
-	dir := t.TempDir()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	badActivate := filepath.Join(dir, "bad-activate")
-	if err := os.Symlink(self, badActivate); err != nil {
-		t.Fatal(err)
-	}
-	v1Bin := filepath.Join(dir, "v1")
-	if err := os.Symlink(self, v1Bin); err != nil {
-		t.Fatal(err)
-	}
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
-	_, port, _ := net.SplitHostPort(ln.Addr().String())
-	t.Setenv(envTestPort, port)
-
-	old := &proc{name: "a", binary: v1Bin, exited: make(chan struct{})}
+	te, o := edgeFixture(t, "v1")
+	badActivate := te.binary("bad-activate")
+	old := &proc{name: "a", binary: o.Binary, exited: make(chan struct{})}
 	close(old.exited)
 
 	admitErr := errors.New("recovery journal mismatch")
 	gate := make(chan struct{})
 	close(gate)
-	e := &edge{
-		ctx:          context.Background(),
-		active:       old,
-		gate:         gate,
-		served:       "a",
-		confirmBuild: 2,
-		confirmBy:    time.NewTimer(time.Hour),
-		o: Options{
-			Listeners:    []net.Listener{ln},
-			RunDir:       filepath.Join(dir, "run"),
-			Logf:         func(string, ...any) {},
-			StandbyWait:  10 * time.Second,
-			ReleaseWait:  5 * time.Second,
-			ActivateWait: 10 * time.Second,
-			RestoreUpdate: func(build int64, cause error) (string, bool, error) {
-				if build != 2 || cause != nil {
-					t.Errorf("RestoreUpdate(%d, %v), want (2, nil)", build, cause)
-				}
-				return badActivate, true, nil
-			},
-			AdmitStart: func(string) (bool, error) { return false, admitErr },
-		},
+	o.RestoreUpdate = func(build int64, cause error) (string, bool, error) {
+		if build != 2 || cause != nil {
+			t.Errorf("RestoreUpdate(%d, %v), want (2, nil)", build, cause)
+		}
+		return badActivate, true, nil
 	}
-	if err := os.MkdirAll(e.o.RunDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	err = e.unconfirmed()
+	o.AdmitStart = func(string) (bool, error) { return false, admitErr }
+	e := &edge{ctx: t.Context(), active: old, gate: gate, served: "a", confirmBuild: 2, restoreBuild: 2, confirmBy: time.NewTimer(time.Hour), o: o}
+	requireNoError(t, os.MkdirAll(o.RunDir, 0o700))
+	err := e.unconfirmed()
 	if !errors.Is(err, errUpdateRecovery) || !errors.Is(err, admitErr) {
 		t.Fatalf("unconfirmed() = %v, want errUpdateRecovery wrapping %v", err, admitErr)
 	}
@@ -169,9 +99,7 @@ func TestUnconfirmedPropagatesUpdateRecoveryFailure(t *testing.T) {
 func TestFromActiveRejectsInvalidPrevBinary(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "ok-bin")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700))
 	var out bytes.Buffer
 	p := &proc{name: "a", binary: bin, out: &lineWriter{w: &out}, exited: make(chan struct{})}
 	gate := make(chan struct{})

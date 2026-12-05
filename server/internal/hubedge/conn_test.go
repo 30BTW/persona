@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proxyproto"
@@ -38,14 +39,13 @@ func (l *singleConnListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}
 }
 
-// Regression test (#22224): a stalled Unix peer that never sends the edge's PROXY v2 header must not block
-// RemoteAddr() or an outer proxyproto.Listener.Accept() indefinitely.
+// A silent slot peer cannot stall an outer listener in RemoteAddr (#22224).
 func TestRelayedHeaderDeadlineUnblocksAcceptRemoteAddr(t *testing.T) {
 	client, server := net.Pipe()
 	defer client.Close()
 	defer server.Close()
 
-	rc := &relayed{Conn: server, headerTimeout: 50 * time.Millisecond}
+	rc := proxyproto.WrapConn(server, 50*time.Millisecond)
 	ln := &singleConnListener{ch: make(chan net.Conn, 1), closed: make(chan struct{})}
 	defer ln.Close()
 	ln.ch <- rc
@@ -86,76 +86,65 @@ func TestRelayedHeaderDeadlineUnblocksAcceptRemoteAddr(t *testing.T) {
 	}
 }
 
-// Verify that a valid PROXY v2 header succeeds, clears the internal header deadline afterward, and
-// preserves any caller-supplied read deadline.
 func TestRelayedHeaderClearsInternalDeadlineAndPreservesCallerDeadline(t *testing.T) {
-	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
-
-	src := netip.MustParseAddrPort("203.0.113.10:54321")
-	dst := netip.MustParseAddrPort("127.0.0.1:8080")
-	hdr := proxyproto.AppendV2(nil, src, dst)
-
-	rc := &relayed{Conn: server, headerTimeout: 80 * time.Millisecond}
-	go func() {
-		_, _ = client.Write(hdr)
-	}()
-
-	if got := rc.RemoteAddr().String(); got != src.String() {
-		t.Fatalf("RemoteAddr = %q, want %q", got, src.String())
+	src, dst := netip.MustParseAddrPort("203.0.113.10:54321"), netip.MustParseAddrPort("127.0.0.1:8080")
+	header := proxyproto.AppendV2(nil, src, dst)
+	for _, tc := range []struct {
+		name                         string
+		headerTimeout, callerTimeout time.Duration
+	}{{"clear internal deadline", 80 * time.Millisecond, 0}, {"restore caller deadline", time.Second, 60 * time.Millisecond}} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client, server := net.Pipe()
+				defer client.Close()
+				defer server.Close()
+				c := proxyproto.WrapConn(server, tc.headerTimeout)
+				if tc.callerTimeout > 0 {
+					requireNoError(t, c.SetReadDeadline(time.Now().Add(tc.callerTimeout)))
+				}
+				go client.Write(header)
+				if c.RemoteAddr().String() != src.String() || c.LocalAddr().String() != dst.String() {
+					t.Fatalf("relay endpoints %v -> %v", c.RemoteAddr(), c.LocalAddr())
+				}
+				if tc.callerTimeout > 0 {
+					_, err := c.Read(make([]byte, 1))
+					if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
+						t.Fatalf("caller deadline returned %v", err)
+					}
+					return
+				}
+				payload := []byte("hello-after-header")
+				written := make(chan error, 1)
+				time.AfterFunc(120*time.Millisecond, func() { _, err := client.Write(payload); written <- err })
+				guard := time.AfterFunc(2*time.Second+120*time.Millisecond, func() { _ = c.Close() })
+				defer guard.Stop()
+				buf := make([]byte, len(payload))
+				_, err := io.ReadFull(c, buf)
+				requireNoError(t, err)
+				requireNoError(t, <-written)
+				if !bytes.Equal(buf, payload) {
+					t.Fatalf("read %q, want %q", buf, payload)
+				}
+			})
+		})
 	}
-	if got := rc.LocalAddr().String(); got != dst.String() {
-		t.Fatalf("LocalAddr = %q, want %q", got, dst.String())
-	}
+}
 
-	// Wait longer than headerTimeout using a timer channel, then send payload: the read must still succeed
-	// because header() cleared its internal 80ms deadline.
-	payload := []byte("hello-after-header")
-	readDone := make(chan []byte, 1)
-	readErr := make(chan error, 1)
-	go func() {
-		buf := make([]byte, len(payload))
-		_, err := io.ReadFull(rc, buf)
-		if err != nil {
-			readErr <- err
-			return
-		}
-		readDone <- buf
-	}()
-
-	timer := time.NewTimer(120 * time.Millisecond)
-	defer timer.Stop()
-	<-timer.C
-	if _, err := client.Write(payload); err != nil {
-		t.Fatalf("write payload: %v", err)
-	}
-	select {
-	case err := <-readErr:
-		t.Fatalf("read after headerTimeout failed (internal deadline was not cleared): %v", err)
-	case got := <-readDone:
-		if !bytes.Equal(got, payload) {
-			t.Fatalf("read %q, want %q", got, payload)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for payload read")
-	}
-
-	// Caller-set deadline set BEFORE header() runs must still take effect after header() completes.
-	c2, s2 := net.Pipe()
-	defer c2.Close()
-	defer s2.Close()
-	rc2 := &relayed{Conn: s2, headerTimeout: time.Second}
-	if err := rc2.SetReadDeadline(time.Now().Add(60 * time.Millisecond)); err != nil {
+func requireNoError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _, _ = c2.Write(hdr) }()
-	if got := rc2.RemoteAddr().String(); got != src.String() {
-		t.Fatalf("rc2 RemoteAddr = %q, want %q", got, src.String())
-	}
-	buf := make([]byte, 1)
-	_, err := rc2.Read(buf)
-	if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
-		t.Fatalf("expected caller read deadline timeout, got %v", err)
+}
+
+func receiveWithin[T any](t *testing.T, ch <-chan T, timeout time.Duration, failure string) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(timeout):
+		t.Fatal(failure)
+		var zero T
+		return zero
 	}
 }

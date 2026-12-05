@@ -9,10 +9,159 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func slotScript(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	requireNoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700))
+	return path
+}
+
+func TestRunKeepsFencedCandidateUntilExitOrShutdown(t *testing.T) {
+	for _, shutdown := range []bool{false, true} {
+		te, o := edgeFixture(t, "v1")
+		o.Binary = slotScript(t, te.dir, "fenced", `
+echo "$$" > "$0.pid"
+printf '%s\n' '{"t":"hello","proto":1,"build":42}' '{"t":"failed","reason":"commit unresolved"}' >&4
+exec 4>&-
+if IFS= read -r frame <&3; then printf '%s\n' "$frame" > "$0.receipt"; fi
+`)
+		o.ReleaseWait = 100 * time.Millisecond
+		o.AdmitStart = func(string) (bool, error) { return true, nil }
+		claimed := make(chan struct{})
+		fence := errors.New("rollback refused")
+		o.ClaimActivationRollback = func(build int64, controlled bool) error {
+			if build != 42 || !controlled {
+				t.Errorf("unexpected rollback claim: %d, %t", build, controlled)
+			}
+			close(claimed)
+			return fence
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		done := make(chan error, 1)
+		go func() { done <- Run(ctx, o) }()
+		receiveWithin(t, claimed, 5*time.Second, "journal did not see the candidate")
+		select {
+		case err := <-done:
+			t.Fatalf("Run stopped with the fenced process still waiting: %v", err)
+		case <-time.After(2 * o.ReleaseWait):
+		}
+		if shutdown {
+			cancel()
+		} else {
+			id, err := os.ReadFile(o.Binary + ".pid")
+			requireNoError(t, err)
+			pid, err := strconv.Atoi(strings.TrimSpace(string(id)))
+			requireNoError(t, err)
+			requireNoError(t, syscall.Kill(pid, syscall.SIGTERM))
+		}
+		err := receiveWithin(t, done, 5*time.Second, "Run did not finish candidate cleanup")
+		receipt, readErr := os.ReadFile(o.Binary + ".receipt")
+		if shutdown {
+			var frame Msg
+			requireNoError(t, readErr)
+			requireNoError(t, json.Unmarshal(receipt, &frame))
+			if frame.T != MsgRelease || !errors.Is(err, context.Canceled) {
+				t.Fatalf("shutdown: receipt %+v, Run %v", frame, err)
+			}
+		} else if !errors.Is(readErr, os.ErrNotExist) || !errors.Is(err, fence) || !strings.Contains(err.Error(), "commit unresolved") {
+			t.Fatalf("external exit: receipt %q (%v), Run %v", receipt, readErr, err)
+		}
+		cancel()
+	}
+}
+
+func TestRunDrainsRestartEventAndClose(t *testing.T) {
+	te := startEdge(t, "v1", nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(te.url, "http")+"/restart-events", nil)
+	requireNoError(t, err)
+	defer c.CloseNow()
+	te.cancel()
+	var event proto.HubRestartingEvent
+	if err := wsjson.Read(ctx, c, &event); err != nil || event != proto.NewHubRestartingEvent(3*time.Second) {
+		t.Fatalf("restart event %+v, %v", event, err)
+	}
+	_, _, err = c.Read(ctx)
+	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
+		t.Fatalf("restart close: %v", err)
+	}
+	receiveWithin(t, te.done, 5*time.Second, "edge did not join drained relays")
+	requireNoError(t, te.err)
+}
+
+func TestRunRestartsOnlySlotWithBrokenControl(t *testing.T) {
+	for _, mode := range []string{"reply", "eof"} {
+		t.Run(mode, func(t *testing.T) {
+			te := startEdge(t, "v1", func(o *Options) {
+				fault := `exec 4>&-
+IFS= read -r frame <&3 && printf '%s\n' "$frame" > "$0.receipt"
+exit 0`
+				if mode == "reply" {
+					fault = "exec 3<&-\nprintf '%s\\n' '{\"t\":\"switch\",\"binary\":\"relative\"}' >&4"
+				}
+				o.Binary = slotScript(t, filepath.Dir(o.Binary), "broken-control", `
+if [ -e "$0.once" ]; then exec "${0%/*}/v1"; fi
+: > "$0.once"
+printf '%s\n' '{"t":"hello","proto":1}' '{"t":"ready"}' >&4
+`+fault+"\nexec sleep 30\n")
+				o.ReleaseWait = 250 * time.Millisecond
+			})
+			te.mu.Lock()
+			logs := te.logs.String()
+			te.mu.Unlock()
+			if !strings.Contains(logs, "lost its control pipe") || mode == "reply" && !strings.Contains(logs, "reply to slot switch") {
+				t.Fatalf("missing slot recovery diagnostic: %s", logs)
+			}
+			if mode == "eof" {
+				receipt, err := os.ReadFile(filepath.Join(te.dir, "broken-control.receipt"))
+				requireNoError(t, err)
+				var frame Msg
+				requireNoError(t, json.Unmarshal(receipt, &frame))
+				if frame.T != MsgRelease {
+					t.Fatalf("slot received %+v before restart", frame)
+				}
+			}
+		})
+	}
+}
+
+func TestColdRetryAndForcedStopDiagnostics(t *testing.T) {
+	te, o := edgeFixture(t, "v1")
+	o.ReleaseWait = 100 * time.Millisecond
+	e := &edge{o: o, ctx: t.Context()}
+	for n := 1; n <= maxFailedStarts; n++ {
+		err := e.restart(filepath.Join(te.dir, "missing"))
+		if n < maxFailedStarts {
+			requireNoError(t, err)
+		} else if err == nil || !strings.Contains(err.Error(), "the hub did not start 5 times in a row") {
+			t.Fatal("lost consecutive start diagnostic", err)
+		}
+	}
+	binary := slotScript(t, te.dir, "stuck", "printf '%s\\n' '{\"t\":\"ready\"}' >&4\nexec sleep 30\n")
+	p, err := e.spawn(binary, false)
+	requireNoError(t, err)
+	t.Cleanup(func() { requireNoError(t, e.kill(p)) })
+	requireNoError(t, e.await(p, MsgReady, time.Second))
+	requireNoError(t, e.release(p))
+	requireReaped(t, p)
+	logs := te.logs.String()
+	if strings.Count(logs, "hub edge: the hub did not start:") != maxFailedStarts || !strings.Contains(logs, "did not stop within 100ms: killed\n") {
+		t.Fatal(logs)
+	}
+}
 
 type acceptNotifyListener struct {
 	net.Listener
@@ -31,56 +180,18 @@ func (l *acceptNotifyListener) Accept() (net.Conn, error) {
 }
 
 func TestRunFatalExitCancelsInternalContextAndUnblocksWaiters(t *testing.T) {
-	dir, err := os.MkdirTemp("", "edge")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	linkBin := func(name string) string {
-		p := filepath.Join(dir, name)
-		if err := os.Symlink(self, p); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	v1Bin := linkBin("v1")
-	badActBin := linkBin("bad-activate")
-
-	rawLn, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	te, o := edgeFixture(t, "v1")
+	control, v1Bin, badActBin := o.Control, o.Binary, te.binary("bad-activate")
 	accepted := make(chan struct{}, 8)
-	ln := &acceptNotifyListener{Listener: rawLn, notify: accepted}
-	_, port, _ := net.SplitHostPort(rawLn.Addr().String())
-	t.Setenv(envTestPort, port)
-
-	inRestore := make(chan struct{})
-	releaseRestore := make(chan struct{})
+	rawLn := o.Listeners[0]
+	o.Listeners[0] = &acceptNotifyListener{Listener: rawLn, notify: accepted}
+	inRestore, releaseRestore := make(chan struct{}), make(chan struct{})
 	restoreErr := errors.New("fatal restoration error")
-
-	control := filepath.Join(dir, "control.sock")
-	o := Options{
-		Listeners:    []net.Listener{ln},
-		Binary:       v1Bin,
-		RunDir:       filepath.Join(dir, "run"),
-		Control:      control,
-		Version:      "edge-test",
-		Logf:         func(string, ...any) {},
-		HoldMax:      30 * time.Second,
-		StandbyWait:  10 * time.Second,
-		ReleaseWait:  5 * time.Second,
-		ActivateWait: 10 * time.Second,
-		RestoreUpdate: func(int64, error) (string, bool, error) {
-			close(inRestore)
-			<-releaseRestore
-			return "", true, restoreErr
-		},
+	o.HoldMax = 30 * time.Second
+	o.RestoreUpdate = func(int64, error) (string, bool, error) {
+		close(inRestore)
+		<-releaseRestore
+		return "", true, restoreErr
 	}
 
 	// Keep the caller's context live after Run returns a fatal error.
@@ -123,26 +234,16 @@ func TestRunFatalExitCancelsInternalContextAndUnblocksWaiters(t *testing.T) {
 		t.Fatal("timed out waiting for RestoreUpdate to be invoked")
 	}
 
-	// Drain any earlier accept notifications before dialing the held client connection.
-	for {
-		select {
-		case <-accepted:
-		default:
-			goto dialHeld
-		}
+	// The earlier control requests never used the TCP listener. Discard unrelated accepts.
+	for len(accepted) > 0 {
+		<-accepted
 	}
-dialHeld:
-	// 1) Open a TCP client connection that parks inside dialActive waiting on <-gate / <-e.ctx.Done().
 	clientConn, err := net.Dial("tcp", rawLn.Addr().String())
 	if err != nil {
 		t.Fatalf("dial held client: %v", err)
 	}
 	t.Cleanup(func() { _ = clientConn.Close() })
-	select {
-	case <-accepted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("listener did not accept held client connection")
-	}
+	receiveWithin(t, accepted, 5*time.Second, "listener did not accept held client connection")
 	clientClosed := make(chan error, 1)
 	go func() {
 		var buf [1]byte
@@ -178,17 +279,11 @@ dialHeld:
 	// Unblock RestoreUpdate so supervise() and Run() exit with restoreErr while ctx remains live.
 	close(releaseRestore)
 
-	select {
-	case err := <-runDone:
-		if !errors.Is(err, restoreErr) {
-			t.Fatalf("Run() error = %v, want %v", err, restoreErr)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not exit after fatal restoration failure")
+	if err := receiveWithin(t, runDone, 10*time.Second, "Run did not exit after fatal restoration failure"); !errors.Is(err, restoreErr) {
+		t.Fatalf("Run() error = %v, want %v", err, restoreErr)
 	}
 
-	// Both the blocked serveControl goroutine and the held dialActive connection must unblock immediately
-	// without waiting for caller ctx cancellation or HoldMax (30s).
+	// Both waits must end before the caller cancels or the hold budget expires.
 	select {
 	case reply := <-ctlReply:
 		if reply.T != MsgDone || reply.OK || !strings.Contains(reply.Reason, "stopping") {
@@ -200,15 +295,7 @@ dialHeld:
 		t.Fatal("serveControl deadlocked after Run exited with fatal error while caller ctx remained live")
 	}
 
-	select {
-	case <-clientClosed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("held client connection remained blocked in dialActive after Run exited with fatal error")
-	}
+	receiveWithin(t, clientClosed, 2*time.Second, "held client connection remained blocked in dialActive after Run exited with fatal error")
 
-	select {
-	case <-firstSwitchDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("first switch caller did not finish")
-	}
+	receiveWithin(t, firstSwitchDone, 2*time.Second, "first switch caller did not finish")
 }

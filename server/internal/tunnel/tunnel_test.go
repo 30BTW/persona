@@ -3,11 +3,14 @@ package tunnel
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,12 +21,24 @@ import (
 	"tailscale.com/types/key"
 )
 
+func listenLocal(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	requireNoError(t, err)
+	return ln
+}
+
+func dialLocal(t *testing.T, ln net.Listener) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", ln.Addr().String())
+	requireNoError(t, err)
+	return c
+}
+
 func hubKey(t *testing.T) (*HubKey, string) {
 	t.Helper()
 	k, err := LoadOrCreateHubKey(filepath.Join(t.TempDir(), "tailcat-hub.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	return k, k.Public()
 }
 
@@ -31,9 +46,7 @@ func hubKey(t *testing.T) (*HubKey, string) {
 func nodeKeyFile(t *testing.T, region int) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "tailcat.json")
-	if err := writeJSON(p, &NodeKey{Key: key.NewNode(), PresharedKey: tailcat.NewPresharedKey(), RegionID: region}); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, publishKey(p, &NodeKey{Key: key.NewNode(), PresharedKey: tailcat.NewPresharedKey(), RegionID: region}, os.Rename))
 	return p
 }
 
@@ -41,13 +54,9 @@ func TestKeyFilesAreFixedAndPrivate(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "tailcat-hub.json")
 	a, err := LoadOrCreateHubKey(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	b, err := LoadOrCreateHubKey(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if a.Public() != b.Public() || !strings.HasPrefix(a.Public(), "nodekey:") {
 		t.Fatalf("hub key changed or malformed: %s vs %s", a.Public(), b.Public())
 	}
@@ -64,23 +73,15 @@ func TestInitNodeKeyAddsHubsAndKeepsTheAddress(t *testing.T) {
 		t.Fatalf("a node with no hub key loaded (tailcat would let everyone in): %v", err)
 	}
 	k1, err := InitNodeKey(context.Background(), p, hub1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	k2, err := InitNodeKey(context.Background(), p, hub2, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if _, err := InitNodeKey(context.Background(), p, hub2, ""); err != nil { // again: no duplicate
 		t.Fatal(err)
 	}
 	k, err := LoadNodeKey(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if k1.Addr() != k2.Addr() || k.Addr() != k1.Addr() {
-		t.Fatal("adding a hub changed the address")
-	}
+	requireNoError(t, err)
+	requiref(t, k1.Addr() == k2.Addr() && k.Addr() == k1.Addr(), "adding a hub changed the address")
 	if len(k.Hubs) != 2 {
 		t.Fatalf("hubs %v, want the two", k.Hubs)
 	}
@@ -88,9 +89,7 @@ func TestInitNodeKeyAddsHubsAndKeepsTheAddress(t *testing.T) {
 		t.Fatalf("node key file mode %v, want 0600", fi.Mode().Perm())
 	}
 	ci, err := tailcat.ParseAddr(k.Addr())
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if ci.RegionID != 7 || len(ci.Region) != 0 || ci.PresharedKey.IsZero() || ci.ServerPublic.NodePublic != k.Key.Public() {
 		t.Fatalf("address %+v: want region id 7 only, the PSK and the node key", ci)
 	}
@@ -103,30 +102,22 @@ func TestInitNodeKeyAddsHubsAndKeepsTheAddress(t *testing.T) {
 func fakeBinary(t *testing.T, dir, version string) string {
 	t.Helper()
 	p := filepath.Join(dir, "personad-"+version)
-	if err := os.WriteFile(p, []byte("#!/bin/sh\necho "+version+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.WriteFile(p, []byte("#!/bin/sh\necho "+version+"\n"), 0o755))
 	return p
 }
 
 // uploadOver runs ServeUpload behind a local listener and uploads src: what the hub does over tailcat.
 func uploadOver(t *testing.T, exe, src string) (error, bool) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := listenLocal(t)
 	defer ln.Close()
 	done := make(chan struct{}, 1)
 	go ServeUpload(ln, exe, func() { done <- struct{}{} })
-	c, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := dialLocal(t, ln)
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	err = Upload(ctx, c, src)
+	err := Upload(ctx, c, src)
 	select {
 	case <-done:
 		return err, true
@@ -136,17 +127,36 @@ func uploadOver(t *testing.T, exe, src string) (error, bool) {
 }
 
 func TestUploadReplacesTheBinary(t *testing.T) {
+	const stageFor = "TEST_TUNNEL_ABANDON_UPLOAD"
+	if exe := os.Getenv(stageFor); exe != "" {
+		_, err := newUploadStage(exe) // process exit closes this stage without unlinking it
+		requireNoError(t, err)
+		return
+	}
 	dir := t.TempDir()
 	exe := fakeBinary(t, dir, "v1")
+	live, err := newUploadStage(exe)
+	requireNoError(t, err)
+	_, err = live.WriteString("still validating")
+	requireNoError(t, err)
+	requireNoError(t, live.Close())
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestUploadReplacesTheBinary$")
+	child.Env = append(os.Environ(), stageFor+"="+exe)
+	requireNoError(t, child.Run())
+	requireNoError(t, os.WriteFile(exe+".new", []byte("another deployment"), 0o700))
 	err, restarted := uploadOver(t, exe, fakeBinary(t, t.TempDir(), "v2"))
-	if err != nil || !restarted {
-		t.Fatalf("upload: %v, restarted %v", err, restarted)
-	}
+	requiref(t, err == nil && restarted, "upload: %v, restarted %v", err, restarted)
 	if b, _ := os.ReadFile(exe); !strings.Contains(string(b), "v2") {
 		t.Fatalf("exe is %q, want v2", b)
 	}
-	if _, err := os.Stat(exe + ".new"); !os.IsNotExist(err) {
-		t.Fatal("left the .new file behind")
+	if staged, err := os.ReadFile(exe + ".new"); err != nil || string(staged) != "another deployment" {
+		t.Fatalf("successful upload disturbed another staged file: %q, %v", staged, err)
+	}
+	if b, err := os.ReadFile(live.Name()); err != nil || string(b) != "still validating" {
+		t.Fatalf("active upload disturbed: %q, %v", b, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 3 {
+		t.Fatalf("upload left staging files: %v, %v", entries, err)
 	}
 }
 
@@ -155,13 +165,9 @@ func TestUploadRefusesABinaryThatDoesNotRun(t *testing.T) {
 	dir := t.TempDir()
 	exe := fakeBinary(t, dir, "v1")
 	bad := filepath.Join(t.TempDir(), "bad")
-	if err := os.WriteFile(bad, []byte("\x7fELF not really"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.WriteFile(bad, []byte("\x7fELF not really"), 0o755))
 	err, restarted := uploadOver(t, exe, bad)
-	if err == nil || !strings.Contains(err.Error(), "does not run here") || restarted {
-		t.Fatalf("upload of a broken binary: %v, restarted %v", err, restarted)
-	}
+	requiref(t, err != nil && strings.Contains(err.Error(), "does not run here") && !restarted, "upload of a broken binary: %v, restarted %v", err, restarted)
 	if b, _ := os.ReadFile(exe); !strings.Contains(string(b), "v1") {
 		t.Fatalf("exe is %q, want v1 kept", b)
 	}
@@ -184,23 +190,48 @@ func TestUploadKeepsPersonad(t *testing.T) {
 func TestUploadChecksTheHeader(t *testing.T) {
 	dir := t.TempDir()
 	exe := fakeBinary(t, dir, "v1")
+	staged := exe + ".new"
+	requireNoError(t, os.WriteFile(staged, []byte("another deployment"), 0o700))
 	for _, head := range []string{
 		`{"size":10,"sha256":"00"}`,
 		`{"size":0,"sha256":"` + strings.Repeat("0", 64) + `"}`,
 		`{"size":5,"sha256":"` + strings.Repeat("0", 64) + `"}`,
 	} {
-		a, b := net.Pipe()
-		go func() { _ = install(bufio.NewReader(b), exe); b.Close() }()
-		_, _ = io.WriteString(a, head+"\n")
-		a.Close()
+		if err := install(bufio.NewReader(strings.NewReader(head+"\n")), exe); err == nil {
+			t.Fatalf("installed invalid upload header %s", head)
+		}
+	}
+	if got, err := os.ReadFile(staged); err != nil || string(got) != "another deployment" {
+		t.Fatalf("interrupted upload disturbed the staged deployment: %q, %v", got, err)
 	}
 	if b, _ := os.ReadFile(exe); !strings.Contains(string(b), "v1") {
 		t.Fatalf("exe is %q, want v1 kept", b)
 	}
 }
 
-// The real thing, over Tailscale's public DERP relays (needs the network: PERSONA_TEST_TAILCAT=1): the allowed hub
-// reaches the node port and can upload; another key gets no answer at all.
+type stagedBuffer struct {
+	bytes.Buffer
+	closeErr error
+}
+
+func (b *stagedBuffer) Close() error { return b.closeErr }
+
+func TestReceiveReportsStagingCloseBeforeSizeOrDigest(t *testing.T) {
+	var frame bytes.Buffer
+	zw := gzip.NewWriter(&frame)
+	_, err := zw.Write([]byte("x"))
+	requireNoError(t, err)
+	requireNoError(t, zw.Close())
+	zr, err := gzip.NewReader(&frame)
+	requireNoError(t, err)
+	defer zr.Close()
+	dst := &stagedBuffer{closeErr: errors.New("staging close failed")}
+	if err := receiveBinary(zr, dst, 2, nil); !errors.Is(err, dst.closeErr) || err.Error() != "receive: staging close failed" {
+		t.Fatalf("receive error = %v", err)
+	}
+}
+
+// PERSONA_TEST_TAILCAT=1 exercises authorized and unauthorized peers over public DERP.
 func TestTailcatEndToEnd(t *testing.T) {
 	if os.Getenv("PERSONA_TEST_TAILCAT") != "1" {
 		t.Skip("needs the network: PERSONA_TEST_TAILCAT=1")
@@ -210,16 +241,12 @@ func TestTailcatEndToEnd(t *testing.T) {
 	hk, hub := hubKey(t)
 	p := filepath.Join(t.TempDir(), "tailcat.json")
 	k, err := InitNodeKey(ctx, p, hub, "") // picks the closest region: the network part
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	s := k.Server(t.Logf)
 	s.Logf = Logf(t.Logf)
 	defer s.Close()
 	ln, err := s.Listen(ctx, "tcp", ":18662")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -230,18 +257,14 @@ func TestTailcatEndToEnd(t *testing.T) {
 		}
 	}()
 	up, err := s.Listen(ctx, "tcp", ":18663")
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	exe := fakeBinary(t, t.TempDir(), "v1")
 	upgraded := make(chan struct{}, 1)
 	go ServeUpload(up, exe, func() { upgraded <- struct{}{} })
 
 	// The address the node prints (no relay details in it) is the one its server answers to.
 	ci, err := tailcat.ParseAddr(s.TailcatAddr())
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	mine, _ := tailcat.ParseAddr(k.Addr())
 	if !ci.ServerPublic.Equal(mine.ServerPublic) || !ci.ServerDiscoPublic.Equal(mine.ServerDiscoPublic) || !ci.PresharedKey.Equal(mine.PresharedKey) {
 		t.Fatal("the printed address does not match the server's keys")
@@ -251,15 +274,11 @@ func TestTailcatEndToEnd(t *testing.T) {
 	defer d.Close()
 	start := time.Now()
 	c, err := d.Dial(ctx, string(k.Addr()), NodePort)
-	if err != nil {
-		t.Fatalf("hub dial: %v", err)
-	}
+	requiref(t, err == nil, "hub dial: %v", err)
 	t.Logf("tunnel up in %s", time.Since(start).Round(time.Millisecond))
 	_, _ = io.WriteString(c, "{\"id\":\"1\"}\n")
 	line, err := bufio.NewReader(c).ReadString('\n')
-	if err != nil || line != "{\"id\":\"1\"}\n" {
-		t.Fatalf("echo: %q %v", line, err)
-	}
+	requiref(t, err == nil && line == "{\"id\":\"1\"}\n", "echo: %q %v", line, err)
 	c.Close()
 	if path, err := d.Path(ctx, string(k.Addr())); err != nil {
 		t.Errorf("path: %v", err)
@@ -268,9 +287,7 @@ func TestTailcatEndToEnd(t *testing.T) {
 	}
 
 	uc, err := d.Dial(ctx, string(k.Addr()), UploadPort)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, err)
 	if err := Upload(ctx, uc, fakeBinary(t, t.TempDir(), "v2")); err != nil {
 		t.Fatalf("upload: %v", err)
 	}
@@ -335,9 +352,7 @@ func TestKeyFileMadePrivate(t *testing.T) {
 	if _, err := LoadOrCreateHubKey(p); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(p, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.Chmod(p, 0o644))
 	if _, err := LoadOrCreateHubKey(p); err != nil {
 		t.Fatal(err)
 	}
@@ -352,32 +367,20 @@ func bigBinary(t *testing.T, size int) string {
 	b := make([]byte, size)
 	_, _ = rand.Read(b)
 	p := filepath.Join(t.TempDir(), "personad-big")
-	if err := os.WriteFile(p, b, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	requireNoError(t, os.WriteFile(p, b, 0o755))
 	return p
 }
 
-// A second upload while one is going is turned away at once, not queued without a deadline, and the hub hears why even
-// when the binary is too big to fit in the socket buffers (not the broken pipe of the node closing mid-send).
+// A second upload receives the busy refusal even when its binary exceeds socket buffers.
 func TestUploadOneAtATime(t *testing.T) {
 	exe := fakeBinary(t, t.TempDir(), "v1")
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := listenLocal(t)
 	defer ln.Close()
 	go ServeUpload(ln, exe, nil)
-	slow, err := net.Dial("tcp", ln.Addr().String()) // holds the upload: never sends its header
-	if err != nil {
-		t.Fatal(err)
-	}
+	slow := dialLocal(t, ln) // holds the upload: never sends its header
 	defer slow.Close()
 	time.Sleep(200 * time.Millisecond)
-	c, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := dialLocal(t, ln)
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -386,19 +389,12 @@ func TestUploadOneAtATime(t *testing.T) {
 	}
 }
 
-// A node that turns an upload away reads what the hub is still sending before it closes: closing with unread data
-// answers with a reset, which can destroy the answer before the hub reads it.
+// Draining a refused upload prevents a reset from swallowing its reply.
 func TestRefusedUploadIsDrained(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := listenLocal(t)
 	defer ln.Close()
 	go ServeUpload(ln, fakeBinary(t, t.TempDir(), "v1"), nil)
-	c, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := dialLocal(t, ln)
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	body, _ := os.ReadFile(bigBinary(t, 16<<20))
@@ -412,10 +408,7 @@ func TestRefusedUploadIsDrained(t *testing.T) {
 
 // The hub reads the answer while it sends: a node that refuses and closes at once (an older one) still says why.
 func TestUploadHearsAnEarlyRefusal(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := listenLocal(t)
 	defer ln.Close()
 	go func() {
 		c, err := ln.Accept()
@@ -426,10 +419,7 @@ func TestUploadHearsAnEarlyRefusal(t *testing.T) {
 		_, _ = io.WriteString(c, `{"error":"size 1 out of range"}`+"\n")
 		c.Close() // with the binary unread: a reset
 	}()
-	c, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := dialLocal(t, ln)
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -438,27 +428,17 @@ func TestUploadHearsAnEarlyRefusal(t *testing.T) {
 	}
 }
 
-// A hub gone mid-upload (redeployed, restarted) frees the upload once nothing arrives for a while: the next deploy
-// is not turned away for long.
+// The idle deadline frees a stalled upload so the next binary can install.
 func TestStalledUploadIsDropped(t *testing.T) {
 	exe := fakeBinary(t, t.TempDir(), "v1")
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := listenLocal(t)
 	defer ln.Close()
 	go serveUpload(ln, exe, nil, 300*time.Millisecond)
-	stalled, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	stalled := dialLocal(t, ln)
 	defer stalled.Close()
 	_, _ = io.WriteString(stalled, `{"size":100,"sha256":"`+strings.Repeat("0", 64)+`"}`+"\n") // then nothing
 	time.Sleep(time.Second)
-	c, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := dialLocal(t, ln)
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -467,5 +447,19 @@ func TestStalledUploadIsDropped(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(exe); !strings.Contains(string(b), "v2") {
 		t.Fatalf("exe is %q, want v2", b)
+	}
+}
+
+func requireNoError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requiref(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Fatalf(format, args...)
 	}
 }
