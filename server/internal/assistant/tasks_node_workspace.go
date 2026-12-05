@@ -307,7 +307,7 @@ func (s *Service) replaceCrossHostDispatch(ctx context.Context, st taskWorkspace
 		return err
 	}
 	if len(old.Uses) != 0 {
-		if err := s.releaseStoppedBackendUses(ctx, old, ""); err != nil {
+		if err := s.releaseStoppedBackendUses(ctx, old, "", true); err != nil {
 			return err
 		}
 		old, err = st.TaskWorkspace(ctx, t.TodoID, old.OperationID)
@@ -387,16 +387,12 @@ func (s *Service) replaceDriftedDispatch(ctx context.Context, st taskWorkspaceSt
 		return false, nil
 	}
 	drifted := observed.Error != nil && observed.Error.Code == "workspace_drift"
-	cleanContinuation := (t.Continues != "" || t.ReuseTodo != "") && old.OperationID != op && (old.State == "ready" || old.State == "cancelled") &&
-		observed.State == old.State && observed.Error == nil && old.Cleanup == nil && observed.Cleanup == nil &&
-		(observed.Launch != nil && len(old.Uses) > 0 || observed.Launch == nil && len(old.Uses) == 0)
-	for _, repo := range observed.Repositories {
-		cleanContinuation = cleanContinuation && repo.State == "ready" && !repo.Dirty && !repo.Removed && repo.Error == nil
-	}
+	cleanContinuation := (t.Continues != "" || t.ReuseTodo != "") && old.OperationID != op &&
+		taskworkspace.CanReplaceCleanContinuation(old, observed)
 	if !drifted && !cleanContinuation {
 		return false, nil
 	}
-	if err := s.releaseStoppedBackendUses(ctx, old, ""); err != nil {
+	if err := s.releaseStoppedBackendUses(ctx, old, "", true); err != nil {
 		return false, err
 	}
 	old, err = st.TaskWorkspace(ctx, t.TodoID, old.OperationID)

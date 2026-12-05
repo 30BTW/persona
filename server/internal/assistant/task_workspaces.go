@@ -281,7 +281,7 @@ func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, fo
 		}
 	}
 	if slices.ContainsFunc(r.Uses, func(use string) bool { return strings.HasPrefix(use, "launch_") }) {
-		if err := s.releaseStoppedBackendUses(ctx, r, ""); err != nil {
+		if err := s.releaseStoppedBackendUses(ctx, r, "", false); err != nil {
 			return r, err
 		}
 		_, r, err = s.backendWorkspace(ctx, id, op)

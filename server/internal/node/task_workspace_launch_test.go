@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
@@ -665,6 +666,277 @@ func TestBackendWorkspaceCodexStartupFailureRecoveryAndFailClosed(t *testing.T) 
 		}
 		if e.journal.Launch == nil || e.journal.Launch.SessionID != startID {
 			t.Fatalf("pinned resume cleared committed launch: %+v", e.journal.Launch)
+		}
+	})
+}
+
+func TestBackendWorkspaceLaunchStoppedRecoveryAndFailClosed(t *testing.T) {
+	setupWorkspace := func(t *testing.T, wsID, opID, useID string) (*Node, *fakeHerdr, *RuntimeHost, taskworkspace.Request) {
+		t.Helper()
+		n, f, home, rh := piHerdrNode(t)
+		home = resolved(t, home)
+		n.home, n.dir = home, filepath.Join(home, ".persona")
+		plan := workspacePlan(t, home, repository.LayoutContainer)
+		req := taskworkspace.Request{
+			WorkspaceID:  wsID,
+			OperationID:  opID,
+			UseID:        useID,
+			Plan:         plan,
+			TaskDispatch: true,
+		}
+		if ready := workspaceCall(t, n, "prepare", req); ready.State != "ready" {
+			t.Fatalf("prepare: %s %v", ready.State, ready.Error)
+		}
+		if acq := workspaceCall(t, n, "acquire", req); acq.Error != nil {
+			t.Fatalf("acquire: %v", acq.Error)
+		}
+		return n, f, rh, req
+	}
+
+	writeLaunch := func(t *testing.T, n *Node, req taskworkspace.Request, launch *taskworkspace.Launch) {
+		t.Helper()
+		path := filepath.Join(n.dir, "task-workspaces", taskworkspace.Hash(req.WorkspaceID), "receipt.json")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var journal workspaceJournal
+		if err := json.Unmarshal(raw, &journal); err != nil {
+			t.Fatal(err)
+		}
+		journal.Launch = launch
+		if err := workspaceWrite(path, &journal); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("runtime session vanished after restart releases and allows cleanup", func(t *testing.T) {
+		n, f, rh, req := setupWorkspace(t, "ws_rt_gone", "op_rt_gone", "launch_rt_gone")
+		f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+		const sid = "agy-11111111-2222-4333-8444-555555555555"
+		writeLaunch(t, n, req, &taskworkspace.Launch{UseID: req.UseID, SessionID: sid, TaskDispatch: true})
+
+		prevProbe := agyPresenceLockProbe
+		probeState := agyLockMissing
+		agyPresenceLockProbe = func(string) agyLockState { return probeState }
+		t.Cleanup(func() { agyPresenceLockProbe = prevProbe })
+
+		// Owning runtime not connected yet: must stay fail-closed.
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			t.Fatalf("disconnected runtime released checkout: %+v", r)
+		}
+
+		// Runtime connects without pushing its initial session list yet: must stay fail-closed.
+		hello := map[string]any{
+			"runtime": "agy",
+			"name":    "Antigravity",
+			"agent":   "agy",
+			"version": "test",
+			"caps":    map[string]any{"start": true, "send": true, "interrupt": true, "close": true},
+		}
+		rt := dialRuntimeAt(t, rh.path, hello)
+		probeResult := error(&rpc.Error{Code: codeNotFound, Message: "session not found"})
+		rt.mu.Lock()
+		rt.answer = func(method string, _ json.RawMessage) (any, error) {
+			if method == "session.items" {
+				if probeResult != nil {
+					return nil, probeResult
+				}
+				return map[string]any{"items": []any{}}, nil
+			}
+			return map[string]any{"ok": true}, nil
+		}
+		rt.mu.Unlock()
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			t.Fatalf("unlisted runtime released checkout: %+v", r)
+		}
+
+		// Runtime pushes initial empty list (sessionsListed=true).
+		if err := rt.peer.Notify("runtime.sessions", map[string]any{"sessions": []any{}}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "runtime listed sessions", func() bool { return n.runtimes.hasListedRuntimePrefix(sid) })
+
+		// Aged-out session still answered by runtime must stay fail-closed.
+		probeResult = nil
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			t.Fatalf("aged-out runtime session released checkout: %+v", r)
+		}
+
+		// Presence lock held locally must veto release even when runtime says not_found.
+		probeResult = &rpc.Error{Code: codeNotFound, Message: "session not found"}
+		probeState = agyLockHeld
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			t.Fatalf("locally held presence lock released checkout: %+v", r)
+		}
+		probeState = agyLockMissing
+
+		// Runtime confirms not_found and no local hold exists: release and cleanup succeed.
+		if r := workspaceCall(t, n, "release", req); r.Error != nil || r.Launch != nil || len(r.Uses) != 0 {
+			t.Fatalf("confirmed missing runtime session did not release: %+v", r)
+		}
+		if r := workspaceCall(t, n, "cleanup", req); r.Error != nil || r.State != "removed" {
+			t.Fatalf("cleanup after stale runtime release failed: %+v", r)
+		}
+	})
+
+	t.Run("known runtime session live vs evicted", func(t *testing.T) {
+		n, f, rh, req := setupWorkspace(t, "ws_rt_known", "op_rt_known", "launch_rt_known")
+		f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+		const sid = "paseo-session-01"
+		writeLaunch(t, n, req, &taskworkspace.Launch{UseID: req.UseID, SessionID: sid, TaskDispatch: true})
+
+		rt := dialRuntimeAt(t, rh.path, paseoEngineHello())
+		rt.mu.Lock()
+		rt.answer = func(method string, _ json.RawMessage) (any, error) {
+			if method == "session.items" {
+				return nil, &rpc.Error{Code: codeNotFound, Message: "not found"}
+			}
+			return map[string]any{"ok": true}, nil
+		}
+		rt.mu.Unlock()
+		if err := rt.peer.Notify("runtime.sessions", map[string]any{
+			"sessions": []map[string]any{{"session_id": sid, "cwd": req.Plan.RootPath, "status": proto.StatusWorking}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "runtime owns live session", func() bool { h, _, known := n.runtimes.belongs(sid); return known && h != nil })
+
+		// Live runtime session must refuse release.
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			t.Fatalf("live runtime session released checkout: %+v", r)
+		}
+
+		// Runtime removes session from list (still known in registry) and answers not_found: release succeeds.
+		if err := rt.peer.Notify("runtime.sessions", map[string]any{"sessions": []any{}}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "runtime dropped session from list", func() bool {
+			h, _, known := n.runtimes.belongs(sid)
+			if !known || h == nil {
+				return false
+			}
+			_, listed := h.row(sid)
+			return !listed
+		})
+		if r := workspaceCall(t, n, "release", req); r.Error != nil || r.Launch != nil || len(r.Uses) != 0 {
+			t.Fatalf("evicted known runtime session did not release: %+v", r)
+		}
+	})
+
+	t.Run("terminal session vanished after restart vs host failure and loading state", func(t *testing.T) {
+		n, f, _, req := setupWorkspace(t, "ws_term_gone", "op_term_gone", "launch_term_gone")
+		const vanishedID = "55555555-5555-4555-8555-555555555555"
+		writeLaunch(t, n, req, &taskworkspace.Launch{UseID: req.UseID, SessionID: vanishedID, TaskDispatch: true})
+
+		// Host inventory failure must fail closed.
+		f.reply("session.snapshot", herdrFail{Code: "internal_error", Message: "host disconnected"})
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			t.Fatalf("host inventory failure released checkout: %+v", r)
+		}
+
+		// Live agent in host snapshot must fail closed.
+		f.reply("session.snapshot", snapshot(nil, nil, []any{
+			claudeAgent(vanishedID, proto.StatusWorking, "w1:p1", "w1:t1", "w1", req.Plan.RootPath, "Work"),
+		}, nil))
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			t.Fatalf("live terminal agent released checkout: %+v", r)
+		}
+
+		// Host snapshot clean, but records still loading from hub: must fail closed.
+		f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+		n.state.beginLoad()
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			n.state.endLoad()
+			t.Fatalf("loading state released checkout: %+v", r)
+		}
+		n.state.endLoad()
+
+		// Recent StartedAt (still within startWait): must fail closed.
+		n.state.put(vanishedID, sessionState{Launcher: "claude", Cwd: req.Plan.RootPath, StartedAt: time.Now().UTC()})
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			t.Fatalf("fresh starting session released checkout: %+v", r)
+		}
+
+		// Expired state record with no transcript and no live agent: releases cleanly.
+		n.state.put(vanishedID, sessionState{Launcher: "claude", Cwd: req.Plan.RootPath, StartedAt: time.Now().Add(-2 * time.Hour).UTC()})
+		if r := workspaceCall(t, n, "release", req); r.Error != nil || r.Launch != nil || len(r.Uses) != 0 {
+			t.Fatalf("expired vanished session did not release: %+v", r)
+		}
+
+		// Re-acquire and verify unknown_session (no state record, no transcript, no live agent) also releases cleanly.
+		if acq := workspaceCall(t, n, "acquire", req); acq.Error != nil {
+			t.Fatal(acq.Error)
+		}
+		const unknownID = "66666666-6666-4666-8666-666666666666"
+		writeLaunch(t, n, req, &taskworkspace.Launch{UseID: req.UseID, SessionID: unknownID, TaskDispatch: true})
+		if r := workspaceCall(t, n, "release", req); r.Error != nil || r.Launch != nil || len(r.Uses) != 0 {
+			t.Fatalf("unknown vanished terminal session did not release: %+v", r)
+		}
+		if r := workspaceCall(t, n, "cleanup", req); r.Error != nil || r.State != "removed" {
+			t.Fatalf("cleanup after vanished terminal session failed: %+v", r)
+		}
+	})
+
+	t.Run("same-use retry recovers vanished session and mixed uses release keeps active launch", func(t *testing.T) {
+		n, f, _, req := setupWorkspace(t, "ws_retry_vanished", "op_retry_vanished", "launch_active")
+		const vanishedID = "77777777-7777-4777-8777-777777777777"
+		writeLaunch(t, n, req, &taskworkspace.Launch{UseID: req.UseID, SessionID: vanishedID, TaskDispatch: true})
+
+		// Same-use startSession retry recovers cleanly when the prior session vanished after restart.
+		f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+		f.reply("workspace.create", map[string]any{
+			"workspace": map[string]any{"workspace_id": "w-re", "label": "Retry"},
+			"tab":       map[string]any{"tab_id": "w-re:t1"},
+			"root_pane": map[string]any{"pane_id": "w-re:p1"},
+		})
+		startHerdr(f, "w-re:p1", proto.StatusIdle)
+		f.reply("agent.get", map[string]any{"agent": map[string]any{
+			"agent": "claude", "agent_status": proto.StatusIdle,
+			"pane_id": "w-re:p1", "tab_id": "w-re:t1", "workspace_id": "w-re", "cwd": req.Plan.RootPath,
+		}})
+		f.setScreen("w-re:p1", screenFixture(t, "claude-2.1.312-empty-162.txt"))
+		const freshID = "88888888-8888-4888-8888-888888888888"
+		out, err := request(t, n, devicewire.MethodStartBackendSession, map[string]any{
+			"backend_workspace": req, "cwd": req.Plan.RootPath, "session_id": freshID,
+			"task_id": "todo_retry_vanished", "workspace_label": "Retry",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := out["session"].(map[string]any); !ok || got["session_id"] != freshID {
+			t.Fatalf("same-use retry after vanished session failed: %v", out)
+		}
+
+		// Inject a stale second use alongside the live active launch; releasing the stale use must
+		// drop only the stale use while keeping the live launch and active use intact.
+		path := filepath.Join(n.dir, "task-workspaces", taskworkspace.Hash(req.WorkspaceID), "receipt.json")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var journal workspaceJournal
+		if err := json.Unmarshal(raw, &journal); err != nil {
+			t.Fatal(err)
+		}
+		journal.Uses = []string{"launch_active", "launch_stale"}
+		if err := workspaceWrite(path, &journal); err != nil {
+			t.Fatal(err)
+		}
+		f.reply("session.snapshot", snapshot(nil, nil, []any{
+			claudeAgent(freshID, proto.StatusWorking, "w-re:p1", "w-re:t1", "w-re", req.Plan.RootPath, "Retry"),
+		}, nil))
+		staleReq := req
+		staleReq.UseID = "launch_stale"
+		if r := workspaceCall(t, n, "release", staleReq); r.Error != nil {
+			t.Fatalf("release of superseded stale use failed: %+v", r)
+		}
+		if r := workspaceCall(t, n, "release", req); r.Error == nil || r.Error.Code != "worktree_in_use" {
+			t.Fatalf("release of active use succeeded while live: %+v", r)
+		}
+		insp := workspaceCall(t, n, "inspect", req)
+		if insp.Launch == nil || insp.Launch.SessionID != freshID || len(insp.Uses) != 1 || insp.Uses[0] != "launch_active" {
+			t.Fatalf("mixed uses release damaged active launch: uses=%v launch=%+v", insp.Uses, insp.Launch)
 		}
 	})
 }

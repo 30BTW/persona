@@ -291,21 +291,138 @@ func (e *workspaceExecutor) observedLaunch(ctx context.Context) *proto.Session {
 
 // A disconnected engine or an empty inventory alone cannot release a checkout.
 func (e *workspaceExecutor) launchStopped(ctx context.Context) bool {
-	id := e.journal.Launch.SessionID
+	l := e.journal.Launch
+	if l == nil {
+		return true
+	}
+	confirmedStarted := l.SessionID != ""
+	id := l.SessionID
 	if id == "" {
-		id = e.journal.Launch.ExpectedSessionID
+		id = l.ExpectedSessionID
 	}
 	if id == "" {
 		return false
 	}
 	n := e.n
 	if h, _, known := n.runtimes.belongs(id); known {
-		if h == nil {
+		return e.runtimeLaunchStopped(ctx, h, id, confirmedStarted)
+	}
+	if runtimeSessionID(id) {
+		return e.unregisteredRuntimeLaunchStopped(ctx, id, confirmedStarted)
+	}
+	return e.terminalLaunchStopped(ctx, id, confirmedStarted)
+}
+
+func (e *workspaceExecutor) launchMatchesWorkspace(cwd string) bool {
+	if cwd == "" {
+		return false
+	}
+	root := e.journal.Plan.RootPath
+	if workspaceSamePath(cwd, root) {
+		return true
+	}
+	return within(realPath(filepath.Clean(cwd)), realPath(root))
+}
+
+func (e *workspaceExecutor) refreshTerminalHostsForRelease(ctx context.Context) error {
+	if err := e.n.refreshHostInventory(ctx, true); err != nil && !errors.Is(err, errNoHost) {
+		return err
+	}
+	return nil
+}
+
+func (e *workspaceExecutor) runtimeConfirmsMissing(ctx context.Context, h *runtimeConn, id string) bool {
+	if h == nil || h.peer == nil {
+		return false
+	}
+	cctx, cancel := context.WithTimeout(ctx, runtimeClaimTimeout)
+	defer cancel()
+	var page struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	err := h.peer.Call(cctx, "session.items", map[string]any{"session_id": id, "limit": 1}, &page)
+	return rpcCode(err) == codeNotFound
+}
+
+func (e *workspaceExecutor) runtimeLaunchStopped(ctx context.Context, h *runtimeConn, id string, confirmedStarted bool) bool {
+	if h == nil {
+		return false
+	}
+	n := e.n
+	if row, ok := h.row(id); ok {
+		if row.Starting || !e.launchMatchesWorkspace(row.Cwd) {
 			return false
 		}
-		row, ok := h.row(id)
-		return ok && row.Cwd == e.journal.Plan.RootPath && !row.Starting && row.Status == proto.StatusOffline && (row.Archived || row.StartError != "")
+		if row.Status == proto.StatusInterrupted {
+			return true
+		}
+		if row.Status != proto.StatusOffline {
+			return false
+		}
+		if row.Archived || row.StartError != "" || row.ReadOnlyReason == stoppedReason || n.stopCause(id) != proto.StopUnknown {
+			return true
+		}
+		cause, hasCause := h.stopCause(id)
+		return hasCause && cause != proto.StopUnknown
 	}
+	if !h.listedSessions() {
+		return false
+	}
+	if err := e.refreshTerminalHostsForRelease(ctx); err != nil {
+		return false
+	}
+	if _, live := n.agent(id); live || n.runtimeSessionLocallyHeld(id) {
+		return false
+	}
+	if cause, hasCause := h.stopCause(id); hasCause && cause != proto.StopUnknown {
+		return true
+	}
+	if n.stopCause(id) != proto.StopUnknown {
+		return true
+	}
+	if !confirmedStarted || !e.runtimeConfirmsMissing(ctx, h, id) {
+		return false
+	}
+	return !n.runtimeSessionLocallyHeld(id)
+}
+
+func (e *workspaceExecutor) unregisteredRuntimeLaunchStopped(ctx context.Context, id string, confirmedStarted bool) bool {
+	n := e.n
+	if _, starting := n.companionStarting(id); starting {
+		return false
+	}
+	if _, pending := n.runtimes.unlistedRuntimeByPrefix(id); pending {
+		return false
+	}
+	if err := e.refreshTerminalHostsForRelease(ctx); err != nil {
+		return false
+	}
+	if _, live := n.agent(id); live || n.runtimeSessionLocallyHeld(id) {
+		return false
+	}
+	if n.stopCause(id) != proto.StopUnknown {
+		return true
+	}
+	if !confirmedStarted {
+		return false
+	}
+	conns := n.runtimes.listedByPrefix(id)
+	if len(conns) == 0 {
+		return false
+	}
+	for _, h := range conns {
+		if _, ok := h.row(id); ok {
+			return e.runtimeLaunchStopped(ctx, h, id, confirmedStarted)
+		}
+		if !e.runtimeConfirmsMissing(ctx, h, id) {
+			return false
+		}
+	}
+	return !n.runtimeSessionLocallyHeld(id)
+}
+
+func (e *workspaceExecutor) terminalLaunchStopped(ctx context.Context, id string, confirmedStarted bool) bool {
+	n := e.n
 	if err := n.refreshHostInventory(ctx, true); err != nil {
 		return false
 	}
@@ -316,9 +433,68 @@ func (e *workspaceExecutor) launchStopped(ctx context.Context) bool {
 		return true
 	}
 	for _, s := range n.sessionList(ctx, false) {
-		if s.SessionID == id && !s.Starting && s.Cwd == e.journal.Plan.RootPath {
-			return s.Status == proto.StatusInterrupted || s.Status == proto.StatusOffline && (s.ReadOnlyReason == stoppedReason || s.Archived || s.StartError != "")
+		if s.SessionID != id {
+			continue
+		}
+		if s.Starting || !e.launchMatchesWorkspace(s.Cwd) {
+			return false
+		}
+		if s.Status == proto.StatusInterrupted {
+			return true
+		}
+		if s.Status == proto.StatusOffline {
+			if s.ReadOnlyReason == stoppedReason || s.Archived || s.StartError != "" {
+				return true
+			}
+			if s.SourceKind == "codex_app_server" && !n.codexLoaded(id) && !n.startingSession(id) && !n.restarting(id) {
+				return true
+			}
+		}
+		return false
+	}
+	if !confirmedStarted {
+		return false
+	}
+	if !n.recordsLoaded() || n.startingSession(id) || n.restarting(id) || n.runtimes.transcriptOf(id) != "" || n.desktopSession(id) {
+		return false
+	}
+	f, err := n.file(id)
+	if err == nil {
+		n.refresh(id, f)
+		cwd := f.Meta().Cwd
+		if cwd == "" && n.state != nil {
+			if st, ok := n.state.get(id); ok {
+				cwd = st.Cwd
+			}
+		}
+		return e.launchMatchesWorkspace(cwd)
+	}
+	if _, ok := n.codexSource(id); ok {
+		return false
+	}
+	switch rpcNotFoundReason(n.readErr(id, err)) {
+	case proto.NotFoundUnknownSession:
+		return true
+	case proto.NotFoundNoTranscript:
+		if n.state != nil {
+			if st, ok := n.state.get(id); ok && !st.StartedAt.IsZero() && (st.Cwd == "" || e.launchMatchesWorkspace(st.Cwd)) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func rpcNotFoundReason(err error) string {
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != codeNotFound || len(re.Data) == 0 {
+		return ""
+	}
+	var data struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(re.Data, &data) != nil {
+		return ""
+	}
+	return data.Reason
 }
