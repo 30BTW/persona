@@ -50,6 +50,15 @@ Consequences worth remembering:
 - **Files are defaults, not the current value.** `ai`, `inbox.triage_ai`, `inbox.judge_ai`, `kb.ai`, `assistant.launcher` and `machines[].launchers` are the compatibility baseline the model configuration inherits from, not a second place to change the model (`docs/assistant/model-config.md`).
 - **Scope is explicit, not inferred**: per-computer (a machine's own settings), per-manager (Model Settings, Assistant, Knowledge pick one), per-device (notification and translation preferences). A setting that looks the same in two places — the assistant time zone, a device's quiet-hours time zone, the browser's zone — is not one setting.
 
+### Assistant manager database connections
+
+When Assistant managers share PostgreSQL with other services, set their connection ceilings using
+`PERSONA_MANAGER_DB_FOREGROUND_CONNS` (default 12), `PERSONA_MANAGER_DB_BACKGROUND_CONNS` (6), and
+`PERSONA_MANAGER_DB_CONTROL_CONNS` (2) in the manager's deployment environment. The built-in child manager inherits
+these from the hub's environment. Each setting accepts a positive integer or can be left unset to keep its default.
+Reserve the sum for every manager that can run at once, including rolling restart overlap, in addition to the hub
+and other database clients.
+
 ## Quick start: connecting several machines
 
 An always-on Linux machine runs the hub, and every other computer is connected by the hub over SSH. The other computers need no resident service: when the hub connects it runs
