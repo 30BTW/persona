@@ -77,9 +77,9 @@ final class ExtensionMarketTests: XCTestCase {
 
     @MainActor func testInstallFromTheMarket() throws {
         let app = try launch()
-        let entry = app.buttons["settings-plugins"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 15) || app.staticTexts["设置"].exists, "no settings:\n\(app.debugDescription)")
-        scrollTo(entry, in: app)
+        XCTAssertTrue(app.openSettingsAdvancedPage(), "no settings advanced:\n\(app.debugDescription)")
+        let entry = app.settingsAdvancedRow("settings-plugins")
+        XCTAssertTrue(entry.exists, "no settings-plugins:\n\(app.debugDescription)")
         entry.tap()
 
         // Extension Market is there: the hub has markets.

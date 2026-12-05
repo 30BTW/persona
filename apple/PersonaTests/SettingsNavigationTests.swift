@@ -52,7 +52,7 @@ struct SettingsNavigationTests {
 
     @Test func onlyAssistantPagesAreBlockedByTheCurrentAssistantsOfflineState() throws {
         let model = try model()
-        for page in [SettingsPage.models, .agents, .labs, .assistant, .claude, .codex, .agy, .connectors, .plugins, .channels, .triage, .computers] {
+        for page in [SettingsPage.models, .agents, .labs, .assistant, .claude, .codex, .agy, .integrations, .connectors, .plugins, .channels, .triage, .computers] {
             #expect(page.belongsToCurrentAssistant(in: model))
         }
         for page in [SettingsPage.appearance, .language, .notifications, .health, .phoneData, .about, .persona, .pairing, .managers, .hub] {

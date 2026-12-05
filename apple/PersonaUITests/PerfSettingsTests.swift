@@ -30,22 +30,22 @@ final class PerfSettingsTests: PerfTestCase {
         return row
     }
 
-    /// Settings → Extensions → back, then Settings → Persona → back.
+    /// Settings → Integrations → back, then Settings → Persona → back.
     @MainActor func testSettingsPushChain() throws {
         openSettings()
-        _ = settingsRow("settings-plugins", direction: .up)
+        _ = settingsRow("settings-integrations", direction: .up)
         measureTransition {
-            let plugins = settingsRow("settings-plugins", direction: .up)
-            plugins.tap()
-            wait(any("extensions-list"))
+            let integrations = settingsRow("settings-integrations", direction: .up)
+            integrations.tap()
+            wait(any("integrations-list"))
             sleep(1)
             back()
-            wait(plugins)
+            wait(integrations)
             let assistant = settingsRow("settings-assistant", direction: .down)
             assistant.tap()
             sleep(2)
             back()
-            _ = settingsRow("settings-plugins", direction: .up)
+            _ = settingsRow("settings-integrations", direction: .up)
             sleep(1)
         }
     }

@@ -149,7 +149,8 @@ final class ExtensionMapUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["settings-list"].waitForExistence(timeout: 15),
                       app.debugDescription)
 
-        let plugins = app.descendants(matching: .any)["settings-plugins"]
+        XCTAssertTrue(app.openSettingsAdvancedPage(), app.debugDescription)
+        let plugins = app.settingsAdvancedRow("settings-plugins")
         XCTAssertTrue(plugins.waitForExistence(timeout: 10), app.debugDescription)
         plugins.tap()
 

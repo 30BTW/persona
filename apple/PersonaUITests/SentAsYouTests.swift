@@ -84,8 +84,8 @@ final class SentAsYouTests: XCTestCase {
         let list = any(app, "settings-list")
         XCTAssertTrue(list.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["settings.sent"].exists)
-        let connectors = app.buttons["settings.connectors"]
-        for _ in 0..<12 where !connectors.isHittable { list.swipeUp() }
+        XCTAssertTrue(app.openSettingsAdvancedPage(), "no Advanced settings:\n\(app.debugDescription)")
+        let connectors = app.settingsAdvancedRow("settings.connectors")
         XCTAssertTrue(connectors.isHittable, "no Connectors entry:\n\(app.debugDescription)")
         connectors.tap()
         let entry = app.buttons["connectors.sent"]
@@ -129,8 +129,8 @@ final class SentAsYouTests: XCTestCase {
         settings.tap()
         let leave = app.buttons["settings.leaveDemo"]
         XCTAssertTrue(leave.waitForExistence(timeout: 10), "Settings is not the demo's:\n\(app.debugDescription)")
-        let connectors = app.buttons["settings.connectors"]
-        reveal(app, connectors, swipes: 12)
+        XCTAssertTrue(app.openSettingsAdvancedPage(), "no Advanced settings:\n\(app.debugDescription)")
+        let connectors = app.settingsAdvancedRow("settings.connectors")
         XCTAssertTrue(connectors.isHittable)
         connectors.tap()
         XCTAssertTrue(any(app, "connectors-list").waitForExistence(timeout: 10))

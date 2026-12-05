@@ -43,10 +43,10 @@ final class ExtensionSettingsTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for label in ["允许", "Allow"] where springboard.buttons[label].waitForExistence(timeout: 3) { springboard.buttons[label].tap() }
 
-        // Settings' row: how many, and how many need the user.
-        let entry = app.buttons["settings-plugins"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 15) || app.staticTexts["设置"].exists, "no settings")
-        for _ in 0..<8 where !(entry.exists && entry.isHittable) { app.swipeUp() }
+        // Settings › Advanced's legacy Extensions row: how many, and how many need the user.
+        XCTAssertTrue(app.openSettingsAdvancedPage(), "no settings advanced:\n\(app.debugDescription)")
+        let entry = app.settingsAdvancedRow("settings-plugins")
+        XCTAssertTrue(entry.exists, "no settings-plugins:\n\(app.debugDescription)")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", summary)).firstMatch.exists,
                       "the row's summary:\n\(app.debugDescription)")
         shot(app, "home")

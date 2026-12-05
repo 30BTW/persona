@@ -56,9 +56,9 @@ final class ExtensionInstallProgressTests: XCTestCase {
 
     @MainActor func testInstallStepsFailureAndRetry() throws {
         let app = try launch()
-        let entry = app.buttons["settings-plugins"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 15) || app.staticTexts["设置"].exists, "no settings:\n\(app.debugDescription)")
-        scrollTo(entry, in: app)
+        XCTAssertTrue(app.openSettingsAdvancedPage(), "no settings advanced:\n\(app.debugDescription)")
+        let entry = app.settingsAdvancedRow("settings-plugins")
+        XCTAssertTrue(entry.exists, "no settings-plugins:\n\(app.debugDescription)")
         entry.tap()
         let market = app.buttons["plugins-market"]
         XCTAssertTrue(market.waitForExistence(timeout: 15), "no 扩展市场:\n\(app.debugDescription)")
@@ -131,9 +131,9 @@ final class ExtensionInstallProgressTests: XCTestCase {
     /// `TEST_RUNNER_PERSONA_EXTENSIONS_OLD_HUB`): no steps, but the page says it is installing and for how long, then it is.
     @MainActor func testAnOlderHubSaysWhatItIsDoing() throws {
         let app = try launch(hub: "PERSONA_EXTENSIONS_OLD_HUB")
-        let entry = app.buttons["settings-plugins"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 15) || app.staticTexts["设置"].exists, "no settings:\n\(app.debugDescription)")
-        scrollTo(entry, in: app)
+        XCTAssertTrue(app.openSettingsAdvancedPage(), "no settings advanced:\n\(app.debugDescription)")
+        let entry = app.settingsAdvancedRow("settings-plugins")
+        XCTAssertTrue(entry.exists, "no settings-plugins:\n\(app.debugDescription)")
         entry.tap()
         let market = app.buttons["plugins-market"]
         XCTAssertTrue(market.waitForExistence(timeout: 15))

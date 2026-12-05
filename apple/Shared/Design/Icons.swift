@@ -540,6 +540,8 @@ extension Theme {
         static let skills = "puzzlepiece.extension"
         /// A plugin of the hub's (Settings › Extensions, docs/extensions/extensions.md).
         static let plugins = "powerplug"
+        /// Settings › Integrations (#18024, #23381): the unified GA entry for connected services, channels, data sources and extensions.
+        static let integrations = plugins
         /// Extension Market: the markets' catalog of plugins to install.
         static let pluginMarket = "storefront"
         /// A plugin installed from a market / upgraded to its newer version.

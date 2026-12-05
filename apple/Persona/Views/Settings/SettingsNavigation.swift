@@ -5,7 +5,7 @@ extension SettingsPage {
     @MainActor func belongsToCurrentAssistant(in model: AppModel) -> Bool {
         switch self {
         case .models, .agents, .labs, .assistant, .claude, .codex, .agy, .modelConfiguration, .triage, .standingAuthorizations, .agentFollowUp,
-             .connectors, .plugins, .channels,
+             .integrations, .connectors, .plugins, .channels,
              .mail, .feishuBot, .sent, .skills,
              .knowledgeSelection, .pluginMarket, .marketExtension, .pluginMarkets, .inboxSources, .sourcesGraph, .computers:
             true
@@ -156,6 +156,8 @@ enum SettingsCatalog {
                           aliases: String(localized: "settings.search.scheme")))
         #if os(iOS)
         rows += [
+            .init(id: "integrations", title: String(localized: "Integrations [Settings Entry]"), symbol: Theme.Icon.integrations, group: .assistant,
+                  page: .integrations, aliases: String(localized: "settings.search.integrations"), row: "settings-integrations"),
             .init(id: "knowledgeSelection", title: String(localized: "Knowledge Selection"), symbol: Theme.Icon.knowledge, group: .assistant, page: .knowledgeSelection,
                   aliases: String(localized: "settings.search.knowledge"), row: "settings-knowledge-selection"),
             .init(id: "meetings", title: String(localized: "Meetings"), symbol: Theme.Icon.meeting, group: .assistant, page: .meetings,
@@ -181,13 +183,23 @@ enum SettingsCatalog {
     }()
 
     /// Settings home (#13395): at most `coreLimit` rows, in this order within each scope (`SettingsEntry.Group`), then
-    /// one Advanced row.
+    /// one Advanced row. On iOS, the unified GA Integrations entry (#18024, #23381) stands in for the four legacy domain
+    /// pages on Settings home, while those pages remain reachable under Advanced, Settings search and legacy fallback.
+    #if os(iOS)
+    static let core = ["models", "assistant", "integrations", "computers",
+                       "notifications", "about", "hubs"]
+    /// Settings › Advanced: every other row Settings home had, in the order it had them.
+    static let advanced = ["channels", "connectors", "inbox-sources", "plugins", "knowledgeSelection", "meetings", "agents", "labs",
+                           "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "health", "alarms", "phoneData",
+                           "hub", "managers", "persona", "devices"]
+    #else
     static let core = ["models", "assistant", "channels", "connectors", "inbox-sources", "plugins", "computers",
                        "notifications", "about", "hubs"]
     /// Settings › Advanced: every other row Settings home had, in the order it had them.
     static let advanced = ["knowledgeSelection", "meetings", "agents", "labs",
                            "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "health", "alarms", "phoneData",
                            "hub", "managers", "persona", "devices"]
+    #endif
     static let coreLimit = 10
 
 

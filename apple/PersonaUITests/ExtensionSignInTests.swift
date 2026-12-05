@@ -52,9 +52,9 @@ final class ExtensionSignInTests: XCTestCase {
 
     @MainActor func testInstallToolsAndSignIn() throws {
         let app = try launch("PERSONA_EXT_AUTH_HUB")
-        let entry = app.buttons["settings-plugins"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 15) || app.staticTexts["设置"].exists, "no settings:\n\(app.debugDescription)")
-        scrollTo(entry, in: app)
+        XCTAssertTrue(app.openSettingsAdvancedPage(), "no settings advanced:\n\(app.debugDescription)")
+        let entry = app.settingsAdvancedRow("settings-plugins")
+        XCTAssertTrue(entry.exists, "no settings-plugins:\n\(app.debugDescription)")
         entry.tap()
         let market = app.buttons["plugins-market"]
         XCTAssertTrue(market.waitForExistence(timeout: 15), "no 扩展市场:\n\(app.debugDescription)")

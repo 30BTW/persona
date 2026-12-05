@@ -2310,11 +2310,13 @@ and a one-line Switch label); with one it retains the chosen Persona face and na
 A caption explains that only the current assistant's settings are shown. Device and Hub captions explain their shared scope.
 
 Settings home shows only its core rows, at most ten, from one registry (#13395; `SettingsCatalog` in
-`apple/Persona/Views/Settings/SettingsNavigation.swift`, its `core` and `advanced` lists): Models, Assistant Profile, Channels,
-Connectors, Inbox Sources, Extensions and Machines for the current assistant; Notifications and About for This Device; Hub
-Connection for Hub. One **Advanced** row after them opens Settings › Advanced, every other row under the same three scopes, in
-the order the home had them: Knowledge Selection, Meetings and Agent; Appearance & Display, Language & Dictation, Live Screen,
-Translation, Storage, Health, Alarms and Timers and This iPhone; Hub Version, Assistants, Avatar and Devices & Pairing. While a
+`apple/Persona/Views/Settings/SettingsNavigation.swift`, its `core` and `advanced` lists): on iOS, Models, Assistant Profile,
+Integrations (#18024, #23381; replacing the four legacy domain rows on home while keeping Channels, Connectors, Inbox Sources
+and Extensions under Advanced, Settings search and legacy fallback) and Machines for the current assistant; Notifications and
+About for This Device; Hub Connection for Hub. One **Advanced** row after them opens Settings › Advanced, every other row under
+the same three scopes, in the order the home had them: Channels, Connectors, Inbox Sources, Extensions (on iOS), Knowledge
+Selection, Meetings and Agent; Appearance & Display, Language & Dictation, Live Screen, Translation, Storage, Health, Alarms
+and Timers and This iPhone; Hub Version, Assistants, Avatar and Devices & Pairing. While a
 hub update is out or under way, the Advanced row's value says so, as the Hub Version row under it does. Each row has one home: a
 new row goes into one of the registry's two lists, never into the page, and `SettingsRegistryTests` fails on a home row outside
 the registry and on more than ten core rows. A row keeps its accessibility identifier wherever it moves.

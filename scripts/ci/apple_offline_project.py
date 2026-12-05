@@ -35,6 +35,7 @@ PACKAGES = {
     "PersonaInputKit": {"path": "Packages/PersonaInputKit"},
     "PersonaModuleAPI": {"path": "Packages/PersonaModuleAPI"},
     "PersonaNavigationSchedules": {"path": "Packages/PersonaNavigationSchedules"},
+    "PersonaIntegrations": {"path": "Packages/PersonaIntegrations"},
     "TasksKernel": {"path": "Packages/TasksKernel"},
     "MarqueeGlow": {"url": "https://github.com/szupzj18/MarqueeGlow", "exactVersion": "0.1.0"},
 }
@@ -87,7 +88,7 @@ DEPENDENCIES = {
         *({"package": name} for name in (
             "MarkdownUI", "BeautifulUI", "PersonaSSH", "PersonaKit", "PersonaCore",
             "MarqueeGlow", "PersonaScreenKit", "PersonaInputKit", "PersonaModuleAPI",
-            "PersonaNavigationSchedules",
+            "PersonaNavigationSchedules", "PersonaIntegrations",
         )),
         {"package": "TasksKernel", "product": "TasksKernel"},
         {"package": "TasksKernel", "product": "PersonalTodos"},
@@ -96,6 +97,7 @@ DEPENDENCIES = {
         {"package": "PersonaWire"},
         {"package": "PersonaModuleAPI"},
         {"package": "PersonaNavigationSchedules"},
+        {"package": "PersonaIntegrations"},
         {"package": "TasksKernel", "product": "TasksKernel"},
         {"package": "TasksKernel", "product": "PersonalTodos"},
         {"target": "Persona"},

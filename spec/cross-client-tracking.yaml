@@ -121,8 +121,8 @@ items:
         status: shipped
         note: Unified Integrations & Extensions is on by default with per-assistant isolation, projection reads, and revision-checked writes. Web GA and page retirement follow the server change.
       ios:
-        status: gap
-        note: Retains separate legacy Channels, Connectors, and Extensions settings pages without unified `integrations_projection_v1` or full `expected_revision` conflict handling.
+        status: shipped
+        note: "`PersonaIntegrations` (`IntegrationsClient`, `IntegrationsStore`) and `Features/Integrations/` ship the unified GA Settings › Integrations entry without a Labs switch, consuming per-assistant `integrations_projection_v1` with server counts, capability-composed details, `expected_revision` channel routing and full extension configuration editors with 409 `settings_moved` draft preservation and merge recovery, and seamless legacy domain fallback."
       android:
         status: gap
         note: Implements unified list scaffolding and `integrations_v2` toggle state, but extension/channel config writes lack full `expected_revision` optimistic locking and projection parity.
@@ -139,6 +139,12 @@ items:
         - web/src/lib/integrations-projection.ts
         - web/src/lib/extensions.ts
         - web/src/lib/channels.ts
+        - apple/Packages/PersonaIntegrations/Sources/PersonaIntegrations/IntegrationsClient.swift
+        - apple/Packages/PersonaIntegrations/Sources/PersonaIntegrations/IntegrationsStore.swift
+        - apple/Persona/Features/Integrations/IntegrationsAdapter.swift
+        - apple/Persona/Features/Integrations/IntegrationsView.swift
+        - apple/Persona/Features/Integrations/IntegrationDetailView.swift
+        - apple/Persona/Features/Integrations/IntegrationEditorSheet.swift
         - apple/Persona/Views/Settings/ChannelsModel.swift
         - android/feature/settings/src/main/kotlin/persona/feature/settings/LabsState.kt
         - harmony/entry/src/main/ets/core/IntegrationsV2.ts

@@ -41,13 +41,19 @@ final class ChannelSettingsTests: XCTestCase {
         for _ in 0..<8 where !assistant.isHittable { settings.swipeUp() }
         XCTAssertTrue(assistant.exists, "助手 settings must remain")
 
-        let entry = app.buttons["settings-channels"]
-        for _ in 0..<8 where !entry.isHittable { settings.swipeUp() }
-        XCTAssertTrue(entry.exists, "渠道 must be on settings itself")
+        let integrations = app.buttons["settings-integrations"]
+        for _ in 0..<8 where !integrations.isHittable { settings.swipeUp() }
+        XCTAssertTrue(integrations.exists, "统一集成入口 must be on settings home")
+        shot(app, "settings")
+
+        XCTAssertTrue(app.openSettingsAdvancedPage(), "高级 must open from settings home")
+        let entry = app.settingsAdvancedRow("settings-channels")
+        XCTAssertTrue(entry.exists, "渠道 must remain reachable under settings › advanced")
         let connectors = app.staticTexts["连接器"]
         XCTAssertTrue(connectors.exists, "no 连接器 heading")
         XCTAssertLessThan(entry.frame.maxY, connectors.frame.minY, "渠道 must precede 连接器")
-        shot(app, "settings")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
 
         let about = app.buttons["settings-about"]
         for _ in 0..<12 where !about.isHittable { settings.swipeUp() }
@@ -75,8 +81,8 @@ final class ChannelSettingsTests: XCTestCase {
 
     @MainActor func testTheListAndAChannel() throws {
         let app = try launch(["-tab", "settings"])
-        let entry = app.buttons["settings-channels"]
-        for _ in 0..<8 where !entry.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.openSettingsAdvancedPage(), "no 高级:\n\(app.debugDescription)")
+        let entry = app.settingsAdvancedRow("settings-channels")
         XCTAssertTrue(entry.waitForExistence(timeout: 15), "no 渠道 row:\n\(app.debugDescription)")
         // The counts follow what the other tests bound on the same mock: the words are checked here, the counts in
         // ChannelsModelTests.

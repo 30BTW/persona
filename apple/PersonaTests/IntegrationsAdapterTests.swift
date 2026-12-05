@@ -1,0 +1,338 @@
+import Foundation
+import PersonaIntegrations
+import PersonaWire
+import Testing
+@testable import Persona
+
+@MainActor
+struct IntegrationsAdapterTests {
+    private static let hubURL = URL(string: "https://hub.example.com/persona")!
+    private static let tunnelURL = URL(string: "http://127.0.0.1:41880/persona")!
+
+    @Test func normalizedBaseURLStripsAPIV1AndQuery() throws {
+        let withSuffix = try #require(URL(string: "https://hub.example.com/base/api/v1/?foo=bar#frag"))
+        #expect(IntegrationsHubScope.normalizedBaseURL(from: withSuffix).absoluteString == "https://hub.example.com/base")
+
+        let rootWithSlash = try #require(URL(string: "https://hub.example.com/"))
+        #expect(IntegrationsHubScope.normalizedBaseURL(from: rootWithSlash).absoluteString == "https://hub.example.com")
+    }
+
+    @Test func transportPreparePreservesManagerHeaderAndScopesCloudflareAccessToHubOrigin() throws {
+        let access = try #require(HubAccess(clientID: "cf-id", clientSecret: "cf-secret"))
+        let config = ServerConfig(url: Self.hubURL, token: "hub-token-1", access: access)
+
+        var directRequest = URLRequest(url: Self.hubURL.appending(path: "api/v1/assistant/integrations"))
+        directRequest.setValue("m-work", forHTTPHeaderField: APIClient.managerHeader)
+        let preparedDirect = IntegrationsTransport.prepare(directRequest, config: config, locale: "ja")
+        #expect(preparedDirect.value(forHTTPHeaderField: APIClient.managerHeader) == "m-work")
+        #expect(preparedDirect.value(forHTTPHeaderField: "Authorization") == "Bearer hub-token-1")
+        #expect(preparedDirect.value(forHTTPHeaderField: "Accept-Language") == "ja")
+        #expect(preparedDirect.value(forHTTPHeaderField: CloudflareAccess.idHeader) == "cf-id")
+        #expect(preparedDirect.value(forHTTPHeaderField: CloudflareAccess.secretHeader) == "cf-secret")
+        #expect(preparedDirect.value(forHTTPHeaderField: "X-Client-Request-Id")?.isEmpty == false)
+
+        // Over a loopback tunnel, Bearer + X-Persona-Manager stay while Cloudflare Access stays off loopback.
+        var tunneledRequest = URLRequest(url: Self.tunnelURL.appending(path: "api/v1/assistant/integrations"))
+        tunneledRequest.setValue("assistant", forHTTPHeaderField: APIClient.managerHeader)
+        let preparedTunneled = IntegrationsTransport.prepare(tunneledRequest, config: config, locale: "zh-Hans")
+        #expect(preparedTunneled.value(forHTTPHeaderField: APIClient.managerHeader) == "assistant")
+        #expect(preparedTunneled.value(forHTTPHeaderField: "Authorization") == "Bearer hub-token-1")
+        #expect(preparedTunneled.value(forHTTPHeaderField: "Accept-Language") == "zh-Hans")
+        #expect(preparedTunneled.value(forHTTPHeaderField: CloudflareAccess.idHeader) == nil)
+        #expect(preparedTunneled.value(forHTTPHeaderField: CloudflareAccess.secretHeader) == nil)
+    }
+
+    @Test func noRedirectDelegateRefusesHTTPRedirects() async throws {
+        let delegate = IntegrationsNoRedirectDelegate.shared
+        let response = try #require(HTTPURLResponse(
+            url: Self.hubURL,
+            statusCode: 302,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Location": "https://other.example.com/"]
+        ))
+        let task = URLSession.shared.dataTask(with: Self.hubURL)
+        let redirected: URLRequest? = await withCheckedContinuation { continuation in
+            delegate.urlSession(
+                URLSession.shared,
+                task: task,
+                willPerformHTTPRedirection: response,
+                newRequest: URLRequest(url: URL(string: "https://other.example.com/")!)
+            ) { next in
+                continuation.resume(returning: next)
+            }
+        }
+        #expect(redirected == nil)
+    }
+
+    @Test func hostReusesStoreAcrossAssistantSwitchesAndRebuildsOnHubOrCredentialChange() async throws {
+        let host = IntegrationsHost()
+        var createdScopes: [IntegrationsHubScope] = []
+        host.configureFactory { scope in
+            createdScopes.append(scope)
+            let client = IntegrationsClient(baseURL: scope.routedBaseURL, usesExtensionRoutes: scope.usesExtensionRoutes) { request in
+                let url = try #require(request.url)
+                let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
+                if url.path.hasSuffix("/managers") {
+                    let body = #"{"default":"assistant","managers":[{"id":"assistant","name":"Home","online":true,"integrations_projection_v1":true},{"id":"m-work","name":"Work","online":true,"integrations_projection_v1":true}]}"#
+                    return (Data(body.utf8), response)
+                }
+                let body = #"{"items":[],"counts":{"all":0,"channels":0,"data":0,"tools":0},"availability":[]}"#
+                return (Data(body.utf8), response)
+            }
+            return IntegrationsStore(client: client)
+        }
+
+        let scopeA = IntegrationsHubScope(
+            group: "",
+            config: ServerConfig(url: Self.hubURL, token: "token-a"),
+            routedBaseURL: Self.hubURL,
+            usesExtensionRoutes: true,
+            isDemo: false
+        )
+        let firstStore = try #require(await host.sync(scope: scopeA, manager: IntegrationManagerID("assistant")))
+        #expect(firstStore.viewState.manager == IntegrationManagerID("assistant"))
+
+        // Switching assistants on the same hub reuses the exact Store instance.
+        let secondStore = try #require(await host.sync(scope: scopeA, manager: IntegrationManagerID("m-work")))
+        #expect(firstStore === secondStore)
+        #expect(secondStore.viewState.manager == IntegrationManagerID("m-work"))
+        #expect(createdScopes.count == 1)
+
+        // Changing credential token rebuilds the Store.
+        var scopeB = scopeA
+        scopeB.config.token = "token-b"
+        let thirdStore = try #require(await host.sync(scope: scopeB, manager: IntegrationManagerID("m-work")))
+        #expect(thirdStore !== firstStore)
+        #expect(createdScopes.count == 2)
+
+        // Changing tunnel route rebuilds the Store.
+        var scopeC = scopeB
+        scopeC.routedBaseURL = Self.tunnelURL
+        let fourthStore = try #require(await host.sync(scope: scopeC, manager: IntegrationManagerID("m-work")))
+        #expect(fourthStore !== thirdStore)
+        #expect(createdScopes.count == 3)
+    }
+
+    private actor ConflictHubState {
+        var channelGetCount = 0
+        var channelPutCount = 0
+        var extensionGetCount = 0
+        var extensionPutCount = 0
+        var capturedManagers: [String?] = []
+
+        func respond(to req: LocalRequest) throws -> Data {
+            capturedManagers.append(req.headers[APIClient.managerHeader])
+            switch (req.method, req.path) {
+            case ("GET", "/persona/api/v1/managers"):
+                return Data(#"{"default":"assistant","managers":[{"id":"assistant","name":"Personal","online":true,"integrations_projection_v1":true}]}"#.utf8)
+            case ("GET", "/persona/api/v1/assistant/integrations"):
+                return Data(#"{"items":[],"counts":{"all":0,"channels":0,"data":0,"tools":0},"availability":[]}"#.utf8)
+            case ("GET", "/persona/api/v1/channels/wechat"):
+                channelGetCount += 1
+                let rev = channelGetCount == 1 ? "rev-1" : "rev-2"
+                let hours = channelGetCount == 1 ? 12 : 18
+                return Data(#"{"id":"wechat","name":"WeChat","revision":"\#(rev)","enabled":true,"thread_mode":"per_topic","thread_idle_hours":\#(hours),"target":{"kind":"main"},"target_override":{"mode":"topics"}}"#.utf8)
+            case ("PUT", "/persona/api/v1/channels/wechat"):
+                channelPutCount += 1
+                if channelPutCount == 1 {
+                    throw APIError(status: 409, message: "Settings changed", fields: ["code": "settings_moved"])
+                }
+                return Data(#"{"id":"wechat","name":"WeChat","revision":"rev-3","enabled":true,"thread_mode":"per_group_and_topic","thread_idle_hours":24,"target":{"kind":"new"},"target_override":{"mode":"topics"}}"#.utf8)
+            case ("GET", "/persona/api/v1/extensions/notes/-/"):
+                extensionGetCount += 1
+                if extensionGetCount == 1 {
+                    return Data(#"{"id":"notes","revision":"e-1","config":{"title":"Local","folder":"Inbox","hidden_flag":true},"form":{"fields":[]}}"#.utf8)
+                }
+                return Data(#"{"id":"notes","revision":"e-2","config":{"title":"Local","folder":"Archive","hidden_flag":true},"form":{"fields":[]}}"#.utf8)
+            case ("PUT", "/persona/api/v1/extensions/notes/-/config"):
+                extensionPutCount += 1
+                if extensionPutCount == 1 {
+                    throw APIError(status: 409, message: "Settings changed", fields: ["code": "settings_moved"])
+                }
+                let rawBody = try #require(req.body)
+                let decoded = try JSON.decoder.decode(JSONValue.self, from: rawBody)
+                #expect(decoded["expected_revision"] == .string("e-2"))
+                #expect(decoded["config"]?["title"] == .string("Renamed"))
+                #expect(decoded["config"]?["folder"] == .string("Archive"))
+                #expect(decoded["config"]?["hidden_flag"] == .bool(true))
+                return Data(#"{"id":"notes","revision":"e-3","config":{"title":"Renamed","folder":"Archive","hidden_flag":true},"form":{"fields":[]}}"#.utf8)
+            default:
+                throw APIError(status: 404, message: "Not found")
+            }
+        }
+    }
+
+    @Test func channelAndExtensionConflictPreservationAndMergeFlow() async throws {
+        let scope = IntegrationsHubScope(
+            group: "",
+            config: ServerConfig(url: Self.hubURL, token: "token-live"),
+            routedBaseURL: Self.hubURL,
+            usesExtensionRoutes: true,
+            isDemo: false
+        )
+        let state = ConflictHubState()
+        let transport: APIClient.Transport = { req in
+            try await state.respond(to: req)
+        }
+
+        let host = IntegrationsHost()
+        let store = try #require(await host.sync(scope: scope, manager: IntegrationManagerID("assistant"), localTransport: transport))
+
+        // Channel 409 conflict -> keep draft -> refresh -> merge -> save.
+        let channelRef = IntegrationRef(manager: IntegrationManagerID("assistant"), kind: .channel, id: IntegrationResourceID("wechat"))
+        await store.send(.showEditor(channelRef))
+        let baseSnapshot = try #require(store.viewState.editor?.base.map(ChannelSettingsSnapshot.init))
+        #expect(baseSnapshot.savedTarget == .main)
+        #expect(baseSnapshot.targetOverrideMode == "topics")
+
+        let channelDraft = ChannelRoutingEdit(target: .new, threadMode: .perGroupAndTopic, threadIdleHours: 24)
+        await store.send(.edit(channelRef, .channel(channelDraft)))
+        await store.send(.save(channelRef))
+        #expect(store.viewState.editor?.conflict != nil)
+        #expect(store.viewState.editor?.draft == .channel(channelDraft))
+        #expect(store.viewState.editor?.canSave == false)
+
+        await store.send(.refreshEditor(channelRef))
+        let latestChannel = try #require(store.viewState.editor?.conflict?.latest)
+        let mergedChannel = ChannelSettingsSnapshot.mergeDraft(channelDraft, onto: latestChannel)
+        await store.send(.resolveConflict(channelRef, .merge(.channel(mergedChannel))))
+        #expect(store.viewState.editor?.canSave == true)
+        await store.send(.save(channelRef))
+        #expect(store.viewState.editor?.base?.revision == "rev-3")
+        #expect(store.viewState.editor?.draft == nil)
+
+        // Extension 409 conflict -> keep draft -> refresh -> 3-way merge preserves remote + hidden fields -> save.
+        let extRef = IntegrationRef(manager: IntegrationManagerID("assistant"), kind: .extension, id: IntegrationResourceID("notes"))
+        await store.send(.showEditor(extRef))
+        let originalConfig = try #require(store.viewState.editor?.base?.configuration)
+        let editedConfig = ExtensionConfigMerge.setting(originalConfig, at: ["title"], to: .string("Renamed"))
+        await store.send(.edit(extRef, .extensionConfiguration(editedConfig)))
+        await store.send(.save(extRef))
+        #expect(store.viewState.editor?.conflict != nil)
+        #expect(store.viewState.editor?.draft == .extensionConfiguration(editedConfig))
+
+        await store.send(.refreshEditor(extRef))
+        let latestExt = try #require(store.viewState.editor?.conflict?.latest)
+        let mergedExt = ExtensionConfigMerge.threeWayMerge(
+            originalBase: originalConfig,
+            localDraft: editedConfig,
+            latestBase: latestExt.configuration ?? [:]
+        )
+        #expect(mergedExt["title"] == .string("Renamed"))
+        #expect(mergedExt["folder"] == .string("Archive"))
+        #expect(mergedExt["hidden_flag"] == .bool(true))
+
+        await store.send(.resolveConflict(extRef, .merge(.extensionConfiguration(mergedExt))))
+        await store.send(.save(extRef))
+        #expect(store.viewState.editor?.base?.revision == "e-3")
+        #expect(store.viewState.editor?.draft == nil)
+
+        // Roster call sends no manager header; every assistant/domain call sends X-Persona-Manager.
+        let capturedManagers = await state.capturedManagers
+        let firstManager = try #require(capturedManagers.first)
+        #expect(firstManager == nil)
+        #expect(capturedManagers.dropFirst().allSatisfy { $0 == "assistant" })
+    }
+
+    @Test func catalogFiltersSectionEditabilityAndThreeWayMergeHelpers() {
+        let manager = IntegrationManagerID("assistant")
+        let channelItem = IntegrationCatalogItem(
+            ref: IntegrationRef(manager: manager, kind: .channel, id: IntegrationResourceID("apps")),
+            name: "Persona Apps",
+            origin: .standaloneChannel,
+            capabilities: [.channels],
+            availability: IntegrationAvailability(state: .readOnly)
+        )
+        let extItem = IntegrationCatalogItem(
+            ref: IntegrationRef(manager: manager, kind: .extension, id: IntegrationResourceID("github")),
+            name: "GitHub",
+            origin: .installedExtension,
+            capabilities: [.data, .tools],
+            availability: IntegrationAvailability(state: .available)
+        )
+        let catalog = IntegrationCatalog(
+            items: [channelItem, extItem],
+            counts: IntegrationCounts(all: 2, channels: 1, data: 1, tools: 1),
+            availability: []
+        )
+
+        #expect(IntegrationCatalogFilter.all.count(in: catalog.counts) == 2)
+        #expect(IntegrationCatalogFilter.channels.count(in: catalog.counts) == 1)
+        #expect(IntegrationsPresentation.filteredItems(from: catalog, filter: .channels).map(\.ref) == [channelItem.ref])
+        #expect(IntegrationsPresentation.filteredItems(from: catalog, filter: .tools).map(\.ref) == [extItem.ref])
+        #expect(IntegrationsPresentation.status(for: channelItem.availability, ref: channelItem.ref).tone == .positive)
+
+        // File-managed credentials coexist with editable service controls (`edit == .settings`).
+        let fileCredsEditable = IntegrationSection(
+            kind: .connection,
+            ref: IntegrationRef(manager: manager, kind: .service, id: IntegrationResourceID("mail")),
+            availability: IntegrationAvailability(state: .available),
+            edit: .settings,
+            credentialsReadOnly: true
+        )
+        #expect(IntegrationsPresentation.isSectionEditable(fileCredsEditable))
+
+        let readOnlySection = IntegrationSection(
+            kind: .extensionConfiguration,
+            ref: extItem.ref,
+            availability: IntegrationAvailability(state: .readOnly),
+            edit: .settings
+        )
+        #expect(!IntegrationsPresentation.isSectionEditable(readOnlySection))
+
+        // 3-way nested object merge preserves untouched remote fields and removes deleted local keys.
+        let orig: [String: JSONValue] = ["nested": .object(["a": .string("1"), "b": .string("2")]), "drop": .bool(true)]
+        let draft: [String: JSONValue] = ["nested": .object(["a": .string("local"), "b": .string("2")])]
+        let latest: [String: JSONValue] = ["nested": .object(["a": .string("1"), "b": .string("remote")]), "drop": .bool(true), "added": .number(7)]
+        let merged = ExtensionConfigMerge.threeWayMerge(originalBase: orig, localDraft: draft, latestBase: latest)
+        #expect(merged["nested"]?["a"] == .string("local"))
+        #expect(merged["nested"]?["b"] == .string("remote"))
+        #expect(merged["drop"] == nil)
+        #expect(merged["added"] == .number(7))
+
+        // Entry lists and object arrays are never treated as destructive string lists.
+        let stringArrayField = ExtensionField(name: "tags", type: "array", items: ExtensionItems(type: "string"))
+        #expect(IntegrationsPresentation.isEditableStringList(stringArrayField, value: .array([.string("a")])))
+        #expect(!IntegrationsPresentation.isEditableStringList(stringArrayField, value: .array([.object(["id": .string("1")])])))
+
+        let entryListField = ExtensionField(
+            name: "accounts",
+            type: "array",
+            items: ExtensionItems(type: "object", fields: [ExtensionField(name: "host", type: "string")]),
+            secret: ExtensionEntrySecret(name: "token", title: "Token")
+        )
+        let savedEntries: JSONValue = .array([.object(["id": .string("acc-1"), "host": .string("example.com")])])
+        #expect(entryListField.isEntryList)
+        #expect(!IntegrationsPresentation.isEditableStringList(entryListField, value: savedEntries))
+        #expect(IntegrationsPresentation.arrayControlKind(entryListField, value: savedEntries) == .preservedEntries)
+
+        // Schema-defined multi-select enum arrays and machine-list arrays route to structured controls, not free-text lists.
+        let enumArrayField = ExtensionField(
+            name: "modes",
+            type: "array",
+            items: ExtensionItems(type: "string", enum: [
+                ExtensionFormChoice(value: .string("fast"), title: "Fast"),
+                ExtensionFormChoice(value: .string("safe"), title: "Safe"),
+            ])
+        )
+        #expect(IntegrationsPresentation.arrayControlKind(enumArrayField, value: .array([.string("fast")])) == .enumMultiSelect)
+        #expect(!IntegrationsPresentation.isEditableStringList(enumArrayField, value: .array([.string("fast")])))
+
+        let machineArrayField = ExtensionField(
+            name: "machines",
+            type: "array",
+            items: ExtensionItems(type: "string", format: "machine", os: ["darwin"])
+        )
+        #expect(IntegrationsPresentation.arrayControlKind(machineArrayField, value: .array([.string("mac-1")])) == .machineSwitches)
+        #expect(!IntegrationsPresentation.isEditableStringList(machineArrayField, value: .array([.string("mac-1")])))
+
+        let launcherField = ExtensionField(name: "runner", type: "string", format: "launcher")
+        let nestedObject = ExtensionField(name: "nested", type: "object", fields: [launcherField])
+        #expect(IntegrationsPresentation.hasLauncherPickerField([nestedObject]))
+        #expect(!IntegrationsPresentation.hasLauncherPickerField([stringArrayField, machineArrayField]))
+
+        let configWithEntries: [String: JSONValue] = ["title": .string("Old"), "accounts": savedEntries]
+        let updatedConfig = ExtensionConfigMerge.setting(configWithEntries, at: ["title"], to: .string("New"))
+        #expect(updatedConfig["accounts"] == savedEntries)
+    }
+}

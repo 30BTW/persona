@@ -141,7 +141,8 @@ final class ExtensionSceneUITests: XCTestCase {
                       app.debugDescription)
         shot(app, "non-scene-settings")
 
-        let plugins = app.descendants(matching: .any)["settings-plugins"]
+        XCTAssertTrue(app.openSettingsAdvancedPage(), app.debugDescription)
+        let plugins = app.settingsAdvancedRow("settings-plugins")
         XCTAssertTrue(plugins.waitForExistence(timeout: 10), app.debugDescription)
         plugins.tap()
         let card = app.descendants(matching: .any)["plugin-card-example-home-home-scene-card"]

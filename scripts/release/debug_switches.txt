@@ -91,6 +91,7 @@ openInboxFirst
 openInboxItem
 openInboxRule
 openInboxSources
+openIntegrations
 openIslandDiagnostics
 openIslandSettings
 openKnowledgeSelection

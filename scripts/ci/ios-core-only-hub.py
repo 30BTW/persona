@@ -583,12 +583,13 @@ def exercise_app(ctl, base, code, edition, shots, master):
 
     settings(ctl, None)
     require(ctl, element_id="settings-list")
-    require(ctl, element_id="settings.connectors")
+    require(ctl, element_id="settings-integrations")
     no_errors(ctl, "Settings")
     proof["pages"]["settings"] = "loaded"
     capture_both(ctl, shots, edition, "settings", proof)
 
     settings(ctl, "openAdvancedSettings")
+    require(ctl, element_id="settings.connectors")
     require(ctl, element_id="settings-live-screen") if full else None
     for entry in ("settings-live-screen", "settings-meetings", "settings-health"):
         proof["entries"][entry] = find_on_page(ctl, element_id=entry)
