@@ -37,5 +37,8 @@
   "open_link": "打开链接",
   "open_link_aria": "打开 {label}",
   "irreversible": "不可逆",
-  "visible_to_others": "对外可见"
+  "visible_to_others": "对外可见",
+  "menu_aside": "先放一放",
+  "menu_another": "换个方式回答",
+  "ask_in_main_detail": "先去主对话里和 Persona 聊聊"
 }

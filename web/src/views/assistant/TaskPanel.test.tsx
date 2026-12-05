@@ -175,7 +175,9 @@ it("answers a rolled-up step's decision from its task panel", async () => {
   };
   await open({ kind: "task", todo: step.id }, step);
   await expect.poll(() => host.querySelector("aside [data-decision-question]")?.textContent).toBe(step.ask?.question);
-  const laterButton = [...host.querySelectorAll<HTMLButtonElement>("aside button")].find((button) => button.textContent === t("assistant-task-actions.later"));
+  // Later is in the decision's ⋯ (#23314)
+  act(() => host.querySelector<HTMLButtonElement>(`aside button[aria-label="${t("assistant-decisionrow.more")}"]`)!.click());
+  const laterButton = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent?.startsWith(t("assistant-task-actions.later")));
   expect(laterButton).toBeDefined();
   await act(async () => laterButton!.click());
   expect(host.querySelector("aside [data-decision-question]")).toBeNull();

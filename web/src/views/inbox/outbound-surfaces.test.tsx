@@ -638,8 +638,8 @@ describe("Surface 3b: MessageDraft task draft card outbound sender picker", () =
     await flush();
     expect(sendersCount).toBe(2);
     expect(buttonByText(t("assistant-task-actions.send"), host)?.disabled).toBe(true);
-    expect(buttonByText(t("assistant-task-actions.later"), host)?.disabled).toBe(false);
-    expect(buttonByText(t("assistant-task-actions.dismiss_draft"), host)?.disabled).toBe(false);
+    // Later and Don't handle are in the card's ⋯ (#23314), which stays usable
+    expect(host.querySelector<HTMLButtonElement>(`button[aria-label="${t("assistant-task-actions.more_actions")}"]`)?.disabled).toBe(false);
 
     // Switch to Personal -> Send succeeds with selected_sender and fresh client_id.
     await act(async () => radioByKey(userOpt.key, host)!.click());

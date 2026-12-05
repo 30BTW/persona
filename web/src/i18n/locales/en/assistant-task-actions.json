@@ -22,5 +22,9 @@
   "auto_review_title": "Independent review",
   "auto_review_show": "Show report",
   "auto_review_hide": "Hide report",
-  "use_launcher_instead": "Use {launcher} instead"
+  "use_launcher_instead": "Use {launcher} instead",
+  "later_detail": "Hide it here for now; nothing is sent",
+  "dismiss_decision_detail": "Keep the task open and choose nothing; you can undo it",
+  "dismiss_draft_detail": "Don't send this reply; the task stays open",
+  "more_actions": "More actions"
 }

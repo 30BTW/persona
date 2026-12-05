@@ -6,7 +6,7 @@ import { later, useFeed, type FeedItem } from "../../lib/feed";
 import { navigate } from "../../lib/router";
 import { errorText } from "../../lib/api";
 import { uuid } from "../../lib/format";
-import { Button, cx, toast } from "../../ui/atoms";
+import { Button, cx, IconButton, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 import { useScope, scoped } from "../../lib/current-assistant";
@@ -51,6 +51,7 @@ function sourceName(card: HandoffCardBody): string {
 }
 
 export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: FeedItem }) {
+  const menu = useMenu();
   const card = handoffCardBody(feed);
   const id = feed.ref ?? "";
   const { item } = useCardItem(id);
@@ -227,13 +228,17 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
         </>
       )}
       {live && !targetStale && (
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex items-center gap-2">
           <Button tone="accent" busy={sending} disabled={reply && (!draft.trim() || !sender.canSend || toneAdapt.converting)} onClick={() => void confirm()} className="min-h-11 flex-1" testId="handoff-card-confirm">
             {suggestionButtons({ version: card.version, kind: card.kind, text: card.text }).confirm}
           </Button>
-          <Button disabled={sending} onClick={() => later(feed.id)} className="min-h-11">
-            {t("assistant-task-actions.later")}
-          </Button>
+          {/* Later is in ⋯, as on a decision and a draft (#23314) */}
+          <IconButton icon="more" label={t("assistant-task-actions.more_actions")} onClick={menu.open} active={Boolean(menu.anchor)} disabled={sending} size={44} />
+          {menu.anchor && (
+            <Menu anchor={menu.anchor} onClose={menu.close} side="top" align="right" width={264} items={[
+              { key: "later", label: t("assistant-task-actions.later"), detail: t("assistant-task-actions.later_detail"), onSelect: () => later(feed.id) },
+            ]} />
+          )}
         </div>
       )}
     </div>

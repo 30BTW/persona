@@ -6,7 +6,7 @@ import { MANAGER_HEADER, sameManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { statusWord, type WaitReason } from "../../lib/todo-wait-reason";
 import { clock, uuid } from "../../lib/format";
-import { Button, cx, toast } from "../../ui/atoms";
+import { Button, cx, IconButton, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 import type { ComponentType } from "react";
@@ -25,6 +25,7 @@ export interface DraftTaskHelpers {
 
 // Loaded only when a draft/history card is opened, not by the collapsed first-screen tray.
 export default function MessageDraft({ item, tasks }: { item: FeedItem; tasks: DraftTaskHelpers }) {
+  const menu = useMenu();
   const { useTodo, useTaskNow, progressOf, TaskMark, openTask } = tasks;
   const todo = useTodo(field(item, "todo_id"));
   const now = useTaskNow(todo);
@@ -169,16 +170,18 @@ export default function MessageDraft({ item, tasks }: { item: FeedItem; tasks: D
       {filed && <div className="text-[12px] text-ink-2">{t("assistant-task-actions.filed_not_sent")}</div>}
       {dismissed && <div className="text-[12px] text-ink-2">{t("assistant-task-actions.dismissed_not_sent")}</div>}
       {!resolved && (
-        <div className="flex flex-col gap-2 sm:flex-row">
+        // Send is the card's one answer; Later and Don't handle are in ⋯, as on a decision (#23314)
+        <div className="flex items-center gap-2">
           <Button tone="accent" busy={busy} disabled={!!blank || !draft.trim() || !sender.canSend || tone.converting} onClick={send} className="min-h-11 flex-1">
             {t("assistant-task-actions.send")}
           </Button>
-          <Button disabled={busy} onClick={() => later(item.id)} className="min-h-11">
-            {t("assistant-task-actions.later")}
-          </Button>
-          <Button disabled={busy} onClick={dismiss} className="min-h-11">
-            {t("assistant-task-actions.dismiss_draft")}
-          </Button>
+          <IconButton icon="more" label={t("assistant-task-actions.more_actions")} onClick={menu.open} active={Boolean(menu.anchor)} disabled={busy} size={44} />
+          {menu.anchor && (
+            <Menu anchor={menu.anchor} onClose={menu.close} side="top" align="right" width={264} items={[
+              { key: "later", label: t("assistant-task-actions.later"), detail: t("assistant-task-actions.later_detail"), onSelect: () => later(item.id) },
+              { key: "dismiss", label: t("assistant-task-actions.dismiss_draft"), detail: t("assistant-task-actions.dismiss_draft_detail"), onSelect: () => void dismiss() },
+            ]} />
+          )}
         </div>
       )}
     </div>

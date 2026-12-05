@@ -28,6 +28,11 @@ let dismissed: FeedItem;
 const push = (item: FeedItem, manager = "assistant") => events.assistant_feed.forEach((fn) => fn({ item, manager }));
 const needs = () => assistantEntries({ conversation: draft.conversation, todos: [], sessions: [], interactions: [], plans: {}, feed: getFeedState().feeds[draft.conversation] ?? [], deferred: getFeedState().later }).needsYou;
 const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)!;
+/** Later and Don't handle are in the card's ⋯ menu (#23314): its row by name, opening the menu when it is closed. */
+const menuItem = (name: string) => {
+  if (!document.querySelector('[role="menuitem"]')) act(() => button("").click());
+  return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent?.startsWith(name))!;
+};
 function Pending() {
   const feed = useFeed((s) => s.feeds[draft.conversation] ?? []);
   return <>{feed.filter((it) => messageWaits(it)).map((item) => <FeedLineView key={item.id} item={item} />)}</>;
@@ -65,9 +70,11 @@ describe("dismiss a task-progress reply draft", () => {
       expect(button("发送")).toBeDefined();
     });
     expect(button("发送").className).toContain("bg-accent");
-    expect(button("稍后").className).not.toContain("bg-accent");
-    expect(button("不处理").className).not.toContain("bg-accent");
-    await act(async () => button("不处理").click());
+    // Send is the card's one answer; Later and Don't handle wait in ⋯
+    expect(button("稍后")).toBeUndefined();
+    expect(button("不处理")).toBeUndefined();
+    expect(menuItem("稍后")).toBeDefined();
+    { const dismiss = menuItem("不处理"); await act(async () => dismiss.click()); }
     expect(api.mock.calls).toEqual([["/assistant/feed/demo-draft/dismiss", { method: "POST", json: { draft: draft.body!.draft }, headers: { "X-Persona-Manager": "assistant" } }]]);
     expect(needs()).toHaveLength(0);
     expect(host.querySelector("textarea")).toBeNull();
@@ -113,13 +120,13 @@ describe("dismiss a task-progress reply draft", () => {
       root.render(<Pending />);
       await import("./MessageDraft");
     });
-    await act(async () => button("不处理").click());
+    { const dismiss = menuItem("不处理"); await act(async () => dismiss.click()); }
     expect(needs()).toHaveLength(1);
-    expect(button("不处理").disabled).toBe(false);
+    expect(menuItem("不处理").disabled).toBe(false);
     expect(toast).toHaveBeenCalledWith(expect.stringContaining("Synthetic stale draft"), "error");
     expect(getFeedState().feeds[draft.conversation][0]).toEqual(draft);
     api.mockResolvedValueOnce({ item: dismissed, dismissal_id: "demo-receipt" });
-    await act(async () => button("不处理").click());
+    { const dismiss = menuItem("不处理"); await act(async () => dismiss.click()); }
     expect(needs()).toHaveLength(0);
     expect(api.mock.calls.every(([path]) => path.endsWith("/dismiss"))).toBe(true);
   });

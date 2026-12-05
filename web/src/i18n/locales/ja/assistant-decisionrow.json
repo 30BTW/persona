@@ -37,5 +37,8 @@
   "open_link": "リンクを開く",
   "open_link_aria": "{label} を開く",
   "irreversible": "取り消し不可",
-  "visible_to_others": "外部に公開"
+  "visible_to_others": "外部に公開",
+  "menu_aside": "後回しにする",
+  "menu_another": "別の方法で答える",
+  "ask_in_main_detail": "まずメインチャットで Persona と相談します"
 }

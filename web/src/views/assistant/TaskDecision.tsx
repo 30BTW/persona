@@ -22,7 +22,8 @@ import WaitingTaskRow from "./WaitingTaskRow";
 import { FailedTaskRow } from "./FailedTaskRow";
 import RuleSuggestionLine from "./RuleSuggestionLine";
 import type { RuleCard } from "../../lib/rule-suggestion";
-import { AskAboutDecision } from "./AskAboutDecision";
+import { useAskAboutDecision } from "./AskAboutDecision";
+import type { MenuItem } from "../../ui/menu-model";
 import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
 
 type Review = NonNullable<Todo["decision_review"]>;
@@ -94,16 +95,27 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock
     <Button className="min-h-11" disabled={busy} onClick={defer}>{t("assistant-task-actions.later")}</Button>
     <Button className="min-h-11" disabled={busy || !round} busy={dismissing} onClick={dismiss}>{t("assistant-task-actions.dismiss_draft")}</Button>
   </>;
-  const controls = <div data-decision-actions className={`${ask && askOptions(ask).length ? "" : "sticky -bottom-2.5 "}-mx-3 -mb-2.5 mt-1 flex flex-wrap items-center gap-2 border-t border-line ${dock ? "bg-surface" : "bg-field"} px-3 py-2.5`}>
+  // a review with no options to choose keeps Later and Don't handle as buttons under it
+  const controls = <div data-decision-actions className="sticky -bottom-2.5 -mx-3 -mb-2.5 mt-1 flex flex-wrap items-center gap-2 border-t border-line bg-field px-3 py-2.5">
     {buttons}
-    {ask && askOptions(ask).length > 0 && <AskAboutDecision key={ask.asked_at} todo={todo} ask={ask} disabled={busy} onOpenChat={onOpenChat} />}
   </div>;
+  // a decision with options keeps them in its ⋯ menu (#23314): one place for "not one of these answers"
+  const askInMain = useAskAboutDecision({ todo, ask, disabled: busy, onOpenChat });
+  const moreItems: { aside: MenuItem[]; another: MenuItem[] } = {
+    aside: [
+      { key: "later", label: t("assistant-task-actions.later"), detail: t("assistant-task-actions.later_detail"), disabled: busy, onSelect: defer },
+      { key: "dismiss", label: t("assistant-task-actions.dismiss_draft"), detail: t("assistant-task-actions.dismiss_decision_detail"), disabled: busy || !round, onSelect: () => void dismiss() },
+    ],
+    another: askInMain.available
+      ? [{ key: "ask-main", label: t("assistant-decisionrow.ask_in_main_chat"), detail: t("assistant-decisionrow.ask_in_main_detail"), disabled: busy || askInMain.busy, onSelect: askInMain.run }]
+      : [],
+  };
   // a decision that offers a go-ahead the owner gave three times carries a suggested rule: its line goes under the
   // row (#5802; always mounted here), answered through the to-do's manager as the row's own answers are
   // (kept by the decision's round: what Always made is not said under the to-do's next decision)
   const rule = { id: todo.id + (ask?.asked_at ?? ""), suggestion: ask?.suggestion, headers: { [MANAGER_HEADER]: manager } };
   if (ask?.questions?.length) return <ExpiredQuestion key={ask.asked_at} todo={todo} ask={ask} rowKey={rowKey} />;
-  if (ask && askOptions(ask).length) return <><DecisionRow todo={todo} ask={ask} rowKey={rowKey} hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} footer={controls} dock={dock} /><RuleSuggestionLine of={rule} /></>;
+  if (ask && askOptions(ask).length) return <><DecisionRow todo={todo} ask={ask} rowKey={rowKey} hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} moreItems={moreItems} dock={dock} /><RuleSuggestionLine of={rule} /></>;
   return <><div data-needs-row={rowKey} className="flex min-w-0 flex-col gap-1.5 rounded-control bg-field px-3 py-2.5">
     {ask ? <><AcceptRow stacked hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} secondary={<span data-decision-actions className="contents">{buttons}</span>} row={askRow(todo, ask)} />{ask.for_briefing && <BriefingMark />}</> : <>
       <div className="flex min-w-0 items-center gap-2 text-sm"><button type="button" onClick={open} className="min-w-0 flex-1 truncate text-left font-medium hover:underline">{todo.title}</button><span className="shrink-0 text-xs text-ink-2">{t("assistant-tasks.review_needs_user")}</span></div>

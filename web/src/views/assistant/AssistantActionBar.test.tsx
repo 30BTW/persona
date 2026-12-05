@@ -1156,8 +1156,12 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(host.textContent).toContain(t("assistant-tasks.review_needs_user"));
     const draftCard = host.querySelector('[data-testid="message-card"]')!;
     const actions = [...draftCard.querySelectorAll("button")];
-    expect(actions.map((button) => button.textContent)).toEqual([t("assistant-task-actions.send"), t("assistant-task-actions.later"), t("assistant-task-actions.dismiss_draft")]);
+    // Send is the card's one answer; Later and Don't handle are in its ⋯ (#23314)
+    expect(actions.map((button) => button.textContent || button.getAttribute("aria-label"))).toEqual([t("assistant-task-actions.send"), t("assistant-task-actions.more_actions")]);
     act(() => actions[1].click());
+    const later = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent?.startsWith(t("assistant-task-actions.later")))!;
+    expect(later).toBeDefined();
+    act(() => later.click());
     expect(host.querySelector('[data-testid="message-card"]')).toBeNull();
     expect(entries().map((button) => button.textContent)).toEqual([`${label.needs}1`, label.running]);
     act(() => entry("running").click());

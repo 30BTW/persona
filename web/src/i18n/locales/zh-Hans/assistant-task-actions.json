@@ -22,5 +22,9 @@
   "auto_review_title": "独立评审",
   "auto_review_show": "展开报告",
   "auto_review_hide": "收起报告",
-  "use_launcher_instead": "改用 {launcher}"
+  "use_launcher_instead": "改用 {launcher}",
+  "later_detail": "先在这里收起，不发送任何内容",
+  "dismiss_decision_detail": "任务保持开着，不选任何选项；可以撤销",
+  "dismiss_draft_detail": "不发这条回复，任务保持开着",
+  "more_actions": "更多操作"
 }

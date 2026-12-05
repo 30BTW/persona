@@ -22,5 +22,9 @@
   "auto_review_title": "独立レビュー",
   "auto_review_show": "レポートを表示",
   "auto_review_hide": "レポートを隠す",
-  "use_launcher_instead": "{launcher} で開始"
+  "use_launcher_instead": "{launcher} で開始",
+  "later_detail": "ここでいったん隠します。何も送信しません",
+  "dismiss_decision_detail": "タスクは開いたまま、どれも選びません。元に戻せます",
+  "dismiss_draft_detail": "この返信は送らず、タスクは開いたままにします",
+  "more_actions": "その他の操作"
 }
