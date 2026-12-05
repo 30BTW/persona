@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -76,6 +77,38 @@ func TestTaskStartNamesTabAfterSlowModel(t *testing.T) {
 	}
 	if got := s.agentDisplayName("box", proto.Session{SessionID: started.sid}); got != "async-login" {
 		t.Fatalf("display title after the guarded rename = %q", got)
+	}
+}
+
+func TestLocalTabNameTaskStart(t *testing.T) {
+	s, f := newQuietService(t)
+	f.tabReply = "Resolve Merge Conflicts"
+	f.startReply = func(params map[string]any, sess *proto.Session) *proto.StartInstead {
+		requested, _ := params["tab_name"].(string)
+		sess.SpaceKind, sess.SlotID, sess.SlotName = "herdr", "w1:t1", requested
+		return nil
+	}
+	const title = "再解 PR #13875 合并冲突"
+	task := PlanTask{Title: title, Prompt: title, Machine: "box", Cwd: "/code/app", Readonly: true, Permission: "plan"}
+	_, sid, err := s.startTaskAgent(t.Context(), &task, false)
+	if err != nil || sid == "" {
+		t.Fatalf("start = %q, %v", sid, err)
+	}
+	waitAgentTabNaming(t, s)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.starts) != 1 || f.starts[0]["tab_name"] != "persona" {
+		t.Fatalf("want a task start with the persona placeholder, got %v", f.starts)
+	}
+	if len(f.tabAsked) != 1 || !strings.HasSuffix(f.tabAsked[0], "\n---\n"+title) {
+		t.Fatalf("want the original task title sent for naming, got %v", f.tabAsked)
+	}
+	if len(f.sends) != 1 {
+		t.Fatalf("renames = %v", f.sends)
+	}
+	rename := f.sends[0]["rename"].(map[string]any)
+	if rename["session_id"] != sid || rename["expected_tab_name"] != "persona" || rename["tab_name"] != "resolve-merge-conflicts" {
+		t.Fatalf("guarded rename = %v", rename)
 	}
 }
 

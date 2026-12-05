@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
@@ -253,15 +254,37 @@ func (s *Service) nameStartedAgent(ctx context.Context, machine string, c proto.
 	return title
 }
 
-// localTabName starts an Agent without a model call. The existing fixed placeholder covers prompts with no ASCII
-// words and, unlike a meaningful local slug, remains eligible for the ordinary background naming pass if a late event is lost.
-func localTabName(prompt string) string { return cmp.Or(tabSlug(prompt), "persona") }
+// localTabWord recognizes a word of at least three ASCII letters. Digits adjoining
+// the letters are part of the same token, as in PR123 or P1.
+var localTabWord = lazyre.New(`(?:^|[^a-zA-Z0-9])[a-zA-Z]{3,}(?:[^a-zA-Z0-9]|$)`)
+
+// localTabName starts an Agent without a model call. If the first line has text
+// outside ASCII or the slug would leave only fragments, use the placeholder so
+// the ordinary background naming pass can still name the tab.
+func localTabName(prompt string) string {
+	line := tabNameFirstLine(prompt)
+	if strings.ContainsFunc(line, func(r rune) bool {
+		return r > unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsNumber(r))
+	}) {
+		return "persona"
+	}
+	slug := tabSlug(line)
+	// Check the source as well as the result. Stripping punctuation can join
+	// short fragments into a word, and truncation can cut off the useful text.
+	if localTabWord.MatchString(line) && localTabWord.MatchString(slug) {
+		return slug
+	}
+	return "persona"
+}
+
+func tabNameFirstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return line
+}
 
 // tabSlug keeps what a tab name may be: lowercase ASCII letters and digits, single hyphens, at most 24 characters.
 func tabSlug(s string) string {
-	if i := strings.IndexByte(strings.TrimSpace(s), '\n'); i > 0 {
-		s = strings.TrimSpace(s)[:i]
-	}
+	s = tabNameFirstLine(s)
 	var b strings.Builder
 	dash := false
 	for _, r := range strings.ToLower(s) {
