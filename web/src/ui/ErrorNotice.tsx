@@ -91,7 +91,7 @@ export function ErrorDetailsText({ text }: { text: string }) {
         aria-label={copy}
         title={copy}
         data-copy-original
-        className="touch-hit absolute top-1 right-1 flex size-6 items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+        className="touch-hit absolute top-1 right-1 flex size-6 items-center justify-center rounded-chip text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
       >
         <Icon name="copy" size={13} />
       </button>

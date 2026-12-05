@@ -151,7 +151,7 @@ describe("startupMatcher", () => {
     }
   });
 
-  it("keeps only the cold engine, workflow, attached-photo and side-panel words in startup", () => {
+  it("keeps only the cold engine, workflow and side-panel words in startup", () => {
     const configured = startupMatcher(startup);
     const catalogs: Record<string, Record<string, string>> = {
       "lib-engines": engineMessages,
@@ -166,7 +166,9 @@ describe("startupMatcher", () => {
         "untitled", "running_in_background", "line_name", "line_more", "agent", "agents_progress", "agent_failed",
         "phase_untitled", "expand_run", "collapse_run",
       ]),
-      "chat-attachedphotos": new Set(["photo", "more_one", "more_other"]),
+      // the photo blocks draw from a chunk of their own (views/chat/LazyPhotos.tsx), which waits for the rest of the
+      // catalog like every lazy import, so their words load with it (#23435)
+      "chat-attachedphotos": new Set(),
       sidepanel: new Set(["back", "background", "close", "conversation_tasks", "conversation_tasks_empty"]),
     };
     for (const [namespace, messages] of Object.entries(catalogs)) {
