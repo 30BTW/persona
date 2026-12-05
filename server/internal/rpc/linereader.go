@@ -371,9 +371,25 @@ func replyMessage(m message) bool {
 
 func replyActivity(m message) bool { return replyMessage(m) && !deadlineMessage(m) }
 
+// decodedActivity: a whole line its envelope does not tell shows ping activity when it is a reply but not a deadline,
+// or when it does not decode. A line of nothing but JSON whitespace never decodes ("unexpected end of JSON input"), so
+// it is activity without the decode: a run of empty lines read ahead costs no failed decode each (#23343).
 func decodedActivity(b []byte) bool {
+	if jsonBlank(b) {
+		return true
+	}
 	var m message
 	return json.Unmarshal(b, &m) != nil || replyActivity(m)
+}
+
+// jsonBlank: b holds nothing but JSON's whitespace (space, tab, CR, LF), or nothing at all.
+func jsonBlank(b []byte) bool {
+	for _, c := range b {
+		if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
+			return false
+		}
+	}
+	return true
 }
 
 func tailActivity(b []byte) bool {
