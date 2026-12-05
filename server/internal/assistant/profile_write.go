@@ -31,19 +31,21 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var in struct {
 		Settings
-		ConversationTagFilters     json.RawMessage `json:"conversation_tag_filters"`
-		ExpectedWorkGuide          *bool           `json:"expected_work_guide"`
-		ExpectedTodosV2            *bool           `json:"expected_todos_v2"`
-		ExpectedIntegrationsV2     *bool           `json:"expected_integrations_v2"`
-		ExpectedAgentsHighlights   *bool           `json:"expected_agents_highlights"`
-		ExpectedTimelineHighlights *bool           `json:"expected_timeline_highlights"`
-		settings.VisualAnswersPatch
-		VisualAnswersDensityRaw json.RawMessage `json:"visual_answers_density"`
-		WorkspaceRulesPatch     json.RawMessage `json:"workspace_rules"`
-		Permission              json.RawMessage `json:"default_permission_mode"`
-		Readonly                json.RawMessage `json:"readonly_mode"`
-		OrchestrationPolicyRaw  json.RawMessage `json:"orchestration_policy"`
-		OwnerWordsTriagePatch   json.RawMessage `json:"owner_words_triage_enabled"`
+		ConversationTagFilters       json.RawMessage `json:"conversation_tag_filters"`
+		ExpectedWorkGuide            *bool           `json:"expected_work_guide"`
+		ExpectedTodosV2              *bool           `json:"expected_todos_v2"`
+		ExpectedIntegrationsV2       *bool           `json:"expected_integrations_v2"`
+		ExpectedAgentsHighlights     *bool           `json:"expected_agents_highlights"`
+		ExpectedTimelineHighlights   *bool           `json:"expected_timeline_highlights"`
+		ExpectedVisualAnswersDensity *string         `json:"expected_visual_answers_density"`
+		ExpectedIntelligentUIV1      *bool           `json:"expected_intelligent_ui_v1"`
+		ExpectedVisualAnswersLane2B  *bool           `json:"expected_visual_answers_lane2b"`
+		VisualAnswersDensityRaw      json.RawMessage `json:"visual_answers_density"`
+		WorkspaceRulesPatch          json.RawMessage `json:"workspace_rules"`
+		Permission                   json.RawMessage `json:"default_permission_mode"`
+		Readonly                     json.RawMessage `json:"readonly_mode"`
+		OrchestrationPolicyRaw       json.RawMessage `json:"orchestration_policy"`
+		OwnerWordsTriagePatch        json.RawMessage `json:"owner_words_triage_enabled"`
 		// Supervision prompts are saved only after the persona_settings approval. Keep ignoring these keys here.
 		LeaderAcceptancePromptIgnored json.RawMessage `json:"leader_acceptance_prompt"`
 		AutoReviewFocusPromptIgnored  json.RawMessage `json:"auto_review_focus_prompt"`
@@ -109,11 +111,11 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
 		in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.MemoryExtensionStandingBytes != nil ||
-		in.VisualAnswersPatch.Touched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
+		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.MemoryDreaming != nil || in.ApprovalPlainExplain != nil) && !s.explicitSettingsTarget(w, r) {
 		return
 	}
-	if err := in.VisualAnswersPatch.Validate(in.VisualAnswersDensityRaw, &in.VisualAnswersDensity); err != nil {
+	if err := settings.ValidateVisualAnswers(in.VisualAnswersDensityRaw, in.ExpectedVisualAnswersDensity, &in.VisualAnswersDensity); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
@@ -293,17 +295,15 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteCode(w, http.StatusBadRequest, codeBadMeetingGuard, err)
 		return
 	}
-	if err := settings.ValidateOptionChecks([]settings.StringOptionCheck{
-		{Ptr: in.DeliveryGate, Allowed: deliveryGates, Message: "delivery_gate must be off, merged or live"},
-		{Value: in.AutoSupervisionMode, Allowed: supervisionModes, Message: "auto_supervision_mode must be all, outcomes or off"},
-		{Value: in.AgentCardSupervision, Allowed: agentCardSupervisionScopes, Message: "agent_card_supervision must be off, main_only, supervised or all"},
-		{Value: in.TodosV2AutoSeen, Allowed: todosV2AutoSeenModes, Message: "todos_v2_auto_seen must be off, subtasks or all_autonomous"},
-	}, []settings.IntOptionCheck{
-		{Value: in.TodosV2PendingReviewSLAHours, Allowed: todosV2PendingReviewSLAOptions, Message: "todos_v2_pending_review_sla_hours must be 0, 12, 24 or 48"},
-		{Value: in.TodosV2CanWaitSLAHours, Allowed: todosV2CanWaitSLAOptions, Message: "todos_v2_can_wait_sla_hours must be 0, 24, 48 or 72"},
-		{Value: in.TodosV2DigestWindowMinutes, Allowed: todosV2DigestWindowOptions, Message: "todos_v2_digest_window_minutes must be 0, 30, 60 or 120"},
-		{Value: in.MemoryExtensionStandingBytes, Allowed: memoryExtensionStandingOptions, Message: memoryExtensionStandingBytesInvalid},
-	}); err != nil {
+	if err := settings.ValidateOptions(
+		settings.OptionalString(in.DeliveryGate, deliveryGates, "delivery_gate must be off, merged or live"),
+		settings.StringOption(in.AutoSupervisionMode, supervisionModes, "auto_supervision_mode must be all, outcomes or off"),
+		settings.StringOption(in.AgentCardSupervision, agentCardSupervisionScopes, "agent_card_supervision must be off, main_only, supervised or all"),
+		settings.StringOption(in.TodosV2AutoSeen, todosV2AutoSeenModes, "todos_v2_auto_seen must be off, subtasks or all_autonomous"),
+		settings.IntOption(in.TodosV2PendingReviewSLAHours, todosV2PendingReviewSLAOptions, "todos_v2_pending_review_sla_hours must be 0, 12, 24 or 48"),
+		settings.IntOption(in.TodosV2CanWaitSLAHours, todosV2CanWaitSLAOptions, "todos_v2_can_wait_sla_hours must be 0, 24, 48 or 72"),
+		settings.IntOption(in.TodosV2DigestWindowMinutes, todosV2DigestWindowOptions, "todos_v2_digest_window_minutes must be 0, 30, 60 or 120"),
+		settings.IntOption(in.MemoryExtensionStandingBytes, memoryExtensionStandingOptions, memoryExtensionStandingBytesInvalid)); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
@@ -420,14 +420,13 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		labsSeenChanged = len(seen) > len(v.LabsSeen)
 		v.LabsSeen = seen
-		if err := settings.CheckLabsConflicts([]settings.BoolLockCheck{
-			{Name: "work guide", Written: in.WorkGuide, Expected: in.ExpectedWorkGuide, Current: v.workGuideOn()},
-			{Name: "todos_v2", Written: in.TodosV2, Expected: in.ExpectedTodosV2, Current: v.todosV2On()},
-			{Name: "agents_highlights", Written: in.AgentsHighlights, Expected: in.ExpectedAgentsHighlights, Current: v.agentsHighlightsOn()},
-			{Name: "timeline_highlights", Written: in.TimelineHighlights, Expected: in.ExpectedTimelineHighlights, Current: v.timelineHighlightsOn()},
-			{Name: "intelligent_ui_v1", Written: in.IntelligentUIV1, Expected: in.ExpectedIntelligentUIV1, Current: settings.BoolOn(v.IntelligentUIV1)},
-			{Name: "visual_answers_lane2b", Written: in.VisualAnswersLane2B, Expected: in.ExpectedVisualAnswersLane2B, Current: settings.BoolOn(v.VisualAnswersLane2B)},
-		}, in.VisualAnswersDensityRaw, in.ExpectedVisualAnswersDensity, v.VisualAnswersDensity); err != nil {
+		if err := settings.CheckLabsConflicts(in.VisualAnswersDensityRaw, in.ExpectedVisualAnswersDensity, v.VisualAnswersDensity,
+			settings.BoolLock("work guide", in.WorkGuide, in.ExpectedWorkGuide, v.workGuideOn()),
+			settings.BoolLock("todos_v2", in.TodosV2, in.ExpectedTodosV2, v.todosV2On()),
+			settings.BoolLock("agents_highlights", in.AgentsHighlights, in.ExpectedAgentsHighlights, v.agentsHighlightsOn()),
+			settings.BoolLock("timeline_highlights", in.TimelineHighlights, in.ExpectedTimelineHighlights, v.timelineHighlightsOn()),
+			settings.BoolLock("intelligent_ui_v1", in.IntelligentUIV1, in.ExpectedIntelligentUIV1, settings.BoolOn(v.IntelligentUIV1)),
+			settings.BoolLock("visual_answers_lane2b", in.VisualAnswersLane2B, in.ExpectedVisualAnswersLane2B, settings.BoolOn(v.VisualAnswersLane2B))); err != nil {
 			return err
 		}
 		if len(in.WorkspaceRulesPatch) > 0 {

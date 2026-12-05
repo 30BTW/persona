@@ -37,7 +37,7 @@ func TestValidateMCPUIResourceGuardrailsAndTiers(t *testing.T) {
 	body := []byte("<!doctype html><html><body><div>Roofline</div></body></html>")
 
 	// 1. Default unclassified context -> fail-closed sensitive -> Lane 2A even if Lane 2B flag is on.
-	res, err := ValidateMCPUIResource(MCPUIResourceInput{
+	res, err := validateMCPUIResource(mcpUIResourceInput{
 		URI:           "ui://calc/roofline.html",
 		MIMEType:      "text/html; profile=mcp-app; charset=utf-8",
 		Body:          body,
@@ -46,76 +46,76 @@ func TestValidateMCPUIResourceGuardrailsAndTiers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if res.Sensitivity != wire.ViewSensitivitySensitive || res.RecommendedTier != MCPUIExecutionTierLane2A {
+	if res.Sensitivity != wire.ViewSensitivitySensitive || res.RecommendedTier != mcpUITierLane2A {
 		t.Fatalf("expected sensitive/lane_2a, got %+v", res)
 	}
 
 	// 2. Explicitly non-sensitive + Lane 2B enabled -> Lane 2B.
-	res, err = ValidateMCPUIResource(MCPUIResourceInput{
+	res, err = validateMCPUIResource(mcpUIResourceInput{
 		URI:                "ui://calc/roofline.html",
 		MIMEType:           "text/html",
 		Body:               body,
 		Lane2BEnabled:      true,
-		SensitivityContext: ViewSensitivityContext{ExplicitlyClassified: true, Channel: "chat"},
+		SensitivityContext: viewSensitivityContext{ExplicitlyClassified: true, Channel: "chat"},
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if res.Sensitivity != wire.ViewSensitivityNonSensitive || res.RecommendedTier != MCPUIExecutionTierLane2B {
+	if res.Sensitivity != wire.ViewSensitivityNonSensitive || res.RecommendedTier != mcpUITierLane2B {
 		t.Fatalf("expected non_sensitive/lane_2b, got %+v", res)
 	}
 
 	// 3. Verified sandbox_origin -> Lane 2C.
-	res, err = ValidateMCPUIResource(MCPUIResourceInput{
+	res, err = validateMCPUIResource(mcpUIResourceInput{
 		URI:                   "ui://calc/roofline.html",
 		MIMEType:              "text/html",
 		Body:                  body,
 		SandboxOriginVerified: true,
-		SensitivityContext:    ViewSensitivityContext{ExplicitlyClassified: true, Channel: "chat"},
+		SensitivityContext:    viewSensitivityContext{ExplicitlyClassified: true, Channel: "chat"},
 	})
-	if err != nil || res.RecommendedTier != MCPUIExecutionTierLane2C {
+	if err != nil || res.RecommendedTier != mcpUITierLane2C {
 		t.Fatalf("expected lane_2c, got res=%+v err=%v", res, err)
 	}
 
 	// 4. Native container client (Electron/iOS/Android/Harmony) -> Tier 1.
-	res, err = ValidateMCPUIResource(MCPUIResourceInput{
+	res, err = validateMCPUIResource(mcpUIResourceInput{
 		URI:                   "ui://calc/roofline.html",
 		MIMEType:              "text/html",
 		Body:                  body,
 		NativeContainerClient: true,
 	})
-	if err != nil || res.RecommendedTier != MCPUIExecutionTierNative {
+	if err != nil || res.RecommendedTier != mcpUITierNative {
 		t.Fatalf("expected tier_1, got res=%+v err=%v", res, err)
 	}
 
 	// 5. Reject oversized payload, forbidden MIME, meta refresh, <base>, and weak CSP.
-	if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+	if _, err := validateMCPUIResource(mcpUIResourceInput{
 		URI: "ui://calc/big.html", MIMEType: "text/html", Body: bytes.Repeat([]byte("a"), MCPUIResourceBytesDefault+1),
 	}); err == nil {
 		t.Fatal("expected oversized resource to be rejected")
 	}
-	if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+	if _, err := validateMCPUIResource(mcpUIResourceInput{
 		URI: "ui://calc/app.js", MIMEType: "application/javascript", Body: []byte("alert(1)"),
 	}); err == nil {
 		t.Fatal("expected application/javascript MIME to be rejected")
 	}
-	if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+	if _, err := validateMCPUIResource(mcpUIResourceInput{
 		URI: "ui://calc/redir.html", MIMEType: "text/html", Body: []byte(`<meta http-equiv="refresh" content="0;url=https://evil.example">`),
 	}); err == nil {
 		t.Fatal("expected meta refresh HTML to be rejected")
 	}
-	if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+	if _, err := validateMCPUIResource(mcpUIResourceInput{
 		URI: "ui://calc/base.html", MIMEType: "text/html", Body: []byte(`<base href="https://evil.example/">`),
 	}); err == nil {
 		t.Fatal("expected <base> tag HTML to be rejected")
 	}
-	if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+	if _, err := validateMCPUIResource(mcpUIResourceInput{
 		URI: "ui://calc/weak.html", MIMEType: "text/html", Body: body,
 		DeclaredCSP: "default-src 'none'; script-src 'unsafe-eval'",
 	}); err == nil {
 		t.Fatal("expected unsafe-eval CSP to be rejected")
 	}
-	if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+	if _, err := validateMCPUIResource(mcpUIResourceInput{
 		URI: "ui://calc/net.html", MIMEType: "text/html", Body: body,
 		DeclaredCSP: "default-src 'none'; connect-src https://api.example.com",
 	}); err == nil {
@@ -131,7 +131,7 @@ func TestValidateMCPUICSPStrictnessAndPrecedence(t *testing.T) {
 		DefaultMCPUICSP,
 		"default-src 'none'; script-src 'unsafe-inline'; script-src-elem 'nonce-AbCd1234=='; script-src-attr 'none'; style-src 'unsafe-inline'; style-src-elem 'sha256-aBcDeF012345='; style-src-attr 'unsafe-inline'; img-src data: blob:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
 	} {
-		if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+		if _, err := validateMCPUIResource(mcpUIResourceInput{
 			URI:         "ui://calc/ok.html",
 			MIMEType:    "text/html",
 			Body:        body,
@@ -178,7 +178,7 @@ func TestValidateMCPUICSPStrictnessAndPrecedence(t *testing.T) {
 	}
 	for _, tc := range strictRejected {
 		t.Run("strict/"+tc.name, func(t *testing.T) {
-			if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+			if _, err := validateMCPUIResource(mcpUIResourceInput{
 				URI:         "ui://calc/bad.html",
 				MIMEType:    "text/html",
 				Body:        body,
@@ -191,16 +191,16 @@ func TestValidateMCPUICSPStrictnessAndPrecedence(t *testing.T) {
 
 	// Non-strict verified sandbox_origin + non_sensitive (Lane 2C) permits explicit https origins,
 	// while still rejecting duplicates, wildcards, http://, schemeless hosts, and unknown directives.
-	lane2CBase := MCPUIResourceInput{
+	lane2CBase := mcpUIResourceInput{
 		URI:                   "ui://calc/lane2c.html",
 		MIMEType:              "text/html",
 		Body:                  body,
 		SandboxOriginVerified: true,
-		SensitivityContext:    ViewSensitivityContext{ExplicitlyClassified: true, Channel: "chat"},
+		SensitivityContext:    viewSensitivityContext{ExplicitlyClassified: true, Channel: "chat"},
 	}
 	ok2C := lane2CBase
 	ok2C.DeclaredCSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https://cdn.example.com; connect-src https://api.example.com; frame-ancestors 'none'"
-	if _, err := ValidateMCPUIResource(ok2C); err != nil {
+	if _, err := validateMCPUIResource(ok2C); err != nil {
 		t.Fatalf("expected explicit https origins to pass verified Lane 2C CSP: %v", err)
 	}
 
@@ -214,7 +214,7 @@ func TestValidateMCPUICSPStrictnessAndPrecedence(t *testing.T) {
 	} {
 		in := lane2CBase
 		in.DeclaredCSP = bad2C
-		if _, err := ValidateMCPUIResource(in); err == nil {
+		if _, err := validateMCPUIResource(in); err == nil {
 			t.Errorf("expected Lane 2C CSP %q to be rejected", bad2C)
 		}
 	}
@@ -223,7 +223,7 @@ func TestValidateMCPUICSPStrictnessAndPrecedence(t *testing.T) {
 func TestCheckMCPHTMLStaticSafetyWhitespaceAndSeparatorVariants(t *testing.T) {
 	// Benign HTML mentioning "base" or "refresh" in plain text must pass.
 	benign := []byte(`<!doctype html><html><head><meta charset="utf-8"></head><body><p>base knowledge &amp; refresh rate</p></body></html>`)
-	if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+	if _, err := validateMCPUIResource(mcpUIResourceInput{
 		URI: "ui://calc/benign.html", MIMEType: "text/html", Body: benign,
 	}); err != nil {
 		t.Fatalf("expected benign HTML to pass static safety: %v", err)
@@ -247,7 +247,7 @@ func TestCheckMCPHTMLStaticSafetyWhitespaceAndSeparatorVariants(t *testing.T) {
 	}
 	for _, tc := range bypassBodies {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ValidateMCPUIResource(MCPUIResourceInput{
+			if _, err := validateMCPUIResource(mcpUIResourceInput{
 				URI: "ui://calc/bypass.html", MIMEType: "text/html", Body: []byte(tc.html),
 			}); err == nil {
 				t.Fatalf("expected HTML bypass variant %q to be rejected", tc.html)

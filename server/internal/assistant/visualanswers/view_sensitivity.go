@@ -6,12 +6,12 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-// ViewSensitivityContext describes the conversation/turn provenance used to classify an assistant HTML or MCP card
+// viewSensitivityContext describes the conversation/turn provenance used to classify an assistant HTML or MCP card
 // as "sensitive" vs "non_sensitive" (RFC 5.2, ADR-3).
 //
 // Fail-closed invariant: any unknown, unclassified, or partially populated context returns wire.ViewSensitivitySensitive
 // so sensitive data can never enter pure-Web Lane 2B.
-type ViewSensitivityContext struct {
+type viewSensitivityContext struct {
 	// ExplicitlyClassified must be true to ever allow non_sensitive classification.
 	ExplicitlyClassified bool
 	// Channel names the conversation channel (e.g. "feishu", "lark", "mail", "chat").
@@ -59,10 +59,10 @@ var sensitiveLinkPrefixes = []string{
 	"file://",
 }
 
-// ClassifyViewSensitivity returns wire.ViewSensitivitySensitive or wire.ViewSensitivityNonSensitive.
+// classifyViewSensitivity returns wire.ViewSensitivitySensitive or wire.ViewSensitivityNonSensitive.
 // Fail-closed: any conversation involving Feishu/Lark, mail, local files, private KB notes, credentials,
 // personal to-dos, or unclassified provenance is classified as "sensitive".
-func ClassifyViewSensitivity(ctx ViewSensitivityContext) string {
+func classifyViewSensitivity(ctx viewSensitivityContext) string {
 	if !ctx.ExplicitlyClassified {
 		return wire.ViewSensitivitySensitive
 	}
@@ -90,9 +90,15 @@ func ClassifyViewSensitivity(ctx ViewSensitivityContext) string {
 	return wire.ViewSensitivityNonSensitive
 }
 
-// ClassifyViewSensitivityForView classifies sensitivity from both conversation provenance and the card's own actions.
-func ClassifyViewSensitivityForView(v *wire.View, ctx ViewSensitivityContext) string {
-	if ClassifyViewSensitivity(ctx) == wire.ViewSensitivitySensitive {
+// ClassifyViewSensitivityForView classifies a stored view with no conversation context: one not explicitly classified,
+// so sensitive (classifyViewSensitivityForView).
+func ClassifyViewSensitivityForView(v *wire.View) string {
+	return classifyViewSensitivityForView(v, viewSensitivityContext{})
+}
+
+// classifyViewSensitivityForView classifies sensitivity from both conversation provenance and the card's own actions.
+func classifyViewSensitivityForView(v *wire.View, ctx viewSensitivityContext) string {
+	if classifyViewSensitivity(ctx) == wire.ViewSensitivitySensitive {
 		return wire.ViewSensitivitySensitive
 	}
 	if v == nil {

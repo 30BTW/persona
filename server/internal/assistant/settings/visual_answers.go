@@ -41,20 +41,13 @@ func BoolOn(v *bool) bool {
 	return v != nil && *v
 }
 
-// VisualAnswersPatch carries the optimistic-lock fields for visual-answers and Labs settings.
-type VisualAnswersPatch struct {
-	ExpectedVisualAnswersDensity *string `json:"expected_visual_answers_density"`
-	ExpectedIntelligentUIV1      *bool   `json:"expected_intelligent_ui_v1"`
-	ExpectedVisualAnswersLane2B  *bool   `json:"expected_visual_answers_lane2b"`
-}
-
-// Touched reports whether a settings write modifies any visual-answers or intelligent-UI Labs field.
-func (p VisualAnswersPatch) Touched(densityRaw json.RawMessage, intelligentUI, lane2B *bool) bool {
+// VisualAnswersTouched reports whether a settings write modifies any visual-answers or intelligent-UI Labs field.
+func VisualAnswersTouched(densityRaw json.RawMessage, intelligentUI, lane2B *bool) bool {
 	return densityRaw != nil || intelligentUI != nil || lane2B != nil
 }
 
-// Validate parses visual_answers_density and checks expected_visual_answers_density.
-func (p VisualAnswersPatch) Validate(densityRaw json.RawMessage, outDensity *string) error {
+// ValidateVisualAnswers parses visual_answers_density and checks expected_visual_answers_density.
+func ValidateVisualAnswers(densityRaw json.RawMessage, expectedDensity, outDensity *string) error {
 	if densityRaw != nil {
 		var density string
 		if err := json.Unmarshal(densityRaw, &density); err != nil || !ValidVisualAnswersDensity(density) {
@@ -65,25 +58,30 @@ func (p VisualAnswersPatch) Validate(densityRaw json.RawMessage, outDensity *str
 		}
 		*outDensity = density
 	}
-	if p.ExpectedVisualAnswersDensity != nil && !ValidVisualAnswersDensity(*p.ExpectedVisualAnswersDensity) {
+	if expectedDensity != nil && !ValidVisualAnswersDensity(*expectedDensity) {
 		return errors.New("expected_visual_answers_density must be auto, compact or text_only")
 	}
 	return nil
 }
 
-// BoolLockCheck holds one optional boolean setting's write/expected/current values for optimistic-lock checking.
-type BoolLockCheck struct {
-	Name     string
-	Written  *bool
-	Expected *bool
-	Current  bool
+// boolLock is one optional boolean setting's write/expected/current values for optimistic-lock checking (BoolLock).
+type boolLock struct {
+	name              string
+	written, expected *bool
+	current           bool
+}
+
+// BoolLock is one optional boolean setting for CheckLabsConflicts: its name, the written and expected values (nil:
+// not sent) and the value now in force.
+func BoolLock(name string, written, expected *bool, current bool) boolLock {
+	return boolLock{name: name, written: written, expected: expected, current: current}
 }
 
 // CheckLabsConflicts checks optimistic-lock expectations across boolean Labs settings and visual_answers_density.
-func CheckLabsConflicts(bools []BoolLockCheck, densityRaw json.RawMessage, expectedDensity *string, currentDensity string) error {
+func CheckLabsConflicts(densityRaw json.RawMessage, expectedDensity *string, currentDensity string, bools ...boolLock) error {
 	for _, b := range bools {
-		if b.Written != nil && b.Expected != nil && *b.Expected != b.Current {
-			return fmt.Errorf("%w: %s setting changed", ErrLabsConflict, b.Name)
+		if b.written != nil && b.expected != nil && *b.expected != b.current {
+			return fmt.Errorf("%w: %s setting changed", ErrLabsConflict, b.name)
 		}
 	}
 	if densityRaw != nil && expectedDensity != nil {
@@ -114,37 +112,33 @@ func VisualAnswersChanged(beforeDensity, afterDensity string, beforeUI, afterUI,
 		BoolOn(beforeLane2B) != BoolOn(afterLane2B)
 }
 
-// StringOptionCheck describes one optional string allowlist validation rule.
-type StringOptionCheck struct {
-	Value   string
-	Ptr     *string
-	Allowed []string
-	Message string
+// optionCheck is one allowlist validation rule's verdict and the message it fails with (StringOption, OptionalString,
+// IntOption).
+type optionCheck struct {
+	ok      bool
+	message string
 }
 
-// IntOptionCheck describes one optional integer allowlist validation rule.
-type IntOptionCheck struct {
-	Value   *int
-	Allowed []int
-	Message string
+// StringOption allows value when it is empty or one of allowed.
+func StringOption(value string, allowed []string, message string) optionCheck {
+	return optionCheck{ok: value == "" || slices.Contains(allowed, value), message: message}
 }
 
-// ValidateOptionChecks runs string and integer allowlist checks in order and returns the first error.
-func ValidateOptionChecks(strs []StringOptionCheck, ints []IntOptionCheck) error {
-	for _, s := range strs {
-		if s.Ptr != nil {
-			if !slices.Contains(s.Allowed, *s.Ptr) {
-				return errors.New(s.Message)
-			}
-			continue
-		}
-		if s.Value != "" && !slices.Contains(s.Allowed, s.Value) {
-			return errors.New(s.Message)
-		}
-	}
-	for _, n := range ints {
-		if n.Value != nil && !slices.Contains(n.Allowed, *n.Value) {
-			return errors.New(n.Message)
+// OptionalString allows a value not sent (nil) or one of allowed; a sent empty string must be in allowed too.
+func OptionalString(value *string, allowed []string, message string) optionCheck {
+	return optionCheck{ok: value == nil || slices.Contains(allowed, *value), message: message}
+}
+
+// IntOption allows a value not sent (nil) or one of allowed.
+func IntOption(value *int, allowed []int, message string) optionCheck {
+	return optionCheck{ok: value == nil || slices.Contains(allowed, *value), message: message}
+}
+
+// ValidateOptions runs the allowlist checks in order and returns the first one's error.
+func ValidateOptions(checks ...optionCheck) error {
+	for _, c := range checks {
+		if !c.ok {
+			return errors.New(c.message)
 		}
 	}
 	return nil

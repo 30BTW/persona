@@ -30,14 +30,12 @@ const (
 	DefaultMCPUICSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
 )
 
-// MCPUIExecutionTier names the server-recommended execution tier/lane for an MCP ui:// resource.
-type MCPUIExecutionTier string
-
+// The server-recommended execution tiers / lanes for an MCP ui:// resource (validatedMCPUIResource.RecommendedTier).
 const (
-	MCPUIExecutionTierNative MCPUIExecutionTier = "tier_1"
-	MCPUIExecutionTierLane2A MCPUIExecutionTier = "lane_2a"
-	MCPUIExecutionTierLane2B MCPUIExecutionTier = "lane_2b"
-	MCPUIExecutionTierLane2C MCPUIExecutionTier = "lane_2c"
+	mcpUITierNative = "tier_1"
+	mcpUITierLane2A = "lane_2a"
+	mcpUITierLane2B = "lane_2b"
+	mcpUITierLane2C = "lane_2c"
 )
 
 var allowedMCPUIMIMETypes = map[string]bool{
@@ -47,26 +45,26 @@ var allowedMCPUIMIMETypes = map[string]bool{
 	"text/plain":       true,
 }
 
-// MCPUIResourceInput is a fetched MCP ui:// resource submitted to server-side proxy validation.
-type MCPUIResourceInput struct {
+// mcpUIResourceInput is a fetched MCP ui:// resource submitted to server-side proxy validation.
+type mcpUIResourceInput struct {
 	URI                   string
 	MIMEType              string
 	Body                  []byte
 	DeclaredCSP           string
 	MaxBytes              int
-	SensitivityContext    ViewSensitivityContext
+	SensitivityContext    viewSensitivityContext
 	NativeContainerClient bool
 	Lane2BEnabled         bool
 	SandboxOriginVerified bool
 }
 
-// ValidatedMCPUIResource is the sanitized metadata and verdict returned by ValidateMCPUIResource.
-type ValidatedMCPUIResource struct {
+// validatedMCPUIResource is the sanitized metadata and verdict returned by validateMCPUIResource.
+type validatedMCPUIResource struct {
 	URI             string
 	MediaType       string
 	CSP             string
 	Sensitivity     string
-	RecommendedTier MCPUIExecutionTier
+	RecommendedTier string
 	SizeBytes       int
 }
 
@@ -108,8 +106,8 @@ func ValidateMCPUIRef(raw string) error {
 	return nil
 }
 
-// ValidateMCPUIResource applies size, MIME, CSP, static-markup, and sensitivity guardrails to an MCP ui:// payload.
-func ValidateMCPUIResource(in MCPUIResourceInput) (*ValidatedMCPUIResource, error) {
+// validateMCPUIResource applies size, MIME, CSP, static-markup, and sensitivity guardrails to an MCP ui:// payload.
+func validateMCPUIResource(in mcpUIResourceInput) (*validatedMCPUIResource, error) {
 	if err := ValidateMCPUIRef(in.URI); err != nil {
 		return nil, err
 	}
@@ -145,7 +143,7 @@ func ValidateMCPUIResource(in MCPUIResourceInput) (*ValidatedMCPUIResource, erro
 		}
 	}
 
-	sensitivity := ClassifyViewSensitivity(in.SensitivityContext)
+	sensitivity := classifyViewSensitivity(in.SensitivityContext)
 
 	csp := DefaultMCPUICSP
 	if strings.TrimSpace(in.DeclaredCSP) != "" {
@@ -155,19 +153,19 @@ func ValidateMCPUIResource(in MCPUIResourceInput) (*ValidatedMCPUIResource, erro
 		csp = strings.TrimSpace(in.DeclaredCSP)
 	}
 
-	tier := MCPUIExecutionTierLane2A
+	tier := mcpUITierLane2A
 	switch {
 	case in.NativeContainerClient:
-		tier = MCPUIExecutionTierNative
+		tier = mcpUITierNative
 	case in.SandboxOriginVerified:
-		tier = MCPUIExecutionTierLane2C
+		tier = mcpUITierLane2C
 	case sensitivity == wire.ViewSensitivityNonSensitive && in.Lane2BEnabled:
-		tier = MCPUIExecutionTierLane2B
+		tier = mcpUITierLane2B
 	default:
-		tier = MCPUIExecutionTierLane2A
+		tier = mcpUITierLane2A
 	}
 
-	return &ValidatedMCPUIResource{
+	return &validatedMCPUIResource{
 		URI:             in.URI,
 		MediaType:       mediaType,
 		CSP:             csp,
