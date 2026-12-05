@@ -253,6 +253,36 @@ func TestUsageBackfill(t *testing.T) {
 // by UsageSpans; the backfill keeps a record per agent (Claude Code's the machine's first), and stores an agent's hour
 // when the machine had none of that agent's usage in it, nor usage from before agents were kept apart if the agent
 // was metered then (#10002).
+// UsageSpans by model (#23284): each model's rows apart, across machines and launchers; the other splits leave Model
+// empty.
+func TestUsageByModel(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	old := time.Now().Truncate(time.Hour).Add(-12 * 24 * time.Hour) // hours no other test here uses
+	b := func(minute int, model, launcher string, out int64) proto.UsageBucket {
+		return proto.UsageBucket{Minute: old.Add(time.Duration(minute) * time.Minute).Unix(), Model: model, Launcher: launcher,
+			Agent: "claude", Output: out, Requests: 1}
+	}
+	if err := d.PutUsage(ctx, "models-a", []proto.UsageBucket{b(5, "opus", "l1", 1), b(5, "opus", "l2", 2), b(6, "sonnet", "l1", 4)}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutUsage(ctx, "models-b", []proto.UsageBucket{b(70, "opus", "", 8)}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	bounds := []time.Time{old, old.Add(time.Hour), old.Add(2 * time.Hour)}
+	spans, err := d.UsageSpans(ctx, bounds, UsageByModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spans) != 3 || spans[0] != (UsageSpan{Span: 0, Model: "opus", Output: 3, Requests: 2}) ||
+		spans[1] != (UsageSpan{Span: 0, Model: "sonnet", Output: 4, Requests: 1}) || spans[2] != (UsageSpan{Span: 1, Model: "opus", Output: 8, Requests: 1}) {
+		t.Fatalf("by model = %+v", spans)
+	}
+	all, err := d.UsageSpans(ctx, bounds, UsageSum)
+	if err != nil || len(all) != 2 || all[0].Model != "" || all[0].Output != 7 || all[1].Output != 8 {
+		t.Fatalf("all together = %+v, %v", all, err)
+	}
+}
+
 func TestUsageByAgent(t *testing.T) {
 	d, ctx := open(t), context.Background()
 	now := time.Now().Truncate(time.Hour)

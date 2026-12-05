@@ -191,20 +191,23 @@ func (d *DB) UsageSeries(ctx context.Context, machine string, from, to time.Time
 	return out, rows.Err()
 }
 
-// UsageBy is how UsageSpans splits a span's tokens: every machine's and agent's together, or by machine, or by agent.
+// UsageBy is how UsageSpans splits a span's tokens: every machine's and agent's together, or by machine, by agent or by
+// model.
 type UsageBy int
 
 const (
 	UsageSum UsageBy = iota
 	UsageByMachine
 	UsageByAgent
+	UsageByModel
 )
 
-// UsageSpan is the tokens of one span of UsageSpans' bounds: every machine's, or one machine's or one agent's.
+// UsageSpan is the tokens of one span of UsageSpans' bounds: every machine's, or one machine's, agent's or model's.
 type UsageSpan struct {
 	Span       int    // bounds[Span] to bounds[Span+1]
 	Machine    string // UsageByMachine's; "" otherwise
 	Agent      string // UsageByAgent's ("" for the rows stored before agents were kept apart); "" otherwise
+	Model      string // UsageByModel's, as the Agent named it ("" when it named none); "" otherwise
 	Input      int64  // not from the cache
 	CacheWrite int64
 	CacheRead  int64
@@ -213,7 +216,7 @@ type UsageSpan struct {
 }
 
 // UsageSpans sums every machine's rows into the spans between bounds (in time order: a span is [bounds[i],
-// bounds[i+1])), all together or each machine's or agent's apart (by); only the spans with rows, in order. A row counts in the
+// bounds[i+1])), all together or each machine's, agent's or model's apart (by); only the spans with rows, in order. A row counts in the
 // span its start is in: the days and hours of a zone the clock is not a whole hour from UTC in split the hour rows
 // at the hour (docs/server/machines.md "Token usage").
 func (d *DB) UsageSpans(ctx context.Context, bounds []time.Time, by UsageBy) ([]UsageSpan, error) {
@@ -222,9 +225,10 @@ func (d *DB) UsageSpans(ctx context.Context, bounds []time.Time, by UsageBy) ([]
 	}
 	rows, err := d.pool.Query(ctx, `SELECT width_bucket(ts, $1::timestamptz[]) - 1,
 			CASE WHEN $2::int = 1 THEN machine_id ELSE '' END, CASE WHEN $2::int = 2 THEN agent ELSE '' END,
+			CASE WHEN $2::int = 3 THEN model ELSE '' END,
 			sum(input)::bigint, sum(cache_write)::bigint, sum(cache_read)::bigint, sum(output)::bigint, sum(requests)::bigint
 		FROM machine_usage WHERE ts >= $3 AND ts < $4
-		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, bounds, int(by), bounds[0], bounds[len(bounds)-1])
+		GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4`, bounds, int(by), bounds[0], bounds[len(bounds)-1])
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +237,7 @@ func (d *DB) UsageSpans(ctx context.Context, bounds []time.Time, by UsageBy) ([]
 	for rows.Next() {
 		var s UsageSpan
 		var req int64
-		if err := rows.Scan(&s.Span, &s.Machine, &s.Agent, &s.Input, &s.CacheWrite, &s.CacheRead, &s.Output, &req); err != nil {
+		if err := rows.Scan(&s.Span, &s.Machine, &s.Agent, &s.Model, &s.Input, &s.CacheWrite, &s.CacheRead, &s.Output, &req); err != nil {
 			return nil, err
 		}
 		s.Requests = int(req)

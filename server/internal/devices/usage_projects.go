@@ -409,6 +409,9 @@ func (d *Devices) usageProjects(ctx context.Context, now time.Time) (devicewire.
 		})
 		out.Ranges = append(out.Ranges, r)
 	}
+	if err := d.addModels(ctx, &out, bounds, now); err != nil {
+		return devicewire.UsageProjects{}, err
+	}
 	return out, nil
 }
 

@@ -131,8 +131,8 @@ func (u *usageBook) spans(bounds []time.Time, by db.UsageBy) []db.UsageSpan {
 		return nil
 	}
 	type key struct {
-		span           int
-		machine, agent string
+		span                  int
+		machine, agent, model string
 	}
 	sums := map[key]*db.UsageSpan{}
 	u.mu.Lock()
@@ -149,10 +149,12 @@ func (u *usageBook) spans(bounds []time.Time, by db.UsageBy) []db.UsageSpan {
 				kk.machine = id
 			case db.UsageByAgent:
 				kk.agent = k.agent
+			case db.UsageByModel:
+				kk.model = k.model
 			}
 			s := sums[kk]
 			if s == nil {
-				s = &db.UsageSpan{Span: i, Machine: kk.machine, Agent: kk.agent}
+				s = &db.UsageSpan{Span: i, Machine: kk.machine, Agent: kk.agent, Model: kk.model}
 				sums[kk] = s
 			}
 			s.Input += b.Input
@@ -168,7 +170,8 @@ func (u *usageBook) spans(bounds []time.Time, by db.UsageBy) []db.UsageSpan {
 		out = append(out, *s)
 	}
 	slices.SortFunc(out, func(a, b db.UsageSpan) int {
-		return cmp.Or(cmp.Compare(a.Span, b.Span), cmp.Compare(a.Machine, b.Machine), cmp.Compare(a.Agent, b.Agent))
+		return cmp.Or(cmp.Compare(a.Span, b.Span), cmp.Compare(a.Machine, b.Machine), cmp.Compare(a.Agent, b.Agent),
+			cmp.Compare(a.Model, b.Model))
 	})
 	return out
 }

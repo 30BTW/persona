@@ -422,6 +422,15 @@ machines, and one project's breakdown (`devices/usage_projects.go`, `devicewire/
   one remote in different case).
 - **Breakdown**: by computer, Agent, model, launcher and place (each working tree or folder on each computer, worktrees
   marked), the last 7 days by day and today by the hour, its share of every project's tokens, and its cache hit rate.
+- **By model** (#23284, `devices/usage_models.go`): each range also carries `models`, the same total by model, largest
+  first, with each model's tokens, requests and share of the range (`db.UsageSpans` split by model, from memory without
+  Postgres), so a range's models add up to the calendar's total for the same days. A model's ids are folded into one
+  key by the web's `bareModel` rules (a gateway's vendor path, Bedrock's prefix and version suffix, Vertex's `@date`
+  and a trailing `-YYYYMMDD` go; a context size such as `[1m]` stays); `""` is usage that named no model. The five
+  largest named models of the last 7 days get a color slot (`slot` 1 to 5) that every range and both column sets keep,
+  so switching ranges never repaints one; the others, and `""`, are slot 0 (Other). `model_days` (the last 7 days) and
+  `model_hours` (today's hours) are the columns the web stacks: each column's tokens by slot, `[0]` Other. No cost, as
+  for the day above. An older manager sends none of these, and the apps show By project alone.
 - **The week before** (`node/usage_resplit.go`, `devices/usage_resplit.go`, `db.ResplitUsage`, table `usage_resplit`, migration
   `manager/20261126162313_usage_resplit.sql`): once, a few minutes after connecting to a manager that keeps directories,
   a node asks `usage.resplit.status`; unless done, it re-reads its transcripts from a week ago to where its live window
