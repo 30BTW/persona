@@ -27,7 +27,7 @@ import { todoWithDetail, useTodoDetail } from "../../features/todos/todo-reads";
 
 type Review = NonNullable<Todo["decision_review"]>;
 
-export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat }: { todo: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void }) {
+export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, dock = false }: { todo: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; /** Over an Agent's composer (#23243). */ dock?: boolean }) {
   const ask = openAsk(todo);
   const detail = useTodoDetail(ask ? undefined : todo.id, todo.manager);
   const review = latestReview(todoWithDetail(todo, detail).supervision);
@@ -94,7 +94,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat }: { 
     <Button className="min-h-11" disabled={busy} onClick={defer}>{t("assistant-task-actions.later")}</Button>
     <Button className="min-h-11" disabled={busy || !round} busy={dismissing} onClick={dismiss}>{t("assistant-task-actions.dismiss_draft")}</Button>
   </>;
-  const controls = <div data-decision-actions className={`${ask && askOptions(ask).length ? "" : "sticky -bottom-2.5 "}-mx-3 -mb-2.5 mt-1 flex flex-wrap items-center gap-2 border-t border-line bg-field px-3 py-2.5`}>
+  const controls = <div data-decision-actions className={`${ask && askOptions(ask).length ? "" : "sticky -bottom-2.5 "}-mx-3 -mb-2.5 mt-1 flex flex-wrap items-center gap-2 border-t border-line ${dock ? "bg-surface" : "bg-field"} px-3 py-2.5`}>
     {buttons}
     {ask && askOptions(ask).length > 0 && <AskAboutDecision key={ask.asked_at} todo={todo} ask={ask} disabled={busy} onOpenChat={onOpenChat} />}
   </div>;
@@ -103,7 +103,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat }: { 
   // (kept by the decision's round: what Always made is not said under the to-do's next decision)
   const rule = { id: todo.id + (ask?.asked_at ?? ""), suggestion: ask?.suggestion, headers: { [MANAGER_HEADER]: manager } };
   if (ask?.questions?.length) return <ExpiredQuestion key={ask.asked_at} todo={todo} ask={ask} rowKey={rowKey} />;
-  if (ask && askOptions(ask).length) return <><DecisionRow todo={todo} ask={ask} rowKey={rowKey} hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} footer={controls} /><RuleSuggestionLine of={rule} /></>;
+  if (ask && askOptions(ask).length) return <><DecisionRow todo={todo} ask={ask} rowKey={rowKey} hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} footer={controls} dock={dock} /><RuleSuggestionLine of={rule} /></>;
   return <><div data-needs-row={rowKey} className="flex min-w-0 flex-col gap-1.5 rounded-control bg-field px-3 py-2.5">
     {ask ? <><AcceptRow stacked hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} secondary={<span data-decision-actions className="contents">{buttons}</span>} row={askRow(todo, ask)} />{ask.for_briefing && <BriefingMark />}</> : <>
       <div className="flex min-w-0 items-center gap-2 text-sm"><button type="button" onClick={open} className="min-w-0 flex-1 truncate text-left font-medium hover:underline">{todo.title}</button><span className="shrink-0 text-xs text-ink-2">{t("assistant-tasks.review_needs_user")}</span></div>
@@ -119,7 +119,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat }: { 
 
 export type NeedsYouPartProps =
   /** A task's decision in the tray. */
-  | { decision: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void }
+  | { decision: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; dock?: boolean }
   /** A task's open acceptance ask in the tray. */
   | { accept: Todo; ask: TodoAsk; rowKey?: string; hideTitle?: boolean; countsOpenAttr: { "data-counts-open"?: string } }
   /** A task's decision, acceptance ask, personal verification, or other waiting state in the tray. */
@@ -133,7 +133,7 @@ export type NeedsYouPartProps =
  *  (startup-preload's budget): a decision's row, an open acceptance ask's row, a failed start's row (#10365), or a
  *  suggested rule's line (#5802). One chunk behind one component, so the first screen names one file for all. */
 export default function NeedsYouParts(props: NeedsYouPartProps) {
-  if ("decision" in props) return <><TaskDecision todo={props.decision} rowKey={props.rowKey} hideTitle={props.hideTitle} onOpenChat={props.onOpenChat} /><CriterionSummary todo={props.decision} /></>;
+  if ("decision" in props) return <><TaskDecision todo={props.decision} rowKey={props.rowKey} hideTitle={props.hideTitle} onOpenChat={props.onOpenChat} dock={props.dock} /><CriterionSummary todo={props.decision} /></>;
   if ("accept" in props) return (
     <div data-needs-row={props.rowKey} {...props.countsOpenAttr} className="min-w-0 rounded-control bg-field px-3 py-2.5">
       <CriterionSummary todo={props.accept} />

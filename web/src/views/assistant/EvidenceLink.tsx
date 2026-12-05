@@ -2,6 +2,7 @@ import { t } from "../../i18n";
 import { stripBase } from "../../lib/base";
 import { safeWebURL } from "../../lib/format";
 import { navigate, parse, type Route } from "../../lib/router";
+import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 
 /** A validated, display-ready evidence link for a decision card (#14659). */
@@ -45,20 +46,18 @@ function evidenceLink(raw: string | undefined, todoId: string): DecisionEvidence
     icon = "pullRequest";
   } else if (issue) {
     label = `Issue #${issue[1]}`;
-  } else if (external) {
-    const host = parsed.hostname.replace(/^www\./, "");
-    label = host ? t("assistant-decisionrow.open_link_host", { host }) : t("assistant-decisionrow.open_link");
   } else {
+    // never the host (#23243): it is long and says little; the address is the link's tooltip
     label = t("assistant-decisionrow.open_link");
   }
   return { href: parsed.href, label, icon, external, route };
 }
 
-export function EvidenceLink({ link, todoId, verification = false }: { link?: string; todoId: string; verification?: boolean }) {
+export function EvidenceLink({ link, todoId, verification = false, chip }: { link?: string; todoId: string; verification?: boolean; /** A capsule, as a decision card's meta line draws it (#23243), in the fill that stands out from what it sits on. */ chip?: "field" | "surface" }) {
   const evidence = evidenceLink(link, todoId);
   if (!evidence || (verification && evidence.route?.name === "session")) return null;
   return (
-    <div className="flex min-w-0 items-center">
+    <div className={cx("flex min-w-0 items-center", chip && "max-w-full")}>
       <a
         data-decision-link={evidence.external ? "external" : "internal"}
         href={evidence.href}
@@ -71,7 +70,9 @@ export function EvidenceLink({ link, todoId, verification = false }: { link?: st
         } : undefined}
         title={evidence.href}
         aria-label={t("assistant-decisionrow.open_link_aria", { label: evidence.label })}
-        className="touch-hit inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-control text-label font-medium text-accent-ink hover:underline"
+        className={chip
+          ? cx("touch-hit inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-label font-medium text-ink hover:bg-hover", chip === "field" ? "bg-field" : "bg-surface")
+          : "touch-hit inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-control text-label font-medium text-accent-ink hover:underline"}
       >
         <Icon name={evidence.icon} size={12} className="shrink-0" />
         <span className="truncate">{evidence.label}</span>

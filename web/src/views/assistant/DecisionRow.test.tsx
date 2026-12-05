@@ -224,20 +224,30 @@ describe("a decision in the Needs you tray", () => {
     expect(posts).toHaveLength(0);
   });
 
-  it("shows the question, the background, what each option leads to and the default, with the recommended option first", async () => {
+  it("shows the question, each option as a row with what it leads to, the default, and the background under Details", async () => {
     await mount();
     expect(row().querySelector("[data-decision-row]")).not.toBeNull();
     expect(row().querySelector("[data-decision-question]")!.textContent).toBe(decision.question);
+    // the background is one Details press away, not on the card (#23243)
+    expect(row().querySelector("[data-decision-background]")).toBeNull();
+    const details = row().querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!;
+    expect(details.textContent).toBe(t("ui-disclosure.details"));
+    act(() => details.click());
     expect(row().querySelector("[data-decision-background]")!.textContent).toBe(decision.background);
-    const leads = [...row().querySelectorAll("[data-decision-leads]")].map((li) => li.textContent);
-    expect(leads[0]).toBe("10% first" + t("chat-interactions.recommended") + t("assistant-decisionrow.leads_to", { leads: "one more day, a bad build reaches few people" }));
-    expect(leads[1]).toBe(t("assistant-decisionrow.leads", { option: "Everyone now", leads: "ships today, a bad build reaches all" }));
+    act(() => details.click());
+    const buttons = optionButtons();
+    expect(buttons.map((b) => b.querySelector("[data-decision-option]")!.textContent)).toEqual(["10% first", "Everyone now", "Hold the release"]);
+    expect(buttons[0].textContent).toContain(t("chat-interactions.recommended"));
+    // what each option leads to is on its own row, beside its label
+    expect(buttons.map((b) => b.querySelector("[data-decision-leads]")?.textContent)).toEqual([
+      "one more day, a bad build reaches few people", "ships today, a bad build reaches all", "nothing ships this week",
+    ]);
     expect(row().querySelector('[data-decision-default="taken"]')!.textContent).toBe(t("assistant-decisionrow.default_at", { time: clock(deadline) }));
     expect(row().querySelector("[data-decision-cost]")!.textContent).toBe(t("assistant-decisionrow.cost", { cost: "the release slips a day" }));
-    const buttons = optionButtons();
-    expect(buttons.map((b) => b.textContent)).toEqual(["10% first", "Everyone now", "Hold the release"]);
-    expect(buttons[0].className).toContain("bg-ink"); // the one solid button
-    expect(buttons[1].className).not.toContain("bg-ink");
+    expect(buttons[0].className).toContain("ring-status-needs"); // the recommended one is ringed, not solid
+    // a press answers: no "›" on a row, which would read as "opens something"
+    for (const b of buttons) expect(b.querySelector("svg")).toBeNull();
+    for (const b of buttons) expect(b.className).not.toContain("bg-ink");
     for (const b of row().querySelectorAll("button")) expect(b.className).not.toMatch(/whitespace-normal|flex-wrap/);
     expect([...row().querySelectorAll("button")].some((b) => b.textContent === t("assistant-decisionrow.another"))).toBe(false);
     const replyInput = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
@@ -259,6 +269,32 @@ describe("a decision in the Needs you tray", () => {
     ]);
   });
 
+  it("marks a decision others will see or that cannot be undone, in the decision queue's words (#23243)", async () => {
+    await mount();
+    expect(row().querySelector("[data-decision-mark]")).toBeNull(); // a plain priority call has no mark
+    act(() => root.unmount());
+    host.remove();
+    ask = { ...decision, why_owner: "visible_to_others" };
+    await mount();
+    expect(row().querySelector('[data-decision-mark="visible_to_others"]')!.textContent).toBe(t("assistant-decisionrow.visible_to_others"));
+    act(() => root.unmount());
+    host.remove();
+    ask = { ...decision, why_owner: "irreversible", default: "never", deadline: undefined };
+    await mount();
+    expect(row().querySelector('[data-decision-mark="irreversible"]')!.textContent).toBe(t("assistant-decisionrow.irreversible"));
+  });
+
+  it("shows four options as rows and puts any more in the menu (#23243)", async () => {
+    ask = { ...decision, options: ["A", "B", "C", "D", "E"].map((label) => ({ label, leads_to: `${label} happens` })), recommend: "A" };
+    await mount();
+    expect(optionButtons().map((b) => b.querySelector("[data-decision-option]")!.textContent)).toEqual(["A", "B", "C", "D"]);
+    openMenu();
+    expect(menuRows()[0].textContent).toBe("E" + "E happens");
+    act(() => menuRows()[0].click());
+    await flush();
+    expect(posts).toEqual([{ path: expect.stringContaining("/todos/decision-task/accept"), body: { asked_at: at, option: "E" } }]);
+  });
+
   it("says an irreversible decision is never taken by default", async () => {
     ask = { ...decision, why_owner: "irreversible", default: "never", deadline: undefined };
     await mount();
@@ -273,6 +309,7 @@ describe("a decision in the Needs you tray", () => {
     await flush();
     expect(posts).toEqual([]);
     expect(row().querySelector("[data-decision-armed]")!.textContent).toBe(t("assistant-decisionrow.confirm", { option: "10% first" }));
+    expect(optionButtons()[0].querySelector("svg")).not.toBeNull(); // the armed press sends: it shows the send mark
     act(() => optionButtons()[0].click());
     await flush();
     expect(posts).toEqual([{ path: expect.stringContaining("/todos/decision-task/accept"), body: { asked_at: at, option: "10% first" } }]);
@@ -800,7 +837,7 @@ describe("a decision in the Needs you tray", () => {
     { name: "GitHub PR", url: "https://github.com/nwverse/persona/pull/14659", label: "PR #14659" },
     { name: "GitLab MR", url: "https://gitlab.example.com/team/app/-/merge_requests/1468", label: "MR !1468" },
     { name: "GitHub Issue", url: "https://github.com/nwverse/persona/issues/14659", label: "Issue #14659" },
-    { name: "generic external URL", url: "https://docs.example.com/specs/rollout", label: t("assistant-decisionrow.open_link_host", { host: "docs.example.com" }) },
+    { name: "generic external URL (never its host, #23243)", url: "https://docs.example.com/specs/rollout", label: t("assistant-decisionrow.open_link") },
   ])("renders a concise external evidence link for $name", async ({ url, label }) => {
     ask = { ...decision, link: url };
     await mount();
@@ -840,7 +877,7 @@ describe("a decision in the Needs you tray", () => {
     expect(row().querySelector("[data-decision-link]")).toBeNull();
   });
 
-  it("shows an expand/collapse toggle when question, background, or option text overflows and removes clamping when expanded", async () => {
+  it("shows Details when the question is cut or there is a background, and never cuts what an option leads to", async () => {
     const longQuestion = "Line 1: " + "a".repeat(160) + "\n\nLine 2: " + "b".repeat(160);
     ask = {
       ...decision,
@@ -868,26 +905,24 @@ describe("a decision in the Needs you tray", () => {
     try {
       await mount();
       const questionEl = row().querySelector<HTMLElement>("[data-decision-question]")!;
-      const bgEl = row().querySelector<HTMLElement>("[data-decision-background]")!;
       const leadsEl = row().querySelector<HTMLElement>("[data-decision-leads]")!;
-      const toggle = row().querySelector<HTMLButtonElement>("[data-decision-expand]")!;
+      const toggle = row().querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!;
       expect(toggle).not.toBeNull();
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(toggle.textContent).toBe(t("assistant-decisionrow.show_more"));
-      expect(questionEl.className).toContain("line-clamp-5");
-      expect(bgEl.className).toContain("line-clamp-2");
-      expect(leadsEl.className).toContain("line-clamp-2");
+      expect(toggle.textContent).toBe(t("ui-disclosure.details"));
+      expect(questionEl.className).toContain("line-clamp-2");
+      expect(row().querySelector("[data-decision-background]")).toBeNull();
+      expect(leadsEl.className).not.toContain("line-clamp"); // an effect wraps whole, never with an ellipsis
 
       act(() => toggle.click());
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
-      expect(toggle.textContent).toBe(t("assistant-decisionrow.show_less"));
-      expect(questionEl.className).not.toContain("line-clamp-5");
-      expect(bgEl.className).not.toContain("line-clamp-2");
-      expect(leadsEl.className).not.toContain("line-clamp-2");
+      expect(toggle.textContent).toBe(t("ui-disclosure.hide"));
+      expect(questionEl.className).not.toContain("line-clamp-2");
+      expect(row().querySelector("[data-decision-background]")!.className).not.toContain("line-clamp");
 
       act(() => toggle.click());
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(questionEl.className).toContain("line-clamp-5");
+      expect(questionEl.className).toContain("line-clamp-2");
       expect(posts).toHaveLength(0);
     } finally {
       if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);

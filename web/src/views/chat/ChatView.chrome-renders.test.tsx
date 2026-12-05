@@ -221,11 +221,16 @@ it("offers no suggested reply while the linked task's decision waits above the c
   await act(async () => { await import("../assistant/TaskDecision"); });
   await vi.waitFor(() => expect(card()).not.toBeNull());
   expect(pill()).toBeNull(); // the card is the one place to answer it
+  // over the composer it is a raised card, as the pending cards there, and the box says what to do (#23243)
+  expect(card()!.className).toContain("bg-surface");
+  expect(card()!.className).toContain("shadow-card");
+  expect(host.querySelector<HTMLTextAreaElement>("textarea")!.placeholder).toBe(t("chat-chatview.card_waits_placeholder"));
 
   const choice = [...card()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Wait for verification");
   await act(async () => { choice!.click(); });
   await vi.waitFor(() => expect(card()).toBeNull());
   await vi.waitFor(() => expect(pill()).not.toBeNull());
+  expect(host.querySelector<HTMLTextAreaElement>("textarea")!.placeholder).not.toBe(t("chat-chatview.card_waits_placeholder"));
 });
 
 it("a completed task remains a labelled, clickable owner, not a prompt to link it again", async () => {

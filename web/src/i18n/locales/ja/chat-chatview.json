@@ -28,6 +28,7 @@
   "reply_placeholder": "{name}に返信…",
   "resume_placeholder": "メッセージを送るとコンピューターでこのセッションが再開されます…",
   "agent_placeholder": "今日は何をしましょうか〜",
+  "card_waits_placeholder": "上のカードに答えるか、ほかのことを入力",
   "queue_placeholder": "メッセージをキューに追加",
   "queue_placeholder_background": "補足（バックグラウンド完了後に送信）",
   "draft_title": "コンピューターの入力欄に未送信のテキストがあります",

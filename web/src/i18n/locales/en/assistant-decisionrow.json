@@ -3,7 +3,6 @@
   "default_never": "Never taken by default",
   "cost": "If it waits: {cost}",
   "separator": " · ",
-  "leads": "{option}: {leads}",
   "leads_to": ": {leads}",
   "choose": "Choose {option} for {title}",
   "choose_recommended": "Choose {option}, the recommended option, for {title}",
@@ -36,8 +35,7 @@
   "open_terminal": "Open terminal",
   "answer_recorded": "Answer recorded.",
   "open_link": "Open link",
-  "open_link_host": "Open link · {host}",
   "open_link_aria": "Open {label}",
-  "show_more": "Show full text",
-  "show_less": "Show less"
+  "irreversible": "Irreversible",
+  "visible_to_others": "Visible to others"
 }
