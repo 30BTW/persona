@@ -65,6 +65,7 @@ import {
 import { Button, copyText, cx, Dialog, IconButton, Loading, Menu, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { BackgroundStallHint } from "../../ui/BackgroundStallHint";
 import { Icon } from "../../ui/icons";
+import { warmMarkdown } from "../../ui/MarkdownOnDemand";
 const ArchivedNotice = lazy(() => import("../../ui/ArchivedNotice"));
 const TakeoverAction = lazy(() => import("./TakeoverAction"));
 const ClosedTaskNotice = lazy(() => import("./ClosedTaskNotice"));
@@ -598,7 +599,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const atEnd = useRef(true);
   const scrollMode = useRef<ScrollMode>("following");
   const isFollowing = useCallback(() => atEnd.current && scrollMode.current === "following", []);
-  const live = useTranscript(mid, sid, { starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, cache: mainCache, assistant, onNewestItemsRequested, onFirstItemsRead, isFollowing });
+  const onMainNewestItemsRequested = useCallback(() => {
+    onNewestItemsRequested?.();
+    warmMarkdown();
+  }, [onNewestItemsRequested]);
+  const live = useTranscript(mid, sid, { starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, cache: mainCache, assistant, onNewestItemsRequested: isMain ? onMainNewestItemsRequested : onNewestItemsRequested, onFirstItemsRead, isFollowing });
   const hubFeatures = useStore((s) => s.features);
   const sessionClearScope = `${mid}/${sid}`;
   const sessionClearAvailable = Boolean(!assistant && !readOnlySession && !archivedHere && canClearTerminalSession(session, hubFeatures));

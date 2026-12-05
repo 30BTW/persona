@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UIView } from "../../lib/extension-ui";
 
@@ -34,7 +35,8 @@ vi.hoisted(() => {
 
 vi.mock("../../lib/mermaid", () => mermaidMocks);
 
-import { INERT, ViewMarkdown, ViewSections } from "./ViewBody";
+import { INERT, ViewMarkdown, ViewMarkdownRenderer, ViewSections } from "./ViewBody";
+import { ViewMarkdown as RichViewMarkdown } from "./ViewMarkdown";
 
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 
@@ -81,7 +83,18 @@ describe("ViewMarkdown fenced mermaid blocks", () => {
   it("reuses MermaidPre without statically importing Mermaid.tsx into ViewBody", () => {
     const source = read("./ViewBody.tsx");
     expect(source).not.toMatch(/^import\s+(?!type\b)[^;]*from\s+["']\.\.\/\.\.\/ui\/Mermaid["']/m);
-    expect(source).toMatch(/import\s*\{[^}]*\bMermaidPre\b[^}]*\}\s*from\s+["']\.\.\/\.\.\/ui\/Markdown["']/);
+    expect(source).not.toMatch(/^import\s+(?!type\b)[^;]*from\s+["'](?:react-markdown|\.\.\/\.\.\/ui\/(?:Markdown|remark-gfm-parse))["']/m);
+    expect(read("./ViewMarkdown.tsx")).toMatch(/import\s*\{[^}]*\bMermaidPre\b[^}]*\}\s*from\s+["']\.\.\/\.\.\/ui\/Markdown["']/);
+  });
+
+  it("can render card Markdown synchronously for image export", () => {
+    const html = renderToStaticMarkup(
+      <ViewMarkdownRenderer.Provider value={RichViewMarkdown}>
+        <ViewMarkdown text={"## Exported heading\n\n**Ready**"} />
+      </ViewMarkdownRenderer.Provider>,
+    );
+    expect(html).toContain("<h4>Exported heading</h4>");
+    expect(html).toContain("<strong>Ready</strong>");
   });
 
   it("renders fenced mermaid blocks through MermaidBlock while keeping ts/json/plain fences as code", async () => {
@@ -183,7 +196,7 @@ describe("ViewMarkdown fenced mermaid blocks", () => {
       root.render(<ViewMarkdown text={md} />);
     });
 
-    expect(host.querySelector("table")).not.toBeNull();
+    await flushUntil(() => expect(host.querySelector("table")).not.toBeNull());
     expect(host.querySelectorAll("tbody tr")).toHaveLength(1);
     expect(host.querySelector('a[href="https://example.com/docs"]')).not.toBeNull();
     expect(host.querySelector('a[href^="javascript:"]')).toBeNull();

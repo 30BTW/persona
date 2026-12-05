@@ -26,6 +26,8 @@ const adminStrings = /\/src\/i18n\/locales\/[^/]+\/(?:admin-[\w-]+\.json|_meta\.
 const adminOnly = (ids: string[]) =>
   ids.length > 0 && ids.every((id) => id.includes("/src/admin/") || id.endsWith("/admin/index.html") || (adminStrings.test(id) || id.startsWith("\0i18n-catalog:admin:")));
 
+const markdownParser = /\/node_modules\/(?:react-markdown|unified|remark-[^/]+|micromark[^/]*|mdast-[^/]+|hast-[^/]+)\/|\/src\/(?:ui\/(?:Markdown|stream\/Chunk)|views\/extensions\/ViewMarkdown)\.tsx$/;
+
 // Dev only: /admin and its client-side routes get admin/index.html (Vite's own fallback is the root index.html).
 const adminFallback: Plugin = {
   name: "admin-fallback",
@@ -147,6 +149,7 @@ function startupPreload(): Plugin {
       if (idleBytes > IDLE_TIER_BUDGET) {
         this.error(`startup-preload: the pages loaded at idle send ${idleBytes} B, over their budget of ${IDLE_TIER_BUDGET} B (src/startup-preload.ts IDLE_TIER_BUDGET): load one on intent (lazyPage routes) instead`);
       }
+      logger?.info(`startup-preload: idle tier ${idleBytes.toLocaleString("en-US")} B; ${(IDLE_TIER_BUDGET - idleBytes).toLocaleString("en-US")} B left under IDLE_TIER_BUDGET`);
     },
     transformIndexHtml: {
       order: "post",
@@ -222,6 +225,12 @@ function startupPreload(): Plugin {
         startup = [...new Set([...entry, ...shared, ...files.app, ...own, ...Object.values(files.catalogs), ...Object.values(earlyFiles), ...Object.values(catalogs("client-rest"))])];
         if (!idle.size) throw new Error("startup-preload: no lazyPage(…, { idle: true }) was found, so the idle tier's budget would check nothing");
         idleFiles = group([...idle].map(find), new Set([...first, ...startup]));
+        const idleSet = new Set(idleFiles);
+        for (const chunk of chunks) {
+          const tier = first.has(chunk.fileName) ? "first screen" : idleSet.has(chunk.fileName) ? "idle tier" : undefined;
+          const parser = tier && chunk.moduleIds.find((id) => markdownParser.test(id));
+          if (parser) this.error(`startup-preload: Markdown parser ${parser} is in the ${tier} (${chunk.fileName}); load it on demand`);
+        }
         screens = Object.entries(files.catalogs).map(([lang, catalog]) => [lang, [...new Set([...entry, ...shared, ...files.app, catalog])]]);
         // Keep the shell small as the deferred startup adds an inline loader. Compile the adjacent before-paint
         // scripts too, since the HTML entry's classic scripts do not go through the normal JS minifier.

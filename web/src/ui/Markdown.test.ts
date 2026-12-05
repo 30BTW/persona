@@ -258,6 +258,9 @@ describe("conversation links", () => {
     const { renderToStaticMarkup } = await import("react-dom/server");
     const { createElement } = await import("react");
     const { Answer } = await import("../views/chat/SegmentView");
+    const { loadMarkdown } = await import("./MarkdownOnDemand");
+    // Static rendering cannot run the effect that loads the renderer in the browser.
+    await loadMarkdown();
     vi.stubGlobal("localStorage", { getItem: () => "test-token" });
     const text = "[报告](/workspace/report.md)";
     for (const props of [{ streaming: text }, { item: { id: "answer", seq: 1, role: "assistant" as const, kind: "text" as const, text } }]) {

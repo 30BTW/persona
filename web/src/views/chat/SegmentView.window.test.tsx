@@ -10,7 +10,7 @@ import { ChatContext } from "./chat-context";
 import { clearReveal, revealItem } from "./search-reveal";
 import { SegmentView } from "./SegmentView";
 
-vi.mock("../../ui/Markdown", () => ({ Markdown: ({ text }: { text: string }) => <div data-markdown>{text}</div> }));
+vi.mock("../../ui/MarkdownOnDemand", () => ({ MarkdownOnDemand: ({ text }: { text: string }) => <div data-markdown>{text}</div> }));
 vi.mock("./MessageActions", () => ({ MessageActions: ({ children }: { children?: ReactNode }) => <>{children}</> }));
 vi.mock("./LazyFileCards", () => ({ LazyFileCards: () => null, LazyReplyFiles: () => null }));
 vi.mock("./LazyTurnExtras", () => ({ LazyTurnImages: () => null, LazyReplyPorts: () => null, LazyTurnChanges: () => null }));

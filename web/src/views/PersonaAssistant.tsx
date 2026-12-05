@@ -21,6 +21,8 @@ import { adoptedConversation, noteSent, outboxMessage } from "../lib/outbox";
 import { CLEAR_MAIN_FEATURE, isClearCommand, mainCommands, useMainCleared } from "../lib/main-clear";
 import { cx, EASE, IconButton, Loading } from "../ui/atoms";
 import { Icon } from "../ui/icons";
+import { warmMarkdown } from "../ui/MarkdownOnDemand";
+import { whenIdle } from "../ui/stream/idle";
 import { ChatView, Header } from "./chat/ChatView";
 import { MainRotationNotice } from "./assistant/MainRotationNotice";
 import { MainRuntimeSlot } from "./assistant/MainRuntimeSlot";
@@ -184,6 +186,11 @@ export function PersonaAssistant({ sid, fresh, routed, at, onToggleSidebar }: { 
   const id = sid ?? main;
   const mainPage = !fresh && !sid;
   const waitingForAssistant = !loaded && !assistant && !assistantError;
+  // Start the renderer while the hub is still resolving the main conversation and its first messages.
+  useEffect(() => {
+    if (import.meta.env.PROD && mainPage) return whenIdle(warmMarkdown);
+  }, [mainPage]);
+
   useEffect(() => {
     if (mainPage && !id && !waitingForAssistant) openFirstScreenGate();
   }, [mainPage, id, waitingForAssistant]);

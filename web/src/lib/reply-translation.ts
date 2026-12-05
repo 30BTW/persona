@@ -22,7 +22,7 @@ export interface ReplyTranslation {
   copy?: () => string;
   /** Shown in place of the reply (ReplyTranslationView), rather than under its blocks through `override`. */
   inPlace: boolean;
-  /** Bilingual's text for the reply's Markdown (ui/Markdown.tsx MarkdownOverride), null otherwise. */
+  /** Bilingual's text for the reply's Markdown (ui/markdown-context.ts MarkdownOverride), null otherwise. */
   override: BilingualOverride | null;
 }
 

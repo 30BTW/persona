@@ -4,7 +4,7 @@ import { parseUserText } from "../../lib/turns";
 import type { UserMessage } from "../../lib/turns";
 import { cx } from "../../ui/atoms";
 import { DisclosureButton } from "../../ui/Disclosure";
-import { Markdown } from "../../ui/Markdown";
+import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { useClamped } from "../../ui/use-clamped";
 import { useChatContext } from "./chat-context";
 import { useExpanded } from "./expanded";
@@ -56,7 +56,7 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
     <div className="chat-source" data-message-source={msg.source!.kind} data-source-conversation={msg.source!.conversation_id} data-items={[msg.id, ...msg.images.map((item) => item.id)].join(" ")}>
       {(!msg.continuedSource || promoted) && <span className="chat-source-label" title={label}>@{label}</span>}
       {!collapsed && <div ref={clamp.ref} className={cx("chat-source-body", !open && "line-clamp-3", !open && clamp.cut && FADE)} data-source-folded={long && !open || undefined}>
-        <Markdown text={keepLineBreaks(text)} mid={mid} small />
+        <MarkdownOnDemand text={keepLineBreaks(text)} mid={mid} small />
       </div>}
       {(long || promoted) && <DisclosureButton kind="full" open={open} onToggle={() => setOpen((value) => !value)} />}
       {!collapsed && <>

@@ -2,12 +2,15 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import * as api from "../../lib/api";
 import type { UserMessage } from "../../lib/turns";
+import { loadMarkdown } from "../../ui/MarkdownOnDemand";
 import { MergedBubble, PeerMessage, keepLineBreaks } from "./Messages";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeAll(() => loadMarkdown());
 
 afterEach(() => {
   vi.restoreAllMocks();

@@ -72,12 +72,13 @@ describe("a link in a chat", () => {
     expect((getPanel() as { manager?: string }).manager).toBeUndefined();
   });
 
-  it("opens an extension view's link rows and Markdown links as the chat's or inbox item's manager", () => {
+  it("opens an extension view's link rows and Markdown links as the chat's or inbox item's manager", async () => {
     const doc = "https://example.feishu.cn/docx/Card1";
     const view = readView({ sections: [{ items: [{ type: "link", url: doc, title: "Card link" }] }] });
     act(() => root.render(<LinkManager.Provider value="m-2"><ViewSections view={view} {...INERT} /><ViewMarkdown text={`[in text](${doc}#t)`} /></LinkManager.Provider>));
     click(linkTo(doc));
     expect(getPanel()).toEqual({ kind: "link", url: doc, title: "Card link", manager: "m-2" });
+    await act(async () => { await vi.dynamicImportSettled(); });
     click(linkTo(`${doc}#t`));
     expect(getPanel()).toMatchObject({ kind: "link", url: `${doc}#t`, manager: "m-2" });
 

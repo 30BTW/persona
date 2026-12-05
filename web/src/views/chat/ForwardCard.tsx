@@ -13,7 +13,7 @@ import { navigate } from "../../lib/router";
 import { getSession, getState } from "../../lib/store";
 import type { Context } from "../../lib/turns";
 import { Icon } from "../../ui/icons";
-import { Markdown } from "../../ui/Markdown";
+import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { lazyPage } from "../../lib/lazy-page";
 
 // several (#3838): over the box Forward to, which puts them there, has loaded it by then
@@ -102,7 +102,7 @@ export function ForwardBlock({ c }: { c: Context }) {
         </button>
         {open && (
           <div className="max-h-[320px] w-full overflow-y-auto text-ink-2 [overflow-wrap:anywhere]" data-scroll-box>
-            <Markdown text={c.text} small compact />
+            <MarkdownOnDemand text={c.text} small compact />
           </div>
         )}
         {(long || open) && (

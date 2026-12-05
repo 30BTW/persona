@@ -2,7 +2,7 @@
 // case-insensitive matching over what is loaded of a chat (words, quoted contexts, thoughts, tool names, tool input and
 // output, system events), newest first, at most SEARCH_LIMIT hits. What of an item is searched is the shared rule of
 // spec/fixtures/chat-search: what the chat can show, never a hidden tag (#6281). Loaded with the search panel only.
-import { assistantBlocks, cardFallback, cardReply } from "./assistant-blocks";
+import { assistantCardText, cardReply } from "./assistant-blocks";
 import type { ChatSearchHit, ChatSearchResults, SearchCategory } from "./chat-search";
 import { injectedOf } from "./injected";
 import type { Item } from "./types";
@@ -19,28 +19,6 @@ function strings(v: unknown): string[] {
   if (Array.isArray(v)) return v.flatMap(strings);
   if (v && typeof v === "object") return Object.values(v).flatMap(strings);
   return [];
-}
-
-/** A reply's text with each card as the words it falls back to (sdk/go/wire AssistantCardText): its fallback, an old
- *  persona-card's title, never its JSON. */
-export function assistantCardText(markdown: string): string {
-  if (!markdown.includes("persona-")) return markdown;
-  const blocks = assistantBlocks(markdown);
-  if (!blocks.length) return markdown;
-  let out = "";
-  let at = 0;
-  for (const b of blocks) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(b.raw);
-    } catch {
-      raw = undefined;
-    }
-    const title = b.language === "persona-card" && raw && typeof raw === "object" && typeof (raw as { title?: unknown }).title === "string" ? (raw as { title: string }).title.trim() : "";
-    out += markdown.slice(at, b.start) + (title || cardFallback(raw)) + "\n";
-    at = b.end;
-  }
-  return out + markdown.slice(at);
 }
 
 /** What of an item is searched, and as what (spec/fixtures/chat-search): what the chat can show of it. */

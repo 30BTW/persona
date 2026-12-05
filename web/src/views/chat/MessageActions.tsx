@@ -31,7 +31,7 @@ import { pickParts } from "./picking-parts";
 import { LatestReplyId, useIsLatestMessage } from "./latest-message-time";
 import { offersTranslation, useReplyTranslation, type ReplyTranslationSource } from "../../lib/reply-translation";
 import { loadTranslationView, ReplyTranslationButton } from "./ReplyTranslationButton";
-import { MarkdownOverride } from "../../ui/Markdown";
+import { MarkdownOverride } from "../../ui/markdown-context";
 import { lazyDialog, lazyOverlay } from "../LazyOverlay";
 
 // Keep the reply controls in a separate chunk, with a reserved row while they load under a finished reply.

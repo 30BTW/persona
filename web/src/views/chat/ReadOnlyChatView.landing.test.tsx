@@ -91,6 +91,17 @@ it("lands a link centered on its message with the writer chat's fold-open scope"
   expect(landings.scopes).toEqual(["m/one:"]);
 });
 
+it("lands on an assistant answer and upgrades its Markdown in the read-only transcript", async () => {
+  const answer: Item = { ...question, id: "answer", seq: 2, role: "assistant", text: "## Archived answer\n\n**Ready**" };
+  transcript.items = [question, answer];
+  await render("m", "one", answer.id);
+  await imports();
+  await advance(800);
+  expect(scrolled).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("[data-answer] h2")?.textContent).toBe("Archived answer");
+  expect(host.querySelector("[data-answer] strong")?.textContent).toBe("Ready");
+});
+
 it("does not flash the tail while a link landing is pending, but opens at the bottom without one", async () => {
   await render("m", "one", question.id);
   await imports();

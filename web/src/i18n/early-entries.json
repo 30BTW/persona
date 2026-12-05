@@ -6,6 +6,7 @@
   "lib/extension-logo.ts",
   "lib/saved-prompts.ts",
   "lib/transcript-reconcile.ts",
+  "ui/Markdown.tsx",
   "ui/OpenerTile.tsx",
   "ui/toast-lift.tsx",
   "views/BotmuxModeChip.tsx",
@@ -49,5 +50,6 @@
   "views/chat/glide.ts",
   "views/chat/input-navigation.ts",
   "views/extensions/ExtensionChart.tsx",
-  "views/extensions/ViewBody.tsx"
+  "views/extensions/ViewBody.tsx",
+  "views/extensions/ViewMarkdown.tsx"
 ]

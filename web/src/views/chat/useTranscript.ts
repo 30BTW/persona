@@ -429,6 +429,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     let dead = false;
     let pageRequest = 0;
     let onFirstItemsRead = opts.onFirstItemsRead;
+    let onNewestItemsRequested = opts.onNewestItemsRequested;
     const finishFirstItemsRead = () => {
       if (dead || !onFirstItemsRead) return;
       const callback = onFirstItemsRead;
@@ -1673,7 +1674,9 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       try {
         // A foreground read without deduplication reaches fetch synchronously.
         const page = api<ItemsPage>(`${pageReadKey}/items?${PAGE}`, { signal: pageCtl.signal, dedupe: false });
-        opts.onNewestItemsRequested?.();
+        const requested = onNewestItemsRequested;
+        onNewestItemsRequested = undefined;
+        requested?.();
         const p = await page;
         if (dead || version !== pageRequest) return;
         if (ticket <= pageHub.invalidThrough) {

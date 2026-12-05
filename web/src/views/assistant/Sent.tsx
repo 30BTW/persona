@@ -8,7 +8,7 @@ import { field, type FeedItem } from "../../lib/feed";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { Collapse, copyText, cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { Markdown } from "../../ui/Markdown";
+import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { t } from "../../i18n";
 
 /** "Sent to “task”", or "Stopped “task” and sent" when Persona cut in first. */
@@ -62,7 +62,7 @@ function SentText({ text, className }: { text: string; className?: string }) {
   return (
     <div data-testid="sent-detail" className={cx("flex flex-col gap-2", className)}>
       <div className="min-w-0 text-ink select-text [overflow-wrap:anywhere]">
-        <Markdown text={text} compact lineBreaks />
+        <MarkdownOnDemand text={text} compact lineBreaks />
       </div>
       <button
         type="button"

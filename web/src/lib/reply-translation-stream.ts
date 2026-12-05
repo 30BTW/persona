@@ -127,7 +127,7 @@ export class ReplyTranslationEntry {
     return this.whole !== undefined || this.mode === "translation" || this.unplaced || !layoutMatches(this);
   }
 
-  /** Bilingual's text for the reply's Markdown (ui/Markdown.tsx MarkdownOverride), while it shows that way; the same
+  /** Bilingual's text for the reply's Markdown (ui/markdown-context.ts MarkdownOverride), while it shows that way; the same
    *  object every time, so the reply's Markdown parses it once. */
   get override(): BilingualOverride | null {
     if (!slotParts || !this.visible || this.inPlace || !this.blocks?.length) return null;
@@ -374,7 +374,7 @@ function cancelOnHub(id: string, manager: string, keepalive = false): Promise<un
   return api("/translate/message", { method: "POST", json: { id, cancel: true }, headers: stampedHeaders(manager), keepalive }).catch(() => undefined);
 }
 
-/** What the reply's Markdown draws Bilingual with (ui/Markdown.tsx MarkdownOverride). */
+/** What the reply's Markdown draws Bilingual with (ui/markdown-context.ts MarkdownOverride). */
 export interface BilingualOverride {
   source: string;
   text: string;

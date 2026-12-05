@@ -1,4 +1,4 @@
-import { cloneElement, createContext, isValidElement, memo, startTransition, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { cloneElement, isValidElement, memo, startTransition, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "./remark-gfm-parse";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
@@ -30,6 +30,8 @@ import { useThrottledText } from "./stream/throttle";
 import { whenIdle } from "./stream/idle";
 import { createWordFadeState, rememberShown, remainingMs, shownBefore, type WordFadeState } from "./stream/wordFade";
 import { cachedMarkdown, markdownCache, markdownKey } from "./markdown-cache";
+import { MarkdownFileLinks, MarkdownOverride } from "./markdown-context";
+import { MarkdownText } from "./markdown-text";
 import "./stream/stream.css";
 import { ReplyQuote, ReplyStreaming, rehypeLinkedCode } from "./ReplyBlocks";
 
@@ -341,8 +343,6 @@ export function markdownUrl(url: string): string {
   const kind = linkRoute(url).kind;
   return kind === "session" || kind === "app" ? url : defaultUrlTransform(url);
 }
-
-export const MarkdownFileLinks = createContext<((ref: string) => void) | null>(null);
 
 // A web link opens where it belongs (lib/links.ts): Feishu documents in the side panel (read as the chat's manager),
 // conversations in place, pages in a new tab. ⌘ / Ctrl / middle click is always the browser's new tab.
@@ -711,14 +711,7 @@ function componentsFor(mid: string, cwd: string | undefined, readOnly = false): 
 // "Reply animation" off or reduced motion; once streaming ends it is plain Markdown again, without the fade's spans.
 // `lineBreaks`: a reply, read line by line as it was written (#2088, `reply-breaks.ts`): a single line break is one,
 // and steps numbered on from 5 right under a line of text are a list.
-/**
- * Another text for the Markdown inside it that would draw `source` (a reply's Bilingual translation,
- * views/chat/ReplyTranslationView.tsx): drawn the same way, with `rehype` after the usual plugins and `components` over
- * the usual ones; `key` names them for the tree cache. Any other Markdown inside draws its own text.
- */
-export const MarkdownOverride = createContext<{ source: string; text: string; rehype: PluggableList; components: Components; key: string } | null>(null);
-
-type MarkdownProps = { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; lineBreaks?: boolean; askImages?: boolean; readOnly?: boolean; replyItem?: string };
+export type MarkdownProps = { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; skipFade?: boolean; lineBreaks?: boolean; askImages?: boolean; readOnly?: boolean; replyItem?: string };
 const MAX_RICH_TEXT_CHARS = 250_000;
 
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
@@ -726,19 +719,19 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const over = override?.source === props.text ? override : null;
   const text = useThrottledText(over?.text ?? props.text, Boolean(props.streaming));
   if (text.length > MAX_RICH_TEXT_CHARS) {
-    return <div className={`prose-j whitespace-pre-wrap break-words ${props.small ? "prose-sm" : ""} ${props.compact ? "prose-compact" : ""}`}>{text}</div>;
+    return <MarkdownText text={text} small={props.small} compact={props.compact} />;
   }
   return <RichMarkdown {...props} text={text} over={over} />;
 });
 
-function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, readOnly, replyItem, over }: MarkdownProps & { over: React.ContextType<typeof MarkdownOverride> }) {
+function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, skipFade, lineBreaks, askImages, readOnly, replyItem, over }: MarkdownProps & { over: React.ContextType<typeof MarkdownOverride> }) {
   const inheritedReadOnly = useReadOnlyFile();
   const ro = Boolean(readOnly || inheritedReadOnly);
   const components = useMemo<Components>(() => {
     const base = mid ? componentsFor(mid, cwd, ro) : markdownComponents;
     return over ? { ...base, ...over.components } : base;
   }, [mid, cwd, ro, over]);
-  const motion = useReplyMotion();
+  const motion = useReplyMotion() && !skipFade;
   const wordFade = useWordFade(Boolean(streaming) && motion, Boolean(fade && !streaming) && motion, text);
   const settled = streaming ? writtenText(text) : text;
   const paths = useMemo(() => (mid ? textPaths(settled) : []), [settled, mid]);

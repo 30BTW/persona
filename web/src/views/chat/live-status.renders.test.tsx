@@ -4,7 +4,7 @@
 // live turn and rendered every one of its work groups again.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
@@ -21,6 +21,7 @@ import { receiveLive, resetLive } from "../../lib/live";
 import { reset, upsertSession } from "../../lib/store";
 import { segments } from "../../lib/turns";
 import type { Item, Session } from "../../lib/types";
+import { loadMarkdown } from "../../ui/MarkdownOnDemand";
 import { SegmentView } from "./SegmentView";
 import { forgetExpanded } from "./expanded";
 
@@ -46,6 +47,7 @@ const items: Item[] = [
 
 let host: HTMLDivElement;
 let root: Root;
+beforeAll(() => loadMarkdown());
 beforeEach(() => {
   forgetExpanded();
   vi.useFakeTimers({ toFake: ["Date"] });

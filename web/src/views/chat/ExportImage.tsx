@@ -24,6 +24,8 @@ import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { ReplyPicturesExport } from "../../ui/ReplyImages";
 import { PersonaAvatar, usePersona } from "../assistant/Persona";
+import { ViewMarkdownRenderer } from "../extensions/ViewBody";
+import { ViewMarkdown } from "../extensions/ViewMarkdown";
 import type { ExportRequest } from "./Picking";
 
 /** The picture's width, a phone's, in CSS px. */
@@ -236,7 +238,7 @@ export default function ExportImage({ request, pick, onClose }: { request: Expor
           <Switch on={heading} onChange={setHeading} label={t("chat-exportimage.title_and_date")} />
         </label>
       </div>
-      {createPortal(sheet, document.body)}
+      {createPortal(<ViewMarkdownRenderer.Provider value={ViewMarkdown}>{sheet}</ViewMarkdownRenderer.Provider>, document.body)}
     </Dialog>
   );
 }

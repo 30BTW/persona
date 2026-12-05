@@ -5,10 +5,9 @@
 // section's "Load more". An unknown item is left out. Shared by an extension's pages (settings/ExtensionView.tsx, which loads them and carries out what a
 // press answers) and the assistant's cards (ui/AssistantCard.tsx, which says which actions may be pressed now, which
 // one was answered, and when the fields are locked). A tone becomes a role color.
-import { Suspense, useEffect, useRef, type ReactNode } from "react";
+import { createContext, Suspense, useContext, useEffect, useRef, type ReactNode } from "react";
 import { useNativeState, type NativeLocal } from "./native-state";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "../../ui/remark-gfm-parse";
+import { onDemand } from "../../lib/on-demand";
 import { lazyPage } from "../../lib/lazy-page";
 import { openLink } from "../../lib/links";
 import { useLinkManager } from "../../lib/manager-choice";
@@ -20,7 +19,6 @@ import { scrollBehavior } from "../../ui/stream/motion";
 import { t } from "../../i18n";
 import { Button, cx, EASE, Loading, Spinner, Switch } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { MermaidPre } from "../../ui/Markdown";
 import { ChartFrame, LABEL_H, plotHeight } from "./ChartFrame";
 import { ExtensionChart, GraphCanvas, SceneCanvas } from "./view-sections-lazy";
 import { ROW_ICON } from "./icon-map";
@@ -882,48 +880,19 @@ function sliderText(c: NonNullable<UIItem["control"]>, h: V6Handlers): string {
   return c.display && v === c.value ? c.display : `${v}${c.unit ? ` ${c.unit}` : ""}`;
 }
 
-// markdown: only the safe part — headings, paragraphs, lists, emphasis, code, quotes and https links. No HTML, no
-// pictures; anything else shows as its text.
-// UI version 4 adds GFM's tables and task lists (a pull request's description has them).
-// Fenced ```mermaid blocks draw offline via the shared lazy MermaidPre helper and fall back to code on syntax errors.
-const MD_ALLOWED = ["p", "h1", "h2", "h3", "ul", "ol", "li", "strong", "em", "del", "code", "pre", "blockquote", "a", "br", "hr", "table", "thead", "tbody", "tr", "th", "td", "input"];
+const markdown = onDemand(() => import("./ViewMarkdown"));
+
+/** A renderer supplied by image export so the capture measures rich card content on its first draw. */
+export const ViewMarkdownRenderer = createContext<typeof import("./ViewMarkdown").ViewMarkdown | null>(null);
 
 export function ViewMarkdown({ text, compact }: { text: string; compact?: boolean }) {
-  const manager = useLinkManager();
+  const supplied = useContext(ViewMarkdownRenderer);
+  const module = markdown.useModule(!supplied && Boolean(text));
+  const Render = supplied ?? module?.ViewMarkdown;
+  const body = text.slice(0, 20_000);
   return (
     <div className={cx("prose-j prose-sm px-4 py-2.5 select-text", compact && "prose-compact")}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        allowedElements={MD_ALLOWED}
-        unwrapDisallowed
-        skipHtml
-        urlTransform={(url) => (isHttps(url) ? url : "")}
-        components={{
-          h1: ({ children }) => <h3>{children}</h3>,
-          h2: ({ children }) => <h4>{children}</h4>,
-          h3: ({ children }) => <h5>{children}</h5>,
-          pre: MermaidPre,
-          a: ({ href, children }) =>
-            href ? (
-              <a
-                href={href}
-                target="_blank"
-                rel="noreferrer noopener"
-                onClick={(e) => {
-                  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
-                  e.preventDefault();
-                  openLink(href, undefined, manager);
-                }}
-              >
-                {children}
-              </a>
-            ) : (
-              <span>{children}</span>
-            ),
-        }}
-      >
-        {text.slice(0, 20000)}
-      </ReactMarkdown>
+      {Render ? <Render text={body} /> : <div className="whitespace-pre-wrap break-words">{body}</div>}
     </div>
   );
 }

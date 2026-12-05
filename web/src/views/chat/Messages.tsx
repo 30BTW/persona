@@ -17,7 +17,7 @@ import { MessagePictures } from "./Steps";
 import { LazyFileCards } from "./LazyFileCards";
 import { MessageActions } from "./MessageActions";
 import { QuoteStack } from "./Quote";
-import { Markdown } from "../../ui/Markdown";
+import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { PathText } from "../../ui/PathLinks";
 import { FoldedReport, isHandbackText } from "./FoldedReport";
 import { useFullText } from "./FullText";
@@ -78,7 +78,7 @@ function MergedPart({ text, item, mid, sid }: { text: string; item?: Item; mid: 
 export function PeerMessage({ msg, mid, sid }: { msg: UserMessage; mid?: string; sid?: string }) {
   const full = useFullText(msg.rawInput?.find((item) => item.kind === "text" && item.full_size), mid, sid);
   const shown = full.loaded && full.text ? parseUserText(full.text).text : full.more ? withoutCutMark(msg.text) : msg.text;
-  const words = <Markdown text={keepLineBreaks(shown)} small />;
+  const words = <MarkdownOnDemand text={keepLineBreaks(shown)} small />;
   return (
     <div className="flex min-w-0 flex-col gap-1.5 rounded-card bg-inset px-3.5 py-2.5 shadow-hairline sm:mr-[12%]" title={clock(msg.ts)}>
       <span className="flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap text-ink-3">
@@ -173,7 +173,7 @@ export function InjectedHint({ msg, mid, sid }: { msg: UserMessage; mid: string;
       )}
       {open && n.detail && (
         <div className="w-full max-w-[560px] rounded-card bg-inset px-3 py-2 text-[12.5px] leading-relaxed text-ink-2 shadow-hairline">
-          {approval ? <ApprovalResultDetail detail={n.detail} item={msg.rawInput?.[0]} mid={mid} sid={sid} /> : <Markdown text={keepLineBreaks(n.detail)} small />}
+          {approval ? <ApprovalResultDetail detail={n.detail} item={msg.rawInput?.[0]} mid={mid} sid={sid} /> : <MarkdownOnDemand text={keepLineBreaks(n.detail)} small />}
         </div>
       )}
     </div>

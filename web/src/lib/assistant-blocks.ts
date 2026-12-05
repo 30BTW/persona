@@ -109,6 +109,30 @@ export function cardFallback(raw: unknown): string {
   return raw.fallback.trim().slice(0, TEXT_MOST);
 }
 
+/** A card's readable text while it cannot be drawn, including the title of a legacy card. */
+export function assistantCardSummary(language: string, code: string): string {
+  try {
+    const raw: unknown = JSON.parse(code);
+    const title = language === "persona-card" && isObject(raw) && typeof raw.title === "string" ? raw.title.trim() : "";
+    return title || cardFallback(raw);
+  } catch {
+    return "";
+  }
+}
+
+/** Replace card fences with their readable text. Keep the surrounding lines intact. */
+export function assistantCardText(markdown: string): string {
+  if (!/persona-(?:view|card)/i.test(markdown)) return markdown;
+  let out = "";
+  let at = 0;
+  for (const block of assistantBlocks(markdown)) {
+    const lineEnd = /(?:\r\n|\r|\n)$/.exec(markdown.slice(block.start, block.end))?.[0] ?? "";
+    out += markdown.slice(at, block.start) + assistantCardSummary(block.language, block.raw) + lineEnd;
+    at = block.end;
+  }
+  return out + markdown.slice(at);
+}
+
 /** The JSON a card is, read and held to the hub's rules, or why it is not one (it then shows its fallback). */
 export function checkCard(code: string): { raw: Record<string, unknown> } | { problem: string; fallback: string } {
   if (new TextEncoder().encode(code).length > CARD_MOST) return { problem: "too_large", fallback: "" };

@@ -10,7 +10,7 @@ import { taskLabel, taskPill, taskSubject, wakeSummary, type Tone } from "../../
 import type { Item } from "../../lib/types";
 import { Collapse, copyText, cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
-import { Markdown } from "../../ui/Markdown";
+import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { FoldedReport } from "./FoldedReport";
 import { useFullText } from "./FullText";
 import { withoutCutMark } from "../../lib/tool-detail";
@@ -179,7 +179,7 @@ export function NoticeRow({ item, mid, sid }: { item: Item; mid: string; sid: st
         ) : task.kind === "agent" ? (
           detailText && (
             <FoldedReport id={`notice:${item.id}`} text={detailText} className="text-[12px] leading-relaxed">
-              <Markdown text={detailText} small mid={mid} cwd={getSession(mid, sid)?.cwd} />
+              <MarkdownOnDemand text={detailText} small mid={mid} cwd={getSession(mid, sid)?.cwd} />
             </FoldedReport>
           )
         ) : (

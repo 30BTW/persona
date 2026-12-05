@@ -9,6 +9,7 @@ import {
 } from "../lib/first-screen-gate";
 import { chooseManager, resetManagerChoice } from "../lib/manager-choice";
 import { getState, refreshAssistant, reset } from "../lib/store";
+import { warmMarkdown } from "../ui/MarkdownOnDemand";
 import { PersonaAssistant } from "./PersonaAssistant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,6 +29,14 @@ vi.mock("./chat/ChatView", () => ({
   ),
 }));
 vi.mock("../lib/first-screen-gate", { spy: true });
+vi.mock("../ui/MarkdownOnDemand", { spy: true });
+// Keep the roster and the starter's persona art from making their own startup reads.
+vi.mock("../lib/managers", async (load) => ({
+  ...await load<typeof import("../lib/managers")>(), subscribeRoster: () => () => {},
+}));
+vi.mock("./assistant/Persona", async (load) => ({
+  ...await load<typeof import("./assistant/Persona")>(), usePersona: () => ({ name: "Persona" }), PersonaAvatar: () => null,
+}));
 vi.mock("./assistant/Readiness", () => ({
   useReadinessGate: () => ({ readiness: null }), ReadinessCard: () => null, ChatOnlyNote: () => null, FailureCard: () => null,
 }));
@@ -44,7 +53,48 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); reset(); resetManagerChoice(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  reset();
+  resetManagerChoice();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+it("warms Markdown at idle while the main conversation is still unknown", () => {
+  clearFeedCache();
+  vi.stubEnv("PROD", true);
+  const warm = vi.mocked(warmMarkdown).mockReset().mockImplementation(() => {});
+  const requestIdle = vi.fn((_run: () => void) => 1);
+  vi.stubGlobal("requestIdleCallback", requestIdle);
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+
+  render();
+  expect(host.querySelector("[data-chat]")).toBeNull();
+  expect(requestIdle).toHaveBeenCalledOnce();
+  expect(warm).not.toHaveBeenCalled();
+  requestIdle.mock.calls[0][0]();
+  expect(warm).toHaveBeenCalledOnce();
+});
+
+it("cancels the main-page warm-up on navigation and skips other conversation pages", () => {
+  vi.stubEnv("PROD", true);
+  const requestIdle = vi.fn(() => 1);
+  const cancelIdle = vi.fn();
+  vi.stubGlobal("requestIdleCallback", requestIdle);
+  vi.stubGlobal("cancelIdleCallback", cancelIdle);
+
+  render({ sid: "other" });
+  render({ fresh: true });
+  expect(requestIdle).not.toHaveBeenCalled();
+  render();
+  expect(requestIdle).toHaveBeenCalledOnce();
+  render({ sid: "other" });
+  expect(cancelIdle).toHaveBeenCalledWith(1);
+  expect(requestIdle).toHaveBeenCalledOnce();
+});
 
 it("renders the cached main conversation before any hub response", () => {
   render();

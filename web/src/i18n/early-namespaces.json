@@ -533,5 +533,10 @@
   "todos.repo_gate_row_ready",
   "todos.slim_pr_changes",
   "todos.slim_pr_ci_failed",
-  "todos.slim_pr_conflicts"
+  "todos.slim_pr_conflicts",
+  "ui-markdown.copy",
+  "ui-markdown.quote_less",
+  "ui-markdown.quote_more",
+  "ui-markdown.toggle_wrap",
+  "ui-markdown.wrap"
 ]

@@ -131,16 +131,19 @@ const transcriptReads = () => vi.mocked(fetch).mock.calls.map(([input]) =>
 ).filter((url) => url.pathname.endsWith("/items") && !url.searchParams.has("user_inputs"));
 
 describe("opening the first-screen gate", () => {
-  it("waits for the first read even with a visible cached message", async () => {
+  it("starts the items cap and warms Markdown while waiting for the first read with a visible cached message", async () => {
     const onFirstItemsRead = vi.fn();
     const onNewestItemsRequested = vi.fn(transcriptReads);
+    const warm = vi.spyOn(await import("../../ui/MarkdownOnDemand"), "warmMarkdown").mockImplementation(transcriptReads);
     const older = [
       { ...question, id: "older-1#0", seq: 1, ts: "2026-01-02T02:58:00Z" },
       { ...question, id: "older-2#0", seq: 2, ts: "2026-01-02T02:59:00Z" },
     ];
     await reload([...older, question, search, found, reply], onFirstItemsRead, onNewestItemsRequested);
     expect(onNewestItemsRequested).toHaveBeenCalledOnce();
+    expect(warm).toHaveBeenCalledOnce();
     const requestsAtSignal = onNewestItemsRequested.mock.results[0].value;
+    expect(warm).toHaveReturnedWith(requestsAtSignal);
     expect(requestsAtSignal).toHaveLength(1);
     expect(requestsAtSignal[0].searchParams.has("before_seq")).toBe(false);
     expect(requestsAtSignal[0].searchParams.has("after_seq")).toBe(false);

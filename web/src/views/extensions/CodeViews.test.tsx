@@ -8,7 +8,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadPages } from "../../lib/lazy-page";
 import { SHOWCASE } from "../../showcase/snapshots";
 import type { UIAction } from "../../lib/extension-ui";
-import { INERT, ViewSections } from "./ViewBody";
+import { INERT, ViewMarkdownRenderer, ViewSections } from "./ViewBody";
+import { ViewMarkdown } from "./ViewMarkdown";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -51,7 +52,11 @@ beforeAll(() => loadPages(), 60_000);
 
 describe("代码托管组件", () => {
   it.each(["code-review", "code-browse", "code-overview"])("draws %s", (name) => {
-    const html = renderToStaticMarkup(<ViewSections view={SHOWCASE[name]} {...INERT} />);
+    const html = renderToStaticMarkup(
+      <ViewMarkdownRenderer.Provider value={ViewMarkdown}>
+        <ViewSections view={SHOWCASE[name]} {...INERT} />
+      </ViewMarkdownRenderer.Provider>,
+    );
     expect(html).not.toContain("undefined");
     if (name === "code-review") {
       expect(html).toContain("src/upload/client.go");

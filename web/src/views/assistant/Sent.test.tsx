@@ -4,10 +4,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type FeedItem } from "../../lib/feed";
 import { closePanel } from "../../lib/panel";
 import { refresh } from "../../lib/store";
+import { loadMarkdown } from "../../ui/MarkdownOnDemand";
 import { SentLine, sentPreview } from "./Sent";
 import { FeedLineView } from "./Tasks";
 
@@ -26,6 +27,8 @@ const FEED: FeedItem[] = [
 let host: HTMLDivElement;
 let root: Root;
 const click = (el: Element | null) => act(() => (el as HTMLElement).click());
+
+beforeAll(() => loadMarkdown());
 
 beforeEach(async () => {
   vi.stubGlobal(

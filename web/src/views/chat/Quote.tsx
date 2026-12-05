@@ -5,7 +5,7 @@ import { parseQuote, parseQuotes } from "../../lib/drafts";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { Markdown } from "../../ui/Markdown";
+import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { lazyPage } from "../../lib/lazy-page";
 import { t } from "../../i18n";
 
@@ -48,7 +48,7 @@ export function QuoteBlock({ text: whole }: { text: string }) {
         )}
         {!text ? null : open ? (
           <div className="max-h-[320px] w-full overflow-y-auto text-ink-2 [overflow-wrap:anywhere]" data-scroll-box>
-            <Markdown text={text} small compact />
+            <MarkdownOnDemand text={text} small compact />
           </div>
         ) : (
           // the words open on a click too; the button under them is the keyboard's way
