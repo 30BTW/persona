@@ -3,6 +3,7 @@ import { t } from "../../../i18n";
 import { useStore } from "../../../lib/store";
 import { Dialog, IconButton, cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
+import { When } from "../../../ui/When";
 import { INERT, ViewSections } from "../../../views/extensions/view-sections-lazy";
 import type { TodoJourney } from "./journey-client";
 import { isMinimalJourney } from "./journey-model";
@@ -103,7 +104,7 @@ export function VisualCanvas({
         </div>
         {fallback && <div data-testid="todo-adaptive-chrome" className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line/60 px-3 py-1 text-submeta text-ink-3">
           <span className="shrink-0">{t("todo-journey.canvas_ai_generated")}</span>
-          <time dateTime={fallback.updated_at}>{new Date(fallback.updated_at).toLocaleString()}</time>
+          <When at={fallback.updated_at} />
           {fallback.stale && <span data-testid="todo-adaptive-stale" className="rounded-chip bg-field px-1.5 py-0.5 text-orange">{t("todo-journey.canvas_stale")}</span>}
           {activeMode === "adaptive" && <button type="button" data-testid="todo-adaptive-back-facts" onClick={() => setChosenMode("facts")} className="ml-auto text-accent-ink hover:underline">{t("todo-journey.canvas_back_facts")}</button>}
         </div>}
