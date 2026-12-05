@@ -4,9 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // APIError is Feishu's {code, msg} for a failed call.
@@ -173,7 +174,7 @@ const codeSensitiveAudit = 230028
 // inside an opaque id such as "om_xxx230028xxx" or "om_230028_abc" from matching (underscores and
 // alphanumerics are word characters), so a message/request id that merely contains the digits
 // never triggers the sensitive fallback.
-var sensitiveCodeBoundary = regexp.MustCompile(`\b230028\b`)
+var sensitiveCodeBoundary = lazyre.New(`\b230028\b`)
 
 // SensitiveContentRejected reports whether err is the 230028 content-audit / PII rejection class,
 // recognized from a structured APIError code or the canonical "feishu <op>: 230028 ..." text

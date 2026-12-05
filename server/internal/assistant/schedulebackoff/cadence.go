@@ -1,15 +1,15 @@
 package schedulebackoff
 
 import (
-	"regexp"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/cronrule"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-var dailyHHMM = regexp.MustCompile(`^([01]?\d|2[0-3]):([0-5]\d)$`)
+var dailyHHMM = lazyre.New(`^([01]?\d|2[0-3]):([0-5]\d)$`)
 
 // NextDailyRun is a daily task's first run strictly after `after` at the "HH:MM" wall time in loc, restricted to
 // weekdays (1 = Monday … 7 = Sunday; empty means every day). It is the pure cadence rule the assistant root

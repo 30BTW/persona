@@ -12,13 +12,13 @@ package lark
 
 import (
 	"context"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 const (
@@ -41,7 +41,7 @@ var panelAnswerCaps = []int{0, 4000, 2000, 1000, 500, 250, 120}
 
 // cardEmailAddressRe is the conventional email shape Feishu's 230028 content audit flags as
 // EMAIL_ADDRESS (same shape as the outbound tone invariant's detector).
-var cardEmailAddressRe = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+var cardEmailAddressRe = lazyre.New(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 
 // maskEmails replaces every email address in card text with a fixed placeholder that no longer
 // matches the EMAIL_ADDRESS PII detector. It is the proactive half of the 230028 mitigation; the
