@@ -26,6 +26,7 @@ import {
   focusKind,
   formatChord,
   holdShortcuts,
+  isShortcutsHeld,
   jumpHint,
   LOCAL_SHORTCUTS,
   matchShortcut,
@@ -476,12 +477,18 @@ describe("dispatching a key", () => {
   it("stands aside while a chord is being recorded", () => {
     const run = vi.fn();
     on("jump", run);
+    expect(isShortcutsHeld()).toBe(false);
     const release = holdShortcuts();
+    expect(isShortcutsHeld()).toBe(true);
+    const releaseNested = holdShortcuts();
     const e = event(ctrl("k"), page);
     expect(dispatchKey(e, { platform: "other" })).toBe(false);
     expect(passesToApp(ctrl("k"), undefined, "other")).toBe(false);
     release();
     release();
+    expect(isShortcutsHeld()).toBe(true);
+    releaseNested();
+    expect(isShortcutsHeld()).toBe(false);
     expect(dispatchKey(event(ctrl("k"), page), { platform: "other" })).toBe(true);
   });
 });

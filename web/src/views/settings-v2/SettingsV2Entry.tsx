@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { SettingsV2Shell } from "./SettingsV2Shell";
 
-// Keep existing destinations available during the foundation rollout (#23352).
-export default function SettingsV2Entry({ children }: { children: ReactNode }) {
-  return children;
+// Lazy Settings v2 entry point (#23352), loaded only when the assistant's settings_v2 flag is on.
+export default function SettingsV2Entry({ onToggleSidebar }: { onToggleSidebar: () => void }) {
+  return <SettingsV2Shell onToggleSidebar={onToggleSidebar} />;
 }

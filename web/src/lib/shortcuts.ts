@@ -542,6 +542,11 @@ export function holdShortcuts(): () => void {
   };
 }
 
+/** True while a shortcut recorder is active and global key listeners should stand aside. */
+export function isShortcutsHeld(): boolean {
+  return recording > 0;
+}
+
 /** The command a key press is for: the one bound to its chord, and the digit for 1–9. */
 export function matchShortcut(e: KeyEventLike, bindings: Bindings = snapshot, platform: Platform = currentPlatform()): { def: ShortcutDef; digit?: number } | undefined {
   if (e.isComposing || e.keyCode === 229) return undefined;

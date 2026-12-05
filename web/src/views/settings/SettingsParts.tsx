@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useRef } from "react";
 import { t } from "../../i18n";
 import { Button, Collapse, cx, EASE, Pill } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { InsideTocGroupContext, useTocItem } from "./SettingsToc";
 
 /** Settings' one field look: every select, text, number and time box on its pages has this height, size, fill and focus
  *  ring (the owner, 2026-12-02: one design language for the controls of the long page). */
@@ -16,16 +17,51 @@ export const settingsFieldClass = `min-w-0 max-w-full ${FIELD} pointer-coarse:mi
  *  a row's hint stays one line there even where it would wrap. */
 export const HintsInPanel = createContext(false);
 
-export function Group({ title, footer, children, right, anchor }: { title?: React.ReactNode; footer?: React.ReactNode; children: React.ReactNode; right?: React.ReactNode; anchor?: string }) {
+/** Settings v2 keeps row hints to a single crisp line with the full text on hover. */
+export const CompactRowHints = createContext(false);
+
+export function Group({
+  title,
+  footer,
+  children,
+  right,
+  anchor,
+  toc = true,
+}: {
+  title?: React.ReactNode;
+  footer?: React.ReactNode;
+  children: React.ReactNode;
+  right?: React.ReactNode;
+  anchor?: string;
+  /** Whether this top-level Group registers into SettingsToc when autoGroupToc is active (default: true). */
+  toc?: boolean;
+}) {
+  const fallbackId = useId();
+  const sectionRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const { mode, autoGroupToc } = useTocItem(
+    anchor ? `group-${anchor}-${fallbackId}` : `group-${fallbackId}`,
+    sectionRef,
+    titleRef,
+    toc && title != null,
+    title,
+  );
   return (
-    <section className="mb-6" data-group="" data-settings-group={anchor}>
+    <section
+      ref={sectionRef}
+      className={cx("mb-6", autoGroupToc && toc && title != null && (mode === "pills" ? "scroll-mt-14" : "scroll-mt-6"))}
+      data-group=""
+      data-settings-group={anchor}
+    >
       {(title || right) && (
         <div className="mb-1.5 flex items-end gap-2 px-1">
-          <h2 data-group-title="" className="flex-1 text-[12px] font-medium text-ink-3">{title}</h2>
+          <h2 ref={titleRef} data-group-title="" className="flex-1 text-[12px] font-medium text-ink-3">{title}</h2>
           {right}
         </div>
       )}
-      <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">{children}</div>
+      <InsideTocGroupContext.Provider value={true}>
+        <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">{children}</div>
+      </InsideTocGroupContext.Provider>
       {footer && <p data-group-footer="" className="mt-1.5 px-1 text-[11.5px] leading-relaxed text-ink-3">{footer}</p>}
     </section>
   );
@@ -135,7 +171,9 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([t
  *  `anchor`: the row's `data-settings-row`, where a settings search result (settings/search.ts) scrolls to. */
 export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrapValue, stackOnNarrow, anchor }: { label: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode; onClick?: () => void; mono?: boolean; icon?: IconName; wrapHint?: boolean; wrapValue?: boolean; stackOnNarrow?: boolean; anchor?: string }) {
   const inPanel = useContext(HintsInPanel);
-  const wraps = wrapHint && !inPanel;
+  const compactHints = useContext(CompactRowHints);
+  const wraps = wrapHint && !inPanel && !compactHints;
+  const hintTitle = compactHints && typeof hint === "string" ? hint : undefined;
   const body = (
     <>
       {icon && (
@@ -145,7 +183,16 @@ export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrap
       )}
       <div className="min-w-0 flex-1">
         <div data-row-label="" className="truncate text-meta text-ink">{label}</div>
-        {hint && <div data-row-hint="" className={cx("mt-0.5 text-submeta text-ink-3", wraps ? "whitespace-normal leading-snug" : "truncate")}>{hint}</div>}
+        {hint && (
+          <div
+            data-row-hint=""
+            data-compact-hint={compactHints ? "" : undefined}
+            title={hintTitle}
+            className={cx("mt-0.5 text-submeta text-ink-3", wraps ? "whitespace-normal leading-snug" : "truncate")}
+          >
+            {hint}
+          </div>
+        )}
       </div>
       {children !== undefined && <div className={cx("flex min-w-0 items-center gap-2 text-[12.5px] text-ink-2", wrapValue ? "max-w-1/2 shrink break-all" : "shrink-0", stackOnNarrow && "max-sm:w-full", mono && "font-mono")}>{children}</div>}
       {onClick && <Icon name="chevronRight" size={12} stroke={2} className="shrink-0 text-ink-3" />}

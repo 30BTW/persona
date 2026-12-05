@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, Suspense, type ReactNode } from "react";
+import { act, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { Settings } from "./Settings";
@@ -10,7 +10,7 @@ const { profile, loadV2 } = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/store", () => ({
-  useStore: (select: (state: { assistant: typeof profile }) => boolean) => select({ assistant: profile }),
+  useStore: (select: (state: { assistant: typeof profile | null }) => unknown) => select({ assistant: profile }),
 }));
 vi.mock("./SettingsLegacy", () => ({
   Settings: ({ onToggleSidebar }: { onToggleSidebar: () => void }) => <button onClick={onToggleSidebar}>Legacy Settings</button>,
@@ -19,7 +19,11 @@ vi.mock("./SettingsLegacy", () => ({
 }));
 vi.mock("./settings-v2/SettingsV2Entry", () => {
   loadV2();
-  return { default: ({ children }: { children: ReactNode }) => <div data-settings-v2>{children}</div> };
+  return {
+    default: ({ onToggleSidebar }: { onToggleSidebar: () => void }) => (
+      <div data-settings-v2><button onClick={onToggleSidebar}>Settings v2</button></div>
+    ),
+  };
 });
 
 it("loads v2 only on opt-in and goes back to the legacy entry when disabled", async () => {
@@ -42,7 +46,7 @@ it("loads v2 only on opt-in and goes back to the legacy entry when disabled", as
 
     profile.settings_v2 = true;
     await render();
-    await vi.waitFor(() => expect(host.querySelector("[data-settings-v2]")?.textContent).toBe("Legacy Settings"));
+    await vi.waitFor(() => expect(host.querySelector("[data-settings-v2]")?.textContent).toBe("Settings v2"));
     expect(loadV2).toHaveBeenCalledOnce();
     act(() => host.querySelector("button")!.click());
     expect(toggleSidebar).toHaveBeenCalledOnce();
