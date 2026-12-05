@@ -6,6 +6,7 @@ import { fileThumbURL } from "../../lib/api";
 import { documentKind, isDarkPage, isDocument, MAX_DOCUMENT_CARDS } from "../../lib/documents";
 import { usePathLinks, type PathStat } from "../../lib/path-presence";
 import { bytes } from "../../lib/format";
+import { isImagePath } from "../../lib/files";
 import { openPanel, useReadOnlyFile } from "../../lib/panel";
 import { formatDuration, mediaKindOf, replyPaths, type AttachedFile } from "../../lib/turns";
 import { cx } from "../../ui/atoms";
@@ -13,6 +14,7 @@ import { Icon } from "../../ui/icons";
 import { MediaPlayer } from "../../ui/Media";
 import { FileGlyph } from "../session/files/parts";
 import { edgeMask, useEdgeFade } from "./edge-fade";
+import { FileImagePreview } from "./FileImagePreview";
 import { t } from "../../i18n";
 
 /** A message of yours with more files than this folds to `FOLDED` and a row that opens the rest (iOS AttachedFileCards). */
@@ -75,6 +77,7 @@ function FileCard({
   resolveDownloadURL?: FileCardsProps["resolveDownloadURL"];
 }) {
   const readOnly = useReadOnlyFile();
+  const [preview, setPreview] = useState(false);
   // the length the file really has wins over the one the message says (it may be rounded, or wrong)
   const [real, setReal] = useState<number | undefined>(undefined);
   useEffect(() => setReal(undefined), [mid, cwd, f.path, f.kind, resolveDownloadURL]);
@@ -100,17 +103,24 @@ function FileCard({
         </figcaption>
       </figure>
     );
+  const image = f.kind === "image" || isImagePath(f.path);
+  const openFile = () => (onOpenFile ? onOpenFile(f) : openFilePanel(mid, f.path, cwd, readOnly));
   return (
-    <button
-      type="button"
-      onClick={() => (onOpenFile ? onOpenFile(f) : openFilePanel(mid, f.path, cwd, readOnly))}
-      className="flex max-w-[360px] min-w-0 items-center gap-2 rounded-[12px] bg-inset px-3 py-2 text-left shadow-hairline hover:bg-hover"
-      title={f.path}
-    >
-      <Icon name={f.kind === "image" ? "image" : "read"} size={16} className="shrink-0 text-ink-3" />
-      <span className="min-w-0 truncate text-[13px] text-ink">{f.name}</span>
-      {meta && <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{meta}</span>}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={image ? () => setPreview(true) : openFile}
+        className="flex max-w-[360px] min-w-0 items-center gap-2 rounded-[12px] bg-inset px-3 py-2 text-left shadow-hairline hover:bg-hover"
+        title={f.path}
+      >
+        <Icon name={image ? "image" : "read"} size={16} className="shrink-0 text-ink-3" />
+        <span className="min-w-0 truncate text-[13px] text-ink">{f.name}</span>
+        {meta && <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{meta}</span>}
+      </button>
+      {image && preview && (
+        <FileImagePreview mid={mid} cwd={cwd} path={f.path} name={f.name} resolveDownloadURL={resolveDownloadURL} onClose={() => setPreview(false)} onOpenFile={openFile} />
+      )}
+    </>
   );
 }
 

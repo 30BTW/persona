@@ -25,6 +25,19 @@ const picture = () => document.querySelector<HTMLImageElement>('[role="dialog"] 
 const spinner = () => document.querySelector('[role="dialog"] [role="status"]');
 const area = () => picture().parentElement!;
 
+it("falls back to a raster preview when the original cannot be displayed", async () => {
+  const onOpenFile = vi.fn();
+  await act(async () => root.render(<ImageViewer images={[{ id: "a", src: "/a.heic", previewFallback: "/a.png" }]} start={0} onClose={() => {}} openInFiles={onOpenFile} />));
+  expect(picture().getAttribute("src")).toBe("/a.heic");
+  act(() => picture().dispatchEvent(new Event("error")));
+  expect(picture().getAttribute("src")).toBe("/a.png");
+  act(() => picture().dispatchEvent(new Event("error")));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(t("chat-imageviewer.unreadable"));
+  const files = [...document.querySelectorAll("button")].find((b) => b.textContent === t("chat-turnimages.open_in_files"))!;
+  act(() => files.click());
+  expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(0);
+});
+
 beforeEach(() => {
   vi.stubGlobal("matchMedia", (media: string) => ({ matches: false, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });

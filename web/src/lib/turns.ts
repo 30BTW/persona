@@ -9,6 +9,7 @@ import { t } from "../i18n";
 import { errorSignature, IMAGE_LIMIT_CODE, isRetryText, parseAPIError, parseRetryAPIError, type APIErrorInfo } from "./api-errors";
 import { foldCompactions, isCompaction, isCompactionCommand } from "./compaction";
 import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
+import { IMAGE_EXTS, isImagePath } from "./files";
 import { injectedOf } from "./injected";
 import { markModelChanges, type ModelChange } from "./model-change";
 import { sourceKey, sourceOf, userSourceSentinel } from "./message-source";
@@ -68,7 +69,7 @@ export interface UserMessage {
 
 /** A <persona-file kind="video" path="…" name="…" size="…" duration="…"/> in a message (docs/protocol/protocol.md "Sending video"). */
 export interface AttachedFile {
-  kind: string; // video | audio | file
+  kind: string; // video | audio | image | file
   path: string; // on the session's machine
   name: string;
   size?: number;
@@ -192,13 +193,12 @@ export function tagAttrs(attrs: string): Record<string, string> {
 
 const VIDEO = ["mp4", "m4v", "mov", "webm", "mkv"];
 const AUDIO = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"];
-const IMAGE = ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"];
 const DOCS = ["pdf", "docx", "doc", "pptx", "ppt", "xlsx", "xls", "rtf", "csv", "ipynb", "html", "zip", "key", "pages", "numbers"];
 
 /** What a file is for its card: video / audio play in place, the rest open in the viewer. */
 export function mediaKindOf(path: string): string {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  return VIDEO.includes(ext) ? "video" : AUDIO.includes(ext) ? "audio" : IMAGE.includes(ext) ? "image" : "file";
+  return VIDEO.includes(ext) ? "video" : AUDIO.includes(ext) ? "audio" : isImagePath(path) ? "image" : "file";
 }
 
 /**
@@ -206,7 +206,7 @@ export function mediaKindOf(path: string): string {
  * they exist on the machine. Code files are left to the path links in the text.
  */
 export function replyPaths(text: string): string[] {
-  const exts = [...VIDEO, ...AUDIO, ...IMAGE, ...DOCS].join("|");
+  const exts = [...VIDEO, ...AUDIO, ...IMAGE_EXTS, ...DOCS].join("|");
   // i18n-ignore: CJK punctuation around paths in the agent's reply
   const re = new RegExp(`(?:^|[\\s\`'"(（「:：])((?:~/|/(?!/))[^\\s\`'"()（）<>「」，。；！？]*\\.(?:${exts}))(?=$|[\\s\`'")）」，。；！？.,:;!?])`, "gim");
   const out: string[] = [];

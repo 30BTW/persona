@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import type { PathStat } from "../../lib/path-presence";
 import type { AttachedFile } from "../../lib/turns";
 import type { DocumentCardsProps, FileCardsProps, ReplyFilesProps } from "./FileCards";
+import { ImageViewer } from "./LazyImageViewer";
 
 const mocks = vi.hoisted(() => ({
   fileThumbURL: vi.fn(),
@@ -161,6 +162,28 @@ describe("controlled file cards", () => {
     await mount(<FileCards files={[{ kind: "file", path: "/w/log.txt", name: "log.txt" }]} mid="m1" cwd="/panel" />);
     act(() => button("/w/log.txt").click());
     expect(mocks.openPanel).toHaveBeenCalledWith({ kind: "file", mid: "m1", path: "/w/log.txt", cwd: "/panel" });
+  });
+
+  it("previews an image card before handing it to the controlled file opener", async () => {
+    const file: AttachedFile = { kind: "file", path: "/w/preview.AVIF", name: "preview.AVIF" };
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+    try {
+      await ImageViewer.preload();
+      await mount(<FileCards files={[file]} mid="m1" cwd="/w" onOpenFile={onOpenFile} resolveDownloadURL={resolveDownloadURL} />);
+      await act(async () => button(file.path).click());
+      const viewer = document.querySelector('[role="dialog"]')!;
+      expect(viewer.getAttribute("aria-label")).toBe(file.name);
+      expect(viewer.querySelector("img")?.getAttribute("src")).toBe("download:/w/preview.AVIF:inline");
+      expect(onOpenFile).not.toHaveBeenCalled();
+
+      const openInFiles = [...viewer.querySelectorAll("button")].find((b) => b.textContent === t("chat-turnimages.open_in_files"))!;
+      await act(async () => openInFiles.click());
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(file);
+      expect(mocks.openPanel).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("retries a document thumbnail after its manager, cwd or resolver changes", async () => {

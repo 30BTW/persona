@@ -1,24 +1,57 @@
-// Paths in messages as links (docs/web/web.md "File paths in messages"): those there on the agent's machine open in the file
-// panel, at their line. Plain text (a user's message) through PathText; Markdown (an answer) through
+// Paths in messages as links (docs/web/web.md "File paths in messages"): images open full screen, and other paths open in
+// the file panel at their line. Plain text (a user's message) through PathText; Markdown (an answer) through
 // rehypePathLinks, which also links a code span that is a whole path (`src/a.ts:12`).
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { fileDownloadURL } from "../lib/api";
-import { resolveRef } from "../lib/files";
-import { openPanel, useReadOnlyFile } from "../lib/panel";
+import { isImagePath, resolveRef } from "../lib/files";
+import { openPanel, useReadOnlyFile, type Panel } from "../lib/panel";
 import { codePathRef, findPathRefs, splitAtRefs, uniquePaths, type PathRef } from "../lib/path-refs";
-import { usePathLinks } from "../lib/path-presence";
+import { pathStat, usePathLinks } from "../lib/path-presence";
+import { FileImagePreview } from "../views/chat/FileImagePreview";
 import { t } from "../i18n";
 
-/** Opens a path a message names in the file panel; ⌘ / Ctrl / middle click is the browser's (the raw file). */
-export function openPathRef(e: React.MouseEvent, mid: string, cwd: string | undefined, path: string, line?: number, readOnly?: boolean) {
+type FilePanel = Extract<Panel, { kind: "file" }>;
+
+/** Activates the app's preview; ⌘ / Ctrl / middle click is the browser's (the raw file). */
+export function openPathRef(e: React.MouseEvent, mid: string, cwd: string | undefined, path: string, line?: number, readOnly?: boolean, open: (file: FilePanel) => void = openPanel) {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
-  openPanel({ kind: "file", mid, path: resolveRef(cwd ?? "", path) || path, cwd, line, ...(readOnly ? { readOnly: true } : {}) });
+  open({ kind: "file", mid, path: resolveRef(cwd ?? "", path) || path, cwd, line, ...(readOnly ? { readOnly: true } : {}) });
 }
 
-/** Where a path link points for the browser itself (a new tab: the file inline). */
-export function pathHref(mid: string, cwd: string | undefined, path: string) {
-  return fileDownloadURL(mid, resolveRef(cwd ?? "", path) || path, cwd, { inline: true });
+export function MachinePathLink({ mid, cwd, path, line, readOnly, title, className, children }: {
+  mid: string;
+  cwd?: string;
+  path: string;
+  line?: number;
+  readOnly?: boolean;
+  title?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const [preview, setPreview] = useState<FilePanel | null>(null);
+  const resolved = resolveRef(cwd ?? "", path) || path;
+  return (
+    <>
+      <a
+        href={fileDownloadURL(mid, resolved, cwd, { inline: true })}
+        title={title}
+        target="_blank"
+        rel="noreferrer noopener"
+        className={className}
+        onClick={(e) => openPathRef(e, mid, cwd, path, line, readOnly, (file) => {
+          const kind = pathStat(mid, cwd ?? "", path)?.kind;
+          if (isImagePath(file.path) && (!kind || kind === "file")) setPreview(file);
+          else openPanel(file);
+        })}
+      >
+        {children}
+      </a>
+      {preview && preview.path === resolved && (
+        <FileImagePreview mid={preview.mid} cwd={preview.cwd} path={preview.path} onClose={() => setPreview(null)} onOpenFile={() => openPanel(preview)} />
+      )}
+    </>
+  );
 }
 
 /** The paths to ask about for a text (a message, as written: Markdown's code spans are its backticks). */
@@ -45,17 +78,18 @@ export const PathText = memo(function PathText({ text, mid, cwd, readOnly }: { t
         typeof p === "string" ? (
           p
         ) : (
-          <a
+          <MachinePathLink
             key={i}
-            href={pathHref(mid, cwd, p.path)}
-            target="_blank"
-            rel="noreferrer noopener"
+            mid={mid}
+            cwd={cwd}
+            path={p.path}
+            line={p.line}
+            readOnly={ro || undefined}
             title={refTitle(p)}
             className="path-link"
-            onClick={(e) => openPathRef(e, mid, cwd, p.path, p.line, ro || undefined)}
           >
             {text.slice(p.start, p.end)}
-          </a>
+          </MachinePathLink>
         ),
       )}
     </>

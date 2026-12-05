@@ -13,7 +13,7 @@ import { api, enc, errorText, isAbort } from "../../lib/api";
 import { t } from "../../i18n";
 import { FILES_TREE_WIDTH_KEY, TREE_PANE_DEFAULT, TREE_PANE_MAX, TREE_PANE_MIN, TREE_PANE_VIEWER_MIN } from "../../lib/layout";
 import { entryPayload, ENTRY_DRAG_TYPE } from "../../lib/entry-drag";
-import { aheadBehind, dirName, fileName, gitMark, joinPath, type FsEntry, type FsListing, type GitStatus } from "../../lib/files";
+import { aheadBehind, dirName, fileName, gitMark, isImagePath, joinPath, type FsEntry, type FsListing, type GitStatus } from "../../lib/files";
 import { revealDirs } from "../../lib/files-tree";
 import { historyBack, historyForward, historyGo, parentPath, pathSegments, writableHere, type FilesHistory } from "../../lib/files-nav";
 import { hitFolder, hitName, nameEntries, searchNames, type NameHit } from "../../lib/files-find-name";
@@ -118,8 +118,9 @@ export function FilesPanel({
   const [gitTick, setGitTick] = useState(0); // the folder's Git status did
   const [git, setGit] = useState<GitStatus | null>(null);
   const [open, setOpen] = useState<OpenFile[]>(file ? [{ path: file, line, to }] : []); // files opened in the workbench, newest last
-  // Collapsible directory tree in the split workbench: open by default on wide panels, collapsed on narrow panels/viewports.
   const [treePref, setTreePref] = useState<boolean | null>(null);
+  // Opening a picture starts with the tree hidden. Expanding it for that picture leaves the regular file preference intact.
+  const [imageWithTree, setImageWithTree] = useState<OpenFile | null>(null);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const [panelWidth, setPanelWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -136,7 +137,6 @@ export function FilesPanel({
     return () => ro.disconnect();
   }, []);
   const compact = narrow || (panelWidth !== null && panelWidth < TREE_PANE_DEFAULT + TREE_PANE_VIEWER_MIN);
-  const treeOpen = treePref ?? !compact;
   // where it is, kept when the page leaves the session so coming back opens it here again (#5150)
   useEffect(() => notePlace({ mid, sid, cwd }, { path: dir === cwd ? undefined : dir, file: open.at(-1)?.path }), [mid, sid, cwd, dir, open]);
   const menu = useMenu();
@@ -196,6 +196,12 @@ export function FilesPanel({
   }, [selecting, onSelectEscape]);
 
   const viewing = open[open.length - 1];
+  const viewingImage = Boolean(viewing && isImagePath(viewing.path));
+  const workbenchTreePref = viewingImage ? imageWithTree === viewing : treePref;
+  const setWorkbenchTree = (expanded: boolean) => {
+    if (viewingImage) setImageWithTree(expanded ? viewing : null);
+    else setTreePref(expanded);
+  };
   const treeRoot = dir === "~" && home ? home : dir.startsWith("~/") && home ? home + dir.slice(1) : dir;
   const reveal = useMemo(() => revealDirs(treeRoot, viewing?.path), [treeRoot, viewing?.path]);
 
@@ -252,7 +258,7 @@ export function FilesPanel({
   const selectFile = useCallback(
     (p: string) => {
       setOpen([{ path: p }]);
-      if (compact) setTreePref(false);
+      if (compact && !isImagePath(p)) setTreePref(false);
     },
     [compact],
   );
@@ -277,7 +283,7 @@ export function FilesPanel({
   const sync = aheadBehind(git);
   const canGoBackInViewer = open.length > 1 || (!file && open.length > 0);
   const canShowTree = Boolean(dir && !readOnly);
-  const showWorkbenchTree = Boolean(viewing && canShowTree && treeOpen && (tree || compact || treePref === true));
+  const showWorkbenchTree = Boolean(viewing && canShowTree && (workbenchTreePref ?? !compact) && (tree || compact || workbenchTreePref === true));
   const splitWorkbench = Boolean(showWorkbenchTree && !compact);
   const overlayTree = Boolean(showWorkbenchTree && compact);
   const showBrowserPane = !viewing || showWorkbenchTree;
@@ -339,7 +345,7 @@ export function FilesPanel({
       })}
       className={cx("relative flex min-h-0 flex-1 overflow-hidden", splitWorkbench ? "flex-row" : "flex-col")}
     >
-      {overlayTree && <div className="absolute inset-0 z-10 bg-black/20" onClick={() => setTreePref(false)} />}
+      {overlayTree && <div className="absolute inset-0 z-10 bg-black/20" onClick={() => setWorkbenchTree(false)} />}
       {showBrowserPane && (
       <div
         id={treePaneId}
@@ -360,7 +366,7 @@ export function FilesPanel({
             <span className="min-w-0 flex-1 truncate text-label font-semibold text-ink">{t("session-filespanel.title")}</span>
             {gitButton}
             {moreButton}
-            {overlayTree && <IconButton icon="x" label={t("files-tree.hideTree")} onClick={() => setTreePref(false)} />}
+            {overlayTree && <IconButton icon="x" label={t("files-tree.hideTree")} onClick={() => setWorkbenchTree(false)} />}
           </header>
         ) : (
           <PanelHeader
@@ -559,7 +565,7 @@ export function FilesPanel({
                 <IconButton
                   icon="sidebar"
                   label={showWorkbenchTree ? t("files-tree.hideTree") : t("files-tree.showTree")}
-                  onClick={() => setTreePref(!showWorkbenchTree)}
+                  onClick={() => setWorkbenchTree(!showWorkbenchTree)}
                   pressed={showWorkbenchTree}
                 />
               ) : undefined
