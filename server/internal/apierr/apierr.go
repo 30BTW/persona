@@ -206,6 +206,8 @@ func Body(status int, code string, err error) map[string]any {
 		body["retryable"], body["delivered"] = true, "none"
 	case proto.CodeCodexNotLoggedIn, proto.CodeCodexInvalidConfigModel: // refused before anything was typed; fixing Codex auth or config.toml clears it
 		body["retryable"], body["delivered"] = false, "none"
+	case proto.CodeClaudeNotLoggedIn: // the pre-start `claude auth status` gate refused before a tab or first message (#22966)
+		body["retryable"], body["delivered"] = false, "none"
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		body["delivered"] = "none"
@@ -590,6 +592,7 @@ var rpcFailureKeys = map[string]string{
 	proto.CodeForkResumeFailed:        "rpc-errors.fork_resume_failed",         // a branch's first message that could not start it (node/fork.go, #22976)
 	proto.CodeCodexNotLoggedIn:        "rpc-errors.codex_not_logged_in",        // a start that met Codex's sign-in screen (node/codex_start.go)
 	proto.CodeCodexInvalidConfigModel: "rpc-errors.codex_invalid_config_model", // invalid model in ~/.codex/config.toml (node/codex_models_cache.go)
+	proto.CodeClaudeNotLoggedIn:       "rpc-errors.claude_not_logged_in",       // a terminal Claude start whose probe authoritatively reported signed-out (node/claude_start_signin.go, #22966)
 	// a start that named the Antigravity companion while it is not connected (node/starthost.go, #13447)
 	proto.CodeAgyCompanionOffline: "rpc-errors.agy_companion_offline",
 	// Antigravity startup refusals (#21106): pool at capacity, upgrade drain, cold-start gate timeout, compat mismatch
@@ -1091,10 +1094,12 @@ var codeActions = map[string]string{
 }
 
 // wordedWithoutAction are refusals the hub also words itself, naming the machine, but with nothing for a client to
-// offer: the fix is on that computer (Codex's sign-in, node/codex_start.go; invalid config.toml model, node/codex_models_cache.go).
+// offer: the fix is on that computer (Codex's sign-in, node/codex_start.go; Claude's sign-in, node/claude_start_signin.go;
+// invalid config.toml model, node/codex_models_cache.go).
 var wordedWithoutAction = map[string]bool{
 	proto.CodeCodexNotLoggedIn:        true,
 	proto.CodeCodexInvalidConfigModel: true,
+	proto.CodeClaudeNotLoggedIn:       true,
 }
 
 // hubWords is whether the hub writes code's words itself (codeActions, wordedWithoutAction) instead of passing on
@@ -1204,15 +1209,18 @@ func Sentence(l i18n.Lang, code string, data map[string]any) string {
 		}
 		return i18n.T(l, rpcFailureKeys[code])
 	}
-	// a start's new tab (node/shellsettle.go, #2570), or the Codex in it on its sign-in screen (node/codex_start.go)
-	if code == proto.CodeShellWaiting || code == proto.CodeStartLineRejected || code == proto.CodeCodexNotLoggedIn {
+	// a start's new tab (node/shellsettle.go, #2570), the Codex in it on its sign-in screen (node/codex_start.go),
+	// or a terminal Claude start refused by the pre-start auth probe (node/claude_start_signin.go, #22966)
+	if code == proto.CodeShellWaiting || code == proto.CodeStartLineRejected ||
+		code == proto.CodeCodexNotLoggedIn || code == proto.CodeClaudeNotLoggedIn {
 		machine, _ := data["machine_name"].(string)
 		line, _ := data["line"].(string)
+		launcher, _ := data["launcher"].(string)
 		key := "apierr-apierr." + code
 		if machine == "" {
 			key += "_here"
 		}
-		return i18n.T(l, key, i18n.Args{"machine": machine, "line": line})
+		return i18n.T(l, key, i18n.Args{"machine": machine, "line": line, "launcher": launcher})
 	}
 	if _, ok := codeActions[code]; !ok {
 		return ""

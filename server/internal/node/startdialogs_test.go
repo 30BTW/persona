@@ -127,6 +127,7 @@ func TestUnknownStartDialog(t *testing.T) {
 // A start whose claude stops on a dialog the node does not know ends within seconds, not claudeReadyWait later: as
 // agent_start_stalled, saying so, with the whole screen (every choice) in its text and data, and the tab kept.
 func TestHerdrStartOnAnUnknownDialogReportsItsScreen(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, home := herdrNode(t)
 	withStartWaits(n, time.Minute, time.Minute)
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
@@ -162,6 +163,7 @@ func TestHerdrStartOnAnUnknownDialogReportsItsScreen(t *testing.T) {
 // A start that meets the offer to make auto mode the default declines it ("No", down and enter) and goes on: the
 // first message goes in once claude's input box shows. Before, it waited out claudeReadyWait on the offer.
 func TestHerdrStartDeclinesTheAutoModeOffer(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "proj"))
 	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
@@ -241,6 +243,7 @@ func TestHerdrStartExternalImports(t *testing.T) {
 		{"ordinary workspace", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			useSignedInClaudeProbe(t)
 			n, f, home := herdrNode(t)
 			withStartWaits(n, 5*time.Second, 5*time.Second)
 			n.readyPoll = 20 * time.Millisecond

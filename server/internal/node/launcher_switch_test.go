@@ -609,6 +609,7 @@ func TestLauncherSwitchFailureRollsBack(t *testing.T) {
 		{"stopped", false, proto.CodeSwitchFailedStopped},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			useSignedInClaudeProbe(t)
 			n, f, _, cwd, _ := switchNode(t, proto.StatusIdle, nil)
 			n.claudeStart, n.claudeReady = time.Second, time.Second
 			n.noteModel(sidA, "sonnet", "")

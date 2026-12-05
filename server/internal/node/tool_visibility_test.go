@@ -452,7 +452,7 @@ func TestDiscoverMCPSingleflightDedupAndDetachedRetry(t *testing.T) {
 		}(i)
 	}
 	// Release the single hub RPC after giving waiters time to join.
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(30 * time.Millisecond) // sleep-ok: let both singleflight waiters park before the hub RPC is released
 	releaseOnce.Do(func() { close(release) })
 	wg.Wait()
 

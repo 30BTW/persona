@@ -233,6 +233,20 @@ func (n *Node) queueModeRestart(ctx context.Context, id, mode string) error {
 		n.logf("session %s: restart in permission mode %s refused: its claude process is not known", id, mode)
 		return errRestartProcessUnknown
 	}
+	// The Allow All pick queues a restart that later quits this process and resumes the same launcher/profile.
+	// Run the same pre-start sign-in gate synchronously here, before the restart is queued and before anything
+	// is quit, so an authoritative signed-out profile answers session.modes with the structured 409 and its
+	// sign-in guidance instead of queueing a restart whose asynchronous failure would carry an empty reason.
+	own, known := n.ownLauncher(id)
+	if !known {
+		n.logf("session %s: restart in permission mode %s refused: its launcher is not known", id, mode)
+		return errRestartProcessUnknown
+	}
+	prev, _ := n.state.get(id)
+	execution := n.ranExecution(id, prev)
+	if err := n.claudeStartSignInRefusal(ctx, own, execution); err != nil {
+		return err
+	}
 	n.switches().setRestart(id, mode, time.Now(), pid, start)
 	n.logf("session %s: restart in permission mode %s waits for the agent's turn to end (claude %d)", id, mode, pid)
 	n.notifySessions()
@@ -488,6 +502,12 @@ func (n *Node) restartInMode(ctx context.Context, id, mode string) error {
 	if why := n.switchBusy(ctx, id); why != "" {
 		return errRestartLater
 	}
+	// The Allow All restart resumes the same profile after quitting this process. Run the same
+	// pre-start sign-in gate here, before the quit, so an authoritative signed-out profile leaves
+	// the running session untouched instead of destroying it and then refusing the resume.
+	if err := n.claudeStartSignInRefusal(ctx, own, execution); err != nil {
+		return err
+	}
 	row := proto.Session{SessionID: id, Cwd: cwd, Launcher: own, Agent: "claude", Status: proto.StatusIdle, Starting: true,
 		StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: a.WorkspaceID, PermissionMode: r.mode, BypassPending: true}
 	if !n.switches().begin(id, row) {
@@ -564,6 +584,10 @@ func restartFailure(err error) string {
 		return proto.ModeRestartReasonStartFailed
 	case proto.CodeSwitchFailedStopped:
 		return proto.ModeRestartReasonStopped
+	case proto.CodeClaudeNotLoggedIn:
+		// The synchronous pick gate normally answers this before the restart is queued; this covers the narrow race
+		// where the probe failed open at pick time or the profile signed out while the restart waited for the turn.
+		return proto.ModeRestartReasonClaudeNotLoggedIn
 	}
 	return ""
 }

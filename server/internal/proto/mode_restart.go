@@ -14,16 +14,17 @@ type ModeRestartEvent struct {
 
 // The reasons of a ModeRestartEvent (#10297): codes, put in words by the apps.
 const (
-	ModeRestartReasonReplaced        = "replaced"         // dropped: another mode was picked before it ran
-	ModeRestartReasonCancelled       = "cancelled"        // dropped: the mode the session runs in was picked again (#11089)
-	ModeRestartReasonProcessExited   = "process_exited"   // dropped: the claude it was picked for has exited (#10296)
-	ModeRestartReasonProcessReplaced = "process_replaced" // dropped: the session runs in another claude now (#10296)
-	ModeRestartReasonProcessUnknown  = "process_unknown"  // dropped: it was not picked for a known claude process
-	ModeRestartReasonExpired         = "expired"          // dropped: picked over modeRestartMaxAge ago
-	ModeRestartReasonAlreadyIn       = "already_in"       // done: the agent was put in the mode at the computer meanwhile
-	ModeRestartReasonNotStopped      = "not_stopped"      // failed: the agent did not quit; it runs on as before
-	ModeRestartReasonStartFailed     = "start_failed"     // failed: it did not come up in the mode; it runs as before
-	ModeRestartReasonStopped         = "stopped"          // failed: it came up neither in the mode nor as before
+	ModeRestartReasonReplaced          = "replaced"             // dropped: another mode was picked before it ran
+	ModeRestartReasonCancelled         = "cancelled"            // dropped: the mode the session runs in was picked again (#11089)
+	ModeRestartReasonProcessExited     = "process_exited"       // dropped: the claude it was picked for has exited (#10296)
+	ModeRestartReasonProcessReplaced   = "process_replaced"     // dropped: the session runs in another claude now (#10296)
+	ModeRestartReasonProcessUnknown    = "process_unknown"      // dropped: it was not picked for a known claude process
+	ModeRestartReasonExpired           = "expired"              // dropped: picked over modeRestartMaxAge ago
+	ModeRestartReasonAlreadyIn         = "already_in"           // done: the agent was put in the mode at the computer meanwhile
+	ModeRestartReasonNotStopped        = "not_stopped"          // failed: the agent did not quit; it runs on as before
+	ModeRestartReasonStartFailed       = "start_failed"         // failed: it did not come up in the mode; it runs as before
+	ModeRestartReasonStopped           = "stopped"              // failed: it came up neither in the mode nor as before
+	ModeRestartReasonClaudeNotLoggedIn = "claude_not_logged_in" // failed: the pre-start sign-in gate refused the resume before the quit
 )
 
 // The outcomes of a ModeRestartEvent.

@@ -617,6 +617,11 @@ const (
 	// CodeCodexInvalidConfigModel: a Codex config.toml specifies an invalid model value (e.g. a display name with spaces)
 	// that Codex CLI would reject; refused before launching until cleared or fixed to a valid slug.
 	CodeCodexInvalidConfigModel = "codex_invalid_config_model"
+	// CodeClaudeNotLoggedIn: a terminal Claude start's pre-start `claude auth status --json` probe authoritatively
+	// reported loggedIn:false for the resolved launcher/profile (node/claude_start_signin.go, #22966). No tab was
+	// opened, no launch command typed and no first message delivered; someone signs in with `claude auth login` or
+	// chooses a signed-in launcher. Unknown probe states fail open.
+	CodeClaudeNotLoggedIn = "claude_not_logged_in"
 	// CodeShellWaiting: the new tab's shell stopped on a question of its startup files (an update prompt, [Y/n]) before
 	// the start command was typed (#2570). Nothing ran; the tab is kept a while for someone to answer (node/shellsettle.go).
 	CodeShellWaiting = "shell_waiting"

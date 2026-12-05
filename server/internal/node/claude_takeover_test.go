@@ -133,6 +133,7 @@ func TestClaudeTakeoverNeedsTheApprovedWriterToActuallyExit(t *testing.T) {
 }
 
 func TestClaudeDesktopForkStartsInAManagedTerminal(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, profile, cwd, path := claudeTakeoverFixture(t)
 	before, err := os.ReadFile(path)
 	if err != nil {

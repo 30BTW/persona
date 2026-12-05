@@ -365,6 +365,9 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		}
 		profile = []string{execution.ConfigDir}
 	}
+	if err := n.claudeStartSignInRefusal(ctx, launcher, execution); err != nil {
+		return nil, err
+	}
 	// Persona's hooks: a plugin, or in --settings for a claude that loads none (hooksplugin.go).
 	settings, hooks := n.claudeStartSettings(ctx, launcher, "claude", cwd, profile...)
 	if execution.RequireClaudeHooks && hooks == "" {

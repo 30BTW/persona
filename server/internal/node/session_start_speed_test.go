@@ -120,6 +120,7 @@ func startSpeedSettingsPath(t *testing.T, command string) string {
 // rewrite Persona's reusable settings, user-global defaults, or the command and
 // settings herdr stores for an automatic resume.
 func TestClaudeFastSpeedIsEffectiveStartOnlySettings(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, home := herdrNode(t)
 	if err := n.writeClaudeConfig(); err != nil {
 		t.Fatal(err)
@@ -225,6 +226,7 @@ func startSpeedFunction(t *testing.T, name, invocation string) {
 // enabled there is no base settings path to merge, so fast mode must refuse
 // rather than discard the function's credentials and model.
 func TestClaudeFastSpeedRefusesHiddenFunctionSettings(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, home := herdrNode(t)
 	n.claudeV.set("99.0.0")
 	t.Setenv("HOME", home)

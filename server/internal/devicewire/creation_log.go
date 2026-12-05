@@ -85,6 +85,7 @@ var creationFailureReasons = map[string]bool{
 	"start_line_rejected":       true,
 	"agent_start_stalled":       true,
 	"codex_not_logged_in":       true,
+	"claude_not_logged_in":      true,
 	"bad_request":               true,
 	"workspace_busy":            true,
 	"workspace_start_in_flight": true,

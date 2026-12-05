@@ -138,6 +138,7 @@ func TestAsyncStartsStopWithTheirNode(t *testing.T) {
 	var pending []*startRec
 	var stopped *Node
 	t.Run("node", func(t *testing.T) {
+		useSignedInClaudeProbe(t)
 		n, f, home := herdrNode(t)
 		stopped = n
 		startHerdr(f, "w1:p2", proto.StatusUnknown)
@@ -222,6 +223,7 @@ func TestItemsOfMoreSessionsThatHaveNotWrittenYet(t *testing.T) {
 func TestItemsOfASessionWhileItsResumeRuns(t *testing.T) {
 	for _, refused := range []bool{false, true} {
 		t.Run(map[bool]string{false: "no transcript", true: "only a refused turn"}[refused], func(t *testing.T) {
+			useSignedInClaudeProbe(t)
 			n, f, home := herdrNode(t)
 			cwd := mkdir(t, filepath.Join(home, "proj"))
 			const id = "33333333-2222-3333-4444-555555555555"

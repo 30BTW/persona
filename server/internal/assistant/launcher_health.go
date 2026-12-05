@@ -823,7 +823,7 @@ func isNativeNotLoggedIn(cleanErr, kind, code string, explicit bool) bool {
 	if explicit || kind == errKindNotLoggedIn {
 		return true
 	}
-	if code == proto.CodeCodexNotLoggedIn || code == proto.TurnErrorNotLoggedIn {
+	if code == proto.CodeCodexNotLoggedIn || code == proto.CodeClaudeNotLoggedIn || code == proto.TurnErrorNotLoggedIn {
 		return true
 	}
 	if cliKind, _ := proto.CLIErrorKind(cleanErr); cliKind == proto.CLIErrorSignedOut {
@@ -838,7 +838,8 @@ func isNativeNotLoggedIn(cleanErr, kind, code string, explicit bool) bool {
 // codedLauncherErrorKinds are the node's coded start failures that name their class themselves. Their words are in the
 // node's language, so the class comes from the code, never from a guess at the text.
 var codedLauncherErrorKinds = map[string]string{
-	proto.CodeCodexNotLoggedIn: errKindAuth, // Codex opened on its sign-in screen (node/codex_start.go)
+	proto.CodeCodexNotLoggedIn:  errKindAuth, // Codex opened on its sign-in screen (node/codex_start.go)
+	proto.CodeClaudeNotLoggedIn: errKindAuth, // Claude's pre-start auth probe authoritatively reported signed out (node/claude_start_signin.go)
 }
 
 // codedLauncherErrorKind is the class err's code names (codedLauncherErrorKinds), "" when it names none: its words

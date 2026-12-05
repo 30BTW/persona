@@ -273,6 +273,7 @@ func refusalData(t *testing.T, err error) string {
 // A start finds herdr down: the node starts it, then goes on to make the workspace in it — also a start into a
 // workspace it names (a task's worktree, #4754), which goes straight to the tab.
 func TestStartStartsHerdrFirst(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	for _, ws := range []string{"", "w1"} {
 		n, f, home := herdrNode(t)
 		real := f.sock

@@ -12,6 +12,7 @@ import (
 // --session-id with it and answers the session under it. The hub relies on this to reconcile an unanswered start by
 // exact id (#6908). Older hubs send no session_id and keep the node-generated one.
 func TestSyncStartUsesTheHubNamedSessionID(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "proj"))
 	named := "0e000000-0000-4000-8000-0000000000bb"
@@ -40,6 +41,7 @@ func TestSyncStartUsesTheHubNamedSessionID(t *testing.T) {
 
 // Without a hub-named id the node still generates its own, as before.
 func TestSyncStartWithoutANamedIDGeneratesOne(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "proj"))
 	f.reply("workspace.list", map[string]any{"workspaces": []any{

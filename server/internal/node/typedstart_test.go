@@ -93,6 +93,7 @@ func TestHerdrStartTypesAShortLine(t *testing.T) {
 // herdr refuses the typed line (pane_send_failed): the start says the terminal was not ready, retryable with nothing
 // delivered, and closes the tab it made instead of leaving an empty shell behind (#2022).
 func TestHerdrStartThePaneRefusesClosesItsTab(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, home := herdrNode(t)
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
 	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})

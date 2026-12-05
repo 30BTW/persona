@@ -724,6 +724,50 @@ func TestCallWordsCodexNotLoggedIn(t *testing.T) {
 	}
 }
 
+func TestClaudeNotLoggedInIsWorded(t *testing.T) {
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		on := Sentence(lang, proto.CodeClaudeNotLoggedIn, map[string]any{"machine_name": "Studio", "launcher": "claude"})
+		here := Sentence(lang, proto.CodeClaudeNotLoggedIn, map[string]any{"launcher": "claude"})
+		for _, got := range []string{on, here} {
+			if !strings.Contains(got, "claude auth login") || !strings.Contains(got, "claude") || strings.Contains(got, "{") {
+				t.Errorf("%s: %q", lang, got)
+			}
+		}
+		if !strings.Contains(on, "Studio") || strings.Contains(here, "Studio") {
+			t.Errorf("%s: %q / %q", lang, on, here)
+		}
+		body := LocalizedBody(http.StatusConflict, proto.CodeClaudeNotLoggedIn, errors.New("node text"), lang)
+		if body["error"] != i18n.T(lang, "rpc-errors.claude_not_logged_in") || !strings.Contains(body["error"].(string), "claude auth login") {
+			t.Errorf("%s HTTP: %v", lang, body)
+		}
+	}
+}
+
+// The node's pre-start Claude sign-in refusal is a 409 with delivered "none" and no client action:
+// the fix is signing in on that computer or choosing another signed-in launcher.
+func TestCallWordsClaudeNotLoggedIn(t *testing.T) {
+	const raw = `Claude Code for launcher "claude" is not signed in on this computer; run ` + "`claude auth login`" + ` in a terminal using that launcher/profile, then start the agent again. Nothing was started.`
+	data, _ := json.Marshal(map[string]any{"launcher": "claude", "retryable": false})
+	refusal := &rpc.Error{Code: proto.CodeClaudeNotLoggedIn, Message: raw, Data: data}
+	for _, lang := range []i18n.Lang{"", i18n.En, i18n.ZhHans, i18n.Ja} {
+		for _, tc := range []struct {
+			err     error
+			machine string
+		}{{refusal, ""}, {OnMachine(fmt.Errorf("session.start: %w", refusal), "Studio"), "Studio"}} {
+			rec := httptest.NewRecorder()
+			body := call(t, langWriter{rec, lang}, rec, tc.err)
+			want := Sentence(lang, proto.CodeClaudeNotLoggedIn, map[string]any{"machine_name": tc.machine, "launcher": "claude"})
+			if rec.Code != http.StatusConflict || body["code"] != proto.CodeClaudeNotLoggedIn || body["error"] != want ||
+				body["detail"] != raw || body["delivered"] != "none" || body["retryable"] != false {
+				t.Errorf("%q %q: %d %v", lang, tc.machine, rec.Code, body)
+			}
+			if _, has := body["action"]; has {
+				t.Errorf("%q %q: action %v", lang, tc.machine, body["action"])
+			}
+		}
+	}
+}
+
 func TestCodexInvalidConfigModelIsWorded(t *testing.T) {
 	const rawDetail = `Codex config.toml sets invalid model "GPT-6.2 Sol"`
 	for _, lang := range []i18n.Lang{"", i18n.En, i18n.ZhHans, i18n.Ja} {

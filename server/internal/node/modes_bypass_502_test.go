@@ -78,6 +78,7 @@ func TestBypassDiscoversLiveProcessViaPaneProcessesAndSwitchesDirectly(t *testin
 // When hooks and sessions/<pid>.json have no entry yet for a running Claude Code process that lacks a bypass flag,
 // session.modes falls back to pane.process_info, identifies the PID, and queues a clean restart instead of returning 502.
 func TestBypassDiscoversLiveProcessViaPaneProcessesAndQueuesRestart(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, _, cwd, _ := switchNode(t, proto.StatusIdle, nil)
 	n.hooks = &hookTurns{}
 	run := withProcesses(t)

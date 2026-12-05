@@ -397,6 +397,7 @@ func TestEngineSwitchToCodexOnTheUsersNextMessage(t *testing.T) {
 // the block saying so (resumed) and the user's words after it; its record carries both earlier stretches, itself
 // among them, and it is listed, its own earlier stretch naming it notwithstanding.
 func TestEngineSwitchBackResumesTheEarlierSession(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, _, cwd, until := codexSwitchNode(t)
 	// Persona joined the Codex thread on its app-server: it does not join it again once the conversation moved on.
 	n.codices = newCodexRegistry()
@@ -450,6 +451,7 @@ func TestEngineSwitchBackResumesTheEarlierSession(t *testing.T) {
 // An earlier session that does not come up gives way to a fresh one, once: the block then says the conversation goes
 // on from the summary (not resumed), and the earlier session's record is put back as it was.
 func TestEngineSwitchFallsBackToAFreshSession(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, _, cwd, _ := codexSwitchNode(t)
 	n.claudeStart, n.claudeReady = time.Second, time.Second
 	before, _ := n.state.get(sidA)
@@ -486,6 +488,7 @@ func TestEngineSwitchFallsBackToAFreshSession(t *testing.T) {
 // resumed on its own launcher in the same shell, the message is refused with nothing typed (switch_failed), and the
 // switch is dropped.
 func TestEngineSwitchFailureRollsBack(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	old := codexStartWait
 	codexStartWait = time.Second
 	t.Cleanup(func() { codexStartWait = old })
@@ -799,6 +802,7 @@ func TestEngineSwitchStopsWhenTheStartMayHaveTheMessage(t *testing.T) {
 // nothing typed): the earlier session it resumed is not given up for a fresh one with the message again; it takes the
 // conversation, as far as the records go.
 func TestEngineSwitchStopsWhenTheFirstPromptIsUnconfirmed(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, _, cwd, _ := codexSwitchNode(t)
 	n.claudeStart, n.claudeReady = 2*time.Second, 2*time.Second
 	n.state.setPendingSwitch(sidB, &proto.PendingSwitch{Launcher: "claude", Agent: "claude", At: time.Now()})
@@ -833,6 +837,7 @@ func TestEngineSwitchHoldsTheEarlierSessionWhileItResumesIt(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			useSignedInClaudeProbe(t)
 			n, f, _, cwd, _ := codexSwitchNode(t)
 			n.claudeStart, n.claudeReady = 10*time.Second, 10*time.Second
 			f.reply("workspace.list", map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": "proj"}}})
@@ -915,6 +920,7 @@ func TestEngineSwitchHoldsTheEarlierSessionWhileItResumesIt(t *testing.T) {
 // A switch does not resume an earlier session the user's Resume is starting right now: a fresh session takes the
 // conversation, and the Resume's start is the only one of that session.
 func TestEngineSwitchLeavesAnEarlierSessionBeingResumed(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, _, cwd, _ := codexSwitchNode(t)
 	n.state.setPendingSwitch(sidB, &proto.PendingSwitch{Launcher: "claude", Agent: "claude", At: time.Now()})
 	quitsOn(f, "w1:p1", sidB, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidB))
@@ -1039,6 +1045,7 @@ func TestEngineSwitchToAnUnrecordedCodexThread(t *testing.T) {
 // A switch whose new claude came up behind a dialog of its own did not type its first message: the handoff waits on
 // the session's record and goes in front of the next message sent to it, whoever sends it, once.
 func TestEngineSwitchKeepsTheHandoffForTheNextMessage(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, _, cwd, _ := codexSwitchNode(t)
 	n.state.setPendingSwitch(sidB, &proto.PendingSwitch{Launcher: "claude", Agent: "claude", At: time.Now()})
 	quitsOn(f, "w1:p1", sidB, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidB))
@@ -1093,6 +1100,7 @@ func TestEngineSwitchKeepsTheHandoffForTheNextMessage(t *testing.T) {
 // dialog (firstAfterDialog) goes in with the handoff, and the handoff still on the record is not put in front of the
 // next message as well.
 func TestEngineSwitchHandoffGoesInOnceWithTheHeldFirstMessage(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	withFirstAfterDialog(t, 10*time.Second, 20*time.Millisecond)
 	n, f, home, cwd, _ := codexSwitchNode(t)
 	n.state.setPendingSwitch(sidB, &proto.PendingSwitch{Launcher: "claude", Agent: "claude", At: time.Now()})
@@ -1215,6 +1223,7 @@ func TestEngineSwitchKeepsTheHandoffUntilTheMessageIsIn(t *testing.T) {
 // A switch whose codex-start said it could not run the launcher falls back, even when the shell it failed back to
 // comes in front only a moment after the start gave up.
 func TestEngineSwitchFallsBackWhenCodexStartFailedLate(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	withShortCodexWaits(t, time.Second, time.Second)
 	n, f, _, cwd, _ := switchNode(t, proto.StatusIdle, nil)
 	n.state.setPendingSwitch(sidA, &proto.PendingSwitch{Launcher: "cx", Agent: "codex", At: time.Now()})
@@ -1318,6 +1327,7 @@ func TestTookUpAgain(t *testing.T) {
 // is looked at again as soon as the switch holds it, before the first Ctrl+C: a fresh session takes the conversation at
 // once, without waiting for that lock.
 func TestEngineSwitchLooksAgainBeforeTheQuit(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, _, cwd, _ := codexSwitchNode(t)
 	unlock := n.typing.lock(sidA) // a message to it going in
 	t.Cleanup(unlock)

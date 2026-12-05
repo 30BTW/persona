@@ -7,6 +7,7 @@ import (
 )
 
 func TestStartEchoCorrelatesItsFirstInput(t *testing.T) {
+	useSignedInClaudeProbe(t)
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "proj"))
 	named := "0e000000-0000-4000-8000-0000000000bb"
