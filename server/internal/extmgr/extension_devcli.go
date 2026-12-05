@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -100,8 +101,18 @@ func (c *extensionClient) devHang(ctx context.Context, p *devProject, stdout io.
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("extension.dev.json: %w", err)
 	}
+	// No extension.dev.json means no dev settings: send an empty object. A nil RawMessage would encode as JSON null,
+	// which the hub's strict config-object validation rejects with 400 (#23175).
+	config := dc.Config
+	if len(config) == 0 {
+		config = json.RawMessage(`{}`)
+	}
 	var d ExtensionDetail
-	if err := c.do(ctx, "POST", "/api/v1/extensions/-/dev", map[string]any{"dir": p.dir, "config": dc.Config, "secrets": dc.Secrets}, &d); err != nil {
+	if err := c.do(ctx, "POST", "/api/v1/extensions/-/dev", map[string]any{
+		"dir":     p.dir,
+		"config":  config,
+		"secrets": dc.Secrets,
+	}, &d); err != nil {
 		return err
 	}
 	if len(d.NeedsSetup) > 0 {
