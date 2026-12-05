@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -188,4 +189,84 @@ func TestAgyOutsideSendUnseen(t *testing.T) {
 	if got := calls(); len(got) != 0 {
 		t.Fatalf("send_unseen sent %+v", got)
 	}
+}
+
+func TestAgyIsACPRecognizesLeadingGlobalFlags(t *testing.T) {
+	oldArgv := processArgv
+	t.Cleanup(func() { processArgv = oldArgv })
+	cases := []struct {
+		name string
+		argv []string
+		want bool
+	}{
+		{"plain acp", []string{"/usr/local/bin/agy", "acp"}, true},
+		{"inbox settings before acp", []string{"/usr/local/bin/agy", "--settings", "/tmp/policy/settings.json", "acp", "--gemini-dir", "/tmp/policy/gemini", "--include-default-customizations=false"}, true},
+		{"single-dash go flag before acp", []string{"agy", "-settings", "/tmp/policy/settings.json", "acp"}, true},
+		{"inline settings before acp", []string{"agy", "--settings=/tmp/policy/settings.json", "acp"}, true},
+		{"multiple global flags before acp", []string{"agy", "--gemini_dir", "/tmp/g", "--app_data_dir", "/tmp/a", "--log-file", "/tmp/agy.log", "--settings", "/tmp/s.json", "acp"}, true},
+		{"double-dash directly before acp", []string{"agy", "--settings", "/tmp/s.json", "--", "acp"}, true},
+		{"terminal interactive no args", []string{"agy"}, false},
+		{"empty argv", nil, false},
+		{"trailing value flag missing value", []string{"agy", "--settings"}, false},
+		{"terminal settings value is acp", []string{"agy", "--settings", "acp"}, false},
+		{"terminal print prompt is acp", []string{"agy", "-p", "acp"}, false},
+		{"terminal continue flag", []string{"agy", "-c"}, false},
+		{"double-dash before non-acp arg", []string{"agy", "--", "chat"}, false},
+		{"triple-dash malformed flag fails closed", []string{"agy", "---settings", "/tmp/s.json", "acp"}, false},
+		{"unknown leading flag fails closed", []string{"agy", "--unknown-flag", "acp"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			processArgv = func(int) ([]string, error) { return tc.argv, nil }
+			if got := agyIsACP(9999); got != tc.want {
+				t.Fatalf("agyIsACP(%q) = %v, want %v", tc.argv, got, tc.want)
+			}
+		})
+	}
+	t.Run("unreadable argv fails closed", func(t *testing.T) {
+		processArgv = func(int) ([]string, error) { return nil, errors.New("unreadable") }
+		if agyIsACP(9999) {
+			t.Fatal("agyIsACP returned true on processArgv error")
+		}
+	})
+
+	// End-to-end through agyBrainHolders using real agyIsACP: external Inbox/Guest ACP worker with
+	// leading --settings must be skipped, while a terminal agy and an unreadable-argv agy are kept.
+	t.Run("agyBrainHolders skips external inbox acp worker end-to-end", func(t *testing.T) {
+		oldProcs, oldFiles := agyListProcs, agyProcFiles
+		t.Cleanup(func() { agyListProcs, agyProcFiles = oldProcs, oldFiles })
+		live := os.Getppid()
+		const inboxACP = 4001
+		const unreadPID = 4002
+		agyListProcs = func(context.Context) (map[int]proc, error) {
+			return map[int]proc{
+				live:      {ppid: 1, cmd: "agy"},
+				inboxACP:  {ppid: 1, cmd: "agy"},
+				unreadPID: {ppid: 1, cmd: "agy"},
+			}, nil
+		}
+		processArgv = func(pid int) ([]string, error) {
+			switch pid {
+			case inboxACP:
+				return []string{"/usr/local/bin/agy", "--settings", "/tmp/policy/settings.json", "acp", "--gemini-dir", "/tmp/policy/gemini"}, nil
+			case live:
+				return []string{"agy", "--settings", "/tmp/user.json"}, nil
+			default:
+				return nil, errors.New("EPERM")
+			}
+		}
+		agyProcFiles = func(_ context.Context, pid int) ([]string, bool) {
+			if pid == inboxACP {
+				t.Errorf("agyBrainHolders inspected files of external Inbox ACP worker pid %d", pid)
+			}
+			if pid == live {
+				return []string{"/a/brain/" + agyTestID}, true
+			}
+			return []string{"/a/brain/" + agyOtherTestID}, true
+		}
+		open, ok := agyBrainHolders(t.Context())
+		if !ok || len(open) != 2 || len(open[agyTestID]) != 1 || open[agyTestID][0] != live || len(open[agyOtherTestID]) != 1 || open[agyOtherTestID][0] != unreadPID {
+			t.Fatalf("agyBrainHolders = %v (ok=%v), want live + unreadPID only", open, ok)
+		}
+	})
 }

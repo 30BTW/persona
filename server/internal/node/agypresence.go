@@ -177,11 +177,48 @@ func agyBrainHolders(ctx context.Context) (map[string][]int, bool) {
 	return open, ctx.Err() == nil
 }
 
-// agyIsACP: pid is an `agy acp`, a companion's agy, under this node or not (argv[1] is acp; a terminal agy has none
-// or flags). Unreadable arguments count as a terminal's.
+// agyIsACP: pid is an `agy acp`, a companion's agy, under this node or not (including Inbox/Guest workers started
+// with leading global flags such as `agy --settings <path> acp ...`). Unreadable arguments count as a terminal's.
 var agyIsACP = func(pid int) bool {
 	argv, err := processArgv(pid)
-	return err == nil && len(argv) > 1 && argv[1] == "acp"
+	return err == nil && agyArgvIsACP(argv)
+}
+
+// agyArgvIsACP reports whether argv starts an `agy acp` process after skipping known leading global flags.
+// Unknown leading flags and missing flag values fail closed so terminal invocations (e.g. `agy --settings acp`) are never skipped.
+func agyArgvIsACP(argv []string) bool {
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if arg == "--" {
+			return i+1 < len(argv) && argv[i+1] == "acp"
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			return arg == "acp"
+		}
+		// Go's flag package accepts both -name and --name, while rejecting ---name or leading "=".
+		trimmed := arg[1:]
+		if strings.HasPrefix(trimmed, "-") {
+			trimmed = trimmed[1:]
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "=") {
+			return false
+		}
+		name, _, hasInline := strings.Cut(trimmed, "=")
+		switch name {
+		case "settings", "gemini_dir", "app_data_dir", "log-file", "add-dir", "agent",
+			"conversation", "r", "resume", "effort", "i", "prompt-interactive",
+			"input-format", "json-schema", "mode", "model", "output-format",
+			"p", "print", "prompt", "print-timeout", "project":
+			if !hasInline {
+				i++
+			}
+		case "c", "continue", "dangerously-skip-permissions", "disable-slash-commands",
+			"new-project", "remote-agent", "remote-control", "sandbox":
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // procUnder: pid descends from ancestor in procs.
