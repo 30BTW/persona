@@ -208,6 +208,25 @@ class CounterTests(unittest.TestCase):
         self.assertEqual({"bare-id": {"Clip.MachineID": 1}}, after["metrics"])
         self.assertEqual(before["wide"], after["wide"])  # the alias is not a struct: the lift keeps the wide count
 
+    def test_the_counts_file_backend_reads_the_go_counter_document(self):
+        # The JSON document TestEmit writes to WIRE_COUNTS_OUT is exactly what --counts-file / WIRE_COUNTS_FILE reads.
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Path(tmp) / "server"
+            (server / "internal/kbwire").mkdir(parents=True)
+            # Count walks the four handler packages as well as the contract packages; their directories must exist.
+            for name in ("hub", "assistant", "devices", "extmgr"):
+                (server / "internal" / name).mkdir(parents=True)
+            (server / "internal/archguard/testdata").mkdir(parents=True)
+            (server / "internal/archguard/testdata/contracts.txt").write_text("internal/kbwire\n")
+            (server / "internal/kbwire/a.go").write_text(
+                "package kbwire\ntype Clip struct { State string }\n")
+            counts = w.run_counter_in(server)
+            document = Path(tmp) / "counts.json"
+            document.write_text(json.dumps({"metrics": counts["metrics"], "wide": counts["wide"]}), encoding="utf-8")
+            loaded = w.counts_file_counter(document)()
+        self.assertEqual(counts, loaded)
+        self.assertEqual({"bare-enum-state": {"Clip.State": 1}}, loaded["metrics"])
+
 
 @unittest.skipUnless(shutil.which("go") and shutil.which("git"), "go or git is not on PATH")
 class MergeGateTests(unittest.TestCase):
