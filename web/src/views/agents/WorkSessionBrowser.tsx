@@ -24,6 +24,7 @@ import { SESSION_LIST_METRICS } from "../../ui/list-metrics";
 import { SearchField } from "../../ui/SearchField";
 import { StatusMark } from "../../ui/StatusMark";
 import { PagedSessionList, scrollParent } from "./PagedSessionList";
+import { ListLoading } from "../../ui/ListError";
 
 export interface WorkSessionBrowserProps {
   activeSession?: { machineId: string; sessionId: string };
@@ -156,7 +157,7 @@ function DimensionChoices({ dimension, options, selected, toggle, loading }: {
           {!loading && <span className="tabular-nums text-ink-3">{choice.count}</span>}
         </label>
       ))}
-      {!choices.length && <p className="py-1 text-xs text-ink-3">{loading ? t("sidebar.loading") : copy("no_options")}</p>}
+      {!choices.length && (loading ? <ListLoading /> : <p className="py-1 text-xs text-ink-3">{copy("no_options")}</p>)}
     </div>
   </fieldset>;
 }
@@ -217,7 +218,7 @@ export function WorkSessionBrowser(props: WorkSessionBrowserProps) {
   const machines = useStore((s) => s.machines);
   if (features.includes(WORK_SESSION_DIMENSIONS_FEATURE)) return <DimensionsBrowser {...props} machines={machines} />;
   if (!features.includes(SESSIONS_LIST_FEATURE) && conn === "connecting") {
-    return <p role="status" className="px-2 py-2 text-xs text-ink-3">{t("sidebar.loading")}</p>;
+    return <ListLoading />;
   }
   return <LegacyBrowser {...props} machines={machines} />;
 }
@@ -371,7 +372,7 @@ function DimensionsBrowser({ activeSession, onSelect, machines }: WorkSessionBro
         </div>;
       })}
     </div>
-    {page.loading && <p role="status" className="px-2 py-2 text-xs text-ink-3">{t("sidebar.loading")}</p>}
+    {page.loading && <ListLoading />}
     {page.error && <div className="px-2 py-2"><p role="alert" className="text-xs text-red">{page.error}</p>
       <Button onClick={() => void list.retry().catch(() => {})}>{t("sidebar.retry")}</Button></div>}
     {page.loaded && !page.loading && !page.error && !page.rows.length &&

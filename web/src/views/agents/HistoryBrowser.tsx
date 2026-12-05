@@ -22,6 +22,7 @@ import { Button, useNow } from "../../ui/atoms";
 import { SearchField } from "../../ui/SearchField";
 import { WindowedRows } from "../WindowedRows";
 import { WorkSessionRow } from "./WorkSessionBrowser";
+import { ListLoading } from "../../ui/ListError";
 
 const copy = (key: string) => t(`session-history.${key}`);
 const selectClass = "min-h-8 min-w-0 flex-1 rounded-control bg-inset px-2 py-1 text-xs text-ink shadow-hairline focus-visible:outline-accent [@media(pointer:coarse)]:min-h-11";
@@ -174,7 +175,7 @@ export function HistoryBrowser({ activeSession }: { activeSession?: { machineId:
     {pendingOutsideList && <p role="status" aria-busy="true" className="px-2 py-2 text-xs text-ink-3">
       {t("session-history.resume_named", { title: sessionTitle(pending.session) })}…
     </p>}
-    {loading && <p role="status" className="px-2 py-2 text-xs text-ink-3">{t("sidebar.loading")}</p>}
+    {loading && <ListLoading />}
     {error && <div role="alert" className="px-2 py-2 text-xs text-red">{error} <Button tone="quiet" onClick={() => { retryFullAgentSessions(); void model.retry(); }}>{t("sidebar.retry")}</Button></div>}
     {groups.map(group => <section key={group.key} data-history-day={group.key}>
       <h2 className="flex items-baseline gap-2 bg-inset px-2 py-1.5 text-xs font-medium text-ink-2">

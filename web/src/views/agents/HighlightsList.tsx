@@ -37,6 +37,7 @@ const MoveToDirectionDialog = lazyDialog(() => import("../MoveToDirectionDialog"
 import { type GoFn, GroupCount, type RegFn, type RowMenuFn, Section, SidebarGroup } from "../SidebarParts";
 import { SessionRow } from "../SidebarRows";
 import { NeedsCount, ShowMoreRow } from "../SidebarSection";
+import { ListLoading } from "../../ui/ListError";
 
 const REFRESH_THROTTLE_MS = 5_000;
 
@@ -303,7 +304,7 @@ export function HighlightsList({
       )}
 
       {loading && !data && (
-        <div className="px-2 py-1.5 text-label text-ink-3">{t("sidebar.loading")}</div>
+        <ListLoading />
       )}
 
       {!loading && !data && error && (
