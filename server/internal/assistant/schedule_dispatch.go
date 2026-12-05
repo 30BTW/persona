@@ -2,22 +2,25 @@ package assistant
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// scheduledRunDispatch is the durable pending-dispatch record written to assistant.delayed_waits before runDue
-// persists assistant.tasks. It preserves at-most-once semantics across restarts:
+// scheduledRunDispatch is the durable dispatch/watch identity for an initial scheduled run or an automatic retry.
+// Initial runs write it to assistant.delayed_waits before runDue persists assistant.tasks, preserving at-most-once
+// semantics across restarts:
 //   - unclaimed (Claim == ""): definitely not dispatched yet; recovery either dispatches it or records a visible skip.
 //   - claimed without RunID (Claim != "", RunID == ""): delivery is uncertain unless assistant.runs already holds the
 //     occurrence; otherwise recovery marks the run failed with delivery_unknown and never sends again.
 //   - watching (RunID != ""): already delivered and recorded; recovery rebuilds watchScheduledRun for the remaining
 //     watch budget without resending.
+//
+// A delayed retry keeps scheduledLimitRetry as its pre-dispatch authority and attaches this record under its claim
+// immediately before runTask; RunID then has the same watching meaning as it does for an initial run.
 type scheduledRunDispatch struct {
 	TaskID    string    `json:"task_id"`
 	Kind      string    `json:"kind"`
@@ -61,10 +64,11 @@ func (d *scheduledRunDispatch) setWatching(run ScheduleRun, machineName, promptR
 
 // scheduledRunWatch carries in-memory tracking options for an active or rebuilt watchScheduledRun goroutine.
 type scheduledRunWatch struct {
-	waitID  string
-	token   string
-	rebuilt bool
-	timeout time.Duration
+	waitID   string
+	token    string
+	rebuilt  bool
+	timeout  time.Duration
+	baseline scheduledrun.Baseline
 }
 
 // scheduledDispatchTracker links an in-flight runTaskTracked call to its claimed delayed_waits entry.
@@ -72,6 +76,7 @@ type scheduledDispatchTracker struct {
 	waitID   string
 	token    string
 	watching bool
+	baseline scheduledrun.Baseline
 }
 
 // scheduledDispatchPlan is the outcome of validating an unclaimed pending dispatch against live schedule state.
@@ -84,14 +89,9 @@ type scheduledDispatchPlan struct {
 	task       Task
 }
 
-func scheduledDispatchWaitID(taskID string, due, startedAt time.Time) string {
-	sum := sha256.Sum256([]byte(taskID + "\x00" + due.UTC().Format(time.RFC3339Nano) + "\x00" + startedAt.UTC().Format(time.RFC3339Nano)))
-	return "dispatch_" + hex.EncodeToString(sum[:12])
-}
-
 func newScheduledDispatchWait(t Task, due, startedAt, readyAt time.Time) delayedWait {
 	return delayedWait{
-		ID:   scheduledDispatchWaitID(t.ID, due, startedAt),
+		ID:   scheduledrun.DispatchWaitID(t.ID, due, startedAt),
 		Kind: delayedScheduledDispatch,
 		At:   readyAt.UTC(),
 		Dispatch: &scheduledRunDispatch{
@@ -124,13 +124,7 @@ func findScheduledOccurrenceRun(runs []ScheduleRun, d *scheduledRunDispatch) (Sc
 	}
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
-		if r.RefID != d.TaskID || r.Manual || r.Retried {
-			continue
-		}
-		if !d.Due.IsZero() && r.Due.Equal(d.Due) {
-			return r, true
-		}
-		if d.Due.IsZero() && !r.At.Before(d.StartedAt) {
+		if scheduledrun.InitialRunMatches(d.TaskID, d.Due, d.StartedAt, r.RefID, r.Due, r.At, r.Manual, r.Retried) {
 			return r, true
 		}
 	}
@@ -167,7 +161,8 @@ func (s *Service) scheduledDispatchDecision(ctx context.Context, w delayedWait, 
 		return scheduledDispatchPlan{}, nil
 	}
 	if cur.Repeat == repeatOnce {
-		if cur.Enabled && cur.At.After(now) {
+		if cur.Enabled {
+			// Every re-armed one-off belongs to runDue, including one already due during recovery.
 			return scheduledDispatchPlan{}, nil
 		}
 		return scheduledDispatchPlan{run: true, task: cur}, nil
@@ -267,7 +262,7 @@ func (s *Service) runScheduledDispatch(ctx context.Context, w delayedWait, taskH
 	if w.Dispatch == nil {
 		return
 	}
-	if restored && !waitForDelayedWait(ctx, w.At) {
+	if restored && !scheduledrun.WaitForDeadline(ctx, w.At) {
 		return
 	}
 	if ctx.Err() != nil || s.stopping.Load() {
@@ -627,26 +622,32 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 	} else {
 		run.of = d.RunOf
 	}
+	if w.Kind == delayedScheduledRetry {
+		run.Retried = true
+	}
 	run.noticeOrigin = failureNoticeOrigin{MachineID: d.MachineID, SessionID: d.SessionID}
 	run.noticeOriginSet = true
 	task.promptRunID = d.PromptRunID
 	task.quietOK = d.QuietOK
 
+	dev := Device{ID: run.MachineID, Name: d.RunMachineName}
+	if m, ok := s.device(ctx, run.MachineID); ok {
+		dev = m
+	}
 	remaining := runWatchTimeout
 	if !run.At.IsZero() {
 		remaining = runWatchTimeout - s.scheduleNow().Sub(run.At)
 	}
 	if remaining <= 0 || run.MachineID == "" || run.SessionID == "" {
-		s.abandonFailureNoticeRun(task, run)
+		if err := s.recordScheduledWatchUnknown(ctx, task, run, &dev); err != nil {
+			s.logf("record expired scheduled watcher %s: %v", w.ID, err)
+			return false
+		}
 		if err := s.completeScheduledDispatchWatch(context.Background(), w.ID, w.Claim, run.ID); err != nil {
 			s.logf("clear expired scheduled watcher %s: %v", w.ID, err)
 			return false
 		}
 		return true
-	}
-	dev := Device{ID: run.MachineID, Name: d.RunMachineName}
-	if m, ok := s.device(ctx, run.MachineID); ok {
-		dev = m
 	}
 	if d.StateRunKey != "" && task.Repeat != repeatOnce && task.StateNote.revision() == d.StateRevision {
 		openedAt := run.At

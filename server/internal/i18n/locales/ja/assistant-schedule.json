@@ -77,6 +77,7 @@
   "run_if_failed": "事前チェックに失敗しました：{error}",
   "retry_unknown": "自動再試行中に Persona が再起動したため、送信できたか確認できません。重複を避けるため、再送していません。",
   "dispatch_unknown": "この定期タスクの開始中に Persona が再起動したため、送信できたか確認できません。重複を避けるため、再送していません。",
+  "watch_unknown": "Persona は監視期限までにこの定期タスクの結果を確認できませんでした。作業の重複を避けるため、再実行していません。",
   "todo_no_evidence": "Agentの新しい回答、完了条件の状態変更、明示的な進捗報告は確認できませんでした。",
   "todo_stalled_other": "{name}：定期確認で進捗を確認できませんでした（連続{count}回目）。{reason}",
   "todo_decide": "{reason}方法を変えますか、それとも待ちますか？",

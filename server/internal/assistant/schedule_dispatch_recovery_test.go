@@ -86,6 +86,89 @@ func saveTasksForDispatchTest(t *testing.T, s *Service, tasks ...Task) {
 	}
 }
 
+func testOneOffDispatchAfterRestart(t *testing.T, st Store, rearmDue bool) {
+	t.Helper()
+	n := readyHub()
+	first := newServiceOn(t, n, st)
+	now := time.Now().UTC()
+	due := now.Add(-time.Minute)
+	task := Task{ID: "once_crash", Title: "Check deployment", Prompt: "Check status", Repeat: repeatOnce,
+		At: due, Enabled: true}
+	saveTasksForDispatchTest(t, first, task)
+
+	crashStore := &crashAfterTasksSaveStore{Store: st, armed: true, crashed: make(chan struct{})}
+	first.setStore(func() Store { return crashStore })
+	go first.runDue(context.Background(), now)
+	select {
+	case <-crashStore.crashed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first manager did not commit assistant.tasks")
+	}
+	if got := n.sent(); got != 0 {
+		t.Fatalf("crashed manager sent %d times before restart, want 0", got)
+	}
+	var persisted []Task
+	if _, err := st.Setting(context.Background(), tasksKey, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted) != 1 || persisted[0].Enabled || !persisted[0].LastRun.Equal(now) {
+		t.Fatalf("persisted tasks = %+v, want disabled one-off marked started at %v", persisted, now)
+	}
+	second := newServiceOn(t, n, st)
+	second.turnPoll = 20 * time.Millisecond
+	if rearmDue {
+		persisted[0].Enabled = true
+		if err := st.PutSetting(context.Background(), tasksKey, persisted); err != nil {
+			t.Fatal(err)
+		}
+		n.setItems(proto.Item{ID: "reply-1", Role: "assistant", Kind: proto.KindText, Text: "Checked"})
+		n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Status: proto.StatusDone,
+			State: proto.StateIdle, Assistant: true, LastText: "Checked"})
+		if !second.restoreDelayedWaits(context.Background()) {
+			t.Fatal("replacement manager could not restore the re-armed one-off")
+		}
+		waitFor(t, "recovery to release the re-armed one-off to runDue", func() bool {
+			doc, err := second.readDelayedWaits(context.Background())
+			return err == nil && len(doc.Waits) == 0
+		})
+		second.runDue(context.Background(), time.Now())
+		second.sched.inflight.Wait()
+		if got := n.sent(); got != 1 {
+			t.Fatalf("recovery and runDue dispatched the re-armed one-off %d times, want 1", got)
+		}
+		return
+	}
+
+	n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Status: proto.StatusWorking,
+		State: proto.StateWorking, Assistant: true})
+	runCtx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go second.Run(runCtx)
+	waitFor(t, "replacement manager to dispatch the interrupted one-off", func() bool { return n.sent() == 1 })
+	waitFor(t, "recovered one-off run to be recorded", func() bool {
+		_, runs := scheduleState(second)
+		return slices.ContainsFunc(runs, func(r ScheduleRun) bool {
+			return r.RefID == task.ID && r.Status == runOK && r.Due.Equal(due)
+		})
+	})
+	waitFor(t, "watchScheduledRun to observe the running one-off session", func() bool {
+		return n.watcherReadAfter(0, "s1") != ""
+	})
+	n.setItems(proto.Item{ID: "reply-1", Role: "assistant", Kind: proto.KindText, Text: "Checked"})
+	n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Status: proto.StatusDone,
+		State: proto.StateIdle, Assistant: true, LastText: "Checked"})
+	waitFor(t, "completed watcher to clear delayed_waits", func() bool {
+		doc, err := second.readDelayedWaits(context.Background())
+		return err == nil && len(doc.Waits) == 0
+	})
+	stop()
+	third := newServiceOn(t, n, st)
+	third.restoreDelayedWaits(context.Background())
+	if got := n.sent(); got != 1 {
+		t.Fatalf("third manager dispatched again: sends=%d, want 1", got)
+	}
+}
+
 func TestRunDueRestartBetweenStartedAndDispatch(t *testing.T) {
 	stores := []struct {
 		name string
@@ -98,71 +181,10 @@ func TestRunDueRestartBetweenStartedAndDispatch(t *testing.T) {
 	for _, backend := range stores {
 		t.Run(backend.name, func(t *testing.T) {
 			t.Run("one-off dispatches on replacement manager", func(t *testing.T) {
-				st := backend.make(t)
-				n := readyHub()
-				first := newServiceOn(t, n, st)
-				now := time.Now().UTC()
-				due := now.Add(-time.Minute)
-				task := Task{ID: "once_crash", Title: "Check deployment", Prompt: "Check status", Repeat: repeatOnce,
-					At: due, Enabled: true}
-				saveTasksForDispatchTest(t, first, task)
-
-				crashStore := &crashAfterTasksSaveStore{Store: st, armed: true, crashed: make(chan struct{})}
-				first.setStore(func() Store { return crashStore })
-				go first.runDue(context.Background(), now)
-				select {
-				case <-crashStore.crashed:
-				case <-time.After(3 * time.Second):
-					t.Fatal("first manager did not commit assistant.tasks")
-				}
-				if got := n.sent(); got != 0 {
-					t.Fatalf("crashed manager sent %d times before restart, want 0", got)
-				}
-
-				// Confirm assistant.tasks already consumed the one-off before the replacement boots.
-				var persisted []Task
-				if _, err := st.Setting(context.Background(), tasksKey, &persisted); err != nil {
-					t.Fatal(err)
-				}
-				if len(persisted) != 1 || persisted[0].Enabled || !persisted[0].LastRun.Equal(now) {
-					t.Fatalf("persisted tasks = %+v, want disabled one-off marked started at %v", persisted, now)
-				}
-
-				// Keep s1 working until watchScheduledRun itself polls it, then mark it done so delayed_waits clears deterministically.
-				n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Status: proto.StatusWorking,
-					State: proto.StateWorking, Assistant: true})
-
-				second := newServiceOn(t, n, st)
-				second.turnPoll = 20 * time.Millisecond
-				runCtx, stop := context.WithCancel(context.Background())
-				t.Cleanup(stop)
-				go second.Run(runCtx)
-				waitFor(t, "replacement manager to dispatch the interrupted one-off", func() bool {
-					return n.sent() == 1
-				})
-				waitFor(t, "recovered one-off run to be recorded", func() bool {
-					_, runs := scheduleState(second)
-					return slices.ContainsFunc(runs, func(r ScheduleRun) bool {
-						return r.RefID == task.ID && r.Status == runOK && r.Due.Equal(due)
-					})
-				})
-				waitFor(t, "watchScheduledRun to observe the running one-off session", func() bool {
-					return n.watcherReadAfter(0, "s1") != ""
-				})
-				n.setItems(proto.Item{ID: "reply-1", Role: "assistant", Kind: proto.KindText, Text: "Checked"})
-				n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Status: proto.StatusDone,
-					State: proto.StateIdle, Assistant: true, LastText: "Checked"})
-				waitFor(t, "completed watcher to clear delayed_waits", func() bool {
-					doc, err := second.readDelayedWaits(context.Background())
-					return err == nil && len(doc.Waits) == 0
-				})
-				stop()
-
-				third := newServiceOn(t, n, st)
-				third.restoreDelayedWaits(context.Background())
-				if got := n.sent(); got != 1 {
-					t.Fatalf("third manager dispatched again: sends=%d, want 1", got)
-				}
+				testOneOffDispatchAfterRestart(t, backend.make(t), false)
+			})
+			t.Run("re-armed due one-off belongs only to runDue", func(t *testing.T) {
+				testOneOffDispatchAfterRestart(t, backend.make(t), true)
 			})
 
 			t.Run("timely daily dispatches within catch-up window", func(t *testing.T) {
@@ -563,6 +585,46 @@ func TestRunDueClaimedDispatchAlreadyRecordedRebuildsWatcher(t *testing.T) {
 	})
 	if got := n.sent(); got != 0 {
 		t.Fatalf("already-recorded dispatch was resent %d times, want 0", got)
+	}
+}
+
+func TestRecoveredExpiredDispatchWatchRecordsUnknownOutcome(t *testing.T) {
+	st := withDelayedWaitCAS(&memStore{})
+	n := readyHub()
+	first := newServiceOn(t, n, st)
+	now := time.Now().UTC()
+	startedAt := now.Add(-runWatchTimeout - time.Minute)
+	task := Task{ID: "expired_watch", Title: "Nightly check", Prompt: "Check", Repeat: repeatInterval,
+		EveryMinutes: 60, At: now.Add(time.Hour), Enabled: true, LastRun: startedAt}
+	saveTasksForDispatchTest(t, first, task)
+	run := ScheduleRun{ID: "run_expired_watch", Kind: task.kind(), RefID: task.ID, Title: task.Title,
+		Due: startedAt, At: startedAt, Status: runOK, MachineID: "server", SessionID: "s1", of: startedAt}
+	first.recordRun(run)
+	w := newScheduledDispatchWait(task, run.Due, startedAt, startedAt)
+	w.Claim = "interrupted"
+	w.Dispatch.setWatching(run, "Example computer", "", false, "", 0)
+	if err := first.persistScheduledDispatches(context.Background(), []delayedWait{w}); err != nil {
+		t.Fatal(err)
+	}
+
+	second := newServiceOn(t, n, st)
+	if !second.restoreDelayedWaits(context.Background()) {
+		t.Fatal("expired watcher recovery failed")
+	}
+	_, runs := scheduleState(second)
+	if len(runs) != 1 || runs[0].ID != run.ID || runs[0].Status != runFailed || runs[0].Error == "" {
+		t.Fatalf("expired recovered watch left the run falsely successful: %+v", runs)
+	}
+	pushes := n.pushed()
+	if len(pushes) == 0 || pushes[len(pushes)-1].Body != runs[0].Error {
+		t.Fatalf("expired recovered watch did not alert the owner: %+v", pushes)
+	}
+	doc, err := second.readDelayedWaits(context.Background())
+	if err != nil || len(doc.Waits) != 0 {
+		t.Fatalf("settled expired watch remains durable: %+v, err=%v", doc.Waits, err)
+	}
+	if got := n.sent(); got != 0 {
+		t.Fatalf("expired watch replayed the task %d times", got)
 	}
 }
 

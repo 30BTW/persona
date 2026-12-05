@@ -77,6 +77,7 @@
   "run_if_failed": "运行前检查失败：{error}",
   "retry_unknown": "定时任务自动重试时 Persona 重启了，无法确认是否已发送，因此没有再次发送。",
   "dispatch_unknown": "启动这次定时任务时 Persona 重启了，无法确认是否已发送，因此没有再次发送。",
+  "watch_unknown": "监视到期前，Persona 仍无法确认这次定时任务的结果。为避免重复执行，没有再次运行。",
   "todo_no_evidence": "未观察到 Agent 新答复、验收项状态变化或显式进展上报。",
   "todo_stalled_other": "{name}：定时检查没看到进展（连续第 {count} 次）。{reason}",
   "todo_decide": "{reason}换做法，还是继续等？",

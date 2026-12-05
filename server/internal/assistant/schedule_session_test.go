@@ -6,11 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -20,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // The user's ask (2026-11-01): "run the same scheduled task in the same session". The first run starts the task's own
@@ -696,175 +692,6 @@ func TestTaskFlapMidTurnIsNotJudgedSilent(t *testing.T) {
 	}
 	if got := n.sent(); got != 1 {
 		t.Fatalf("the task is not run again: %d sends", got)
-	}
-}
-
-// silentRun only fails a turn known to be the run's and to have ended.
-func TestSilentRun(t *testing.T) {
-	task := Task{Prompt: "给我今天的早报"}
-	prompt := proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: "⏰ 早报（定时任务）\n\n给我今天的早报"}
-	empty := proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: ""}
-	end := proto.Item{ID: "e1", Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{DurationMS: 900}}
-	other := proto.Item{ID: "u2", Role: "user", Kind: proto.KindText, Text: "顺便看下明天的会"}
-	reply := proto.Item{ID: "a2", Role: "assistant", Kind: proto.KindText, Text: "今天三个会"}
-	for _, c := range []struct {
-		name  string
-		items []proto.Item
-		ran   bool
-		want  bool
-	}{
-		{"seen working, then no output", []proto.Item{prompt}, true, true},
-		{"an empty assistant item, not seen working", []proto.Item{prompt, empty}, false, false},
-		{"thinking, the model still going", []proto.Item{prompt, {ID: "t1", Role: "assistant", Kind: proto.KindThinking, Text: "想一想"}}, false, false},
-		{"an empty assistant item, seen working", []proto.Item{prompt, empty}, true, true},
-		{"the user mentions the task", []proto.Item{{ID: "u3", Role: "user", Kind: proto.KindText, Text: "给我今天的早报呢？"}}, true, false},
-		{"the end marker", []proto.Item{prompt, end}, false, true},
-		{"the prompt alone, state lagging", []proto.Item{prompt}, false, false},
-		{"the user's own next turn", []proto.Item{other, empty}, true, false},
-		{"it answered", []proto.Item{prompt, reply}, true, false},
-	} {
-		if got := silentRun(c.items, task, c.ran); got != c.want {
-			t.Errorf("%s: silentRun = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
-func TestSilentRunWithSelectedPrompt(t *testing.T) {
-	const reference = `<persona-context kind="skill" ref="review">Review</persona-context>`
-	task := Task{Prompt: reference + "\n\nReview notes", PromptSelections: true}
-	at := time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
-	prompt := taskPrompt(task, at, at, time.UTC, false, false, false)
-	user := proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: prompt}
-	empty := proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText}
-	if !silentRun([]proto.Item{user, empty}, task, true) {
-		t.Fatal("the completed selected prompt with no response was not recognized")
-	}
-	empty.Text = "The example looks good."
-	if silentRun([]proto.Item{user, empty}, task, true) {
-		t.Fatal("a selected prompt with a response was marked silent")
-	}
-}
-
-func TestReferenceOnlySilentRunMatchesItsOwnTurn(t *testing.T) {
-	file := `<persona-context kind="file" path="notes.txt" machine="fixture" cwd="/work" launcher="claude">Notes</persona-context>`
-	task := Task{Title: "Review", Prompt: file, PromptSelections: true, Repeat: repeatOnce, promptRunID: "run_current"}
-	at := time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
-	render := func(t Task) string {
-		return prompts.MessageSourceText(taskPrompt(t, at, at, time.UTC, true, false, false), taskMessageSource(t))
-	}
-	sent := render(task) + "\n\n" + prompts.RenderAssistantSelectedFiles([]prompts.AssistantSelectedFile{{Name: "notes.txt", Path: "/work/notes.txt"}}, "")
-	line := fmt.Sprintf(`{"uuid":"u1","parentUuid":null,"type":"user","message":{"role":"user","content":%q}}`, sent)
-	log := filepath.Join(t.TempDir(), "s.jsonl")
-	if err := os.WriteFile(log, []byte(line+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	reader := transcript.NewFile(log)
-	if _, err := reader.Refresh(); err != nil {
-		t.Fatal(err)
-	}
-	items, _, _ := reader.PageTurns(0, 1, 2000)
-	if len(items) != 1 {
-		t.Fatalf("node transcript did not retain the scheduled prompt: %+v", items)
-	}
-	current := items[0]
-	prior := task
-	prior.promptRunID = "run_previous"
-	another := proto.Item{ID: "other", Role: "user", Kind: proto.KindText, Text: render(prior)}
-	user := proto.Item{ID: "user", Role: "user", Kind: proto.KindText, Text: "Did the notes get reviewed?"}
-	end := proto.Item{ID: "end", Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{DurationMS: 300}}
-	for _, tc := range []struct {
-		name  string
-		items []proto.Item
-		ran   bool
-		want  bool
-	}{
-		{"ended", []proto.Item{current, end}, false, true},
-		{"seen working then idle", []proto.Item{current}, true, true},
-		{"prompt only with no end evidence", []proto.Item{current}, false, false},
-		{"different scheduled run with identical title and selections", []proto.Item{current, end, another, end}, true, false},
-		{"user follow-up", []proto.Item{current, end, user, end}, true, false},
-		{"nonempty reply", []proto.Item{current, {Role: "assistant", Kind: proto.KindText, Text: "Reviewed."}, end}, true, false},
-		{"tool call", []proto.Item{current, {Role: "assistant", Kind: proto.KindToolUse, ToolName: "Read"}, end}, true, false},
-		{"user interrupted", []proto.Item{current, {Role: "system", Kind: proto.KindNotice, Text: userStoppedNotice}, end}, true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := silentRun(tc.items, task, tc.ran); got != tc.want {
-				t.Fatalf("silentRun = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-// In a chat the task reuses, the node's one-turn page reaches back past this run's prompt (an injected one, not counted
-// as a turn) into the previous run, with its reply: the silent run is still found. Paged by the node's own reader
-// (transcript.PageTurns), not the fake hub, which counts every prompt as a turn (#8901).
-func TestSilentRunInAReusedChat(t *testing.T) {
-	task := Task{Title: "早报", Prompt: "给我今天的早报"}
-	at := time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
-	run := taskPrompt(task, at, at, time.UTC, false, false, true)
-	if prompts.ParseInjected(run) == nil {
-		t.Fatal("the run's prompt is not an injected one: the page would stop at it")
-	}
-	n := 0
-	line := func(b *strings.Builder, format string, args ...any) {
-		parent := "null"
-		if n > 0 {
-			parent = fmt.Sprintf(`"l%d"`, n)
-		}
-		n++
-		fmt.Fprintf(b, `{"uuid":"l%d","parentUuid":%s,"timestamp":"2026-11-16T08:%02d:00Z",`+format+"}\n", append([]any{n, parent, n}, args...)...)
-	}
-	user := func(b *strings.Builder, text string) {
-		line(b, `"type":"user","message":{"role":"user","content":%q}`, text)
-	}
-	reply := func(b *strings.Builder, text string) {
-		line(b, `"type":"assistant","message":{"role":"assistant","id":"m%d","content":[{"type":"text","text":%q}]}`, n+1, text)
-	}
-	tool := func(b *strings.Builder) {
-		line(b, `"type":"assistant","message":{"role":"assistant","id":"m%d","content":[{"type":"tool_use","id":"tu%d","name":"Read","input":{"file_path":"a.md"}}]}`, n+1, n+1)
-	}
-	end := func(b *strings.Builder) { line(b, `"type":"system","subtype":"turn_duration","durationMs":900`) }
-	page := func(build func(b *strings.Builder)) []proto.Item {
-		var b strings.Builder
-		build(&b)
-		p := filepath.Join(t.TempDir(), "s.jsonl")
-		if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		f := transcript.NewFile(p)
-		if _, err := f.Refresh(); err != nil {
-			t.Fatal(err)
-		}
-		items, _, _ := f.PageTurns(0, 1, 2000)
-		return items
-	}
-	previous := func(b *strings.Builder) { user(b, run); reply(b, "今天三个会"); end(b) }
-	for _, c := range []struct {
-		name  string
-		build func(b *strings.Builder)
-		want  bool
-	}{
-		{"a fresh chat", func(b *strings.Builder) { user(b, run); end(b) }, true},
-		{"after a run that replied", func(b *strings.Builder) { previous(b); user(b, run); end(b) }, true},
-		{"after a run that replied, seen working only", func(b *strings.Builder) { previous(b); user(b, run) }, true},
-		{"this run replied", func(b *strings.Builder) { previous(b); user(b, run); reply(b, "今天两个会"); end(b) }, false},
-		{"this run called a tool", func(b *strings.Builder) { previous(b); user(b, run); tool(b); end(b) }, false},
-		{"the user wrote since", func(b *strings.Builder) {
-			previous(b)
-			user(b, run)
-			end(b)
-			user(b, "顺便看下明天的会")
-			end(b)
-		}, false},
-	} {
-		items := page(c.build)
-		if got := silentRun(items, task, true); got != c.want {
-			t.Errorf("%s: silentRun = %v, want %v (page %+v)", c.name, got, c.want, items)
-		}
-	}
-	// The page did reach back: without the split, the previous run's reply hid the silence.
-	if items := page(func(b *strings.Builder) { previous(b); user(b, run); end(b) }); !slices.ContainsFunc(items, func(it proto.Item) bool { return it.Text == "今天三个会" }) {
-		t.Fatalf("the page did not reach the previous run: %+v", items)
 	}
 }
 

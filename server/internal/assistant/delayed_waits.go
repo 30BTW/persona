@@ -2,10 +2,9 @@ package assistant
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 )
 
 // delayedWaitsKey holds only work that must outlive this manager process. The scheduler and task ledger remain the
@@ -41,48 +40,18 @@ type delayedWaitDoc struct {
 	Waits    []delayedWait `json:"waits"`
 }
 
-var (
-	errDelayedWaitStore    = errors.New("delayed wait store unavailable")
-	errDelayedWaitConflict = errors.New("delayed wait update kept conflicting")
-)
+func (d *delayedWaitDoc) RevisionNumber() int64     { return d.Revision }
+func (d *delayedWaitDoc) SetRevisionNumber(n int64) { d.Revision = n }
 
-type delayedWaitCAS interface {
-	CompareSetting(context.Context, string, int64, any) (bool, error)
-}
+var errDelayedWaitStore = scheduledrun.ErrStore
+
+type delayedWaitCAS = scheduledrun.CASStore
 
 // updateDelayedWaits serializes local writers and uses the setting revision to fence other managers. repositorystore
 // exposes the database's CompareSetting; the PutSetting fallback keeps small test stores compatible.
 func (s *Service) updateDelayedWaits(ctx context.Context, change func(*delayedWaitDoc) (bool, error)) error {
-	st := s.store()
-	if st == nil {
-		return errDelayedWaitStore
-	}
-	s.delayedMu.Lock()
-	defer s.delayedMu.Unlock()
-	for range 32 {
-		var doc delayedWaitDoc
-		if _, err := st.Setting(ctx, delayedWaitsKey, &doc); err != nil {
-			return err
-		}
-		changed, err := change(&doc)
-		if err != nil || !changed {
-			return err
-		}
-		revision := doc.Revision
-		doc.Revision = revision + 1
-		if cas, ok := st.(delayedWaitCAS); ok {
-			saved, err := cas.CompareSetting(ctx, delayedWaitsKey, revision, doc)
-			if err != nil {
-				return err
-			}
-			if saved {
-				return nil
-			}
-			continue
-		}
-		return st.PutSetting(ctx, delayedWaitsKey, doc)
-	}
-	return errDelayedWaitConflict
+	return scheduledrun.UpdateCAS(ctx, s.store(), &s.delayedMu, delayedWaitsKey,
+		func() *delayedWaitDoc { return &delayedWaitDoc{} }, change)
 }
 
 func (s *Service) readDelayedWaits(ctx context.Context) (delayedWaitDoc, error) {
@@ -351,13 +320,32 @@ func (s *Service) finishUnknownScheduledDispatch(ctx context.Context, id, token 
 	})
 }
 
-// markScheduledDispatchWatching records the delivered run identity on the claimed dispatch wait so a restart
+// markScheduledRetryDispatching persists the retry occurrence before runTask can send it. If the process stops after
+// recordRun but before the watching transition, recovery can find this exact retry in assistant.runs without resending.
+func (s *Service) markScheduledRetryDispatching(ctx context.Context, id, token string, d *scheduledRunDispatch) (marked bool, err error) {
+	err = s.updateDelayedWaits(ctx, func(doc *delayedWaitDoc) (bool, error) {
+		marked = false
+		for i := range doc.Waits {
+			w := &doc.Waits[i]
+			if w.Kind == delayedScheduledRetry && w.ID == id && w.Claim == token && !w.Unknown && w.Retry != nil &&
+				(w.Dispatch == nil || w.Dispatch.RunID == "") {
+				w.Dispatch = d
+				marked = true
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	return marked, err
+}
+
+// markScheduledDispatchWatching records the delivered run identity on a claimed dispatch or retry wait so a restart
 // rebuilds its watcher instead of treating the claim as delivery_unknown or sending again.
 func (s *Service) markScheduledDispatchWatching(ctx context.Context, id, token string, run ScheduleRun, machineName, promptRunID string, quietOK bool, stateRunKey string, stateRevision uint64) error {
 	return s.updateDelayedWaits(ctx, func(doc *delayedWaitDoc) (bool, error) {
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
-			if w.Kind == delayedScheduledDispatch && w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil {
+			if (w.Kind == delayedScheduledDispatch || w.Kind == delayedScheduledRetry) && w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil {
 				w.Dispatch.setWatching(run, machineName, promptRunID, quietOK, stateRunKey, stateRevision)
 				return true, nil
 			}
@@ -373,7 +361,7 @@ func (s *Service) upgradeClaimedScheduledDispatchToWatching(ctx context.Context,
 		updated, ok = delayedWait{}, false
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
-			if w.Kind == delayedScheduledDispatch && w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil {
+			if (w.Kind == delayedScheduledDispatch || w.Kind == delayedScheduledRetry) && w.ID == id && w.Claim == token && !w.Unknown && w.Dispatch != nil {
 				w.Dispatch.setWatching(run, machineName, w.Dispatch.PromptRunID, w.Dispatch.QuietOK, w.Dispatch.StateRunKey, w.Dispatch.StateRevision)
 				updated, ok = *w, true
 				return true, nil
@@ -387,7 +375,7 @@ func (s *Service) upgradeClaimedScheduledDispatchToWatching(ctx context.Context,
 func (s *Service) completeScheduledDispatchWatch(ctx context.Context, id, token, runID string) error {
 	return s.updateDelayedWaits(ctx, func(doc *delayedWaitDoc) (bool, error) {
 		for i, w := range doc.Waits {
-			if w.Kind != delayedScheduledDispatch || w.ID != id || w.Unknown {
+			if (w.Kind != delayedScheduledDispatch && w.Kind != delayedScheduledRetry) || w.ID != id || w.Unknown {
 				continue
 			}
 			matched := (w.Dispatch != nil && runID != "" && w.Dispatch.RunID == runID) || (token != "" && w.Claim == token)
@@ -574,14 +562,16 @@ func (s *Service) restoreDelayedWaits(ctx context.Context) bool {
 			if w.Retry == nil {
 				continue
 			}
-			if w.Claim != "" {
-				found, err := s.markScheduledRetryUnknown(ctx, w.ID, w.Claim)
-				if err != nil {
-					s.logf("recover scheduled retry %s: %v", w.ID, err)
+			if w.Dispatch != nil && w.Dispatch.RunID != "" {
+				if !s.recoverScheduledDispatchWatch(ctx, w) {
 					restored = false
 					continue
 				}
-				if found && !s.recoverScheduledLimitRetry(ctx, w) {
+				s.delayedRestored[w.ID] = true
+				continue
+			}
+			if w.Claim != "" {
+				if !s.recoverClaimedScheduledRetry(ctx, w) {
 					restored = false
 					continue
 				}
@@ -653,24 +643,6 @@ func (s *Service) delayedWaitsRecoveryLoop(ctx context.Context) {
 		case <-timer.C:
 		}
 	}
-}
-
-// waitForDelayedWait retains the watcher's ownership until its deadline, while a service stop leaves the durable
-// record pending for the next manager.
-func waitForDelayedWait(ctx context.Context, at time.Time) bool {
-	timer := time.NewTimer(max(time.Until(at), 0))
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
-func receiptRecheckWaitID(machine, sid string, at time.Time) string {
-	sum := sha256.Sum256([]byte(machine + "\x00" + sid + "\x00" + at.UTC().Format(time.RFC3339Nano)))
-	return "receipt_" + hex.EncodeToString(sum[:12])
 }
 
 func delayedWaitRetryAt() time.Time { return time.Now().Add(5 * time.Second) }

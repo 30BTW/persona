@@ -172,6 +172,7 @@ go server/internal/assistant/routinecheck core
 go server/internal/assistant/runtimebusy core
 go server/internal/assistant/saved core
 go server/internal/assistant/schedulebackoff core
+go server/internal/assistant/scheduledrun core
 go server/internal/assistant/schedulewatch core
 go server/internal/assistant/screencard core
 go server/internal/assistant/segmentrotate core

@@ -3,6 +3,8 @@ package assistant
 import (
 	"context"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 )
 
 // receiptRecheck binds a delayed look to the exact task-agent association that needed it. A session later linked to
@@ -29,7 +31,7 @@ func (s *Service) newReceiptRecheck(ctx context.Context, machine, sid string, at
 			}
 		}
 	}
-	return delayedWait{ID: receiptRecheckWaitID(machine, sid, at), Kind: delayedReceiptRecheck, At: at, Receipt: r}
+	return delayedWait{ID: scheduledrun.ReceiptWaitID(machine, sid, at), Kind: delayedReceiptRecheck, At: at, Receipt: r}
 }
 
 // armReceiptRecheck retains the existing earliest-deadline map semantics. Superseded persisted timers lose their

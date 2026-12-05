@@ -55,6 +55,7 @@ func TestRestoredScheduledRetryRearmsOnWorkReadError(t *testing.T) {
 			st := &scheduledRetryWorkStore{delayedWaitTestStore: &delayedWaitTestStore{Store: &memStore{}}, workStore: &workMemStore{}}
 			_, node, w := newDelayedRetryFixture(t, st)
 			next := newServiceOn(t, node, st)
+			next.turnPoll = 10 * time.Millisecond
 			if phase == "after claim" {
 				// The first validation sees a working turn. It ends before cancellation is revalidated under the claim.
 				var firstRead atomic.Bool
@@ -75,6 +76,14 @@ func TestRestoredScheduledRetryRearmsOnWorkReadError(t *testing.T) {
 			}
 			st.failRead.Store(false)
 			<-time.After(time.Until(doc.Waits[0].At))
+			waitFor(t, "the recovered retry to retain its durable watcher", func() bool {
+				doc, err := next.readDelayedWaits(ctx)
+				return err == nil && len(doc.Waits) == 1 && doc.Waits[0].Dispatch != nil && doc.Waits[0].Dispatch.RunID != ""
+			})
+			node.answerNode(DeviceSessionGet, nil)
+			node.setItems(proto.Item{ID: "work-retry-reply", Role: "assistant", Kind: proto.KindText, Text: "Done"})
+			node.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Cwd: "/assistant",
+				Status: proto.StatusDone, State: proto.StateIdle, LastText: "Done", UpdatedAt: time.Now()})
 			waitFor(t, "the recovered retry to complete", func() bool {
 				doc, err := next.readDelayedWaits(ctx)
 				return err == nil && len(doc.Waits) == 0

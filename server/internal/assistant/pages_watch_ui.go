@@ -912,9 +912,9 @@ func (s *Service) runPageRefresh(watchCtx context.Context, pageID, routineID str
 		return
 	}
 	s.notePageRefreshStarted(pageID, runID, startAt)
-	ended, _ := s.waitTurnEndOnReady(watchCtx, sess.MachineID, sess.SessionID, func() {
+	ended, _ := s.waitTurnEndTracked(watchCtx, sess.MachineID, sess.SessionID, func() {
 		s.notePageRefreshWatching(pageID, runID)
-	})
+	}, false)
 	if watchCtx.Err() != nil {
 		return // cleared by pageReadingWritten, pause, or remove
 	}

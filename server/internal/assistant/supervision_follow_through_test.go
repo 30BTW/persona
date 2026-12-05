@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -92,7 +93,7 @@ func TestScheduledDirectionListsUnassignedToDos(t *testing.T) {
 		t.Fatalf("send to direction: %+v %v", run, err)
 	}
 	text := f.lastSend(t)["text"].(string)
-	if !runAsk(text, task.Prompt) {
+	if !scheduledrun.RunAsk(text, task.Prompt) {
 		t.Fatalf("scheduled input no longer matches its run: %q", text)
 	}
 	for _, want := range []string{"Run a read-only shadow (todo_shadow)", "Check the results (todo_inherited)"} {

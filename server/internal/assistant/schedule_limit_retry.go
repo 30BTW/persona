@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,9 +21,9 @@ type scheduledLimitRetry struct {
 }
 
 // runScheduledLimitRetry waits at the persisted absolute deadline, validates the live schedule, then claims once.
-// A crash after the claim cannot become another send: the next manager recovers it as an unknown outcome.
+// A crash after the claim never sends again: recovery rebuilds a recorded run's watcher or records an unknown outcome.
 func (s *Service) runScheduledLimitRetry(ctx context.Context, w delayedWait, persisted bool) {
-	if w.Retry == nil || !waitForDelayedWait(ctx, w.At) {
+	if w.Retry == nil || !scheduledrun.WaitForDeadline(ctx, w.At) {
 		return
 	}
 	durable := persisted || s.store() != nil
@@ -45,7 +46,10 @@ func (s *Service) runScheduledLimitRetry(ctx context.Context, w delayedWait, per
 		if !due {
 			return
 		}
-		s.dispatchScheduledLimitRetry(cur, w)
+		s.dispatchScheduledLimitRetry(ctx, cur, w)
+		return
+	}
+	if ctx.Err() != nil || s.stopping.Load() {
 		return
 	}
 	// A durable cancellation takes the same claim as a dispatch and revalidates under it. An unclaimed waiter must
@@ -72,10 +76,7 @@ func (s *Service) runScheduledLimitRetry(ctx context.Context, w delayedWait, per
 		}
 		return
 	}
-	s.dispatchScheduledLimitRetry(cur, claimed)
-	if err := s.completeDelayedWait(context.Background(), claimed.ID, token); err != nil {
-		s.logf("finish scheduled retry %s: %v", claimed.ID, err)
-	}
+	s.dispatchScheduledLimitRetry(ctx, cur, claimed)
 }
 
 func (s *Service) scheduledLimitRetryDue(ctx context.Context, w delayedWait) (Task, bool, error) {
@@ -110,19 +111,59 @@ func (s *Service) scheduledLimitRetryDue(ctx context.Context, w delayedWait) (Ta
 	return cur, true, nil
 }
 
-func (s *Service) dispatchScheduledLimitRetry(cur Task, w delayedWait) {
-	if s.stopping.Load() {
+func (s *Service) dispatchScheduledLimitRetry(ctx context.Context, cur Task, w delayedWait) {
+	releaseForStop := func() {
+		if w.Claim == "" {
+			return
+		}
+		if _, err := s.releaseDelayedWait(context.Background(), w.ID, w.Claim, w.At); err != nil {
+			s.logf("retain stopped scheduled retry %s for conservative recovery: %v", w.ID, err)
+		}
+	}
+	if ctx.Err() != nil || s.stopping.Load() {
+		releaseForStop()
 		return
 	}
 	s.sched.startInflight()
 	defer s.sched.endInflight()
 	failed := w.Retry.Run
-	due := time.Now()
+	startedAt := time.Now()
+	due := startedAt
 	if (cur.Facts || cur.Report) && !failed.Due.IsZero() {
 		due = failed.Due // one scheduled occurrence keeps its identity across the automatic retry
 	}
-	if _, err := s.runTask(cur, due, time.Now(), false, true); err != nil {
+	tracker := &scheduledDispatchTracker{}
+	if w.Claim != "" {
+		d := &scheduledRunDispatch{
+			TaskID: cur.ID, Kind: cur.kind(), Repeat: cur.Repeat, Title: cur.label(), Due: due.UTC(), StartedAt: startedAt.UTC(),
+			MachineID: cur.MachineID, SessionID: cur.SessionID, Space: cur.Space, Facts: cur.Facts, Report: cur.Report, PageID: cur.PageID,
+		}
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		marked, err := s.markScheduledRetryDispatching(pctx, w.ID, w.Claim, d)
+		cancel()
+		if err != nil {
+			s.logf("persist scheduled retry dispatch %s: %v", w.ID, err)
+			s.releaseScheduledLimitRetry(ctx, w, w.Claim)
+			return
+		}
+		if !marked {
+			return
+		}
+		tracker.waitID, tracker.token = w.ID, w.Claim
+	}
+	if ctx.Err() != nil || s.stopping.Load() {
+		releaseForStop()
+		return
+	}
+	if _, err := s.runTaskTracked(cur, due, startedAt, false, true, tracker); err != nil {
 		s.logf("task %s retry: %v", failed.RefID, err)
+	}
+	// A delivered retry owns this wait until watchScheduledRun settles it. Only a run that returned without a watcher
+	// (a confirmed pre-delivery failure or an already-recorded unknown send) completes it here.
+	if tracker.waitID != "" && !tracker.watching {
+		if err := s.completeDelayedWait(context.Background(), w.ID, w.Claim); err != nil {
+			s.logf("finish scheduled retry %s: %v", w.ID, err)
+		}
 	}
 }
 
@@ -163,6 +204,65 @@ func (s *Service) rearmScheduledLimitRetry(ctx context.Context, w delayedWait, p
 	}
 	w.At = nextAt
 	go s.runScheduledLimitRetry(ctx, w, persisted)
+}
+
+func findScheduledRetryRun(runs []ScheduleRun, d *scheduledRunDispatch) (ScheduleRun, bool) {
+	if d == nil {
+		return ScheduleRun{}, false
+	}
+	for i := len(runs) - 1; i >= 0; i-- {
+		r := runs[i]
+		if scheduledrun.RetryRunMatches(d.TaskID, d.Due, d.StartedAt, r.RefID, r.Due, r.At, r.Retried, r.Manual) {
+			return r, true
+		}
+	}
+	return ScheduleRun{}, false
+}
+
+// recoverClaimedScheduledRetry upgrades a retry whose run was recorded before a crash to a durable watch. If no retry
+// run exists, delivery remains unknown and the original conservative recovery applies; neither path sends again.
+func (s *Service) recoverClaimedScheduledRetry(ctx context.Context, w delayedWait) bool {
+	if d := w.Dispatch; d != nil {
+		sc, err := s.lockedSchedule(ctx)
+		if err != nil {
+			s.logf("recover claimed scheduled retry %s: %v", w.ID, err)
+			return false
+		}
+		existing, foundRun := findScheduledRetryRun(sc.runs, d)
+		sc.mu.Unlock()
+		if foundRun {
+			if existing.Status == runOK && existing.MachineID != "" && existing.SessionID != "" {
+				existing.of = d.StartedAt
+				machineName := ""
+				if m, ok := s.device(ctx, existing.MachineID); ok {
+					machineName = m.Name
+				}
+				updated, upgraded, err := s.upgradeClaimedScheduledDispatchToWatching(ctx, w.ID, w.Claim, existing, machineName)
+				if err != nil {
+					s.logf("upgrade scheduled retry %s to watching: %v", w.ID, err)
+					return false
+				}
+				if !upgraded {
+					return true
+				}
+				return s.recoverScheduledDispatchWatch(ctx, updated)
+			}
+			if err := s.completeDelayedWait(context.Background(), w.ID, w.Claim); err != nil {
+				s.logf("clear already-recorded scheduled retry %s: %v", w.ID, err)
+				return false
+			}
+			return true
+		}
+	}
+	found, err := s.markScheduledRetryUnknown(ctx, w.ID, w.Claim)
+	if err != nil {
+		s.logf("recover scheduled retry %s: %v", w.ID, err)
+		return false
+	}
+	if found && !s.recoverScheduledLimitRetry(ctx, w) {
+		return false
+	}
+	return true
 }
 
 // recoverScheduledLimitRetry records the conservative outcome before using the ordinary failure-notification path.

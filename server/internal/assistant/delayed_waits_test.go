@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +57,7 @@ func TestRestoredScheduledRetryKeepsDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := newServiceOn(t, n, st)
+	second.turnPoll = 10 * time.Millisecond
 	sent := make(chan map[string]any, 2)
 	n.mu.Lock()
 	n.onAssistantSend = func(_ *fakeHub, p map[string]any) { sent <- p }
@@ -75,6 +77,13 @@ func TestRestoredScheduledRetryKeepsDeadline(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("retry did not run at its original deadline")
 	}
+	waitFor(t, "the dispatched retry to retain its durable watcher", func() bool {
+		doc, err := second.readDelayedWaits(context.Background())
+		return err == nil && len(doc.Waits) == 1 && doc.Waits[0].Dispatch != nil && doc.Waits[0].Dispatch.RunID != ""
+	})
+	n.setItems(proto.Item{ID: "restored-retry-reply", Role: "assistant", Kind: proto.KindText, Text: "Done"})
+	n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Cwd: "/assistant",
+		Status: proto.StatusDone, State: proto.StateIdle, LastText: "Done", UpdatedAt: time.Now()})
 	waitFor(t, "the completed retry to leave the backlog", func() bool {
 		doc, err := second.readDelayedWaits(context.Background())
 		return err == nil && len(doc.Waits) == 0
@@ -168,6 +177,105 @@ func TestClaimedScheduledRetryRecoversUnknownWithoutResend(t *testing.T) {
 	third.restoreDelayedWaits(context.Background())
 	if n.sent() != 0 || len(n.pushed()) != len(pushes) {
 		t.Fatal("repeated recovery resent or reported the same claim again")
+	}
+}
+
+func TestDispatchedScheduledRetrySurvivesRestartUntilWatchCompletes(t *testing.T) {
+	st := withDelayedWaitCAS(&memStore{})
+	first, n, w := newDelayedRetryFixture(t, st)
+	first.turnPoll, first.runRetry = 10*time.Millisecond, time.Hour
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	t.Cleanup(cancel1)
+	first.running.Store(&ctx1)
+	n.onAssistantSend = func(f *fakeHub, _ map[string]any) {
+		f.items = []proto.Item{{ID: "retry-prompt", Role: "user", Kind: proto.KindText, Text: "go"}}
+		f.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "s1", Assistant: true, Cwd: "/assistant",
+			Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()}}
+	}
+	first.runScheduledLimitRetry(ctx1, w, true)
+	if got := n.sent(); got != 1 {
+		t.Fatalf("retry dispatched %d times, want 1", got)
+	}
+	doc, err := first.readDelayedWaits(context.Background())
+	if err != nil || len(doc.Waits) != 1 || doc.Waits[0].Dispatch == nil || doc.Waits[0].Dispatch.RunID == "" {
+		t.Fatalf("dispatched retry lost its durable watcher: waits=%+v err=%v", doc.Waits, err)
+	}
+	retryRunID := doc.Waits[0].Dispatch.RunID
+
+	// Abandon the first manager while the retry turn is still working. The replacement may only rebuild its watcher.
+	cancel1()
+	const errText = "API Error: 400 invalid_request_error: retry failed"
+	n.setItems(proto.Item{ID: "retry-error", Role: "assistant", Kind: proto.KindText, Text: errText})
+	n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Cwd: "/assistant",
+		Status: proto.StatusDone, State: proto.StateIdle, LastText: errText, TurnError: errText, UpdatedAt: time.Now()})
+	second := newServiceOn(t, n, st)
+	second.turnPoll, second.runRetry = 10*time.Millisecond, time.Hour
+	if !second.restoreDelayedWaits(context.Background()) {
+		t.Fatal("replacement manager could not restore the retry watcher")
+	}
+	waitFor(t, "the restored retry watcher to record the terminal error", func() bool {
+		sc := second.loadSchedule(context.Background())
+		sc.mu.Lock()
+		defer sc.mu.Unlock()
+		return slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool {
+			return r.ID == retryRunID && r.Retried && r.Status == runFailed && r.Error == errText
+		})
+	})
+	waitFor(t, "the settled retry watcher to clear its durable wait", func() bool {
+		doc, err := second.readDelayedWaits(context.Background())
+		return err == nil && len(doc.Waits) == 0
+	})
+	if got := n.sent(); got != 1 {
+		t.Fatalf("restart replayed the retry's side effects: sends=%d, want 1", got)
+	}
+	third := newServiceOn(t, n, st)
+	third.restoreDelayedWaits(context.Background())
+	if got := n.sent(); got != 1 {
+		t.Fatalf("repeated recovery dispatched again: sends=%d, want 1", got)
+	}
+}
+
+func TestRecordedScheduledRetryBeforeWatchSurvivesRestart(t *testing.T) {
+	st := withDelayedWaitCAS(&memStore{})
+	first, n, w := newDelayedRetryFixture(t, st)
+	claimed, ok, err := first.claimDelayedWait(context.Background(), w.ID, "interrupted", time.Now())
+	if err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	startedAt := time.Now().UTC()
+	d := &scheduledRunDispatch{TaskID: "p", Kind: "routine", Repeat: repeatInterval, Title: "Example",
+		Due: startedAt.Add(-time.Minute), StartedAt: startedAt}
+	if marked, err := first.markScheduledRetryDispatching(context.Background(), claimed.ID, claimed.Claim, d); err != nil || !marked {
+		t.Fatalf("markScheduledRetryDispatching = %v, %v", marked, err)
+	}
+	// Crash after assistant.runs recorded the delivered retry but before delayed_waits learned its RunID.
+	run := ScheduleRun{ID: "retry_recorded_before_watch", Kind: d.Kind, RefID: d.TaskID, Title: d.Title,
+		Due: d.Due, At: startedAt, Status: runOK, Retried: true, MachineID: "server", SessionID: "s1", of: startedAt}
+	first.recordRun(run)
+	const errText = "API Error: 400 invalid_request_error: recorded retry failed"
+	n.setItems(proto.Item{ID: "recorded-retry-error", Role: "assistant", Kind: proto.KindText, Text: errText})
+	n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Cwd: "/assistant",
+		Status: proto.StatusDone, State: proto.StateIdle, LastText: errText, TurnError: errText, UpdatedAt: startedAt})
+
+	second := newServiceOn(t, n, st)
+	second.turnPoll, second.runRetry = 10*time.Millisecond, time.Hour
+	if !second.restoreDelayedWaits(context.Background()) {
+		t.Fatal("replacement manager could not recover the recorded retry")
+	}
+	waitFor(t, "the upgraded retry watch to record the terminal error", func() bool {
+		sc := second.loadSchedule(context.Background())
+		sc.mu.Lock()
+		defer sc.mu.Unlock()
+		return slices.ContainsFunc(sc.runs, func(r ScheduleRun) bool {
+			return r.ID == run.ID && r.Status == runFailed && r.Error == errText
+		})
+	})
+	waitFor(t, "the upgraded retry watch to clear its durable wait", func() bool {
+		doc, err := second.readDelayedWaits(context.Background())
+		return err == nil && len(doc.Waits) == 0
+	})
+	if got := n.sent(); got != 0 {
+		t.Fatalf("recorded retry was sent again %d times", got)
 	}
 }
 
@@ -302,6 +410,76 @@ func TestScheduledRetryRechecksCancellationAfterClaim(t *testing.T) {
 	<-done
 	if got := n.sent(); got != 0 {
 		t.Fatalf("task disabled during the claim was dispatched %d times", got)
+	}
+}
+
+func TestScheduledRetryStopBeforeClaimKeepsPending(t *testing.T) {
+	s, n, w := newDelayedRetryFixture(t, withDelayedWaitCAS(&memStore{}))
+	s.stopping.Store(true)
+	s.runScheduledLimitRetry(context.Background(), w, true)
+	doc, err := s.readDelayedWaits(context.Background())
+	if err != nil || len(doc.Waits) != 1 || doc.Waits[0].Claim != "" || n.sent() != 0 {
+		t.Fatalf("stopping before claim consumed the retry: waits=%+v err=%v sends=%d", doc.Waits, err, n.sent())
+	}
+}
+
+func TestScheduledRetryStopAfterClaimReleasesWithoutSending(t *testing.T) {
+	for _, mode := range []string{"stopping", "context canceled", "release failed"} {
+		t.Run(mode, func(t *testing.T) {
+			st := withDelayedWaitCAS(&memStore{})
+			s, n, w := newDelayedRetryFixture(t, st)
+			claimed, ok, err := s.claimDelayedWait(context.Background(), w.ID, "interrupted", time.Now())
+			if err != nil || !ok {
+				t.Fatalf("claim = %v, %v", ok, err)
+			}
+			cur, _ := taskByID(s, "p")
+			ctx := context.Background()
+			switch mode {
+			case "stopping":
+				s.stopping.Store(true)
+			case "context canceled":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			case "release failed":
+				gate := &compareGateStore{Store: st, before: func(int) error { return errors.New("release failed") }}
+				s.setStore(func() Store { return gate })
+				s.stopping.Store(true)
+			}
+			s.dispatchScheduledLimitRetry(ctx, cur, claimed)
+			doc, err := s.readDelayedWaits(context.Background())
+			wantClaim := mode == "release failed"
+			gotClaim := len(doc.Waits) == 1 && doc.Waits[0].Claim == claimed.Claim
+			if err != nil || len(doc.Waits) != 1 || gotClaim != wantClaim ||
+				!doc.Waits[0].At.Equal(claimed.At) || n.sent() != 0 {
+				t.Fatalf("stopped retry wait = %+v err=%v sends=%d; retained claim %v, want %v", doc.Waits, err, n.sent(),
+					gotClaim, wantClaim)
+			}
+			if mode == "release failed" {
+				second := newServiceOn(t, n, st)
+				second.restoreDelayedWaits(context.Background())
+				doc, err = second.readDelayedWaits(context.Background())
+				if err != nil || len(doc.Waits) != 0 || n.sent() != 0 {
+					t.Fatalf("release failure did not retain conservative recovery: waits=%+v err=%v sends=%d", doc.Waits, err, n.sent())
+				}
+			} else {
+				n.onAssistantSend = func(f *fakeHub, _ map[string]any) {
+					f.items = []proto.Item{{ID: "stop-retry-reply", Role: "assistant", Kind: proto.KindText, Text: "Done"}}
+					f.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "s1", Assistant: true,
+						Status: proto.StatusDone, State: proto.StateIdle, LastText: "Done", UpdatedAt: time.Now()}}
+				}
+				second := newServiceOn(t, n, st)
+				second.turnPoll = 10 * time.Millisecond
+				second.restoreDelayedWaits(context.Background())
+				waitFor(t, "the successor to execute the released retry once", func() bool {
+					doc, err := second.readDelayedWaits(context.Background())
+					return err == nil && len(doc.Waits) == 0
+				})
+				if n.sent() != 1 {
+					t.Fatalf("successor dispatched %d retries, want 1", n.sent())
+				}
+			}
+		})
 	}
 }
 
@@ -549,7 +727,7 @@ type compareValueGate struct {
 
 func (st *compareValueGate) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
 	if st.before != nil {
-		if err := st.before(value.(delayedWaitDoc)); err != nil {
+		if err := st.before(*value.(*delayedWaitDoc)); err != nil {
 			return false, err
 		}
 	}

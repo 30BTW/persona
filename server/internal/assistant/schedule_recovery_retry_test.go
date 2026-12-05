@@ -318,6 +318,7 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 	t.Cleanup(stop)
 	second := newServiceOn(t, n, st)
 	second.runRetry = time.Hour
+	second.turnPoll = 20 * time.Millisecond
 	go second.Run(runCtx)
 
 	select {
@@ -333,6 +334,13 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 			return r.RefID == task.ID && r.Retried && r.Due.Equal(due)
 		})
 	})
+	waitFor(t, "the restored retry to retain its durable watcher", func() bool {
+		doc, err := second.readDelayedWaits(context.Background())
+		return err == nil && len(doc.Waits) == 1 && doc.Waits[0].Dispatch != nil && doc.Waits[0].Dispatch.RunID != ""
+	})
+	n.setItems(proto.Item{ID: "retry-ok", Role: "assistant", Kind: proto.KindText, Text: "Recovered"})
+	n.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, State: proto.StateIdle,
+		Assistant: true, Cwd: "/home/me/.persona/assistant", LastText: "Recovered", UpdatedAt: time.Now()})
 	waitFor(t, "the completed retry to leave delayed_waits", func() bool {
 		doc, err := second.readDelayedWaits(context.Background())
 		return err == nil && len(doc.Waits) == 0
@@ -693,47 +701,4 @@ func TestProviderRecoveryEligibleRejectsUnrecoverableAndUserErrors(t *testing.T)
 			}
 		})
 	}
-}
-
-func TestWaitTurnEndDoesNotHangOnOfflineTransientSession(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newFakeHub().withMachine()
-		s := New(Options{Hub: f, Store: func() Store { return &memStore{} }, Logf: testLogf(t)})
-		s.work.switches = &TriageSwitches{}
-		s.turnPoll = time.Second
-		if !s.triageSwitches(context.Background()).transientOn() {
-			t.Fatal("expected transientOn() enabled in test")
-		}
-		f.items = []proto.Item{{ID: "prompt-1", Role: "user", Kind: proto.KindText, Text: "Run task"}}
-		f.setSessions("server", proto.Session{
-			SessionID: "s1", MachineID: "server", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
-		})
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		var ended, ran bool
-		done := make(chan struct{})
-		go func() {
-			ended, ran = s.waitTurnEnd(ctx, "server", "s1")
-			close(done)
-		}()
-		synctest.Wait()
-		<-time.After(2 * s.turnPoll)
-		synctest.Wait()
-
-		f.setSessions("server", proto.Session{
-			SessionID: "s1", MachineID: "server", Status: proto.StatusOffline, State: proto.StateIdle,
-			Assistant: true, TurnError: "503 Service Unavailable", TurnErrorKind: proto.TurnErrorTransient,
-		})
-		<-time.After(3 * s.turnPoll)
-		synctest.Wait()
-
-		select {
-		case <-done:
-		default:
-			t.Fatal("waitTurnEnd hung on StatusOffline + TurnErrorTransient session")
-		}
-		if !ended || !ran {
-			t.Fatalf("waitTurnEnd = (%v, %v), want (true, true)", ended, ran)
-		}
-	})
 }
