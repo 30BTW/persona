@@ -52,6 +52,9 @@ type Store interface {
 	SortOwnerUtterance(ctx context.Context, t db.OwnerUtteranceTriage) error
 	DropOwnerUtterances(ctx context.Context, machine, session string) error
 	PruneOwnerUtterances(ctx context.Context, before time.Time) error
+	CorrectOwnerUtterance(ctx context.Context, c db.OwnerUtteranceCorrection) error
+	TaskOwnerUtterances(ctx context.Context, task string) ([]db.OwnerUtteranceRow, error)
+	SeeTaskWordsTask(ctx context.Context, task string, at time.Time) error
 }
 
 var _ Store = (*db.DB)(nil)

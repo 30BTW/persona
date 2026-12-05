@@ -5,47 +5,48 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/utterance/utteranceadapt"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// What the owner said lives in ownerwords/source (#22076, #22324): here the owner's app sends to Agents are recorded,
-// and the component wired up, its tool registered through the kernel and its host the Service.
+// What the owner said is the ownerwords component's (#22076, #22324, #22393); here it is wired up, with the Service as its host.
 
 // ownerWords is the queue of the owner's words (ownerwords) with this service as its host; it holds no state.
 func (s *Service) ownerWords() ownerwords.Words { return ownerwords.New(s) }
 
-// noteOwnerAgentInput records a message the owner sent an Agent, when source.OwnerInput says it is one to keep, with
+// noteOwnerAgentInput records a message the owner sent an Agent, when ownerwords.AgentInput says it is one to keep, with
 // the send's clientMsgID ("" without one), and queues it in a counted background write with the Agent's tab, directory
 // and title when the manager knows it (never a health-space session's).
 func (s *Service) noteOwnerAgentInput(ref SessionRef, text, inputSource, clientMsgID string, at time.Time) {
-	detail, ok := source.OwnerInput(text, inputSource)
+	detail, at, ok := ownerwords.AgentInput(text, inputSource, clientMsgID, at)
 	if !ok || ref.MachineID == "" || ref.SessionID == "" {
 		return
 	}
-	if at.IsZero() {
-		at = time.Now()
-	}
-	at = at.UTC()
-	s.workEventAt(ref.MachineID, ref.SessionID, source.OwnerInputEvent, at, ownerwords.WithClientMsgID(detail, clientMsgID))
+	s.workEventAt(ref.MachineID, ref.SessionID, source.OwnerInputEvent, at, detail)
 	if c, ok := s.nodeSession(ref.MachineID, ref.SessionID); !ok || runSpace(c) != SpaceHealth {
 		send := utteranceadapt.Record{At: at, Machine: ref.MachineID, Session: ref.SessionID, Text: strings.TrimSpace(text), TabTitle: c.RenamableTabName(), Directory: c.Cwd, ConversationTitle: ownTitle(c)}
 		s.startEventWrite(func() { s.ownerWords().AgentSend(context.Background(), send, clientMsgID) })
 	}
 }
 
-type ownerWordsModule struct{ s *Service }
-
-func (ownerWordsModule) Name() seam.ModuleName    { return seam.NewModuleName("owner-words") }
-func (m ownerWordsModule) Register(k seam.Kernel) { k.Tool(source.New(ownerWordsHost{m.s}).Tool()) }
-
-// ownerWordsHost is source.Host: the Service's platform.Base and what only the assistant answers.
+// ownerWordsHost is source.Host and triage.Host: the Service's platform.Base and what only the assistant answers.
 type ownerWordsHost struct{ *Service }
 
-func (h ownerWordsHost) Canonical(id string) string { return h.canonical(id) }
+func (h ownerWordsHost) Canonical(id string) string             { return h.canonical(id) }
+func (h ownerWordsHost) PurposeModel(id string) *ai.Client      { return h.purposeModel(id) }
+func (h ownerWordsHost) TasksKernelOn(ctx context.Context) bool { return h.tasksKernelEnabled(ctx) }
+
+// CreateTask is task_create's create path, with the triage's id for the task.
+func (h ownerWordsHost) CreateTask(ctx context.Context, id, title, notes, project string) error {
+	row := h.newTaskTodoRow(ctx, id, title, notes, "", "", project, "", "", "")
+	row.ItemType = db.ItemTypeTask
+	_, err := h.insertTodo(ctx, row)
+	return err
+}
 
 func (h ownerWordsHost) PersonaConversations(ctx context.Context, since time.Time) []proto.Session {
 	list, main := h.conversations(ctx, true, "")
@@ -66,10 +67,6 @@ func (h ownerWordsHost) AgentSessions(machine string, since time.Time) []proto.S
 			(c.UpdatedAt.IsZero() || !c.UpdatedAt.Before(since)) && runSpace(*c) != SpaceHealth
 	})
 	return rows
-}
-
-func (h ownerWordsHost) OwnerAppInputs(ctx context.Context, since time.Time, each func(at time.Time, machine, session, text string)) error {
-	return source.OwnerAppInputs(ctx, h.workDB(), since, each)
 }
 
 // OwnersOwn: a call from one of the owner's own conversations: not a guest, none that writes to other people, never

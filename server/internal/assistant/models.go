@@ -167,6 +167,7 @@ var modelPurposes = []ModelPurpose{
 	// Judging which conversation turns set direction or reach a conclusion for timeline highlights
 	// (timeline_importance.go, #18813): short calls with no tools, always on Sorting's model.
 	{ID: purposeTimelineImportance, Group: "group_triage", Kind: "api", Parent: "inbox.triage"},
+	{ID: assistantwire.PurposeOwnerWordsTriage, Group: "group_triage", Kind: "api", Parent: "inbox.triage"}, // ownerwords/triage
 	{ID: "inbox.draft", Group: "group_processing", Kind: "api", Parent: "kb"},
 	{ID: "kb.compress", Group: "group_processing", Kind: "api", Parent: "kb"},
 	{ID: "kb.project", Group: "group_processing", Kind: "api", Parent: "kb"},

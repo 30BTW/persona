@@ -1,0 +1,8 @@
+{
+  "doubt_missing": "归类结果里没有这条消息。",
+  "doubt_repeated": "归类结果对这条消息给了不止一个答案。",
+  "doubt_invalid": "归类结果里这条消息的答案读不懂。",
+  "doubt_task_not_offered": "归类给出的任务不是你正在进行的任务。",
+  "doubt_project_not_offered": "归类给出的项目不在你正在进行的任务里。",
+  "doubt_lane_not_offered": "归类给出的 Agent 会话不是这条消息发往的会话。"
+}

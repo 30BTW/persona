@@ -2019,7 +2019,9 @@ the loop, and older clients can still view and edit their to-dos and import Remi
 
 Task Workspace serves people coordinating multiple Agent tasks. It starts off. During the Tasks Kernel experiment
 (#19908), a manager loads it on restart when `tasks_kernel` is on and the standard `modules.enabled` list includes
-`task-workspace`. The manager announces `module.task-workspace` while loaded.
+`task-workspace`. The manager announces `module.task-workspace` while loaded. While loaded it also runs the triage of
+the owner's own words into its tasks, as its background job `owner-words-triage` ([owner-utterances.md](owner-utterances.md)
+"Triage"); with the module off the triage does not run and the owner's lines wait, pending.
 
 The Hub forwards these full-device routes to the selected manager. Reads use the default manager when none is selected.
 A connected manager with the module off returns 404 for every route under `/api/v1/modules/task-workspace`.

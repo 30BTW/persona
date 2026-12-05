@@ -269,6 +269,42 @@ func Triage(s modapi.OwnerUtteranceSort) (Record, error) {
 	return out, nil
 }
 
+// Correction is the owner's correction c as owner_utterances stores it (Record's ID and Corrected), once utterance
+// takes its verdict: task or new_task with the task it names, or not_task without one. Unsure and not_owner are no
+// correction (the owner knows where their words go); they and every part utterance refuses are
+// modapi.ErrOwnerUtteranceInvalid.
+func Correction(c modapi.OwnerUtteranceCorrection) (Record, error) {
+	id, err := strconv.ParseInt(string(c.ID), 10, 64)
+	if err != nil || id <= 0 {
+		return Record{}, fmt.Errorf("%w: not an utterance id %q", modapi.ErrOwnerUtteranceInvalid, c.ID)
+	}
+	switch {
+	case c.Verdict == modapi.OwnerUtteranceVerdictNotTask && c.Task != "":
+		return Record{}, fmt.Errorf("%w: not a task names no task", modapi.ErrOwnerUtteranceInvalid)
+	case c.Verdict != modapi.OwnerUtteranceVerdictTask && c.Verdict != modapi.OwnerUtteranceVerdictNewTask &&
+		c.Verdict != modapi.OwnerUtteranceVerdictNotTask:
+		return Record{}, fmt.Errorf("%w: %q is no correction", modapi.ErrOwnerUtteranceInvalid, c.Verdict)
+	}
+	verdict, _, vf := verdictFor(modapi.OwnerUtteranceSort{Verdict: c.Verdict, Task: c.Task})
+	if vf != nil {
+		return Record{}, failError("correction", vf)
+	}
+	out := Record{ID: id}
+	verdict.Accept(&correctionRow{row: &out})
+	return out, nil
+}
+
+// correctionRow writes the verdict it is told into row as the owner's correction.
+type correctionRow struct{ row *Record }
+
+func (w *correctionRow) VisitTask(task utterance.TaskRef) { w.row.Corrected = storedTask + task.Wire() }
+func (w *correctionRow) VisitNewTask(task utterance.TaskRef) {
+	w.row.Corrected = storedNewTask + task.Wire()
+}
+func (w *correctionRow) VisitNotTask()  { w.row.Corrected = storedNotTask }
+func (w *correctionRow) VisitUnsure()   { w.row.Corrected = storedUnsure }
+func (w *correctionRow) VisitNotOwner() {}
+
 // verdictFor is the verdict s names, with its task for task and new_task; known is false for a verdict this version
 // does not know, and the failure says why a task does not parse.
 func verdictFor(s modapi.OwnerUtteranceSort) (verdict utterance.Verdict, known bool, f utterance.Fail) {

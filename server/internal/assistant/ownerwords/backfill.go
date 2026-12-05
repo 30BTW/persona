@@ -50,11 +50,16 @@ var _ BackfillStore = (*db.DB)(nil)
 // yet), else for writing. Its close lets it go.
 type Open func(ctx context.Context, dryRun bool) (st BackfillStore, close func(), err error)
 
-// Command is `assistant owner-utterances backfill --since T --until T [--dry-run] [--sample N]`, on the database open
+// Command is `assistant owner-utterances backfill --since T --until T [--dry-run] [--sample N]` or `assistant
+// owner-utterances triage --since T --until T --dry-run --model-file F …` (triage_command.go), on the database open
 // opens.
 func Command(ctx context.Context, args []string, stdout, stderr io.Writer, open Open) error {
+	if len(args) > 0 && args[0] == "triage" {
+		return triageCommand(ctx, args[1:], stdout, stderr, open)
+	}
 	if len(args) == 0 || args[0] != "backfill" {
-		return errors.New("usage: assistant owner-utterances backfill --since RFC3339 --until RFC3339 [--dry-run] [--sample N]")
+		return errors.New("usage: assistant owner-utterances backfill --since RFC3339 --until RFC3339 [--dry-run] [--sample N] | " +
+			"triage --since RFC3339 --until RFC3339 --dry-run --model-file FILE [--allow-other-model] [--lang L] [--rows]")
 	}
 	flags := flag.NewFlagSet("assistant owner-utterances backfill", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -107,34 +112,54 @@ type backfillKey struct{ channel, source, rule string }
 // already there.
 type backfillCount struct{ read, kept, refused, again, stored, present int }
 
-// Backfill reads the window [since, until) from st, keeps the owner's lines as the writers at arrival
-// would, writes them unless dryRun, and prints the counts and a sample of sample lines to out.
-func Backfill(ctx context.Context, st BackfillStore, since, until time.Time, dryRun bool, sample int, out io.Writer) error {
+// window is what a backfill read of a window: the lines kept (each once, in the order read, with the group it counts
+// in), the counts per group, and whether the chat search index had more lines than one run reads.
+type window struct {
+	kept      []keptLine
+	counts    map[backfillKey]*backfillCount
+	truncated bool
+}
+
+// keptLine is one line a backfill keeps, and its group.
+type keptLine struct {
+	key backfillKey
+	row db.OwnerUtteranceRow
+}
+
+func (w *window) count(k backfillKey) *backfillCount {
+	c := w.counts[k]
+	if c == nil {
+		c = &backfillCount{}
+		w.counts[k] = c
+	}
+	return c
+}
+
+// The groups a backfill counts: the chat search index's lines and the owner-input record's.
+var (
+	chatKey  = backfillKey{string(modapi.OwnerUtteranceChannelPersona), string(modapi.OwnerUtteranceSourceOwnerApp), string(modapi.OwnerUtteranceRuleChatSearch)}
+	inputKey = backfillKey{string(modapi.OwnerUtteranceChannelPersona), string(modapi.OwnerUtteranceSourceOwnerApp), string(modapi.OwnerUtteranceRuleOwnerInput)}
+)
+
+// readWindow reads the window [since, until) from st and keeps the owner's lines as the writers at arrival would.
+func readWindow(ctx context.Context, st BackfillStore, since, until time.Time) (window, error) {
 	type candidate struct {
 		key      backfillKey
 		record   utteranceadapt.Record
 		evidence modapi.OwnerUtteranceEvidence
 	}
+	w := window{counts: map[backfillKey]*backfillCount{}}
 	var candidates []candidate
 	lines, err := st.SearchUserItemsBetween(ctx, since, until, backfillMax)
 	if err != nil {
-		return fmt.Errorf("read the chat search index: %w", err)
+		return w, fmt.Errorf("read the chat search index: %w", err)
 	}
-	chatKey := backfillKey{string(modapi.OwnerUtteranceChannelPersona), string(modapi.OwnerUtteranceSourceOwnerApp), string(modapi.OwnerUtteranceRuleChatSearch)}
-	counts := map[backfillKey]*backfillCount{}
-	count := func(k backfillKey) *backfillCount {
-		c := counts[k]
-		if c == nil {
-			c = &backfillCount{}
-			counts[k] = c
-		}
-		return c
-	}
+	w.truncated = len(lines) >= backfillMax
 	for _, l := range lines {
-		count(chatKey).read++
+		w.count(chatKey).read++
 		text, ok := ownerWordsLine(l.Body)
 		if !ok || l.TS.IsZero() {
-			count(chatKey).refused++
+			w.count(chatKey).refused++
 			continue
 		}
 		candidates = append(candidates, candidate{key: chatKey, record: utteranceadapt.Record{
@@ -144,14 +169,13 @@ func Backfill(ctx context.Context, st BackfillStore, since, until time.Time, dry
 	}
 	events, err := st.OwnerInputEventsBetween(ctx, source.OwnerInputEvent, since, until)
 	if err != nil {
-		return fmt.Errorf("read the owner-input record: %w", err)
+		return w, fmt.Errorf("read the owner-input record: %w", err)
 	}
-	inputKey := backfillKey{string(modapi.OwnerUtteranceChannelPersona), string(modapi.OwnerUtteranceSourceOwnerApp), string(modapi.OwnerUtteranceRuleOwnerInput)}
 	for _, e := range events {
-		count(inputKey).read++
+		w.count(inputKey).read++
 		text := source.OwnerInputText(e.Detail)
 		if text == "" {
-			count(inputKey).refused++
+			w.count(inputKey).refused++
 			continue
 		}
 		id := OwnerInputClientMsgID(e.Detail)
@@ -161,71 +185,78 @@ func Backfill(ctx context.Context, st BackfillStore, since, until time.Time, dry
 		}, evidence: modapi.OwnerUtteranceEvidence{Rule: modapi.OwnerUtteranceRuleOwnerInput, Route: assistantwire.OwnerInputApp,
 			Principal: principalFullDevice, ClientMsgID: wireids.ClientMsgID(id), Backfill: true}})
 	}
-
-	type kept struct {
-		key backfillKey
-		row db.OwnerUtteranceRow
-	}
-	var all []kept
 	seen := map[[3]string]bool{}
 	for _, c := range candidates {
 		row, err := arrival(c.record, c.evidence)
 		if err != nil {
-			count(c.key).refused++
+			w.count(c.key).refused++
 			continue
 		}
 		place := [3]string{row.MachineID, row.SessionID, row.ItemID}
 		if seen[place] {
-			count(c.key).again++
+			w.count(c.key).again++
 			continue
 		}
 		seen[place] = true
-		count(c.key).kept++
-		all = append(all, kept{key: c.key, row: row})
+		w.count(c.key).kept++
+		w.kept = append(w.kept, keptLine{key: c.key, row: row})
+	}
+	return w, nil
+}
+
+// Backfill reads the window [since, until) from st, keeps the owner's lines as the writers at arrival
+// would, writes them unless dryRun, and prints the counts and a sample of sample lines to out.
+func Backfill(ctx context.Context, st BackfillStore, since, until time.Time, dryRun bool, sample int, out io.Writer) error {
+	w, err := readWindow(ctx, st, since, until)
+	if err != nil {
+		return err
+	}
+	for _, k := range w.kept {
 		if dryRun {
-			continue
+			break
 		}
-		stored, err := st.PutOwnerUtterance(ctx, row)
+		stored, err := st.PutOwnerUtterance(ctx, k.row)
 		if err != nil {
-			return fmt.Errorf("store a line of %s: %w", row.MachineID, err)
+			return fmt.Errorf("store a line of %s: %w", k.row.MachineID, err)
 		}
 		if stored {
-			count(c.key).stored++
+			w.count(k.key).stored++
 		} else {
-			count(c.key).present++
+			w.count(k.key).present++
 		}
 	}
+	all, count := w.kept, w.count
 
 	mode := "written"
 	if dryRun {
 		mode = "dry run: read-only, nothing written"
 	}
 	fmt.Fprintf(out, "owner utterances in [%s, %s) (%s)\n", since.Format(time.RFC3339), until.Format(time.RFC3339), mode)
-	if len(lines) >= backfillMax {
+	if w.truncated {
 		fmt.Fprintf(out, "warning: the chat search index has more than %d lines in this window; only the first %d were read: narrow it\n",
 			backfillMax, backfillMax)
 	}
 	keys := []backfillKey{chatKey, inputKey}
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "channel\tsource\trule\tread\tkept\tleft out\tsame place\tstored\talready there")
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "channel\tsource\trule\tread\tkept\tleft out\tsame place\tstored\talready there")
 	var total backfillCount
 	for _, k := range keys {
 		c := count(k)
 		total.read, total.kept, total.refused, total.again = total.read+c.read, total.kept+c.kept, total.refused+c.refused, total.again+c.again
 		total.stored, total.present = total.stored+c.stored, total.present+c.present
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\n", k.channel, k.source, k.rule, c.read, c.kept, c.refused, c.again,
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\n", k.channel, k.source, k.rule, c.read, c.kept, c.refused, c.again,
 			backfillWritten(c.stored, dryRun), backfillWritten(c.present, dryRun))
 	}
-	fmt.Fprintf(w, "total\t\t\t%d\t%d\t%d\t%d\t%s\t%s\n", total.read, total.kept, total.refused, total.again,
+	fmt.Fprintf(tw, "total\t\t\t%d\t%d\t%d\t%d\t%s\t%s\n", total.read, total.kept, total.refused, total.again,
 		backfillWritten(total.stored, dryRun), backfillWritten(total.present, dryRun))
-	if err := w.Flush(); err != nil {
+	if err := tw.Flush(); err != nil {
 		return err
 	}
 	if sample <= 0 || len(all) == 0 {
 		return nil
 	}
 	// A spread over the window: the lines kept in time order, every len/n-th of them.
-	slices.SortStableFunc(all, func(a, b kept) int {
+	slices.SortStableFunc(all, func(a, b keptLine) int {
 		return cmp.Or(a.row.At.Compare(b.row.At), strings.Compare(a.row.ItemID, b.row.ItemID))
 	})
 	n := min(sample, len(all))

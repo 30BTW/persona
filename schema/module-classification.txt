@@ -133,6 +133,9 @@ go server/internal/assistant/ownercard core
 go server/internal/assistant/ownerwords core
 go server/internal/assistant/ownerwords/ownerwordstest core
 go server/internal/assistant/ownerwords/source core
+go server/internal/assistant/ownerwords/triage core
+go server/internal/assistant/ownerwords/triage/sorting core
+go server/internal/assistant/ownerwords/triage/sorting/sortingadapt core
 go server/internal/assistant/ownerwords/utterance core
 go server/internal/assistant/ownerwords/utterance/utteranceadapt core
 go server/internal/assistant/platform core

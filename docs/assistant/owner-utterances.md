@@ -1,8 +1,8 @@
 # The owner's own words as a queue
 
 Step 2 of #22393 (#22402); the design is `docs/design/proposals/owner-utterances.md`, sections 4 to 6. The manager keeps
-each line the owner wrote, the moment it learns of it, as a pending row of `owner_utterances`, so a later triage can
-sort it into a task. Nothing reads the queue yet: no setting, screen or word in the apps changes.
+each line the owner wrote, the moment it learns of it, as a pending row of `owner_utterances`, so the triage (step 4,
+#22829, "Triage" below) can sort it into a task of the Task Workspace. No screen or word in the apps changes yet.
 
 Audience: nobody sees it directly. It serves the owner who works with many Agents at once, through the triage and the
 progress conversation that come next (steps 4 and 5).
@@ -83,8 +83,9 @@ mask is kept exactly as written. Logs name only the computer a refused line came
 - A write that fails is logged (by computer, never with the words) and left out; it never holds up the index or the
   hub's report. The backfill can fill such a gap.
 - The words stay in the manager's database. They are never pushed, never part of an event the apps or nodes receive,
-  and no extension reads them: `modapi.OwnerUtterancePort` is handed only to built-in modules, and no module uses it
-  yet.
+  and no extension reads them: `modapi.OwnerUtterancePort` is handed only to built-in modules (`Host.OwnerUtterances`).
+  The triage sends a batch of them to the triage model the owner set up (Settings › Models), as every Sorting use
+  sends what it sorts; a task it opens carries the line's words in its notes.
 
 ## Reading the queue: `modapi.OwnerUtterancePort`
 
@@ -94,9 +95,88 @@ mask is kept exactly as written. Logs name only the computer a refused line came
 - `SortOwnerUtterance(sort)`: records a triage's verdict, reason, model and prompt version over any triage before it.
   A line the owner corrected answers `ErrOwnerUtteranceCorrected`, an unknown id `ErrOwnerUtteranceMissing`, input the
   core refuses `ErrOwnerUtteranceInvalid`.
+- `RunOwnerUtteranceTriage(ctx)` and `TriageOwnerUtterances(ctx)`: the triage's loop, and one round now ("Triage").
+- `CorrectOwnerUtterance(correction)`: the owner's own sorting of a line (to task X, a task it opened, or not a task),
+  stored in `corrected` and the line's Task Workspace link; a later triage never overwrites it and reads the latest ten
+  as examples. Unsure and not-owner are no correction (`ErrOwnerUtteranceInvalid`).
+- `TaskOwnerUtterances(task)`: the lines attached to a task, oldest first; `SeeOwnerWordsTask(task)`: the owner has seen
+  a task the triage opened, so it is no longer new.
 
-The Task Workspace's triage (step 4) and the weekly review read it next; the review's `OwnerWords` and
-`OwnerAgentWords` move to it once its counts match theirs over a fixed window.
+The weekly review reads it next; the review's `OwnerWords` and `OwnerAgentWords` move to it once its counts match
+theirs over a fixed window. The correction, the task's lines and the "new" mark get their entry points with the
+progress conversation's card (step 5).
+
+## Triage
+
+Step 4 of #22393 (#22829; the design is the proposal's section 7). Audience: the owner who works with many Agents at
+once; nothing in the apps changes yet, and the result shows up with the progress conversation (step 5).
+
+The model decides which task a line belongs to; code only collects what it reads, triggers the rounds, checks the
+answer and writes the result. A fact such as "this session's recent lines went to task X" is a hint in the model's
+input, never a rule.
+
+- **Where it runs**: `server/internal/assistant/ownerwords/triage` (application), reached through
+  `modapi.OwnerUtterancePort` (`ownerwords.NewPort`, wired in `modules_ports.go` with the root's `ownerWordsHost`). Its
+  only loop is the `task-workspace` module's background job `owner-words-triage`, which calls
+  `RunOwnerUtteranceTriage`: with the module off, or left out of the build, nothing runs, and `TriageOwnerUtterances`
+  (the call the progress conversation makes when the owner comes back) answers `ErrOwnerUtteranceTriageUnavailable`.
+  The core never names the module. A round also asks the Task Kernel's own gate (`tasks_kernel`) and writes nothing
+  while it is off. The lines stay `pending` meanwhile; nothing is lost.
+- **When**: the loop looks at the queue every minute and runs a round at once when 20 lines are pending, else when any
+  is and the last round was 5 minutes ago. A round holds the manager's background lease `owner-words-triage`
+  (`manager_background_leases`), so no two rounds sort the same lines.
+- **What a round takes**: the newest pending lines that arrived in the last 48 hours and that the owner has not sorted
+  themselves, in at most 3 batches of 20, one model call each. Older lines stay pending. So turning the Task Workspace
+  on sorts the last two days' backlog, newest first, 60 lines a round.
+- **The model**: the purpose `owner_words.triage` under Sorting (`inbox.triage`), whose model it follows. The prompt is
+  `server/internal/prompts/assistant/owner_words_triage.md` (English, its reasons and titles in the owner's language);
+  the user message is JSON data (`prompts.OwnerWordsTriageInput`): the lines oldest first with their time, channel,
+  tab, directory, conversation and words (cut to 1,500 characters), for a Persona conversation's line the turn before
+  and after it from the chat search index, for a line sent to an Agent its lane, and where its session's lines of the
+  last day went; the 40 most recently updated open tasks (`todos` of item type `task`, not done) with their notes, project,
+  latest three lines and Agents' sessions; their projects; the lanes; and the owner's ten latest corrections.
+- **The answer**: one row per line, `{"id", "outcome": "attach" | "new" | "not_task" | "unsure", "task", "title",
+  "project", "lane", "reason"}`; an attach names an open task, or `new:<line>` to join the new task another line of the
+  batch opens. What a row means is the core `ownerwords/triage/sorting` (its adapter `sortingadapt`): a row holds only
+  when its outcome is known, its parts are values (a reason, a one-line title of at most 120 characters, a task id) and
+  it names only what the batch offered. A line with no row, two rows, a row that does not hold, a field the row should
+  not have, or a whole answer that is not that object, is not sure, with the reason in the owner's language
+  (`assistant-owner_words`); never dropped. A failed call (no answer) leaves the batch pending for the next round.
+- **What it writes**, one transaction per line (`db.SortOwnerUtteranceInto`): the verdict on the line (`task:<id>`,
+  `new:<id>`, `not_task`, `unsure`) with the reason, the model and `PromptVersion`; and in the Task Workspace's tables
+  (`server/internal/db/migrations/manager/20261204152717_task_workspace_owner_words.sql`, keyed by the Task Kernel's
+  task id, as agreed in #19908):
+  - `task_workspace_utterances`: the line's task, who attached it (`triage` or `owner`) and whether it opened the task;
+    it goes with the line (`ON DELETE CASCADE`, so the queue's retention and a deleted conversation take it along),
+    and a round prunes links to tasks that are gone.
+  - `task_workspace_tasks`: a task the triage opened, new until the owner has seen it (`seen_at`), with the lane it was
+    opened in. Step 5 adds the rolling progress here.
+  A new task is created through the Task Kernel's create path (`task_create`'s: item type `task`), titled by the model,
+  its notes the line's words, its project only one the open tasks have; its id comes from the line, so a round that
+  stopped after creating it finds it instead of making another. A line whose task could not be created stays pending,
+  with the lines that join it. A line the owner corrected is never overwritten.
+
+### Measuring it
+
+```sh
+personad assistant owner-utterances triage --since 2026-11-20T00:00:00Z --until 2026-12-04T00:00:00Z --dry-run \
+  --model-file model.json [--lang zh-Hans] [--rows] [--allow-other-model] [--concurrency N]
+```
+
+It reads the window's lines as the backfill's dry run keeps them (so it needs no queue yet), sorts them as rounds
+would, oldest first in batches of 20, with the tasks and links earlier batches would make kept in memory for the later
+ones, and writes nothing (the database opened read-only). It prints the counts per outcome (attached, opened, not a
+task, not sure and how many of those because the answer did not hold, left unsorted), the model calls and their tokens,
+and with `--rows` one JSON line per line for a hand check (its words, masked, cut to 300 characters). Only `--dry-run`
+exists. It cannot see what the live triage would: the open tasks are those open now, not when each line arrived.
+`--concurrency N` (1 to 8, default 1) sorts N batches at once, for a run that must finish sooner; each batch then sees
+only what the database holds, so a matter spanning two batches opens two tasks and the session hints start empty.
+
+A command cannot resolve the manager's own model (its keys are sealed for the running manager), so `--model-file`
+names one: `{"provider", "model", "api", "base_url", "api_key_file", "bearer"}`. It must be the triage's: the provider
+and model Sorting's record stores (`model_config.inbox.triage`; the provider's default model when the record names
+none). The command prints both and refuses to run when they differ, or when nothing is stored, unless
+`--allow-other-model`. The key is read from `api_key_file` and never printed.
 
 ## Backfill and measurement
 
@@ -120,5 +200,6 @@ lines already there; it needs a build whose manager created the table.
 
 ## Rolling upgrade
 
-The table is new and additive; a fresh database gets no rows. An older manager never reads it. The extra
+The tables are new and additive (the triage's two Task Workspace tables and two partial indexes on
+`owner_utterances` too); a fresh database gets no rows. An older manager never reads them. The extra
 `client_msg_id` in an `owner_input` event's detail is ignored by older readers, which read only `text`.

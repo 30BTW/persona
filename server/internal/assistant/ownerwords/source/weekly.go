@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -93,10 +94,20 @@ func OwnerAgentWords(events []db.WorkEvent, from, to time.Time, agent func(machi
 	return out
 }
 
-// OwnerAppInputs calls each for the OwnerInputEvents st holds since since, with their words; nothing without st.
-func OwnerAppInputs(ctx context.Context, st interface {
+// WorkEventStore is the manager's database as OwnerAppInputs reads it: its work events (session_work_events).
+type WorkEventStore interface {
 	WorkEvents(context.Context, time.Time) ([]db.WorkEvent, error)
-}, since time.Time, each func(at time.Time, machine, session, text string)) error {
+}
+
+// workEvents is st's work events, or none when st is no database.
+func workEvents(st platform.Store) WorkEventStore {
+	w, _ := st.(WorkEventStore)
+	return w
+}
+
+// OwnerAppInputs calls each for every message the owner's own app sent an Agent since since (the OwnerInputEvents st
+// holds), with its words; nothing without st.
+func OwnerAppInputs(ctx context.Context, st WorkEventStore, since time.Time, each func(at time.Time, machine, session, text string)) error {
 	if st == nil {
 		return nil
 	}

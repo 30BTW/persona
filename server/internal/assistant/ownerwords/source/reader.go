@@ -133,8 +133,6 @@ type Host interface {
 	// AgentSessions are a computer's Agent sessions changed since since: no assistant conversation, subagent,
 	// placeholder, deleted session or session working in the health space.
 	AgentSessions(machine string, since time.Time) []proto.Session
-	// OwnerAppInputs calls each for every message the owner's own app sent an Agent since since (OwnerInputEvent).
-	OwnerAppInputs(ctx context.Context, since time.Time, each func(at time.Time, machine, session, text string)) error
 	// OwnersOwn says whether the tool call in ctx comes from one of the owner's own conversations.
 	OwnersOwn(ctx context.Context) bool
 }
@@ -467,7 +465,7 @@ type ownerRecord struct {
 // be read.
 func (r *Reader) records(ctx context.Context, from time.Time) ownerRecordBook {
 	out := ownerRecordBook{}
-	err := r.host.OwnerAppInputs(ctx, from.Add(-ownerLookback), func(at time.Time, machine, session, text string) {
+	err := OwnerAppInputs(ctx, workEvents(r.host.Store()), from.Add(-ownerLookback), func(at time.Time, machine, session, text string) {
 		out.add(r.host.Canonical(machine), session, at, text)
 	})
 	if err != nil {

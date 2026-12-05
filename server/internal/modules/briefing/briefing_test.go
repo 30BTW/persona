@@ -183,6 +183,7 @@ func (h *fakeHost) Feed() modapi.FeedPort                                      {
 func (h *fakeHost) Delivery() modapi.DeliveryPort                              { return h.delivery }
 func (h *fakeHost) DayRecap() modapi.DayRecapPort                              { return h.dayRecap }
 func (h *fakeHost) WeeklyReview() modapi.WeeklyReviewPort                      { return nil }
+func (h *fakeHost) OwnerUtterances() modapi.OwnerUtterancePort                 { return nil }
 func (h *fakeHost) Prompts() modapi.PromptPort                                 { return h.prompts }
 
 type fakeTasks struct {

@@ -41,6 +41,7 @@
     "POST /api/v1/modules/task-workspace/retitle",
     "GET /api/v1/modules/task-workspace/tasks/{id}/trace"
   ],
+  "background_jobs": ["owner-words-triage"],
   "mcp_tools": [
     "workspace_directions",
     "workspace_repositories",

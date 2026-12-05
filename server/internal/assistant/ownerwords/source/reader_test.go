@@ -371,9 +371,6 @@ func (h *fakeHost) AgentSessions(machine string, since time.Time) []proto.Sessio
 	}
 	return out
 }
-func (h *fakeHost) OwnerAppInputs(context.Context, time.Time, func(time.Time, string, string, string)) error {
-	return nil
-}
 func (h *fakeHost) OwnersOwn(context.Context) bool { return h.owners }
 
 // The tool end to end over a fake fleet: every computer's Agent sessions changed since the window began are read, an

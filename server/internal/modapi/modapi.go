@@ -134,6 +134,8 @@ type Host interface {
 	DayRecap() DayRecapPort
 	Prompts() PromptPort
 	WeeklyReview() WeeklyReviewPort
+	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go): built-in modules only.
+	OwnerUtterances() OwnerUtterancePort
 }
 
 // FullDeviceRequest reports whether the hub relayed a request with full device credentials. An omitted role is

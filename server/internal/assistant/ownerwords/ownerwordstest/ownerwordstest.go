@@ -19,7 +19,8 @@ import (
 )
 
 // Store is owner_utterances in memory, and what the backfill reads (Lines: the chat search index's user lines; Events:
-// session_work_events; NoTable: a database from before the queue). Its zero value is an empty database.
+// session_work_events; NoTable: a database from before the queue), and the triage's tables (triage_store.go). Its
+// zero value is an empty database.
 type Store struct {
 	mu      sync.Mutex
 	rows    []db.OwnerUtteranceRow
@@ -27,6 +28,18 @@ type Store struct {
 	Lines   []db.SearchHitRow
 	Events  []db.WorkEvent
 	NoTable bool
+	// The triage's side (triage_store.go): the owner's open tasks, the turns around a line by its item id (before,
+	// after), whether another holder has the background lease, how many triage writes are to fail, and the Task
+	// Workspace's links.
+	Tasks     []db.TriageTask
+	Turns     map[string][2][]db.SearchItemRow
+	Busy      bool
+	FailSorts int // the next FailSorts triage writes fail
+	// OnRenew answers a renewal of the background lease (nil: renewed); a test makes it say the lease was lost.
+	OnRenew  func() error
+	tw       *taskWords
+	counts   int
+	renewals int
 }
 
 var (

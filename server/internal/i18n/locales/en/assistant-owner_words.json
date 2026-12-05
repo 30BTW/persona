@@ -1,0 +1,8 @@
+{
+  "doubt_missing": "The triage's answer said nothing about this message.",
+  "doubt_repeated": "The triage's answer gave this message more than one answer.",
+  "doubt_invalid": "The triage's answer for this message could not be read.",
+  "doubt_task_not_offered": "The triage named a task that is not one of your open tasks.",
+  "doubt_project_not_offered": "The triage named a project none of your open tasks has.",
+  "doubt_lane_not_offered": "The triage named an Agent session this message did not come from."
+}

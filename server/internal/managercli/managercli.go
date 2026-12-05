@@ -23,7 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/upgrade"
 )
 
-// Assistant is `assistant [drop-shared-tables … | north-star … | search-reindex | owner-utterances backfill …]`: the
+// Assistant is `assistant [drop-shared-tables … | north-star … | search-reindex | owner-utterances backfill|triage …]`: the
 // built-in manager on the hub's bus (the hub starts it, token on stdin), the cleanup of its old tables in the hub's
 // database (docs/server/server.md "The default manager's own database"), its north-star readout, its chat search index
 // emptied to be read again (docs/assistant/assistant.md "Chat search (#6282)"), or the backfill of the queue of the
@@ -42,7 +42,7 @@ func Assistant(ctx context.Context, build update.Build, args []string, stdin io.
 		return ownerUtterances(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 {
-		return clitext.UsageError("usage: " + clitext.CommandName() + " assistant [drop-shared-tables [--yes] | north-star [--date D] [--split T] [--tz Z] | search-reindex | owner-utterances backfill --since T --until T [--dry-run] [--sample N]]")
+		return clitext.UsageError("usage: " + clitext.CommandName() + " assistant [drop-shared-tables [--yes] | north-star [--date D] [--split T] [--tz Z] | search-reindex | owner-utterances backfill --since T --until T [--dry-run] [--sample N] | owner-utterances triage --since T --until T --dry-run --model-file F]")
 	}
 	// What a parent left inheritable (an older hub's listening socket) stops here, not in every node, extension and
 	// agent the manager starts. Here, not in main: the sandbox's launcher hands its descriptors on by exec.

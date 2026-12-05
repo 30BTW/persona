@@ -70,6 +70,10 @@ const ModelCandidatesMost = 8
 // with a model"): an API purpose under Information processing (kb), following it until the user picks another.
 const PurposeSubscriptionRecipe = "subscription.recipe"
 
+// PurposeOwnerWordsTriage sorts the owner's own words into their tasks (docs/assistant/owner-utterances.md "Triage",
+// #22829): an API purpose under Sorting (inbox.triage), following its model until it is given its own.
+const PurposeOwnerWordsTriage = "owner_words.triage"
+
 // PurposeComplete is a model call the manager makes itself, on a built-in purpose.
 type PurposeComplete struct {
 	Purpose string              `json:"purpose"`

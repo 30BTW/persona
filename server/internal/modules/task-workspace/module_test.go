@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -47,6 +48,18 @@ type testHost struct {
 	mux   *http.ServeMux
 	tasks testTaskPort
 	todos testTodoPort
+	words modapi.OwnerUtterancePort
+	jobs  map[string]func(context.Context) error
+}
+
+func (h *testHost) OwnerUtterances() modapi.OwnerUtterancePort { return h.words }
+
+func (h *testHost) AddBackgroundJob(name string, run func(context.Context) error) error {
+	if h.jobs == nil {
+		h.jobs = map[string]func(context.Context) error{}
+	}
+	h.jobs[name] = run
+	return nil
 }
 
 func (h *testHost) AddHubRoute(pattern string, handler http.HandlerFunc) error {
@@ -160,5 +173,40 @@ func TestTaskWorkspaceProbes(t *testing.T) {
 		if w := get(modapi.TaskWorkspacePath+"/health", "full"); w.Code != tc.status {
 			t.Errorf("health with fleet ready = %v, inventory loaded = %v: got %d, want %d", tc.fleetReady, tc.inventoryLoaded, w.Code, tc.status)
 		}
+	}
+}
+
+// testWords is the owner-words port as the module uses it: it counts the triage loops the module's job runs.
+type testWords struct {
+	modapi.OwnerUtterancePort
+	runs int
+}
+
+func (w *testWords) RunOwnerUtteranceTriage(context.Context) error {
+	w.runs++
+	return nil
+}
+
+// The module is what runs the triage of the owner's words: it adds the job its manifest declares, and the job runs the
+// port's triage loop; a host with no port (registration-only) gets no job.
+func TestTaskWorkspaceRunsTheOwnerWordsTriage(t *testing.T) {
+	words := &testWords{}
+	h := &testHost{mux: http.NewServeMux(), words: words}
+	if err := (Module{}).Register(h); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains((Module{}).Info().BackgroundJobs, ownerWordsTriageJob) {
+		t.Fatalf("the manifest's background_jobs %v lack %q", (Module{}).Info().BackgroundJobs, ownerWordsTriageJob)
+	}
+	run, ok := h.jobs[ownerWordsTriageJob]
+	if !ok || len(h.jobs) != 1 {
+		t.Fatalf("jobs = %v, want only %q", slices.Collect(maps.Keys(h.jobs)), ownerWordsTriageJob)
+	}
+	if err := run(t.Context()); err != nil || words.runs != 1 {
+		t.Fatalf("the job ran the triage %d times (err %v), want once", words.runs, err)
+	}
+	bare := &testHost{mux: http.NewServeMux()}
+	if err := (Module{}).Register(bare); err != nil || len(bare.jobs) != 0 {
+		t.Fatalf("without a port: err %v, jobs %d, want none", err, len(bare.jobs))
 	}
 }

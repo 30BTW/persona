@@ -179,16 +179,17 @@ func (h *fakeHost) AddBackgroundJob(name string, _ func(context.Context) error) 
 	h.jobs = append(h.jobs, name)
 	return nil
 }
-func (h *fakeHost) Tasks() modapi.TaskPort                { return nil }
-func (h *fakeHost) Todos() modapi.TodoPort                { return nil }
-func (h *fakeHost) Inbox() modapi.InboxPort               { return nil }
-func (h *fakeHost) Later() modapi.LaterPort               { return nil }
-func (h *fakeHost) Schedule() modapi.SchedulePort         { return nil }
-func (h *fakeHost) Feed() modapi.FeedPort                 { return nil }
-func (h *fakeHost) Delivery() modapi.DeliveryPort         { return nil }
-func (h *fakeHost) DayRecap() modapi.DayRecapPort         { return nil }
-func (h *fakeHost) Prompts() modapi.PromptPort            { return nil }
-func (h *fakeHost) WeeklyReview() modapi.WeeklyReviewPort { return h.port }
+func (h *fakeHost) Tasks() modapi.TaskPort                     { return nil }
+func (h *fakeHost) Todos() modapi.TodoPort                     { return nil }
+func (h *fakeHost) Inbox() modapi.InboxPort                    { return nil }
+func (h *fakeHost) Later() modapi.LaterPort                    { return nil }
+func (h *fakeHost) Schedule() modapi.SchedulePort              { return nil }
+func (h *fakeHost) Feed() modapi.FeedPort                      { return nil }
+func (h *fakeHost) Delivery() modapi.DeliveryPort              { return nil }
+func (h *fakeHost) DayRecap() modapi.DayRecapPort              { return nil }
+func (h *fakeHost) Prompts() modapi.PromptPort                 { return nil }
+func (h *fakeHost) WeeklyReview() modapi.WeeklyReviewPort      { return h.port }
+func (h *fakeHost) OwnerUtterances() modapi.OwnerUtterancePort { return nil }
 
 func (p *fakePort) read() error {
 	p.mu.Lock()

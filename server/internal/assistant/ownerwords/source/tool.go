@@ -23,3 +23,15 @@ func (r *Reader) answerOwners(ctx context.Context, args json.RawMessage) (string
 	}
 	return r.Answer(ctx, args)
 }
+
+// Module is owner_messages as a module of the assistant's kernel, "owner-words": it registers the tool over its host.
+type Module struct{ host Host }
+
+// NewModule is the kernel module of owner_messages over host.
+func NewModule(host Host) Module { return Module{host: host} }
+
+// Name is the module's name in the kernel.
+func (Module) Name() seam.ModuleName { return seam.NewModuleName("owner-words") }
+
+// Register registers owner_messages.
+func (m Module) Register(k seam.Kernel) { k.Tool(New(m.host).Tool()) }
