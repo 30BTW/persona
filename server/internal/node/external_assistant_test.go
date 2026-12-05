@@ -58,7 +58,10 @@ esac
 
 func externalAssistantFixture(t *testing.T, warm ...bool) (*cliFixture, string, modelExecution, func(string)) {
 	t.Helper()
-	trustRoot, err := os.MkdirTemp("", "external-assistant-")
+	// Under /tmp with a short name, not the run's TMPDIR: a runner-hosted test's gate socket sits below this root
+	// (<root>/pr4-…/run/runners/<id>.gate), and a unix socket address holds 108 bytes on Linux and 104 on macOS. Under
+	// scripts/test/server_test_env.py's /tmp/pst-…/tmp the path came to 120 bytes or more (#23124).
+	trustRoot, err := os.MkdirTemp("/tmp", "ea-")
 	if err != nil {
 		t.Fatal(err)
 	}
