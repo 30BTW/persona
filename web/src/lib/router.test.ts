@@ -23,6 +23,18 @@ it("opens a request by its own id without inventing a session", () => {
   expect(showsSession(parse("/requests/request-one"), "example-computer", "")).toBe(false);
 });
 
+it("keeps safe UI when replacing a deep link with its SPA route", () => {
+  const replaceState = vi.fn();
+  vi.stubGlobal("location", new URL("https://hub.example.test/s/m1/abc?safe_ui=1"));
+  vi.stubGlobal("history", { state: null, replaceState });
+  try {
+    navigate("/persona/c1?at=i1%230#latest", true);
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/persona/c1?at=i1%230&safe_ui=1#latest");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("a Persona chat opened at a message (#6283)", () => {
   it("reads ?at= and writes it back", async () => {
     const { href } = await import("./router");

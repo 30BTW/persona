@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../styles.css?raw", () => ({ default: "" }));
-import { contrast, extensionThemeTokens, meetContrast, MIN_ROLE_CONTRAST, MIN_TEXT_CONTRAST } from "./extension-theme";
+import { extensionThemeTokens } from "./apply-extension-theme";
+import { contrast, meetContrast, MIN_ROLE_CONTRAST, MIN_TEXT_CONTRAST } from "./extension-theme";
 import { ACCENT_PRESETS, accentTokens, PRESET_COLORS } from "./look";
 import { COLORS } from "../lib/extension-ui-v6";
 import { BUILTIN_PAGE_COLORS } from "../lib/sidebar-icons";

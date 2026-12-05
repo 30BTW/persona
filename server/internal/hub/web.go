@@ -100,14 +100,15 @@ func webFrom(dir string, embedded fs.FS) http.Handler {
 			}
 		}
 		root := rootFile(file)
-		switch {
-		// the shell, the service worker, the manifest and the icons (docs/web/web.md "Install as an app") are checked again on
-		// every load
-		case root:
-			w.Header().Set("Cache-Control", "no-cache")
-		case strings.HasPrefix(name, "assets/"):
-			// Vite names them by content hash
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if w.Header().Get("Cache-Control") == "" {
+			switch {
+			// The shell, worker, icons and manifest are checked again on every load.
+			case root:
+				w.Header().Set("Cache-Control", "no-cache")
+			case asset:
+				// Vite names them by content hash.
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
 		}
 		if path.Ext(file) == ".webmanifest" { // not in Go's built-in table, and nosniff would leave it untyped
 			w.Header().Set("Content-Type", "application/manifest+json")

@@ -28,6 +28,8 @@ const (
 	webShellCookie = "persona_web_shell"
 	// webShellQuery is the guaranteed server-side escape hatch: "?shell=builtin" clears webShellCookie and HTTP/SW caches.
 	webShellQuery = "shell"
+	// safeUIQuery also clears the shell choice and stays in the browser's URL for the built-in client's recovery mode.
+	safeUIQuery = "safe_ui"
 	// webShellHeader marks every response served from a custom Web Shell extension so the built-in Service Worker never caches it.
 	webShellHeader = "X-Persona-Web-Shell"
 	// webShellFetchTimeout bounds one on-demand HubWebShellBundle RPC fetch from the owning manager.
@@ -46,7 +48,7 @@ var extWebShells = struct {
 	items map[string]*cachedWebShell
 }{items: map[string]*cachedWebShell{}}
 
-// webHandler wraps the built-in webApp with opt-in Web Shell extension serving and a guaranteed "?shell=builtin" escape hatch (#15396).
+// webHandler wraps the built-in webApp with opt-in Web Shell serving and its recovery URLs.
 func (h *Hub) webHandler(dir string) http.Handler {
 	return webWithShells(webApp(dir), h.findWebShell)
 }
@@ -62,18 +64,17 @@ func webWithShells(builtin http.Handler, lookup func(ctx context.Context, ext, i
 		isSW := strings.EqualFold(r.Header.Get("Service-Worker"), "script")
 		q := r.URL.Query()
 		hasShellQuery := q.Has(webShellQuery)
+		safeUI := slices.Contains(q[safeUIQuery], "1")
 
-		if isSW && hasShellQuery {
+		if hasShellQuery || safeUI {
 			w.Header().Set("Cache-Control", "no-store")
-			http.NotFound(w, r)
-			return
-		}
-
-		// Handle "?shell=..." strictly as an escape hatch to return to the built-in Web UI.
-		// Non-builtin values (including empty "?shell=") are stripped without modifying cookies, preventing cross-site activation.
-		if hasShellQuery {
+			if isSW {
+				http.NotFound(w, r)
+				return
+			}
+			// Only a recovery value may change the cookie. Other shell values are stripped to prevent cross-site activation.
 			choice := strings.TrimSpace(q.Get(webShellQuery))
-			if slices.Contains(extension.BuiltinWebShellIDs, choice) {
+			if safeUI || slices.Contains(extension.BuiltinWebShellIDs, choice) {
 				cPath := webShellCookiePath(r)
 				secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 				http.SetCookie(w, &http.Cookie{
@@ -87,8 +88,11 @@ func webWithShells(builtin http.Handler, lookup func(ctx context.Context, ext, i
 				// Clear HTTP & CacheStorage caches without touching localStorage credentials.
 				w.Header().Set("Clear-Site-Data", `"cache"`)
 			}
-			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, cleanShellRedirect(r), http.StatusFound)
+			if hasShellQuery {
+				http.Redirect(w, r, cleanShellRedirect(r), http.StatusFound)
+			} else {
+				builtin.ServeHTTP(w, r)
+			}
 			return
 		}
 

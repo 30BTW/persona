@@ -137,6 +137,9 @@ describe("takeToken", () => {
     expect(takeToken("http://hub.example:18660/s/m1/abc?token=t0k&tab=x#top")).toEqual({ token: "t0k", rest: "/s/m1/abc?tab=x#top" });
     expect(takeToken("http://hub.example:18660/?token=t0k")).toEqual({ token: "t0k", rest: "/" });
   });
+  it("keeps recovery on a sign-in link after consuming its token", () => {
+    expect(takeToken("http://hub.example:18660/persona?token=t0k&safe_ui=1#top")).toEqual({ token: "t0k", rest: "/persona?safe_ui=1#top" });
+  });
   it("takes it from the fragment too", () => {
     expect(takeToken("http://hub.example:18660/persona#token=t0k")).toEqual({ token: "t0k", rest: "/persona" });
     expect(takeToken("http://hub.example:18660/persona#a=1&token=t0k")).toEqual({ token: "t0k", rest: "/persona#a=1" });

@@ -8,6 +8,7 @@ import { decodeURIComponentSafe } from "./uri";
 import { moduleExtensionAt, moduleKBKindAt, modulePath, moduleRouteAt } from "../core/module-host";
 import { healthReadOnlyRoute } from "./health-archive";
 import { resetSeenVisitOnNavigation } from "./seen-rows";
+import { preserveSafeUi } from "./settings/safe-ui";
 
 // Persona's main conversation is the front door (like the app, which opens on the assistant): `/` and `/persona` open it, `/persona/<id>` is
 // one conversation, `/persona/new` starts a one-off one, and "Overview" lives at `/overview`. `/extension/<id>/<ui>` is an extension's page
@@ -401,7 +402,7 @@ if (typeof addEventListener !== "undefined") {
 
 /** Redirect the entry just reached by Back or Forward, keeping scroll restoration on its final URL. */
 export function replaceReturnedEntry(url: string, state: unknown) {
-  history.replaceState(state, "", url);
+  history.replaceState(state, "", preserveSafeUi(url, location));
   returnedTo = location.pathname + location.search;
 }
 
@@ -425,7 +426,7 @@ export function takeReturn(): boolean {
 /** `r` as a string is a path in the app ("/settings?tab=…"), without the sub-path. `state` goes with the new entry
  *  (history.state), so Back / Forward to it bring it back and other ways to the same page do not have it. */
 export function navigate(r: Route | string, replace = false, state: Record<string, unknown> | null = null) {
-  const to = typeof r === "string" ? BASE + r : href(r);
+  const to = preserveSafeUi(typeof r === "string" ? BASE + r : href(r), location);
   // the query is part of the address (/s/…?view=term): the same page with another view is somewhere else.
   // A replace still applies at the same address: reselecting a drill-down as a root clears its entry state (#12055).
   if (to === location.pathname + location.search && !replace) {

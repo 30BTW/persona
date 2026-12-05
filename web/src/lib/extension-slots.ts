@@ -7,10 +7,11 @@ import { applyBadge, inboxItemPlace, placeOf, placesOf, uiPlaces, type BadgeEven
 import { feedCacheScope, scopedKey } from "./feed-cache";
 import { messageManager, useKnownDefault } from "./manager-choice";
 import { isResumed } from "./reconnect";
+import { safeUiPage } from "./settings/safe-ui";
 import { getState, onHubEvent, useStore } from "./store";
 
 /** Whether the hub has UI slots: extension_ui_slots (#1844), or plugin_ui_slots before it. */
-export const hasSlots = (features: string[]) => hubHasExt(features, "ui_slots");
+export const hasSlots = (features: string[]) => !safeUiPage && hubHasExt(features, "ui_slots");
 
 interface SlotSnapshot {
   places: UIPlace[];
@@ -97,7 +98,7 @@ export function refreshExtensionPlaces() {
 }
 
 function start() {
-  if (started || typeof window === "undefined") return;
+  if (safeUiPage || started || typeof window === "undefined") return;
   started = true;
   credentialOwner();
   subscribeCredentialOwner(() => {
@@ -144,8 +145,8 @@ const subscribe = (listener: () => void) => {
 
 function useSlotSnapshot(manager?: string): SlotSnapshot {
   const defaultId = useKnownDefault();
-  const target = manager ?? defaultId;
-  const on = useStore((s) => (s.features.length ? hasSlots(s.features) : null));
+  const on = useStore((s) => safeUiPage ? false : s.features.length ? hasSlots(s.features) : null);
+  const target = on === false ? undefined : manager ?? defaultId;
   const snapshot = useSyncExternalStore(subscribe, () => target ? bucketFor(target).snapshot : EMPTY, () => EMPTY);
   useEffect(() => {
     if (!on || !target) return;

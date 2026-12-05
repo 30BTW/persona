@@ -84,6 +84,9 @@ worker.addEventListener("fetch", (e) => {
       return e.respondWith(asset(req));
     case "static":
       return e.respondWith(fresh(req));
+    // Pass-through requests, including recovery navigations, keep the browser's normal network and redirect handling.
+    case "pass":
+      return;
   }
 });
 

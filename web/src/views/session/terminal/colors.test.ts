@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { terminalPalette } from "../../../lib/terminal";
-import { scopedThemeCSS } from "../../../ui/extension-theme";
+import { scopedThemeCSS } from "../../../ui/apply-extension-theme";
 import { applyLook } from "../../../ui/look";
 import { findDecorations, terminalColors } from "./colors";
 

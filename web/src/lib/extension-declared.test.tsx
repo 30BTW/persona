@@ -139,8 +139,9 @@ it("leaves a skipped catalog unloaded even when the hub is online", async () => 
   expect(host.textContent).toBe("Waiting");
 });
 
-function renderThemes(open = false) {
-  return act(async () => root.render(<ExtensionThemeProvider>{open && <ExtensionThemePicker />}</ExtensionThemeProvider>));
+async function renderThemes(open = false) {
+  await act(async () => root.render(<ExtensionThemeProvider>{open && <ExtensionThemePicker />}</ExtensionThemeProvider>));
+  await act(async () => { await vi.dynamicImportSettled(); });
 }
 
 it("reads themes only when the picker mounts and applies the selection", async () => {

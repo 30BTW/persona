@@ -34,6 +34,15 @@ describe("service worker routes", () => {
     expect(at("/settings?tab=advanced&shell=builtin", "navigate")).toBe("pass");
   });
 
+  it("passes safe UI navigations through even on deep links and after a shell reset", () => {
+    expect(at("/?safe_ui=1", "navigate")).toBe("pass");
+    expect(at("/kb/team%2Fmeeting?tab=details&safe_ui=1", "navigate")).toBe("pass");
+    expect(at("/login/device?safe_ui=0&safe_ui=1", "navigate")).toBe("pass");
+    expect(at("/?safe_ui=0", "navigate")).toBe("shell");
+    expect(at("/?safe_ui=", "navigate")).toBe("shell");
+    expect(at("/assets/a-1.js?safe_ui=1", "cors")).toBe("asset");
+  });
+
   it("keeps hashed assets and the root's icons and manifest", () => {
     expect(at("/assets/main-NaR2WL1g.js", "cors")).toBe("asset");
     expect(at("/assets/KaTeX_Main-Regular-B22Nviop.woff2", "cors")).toBe("asset");

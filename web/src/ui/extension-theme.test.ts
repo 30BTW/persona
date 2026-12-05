@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { allowedTheme, contrast, extensionThemeTokens, pageToken, themeKey, type ExtensionTheme } from "./extension-theme";
+import { allowedTheme, extensionThemeTokens } from "./apply-extension-theme";
+import { contrast, pageToken, themeKey, type ExtensionTheme } from "./extension-theme";
 
 const forest: ExtensionTheme = { extension: "example-kit", extension_name: "入门套件", id: "forest", name: "森林", light: { accent: "#2E7D32", positive: "#1B5E20" }, dark: { accent: "#81C784", positive: "#A5D6A7" } };
 
