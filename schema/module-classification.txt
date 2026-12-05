@@ -118,6 +118,7 @@ go server/internal/assistant/fleetcount/fleetcountadapt core
 go server/internal/assistant/fleetcount/fleetcounttest core
 go server/internal/assistant/fleetview core
 go server/internal/assistant/handoffstats core
+go server/internal/assistant/histguard core
 go server/internal/assistant/inboxage core
 go server/internal/assistant/inboxoffer core
 go server/internal/assistant/inboxoffer/inboxofferadapt core
@@ -293,6 +294,7 @@ go server/internal/mcpserver core
 go server/internal/mcptoolgolden core
 go server/internal/mcpwait core
 go server/internal/mdns core
+go server/internal/memguard core
 go server/internal/memtrim core
 go server/internal/modapi core
 go server/internal/modelhttp core

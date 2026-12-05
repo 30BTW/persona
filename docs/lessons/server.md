@@ -1,5 +1,19 @@
 # Lessons: hub / node and networking
 
+## A manager without a memory limit takes its extensions down first (2026-12-05, #23433)
+
+- In a container with one memory limit, the extensions carry a 512 MiB `GOMEMLIMIT` and a higher OOM priority, and the
+  manager had neither: when the manager's heap ran away, the kernel killed every extension (each hit its crash breaker)
+  before it killed the manager, which came back and filled the cgroup again within minutes. `memguard` now gives the
+  manager a soft limit from the cgroup's at start; a soft limit only adds collection work, so a real leak still ends in
+  an OOM kill, just without the extensions as its first victims.
+- A process that was OOM-killed leaves nothing to profile, and attaching to a live one breaks a read-only investigation.
+  Evidence has to be written by the process itself before it dies: `memguard` writes a heap profile and goroutine
+  stacks past a threshold, rate-limited and capped in number.
+- A shared source read that hands every waiting reader the raw bytes still costs one full decode per reader; share the
+  decoded value and give each reader its own copy of only what it changes (`histguard.Reads`). Background writes that
+  retry against a database already timing out make it slower for the readers: hold them while the timeouts last.
+
 ## The usage poller shares the extension manager's startup (2026-12-02, #19908)
 
 The devices usage poller starts alongside the extension manager. Gate its discovery read on the extension manager's

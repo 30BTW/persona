@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/clitext"
@@ -16,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/manager"
 	"github.com/nwverse/persona/server/internal/managerconf"
+	"github.com/nwverse/persona/server/internal/memguard"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/procs"
 	"github.com/nwverse/persona/server/internal/tunnel"
@@ -51,6 +54,9 @@ func Assistant(ctx context.Context, build update.Build, args []string, stdin io.
 	// image started is this one's child then, and only this reaps it.
 	osproc.ReapInherited()
 	procs.AtStart() // the hub's cap (or its own, as a service of its own), out of what the manager starts
+	// A soft memory limit from the container's, and snapshots of where the memory went past a threshold
+	// (docs/operations/profiling.md "Memory guard"): a runaway manager no longer takes its extensions down first.
+	memguard.Start(ctx, "assistant", filepath.Join(identity.HomeDir(), "logs", "diagnostics"), log.Printf)
 	deploy := identity.Getenv("PERSONA_ASSISTANT_DEPLOY")
 	if deploy == assistant.DeployService {
 		// A service of its own (its unit says so): on its binding, waiting when the hub refuses it. Not bound is a

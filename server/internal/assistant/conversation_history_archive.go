@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -23,7 +24,7 @@ func (s *Service) archivedAgyChanged(ctx context.Context, st conversationHistory
 		return false
 	}
 	s.history.archiveSync.DoChan(h.MachineID+"\x00"+h.SessionID+"\x00"+probe.History, func() (any, error) {
-		syncCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), historySharedReadTimeout)
+		syncCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), histguard.ReadTimeout)
 		defer stop()
 		cancelOnShutdown := context.AfterFunc(s.runCtx(), stop)
 		defer cancelOnShutdown()

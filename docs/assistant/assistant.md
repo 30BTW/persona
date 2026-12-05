@@ -3414,8 +3414,12 @@ waits at most 300 ms (`historyStoreWait`) for its page to be stored; a slower st
 from the node, one by one) finishes after the answer, one store per conversation at a time, and a page arriving while
 one runs is left to the sweep (#19306: an 80 MB transcript's newest page used to wait 10–30 s for its own store, past
 the hub's 30 s deadline).
-Identical page requests in flight share one source read (`historySharedRead`), bounded and detached from the reader
-that started it; each reader still stops at its own deadline. A page or checkpoint equal to the stored one is not
+Identical page requests in flight share one source read and one decode (`historySharedRead`,
+`server/internal/assistant/histguard`), bounded and detached from the reader that started it; each reader gets its own
+copy of the items and still stops at its own deadline, and one conversation has at most two distinct source page reads
+in flight. When durable reads run out of their bound three times within a minute, the background page stores and the
+history sweep wait 30 s, doubling up to 5 minutes while the timeouts go on (#23433): they would add writes to a database
+already too slow for its readers. A page or checkpoint equal to the stored one is not
 written again. A page read whose client went away is logged by the hub as 499, not as its own 502.
 
 Each stored item has a 64 KiB serialized JSON limit enforced in the application and database. Raw JSON bytes retain
