@@ -322,7 +322,7 @@ func (s *Service) modelProfileContext(ctx context.Context) *prompts.SnapshotProf
 		t := p.Tiers[name]
 		// The first candidate, with how many others follow it: the whole list would grow every turn's snapshot.
 		out.Tiers = append(out.Tiers, prompts.SnapshotTier{Name: name, Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, Speed: t.Speed,
-			PermissionMode: t.PermissionMode, Description: t.Description, More: len(t.list()) - 1, Aliases: t.Aliases})
+			PermissionMode: t.PermissionMode, Description: t.Description, More: len(t.List()) - 1, Aliases: t.Aliases})
 	}
 	return out
 }

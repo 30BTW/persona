@@ -178,7 +178,9 @@ type Settings struct {
 	// WorkGuide enables the on-demand work guide and tools. Nil defaults to on.
 	WorkGuide *bool `json:"work_guide,omitempty"`
 	// TasksKernel opts this assistant into the Task Kernel experiment (#19908). The default is off.
-	TasksKernel tasksKernelSetting `json:"tasks_kernel,omitzero"`
+	TasksKernel labsPreference `json:"tasks_kernel,omitzero"`
+	// SettingsV2 opts this assistant into the Settings v2 experiment (#23334). The default is off.
+	SettingsV2 labsPreference `json:"settings_v2,omitzero"`
 	// TodosV2 enables the unified New To-dos & Tasks experience (#14538, #14584). An unset preference defaults to on.
 	// An explicit false opts out.
 	TodosV2 *bool `json:"todos_v2,omitempty"`
@@ -564,10 +566,14 @@ func (s *Service) memoryExtensionStandingBytes(ctx context.Context) int {
 	return v.memoryExtensionStandingBytes()
 }
 
-func (v Settings) workGuideOn() bool { return v.WorkGuide == nil || *v.WorkGuide }
-func (v Settings) todosV2On() bool   { return v.TodosV2 == nil || *v.TodosV2 }
-func (v Settings) tasksKernelOn() bool {
-	return v.TasksKernel.state == tasksKernelEnabled
+func (v Settings) workGuideOn() bool   { return v.WorkGuide == nil || *v.WorkGuide }
+func (v Settings) todosV2On() bool     { return v.TodosV2 == nil || *v.TodosV2 }
+func (v Settings) tasksKernelOn() bool { return v.TasksKernel.enabled() }
+
+// SettingsV2Enabled reports the assistant's effective Labs preference.
+func (s *Service) SettingsV2Enabled(ctx context.Context) bool {
+	v, _ := s.settingsLastGood(ctx)
+	return v.SettingsV2.enabled()
 }
 func (v Settings) restartAutoResumeOn() bool {
 	return v.RestartAutoResume != nil && *v.RestartAutoResume
@@ -579,42 +585,43 @@ func (v Settings) timelineHighlightsOn() bool {
 	return v.TimelineHighlights != nil && *v.TimelineHighlights
 }
 
-// tasksKernelSetting keeps an omitted patch separate from an explicit opt-out.
-type tasksKernelSetting struct{ state uint8 }
+// labsPreference distinguishes an omitted Labs preference from an explicit opt-out.
+type labsPreference struct{ state uint8 }
 
 const (
-	tasksKernelUnset uint8 = iota
-	tasksKernelDisabled
-	tasksKernelEnabled
+	labsUnset uint8 = iota
+	labsOff
+	labsOn
 )
 
-func (v tasksKernelSetting) isSet() bool { return v.state != tasksKernelUnset }
+func (v labsPreference) isSet() bool   { return v.state != labsUnset }
+func (v labsPreference) enabled() bool { return v.state == labsOn }
 
-func (v tasksKernelSetting) MarshalJSON() ([]byte, error) {
+func (v labsPreference) MarshalJSON() ([]byte, error) {
 	switch v.state {
-	case tasksKernelUnset:
+	case labsUnset:
 		return []byte("null"), nil
-	case tasksKernelDisabled:
+	case labsOff:
 		return []byte("false"), nil
-	case tasksKernelEnabled:
+	case labsOn:
 		return []byte("true"), nil
 	default:
-		return nil, fmt.Errorf("invalid tasks_kernel preference %d", v.state)
+		return nil, fmt.Errorf("invalid Labs preference %d", v.state)
 	}
 }
 
-func (v *tasksKernelSetting) UnmarshalJSON(data []byte) error {
+func (v *labsPreference) UnmarshalJSON(data []byte) error {
 	var enabled *bool
 	if err := json.Unmarshal(data, &enabled); err != nil {
 		return err
 	}
 	switch {
 	case enabled == nil:
-		v.state = tasksKernelUnset
+		v.state = labsUnset
 	case *enabled:
-		v.state = tasksKernelEnabled
+		v.state = labsOn
 	default:
-		v.state = tasksKernelDisabled
+		v.state = labsOff
 	}
 	return nil
 }
@@ -1193,6 +1200,7 @@ type assistantView struct {
 	RecentTaskChats              bool     `json:"recent_task_chats"`
 	WorkGuide                    bool     `json:"work_guide"`
 	TasksKernel                  bool     `json:"tasks_kernel"`
+	SettingsV2                   bool     `json:"settings_v2"`
 	TodosV2                      bool     `json:"todos_v2"`
 	TodosV2AutoSeen              string   `json:"todos_v2_auto_seen"`
 	TodosV2PendingReviewSLAHours int      `json:"todos_v2_pending_review_sla_hours"`
@@ -1328,6 +1336,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		FoldRoutineRelayReplies:         v.foldRoutineRelayReplies(),
 		WorkGuide:                       v.workGuideOn(),
 		TasksKernel:                     v.tasksKernelOn(),
+		SettingsV2:                      v.SettingsV2.enabled(),
 		TodosV2:                         v.todosV2On(),
 		TodosV2AutoSeen:                 v.todosV2AutoSeenMode(),
 		TodosV2PendingReviewSLAHours:    v.todosV2PendingReviewSLAHours(),

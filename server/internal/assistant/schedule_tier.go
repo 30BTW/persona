@@ -31,7 +31,7 @@ func (s *Service) resolveTaskTier(ctx context.Context, tier, machine string, req
 	if err != nil {
 		return ModelBinding{}, err
 	}
-	c := pick.Tier.first()
+	c := pick.Tier.First()
 	return ModelBinding{Provider: launcherProvider(c.Launcher), Model: c.Model, Effort: c.Effort, PermissionMode: c.PermissionMode}, nil
 }
 

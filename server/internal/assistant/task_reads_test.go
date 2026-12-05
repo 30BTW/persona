@@ -21,7 +21,7 @@ import (
 
 func enableCoreTaskReads(t *testing.T, s *Service) {
 	t.Helper()
-	setSettings(t, s, func(v *Settings) { v.TasksKernel = tasksKernelSetting{state: tasksKernelEnabled} })
+	setSettings(t, s, func(v *Settings) { v.TasksKernel = labsPreference{state: labsOn} })
 }
 
 func createLegacyTask(t *testing.T, e *todoEnv, title string) Todo {

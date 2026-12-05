@@ -1045,7 +1045,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			} else {
 				model, a.Model = layModel, layModel
 				tierChoice = &pick
-				a.Host = cmp.Or(a.Host, t.startHost())
+				a.Host = cmp.Or(a.Host, t.StartHost())
 				if a.Speed == "" && (model == "" || proto.SameLauncherModel(model, t.Model)) {
 					a.Speed = t.Speed
 				}
@@ -1142,7 +1142,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			where += " · " + swapped
 		case tier != "":
 			selected := pickOf(run)
-			runs = ModelTier{Launcher: selected.launcher, Model: selected.model, Effort: selected.effort, Speed: selected.speed, PermissionMode: selected.permission, Host: &a.Host}.runs()
+			runs = ModelTier{Launcher: selected.launcher, Model: selected.model, Effort: selected.effort, Speed: selected.speed, PermissionMode: selected.permission, Host: &a.Host}.Runs()
 			where += i18n.T(s.lang(ctx), "assistant-tools.with_tier", i18n.Args{"tier": tier, "runs": runs})
 		case a.Model != "":
 			where += i18n.T(s.lang(ctx), "assistant-tools.with_model", i18n.Args{"model": a.Model})

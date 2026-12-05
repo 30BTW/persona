@@ -26,7 +26,7 @@ func (port briefTodoPort) readWorkspaceRows(ctx context.Context) (workspaceRead,
 	s := port.s
 	cfg, _ := s.settingsLastGood(ctx)
 	cfg.TodosV2 = nil // The module always uses the v2 buckets.
-	cfg.TasksKernel = tasksKernelSetting{state: tasksKernelEnabled}
+	cfg.TasksKernel = labsPreference{state: labsOn}
 	rows, err := s.collectTodoReadRows(ctx, true, false, nil, zoneOf(cfg.Timezone))
 	if err != nil {
 		return workspaceRead{}, err

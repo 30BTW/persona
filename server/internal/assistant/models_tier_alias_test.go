@@ -387,7 +387,7 @@ func TestChatSaveTierAliasRollbackOnlyKeepsProfileRevision(t *testing.T) {
 		t.Fatalf("rollback purpose = %+v", gotState.Previous.Purposes["kb"])
 	}
 	models := gotState.Previous.Launchers["chat"]
-	for _, field := range models.fields(nil) {
+	for _, field := range launcherModelFields(&models, nil) {
 		if *field.set == nil {
 			t.Fatalf("%s was cleared", field.name)
 		}

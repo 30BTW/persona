@@ -200,13 +200,13 @@ func (p profileCandidateSource) candidates(ctx context.Context, machine string, 
 	avail := p.s.availabilityOn(machine)
 	out := make(map[string]startCandidate, len(names))
 	for _, name := range names {
-		own, ok := prof.lookupTier(name)
+		own, ok := prof.LookupTier(name)
 		if !ok {
 			continue
 		}
 		tier := prof.Tiers[own]
-		list := p.s.reprojectCandidates(ctx, tier.list())
-		if tier.policy() == candidatePolicyOrdered || len(list) <= 1 {
+		list := p.s.reprojectCandidates(ctx, tier.List())
+		if tier.Policy() == candidatePolicyOrdered || len(list) <= 1 {
 			var c startCandidate
 			for i, cand := range list {
 				available, reason, agent := avail.check(ctx, cand.Launcher, cand.Model)

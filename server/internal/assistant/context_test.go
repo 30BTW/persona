@@ -50,11 +50,11 @@ func TestSnapshotTaskListHintFollowsTaskKernel(t *testing.T) {
 		OpenTodos: []prompts.SnapshotOpenTodo{{ID: "todo_first", Title: "Review the plan"}}}
 	for _, tc := range []struct {
 		name, heading, tool string
-		setting             tasksKernelSetting
+		setting             labsPreference
 	}{
-		{"default", "开放待办", "todo_list", tasksKernelSetting{}},
-		{"enabled", "开放任务", "task_list", tasksKernelSetting{state: tasksKernelEnabled}},
-		{"disabled", "开放待办", "todo_list", tasksKernelSetting{state: tasksKernelDisabled}},
+		{"default", "开放待办", "todo_list", labsPreference{}},
+		{"enabled", "开放任务", "task_list", labsPreference{state: labsOn}},
+		{"disabled", "开放待办", "todo_list", labsPreference{state: labsOff}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setSettings(t, s, func(cfg *Settings) { cfg.TasksKernel = tc.setting })

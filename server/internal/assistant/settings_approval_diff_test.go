@@ -368,3 +368,54 @@ func TestOwnerChangeMatchesChecksExactDigest(t *testing.T) {
 		t.Fatal("expected mismatched digest to fail even when clipped display matches")
 	}
 }
+
+// awaitCard polls for the one card on the phone for up to 5 seconds; safe to call from a goroutine (it never stops the test).
+func awaitCard(s *Service) (proto.Interaction, bool) {
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(5 * time.Second)
+	for {
+		if qs := s.pendingQuestions(); len(qs) == 1 {
+			return qs[0], true
+		}
+		select {
+		case <-tick.C:
+		case <-deadline:
+			return proto.Interaction{}, false
+		}
+	}
+}
+
+// A successful model-profile write after the tier card was shown invalidates that card.
+func TestModelTiersSettingRejectsStaleApproval(t *testing.T) {
+	ctx := t.Context()
+	s := newTestService(t, newFakeHub().withMachine())
+	putTierProfiles(t, s, "economy", map[string]ModelTier{"review": {Launcher: "claude"}}, nil)
+	done := make(chan proto.ToolResult, 1)
+	go func() {
+		done <- s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1",
+			Arguments: json.RawMessage(`{"action":"set","key":"model_profiles.tiers","value":{"tier":"review","remove":true}}`)})
+	}()
+	card, ok := awaitCard(s)
+	if !ok || !strings.Contains(card.Summary, "Economy · review") {
+		t.Fatalf("missing tier approval: %+v", card)
+	}
+	if _, err := s.saveModelProfile(ctx, nil, "economy", ProfileActor{Kind: "hub"}, func(p *ModelProfile, _ bool) error {
+		p.Description = "edited meanwhile"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(proto.Resolution{Allow: new(true)})
+	if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: raw}); err != nil {
+		t.Fatal(err)
+	}
+	result := <-done
+	if result.IsError || !strings.Contains(result.Content[0].Text, "changed after the card") {
+		t.Fatalf("stale approval: %+v", result)
+	}
+	ps, _ := storedTiers(t, s)
+	if _, ok := tierOf(ps, "economy", "review"); !ok {
+		t.Fatal("a stale approval removed the tier")
+	}
+}

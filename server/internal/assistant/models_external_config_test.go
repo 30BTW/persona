@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -126,7 +127,7 @@ func TestExternalCannotEnterProfilesTiersOrManagedProviders(t *testing.T) {
 		}
 	}
 	requireExternalError(t, checkModelTiers(map[string]ModelTier{"standard": {Launcher: l.Name}}), "purpose_unsupported")
-	requireExternalError(t, s.tierLauncherCheck(t.Context(), l.Name), "purpose_unsupported")
+	requireExternalError(t, settings.CheckTierLauncher(t.Context(), settingsHost{s}, l.Name), "purpose_unsupported")
 	requireExternalError(t, launcherInput{Name: l.Name}.check(), "purpose_unsupported")
 	if _, err := s.saveLauncher(t.Context(), launcherInput{Name: l.Name}, nil); err == nil {
 		t.Fatal("external namespace became a hub-managed provider")

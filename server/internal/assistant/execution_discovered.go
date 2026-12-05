@@ -368,7 +368,7 @@ func (s *Service) discoveredActiveReferences(ctx context.Context) map[string][]s
 			}
 			for _, tier := range slices.Sorted(maps.Keys(p.Tiers)) {
 				ref := "profile:" + pname + ".tier." + tier
-				for _, c := range p.Tiers[tier].list() {
+				for _, c := range p.Tiers[tier].List() {
 					addRef(c.Launcher, ref)
 					if ch := strings.TrimSpace(c.Channel); ch != "" {
 						if name, ok := proto.ShellChannelLauncher(ch); ok && name != "" {

@@ -1,4 +1,4 @@
-package assistant
+package settings
 
 import (
 	"bytes"
@@ -12,8 +12,11 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // persona_settings model_profiles.tiers (docs/assistant/model-profiles.md "Agent presets"): the tiers of the model
@@ -22,55 +25,63 @@ import (
 // first (a launcher no computer has never reaches the card), shown on the approval card, and saved at the revision the
 // card was made from: profiles edited in the meantime are a conflict, never overwritten.
 
+// ErrNoModelProfiles is returned by settings that require a saved model profile.
+var ErrNoModelProfiles = i18n.Err("assistant-model_profiles.err_no_profiles")
+
+var modelTierName = lazyre.New(`^[a-z][a-z0-9_-]{0,23}$`)
+
+// ValidTierName reports whether name can identify a model tier.
+func ValidTierName(name string) bool { return modelTierName.MatchString(name) }
+
 // tierEdit is model_profiles.tiers' set value. A field left out keeps the tier's own. The flat fields are the first
 // candidate's: a different launcher drops its old model and effort (they were the old launcher's), as a provider change
 // does in Model Settings, and keeps the other candidates. Candidates, when given, replace the whole ordered list (the
 // flat fields then edit its first); aliases, when given, replace the older names the tier answers to. Tier may name a
 // tier by an alias.
 type tierEdit struct {
-	Tier            string           `json:"tier"`
-	Launcher        *string          `json:"launcher"`
-	Model           *string          `json:"model"`
-	Effort          *string          `json:"effort"`
-	Speed           *string          `json:"speed"`
-	PermissionMode  *string          `json:"permission_mode"`
-	CandidatePolicy *string          `json:"candidate_policy"`
-	Host            *string          `json:"host"`
-	Description     *string          `json:"description"`
-	Candidates      *[]TierCandidate `json:"candidates"`
-	Aliases         *[]string        `json:"aliases"`
-	Profiles        []string         `json:"profiles"`
-	Remove          bool             `json:"remove"`
+	Tier            string                         `json:"tier"`
+	Launcher        *string                        `json:"launcher"`
+	Model           *string                        `json:"model"`
+	Effort          *string                        `json:"effort"`
+	Speed           *string                        `json:"speed"`
+	PermissionMode  *string                        `json:"permission_mode"`
+	CandidatePolicy *string                        `json:"candidate_policy"`
+	Host            *string                        `json:"host"`
+	Description     *string                        `json:"description"`
+	Candidates      *[]assistantwire.TierCandidate `json:"candidates"`
+	Aliases         *[]string                      `json:"aliases"`
+	Profiles        []string                       `json:"profiles"`
+	Remove          bool                           `json:"remove"`
 }
 
 // tierChange is what a set does to one profile: the tier (its own name, an alias resolved) before and after (nil: none).
 type tierChange struct {
 	ID, Name, Tier string
-	Before, After  *ModelTier
+	Before, After  *assistantwire.ModelTier
 }
 
-// editTiers applies e to ps (fresh from the store; changed in place) and says what changed in which profile. Only the
+// editTiers applies e to profiles (fresh from the store; changed in place) and says what changed in which profile. Only the
 // tiers are checked: something else in a profile that no longer holds (a deleted provider) does not stop a tier edit.
-func editTiers(ps *modelProfiles, e tierEdit, now time.Time) ([]tierChange, error) {
-	if len(ps.Profiles) == 0 {
-		return nil, errModelProfileEmpty
+func editTiers(h tierHost, profiles []assistantwire.ModelProfile, e tierEdit, now time.Time) ([]tierChange, error) {
+	if len(profiles) == 0 {
+		return nil, ErrNoModelProfiles
 	}
 	targets := e.Profiles
 	if len(targets) == 0 {
-		for _, p := range ps.Profiles {
+		for _, p := range profiles {
 			targets = append(targets, p.ID)
 		}
 	}
 	var changes []tierChange
 	for _, id := range targets {
-		i := slices.IndexFunc(ps.Profiles, func(p ModelProfile) bool { return p.ID == id })
+		i := slices.IndexFunc(profiles, func(p assistantwire.ModelProfile) bool { return p.ID == id })
 		if i < 0 {
-			return nil, fmt.Errorf("no model profile %q (profiles: %s)", id, profileIDs(ps.Profiles))
+			return nil, fmt.Errorf("no model profile %q (profiles: %s)", id, profileIDs(profiles))
 		}
-		p := ps.Profiles[i]
+		p := profiles[i]
 		p.Tiers = maps.Clone(p.Tiers)
 		name := e.Tier
-		if own, ok := p.lookupTier(e.Tier); ok {
+		if own, ok := p.LookupTier(e.Tier); ok {
 			name = own // an alias edits the tier that answers to it
 		}
 		was, had := p.Tiers[name]
@@ -91,11 +102,11 @@ func editTiers(ps *modelProfiles, e tierEdit, now time.Time) ([]tierChange, erro
 				if len(t.Candidates) == 0 {
 					return nil, fmt.Errorf("tier %s needs at least one candidate", e.Tier)
 				}
-				t.normalize()
+				t.Normalize()
 			}
-			first := t.first()
+			first := t.First()
 			if e.Launcher != nil && strings.TrimSpace(*e.Launcher) != first.Launcher {
-				first = TierCandidate{Launcher: strings.TrimSpace(*e.Launcher)}
+				first = assistantwire.TierCandidate{Launcher: strings.TrimSpace(*e.Launcher)}
 			}
 			for _, f := range []struct {
 				set  *string
@@ -106,36 +117,31 @@ func editTiers(ps *modelProfiles, e tierEdit, now time.Time) ([]tierChange, erro
 					*f.into = strings.TrimSpace(*f.set)
 				}
 			}
-			t.setFirst(first)
+			t.SetFirst(first)
 			if e.Host != nil {
 				t.Host = e.Host
 			}
 			if e.Aliases != nil {
 				t.Aliases = slices.Clone(*e.Aliases)
 			}
-			t.normalize()
+			t.Normalize()
 			if !had && t.Launcher == "" {
 				return nil, fmt.Errorf("%s (%s) has no tier %s yet: give its launcher to add it there, or name other profiles", p.Name, p.ID, e.Tier)
 			}
-			if had && t.equal(was) {
+			if had && t.Equal(was) {
 				continue
 			}
 			if p.Tiers == nil {
-				p.Tiers = map[string]ModelTier{}
+				p.Tiers = map[string]assistantwire.ModelTier{}
 			}
 			p.Tiers[name] = t
 		}
-		if err := checkModelTiers(p.Tiers); err != nil {
-			return nil, fmt.Errorf("%s (%s): %w", p.Name, p.ID, err)
+		var before *assistantwire.ModelTier
+		if had {
+			before = &was
 		}
-		if t, ok := p.Tiers[name]; ok {
-			var before *ModelTier
-			if had {
-				before = &was
-			}
-			if err := checkTierModel(name, t, before); err != nil { // only the tier edited: another's old model blocks nothing
-				return nil, fmt.Errorf("%s (%s): %w", p.Name, p.ID, err)
-			}
+		if err := h.CheckEditedTiers(p.Tiers, name, before); err != nil {
+			return nil, fmt.Errorf("%s (%s): %w", p.Name, p.ID, err)
 		}
 		if len(p.Tiers) == 0 {
 			p.Tiers = nil
@@ -148,7 +154,7 @@ func editTiers(ps *modelProfiles, e tierEdit, now time.Time) ([]tierChange, erro
 			c.After = &t
 		}
 		p.UpdatedAt = now
-		ps.Profiles[i] = p
+		profiles[i] = p
 		changes = append(changes, c)
 	}
 	if e.Remove && len(changes) == 0 {
@@ -159,13 +165,13 @@ func editTiers(ps *modelProfiles, e tierEdit, now time.Time) ([]tierChange, erro
 
 // sameTierChanges: whether two sets of changes are the same, profile by profile.
 func sameTierChanges(a, b []tierChange) bool {
-	same := func(x, y *ModelTier) bool { return (x == nil) == (y == nil) && (x == nil || x.equal(*y)) }
+	same := func(x, y *assistantwire.ModelTier) bool { return (x == nil) == (y == nil) && (x == nil || x.Equal(*y)) }
 	return slices.EqualFunc(a, b, func(x, y tierChange) bool {
 		return x.ID == y.ID && x.Tier == y.Tier && same(x.Before, y.Before) && same(x.After, y.After)
 	})
 }
 
-func profileIDs(ps []ModelProfile) string {
+func profileIDs(ps []assistantwire.ModelProfile) string {
 	ids := make([]string, 0, len(ps))
 	for _, p := range ps {
 		ids = append(ids, p.ID)
@@ -173,51 +179,73 @@ func profileIDs(ps []ModelProfile) string {
 	return strings.Join(ids, ", ")
 }
 
-// tierLauncherCheck says whether launcher can start an Agent somewhere: plain claude, a provider added in Persona that
-// runs as a launcher, or one a computer lists (as last seen, and asked again before saying no: one just added to an
-// rc file is not refused).
-func (s *Service) tierLauncherCheck(ctx context.Context, name string) error {
+// CheckTierLauncher reports whether a launcher can start an Agent on any computer. The cached computer
+// inventory is refreshed before rejecting an unknown launcher.
+func CheckTierLauncher(ctx context.Context, h tierHost, name string) error {
 	if proto.IsExternalLauncher(name) {
 		return i18n.Err("external-adapter.purpose_unsupported")
 	}
 	if name == "" || name == "claude" {
-		return nil // "" is checkModelTiers' to refuse
+		return nil // tier validation rejects a missing launcher
 	}
 	known := []string{"claude"}
-	for _, l := range s.storedLaunchers(ctx) {
-		if l.Name == name {
-			if l.Kind == "api" && !messagesAPI(l.API) {
+	for launcher, usable := range h.ManagedTierLaunchers(ctx) {
+		if launcher == name {
+			if !usable {
 				return i18n.Err("assistant-models.err_api_as_launcher")
 			}
 			return nil
 		}
-		if l.Kind != "api" || messagesAPI(l.API) {
-			known = append(known, l.Name)
+		if usable {
+			known = append(known, launcher)
 		}
 	}
 	for _, refresh := range []bool{false, true} {
-		for _, m := range s.zshrcLaunchers(ctx, refresh) {
-			for _, l := range m.Launchers {
-				if l.Name == name {
-					return nil
-				}
-				known = append(known, l.Name)
+		for _, launcher := range h.ComputerTierLaunchers(ctx, refresh) {
+			if launcher == name {
+				return nil
 			}
+			known = append(known, launcher)
 		}
 	}
 	slices.Sort(known)
 	return fmt.Errorf("no computer has a launcher %q (launchers: %s)", name, strings.Join(slices.Compact(known), ", "))
 }
 
-func (s *Service) setModelTiers(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+// TierProposal is an edit prepared for approval at a specific catalog revision.
+type TierProposal struct {
+	summary  string
+	revision int64
+	after    map[string]assistantwire.ModelProfile
+	cardText func(i18n.Lang) string
+	apply    func(context.Context) (string, error)
+}
+
+// Summary explains an edit that has nothing to change.
+func (p *TierProposal) Summary() string { return p.summary }
+
+// Revision is the catalog revision the owner reviews.
+func (p *TierProposal) Revision() int64 { return p.revision }
+
+// ProfilesAfter is the after-image for the profiles the proposal changes.
+func (p *TierProposal) ProfilesAfter() map[string]assistantwire.ModelProfile { return p.after }
+
+// CardText renders the proposed changes in the owner's language.
+func (p *TierProposal) CardText(l i18n.Lang) string { return p.cardText(l) }
+
+// Apply saves the approved change if the catalog still matches its preview.
+func (p *TierProposal) Apply(ctx context.Context) (string, error) { return p.apply(ctx) }
+
+// PrepareTierEdit validates the edit and prepares its approval card.
+func PrepareTierEdit(ctx context.Context, h tierHost, v json.RawMessage) (*TierProposal, error) {
 	var e tierEdit
 	dec := json.NewDecoder(bytes.NewReader(v))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&e); err != nil {
-		return nil, fmt.Errorf("value must be an object: %s (%v)", modelTiersValue, err)
+		return nil, fmt.Errorf("value must be an object: %s (%v)", ModelTiersValue, err)
 	}
 	e.Tier = strings.TrimSpace(e.Tier)
-	if !modelTierName.MatchString(e.Tier) {
+	if !ValidTierName(e.Tier) {
 		return nil, i18n.Err("assistant-model_profiles.err_tier_name", i18n.Args{"tier": e.Tier})
 	}
 	given := e.Launcher != nil || e.Model != nil || e.Effort != nil || e.Speed != nil || e.PermissionMode != nil || e.CandidatePolicy != nil ||
@@ -237,19 +265,17 @@ func (s *Service) setModelTiers(ctx context.Context, v json.RawMessage) (*ownCha
 	if e.Launcher != nil {
 		launchers = append(launchers, strings.TrimSpace(*e.Launcher))
 	}
-	s.models.mu.Lock()
-	ps, err := s.modelProfilesLocked(ctx)
-	var changes []tierChange
-	if err == nil {
-		changes, err = editTiers(&ps, e, time.Now().UTC())
+	revision, profiles, err := h.ReadTierProfiles(ctx)
+	if err != nil {
+		return nil, err
 	}
-	s.models.mu.Unlock()
+	changes, err := editTiers(h, profiles, e, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
 	for _, l := range slices.Compact(slices.Sorted(slices.Values(launchers))) {
 		// Before the card, and outside models.mu: a computer may be asked for its launchers.
-		if err := s.tierLauncherCheck(ctx, l); err != nil {
+		if err := CheckTierLauncher(ctx, h, l); err != nil {
 			return nil, err
 		}
 	}
@@ -257,104 +283,88 @@ func (s *Service) setModelTiers(ctx context.Context, v json.RawMessage) (*ownCha
 		if c.After == nil {
 			continue
 		}
-		for _, cand := range c.After.list() {
-			if cand.PermissionMode != "" && !slices.Contains(s.permissionModesForLauncher(ctx, "", cand.Launcher, nil), cand.PermissionMode) {
+		for _, cand := range c.After.List() {
+			if cand.PermissionMode != "" && !slices.Contains(h.TierPermissionModes(ctx, cand.Launcher), cand.PermissionMode) {
 				return nil, fmt.Errorf("%s (%s): %w", c.Name, c.ID, i18n.Err("assistant-models.err_permission_mode_unsupported"))
 			}
 		}
 	}
 	if len(changes) == 0 {
-		return &ownChange{summary: "Nothing to change: tier " + e.Tier + " is already like that in every profile named."}, nil
+		return &TierProposal{summary: "Nothing to change: tier " + e.Tier + " is already like that in every profile named."}, nil
 	}
-	if s.store() == nil {
+	if h.Store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
-	revision := ps.Revision
-	profileAfter := map[string]ModelProfile{}
+	profileAfter := map[string]assistantwire.ModelProfile{}
 	for _, change := range changes {
-		if i := slices.IndexFunc(ps.Profiles, func(p ModelProfile) bool { return p.ID == change.ID }); i >= 0 {
-			profileAfter[change.ID] = cloneModelProfile(ps.Profiles[i])
+		if i := slices.IndexFunc(profiles, func(p assistantwire.ModelProfile) bool { return p.ID == change.ID }); i >= 0 {
+			profileAfter[change.ID] = profiles[i]
 		}
 	}
-	return &ownChange{applyChecksProposal: true, revision: &revision, modelProfileWrite: true, profileAfter: profileAfter, cardText: func(l i18n.Lang) string {
+	return &TierProposal{revision: revision, after: profileAfter, cardText: func(l i18n.Lang) string {
 		lines := make([]string, 0, len(changes))
 		for _, c := range changes {
 			lines = append(lines, i18n.T(l, "assistant-settings_tool.change_model_tier", i18n.Args{"profile": c.Name, "tier": c.Tier,
-				"before": tierCardText(l, c.Before), "after": tierCardText(l, c.After)}))
+				"before": TierCardText(l, c.Before), "after": TierCardText(l, c.After)}))
 		}
 		return strings.Join(lines, "\n")
 	},
-		apply: func(ctx context.Context) (string, error) { return s.saveTierEdit(ctx, revision, e, changes) },
+		apply: func(ctx context.Context) (string, error) { return saveTierEdit(ctx, h, revision, e, changes) },
 	}, nil
 }
 
-// tierCardText is a tier as the approval card shows it in l: every candidate, in order.
-func tierCardText(l i18n.Lang, t *ModelTier) string {
+// TierCardText is a tier as the approval card shows it in l: every candidate, in order.
+func TierCardText(l i18n.Lang, t *assistantwire.ModelTier) string {
 	if t == nil {
 		return i18n.T(l, "assistant-settings_tool.none")
 	}
-	text := t.allRuns()
+	text := t.AllRuns()
 	if t.Description != "" {
 		text += " — " + t.Description
 	}
-	if t.CandidatePolicy == candidatePolicyOrdered {
+	if t.CandidatePolicy == assistantwire.CandidatePolicyOrdered {
 		text += " — " + i18n.T(l, "assistant-model_profiles.candidate_policy_ordered")
 	}
-	return clipped(l, text)
+	return ClipCardValue(l, text)
 }
 
-// saveTierEdit makes the edit the user approved, at the revision its card was made from, and only when it still changes
-// what the card said.
-func (s *Service) saveTierEdit(ctx context.Context, revision int64, e tierEdit, card []tierChange) (string, error) {
-	s.models.mu.Lock()
-	text, active, err := s.saveTierEditLocked(ctx, revision, e, card)
-	s.models.mu.Unlock()
-	if err == nil {
-		s.profileEvent(ctx, active)
+// ClipCardValue renders a setting value on one line of an approval card.
+func ClipCardValue(l i18n.Lang, text string) string {
+	if strings.TrimSpace(text) == "" {
+		text = i18n.T(l, "assistant-settings_tool.none")
 	}
-	return text, err
+	return textfmt.Clip(textfmt.OneLine(text), 120)
 }
 
-func (s *Service) saveTierEditLocked(ctx context.Context, revision int64, e tierEdit, card []tierChange) (string, string, error) {
-	ps, err := s.modelProfilesLocked(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	stale := fmt.Errorf("the model profiles changed after the card was shown, so nothing was saved: set it again for a new card (%w)", approvalops.ErrStale)
-	if ps.Revision != revision {
-		return "", "", stale
-	}
-	now := time.Now().UTC()
-	changes, err := editTiers(&ps, e, now)
-	if err != nil {
-		return "", "", err
-	}
-	if !sameTierChanges(changes, card) {
-		return "", "", stale
-	}
-	state, err := s.readModelProfileState(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	// one event for the edit, however many profiles it changed: <profile>.tiers.<name> each
-	event := ModelProfileEvent{At: now, Action: "save", By: ProfileActor{Kind: "assistant"}}
-	for _, c := range changes {
-		event.Changed = append(event.Changed, c.ID+".tiers."+c.Tier)
-	}
-	state.record(event)
-	ps.Revision++
-	if err := s.putModelProfileSettings(ctx, map[string]any{modelProfilesKey: ps, modelProfileStateKey: state}); err != nil {
-		return "", "", err
-	}
-	s.ProfileChanged(ctx)
+// saveTierEdit commits only the exact change the owner reviewed.
+func saveTierEdit(ctx context.Context, h tierHost, revision int64, e tierEdit, card []tierChange) (string, error) {
 	var done, without []string
-	for _, c := range changes {
-		done = append(done, c.ID)
-	}
-	for _, p := range ps.Profiles {
-		if _, ok := p.lookupTier(e.Tier); !ok {
-			without = append(without, p.ID)
+	active, err := h.SaveTierProfiles(ctx, func(current int64, profiles []assistantwire.ModelProfile, now time.Time) ([]string, error) {
+		stale := fmt.Errorf("the model profiles changed after the card was shown, so nothing was saved: set it again for a new card (%w)", approvalops.ErrStale)
+		if current != revision {
+			return nil, stale
 		}
+		changes, err := editTiers(h, profiles, e, now)
+		if err != nil {
+			return nil, err
+		}
+		if !sameTierChanges(changes, card) {
+			return nil, stale
+		}
+		paths := make([]string, 0, len(changes))
+		for _, c := range changes {
+			paths = append(paths, c.ID+".tiers."+c.Tier)
+			done = append(done, c.ID)
+		}
+		for _, p := range profiles {
+			if _, ok := p.LookupTier(e.Tier); !ok {
+				without = append(without, p.ID)
+			}
+		}
+		return paths, nil
+	})
+	if err != nil {
+		return "", err
 	}
 	verb := "Saved tier "
 	if e.Remove {
@@ -364,25 +374,25 @@ func (s *Service) saveTierEditLocked(ctx context.Context, revision int64, e tier
 	if len(without) > 0 && !e.Remove {
 		text += " Profiles without it (a start on it fails while one of them is in use): " + strings.Join(without, ", ") + "."
 	}
-	if state.Active == "" {
+	if active == "" {
 		text += " No profile is in use: tiers start nothing until one is switched to (model_profile_switch)."
 	}
-	return text, state.Active, nil
+	return text, nil
 }
 
-// getModelTiers is model_profiles.tiers' get: every profile's tiers, the one in use marked.
-func (s *Service) getModelTiers(ctx context.Context) (string, error) {
-	v, err := s.modelProfilesView(ctx)
+// ListModelTiers is model_profiles.tiers' get: every profile's tiers, the one in use marked.
+func ListModelTiers(ctx context.Context, h tierHost) (string, error) {
+	active, profiles, err := h.ListTierProfiles(ctx)
 	if err != nil {
 		return "", err
 	}
-	if len(v.Profiles) == 0 {
-		return "", errModelProfileEmpty
+	if len(profiles) == 0 {
+		return "", ErrNoModelProfiles
 	}
 	var b strings.Builder
-	for _, p := range v.Profiles {
+	for _, p := range profiles {
 		b.WriteString("- " + p.Name + " (" + p.ID + ")")
-		if p.Active {
+		if p.ID == active {
 			b.WriteString(", in use")
 		}
 		b.WriteByte(':')
@@ -391,11 +401,11 @@ func (s *Service) getModelTiers(ctx context.Context) (string, error) {
 		}
 		for _, name := range slices.Sorted(maps.Keys(p.Tiers)) {
 			t := p.Tiers[name]
-			b.WriteString("\n  - " + name + " = " + t.allRuns())
+			b.WriteString("\n  - " + name + " = " + t.AllRuns())
 			if t.Description != "" {
 				b.WriteString(" — " + t.Description)
 			}
-			if t.CandidatePolicy == candidatePolicyOrdered {
+			if t.CandidatePolicy == assistantwire.CandidatePolicyOrdered {
 				b.WriteString(" [ordered candidates]")
 			}
 			if len(t.Aliases) > 0 {
@@ -404,15 +414,15 @@ func (s *Service) getModelTiers(ctx context.Context) (string, error) {
 		}
 		b.WriteByte('\n')
 	}
-	if v.Active == "" {
+	if active == "" {
 		b.WriteString("No profile is in use: tiers start nothing until one is switched to (model_profile_switch).\n")
 	}
 	b.WriteString("Effort levels: " + strings.Join(proto.EffortLevels, ", ") + ".")
 	return b.String(), nil
 }
 
-// modelTiersValue is the shape of model_profiles.tiers' set value, as the setting's list entry says it.
-const modelTiersValue = `{"tier": a name (lowercase letters, digits, _ -), "launcher": a launcher name, "model": a model id ("" the launcher's default), ` +
+// ModelTiersValue is the shape of model_profiles.tiers' set value, as the setting's list entry says it.
+const ModelTiersValue = `{"tier": a name (lowercase letters, digits, _ -), "launcher": a launcher name, "model": a model id ("" the launcher's default), ` +
 	`"effort": a level ("" the launcher's), "speed": standard | fast | ultrafast ("" the launcher's), ` +
 	`"host": agy or an enabled engine such as herdr ("" clears the tier host), ` +
 	`"permission_mode": default | acceptEdits | plan | auto | bypassPermissions ("" the launcher's), "description": when to use it (one line, at most 100 characters), ` +

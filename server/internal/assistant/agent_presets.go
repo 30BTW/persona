@@ -49,7 +49,7 @@ func (r a2aRun) lay(params map[string]any) {
 
 // runs is r in a line, as a tier's is said (ModelTier.runs).
 func (r a2aRun) runs() string {
-	return ModelTier{Launcher: r.Launcher, Model: r.Model, Effort: r.Effort, Speed: r.Speed}.runs()
+	return ModelTier{Launcher: r.Launcher, Model: r.Model, Effort: r.Effort, Speed: r.Speed}.Runs()
 }
 
 // agentStartTier resolves the tier an Agent names when it starts another (a2a_send's new Agent, dispatch_start) as
@@ -140,7 +140,7 @@ func (s *Service) presetsOn(ctx context.Context, machines []Device) map[string]c
 // runs is what preset p runs on, in a line (ModelTier.runs without a permission mode, which Agent-started Agents do
 // not take from a tier).
 func (p workerPreset) runs() string {
-	return ModelTier{Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, Speed: p.Speed}.runs()
+	return ModelTier{Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, Speed: p.Speed}.Runs()
 }
 
 // writePresets puts the presets read for machine under its line in dispatch_read's overview: one line each, with

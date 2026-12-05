@@ -24,7 +24,7 @@ import (
 func (s *Service) projectTiers(ctx context.Context, tiers map[string]ModelTier) error {
 	var d *execDecl
 	for name, t := range tiers {
-		list := slices.Clone(t.list())
+		list := slices.Clone(t.List())
 		changed := false
 		for i, c := range list {
 			if c.Runtime == "" && c.Channel == "" { // a preset that names only a launcher stays as its owner saved it
@@ -50,7 +50,7 @@ func (s *Service) projectTiers(ctx context.Context, tiers map[string]ModelTier) 
 		if len(t.Candidates) > 0 {
 			t.Candidates = list
 		}
-		t.setFirst(list[0])
+		t.SetFirst(list[0])
 		tiers[name] = t
 	}
 	return nil

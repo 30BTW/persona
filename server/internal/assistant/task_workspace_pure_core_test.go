@@ -35,7 +35,7 @@ func pureCoreStore(t *testing.T, leaders ...string) *repositorystore.Store {
 	t.Helper()
 	st := repositorystore.New(taskRecoveryDatabase(t))
 	mustDo(t, st.PutSetting(t.Context(), settingsKey, Settings{
-		Main: "conv1", Timezone: "UTC", Leaders: leaders, TasksKernel: tasksKernelSetting{state: tasksKernelEnabled},
+		Main: "conv1", Timezone: "UTC", Leaders: leaders, TasksKernel: labsPreference{state: labsOn},
 	}))
 	mustDo(t, st.PutSetting(t.Context(), modulesKey, ModuleSwitch{Disabled: []string{taskWorkspaceID}}))
 	return st

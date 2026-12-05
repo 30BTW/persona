@@ -2,9 +2,11 @@ package assistant
 
 import (
 	"context"
+	"iter"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -42,3 +44,82 @@ func (s *Service) Push(ctx context.Context, n assistantwire.Notification) { s.pu
 func (s *Service) RunCtx() context.Context                                { return s.runCtx() }
 func (s *Service) Logf(format string, args ...any)                        { s.logf(format, args...) }
 func (s *Service) WebBase(ctx context.Context) string                     { return s.webBase(ctx) }
+
+// settingsHost connects settings operations to their existing profile and model owners.
+type settingsHost struct{ *Service }
+
+var _ settings.Host = settingsHost{}
+
+func (h settingsHost) EnsureSettingsReadable(ctx context.Context) error {
+	return h.ensureSettingsReadable(ctx)
+}
+
+func (h settingsHost) UpdateLabsSeen(ctx context.Context, update func([]string) ([]string, error)) ([]string, error) {
+	saved, err := h.updateSettings(ctx, func(v *Settings) error {
+		var err error
+		v.LabsSeen, err = update(v.LabsSeen)
+		return err
+	})
+	return saved.LabsSeen, err
+}
+
+func (h settingsHost) BroadcastLabsSeen(ctx context.Context, event assistantwire.LabsSeenEvent) {
+	h.broadcastEvent(ctx, event)
+}
+
+func (h settingsHost) ReadTierProfiles(ctx context.Context) (int64, []assistantwire.ModelProfile, error) {
+	h.models.mu.Lock()
+	defer h.models.mu.Unlock()
+	ps, err := h.modelProfilesLocked(ctx)
+	return ps.Revision, ps.Profiles, err
+}
+
+func (h settingsHost) ListTierProfiles(ctx context.Context) (string, []assistantwire.ModelProfile, error) {
+	v, err := h.modelProfilesView(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	profiles := make([]assistantwire.ModelProfile, 0, len(v.Profiles))
+	for _, p := range v.Profiles {
+		profiles = append(profiles, p.ModelProfile)
+	}
+	return v.Active, profiles, nil
+}
+
+func (h settingsHost) SaveTierProfiles(ctx context.Context, edit func(int64, []assistantwire.ModelProfile, time.Time) ([]string, error)) (string, error) {
+	return h.saveTierProfiles(ctx, edit)
+}
+
+func (h settingsHost) CheckEditedTiers(tiers map[string]assistantwire.ModelTier, edited string, before *assistantwire.ModelTier) error {
+	if err := checkModelTiers(tiers); err != nil {
+		return err
+	}
+	if tier, ok := tiers[edited]; ok {
+		return checkTierModel(edited, tier, before)
+	}
+	return nil
+}
+
+func (h settingsHost) ManagedTierLaunchers(ctx context.Context) iter.Seq2[string, bool] {
+	return func(yield func(string, bool) bool) {
+		for _, l := range h.storedLaunchers(ctx) {
+			if !yield(l.Name, l.Kind != "api" || messagesAPI(l.API)) {
+				return
+			}
+		}
+	}
+}
+
+func (h settingsHost) ComputerTierLaunchers(ctx context.Context, refresh bool) []string {
+	var names []string
+	for _, m := range h.zshrcLaunchers(ctx, refresh) {
+		for _, l := range m.Launchers {
+			names = append(names, l.Name)
+		}
+	}
+	return names
+}
+
+func (h settingsHost) TierPermissionModes(ctx context.Context, launcher string) []string {
+	return h.permissionModesForLauncher(ctx, "", launcher, nil)
+}

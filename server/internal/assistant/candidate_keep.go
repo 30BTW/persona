@@ -109,7 +109,7 @@ func (s *Service) keepTierCandidate(ctx context.Context, p *ModelProfile, machin
 	if keep == nil {
 		return false
 	}
-	if name, ok := p.lookupTier(keep.Prev.Tier); !ok || name != pick.Name {
+	if name, ok := p.LookupTier(keep.Prev.Tier); !ok || name != pick.Name {
 		return false
 	}
 	i := keepIndex(list, keep.Prev)
@@ -213,8 +213,8 @@ func keepsTier(p *ModelProfile, params map[string]any, prev TaskDispatch) bool {
 	if p == nil {
 		return tier == prev.Tier
 	}
-	a, okA := p.lookupTier(tier)
-	b, okB := p.lookupTier(prev.Tier)
+	a, okA := p.LookupTier(tier)
+	b, okB := p.LookupTier(prev.Tier)
 	return okA && okB && a == b
 }
 

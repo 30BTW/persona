@@ -941,7 +941,7 @@ func (s *Service) resolveProfileTierBinding(
 	providers []ModelProvider,
 	stored []storedLauncher,
 ) ResolvedBinding {
-	cand := tier.first()
+	cand := tier.First()
 	binding := ModelBinding{
 		Provider:     launcherProvider(cand.Launcher),
 		Model:        cand.Model,

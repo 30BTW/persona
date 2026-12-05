@@ -16,6 +16,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/settingcard"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -880,7 +881,7 @@ func (s *Service) allOwnSettings() []ownSetting {
 			About: "the Agent presets: each model profile's named tiers, what agent_start / task_plan's tier and the New Agent " +
 				"form's presets run on (launcher, model, effort) and when to use each; get lists every profile's, set adds, " +
 				"changes or removes one tier, in every profile unless profiles names some (a switch then keeps it)",
-			Value: modelTiersValue},
+			Value: settings.ModelTiersValue},
 			get: s.getModelTiers,
 			set: s.setModelTiers},
 		{Setting: Setting{Key: admissionSettingsKey, Title: "Execution Agent admission gate", Actions: getSet,
@@ -1317,10 +1318,7 @@ const memoryExtensionStandingBytesInvalid = "memory_extension_standing_bytes mus
 
 // clipped is a value as the card shows it, in l.
 func clipped(l i18n.Lang, s string) string {
-	if strings.TrimSpace(s) == "" {
-		s = i18n.T(l, "assistant-settings_tool.none")
-	}
-	return clip(oneLine(s), 120)
+	return settings.ClipCardValue(l, s)
 }
 
 func (s *Service) setIdleAutoCompact(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
@@ -2468,4 +2466,27 @@ func (s *Service) setLauncher(ctx context.Context, v json.RawMessage) (*ownChang
 			}
 			return "New Persona conversations start with " + name + ".", nil
 		}}, nil
+}
+
+func (s *Service) getModelTiers(ctx context.Context) (string, error) {
+	return settings.ListModelTiers(ctx, settingsHost{s})
+}
+
+func (s *Service) setModelTiers(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	proposal, err := settings.PrepareTierEdit(ctx, settingsHost{s}, raw)
+	if err != nil {
+		return nil, err
+	}
+	if summary := proposal.Summary(); summary != "" {
+		return &ownChange{summary: summary}, nil
+	}
+	revision := proposal.Revision()
+	after := proposal.ProfilesAfter()
+	for id, p := range after {
+		after[id] = cloneModelProfile(p)
+	}
+	return &ownChange{
+		cardText: proposal.CardText, apply: proposal.Apply,
+		revision: &revision, modelProfileWrite: true, profileAfter: after, applyChecksProposal: true,
+	}, nil
 }

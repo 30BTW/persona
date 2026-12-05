@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -126,7 +128,7 @@ func checkModelProfile(p *ModelProfile, stored []storedLauncher) error {
 			return i18n.Err("assistant-model_profiles.err_launcher_missing", i18n.Args{"launcher": name})
 		}
 		empty := true
-		for _, f := range m.fields(nil) {
+		for _, f := range launcherModelFields(&m, nil) {
 			v := *f.set
 			if v == nil {
 				continue
@@ -173,20 +175,20 @@ func checkModelTiers(tiers map[string]ModelTier, stored ...[]storedLauncher) err
 		return i18n.Err("assistant-model_profiles.err_tiers", i18n.Args{"max": maxModelTiers})
 	}
 	for name, t := range tiers {
-		if !modelTierName.MatchString(name) {
+		if !settings.ValidTierName(name) {
 			return i18n.Err("assistant-model_profiles.err_tier_name", i18n.Args{"tier": name})
 		}
 		if len(t.Candidates) > maxTierCandidates {
 			return i18n.Err("assistant-model_profiles.err_tier_candidates", i18n.Args{"tier": name, "max": maxTierCandidates})
 		}
-		t.normalize()
-		if _, ok := canonicalCandidatePolicy(t.CandidatePolicy); !ok {
+		t.Normalize()
+		if _, ok := assistantwire.CanonicalCandidatePolicy(t.CandidatePolicy); !ok {
 			return i18n.Err("assistant-model_profiles.err_tier_candidate_policy", i18n.Args{"tier": name, "policy": t.CandidatePolicy})
 		}
-		if checkStartHostName(t.startHost()) != nil {
+		if checkStartHostName(t.StartHost()) != nil {
 			return i18n.Err("assistant-model_profiles.err_value", i18n.Args{"where": name, "field": "host"})
 		}
-		for i, c := range t.list() {
+		for i, c := range t.List() {
 			if err := checkTierCandidate(candidateWhere(name, i), c, stored...); err != nil {
 				return err
 			}
@@ -206,7 +208,7 @@ func checkModelTiers(tiers map[string]ModelTier, stored ...[]storedLauncher) err
 		}
 		for _, a := range t.Aliases {
 			_, isTier := tiers[a]
-			if _, taken := owner[a]; taken || isTier || !modelTierName.MatchString(a) {
+			if _, taken := owner[a]; taken || isTier || !settings.ValidTierName(a) {
 				return i18n.Err("assistant-model_profiles.err_tier_alias", i18n.Args{"tier": name, "alias": a})
 			}
 			owner[a] = name
@@ -290,9 +292,9 @@ func checkTierCandidate(where string, c TierCandidate, stored ...[]storedLaunche
 func checkTierModel(name string, t ModelTier, was *ModelTier) error {
 	var before []TierCandidate
 	if was != nil {
-		before = was.list()
+		before = was.List()
 	}
-	for i, c := range t.list() {
+	for i, c := range t.List() {
 		if i < len(before) && before[i].Model == c.Model {
 			continue
 		}
@@ -336,7 +338,7 @@ func (s *Service) checkProfilePermissionModes(ctx context.Context, p ModelProfil
 		}
 	}
 	for _, t := range p.Tiers {
-		for _, c := range t.list() {
+		for _, c := range t.List() {
 			if c.PermissionMode == "" {
 				continue
 			}
@@ -532,4 +534,38 @@ func (s *Service) clearModelProfilesLocked(ctx context.Context, revision *int64,
 	state.setRollbacks(nil)
 	catalog := modelProfiles{Revision: ps.Revision + 1, Profiles: []ModelProfile{}}
 	return s.putModelProfileSettings(ctx, map[string]any{modelProfilesKey: catalog, modelProfileStateKey: state})
+}
+
+// saveTierProfiles saves the catalog and its history together, then tells the apps.
+func (s *Service) saveTierProfiles(ctx context.Context, edit func(int64, []ModelProfile, time.Time) ([]string, error)) (string, error) {
+	s.models.mu.Lock()
+	active, err := s.saveTierProfilesLocked(ctx, edit)
+	s.models.mu.Unlock()
+	if err == nil {
+		s.profileEvent(ctx, active)
+	}
+	return active, err
+}
+
+func (s *Service) saveTierProfilesLocked(ctx context.Context, edit func(int64, []ModelProfile, time.Time) ([]string, error)) (string, error) {
+	ps, err := s.modelProfilesLocked(ctx)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC()
+	paths, err := edit(ps.Revision, ps.Profiles, now)
+	if err != nil {
+		return "", err
+	}
+	state, err := s.readModelProfileState(ctx)
+	if err != nil {
+		return "", err
+	}
+	state.record(ModelProfileEvent{At: now, Action: "save", By: ProfileActor{Kind: "assistant"}, Changed: paths})
+	ps.Revision++
+	if err := s.putModelProfileSettings(ctx, map[string]any{modelProfilesKey: ps, modelProfileStateKey: state}); err != nil {
+		return "", err
+	}
+	s.ProfileChanged(ctx)
+	return state.Active, nil
 }

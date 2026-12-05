@@ -135,7 +135,7 @@ func (s *Service) pickTierCandidateIn(ctx context.Context, p *ModelProfile, acti
 
 // pickTierCandidateKeeping is pickTierCandidateIn for a start that may keep its previous Agent's candidate (keep).
 func (s *Service) pickTierCandidateKeeping(ctx context.Context, p *ModelProfile, active bool, tier string, facts tierFacts) (tierPick, error) {
-	name, ok := p.lookupTier(tier)
+	name, ok := p.LookupTier(tier)
 	if !ok {
 		return tierPick{}, i18n.ErrEnglish("assistant-model_profiles.err_tier_not_found", i18n.Args{
 			"profile": i18n.Verbatim(cmp.Or(p.Name, p.ID)), "tier": i18n.Verbatim(strings.TrimSpace(tier)),
@@ -143,7 +143,7 @@ func (s *Service) pickTierCandidateKeeping(ctx context.Context, p *ModelProfile,
 		})
 	}
 	t := p.Tiers[name]
-	configured := slices.Clone(s.reprojectCandidates(ctx, t.list()))
+	configured := slices.Clone(s.reprojectCandidates(ctx, t.List()))
 	if facts.scheduledChat {
 		var err error
 		configured, err = s.taskTierCandidates(ctx, name, facts.Machine, configured, facts.requireTaskCatalog)
@@ -152,7 +152,7 @@ func (s *Service) pickTierCandidateKeeping(ctx context.Context, p *ModelProfile,
 		}
 	}
 	list := slices.Clone(configured)
-	pick := tierPick{Profile: p.ID, Active: active, Name: name, description: t.Description, Policy: t.policy(), Of: len(list), Reason: tierReasonOnly}
+	pick := tierPick{Profile: p.ID, Active: active, Name: name, description: t.Description, Policy: t.Policy(), Of: len(list), Reason: tierReasonOnly}
 	if facts.Launcher != "" && facts.Launcher != list[0].Launcher {
 		pick.Candidate, pick.Bypass = -1, true
 		return pick, nil
@@ -162,7 +162,7 @@ func (s *Service) pickTierCandidateKeeping(ctx context.Context, p *ModelProfile,
 			list[i].Model = facts.Model
 		}
 	}
-	if !s.keepTierCandidate(ctx, p, facts.Machine, facts.Keep, &pick, list) && len(t.list()) > 1 {
+	if !s.keepTierCandidate(ctx, p, facts.Machine, facts.Keep, &pick, list) && len(t.List()) > 1 {
 		usable := s.chooseTierCandidate(ctx, facts.Machine, &pick, list, -1)
 		if !usable && allTierModelsRejected(pick.Checks) {
 			return tierPick{}, s.tierCandidatesRejected(ctx, name, pick.Checks)
@@ -188,7 +188,7 @@ func (s *Service) pickTierCandidateKeeping(ctx context.Context, p *ModelProfile,
 		pick.ResolvedModel = c.Model
 		c = configured[pick.Candidate]
 	}
-	pick.Tier = t.on(c)
+	pick.Tier = t.On(c)
 	return pick, nil
 }
 

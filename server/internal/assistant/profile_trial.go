@@ -128,7 +128,7 @@ func (s *Service) recordTrialRoutings(ctx context.Context, activeRow db.ModelRou
 		prof := inactive[i]
 		tier := ""
 		for _, name := range names {
-			if own, found := prof.lookupTier(name); found {
+			if own, found := prof.LookupTier(name); found {
 				tier = own
 				break
 			}
@@ -196,11 +196,11 @@ func (s *Service) modelProfileCandidates(ctx context.Context, id string) (ModelP
 	}
 	for _, tierName := range slices.Sorted(maps.Keys(tiersCopy)) {
 		t := tiersCopy[tierName]
-		list := t.list()
+		list := t.List()
 		stats := s.candidateTierStats(ctx, tierName, now)
 		items := make([]ModelCandidateStatus, len(list))
 		for i, c := range list {
-			h := s.candidateHeadroomAtFor(ctx, accounts, machine, c.Launcher, c.Model, now, t.policy())
+			h := s.candidateHeadroomAtFor(ctx, accounts, machine, c.Launcher, c.Model, now, t.Policy())
 			items[i] = ModelCandidateStatus{
 				Index:    i,
 				Launcher: c.Launcher,

@@ -2500,7 +2500,7 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	lang := s.lang(ctx)
 	if a.Tier != "" {
 		run := ModelTier{Launcher: c.Launcher, Model: c.Model, Effort: c.Effort}
-		note += " " + i18n.T(lang, "assistant-conversations.started_on", i18n.Args{"run": run.runs()})
+		note += " " + i18n.T(lang, "assistant-conversations.started_on", i18n.Args{"run": run.Runs()})
 		row := modelRoutingOf(tierChoice, c.MachineID)
 		row.SessionID = c.SessionID
 		s.recordModelRouting(ctx, row)

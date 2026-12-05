@@ -266,7 +266,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	if launch.Run.Launcher != "" { // what runs, Model configuration › Agents laid over the tier, as agent_start says it
 		selected := pickOf(params)
 		note += fmt.Sprintf(" Preset %s: runs on %s.", launch.Tier,
-			ModelTier{Launcher: selected.launcher, Model: selected.model, Effort: selected.effort, Speed: selected.speed}.runs())
+			ModelTier{Launcher: selected.launcher, Model: selected.model, Effort: selected.effort, Speed: selected.speed}.Runs())
 	}
 	dispatchAllowAll(sctx, s, am, a.Launcher, params)
 	// Where it starts, decided as it goes out (start_host.go): an agy launcher on the computer's companion where that

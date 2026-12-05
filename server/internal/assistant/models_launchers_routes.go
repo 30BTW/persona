@@ -450,7 +450,7 @@ func (s *Service) pickerTiers(ctx context.Context, machine string, launchers []C
 	var out []pickerTier
 	for _, name := range slices.Sorted(maps.Keys(p.Tiers)) {
 		t := p.Tiers[name]
-		list := t.list()
+		list := t.List()
 		var matched []matchedCandidate
 		for i, c := range list {
 			if proto.IsExternalLauncher(c.Launcher) {
@@ -458,7 +458,7 @@ func (s *Service) pickerTiers(ctx context.Context, machine string, launchers []C
 			}
 			if agent, ok := agentByLauncher[c.Launcher]; ok {
 				matched = append(matched, matchedCandidate{index: i, cand: c, agent: agent})
-				if t.policy() == candidatePolicyOrdered || len(list) <= 1 {
+				if t.Policy() == candidatePolicyOrdered || len(list) <= 1 {
 					break
 				}
 				continue
@@ -467,7 +467,7 @@ func (s *Service) pickerTiers(ctx context.Context, machine string, launchers []C
 				if hiddenList, known, usable := s.hiddenLauncherInventory(ctx, machine, c.Launcher); usable { // hidden still runs (#4661)
 					agent := s.candidateAgentLookup(ctx, machine, hiddenList, known)(c.Launcher)
 					matched = append(matched, matchedCandidate{index: i, cand: c, agent: agent})
-					if t.policy() == candidatePolicyOrdered || len(list) <= 1 {
+					if t.Policy() == candidatePolicyOrdered || len(list) <= 1 {
 						break
 					}
 				}
@@ -477,13 +477,13 @@ func (s *Service) pickerTiers(ctx context.Context, machine string, launchers []C
 			continue
 		}
 		chosen := matched[0]
-		if t.policy() != candidatePolicyOrdered && len(matched) > 1 {
+		if t.Policy() != candidatePolicyOrdered && len(matched) > 1 {
 			ordered := selectReplacementCandidates(matched, func(m matchedCandidate) (string, string) {
 				return m.cand.Launcher, m.agent
 			}, isRunbookOpsTier(name, t.Description))
 			chosen = ordered[0]
 		}
-		out = append(out, pickerTier{ModelTier: t.on(chosen.cand), Name: name, Candidate: chosen.index})
+		out = append(out, pickerTier{ModelTier: t.On(chosen.cand), Name: name, Candidate: chosen.index})
 	}
 	return p, out
 }

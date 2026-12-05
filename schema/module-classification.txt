@@ -160,6 +160,7 @@ go server/internal/assistant/saved core
 go server/internal/assistant/screencard core
 go server/internal/assistant/segmentrotate core
 go server/internal/assistant/settingcard core
+go server/internal/assistant/settings core
 go server/internal/assistant/spaceorder core
 go server/internal/assistant/spaceorder/spaceorderadapt core
 go server/internal/assistant/spaceprofile core

@@ -186,21 +186,6 @@ func TestModelProfileAndTierPermissionMode(t *testing.T) {
 		t.Fatalf("assistant binding after rollback: %+v %v", b, err)
 	}
 
-	// editTiers supports setting permission_mode and clears it when launcher changes.
-	ps, _, err := s.readModelProfiles(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mode := "auto"
-	changes, err := editTiers(&ps, tierEdit{Tier: "review", PermissionMode: &mode, Profiles: []string{"safe"}}, time.Now().UTC())
-	if err != nil || len(changes) != 1 || changes[0].After.PermissionMode != "auto" {
-		t.Fatalf("editTiers permission_mode: changes=%+v err=%v", changes, err)
-	}
-	nextLauncher := "codex"
-	changes, err = editTiers(&ps, tierEdit{Tier: "review", Launcher: &nextLauncher, Profiles: []string{"safe"}}, time.Now().UTC())
-	if err != nil || len(changes) != 1 || changes[0].After.PermissionMode != "" {
-		t.Fatalf("editTiers launcher switch did not clear permission_mode: changes=%+v err=%v", changes, err)
-	}
 }
 
 func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {

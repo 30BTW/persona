@@ -91,8 +91,8 @@ func TestWorkGuidePrepareTracksToolAvailability(t *testing.T) {
 			f, st := newFakeHub().withMachine(), &memStore{}
 			s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), ModulesOff: off}))
 			ctx := t.Context()
-			for _, state := range []uint8{tasksKernelDisabled, tasksKernelEnabled, tasksKernelDisabled} {
-				setSettings(t, s, func(v *Settings) { v.TasksKernel = tasksKernelSetting{state: state} })
+			for _, state := range []uint8{labsOff, labsOn, labsOff} {
+				setSettings(t, s, func(v *Settings) { v.TasksKernel = labsPreference{state: state} })
 				if _, wrote, err := s.prepareSpaceIf(ctx, "server", "", true); err != nil || !wrote {
 					t.Fatalf("prepare after tool availability changed: wrote %t, %v", wrote, err)
 				}

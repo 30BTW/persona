@@ -145,8 +145,8 @@ func (s *Service) modelProfileSwitchLocked(ctx context.Context, id string, by Pr
 		}
 		set := p.Launchers[name]
 		var before LauncherModels
-		was := before.fields(&stored[li].ManagedLauncher)
-		for k, f := range set.fields(&stored[li].ManagedLauncher) {
+		was := launcherModelFields(&before, &stored[li].ManagedLauncher)
+		for k, f := range launcherModelFields(&set, &stored[li].ManagedLauncher) {
 			if *f.set == nil || *f.launcher == **f.set {
 				continue
 			}
@@ -298,8 +298,8 @@ func (s *Service) modelProfileRollbackLocked(ctx context.Context, targetID strin
 		}
 		set := prev.Launchers[name]
 		var before LauncherModels
-		was := before.fields(&stored[li].ManagedLauncher)
-		for k, f := range set.fields(&stored[li].ManagedLauncher) {
+		was := launcherModelFields(&before, &stored[li].ManagedLauncher)
+		for k, f := range launcherModelFields(&set, &stored[li].ManagedLauncher) {
 			if *f.set == nil || *f.launcher == **f.set {
 				continue
 			}
@@ -364,7 +364,7 @@ func modelProfileApprovalDisplay(action, rollbackID string, sw modelProfileSwitc
 		name, launcherField := field[:dot], field[dot+1:]
 		var after LauncherModels
 		if i := slices.IndexFunc(stored, func(l storedLauncher) bool { return l.Name == name }); i >= 0 {
-			for _, f := range after.fields(&stored[i].ManagedLauncher) {
+			for _, f := range launcherModelFields(&after, &stored[i].ManagedLauncher) {
 				*f.set = profileValue(*f.launcher)
 			}
 		}
@@ -383,7 +383,7 @@ func modelProfileApprovalDisplay(action, rollbackID string, sw modelProfileSwitc
 }
 
 func modelProfileLauncherValue(models LauncherModels, field string) any {
-	for _, f := range models.fields(nil) {
+	for _, f := range launcherModelFields(&models, nil) {
 		if f.name == field && *f.set != nil {
 			return **f.set
 		}
