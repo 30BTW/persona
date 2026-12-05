@@ -1,7 +1,13 @@
 import importlib.util
 import io
+import json
+import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -105,17 +111,18 @@ class ServerShardCommandTests(unittest.TestCase):
         for shard in (*server.SHARDS, server.AFFECTED):
             self.assertEqual(server.go_test(shard, db)[:len(prefix)], prefix)
         listing = "TestA\nTestB\nok  \texample/server/internal/assistant\t0.1s\n"
-        with mock.patch.object(server.go_partitions.subprocess, "check_output", return_value=listing) as listed:
+        with mock.patch.object(server, "capture_grouped", return_value=listing) as captured:
             patterns = server.list_patterns("./internal/assistant", db)
         self.assertEqual(patterns, ["^(TestA)$", "^(TestB)$"])
-        self.assertEqual(listed.call_args.args[0], [*prefix, "go", "test", "-list", ".*", "./internal/assistant"])
-        self.assertEqual(listed.call_args.kwargs["cwd"], ROOT / "server")
+        self.assertEqual(captured.call_args.args[0], [*prefix, "go", "test", "-list", ".*", "./internal/assistant"])
+        self.assertEqual(captured.call_args.kwargs["cwd"], ROOT / "server")
+        self.assertEqual(captured.call_args.kwargs["timeout"], server.LISTING_TIMEOUT_SECONDS)
 
     def test_main_lists_partitions_through_server_test_env_before_spawning_workers(self):
         db = "/tmp/db.json"
         events = []
 
-        def fake_check_output(command, **kwargs):
+        def fake_capture(command, **kwargs):
             if command[:2] == ["go", "list"]:
                 return "example/server/internal/assistant\nexample/server/internal/assistant/fleet\n"
             events.append(("list", command))
@@ -134,8 +141,7 @@ class ServerShardCommandTests(unittest.TestCase):
                 return self.returncode
 
         with mock.patch.object(sys, "argv", ["server-shards.py", "managers", "--database-file", db]), \
-                mock.patch.object(server.subprocess, "check_output", side_effect=fake_check_output), \
-                mock.patch.object(server.go_partitions.subprocess, "check_output", side_effect=fake_check_output), \
+                mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
                 mock.patch.object(server.subprocess, "Popen", side_effect=FakeProcess), \
                 mock.patch.object(sys, "stdout", io.StringIO()):
             self.assertEqual(server.main(), 0)
@@ -154,14 +160,14 @@ class ServerShardCommandTests(unittest.TestCase):
         rest_pkgs = [f"example/server/internal/pkg{i:02d}" for i in range(server.REST_BATCH_MIN)]
         events = []
 
-        def fake_check_output(command, **kwargs):
+        def fake_capture(command, **kwargs):
             if command[:2] == ["go", "list"]:
                 return "\n".join(rest_pkgs) + "\n"
-            raise AssertionError(f"unexpected check_output: {command}")
+            raise AssertionError(f"unexpected capture: {command}")
 
-        def fake_run(command, **kwargs):
+        def fake_warm(command, **kwargs):
             events.append(("warm", command))
-            return mock.Mock(returncode=0)
+            return 0
 
         class FakeProcess:
             def __init__(self, command, **kwargs):
@@ -176,14 +182,36 @@ class ServerShardCommandTests(unittest.TestCase):
                 return self.returncode
 
         with mock.patch.object(sys, "argv", ["server-shards.py", "other", "--database-file", db]), \
-                mock.patch.object(server.subprocess, "check_output", side_effect=fake_check_output), \
-                mock.patch.object(server.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
+                mock.patch.object(server, "run_grouped", side_effect=fake_warm), \
                 mock.patch.object(server.subprocess, "Popen", side_effect=FakeProcess), \
                 mock.patch.object(sys, "stdout", io.StringIO()):
             self.assertEqual(server.main(), 0)
         self.assertEqual([kind for kind, _ in events], ["warm"] + ["run"] * server.REST_BATCHES)
         prefix = server.server_test_env(db)
         self.assertEqual(events[0][1], [*prefix, "go", "test", "-p", "4", "-list", "^$", *rest_pkgs])
+
+    def test_main_stops_after_a_warm_timeout_instead_of_spawning_workers(self):
+        db = "/tmp/db.json"
+        rest_pkgs = [f"example/server/internal/pkg{i:02d}" for i in range(server.REST_BATCH_MIN)]
+        previous_term = signal.getsignal(signal.SIGTERM)
+        previous_int = signal.getsignal(signal.SIGINT)
+
+        def fake_capture(command, **kwargs):
+            if command[:2] == ["go", "list"]:
+                return "\n".join(rest_pkgs) + "\n"
+            raise AssertionError(f"unexpected capture: {command}")
+
+        with mock.patch.object(sys, "argv", ["server-shards.py", "other", "--database-file", db]), \
+                mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
+                mock.patch.object(server, "run_grouped", return_value=server.GROUP_TIMEOUT_EXIT), \
+                mock.patch.object(server.subprocess, "Popen",
+                                  side_effect=AssertionError("no shard worker may start after a warm timeout")), \
+                mock.patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(server.main(), server.GROUP_TIMEOUT_EXIT)
+        # The entry wrapper restores the process's previous signal handlers after the in-process test call.
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous_term)
+        self.assertEqual(signal.getsignal(signal.SIGINT), previous_int)
 
     def test_race_flag_forwards_cli_race_and_max_procs_caps_concurrency(self):
         import threading
@@ -198,15 +226,15 @@ class ServerShardCommandTests(unittest.TestCase):
         peak = 0
         second_started = threading.Event()
 
-        def fake_check_output(command, **kwargs):
+        def fake_capture(command, **kwargs):
             if command[:2] == ["go", "list"]:
                 return "\n".join(all_pkgs) + "\n"
             events.append(("list", command))
             return "\n".join(f"TestDB{i:03d}" for i in range(1200)) + "\nok  \texample/server/internal/db\t0.1s\n"
 
-        def fake_run(command, **kwargs):
+        def fake_warm(command, **kwargs):
             events.append(("warm", command))
-            return mock.Mock(returncode=0)
+            return 0
 
         class FakeProcess:
             def __init__(self, command, **kwargs):
@@ -234,10 +262,9 @@ class ServerShardCommandTests(unittest.TestCase):
                 return self.returncode
 
         with mock.patch.object(sys, "argv", ["server-shards.py", "other", "--database-file", db, "--race", "--max-procs", "2"]), \
-                mock.patch.object(server.subprocess, "check_output", side_effect=fake_check_output), \
-                mock.patch.object(server.go_partitions.subprocess, "check_output", side_effect=fake_check_output), \
+                mock.patch.object(server, "capture_grouped", side_effect=fake_capture), \
                 mock.patch.object(server.go_partitions.os, "cpu_count", return_value=64), \
-                mock.patch.object(server.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(server, "run_grouped", side_effect=fake_warm), \
                 mock.patch.object(server.subprocess, "Popen", side_effect=FakeProcess), \
                 mock.patch.object(sys, "stdout", io.StringIO()):
             self.assertEqual(server.main(), 0)
@@ -460,6 +487,253 @@ class ShardTests(unittest.TestCase):
         save = workflow.split("- name: Save shard Go caches", 1)[1]
         self.assertIn("if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", save)
         self.assertIn("key: ${{ steps.go-cache.outputs.cache-primary-key }}", save)
+
+
+# Synthetic go -> compile process tree for the group-reaping tests. The driver stands in for the `go test` wrapper
+# child: it records its own pid/pgid and spawns a `python3 -c` grandchild standing in for the compile worker, which
+# writes its pid/pgid and a ready marker, then sleeps in short increments so signals are handled promptly. Nothing
+# here touches the real Go toolchain.
+SYNTH_GRANDCHILD_CODE = """\
+import json, os, time
+marker = os.environ["REAP_TEST_MARKER_DIR"]
+with open(os.path.join(marker, "grandchild.json"), "w") as handle:
+    json.dump({"pid": os.getpid(), "pgid": os.getpgid(os.getpid())}, handle)
+with open(os.path.join(marker, "grandchild-ready"), "w") as handle:
+    handle.write("ready")
+deadline = time.monotonic() + 120
+while time.monotonic() < deadline:
+    time.sleep(0.05)
+"""
+
+# Late-orphan regression variant: the grandchild installs SIG_IGN for SIGTERM before signalling ready, so it
+# outlives the direct driver (which keeps the default SIGTERM disposition and dies at once). The reaper must keep
+# polling the whole group, escalate to SIGKILL after the grace and confirm the group is empty.
+SYNTH_GRANDCHILD_IGNORE_TERM_CODE = """\
+import json, os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+marker = os.environ["REAP_TEST_MARKER_DIR"]
+with open(os.path.join(marker, "grandchild.json"), "w") as handle:
+    json.dump({"pid": os.getpid(), "pgid": os.getpgid(os.getpid())}, handle)
+with open(os.path.join(marker, "grandchild-ready"), "w") as handle:
+    handle.write("ready")
+deadline = time.monotonic() + 120
+while time.monotonic() < deadline:
+    time.sleep(0.05)
+"""
+
+SYNTH_DRIVER_SOURCE = """\
+import json, os, signal, subprocess, sys
+marker = os.environ["REAP_TEST_MARKER_DIR"]
+os.makedirs(marker, exist_ok=True)
+if os.environ.get("REAP_TEST_IGNORE_TERM") == "1":
+    # The whole tree ignores SIGTERM (the grandchild inherits the ignored disposition across exec), forcing SIGKILL.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open(os.path.join(marker, "tree.json"), "w") as handle:
+    json.dump({"driver_pid": os.getpid(), "driver_pgid": os.getpgid(os.getpid()),
+               "home": os.environ.get("HOME")}, handle)
+child = subprocess.Popen([sys.executable, "-c", os.environ["REAP_TEST_GRANDCHILD_CODE"]])
+with open(os.path.join(marker, "grandchild.pid"), "w") as handle:
+    handle.write(str(child.pid))
+try:
+    child.wait()
+except BaseException:
+    pass
+"""
+
+
+def wait_for_file(path, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def pid_is_gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def wait_pid_gone(pid, timeout=10.0):
+    """Wait until a pid no longer exists (a reaped zombie counts as gone once init reparents/reaps it)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pid_is_gone(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def write_synth_tree(root, grandchild_code=SYNTH_GRANDCHILD_CODE):
+    """Write the synthetic driver under root and return (driver path, marker dir, base env for the tree)."""
+    root = Path(root)
+    marker = root / "markers"
+    marker.mkdir(parents=True, exist_ok=True)
+    driver = root / "tree_driver.py"
+    driver.write_text(SYNTH_DRIVER_SOURCE)
+    env = dict(os.environ, REAP_TEST_MARKER_DIR=str(marker), REAP_TEST_GRANDCHILD_CODE=grandchild_code)
+    return driver, marker, env
+
+
+def synth_tree_pids(marker):
+    tree = json.loads((marker / "tree.json").read_text())
+    grandchild = json.loads((marker / "grandchild.json").read_text())
+    return tree["driver_pid"], tree["driver_pgid"], grandchild["pid"], grandchild["pgid"]
+
+
+class ServerProcessGroupReapTests(unittest.TestCase):
+    def test_group_runners_unregister_processes_on_normal_completion(self):
+        # Finding 3: a process that exits normally must still leave ACTIVE_GROUPS (the finally reap/discard path).
+        before = set(server.ACTIVE_GROUPS)
+        self.assertEqual(server.run_grouped([sys.executable, "-c", "import sys; sys.exit(0)"], timeout=10), 0)
+        captured = server.capture_grouped([sys.executable, "-c", "print('synthetic-ok')"], timeout=10)
+        self.assertEqual(captured.strip(), "synthetic-ok")
+        self.assertEqual(set(server.ACTIVE_GROUPS) - before, set())
+
+    def test_reap_group_kills_a_grandchild_that_outlives_the_terminated_direct_child(self):
+        # Finding 1 regression: the direct driver dies on SIGTERM at once (default disposition) while the
+        # grandchild ignores SIGTERM. reap_group must keep polling the whole group, escalate to SIGKILL after the
+        # grace and confirm the group is empty instead of returning when the direct child is reaped.
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="shard-late-orphan-") as directory:
+            driver, marker, env = write_synth_tree(directory, grandchild_code=SYNTH_GRANDCHILD_IGNORE_TERM_CODE)
+            process = server.spawn_group([sys.executable, str(driver)], cwd=directory, env=env,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                self.assertTrue(wait_for_file(marker / "grandchild-ready", timeout=15))
+                driver_pid, driver_pgid, child_pid, child_pgid = synth_tree_pids(marker)
+                self.assertEqual(driver_pgid, driver_pid)
+                self.assertEqual(child_pgid, driver_pid)
+                exit_code = server.reap_group(process, grace=0.6)
+                self.assertEqual(exit_code, -signal.SIGTERM)  # the direct driver was terminated by SIGTERM
+                self.assertTrue(wait_pid_gone(driver_pid))
+                self.assertTrue(wait_pid_gone(child_pid),
+                                "the SIGTERM-ignoring grandchild must be SIGKILLed with the whole group")
+                self.assertFalse(server.group_has_members(driver_pgid))
+                self.assertNotIn(process, server.ACTIVE_GROUPS)
+            finally:
+                if process.poll() is None:
+                    server.reap_group(process)
+
+    def test_signal_context_reap_does_not_block_on_a_held_registry_lock(self):
+        # Finding 2 regression: simulate the signal handler interrupting the main thread while it owns the plain,
+        # non-reentrant ACTIVE_GROUPS_LOCK. The signal-context snapshot and discard must use non-blocking lock
+        # attempts (or an unlocked copy) and still reap every group instead of deadlocking.
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="shard-signal-lock-") as directory:
+            driver, marker, env = write_synth_tree(directory)
+            process = server.spawn_group([sys.executable, str(driver)], cwd=directory, env=env,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                self.assertTrue(wait_for_file(marker / "grandchild-ready", timeout=15))
+                server.ACTIVE_GROUPS_LOCK.acquire()  # the interrupted critical section's lock, owned by this thread
+                try:
+                    server.reap_all_active_groups(signal_context=True)
+                finally:
+                    server.ACTIVE_GROUPS_LOCK.release()
+                driver_pid, _driver_pgid, child_pid, _child_pgid = synth_tree_pids(marker)
+                self.assertTrue(wait_pid_gone(driver_pid))
+                self.assertTrue(wait_pid_gone(child_pid))
+                self.assertNotIn(process, server.ACTIVE_GROUPS)
+            finally:
+                if process.poll() is None:
+                    server.reap_group(process)
+
+    def test_reap_all_active_groups_collects_a_registered_tree(self):
+        # The top-level signal handler reaps every spawn_group-tracked group, including a tree still running when
+        # the shard itself is signaled by an outer lane timeout.
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="shard-reap-all-") as directory:
+            driver, marker, env = write_synth_tree(directory)
+            process = server.spawn_group([sys.executable, str(driver)], cwd=directory, env=env,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                self.assertIn(process, server.ACTIVE_GROUPS)
+                self.assertTrue(wait_for_file(marker / "grandchild-ready"))
+                server.reap_all_active_groups()
+                driver_pid, _driver_pgid, child_pid, _child_pgid = synth_tree_pids(marker)
+                self.assertTrue(wait_pid_gone(driver_pid))
+                self.assertTrue(wait_pid_gone(child_pid))
+                self.assertNotIn(process, server.ACTIVE_GROUPS)
+            finally:
+                if process.poll() is None:
+                    server.reap_group(process)
+
+    def test_run_grouped_timeout_reaps_the_driver_and_its_grandchild(self):
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="shard-group-reap-") as directory:
+            driver, marker, env = write_synth_tree(directory)
+            code = server.run_grouped([sys.executable, str(driver)], label="synthetic warm",
+                                      timeout=2.0, cwd=directory, env=env)
+            self.assertEqual(code, server.GROUP_TIMEOUT_EXIT)
+            self.assertTrue(wait_for_file(marker / "grandchild-ready"))
+            driver_pid, driver_pgid, child_pid, child_pgid = synth_tree_pids(marker)
+            # start_new_session made the driver a group leader; the grandchild stays in that group.
+            self.assertEqual(driver_pgid, driver_pid)
+            self.assertEqual(child_pgid, driver_pid)
+            self.assertTrue(wait_pid_gone(driver_pid), "timed-out driver survived")
+            self.assertTrue(wait_pid_gone(child_pid), "grandchild compile stand-in survived as an orphan")
+
+    def test_reap_group_uses_sigkill_after_the_term_grace_when_signals_are_ignored(self):
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="shard-group-kill-") as directory:
+            driver, marker, env = write_synth_tree(directory)
+            env["REAP_TEST_IGNORE_TERM"] = "1"
+            code = server.run_grouped([sys.executable, str(driver)], label="synthetic unkillable tree",
+                                      timeout=1.0, grace=0.5, cwd=directory, env=env)
+            self.assertEqual(code, server.GROUP_TIMEOUT_EXIT)
+            self.assertTrue(wait_for_file(marker / "grandchild-ready"))
+            driver_pid, _, child_pid, _ = synth_tree_pids(marker)
+            self.assertTrue(wait_pid_gone(driver_pid))
+            self.assertTrue(wait_pid_gone(child_pid))
+
+    def test_warm_packages_timeout_reaps_the_full_synthetic_tree_and_returns_124(self):
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="shard-warm-reap-") as directory:
+            driver, marker, env = write_synth_tree(directory)
+            # warm_packages builds its command through server_test_env(); substitute the synthetic driver as that prefix.
+            with mock.patch.object(server, "server_test_env", return_value=[sys.executable, str(driver)]), \
+                    mock.patch.dict(os.environ, {key: value for key, value in env.items()
+                                                 if key.startswith("REAP_TEST_")}):
+                code = server.warm_packages(["example/server/internal/pkg"], "other", "/tmp/db.json", timeout=2.0)
+            self.assertEqual(code, server.GROUP_TIMEOUT_EXIT)
+            self.assertTrue(wait_for_file(marker / "grandchild-ready"))
+            driver_pid, driver_pgid, child_pid, child_pgid = synth_tree_pids(marker)
+            self.assertEqual(driver_pgid, driver_pid)
+            self.assertEqual(child_pgid, driver_pid)
+            self.assertTrue(wait_pid_gone(driver_pid))
+            self.assertTrue(wait_pid_gone(child_pid))
+
+    def test_run_commands_reaps_a_worker_group_when_result_handling_raises(self):
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="shard-run-reap-") as directory:
+            marker_pid = Path(directory) / "worker.pid"
+            code = (
+                "import os, time\n"
+                f"open({str(marker_pid)!r}, 'w').write(str(os.getpid()))\n"
+                "print('{\"Action\": \"output\", \"Package\": \"example/x\"}', flush=True)\n"
+                "time.sleep(60)\n"
+            )
+            results = mock.Mock()
+            results.take.side_effect = RuntimeError("synthetic result-handling failure")
+            with self.assertRaises(RuntimeError):
+                server.run_commands([[sys.executable, "-c", code]], results)
+            self.assertTrue(wait_for_file(marker_pid))
+            worker_pid = int(marker_pid.read_text())
+            self.assertTrue(wait_pid_gone(worker_pid), "a worker left alive after run_commands failed")
 
 
 if __name__ == "__main__":

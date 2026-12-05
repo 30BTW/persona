@@ -82,16 +82,23 @@ def partition_count(package, test_count, *, race=False, cpus=None):
     return min(needed, cap)
 
 
-def list_patterns(cwd, package, env=None, prefix=(), flags=(), partitions=None):
+def list_patterns(cwd, package, env=None, prefix=(), flags=(), partitions=None, run_listing=None):
     """List one partitioned package's tests in the server module at cwd and split them.
 
     prefix prepends a wrapper command (such as scripts/test/server_test_env.py) and flags forwards build-affecting
     go test flags (such as -tags, -race, -trimpath) so listing warms GOCACHE with the exact same build action ID
     as the partition runs that follow. When -race is among flags (and partitions is not overridden), the partition
     count scales automatically by test count and host CPU count.
+
+    run_listing, when given, executes the built command as ``run_listing(command, cwd, env)`` and returns the
+    listing text; callers that need process-group reaping on timeout (scripts/ci/server-shards.py) inject their
+    grouped capture. The default uses subprocess.check_output with the historical 600s timeout.
     """
-    listing = subprocess.check_output([*prefix, "go", "test", *flags, "-list", ".*", package], cwd=cwd, env=env,
-                                      text=True, timeout=600)
+    command = [*prefix, "go", "test", *flags, "-list", ".*", package]
+    if run_listing is None:
+        listing = subprocess.check_output(command, cwd=cwd, env=env, text=True, timeout=600)
+    else:
+        listing = run_listing(command, cwd, env)
     test_names = names(listing)
     count = partitions if partitions is not None else partition_count(package, len(test_names), race=has_race_flag(flags))
     return patterns(test_names, count, package)

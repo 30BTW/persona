@@ -4,9 +4,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -138,6 +140,10 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                     self.assertEqual(child["HTTPS_PROXY"], environment["HTTPS_PROXY"])
                     self.assertEqual(child["https_proxy"], environment["https_proxy"])
                     return subprocess.CompletedProcess(command, 0, json.dumps(caches))
+                raise AssertionError(f"the test command must start through Popen, not run: {command}")
+
+            def fake_popen(command, **kwargs):
+                child = kwargs["env"]
                 homes.append(Path(child["HOME"]))
                 self.assertTrue(homes[-1].is_dir())
                 self.assertNotEqual(child["HOME"], environment["HOME"])
@@ -154,9 +160,12 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                 self.assertEqual(child["GOTOOLCHAIN"], "local")
                 for key, value in caches.items():
                     self.assertEqual(child[key], value)
-                return subprocess.CompletedProcess(command, 23)
+                if os.name == "posix":
+                    self.assertTrue(kwargs.get("start_new_session"))
+                return FakeManagedProcess(23)
 
-            with mock.patch.object(ISOLATION.subprocess, "run", side_effect=run):
+            with mock.patch.object(ISOLATION.subprocess, "run", side_effect=run), \
+                    mock.patch.object(ISOLATION.subprocess, "Popen", side_effect=fake_popen):
                 self.assertEqual(ISOLATION.run_tests(config, ["go", "test", "./..."], environment), 23)
             self.assertEqual(len(homes), 1)
             self.assertFalse(homes[0].exists())
@@ -174,16 +183,20 @@ class ServerTestEnvironmentTests(unittest.TestCase):
             def run(command, **kwargs):
                 if command[:2] == ["go", "env"]:
                     return subprocess.CompletedProcess(command, 0, json.dumps(caches))
+                raise AssertionError(f"the test command must start through Popen, not run: {command}")
+
+            def fake_popen(command, **kwargs):
                 current = os.umask(0)
                 os.umask(current)
                 seen["umask"] = current  # what the test command inherits
                 for key in ("HOME", "TMPDIR", "GOTMPDIR"):
                     seen[key] = os.stat(kwargs["env"][key]).st_mode & 0o777
-                return subprocess.CompletedProcess(command, 0)
+                return FakeManagedProcess(0)
 
             previous = os.umask(0o002)
             try:
-                with mock.patch.object(ISOLATION.subprocess, "run", side_effect=run):
+                with mock.patch.object(ISOLATION.subprocess, "run", side_effect=run), \
+                        mock.patch.object(ISOLATION.subprocess, "Popen", side_effect=fake_popen):
                     self.assertEqual(ISOLATION.run_tests(config, ["go", "test"], {"PATH": "/usr/bin"}), 0)
                 after = os.umask(0o002)
             finally:
@@ -210,10 +223,15 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                         seen["query"] = command
                         values = dict(caches) if effective is None else dict(caches, GOFLAGS=effective)
                         return subprocess.CompletedProcess(command, 0, json.dumps(values))
-                    seen["GOFLAGS"] = kwargs["env"].get("GOFLAGS")
-                    return subprocess.CompletedProcess(command, 0)
+                    raise AssertionError(f"the test command must start through Popen, not run: {command}")
 
-                with self.subTest(effective=effective), mock.patch.object(ISOLATION.subprocess, "run", side_effect=run):
+                def fake_popen(command, **kwargs):
+                    seen["GOFLAGS"] = kwargs["env"].get("GOFLAGS")
+                    return FakeManagedProcess(0)
+
+                with self.subTest(effective=effective), \
+                        mock.patch.object(ISOLATION.subprocess, "run", side_effect=run), \
+                        mock.patch.object(ISOLATION.subprocess, "Popen", side_effect=fake_popen):
                     self.assertEqual(ISOLATION.run_tests(config, ["go", "test"], {"PATH": "/usr/bin"}), 0)
                     self.assertIn("GOFLAGS", seen["query"])
                     self.assertEqual(seen["GOFLAGS"], expected)
@@ -546,6 +564,270 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=30)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(any(blocked.iterdir()))
+
+
+class FakeManagedProcess:
+    """A Popen stand-in for run_managed_command's wait/poll loop."""
+
+    def __init__(self, returncode, pid=43210):
+        self.returncode = returncode
+        self.pid = pid
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+# Synthetic go -> compile process tree for the signal-reaping test. The driver stands in for the wrapped `go`
+# command (the launcher starts it in a new session); it spawns a `python3 -c` grandchild standing in for the
+# compile worker, which writes its pid/pgid and a ready marker and sleeps in short increments.
+SYNTH_GRANDCHILD_CODE = """\
+import json, os, time
+marker = os.environ["REAP_TEST_MARKER_DIR"]
+with open(os.path.join(marker, "grandchild.json"), "w") as handle:
+    json.dump({"pid": os.getpid(), "pgid": os.getpgid(os.getpid())}, handle)
+with open(os.path.join(marker, "grandchild-ready"), "w") as handle:
+    handle.write("ready")
+deadline = time.monotonic() + 120
+while time.monotonic() < deadline:
+    time.sleep(0.05)
+"""
+
+# Late-orphan variant: the grandchild ignores SIGTERM after signalling ready, so the wrapper's group reap must
+# wait for the whole group and escalate to SIGKILL even though the direct driver (`go` stand-in) exits first.
+SYNTH_GRANDCHILD_IGNORE_TERM_CODE = """\
+import json, os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+marker = os.environ["REAP_TEST_MARKER_DIR"]
+with open(os.path.join(marker, "grandchild.json"), "w") as handle:
+    json.dump({"pid": os.getpid(), "pgid": os.getpgid(os.getpid())}, handle)
+with open(os.path.join(marker, "grandchild-ready"), "w") as handle:
+    handle.write("ready")
+deadline = time.monotonic() + 120
+while time.monotonic() < deadline:
+    time.sleep(0.05)
+"""
+
+SYNTH_DRIVER_SOURCE = """\
+import json, os, subprocess, sys
+marker = os.environ["REAP_TEST_MARKER_DIR"]
+os.makedirs(marker, exist_ok=True)
+with open(os.path.join(marker, "tree.json"), "w") as handle:
+    json.dump({"driver_pid": os.getpid(), "driver_pgid": os.getpgid(os.getpid()),
+               "home": os.environ.get("HOME")}, handle)
+child = subprocess.Popen([sys.executable, "-c", os.environ["REAP_TEST_GRANDCHILD_CODE"]])
+with open(os.path.join(marker, "grandchild.pid"), "w") as handle:
+    handle.write(str(child.pid))
+try:
+    child.wait()
+except BaseException:
+    pass
+"""
+
+
+def wait_for_file(path, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def pid_is_gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def wait_pid_gone(pid, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pid_is_gone(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class ServerTestEnvProcessGroupTests(unittest.TestCase):
+    def test_managed_command_returns_the_child_code_and_restores_signal_handlers(self):
+        previous_term = signal.getsignal(signal.SIGTERM)
+        previous_int = signal.getsignal(signal.SIGINT)
+        try:
+            code = ISOLATION.run_managed_command(
+                [sys.executable, "-c", "import sys; sys.exit(7)"], dict(os.environ))
+            self.assertEqual(code, 7)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_term)
+            self.assertEqual(signal.getsignal(signal.SIGINT), previous_int)
+        finally:
+            signal.signal(signal.SIGTERM, previous_term)
+            signal.signal(signal.SIGINT, previous_int)
+
+    def test_sigterm_to_the_launcher_reaps_the_go_tree_and_removes_the_pst_sandbox(self):
+        # End-to-end through the real server_test_env.py CLI with a fake `go env` shim and a synthetic
+        # go -> compile tree. Sending SIGTERM to the launcher must forward it to the child group, reap both
+        # generations, and let TemporaryDirectory remove the pst-* sandbox before the launcher exits.
+        if os.name != "posix":
+            self.skipTest("process-group signal forwarding is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="server-env-reap-") as directory:
+            root = Path(directory).resolve()
+            tools = root / "tools"
+            tools.mkdir()
+            marker = root / "markers"
+            marker.mkdir()
+            config = root / "hub.json"
+            config.write_text(json.dumps(
+                {"database_url": "postgres://user:synthetic@localhost:5432/persona?sslmode=disable"}))
+            caches = {key: str(root / key.lower()) for key in ("GOCACHE", "GOMODCACHE", "GOPATH")}
+            for cache in caches.values():
+                Path(cache).mkdir()
+            # The launcher's preparation call is `go env -json ...`; answer with synthetic cache locations so no
+            # real Go toolchain is invoked.
+            go_shim = tools / "go"
+            go_shim.write_text("#!" + sys.executable + "\nimport json\n"
+                               f"print(json.dumps({caches!r}))\n")
+            go_shim.chmod(0o755)
+            driver = root / "tree_driver.py"
+            driver.write_text(SYNTH_DRIVER_SOURCE)
+            env = dict(os.environ)
+            env["PATH"] = str(tools) + os.pathsep + env.get("PATH", "")
+            env["REAP_TEST_MARKER_DIR"] = str(marker)
+            env["REAP_TEST_GRANDCHILD_CODE"] = SYNTH_GRANDCHILD_CODE
+            wrapper = subprocess.Popen(
+                [sys.executable, str(ROOT / "scripts/test/server_test_env.py"),
+                 "--database-file", str(config), "--", sys.executable, str(driver)],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                self.assertTrue(wait_for_file(marker / "grandchild-ready", timeout=15),
+                                "synthetic go -> compile tree did not start")
+                tree = json.loads((marker / "tree.json").read_text())
+                grandchild = json.loads((marker / "grandchild.json").read_text())
+                sandbox = Path(tree["home"])
+                self.assertTrue(sandbox.name.startswith("pst-"))
+                self.assertTrue(sandbox.is_dir())
+                self.assertEqual(tree["driver_pgid"], tree["driver_pid"],
+                                 "the wrapped command starts in its own session/group")
+                self.assertEqual(grandchild["pgid"], tree["driver_pid"],
+                                 "the compile stand-in inherits the wrapped command's group")
+                wrapper.send_signal(signal.SIGTERM)
+                try:
+                    _stdout, stderr = wrapper.communicate(timeout=20)
+                except subprocess.TimeoutExpired:
+                    wrapper.kill()
+                    _stdout, stderr = wrapper.communicate()
+                    self.fail("the launcher did not exit after SIGTERM:\n" + stderr)
+                self.assertNotEqual(wrapper.returncode, 0,
+                                    f"launcher exited {wrapper.returncode}; stderr: {stderr}")
+                self.assertTrue(wait_pid_gone(tree["driver_pid"], 10),
+                                "the synthetic go driver survived SIGTERM")
+                self.assertTrue(wait_pid_gone(grandchild["pid"], 10),
+                                "the synthetic compile grandchild survived SIGTERM")
+                self.assertFalse(sandbox.exists(),
+                                 f"the pst-* sandbox was not removed after SIGTERM: {sandbox}")
+                self.assertNotIn(sandbox.name, {path.name for path in Path("/tmp").glob("pst-*")})
+                self.assertNotIn("postgres://", stderr)
+            finally:
+                if wrapper.poll() is None:
+                    wrapper.kill()
+                    wrapper.wait()
+
+    def test_reap_child_group_kills_a_grandchild_that_outlives_the_direct_child(self):
+        # Finding 1 regression for the launcher's own reaper (fast in-process, short grace): the direct driver
+        # dies on SIGTERM while the grandchild ignores it; reap_child_group must escalate to SIGKILL the group.
+        if os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="server-env-late-orphan-") as directory:
+            root = Path(directory)
+            marker = root / "markers"
+            marker.mkdir()
+            driver = root / "tree_driver.py"
+            driver.write_text(SYNTH_DRIVER_SOURCE)
+            env = dict(os.environ, REAP_TEST_MARKER_DIR=str(marker),
+                       REAP_TEST_GRANDCHILD_CODE=SYNTH_GRANDCHILD_IGNORE_TERM_CODE)
+            process = subprocess.Popen([sys.executable, str(driver)], env=env,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       start_new_session=True)
+            try:
+                self.assertTrue(wait_for_file(marker / "grandchild-ready", timeout=15))
+                tree = json.loads((marker / "tree.json").read_text())
+                grandchild = json.loads((marker / "grandchild.json").read_text())
+                self.assertEqual(tree["driver_pgid"], tree["driver_pid"])
+                self.assertEqual(grandchild["pgid"], tree["driver_pid"])
+                code = ISOLATION.reap_child_group(process, process.pid, grace=0.5)
+                self.assertEqual(code, -signal.SIGTERM)
+                self.assertTrue(wait_pid_gone(tree["driver_pid"]))
+                self.assertTrue(wait_pid_gone(grandchild["pid"]),
+                                "the SIGTERM-ignoring compile stand-in must be SIGKILLed with the group")
+                self.assertFalse(ISOLATION.group_has_members(tree["driver_pid"]))
+            finally:
+                if process.poll() is None:
+                    ISOLATION.reap_child_group(process, process.pid, grace=0.5)
+
+    def test_sigterm_to_launcher_with_term_ignoring_grandchild_reaps_group_and_removes_sandbox(self):
+        # End-to-end Finding 1 regression through the real CLI with the production 5s grace: the managed driver
+        # (`go` stand-in) dies on SIGTERM first while its compile stand-in ignores TERM. The launcher must still
+        # SIGKILL the whole group, wait for it to empty, and only then leave the TemporaryDirectory context, so the
+        # pst-* sandbox is deleted with no live descendant referencing it.
+        if os.name != "posix":
+            self.skipTest("process-group signal forwarding is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="server-env-late-e2e-") as directory:
+            root = Path(directory).resolve()
+            tools = root / "tools"
+            tools.mkdir()
+            marker = root / "markers"
+            marker.mkdir()
+            config = root / "hub.json"
+            config.write_text(json.dumps(
+                {"database_url": "postgres://user:synthetic@localhost:5432/persona?sslmode=disable"}))
+            caches = {key: str(root / key.lower()) for key in ("GOCACHE", "GOMODCACHE", "GOPATH")}
+            for cache in caches.values():
+                Path(cache).mkdir()
+            go_shim = tools / "go"
+            go_shim.write_text("#!" + sys.executable + "\nimport json\n"
+                               f"print(json.dumps({caches!r}))\n")
+            go_shim.chmod(0o755)
+            driver = root / "tree_driver.py"
+            driver.write_text(SYNTH_DRIVER_SOURCE)
+            env = dict(os.environ)
+            env["PATH"] = str(tools) + os.pathsep + env.get("PATH", "")
+            env["REAP_TEST_MARKER_DIR"] = str(marker)
+            env["REAP_TEST_GRANDCHILD_CODE"] = SYNTH_GRANDCHILD_IGNORE_TERM_CODE
+            wrapper = subprocess.Popen(
+                [sys.executable, str(ROOT / "scripts/test/server_test_env.py"),
+                 "--database-file", str(config), "--", sys.executable, str(driver)],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                self.assertTrue(wait_for_file(marker / "grandchild-ready", timeout=15),
+                                "synthetic go -> compile tree did not start")
+                tree = json.loads((marker / "tree.json").read_text())
+                grandchild = json.loads((marker / "grandchild.json").read_text())
+                sandbox = Path(tree["home"])
+                self.assertTrue(sandbox.name.startswith("pst-"))
+                wrapper.send_signal(signal.SIGTERM)
+                try:
+                    _stdout, stderr = wrapper.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    wrapper.kill()
+                    _stdout, stderr = wrapper.communicate()
+                    self.fail("the launcher did not exit after SIGTERM:\n" + stderr)
+                self.assertNotEqual(wrapper.returncode, 0,
+                                    f"launcher exited {wrapper.returncode}; stderr: {stderr}")
+                self.assertTrue(wait_pid_gone(tree["driver_pid"], 10))
+                self.assertTrue(wait_pid_gone(grandchild["pid"], 10),
+                                "the late SIGTERM-ignoring grandchild survived the launcher's group reap")
+                self.assertFalse(sandbox.exists(),
+                                 f"the pst-* sandbox was not removed after the whole group was reaped: {sandbox}")
+                self.assertNotIn(sandbox.name, {path.name for path in Path("/tmp").glob("pst-*")})
+            finally:
+                if wrapper.poll() is None:
+                    wrapper.kill()
+                    wrapper.wait()
 
 
 if __name__ == "__main__":

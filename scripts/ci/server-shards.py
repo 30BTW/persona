@@ -6,9 +6,11 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/test"))
@@ -16,6 +18,220 @@ import go_partitions  # noqa: E402  (the partitioned packages' split, shared wit
 SHARDS = ("node", "managers", "other")
 # scripts/ci/affected.sh: the packages a change affects (--packages-file), not a fixed shard.
 AFFECTED = "affected"
+
+# Every subprocess this shard starts runs in its own process group (POSIX: start_new_session makes the child a
+# session leader whose PGID is its PID), so the whole descendant tree (server_test_env.py -> go test -> compile/link
+# workers) can be reaped together on timeout or interruption. The grace period lets a group exit after SIGTERM before
+# the SIGKILL backstop. It is longer than server_test_env's own 5s forwarding grace: when the direct child is the
+# wrapper, its signal handler first reaps the go group, so the outer wait must outlast that inner sequence.
+GROUP_TERM_GRACE_SECONDS = 10.0
+# Poll interval while waiting for a process group to empty, and the bounded confirmation wait after SIGKILL (a
+# process stuck in uninterruptible IO may take a moment to die even after SIGKILL).
+GROUP_POLL_INTERVAL = 0.1
+GROUP_KILL_CONFIRM_SECONDS = 5.0
+# The conventional timeout exit status: run_grouped returns it after the group has been reaped.
+GROUP_TIMEOUT_EXIT = 124
+# The warm pre-compile and the partition listing keep their previous 600s budgets.
+WARM_TIMEOUT_SECONDS = 600
+LISTING_TIMEOUT_SECONDS = 600
+
+# Every live process started through spawn_group, so a top-level SIGTERM/SIGINT (for example the outer lane
+# timeout signaling this shard's own group) can reap all child groups before the shard dies.
+ACTIVE_GROUPS = set()
+ACTIVE_GROUPS_LOCK = threading.Lock()
+# Re-entry guard for the process signal handler (a second signal must not run the reap sequence twice).
+_SIGNAL_REAP_IN_PROGRESS = False
+
+
+def spawn_group(command, *, cwd=None, stdout=None, stderr=None, stdin=None, env=None, **popen_kwargs):
+    """Start command in a dedicated process group on POSIX (start_new_session=True).
+
+    Descendants inherit the group unless they create their own session, which is what lets reap_group collect the
+    Go toolchain tree instead of killing only the direct child. The process is tracked in ACTIVE_GROUPS until
+    reap_group collects it.
+    """
+    kwargs = {"cwd": cwd, "stdout": stdout, "stderr": stderr, "stdin": stdin, "env": env}
+    kwargs.update(popen_kwargs)
+    if os.name == "posix":
+        kwargs["start_new_session"] = True
+    process = subprocess.Popen(command, **kwargs)
+    with ACTIVE_GROUPS_LOCK:
+        ACTIVE_GROUPS.add(process)
+    return process
+
+
+def _unregister_process(process):
+    """Remove a process from ACTIVE_GROUPS without blocking on the lock.
+
+    A signal handler can interrupt the main thread while it already owns ACTIVE_GROUPS_LOCK (a plain Lock is not
+    reentrant), so the discard must never block; a single set.discard under the GIL is atomic enough.
+    """
+    if ACTIVE_GROUPS_LOCK.acquire(blocking=False):
+        try:
+            ACTIVE_GROUPS.discard(process)
+        finally:
+            ACTIVE_GROUPS_LOCK.release()
+    else:
+        ACTIVE_GROUPS.discard(process)
+
+
+def group_has_members(pgid):
+    """True if the POSIX process group still has any member (signal 0 probe)."""
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # The group exists but this process may not signal it; for our own children this does not happen.
+        return True
+    return True
+
+
+def _wait_group_empty(process, pgid, deadline):
+    """Reap the direct child and poll the whole group until it is empty or deadline passes.
+
+    The direct child can exit before its descendants (a `go` driver dying while a compile worker ignores SIGTERM),
+    so process.wait() alone is insufficient: the killpg(0) probe tracks every member of the group.
+    """
+    while time.monotonic() < deadline:
+        try:
+            process.wait(timeout=GROUP_POLL_INTERVAL)
+        except subprocess.TimeoutExpired:
+            pass
+        if not group_has_members(pgid):
+            try:
+                process.wait(timeout=0)
+            except subprocess.TimeoutExpired:
+                pass
+            return True
+        time.sleep(GROUP_POLL_INTERVAL)
+    return not group_has_members(pgid)
+
+
+def reap_group(process, grace=GROUP_TERM_GRACE_SECONDS):
+    """Terminate a process started by spawn_group together with its whole group.
+
+    POSIX: SIGTERM the group, then wait until EVERY group member is gone up to grace (not just the direct child);
+    if members remain, SIGKILL the group and poll until the group is confirmed empty. Non-POSIX hosts degrade to
+    terminate()/kill() on the direct child. Returns the direct child exit code and is safe to call on an
+    already-reaped process.
+    """
+    try:
+        if process.poll() is not None:
+            return process.returncode
+        if os.name == "posix":
+            pgid = process.pid  # start_new_session makes the direct child the group leader with PGID == PID
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            if not _wait_group_empty(process, pgid, time.monotonic() + grace):
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                _wait_group_empty(process, pgid, time.monotonic() + GROUP_KILL_CONFIRM_SECONDS)
+            try:
+                process.wait()
+            except subprocess.TimeoutExpired:
+                pass
+            return process.returncode
+        process.terminate()
+        try:
+            return process.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            return process.wait()
+    finally:
+        _unregister_process(process)
+
+
+def _snapshot_active_groups(signal_context=False):
+    """Snapshot tracked processes. In a signal handler never block on ACTIVE_GROUPS_LOCK: the interrupted main
+    thread may already hold the non-reentrant lock, and a blocking acquire would deadlock the handler."""
+    if not signal_context:
+        with ACTIVE_GROUPS_LOCK:
+            return list(ACTIVE_GROUPS)
+    if ACTIVE_GROUPS_LOCK.acquire(blocking=False):
+        try:
+            return list(ACTIVE_GROUPS)
+        finally:
+            ACTIVE_GROUPS_LOCK.release()
+    for _ in range(8):
+        try:
+            return list(ACTIVE_GROUPS)
+        except RuntimeError:
+            # A worker thread mutated the set during the unlocked copy; retry.
+            time.sleep(GROUP_POLL_INTERVAL)
+    return []
+
+
+def reap_all_active_groups(signal_context=False):
+    """Reap every tracked group (used by the top-level termination signal handler and tests)."""
+    for process in _snapshot_active_groups(signal_context=signal_context):
+        try:
+            reap_group(process)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def handle_termination_signal(signum, frame):
+    """SIGTERM/SIGINT handler for the shard process itself: reap all live child groups, then die by the default
+    disposition so the caller (the lane wrapper or a terminal) sees the conventional signal exit."""
+    global _SIGNAL_REAP_IN_PROGRESS
+    if _SIGNAL_REAP_IN_PROGRESS:
+        return
+    _SIGNAL_REAP_IN_PROGRESS = True
+    try:
+        reap_all_active_groups(signal_context=True)
+    finally:
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+
+def run_grouped(command, *, label="command", timeout=None, cwd=None, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, env=None, grace=GROUP_TERM_GRACE_SECONDS):
+    """Run command in its own group; on timeout reap the entire group and return GROUP_TIMEOUT_EXIT.
+
+    This replaces subprocess.run(..., timeout=...): that path SIGKILLs only the direct child, which left the wrapper's
+    go/compile descendants reparented to init and still consuming memory and the temporary sandbox. Here the timeout
+    path reaps the group (SIGTERM, grace, SIGKILL, confirmed empty) and prints one concise diagnostic. The finally
+    reaps/unregisters on every exit path, including a BaseException interrupt and normal completion.
+    """
+    process = spawn_group(command, cwd=cwd, stdout=stdout, stderr=stderr, env=env)
+    try:
+        try:
+            return process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            reap_group(process, grace=grace)
+            print(f"server-shards: {label} timed out after {timeout}s; its process group was reaped",
+                  file=sys.stderr, flush=True)
+            return GROUP_TIMEOUT_EXIT
+    finally:
+        reap_group(process, grace=grace)
+
+
+def capture_grouped(command, *, timeout=None, cwd=None, env=None, label="command",
+                    grace=GROUP_TERM_GRACE_SECONDS):
+    """A check_output(text=True)-style capture whose group is fully reaped on timeout.
+
+    Returns the stdout text. A non-zero exit raises subprocess.CalledProcessError like check_output; a timeout reaps
+    the group first and then raises subprocess.TimeoutExpired so callers keep their existing failure handling. The
+    finally reaps/unregisters on every exit path, including a BaseException interrupt.
+    """
+    process = spawn_group(command, cwd=cwd, stdout=subprocess.PIPE, stderr=None, env=env)
+    try:
+        try:
+            stdout, _ = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            reap_group(process, grace=grace)
+            raise subprocess.TimeoutExpired(command, timeout) from None
+        text = stdout.decode() if isinstance(stdout, bytes) else stdout
+        if process.returncode != 0:
+            raise subprocess.CalledProcessError(process.returncode, command, output=text)
+        return text
+    finally:
+        reap_group(process, grace=grace)
 
 
 def shard_for(package):
@@ -41,20 +257,33 @@ def server_test_env(database_file):
 
 def list_patterns(package, database_file, race=False):
     """List one partitioned package's tests through server_test_env.py so GOCACHE is warmed with the matching build
-    action ID before the shard fans out its partition workers."""
+    action ID before the shard fans out its partition workers. The listing runs through capture_grouped so a timeout
+    reaps the wrapper and its go/compile tree instead of killing only the direct child."""
     flags = ("-race",) if race else ()
-    return go_partitions.list_patterns(ROOT / "server", package, prefix=server_test_env(database_file), flags=flags)
+    prefix = server_test_env(database_file)
+
+    def run_listing(command, cwd, env):
+        return capture_grouped(command, timeout=LISTING_TIMEOUT_SECONDS, cwd=cwd, env=env,
+                               label=f"list tests of {package}")
+
+    return go_partitions.list_patterns(ROOT / "server", package, prefix=prefix, flags=flags,
+                                       run_listing=run_listing)
 
 
-def warm_packages(packages, shard, database_file, race=False):
+def warm_packages(packages, shard, database_file, race=False, timeout=WARM_TIMEOUT_SECONDS):
     """Pre-compile a large non-partitioned package set with go test -list ^$ through server_test_env.py so
-    cold-GOCACHE runs do not duplicate dependency builds or thrash parallel compilers across concurrent rest batches."""
+    cold-GOCACHE runs do not duplicate dependency builds or thrash parallel compilers across concurrent rest batches.
+
+    The command runs in its own process group; on timeout run_grouped reaps the whole group (the wrapper forwards
+    termination to its own go group, and this outer reap is the backstop) and returns GROUP_TIMEOUT_EXIT instead of
+    leaving orphaned compile workers and their pst-* sandbox. A normal non-zero exit is returned to the caller and
+    stays non-fatal here, matching the previous check=False behavior: the later listing/run steps report build errors.
+    """
     workers = {"node": 1, "managers": 3, "other": 4, AFFECTED: 3}[shard]
     race_flags = ["-race"] if race else []
-    subprocess.run(
-        server_test_env(database_file) + ["go", "test", *race_flags, "-p", str(workers), "-list", "^$", *packages],
-        cwd=ROOT / "server", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=600,
-    )
+    command = server_test_env(database_file) + [
+        "go", "test", *race_flags, "-p", str(workers), "-list", "^$", *packages]
+    return run_grouped(command, label="warm-packages go test -list", timeout=timeout, cwd=ROOT / "server")
 
 
 def go_test(shard, database_file, race=False):
@@ -211,19 +440,16 @@ def affected_commands(packages, database_file, partitions, guards, race=False):
 
 def run_commands(runs, results, max_procs=0):
     """Execute go test command lines, streaming JSON events into results. max_procs=0 runs all commands at once; a
-    positive value caps concurrent go test processes (useful for high-partition -race runs on shared hosts)."""
+    positive value caps concurrent go test processes (useful for high-partition -race runs on shared hosts). Every
+    worker is its own process group and every exit/error/interrupt path reaps the whole group."""
     if not runs:
         return 0
     lock = threading.Lock()
     active = set()
-    popen_kwargs = {"cwd": ROOT / "server", "stdout": subprocess.PIPE, "text": True}
-    if os.name == "posix":
-        # Detach any controlling TTY so interactive subshell tests (internal/node) never stall on SIGTTIN.
-        popen_kwargs["start_new_session"] = True
 
     def execute(item):
         index, command = item
-        process = subprocess.Popen(command, **popen_kwargs)
+        process = spawn_group(command, cwd=ROOT / "server", stdout=subprocess.PIPE, text=True)
         with lock:
             active.add(process)
         try:
@@ -241,27 +467,36 @@ def run_commands(runs, results, max_procs=0):
             return process.wait()
         finally:
             process.stdout.close()
-            if process.poll() is None:
-                process.terminate()
-                process.wait(timeout=10)
+            # reap_group is idempotent: on a normal exit it only unregisters the tracked process; on a still-live
+            # worker it TERM/KILLs the whole group. This runs on every exit path, including a worker exception.
+            reap_group(process)
             with lock:
                 active.discard(process)
 
     workers = len(runs) if max_procs <= 0 else min(max_procs, len(runs))
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        try:
             codes = list(pool.map(execute, enumerate(runs)))
+        except BaseException:
+            # Ctrl-C or a worker failure must reap the still-running shard groups now; the pool's default shutdown
+            # would wait on the workers while their go test trees keep running.
+            with lock:
+                remaining = list(active)
+            for process in remaining:
+                reap_group(process)
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
         return next((code for code in codes if code), 0)
     finally:
         with lock:
             remaining = list(active)
         for process in remaining:
-            if process.poll() is None:
-                process.terminate()
-                process.wait(timeout=10)
+            reap_group(process)
 
 
-def main():
+def run_main():
     parser = argparse.ArgumentParser()
     parser.add_argument("shard", choices=SHARDS + (AFFECTED,))
     parser.add_argument("--database-file", required=True)
@@ -282,13 +517,23 @@ def main():
             print("Server affected: no Go package to test", flush=True)
             return 0
     else:
-        listed = subprocess.check_output(["go", "list", "./..."], cwd=ROOT / "server", text=True, timeout=120)
+        try:
+            listed = capture_grouped(["go", "list", "./..."], timeout=120, cwd=ROOT / "server",
+                                     label="go list server packages")
+        except subprocess.TimeoutExpired:
+            print("Server shard: `go list ./...` timed out and its process group was reaped.",
+                  file=sys.stderr, flush=True)
+            return GROUP_TIMEOUT_EXIT
         packages = select_packages(listed.splitlines(), args.shard)
     if not packages and args.shard != AFFECTED:
         parser.error(f"No packages in server shard {args.shard}")
     rest, listed = go_partitions.split(packages)
     if len(rest) >= REST_BATCH_MIN:
-        warm_packages(packages, args.shard, args.database_file, race=args.race)
+        warm_status = warm_packages(packages, args.shard, args.database_file, race=args.race)
+        if warm_status == GROUP_TIMEOUT_EXIT:
+            print(f"Server shard {args.shard}: package warming timed out and its process group was reaped; "
+                  "stopping before the shard workers.", flush=True)
+            return GROUP_TIMEOUT_EXIT
     try:
         # Listing compiles each partitioned package's tests; after a change most of them compile from scratch, so they
         # are listed at once rather than one after another (an affected run reaching five of them: 161 s in turn, 113 s
@@ -296,6 +541,11 @@ def main():
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(len(listed), 1)) as pool:
             patterns = list(pool.map(lambda package: list_patterns(package, args.database_file, race=args.race), listed))
         partitions = dict(zip(listed, patterns))
+    except subprocess.TimeoutExpired:
+        # capture_grouped already reaped the timed-out listing's whole group; fail the shard instead of tracing back.
+        print(f"Server shard {args.shard}: listing a partitioned package's tests timed out and its process group "
+              "was reaped.", flush=True)
+        return GROUP_TIMEOUT_EXIT
     except subprocess.CalledProcessError as error:
         # Listing a partitioned package's tests compiles it; a compile error ends the shard here, before any test.
         print(f"Server shard {args.shard}: could not list the tests of a partitioned package "
@@ -309,6 +559,22 @@ def main():
     status = run_commands(runs, results, max_procs=args.max_procs)
     print("\n".join(results.report(args.shard, len(packages), len(runs), status)))
     return status
+
+
+def main():
+    """Entry point: install group-reaping termination handlers for the process's own signals, run the shard, and
+    restore the previous handlers afterwards (the module is also imported and called directly by unit tests)."""
+    previous_handlers = {}
+    if os.name == "posix":
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            previous_handlers[signum] = signal.getsignal(signum)
+            signal.signal(signum, handle_termination_signal)
+    try:
+        return run_main()
+    finally:
+        if os.name == "posix":
+            for signum, handler in previous_handlers.items():
+                signal.signal(signum, handler)
 
 
 if __name__ == "__main__":
