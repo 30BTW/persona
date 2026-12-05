@@ -1,7 +1,7 @@
 // Overlays a first screen does not draw (the command palette, New agent, dialogs and popovers opened by a click): their chunks load in
 // the idle preload (lib/lazy-page.ts) or on the first open, and each mounts then and stays mounted for its exit.
 import { Component, Suspense, type ComponentType, type ErrorInfo, type ReactNode, useState } from "react";
-import { reportBoundary } from "../lib/error-reports";
+import { reportBoundary } from "../lib/error-hook";
 import { lazyPage } from "../lib/lazy-page";
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";

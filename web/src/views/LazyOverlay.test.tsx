@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const reported = vi.hoisted(() => vi.fn());
-vi.mock("../lib/error-reports", () => ({ reportBoundary: reported }));
+vi.mock("../lib/error-hook", () => ({ reportBoundary: reported }));
 const toasted = vi.hoisted(() => vi.fn());
 vi.mock("../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../ui/atoms")>()), toast: toasted }));
 import { t } from "../i18n";

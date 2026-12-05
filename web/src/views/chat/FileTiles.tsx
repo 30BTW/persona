@@ -4,7 +4,7 @@
 // typed) while it loads. A chunk that will not load is reported, and the slot's next mount asks again.
 import { useEffect, useState } from "react";
 import type { ComposerFile } from "../../lib/composer-files";
-import { reportBoundary } from "../../lib/error-reports";
+import { reportBoundary } from "../../lib/error-hook";
 import { lazyPage } from "../../lib/lazy-page";
 import { isChunkError } from "../PageBoundary";
 

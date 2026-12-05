@@ -8,8 +8,8 @@ import type { FeedItem, TaskPlan, TaskWorkspace, TodayBody } from "../../lib/fee
 import { lazyPage } from "../../lib/lazy-page";
 
 const reported = vi.hoisted(() => vi.fn());
-vi.mock("../../lib/error-reports", async (original) => ({
-  ...(await original<typeof import("../../lib/error-reports")>()),
+vi.mock("../../lib/error-hook", async (original) => ({
+  ...(await original<typeof import("../../lib/error-hook")>()),
   reportBoundary: reported,
 }));
 

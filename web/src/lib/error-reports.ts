@@ -7,6 +7,7 @@
 // Reporting never throws and never reports itself.
 
 import type { ErrorBreadcrumb, ErrorException, ErrorFrame, ErrorLevel, ErrorReport } from "./extension-wire";
+import { reportError, setErrorSink } from "./error-hook";
 
 export const ERROR_REPORTS_FEATURE = "error_reports";
 export const QUEUE_KEY = "persona.errorReports";
@@ -474,28 +475,27 @@ function safeString(v: unknown): string {
 
 let reporter: ErrorReporter | null = null;
 
-/** Breadcrumb: the page shown (a route's name, never its ids or query). */
-export function navigationCrumb(name: string) {
-  reporter?.breadcrumb("navigation", name);
-}
-
-/** Breadcrumb: a request to the hub failed (status 0: it did not get there). Its own reports are left out. */
-export function requestCrumb(method: string, path: string, status: number) {
-  if (!reporter) return;
-  const pattern = pathPattern(path);
-  if (pattern === "/error-reports") return;
-  reporter.breadcrumb("http", `${method.toUpperCase()} ${pattern} ${status || "network"}`, status >= 500 || status === 0 ? "error" : "warning");
-}
-
-/** What an error boundary caught, with its component stack. A chunk that would not load (a redeployed hub) is a
- *  warning, a render crash fatal. */
-export function reportBoundary(error: unknown, boundary: string, chunk: boolean, componentStack?: string | null) {
-  reporter?.capture(error, { level: chunk ? "warning" : "fatal", mechanism: boundary, componentStack });
-}
-
-export function reportError(error: unknown, mechanism?: string) {
-  reporter?.capture(error, { mechanism });
-}
+// The page's calls (lib/error-hook.ts, which the first screen carries instead of this module, #23420): they reach the
+// reporter once this module has loaded, and do nothing while no reporter has started.
+setErrorSink({
+  navigation(name) {
+    reporter?.breadcrumb("navigation", name);
+  },
+  // a failed request to the hub; the reporter's own reports are left out
+  request(method, path, status) {
+    if (!reporter) return;
+    const pattern = pathPattern(path);
+    if (pattern === "/error-reports") return;
+    reporter.breadcrumb("http", `${method.toUpperCase()} ${pattern} ${status || "network"}`, status >= 500 || status === 0 ? "error" : "warning");
+  },
+  boundary(error, boundary, chunk, componentStack) {
+    reporter?.capture(error, { level: chunk ? "warning" : "fatal", mechanism: boundary, componentStack });
+  },
+  error(error, mechanism) {
+    reporter?.capture(error, { mechanism });
+  },
+});
+export { navigationCrumb, reportBoundary, reportError, requestCrumb } from "./error-hook";
 
 /** A frozen page, through the page's reporter. `false` when reporting is off or nothing was queued. */
 export function reportFreeze(hit: { durationMs: number; mechanism: string; frames: ErrorFrame[]; startedAt?: number }): boolean {

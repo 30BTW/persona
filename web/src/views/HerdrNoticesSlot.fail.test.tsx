@@ -14,7 +14,7 @@ vi.mock("./agents/HerdrNotices", () => {
   throw new Error("Failed to fetch dynamically imported module: /assets/HerdrNotices-x.js");
 });
 const reported = vi.hoisted(() => [] as string[]);
-vi.mock("../lib/error-reports", async (load) => ({ ...(await load<typeof import("../lib/error-reports")>()), reportBoundary: (_e: unknown, where: string) => reported.push(where) }));
+vi.mock("../lib/error-hook", async (load) => ({ ...(await load<typeof import("../lib/error-hook")>()), reportBoundary: (_e: unknown, where: string) => reported.push(where) }));
 import { HerdrNotices } from "./Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

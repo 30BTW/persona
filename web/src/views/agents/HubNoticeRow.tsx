@@ -2,7 +2,7 @@
 // once their chunk is ready: no Suspense boundary may hold the sidebar back. A failed chunk is reported and draws nothing;
 // the slot's next mount asks again.
 import { useEffect, useState } from "react";
-import { reportBoundary } from "../../lib/error-reports";
+import { reportBoundary } from "../../lib/error-hook";
 import { lazyPage } from "../../lib/lazy-page";
 import { isChunkError } from "../PageBoundary";
 

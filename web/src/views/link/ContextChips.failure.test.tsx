@@ -10,8 +10,8 @@ import { TaskPromptEditor } from "../assistant/TaskPromptEditor";
 import { Composer, type Outgoing } from "../chat/Composer";
 
 vi.mock("./ContextChipList", () => { throw new Error("Failed to fetch dynamically imported module"); });
-vi.mock("../../lib/error-reports", async (load) => ({
-  ...(await load<typeof import("../../lib/error-reports")>()),
+vi.mock("../../lib/error-hook", async (load) => ({
+  ...(await load<typeof import("../../lib/error-hook")>()),
   reportBoundary: vi.fn(),
 }));
 vi.mock("../../lib/api", async (load) => ({

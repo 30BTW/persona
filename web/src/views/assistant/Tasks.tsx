@@ -67,7 +67,7 @@ import type { RuleCard } from "../../lib/rule-suggestion";
 import { stateOf } from "../../lib/format";
 import { formatDate, t } from "../../i18n";
 import {} from "../../lib/compatibility";
-import { reportBoundary } from "../../lib/error-reports";
+import { reportBoundary } from "../../lib/error-hook";
 import { reloadCardChunk } from "../../lib/card-chunk-reload";
 import { isChunkError } from "../PageBoundary";
 import { interactionAsk } from "../../lib/inbox";

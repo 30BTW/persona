@@ -4,7 +4,7 @@ import { storedCredentials, storeCredentials, CLIENT_HEADERS, OP_HEADERS, compat
 import { MANAGER_HEADER, defaultManager, managerHeaderFor, shownManager } from "./manager-choice";
 import { BASE } from "./base";
 import { intercepted, reloadForSignIn } from "./edge-auth";
-import { requestCrumb } from "./error-reports";
+import { requestCrumb } from "./error-hook";
 import { currentLanguage, t } from "../i18n";
 import { HubUnreachableError, isNetworkFailure, isProgramError } from "./network-failure";
 import type { Item } from "./types";

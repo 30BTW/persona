@@ -9,7 +9,7 @@ import { SCRIM_FADE, useLingers } from "./lib/lingers";
 import { PageBoundary } from "./views/PageBoundary";
 import { PerAssistant } from "./views/PerAssistant";
 import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
-import { navigationCrumb } from "./lib/error-reports";
+import { navigationCrumb } from "./lib/error-hook";
 import { openFirstScreenGate, openFirstScreenGateForRoute } from "./lib/first-screen-gate";
 import { lazyPage, preloadPages } from "./lib/lazy-page";
 import type { ToastLiftProps } from "./ui/toast-lift";

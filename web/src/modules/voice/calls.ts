@@ -9,7 +9,7 @@
 // conversation, its audio, uplink and resampling: call-stack.ts) is a chunk of its own, imported when the page's first
 // call starts, together with the page's parts for it (`ui`); until then the call's types are all this module takes from it.
 import { useSyncExternalStore } from "react";
-import { reportBoundary } from "../../lib/error-reports";
+import { reportBoundary } from "../../lib/error-hook";
 import { sameManager } from "../../lib/manager-choice";
 import { closeContexts, openContexts, type VoiceContexts } from "./audio-contexts";
 import { showOutside } from "./outside";

@@ -51,8 +51,8 @@ vi.mock("./views/ShortcutHelp", async load => {
   } };
 });
 const reported = vi.hoisted(() => ({ list: [] as { boundary: string; chunk: boolean }[] }));
-vi.mock("./lib/error-reports", async (load) => ({
-  ...(await load<typeof import("./lib/error-reports")>()),
+vi.mock("./lib/error-hook", async (load) => ({
+  ...(await load<typeof import("./lib/error-hook")>()),
   reportBoundary: (_e: unknown, boundary: string, chunk: boolean) => void reported.list.push({ boundary, chunk }),
 }));
 vi.mock("./lib/store", async (load) => ({ ...(await load<typeof import("./lib/store")>()), connect: () => {}, disconnect: () => {} }));

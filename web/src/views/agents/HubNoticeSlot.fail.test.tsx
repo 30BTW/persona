@@ -12,8 +12,8 @@ vi.mock("./HubNoticeBody", () => {
   throw new Error("Failed to fetch dynamically imported module: /assets/HubNoticeBody-x.js");
 });
 const reported = vi.hoisted(() => [] as string[]);
-vi.mock("../../lib/error-reports", async (load) => ({
-  ...(await load<typeof import("../../lib/error-reports")>()),
+vi.mock("../../lib/error-hook", async (load) => ({
+  ...(await load<typeof import("../../lib/error-hook")>()),
   reportBoundary: (_e: unknown, where: string) => reported.push(where),
 }));
 import { HubNoticeLine } from "./HubNoticeRow";
