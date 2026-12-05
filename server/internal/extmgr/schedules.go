@@ -8,17 +8,18 @@
 // back, or whose timing changed, is armed again from the current instant with no catch-up; a reinstall with a new
 // installed_at resets the history; an uninstall or a rename deletes the rows.
 //
-// This slice adds only the loop skeleton and the reconcile transitions. It never claims a row and never calls
-// `schedule.run`: claiming under the database lease and dispatching runs are the next slice (schedules_run.go). The
-// loop wakes immediately on a registry change (schedulesChanged) and otherwise reconciles every scheduleTick (30 s);
-// its sleep is the earliest due time capped to that tick. A mesh member reconciles the same way and only skips
-// claims later (design 7.8).
+// This file owns the loop skeleton and the reconcile transitions. Claiming due rows under the database lease,
+// dispatching `schedule.run` and finishing the fenced run are in schedules_run.go; the pure occurrence planning
+// and outcome classification are in schedule_plan.go. The loop wakes immediately on a registry change
+// (schedulesChanged) and otherwise reconciles every scheduleTick (30 s); its sleep is the earliest due time capped
+// to that tick. A mesh member reconciles the same way and skips claims in runDue (design 7.8).
 package extmgr
 
 import (
 	"context"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -36,15 +37,15 @@ type scheduleStore interface {
 	DeleteExtensionSchedules(ctx context.Context, extension string) error
 	ClaimExtensionSchedule(ctx context.Context, key db.ExtensionScheduleKey, token string, lease time.Duration,
 		decide func(now time.Time, row db.ExtensionScheduleRow) (db.ExtensionScheduleClaim, bool)) (db.ExtensionScheduleRow, bool, error)
-	StartExtensionScheduleRun(ctx context.Context, key db.ExtensionScheduleKey, token string, at time.Time) (bool, error)
+	StartExtensionScheduleRun(ctx context.Context, key db.ExtensionScheduleKey, token string, at time.Time) (time.Duration, bool, error)
 	FinishExtensionScheduleRun(ctx context.Context, key db.ExtensionScheduleKey, token string,
 		record json.RawMessage, retryAt time.Time) (bool, error)
 }
 
 var _ scheduleStore = (*db.DB)(nil)
 
-// scheduler reconciles declared extension jobs with their stored rows. It owns no process and dispatches nothing in
-// this slice; the runner added by T9 uses jobs and the same store.
+// scheduler reconciles declared extension jobs with their stored rows and runs due occurrences (schedules_run.go)
+// through the extension programs. It owns no process itself: the Manager's extensions map owns the host.Proc values.
 type scheduler struct {
 	h *Manager
 	// store is the scheduleStore the loop and the registry-change deletes use. It is published through
@@ -68,10 +69,81 @@ type scheduler struct {
 
 	mu   sync.Mutex
 	jobs map[db.ExtensionScheduleKey]scheduleJob
+	// inflight is the runner's per-key and global concurrency budget (design 7.4): at most
+	// scheduleMostRunning dispatches across all extensions and at most one run per job key. Slots are
+	// reserved in runDue before the claim and released by dispatch after the fenced finish.
+	inflight map[db.ExtensionScheduleKey]struct{}
+	// stopping is set once Manager.Run's context ends (beginShutdown); runDue then admits no
+	// new claims so a planned stop cannot start a dispatch after the drain begins. Existing
+	// claims and dispatches are still joined through runWG. Guarded by mu.
+	stopping bool
+
+	// offGen[key] is a monotonic generation bumped whenever the scheduler observes a key stop being
+	// runnable or change identity (trigger or installed_at): the registry Change hook's synchronous
+	// settleOff pass and reconcile's pause/identity pass both bump it before (or instead of) writing
+	// the row. settledGen[key] is the highest offGen already durably reflected in the row — a Pause or
+	// an Arm-from-now. A key is settled when the two are equal; an unsettled key is unclaimable and
+	// reconcile forces a pause or a re-arm. This generation is the fence that closes the manifest-pointer
+	// ABA hole: an off→on pair that restores the same manifest pointer still moves offGen and the
+	// settings epoch, and the synchronous pause leaves the row non-claimable until an Arm from now
+	// (#23098 round-3 finding B2/I4/I5). Guarded by mu; never held across a store or registry call.
+	offGen     map[db.ExtensionScheduleKey]uint64
+	settledGen map[db.ExtensionScheduleKey]uint64
+
+	// reconciled is set once the first reconcile has published s.jobs. The Change hook uses it to
+	// decide whether its synchronous settle pass is needed: before the first reconcile the initial
+	// reconcile settles every row from the loaded registry.
+	reconciled atomic.Bool
+
+	// runWG tracks the scheduleLoop goroutine (counted by Manager.Run before it starts) and
+	// every dispatch goroutine (counted at its launch in runDue). Manager.Run calls waitRuns
+	// during shutdown before returning, so the loop and every fenced Finish have completed
+	// before the outer manager releases its writer lease and closes the database (#23098
+	// review finding 2). The loop's own count stays outstanding until scheduleLoop returns,
+	// which is after its final runDue has issued every Add for the dispatches it launched.
+	runWG sync.WaitGroup
+
+	// call is the schedule.run transport (schedules_run.go). Nil in production and in the loop path, where
+	// dispatch defaults to callProgram; tests inject a fake to classify outcomes without a real program.
+	call scheduleCallFunc
+
+	// snapshotGap is a deterministic test seam invoked by wantedJobs for each listed id AFTER the list snapshot
+	// (Registry.Snapshots) returns and BEFORE the paired exact-slot-plus-epoch read
+	// (SnapshotExactWithSettingsEpoch). Production leaves it nil. A regression uses it to complete a real registry
+	// mutation (whose synchronous Change hook pauses the row) inside that window, proving the walk derives each job
+	// from the exact snapshot paired with its epoch rather than labeling the older list snapshot with the newer
+	// epoch (#23098 round-5 blocking finding). The seam must be re-entrancy-safe: the mutation's hook runs
+	// settleOff, which walks wantedJobs again.
+	snapshotGap func(id string)
 }
 
-// scheduleJob is one runnable declared job as of the last reconcile, kept for the runner.
+// beginShutdown marks the scheduler as stopping: runDue stops admitting claims. It is called
+// from Manager.Run as soon as its context ends, before the program teardown and the drain wait.
+func (s *scheduler) beginShutdown() {
+	s.mu.Lock()
+	s.stopping = true
+	s.mu.Unlock()
+}
+
+// isStopping reports whether shutdown has begun.
+func (s *scheduler) isStopping() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopping
+}
+
+// waitRuns joins the schedule loop and every dispatched run through its fenced finish. It
+// returns only after all tracked goroutines have exited; Manager.Run calls it on shutdown.
+func (s *scheduler) waitRuns() { s.runWG.Wait() }
+
+// scheduleJob is one runnable declared job as of the last reconcile, kept for the runner. The binding fence is the
+// registry settings epoch (F1), not a manifest pointer: the epoch is monotonic per extension, odd while a mutation is
+// running and +2 per completed mutation, so an off→on ABA pair that restores the same immutable Manifest pointer still
+// moves the epoch and is rejected by bound() until the next reconcile re-binds at the new even epoch. key is the row
+// identity and epoch is the even settings epoch the reconcile walk derived this job at.
 type scheduleJob struct {
+	key         db.ExtensionScheduleKey
+	epoch       uint64
 	trigger     scheduleTrigger
 	installedAt time.Time
 	ext         string
@@ -82,10 +154,13 @@ type scheduleJob struct {
 // through storeFor (the Manager's store is the database in production; tests inject an in-memory store with setStore).
 func newScheduler(h *Manager) *scheduler {
 	return &scheduler{
-		h:    h,
-		wake: make(chan struct{}, 1),
-		now:  time.Now,
-		jobs: map[db.ExtensionScheduleKey]scheduleJob{},
+		h:          h,
+		wake:       make(chan struct{}, 1),
+		now:        time.Now,
+		jobs:       map[db.ExtensionScheduleKey]scheduleJob{},
+		inflight:   map[db.ExtensionScheduleKey]struct{}{},
+		offGen:     map[db.ExtensionScheduleKey]uint64{},
+		settledGen: map[db.ExtensionScheduleKey]uint64{},
 	}
 }
 
@@ -141,6 +216,10 @@ func (h *Manager) scheduleLoop(ctx context.Context) {
 	}
 	for {
 		s.reconcile(ctx)
+		// Run the due claims under the fenced lease (schedules_run.go). runDue only starts dispatch
+		// goroutines and returns; the loop's wait below is recomputed from the post-claim rows so a freshly
+		// leased occurrence wakes the next tick at its lease boundary.
+		s.runDue(ctx)
 		wait := scheduleTick
 		if rows, err := ss.ExtensionSchedules(ctx, ""); err != nil {
 			h.logf("extension schedules: list rows for the next wait: %v", err)
@@ -235,9 +314,18 @@ func (h *Manager) deleteExtensionSchedules(ctx context.Context, id string) {
 	}
 }
 
-// reconcile brings every stored row in line with the registry once. It builds the wanted jobs from the effective
-// manifests (the manifest with switched-off contributions removed), arms missing/changed/paused rows from now, and
-// pauses rows whose job is no longer wanted. Registry or store errors are logged and leave the next tick to retry.
+// reconcile brings every stored row in line with the registry once. It builds the wanted jobs through the single
+// tri-state runnable predicate scheduleJobsReadiness (each bound at the registry's even settings epoch), and the
+// definitive manifest identity set (declared) independently of setup readiness, lists the rows, and under opMu
+// arms missing/changed/paused/unsettled rows from now (armBound revalidates the epoch and exact slot) and pauses
+// every unpaused row whose job is no longer wanted or whose identity changed (pauseObserved bumps offGen and writes
+// the pause synchronously). Rows of an extension whose readiness read was unknown are left exactly as they are when
+// the manifest still declares the same identity: a transient store failure must not pause a healthy job or close an
+// open occurrence; the next tick retries the walk. A row that is proven absent or identity-changed from the
+// manifest during that same outage is still paused (and its generation bumped), so an off→on pair inside an
+// outage leaves durable no-catch-up evidence instead of reusing a stale overdue pointer on recovery (#23098
+// round-2 blocking finding). It then publishes the bound map and marks the first reconcile done. Registry or store
+// errors are logged and leave the next tick to retry.
 func (s *scheduler) reconcile(ctx context.Context) {
 	ps := s.h.extensions
 	store := s.storeFor(s.h)
@@ -247,47 +335,7 @@ func (s *scheduler) reconcile(ctx context.Context) {
 	now := s.now()
 	loc := s.h.userLocation()
 
-	jobs := make(map[db.ExtensionScheduleKey]scheduleJob)
-	wanted := make(map[db.ExtensionScheduleKey]struct{})
-	// Snapshots, not List: List returns the live *Extension pointers after releasing the registry lock, and the
-	// loop reads Record.Enabled/Record.InstalledAt and the Manifest while SetEnabled/SetContribution mutate them
-	// under that lock (the same reason the assistant-tools walk uses Snapshots). A snapshot is a private copy of
-	// the mutable record with the immutable shared manifest, so this walk is race-free (#22929).
-	for _, p := range ps.reg.Snapshots() {
-		// Runnable per design 7.1: listed by the registry, enabled, without a compatibility/package problem, fully
-		// set up, and speaking the process protocol. Setup readiness is Registry.Missing — the same answer the
-		// extension list shows as extensionNeedsSetup: a required secret or setting without a value, an upgrade
-		// that left config the schema rejects, or an unready dependency. It is independent of p.Problem (which
-		// marks incompatibility such as a missing package), so both gates are needed. p.Manifest is the effective
-		// manifest (switched-off items removed).
-		if !p.Record.Enabled || p.Problem != "" || p.Manifest == nil || !p.Manifest.Runtime.SpeaksRPC() {
-			continue
-		}
-		if missing := ps.reg.Missing(ctx, p); len(missing) > 0 {
-			s.h.logf("extension schedules: %s job(s) held until setup completes: %v", p.Record.ID, missing)
-			continue
-		}
-		extID := p.Record.ID
-		for _, item := range p.Manifest.Schedules() {
-			trigger, err := scheduleTriggerFromItem(item)
-			if err != nil {
-				// Validation rejects unparsable rules at install/upgrade; a rule that still fails here is skipped
-				// and logged rather than arming a row the planner could not evaluate.
-				s.h.logf("extension schedules: %s job %q skipped: %v", extID, item.ID, err)
-				continue
-			}
-			key := db.ExtensionScheduleKey{Extension: extID, Contribution: item.ID.String()}
-			// Normalize InstalledAt to PostgreSQL timestamptz precision (microseconds) before storing and
-			// comparing: a fresh install stamps time.Now at nanosecond precision (extension plan builds the Record
-			// with r.now()), while pgx's binary codec truncates the fractional part to microseconds and the column
-			// keeps microsecond precision. Without this the row read back never Equal the raw registry value, so
-			// every reconcile looked like a reinstall and re-armed next_due forward forever (#22929). Truncate is
-			// exactly pgx's encoding (Nanosecond()/1000), so the normalized value equals the scanned row.
-			installedAt := p.Record.InstalledAt.Truncate(time.Microsecond)
-			jobs[key] = scheduleJob{trigger: trigger, installedAt: installedAt, ext: extID, item: item}
-			wanted[key] = struct{}{}
-		}
-	}
+	wanted, declared, unknownExts := s.wantedJobs(ctx)
 
 	rows, err := store.ExtensionSchedules(ctx, "")
 	if err != nil {
@@ -299,14 +347,15 @@ func (s *scheduler) reconcile(ctx context.Context) {
 		byKey[row.ExtensionScheduleKey] = row
 	}
 
-	// The arm/pause decision phase is serialized with uninstall/rename deletion on opMu. The job set above
-	// comes from a snapshot taken before the row list, so it can be stale: an uninstall or rename can remove the
-	// id and run its delete in the gap. Each arm therefore revalidates the live registry under the same gates as
-	// the walk; the lock closes the TOCTOU between that recheck and the write because the delete takes opMu too.
+	// The arm/pause decision phase is serialized with the uninstall/rename deletion and the Change hook's settle
+	// pass on opMu. The wanted set and row list were read before this phase, so either can be stale: each arm
+	// revalidates the live registry epoch/slot inside armBound, and the lock closes the TOCTOU between that
+	// recheck and the write because the delete and the hook's pause take opMu too.
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
-	for key, job := range jobs {
+	bound := make(map[db.ExtensionScheduleKey]scheduleJob, len(wanted))
+	for key, job := range wanted {
 		row, exists := byKey[key]
 		needsArm := false
 		switch {
@@ -323,70 +372,270 @@ func (s *scheduler) reconcile(ctx context.Context) {
 			// The job was paused and is runnable again: re-arm from now with no catch-up.
 			needsArm = true
 		}
-		if !needsArm {
+		// An off-generation not yet written to the row (a pause write failed, or the hook's list failed) forces a
+		// re-arm/pause decision from the current state so the key cannot stay claimable on a stale row (I4).
+		if !s.settled(key) {
+			needsArm = true
+		}
+		if needsArm {
+			if !s.armBound(ctx, store, key, job, now, loc) {
+				// The registry moved on after the walk (a mutation in flight at an odd epoch, an off→on that moved
+				// the epoch, uninstall/rename removing the exact slot). Do not bind the stale job; the Change hook's
+				// settle pass or the next reconcile owns the row transition.
+				continue
+			}
+		} else if job.epoch&1 != 0 {
+			// A registry mutation is active for this extension (odd epoch): publish no binding until it completes
+			// and the hook/next reconcile observes the final even epoch. The job stays in wanted for pause decisions.
 			continue
 		}
-		if !s.scheduleExtensionRunnable(ctx, key.Extension) {
-			// The registry moved on after the snapshot (uninstall/rename, disable, a new Problem or setup
-			// state). Arming the stale job would recreate rows the delete transition owns; the change hook's
-			// delete or the next reconcile's pause is the authoritative transition.
-			s.h.logf("extension schedules: %s job %q not re-armed: the extension is no longer runnable",
-				key.Extension, key.Contribution)
-			continue
-		}
-		s.arm(ctx, store, key, job, now, loc)
+		bound[key] = job
 	}
 
 	for _, row := range rows {
 		key := row.ExtensionScheduleKey
-		if _, ok := wanted[key]; ok || !row.PausedAt.IsZero() {
+		if _, wantedOK := wanted[key]; wantedOK {
+			// Wanted keys are owned by the arm loop above: an identity (trigger/installed_at) change or a paused
+			// re-arm is written there. The rows slice is the pre-arm snapshot, so comparing its stale identity here
+			// and pausing would undo the arm this same reconcile just wrote.
+			continue
+		}
+		if !row.PausedAt.IsZero() {
+			// Already paused: the first pause time and history are kept.
+			continue
+		}
+		if _, unknown := unknownExts[key.Extension]; unknown {
+			// Readiness for this extension could not be established (a transient secret/store error). The manifest
+			// identity is still authoritative: pause only a row the effective manifest proves absent or
+			// identity-changed (an off/on pair completed inside the outage must leave the durable pause/generation
+			// fence); a row whose declared identity matches is left untouched so an infrastructure failure never
+			// produces a false persistent off or discards an open occurrence. The next tick retries the walk.
+			if scheduleRowProvenOff(row, declared) {
+				s.pauseObserved(ctx, store, key, now)
+			}
 			continue
 		}
 		// The job is gone from the effective registry (extension disabled or has a problem or needs setup, the
-		// contribution switched off, the module dormant, or the upgrade dropped it): pause once, keeping the row
-		// and history.
-		if err := store.PauseExtensionSchedule(ctx, key, now); err != nil {
-			s.h.logf("extension schedules: pause %s/%s: %v", key.Extension, key.Contribution, err)
-		}
+		// contribution switched off, the module dormant, or the upgrade dropped it): bump offGen and pause once,
+		// keeping the row and history.
+		s.pauseObserved(ctx, store, key, now)
 	}
 
 	s.mu.Lock()
-	s.jobs = jobs
+	s.jobs = bound
+	s.mu.Unlock()
+	s.reconciled.Store(true)
+}
+
+// scheduleDeclaredJobs derives the definitive schedule identity set from one exact registry snapshot at settings
+// epoch, applying only the gates that need no setup/readiness-store read: the slot and manifest exist, the
+// extension is enabled, has no compatibility Problem and its runtime speaks the RPC protocol. The snapshot manifest
+// is the EFFECTIVE manifest: a switched-off contribution has already been removed by Manifest.Without in
+// Registry.SetContribution, so its schedule item is absent here even while the setup-readiness store is failing.
+// It returns the bound jobs (one per declared, parseable schedule item, with the normalized microsecond
+// installed_at and the captured epoch) and gateOK=false when the extension is definitively not a schedule host
+// (nil slot/manifest, disabled, Problem or non-RPC). The setup-missing answer is evaluated separately by
+// scheduleJobsReadiness / wantedJobs so the identity survives a readiness outage (#23098 round-2 blocking finding).
+func (s *scheduler) scheduleDeclaredJobs(p *extension.Extension, epoch uint64) ([]scheduleJob, bool) {
+	if p == nil || p.Manifest == nil {
+		return nil, false
+	}
+	if !p.Record.Enabled || p.Problem != "" || !p.Manifest.Runtime.SpeaksRPC() {
+		return nil, false
+	}
+	extID := p.Record.ID
+	// Normalize InstalledAt to PostgreSQL timestamptz precision (microseconds) exactly as the store scans it; see
+	// the same normalization in the old reconcile walk for why nanosecond precision caused a re-arm every tick.
+	installedAt := p.Record.InstalledAt.Truncate(time.Microsecond)
+	jobs := make([]scheduleJob, 0, len(p.Manifest.Schedules()))
+	for _, item := range p.Manifest.Schedules() {
+		trigger, err := scheduleTriggerFromItem(item)
+		if err != nil {
+			// Validation rejects unparsable rules at install/upgrade; a rule that still fails here is skipped.
+			continue
+		}
+		key := db.ExtensionScheduleKey{Extension: extID, Contribution: item.ID.String()}
+		jobs = append(jobs, scheduleJob{
+			key:         key,
+			epoch:       epoch,
+			trigger:     trigger,
+			installedAt: installedAt,
+			ext:         extID,
+			item:        item,
+		})
+	}
+	return jobs, true
+}
+
+// scheduleRowProvenOff reports whether a stored row's schedule identity is definitively gone or changed in the
+// registry walk's manifest-derived declared set, independent of setup readiness. A key absent from declared means
+// the effective manifest no longer declares the job (the contribution was switched off and filtered out, the
+// extension was disabled or has a Problem/non-RPC runtime, or an upgrade dropped the item). A present key whose
+// canonical trigger or normalized installed_at differs from the row is an identity change (timing upgrade or
+// reinstall). The row's own PausedAt is not consulted: callers own the already-paused and race-ordering policy.
+func scheduleRowProvenOff(row db.ExtensionScheduleRow, declared map[db.ExtensionScheduleKey]scheduleJob) bool {
+	job, ok := declared[row.ExtensionScheduleKey]
+	if !ok {
+		return true
+	}
+	return row.Trigger != job.trigger.canonical() || !row.InstalledAt.Equal(job.installedAt)
+}
+
+// scheduleJobsReadiness is the single runnable predicate for one exact registry snapshot at settings epoch, with a
+// tri-state readiness result encoded as (jobs, unknown):
+//
+//   - ready: unknown is false and the returned jobs are the bound candidates (every definitive gate passes and the
+//     setup answer is concretely complete);
+//   - not ready: unknown is false and jobs is nil (the registry definitively says the job cannot run: extension
+//     absent/disabled, a compatibility Problem, the protocol is not spoken, or setup is incomplete with a concrete
+//     missing answer);
+//   - unknown: unknown is true and jobs is nil (the readiness read itself failed — a secret-store or database error
+//     surfaced by Registry.MissingWithReadError). The answer is not known; the runner blocks a pre-call dispatch
+//     without pausing or closing the occurrence, while finalization keeps a durable interrupted occurrence open
+//     for a later retry (#13402 round blocking finding 2).
+//
+// The manifest identity is derived first by scheduleDeclaredJobs; only the setup read is tri-state. This predicate
+// keeps the runner-facing contract (unknown yields no jobs) while reconcile/settleOff use the walk's declared map
+// to pause proven-absent/identity-changed rows during an outage. It performs no logging and no writes so the
+// runner's per-claim/per-call fence (bound/finalReadiness) can call it without side effects or log spam; reconcile
+// owns the needs-setup and parse diagnostics. The unknown signal is a bool rather than a named enum so the
+// package's archguard app-named-primitive baseline does not grow.
+func (s *scheduler) scheduleJobsReadiness(ctx context.Context, reg *extension.Registry, p *extension.Extension, epoch uint64) ([]scheduleJob, bool) {
+	jobs, gateOK := s.scheduleDeclaredJobs(p, epoch)
+	if !gateOK {
+		return nil, false
+	}
+	missing, readErr := reg.MissingWithReadError(ctx, p)
+	if readErr != nil {
+		// A secret/database read failed: the setup answer is unknown, not "missing". Treating the appended error
+		// text as a concrete Missing would make reconcile pause a healthy job and finalization drop a durable retry.
+		return nil, true
+	}
+	if len(missing) > 0 {
+		return nil, false
+	}
+	return jobs, false
+}
+
+// wantedJobs walks every registry id and returns three maps keyed by row identity:
+//
+//   - wanted: the definitively READY runnable jobs (every extension-level gate passes and setup readiness is
+//     concretely complete), each carrying the exact slot's settings epoch (possibly odd while a mutation is
+//     active). These are the only jobs reconcile arms and binds; odd-epoch entries are used for pause decisions but
+//     never bound.
+//   - declared: the definitive manifest identity derived from each exact slot by scheduleDeclaredJobs WITHOUT the
+//     setup-readiness store, so it also contains the jobs of extensions whose setup read was unknown or concretely
+//     incomplete. It is the identity fence for the pause pass during a readiness outage.
+//   - unknown: the set of extension ids whose setup-readiness read failed transiently (a secret/store error).
+//
+// The job is built from the snapshot returned by the SAME SnapshotExactWithSettingsEpoch call that returns its
+// epoch: that read holds the registry lock and copies the slot and epoch together, so a mutation completing before
+// the read is reflected in both and one completing after the read leaves the consistent previous pair. The earlier
+// Snapshots() list supplies only the id set; using its older snapshot with the newer epoch would let a
+// disable/switch-off that completes between the two reads label the old runnable job with the stable new epoch, and
+// the stale reconcile could then Arm (clear the hook's pause) a row the registry no longer wants. A nil exact slot
+// (uninstall/rename in the gap) skips the id.
+//
+// The unknown signal must not suppress the manifest-derived pause decision: while readiness is unknown reconcile
+// and settleOff leave a declared, identity-matching row untouched but still pause a row the effective manifest
+// proves absent or identity-changed, so an off→on pair inside the outage leaves durable evidence and recovery
+// re-arms from now (#23098 round-2 blocking finding).
+func (s *scheduler) wantedJobs(ctx context.Context) (
+	wanted map[db.ExtensionScheduleKey]scheduleJob,
+	declared map[db.ExtensionScheduleKey]scheduleJob,
+	unknown map[string]struct{},
+) {
+	wanted = make(map[db.ExtensionScheduleKey]scheduleJob)
+	declared = make(map[db.ExtensionScheduleKey]scheduleJob)
+	unknown = make(map[string]struct{})
+	ps := s.h.extensions
+	if ps == nil || ps.reg == nil {
+		return wanted, declared, unknown
+	}
+	reg := ps.reg
+	for _, listed := range reg.Snapshots() {
+		id := listed.Record.ID
+		if s.snapshotGap != nil {
+			s.snapshotGap(id)
+		}
+		p, epoch := reg.SnapshotExactWithSettingsEpoch(id)
+		if p == nil {
+			continue
+		}
+		jobs, gateOK := s.scheduleDeclaredJobs(p, epoch)
+		for _, job := range jobs {
+			declared[job.key] = job
+		}
+		if !gateOK {
+			// Definitive extension-level off/problem/incompatible/no-manifest: declared has no keys for this id,
+			// so its rows are proven absent and the pause pass transitions them.
+			continue
+		}
+		missing, readErr := reg.MissingWithReadError(ctx, p)
+		if readErr != nil {
+			unknown[id] = struct{}{}
+			s.h.logf("extension schedules: readiness for extension %q is unknown (a readiness store read failed); pausing only rows the manifest proves absent or changed", id)
+			continue
+		}
+		if len(missing) > 0 {
+			// Concrete setup missing: not ready for arming/binding, but declared keeps the identity so the pause
+			// pass can compare and the existing needs-setup pause behavior is unchanged.
+			continue
+		}
+		for _, job := range jobs {
+			wanted[job.key] = job
+		}
+	}
+	return wanted, declared, unknown
+}
+
+// offGenOf returns the current off-generation for a key (zero when never observed).
+func (s *scheduler) offGenOf(key db.ExtensionScheduleKey) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.offGen[key]
+}
+
+// settled reports whether every observed off-generation for key has been written to the row (a Pause or an Arm). A
+// key with no generation history is settled (0 == 0).
+func (s *scheduler) settled(key db.ExtensionScheduleKey) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.offGen[key] == s.settledGen[key]
+}
+
+// pauseObserved records that key has stopped being runnable or changed identity: it bumps offGen under s.mu, writes
+// the pause to the store (first-pause-wins), and on success advances settledGen to the new generation. A write
+// failure leaves offGen ahead of settledGen so the key stays unclaimable (bound/settled) and the next reconcile
+// forces the pause or a re-arm. Callers hold opMu; s.mu is never held across the store call.
+func (s *scheduler) pauseObserved(ctx context.Context, store scheduleStore, key db.ExtensionScheduleKey, now time.Time) {
+	s.mu.Lock()
+	s.offGen[key]++
+	gen := s.offGen[key]
+	s.mu.Unlock()
+	if err := store.PauseExtensionSchedule(ctx, key, now); err != nil {
+		// I7: ids only, never row contents or the registry payload.
+		s.h.logf("extension schedules: pause %s/%s: %v", key.Extension, key.Contribution, err)
+		return
+	}
+	s.mu.Lock()
+	if gen > s.settledGen[key] {
+		s.settledGen[key] = gen
+	}
 	s.mu.Unlock()
 }
 
-// scheduleExtensionRunnable re-checks the live registry for one extension id at the arm decision point. It
-// applies the same runnable gates as reconcile's snapshot walk (enabled, no compatibility/package Problem, a
-// manifest that speaks the process protocol and setup complete) and returns false when the exact id slot is gone —
-// the uninstall case where the Change hook has deleted the rows.
-//
-// It reads the EXACT slot with SnapshotExact, never Registry.Snapshot: a committed rename keeps the old public id
-// as an alias on the new record (Record.Aliases; extension/identity.go canonicalizes aliases), so Snapshot(oldID)
-// would return the renamed successor and pass the gates even though the stale job's key is the retired old id.
-// Arming that key would recreate the old-id rows the rename hook just deleted (the round-4 #22929 finding). The
-// explicit Record.ID check makes the identity mismatch explicit for any map key that is not the record's canonical
-// id. It reads a stable snapshot under the registry lock, so it is safe against concurrent Record/Manifest mutations.
-func (s *scheduler) scheduleExtensionRunnable(ctx context.Context, extID string) bool {
+// armBound writes the Arm (upsert that clears the pause and re-arms next_due from now) for a wanted job, but only
+// while the job's captured epoch is even and the exact registry slot has not moved since the walk (SettingsMoved
+// rejects an odd in-flight epoch, a completed mutation including off→on, a rename or an uninstall). On success it
+// settles the key's current off-generation: Arm is the durable re-arm-from-now write. It returns false when the arm
+// must be skipped because the binding is stale or the write failed; the caller then does not publish the job.
+func (s *scheduler) armBound(ctx context.Context, store scheduleStore, key db.ExtensionScheduleKey, job scheduleJob,
+	now time.Time, loc *time.Location) bool {
 	ps := s.h.extensions
-	if ps == nil || ps.reg == nil {
+	if ps == nil || ps.reg == nil || job.epoch&1 != 0 || ps.reg.SettingsMoved(job.ext, job.epoch) {
 		return false
 	}
-	p := ps.reg.SnapshotExact(extID)
-	if p == nil || p.Record.ID != extID {
-		return false
-	}
-	if !p.Record.Enabled || p.Problem != "" || p.Manifest == nil || !p.Manifest.Runtime.SpeaksRPC() {
-		return false
-	}
-	if missing := ps.reg.Missing(ctx, p); len(missing) > 0 {
-		return false
-	}
-	return true
-}
-
-// arm writes the row for a wanted job with its trigger identity and first due time. The store's Arm is an upsert
-// that clears the pause mark and applies the reinstall/lease history rules.
-func (s *scheduler) arm(ctx context.Context, store scheduleStore, key db.ExtensionScheduleKey, job scheduleJob, now time.Time, loc *time.Location) {
 	row := db.ExtensionScheduleRow{
 		ExtensionScheduleKey: key,
 		InstalledAt:          job.installedAt,
@@ -395,7 +644,111 @@ func (s *scheduler) arm(ctx context.Context, store scheduleStore, key db.Extensi
 	}
 	if err := store.ArmExtensionSchedule(ctx, row); err != nil {
 		s.h.logf("extension schedules: arm %s/%s: %v", key.Extension, key.Contribution, err)
+		return false
 	}
+	gen := s.offGenOf(key)
+	s.mu.Lock()
+	if gen > s.settledGen[key] {
+		s.settledGen[key] = gen
+	}
+	s.mu.Unlock()
+	return true
+}
+
+// settleOff is the registry Change hook's synchronous pause pass (F2/I4). It builds the wanted view outside opMu,
+// then under opMu pauses every row that is no longer wanted or whose trigger/installed identity differs from the
+// wanted job. This makes the off state durable BEFORE the mutating registry call returns, so a coalesced off→on
+// pair between reconcile and runDue cannot leave a due unpaused row: the off transition paused it and the on
+// transition does not un-pause without a reconcile Arm from now. If the row list fails, it bumps offGen for the
+// scheduler's known jobs that are no longer wanted or changed identity so the runner refuses them and the next
+// reconcile forces the write.
+//
+// The pause decision is deliberately unconditional for every off/identity-changed key rather than skipping rows
+// whose pre-lock snapshot already shows PausedAt set: the row list is read before opMu, while a reconcile Arm holds
+// opMu across its write and can clear paused_at in that window. Consuming the stale "already paused" flag let a
+// racing disable hook skip its Pause after the Arm won, returning from SetEnabled(false) with the row unpaused and
+// allowing a later enable to reuse an overdue next_due (#13402 round blocking finding 1). Pause is idempotent and
+// first-pause-wins in the store, and the pause write here is ordered after that Arm by opMu, so it re-pauses the
+// post-Arm row. For an extension whose setup readiness is unknown the pass still uses the manifest identity: it
+// pauses a row proven absent or identity-changed (the off→on pair inside the outage must leave durable evidence)
+// and leaves a declared, identity-matching row untouched (#23098 round-2 blocking finding).
+func (s *scheduler) settleOff(ctx context.Context) {
+	wanted, declared, unknownExts := s.wantedJobs(ctx)
+	store := s.storeFor(s.h)
+	if store == nil {
+		return
+	}
+	rows, err := store.ExtensionSchedules(ctx, "")
+	if err != nil {
+		s.h.logf("extension schedules: change settle list rows: %v", err)
+		s.mu.Lock()
+		for key, job := range s.jobs {
+			w, ok := wanted[key]
+			if !ok || w.trigger.canonical() != job.trigger.canonical() || !w.installedAt.Equal(job.installedAt) {
+				s.offGen[key]++
+			}
+		}
+		s.mu.Unlock()
+		return
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	now := s.now()
+	for _, row := range rows {
+		key := row.ExtensionScheduleKey
+		if w, ok := wanted[key]; ok && row.Trigger == w.trigger.canonical() && row.InstalledAt.Equal(w.installedAt) {
+			// Definitively ready and the stored identity matches the wanted job: the stable on state.
+			continue
+		}
+		if _, unknown := unknownExts[key.Extension]; unknown {
+			// Setup readiness is unknown, but the effective manifest identity is authoritative. Pause only a row
+			// proven absent or identity-changed; an unchanged declared job is left for the next reconcile.
+			if scheduleRowProvenOff(row, declared) {
+				s.pauseObserved(ctx, store, key, now)
+			}
+			continue
+		}
+		s.pauseObserved(ctx, store, key, now)
+	}
+}
+
+// scheduleRegistryChanged is the scheduler's only entry from the extension registry Change hook (installed, upgraded,
+// removed, renamed, enabled/disabled or contribution switch). It runs as the FIRST statement of extensions.changed,
+// before applyRuntime stops or restarts the program, so the off generation and the durable pause are recorded before
+// the owner's mutating request returns. It performs the uninstall/rename row deletes (opMu-serialized), runs the
+// synchronous settle pass once the first reconcile has published (or Run has started), and finally kicks the wake-only
+// loop. Changes before the first reconcile are settled by that reconcile.
+func (h *Manager) scheduleRegistryChanged(ctx context.Context, c extension.Change) {
+	s := h.schedules
+	if s == nil {
+		return
+	}
+	ctx = db.Background(ctx)
+	ps := h.extensions
+	var reg *extension.Registry
+	if ps != nil {
+		ps.mu.Lock()
+		reg = ps.reg
+		ps.mu.Unlock()
+	}
+	// Uninstall (the id is gone from the registry) deletes the host bookkeeping rows; a rename moves the public id,
+	// so the old id's rows go with it. The delete takes opMu like reconcile's arm/pause phase.
+	if c.Kind == "removed" && reg != nil && reg.Get(c.ID) == nil {
+		h.deleteExtensionSchedules(ctx, c.ID)
+	}
+	if c.Old != nil && c.Old.Record.ID != c.ID {
+		h.deleteExtensionSchedules(ctx, c.Old.Record.ID)
+	}
+	startedClosed := false
+	select {
+	case <-h.started:
+		startedClosed = true
+	default:
+	}
+	if s.reconciled.Load() || startedClosed {
+		s.settleOff(ctx)
+	}
+	h.schedulesChanged()
 }
 
 // scheduleTriggerFromItem builds the parsed trigger for one manifest item. Exactly one timing is present by

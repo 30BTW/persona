@@ -694,6 +694,14 @@ func (h *Manager) startExtensions(ctx context.Context) {
 // changed is the registry's news: the plugin runs again as it is now; one just upgraded that fails to come up is
 // rolled back.
 func (ps *extensions) changed(c extension.Change) {
+	// The scheduler's off-state fence runs FIRST, before applyRuntime stops or restarts the program: a disable,
+	// contribution switch-off, upgrade drop, uninstall or rename must bump the off generation and write the row
+	// pause (or delete the rows) synchronously before the mutating registry call returns, so a coalesced change
+	// pair cannot leave a due unpaused row for this tick's runDue (#23098 round-3 finding B2). It is wake-only after
+	// the durable transition; the loop's reconcile does the rest.
+	if ps.h != nil {
+		ps.h.scheduleRegistryChanged(ps.runtimeContext(nil), c)
+	}
 	if ps.h != nil {
 		prune := c.Old != nil && c.Old.Full != nil && len(c.Old.Full.WebBundleItems()) != 0
 		if c.Kind == "enabled" && !prune {
@@ -853,19 +861,8 @@ func (ps *extensions) changed(c extension.Change) {
 			}
 		}()
 	}
-	if ps.h != nil {
-		// The scheduler reconciles the declared jobs with the registry after every change; the kick makes its loop
-		// wake at once instead of waiting for the 30 s tick (#13402).
-		ps.h.schedulesChanged()
-		// An uninstall (the id is gone from the registry) deletes the host bookkeeping rows; a rename moves the
-		// public id, so the old id's rows go with it. Pause-on-disable and drop-by-upgrade are reconcile's job.
-		if c.Kind == "removed" && ps.reg.Get(c.ID) == nil {
-			ps.h.deleteExtensionSchedules(ctx, c.ID)
-		}
-		if c.Old != nil && c.Old.Record.ID != c.ID {
-			ps.h.deleteExtensionSchedules(ctx, c.Old.Record.ID)
-		}
-	}
+	// The scheduler's registry-change entry (synchronous off-pause/delete plus the wake kick) runs as the first
+	// statement of this hook via h.scheduleRegistryChanged; nothing scheduler-specific remains at the tail.
 }
 
 // watchUpgrade rolls an upgraded plugin back when it does not come up (only one that runs by itself or for a

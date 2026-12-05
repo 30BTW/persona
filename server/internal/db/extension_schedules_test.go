@@ -480,8 +480,8 @@ func TestExtensionScheduleFinishWrongTokenChangesNothing(t *testing.T) {
 	if err != nil || !dispatch {
 		t.Fatalf("claim: dispatch=%v err=%v", dispatch, err)
 	}
-	if ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-good", time.Now()); err != nil || !ok {
-		t.Fatalf("start: ok=%v err=%v", ok, err)
+	if remaining, ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-good", time.Now()); err != nil || !ok {
+		t.Fatalf("start: remaining=%v ok=%v err=%v", remaining, ok, err)
 	}
 
 	record := json.RawMessage(`{"status":"ok","attempt":2}`)
@@ -510,8 +510,55 @@ func TestExtensionScheduleFinishWrongTokenChangesNothing(t *testing.T) {
 	if records := extensionScheduleRecords(t, r); len(records) != 0 {
 		t.Fatalf("stale finish wrote %d records", len(records))
 	}
-	if ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-wrong", time.Now()); err != nil || ok {
+	if _, ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-wrong", time.Now()); err != nil || ok {
 		t.Fatalf("start with wrong token: ok=%v err=%v", ok, err)
+	}
+}
+
+// TestExtensionScheduleStartRequiresLiveUnpausedLeaseOnDBClock pins the round-3 B1 fence: Start authorizes the call
+// only while lease_until is after the database clock and the row is unpaused. An expired-but-not-reclaimed lease and a
+// paused row both report false with no error; a live lease reports the remaining duration measured on the DB clock.
+func TestExtensionScheduleStartRequiresLiveUnpausedLeaseOnDBClock(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	key := extensionScheduleTestKey("start-live-lease")
+	installed := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	armExtensionSchedule(t, d, key, installed, "every:30", installed.Add(30*time.Minute))
+
+	_, dispatch, err := d.ClaimExtensionSchedule(ctx, key, "tok-live", time.Hour,
+		func(now time.Time, _ ExtensionScheduleRow) (ExtensionScheduleClaim, bool) {
+			return ExtensionScheduleClaim{Dispatch: true, RunID: "run-live", RunDue: now, Attempt: 1}, true
+		})
+	if err != nil || !dispatch {
+		t.Fatalf("claim: dispatch=%v err=%v", dispatch, err)
+	}
+	remaining, ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-live", time.Now())
+	if err != nil || !ok {
+		t.Fatalf("start on a live lease: remaining=%v ok=%v err=%v", remaining, ok, err)
+	}
+	if remaining <= 59*time.Minute || remaining > time.Hour {
+		t.Fatalf("remaining lease = %v, want about 1h measured on the DB clock", remaining)
+	}
+
+	// Expire the lease on the database clock without anyone reclaiming the row.
+	if _, err := d.pool.Exec(ctx, `UPDATE extension_schedules SET lease_until = now() - interval '1 second'
+		WHERE extension = $1 AND contribution = $2`, key.Extension, key.Contribution); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-live", time.Now()); err != nil || ok {
+		t.Fatalf("start on an expired lease must be refused: ok=%v err=%v", ok, err)
+	}
+
+	// A paused row refuses Start even with the matching token and a live lease.
+	if err := d.PauseExtensionSchedule(ctx, key, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.pool.Exec(ctx, `UPDATE extension_schedules SET lease_until = now() + interval '1 hour'
+		WHERE extension = $1 AND contribution = $2`, key.Extension, key.Contribution); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-live", time.Now()); err != nil || ok {
+		t.Fatalf("start on a paused row must be refused: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -530,8 +577,8 @@ func TestExtensionScheduleFinishClosesRun(t *testing.T) {
 		t.Fatalf("claim: dispatch=%v err=%v", dispatch, err)
 	}
 	startedAt := time.Now().UTC().Truncate(time.Microsecond)
-	if ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-close", startedAt); err != nil || !ok {
-		t.Fatalf("start: ok=%v err=%v", ok, err)
+	if remaining, ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-close", startedAt); err != nil || !ok {
+		t.Fatalf("start: remaining=%v ok=%v err=%v", remaining, ok, err)
 	}
 
 	record := json.RawMessage(`{"status":"ok","attempt":1}`)
@@ -561,7 +608,7 @@ func TestExtensionScheduleFinishClosesRun(t *testing.T) {
 	if finished["status"] != "ok" || finished["attempt"] != float64(1) {
 		t.Fatalf("finished record %+v, want status ok attempt 1", finished)
 	}
-	if ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-close", time.Now()); err != nil || ok {
+	if _, ok, err := d.StartExtensionScheduleRun(ctx, key, "tok-close", time.Now()); err != nil || ok {
 		t.Fatalf("start after finish with the old token: ok=%v err=%v", ok, err)
 	}
 }

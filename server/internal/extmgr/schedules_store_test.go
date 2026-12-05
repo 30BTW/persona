@@ -184,15 +184,21 @@ func (m *memScheduleStore) ClaimExtensionSchedule(_ context.Context, key db.Exte
 	return memRowCopy(row), claim.Dispatch, nil
 }
 
-func (m *memScheduleStore) StartExtensionScheduleRun(_ context.Context, key db.ExtensionScheduleKey, token string, at time.Time) (bool, error) {
+func (m *memScheduleStore) StartExtensionScheduleRun(_ context.Context, key db.ExtensionScheduleKey, token string, at time.Time) (time.Duration, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	row, ok := m.rows[key]
 	if !ok || token == "" || row.LeaseToken != token {
-		return false, nil
+		return 0, false, nil
+	}
+	now := m.now()
+	// Mirror the database Start predicate exactly: the row must be unpaused and the lease live on the injected
+	// clock (the database uses now() inside the UPDATE). An expired-but-unreclaimed lease refuses the call.
+	if !row.PausedAt.IsZero() || row.LeaseUntil.IsZero() || !row.LeaseUntil.After(now) {
+		return 0, false, nil
 	}
 	row.StartedAt = at
-	return true, nil
+	return row.LeaseUntil.Sub(now), true, nil
 }
 
 func (m *memScheduleStore) FinishExtensionScheduleRun(_ context.Context, key db.ExtensionScheduleKey, token string,
@@ -202,6 +208,10 @@ func (m *memScheduleStore) FinishExtensionScheduleRun(_ context.Context, key db.
 	row, ok := m.rows[key]
 	if !ok || token == "" || row.LeaseToken != token {
 		return false, nil
+	}
+	// Mirror the database Finish: a paused row never keeps a durable retry open.
+	if !row.PausedAt.IsZero() {
+		retryAt = time.Time{}
 	}
 	var stored []json.RawMessage
 	if len(row.Runs) > 0 {
@@ -335,8 +345,12 @@ func TestMemScheduleStoreClaimLeaseClock(t *testing.T) {
 	if row.LeaseToken != "token-1" || !row.LeaseUntil.Equal(base.Add(3*time.Minute)) || row.RunID != "run-1" {
 		t.Fatalf("claimed row = %+v", row)
 	}
-	if ok, err := m.StartExtensionScheduleRun(context.Background(), key, "token-1", base.Add(time.Second)); err != nil || !ok {
-		t.Fatalf("start: ok=%v err=%v", ok, err)
+	remaining, ok, startErr := m.StartExtensionScheduleRun(context.Background(), key, "token-1", base.Add(time.Second))
+	if startErr != nil || !ok {
+		t.Fatalf("start: remaining=%v ok=%v err=%v", remaining, ok, startErr)
+	}
+	if remaining <= 2*time.Minute || remaining > 3*time.Minute {
+		t.Fatalf("mem start remaining = %v, want about 3m", remaining)
 	}
 	// The lease is live against the injected clock: a second claim is refused without calling decide.
 	decideCalled := false

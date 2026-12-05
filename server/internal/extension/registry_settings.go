@@ -594,14 +594,26 @@ func (r *Registry) SecretsSet(ctx context.Context, p *Extension) map[string]bool
 // Missing are what a plugin needs before it can run: required secrets without a value, a configuration its schema
 // does not take (after an upgrade changed it). Empty: ready.
 func (r *Registry) Missing(ctx context.Context, p *Extension) []string {
+	missing, _ := r.MissingWithReadError(ctx, p)
+	return missing
+}
+
+// MissingWithReadError is Missing together with the first infrastructure error encountered while reading the secrets
+// the readiness answer depends on. A non-nil err means the returned problems are NOT a definitive ready/not-ready
+// answer: the secret store or database failed, whereas a registry-owned "a secret does not open" diagnosis is an
+// i18n.Message and stays a definitive missing answer (the dependency graph records only the former as its read
+// error, the same distinction LeaseReadiness uses). Callers that gate scheduled runs must treat a non-nil err as
+// readiness unknown: a transient store outage must neither pause a healthy job nor drop a durable occurrence's
+// retry (#13402 round blocking finding 2).
+func (r *Registry) MissingWithReadError(ctx context.Context, p *Extension) ([]string, error) {
 	if p == nil {
-		return nil
+		return nil, nil
 	}
 	g := r.dependencyGraph(ctx)
 	if g.nodes[p.Record.ID] == nil {
 		g.nodes[p.Record.ID] = snapshotExtension(p)
 	}
-	return slices.Clone(g.problems(p.Record.ID))
+	return slices.Clone(g.problems(p.Record.ID)), g.err
 }
 
 // ErrSettingsMoved: the settings changed while a change of them was being checked (settings_check); nothing saved.

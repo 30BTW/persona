@@ -271,24 +271,38 @@ WHERE extension = $1 AND contribution = $2`,
 	return updated, claim.Dispatch, nil
 }
 
-// StartExtensionScheduleRun stamps started_at for the run holding token. It reports false
-// when no row has that live fence token (an empty token never matches).
-func (d *DB) StartExtensionScheduleRun(ctx context.Context, key ExtensionScheduleKey, token string, at time.Time) (bool, error) {
-	tag, err := d.pool.Exec(ctx, `
+// StartExtensionScheduleRun stamps started_at for the run holding token. It authorizes the call only when the token
+// still owns the row, the row is not paused and the lease is LIVE ON THE DATABASE CLOCK (`lease_until > now()`): an
+// expired but not yet reclaimed lease must not authorize schedule.run, otherwise the stale dispatcher could call while
+// a replacement scheduler reclaims the row and dispatches the same occurrence (#23098 round-3 finding B1). It returns
+// the remaining lease measured on that same database clock so the runner can bound the call deadline before the lease
+// ends. A row with no matching live fence (missing, wrong/empty token, paused or expired lease) yields
+// (0, false, nil); a store error is returned.
+func (d *DB) StartExtensionScheduleRun(ctx context.Context, key ExtensionScheduleKey, token string, at time.Time) (time.Duration, bool, error) {
+	var remainingMS int64
+	err := d.pool.QueryRow(ctx, `
 UPDATE extension_schedules SET started_at = $4
-WHERE extension = $1 AND contribution = $2 AND lease_token = $3 AND $3 <> ''`,
-		key.Extension, key.Contribution, token, at)
-	if err != nil {
-		return false, err
+WHERE extension = $1 AND contribution = $2 AND lease_token = $3 AND $3 <> ''
+  AND paused_at IS NULL AND lease_until > now()
+RETURNING (EXTRACT(EPOCH FROM (lease_until - now())) * 1000)::bigint`,
+		key.Extension, key.Contribution, token, at).Scan(&remainingMS)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
 	}
-	return tag.RowsAffected() == 1, nil
+	if err != nil {
+		return 0, false, err
+	}
+	return time.Duration(remainingMS) * time.Millisecond, true, nil
 }
 
 // FinishExtensionScheduleRun closes the run fenced by token. The row is locked only when its
 // lease_token equals the non-empty token, so a late finish from a replaced manager changes
 // nothing and returns false. The record is prepended to the history and capped at 20; the
 // lease and started_at are cleared. With a zero retryAt the occurrence is closed (run id, due
-// and attempt cleared); otherwise the occurrence stays open and next_due becomes retryAt.
+// and attempt cleared); otherwise the occurrence stays open and next_due becomes retryAt. A
+// paused row never keeps a retry open: the pause transition owns the job and re-arming always
+// starts from now through Arm, so a finish racing a synchronous off-transition closes the
+// occurrence even when the dispatcher planned a durable retry (#23098 round-3 finding B2/I5).
 func (d *DB) FinishExtensionScheduleRun(ctx context.Context, key ExtensionScheduleKey, token string,
 	record json.RawMessage, retryAt time.Time) (bool, error) {
 	tx, err := d.pool.Begin(ctx)
@@ -311,6 +325,9 @@ func (d *DB) FinishExtensionScheduleRun(ctx context.Context, key ExtensionSchedu
 	}
 	if err != nil {
 		return false, err
+	}
+	if !row.PausedAt.IsZero() {
+		retryAt = time.Time{}
 	}
 
 	var stored []json.RawMessage

@@ -67,7 +67,17 @@ func (h *Manager) Run(ctx context.Context) error {
 	h.startSubscriptions(ctx)   // after the connectors it pulls from
 	go h.extensionUpgradeLoop(ctx)
 	go h.extensionMetricsLoop(ctx)
-	go h.scheduleLoop(ctx) // arm/pause extension jobs with the registry (#13402); waits for h.started itself
+	// The schedule loop is tracked with its dispatches so shutdown joins their fenced finishes
+	// before Run returns and the outer manager releases its store/lease (#13402 review).
+	if h.schedules != nil {
+		h.schedules.runWG.Add(1)
+		go func() {
+			defer h.schedules.runWG.Done()
+			h.scheduleLoop(ctx) // arm/pause extension jobs with the registry (#13402); waits for h.started itself
+		}()
+	} else {
+		go h.scheduleLoop(ctx)
+	}
 	go h.pageLoop(ctx)
 	go h.sentLedgerLoop(ctx)
 	go h.larkSyncLoop(ctx) // the Lark user sync's daily runs (larksync_host.go)
@@ -77,6 +87,13 @@ func (h *Manager) Run(ctx context.Context) error {
 	h.sendReport()
 	go h.inboxManagerConnected() // the assistant is here: its inbox gets a full round now, as when it connected to the hub
 	<-ctx.Done()
+	// Stop the scheduler admitting new claims at once; the canceled ctx also ends in-flight
+	// schedule.run calls. The loop and every dispatch are joined below after the programs are
+	// stopped, so each run's fenced finish (which releases the lease and writes the record on a
+	// detached budget) completes before Run returns and the outer manager closes the store.
+	if h.schedules != nil {
+		h.schedules.beginShutdown()
+	}
 	h.stopIMessageProviderForShutdown() // the approved package's Messages bridge loop stops and clears with the manager
 	h.stopIPhoneFollowups()
 	if h.extensions != nil {
@@ -85,6 +102,9 @@ func (h *Manager) Run(ctx context.Context) error {
 	h.pageDropExtension("")
 	h.webBundleUses.cancel("")
 	h.stopExtensions()
+	if h.schedules != nil {
+		h.schedules.waitRuns() // join the schedule loop and all dispatched runs through their fenced finishes
+	}
 	h.pageStopDelivery()
 	return nil
 }

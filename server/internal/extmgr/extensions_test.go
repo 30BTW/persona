@@ -113,6 +113,10 @@ func TestMain(m *testing.M) {
 		serveSchedulesForTest()
 		return
 	}
+	if os.Getenv("PERSONA_TEST_PLUGIN") == "schedule" { // schedules_run_test.go: the run-dispatch fixture with per-job outcomes
+		serveScheduleRunForTest()
+		return
+	}
 	if os.Getenv("PERSONA_TEST_PLUGIN") == "inbox_scopes" {
 		serveInboxScopesForTest()
 		return
