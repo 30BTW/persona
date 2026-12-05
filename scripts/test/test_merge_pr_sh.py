@@ -37,7 +37,7 @@ from fake_gh import FAKE_GH, rows  # noqa: E402
 sys.path.insert(0, str(SCRIPTS / "hooks"))
 import pr_text_check  # noqa: E402
 
-RATCHET_SCRIPTS = ("changed_ratchets.py", "sleep_ratchet.py", "web_font_ratchet.py", "everyday_copy_ratchet.py", "wire_types_ratchet.py", "merge_wire_types.py", "merge_assistant_root.py", "ratchet_base.py")  # scripts/ci
+RATCHET_SCRIPTS = ("changed_ratchets.py", "sleep_ratchet.py", "web_font_ratchet.py", "everyday_copy_ratchet.py", "wire_types_ratchet.py", "merge_wire_types.py", "merge_assistant_root.py", "docs_english_ratchet.py", "merge_docs_checks.py", "ratchet_base.py")  # scripts/ci
 GO_TEST = "server/internal/demo/demo_test.go"
 
 class MergePrTests(unittest.TestCase):
