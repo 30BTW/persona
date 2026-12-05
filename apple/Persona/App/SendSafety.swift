@@ -194,6 +194,11 @@ extension AppModel {
             noteFailure(key, msg.id, away.line)
             return .failed
         }
+        #if canImport(PersonaAgentSwitch)
+        if let intent = AgentSwitchAdapter.decodeIntent(msg.switchIntent) {
+            return await sendSwitchHandoff(key, msg, intent: intent, clearDraft: clearDraft)
+        }
+        #endif
         guard let api = api(key.group) else {
             noteFailure(key, msg.id, String(localized: "Can't reach the hub"))
             return .failed

@@ -64,6 +64,11 @@ struct ModelChanges {
             guard let latest, let current = Reply(latest.model) else { return }
             defer { previous = current }
             guard let previous, !previous.equals(current), let boundary else { return }
+            #if canImport(PersonaAgentSwitch)
+            if case .row(.user(let item)) = lines[boundary].content, EngineHandoffExtract.handoff(in: item.text) != nil {
+                return
+            }
+            #endif
             marks.append(Mark(index: boundary, before: before, id: "mc-" + lines[boundary].id, from: previous, to: current))
         }
 

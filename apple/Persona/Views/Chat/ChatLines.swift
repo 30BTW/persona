@@ -1330,6 +1330,10 @@ enum ChatStackRow: Identifiable {
                 return true
             case .modelChange:
                 return line.modelNames != nil
+            #if canImport(PersonaAgentSwitch)
+            case .engineSwitch, .engineHistoryNotice:
+                return true
+            #endif
             case .userImages(_, let items):
                 return items.contains { $0.image != nil }
             case .row(.thinking), .row(.tools), .row(.notice), .feed:

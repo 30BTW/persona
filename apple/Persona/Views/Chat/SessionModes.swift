@@ -478,9 +478,14 @@ struct SessionModeBar: View {
     /// A mode picked here goes through the page's `requestMode` (which asks first where `SessionModes.confirmation`
     /// says so); nil applies it at once.
     var pick: ((String) -> Void)? = nil
+    /// Opens the running Agent engine switch sheet (Claude Code ↔ Codex) when eligible via `SwitchAccess`.
+    var switchAgent: (() -> Void)? = nil
     @State private var changing = false
     /// "Other Model…": a model ID typed by hand (#1644).
     @State private var typingModel = false
+    #if canImport(PersonaAgentSwitch)
+    @State private var switchingAgent = false
+    #endif
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
@@ -546,6 +551,27 @@ struct SessionModeBar: View {
                         Text(busy ?? String(localized: "The model you pick also becomes the default for new sessions"))
                     }
                 }
+                #if canImport(PersonaAgentSwitch)
+                let offersSwitch = switchAgent != nil || AgentSwitchAdapter.isEligible(session, hubFeatures: model.features(key.group))
+                if offersSwitch {
+                    Section("Agent Engine") {
+                        Button {
+                            if let switchAgent { switchAgent() } else { switchingAgent = true }
+                        } label: {
+                            Label { Text("Switch Agent…") } icon: { ThemedIcon(Theme.Icon.switchAgents) }
+                        }
+                        .accessibilityIdentifier("sessionModes.switchAgent")
+                        if model.agentSwitch.viewState(for: key)?.canCancel == true {
+                            Button(role: .destructive) {
+                                Task { await model.cancelAgentSwitch(key) }
+                            } label: {
+                                Label { Text("Cancel Switch") } icon: { ThemedIcon(Theme.Icon.close) }
+                            }
+                            .accessibilityIdentifier("sessionModes.cancelSwitch")
+                        }
+                    }
+                }
+                #endif
             } label: {
                 ModeChip(symbol: SessionModes.effort(effort)?.symbol ?? Theme.Icon.effort,
                          text: effort.map { String(localized: "Thinking \(SessionModes.effortLabel($0) ?? $0) [Session Modes e77236]") } ?? String(localized: "Thinking Effort"), tint: .secondary, known: effort != nil,
@@ -559,6 +585,9 @@ struct SessionModeBar: View {
         .disabled(changing)
         .animation(Theme.Motion.standard, value: changing)
         .sheet(isPresented: $typingModel) { SessionTypedModelSheet(key: key, session: session) }
+        #if canImport(PersonaAgentSwitch)
+        .sheet(isPresented: $switchingAgent) { AgentEngineSwitchSheet(key: key) }
+        #endif
     }
 
     /// The effort chip read out, with ", ultracode on" while it carries the mark (#1307).
@@ -584,6 +613,11 @@ struct SessionModeBar: View {
         guard modeChanged || effortChanged || newModel != nil, !changing else { return }
         changing = true
         Task {
+            #if canImport(PersonaAgentSwitch)
+            if newModel != nil, model.agentSwitch.viewState(for: key)?.canCancel == true {
+                _ = await model.cancelAgentSwitch(key)
+            }
+            #endif
             await model.setModes(key, permissionMode: mode, effort: effort, model: newModel)
             changing = false
         }
@@ -616,6 +650,8 @@ struct SessionModesMenu: View {
     var assistantModelName: String? = nil
     /// A mode picked here goes through the page's `requestMode` (`SessionModeBar.pick`); nil applies it at once.
     var pick: ((String) -> Void)? = nil
+    /// Opens the running Agent engine switch sheet (Claude Code ↔ Codex) when eligible via `SwitchAccess`.
+    var switchAgent: (() -> Void)? = nil
 
     /// The button's title for this conversation; the effort carries the workflow mark while ultracode is on (#1307).
     static func title(_ session: Session?, setsModes: Bool) -> SessionModes.ComposerTitle? {
@@ -662,9 +698,19 @@ struct SessionModesMenu: View {
                 ForEach(PromptItems.runningModels(session?.model, list: list), id: \.id) { m in
                     MenuChoice(id: m.id, selected: running, pick: { id in
                         guard case .send(let text) = PromptItems.modelPick(id, running: session?.model, list: list) else { return }
-                        // A session whose node takes the model (#6294) gets it through POST …/modes, never as a message.
-                        if session?.picksModelByModes == true { Task { await model.setModes(key, model: id) }; return }
-                        model.sendNow(key, text: text, images: []) // photos and quotes stay for the message
+                        Task {
+                            #if canImport(PersonaAgentSwitch)
+                            if model.agentSwitch.viewState(for: key)?.canCancel == true {
+                                _ = await model.cancelAgentSwitch(key)
+                            }
+                            #endif
+                            // A session whose node takes the model (#6294) gets it through POST …/modes, never as a message.
+                            if session?.picksModelByModes == true {
+                                await model.setModes(key, model: id)
+                            } else {
+                                model.sendNow(key, text: text, images: []) // photos and quotes stay for the message
+                            }
+                        }
                     }) {
                         Text(m.name)
                     }
@@ -692,6 +738,24 @@ struct SessionModesMenu: View {
                 Text(SessionModes.modelName(session?.model) ?? String(localized: "Unknown model")) // what it runs; changed where it was started
             }
         }
+        #if canImport(PersonaAgentSwitch)
+        if let switchAgent {
+            Section("Agent Engine") {
+                Button(action: switchAgent) {
+                    Label { Text("Switch Agent…") } icon: { ThemedIcon(Theme.Icon.switchAgents) }
+                }
+                .accessibilityIdentifier("sessionModes.switchAgent")
+                if model.agentSwitch.viewState(for: key)?.canCancel == true {
+                    Button(role: .destructive) {
+                        Task { await model.cancelAgentSwitch(key) }
+                    } label: {
+                        Label { Text("Cancel Switch") } icon: { ThemedIcon(Theme.Icon.close) }
+                    }
+                    .accessibilityIdentifier("sessionModes.cancelSwitch")
+                }
+            }
+        }
+        #endif
         if !speedOptions.isEmpty {
             let unavailable = session.flatMap { SessionModes.speedUnavailable($0) }
             Section {

@@ -111,6 +111,10 @@ final class ChatTrace {
         case .toolViews(_, let views): "toolViews\(views.count)"
         case .modeChange(_, let c): "mode:\(c.kind)"
         case .modelChange: "model"
+        #if canImport(PersonaAgentSwitch)
+        case .engineSwitch: "engine-switch"
+        case .engineHistoryNotice: "engine-history"
+        #endif
         }
     }
 

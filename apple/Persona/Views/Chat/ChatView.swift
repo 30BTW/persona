@@ -11,6 +11,9 @@ import UIKit
 import notify
 #endif
 import PersonaWire
+#if canImport(PersonaAgentSwitch)
+import PersonaAgentSwitch
+#endif
 
 enum ChatStyle {
     /// Develop: every step visible, tab bar hidden.
@@ -108,6 +111,10 @@ struct ChatView: View {
     @State private var openSupervision: Set<String> = []
     /// Runs of tool calls (`ChatLine.toolRun`) opened into a row per call.
     @State private var openRuns: Set<String> = []
+    #if canImport(PersonaAgentSwitch)
+    /// Lazy multi-leg `engine_history` controller (`EngineTimeline.stitch`, #23393).
+    @State private var engineHistory = EngineHistoryController()
+    #endif
     /// While you read history, the chat is drawn from the items it had when you left the newest end (inserting at the
     /// newest end of the flipped list would push what you read); history loaded at the far end, and holes filled
     /// behind it, still show. Cleared when you are back at the newest. It used to keep the lines up to the newest
@@ -608,6 +615,23 @@ struct ChatView: View {
         // `@inline(never)` stages so an unoptimized Debug build never stacks their frames together (#6735, `MainPagesStackTests`).
         base
         .task(id: "\(key.machineID)/\(key.sessionID)|\(session?.cwd ?? "")") { await loadGit() }
+        #if canImport(PersonaAgentSwitch)
+        .task(id: "\(key.path)|\(session?.isCompleteRow == true)") {
+            guard style == .dev else { return }
+            if model.agentSwitch.reopen(key, session: session, hubFeatures: model.features(key.group)) {
+                await model.refreshSessionDetail(key, force: true)
+            }
+        }
+        .task(id: EngineHistoryController.scopeKey(key: shownKey, history: session?.engineHistory)) {
+            guard style == .dev else { return }
+            engineHistory.syncScope(key: shownKey, history: session?.engineHistory)
+        }
+        .background {
+            if style == .dev {
+                AgentSwitchFollowWatcher(key: key) { next in switchTo(next) }
+            }
+        }
+        #endif
         #if os(iOS)
         .task(id: "\(key.path)|\(session != nil)") { takeAgentMenuDestination() }
         #endif
@@ -1029,6 +1053,14 @@ struct ChatView: View {
         let modes = branchView?.viewingHistory == true ? [] : shownModes(until: frozen == nil ? nil : items[..<cut].last(where: { $0.ts != nil })?.ts ?? .distantPast)
         let childStamp = kids.map { "\($0.key.path):\($0.rev ?? 0):\($0.state.rawValue):\($0.updatedAt?.timeIntervalSince1970 ?? 0)" }.joined(separator: "|")
         let branchStamp = "\(editBranches.selectedBranch?.branchID ?? "")|\(editBranches.activeEdit?.optimisticCutItemID ?? "")|\(branchView?.visibleItems.count ?? -1)|\(branchView?.visibleItems.last?.id ?? "")|\(store.branchOverlayVersion)"
+        #if canImport(PersonaAgentSwitch)
+        let engineHistoryKey = (style == .dev && viewing == nil && !backgroundActivity && branchView == nil)
+            ? EngineHistoryController.historySignature(session?.engineHistory) : ""
+        let engineHistoryVersion = engineHistoryKey.isEmpty ? 0 : engineHistory.version
+        #else
+        let engineHistoryKey = ""
+        let engineHistoryVersion = 0
+        #endif
         let key = ChatScratch.LinesKey(store: "\(shownKey.machineID)/\(shownKey.sessionID)", version: frozen == nil ? store.version : cut,
                                        first: items.first?.id, live: branchView?.viewingHistory == true ? nil : (frozen == nil ? liveTurnID : frozen?.live), open: openWork,
                                        runs: openRuns, frozen: branchView != nil ? nil : frozen, feed: ChatLines.feedKey(allFeed), feedEarliest: feedEarliest,
@@ -1040,7 +1072,8 @@ struct ChatView: View {
                                        foldRoutineRelayReplies: foldRoutineRelayReplies, latestReplyNeedsAttention: latestReplyNeedsAttention,
                                        closeout: branchView?.viewingHistory == true ? false : (shownCloseout != nil), children: childStamp, modes: modes.map { "\($0.kind)@\($0.at.timeIntervalSince1970)" },
                                        turnChanges: showsTurnChanges, cwd: showsTurnChanges ? (session?.cwd ?? "") : "",
-                                       botmuxMode: botmuxMode, botmuxSession: isBotmuxSession, branchStamp: branchStamp)
+                                       botmuxMode: botmuxMode, botmuxSession: isBotmuxSession, branchStamp: branchStamp,
+                                       engineHistoryKey: engineHistoryKey, engineHistoryVersion: engineHistoryVersion)
         if scratch.linesKey == key { return scratch.lines }
         var blocks = store.blocks
         if branchView != nil {
@@ -1077,6 +1110,37 @@ struct ChatView: View {
         // An Agent's long finished answers as several rows: one row many screens tall stuttered whenever it was on
         // screen (#4970). Persona's own conversation keeps its boxed answers whole.
         if style == .dev { lines = ChatLines.splitAnswers(lines) }
+        #endif
+        #if canImport(PersonaAgentSwitch)
+        if style == .dev, viewing == nil, !backgroundActivity, branchView == nil {
+            if let s = session, !engineHistoryKey.isEmpty {
+                let currentState: HistorySourceState = store.historyNotFound ? .unavailable
+                    : (store.isLoadingOlder || !store.loadedOnce) ? .loading : .ready(hasMore: store.hasMore)
+                let splitOnIOS: Bool
+                #if os(iOS)
+                splitOnIOS = true
+                #else
+                splitOnIOS = false
+                #endif
+                let stitched = engineHistory.stitchedLines(
+                    session: s,
+                    currentItems: Array(visibleItems),
+                    currentState: currentState,
+                    liveLines: lines,
+                    builder: builder,
+                    liveID: key.live,
+                    streaming: key.streaming,
+                    splitAnswers: splitOnIOS
+                )
+                lines = stitched.lines
+                scratch.nextEngineWindow = stitched.nextWindow
+            } else {
+                scratch.nextEngineWindow = nil
+                lines = EngineHandoffExtract.insertDividers(lines, sourceSessionID: shownKey.sessionID)
+            }
+        } else {
+            scratch.nextEngineWindow = nil
+        }
         #endif
         // The permission mode changes the hub recorded (#10297), each at the end of the exchange it happened in; while
         // older history is still to load, one from before the first loaded item waits for it.
@@ -1676,6 +1740,20 @@ struct ChatView: View {
         case .modeChange(_, let change): ModeChangeLine(change: change, session: session)
         case .modelChange(_, let from, let to):
             if let names = line.modelNames { ModelChangeDivider(names: names, rawFrom: from, rawTo: to) }
+        #if canImport(PersonaAgentSwitch)
+        case .engineSwitch(_, let handoff, let item, let sourceSessionID):
+            EngineSwitchDividerView(
+                handoff: handoff,
+                item: item,
+                sourceKey: SessionKey(group: shownKey.group, machineID: shownKey.machineID, sessionID: sourceSessionID)
+            ).equatable()
+        case .engineHistoryNotice(_, let kind):
+            EngineHistoryNoticeRow(kind: kind) {
+                if case .failed(let sid, _, _) = kind {
+                    Task { await engineHistory.retry(sessionID: sid, machineRef: shownKey.machineRef, api: model.api(shownKey.group)) }
+                }
+            }
+        #endif
         case .apiError(let item, let info, let count):
             if let card = turnErrorCard(line, raw: info.raw, status: info.status) {
                 card
@@ -2336,8 +2414,18 @@ struct ChatView: View {
 
     private func prefetchOlder() {
         let store = store
-        guard userScrolled, store.hasMore, !store.isLoadingOlder else { return }
-        Task { await model.loadOlder(shownKey) }
+        guard userScrolled else { return }
+        if store.hasMore, !store.isLoadingOlder {
+            Task { await model.loadOlder(shownKey) }
+            return
+        }
+        #if canImport(PersonaAgentSwitch)
+        if let next = scratch.nextEngineWindow,
+           next.session.sessionID.rawValue != shownKey.sessionID,
+           !engineHistory.isFailed(next.session.sessionID.rawValue) {
+            Task { await engineHistory.loadNext(window: next, machineRef: shownKey.machineRef, api: model.api(shownKey.group)) }
+        }
+        #endif
     }
 
     /// The newest message is at offset 0 of the flipped list: an exact jump, no estimate involved.
@@ -3194,7 +3282,24 @@ struct ChatView: View {
     /// Opening a work line the page folded fetches its steps (docs/protocol/protocol.md「Folded work」).
     /// The pin holds the work line's header until they are in (`ChatPin.awaiting`, #3757).
     private var openFold: (Item) async throws -> Void {
+        #if canImport(PersonaAgentSwitch)
+        { [model, shownKey, pin, engineHistory] fold in
+            try await pin.awaiting {
+                if let legSessionID = engineHistory.sourceSessionID(forFold: fold) {
+                    try await engineHistory.expandFold(
+                        sessionID: legSessionID,
+                        fold: fold,
+                        machineRef: shownKey.machineRef,
+                        api: model.api(shownKey.group)
+                    )
+                    return
+                }
+                try await model.unfold(shownKey, fold)
+            }
+        }
+        #else
         { [model, shownKey, pin] fold in try await pin.awaiting { try await model.unfold(shownKey, fold) } }
+        #endif
     }
 
     @ViewBuilder private var footer: some View {
@@ -3507,7 +3612,12 @@ struct ChatView: View {
                 // The assistant takes modes on Codex too (the node maps them to Codex's sandbox / approvals); a Codex thread
                 // on its app-server takes its effort alone (setsEffortOnly).
                 // In the shell the modes are in the composer's model menu (ShellComposerBar, #1091).
-                let modes = viewing == nil && !usesShellComposer && session?.canSend == true && (session.map({ $0.canChangeModes || $0.setsEffortOnly }) ?? true)
+                #if canImport(PersonaAgentSwitch)
+                let canSwitchBar = AgentSwitchAdapter.isEligible(session, hubFeatures: model.features(key.group))
+                #else
+                let canSwitchBar = false
+                #endif
+                let modes = viewing == nil && !usesShellComposer && session?.canSend == true && (session.map({ $0.canChangeModes || $0.setsEffortOnly || canSwitchBar }) ?? true)
                 if modes {
                     SessionModeBar(key: key, session: session, pick: requestMode)
                         .padding(.leading, Theme.Space.xs)
@@ -3739,13 +3849,36 @@ struct ChatView: View {
                 }
             case .none: EmptyView()
             }
-            if store.hasMore || (store.showingEarlierHistory && store.earlierBefore != nil) {
+            #if canImport(PersonaAgentSwitch)
+            let nextEngineWindow = scratch.nextEngineWindow
+            let hasLoadingEarlierLeg = nextEngineWindow != nil
+                && nextEngineWindow?.session.sessionID.rawValue != shownKey.sessionID
+                && !engineHistory.isFailed(nextEngineWindow!.session.sessionID.rawValue)
+            let earlierLegTaskKey = nextEngineWindow.map { "\($0.index):\($0.session.sessionID.rawValue):\(engineHistory.version)" } ?? ""
+            #else
+            let hasLoadingEarlierLeg = false
+            let earlierLegTaskKey = ""
+            #endif
+            if store.hasMore || hasLoadingEarlierLeg || (store.showingEarlierHistory && store.earlierBefore != nil) {
                 // Reaching the far (oldest) end loads the page before it — only once the user has dragged the list.
                 ProgressView()
                     .controlSize(.small)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, Theme.Space.sm)
-                    .task(id: "\(rows.first?.id ?? "")|\(store.earlierBefore ?? 0)|\(userScrolled)") { if userScrolled { await model.loadOlder(shownKey) } }
+                    .task(id: "\(rows.first?.id ?? "")|\(store.earlierBefore ?? 0)|\(earlierLegTaskKey)|\(userScrolled)") {
+                        guard userScrolled else { return }
+                        if store.hasMore || (store.showingEarlierHistory && store.earlierBefore != nil) {
+                            await model.loadOlder(shownKey)
+                        } else {
+                            #if canImport(PersonaAgentSwitch)
+                            if let next = scratch.nextEngineWindow,
+                               next.session.sessionID.rawValue != shownKey.sessionID,
+                               !engineHistory.isFailed(next.session.sessionID.rawValue) {
+                                await engineHistory.loadNext(window: next, machineRef: shownKey.machineRef, api: model.api(shownKey.group))
+                            }
+                            #endif
+                        }
+                    }
             }
             #if os(iOS)
             if style == .assistant, viewing == nil, store.clearFloorSeq != nil,
@@ -6682,6 +6815,10 @@ struct Composer: View, Equatable {
     @FocusState private var focused: Bool
     /// The model menu's "Other Model…" (#1644): a model ID typed by hand, through POST …/modes.
     @State private var typingModel = false
+    #if canImport(PersonaAgentSwitch)
+    /// Running terminal Agent engine switch sheet (Claude Code ↔ Codex, #23393).
+    @State private var showSwitchAgent = false
+    #endif
 
     /// The composer's phone icon (docs/assistant/voice.md 6.1; #9887 one button: the one voice entry): only where a call
     /// can start. On the iPhone it calls this conversation through the system; elsewhere it is the voice chat in the app
@@ -6957,6 +7094,15 @@ struct Composer: View, Equatable {
     /// Only the effort can change: a Codex thread on its app-server (`Session.setsEffortOnly`).
     private var setsEffortOnly: Bool { model.session(key)?.setsEffortOnly == true }
 
+    /// Running terminal Agent can switch between Claude Code and Codex (`SwitchAccess`, #23393).
+    private var canSwitchEngine: Bool {
+        #if canImport(PersonaAgentSwitch)
+        !assistantChrome && AgentSwitchAdapter.isEligible(model.session(key), hubFeatures: model.features(key.group))
+        #else
+        false
+        #endif
+    }
+
     /// The model button's title; with nothing to show or pick, no button. The main conversation names its *effective*
     /// model (pick > Main chat default > running), so a hub-side change shows after the picker refreshes (#6542).
     private var modesTitle: SessionModes.ComposerTitle? {
@@ -6964,7 +7110,8 @@ struct Composer: View, Equatable {
         if let name = assistantEffectiveName {
             return SessionModes.composerTitle(model: name, effort: effort ? SessionModes.effortLabel(model.session(key)?.effort) : nil)
         }
-        return SessionModesMenu.title(model.session(key), setsModes: effort) ?? (effort || canPickModel ? .init(model: String(localized: "Model [Assistant View c98e11]")) : nil)
+        return SessionModesMenu.title(model.session(key), setsModes: effort)
+            ?? (effort || canPickModel || canSwitchEngine ? .init(model: model.session(key)?.agentLabel ?? String(localized: "Model [Assistant View c98e11]")) : nil)
     }
 
     /// The @ menu: files this chat's tools touched, then other agents' sessions.
@@ -7124,6 +7271,11 @@ struct Composer: View, Equatable {
                 AlsoOpenNote(hosts: hosts)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            #if canImport(PersonaAgentSwitch)
+            if !assistantChrome {
+                AgentSwitchStatusBanner(key: key, openPicker: { showSwitchAgent = true })
+            }
+            #endif
             if isMain {
                 // The main conversation: what it still needs, or a refused send (docs/assistant/onboarding.md 4.4, 5.2).
                 ReadinessHomeCard(key: key, pickModel: openAssistantModel, route: $failureRoute)
@@ -7253,7 +7405,12 @@ struct Composer: View, Equatable {
                                      setsEffortOnly: setsEffortOnly, mainConversation: isMainAssistantChat,
                                      otherModel: canPickModel ? { typingModel = true } : nil,
                                      assistantPick: openAssistantModel,
-                                     assistantModelName: assistantEffectiveName, pick: pickMode)
+                                     assistantModelName: assistantEffectiveName, pick: pickMode,
+                                     switchAgent: canSwitchEngine ? {
+                                         #if canImport(PersonaAgentSwitch)
+                                         showSwitchAgent = true
+                                         #endif
+                                     } : nil)
                 } top: {
                     if assistantChrome { ComposerTopSlot(key: key) }
                 }
@@ -7512,6 +7669,9 @@ struct Composer: View, Equatable {
         #endif
         .modifier(ComposerCaptureSheets(camera: $showCamera, module: $moduleSheet, scan: $showScan, pages: { addScan($0) }) { add($0) })
         .sheet(isPresented: $typingModel) { SessionTypedModelSheet(key: key, session: model.session(key)) }
+        #if canImport(PersonaAgentSwitch)
+        .sheet(isPresented: $showSwitchAgent) { AgentEngineSwitchSheet(key: key) }
+        #endif
         // `/permissions` (#6513): the pick goes through the page once the sheet is gone, where its confirmation can show.
         .sheet(isPresented: $showPermissions, onDismiss: {
             guard let mode = permissionsPick else { return }
@@ -7690,7 +7850,7 @@ struct Composer: View, Equatable {
             return true
         }
         // On screen at once; the request runs in the background (a failure turns the bubble into "Resend").
-        guard model.sendNow(key, text: message, images: images.map(\.1)) else { return false }
+        guard model.sendNow(key, text: message, images: images.map(\.1), isOwnerComposer: true) else { return false }
         if raw == text { text = "" }
         #if os(iOS)
         if text.isEmpty, key == model.assistantMain { replySpeechContext?.sentDraft() }
@@ -8214,6 +8374,12 @@ struct ChatLine: Identifiable {
         case modeChange(id: String, change: APIClient.ModeChange)
         /// The reply models on either side of a visible exchange boundary (#5055, `ModelChanges.mark`).
         case modelChange(id: String, from: String, to: String)
+        #if canImport(PersonaAgentSwitch)
+        /// An engine-switch handoff divider rendered in place of the generic context chip (#23393).
+        case engineSwitch(id: String, handoff: EngineHandoff, item: Item, sourceSessionID: String)
+        /// Status or retry notice for an unavailable or failed earlier `engine_history` leg (#23393).
+        case engineHistoryNotice(id: String, kind: EngineHistoryNoticeKind)
+        #endif
 
         var id: String {
             switch self {
@@ -8239,6 +8405,10 @@ struct ChatLine: Identifiable {
             case .answerPart(let item, _, let index, _): ChatLine.answerPartID(item.id, index: index)
             case .modeChange(let id, _): id
             case .modelChange(let id, _, _): id
+            #if canImport(PersonaAgentSwitch)
+            case .engineSwitch(let id, _, _, _): id
+            case .engineHistoryNotice(let id, _): id
+            #endif
             }
         }
     }
@@ -8292,6 +8462,25 @@ struct ChatLine: Identifiable {
         var line = Self(.modelChange(id: id, from: from, to: to))
         line.modelNames = (replyModelName(from), replyModelName(to))
         return line
+    }
+    #if canImport(PersonaAgentSwitch)
+    static func engineSwitch(id: String, handoff: EngineHandoff, item: Item, sourceSessionID: String) -> Self {
+        Self(id: id, content: .engineSwitch(id: id, handoff: handoff, item: item, sourceSessionID: sourceSessionID))
+    }
+    static func engineHistoryNotice(id: String, kind: EngineHistoryNoticeKind) -> Self {
+        Self(id: id, content: .engineHistoryNotice(id: id, kind: kind))
+    }
+    #endif
+
+    /// Copies this line with a prefixed unique identity for an earlier `engine_history` section.
+    func prefixed(by prefix: String) -> Self {
+        var copy = Self(id: prefix + id, content: content)
+        copy.showsSource = showsSource
+        copy.hidesPrompt = hidesPrompt
+        copy.modelNames = modelNames
+        copy.startsExchange = startsExchange
+        copy.inFoldedRound = inFoldedRound
+        return copy
     }
     static func viewed(id: String, images: [ViewedImage]) -> Self { Self(.viewed(id: id, images: images)) }
     static func turnChanges(id: String, changes: TurnChangeSet) -> Self { Self(.turnChanges(id: id, changes: changes)) }
@@ -9269,7 +9458,13 @@ final class ChatScratch {
         var botmuxMode: BotmuxDisplayMode = .decoded
         var botmuxSession = false
         var branchStamp = ""
+        var engineHistoryKey = ""
+        var engineHistoryVersion = 0
     }
+    #if canImport(PersonaAgentSwitch)
+    /// Next oldest `engine_history` window to load on scroll-up (`EngineTimeline.next`), kept unobserved in scratch.
+    var nextEngineWindow: HistoryWindow? = nil
+    #endif
     /// What was sent from this chat lately: its transcript copy arriving brings you to the newest, others do not.
     var sentHere: [(id: UUID, text: String)] = []
     /// When the last message went out from here, and when the user last took the list (a drag): a message's

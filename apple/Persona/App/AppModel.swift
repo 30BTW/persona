@@ -2483,8 +2483,18 @@ final class AppModel {
     /// A child whose parent row is already in hand opens that parent, with the child's card revealed. Anything else
     /// opens immediately. A child whose row is not loaded yet is looked up in the background (`refreshSessionDetail`),
     /// and moves to the parent only when that parent row exists.
+    /// Serial owner for running terminal Agent engine switches (`PersonaAgentSwitch`, #23393).
+    @ObservationIgnored let agentSwitch = AgentSwitchStore()
+
     func open(_ key: SessionKey, latestAnswer: Bool = false, reveal: String? = nil, revealKey: SessionKey? = nil) {
         provisionalChat = nil
+        // Links to parked earlier `engine_history` legs route to the active session that owns them (#23393).
+        if reveal == nil, revealKey == nil, !openingExactStar(key),
+           let active = activeEngineHistoryHome(key), active != key {
+            moveDraft(from: key, to: active)
+            open(active, latestAnswer: latestAnswer)
+            return
+        }
         // A side session lives in its parent's chat (#7944): its parent opens with the side shown over it, not with a
         // child's card revealed (`openChat` turns it into the parent and `sideLanding`).
         if reveal == nil, revealKey == nil, !openingExactStar(key), sideFold.home[key] == nil,
@@ -2534,8 +2544,12 @@ final class AppModel {
         }
         provisionalChat = nil
         var target = key
-        if sideFold.home[key] == nil, let home = localChildHome(key), home.key != key, let childKey = home.childKey {
-            moveDraft(from: key, to: home.key)
+        if let active = activeEngineHistoryHome(key), active != key {
+            moveDraft(from: key, to: active)
+            target = active
+        }
+        if sideFold.home[target] == nil, let home = localChildHome(target), home.key != target, let childKey = home.childKey {
+            moveDraft(from: target, to: home.key)
             target = home.key
             revealToken += 1
             revealChild = ChildReveal(key: childKey, token: revealToken)
@@ -2654,6 +2668,12 @@ final class AppModel {
         AgentSync.stopDiskPull(key)
         let c = ChatStore(key: key, cacheFolder: stateFolder)
         c.onArrived = { [weak self] in self?.saveOutbox() }
+        c.onArrivedIDs = { [weak self] ids in
+            for id in ids { self?.agentSwitch.noteSendEchoed(key, id: id) }
+        }
+        c.onEchoClientMsgIDs = { [weak self] ids in
+            self?.agentSwitch.noteTranscriptClientMessageIDs(key, ids: ids)
+        }
         if let current = session(key), current.assistant == true {
             c.updateQueuePhotoMarks(queued: current.queued, own: current.ownQueuedCount)
         }
@@ -2778,6 +2798,11 @@ final class AppModel {
     }
 
     private func loadSessionDetail(_ key: SessionKey, api: APIClient, listHint: String?) async {
+        #if canImport(PersonaAgentSwitch)
+        let switchEpoch = agentSwitch.currentEpoch(for: key)
+        #else
+        let switchEpoch: UInt64 = 0
+        #endif
         do {
             // Not in the list: there is no detail to add. This runs on its own whenever a chat opens, so a session the
             // list does not have (hidden from it, or gone) is not a chat error. A transcript that cannot be read is
@@ -2809,7 +2834,8 @@ final class AppModel {
             }
             // In its place: the same row again must leave the list equal, or every reader of the sessions redraws
             // for nothing (#4683). A child whose parent is gone is a row of its own.
-            applySessions([key.machineRef: Self.replacing(full, in: sessionsByMachine[key.machineRef] ?? [])])
+            applySessions([key.machineRef: Self.replacing(full, in: sessionsByMachine[key.machineRef] ?? [])], observeAgentSwitch: false)
+            observeAgentSwitchDetail(full, for: key, expectedEpoch: switchEpoch)
             await refreshOpenChildren(key, hint: listHint)
         } catch {
             detailAt[key] = nil
@@ -4048,7 +4074,7 @@ final class AppModel {
     /// update once for the lot, and only when a list really changed; the notifications, the watch and the chats kept
     /// current in the background (`AgentSync`) follow them. The one place the lists land (msg-render's SessionStore
     /// replaces its inside, docs/apple/ios-state.md).
-    func applySessions(_ byMachine: [MachineRef: [Session]], complete: Bool = true) {
+    func applySessions(_ byMachine: [MachineRef: [Session]], complete: Bool = true, observeAgentSwitch: Bool = true) {
         if complete { reconcileHeldRetries(byMachine) }
         let marksBefore = seenOutbox.marks.count
         let byMachine = seenOutbox.land(byMachine, at: Date(), dropMissing: complete)
@@ -4093,6 +4119,14 @@ final class AppModel {
             AgentSync.shared.sessions(new)
         }
         if effortSettled { flushOutbox() }
+        #if canImport(PersonaAgentSwitch)
+        if observeAgentSwitch, !olds.isEmpty {
+            let grouped = Dictionary(grouping: olds.flatMap(\.new), by: \.group)
+            for (group, rows) in grouped {
+                agentSwitch.observeCompleteRows(rows, group: group, hubFeatures: features(group), onFollow: handleAgentSwitchFollow)
+            }
+        }
+        #endif
         readSettingsForNewTaskConversations(olds)
         // A link may have opened a child before this list held its parent. Once the parent row is here, that page is
         // the parent's. An ordinary open is not a child, so a list update does not move it.
@@ -4100,6 +4134,12 @@ final class AppModel {
     }
 
     private func redirectFoldedOpenChat() {
+        // A parked earlier `engine_history` leg opens its active session once the list arrives (#23393).
+        if let shown = openChat, let active = activeEngineHistoryHome(shown), active != shown {
+            moveDraft(from: shown, to: active)
+            open(active)
+            return
+        }
         // A side session asked for before its parent was listed: its parent's chat, with the side shown (#7944).
         if let shown = openChat, sideFold.home[shown] != nil {
             openChat = shown
@@ -4241,6 +4281,7 @@ final class AppModel {
             if let link = link(group), !link.isDemo { Task { await link.agentsDisplay.refresh() } }
             // The hub may turn modules off, or on again (#13849, docs/apple/ios.md "Modules"); kept per hub.
             ModuleState.shared.heard(Set(hello.features), from: group, isHub: isHub)
+            agentSwitch.updateHubFeatures(group, features: Set(hello.features))
             if isHub { RecordingModule.tellSurfaces() } // the watch, the widgets and the control follow the recording module too (#15214)
             #if os(iOS)
             if isHub { Task { await HealthIntakeSync.shared.refresh(model: self) } }
@@ -5040,8 +5081,8 @@ final class AppModel {
     /// photo that can't be had, or doesn't fit beside the ones already in the box, leaves its path in the words (a video
     /// its tag). A pathless Persona photo stays in the composer even past the picker's cap, and an unreadable preview
     /// keeps its original payload: nothing is silently lost. Returns the text fallbacks and unreadable preview counts.
-    private func restoreQueued(_ key: SessionKey, _ draft: QueuedDraft, sent: [ImagePayload],
-                               preservePayloads: Bool) async -> (left: Int, unpreviewable: Int) {
+    func restoreQueued(_ key: SessionKey, _ draft: QueuedDraft, sent: [ImagePayload],
+                       preservePayloads: Bool) async -> (left: Int, unpreviewable: Int) {
         let held = composerAttachments(key)
         // Each photo with its path on the machine (the outbox's in the order they went, as the paths are).
         var photos: [(path: String?, photo: (UIImage, ImagePayload))] = []
@@ -5147,7 +5188,8 @@ final class AppModel {
     /// the send was accepted, so a composer clears only then (a refusal must leave everything typed or restored in place).
     @discardableResult
     /// via: how the app wrote it when the user did not type it (`APIClient.MessageVia`).
-    func sendNow(_ key: SessionKey, text: String, images: [ImagePayload] = [], via: APIClient.MessageVia? = nil) -> Bool {
+    func sendNow(_ key: SessionKey, text: String, images: [ImagePayload] = [], via: APIClient.MessageVia? = nil,
+                 isOwnerComposer: Bool = false) -> Bool {
         guard allowSend(key, forMessage: true) else { return false }
         // Take-back can retain pathless hub photos past the picker's cap; the person removes some before sending.
         let limits = imageLimits(key)
@@ -5165,6 +5207,9 @@ final class AppModel {
                 $0.requiredEffort != nil && ($0.state == .waiting || $0.state == .sending)
             })?.requiredEffort
         if msg.requiredEffort != nil { msg.state = .waiting }
+        #if canImport(PersonaAgentSwitch)
+        _ = applySwitchPlan(to: &msg, key: key, isOwnerComposer: isOwnerComposer)
+        #endif
         store.pending.append(msg)
         saveOutbox()
         Haptics.tap()
@@ -5207,9 +5252,22 @@ final class AppModel {
                 // Saved before it goes: an app killed meanwhile sends it again under the id it went with.
                 store.pending[i].id = UUID()
                 store.pending[i].refused = nil
+                #if canImport(PersonaAgentSwitch)
+                rebindSwitchIntentForRotatedID(&store.pending[i])
+                #endif
             }
-            if refused || retryingEffort { saveOutbox() }
-            deliver(key, store.pending[i], clearDraft: clearDraft)
+            let retryingSwitch = !refused && store.pending[i].switchDispatched != true && (store.pending[i].switchIntent != nil || store.pending[i].waitsForSwitch == true)
+            if retryingSwitch {
+                store.pending[i].switchIntent = nil
+                store.pending[i].waitsForSwitch = nil
+                store.pending[i].failure = nil
+                store.pending[i].stalledSince = nil
+                #if canImport(PersonaAgentSwitch)
+                _ = applySwitchPlan(to: &store.pending[i], key: key, isOwnerComposer: store.pending[i].via == nil)
+                #endif
+            }
+            if refused || retryingEffort || retryingSwitch { saveOutbox() }
+            if store.pending[i].state == .waiting { flushOutbox() } else { deliver(key, store.pending[i], clearDraft: clearDraft) }
             return
         }
         chat(key).pending[i].state = .sending
@@ -5223,6 +5281,7 @@ final class AppModel {
             guard let j = chat(key).pending.firstIndex(where: { $0.id == msg.id }) else { return }
             if state == "done" {
                 chat(key).pending[j].mayHaveArrived = nil
+                agentSwitch.noteSendEchoed(key, id: msg.id)
                 settleSend(key, msg.id, .sent)
                 return
             }
@@ -5231,8 +5290,12 @@ final class AppModel {
                 deliver(key, chat(key).pending[j], clearDraft: clearDraft)
                 return
             }
+            agentSwitch.clearUncertainSending(key, id: msg.id)
             chat(key).pending[j].id = UUID()
             chat(key).pending[j].mayHaveArrived = nil
+            #if canImport(PersonaAgentSwitch)
+            rebindSwitchIntentForRotatedID(&chat(key).pending[j])
+            #endif
             saveOutbox()
             deliver(key, chat(key).pending[j], clearDraft: clearDraft)
         }

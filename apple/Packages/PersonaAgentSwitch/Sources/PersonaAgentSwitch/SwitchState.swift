@@ -6,6 +6,16 @@ public struct SwitchSendIntent: Codable, Equatable, Sendable {
     public let session: SwitchSessionKey
     public let clientMessageID: ClientMsgID
     public let scheduled: ScheduledSwitch
+
+    public init(session: SwitchSessionKey, clientMessageID: ClientMsgID, scheduled: ScheduledSwitch) {
+        self.session = session
+        self.clientMessageID = clientMessageID
+        self.scheduled = scheduled
+    }
+
+    public func rebinding(clientMessageID: ClientMsgID) -> SwitchSendIntent {
+        SwitchSendIntent(session: session, clientMessageID: clientMessageID, scheduled: scheduled)
+    }
 }
 
 public struct SwitchState: Sendable {

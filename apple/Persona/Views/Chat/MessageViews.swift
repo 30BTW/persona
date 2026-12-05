@@ -1748,7 +1748,11 @@ nonisolated struct UserRowText {
         let source = AssistantActionSource.parse(raw)
         cardSource = source
         let parsed = ContextRef.parse(source?.text ?? raw)
+        #if canImport(PersonaAgentSwitch)
+        refs = EngineHandoffExtract.split(parsed.refs).ordinary
+        #else
         refs = parsed.refs
+        #endif
         text = parsed.rest
         let shown = UserBubble.display(parsed.rest)
         self.shown = shown

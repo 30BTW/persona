@@ -556,6 +556,10 @@ final class ChatStore {
     @ObservationIgnored private(set) var writtenAt: [String: Date] = [:]
     /// A pending message's real copy arrived and its bubble went (the app saves its outbox).
     @ObservationIgnored var onArrived: (() -> Void)?
+    /// IDs of pending messages removed because their transcript copy arrived (for outbox receipt reconciliation).
+    @ObservationIgnored var onArrivedIDs: (([UUID]) -> Void)?
+    /// Client message IDs observed on newly added transcript items (even on a successor session after engine switch).
+    @ObservationIgnored var onEchoClientMsgIDs: (([String]) -> Void)?
     /// A queued message taken back out of the agent (Take Back to Edit, Delete) never reaches the transcript. Its sent bubble, hidden
     /// while the queue strip showed it, came back at the end of the chat as if it had gone out again, and stayed while
     /// the agent worked. Drops that bubble: the oldest sent one with those words. Returns whether one went.
@@ -1089,9 +1093,11 @@ final class ChatStore {
         }
         if !pending.isEmpty { // the real message arrived: drop the local copy, one per message
             let before = pending.count
+            var arrivedIDs: [UUID] = []
             for it in added {
                 if let i = pending.firstIndex(where: { PendingMessage.arrived($0, as: it) }) {
                     let p = pending.remove(at: i)
+                    arrivedIDs.append(p.id)
                     if sendFeedback?.id == p.id { sendFeedback?.echo(sequence: it.seq) }
                     if let at = p.createdAt {
                         if writtenAt.count >= 500 { writtenAt = writtenAt.filter { $0.value > at.addingTimeInterval(-86400) } }
@@ -1100,8 +1106,13 @@ final class ChatStore {
                     arriving.append(p)
                 }
             }
-            if pending.count != before { onArrived?() }
+            if pending.count != before {
+                onArrived?()
+                onArrivedIDs?(arrivedIDs)
+            }
         }
+        let echoedClientIDs = added.compactMap(\.clientMsgID)
+        if !echoedClientIDs.isEmpty { onEchoClientMsgIDs?(echoedClientIDs) }
         if var feedback = sendFeedback, feedback.phase != .finished {
             for item in added {
                 feedback.echo(item)
@@ -2218,10 +2229,17 @@ nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
     var reuseImagesFromItemID: String? = nil
     /// Draft text to clear in a terminal Claude input box on Phase-2 send or retry (`clear_draft`, #18238).
     var editClearDraft: String? = nil
+    /// Serialized `PersonaAgentSwitch.SwitchSendIntent` captured at send time (`planSend`); optional for older outbox entries.
+    var switchIntent: Data? = nil
+    /// Waiting locally while a pending engine switch write or complete-row reconciliation settles (`.waitForSwitch`).
+    var waitsForSwitch: Bool? = nil
+    /// Persisted once the handoff send has been dispatched to the Hub so reconnect/relaunch checks receipts before retry.
+    var switchDispatched: Bool? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, text, images, state, failure, failureCode, inboxHandOff, createdAt, mayHaveArrived, refused, via, queuedMode, requiredEffort
         case editGroupID, reuseImagesFromItemID, editClearDraft
+        case switchIntent, waitsForSwitch, switchDispatched
     }
 
     /// Only on this phone as far as it knows: failed, or waiting for the network. Deleting it (its long press, its mark's

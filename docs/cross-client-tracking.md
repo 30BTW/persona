@@ -26,7 +26,7 @@
 | [question-reads-sync](#question-reads-sync) | `P1` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [archived-agent-deeplink-search](#archived-agent-deeplink-search) | `P1` | `sync-fix` | `shipped` | `shipped` | `gap` | `gap` | `shipped` |
 | [remote-file-conflict-edit-zip](#remote-file-conflict-edit-zip) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
-| [agent-engine-switch](#agent-engine-switch) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `shipped` |
+| [agent-engine-switch](#agent-engine-switch) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [scheduled-cron-editor](#scheduled-cron-editor) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [sidebar-navigation-sync](#sidebar-navigation-sync) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [inbox-folders](#inbox-folders) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `shipped` |
@@ -196,13 +196,13 @@
 4. **Client status**:
    - **Server** (`shipped`): `agent_switch.go` orchestrates Claude Code ↔ Codex transitions via `apply_switch` and emits `Session.engine_history` metadata.
    - **Web** (`shipped`): Supports pending switch handoff (`apply_switch`), `engine_history` transcript stitching, and earlier-leg route redirection (`engine-switch.ts`).
-   - **iOS** (`gap`): Lacks `apply_switch` send plumbing and `engine_history` earlier-leg transcript stitching.
+   - **iOS** (`shipped`): `PersonaAgentSwitch`, `AgentSwitchCoordinator.swift`, `AgentSwitchViews.swift`, `AppModel+AgentSwitch.swift`, `EngineSwitchTimeline.swift`, and `EngineSwitchDividerView.swift` implement Claude Code ↔ Codex switching, outbox `apply_switch: true` handoff, `engine_history` multi-leg stitching with handoff dividers, and parked-leg redirection.
    - **Android** (`shipped`): Persists `apply_switch` in the outbox (`HttpMessageTransport.kt`) and stitches prior legs in `EarlierEngineHistory.kt`.
    - **Harmony** (`shipped`): `EngineSwitch.ts`, `HubRepository.ets`, and `Conversation.ets` implement Claude Code ↔ Codex handoff (`apply_switch: true`), `Session.engine_history` transcript stitching, and earlier-leg redirection.
 5. **Exit bar**: iOS and Harmony can trigger Claude Code ↔ Codex switches with `apply_switch` and render/redirect `Session.engine_history` legs matching Web and Android.
 6. **Evidence**:
-   - Issues: [#5302](https://github.com/nwverse/persona/issues/5302)
-   - Paths: `server/internal/assistant/agent_switch.go`, `web/src/lib/engine-switch.ts`, `android/core/hub/src/main/kotlin/persona/core/hub/HttpMessageTransport.kt`, `android/feature/chat/src/main/kotlin/persona/feature/chat/EarlierEngineHistory.kt`, `harmony/entry/src/main/ets/core/EngineSwitch.ts`, `harmony/entry/src/main/ets/models/HubRepository.ets`, `harmony/entry/src/main/ets/components/Conversation.ets`, `docs/integrations/claude-integration.md`
+   - Issues: [#5302](https://github.com/nwverse/persona/issues/5302), [#23393](https://github.com/nwverse/persona/issues/23393)
+   - Paths: `server/internal/assistant/agent_switch.go`, `web/src/lib/engine-switch.ts`, `apple/Packages/PersonaAgentSwitch/README.md`, `apple/Persona/Views/Chat/AgentSwitchCoordinator.swift`, `apple/Persona/Views/Chat/AgentSwitchViews.swift`, `apple/Persona/App/AppModel+AgentSwitch.swift`, `apple/Persona/Views/Chat/EngineSwitchTimeline.swift`, `apple/Persona/Views/Chat/EngineSwitchDividerView.swift`, `android/core/hub/src/main/kotlin/persona/core/hub/HttpMessageTransport.kt`, `android/feature/chat/src/main/kotlin/persona/feature/chat/EarlierEngineHistory.kt`, `harmony/entry/src/main/ets/core/EngineSwitch.ts`, `harmony/entry/src/main/ets/models/HubRepository.ets`, `harmony/entry/src/main/ets/components/Conversation.ets`, `docs/integrations/claude-integration.md`
 
 ### scheduled-cron-editor
 
