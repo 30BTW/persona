@@ -2849,23 +2849,27 @@ export struct TodoWorkspacePage {
     Column() {
       if (this.phoneList && !this.hubMode()) this.phoneListControls()
       else Column() {
-      Row({ space: Tokens.gap }) {
+      Flex({
+        wrap: FlexWrap.Wrap,
+        alignItems: ItemAlign.Center,
+        alignContent: FlexAlign.Center,
+        space: { main: LengthMetrics.vp(Tokens.spaceSm), cross: LengthMetrics.vp(Tokens.spaceXs) }
+      }) {
         this.modePicker()
-        Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{main:LengthMetrics.vp(5),cross:LengthMetrics.vp(5)}}) {
-          Button({type:ButtonType.Capsule}) {
-            Row({space:5}) {
-              Text(this.groupOptions()[Math.max(0,this.groupIndex())].value)
-                .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.ink)
-              SymbolGlyph(Symbols.down).fontSize('10vp').fontColor([Colors.secondary])
-            }
-          }.padding({left:12,right:12}).constraintSize({minHeight:Math.max(38,Math.ceil(21*Math.min(nativeEnvironment.fontScale,Tokens.interfaceScaleFor(17)))+10)}).backgroundColor(Colors.surface).bindMenu(this.listFilters).id('todos.group')
-          this.scopeButton()
-          if (this.workspace.dueFilter !== 'all') Button(this.dueFilterLabel(this.workspace.dueFilter) + ' ×', {type:ButtonType.Capsule})
-            .fontColor(Colors.onAction).backgroundColor(Colors.action)
-            .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
-            .constraintSize({minHeight:Math.max(38,Math.ceil(21*Math.min(nativeEnvironment.fontScale,Tokens.interfaceScaleFor(17)))+10)}).padding({left:12,right:12})
-            .onClick(() => this.workspace.setDueFilter('all')).id('todos.due.clear')
-        }.layoutWeight(1)
+        Button({type:ButtonType.Capsule}) {
+          Row({space:5}) {
+            Text(this.groupOptions()[Math.max(0,this.groupIndex())].value)
+              .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.ink)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph(Symbols.down).fontSize('10vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+          }
+        }.padding({left:12,right:12}).constraintSize({minHeight:Tokens.controlBar}).backgroundColor(Colors.surface).bindMenu(this.listFilters).id('todos.group')
+        this.scopeButton()
+        if (this.workspace.dueFilter !== 'all') Button(this.dueFilterLabel(this.workspace.dueFilter) + ' ×', {type:ButtonType.Capsule})
+          .fontColor(Colors.onAction).backgroundColor(Colors.action)
+          .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .constraintSize({minHeight:Tokens.controlBar}).padding({left:12,right:12})
+          .onClick(() => this.workspace.setDueFilter('all')).id('todos.due.clear')
         Button({ type: ButtonType.Capsule }) {
           Text(tr(this.batchSelection.active ? 'done' : 'batch_select_toggle'))
             .fontSize(Tokens.typeSize('caption', this.listCompact()))
@@ -2888,7 +2892,7 @@ export struct TodoWorkspacePage {
           .bindMenu(this.listFilters).id('todos.filters')
         }
         if (!this.phoneList) Button({ type: ButtonType.Circle }) { SymbolGlyph(Symbols.plus).fontSize(Tokens.symbolFont).fontColor([Colors.link]) }.attributeModifier(ButtonStyles.chrome).accessibilityText(tr('add')).onClick(() => { Haptics.impactMedium(); this.workspace.startCreate(); }).id('todos.add')
-      }.padding({ left: Tokens.inset, right: Tokens.inset, top: Tokens.inset, bottom: Tokens.gap })
+      }.width('100%').padding({ left: Tokens.inset, right: Tokens.inset, top: Tokens.inset, bottom: Tokens.gap })
       Search({value:this.workspace.search,placeholder:tr('todo_search')})
         .textFont({size:Tokens.cappedFontVp('bodyUi', nativeEnvironment.fontScale, this.listCompact())})
         .placeholderFont({size:Tokens.cappedFontVp('bodyUi', nativeEnvironment.fontScale, this.listCompact())})

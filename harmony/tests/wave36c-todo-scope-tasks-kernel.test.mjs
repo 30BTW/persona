@@ -816,4 +816,12 @@ test('TodoWorkspacePage.phoneListControls uses wrapping Flex without flexShrink 
   assert.match(block, /Flex\(\{\s*wrap:\s*FlexWrap\.Wrap,\s*alignItems:\s*ItemAlign\.Center,\s*alignContent:\s*FlexAlign\.Center/);
   assert.doesNotMatch(block, /Blank\(\)\.layoutWeight/);
   assert.doesNotMatch(block, /\.flexShrink\(1\)/);
+
+  const listStart = pageSrc.indexOf('  @Builder listContent()');
+  const listSearch = pageSrc.indexOf('Search({value:this.workspace.search', listStart);
+  assert.ok(listStart >= 0 && listSearch > listStart);
+  const listControls = pageSrc.slice(listStart, listSearch);
+  assert.doesNotMatch(listControls, /Row\(\{\s*space:\s*Tokens\.gap\s*\}\)/);
+  assert.doesNotMatch(listControls, /\}\)\.layoutWeight\(1\)/);
+  assert.match(listControls, /\.maxLines\(1\)\.textOverflow\(\{\s*overflow:\s*TextOverflow\.Ellipsis\s*\}\)/);
 });
