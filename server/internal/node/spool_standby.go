@@ -275,6 +275,11 @@ func (s *standby) holding() bool {
 
 func (s *standby) serve(c net.Conn) {
 	defer c.Close()
+	// A retained Windows socket can still admit a sandbox after its Node
+	// disconnects. Standby has no Agent identity to authorize its requests.
+	if restricted, err := readonlySocketRestricted(c); err != nil || restricted {
+		return
+	}
 	_ = c.SetDeadline(time.Now().Add(2 * time.Second)) // a request is one short line; unwant waits for this
 	r := bufio.NewReader(c)
 	line, err := r.ReadBytes('\n')

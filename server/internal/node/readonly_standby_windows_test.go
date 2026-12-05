@@ -1,0 +1,157 @@
+//go:build windows
+
+package node
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/nodeclient"
+	"golang.org/x/sys/windows"
+)
+
+func readonlyRetainedSockets(t *testing.T) {
+	t.Helper()
+	kept.mu.Lock()
+	oldOn, oldSockets := kept.on, kept.socks
+	kept.on, kept.socks = true, map[string]*keptSocket{}
+	kept.mu.Unlock()
+	t.Cleanup(func() {
+		kept.mu.Lock()
+		sockets := kept.socks
+		kept.on, kept.socks = oldOn, oldSockets
+		kept.mu.Unlock()
+		for _, socket := range sockets {
+			socket.close()
+		}
+	})
+}
+
+func assertReadonlyStandbyClosed(t *testing.T, c net.Conn, request string) {
+	t.Helper()
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	_, _ = c.Write([]byte(request + "\n"))
+	var b [1]byte
+	n, err := c.Read(b[:])
+	if n != 0 || err == nil || os.IsTimeout(err) {
+		t.Fatalf("standby did not close the restricted connection: n=%d err=%v", n, err)
+	}
+}
+
+func TestReadonlyStandbyTokenGatePrecedesAllProtocols(t *testing.T) {
+	original := readonlyPeerRestrictedSIDs
+	t.Cleanup(func() { readonlyPeerRestrictedSIDs = original })
+	for _, tc := range []struct {
+		name string
+		sids []string
+		err  error
+	}{
+		{"unrestricted", nil, nil},
+		{"readonly", []string{"S-1-5-21-100-200-300-400"}, nil},
+		{"unknown", []string{"S-1-5-21-9-8-7-6"}, nil},
+		{"token query failed", nil, errors.New("token unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readonlyPeerRestrictedSIDs = func(int) ([]string, error) { return tc.sids, tc.err }
+			s := newStandby(nil, t.Logf)
+			ln, err := net.Listen("unix", filepath.Join(readonlySocketTestDir(t), "standby.sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			requests := []string{`{"kind":"ping"}`}
+			if len(tc.sids) > 0 || tc.err != nil {
+				requests = append(requests, `{"kind":"hook"}`, `{"kind":"bundle_update.prepare"}`, "GET / HTTP/1.1")
+			}
+			for _, request := range requests {
+				go func() {
+					c, err := ln.Accept()
+					if err == nil {
+						s.serve(c)
+					}
+				}()
+				c, err := net.Dial("unix", ln.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(tc.sids) > 0 || tc.err != nil {
+					assertReadonlyStandbyClosed(t, c, request)
+					continue
+				}
+				_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+				_, _ = c.Write([]byte(request + "\n"))
+				line, err := bufio.NewReader(c).ReadBytes('\n')
+				c.Close()
+				if err != nil || !strings.Contains(string(line), `"standby":true`) {
+					t.Fatalf("ordinary standby protocol changed: %s %v", line, err)
+				}
+			}
+		})
+	}
+}
+
+func TestReadonlyStandbyUnknownPeerFailsClosed(t *testing.T) {
+	server, client := net.Pipe()
+	go newStandby(nil, t.Logf).serve(server)
+	assertReadonlyStandbyClosed(t, client, `{"kind":"bundle_update.prepare"}`)
+}
+
+func TestReadonlyStandbyRetainedSocketDeniesRestrictedToken(t *testing.T) {
+	readonlyRetainedSockets(t)
+	dir := readonlySocketTestDir(t)
+	t.Setenv("PERSONA_HOME", dir)
+	n := codexTestNode(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	ln, err := n.listenOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := nodeclient.SocketPath()
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap, _ := windows.StringToSid("S-1-5-21-100-200-300-400")
+	group, _ := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	if err := grantReadonlySocketData(path, cap, group); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	_ = ln.Close()
+	s := newStandby(nil, t.Logf)
+	s.want()
+	t.Cleanup(s.unwant)
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("standby replaced the retained capability-bearing socket")
+	}
+	original := readonlyPeerRestrictedSIDs
+	t.Cleanup(func() { readonlyPeerRestrictedSIDs = original })
+	readonlyPeerRestrictedSIDs = func(int) ([]string, error) { return []string{cap.String()}, nil }
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertReadonlyStandbyClosed(t, c, `{"kind":"bundle_update.prepare"}`)
+	readonlyPeerRestrictedSIDs = original
+	c, err = net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	_, _ = c.Write([]byte("{\"kind\":\"ping\"}\n"))
+	line, err := bufio.NewReader(c).ReadBytes('\n')
+	if err != nil || !strings.Contains(string(line), `"standby":true`) {
+		t.Fatalf("normal handover protocol changed: %s %v", line, err)
+	}
+}

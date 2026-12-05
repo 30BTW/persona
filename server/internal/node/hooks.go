@@ -36,6 +36,7 @@ func (n *Node) listenHookSocket(ctx context.Context) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
+	n.refreshReadonlySocket(ctx)
 	// A node from an earlier hub connection may still be shutting down; if its cleanup (or anything else) removes
 	// our socket file, hooks silently fall back to the terminal. Re-create it whenever it disappears, or when another
 	// file took its place that nothing answers on (a node that started, listened and exited without unlinking: every
@@ -128,6 +129,10 @@ func (n *Node) listenOnce(ctx context.Context) (net.Listener, error) {
 }
 
 func (n *Node) serveSock(ctx context.Context, c net.Conn) {
+	if n.restrictReadonlySocket(ctx, c) {
+		c.Close()
+		return
+	}
 	defer c.Close()
 	if ctx.Err() != nil { // this node is going away (its listener closes): it answers nothing, not even a ping
 		return

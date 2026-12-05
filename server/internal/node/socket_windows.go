@@ -256,7 +256,16 @@ func verifyDACLSIDs(sddl string, allowedSIDs map[string]bool, requireProtected b
 		if aceType != "A" {
 			return fmt.Errorf("unexpected non-allow ACE %q in DACL %q", body, sddl)
 		}
-		if !allowedSIDs[sid] {
+		allowed := allowedSIDs[sid]
+		if !allowed {
+			// Windows can abbreviate the current user's SID as LA. Resolve
+			// aliases to their actual principal before comparing the allowlist.
+			if resolved, err := windows.SecurityDescriptorFromString("O:" + sid); err == nil {
+				owner, _, err := resolved.Owner()
+				allowed = err == nil && owner != nil && allowedSIDs[owner.String()]
+			}
+		}
+		if !allowed {
 			return fmt.Errorf("disallowed account SID %q in DACL %q", sid, sddl)
 		}
 		count++

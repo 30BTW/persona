@@ -19,7 +19,7 @@ import (
 )
 
 func TestPrivateSocketDirEnforcesUserAndSystemProtectedDACL(t *testing.T) {
-	root := t.TempDir()
+	root := readonlySocketTestDir(t)
 	sockDir := PrivateSocketDir(root)
 	if err := EnsurePrivateDir(sockDir); err != nil {
 		t.Fatalf("EnsurePrivateDir: %v", err)
@@ -212,5 +212,25 @@ func TestNodeAndStandbyListenOnIsolatedWindowsSocketWithProtectedDACL(t *testing
 	}
 	if err := VerifyPrivateSocketDACL(wantSock); err != nil {
 		t.Fatalf("standby VerifyPrivateSocketDACL: %v", err)
+	}
+}
+
+func TestPrivateDACLResolvesAliasesWithoutExpandingAllowedPrincipals(t *testing.T) {
+	sd, err := windows.SecurityDescriptorFromString("O:LA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := map[string]bool{owner.String(): true, "S-1-5-18": true}
+	if err := verifyDACLSIDs("D:P(A;;FA;;;LA)(A;;FA;;;SY)", allowed, true); err != nil {
+		t.Fatalf("canonical aliases of allowed principals were rejected: %v", err)
+	}
+	for _, trustee := range []string{"BA", "BU", "WD", "S-1-5-21-1-2-3-9999"} {
+		if err := verifyDACLSIDs("D:P(A;;FA;;;"+trustee+")", allowed, true); err == nil {
+			t.Fatalf("foreign principal alias %q was admitted", trustee)
+		}
 	}
 }

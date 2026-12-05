@@ -1,6 +1,9 @@
 package node
 
-import "github.com/nwverse/persona/server/internal/proto"
+import (
+	"github.com/nwverse/persona/server/internal/proto"
+	"strings"
+)
 
 // codexCapability is the closed capability level set mapped to Codex sandbox
 // and approval settings, aligned with the unified capability table:
@@ -175,6 +178,54 @@ func codexReadOnlyNetworkConfigBit(raw string) uint8 {
 	default:
 		return 0
 	}
+}
+
+// codexHasReadOnlyNetworkArgs recognizes the complete CLI profile while allowing
+// independent model/effort overrides. Permission selectors or conflicting
+// permission overrides cannot be mistaken for that profile.
+func codexHasReadOnlyNetworkArgs(argv []string) bool {
+	var profile uint8
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		flag, value, attached := strings.Cut(arg, "=")
+		if !strings.HasPrefix(arg, "--") && len(arg) > 2 {
+			flag, value, attached = arg[:2], arg[2:], true
+			value = strings.TrimPrefix(value, "=")
+		}
+		if !attached && (codexValueFlags[flag] || flag == "-P" || flag == "--permissions" || flag == "--permissions-profile") {
+			if i+1 >= len(argv) {
+				return false
+			}
+			i++
+			value = argv[i]
+		}
+		switch flag {
+		case "-c", "--config":
+			if bit := codexReadOnlyNetworkConfigBit(value); bit != 0 {
+				profile |= bit
+				continue
+			}
+			key, _, _ := strings.Cut(value, "=")
+			key = strings.Trim(key, " \t\"'")
+			key = strings.ReplaceAll(strings.ReplaceAll(key, " ", ""), "\t", "")
+			if key == "sandbox_mode" || key == "default_permissions" || key == "permissions" || strings.HasPrefix(key, "permissions.") {
+				return false
+			}
+		case "-s", "--sandbox", "--full-auto", "--yolo", "--dangerously-bypass-approvals-and-sandbox", "--add-dir", "--remote":
+			return false
+		case "-P", "--permissions", "--permissions-profile":
+			if value != codexReadOnlyNetworkProfile {
+				return false
+			}
+		}
+	}
+	return profile == codexReadOnlyNetworkConfigAllBits
 }
 
 // codexStartHasReadOnlyNetworkConfig reports whether thread/start params carry

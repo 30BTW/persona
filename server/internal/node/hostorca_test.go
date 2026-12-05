@@ -31,6 +31,21 @@ import (
 // runtime socket (orcarttest) and a fake process table. No test here talks to a real Orca.
 
 func TestMain(m *testing.M) {
+	// A native executable boundary for runStartFile's readonly launcher tests.
+	// The start-helper child still enters the test harness; its probe and
+	// receiver children act as a disposable Codex CLI without opening a TUI.
+	if out := os.Getenv("NODE_TEST_READONLY_CLI_OUTPUT"); out != "" && len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-test.") {
+		if len(os.Args) == 2 && os.Args[1] == "--help" {
+			_ = os.WriteFile(out+".probed", []byte("yes"), 0o600)
+			fmt.Print(os.Getenv("NODE_TEST_READONLY_CLI_HELP"))
+		} else {
+			data, _ := json.Marshal(os.Args[1:])
+			if err := os.WriteFile(out, data, 0o600); err != nil {
+				os.Exit(1)
+			}
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "runner" {
 		if err := noderunner.Command(context.Background(), os.Args[2:], "fixture"); err != nil {
 			os.Exit(1)

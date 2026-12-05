@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -342,6 +343,9 @@ func TestNodeAnnouncesCodexReadOnlyNetworkCapability(t *testing.T) {
 
 func TestCodexReadOnlyTerminalAndPreparedTurnOneEnableNetwork(t *testing.T) {
 	t.Run("prepared shared-daemon start merges effort with readonly network profile and enables network on turn 1", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows read-only tools require a standalone Codex process")
+		}
 		n, _, cwd, rf, endpoint := codexStartSettingsFixture(t)
 		rf.mu.Lock()
 		rf.response = func(method string, p map[string]any) (any, bool) {

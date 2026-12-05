@@ -189,6 +189,9 @@ func dial(ctx context.Context, path string, req any, hangUpOnCancel bool) ([]byt
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "unix", path)
 	if err != nil {
+		c, err = retryReadonlyToolDial(ctx, path, req, err)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNoNode, err)
 	}
 	defer c.Close()
