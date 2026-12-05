@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { t } from "../../../i18n";
+import { stateName } from "../../../lib/state-labels";
 import type { TodoBoardCounts } from "../../../lib/todo-board-wire";
 import { todoStatusChart } from "./todo-status";
 
@@ -28,7 +29,8 @@ describe("todoStatusChart", () => {
     expect(pts).toHaveLength(7);
     expect(pts.map((p) => p.value)).toEqual([3, 2, 1, 4, 5, 7, 9]);
     expect(pts.map((p) => p.label)).toEqual([
-      t("overview-morning.todo_status_needs_you"),
+      // the needs-you state's one name (lib/state-labels.ts), not a word of the chart's own
+      stateName("needs_you"),
       t("overview-morning.todo_status_in_progress"),
       t("overview-morning.todo_status_pending_review"),
       t("overview-morning.todo_status_waiting"),

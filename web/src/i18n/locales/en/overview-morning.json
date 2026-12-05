@@ -69,7 +69,6 @@
   "push_series_silenced": "Silenced",
   "push_chart_detail": "Held includes grading holds, deduplicated and muted pushes; silenced is the P2 quiet lane.",
   "todo_chart_title": "To-do status",
-  "todo_status_needs_you": "Needs you",
   "todo_status_in_progress": "In progress",
   "todo_status_pending_review": "Pending review",
   "todo_status_waiting": "Waiting",

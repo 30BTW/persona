@@ -59,7 +59,6 @@
   "push_series_silenced": "已静默",
   "push_chart_detail": "拦截含分级暂存、去重与免打扰推送；静默为 P2 安静通道。",
   "todo_chart_title": "待办状态",
-  "todo_status_needs_you": "等你处理",
   "todo_status_in_progress": "进行中",
   "todo_status_pending_review": "待审核",
   "todo_status_waiting": "等待中",

@@ -145,7 +145,8 @@ describe("MorningSystem overview charts", () => {
     expect(labels.some((l) => l.includes("已送达"))).toBe(true);
     // todo donut title and legend
     expect(labels.some((l) => l.includes("待办状态"))).toBe(true);
-    expect(host.textContent).toContain("等你处理");
+    expect(host.textContent).toContain("需要你");
+    expect(host.textContent).not.toContain("等你处理");
     // fleet multi-machine line: machine names in the ARIA series summary
     expect(labels.some((l) => l.includes("Mac A") && l.includes("Mac B"))).toBe(true);
     // every chart's lazy placeholder has been replaced by the engine

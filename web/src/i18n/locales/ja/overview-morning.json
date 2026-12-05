@@ -59,7 +59,6 @@
   "push_series_silenced": "静音",
   "push_chart_detail": "保留には格付け保留・重複除去・ミュート通知を含み、静音は P2 の静かな通知レーンです。",
   "todo_chart_title": "ToDo の状況",
-  "todo_status_needs_you": "あなたの対応が必要",
   "todo_status_in_progress": "進行中",
   "todo_status_pending_review": "レビュー待ち",
   "todo_status_waiting": "待機中",
