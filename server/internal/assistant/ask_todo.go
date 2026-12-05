@@ -92,16 +92,9 @@ type askTodoBook struct {
 	making sync.Mutex
 }
 
-// askTodoPrefix starts the id of every to-do a question became.
-const askTodoPrefix = "todo_ask_"
-
-// askTodoID is the id of the to-do card ix becomes.
-func askTodoID(ix proto.Interaction) string {
-	return askTodoPrefix + strings.TrimPrefix(ix.ID, "ix_")
-}
-
-// isAskTodo: to-do id came from a question.
-func isAskTodo(id string) bool { return strings.HasPrefix(id, askTodoPrefix) }
+const askTodoPrefix = "todo_ask_"           // prefix of every to-do a question became; the lifecycle package owns the same convention
+func askTodoID(ix proto.Interaction) string { return askTodoPrefix + strings.TrimPrefix(ix.ID, "ix_") }
+func isAskTodo(id string) bool              { return strings.HasPrefix(id, askTodoPrefix) }
 
 // askExpiredResolution: r, the end of ask_user ix, is its card expiring unanswered. The manager says so
 // (proto.DismissedExpired, askOnPhone); a hub that keeps the cards itself sends a bare dismiss, which counts once the
@@ -163,7 +156,7 @@ func (s *Service) questionTodo(ctx context.Context, ix proto.Interaction, notes 
 		return t, nil
 	}
 	title := clip(oneLine(questions[0]), askTitleRunes)
-	t, err := s.newTodoAs(ctx, id, title, notes, "", "", false) // no origin: it is no task
+	t, err := s.insertTodo(ctx, db.TodoRow{ID: id, Title: title, Notes: notes, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), LifecycleProtected: ix.OutwardWrite || ix.DecisionClass == proto.DecisionIrreversible || ix.DecisionClass == proto.DecisionOutward || rec.CardSource == cardDecisionIrreversible || rec.CardSource == cardDecisionOutward || !rec.Deadline.IsZero() && !rec.Reversible}) // no origin: it is no task
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" { // another assistant on the store made it a moment ago
 		return Todo{ID: id, Title: title}, nil

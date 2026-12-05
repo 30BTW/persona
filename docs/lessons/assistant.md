@@ -1,5 +1,7 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- An `ask_user` question with no explicit deadline has a zero `askTodo.Deadline`, so `askTodoDeadlineDue` can never select it. The independent `todos.review_at` clock is the review path for those cards; do not invent a deadline that would also trigger default answers or overdue pushes. An expiry-only lifecycle claim needs its own observation fence, and finishing a claimed round must compare against that claim's `review_at` lease rather than a value reread after another worker may have stolen the lease.
+
 - A copy of an assistant chat is an ordinary chat with every tool unless its origin says otherwise. Branch to new chat
   copies the transcript and the supervision instructions, and the hub sees an ordinary conversation: it may supervise what
   it starts (`liveSideSupervisor`), send to Agents and leads, and raise its own cards, while the model believes it is the

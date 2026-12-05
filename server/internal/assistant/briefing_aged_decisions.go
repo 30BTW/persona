@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/lifecycle"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -16,6 +17,7 @@ func (s *Service) agedDecisionBrief(ctx context.Context, now time.Time) string {
 	}
 	l := s.lang(ctx)
 	var rows []string
+	agedSeen := map[string]struct{}{}
 	for _, w := range s.acceptanceRounds(ctx, true) {
 		a := w.ask
 		if a.WhyOwner != whyIrreversible || a.OutsideID != "" || a.AgentReply != nil || now.Sub(a.AskedAt) < decisionRecheckAfter {
@@ -29,8 +31,10 @@ func (s *Service) agedDecisionBrief(ctx context.Context, now time.Time) string {
 			continue
 		}
 		title := clip(oneLine(t.Title), 100)
+		agedSeen[w.todo] = struct{}{}
 		rows = append(rows, fmt.Sprintf("• %s — %s", title, clip(oneLine(a.Reason), 160)))
 	}
+	rows = append(rows, lifecycle.AgedBriefLinesExcluding(ctx, s.store(), agedSeen)...)
 	if len(rows) == 0 {
 		return ""
 	}

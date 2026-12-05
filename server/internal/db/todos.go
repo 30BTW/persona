@@ -116,6 +116,17 @@ type TodoRow struct {
 	Images []TodoImage `json:"images,omitempty"`
 	// ExternalRun is the opt-in generic workflow-run binding (#16160); nil unless one is linked.
 	ExternalRun *assistantwire.TodoExternalRun `json:"external_run,omitempty"`
+	// ReviewAt and ExpiresAt are lifecycle clocks, independent of the owner's business DueAt and SomedayUntil.
+	// ReviewIntervalSec is the interval used to renew a review; LifecycleState records observation only.
+	ReviewAt          *time.Time `json:"review_at,omitempty"`
+	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
+	ReviewIntervalSec int        `json:"review_interval_sec,omitempty"`
+	LifecycleState    string     `json:"lifecycle_state,omitempty"`
+	LastReviewedAt    *time.Time `json:"last_reviewed_at,omitempty"`
+	ReviewCount       int        `json:"review_count,omitempty"`
+	// LifecycleProtected is a creation-only hint that an ask is irreversible or outward-facing, so its lifecycle
+	// default leaves expires_at unset. It is not a column: todoDest and the INSERT/UPDATE column lists ignore it.
+	LifecycleProtected bool `json:"-"`
 }
 
 // TodoResponsible is an external responsible party for a to-do (#12712, docs/assistant/todos.md): either a
@@ -281,14 +292,14 @@ type TodoAgentRow struct {
 }
 
 const todoColumns = `id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by, done_reason, reopened_at, quiet,
-	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, direction_stored, conversation_id, waiting_kind, waiting_on, COALESCE(item_type, ''), split_from, merged_into, external_run`
+	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, direction_stored, conversation_id, waiting_kind, waiting_on, COALESCE(item_type, ''), split_from, merged_into, external_run, review_at, expires_at, review_interval_sec, lifecycle_state, last_reviewed_at, review_count`
 
 // todoDest is where a row of todoColumns is scanned to.
 func todoDest(r *TodoRow) []any {
 	dest := []any{&r.ID, &r.Title, &r.Notes, &r.DoneAt, &r.CreatedAt, &r.UpdatedAt, &r.Origin, &r.PlanID, &r.StartError, &r.DoneBy,
 		&r.DoneReason, &r.ReopenedAt, &r.Quiet, &r.DueAt, &r.DueDate, &r.RemindAt, &r.RemindedAt, &r.Priority, &r.Project, &r.Kind,
 		&r.SeenAt, &r.AutoSeenUndone, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.Audience, &r.DirectionID, &r.DirectionStored, &r.ConversationID, &r.WaitingKind, &r.WaitingOn, &r.ItemType, &r.SplitFrom, &r.MergedInto}
-	return append(dest, &r.ExternalRun)
+	return append(dest, &r.ExternalRun, &r.ReviewAt, &r.ExpiresAt, &r.ReviewIntervalSec, &r.LifecycleState, &r.LastReviewedAt, &r.ReviewCount)
 }
 
 // ListTodos returns all todos ordered by created_at DESC, with image metadata but without image bytes.
@@ -460,10 +471,13 @@ func createTodo(ctx context.Context, executor interface {
 		return err
 	}
 	_, err = executor.Exec(ctx, `INSERT INTO todos (id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by,
-		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, audience, direction_id, conversation_id, waiting_kind, waiting_on, item_type, split_from, external_run, direction_stored)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, true)`,
+		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, audience, direction_id, conversation_id, waiting_kind, waiting_on, item_type, split_from, external_run, direction_stored,
+		review_at, expires_at, review_interval_sec, lifecycle_state, last_reviewed_at, review_count)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, true,
+		$34, $35, $36, $37, $38, $39)`,
 		t.ID, t.Title, t.Notes, t.DoneAt, t.CreatedAt, t.UpdatedAt, t.Origin, t.PlanID, t.StartError, t.DoneBy, t.DoneReason, t.ReopenedAt, t.Quiet,
-		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.Audience, strings.TrimSpace(t.DirectionID), strings.TrimSpace(t.ConversationID), t.WaitingKind, strings.TrimSpace(t.WaitingOn), nullableItemType(t.ItemType), t.SplitFrom, externalRun)
+		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.Audience, strings.TrimSpace(t.DirectionID), strings.TrimSpace(t.ConversationID), t.WaitingKind, strings.TrimSpace(t.WaitingOn), nullableItemType(t.ItemType), t.SplitFrom, externalRun,
+		t.ReviewAt, t.ExpiresAt, t.ReviewIntervalSec, t.LifecycleState, t.LastReviewedAt, t.ReviewCount)
 	if err != nil {
 		return err
 	}
@@ -555,6 +569,24 @@ func (e TodoEdit) Apply(cur *TodoRow, at time.Time) {
 			if cur.DoneAt != nil || e.RestartWorkAt != nil {
 				cur.ReopenedAt = cmp.Or(e.RestartWorkAt, &at) // the same stretch of work must not close it again
 				cur.SeenAt, cur.AutoSeenUndone = nil, false
+				// A reopen starts a fresh review round: clear the old count and last-review stamp, return the
+				// observation state to active and arm the next review one interval out (24h when the row has no
+				// interval yet). The lifecycle sweep renews from that clock; reopen is the reset the lifecycle
+				// design requires so a reopened item is not immediately judged on its old review history.
+				cur.ReviewCount = 0
+				cur.LastReviewedAt = nil
+				cur.LifecycleState = ItemLifecycleActive
+				reviewInterval := time.Duration(cur.ReviewIntervalSec) * time.Second
+				if reviewInterval <= 0 {
+					reviewInterval = 24 * time.Hour
+				}
+				nextReviewAt := at.Add(reviewInterval)
+				cur.ReviewAt = &nextReviewAt
+				// A reopen starts a fresh round: a hard-expiry clock already in the past must not survive, or the
+				// sweep's expiry branch re-marks the reopened ask as expired within a minute. A future expiry is kept.
+				if cur.ExpiresAt != nil && cur.ExpiresAt.Before(at) {
+					cur.ExpiresAt = nil
+				}
 			}
 			cur.projectCompletion(nil, "", "", "")
 			cur.SomedayUntil = nil // reopened: the owner is on it again, not putting it off (#10226)
@@ -689,12 +721,15 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 		priority = $9, project = $10, origin = $11, part_of = $12, after_ids = $13, inbox_item = $14,
 		require_accepted_after = $15, responsible = $16, audience = $17, direction_id = $18, item_type = $19,
 		direction_stored = direction_stored OR $20, quiet = $21,
-		conversation_id = $22, waiting_kind = $23, waiting_on = $24
+		conversation_id = $22, waiting_kind = $23, waiting_on = $24,
+		review_at = $25, expires_at = $26, review_interval_sec = $27, lifecycle_state = $28,
+		last_reviewed_at = $29, review_count = $30
 		WHERE id = $1`,
 		cur.ID, cur.Title, cur.Notes, cur.UpdatedAt, cur.DueAt, cur.DueDate, cur.RemindAt, cur.RemindedAt,
 		cur.Priority, cur.Project, cur.Origin, cur.PartOf, nonNilIDs(cur.After), cur.InboxItem,
 		cur.RequireAcceptedAfter, resp, cur.Audience, cur.DirectionID, nullableItemType(cur.ItemType), e.DirectionID != nil, cur.Quiet,
-		cur.ConversationID, cur.WaitingKind, cur.WaitingOn)
+		cur.ConversationID, cur.WaitingKind, cur.WaitingOn,
+		cur.ReviewAt, cur.ExpiresAt, cur.ReviewIntervalSec, cur.LifecycleState, cur.LastReviewedAt, cur.ReviewCount)
 	if err != nil {
 		return nil, err
 	}
