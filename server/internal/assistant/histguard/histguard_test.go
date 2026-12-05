@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -24,6 +25,10 @@ func ownPage(p page) page {
 // Identical requests in flight share one fetch and one decode, and each reader gets its own items: one reader's
 // changes never reach another's.
 func TestReadsShareOneFetchAndDecodeAmongIdenticalRequests(t *testing.T) {
+	synctest.Test(t, readsShareOneFetchAndDecode)
+}
+
+func readsShareOneFetchAndDecode(t *testing.T) {
 	var r Reads[page]
 	release := make(chan struct{})
 	var fetches, decodes atomic.Int32
@@ -49,8 +54,10 @@ func TestReadsShareOneFetchAndDecodeAmongIdenticalRequests(t *testing.T) {
 			got[i] = p
 		})
 	}
-	waitFor(t, func() bool { return fetches.Load() == 1 && entered.Load() == readers })
-	time.Sleep(50 * time.Millisecond) // the other readers join the read in flight
+	synctest.Wait() // every reader has joined the read in flight
+	if fetches.Load() != 1 || entered.Load() != readers {
+		t.Fatalf("fetches %d, readers in %d; want 1 and %d", fetches.Load(), entered.Load(), readers)
+	}
 	close(release)
 	wg.Wait()
 	if fetches.Load() != 1 || decodes.Load() != 1 {
@@ -66,6 +73,10 @@ func TestReadsShareOneFetchAndDecodeAmongIdenticalRequests(t *testing.T) {
 
 // Distinct requests of one conversation are read perConversation at a time; another conversation is not held up.
 func TestReadsAdmitAFewDistinctReadsPerConversation(t *testing.T) {
+	synctest.Test(t, readsAdmitAFewPerConversation)
+}
+
+func readsAdmitAFewPerConversation(t *testing.T) {
 	var r Reads[page]
 	release := make(chan struct{})
 	var running, most atomic.Int32
@@ -89,7 +100,10 @@ func TestReadsAdmitAFewDistinctReadsPerConversation(t *testing.T) {
 			}
 		})
 	}
-	waitFor(t, func() bool { return running.Load() == perConversation })
+	synctest.Wait() // the admitted reads are fetching, the others wait for a slot
+	if n := running.Load(); n != perConversation {
+		t.Fatalf("%d reads of one conversation in flight, want %d", n, perConversation)
+	}
 	other := make(chan error, 1)
 	go func() {
 		quick := func(context.Context) (page, error) { return page{}, nil }
@@ -104,7 +118,7 @@ func TestReadsAdmitAFewDistinctReadsPerConversation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("another conversation waited for a busy one")
 	}
-	time.Sleep(20 * time.Millisecond)
+	synctest.Wait()
 	if n := running.Load(); n != perConversation {
 		t.Fatalf("%d reads of one conversation in flight, want %d", n, perConversation)
 	}
@@ -123,6 +137,10 @@ func TestReadsAdmitAFewDistinctReadsPerConversation(t *testing.T) {
 // A reader gives up at its own deadline while the shared read goes on for the others; a waiting read stops when the
 // service does; an error reaches every reader.
 func TestReadsDeadlinesStopAndErrors(t *testing.T) {
+	synctest.Test(t, readsDeadlinesStopAndErrors)
+}
+
+func readsDeadlinesStopAndErrors(t *testing.T) {
 	var r Reads[page]
 	release := make(chan struct{})
 	slow := func(ctx context.Context) (page, error) {
@@ -143,7 +161,7 @@ func TestReadsDeadlinesStopAndErrors(t *testing.T) {
 		p, _ := r.Do(t.Context(), nil, "k", "m/s", slow, ownPage)
 		done <- p
 	}()
-	time.Sleep(20 * time.Millisecond)
+	synctest.Wait() // the second reader has joined the read the short one started
 	close(release)
 	if p := <-done; !slices.Equal(p.Items, []string{"x"}) {
 		t.Fatalf("the read the short reader started answered %v", p.Items)
@@ -156,7 +174,7 @@ func TestReadsDeadlinesStopAndErrors(t *testing.T) {
 		_, err := r.Do(t.Context(), stop, "stopping", "m/s", blocked, ownPage)
 		stopped <- err
 	}()
-	time.Sleep(20 * time.Millisecond)
+	synctest.Wait() // the read is waiting in its fetch
 	stopService()
 	select {
 	case err := <-stopped:
@@ -223,15 +241,4 @@ func failUntilHold(p *Pressure, now time.Time) time.Duration {
 		}
 	}
 	return 0
-}
-
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out")
-		}
-		time.Sleep(time.Millisecond)
-	}
 }
