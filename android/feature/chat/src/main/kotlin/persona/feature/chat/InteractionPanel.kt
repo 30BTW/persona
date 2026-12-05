@@ -124,15 +124,7 @@ internal fun InteractionPanel(
             Column(Modifier.heightIn(max = maxHeight).testTag("pending-card-${request.id}"), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
                 labels[request.id]?.let { StackLabelLine(it) }
                 DecisionDock(
-                    kind = when (request.kind) {
-                        "permission" -> if (request.toolName == "Bash" || request.isSecretRun || request.isCommandInputPermission)
-                            DecisionKind.Command else DecisionKind.Tool
-                        "plan" -> DecisionKind.Plan
-                        "question" -> DecisionKind.Question
-                        "elicitation" -> DecisionKind.Form
-                        "screen" -> DecisionKind.Screen
-                        else -> DecisionKind.Other
-                    },
+                    kind = request.toDecisionKind(),
                     headline = headline, expires = RequestExpiry.label(request.expiresAt, now)?.text(),
                     modifier = Modifier.weight(1f, fill = false),
                     collapsed = folded, onCollapsedChange = { fold -> folds.set(request.id, fold); onFold(request, fold) },
@@ -163,6 +155,19 @@ internal fun InteractionPanel(
             }
         }
     }
+}
+
+internal fun Interaction.toDecisionKind(): DecisionKind = when (kind) {
+    "permission" -> if (toolName == "Bash" || isSecretRun || isCommandInputPermission) {
+        DecisionKind.Command
+    } else {
+        DecisionKind.Tool
+    }
+    "plan" -> DecisionKind.Plan
+    "question" -> DecisionKind.Question
+    "elicitation" -> DecisionKind.Form
+    "screen" -> DecisionKind.Screen
+    else -> DecisionKind.Other
 }
 
 internal fun Interaction.isLocalDiscard(blocked: String?): Boolean =
@@ -538,6 +543,8 @@ internal fun InteractionForm(
     }
     // Large accessibility text scrolls together with vertically arranged actions.
     val largeText = LocalDensity.current.fontScale >= 1.5f
+    val actionsScroll = rememberScrollState()
+    val inputActions = interaction.isSecretRun || (command == null && interaction.hasFieldsForm)
     Column(if (full) Modifier.fillMaxHeight() else Modifier) {
         Column(Modifier.weight(1f, fill = full).verticalScroll(scroll)) {
             content()
@@ -545,9 +552,15 @@ internal fun InteractionForm(
         }
         if (!largeText && !readOnly) {
             JDivider()
-            // Bound long option lists so the request body remains reachable on compact screens.
+            // Bound long option lists so the request body remains reachable on compact screens,
+            // while keeping inline input actions (secret_run, permission fields) usable under a raised IME.
             BoxWithConstraints {
-                Column(Modifier.heightIn(max = maxHeight * 0.6f).verticalScroll(rememberScrollState())) { actions() }
+                val actionsMaxHeight = if (inputActions) {
+                    (maxHeight * 0.6f).coerceAtLeast(maxHeight.coerceAtMost(Tokens.Size.box150))
+                } else {
+                    maxHeight * 0.6f
+                }
+                Column(Modifier.heightIn(max = actionsMaxHeight).verticalScroll(actionsScroll)) { actions() }
             }
         }
         AnswerDeliveryLine(interaction, Modifier.padding(top = Tokens.Space.xs))

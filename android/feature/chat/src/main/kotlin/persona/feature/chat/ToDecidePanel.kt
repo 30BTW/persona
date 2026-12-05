@@ -23,11 +23,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -43,10 +45,12 @@ import persona.core.domain.answer.AnswerBuilder
 import persona.core.domain.answer.AnswerContext
 import persona.core.domain.answer.AnswerDraft
 import persona.core.domain.answer.RequestExpiry
+import persona.core.domain.answer.ScreenAnswers
+import persona.core.domain.answer.ScreenOptionKind
+import persona.core.domain.answer.hasFieldsForm
 import persona.core.designsystem.AssistantTrayEntry
 import persona.core.designsystem.AssistantTrayTone
 import persona.core.designsystem.DecisionDock
-import persona.core.designsystem.DecisionKind
 import persona.core.designsystem.JIconButton
 import persona.core.designsystem.JSheet
 import persona.core.designsystem.JTextButton
@@ -85,14 +89,7 @@ internal fun ToDecidePanel(
     DisposableEffect(Unit) { onDispose { overlayChanged(false) } }
     val now by produceState(Instant.now(), request.id) { while (true) { value = Instant.now(); delay(1_000) } }
     val currentAnswer by rememberUpdatedState(onAnswer)
-    val kind = when (request.kind) {
-        "question" -> DecisionKind.Question
-        "plan" -> DecisionKind.Plan
-        "permission" -> if (request.toolName == "Bash") DecisionKind.Command else DecisionKind.Tool
-        "screen" -> DecisionKind.Screen
-        "elicitation" -> DecisionKind.Form
-        else -> DecisionKind.Other
-    }
+    val kind = request.toDecisionKind()
     val direction = LocalLayoutDirection.current
     val select = { step: Int -> state.select(ids, index + step) }
     val noSkip = request.toDecideSkipReason()
@@ -125,12 +122,17 @@ internal fun ToDecidePanel(
             }), style = PersonaTheme.type.caption, color = PersonaTheme.palette.cautionText)
         }
     }
-    if (height < Tokens.Size.box150) Row(modifier.fillMaxWidth().padding(horizontal = Tokens.Space.m),
+    var dockFocused by remember(request.id) { mutableStateOf(false) }
+    val compact = height < Tokens.Size.box150
+    val keepInlineDock = dockFocused || request.keepsInlineInputDock()
+    val compactDock = keepInlineDock && height < Tokens.Size.box150 + Tokens.MinTouch.android
+    if (compact && !keepInlineDock) Row(modifier.fillMaxWidth().padding(horizontal = Tokens.Space.m),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
         Text(stringResource(R.string.chat_to_decide_position, index + 1, ids.size), style = PersonaTheme.type.caption,
             color = PersonaTheme.palette.ink2)
         JTextButton(stringResource(persona.core.designsystem.R.string.designsystem_decision_open_full), { full = true })
     } else Column(modifier.padding(horizontal = Tokens.Space.m).heightIn(max = height)
+        .onFocusChanged { dockFocused = it.hasFocus }
         .testTag("to-decide-panel").pointerInput(ids, index, direction) {
             if (ids.size < 2) return@pointerInput
             var distance = 0f
@@ -144,15 +146,15 @@ internal fun ToDecidePanel(
             }) { _, delta -> distance += delta }
         }
     ) {
-        if (ids.size > 1) ToDecidePosition(ids.size, index, select)
+        if (ids.size > 1 && !compactDock) ToDecidePosition(ids.size, index, select)
         key(request.id) {
             DecisionDock(kind, request.headline.text(), Modifier.weight(1f, fill = false), onExpand = { full = true },
                 expires = RequestExpiry.label(request.expiresAt, now)?.text(),
-                kicker = card.title?.takeIf(String::isNotBlank)) {
-                actions { state.collapse(ids) }
+                kicker = card.title?.takeIf { !compactDock && it.isNotBlank() }) {
+                if (!compactDock) actions { state.collapse(ids) }
                 if (!full) editor(false)
             }
-            if (!full) suggestion?.invoke(request)
+            if (!full && !compactDock) suggestion?.invoke(request)
         }
     }
     if (full) JSheet(onDismiss = { full = false }, title = request.headline.text()) {
@@ -178,4 +180,18 @@ private fun ToDecidePosition(count: Int, index: Int, select: (Int) -> Unit) {
             style = PersonaTheme.type.caption, maxLines = 1)
         JIconButton(PersonaIcons.forward, stringResource(R.string.chat_to_decide_next), { select(1) }, enabled = index + 1 < count)
     }
+}
+
+/**
+ * Whether [ToDecidePanel] must keep [DecisionDock] mounted even when available height drops below
+ * [Tokens.Size.box150] (for example when the IME opens for an inline password or form field).
+ */
+internal fun Interaction.keepsInlineInputDock(): Boolean = when (kind) {
+    "permission" -> isSecretRun || isCommandInputPermission || hasFieldsForm
+    "elicitation" -> elicitation?.mode == "form"
+    "screen" -> secret == true ||
+        dialog?.options?.any { it.kind == "type_something" } == true ||
+        (dialog == null && ScreenAnswers.parse(screen.orEmpty())?.options?.any { it.kind == ScreenOptionKind.TypeSomething } == true)
+    "question" -> questions.orEmpty().any { it.options.isEmpty() }
+    else -> false
 }
