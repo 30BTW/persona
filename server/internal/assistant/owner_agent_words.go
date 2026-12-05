@@ -16,14 +16,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// What the owner said is the ownerwords component's (#22076, #22324, #22393); here it is wired up, with the Service as its host.
-
 // ownerWords is the queue of the owner's words (ownerwords) with this service as its host; it holds no state.
 func (s *Service) ownerWords() ownerwords.Words { return ownerwords.New(s) }
 
-// noteOwnerAgentInput records a message the owner sent an Agent, when ownerwords.AgentInput says it is one to keep, with
-// the send's clientMsgID ("" without one), and queues it in a counted background write with the Agent's tab, directory
-// and title when the manager knows it (never a health-space session's).
+// noteOwnerAgentInput records an owner message that AgentInput says to keep, and queues its words and known session
+// metadata in a counted background write outside health-space sessions.
 func (s *Service) noteOwnerAgentInput(ref SessionRef, text, inputSource, clientMsgID string, at time.Time) {
 	detail, at, ok := ownerwords.AgentInput(text, inputSource, clientMsgID, at)
 	if !ok || ref.MachineID == "" || ref.SessionID == "" {
@@ -42,6 +39,9 @@ type ownerWordsHost struct{ *Service }
 func (h ownerWordsHost) Canonical(id string) string             { return h.canonical(id) }
 func (h ownerWordsHost) PurposeModel(id string) *ai.Client      { return h.purposeModel(id) }
 func (h ownerWordsHost) TasksKernelOn(ctx context.Context) bool { return h.tasksKernelEnabled(ctx) }
+func (h ownerWordsHost) TriageSetting(ctx context.Context) []byte {
+	return moduleStored(h.settings(ctx), modapi.OwnerWordsTriageEnabledKey)
+}
 
 // CreateTask is task_create's create path, with the triage's id for the task.
 func (h ownerWordsHost) CreateTask(ctx context.Context, id, title, notes, project string) error {

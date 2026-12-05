@@ -120,14 +120,20 @@ input, never a rule.
   only loop is the `task-workspace` module's background job `owner-words-triage`, which calls
   `RunOwnerUtteranceTriage`: with the module off, or left out of the build, nothing runs, and `TriageOwnerUtterances`
   (the call the progress conversation makes when the owner comes back) answers `ErrOwnerUtteranceTriageUnavailable`.
-  The core never names the module. A round also asks the Task Kernel's own gate (`tasks_kernel`) and writes nothing
-  while it is off. The lines stay `pending` meanwhile; nothing is lost.
-- **When**: the loop looks at the queue every minute and runs a round at once when 20 lines are pending, else when any
-  is and the last round was 5 minutes ago. A round holds the manager's background lease `owner-words-triage`
+  The core never names the module. A round requires the Task Kernel's own gate (`tasks_kernel`) and the module
+  setting `assistant.owner_words_triage_enabled`. Automatic task creation from messages is off by default.
+- With Task Workspace and the Task Kernel enabled, set `assistant.owner_words_triage_enabled`
+  to `true` via `persona_settings` and approve the change. A full-access client can also send
+  `PATCH /api/v1/assistant` (or `PUT`) with `{"owner_words_triage_enabled":true}`. `GET /api/v1/assistant` shows the
+  effective value while the module is loaded. Set `false` to turn it off or `null` to restore the default. With
+  triage off, scheduled and progress-triggered rounds skip the lease, model and task creation. The queue keeps its
+  pending lines under the existing retention rules.
+- When enabled, the loop checks the queue every minute. A round starts when 20 lines are pending, or when any line is
+  pending and the last round was 5 minutes ago. A round holds the manager's background lease `owner-words-triage`
   (`manager_background_leases`), so no two rounds sort the same lines.
 - **What a round takes**: the newest pending lines that arrived in the last 48 hours and that the owner has not sorted
-  themselves, in at most 3 batches of 20, one model call each. Older lines stay pending. So turning the Task Workspace
-  on sorts the last two days' backlog, newest first, 60 lines a round.
+  themselves, in at most 3 batches of 20, one model call each. Older lines stay pending. Turning automatic triage on
+  sorts the last two days' backlog, newest first, 60 lines a round.
 - **The model**: the purpose `owner_words.triage` under Sorting (`inbox.triage`), whose model it follows. The prompt is
   `server/internal/prompts/assistant/owner_words_triage.md` (English, its reasons and titles in the owner's language);
   the user message is JSON data (`prompts.OwnerWordsTriageInput`): the lines oldest first with their time, channel,
@@ -223,7 +229,8 @@ conclusions (`todo_get`) and does not review acceptance again.
   keeps it. On request: the main chat's tool `workspace_progress` ("how is it going?") and
   `POST /api/v1/modules/task-workspace/progress` (the Task Workspace's Progress button: `202` with `{started, tasks,
   waiting}`, `503` while unavailable). One run at a time: the background lease `owner-words-progress`.
-- **A run**: it takes the lease and runs one triage round, so the newest words are sorted. It **lists** the open tasks
+- Both progress triggers take the progress lease and run one triage round if the owner has opted in. They then
+  **list** the open tasks
   (`todos` of item type `task`) with new activity by cursors only: a linked session (`todo_agents`) whose `rev` moved
   past the cursor the last run left (one no run read counts when it changed within a day), or a line of the owner's on
   the task from the last 7 days with no response yet. Newest activity first, at most 12 a run; the rest are named "not

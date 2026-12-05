@@ -17,12 +17,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
-// putSettings is PUT /api/v1/assistant: what the body sets changes ("-" as main clears it); a launcher is checked
-// on the assistant's machine and goes into Model configuration › Main chat too.
+// putSettings applies the partial profile update for PUT and PATCH /api/v1/assistant.
 func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if !fullRole(r) {
 		apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change settings"))
@@ -41,6 +41,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		Permission                 json.RawMessage `json:"default_permission_mode"`
 		Readonly                   json.RawMessage `json:"readonly_mode"`
 		OrchestrationPolicyRaw     json.RawMessage `json:"orchestration_policy"`
+		OwnerWordsTriagePatch      json.RawMessage `json:"owner_words_triage_enabled"`
 		// Supervision prompts are saved only after the persona_settings approval. Keep ignoring these keys here.
 		LeaderAcceptancePromptIgnored json.RawMessage `json:"leader_acceptance_prompt"`
 		AutoReviewFocusPromptIgnored  json.RawMessage `json:"auto_review_focus_prompt"`
@@ -60,6 +61,19 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
+	}
+	if in.OwnerWordsTriagePatch != nil {
+		setting, ok := s.modules.Setting(modapi.OwnerWordsTriageEnabledKey)
+		if !ok {
+			apierr.Write(w, http.StatusBadRequest, unavailableModuleSetting(modapi.OwnerWordsTriageEnabledKey))
+			return
+		}
+		value, err := setting.Check(in.OwnerWordsTriagePatch)
+		if err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		in.OwnerWordsTriageEnabled = moduleValue(value)
 	}
 	labsSeen, err := settings.NormalizeLabsSeen(in.LabsSeen)
 	if err != nil {
@@ -412,6 +426,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := s.updateSettingsSave(ctx, func(v *Settings) error {
 		beforeTodoSettings = *v
+		if in.OwnerWordsTriagePatch != nil {
+			v.OwnerWordsTriageEnabled = in.OwnerWordsTriageEnabled
+		}
 		seen, err := settings.MergeLabsSeen(v.LabsSeen, labsSeen)
 		if err != nil {
 			return err

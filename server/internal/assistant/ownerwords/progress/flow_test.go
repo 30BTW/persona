@@ -145,6 +145,49 @@ func TestTheOwnerComingBackStartsARun(t *testing.T) {
 	}
 }
 
+func TestProgressWithTriageOff(t *testing.T) {
+	for _, trigger := range []string{"manual", "on return"} {
+		t.Run(trigger, func(t *testing.T) {
+			w := newWorld(t)
+			w.host.SetTriageSetting("true")
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- w.triage.Run(ctx) }()
+			t.Cleanup(func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			})
+			w.waitFor("triage checked the empty queue", func() bool { return w.st.Counts() != 0 })
+			w.host.SetTriageSetting("false")
+			w.task("todo_login", "Fix the login page", nil, "fix the redirect")
+			id := w.st.Put(db.OwnerUtteranceRow{At: time.Now().UTC(), Channel: db.UtteranceChannelPersona,
+				MachineID: "mac-hub", SessionID: "main-1", ItemID: "pending", Text: "Plan the trip.", Source: db.UtteranceSourceOwnerApp})
+			w.run(2 * time.Hour)
+			if trigger == "manual" {
+				if got, err := w.p.Start(ctx); err != nil || !got.Started {
+					t.Fatalf("Start = %+v, %v", got, err)
+				}
+			} else {
+				now := time.Now().UTC()
+				w.p.Presence(now.Add(-3*time.Hour), modapi.OwnerPresenceOffline)
+				w.p.Presence(now, modapi.OwnerPresenceOnline)
+			}
+			if started := w.started(); !strings.Contains(started.Text, "todo_login") {
+				t.Errorf("the progress summary omitted the existing task: %s", started.Text)
+			}
+			if got := w.st.LeaseRequests(); got != 1 || len(w.host.Created()) != 0 {
+				t.Errorf("lease requests = %d, tasks created = %d, want one progress lease and no new tasks", got, len(w.host.Created()))
+			}
+			pending, err := w.st.PendingOwnerUtterances(ctx, time.Now().Add(-time.Hour), 10)
+			if err != nil || len(pending) != 1 || pending[0].ID != id {
+				t.Errorf("the unsorted message was not kept pending: %+v, %v", pending, err)
+			}
+		})
+	}
+}
+
 // Without the loop (the module off) nothing runs: Start answers unavailable and presence is ignored.
 func TestNothingRunsWithoutTheLoop(t *testing.T) {
 	w := newWorld(t)

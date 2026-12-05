@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -425,6 +426,18 @@ func TestSettingsTool(t *testing.T) {
 	}
 	if out := tool(`{"action":"get","key":"assistant.main_tasks_quiet"}`); out != "true" {
 		t.Fatalf("quiet: %s", out)
+	}
+	if key := modapi.OwnerWordsTriageEnabledKey; slices.Contains(ownSettingKeys(s), key) {
+		get := `{"action":"get","key":"` + key + `"}`
+		if out := tool(get); out != "false" {
+			t.Fatalf("triage default: %s", out)
+		}
+		for _, step := range []struct{ proposed, want string }{{"true", "true"}, {"null", "false"}} {
+			go answer(true)
+			if out := tool(`{"action":"set","key":"` + key + `","value":` + step.proposed + `}`); !strings.Contains(out, "updated") || tool(get) != step.want {
+				t.Fatalf("triage setting %s: %s", step.proposed, out)
+			}
+		}
 	}
 }
 

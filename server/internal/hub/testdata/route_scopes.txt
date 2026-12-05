@@ -604,6 +604,7 @@ agents.read          GET /api/v1/workspaces
 -                    GET {link.StreamPath}
 -                    GET {peerPath}
 -                    PATCH /api/v1/agent-shares/{share_id}
+-                    PATCH /api/v1/assistant
 -                    PATCH /api/v1/assistant/conversations/{id}/topics/items/{item_id}
 -                    PATCH /api/v1/assistant/extension-trust/{id}
 -                    PATCH /api/v1/assistant/memory/{name}

@@ -85,9 +85,10 @@ func (m Module) Register(h modapi.Host) error {
 			return err
 		}
 	}
-	// The triage of the owner's words into the workspace's tasks runs only while this module is loaded: its loop is
-	// this job, and with no module running it the core's triage answers unavailable (docs/assistant/owner-utterances.md
-	// "Triage").
+	if err := h.AddSetting(ownerWordsTriageSetting()); err != nil {
+		return err
+	}
+	// The module owns the loop. Each round reads the current opt-in (docs/assistant/owner-utterances.md "Triage").
 	words := h.OwnerUtterances()
 	if words != nil {
 		if err := h.AddBackgroundJob(ownerWordsTriageJob, words.RunOwnerUtteranceTriage); err != nil {

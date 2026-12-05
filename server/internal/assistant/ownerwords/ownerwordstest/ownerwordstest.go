@@ -36,11 +36,12 @@ type Store struct {
 	Busy      bool
 	FailSorts int // the next FailSorts triage writes fail
 	// OnRenew answers a renewal of the background lease (nil: renewed); a test makes it say the lease was lost.
-	OnRenew  func() error
-	tw       *taskWords
-	pw       *progressWords
-	counts   int
-	renewals int
+	OnRenew       func() error
+	tw            *taskWords
+	pw            *progressWords
+	counts        int
+	leaseRequests int
+	renewals      int
 }
 
 var (

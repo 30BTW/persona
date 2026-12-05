@@ -7,3 +7,6 @@ func RenewEvery(t *Triage, d time.Duration) { t.renew = d }
 
 // ErrLeaseLost is the error of a round whose lease another holder took over.
 var ErrLeaseLost = errLeaseLost
+
+var Due = (*Triage).due
+var Sort = (*Triage).sort

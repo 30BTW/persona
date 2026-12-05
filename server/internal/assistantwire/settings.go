@@ -8,6 +8,10 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
+const RoutePatchAssistantSettings = "PATCH /api/v1/assistant"
+
+func init() { Routes = append(Routes, RoutePatchAssistantSettings) }
+
 // ---- the assistant's settings, and the conversations the hub's features start (docs/assistant/assistant.md "Boundary with hub") ----
 
 // Profile is the assistant's settings (settings `assistant`, its own) as the hub's own features need them, in every

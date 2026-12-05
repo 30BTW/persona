@@ -166,8 +166,12 @@ func (s *Service) ownSettings() []ownSetting {
 	})
 }
 
-// moduleSettingKeys are the keys below that a feature module serves (modules.go moduleStored).
-var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true, weeklyReviewSettingKey: true, modapi.OwnerWordsProgressAwayKey: true}
+var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true, weeklyReviewSettingKey: true, modapi.OwnerWordsProgressAwayKey: true, modapi.OwnerWordsTriageEnabledKey: true}
+
+func (s *Service) ownModuleSetting(key, cardKey, applied string) ownSetting {
+	return ownSetting{Setting: settings.ManagerEntry(key, []string{"get", "set"}),
+		get: s.moduleSettingGet(key), set: s.moduleSettingSet(key, cardKey, applied)}
+}
 
 func (s *Service) allOwnSettings() []ownSetting {
 	getSet := []string{"get", "set"}
@@ -311,16 +315,10 @@ func (s *Service) allOwnSettings() []ownSetting {
 		{Setting: settings.ManagerEntry("assistant.leaders", getSet),
 			get: s.getLeaders,
 			set: s.setLeaders},
-		{Setting: settings.ManagerEntry("assistant.briefing_waits", getSet),
-			get: s.moduleSettingGet("assistant.briefing_waits"),
-			set: s.moduleSettingSet("assistant.briefing_waits", "change_briefing_waits",
-				"assistant.briefing_waits updated; the next briefing's deterministic wait lists use it.")},
-		{Setting: settings.ManagerEntry(weeklyReviewSettingKey, getSet),
-			get: s.moduleSettingGet(weeklyReviewSettingKey),
-			set: s.moduleSettingSet(weeklyReviewSettingKey, "change_weekly_review",
-				weeklyReviewSettingKey+" updated; the next weekly review follows it.")},
-		{Setting: settings.ManagerEntry(modapi.OwnerWordsProgressAwayKey, getSet),
-			get: s.moduleSettingGet(modapi.OwnerWordsProgressAwayKey), set: s.moduleSettingSet(modapi.OwnerWordsProgressAwayKey, "change_progress_away", modapi.OwnerWordsProgressAwayKey+" updated.")},
+		s.ownModuleSetting("assistant.briefing_waits", "change_briefing_waits", "assistant.briefing_waits updated; the next briefing's deterministic wait lists use it."),
+		s.ownModuleSetting(weeklyReviewSettingKey, "change_weekly_review", weeklyReviewSettingKey+" updated; the next weekly review follows it."),
+		s.ownModuleSetting(modapi.OwnerWordsProgressAwayKey, "change_progress_away", modapi.OwnerWordsProgressAwayKey+" updated."),
+		s.ownModuleSetting(modapi.OwnerWordsTriageEnabledKey, "change_owner_words_triage", modapi.OwnerWordsTriageEnabledKey+" updated."),
 		{Setting: settings.ManagerEntry("assistant.interject_background", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.interjectBackground(ctx)), nil },
 			set: s.setInterjectBackground},
@@ -694,8 +692,7 @@ func orNone(s string) string {
 	return s
 }
 
-// settingTitles are the settings' titles for the card the user approves on, in this file's namespace (Title stays
-// what the assistant reads).
+// settingTitles supplies localized titles for approval cards.
 var settingTitles = map[string]string{modulesKey: "title_modules", standingAuthorizationsKey: "title_standing_authorizations", "assistant.notes": "title_notes", "assistant.main_tasks_quiet": "title_main_tasks_quiet", "assistant.supervised_tasks_quiet_unread": "title_supervised_tasks_quiet_unread",
 	"assistant.idle_auto_compact": "title_idle_auto_compact", "assistant.idle_auto_compact_minutes": "title_idle_auto_compact_minutes", "assistant.idle_auto_compact_tokens": "title_idle_auto_compact_tokens",
 	"assistant.main_auto_compact_tokens": "title_main_auto_compact_tokens",
@@ -709,6 +706,7 @@ var settingTitles = map[string]string{modulesKey: "title_modules", standingAutho
 	autopullIdleDirectionsKey:             "title_autopull_idle_directions",
 	autopullReplenishIdleDirectionsKey:    "title_autopull_replenish_idle_directions",
 	"assistant.task_workspace_preference": "title_task_workspace_preference",
+	modapi.OwnerWordsTriageEnabledKey:     "owner_words_triage_title",
 	"assistant.start_requested_tasks":     "title_start_requested_tasks", "assistant.launcher": "title_launcher", "assistant.limit_fallbacks": "title_limit_fallbacks", "assistant.rulebooks": "title_rulebooks",
 	"assistant.machine_fallbacks": "title_machine_fallbacks", "assistant.machine_fallback_minutes": "title_machine_fallback_minutes",
 	"assistant.recording_days": "title_recording_days", "assistant.recording_audio_days": "title_recording_audio_days", "assistant.recording_text_days": "title_recording_text_days", "assistant.delivery_gate": "title_delivery_gate", "assistant.done_needs_delivery": "title_done_needs_delivery",

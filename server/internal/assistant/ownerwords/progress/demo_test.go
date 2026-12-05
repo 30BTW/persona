@@ -197,6 +197,7 @@ func TestEndToEndDemo(t *testing.T) {
 
 	var pending map[string]int64
 	// The triage model: the test line goes to the login task, the release notes open a task, the logout is unsure.
+	fake.SetTriageSetting("true")
 	fake.Model = fakeModel(t, rec, "triage", func(user string) string {
 		var in prompts.OwnerWordsTriageInput
 		_ = json.Unmarshal([]byte(user), &in)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -471,57 +472,40 @@ func (s *Service) runModuleJob(ctx context.Context, job modapi.BackgroundJob) {
 	}
 }
 
-// moduleValue is a module setting's value as the assistant's settings keep it: the JSON as stored, nil when never set.
-// A stored null reads as never set, so it is left out when the settings are written again, as the typed pointer it
-// replaces was.
-type moduleValue json.RawMessage
+type moduleValue = settings.ModuleValue
 
-func (v moduleValue) MarshalJSON() ([]byte, error) {
-	if len(v) == 0 {
-		return []byte("null"), nil
+// moduleField locates the stored value shared by reads and writes, including while its module is off.
+func moduleField(v *Settings, key string) *moduleValue {
+	switch key {
+	case "assistant.briefing_waits":
+		return &v.BriefingWaits
+	case weeklyReviewSettingKey:
+		return &v.WeeklyReview
+	case modapi.OwnerWordsProgressAwayKey:
+		return &v.ProgressAway
+	case modapi.OwnerWordsTriageEnabledKey:
+		return &v.OwnerWordsTriageEnabled
 	}
-	return json.RawMessage(v).MarshalJSON()
-}
-
-func (v *moduleValue) UnmarshalJSON(data []byte) error {
-	if string(bytes.TrimSpace(data)) == "null" {
-		*v = nil
-		return nil
-	}
-	*v = append(moduleValue(nil), data...) // a copy: never the backing array of a value another copy holds
 	return nil
 }
 
-// moduleStored is what is stored for a module setting key (nil: never set). Each module key the assistant keeps in
-// its own settings has its field here, so a switched-off module's value stays as it was.
 func moduleStored(v Settings, key string) json.RawMessage {
-	switch key {
-	case "assistant.briefing_waits":
-		return json.RawMessage(v.BriefingWaits)
-	case weeklyReviewSettingKey:
-		return json.RawMessage(v.WeeklyReview)
-	case modapi.OwnerWordsProgressAwayKey:
-		return json.RawMessage(v.ProgressAway)
+	if field := moduleField(&v, key); field != nil {
+		return json.RawMessage(*field)
 	}
 	return nil
 }
 
 func moduleStore(v *Settings, key string, raw json.RawMessage) error {
+	field := moduleField(v, key)
+	if field == nil {
+		return errors.New(key + " has no place in the assistant's settings")
+	}
 	if string(bytes.TrimSpace(raw)) == "null" {
 		raw = nil
 	}
-	switch key {
-	case "assistant.briefing_waits":
-		v.BriefingWaits = moduleValue(raw)
-		return nil
-	case weeklyReviewSettingKey:
-		v.WeeklyReview = moduleValue(raw)
-		return nil
-	case modapi.OwnerWordsProgressAwayKey:
-		v.ProgressAway = moduleValue(raw)
-		return nil
-	}
-	return errors.New(key + " has no place in the assistant's settings")
+	*field = moduleValue(raw)
+	return nil
 }
 
 func unavailableModuleSetting(key string) error {
@@ -539,10 +523,8 @@ func (s *Service) moduleSettingGet(key string) func(ctx context.Context) (string
 	}
 }
 
-// moduleSettingSet is an ordinary persona_settings change of a module setting: the tool only prepares a before/after
-// card (cardKey, in the settings tool's namespace, with before and after), and the existing approval path calls apply.
-// null restores the module's defaults. The allowlisted briefing setting also carries its raw state for the audited
-// automatic path; switch-off keeps the module's effective-value no-op behavior.
+// moduleSettingSet prepares the approval card and its save operation. Null restores the module's default.
+// The briefing setting also carries its raw state for audited automatic approval.
 func (s *Service) moduleSettingSet(key, cardKey, applied string) func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	return func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 		m, ok := s.modules.Setting(key)

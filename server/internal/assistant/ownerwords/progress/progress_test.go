@@ -35,6 +35,7 @@ type world struct {
 	base   *platformtest.FakeBase
 	host   *progresstest.Host
 	p      *progress.Progress
+	triage *triage.Triage
 	mu     sync.Mutex
 	items  map[string][]proto.Item // session → its transcript
 	reads  []map[string]any        // the session.items calls, as asked
@@ -49,7 +50,8 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, st: &ownerwordstest.Store{}, base: platformtest.NewBase(t), items: map[string][]proto.Item{}}
 	w.base.SetHello(assistantwire.Hello{Locale: "en"})
 	w.host = progresstest.New(w.base, w.st)
-	w.p = progress.New(w.host, triage.New(w.host))
+	w.triage = triage.New(w.host)
+	w.p = progress.New(w.host, w.triage)
 	w.base.HandleCalls(func(_ context.Context, _, method string, params any) (any, error) {
 		if method != assistantwire.DeviceSessionItems {
 			return nil, fmt.Errorf("unexpected call %s", method)

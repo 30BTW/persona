@@ -102,6 +102,7 @@ func newWorld(t *testing.T, answer func(prompts.OwnerWordsTriageInput) string) *
 	model, client := newModel(t, answer)
 	host := &ownerwordstest.TriageHost{FakeBase: platformtest.NewBase(t), Database: st, Model: client}
 	host.SetHello(assistantwire.Hello{Locale: string(i18n.En)})
+	host.SetTriageSetting("true")
 	return &world{st: st, host: host, model: model, t: triage.New(host)}
 }
 
@@ -277,6 +278,42 @@ func TestNothingRunsWithoutTheModuleOrTheExperiment(t *testing.T) {
 	}
 	if calls := w.model.calls(); len(calls) != 0 || w.row(id).TriageState != db.UtteranceStatePending {
 		t.Errorf("%d model calls, line %s: want none, pending", len(calls), w.row(id).TriageState)
+	}
+}
+
+func TestTriageRequiresOptIn(t *testing.T) {
+	for name, saved := range map[string]string{"unset": "", "false": "false", "null": "null", "invalid": `"true"`} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, func(in prompts.OwnerWordsTriageInput) string {
+				return rows(fmt.Sprintf(`{"id":%q,"outcome":"new","title":"Plan the trip","reason":"New request."}`, in.Lines[0].ID))
+			})
+			w.run(t)
+			w.host.SetTriageSetting(saved)
+			id := w.put(time.Minute, "s", "Plan the trip.", chat)
+			ctx := t.Context()
+			counts := w.st.Counts()
+			if triage.Due(w.t, ctx, time.Time{}) {
+				t.Error("a round is due while triage is off")
+			}
+			if got, err := triage.Sort(w.t, ctx); err != nil || got != (modapi.OwnerUtteranceTriageReport{}) {
+				t.Errorf("sort while off = %+v, %v", got, err)
+			}
+			if got, err := w.t.Now(ctx); err != nil || got != (modapi.OwnerUtteranceTriageReport{}) {
+				t.Errorf("Now while off = %+v, %v", got, err)
+			}
+			if w.st.Counts() != counts || w.st.LeaseRequests() != 0 || len(w.model.calls()) != 0 || len(w.host.Created()) != 0 ||
+				w.row(id).TriageState != db.UtteranceStatePending {
+				t.Fatal("disabled triage touched the queue, leased a round, called the model, or created a task")
+			}
+			w.host.SetTriageSetting("true")
+			if !triage.Due(w.t, ctx, time.Time{}) {
+				t.Fatal("the pending line is not due after enabling triage")
+			}
+			if got, err := w.t.Now(ctx); err != nil || got.Opened != 1 || len(w.model.calls()) != 1 ||
+				len(w.host.Created()) != 1 || w.row(id).TriageState != db.UtteranceStateSorted {
+				t.Fatalf("Now after enabling triage = %+v, %v", got, err)
+			}
+		})
 	}
 }
 

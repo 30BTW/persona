@@ -279,12 +279,20 @@ func (s *Store) SetBusy(busy bool) {
 func (s *Store) AcquireManagerBackgroundLease(_ context.Context, name, holder string, ttl time.Duration) (*db.ManagerBackgroundLease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.leaseRequests++
 	w := s.words()
 	if s.Busy || w.held != "" && w.held != holder {
 		return nil, nil
 	}
 	w.held = holder
 	return &db.ManagerBackgroundLease{Name: name, Holder: holder, Token: holder, ExpiresAt: time.Now().Add(ttl)}, nil
+}
+
+// LeaseRequests counts attempts to acquire a background lease.
+func (s *Store) LeaseRequests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.leaseRequests
 }
 
 // RenewManagerBackgroundLease counts a renewal (Renewals) and answers what OnRenew says; without OnRenew it keeps the
@@ -370,15 +378,25 @@ func (s *Store) Put(r db.OwnerUtteranceRow) int64 {
 // CreateErr when set).
 type TriageHost struct {
 	*platformtest.FakeBase
-	Database  *Store
-	Model     *ai.Client
-	CreateErr error
-	kernelOff atomic.Bool
-	created   []db.TriageTask
+	Database      *Store
+	Model         *ai.Client
+	CreateErr     error
+	kernelOff     atomic.Bool
+	triageSetting atomic.Pointer[string]
+	created       []db.TriageTask
 }
 
 // SetKernelOff switches the Task Kernel experiment off (or on again), while a triage may run.
 func (h *TriageHost) SetKernelOff(off bool) { h.kernelOff.Store(off) }
+
+func (h *TriageHost) SetTriageSetting(raw string) { h.triageSetting.Store(&raw) }
+
+func (h *TriageHost) TriageSetting(context.Context) []byte {
+	if raw := h.triageSetting.Load(); raw != nil && *raw != "" {
+		return []byte(*raw)
+	}
+	return nil
+}
 
 var _ triage.Host = (*TriageHost)(nil)
 

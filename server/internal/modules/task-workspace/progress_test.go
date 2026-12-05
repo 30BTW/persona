@@ -22,7 +22,7 @@ func TestTaskWorkspaceRunsTheProgressConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	info := (Module{}).Info()
-	if !slices.Contains(info.Settings, progressAwayKey) || len(h.settings) != 1 || h.settings[0].Key != progressAwayKey {
+	if !slices.Contains(info.Settings, progressAwayKey) || !slices.ContainsFunc(h.settings, func(s modapi.Setting) bool { return s.Key == progressAwayKey }) {
 		t.Fatalf("settings: manifest %v, added %d", info.Settings, len(h.settings))
 	}
 	if !slices.Contains(info.BackgroundJobs, ownerWordsProgressJob) || !slices.Contains(info.HubRoutes, "POST "+modapi.TaskWorkspacePath+"/progress") {

@@ -121,7 +121,7 @@ func (p *Progress) begin(ctx context.Context, k kick) {
 	if p.triage != nil {
 		if rep, err := p.triage.Now(ctx); err != nil && !errors.Is(err, modapi.ErrOwnerUtteranceTriageUnavailable) {
 			p.host.Logf("assistant: owner words progress: triage round: %v", err)
-		} else if err == nil {
+		} else if err == nil && rep != (modapi.OwnerUtteranceTriageReport{}) {
 			p.host.Logf("assistant: owner words progress: triage round sorted %d, %d left", rep.Attached+rep.Opened+rep.NotTask+rep.Unsure, rep.Left)
 		}
 	}

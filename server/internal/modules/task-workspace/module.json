@@ -6,7 +6,7 @@
   "default": "off",
   "title": "Task Workspace",
   "feature": "module.task-workspace",
-  "settings": ["assistant.progress_away_hours"],
+  "settings": ["assistant.progress_away_hours", "assistant.owner_words_triage_enabled"],
   "hub_routes": [
     "GET /api/v1/modules/task-workspace/board",
     "GET /api/v1/modules/task-workspace/history",

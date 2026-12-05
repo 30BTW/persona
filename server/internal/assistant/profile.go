@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
@@ -326,17 +327,14 @@ type Settings struct {
 	// MachineFallbackMinutes is how many minutes a computer must stay offline before automatic failover moves
 	// conversations or falls back default routines to MachineFallbacks (#15119). nil or 0 uses the 10-minute default.
 	MachineFallbackMinutes *int `json:"machine_fallback_minutes,omitempty"`
-	// BriefingWaits tunes only the deterministic wait rows in morning/evening facts: the briefing module's setting
-	// (internal/modules/briefing, Waits), kept here as stored, also while the module is off. Nil uses the module's
-	// defaults (the supervision thresholds); changes go through persona_settings' ordinary owner approval (modules.go),
-	// except the administrator's exact reversible-setting switch for this key.
+	// BriefingWaits tunes the briefing's deterministic wait rows. Nil uses the supervision thresholds. Changes use
+	// persona_settings' owner approval or the allowlisted reversible-setting approval in modules.go.
 	BriefingWaits moduleValue `json:"briefing_waits,omitempty"`
-	// WeeklyReview is the weekly-review module's setting (internal/modules/weekly-review, #19125): when the review is
-	// prepared on its own and which sources it reads. Kept here as stored, also while the module is off; nil uses the
-	// module's defaults.
+	// WeeklyReview sets when the module prepares a review and which sources it reads (#19125).
 	WeeklyReview moduleValue `json:"weekly_review,omitempty"`
-	// ProgressAway is the Task Workspace's away threshold for the progress conversation (modapi.OwnerWordsProgressAwayKey).
-	ProgressAway moduleValue `json:"progress_away_hours,omitempty"`
+	// Task Workspace stores its progress threshold and its default-off opt-in to automatic triage here.
+	ProgressAway            moduleValue `json:"progress_away_hours,omitempty"`
+	OwnerWordsTriageEnabled moduleValue `json:"owner_words_triage_enabled,omitempty"`
 	// InterjectBackground: a message the user sends while a Claude conversation is still answering moves what runs in
 	// the foreground (Bash commands, subagents) to the background, so the message is taken up at once instead of after
 	// them (Claude Code 2.1.139 or later, node/assistant_interject.go). nil is off (the default). A round the
@@ -1101,8 +1099,6 @@ func (s *Service) settingsChanged(ctx context.Context) {
 	s.publish(ctx)
 }
 
-// ---- GET / PUT /api/v1/assistant, the warm-up, the memory ----
-
 // assistantCwd is this manager's assistant directory on d, or "" while d has not reported its home.
 func (s *Service) assistantCwd(d Device) string {
 	return stateDirOn(d.Home, d.DataDir, identity.AssistantDirName(s.id))
@@ -1270,6 +1266,9 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 }
 
 func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, withArchived, includeTopicSummaries bool, space ...string) (assistantView, bool, error) {
+	if setting, ok := s.modules.Setting(modapi.OwnerWordsTriageEnabledKey); ok {
+		v.OwnerWordsTriageEnabled = moduleValue(setting.Value(json.RawMessage(v.OwnerWordsTriageEnabled)))
+	}
 	v.Leaders = s.listedDirectionLeaders(ctx, v.Leaders)
 	sp := ""
 	if len(space) > 0 {
@@ -1501,6 +1500,7 @@ func (s *Service) profileRoutes() {
 		apierr.WriteJSON(w, out)
 	})
 	s.handle("PUT /api/v1/assistant", s.putSettings)
+	s.handle(assistantwire.RoutePatchAssistantSettings, s.putSettings)
 	settings.CopyRoutes(s.handle, settingsHost{s})
 	s.approvalExplanationRoute()
 	// warm: the app opened the chat tab; get a process ready so the first message skips claude's startup, and say what
