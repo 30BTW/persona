@@ -1,12 +1,10 @@
 {
-  "agent_session": "Agent の会話",
   "estimate_due_minutes": "進捗確認の目安に到達（{minutes} 分）",
-  "raw": "元のプロンプトを表示",
+  "open_session": "会話を開く",
   "section_evidence": "確認資料",
   "section_latest": "Agent の最後のメッセージ",
   "section_question": "回答待ち",
   "section_report": "Agent からの報告",
-  "section_request": "元の依頼",
   "signal_all_stopped": "すべての Agent が停止",
   "signal_ask": "Agent からの質問",
   "signal_check": "定期チェック",

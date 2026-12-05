@@ -10,6 +10,7 @@ import { emptyTaskIndex } from "../../lib/tasks";
 import type { Item, Machine } from "../../lib/types";
 import { ChatContext } from "./chat-context";
 import { ChatLineView } from "./Lines";
+import SupervisionInput from "./SupervisionInput";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -36,8 +37,11 @@ const structured = [
   "   它给的证据：",
   "   - [Release checks](https://example.com/checks)",
   "   - [Unsafe link](javascript:alert%281%29)",
+  "   它交回的文件（已经放到你这台电脑上，直接读；不要让它贴内容）：",
+  "   - preview.png：/tmp/fictional-preview.png",
 ].join("\n");
 const u: Item = { id: "input#0", seq: 1, role: "user", kind: "text", text: input };
+const image: Item = { id: "input#1", seq: 1, role: "user", kind: "image" };
 const thought: Item = { id: "thought#0", seq: 2, role: "assistant", kind: "thinking", text: "Inspecting fictional evidence" };
 const use: Item = { id: "read#0", seq: 3, role: "assistant", kind: "tool_use", tool_use_id: "read-call", tool_name: "Read", tool_input: { file_path: "/tmp/fictional-example.txt" } };
 const result: Item = { id: "read-result#0", seq: 4, role: "user", kind: "tool_result", tool_use_id: "read-call", text: "Fictional source text" };
@@ -214,44 +218,58 @@ describe("quiet supervision rendering", () => {
     expect(host.querySelectorAll("[data-answer]")).toHaveLength(2);
   });
 
-  it("opens the structured input, links the task, Agent and named direction, and keeps the raw prompt one click away", async () => {
+  it("opens a compact report with evidence and links to the task, Agent and other conversation", async () => {
     await initI18n("en");
     act(() => {
       seedMachines([{ id: "example-computer", name: "Example computer", online: true }]);
       applyLeadersEvent([{ id: "direction-example", name: "Release planning" }]);
     });
-    draw([{ ...u, text: structured }, finish, receipt, answer]);
+    draw([{ ...u, text: structured }, image, finish, receipt, answer]);
     expect(host.querySelector("[data-supervision-summary]")).toBeNull();
     await openTrace();
 
     const summary = host.querySelector("[data-supervision-summary]")!;
     expect(summary.textContent).toContain("Estimated check-in reached (6 min)");
     expect(summary.textContent).toContain("Example computer");
-    for (const noise of ["relay_id", "<persona-context", "<persona-supervision", "todo_get", "signal=", "session_id", "Agent System Context Initialization"]) {
-      expect(summary.textContent).not.toContain(noise);
-    }
+    const trace = host.querySelector("[data-supervision-input]")!;
+    expect(trace.querySelector("[data-supervision-raw], details, pre, blockquote, img")).toBeNull();
+    expect(trace.textContent).not.toMatch(/relay_id|todo_get|signal=|session_id|Agent System Context Initialization|First line|fictional-preview/);
     const links = [...summary.querySelectorAll<HTMLAnchorElement>("a[href]")];
     expect(links.map((a) => [a.textContent, new URL(a.href).pathname])).toEqual([
       ["Release notes", "/todos/todo_example"],
-      ["Agent conversation", "/s/example-computer/1234abcd"],
+      ["Open session", "/s/example-computer/1234abcd"],
       ["From Release planning", "/persona/direction-example"],
       ["Release checks", "/checks"],
     ]);
-    const quote = summary.querySelector('[data-supervision-section="request"] blockquote blockquote')!;
-    expect(quote.textContent).toContain("First line");
-    expect(quote.textContent).toContain("Second line");
-    expect(quote.querySelector("br")).not.toBeNull();
+    expect([...summary.querySelectorAll("[data-supervision-section]")].map((section) => section.getAttribute("data-supervision-section"))).toEqual(["report", "evidence"]);
     expect(summary.querySelector('[data-supervision-section="report"] strong')?.textContent).toBe("Checks passed");
+    expect(summary.querySelector('[data-supervision-section="report"]')?.textContent).not.toContain("Agent report");
+    expect(summary.querySelector('[data-supervision-section="evidence"] > p')?.textContent).toBe("Evidence");
+    expect(summary.querySelector('[data-supervision-section="evidence"] ul li a')?.textContent).toBe("Release checks");
+  });
 
-    const raw = host.querySelector<HTMLDetailsElement>("[data-supervision-raw]")!;
-    const control = raw.querySelector("summary")!;
-    expect(control.textContent?.trim()).toBe("Show raw prompt");
-    expect(raw.open).toBe(false);
-    act(() => control.click());
-    expect(raw.open).toBe(true);
-    expect(raw.querySelector("pre")?.textContent).toBe(structured);
-    act(() => control.click());
-    expect(raw.open).toBe(false);
+  it("labels a report that follows an earlier section", async () => {
+    await initI18n("en");
+    const text = structured.replace("   它说：", "   它在问：Ready to review?\n   它说：");
+    draw([{ ...u, text }, finish, receipt, answer]);
+    await openTrace();
+    expect(host.querySelector('[data-supervision-section="question"] > p')?.textContent).toBe("Waiting for an answer");
+    expect(host.querySelector('[data-supervision-section="report"] > p')?.textContent).toBe("Agent report");
+  });
+
+  it("omits the source link when it points to the current conversation", async () => {
+    act(() => applyLeadersEvent([{ id: "fictional-chat", name: "Current conversation" }]));
+    draw([{ ...u, text: structured.replaceAll("direction-example", "fictional-chat") }, finish, receipt, answer]);
+    await openTrace();
+    const header = host.querySelector("[data-supervision-summary] header")!;
+    expect(header.querySelector("a[href*='/persona/fictional-chat']")).toBeNull();
+    expect(header.textContent).not.toContain("Current conversation");
+  });
+
+  it("keeps thumbnails available when the supervision input only has images", () => {
+    act(() => root.render(<SupervisionInput items={[{ ...u, text: " " }, image]} mid="fictional-machine" sid="fictional-chat" />));
+    expect(host.querySelector("[data-supervision-input] button img")).not.toBeNull();
+    expect(host.querySelector("[data-supervision-input] pre")).toBeNull();
   });
 
   it("uses a canonical task link for an unsafe URL and omits an ambiguous Agent target and the internal source title", async () => {
@@ -266,7 +284,7 @@ describe("quiet supervision rendering", () => {
     const summary = host.querySelector("[data-supervision-summary]")!;
     expect(summary.querySelector("h3 a")?.getAttribute("href")).toBe(location.origin + "/todos?id=todo_example");
     expect(summary.textContent).toContain("Source conversation");
-    expect(summary.textContent).not.toMatch(/Agent conversation|1234abcd|Agent System Context Initialization/);
+    expect(summary.textContent).not.toMatch(/Open session|1234abcd|Agent System Context Initialization/);
   });
 
   it("keeps a different injected message as original text within the opened trace", async () => {
@@ -278,15 +296,16 @@ describe("quiet supervision rendering", () => {
   });
 
   it.each([
-    ["en", "Estimated check-in reached (6 min)", "Show raw prompt"],
-    ["zh-Hans", "到达预计检查时间（6 分钟）", "查看原始提示词"],
-    ["ja", "進捗確認の目安に到達（6 分）", "元のプロンプトを表示"],
-  ] as const)("localizes the %s reason and raw prompt control", async (lang, reason, raw) => {
+    ["en", "Estimated check-in reached (6 min)", "Open session"],
+    ["zh-Hans", "到达预计检查时间（6 分钟）", "查看会话"],
+    ["ja", "進捗確認の目安に到達（6 分）", "会話を開く"],
+  ] as const)("localizes the %s reason and session link", async (lang, reason, link) => {
     await initI18n(lang);
+    act(() => seedMachines([{ id: "example-computer", name: "Example computer", online: true }]));
     draw([{ ...u, text: structured }, finish, receipt, answer]);
     await openTrace();
     expect(host.querySelector("[data-supervision-summary] header")?.textContent).toContain(reason);
-    expect(host.querySelector("[data-supervision-raw] summary")?.textContent?.trim()).toBe(raw);
+    expect(host.querySelector('[data-supervision-summary] a[href^="/s/"]')?.textContent?.trim()).toBe(link);
   });
 
   it("keeps multiple tasks in order, with natural labels for common and future signals", async () => {
@@ -307,7 +326,7 @@ describe("quiet supervision rendering", () => {
     draw([{ ...u, text }, finish, receipt, answer]);
     await openTrace();
     expect([...host.querySelectorAll("[data-supervision-task] header")].map((h) => h.textContent)).toEqual(
-      reasons.map(([, reason], i) => "Task " + (i + 1) + reason),
+      reasons.map(([, reason], i) => "Task " + (i + 1) + "·" + reason),
     );
   });
 });

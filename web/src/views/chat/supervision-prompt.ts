@@ -2,7 +2,7 @@ import { replaceContextBlocks, stripLeadingContextBlocks } from "../../lib/compa
 import { safeWebURL } from "../../lib/format";
 import { sourceMetadataKind } from "../../lib/message-source";
 
-type SectionKind = "request" | "report" | "latest" | "question" | "evidence";
+type SectionKind = "report" | "latest" | "question" | "evidence";
 type Section = { kind: SectionKind; text: string };
 
 export interface SupervisionTask {
@@ -25,28 +25,18 @@ const MARKER = /^<persona-supervision level="(?:info|triage|user)"\s*\/>$/;
 const ENTRY = /^(?<index>\d+)\. (?:任务)?「(?<title>.+?)」（(?:(?<id>[\w:-]+)，)?signal=(?<signal>[a-z][a-z0-9_]*)(?:\+report)?(?:，链接 (?<url>[^\s，]+?))?(?:，来源对话：(?:「(?<originTitle>.*?)」（(?<namedOrigin>[\w.:-]+)）|(?<origin>[\w.:-]+))(?:，链接 (?<originURL>[^\s，]+?))?)?）：(?<reason>.*)$/u; // i18n-ignore
 const AGENT_TAIL = /(?:；在 (?<machine>[^；\n]+?))?(?: session_id=(?<session>[\w.:-]+))?(?:；已返工 \d+ 轮)?$/u; // i18n-ignore
 const ESTIMATE = /预估 (\d+) 分钟|\bexpected (\d+) minutes?\b|見積もりは (\d+) 分/u; // i18n-ignore: estimate_due.md
-const REQUEST_CUT = /（只引了开头，全文见(?:任务链接或)? todo_get）$/u; // i18n-ignore
-
-// Match the template's section boundaries even when a section belongs only in the raw prompt.
+// Omitted sections still mark boundaries for the sections shown in the report.
 const SECTIONS: readonly [RegExp, SectionKind?, number?][] = [
-  [/^最初的要求（[^）]* 用户原话）：/u, "request"], // i18n-ignore
+  [/^最初的要求（[^）]* 用户原话）：/u], // i18n-ignore
   [/^它说：/u, "report"], // i18n-ignore
   [/^Agent 最后说的：/u, "latest"], // i18n-ignore
   [/^它在问：/u, "question"], // i18n-ignore
   [/^- 卡片 interaction_id=[^\s（]+（.*）：/u, "question", 5], // i18n-ignore
   [/^它给的证据：/u, "evidence"], // i18n-ignore
-  [/^它交回的文件（.*）：/u, "evidence"], // i18n-ignore
+  [/^它交回的文件（.*）：/u], // i18n-ignore
   [/^它自己填的收尾记录（.*?）：/u, "report"], // i18n-ignore
   [/^(?:验收标准用 todo_get|验收标准：|所属需求：|已满足前置：|待办备注|这件事的由来|范围调整时已去掉的标准|上次结论|收件箱事件|后台督办对话推荐|leader 推荐|当时发给用户的决定|这个任务已经定下的事|启动标签最后几行|还能重试|独立评审|只读漂移检查参考)/u], // i18n-ignore
 ];
-
-/** The brief's oneLine can flatten the selection comment format written by comments.ts. */
-function restoreSelectionQuotes(text: string): string {
-  if (text.includes("\n") || !/^> Comment \d+ > Selected text: > >/u.test(text)) return text;
-  return text
-    .replace(/ (?=> Comment \d+ > Selected text:)/gu, "\n\n")
-    .replace(/ (?=> (?:Selected text:|>(?: |$)|Note:))/gu, "\n");
-}
 
 function sectionAt(line: string, index: number) {
   if (!line.startsWith("   ")) return [];
@@ -67,7 +57,7 @@ function readSections(lines: string[], markers: ReturnType<typeof sectionAt>): S
     const text = replaceContextBlocks(body, () => "")
       .replace(/^<persona-supervision(?:-round)?(?: [^>\n]+)?\s*\/>$/gm, "").replace(/^\n+/u, "").trimEnd();
     if (!text) return [];
-    return [{ kind, text: kind === "request" ? restoreSelectionQuotes(text.replace(REQUEST_CUT, "")) : text }];
+    return [{ kind, text }];
   });
 }
 

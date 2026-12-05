@@ -11,7 +11,7 @@ describe("supervision prompt", () => {
   it.each(["en", "zh-Hans", "ja"])("reads the real %s estimate with a language-neutral task frame", (lang) => {
     expect(parseSupervisionPrompt(golden("estimate_due." + lang))).toEqual([expect.objectContaining({
       id: "todo_example", title: "Example task", signal: "estimate_due", estimatedMinutes: 30,
-      sections: [{ kind: "request", text: "please fix the login crash before Friday" }],
+      sections: [],
     })]);
   });
 
@@ -35,7 +35,7 @@ describe("supervision prompt", () => {
     ]);
   });
 
-  it("restores selection markers in a flattened request and preserves the original line breaks in the report", () => {
+  it("skips quoted requests and returned files while preserving report line breaks and evidence", () => {
     const base = golden("estimate_due.en").split("   最初的要求")[0];
     const raw = [
       '<persona-context kind="message-source" title="">',
@@ -43,19 +43,26 @@ describe("supervision prompt", () => {
       "</persona-context>",
       base.trimEnd(),
       "   最初的要求（2026-12-01 用户原话）：> Comment 1 > Selected text: > > First line > > Second line（只引了开头，全文见 todo_get）",
-      "   Agent 最后说的：",
+      "   它说：",
       "   > Before",
       "   > After",
       "",
       "   **Checked**",
+      "   它给的证据：",
+      "   - https://example.com/checks",
+      "   它交回的文件（已经放到你这台电脑上，直接读；不要让它贴内容）：",
+      "   - preview.png：/tmp/fictional-preview.png",
+      "   Agent 最后说的：",
+      "   Ready to review",
     ].join("\r\n");
-    const request = "> Comment 1\n> Selected text:\n> > First line\n> > Second line";
-    expect(parseSupervisionPrompt(raw)?.[0].sections).toEqual([
-      { kind: "request", text: request },
-      { kind: "latest", text: "> Before\n> After\n\n**Checked**" },
-    ]);
-    const multiline = raw.replace("> Comment 1 > Selected text: > > First line > > Second line", request);
-    expect(parseSupervisionPrompt(multiline)?.[0].sections[0].text).toBe(request);
+    const multiline = raw.replace("> Comment 1 > Selected text: > > First line > > Second line", "> Comment 1\r\n   > Selected text:\r\n   > > First line\r\n   > > Second line");
+    for (const prompt of [raw, multiline]) {
+      expect(parseSupervisionPrompt(prompt)?.[0].sections).toEqual([
+        { kind: "report", text: "> Before\n> After\n\n**Checked**" },
+        { kind: "evidence", text: "- https://example.com/checks" },
+        { kind: "latest", text: "Ready to review" },
+      ]);
+    }
   });
 
   it("uses safe web links and preserves the usable metadata when a link is unsafe", () => {

@@ -6,10 +6,10 @@ import { clickLink } from "../../lib/links";
 import { sameManager, useLinkManager } from "../../lib/manager-choice";
 import { href, onLinkClick, type Route } from "../../lib/router";
 import { useStore } from "../../lib/store";
-import { withoutCutMark } from "../../lib/tool-detail";
 import type { Item, Machine } from "../../lib/types";
 import { Markdown } from "../../ui/Markdown";
-import { Pill } from "../../ui/atoms";
+import { cx } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { useFullText } from "./FullText";
 import { Thumb } from "./Steps";
 import { parseSupervisionPrompt, type SupervisionTask } from "./supervision-prompt";
@@ -35,12 +35,12 @@ function displayOrigin(name: string | undefined, id: string): string | undefined
 }
 
 const currentHubURL = (route: Route) => new URL(href(route), location.origin).href;
-const LINK_STYLE = "text-accent-ink underline underline-offset-2 [overflow-wrap:anywhere]";
+const LINK_STYLE = "touch-hit hover:underline decoration-line underline-offset-2 [overflow-wrap:anywhere]";
 
-function SummaryLink({ url, children }: { url?: string; children: ReactNode }) {
+function SummaryLink({ url, className, children }: { url?: string; className?: string; children: ReactNode }) {
   const manager = useLinkManager();
   if (!url) return children;
-  return <a className={LINK_STYLE} href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => clickLink(e, url, undefined, manager)}>{children}</a>;
+  return <a className={cx(LINK_STYLE, className)} href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => clickLink(e, url, undefined, manager)}>{children}</a>;
 }
 
 function matchingMachines(machines: Machine[], name: string | undefined, manager: string | undefined): Machine[] {
@@ -48,12 +48,12 @@ function matchingMachines(machines: Machine[], name: string | undefined, manager
   return machines.filter((m) => sameManager(m.manager, manager) && (m.id === name || m.name === name));
 }
 
-function TaskSummary({ task }: { task: SupervisionTask }) {
+function TaskSummary({ task, sid }: { task: SupervisionTask; sid: string }) {
   const manager = useLinkManager();
   const machines = useStore((s) => s.machines);
   const agents = useStore((s) => s.todos.find((todo) => todo.id === task.id && sameManager(todo.manager, manager))?.agents);
-  const direction = useDirectionName(task.origin?.id ?? "");
-  const origin = task.origin;
+  const origin = task.origin?.id === sid ? undefined : task.origin;
+  const direction = useDirectionName(origin?.id ?? "");
   const sourceName = origin && (displayOrigin(direction, origin.id) ?? displayOrigin(origin.title, origin.id));
   const sourceURL = origin && (origin.url ?? currentHubURL({ name: "persona", sid: origin.id, manager }));
   const taskURL = task.url ?? (task.id ? currentHubURL({ name: "todos", id: task.id, manager }) : undefined);
@@ -70,67 +70,79 @@ function TaskSummary({ task }: { task: SupervisionTask }) {
   const machine = computer?.name ?? task.machine;
 
   return (
-    <section className="flex min-w-0 flex-col gap-3 rounded-card bg-inset p-3" data-supervision-task>
-      <div className="flex min-w-0 flex-col gap-1">
-        <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h3 className="min-w-0 font-semibold text-ink [overflow-wrap:anywhere]"><SummaryLink url={taskURL}>{task.title}</SummaryLink></h3>
-          <Pill tone="accent" wrap>{triggerLabel(task)}</Pill>
-        </header>
-        {(machine || route || sourceURL) && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[length:var(--chat-secondary)] text-ink-2 [overflow-wrap:anywhere]">
-            {machine && <span>{machine}</span>}
-            {route && <a className={LINK_STYLE} href={href(route)} onClick={(e) => onLinkClick(e, route)}>{t("chat-supervision.agent_session")}</a>}
-            {sourceURL && <SummaryLink url={sourceURL}>{sourceName ? t("chat-messages.from", { name: sourceName }) : t("chat-supervision.source")}</SummaryLink>}
+    <section className="flex min-w-0 flex-col gap-2.5 rounded-card bg-inset px-3.5 py-3 shadow-hairline" data-supervision-task>
+      <header className={cx("flex min-w-0 flex-col gap-1", task.sections.length > 0 && "border-b border-line pb-2.5")}>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
+            <h3 className="flex min-w-0 items-start gap-2 font-semibold text-ink">
+              <span aria-hidden="true" className="mt-[0.45em] size-1.5 shrink-0 rounded-full bg-ink-3" />
+              <span className="min-w-0 self-baseline"><SummaryLink url={taskURL}>{task.title}</SummaryLink></span>
+            </h3>
+            <span className="inline-flex min-w-0 items-baseline gap-1">
+              <span aria-hidden="true" className="hidden sm:inline text-[length:var(--chat-secondary)] text-ink-3">·</span>
+              <span className="text-[length:var(--chat-secondary)] text-ink-3">{triggerLabel(task)}</span>
+            </span>
+          </div>
+          {(machine || route) && (
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+              {machine && <span className="text-[length:var(--chat-secondary)] text-ink-3">{machine}</span>}
+              {route && (
+                <a className="touch-hit inline-flex items-center gap-0.5 whitespace-nowrap text-[length:var(--chat-secondary)] text-ink-2 transition-colors hover:text-ink motion-reduce:transition-none" href={href(route)} onClick={(e) => onLinkClick(e, route)}>
+                  {t("chat-supervision.open_session")}
+                  <Icon name="chevronRight" size={12} />
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+        {sourceURL && (
+          <div>
+            <SummaryLink url={sourceURL} className="text-[length:var(--chat-secondary)] text-ink-3 hover:text-ink-2">
+              {sourceName ? t("chat-messages.from", { name: sourceName }) : t("chat-supervision.source")}
+            </SummaryLink>
           </div>
         )}
-      </div>
-      {task.sections.map(({ kind, text }, i) => (
-        <div className="min-w-0 [overflow-wrap:anywhere]" key={i} data-supervision-section={kind}>
-          <p className="mb-1 text-[length:var(--chat-secondary)] font-medium text-ink-2">{t(`chat-supervision.section_${kind}`)}</p>
-          <Markdown text={text} small compact lineBreaks />
+      </header>
+      {task.sections.length > 0 && (
+        <div className="flex min-w-0 flex-col gap-3">
+          {task.sections.map(({ kind, text }, i) => (
+            <div className={cx("min-w-0 [overflow-wrap:anywhere]", i > 0 && "border-t border-line/60 pt-2.5")} key={i} data-supervision-section={kind}>
+              {(i > 0 || kind !== "report") && (
+                <p className="mb-1 text-[length:var(--chat-secondary)] font-medium text-ink-3">{t(`chat-supervision.section_${kind}`)}</p>
+              )}
+              <Markdown text={text} small compact lineBreaks />
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </section>
   );
 }
 
 function TraceText({ item, mid, sid }: { item: Item; mid: string; sid: string }) {
   const full = useFullText(item, mid, sid);
-  const tasks = useMemo(() => {
-    if (injectedOf(item)?.state !== "supervise") return undefined;
-    const text = item.text ?? "";
-    return parseSupervisionPrompt(item.full_size ? withoutCutMark(text) : text);
-  }, [item]);
-  const raw = <>
-    <pre className="rounded-card bg-inset p-3 text-[length:var(--chat-secondary)] whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{full.text}</pre>
-    {full.more}
-  </>;
+  const tasks = useMemo(() => injectedOf(item)?.state === "supervise" ? parseSupervisionPrompt(full.text) : undefined, [item, full.text]);
   return (
     <div className="flex min-w-0 flex-col gap-1" data-items={item.id}>
-      {tasks ? <>
+      {tasks ? (
         <div className="flex min-w-0 flex-col gap-2" data-supervision-summary>
-          {tasks.map((task, i) => <TaskSummary key={i} task={task} />)}
+          {tasks.map((task, i) => <TaskSummary key={i} task={task} sid={sid} />)}
         </div>
-        <details data-supervision-raw onToggle={(e) => {
-          if (e.currentTarget.open && item.full_size && !full.loaded) void full.getText().catch(() => {});
-        }}>
-          <summary className="touch-hit w-fit cursor-pointer rounded-control py-2 text-[length:var(--chat-secondary)] text-ink-2">
-            {t("chat-supervision.raw")}
-          </summary>
-          {raw}
-        </details>
-      </> : <>
+      ) : <>
         <span className="text-[length:var(--chat-secondary)] text-ink-3">{t("chat-lines.supervision_input")}</span>
-        {raw}
+        <pre className="rounded-card bg-inset p-3 text-[length:var(--chat-secondary)] whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{full.text}</pre>
+        {full.more}
       </>}
     </div>
   );
 }
 
 export default function SupervisionInput({ items, mid, sid }: { items: Item[]; mid: string; sid: string }) {
+  const text = items.filter((item) => item.kind !== "image" && (item.text?.trim() || item.full_size));
   return (
     <div className="flex min-w-0 flex-col gap-1" data-supervision-input>
-      {items.map((item) => item.kind === "image" ? <Thumb key={item.id} item={item} mid={mid} sid={sid} /> : <TraceText key={item.id} item={item} mid={mid} sid={sid} />)}
+      {text.length ? text.map((item) => <TraceText key={item.id} item={item} mid={mid} sid={sid} />)
+        : items.filter((item) => item.kind === "image").map((item) => <Thumb key={item.id} item={item} mid={mid} sid={sid} />)}
     </div>
   );
 }

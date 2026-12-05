@@ -1,12 +1,10 @@
 {
-  "agent_session": "Agent 会话",
   "estimate_due_minutes": "到达预计检查时间（{minutes} 分钟）",
-  "raw": "查看原始提示词",
+  "open_session": "查看会话",
   "section_evidence": "证据",
   "section_latest": "Agent 最后一条消息",
   "section_question": "等待答复",
   "section_report": "Agent 汇报",
-  "section_request": "原始请求",
   "signal_all_stopped": "所有 Agent 都已停止",
   "signal_ask": "Agent 提出了问题",
   "signal_check": "定时检查",
