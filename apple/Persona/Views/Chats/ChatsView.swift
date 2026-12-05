@@ -799,7 +799,7 @@ struct ChatsView: View {
         }
         // `-openMonitor all|<machine id>` (with `-tab dev`): Machines, or one machine's page.
         if path.isEmpty, let m = UserDefaults.standard.string(forKey: "openMonitor") {
-            if m == "all" { openFromList(MachineListRoute()) } else { openFromList(MachineDetailRoute(id: m)) }
+            if m == "all" { openFromList(MachineListRoute(section: .computers)) } else { openFromList(MachineDetailRoute(id: m)) }
         }
         #endif
         if !machineFilter.isEmpty, !model.machines.isEmpty, model.machine(MachineRef(path: machineFilter)) == nil { machineFilter = "" }
@@ -1403,7 +1403,7 @@ private struct AgentsList: View {
                                            setFolded(Set(Self.foldedByDefault.union(Self.foldedByChoice).map { "!" + $0 }))
                                        }
                                    },
-                                   onMachines: { openFromList(MachineListRoute()) },
+                                   onMachines: { openFromList(MachineListRoute(section: .computers)) },
                                    onTerminals: { openFromList(TerminalsRoute()) },
                                    onArchived: { openFromList(ArchivedAgentsRoute()) },
                                    showingHidden: showHiddenDirectories,

@@ -612,6 +612,20 @@ def machine_metrics(mid, span, step):
 # names no launcher), the NAS is offline (its monitoring stops 3 hours ago, and so does its usage).
 MOCK_TOKENS = os.environ.get("MOCK_TOKENS", "")
 MOCK_BUSY_TODAY = os.environ.get("MOCK_BUSY_TODAY") == "1"
+# MOCK_PACE=none: GET /api/v1/usage/hours without `pace`, as a hub from before #21788 answers (the Resources tile then shows
+# today's tokens alone). MOCK_USAGE_HOUR=<0-23>: the token usage routes answer as if it were half past that hour today,
+# so shots of today's curve and pace look the same whenever they are taken.
+MOCK_PACE = os.environ.get("MOCK_PACE", "")
+MOCK_USAGE_HOUR = os.environ.get("MOCK_USAGE_HOUR", "")
+
+
+def usage_now():
+    """Now for the token usage routes: the real time, or half past MOCK_USAGE_HOUR today."""
+    now = time.time()
+    if not MOCK_USAGE_HOUR.isdigit():
+        return now
+    lt = time.localtime(now)
+    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, min(23, int(MOCK_USAGE_HOUR)), 30, 0, 0, 0, -1))
 USAGE_MIX = {  # machine: [(model, launcher, share)]
     "server": [("claude-opus-5-5", "claude", 0.62), ("gpt-5.5", "codex", 0.3), ("claude-haiku-5-5", "claude", 0.08)],
     "macbook": [("claude-opus-5-5", "claude", 0.7), ("claude-sonnet-5-5", "sonnetcc", 0.3)],
@@ -717,7 +731,7 @@ def usage_history_day(day, part=1.0):
 def usage_history_days(n):
     """GET /api/v1/usage/days (#9480): the last n days in the mock's zone, oldest first, the last today (so far)."""
     import datetime
-    now = time.localtime()
+    now = time.localtime(usage_now())
     today = datetime.date(now.tm_year, now.tm_mon, now.tm_mday)
     part = (now.tm_hour * 3600 + now.tm_min * 60) / 86400
     days = []
@@ -731,7 +745,7 @@ def usage_history_hours(n):
     """GET /api/v1/usage/hours (#9480): the last n days by the hour, each machine's share, the total."""
     import datetime
     import math
-    now = time.time()
+    now = usage_now()
     lt = time.localtime(now)
     midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)) - (n - 1) * 86400
     hours, total = [], {"in": 0, "cache_write": 0, "cache_read": 0, "out": 0, "req": 0}
@@ -755,7 +769,7 @@ def usage_history_hours(n):
     agents = [{"agent": a, **{k: int(v * f) for k, v in total.items()}}
               for a, f in (("claude", 0.62), ("codex", 0.21), ("opencode", 0.08), ("pi", 0.05), ("", 0.04))]
     return {"zone": time.strftime("%Z") or "UTC", "hours": hours, "machines": machines, "agents": agents, "total": total,
-            "stored": True, **({"pace": pace} if (pace := usage_pace(now)) else {})}
+            "stored": True, **({"pace": pace} if MOCK_PACE != "none" and (pace := usage_pace(now)) else {})}
 
 
 def usage_history_hour(t):
@@ -815,7 +829,7 @@ MOCK_PROJECTS = [  # key, kind, group, name, host, share of a day, computers
 def mock_project_days():
     """The last 7 days (oldest first) of the calendar: (date, tokens), today so far."""
     import datetime
-    now = time.localtime()
+    now = time.localtime(usage_now())
     today = datetime.date(now.tm_year, now.tm_mon, now.tm_mday)
     part = (now.tm_hour * 3600 + now.tm_min * 60) / 86400
     return [(today - datetime.timedelta(days=i), usage_history_day(today - datetime.timedelta(days=i), part if i == 0 else 1.0))

@@ -506,6 +506,12 @@ removing the **Machine Monitoring** name and entry point.
 
 - **Entry points** (all open `MachinesView`): **Machines** in the new shell drawer; **Settings › Machines**; **Machines** at the bottom of the Agents list's top-left menu (`MachineListRoute`, opens in the right column on iPad);
   Mac sidebar **Machines** (⌘5). Top-right ⓘ on Projects / machine projects opens machine detail (`MachineDetailRoute`).
+- **Resources** (#21802, #23628; the Machines page renamed): three summary tiles side by side (today's tokens with their
+  pace against a usual day, the computers, the tightest subscription quota; `ResourcesSummaryViews.swift`, values from
+  `ResourcesSummary.swift` / `ResourcesTiles.swift` in PersonaWire), then a segmented control showing one section: **Usage**
+  (today's card, then the Token Usage cards), **Computers** (the page below) or **Quotas** (the subscription windows). A tile
+  opens its section. The sidebar opens Usage, and so does the new chat's token calendar; Settings, the Agents list's menu
+  and the readiness sheet open Computers (`MachineListRoute(section:)`, DEBUG `-openResourcesSection`).
 - **Machines page** (`MachinesView`): top line "N/M online · K with high readings · J Agents need you" (K counts machines with any alert, CPU, memory, disk or load, so it never says "load"; #12519). Under it **Today's Tokens** (`TodayTokensCard`, #4973): the total, every token per minute now,
   the cache hit rate, and each computer's share as a bar in shades of the text ink (not the kinds' colors). One card per machine (`MachineCard`): OS icon, name, OS · cores · memory (one line),
   online / offline (last online time and SSH error when offline); alert tags ("Alerts" below); Agent counts **Needs you / Working / Idle** (Idle = Unread + Seen + Unknown,

@@ -247,6 +247,7 @@ final class DemoModeTests: XCTestCase {
         // Machines: all of them, one machine, its 24 hours.
         see(app.buttons["work-sidebar-button"].firstMatch, "Agents' drawer").tapCenter()
         see(app.buttons["sidebar-machines"].firstMatch, "Machines in the drawer").tap()
+        app.showComputers()
         let serverCard = see(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "服务器、")).firstMatch, "the server's machine card")
         noErrors("machines")
         shot("machines")

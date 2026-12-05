@@ -65,6 +65,7 @@ final class MachinesPageTests: XCTestCase {
         let item = app.buttons["sidebar-machines"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 10), app.debugDescription)
         item.tap()
+        app.showComputers()
     }
 
     /// #4031: one poll loads every manager. Each assistant's page shows its own computers, so check the default's server
@@ -117,6 +118,7 @@ final class MachinesPageTests: XCTestCase {
         let item = app.buttons["sidebar-machines"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
         item.tap()
+        app.showComputers()
 
         let server = card(app, "服务器"), macBook = card(app, "MacBook")
         XCTAssertTrue(server.waitForExistence(timeout: 10), "no machines:\n\(app.debugDescription)")

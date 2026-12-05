@@ -1,113 +1,302 @@
 import PersonaWire
 import SwiftUI
 
-// First-screen overview cards for the unified Resources page (#21802, aligned with web's ResourcesSummary.tsx #21789):
-// - ResourcesTodayCard: today's tokens used so far, daily projection and pace vs usual at this time of day (gracefully
-//   degrading to today's tokens alone when the hub omits `pace`), 24-hour cumulative curve, and live rate / cache hits / requests.
-// - ResourcesComputersCard: online computers' core-weighted CPU and used/total memory rings, with ONLY exceptions
-//   (busy or offline computers) listed underneath, tapping opens that computer.
-// - ResourcesQuotasCard: tightest subscription accounts first (up to 4, then "+N more accounts"), remaining bars in
-//   protection-relative tones, reset countdown shown only when a window is running low.
+// The phone Resources page (#21802; the layout picked for it, #23628; the web's ResourcesSummary.tsx, #21789):
+// - ResourcesSummaryTiles: three compact tiles side by side on the first screen: today's tokens with their pace against a
+//   usual day (today's tokens alone when the hub sends no `pace`), the computers (online of total, core-weighted CPU and
+//   used/total memory, how many are busy or offline) and the tightest subscription quota. A tap switches the page's
+//   segmented control to that tile's section.
+// - ResourcesTodayCard: the Token Usage section's first card: tokens used so far today, the day's projection and pace,
+//   the 24-hour cumulative curve, and live rate / cache hits / requests.
+// - ResourcesQuotasSection: the Subscription Quotas section, with a line of its own while there are none.
 //
-// Each card is an independent view slice (docs/apple/performance.md P4/P5/P9): it reads only what it draws,
-// precomputes derived values outside `Canvas`/layout loops, and uses DesignSystem tokens exclusively.
+// Each piece is its own view slice (docs/apple/performance.md P4/P5/P9): it reads only what it draws, takes values the
+// page computed once (ResourcesTiles.swift and ResourcesSummary.swift in PersonaWire), and uses DesignSystem tokens only.
 
-// MARK: - Overview container
+// MARK: - Summary tiles
 
-/// The three overview cards at the top of Resources.
-struct ResourcesOverviewSection: View {
-    var hours: UsageHours?
-    var cards: [UsageCard]
+/// The first screen's three tiles, as tall as the tallest of them.
+struct ResourcesSummaryTiles: View {
+    var today: ResourcesTodaySummary
+    var sparkline: [ResourcesTodayCurve.Point]
     var fleet: ResourcesFleetSummary
-    var machineRefs: [String: MachineRef]
-    var onSection: (ResourcesSection) -> Void
+    var section: ResourcesSection
+    var onSelect: (ResourcesSection) -> Void
 
     var body: some View {
-        let today = ResourcesTodaySummary.compute(hours: hours, cards: cards)
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
-            ResourcesTodayCard(summary: today, hours: hours, onDetails: { onSection(.tokens) })
-            if fleet.total > 0 {
-                ResourcesComputersCard(fleet: fleet, machineRefs: machineRefs, onSection: { onSection(.computers) })
-            }
-            ResourcesQuotasCard(onSection: { onSection(.quotas) })
+        HStack(alignment: .top, spacing: Theme.Space.s) {
+            tile(.tokens) { ResourcesTodayTile(today: today, sparkline: sparkline) }
+            tile(.computers) { ResourcesComputersTile(fleet: fleet) }
+            tile(.quotas) { ResourcesQuotaTileView() }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("resources.summary")
     }
+
+    private func tile<Content: View>(_ target: ResourcesSection, @ViewBuilder _ content: () -> Content) -> some View {
+        Button { onSelect(target) } label: {
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .card(padding: Theme.Space.m)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(section == target ? .isSelected : [])
+        .accessibilityIdentifier("resources.tile.\(target.rawValue)")
+    }
 }
 
-// MARK: - Section Heading
-
-/// Section heading dividing the detail areas below the overview cards.
-struct ResourcesSectionHeading<Trailing: View>: View {
+/// A tile's name, at the top.
+private struct ResourcesTileCaption: View {
     var title: String
-    var subtitle: String? = nil
-    @ViewBuilder var trailing: Trailing
-
-    init(_ title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
-        self.title = title
-        self.subtitle = subtitle
-        self.trailing = trailing()
-    }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-            Text(title)
-                .font(Theme.Font.title)
+        Text(title)
+            .font(Theme.Font.label)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+}
+
+/// Today's tokens so far, the day's curve, and how that compares with a usual day by now.
+struct ResourcesTodayTile: View {
+    var today: ResourcesTodaySummary
+    var sparkline: [ResourcesTodayCurve.Point]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            ResourcesTileCaption(title: String(localized: "resources.tile.today", defaultValue: "Today's usage", comment: "Resources summary tile: tokens used today (said as usage: beginner copy names no tokens, #23679)"))
+            Text(TokenFormat.count(today.used))
+                .font(Theme.Font.title.monospacedDigit())
                 .foregroundStyle(Color.primary)
                 .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-            if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(Theme.Font.caption.monospacedDigit())
+                .minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
+                .accessibilityIdentifier("resources.tile.today.used")
+            ResourcesSparkline(points: sparkline)
+                .scaledFrame(height: Theme.Size.wellXS)
+            if let ahead = today.aheadPercent {
+                pace(ahead)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func pace(_ ahead: Int) -> some View {
+        let pct = (Double(abs(ahead)) / 100.0).formatted(.percent.precision(.fractionLength(0)))
+        let words = if ahead > 0 {
+            String(localized: "resources.tile.paceMore", defaultValue: "\(pct) above usual", comment: "Resources summary tile: more tokens than a usual day by this time")
+        } else if ahead < 0 {
+            String(localized: "resources.tile.paceLess", defaultValue: "\(pct) below usual", comment: "Resources summary tile: fewer tokens than a usual day by this time")
+        } else {
+            String(localized: "resources.tile.paceSame", defaultValue: "As usual", comment: "Resources summary tile: as many tokens as a usual day by this time")
+        }
+        let tone: Color = ahead > 0 ? Theme.cautionText : ahead < 0 ? Theme.positive : Color.secondary
+        return HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xxs) {
+            if ahead != 0 {
+                ThemedIcon(ahead > 0 ? Theme.Icon.up : Theme.Icon.down)
+                    .font(Theme.Font.labelHeavy)
+            }
+            Text(words)
+                .font(Theme.Font.labelStrong.monospacedDigit())
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(tone)
+        .accessibilityIdentifier("resources.tile.today.pace")
+    }
+}
+
+/// Today's cumulative tokens as a small area chart, midnight at the left edge and now at the right.
+struct ResourcesSparkline: View {
+    var points: [ResourcesTodayCurve.Point]
+
+    var body: some View {
+        let accent = Theme.accent
+        Canvas { context, size in
+            guard points.count > 1, let first = points.first, let last = points.last, size.width > 0, size.height > 0 else { return }
+            let inset = Theme.Size.rule
+            let h = max(1, size.height - inset * 2)
+            func pt(_ p: ResourcesTodayCurve.Point) -> CGPoint {
+                CGPoint(x: CGFloat(p.hour) * size.width, y: inset + h - CGFloat(p.value) * h)
+            }
+            var line = Path()
+            for (i, p) in points.enumerated() {
+                if i == 0 { line.move(to: pt(p)) } else { line.addLine(to: pt(p)) }
+            }
+            var area = line
+            area.addLine(to: CGPoint(x: pt(last).x, y: size.height))
+            area.addLine(to: CGPoint(x: pt(first).x, y: size.height))
+            area.closeSubpath()
+            context.fill(area, with: .linearGradient(Gradient(colors: [accent.opacity(0.24), accent.opacity(0)]),
+                                                     startPoint: CGPoint(x: 0, y: inset), endPoint: CGPoint(x: 0, y: size.height)))
+            context.stroke(line, with: .color(accent), style: StrokeStyle(lineWidth: Theme.Size.rule, lineCap: .round, lineJoin: .round))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The computers: online of total, the online ones' core-weighted CPU and used/total memory as two thin bars, and how
+/// many are busy or offline.
+struct ResourcesComputersTile: View {
+    var fleet: ResourcesFleetSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                ResourcesTileCaption(title: String(localized: "Computers"))
+                Spacer(minLength: 0)
+                if fleet.total > 0 {
+                    Text(verbatim: "\(fleet.online)/\(fleet.total)")
+                        .font(Theme.Font.labelStrong.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityLabel(String(localized: "resources.computers.online", defaultValue: "\(fleet.online) of \(fleet.total) online", comment: "Resources computers card: online of total count"))
+                }
+            }
+            if fleet.total == 0 {
+                Text(String(localized: "No computers yet"))
+                    .font(Theme.Font.label)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Grid(alignment: .leading, horizontalSpacing: Theme.Space.xs, verticalSpacing: Theme.Space.s) {
+                    meter("CPU", percent: fleet.cpuPercent, warn: 75, crit: 90, normal: Theme.accent)
+                    meter(String(localized: "Memory [Machine Detail View 7d8f8c]"), percent: fleet.memPercent, warn: 80, crit: 90, normal: Theme.positive)
+                }
+                status
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func meter(_ title: String, percent: Double?, warn: Double, crit: Double, normal: Color) -> some View {
+        let color: Color = switch MetricLevel.of(percent, warn: warn, crit: crit) {
+        case .critical: Theme.danger
+        case .warning: Theme.caution
+        case .normal: normal
+        }
+        return GridRow {
+            Text(title)
+                .font(Theme.Font.label)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel(percent.map { "\(title) \(Int($0.rounded()))%" } ?? title) // the bar itself is not read
+            MeterBar(parts: [MeterBar.Part(share: (percent ?? 0) / 100.0, color: color)], thickness: Theme.Size.dotXS)
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        let busy = fleet.busyCount
+        let offline = fleet.offlineCount
+        if busy == 0, offline == 0 {
+            Text(String(localized: "resources.tile.allNormal", defaultValue: "All normal", comment: "Resources computers tile: no computer is busy or offline"))
+                .font(Theme.Font.labelStrong)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        } else {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                if busy > 0 {
+                    Text(String(localized: "resources.tile.busy", defaultValue: "\(busy) busy", comment: "Resources computers tile: how many online computers run high"))
+                        .foregroundStyle(fleet.anyCritical ? Theme.danger : Theme.cautionText)
+                }
+                if offline > 0 {
+                    Text(String(localized: "resources.tile.offline", defaultValue: "\(offline) offline", comment: "Resources computers tile: how many computers are offline"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(Theme.Font.labelStrong.monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .accessibilityIdentifier("resources.tile.computers.status")
+        }
+    }
+}
+
+/// The tightest subscription window: what is left of it, its account and window, and when it starts over. Reads
+/// `UsageWindowsStore.shared` in isolation (P5), so quota refreshes and the 30-second tick redraw this tile only.
+struct ResourcesQuotaTileView: View {
+    var store = UsageWindowsStore.shared
+    var filter = UsageProviderFilter.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            content(ResourcesQuotaTile.tightest(store.accounts, hidden: filter.hidden, now: ctx.date), now: ctx.date)
+        }
+    }
+
+    private func content(_ tile: ResourcesQuotaTile?, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            ResourcesTileCaption(title: String(localized: "resources.tile.tightest", defaultValue: "Tightest quota", comment: "Resources summary tile: the subscription window with the least left"))
+            if let tile {
+                Text(UsageWindows.percentText(tile.remaining))
+                    .font(Theme.Font.title.monospacedDigit())
+                    .foregroundStyle(Self.ink(tile.tone))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                    .accessibilityIdentifier("resources.tile.quota.left")
+                Text(verbatim: "\(tile.account) · \(tile.window)")
+                    .font(Theme.Font.label)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                let reset = UsageWindows.resetLabel(tile.resetsAt, now: now)
+                if !reset.isEmpty {
+                    Text(reset)
+                        .font(Theme.Font.label.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            } else {
+                Text(verbatim: "—")
+                    .font(Theme.Font.title)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+                if store.answered {
+                    Text(String(localized: "resources.tile.noQuotas", defaultValue: "No quotas yet", comment: "Resources quota tile: no subscription account reported a usage window"))
+                        .font(Theme.Font.label)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Spacer(minLength: Theme.Space.s)
-            trailing
         }
-        .padding(.horizontal, Theme.Space.xs)
-        .padding(.top, Theme.Space.m)
+        .opacity(tile?.stale == true ? Theme.Fade.offline : 1)
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func ink(_ tone: UsageWindows.Tone) -> Color {
+        switch tone {
+        case .danger: Theme.danger
+        case .caution: Theme.cautionText
+        case .calm: Color.primary
+        }
     }
 }
 
 // MARK: - Today's Tokens Card
 
+/// The Token Usage section's first card: what today has used so far and where the day is heading. The segmented control
+/// above it names the section, so the card starts with its numbers.
 struct ResourcesTodayCard: View {
     var summary: ResourcesTodaySummary
-    var hours: UsageHours?
-    var onDetails: () -> Void
+    /// Today's curve, built once by the page for this card and the tile; nil until the hub's hours come.
+    var curve: ResourcesTodayCurve?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                Button(action: onDetails) {
-                    Text("Today's Tokens")
-                        .font(Theme.Font.heading)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                Spacer(minLength: Theme.Space.s)
-                Button(action: onDetails) {
-                    HStack(spacing: Theme.Space.xxs) {
-                        Text(String(localized: "resources.today.details", defaultValue: "Details", comment: "Resources overview: jump to Token Usage section"))
-                            .font(Theme.Font.captionMedium)
-                            .lineLimit(1)
-                        ThemedIcon(Theme.Icon.disclosure)
-                            .font(Theme.Font.labelStrong)
-                    }
-                    .foregroundStyle(Theme.accent)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("resources.today.details")
-            }
-
             kpis
 
-            if let hours {
-                ResourcesTodayChart(curve: ResourcesTodayCurve.build(hours: hours, used: summary.used))
+            if let curve {
+                ResourcesTodayChart(curve: curve)
             }
 
             Divider()
@@ -136,8 +325,9 @@ struct ResourcesTodayCard: View {
                         .contentTransition(.numericText())
                         .accessibilityIdentifier("resources.today.used")
                 }
+                Spacer(minLength: 0)
                 if let projected = summary.projected {
-                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    VStack(alignment: .trailing, spacing: Theme.Space.xxs) {
                         Text(String(localized: "resources.today.projected", defaultValue: "Projected today", comment: "Resources today card: projected end-of-day tokens"))
                             .font(Theme.Font.label)
                             .foregroundStyle(.secondary)
@@ -151,7 +341,6 @@ struct ResourcesTodayCard: View {
                             .accessibilityIdentifier("resources.today.projected")
                     }
                 }
-                Spacer(minLength: 0)
             }
 
             if let ahead = summary.aheadPercent, ahead != 0 {
@@ -373,299 +562,25 @@ struct ResourcesTodayChart: View {
     }
 }
 
-// MARK: - Computers Overview Card
+// MARK: - Subscription Quotas section
 
-struct ResourcesComputersCard: View {
-    var fleet: ResourcesFleetSummary
-    var machineRefs: [String: MachineRef]
-    var onSection: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.m) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                Button(action: onSection) {
-                    Text("Computers")
-                        .font(Theme.Font.heading)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                Spacer(minLength: Theme.Space.s)
-                Text(String(localized: "resources.computers.online", defaultValue: "\(fleet.online) of \(fleet.total) online", comment: "Resources computers card: online of total count"))
-                    .font(Theme.Font.label.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("resources.computers.online")
-            }
-
-            if fleet.cpuPercent != nil || fleet.memPercent != nil {
-                HStack(spacing: Theme.Space.m) {
-                    GaugeRing(
-                        title: "CPU",
-                        value: fleet.cpuPercent.map { "\(Int($0.rounded()))%" } ?? "—",
-                        subtitle: fleet.cores.map { String(localized: "\($0) cores") },
-                        ratio: (fleet.cpuPercent ?? 0) / 100.0,
-                        color: Self.ringColor(fleet.cpuPercent, warn: 75, crit: 90, normal: Theme.accent),
-                        compact: true
-                    )
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("resources.computers.cpu")
-
-                    GaugeRing(
-                        title: String(localized: "Memory [Machine Detail View 7d8f8c]"),
-                        value: fleet.memPercent.map { "\(Int($0.rounded()))%" } ?? "—",
-                        subtitle: memorySubtitle,
-                        ratio: (fleet.memPercent ?? 0) / 100.0,
-                        color: Self.ringColor(fleet.memPercent, warn: 80, crit: 90, normal: Theme.positive),
-                        compact: true
-                    )
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("resources.computers.memory")
-                }
-            } else {
-                Text(String(localized: "resources.computers.noNumbers", defaultValue: "No numbers from an online computer yet", comment: "Resources computers card: no online machine has reported metrics yet"))
-                    .font(Theme.Font.secondary)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, Theme.Space.s)
-            }
-
-            if !fleet.exceptions.isEmpty {
-                Divider()
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    ForEach(fleet.exceptions) { item in
-                        exceptionRow(item)
-                    }
-                }
-                .accessibilityIdentifier("resources.computers.exceptions")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("resources.computers")
-    }
-
-    private var memorySubtitle: String? {
-        guard let used = fleet.memUsed, let total = fleet.memTotal else { return nil }
-        return "\(MetricFormat.bytes(used)) / \(MetricFormat.bytes(total))"
-    }
-
-    @ViewBuilder
-    private func exceptionRow(_ item: ResourcesFleetException) -> some View {
-        let dot = Self.dotColor(item.level)
-        let ink = Self.textColor(item.level)
-        let detail = Self.exceptionDetail(item)
-        let label = Self.exceptionLabel(item.level)
-        let rowContent = HStack(spacing: Theme.Space.s) {
-            Circle().fill(dot).scaledFrame(width: Theme.Size.dotS, height: Theme.Size.dotS)
-            Text(item.name)
-                .font(Theme.Font.secondaryStrong)
-                .foregroundStyle(item.level == .offline ? Color.secondary : Color.primary)
-                .lineLimit(1)
-            if !detail.isEmpty {
-                Text(detail)
-                    .font(Theme.Font.label.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: Theme.Space.xs)
-            Text(label)
-                .font(Theme.Font.labelStrong)
-                .foregroundStyle(ink)
-                .lineLimit(1)
-                .fixedSize()
-            ThemedIcon(Theme.Icon.disclosure)
-                .font(Theme.Font.label)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, Theme.Space.xs)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-
-        if let ref = machineRefs[item.id] {
-            NavigationLink(value: MachineDetailRoute(ref)) { rowContent }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("resources.exception.\(item.id)")
-        } else {
-            rowContent
-        }
-    }
-
-    private static func ringColor(_ percent: Double?, warn: Double, crit: Double, normal: Color) -> Color {
-        switch MetricLevel.of(percent, warn: warn, crit: crit) {
-        case .critical: Theme.danger
-        case .warning: Theme.caution
-        case .normal: normal
-        }
-    }
-
-    private static func dotColor(_ level: ResourcesFleetException.Level) -> Color {
-        switch level {
-        case .critical: Theme.danger
-        case .warning: Theme.caution
-        case .offline: Color.secondary
-        }
-    }
-
-    private static func textColor(_ level: ResourcesFleetException.Level) -> Color {
-        switch level {
-        case .critical: Theme.danger
-        case .warning: Theme.cautionText
-        case .offline: Color.secondary
-        }
-    }
-
-    private static func exceptionDetail(_ item: ResourcesFleetException) -> String {
-        var parts: [String] = []
-        if let cpu = item.cpuPercent { parts.append("CPU \(cpu)%") }
-        if let mem = item.memPercent { parts.append("\(String(localized: "Memory [Machine Detail View 7d8f8c]")) \(mem)%") }
-        return parts.joined(separator: " · ")
-    }
-
-    private static func exceptionLabel(_ level: ResourcesFleetException.Level) -> String {
-        switch level {
-        case .critical: String(localized: "resources.computers.busy", defaultValue: "Busy", comment: "Resources exception status: critical CPU or memory")
-        case .warning: String(localized: "resources.computers.high", defaultValue: "High", comment: "Resources exception status: elevated CPU or memory")
-        case .offline: String(localized: "Offline [Machine Entity be1b4f]")
-        }
-    }
-}
-
-// MARK: - Subscription Quotas Overview Card
-
-/// Reads `UsageWindowsStore.shared` in isolation (P5) so quota refreshes and periodic age ticks redraw only this card.
-struct ResourcesQuotasCard: View {
+/// The Subscription Quotas section: every account's windows (`UsageWindowsCard`), or a line saying why there are none.
+/// Reads `UsageWindowsStore.shared` itself, so the page does not redraw when quotas refresh (P5).
+struct ResourcesQuotasSection: View {
     var store = UsageWindowsStore.shared
-    var filter = UsageProviderFilter.shared
-    var onSection: () -> Void
-
-    private static let maxAccounts = 4
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { ctx in
-            let visible = UsageWindows.live(store.accounts, now: ctx.date)
-                .filter { !filter.hidden.contains($0.provider.lowercased()) }
-            let ordered = UsageWindows.sortedByTightest(visible)
-            if !ordered.isEmpty {
-                cardContent(ordered, now: ctx.date)
-            }
+        if !UsageWindows.live(store.accounts).isEmpty {
+            UsageWindowsCard()
+        } else if store.answered {
+            Text(String(localized: "resources.quotas.none", defaultValue: "No subscription quotas yet. A computer running Claude Code or Codex reports its account's 5-hour and weekly limits here.", comment: "Resources Subscription Quotas section: no account has reported a usage window"))
+                .font(Theme.Font.secondary)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
+                .accessibilityIdentifier("resources.quotas.none")
+        } else {
+            ProgressView().frame(maxWidth: .infinity)
         }
-    }
-
-    private func cardContent(_ accounts: [UsageAccount], now: Date) -> some View {
-        let shown = Array(accounts.prefix(Self.maxAccounts))
-        return VStack(alignment: .leading, spacing: Theme.Space.m) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                Button(action: onSection) {
-                    Text(String(localized: "resources.quotas.title", defaultValue: "Subscription Quotas", comment: "Resources section & card title for subscription rate-limit windows"))
-                        .font(Theme.Font.heading)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                Spacer(minLength: Theme.Space.s)
-                Text(String(localized: "resources.quotas.left", defaultValue: "Left", comment: "Resources quotas overview column header: remaining quota"))
-                    .font(Theme.Font.label)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                ForEach(shown) { account in
-                    accountSummary(account, now: now)
-                }
-            }
-
-            if accounts.count > shown.count {
-                Button(action: onSection) {
-                    HStack(spacing: Theme.Space.xxs) {
-                        Text(String(localized: "resources.quotas.moreAccounts", defaultValue: "\(accounts.count - shown.count) more accounts", comment: "Resources quotas overview: jump to see remaining accounts"))
-                            .font(Theme.Font.captionMedium)
-                            .lineLimit(1)
-                        ThemedIcon(Theme.Icon.disclosure)
-                            .font(Theme.Font.labelStrong)
-                    }
-                    .foregroundStyle(Theme.accent)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("resources.quotas")
-    }
-
-    private func accountSummary(_ account: UsageAccount, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
-                Text(account.name)
-                    .font(Theme.Font.secondaryStrong)
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                if account.stale {
-                    let age = UsageWindows.sampleAge(account.sampledAt, now: now)
-                    if !age.isEmpty {
-                        Text("· \(age)")
-                            .font(Theme.Font.label.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            ForEach(UsageWindows.cardWindows(account), id: \.key) { window in
-                windowRow(accountName: account.name, window: window, now: now)
-            }
-        }
-        .opacity(account.stale ? Theme.Fade.offline : 1)
-    }
-
-    private func windowRow(accountName: String, window: UsageWindow, now: Date) -> some View {
-        let left = UsageWindows.remainingPercent(window.usedPercent)
-        let tone = UsageWindows.windowTone(window)
-        let barColor: Color = switch tone {
-        case .danger: Theme.danger
-        case .caution: Theme.caution
-        case .calm: Theme.positive
-        }
-        let inkColor: Color = switch tone {
-        case .danger: Theme.danger
-        case .caution: Theme.cautionText
-        case .calm: Color.primary
-        }
-        let title = window.model.map { "\(window.label) · \($0)" } ?? window.label
-        let percent = UsageWindows.percentText(left)
-        let reset = tone != .calm ? UsageWindows.resetLabel(window.resetsAt, now: now) : ""
-
-        return VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-            HStack(spacing: Theme.Space.s) {
-                Text(title)
-                    .font(Theme.Font.label)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .scaledFrame(minWidth: Theme.Size.box50, alignment: .leading)
-                MeterBar(parts: [MeterBar.Part(share: left / 100.0, color: barColor)], thickness: Theme.Size.barWide)
-                Text(percent)
-                    .font(Theme.Font.labelStrong.monospacedDigit())
-                    .foregroundStyle(inkColor)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            if !reset.isEmpty {
-                Text(reset)
-                    .font(Theme.Font.label.monospacedDigit())
-                    .foregroundStyle(inkColor)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([accountName, title, String(localized: "resources.quotas.remainingA11y", defaultValue: "\(percent) left", comment: "VoiceOver label for remaining subscription quota"), reset]
-            .filter { !$0.isEmpty }
-            .joined(separator: ", "))
     }
 }

@@ -257,6 +257,7 @@ final class SidebarRootsUITests: XCTestCase {
         // A drill-down pushes, with Back.
         pick("sidebar-machines", "Machines")
         now = settled("machines", "Machines")
+        app.showComputers()
         // The machine's card on the page, not a row in the column that names the same computer.
         let cards = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'MacBook'"))
         _ = cards.firstMatch.waitForExistence(timeout: 10)
@@ -633,6 +634,7 @@ final class SidebarRootsUITests: XCTestCase {
         // A place whose drill-down was popped: UIKit did not draw its toggle again there (#8603).
         pick("sidebar-machines", "Machines")
         let machines = settled("machines", "Machines")
+        app.showComputers()
         let cards = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'MacBook'"))
         _ = cards.firstMatch.waitForExistence(timeout: 10)
         let pageStart = column.exists && column.isHittable ? column.frame.maxX : 0

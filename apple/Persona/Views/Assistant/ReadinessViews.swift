@@ -120,7 +120,8 @@ struct ReadinessSheets: ViewModifier {
             NavigationStack { ReadinessHelpView(topic: topic, machine: machine, route: $route) }
         case .machines:
             NavigationStack {
-                MachinesView()
+                // About the computers: their section first (#23628).
+                MachinesView(initialSection: .computers)
                     .navigationDestination(for: MachineDetailRoute.self) { MachineDetailView(ref: $0.ref) }
                     .navigationDestination(for: MachineUsageMapRoute.self) { UsageMapView(route: $0) }
                     .navigationDestination(for: TerminalsRoute.self) { TerminalsView(only: $0.machine) }
