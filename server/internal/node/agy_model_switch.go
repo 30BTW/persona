@@ -521,7 +521,7 @@ func (n *Node) setAgyPaneModes(ctx context.Context, id string, a host.Agent, mod
 	if err != nil {
 		return unreadBoxRefusal()
 	}
-	if agyHasDraft(before) && (model != "" || effort != "" || agyPanePermissionMode(before) == "") {
+	if agyHasDraft(before) && agyPanePermissionMode(before) == "" {
 		return refusal(screen.InputDraft, "Terminal input box has an unsent draft; clear it before switching model or effort", nil)
 	}
 
