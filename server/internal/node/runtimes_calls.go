@@ -456,6 +456,9 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				if p.Steer && h.agent() == agyAgent {
 					input["steer"] = true
 				}
+				if h.agent() == agyAgent && p.SessionID != "" && !n.isAssistantSession(p.SessionID) {
+					n.prewarmMCPDiscovery(p.SessionID, false)
+				}
 				sentAt := time.Now()
 				n.ttft.arm(p.SessionID, sentAt, "")
 				finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
