@@ -84,6 +84,11 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 	}
 	if h != nil && !n.usesAgyPane(ctx, name, agentType) {
 		res, _ := launcherModelsOf(h, runtimeName)
+		if assistantLauncherPurpose(ctx) && h.id() == agyAgent && hasDiscoveredAgyWrapperEnv(name) {
+			runtimeName = agyAgent
+			// The native catalog belongs to a different account when live discovery is unavailable.
+			res = proto.LauncherModels{Agent: agyAgent}
+		}
 		res, err := n.liveRuntimeModels(ctx, h, runtimeName, name, refresh, res)
 		if err != nil || res.Agent == "claude" {
 			return res, err

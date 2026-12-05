@@ -113,6 +113,7 @@ alias agy-prefix='export AGY_ACCOUNT=a && agy'
 }
 
 func TestAgyWrapperModelsAndWorkAgentCommand(t *testing.T) {
+	t.Setenv("AGY_ACCOUNT", "")
 	n, home := testNode(t)
 	t.Setenv("HOME", home)
 	t.Setenv("ZDOTDIR", home)

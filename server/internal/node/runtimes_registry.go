@@ -208,7 +208,11 @@ func (b *runtimeRegistry) withShell(runtime, shell []proto.Launcher) []proto.Lau
 		names[l.Name] = i
 	}
 	out := slices.Clone(shell)
+	agyAssistant := false
 	for _, l := range runtime {
+		if l.Source == agyAgent && l.Name == agyAgent && l.Agent == agyAgent && l.Assistant && b.discoveredAgyAssistant() != nil {
+			agyAssistant = true
+		}
 		if i, exists := names[l.Name]; exists {
 			if shell[i].RuntimeFallback {
 				out[i] = l
@@ -221,6 +225,13 @@ func (b *runtimeRegistry) withShell(runtime, shell []proto.Launcher) []proto.Lau
 			continue
 		}
 		out = append(out, l)
+	}
+	if agyAssistant {
+		for i, l := range out {
+			if l.Name != agyAgent && l.Agent == agyAgent && !l.RemoteAgent && !l.Assistant && hasDiscoveredAgyWrapperEnv(l.Name) {
+				out[i].Assistant = true
+			}
+		}
 	}
 	return out
 }

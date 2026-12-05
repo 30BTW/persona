@@ -411,6 +411,9 @@ func (n *Node) isManagedRuntimeLauncher(name string) bool {
 	if n.autoCompanions && !shellLauncherNames()[name] && (name == agyRuntimeID || name == opencodeRuntimeID) {
 		return true
 	}
+	if n.autoCompanionsOn() && hasDiscoveredAgyWrapperEnv(name) {
+		return true
+	}
 	return false
 }
 

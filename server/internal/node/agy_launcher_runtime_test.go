@@ -539,3 +539,185 @@ func TestAgyStartRefusesInvalidEffortBeforeCreatingPane(t *testing.T) {
 		t.Fatal("invalid effort reached herdr")
 	}
 }
+
+// Discovered agy multi-account wrappers (PATH scripts and shell aliases) advertise Assistant when an assistant-capable
+// agy companion is connected, route Assistant sessions and model discovery through isolated ACP channel pools, and
+// leave terminal Agent starts unchanged (#23552).
+func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
+	bin := t.TempDir()
+	writeExec := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeExec("agy-acct-a", "#!/bin/sh\nAGY_ACCOUNT=a exec agy --dangerously-skip-permissions \"$@\"\n")
+	writeExec("agy-gemini", "#!/bin/sh\nexport GEMINI_API_KEY=example-key\nexec agy \"$@\"\n")
+	writeExec("agy-remote", "#!/bin/sh\nAGY_ACCOUNT=r exec agy --remote-agent \"$@\"\n")
+	writeExec("agy-settings", "#!/bin/sh\nAGY_ACCOUNT=s exec agy --settings '{}' \"$@\"\n")
+	writeExec("agy-dynamic", "#!/bin/sh\nAGY_ACCOUNT=\"$OTHER_ACCT\" exec agy \"$@\"\n")
+
+	for name, prefix := range map[string]string{
+		"agy-profile": "HOME=/tmp/another-profile",
+		"agy-config":  "ANTIGRAVITY_CLI_CONFIG_DIR=/tmp/work",
+		"agy-tilde":   "AGY_ACCOUNT=~/account",
+	} {
+		writeExec(name, "#!/bin/sh\n"+prefix+" exec agy \"$@\"\n")
+	}
+	writeExec("agy-pinned", "#!/bin/sh\nAGY_ACCOUNT=a exec agy --model fixed \"$@\"\n")
+	writeExec("agy-setup", "#!/bin/sh\nread account\nAGY_ACCOUNT=a exec agy \"$@\"\n")
+
+	aliases := "agy-acct-b\x1fexport\x1fAGY_ACCOUNT=b\x1f;\x1fagy\x1f\x1e"
+	parts := []string{"", aliases, "", "", "", "", "", "/opt/agent/bin/agy", "", bin, ""}
+	shadowed := append([]string(nil), parts...)
+	shadowed[8] = agyAgent
+	_, _, _, _, envs := mergeLaunchersWithAgyEnv(launcherBegin + strings.Join(shadowed, "\x1d") + launcherEnd)
+	if _, eligible := envs["agy-acct-b"]; eligible {
+		t.Fatal("alias of a shell override was offered for Assistant")
+	}
+	ls, _, _, _, agyEnvs := mergeLaunchersWithAgyEnv(launcherBegin + strings.Join(parts, "\x1d") + launcherEnd)
+
+	withShellLaunchers(t)
+	launcherCache.Lock()
+	launcherCache.list = ls
+	launcherCache.agyEnvs = agyEnvs
+	launcherCache.Unlock()
+
+	n, hub := runtimeNode(t)
+	assistantHub(hub)
+
+	// Without a connected companion, discovered wrappers are terminal-only.
+	if n.assistantRuntime("agy-acct-a") != nil || n.assistantRuntime("agy-acct-b") != nil {
+		t.Fatal("discovered wrappers should not resolve an assistant runtime while companion is disconnected")
+	}
+
+	hello := assistantRuntimeHello()
+	hello["runtime"], hello["agent"], hello["launcher"] = "agy", "agy", "agy"
+	hello["caps"].(map[string]any)["models"] = true
+	hello["launchers"] = []map[string]any{{"name": "agy", "agent": "agy", "models": []map[string]any{{"id": "fallback-model"}}}}
+	host := dialRuntime(t, n, hello)
+	var modelsCalls []map[string]any
+	host.answer = func(method string, raw json.RawMessage) (any, error) {
+		switch method {
+		case "launchers.models":
+			var p map[string]any
+			_ = json.Unmarshal(raw, &p)
+			modelsCalls = append(modelsCalls, p)
+			return map[string]any{"agent": "agy", "models": []map[string]any{{"id": "acct-model"}}}, nil
+		case "session.start":
+			return map[string]any{"session": map[string]any{"session_id": "agy-wrapper-test", "cwd": n.home, "status": "idle"}}, nil
+		default:
+			return map[string]any{"ok": true}, nil
+		}
+	}
+
+	raw, err := nodeCall(t, n, "launchers.list", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed struct{ Launchers []proto.Launcher }
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	got := byName(listed.Launchers)
+
+	for _, name := range []string{"agy-acct-a", "agy-acct-b", "agy-gemini"} {
+		if !got[name].Assistant {
+			t.Fatalf("%s: Assistant = false, want true (%+v)", name, got[name])
+		}
+		if n.assistantRuntime(name) == nil {
+			t.Fatalf("%s: assistantRuntime = nil, want connected agy companion", name)
+		}
+		if n.runtimeOf(name) != nil {
+			t.Fatalf("%s: runtimeOf != nil; terminal Agent starts must stay on shell wrapper", name)
+		}
+	}
+
+	companion := n.assistantRuntime("agy-acct-a")
+	if channel, err := n.agyChannelForRuntime(t.Context(), nil, "agy-acct-a"); err != nil || channel != nil {
+		t.Fatal("account settings escaped the selected companion")
+	}
+
+	// Fail-closed wrappers must stay terminal-only.
+	for _, name := range []string{"agy-remote", "agy-settings", "agy-dynamic", "agy-pinned", "agy-profile", "agy-config", "agy-tilde", "agy-setup"} {
+		if got[name].Assistant {
+			t.Fatalf("%s: Assistant = true, want false (%+v)", name, got[name])
+		}
+		if n.assistantRuntime(name) != nil {
+			t.Fatalf("%s: assistantRuntime != nil, want nil", name)
+		}
+		if ch, err := n.agyChannelForRuntime(t.Context(), companion, name); err != nil || ch != nil {
+			t.Fatalf("%s: agyChannelFor = (%+v, %v), want (nil, nil)", name, ch, err)
+		}
+	}
+
+	// Verify channel specs for OAuth account wrapper and Gemini API key wrapper.
+	chA, err := n.agyChannelForRuntime(t.Context(), companion, "agy-acct-a")
+	if err != nil || chA == nil || chA.ID != "agy-acct-a" || chA.AuthMode != "oauth" || chA.Rev == "" || chA.Env["AGY_ACCOUNT"] != "a" {
+		t.Fatalf("agy-acct-a channel = (%+v, %v)", chA, err)
+	}
+	chB, err := n.agyChannelForRuntime(t.Context(), companion, "agy-acct-b")
+	if err != nil || chB == nil || chB.ID != "agy-acct-b" || chB.AuthMode != "oauth" || chB.Env["AGY_ACCOUNT"] != "b" {
+		t.Fatalf("agy-acct-b channel = (%+v, %v)", chB, err)
+	}
+	chG, err := n.agyChannelForRuntime(t.Context(), companion, "agy-gemini")
+	if err != nil || chG == nil || chG.ID != "agy-gemini" || chG.AuthMode != "gemini-api-key" ||
+		chG.Env["GEMINI_API_KEY"] != "example-key" || chG.Env["PERSONA_AGY_MODEL_PROVIDER"] != "gemini" {
+		t.Fatalf("agy-gemini channel = (%+v, %v)", chG, err)
+	}
+
+	// Assistant model discovery routes to the agy companion with the wrapper's isolated channel spec.
+	modelsRaw, err := nodeCall(t, n, "launchers.models", map[string]any{"name": "agy-acct-a", "purpose": "assistant"})
+	if err != nil || !strings.Contains(string(modelsRaw), `"id":"acct-model"`) {
+		t.Fatalf("launchers.models(agy-acct-a) = %s, %v", modelsRaw, err)
+	}
+	if len(modelsCalls) != 1 || modelsCalls[0]["launcher"] != "agy" {
+		t.Fatalf("companion launchers.models calls = %+v", modelsCalls)
+	}
+	modelCh, _ := modelsCalls[0]["channel"].(map[string]any)
+	modelChEnv, _ := modelCh["env"].(map[string]any)
+	if modelCh["id"] != "agy-acct-a" || modelChEnv["AGY_ACCOUNT"] != "a" {
+		t.Fatalf("companion launchers.models channel = %+v", modelCh)
+	}
+
+	// Assistant send starts a runtime session carrying the wrapper's isolated channel spec.
+	if _, err := nodeCall(t, n, "assistant.send", map[string]any{
+		"launcher": "agy-acct-a",
+		"cwd":      filepath.Join(n.home, ".persona", "assistant"),
+		"text":     "test wrapper task",
+		"model":    "acct-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(host.got("session.start")) != 1 || len(host.got("session.send")) != 1 {
+		t.Fatalf("expected runtime session.start + session.send, got start=%d send=%d", len(host.got("session.start")), len(host.got("session.send")))
+	}
+	var start map[string]any
+	_ = json.Unmarshal(host.got("session.start")[0], &start)
+	startCh, _ := start["channel"].(map[string]any)
+	startChEnv, _ := startCh["env"].(map[string]any)
+	if start["assistant"] != true || startCh["id"] != "agy-acct-a" || startCh["auth_mode"] != "oauth" || startChEnv["AGY_ACCOUNT"] != "a" {
+		t.Fatalf("session.start params = %+v", start)
+	}
+
+	companion.mu.Lock()
+	companion.hello.Caps.Models = false
+	companion.mu.Unlock()
+	raw, err = nodeCall(t, n, "launchers.models", map[string]any{"name": "agy-acct-a", "purpose": "assistant"})
+	var static proto.LauncherModels
+	if err != nil || json.Unmarshal(raw, &static) != nil || static.Agent != agyAgent || len(static.Models) != 0 {
+		t.Fatalf("wrapper catalog without live discovery: %s, %v", raw, err)
+	}
+
+	// Disconnecting the companion reverts wrappers back to terminal-only.
+	_ = host.conn.Close()
+	waitFor(t, "companion disconnect", func() bool { return n.assistantRuntime("agy-acct-a") == nil })
+	raw, err = nodeCall(t, n, "launchers.list", map[string]any{})
+	listed.Launchers = nil
+	if err != nil || json.Unmarshal(raw, &listed) != nil {
+		t.Fatalf("disconnected launchers.list: %s %v", raw, err)
+	}
+	if got := byName(listed.Launchers); got["agy-acct-a"].Assistant || got["agy-acct-b"].Assistant {
+		t.Fatalf("wrappers remained Assistant after companion disconnect: a=%+v b=%+v", got["agy-acct-a"], got["agy-acct-b"])
+	}
+}

@@ -107,7 +107,7 @@ func (n *Node) rewindRuntimeAssistant(ctx context.Context, id string, o rewindOp
 		params["env"] = env
 	}
 	if h.agent() == agyAgent {
-		if ch, err := n.agyChannelFor(ctx, st.Launcher); err == nil && ch != nil {
+		if ch, err := n.agyChannelForRuntime(ctx, h, st.Launcher); err == nil && ch != nil {
 			params["channel"] = ch
 		}
 	}
