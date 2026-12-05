@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from migration_go import fixture_toolchain
+from migration_go import fixture_toolchain, server_imports
 
 
 class MigrationGoTests(unittest.TestCase):
@@ -66,6 +66,37 @@ class MigrationGoTests(unittest.TestCase):
                 fixture_toolchain(str(bootstrap), Path(directory),
                                   {'HOME': directory, 'GOENV': 'off'})
             self.assertEqual(error.exception.returncode, 19)
+
+
+class ServerImportsTests(unittest.TestCase):
+    def write(self, root, rel, text):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_follows_imports_through_packages_and_reads_only_import_declarations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            server = Path(directory) / 'server'
+            mod = 'github.com/nwverse/persona/server/internal/'
+            entry = self.write(server, 'internal/identity/paths.go',
+                               f'package identity\n\nimport (\n\t"os"\n\t"{mod}a" // the first hop\n)\n')
+            self.write(server, 'internal/a/a.go', f'package a\n\nimport x "{mod}b"\n\nvar _ = x.B\n')
+            self.write(server, 'internal/b/b.go',
+                       f'package b\n\nimport (\n\t"{mod}c"\n\t"github.com/nwverse/persona/sdk/go/sdk"\n)\n\n'
+                       f'const B = "{mod}notapackage" // a string, not an import\n')
+            self.write(server, 'internal/b/b_test.go', f'package b\n\nimport "{mod}d"\n')
+            self.write(server, 'internal/c/c.go', f'package c\n\nimport "{mod}a"\n')
+            self.write(server, 'internal/d/d.go', 'package d\n')
+            self.assertEqual(server_imports(server, [entry]), ['internal/a', 'internal/b', 'internal/c'])
+
+    def test_an_import_with_no_package_directory_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            server = Path(directory) / 'server'
+            entry = self.write(server, 'main.go',
+                               'package main\n\nimport "github.com/nwverse/persona/server/internal/gone"\n')
+            with self.assertRaises(ValueError):
+                server_imports(server, [entry])
 
 
 if __name__ == '__main__':
