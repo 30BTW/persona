@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { useDirectionName } from "../../lib/direction-names";
 import { injectedOf } from "../../lib/injected";
-import { clickLink } from "../../lib/links";
+import { clickLink, linkHref } from "../../lib/links";
 import { sameManager, useLinkManager } from "../../lib/manager-choice";
 import { href, onLinkClick, type Route } from "../../lib/router";
 import { useStore } from "../../lib/store";
@@ -39,8 +39,9 @@ const LINK_STYLE = "touch-hit hover:underline decoration-line underline-offset-2
 
 function SummaryLink({ url, className, children }: { url?: string; className?: string; children: ReactNode }) {
   const manager = useLinkManager();
-  if (!url) return children;
-  return <a className={cx(LINK_STYLE, className)} href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => clickLink(e, url, undefined, manager)}>{children}</a>;
+  const resolved = url ? linkHref(url) : undefined;
+  if (!url || !resolved) return children;
+  return <a className={cx(LINK_STYLE, className)} href={resolved} target="_blank" rel="noopener noreferrer" onClick={(e) => clickLink(e, url, undefined, manager)}>{children}</a>;
 }
 
 function matchingMachines(machines: Machine[], name: string | undefined, manager: string | undefined): Machine[] {

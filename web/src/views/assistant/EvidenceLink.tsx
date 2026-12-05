@@ -1,6 +1,7 @@
 import { t } from "../../i18n";
-import { stripBase } from "../../lib/base";
+import { BASE, stripBase } from "../../lib/base";
 import { safeWebURL } from "../../lib/format";
+import { hubLinkTarget } from "../../lib/links";
 import { navigate, parse, type Route } from "../../lib/router";
 import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
@@ -21,15 +22,15 @@ function evidenceLink(raw: string | undefined, todoId: string): DecisionEvidence
   const safe = safeWebURL(raw);
   if (!safe) return undefined;
   const parsed = new URL(safe);
-  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  const target = hubLinkTarget(safe);
+  const cleanPath = (target ? target.pathname : parsed.pathname).replace(/\/+$/, "");
   const stripped = stripBase(cleanPath).replace(/\/+$/, "");
   const selfEncoded = `/todos/${encodeURIComponent(todoId)}`;
   const selfRaw = `/todos/${todoId}`;
   if (!parsed.search && !parsed.hash && (cleanPath === selfEncoded || cleanPath === selfRaw || stripped === selfEncoded || stripped === selfRaw)) {
     return undefined;
   }
-  const sameOrigin = typeof location !== "undefined" && Boolean(location.origin) && location.origin !== "null" && parsed.origin === location.origin;
-  const inApp = sameOrigin ? parse(stripped || "/", parsed.search) : undefined;
+  const inApp = target ? parse(target.pathname || "/", target.search) : undefined;
   const route = inApp && inApp.name !== "not-found" ? inApp : undefined;
   const external = !route;
 
@@ -50,7 +51,7 @@ function evidenceLink(raw: string | undefined, todoId: string): DecisionEvidence
     // never the host (#23243): it is long and says little; the address is the link's tooltip
     label = t("assistant-decisionrow.open_link");
   }
-  return { href: parsed.href, label, icon, external, route };
+  return { href: target && route ? `${BASE}${target.path}` : parsed.href, label, icon, external, route };
 }
 
 export function EvidenceLink({ link, todoId, verification = false, chip }: { link?: string; todoId: string; verification?: boolean; /** A capsule, as a decision card's meta line draws it (#23243), in the fill that stands out from what it sits on. */ chip?: "field" | "surface" }) {

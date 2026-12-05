@@ -207,9 +207,13 @@ describe("where a link opens", () => {
     }
   });
 
-  it("reads the hub's advertised origins from its hello", () => {
+  it("reads the hub's advertised origins from its hello, including a loopback public_url omitted from endpoints", () => {
     expect(hubOrigins([{ url: "https://hub.example.com/" }, { url: "http://192.0.2.10:18660" }, { url: "ftp://x" }, { url: 1 }, "x", null])).toEqual([
       "https://hub.example.com",
+      "http://192.0.2.10:18660",
+    ]);
+    expect(hubOrigins([{ url: "http://192.0.2.10:18660" }], "http://127.0.0.1:18660/")).toEqual([
+      "http://127.0.0.1:18660",
       "http://192.0.2.10:18660",
     ]);
     expect(hubOrigins(undefined)).toEqual([]);

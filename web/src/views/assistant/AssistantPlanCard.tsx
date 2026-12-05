@@ -13,6 +13,8 @@ import {
   type TaskWorkspace,
 } from "../../lib/feed";
 import { openTask } from "../../lib/handoff";
+import { openLink } from "../../lib/links";
+import { navigate } from "../../lib/router";
 import {
   parsePlanOverlapCertainty,
   parsePlanOverlapTodoState,
@@ -161,7 +163,8 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
   const [overrideStart, setOverrideStart] = useState<{ planId: string; map: Record<number, boolean> }>({ planId: "", map: {} });
   const openOverlapTarget = (todoId: string, todoUrl: string) => {
     if (todoId) openTask(todoId);
-    else if (todoUrl) window.open(todoUrl, "_blank", "noopener,noreferrer");
+    else if (todoUrl.startsWith("/")) navigate(todoUrl);
+    else if (todoUrl) openLink(todoUrl);
   };
   if (plan.state !== "open") {
     if (plan.state === "dismissed" && plan.resolution === "covered") {

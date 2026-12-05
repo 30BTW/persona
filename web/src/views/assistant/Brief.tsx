@@ -7,6 +7,7 @@ import { CriterionReviewActions } from "./CriterionReviewActions";
 import { VerificationFollowUp } from "./VerificationFollowUp";
 import { EvidenceLink } from "./EvidenceLink";
 import { leaveChat, openAgent, openTask } from "../../lib/handoff";
+import { clickLink, linkHref } from "../../lib/links";
 import { conversationRoute } from "../../lib/conversation-page";
 import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { lazyPage } from "../../lib/lazy-page";
@@ -67,7 +68,7 @@ function RowOpen({ row }: { row: BriefRow }) {
   const { machine_id: mid, session_id: sid } = row;
   if (mid && sid) return <Button title={title} onClick={() => openChat(mid, sid)}>{t("assistant-brief.open")}</Button>;
   const link = webLink(row.link);
-  return link ? <Button href={link} title={title}>{t("assistant-brief.open")}</Button> : null;
+  return link ? <Button href={linkHref(link)} onClick={(e) => clickLink(e, link, row.title)} title={title}>{t("assistant-brief.open")}</Button> : null;
 }
 
 /** What a row's meta line is made of: numbers and text only. A row typed as BriefRow cannot carry an object here: a

@@ -149,6 +149,15 @@ func TestHelloCompatibility(t *testing.T) {
 	if got := h.hello().PublicURL; got != "https://hub.example.com:18660" {
 		t.Fatalf("public_url = %v", got)
 	}
+	h.cfg.PublicURL = "http://127.0.0.1:18660/"
+	if got := h.hello().PublicURL; got != "http://127.0.0.1:18660" {
+		t.Fatalf("loopback public_url = %q, want http://127.0.0.1:18660", got)
+	}
+	lanCfg := *h.cfg
+	lanCfg.Listen = ":18660"
+	if eps := collectEndpoints(&lanCfg, 0, []localAddress{testLocalAddress("lan4")}, time.Now().UTC()); len(eps) != 1 || eps[0].Kind != "lan" {
+		t.Fatalf("loopback public_url leaked into dialable endpoints: %+v", eps)
+	}
 	h.cfg.PublicURL = ""
 	if got := h.hello().PublicURL; got != "" {
 		t.Fatalf("public_url without one configured: %q", got)

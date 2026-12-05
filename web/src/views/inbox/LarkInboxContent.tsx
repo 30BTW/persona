@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { larkInboxCard } from "../../lib/lark-inbox-card";
-import { openLink } from "../../lib/links";
+import { clickLink, linkHref } from "../../lib/links";
 import { t } from "../../i18n";
 import { Button } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -37,7 +37,7 @@ export function LarkInboxContent({ text, markdown }: { text: string; markdown?: 
       <span className="min-w-0 break-words">{card.title || t("inbox-connectorthread.message_card")}</span>
     </div>
     <div className="px-3 py-3">
-      {card.request && <a href={card.request.url} onClick={(e) => { e.preventDefault(); openLink(card.request!.url, card.request!.title); }} className="mb-2 block break-words text-sm font-semibold text-accent-ink">{card.request.title}</a>}
+      {card.request && <a href={linkHref(card.request.url)} target="_blank" rel="noopener noreferrer" onClick={(e) => clickLink(e, card.request!.url, card.request!.title)} className="mb-2 block break-words text-sm font-semibold text-accent-ink">{card.request.title}</a>}
       <Description text={card.description ?? card.body} />
     </div>
     <details className="border-t border-line text-xs text-ink-3">
@@ -48,7 +48,7 @@ export function LarkInboxContent({ text, markdown }: { text: string; markdown?: 
       </summary>
       <div className="border-t border-line bg-inset px-3 py-3">
         {card.author && <p className="mb-2 text-ink-2">{t("inbox-connectorthread.author", { name: card.author })}</p>}
-        {card.repository && <a className="block break-words text-accent-ink" href={card.repository.url} onClick={(e) => { e.preventDefault(); openLink(card.repository!.url, card.repository!.title); }}>{card.repository.title}</a>}
+        {card.repository && <a className="block break-words text-accent-ink" href={linkHref(card.repository.url)} target="_blank" rel="noopener noreferrer" onClick={(e) => clickLink(e, card.repository!.url, card.repository!.title)}>{card.repository.title}</a>}
         <details className="mt-2"><summary className="touch-hit cursor-pointer text-accent-ink">{t("inbox-connectorthread.original_message")}</summary><pre className="mt-2 whitespace-pre-wrap break-words text-ink-2 select-text">{text}</pre></details>
       </div>
     </details>
