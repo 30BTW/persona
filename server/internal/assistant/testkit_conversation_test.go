@@ -165,7 +165,7 @@ type durableDeletionCountingStore struct {
 }
 
 func newDurableDeletionCountingStore() *durableDeletionCountingStore {
-	return &durableDeletionCountingStore{memStore: &memStore{vals: map[string][]byte{}}}
+	return &durableDeletionCountingStore{memStore: &memStore{}}
 }
 
 func (st *durableDeletionCountingStore) Setting(ctx context.Context, key string, v any) (bool, error) {
@@ -2040,9 +2040,8 @@ func (c *countingRelayStore) relayWrites() int {
 }
 
 func (c *countingRelayStore) relayRaw() []byte {
-	c.memStore.mu.Lock()
-	defer c.memStore.mu.Unlock()
-	return slices.Clone(c.memStore.vals[relayKey])
+	stored, _ := c.memStore.Raw(relayKey)
+	return slices.Clone(stored)
 }
 
 func requestSendParams(t *testing.T, s *Service, machine, id string, params map[string]any) (map[string]any, error) {

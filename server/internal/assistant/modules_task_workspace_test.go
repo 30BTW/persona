@@ -89,9 +89,9 @@ func TestTaskWorkspaceModuleSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	assert(on, compiled)
-	st.failKey(settingsKey, errors.New("cannot read settings"))
+	st.FailKey(settingsKey, errors.New("cannot read settings"))
 	assert(taskWorkspaceEnv(t, st), false)
-	st.failKey(settingsKey, nil)
+	st.FailKey(settingsKey, nil)
 	put(modulesKey, ModuleSwitch{Disabled: []string{taskWorkspaceID}})
 	assert(on, compiled)
 	assert(taskWorkspaceEnv(t, st), false)

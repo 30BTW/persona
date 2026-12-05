@@ -300,9 +300,7 @@ func TestDraftPRSignalsEachFollowedOwnDraft(t *testing.T) {
 func TestDraftPRFailedPersistenceDoesNotSignal(t *testing.T) {
 	store := &memStore{}
 	s, _, task := newPRConflictTask(t, store)
-	store.mu.Lock()
-	store.failPut = errors.New("synthetic stage write failure")
-	store.mu.Unlock()
+	store.FailPuts(errors.New("synthetic stage write failure"))
 	err := s.applyPRStatus(t.Context(), task, TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true,
 		HeadOID: "head-a", CheckedAt: time.Now()})
 	if err == nil {

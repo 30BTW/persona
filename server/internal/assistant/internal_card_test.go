@@ -319,7 +319,7 @@ func snapshotInternalQuestion(t *testing.T, store *fleetMem, id string) *restore
 		t.Fatal(err)
 	}
 	for key, raw := range values {
-		restarted.setRawSetting(key, raw)
+		restarted.SetRaw(key, raw)
 	}
 	rec, err := store.InteractionRecord(ctx, id)
 	if err != nil || rec == nil || rec.Status != "pending" || !rec.Interaction.Resumable {

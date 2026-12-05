@@ -266,7 +266,7 @@ func TestSetupTierOnceAMonthAndNothingSwitched(t *testing.T) {
 		}
 		return out
 	}
-	before, puts := snapshot(), store.putCount()
+	before, puts := snapshot(), store.Puts()
 	bound, err := s.resolveModel(ctx, purposeSupervise)
 	if err != nil {
 		t.Fatal(err)
@@ -276,11 +276,11 @@ func TestSetupTierOnceAMonthAndNothingSwitched(t *testing.T) {
 	if got := setupIDs(b); !slices.Equal(got, []string{setupSupervisorTier}) {
 		t.Fatalf("first briefing of the week: %v", got)
 	}
-	if after := store.putCount(); after != puts {
+	if after := store.Puts(); after != puts {
 		t.Fatalf("computing the line wrote %d settings", after-puts)
 	}
 	s.setupTold(b, monday)
-	if after := store.putCount(); after != puts+1 {
+	if after := store.Puts(); after != puts+1 {
 		t.Fatalf("telling the line wrote %d settings, want the block's own book only", after-puts)
 	}
 	after := snapshot()

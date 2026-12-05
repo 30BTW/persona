@@ -19,8 +19,7 @@ import (
 
 // ModelRoutingTrialSummaries mirrors db.DB.ModelRoutingTrialSummaries in memory for assistant tests.
 func (m *memStore) ModelRoutingTrialSummaries(_ context.Context, since time.Time) ([]db.ModelRoutingTrialSummary, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	routing := m.ModelRoutings()
 	decisionKey := func(r db.ModelRoutingRow) string {
 		if r.SessionID != "" {
 			return "s:" + r.SessionID
@@ -28,14 +27,14 @@ func (m *memStore) ModelRoutingTrialSummaries(_ context.Context, since time.Time
 		return fmt.Sprintf("r:%s:%s:%d:%d", r.TodoID, r.PlanID, r.TaskIndex, r.At.UnixNano())
 	}
 	activeByKey := map[string]db.ModelRoutingRow{}
-	for _, r := range m.routing {
+	for _, r := range routing {
 		if r.Active && !r.At.Before(since.Add(-time.Minute)) {
 			activeByKey[decisionKey(r)] = r
 		}
 	}
 	type profKey struct{ profile, decision string }
 	trials := map[profKey]db.ModelRoutingRow{}
-	for _, r := range m.routing {
+	for _, r := range routing {
 		if !r.Active && !r.At.Before(since) {
 			trials[profKey{r.ProfileID, decisionKey(r)}] = r
 		}
@@ -144,7 +143,7 @@ func TestDispatchTrialsInactiveProfiles(t *testing.T) {
 	row.TodoID, row.PlanID, row.TaskIndex, row.SessionID = "todo-1", "plan-1", 0, "sess-1"
 	s.recordModelRouting(ctx, row)
 
-	rows := st.modelRoutings()
+	rows := st.ModelRoutings()
 	// 1 active row + at most 20 inactive profiles considered: "a-notier" is #1 in sorted ID order (writes nothing),
 	// followed by p-01..p-19 (19 rows). Total = 1 active + 19 trial rows = 20 rows; z-alias and p-20..p-22 are beyond the 20-profile cap.
 	if len(rows) != 20 {
@@ -168,7 +167,7 @@ func TestDispatchTrialsInactiveProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.recordModelRouting(ctx, row)
-	rows = st.modelRoutings()
+	rows = st.ModelRoutings()
 	if len(rows) != 2 {
 		t.Fatalf("got %d rows, want 2 (active + z-alias): %+v", len(rows), rows)
 	}
@@ -231,7 +230,7 @@ func TestDispatchStartUnaffectedByTrialErrors(t *testing.T) {
 			row.TodoID, row.SessionID = "todo-ok", "sess-ok"
 			s.recordModelRouting(ctx, row)
 
-			rows := ts.modelRoutings()
+			rows := ts.ModelRoutings()
 			if len(rows) != 1 || !rows[0].Active || rows[0].ProfileID != "perf" {
 				t.Fatalf("active row must still be recorded cleanly: %+v", rows)
 			}
@@ -441,11 +440,11 @@ func TestDispatchDoesNotWaitForTheTrial(t *testing.T) {
 	row := modelRoutingOf(pick, "server")
 	row.SessionID = "sess-async"
 	s.recordModelRouting(ctx, row)
-	if rows := st.modelRoutings(); len(rows) != 1 || !rows[0].Active || len(pending) != 1 {
+	if rows := st.ModelRoutings(); len(rows) != 1 || !rows[0].Active || len(pending) != 1 {
 		t.Fatalf("before the trial runs: rows %+v, pending trials %d; want the active row only and one trial queued", rows, len(pending))
 	}
 	pending[0]()
-	if rows := st.modelRoutings(); len(rows) != 2 || rows[1].Active || rows[1].ProfileID != "econ" || rows[1].SessionID != "sess-async" {
+	if rows := st.ModelRoutings(); len(rows) != 2 || rows[1].Active || rows[1].ProfileID != "econ" || rows[1].SessionID != "sess-async" {
 		t.Fatalf("after the trial: %+v", rows)
 	}
 }
@@ -474,7 +473,7 @@ func TestTrialMatchesTheActiveTiersAliases(t *testing.T) {
 	row := modelRoutingOf(pick, "server")
 	row.SessionID = "sess-alias"
 	s.recordModelRouting(ctx, row)
-	rows := st.modelRoutings()
+	rows := st.ModelRoutings()
 	if len(rows) != 2 || rows[0].Tier != "review" || rows[1].ProfileID != "old" || rows[1].Tier != "check" || rows[1].Model != "m-old" {
 		t.Fatalf("rows = %+v, want the active review row and a trial on old's check tier", rows)
 	}

@@ -299,7 +299,7 @@ func TestLauncherPickerHidesNothingWhenTheRecordsCannotBeRead(t *testing.T) {
 		t.Fatalf("picker offers a launcher recorded as blocked: %v", names)
 	}
 
-	st.failKey(launchersHealthKey, errors.New("database is restarting"))
+	st.FailKey(launchersHealthKey, errors.New("database is restarting"))
 	restarted, rf := launcherHealthHubOn(t, func(t *testing.T, f *fakeHub) *Service { return newServiceOn(t, f, st) })
 	pointDefaultAt(t, restarted, rf, "other") // the fixture's own creation pointed it back at work
 	if names := launcherNamesAt(t, restarted, "/api/v1/machines/l4/launchers"); !slices.Contains(names, "work") {
@@ -321,7 +321,7 @@ func TestUnreadableProviderListIsNotALauncherDeletion(t *testing.T) {
 	if _, state := s.readinessLauncher(ctx, "server", "gw"); state != launcherThere {
 		t.Fatalf("a configured managed launcher is not seen: %d", state)
 	}
-	st.failKey(launchersManagedKey, errors.New("database is restarting"))
+	st.FailKey(launchersManagedKey, errors.New("database is restarting"))
 	if _, state := s.readinessLauncher(ctx, "server", "gw"); state != launcherUnknownHere {
 		t.Fatalf("an unreadable provider list was read as a deletion: %d", state)
 	}

@@ -55,9 +55,7 @@ func TestDeploymentFailureWakesRegisteredSupervisorAndDeduplicates(t *testing.T)
 	if status, err := s.reportDeploymentFailure(ctx, "box", f, now.Add(time.Hour)); err != nil || status != "duplicate" {
 		t.Fatalf("restart duplicate=%s %v", status, err)
 	}
-	st.mu.Lock()
-	_, durable := st.vals[relayKey]
-	st.mu.Unlock()
+	_, durable := st.Raw(relayKey)
 	if !durable {
 		t.Fatal("relay admission was not persisted")
 	}
@@ -105,11 +103,11 @@ func TestDeploymentFailureUnownedDoesNotWake(t *testing.T) {
 
 func TestDeploymentFailureStoreFailureAllowsRetry(t *testing.T) {
 	s, st, f := deploymentFixture(t)
-	st.setFailPut(errors.New("unavailable"))
+	st.FailPuts(errors.New("unavailable"))
 	if _, err := s.reportDeploymentFailure(context.Background(), "box", f, time.Now()); err == nil {
 		t.Fatal("storage failure acknowledged")
 	}
-	st.setFailPut(nil)
+	st.FailPuts(nil)
 	if status, err := s.reportDeploymentFailure(context.Background(), "box", f, time.Now()); err != nil || status != "queued" {
 		t.Fatalf("retry=%s %v", status, err)
 	}

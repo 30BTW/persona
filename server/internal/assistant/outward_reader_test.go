@@ -92,9 +92,7 @@ func TestOutwardConversationsReadNoPrivateProfile(t *testing.T) {
 	s.origins.mu.Lock()
 	s.origins.loaded = false
 	s.origins.mu.Unlock()
-	st.mu.Lock()
-	st.failSetting = errors.New("down")
-	st.mu.Unlock()
+	st.FailSettings(errors.New("down"))
 	if get, _ := read("mine"); strings.Contains(get, "too slow to answer") || !strings.Contains(get, "leads the sample project") {
 		t.Errorf("origins unreadable:\n%s", get)
 	}

@@ -2646,7 +2646,7 @@ type ctxAwareLinkStore struct {
 
 func newCtxAwareLinkStore() *ctxAwareLinkStore {
 	return &ctxAwareLinkStore{profileTaskStore: &profileTaskStore{
-		memStore: &memStore{vals: map[string][]byte{}}, plans: map[string]db.TaskPlanRow{},
+		memStore: &memStore{}, plans: map[string]db.TaskPlanRow{},
 	}}
 }
 

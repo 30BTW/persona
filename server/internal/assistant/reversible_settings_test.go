@@ -561,7 +561,7 @@ func TestAutomaticReversibleSettingFailsClosedWithoutHistory(t *testing.T) {
 
 func TestAutomaticReversibleSettingHistoryRecordsSaveFailure(t *testing.T) {
 	s, st := newReversibleSettingService(t, true)
-	st.setFailPut(errors.New("disk full"))
+	st.FailPuts(errors.New("disk full"))
 	r := callReversibleSetting(context.Background(), s, "assistant.recent_task_chats", `true`)
 	if !r.IsError || !strings.Contains(reversibleResultText(r), "disk full") {
 		t.Fatalf("settings failure result = %+v %q", r, reversibleResultText(r))
