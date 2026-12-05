@@ -10,12 +10,26 @@ const apiMock = vi.hoisted(() => ({
   ready: false as boolean | undefined,
   uploads: [] as Array<{ path: string; body: Record<string, unknown> }>,
   livePosts: [] as Array<{ path: string; body: Record<string, unknown> }>,
+  /** The hub's speech setup answer (#23457); null: a hub without the route. */
+  setup: null as Record<string, unknown> | null,
+  setupPosts: [] as Array<Record<string, unknown>>,
+  /** What the setup route answers a post: the next answer, or a refusal's words. */
+  setupAnswer: null as Record<string, unknown> | string | null,
 }));
 
 vi.mock("../../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../../lib/api")>()),
   api: vi.fn(async (path: string, init?: { method?: string; json?: Record<string, unknown> }) => {
     if (path === "/assistant") return { meeting_transcription_ready: apiMock.ready };
+    if (path === "/extensions/-/speech-setup") {
+      if (!apiMock.setup) throw new Error("404 page not found");
+      return apiMock.setup;
+    }
+    if (path === "/extensions/-/speech-setup/meetings" && init?.method === "POST") {
+      apiMock.setupPosts.push(init.json ?? {});
+      if (typeof apiMock.setupAnswer === "string") throw new Error(apiMock.setupAnswer);
+      return apiMock.setupAnswer;
+    }
     if (path === "/kb/recordings") return { items: [] };
     if (path === "/recordings") return { now: [] };
     if (path.startsWith("/recordings/") && path.endsWith("/live") && init?.method === "POST") {
@@ -73,6 +87,9 @@ beforeEach(() => {
   apiMock.ready = false;
   apiMock.uploads = [];
   apiMock.livePosts = [];
+  apiMock.setup = null;
+  apiMock.setupPosts = [];
+  apiMock.setupAnswer = null;
   delete (window as { personaDesktop?: unknown }).personaDesktop;
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -230,5 +247,79 @@ describe("MeetingsPage on-device transcription gating and UI", () => {
     expect(bridge.cancelFn).toHaveBeenCalledOnce();
     expect(host.querySelector('[data-testid="meeting-quick-start"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="meeting-live"]')).toBeNull();
+  });
+});
+
+// The hub's offer while it can't transcribe (#23457): its words, steps and console links; the button asks for the key
+// here and posts it, and the hub's next answer takes the offer away and lets the meeting start. A refused key stays in
+// the dialog with the hub's words.
+const OFFER = {
+  extension: "volc", name: "Volcengine Speech", title: "Transcribe meetings with Volcengine", summary: "Add one key.",
+  steps: [
+    { title: "Turn on the speech service", description: "In the console.", url: "https://console.example.com/speech", link_label: "Open console" },
+    { title: "Copy the API key", description: "On the keys page.", url: "https://console.example.com/keys", link_label: "Open" },
+    { title: "Paste it into Persona", description: "Paste and save." },
+  ],
+  action: "Add API Key", asks_key: true, key_title: "Volcengine API Key", note: "Audio goes to Volcengine.",
+};
+
+describe("MeetingsPage speech setup offer", () => {
+  async function open() {
+    apiMock.setup = { meetings: { ready: false, offer: OFFER }, calls: { ready: false } };
+    const { MeetingsPage } = await import("./MeetingsPage");
+    await act(async () => root.render(<MeetingsPage />));
+    await act(async () => {});
+  }
+  const typeKey = async (value: string) => {
+    const input = document.querySelector('[data-testid="speech-setup-key"]') as HTMLInputElement;
+    expect(input).not.toBeNull();
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => (document.querySelector('[data-testid="speech-setup-save"]') as HTMLButtonElement).click());
+    await act(async () => {});
+  };
+
+  it("shows the hub's steps and links, and a key saved through it lets the meeting start", async () => {
+    await open();
+    const offer = host.querySelector('[data-testid="speech-setup-offer"]')!;
+    expect(offer.textContent).toContain(OFFER.title);
+    expect(offer.querySelectorAll("li")).toHaveLength(3);
+    // each link twice: under the words on a phone, beside them on a wider screen
+    expect([...new Set([...offer.querySelectorAll("a")].map((a) => a.getAttribute("href")))]).toEqual([OFFER.steps[0].url, OFFER.steps[1].url]);
+    expect((host.querySelector('[data-testid="meeting-start"]') as HTMLButtonElement).disabled).toBe(true);
+
+    apiMock.setupAnswer = { meetings: { ready: true }, calls: { ready: false } };
+    await act(async () => (host.querySelector('[data-testid="speech-setup-action"]') as HTMLButtonElement).click());
+    expect(document.body.textContent).toContain(OFFER.note);
+    await typeKey("test-key-0123");
+    expect(apiMock.setupPosts).toEqual([{ key: "test-key-0123" }]);
+    expect(host.querySelector('[data-testid="speech-setup-offer"]')).toBeNull();
+    expect(document.querySelector('[data-testid="speech-setup-key"]')).toBeNull();
+    expect((host.querySelector('[data-testid="meeting-start"]') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps a refused key in the dialog with the hub's words", async () => {
+    await open();
+    apiMock.setupAnswer = "Volcengine refused this key.";
+    await act(async () => (host.querySelector('[data-testid="speech-setup-action"]') as HTMLButtonElement).click());
+    await typeKey("wrong-key");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Volcengine refused this key.");
+    expect((document.querySelector('[data-testid="speech-setup-key"]') as HTMLInputElement).value).toBe("wrong-key");
+    expect(host.querySelector('[data-testid="speech-setup-offer"]')).not.toBeNull();
+  });
+
+  it("asks for nothing when the key is already saved, and keeps the old words on a hub without the offer", async () => {
+    apiMock.setup = { meetings: { ready: false, offer: { ...OFFER, steps: [], asks_key: false, action: "Turn On" } }, calls: { ready: false } };
+    apiMock.setupAnswer = { meetings: { ready: true }, calls: { ready: false } };
+    const { MeetingsPage } = await import("./MeetingsPage");
+    await act(async () => root.render(<MeetingsPage />));
+    await act(async () => {});
+    await act(async () => (host.querySelector('[data-testid="speech-setup-action"]') as HTMLButtonElement).click());
+    await act(async () => {});
+    expect(apiMock.setupPosts).toEqual([{}]);
+    expect(host.querySelector('[data-testid="speech-setup-offer"]')).toBeNull();
   });
 });

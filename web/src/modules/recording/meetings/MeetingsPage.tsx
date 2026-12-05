@@ -6,6 +6,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { formatDate, t } from "../../../i18n";
 import { api } from "../../../lib/api";
+import { readSpeechSetup, setUpMeetingsSpeech, type SpeechSetup, type SpeechSetupOffer as Offer } from "../../../lib/speech-setup";
+import { SpeechSetupOffer } from "../../../components/SpeechSetupOffer";
 import type { KBEntry, KBList } from "../../../lib/kb";
 import { navigate } from "../../../lib/router";
 import { Button, cx, Dialog, Menu, Spinner, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
@@ -116,13 +118,23 @@ function QuickStart({ failed, others }: { failed: string | null; others: Recordi
   const [mode, setMode] = useState<MeetingTranscriptionMode>(() => storedTranscribeMode(deviceSupported));
   const [asking, setAsking] = useState(false);
   const [ready, setReady] = useState<boolean | null>(null);
+  // What the hub recommends while it can't transcribe (#23457): its service, steps and one button.
+  const [offer, setOffer] = useState<Offer | null>(null);
   const menu = useMenu();
   const transcribeMenu = useMenu();
+  const takeSetup = (s: SpeechSetup) => {
+    setReady(s.meetings.ready);
+    setOffer(s.meetings.offer ?? null);
+  };
   useEffect(() => {
     let live = true;
-    api<{ meeting_transcription_ready?: boolean }>("/assistant").then(
-      (r) => live && setReady(r.meeting_transcription_ready ?? null),
-      () => {},
+    readSpeechSetup().then(
+      (s) => live && takeSetup(s),
+      // a hub older than the speech setup answers only whether it is ready
+      () => api<{ meeting_transcription_ready?: boolean }>("/assistant").then(
+        (r) => live && setReady(r.meeting_transcription_ready ?? null),
+        () => {},
+      ),
     );
     return () => {
       live = false;
@@ -182,6 +194,7 @@ function QuickStart({ failed, others }: { failed: string | null; others: Recordi
     },
   ];
   const hubBlocked = effectiveMode === "hub" && ready === false;
+  const setup = hubBlocked ? offer : null;
   return (
     <>
       <section data-testid="meeting-quick-start" className="flex flex-col gap-3 rounded-card bg-surface p-4 shadow-card">
@@ -203,12 +216,14 @@ function QuickStart({ failed, others }: { failed: string | null; others: Recordi
           <>
             <button type="button" data-testid="meeting-transcribe-mode" onClick={transcribeMenu.open} aria-haspopup="menu" className="flex items-center gap-3 rounded-control px-1 py-1.5 text-left text-meta hover:bg-hover">
               <span className="w-16 shrink-0 text-ink-2">{t("recording.meet_transcribe")}</span>
-              <span className={cx("min-w-0 flex-1 truncate", hubBlocked ? "text-orange" : "text-ink")}>
+              <span className={cx("min-w-0 flex-1 truncate", setup ? "text-ink-3" : hubBlocked ? "text-orange" : "text-ink")}>
                 {effectiveMode === "device"
                   ? t("recording.meet_on_device_mac")
-                  : hubBlocked
-                    ? t("recording.meet_hub_not_ready")
-                    : t("recording.meet_on_the_hub")}
+                  : setup
+                    ? t("speech-setup.no_service")
+                    : hubBlocked
+                      ? t("recording.meet_hub_not_ready")
+                      : t("recording.meet_on_the_hub")}
               </span>
               <Icon name="chevronRight" size={13} stroke={2.2} className="shrink-0 text-ink-3" />
             </button>
@@ -217,18 +232,25 @@ function QuickStart({ failed, others }: { failed: string | null; others: Recordi
         ) : (
           <div className="flex items-center gap-3 px-1 text-meta">
             <span className="w-16 shrink-0 text-ink-2">{t("recording.meet_transcribe")}</span>
-            <span className={cx("min-w-0 flex-1 truncate", ready === false ? "text-orange" : "text-ink")}>
-              {ready === false ? t("recording.meet_hub_not_ready") : t("recording.meet_on_the_hub")}
+            <span className={cx("min-w-0 flex-1 truncate", setup ? "text-ink-3" : ready === false ? "text-orange" : "text-ink")}>
+              {setup ? t("speech-setup.no_service") : ready === false ? t("recording.meet_hub_not_ready") : t("recording.meet_on_the_hub")}
             </span>
           </div>
         )}
-        <p className="px-1 text-label text-ink-3">{effectiveMode === "device" ? t("recording.meet_device_privacy") : t("recording.meet_hub_privacy")}</p>
+        {setup ? (
+          <>
+            <div className="-mx-4 border-t border-line" />
+            <SpeechSetupOffer offer={setup} post={setUpMeetingsSpeech} onDone={takeSetup} />
+          </>
+        ) : (
+          <p className="px-1 text-label text-ink-3">{effectiveMode === "device" ? t("recording.meet_device_privacy") : t("recording.meet_hub_privacy")}</p>
+        )}
         {failed && (
           <p role="alert" data-testid="meeting-failed" className="rounded-control bg-inset px-3 py-2 text-label text-orange">
             {t(`recording.meet_failed_${WORDED_FAILURES.has(failed) ? failed : "other"}`)}
           </p>
         )}
-        <Button tone="primary" icon="mic" testId="meeting-start" onClick={begin} disabled={hubBlocked} className="h-10 w-full">
+        <Button tone={setup ? "secondary" : "primary"} icon="mic" testId="meeting-start" onClick={begin} disabled={hubBlocked} className="h-10 w-full">
           {t("recording.meet_start_meeting")}
         </Button>
       </section>

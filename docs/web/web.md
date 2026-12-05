@@ -3761,7 +3761,12 @@ the work; the page says so, and the first meeting on a computer asks once, `pers
   `meeting-parts.ts` `sourceSupport` and `sourceWords`; in the desktop app never a tab, and the screen once the app
   shares it (#21411): with its sound on Windows, as "The screen's picture + my microphone" on macOS, which says the
   microphone hears the meeting and a web meeting's sound needs Chrome or Edge), who transcribes (on the hub; "isn't ready" from
-  `meeting_transcription_ready` disables the start) and **Start Meeting**. The share is asked for inside that click
+  `meeting_transcription_ready` disables the start) and **Start Meeting**. While the hub can't transcribe and recommends a speech
+  service (#23457, `GET /api/v1/extensions/-/speech-setup`, docs/extensions/volcengine-speech.md "Recommending it"), the
+  card shows the hub's offer in place of the privacy line (`components/SpeechSetupOffer.tsx`): its title, numbered steps with
+  their console links (beside the words, under them on a phone) and one button, which asks for the key in a dialog and posts
+  it to `…/speech-setup/meetings`; the hub's answer takes the offer away and enables the start. A hub without the route keeps
+  the old line. The share is asked for inside that click
   (`recorder-audio.ts`): the browser's own picker, then the microphone; both are mixed into one 16 kHz mono PCM16
   stream. A share without sound records the microphone and says so.
 - **Recording** (`meetings/recorder.ts`, one at a time, the page's): a full-state upload creates it

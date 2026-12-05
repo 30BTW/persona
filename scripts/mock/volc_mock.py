@@ -1,7 +1,9 @@
 """MOCK_VOLC=1 (with MOCK_EXTENSIONS=1): the built-in Volcengine speech extension (docs/extensions/volcengine-speech.md),
 switched off as on a new hub. Its form, its key check (a key with "bad" in it is refused as the service refuses a key;
 "notts" in it, synthesis is not turned on), the meetings switch (the assistant's choice, never saved with the settings)
-and its page (Connection and Test) work in memory with made-up outcomes. Nothing reaches a real service.
+and its page (Connection and Test) work in memory with made-up outcomes, as does the hub's speech setup offer and its
+meetings button (#23457; with MOCK_MEETING_TRANSCRIPTION_READY=0 the Meetings page shows the offer). Nothing reaches a
+real service.
 """
 import os
 
@@ -131,3 +133,46 @@ def page_post(pl, req):
             STATE["tts"] = "ok"
         return {"view": page(pl), "toast": "识别和合成都通了"}
     return {"view": page(pl)}
+
+
+# The hub's speech setup (#23457, docs/extensions/volcengine-speech.md "Recommending it"): GET …/-/speech-setup and
+# POST …/-/speech-setup/meetings, worded as the hub words them in Chinese.
+_NOTE = "会议录音会实时发给火山引擎转写，纪要写好后 hub 删除音频。可以在火山语音的设置里关掉。"
+
+
+def _offer(keyed):
+    base = {"extension": EXT, "name": "火山语音", "title": "用火山引擎转写会议", "note": _NOTE}
+    if keyed:
+        return {**base, "summary": "火山引擎已经配好，打开就能用它转写会议。", "steps": [], "action": "去打开"}
+    return {**base, "summary": "填一把火山引擎的 API Key，会议转写更准，中英文混着说也认得出。新账号可以免费试用。",
+            "steps": [
+                {"title": "开通语音服务", "description": "登录豆包语音控制台，完成实名认证，在概览页点「一键开通」。",
+                 "url": "https://console.volcengine.com/speech/new", "link_label": "打开控制台"},
+                {"title": "复制 API Key", "description": "在 API Key 页面复制默认的那把 Key。",
+                 "url": "https://console.volcengine.com/speech/new/setting/apikeys?projectName=default", "link_label": "打开"},
+                {"title": "粘贴到 Persona", "description": "粘贴 Key 并保存，会议转录会一起打开；之后会议录音会实时发给火山引擎转写。"}],
+            "action": "填写 API Key", "asks_key": True, "key_title": "火山引擎的 API Key"}
+
+
+def speech_setup(pl, assistant, meetings_ready, calls_ready):
+    """GET …/-/speech-setup: the offer while meetings can't transcribe, unless meetings already use a keyed volc."""
+    meetings = {"ready": meetings_ready}
+    if not meetings_ready and pl is not None:
+        keyed = key_set(pl)
+        if not (keyed and pl["enabled"] and assistant.get("meeting_transcription_extension") == REF):
+            meetings["offer"] = _offer(keyed)
+    return {"meetings": meetings, "calls": {"ready": calls_ready}}
+
+
+def setup_meetings(pl, assistant, key):
+    """POST …/-/speech-setup/meetings {key?}: on, the key checked and saved, used for meetings; (error, code) or None."""
+    if not key and not key_set(pl):
+        return "请先粘贴 API Key。", "needs_key"
+    pl["enabled"] = True
+    if key:
+        why = secret_put(pl, key)
+        if why:
+            return why, "check_failed"
+    assistant["meeting_transcription_extension"], assistant["meeting_transcription_default"] = REF, "hub"
+    view(pl, assistant)
+    return None
