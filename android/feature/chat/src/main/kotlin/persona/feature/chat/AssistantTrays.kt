@@ -336,7 +336,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     val heldLoading by host.tasks.heldPushesLoading.collectAsStateWithLifecycle()
     val heldFailed by host.tasks.heldPushesFailed.collectAsStateWithLifecycle()
     val feed = feeds[host.conversation].orEmpty()
-    val showHeldEntry = main != null && main == host.conversation && lnModeEnabled
+    val showHeldEntry = main != null && main == host.conversation && lnModeEnabled == true
     var p2Open by remember { mutableStateOf(false) }
     val runningOverviewState = rememberRunningOverviewUiState()
     val parkedTrayState = remember { ParkedTrayUiState() }

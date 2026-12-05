@@ -225,8 +225,8 @@ class TasksStore(
     val cards = AssistantViewStore()
     val cardActions = AssistantCardActions(api, cards, reload = { load(it, whole = true) })
 
-    private val _lnModeEnabled = MutableStateFlow(false)
-    val lnModeEnabled: StateFlow<Boolean> = _lnModeEnabled.asStateFlow()
+    private val _lnModeEnabled = MutableStateFlow<Boolean?>(null)
+    val lnModeEnabled: StateFlow<Boolean?> = _lnModeEnabled.asStateFlow()
     private val _heldPushes = MutableStateFlow(HeldPushGroups())
     val heldPushes: StateFlow<HeldPushGroups> = _heldPushes.asStateFlow()
     private val _heldPushesLoading = MutableStateFlow(false)
@@ -279,8 +279,8 @@ class TasksStore(
             try {
                 val mode = api.lnMode()
                 if (ticket != heldPushesRevision.get()) return@launch
-                _lnModeEnabled.value = mode.enabled
-                if (!mode.enabled) {
+                _lnModeEnabled.value = mode?.enabled
+                if (mode?.enabled != true) {
                     _heldPushes.value = HeldPushGroups()
                     _heldPushesFailed.value = false
                     return@launch

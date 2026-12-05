@@ -23,8 +23,8 @@ class LauncherRetryUnsupportedException : UnsupportedOperationException("Launche
 
 /** Tasks dispatched from an assistant conversation (docs/assistant/unified-entry.md; docs/protocol/protocol.md "Tasks and the chat feed"). */
 interface TasksApi {
-    /** Low-distraction mode and today's held pushes; demo/older test hubs keep the entry hidden. */
-    suspend fun lnMode(): LnModeResponse = LnModeResponse(false)
+    /** Low-distraction mode as reported by the hub; null when there is no answer. */
+    suspend fun lnMode(): LnModeResponse? = null
     suspend fun pushIntercepts(): PushInterceptsResponse = PushInterceptsResponse(emptyList())
     /** Exact metadata for a bound agent, independent of the Agents list filter and page. */
     suspend fun taskAgent(key: persona.core.contracts.SessionKey): persona.core.contracts.Session? = null

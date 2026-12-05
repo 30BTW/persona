@@ -132,7 +132,7 @@
     <string name="settings_notify_quiet_footer_zone">この時間帯は、エージェントの完了は通知しません（朝の「今日の確認事項」カードにまとまります）。対応が必要なものは音を鳴らさずに届きます。アシスタントに頼んだリマインダーはいつもどおり届きます。いずれかのデバイスがおやすみ時間の間は、チャットボットからの未回答カードのお知らせも後回しにします。現在は設定した場所の%1$sで判断します。ここで変更すると、このスマートフォンのタイムゾーンで判断します。</string>
     <string name="settings_notify_low_distraction">プッシュ通知の優先度フィルター</string>
     <string name="settings_notify_low_distraction_subtitle">対応が必要なことだけ通知し、ほかはブリーフィングに回します</string>
-    <string name="settings_notify_low_distraction_footer">すべてのデバイスに適用されます。オンにすると、質問、承認、あなたにしかできない判断、設定したリマインダー、メイン会話からのお知らせは通常どおり通知されます。タスクの結果、「確認してください」の依頼、ほかの会話のお知らせはブリーフィングと「保留された通知」に回り、エージェントの完了は通知されません。</string>
+    <string name="settings_notify_low_distraction_footer">全デバイスに適用され、既定でオンです。オンの間は、質問、承認、あなたにしかできない判断、設定または依頼したリマインダー、緊急通知が届きます。通常の進捗、タスク結果、「確認してください」の依頼はブリーフィングと「保留された通知」に回り、エージェント完了は通知されません。</string>
     <string name="settings_notify_low_distraction_save_failed">保存できなかったため、プッシュ通知の優先度フィルターを元に戻しました。</string>
     <string name="settings_reading">読み込み中</string>
     <string name="settings_retry_read">再読み込み</string>
