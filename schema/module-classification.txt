@@ -91,6 +91,7 @@ go server/internal/assistant/agentlistview core
 go server/internal/assistant/agentlistview/agentlistviewadapt core
 go server/internal/assistant/agentview core
 go server/internal/assistant/archiverecovery core
+go server/internal/assistant/autopull core
 go server/internal/assistant/capability core
 go server/internal/assistant/capability/capabilityadapt core
 go server/internal/assistant/cardanswer core
@@ -103,6 +104,7 @@ go server/internal/assistant/custody/custodyadapt core
 go server/internal/assistant/externalbinding core
 go server/internal/assistant/externalbinding/externalbindingadapt core
 go server/internal/assistant/externalsourcestore core
+go server/internal/assistant/exttools core
 go server/internal/assistant/feedwindow core
 go server/internal/assistant/fleetcount core
 go server/internal/assistant/fleetcount/fleetcountadapt core
@@ -112,6 +114,7 @@ go server/internal/assistant/handoffstats core
 go server/internal/assistant/inboxoffer core
 go server/internal/assistant/inboxoffer/inboxofferadapt core
 go server/internal/assistant/inboxoffer/inboxoffertest core
+go server/internal/assistant/inboxview core
 go server/internal/assistant/inturn core
 go server/internal/assistant/kblark core
 go server/internal/assistant/kbsent core
@@ -136,6 +139,7 @@ go server/internal/assistant/readonlycmd core
 go server/internal/assistant/repository core
 go server/internal/assistant/repositorystore core
 go server/internal/assistant/saved core
+go server/internal/assistant/segmentrotate core
 go server/internal/assistant/spaceorder core
 go server/internal/assistant/spaceorder/spaceorderadapt core
 go server/internal/assistant/spaceprofile core
@@ -147,6 +151,7 @@ go server/internal/assistant/task/events/eventsadapt core
 go server/internal/assistant/task/projection core
 # The Task Kernel HTTP catalog includes reads and commands on the shared ledger.
 go server/internal/assistant/task/routes core
+go server/internal/assistant/task/taskapp core
 go server/internal/assistant/todo/conflict core
 go server/internal/assistant/todo/mergetrain core
 go server/internal/assistant/todo/projection core
