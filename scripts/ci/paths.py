@@ -299,8 +299,6 @@ SERVER_CLIENT_INPUTS = [
     "apple/Shared/**", "apple/Persona/Views/Interactions/**", "apple/Persona/App/**",
     "apple/Persona/Intents/**", "apple/PersonaWatch/**", "apple/PersonaWidgets/**",
     "apple/LiveActivity/**", "apple/PersonaTests/**", "apple/Packages/PersonaWire/**", "android/core/contracts/**",
-    # The phone tools' names, which internal/toolrisk/toolriskadapt's ratchet reads (#19851).
-    "apple/Persona/PhoneTools/**", "android/platform/phonetools/src/main/kotlin/persona/platform/phonetools/**",
 ]
 
 def mock_domain_inputs(root=ROOT):

@@ -2663,41 +2663,6 @@ of the six kinds, and kind 0 by source. It is never pushed to the owner and the 
 only records; which cards are pushed is decided where they are made. Its report is internal-only: it is kept for
 the main conversation but left out of the queue shown above the composer.
 
-### Tool risk classes (#19851)
-
-Every tool has a typed risk class, a closed set in the shared kernel `server/internal/toolrisk`, from least to most
-risky: `read_only`, `local_write` (changes something of the owner's inside Persona or on their own devices),
-`unknown`, `outward` (acts as the owner outside Persona: sends, replies, comments or posts in their name), `money`,
-`irreversible` (deletes or destroys what cannot be brought back) and `identity_only` (only the owner in person: secrets,
-forms, Persona's own settings and permissions, standing authorizations). `unknown` ranks above the two classes that need
-no owner decision and below every class that names one; `Class.Riskier` keeps the higher of two.
-
-Its adapter `server/internal/toolrisk/toolriskadapt` holds the rest:
-
-- **Built-in MCP tools**: one class per tool in `builtin.go`, the riskiest of what the tool does. Its ratchet
-  (`TestEveryBuiltinToolHasAClass`) fails on a tool of the prompts registry (`prompts.ToolNames`) without a class and on
-  a listed name that is no tool.
-- **Phone tools**: one class per name in `phone.go`. `TestEveryPhoneToolHasAClass` reads the names the iOS and Android
-  apps declare, file by file; CI's server lane watches those directories (`scripts/ci/paths.py`). A name the table does
-  not know is `unknown`.
-- **Connector and extension tools**: `ConnectorTool` and `ExtensionTool` derive the class from facts Persona already
-  has: whether the tool is a write behind the hub's gate, the write verb its name carries (`connector.WriteVerb`,
-  classed by `proto.ConnectorVerbDecisionClass`) and the connector's `sends_as_user`. An extension MCP server's allow and
-  deny lists say what runs without asking, not what a tool does, so they change nothing. No manifest field declares a
-  class yet. `Declared` is the rule for when one does: a declaration only raises the derived class, never lowers it.
-- **Wire names and decision classes**: `FromWire` decodes any name it does not know, the empty one included, to
-  `unknown`, never to a safer class. `DecisionClass` maps a class to the owner decision class above: none for
-  `read_only`, `local_write` and `unknown`, then `outward`, `money`, `irreversible` and `in_person`. A table test pins the
-  whole mapping.
-
-A class is the tool's worst case, not the decision for a call. A later policy decides each call from the class, the
-call's own typed facts (recipient, account, amount, target site) and the owner's explicit rules: an owner rule such as
-"mail to these contacts goes without a card" may let a single call of an `outward` or `irreversible` tool through. The
-floor that never auto-confirms by class alone limits extensions and unattested callers, not the owner's own rules. Such a
-policy must treat `unknown` as needing a card unless an owner rule names the call. Nothing reads the class yet: approval
-routing (`ask_route.go`'s words and verbs), cards and the tool lists sent to models are unchanged. Using it is the rest
-of #19440.
-
 ## Hand-off latency (#22427, #22428)
 
 How long work handed to a conversation waits for that conversation's first action on it, per day and kind

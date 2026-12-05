@@ -369,8 +369,6 @@ go server/internal/textlang core
 go server/internal/tmux core
 go server/internal/tokenuse core
 go server/internal/toolcli core
-go server/internal/toolrisk core
-go server/internal/toolrisk/toolriskadapt core
 go server/internal/toolschema core
 go server/internal/transcribejob core
 go server/internal/transcript core

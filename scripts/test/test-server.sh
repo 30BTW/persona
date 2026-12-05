@@ -10,9 +10,7 @@ D=".cache/persona-test-$(basename "$PWD")"
 # Resolve the hub's state directory, never prepare it: a test run must not create it or its old-name alias (#1424). The
 # resolver exports _PERSONA_STATE_DIR, so db.sh uses that one too.
 python3 scripts/persona_identity.py --service hub --prefix scripts/deploy/db.sh | ssh "$H" 'bash -s' >/dev/null
-# toolriskadapt's TestEveryPhoneToolHasAClass reads the Android app's phone tool declarations from this directory.
-PHONETOOLS=android/platform/phonetools/src/main/kotlin/persona/platform/phonetools
-ssh "$H" "mkdir -p ~/$D/sdk ~/$D/schema ~/$D/scripts/mock ~/$D/scripts/deploy ~/$D/scripts/ci ~/$D/scripts/release ~/$D/web/src/i18n ~/$D/integrations/antigravity/test ~/$D/integrations/claude-code-plugin/hooks ~/$D/$PHONETOOLS"
+ssh "$H" "mkdir -p ~/$D/sdk ~/$D/schema ~/$D/scripts/mock ~/$D/scripts/deploy ~/$D/scripts/ci ~/$D/scripts/release ~/$D/web/src/i18n ~/$D/integrations/antigravity/test ~/$D/integrations/claude-code-plugin/hooks"
 rsync -a --delete --exclude bin server/ "$H":"$D/server/"
 # Go's local SDK replacement must keep the same sibling path as in this checkout, including embedded schemas.
 rsync -a --delete sdk/go/ "$H":"$D/sdk/go/"
@@ -47,7 +45,6 @@ rsync -a scripts/release/promote_node_release.py "$H":"$D/scripts/release/promot
 # pgdocker's server-args test compares the container with this deployment script next to the Go module (#3575).
 rsync -a scripts/deploy/db.sh "$H":"$D/scripts/deploy/db.sh"
 rsync -a --delete --prune-empty-dirs --include '*/' --include '*.swift' --exclude '*' apple/ "$H":"$D/apple/"
-rsync -a --delete --include '*.kt' --exclude '*' "$PHONETOOLS/" "$H":"$D/$PHONETOOLS/"
 # Some tests read docs next to the code they describe (docs/**/*.md).
 rsync -a --delete --prune-empty-dirs --include '*/' --include '*.md' --exclude '*' docs/ "$H":"$D/docs/"
 # kb's minutes tests compare their section names with the web's locale files (web/src/i18n/locales/<lang>/*.json).

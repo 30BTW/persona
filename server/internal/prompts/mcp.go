@@ -70,8 +70,8 @@ func loadMCP(lang string) map[string]MCPTool {
 	return out
 }
 
-// ToolNames is the name of every built-in MCP tool (mcp/<scene>/<name>.md), sorted: the registry the tool risk table
-// is checked against (toolrisk/toolriskadapt).
+// ToolNames is the name of every built-in MCP tool (mcp/<scene>/<name>.md), sorted: the names extmgr reserves so no
+// extension tool takes one.
 func ToolNames() []string { return slices.Sorted(maps.Keys(mcpTools())) }
 
 // Tool is the MCP tool named name (mcp/<scene>/<name>.md); an unknown name is a bug and panics.
