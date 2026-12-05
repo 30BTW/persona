@@ -794,6 +794,7 @@ private struct ExtensionSearchField: ViewModifier {
                     if let execute { o = await execute(); page.searched(query, outcome: o) }
                     else { o = await page.search() }
                     if let e = o.error { app.toast = Toast(e, style: .error) }
+                    else { _ = ExtensionOutcome.openCompose(o, app: app) }
                 }
         } else {
             content

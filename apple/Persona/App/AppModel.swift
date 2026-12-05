@@ -4929,13 +4929,14 @@ final class AppModel {
         return held
     }
 
-    /// The new conversation's composer per hub group and page ("" the assistant's, `Session.healthSpace` Health's): its
+    /// The new conversation's composer per hub group and page ("" the shown assistant's, `Session.healthSpace` Health's): its
     /// text, quotes and attachments, kept as a chat's are (#2626). Another hub's page starts empty: its files and
     /// quotes would name the other hub's machines and sessions.
     @ObservationIgnored private var starterDrafts: [String: StarterDraft] = [:]
 
     func starterDraft(_ page: String) -> StarterDraft {
-        let key = hubGroup + "/" + page
+        let scope = page.isEmpty ? assistantManagerID.map { "assistant:" + $0 } ?? page : page
+        let key = hubGroup + "/" + scope
         if let draft = starterDrafts[key] { return draft }
         let draft = StarterDraft()
         starterDrafts[key] = draft

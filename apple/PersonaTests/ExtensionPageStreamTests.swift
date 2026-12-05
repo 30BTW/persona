@@ -57,6 +57,40 @@ import PersonaWire
         return button.action
     }
 
+    @Test func composeReceiptCarriesTheStreamOwnersScope() async throws {
+        let socket = Socket()
+        let connection = LiveConnection()
+        connection.makeLocalForTests = { socket }
+        connection.usesExtensionUIStream = true
+        connection.connect(.demo)
+        var client = FakeHub().client
+        client.group = "second-group"
+        let model = ExtensionViewModel(plugin: "example", ui: "page", context: .here().forPage(),
+                                       deps: .init(api: { client }, connection: { connection }))
+        defer { model.cancelConfirmation(); model.stream?.close(); connection.disconnect() }
+        model.setVisible(true)
+        socket.snapshot()
+        let page = try #require(model.stream)
+        let revision = try #require(page.displayedRevision)
+        let action = try savedAction(page)
+        let task = Task { await model.prepared(action, displayed: revision)() }
+        for _ in 0..<10 where model.confirmation == nil { await Task.yield() }
+        let frozen = try #require(model.confirmation)
+        model.approveConfirmation()
+        for _ in 0..<10 where socket.request?["request"]?.string != "event" { await Task.yield() }
+        try #require(socket.request?["request"]?.string == "event")
+        let request = try #require(socket.request?["request_id"]?.string)
+        let link = "persona://compose?prompt=plan&text=Draft+from+the+page"
+        socket.delta()
+        socket.receipt(frozen.interaction.eventId, request: request, result: #"{"open_url":"\#(link)"}"#)
+
+        let outcome = await task.value
+        #expect(outcome.url?.absoluteString == link)
+        #expect(outcome.settingsOwner == .page("owner"))
+        #expect(outcome.openGroup == "second-group")
+        #expect(outcome.error == nil)
+    }
+
     @Test func opensWithExplicitStateAndHonestCapabilities() throws {
         let previous = LiveConnection.makeLocal; defer { LiveConnection.makeLocal = previous }
         let socket = Socket()

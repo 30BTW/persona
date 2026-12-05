@@ -543,7 +543,7 @@ items:
     client_changes:
       - Parse `persona://compose?prompt=<id>&text=<encoded>` results from extension actions with strict query validation and length bounds.
       - Route the handoff into the owning assistant's composer as an editable draft (creating no conversation and never auto-sending).
-    impact: Extension quick-prompt actions returning `persona://compose` links fail or drop drafts on iOS and Harmony instead of prefilling the assistant composer as on Web and Android.
+    impact: Extension quick-prompt actions prefill the owning assistant's composer across clients, leaving the user in control of sending.
     rollout: Additive declarative extension `open_url` action target validated by Server (`compose_link.go`); unsupported clients ignore unknown URLs without side effects.
     clients:
       server:
@@ -553,21 +553,24 @@ items:
         status: shipped
         note: "`extension-ui-app-stream.ts` and `extension-prompts.ts` prefill the scoped assistant composer draft without auto-sending."
       ios:
-        status: gap
-        note: Does not handle `persona://compose` extension action URLs into scoped editable composer drafts.
+        status: shipped
+        note: Validates `persona://compose` action links and opens the owning assistant's main composer or new-conversation composer with an unsent draft.
       android:
         status: shipped
         note: "`ExtensionCompose.kt` routes `persona://compose` links into the owning assistant's composer draft without auto-sending."
       harmony:
         status: shipped
         note: "`ExtensionLinks.ts`, `ExtensionUI.ets`, and `Index.ets` validate `persona://compose?prompt=...&text=...` URLs and populate the owning assistant's editable composer draft without auto-sending."
-    exit_bar: iOS and Harmony validate `persona://compose` action URLs, populate the owning assistant's editable composer draft, and prove zero automatic send in unit tests.
+    exit_bar: Each client validates `persona://compose` action URLs and prefills the owning assistant's editable composer draft without sending.
     evidence:
       issues: [16714]
       paths:
         - server/internal/extmgr/compose_link.go
         - web/src/lib/extension-ui-app-stream.ts
         - web/src/lib/extension-prompts.ts
+        - apple/Packages/PersonaWire/Sources/PersonaWire/ExtensionComposeLink.swift
+        - apple/Persona/App/ExtensionSystemPresentation.swift
+        - apple/PersonaTests/ExtensionComposeHandoffTests.swift
         - android/app/src/main/java/persona/android/ui/ExtensionCompose.kt
         - harmony/entry/src/main/ets/core/ExtensionLinks.ts
         - harmony/entry/src/main/ets/models/ExtensionUI.ets
