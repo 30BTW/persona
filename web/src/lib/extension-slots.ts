@@ -1,6 +1,6 @@
 // One list of extension places per manager. The feed cache supplies the hub and sign-in partition.
 // A known manager can draw its snapshot before hello, then refresh on reconnect or when its places change.
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { credentialOwner, subscribeCredentialOwner } from "./api";
 import { extIdOf, hubHasExt, newRoutes } from "./extension-api";
 import { applyBadge, inboxItemPlace, placeOf, placesOf, uiPlaces, type BadgeEvent, type SlotName, type UIPlace } from "./extension-ui-slots";
@@ -163,8 +163,13 @@ export function useExtensionSlot(placement: SlotName, manager?: string): UIPlace
 
 /** One place by extension and id, for the named manager or the resolved default. */
 export function useExtensionPlace(extension: string, id: string, manager?: string): UIPlace | undefined {
+  return useExtensionPlaceLookup(manager)(extension, id);
+}
+
+/** Full discovery, including subpages that have no sidebar entry. */
+export function useExtensionPlaceLookup(manager?: string) {
   const { places } = useSlotSnapshot(manager);
-  return places.find((u) => u.extension === extension && u.id === id);
+  return useCallback((extension: string, id: string) => places.find((u) => u.extension === extension && u.id === id), [places]);
 }
 
 /** Whether the hub has answered for this manager, or announced that it has no UI slots. */

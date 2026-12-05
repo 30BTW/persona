@@ -51,13 +51,17 @@
   reauthorization of the same digest. Persist package lineage with the registry transaction so a disconnected manager
   can prove that a restored digest is a new activation. Keep the revision of each page whose sealed contents and
   backend binding are unchanged.
-- A full credential may belong to a Hub token or an unenrolled device. Verify live owner enrollment at the Hub and
-  carry a one-use proof bound to the exact page decision across the manager relay.
+- Resolve the live owner credential at the Hub and carry a one-use proof bound to the exact page decision across
+  the manager relay. A personal Hub uses the `hub:` subject namespace. Serialize its page transactions with the
+  first subject insertion so admissions and leases captured before enrollment fail once enrollment commits.
 - Send the Hub status's opaque revision and digest with every decision. The receipt stays bound to its page
   activation when owner revocation advances the revision. A client can still show the verified report after revoke.
 - Keep a custom page's declarative alias on the declarative renderer and action route. Dispatch its privileged
   actions only with the running instance's exact grant. A frame's browser-trusted click can authorize one
   synchronous worker callback. Startup, hover, timers and promise continuations cannot borrow it.
+- Use the manager's full discovery list to resolve a pushed Web bundle by extension and page ID. The sidebar
+  projection only has `nav_page` places. Handle the push in both Web renderers so a custom subpage opens with the
+  review and authorization gate.
 
 ## Settings recovery and connector identity
 

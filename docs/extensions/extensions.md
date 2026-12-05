@@ -3510,8 +3510,11 @@ publishing either field and offer older releases through the marketplace's signe
 An extension can declare `web_bundle` on a full page. Persona Web discovers its tier, entry and available
 `fallback_ui` through the ordinary UI list. Other clients open the negotiated declarative fallback through the
 original contribution ID. An extension with only static custom pages can declare them without a backend process.
+On Web, a declarative extension page can push its own discovered custom subpage by setting `push.ui` to that
+page's ID. An `extension_page` stays out of the sidebar. Browser Back returns to the previous page, and the
+standard-view button follows the manifest's `fallback_ui`.
 
-The installer verifies and seals the package's declared Web files. An enrolled owner starts a restricted Agent
+The installer verifies and seals the package's declared Web files. The Hub owner starts a restricted Agent
 review before granting access to the current page. Both an exact passing receipt and an active grant are required.
 The review uses bounded evidence and refuses to authorize a review whose evidence could not be read in full.
 
@@ -5966,12 +5969,18 @@ review for the current activation. `reviewed_pending_owner` means the current ac
 approval. `enabled` requires that receipt and its active grant. A high-risk or incomplete review leaves the page
 unreviewed, including when the package was added with the development command.
 
-An enrolled owner device can query `GET /api/v1/extensions/{id}/-/web-bundles/{page}` on the manager that owns the
-installation. The response includes a plain-text report, the verified publisher or `unsigned`, the file manifest,
+On a personal Hub with no enrolled subjects, a live full owner device or the Hub's own token can use the same
+personal owner subject. The Hub token follows its existing ingress policy. With enrollment enabled, a live device
+binding identifies the owner. When the administrator creates the first subject for this Hub, the personal subject's
+admissions, active leases and pending reviews are rejected. Enrolled owners review and authorize under their own
+subjects.
+
+The owner can query `GET /api/v1/extensions/{id}/-/web-bundles/{page}` on the manager that owns the installation.
+The response includes a plain-text report, the verified publisher or `unsigned`, the file manifest,
 the upgrade diff, and the static scan findings. `POST` to `/review`, `/authorize`, or `/revoke` below that page with
 the opaque string `page_revision` and `digest` from the status. Each operation returns the current status, including
 `review_job_id` while a review runs. The Hub gives the selected manager a one-use proof for that exact request and
-locks the device enrollment and page while applying the decision.
+rechecks the live credential and enrollment mode while applying the decision in the page transaction.
 Duplicate authorization returns the active grant. Revocation invalidates the grant and advances the revision so a
 delayed authorization click needs a fresh owner decision.
 
@@ -5983,7 +5992,7 @@ timeouts leave the page gated. The runner requires complete evidence within a 25
 completion correlated to the selected machine, session and run can issue a receipt.
 
 On an owner request, the manager supplies the current `PageSnapshot` directly from its package verifier. It keeps the
-package stable until the Hub binds the verified digest to the enrolled owner and applies the command. The publisher
+package stable until the Hub binds the verified digest to the admitted owner and applies the command. The publisher
 field identifies the verified market signing key, or reports `unsigned`. The report includes changes to files and
 allowed actions. The Hub stores the manifest and available review bytes together and keeps the old receipts and grants
 as history.

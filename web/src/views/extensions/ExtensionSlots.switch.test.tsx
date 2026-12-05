@@ -31,11 +31,11 @@ import { ExtensionNavPage } from "./ExtensionSlots";
 import type { UIPlace } from "../../lib/extension-ui-slots";
 
 const slotState = vi.hoisted(() => ({
-  placesByManager: {} as Record<string, Omit<UIPlace, "placement">[]>,
+  placesByManager: {} as Record<string, (Omit<UIPlace, "placement"> & { placement?: UIPlace["placement"] })[]>,
 }));
 
 vi.mock("../../lib/extension-slots", () => ({
-  useExtensionPlace: (extension: string, id: string, manager?: string) => {
+  useExtensionPlaceLookup: (manager?: string) => (extension: string, id: string) => {
     const key = manager ?? "home";
     return (slotState.placesByManager[key] ?? []).find((p) => p.extension === extension && p.id === id);
   },
@@ -102,6 +102,61 @@ afterEach(() => {
 });
 
 describe("ExtensionNavPage assistant-switch isolation", () => {
+  it("opens a pushed custom subpage as a route and returns to its standard view", async () => {
+    history.replaceState(null, "", "/extension/example-app/home");
+    slotState.placesByManager.home = [
+      { extension: "example-app", id: "home", placement: "nav_page", title: "Extension home" },
+      { extension: "example-app", id: "custom", placement: "extension_page", title: "Custom subpage", web_bundle: { tier: "static", entry: "index.html" }, fallback_ui: "home" },
+      { extension: "another-extension", id: "plain", placement: "extension_page", title: "Another extension's page", web_bundle: { tier: "static", entry: "index.html" } },
+    ];
+    handler = (path) => {
+      if (path.endsWith("/-/web-bundles/custom")) {
+        return json({ identity: { extension_id: "example-app", page_id: "custom" }, extension_name: "Fixture extension",
+          page_title: "Custom subpage", activation_id: "current", digest: "a".repeat(64), page_revision: "first",
+          entry: "index.html", tier: "static", state: "unreviewed", files: [], action_contract: [] });
+      }
+      if (path.endsWith("/-/ui/home")) {
+        return json({ view: { sections: [{ items: [
+          { type: "text", text: "Extension home body" },
+          { type: "button", title: "Open custom page", action: { id: "custom", push: { ui: "custom", state: "from home" } } },
+          { type: "button", title: "Open declarative page", action: { id: "plain", push: { ui: "plain" } } },
+        ] }] } });
+      }
+      if (path.endsWith("/-/ui/plain")) {
+        return json({ view: { sections: [{ items: [{ type: "text", text: "Declarative subpage" }] }] } });
+      }
+      return json({ error: "not found" }, 404);
+    };
+    const render = async () => {
+      const route = parse(location.pathname, location.search);
+      if (route.name !== "extension") throw new Error("expected an extension route");
+      await act(async () => root.render(<ExtensionNavPage key={route.ui} extension={route.extension} ui={route.ui} state={route.state} onToggleSidebar={() => {}} />));
+      await flush();
+    };
+    const click = async (label: string) => {
+      const button = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+      expect(button).toBeDefined();
+      await act(async () => button.click());
+      await flush();
+    };
+
+    await render();
+    await click("Open custom page");
+    expect(location.pathname).toBe("/extension/example-app/custom");
+    expect(new URLSearchParams(location.search).get("state")).toBe("from home");
+    await render();
+    expect(host.querySelector("[data-extension-web-risk-card]")).toBeTruthy();
+    expect(calls.map((c) => c.path)).not.toContain("/api/v1/extensions/example-app/-/ui/custom");
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="ext-web-fallback-btn"]')!.click());
+    expect(location.pathname).toBe("/extension/example-app/home");
+    await render();
+    expect(host.textContent).toContain("Extension home body");
+    await click("Open declarative page");
+    expect(location.pathname).toBe("/extension/example-app/home");
+    expect(host.textContent).toContain("Declarative subpage");
+    expect(history.state.extPage).toBe(2);
+  });
+
   it("mounts the custom Web risk card from discovery and navigates to the standard page", async () => {
     slotState.placesByManager.home = [
       { extension: "example-app", id: "detail", title: "Custom page", web_bundle: { tier: "static", entry: "index.html" }, fallback_ui: "standard" },

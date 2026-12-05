@@ -11,7 +11,7 @@ import { loadPages } from "../../lib/lazy-page";
 type Place = { extension: string; id: string; title?: string; extension_name?: string; icon?: string };
 const data = vi.hoisted(() => ({ places: [] as Place[], title: undefined as string | undefined, props: [] as Record<string, unknown>[] }));
 vi.mock("../../lib/extension-slots", () => ({
-  useExtensionPlace: (extension: string, id: string) => data.places.find((p) => p.extension === extension && p.id === id),
+  useExtensionPlaceLookup: () => (extension: string, id: string) => data.places.find((p) => p.extension === extension && p.id === id),
   useExtensionSlot: () => [],
 }));
 vi.mock("../settings/ExtensionView", () => ({
@@ -114,7 +114,9 @@ describe("a Dashboards page's top bar (#15017)", () => {
     await open("example", "usage");
     expect(heading()).toBe("usage");
     expect(data.props.at(-1)!.onTitle).toBeUndefined();
-    expect(data.props.at(-1)!.openPage).toBeUndefined();
+    const openPage = data.props.at(-1)!.openPage as (p: { ui?: string }) => boolean;
+    expect(openPage({ ui: "declarative-detail" })).toBe(false);
+    expect(routes).toHaveLength(0);
   });
 
   it("opens a page the index pushes as a page of its own, and leaves other pushes to the page's stack", async () => {

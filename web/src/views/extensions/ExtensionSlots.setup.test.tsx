@@ -10,7 +10,7 @@ import { LegacyExtensionUI } from "../settings/ExtensionView";
 import { NativeExtensionUI } from "../settings/NativeExtensionUI";
 import { ExtensionNavPage } from "./ExtensionSlots";
 
-vi.mock("../../lib/extension-slots", () => ({ useExtensionPlace: () => undefined, useExtensionSlot: () => [] }));
+vi.mock("../../lib/extension-slots", () => ({ useExtensionPlaceLookup: () => () => undefined, useExtensionSlot: () => [] }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

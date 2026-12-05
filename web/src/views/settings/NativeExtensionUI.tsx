@@ -24,7 +24,7 @@ import { NATIVE_UI_VERSION } from "../../lib/extension-view-cache";
 
 type Props = Parameters<typeof LegacyExtensionUI>[0];
 type Page = { key: string; ui: string; state?: string; title?: string; legacy?: boolean };
-export function NativeExtensionUI(props: Props & { legacy: (props: Props) => ReactNode; onLegacyFallback?: () => void }) {
+export function NativeExtensionUI({ openPage, ...props }: Props & { legacy: (props: Props) => ReactNode; onLegacyFallback?: () => void }) {
   const [manager, setManager] = useState<string | undefined>(() => props.manager ?? confirmedDefaultManager());
   const [unavailable, setUnavailable] = useState(false);
   const [stack, setStack] = useState<Page[]>(() => [{ key: uuid(), ui: props.ui, state: props.state, title: props.title }]);
@@ -64,6 +64,7 @@ export function NativeExtensionUI(props: Props & { legacy: (props: Props) => Rea
     const current = stackRef.current;
     const top = current[current.length - 1];
     if (top.key !== from) return;
+    if (openPage?.(p)) return;
     if (props.pages === "open") { navigate(pageHref(props.extension, p.ui || top.ui, p.state)); return; }
     const page = { ...p, ui: p.ui || top.ui, key: uuid(), legacy: legacy || top.legacy };
     const next = [...(current.length >= MAX_STACK ? current.slice(0, MAX_STACK - 1) : current), page];
@@ -73,13 +74,13 @@ export function NativeExtensionUI(props: Props & { legacy: (props: Props) => Rea
       else history.pushState(nextState, "", location.href);
     }
     stackRef.current = next; setStack(next);
-  }, [props.pages, props.extension, historied]);
+  }, [openPage, props.pages, props.extension, historied]);
   const pop = useCallback((from: string) => {
     if (stackRef.current.at(-1)?.key !== from || stackRef.current.length <= 1) return;
     if (historied) history.back();
     else { const next = stackRef.current.slice(0, -1); stackRef.current = next; setStack(next); }
   }, [historied]);
-  if (unavailable) return props.legacy(props);
+  if (unavailable) return props.legacy({ ...props, openPage });
   if (!manager) return props.placeholder ?? <Loading />;
   // only the first page has a last view (ExtensionUI's `remember`)
   return <>{stack.map((page, index) => <div key={page.key} hidden={index !== stack.length - 1}>

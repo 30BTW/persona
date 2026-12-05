@@ -36,7 +36,7 @@ const state = vi.hoisted(() => ({ places: [] as UIPlace[] }));
 vi.mock("../lib/extension-slots", async (original) => ({
   ...(await original<typeof import("../lib/extension-slots")>()),
   useExtensionSlot: (placement: string) => state.places.filter((p) => p.placement === placement),
-  useExtensionPlace: (extension: string, id: string) => state.places.find((p) => p.extension === extension && p.id === id),
+  useExtensionPlaceLookup: () => (extension: string, id: string) => state.places.find((p) => p.extension === extension && p.id === id),
 }));
 
 vi.mock("./settings/ExtensionView", () => ({

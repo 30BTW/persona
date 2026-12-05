@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -82,6 +83,92 @@ func passingWebBundleReview(b extwire.WebBundleReviewBinding) extwire.WebBundleR
 	return extwire.WebBundleReviewCompletion{Binding: b, Result: extwire.WebBundleReviewResult{
 		Verdict: extwire.WebBundlePass, Summary: "Reviewed the sealed files and action contract.", Findings: []string{},
 	}}
+}
+
+func TestWebBundleSingleOwnerAdmissionRechecked(t *testing.T) {
+	d := open(t)
+	ctx := t.Context()
+	const issuer, device, hash = "personal-hub", "browser-device", "fixture-device-hash"
+	if err := d.CreateDeviceToken(ctx, DeviceToken{ID: device, Role: "full", Kind: "web", Name: "Fixture browser"}, hash); err != nil {
+		t.Fatal(err)
+	}
+	caller, err := d.AdmitWebBundleOwner(ctx, issuer, device, hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master, err := d.AdmitWebBundleOwner(ctx, issuer, "", "")
+	if err != nil || caller.OwnerSubject != "hub:"+issuer || master.OwnerSubject != caller.OwnerSubject {
+		t.Fatalf("personal subject for both credentials: device %q, master %q, error %v", caller.OwnerSubject, master.OwnerSubject, err)
+	}
+	s := webBundleSnapshot(caller.OwnerSubject, "assistant")
+	a := publishWebBundle(t, d, caller, s)
+	if err := d.FinishWebBundleReview(ctx, passingWebBundleReview(startReview(t, d, master, s, a))); err != nil {
+		t.Fatal(err)
+	}
+	o, err := webBundleCommand(d, caller, s, a, extwire.WebBundleAuthorize)
+	if err != nil || o.Status.Grant == nil {
+		t.Fatalf("authorize: %+v %v", o, err)
+	}
+	use := extwire.WebBundleUse{Identity: s.Identity, SourceRevision: s.SourceRevision, WebBundleInstance: o.Status.Instance()}
+	if err := d.CheckWebBundleUse(ctx, use); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ update, name string }{
+		{`UPDATE device_tokens SET kind='link' WHERE id=$1`, "credential kind changed"},
+		{`UPDATE device_tokens SET kind='web',expires_at=clock_timestamp() WHERE id=$1`, "credential expired"},
+		{`UPDATE device_tokens SET expires_at=NULL,revoked_at=clock_timestamp() WHERE id=$1`, "credential revoked"},
+	} {
+		if _, err := d.pool.Exec(ctx, tc.update, device); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := webBundleCommand(d, caller, s, a, extwire.WebBundleQuery); !errors.Is(err, ErrOwnerAdmission) {
+			t.Fatalf("stale admission after %s: %v", tc.name, err)
+		}
+	}
+	pending := s
+	pending.Identity.PageID = "pending-page"
+	pendingReview := startReview(t, d, master, pending, publishWebBundle(t, d, master, pending))
+	const liveDevice, liveHash = "second-browser", "second-device-hash"
+	if err := d.CreateDeviceToken(ctx, DeviceToken{ID: liveDevice, Role: "full", Kind: "web", Name: "Fixture browser"}, liveHash); err != nil {
+		t.Fatal(err)
+	}
+	live, err := d.AdmitWebBundleOwner(ctx, issuer, liveDevice, liveHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	enrollment, err := d.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enrollment.Rollback(ctx)
+	if _, err := enrollment.Exec(ctx, `INSERT INTO owner_subjects(issuer,label) VALUES($1,'Fixture owner')`, issuer); err != nil {
+		t.Fatal(err)
+	}
+	// An in-flight first enrollment must serialize with a command holding the prior Hub admission.
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '100ms'`); err != nil {
+			return err
+		}
+		return lockWebBundleOwner(ctx, tx, master, s.Identity.Owner)
+	})
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "55P03" {
+		t.Fatalf("the command did not wait on enrollment: %v", err)
+	}
+	if err := enrollment.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, prior := range []devicewire.Caller{live, master} {
+		if _, err := webBundleCommand(d, prior, s, a, extwire.WebBundleRevoke); !errors.Is(err, ErrOwnerAdmission) {
+			t.Fatalf("personal admission survived enrollment: %v", err)
+		}
+	}
+	if err := d.CheckWebBundleUse(ctx, use); !errors.Is(err, ErrOwnerAdmission) {
+		t.Fatalf("personal lease survived enrollment: %v", err)
+	}
+	if err := d.FinishWebBundleReview(ctx, passingWebBundleReview(pendingReview)); !errors.Is(err, ErrOwnerAdmission) {
+		t.Fatalf("personal review survived enrollment: %v", err)
+	}
 }
 
 func TestWebBundleReviewGrantIsBoundAndAtomic(t *testing.T) {

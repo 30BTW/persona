@@ -317,6 +317,10 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if h.isWebBundleOwnerRoute(r) {
+			refuseWebBundleOwner(w)
+			return
+		}
 		src := h.sourceOf(r)
 		public := src == sourcePublic
 		if public {

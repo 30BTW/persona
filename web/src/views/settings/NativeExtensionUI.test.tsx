@@ -73,6 +73,16 @@ async function click(text: string) {
   expect(button).toBeDefined(); await act(async () => button.click()); await flushSnapshots();
 }
 describe("native navigation repairs", () => {
+  it("offers a streamed push to the full-page navigator before opening a native stack entry", async () => {
+    const openPage = vi.fn(() => true);
+    await act(async () => root.render(<NativeExtensionUI extension="example" ui="main" openPage={openPage} legacy={(props) => <LegacyExtensionUI {...props} />} />));
+    await flushSnapshots();
+    await click("Native next");
+    expect(openPage).toHaveBeenCalledExactlyOnceWith({ ui: "detail" });
+    expect(seam.entries).toHaveLength(1);
+    expect(history.state?.extPage).toBeUndefined();
+  });
+
   it.each(["desktop", "browser"])("opens the first streamed view in the %s web renderer", async (hostKind) => {
     if (hostKind === "desktop") vi.stubGlobal("personaDesktop", { platform: "darwin" });
     await mount();

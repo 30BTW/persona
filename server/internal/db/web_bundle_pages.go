@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -184,20 +185,94 @@ func webBundleAvailability(s extwire.WebBundleStatus) extwire.WebBundleAvailabil
 	return extwire.WebBundleEnabled
 }
 
-// lockWebBundleOwner rechecks the live device binding in the same transaction
-// as the grant. The Hub has already admitted the bearer before routing here.
+const (
+	webBundleHubSubject   = "hub:"
+	webBundleNoEnrollment = `SELECT NOT EXISTS (SELECT 1 FROM owner_subjects WHERE issuer=$1)`
+	webBundleLiveDevice   = `revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())`
+)
+
+// AdmitWebBundleOwner reads the live credential and binding before the Hub
+// relays a request. An empty credential ID comes only from the Hub verifying
+// its own token. A personal Hub admission has no enrollment revision.
+func (d *DB) AdmitWebBundleOwner(ctx context.Context, issuer string, credential devicewire.CredentialID, tokenHash string) (devicewire.Caller, error) {
+	caller := devicewire.Caller{Kind: devicewire.CallerKindDevice, Issuer: issuer, CredentialID: credential, AdmissionID: devicewire.AdmissionID(rand.Text())}
+	if credential != "" {
+		var role, kind string
+		var subject *string
+		var retired bool
+		err := d.pool.QueryRow(ctx, `SELECT t.role,t.kind,b.subject::text,COALESCE(b.revision,0),b.retired_at IS NOT NULL
+			FROM device_tokens t LEFT JOIN owner_bindings b ON b.credential_id=t.id AND b.issuer=$1
+			WHERE t.id=$2 AND t.token_hash=$3 AND `+webBundleLiveDevice, issuer, credential, tokenHash).
+			Scan(&role, &kind, &subject, &caller.BindingRevision, &retired)
+		if err != nil || retired || !ordinaryOwnerCredential(role, kind) {
+			return devicewire.Caller{}, ErrOwnerAdmission
+		}
+		if subject != nil {
+			caller.OwnerSubject = *subject
+			return caller, nil
+		}
+	}
+	if err := requireWebBundleSingleOwner(d.pool.QueryRow(ctx, webBundleNoEnrollment, issuer)); err != nil {
+		return devicewire.Caller{}, err
+	}
+	caller.OwnerSubject = webBundleHubSubject + issuer
+	return caller, nil
+}
+
+func requireWebBundleSingleOwner(row pgx.Row) error {
+	var single bool
+	if err := row.Scan(&single); err != nil {
+		return err
+	}
+	if !single {
+		return ErrOwnerAdmission
+	}
+	return nil
+}
+
+// A Hub subject has no row to lock. SHARE conflicts with insertion of the
+// first enrollment, including by older Hub code. Check with a fresh snapshot
+// after acquiring the lock and keep it until the page transaction ends.
+func lockWebBundleSubject(ctx context.Context, tx pgx.Tx, owner string) error {
+	issuer, single := strings.CutPrefix(owner, webBundleHubSubject)
+	if !single {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `LOCK TABLE owner_subjects IN SHARE MODE`); err != nil {
+		return err
+	}
+	return requireWebBundleSingleOwner(tx.QueryRow(ctx, webBundleNoEnrollment, issuer))
+}
+
+// lockWebBundleOwner rechecks admission in the same transaction as the page
+// operation. The Hub has already verified the bearer and pinned its identity.
 func lockWebBundleOwner(ctx context.Context, tx pgx.Tx, caller devicewire.Caller, owner string) error {
-	if caller.Kind != devicewire.CallerKindDevice || caller.AdmissionID == "" || caller.CredentialID == "" ||
-		caller.OwnerSubject != owner || caller.BindingRevision <= 0 {
+	if caller.Kind != devicewire.CallerKindDevice || caller.AdmissionID == "" || caller.Issuer == "" || caller.OwnerSubject != owner {
+		return ErrOwnerAdmission
+	}
+	single := owner == webBundleHubSubject+caller.Issuer
+	if single {
+		if caller.BindingRevision != 0 {
+			return ErrOwnerAdmission
+		}
+		if err := lockWebBundleSubject(ctx, tx, owner); err != nil {
+			return err
+		}
+		if caller.CredentialID == "" {
+			return nil // The Hub token has no device row.
+		}
+	} else if caller.CredentialID == "" || caller.BindingRevision <= 0 {
 		return ErrOwnerAdmission
 	}
 	var role, kind string
-	err := tx.QueryRow(ctx, `SELECT role,kind FROM device_tokens WHERE id=$1 AND revoked_at IS NULL
-		AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE`, caller.CredentialID).Scan(&role, &kind)
+	// Check the expiry after locking, including when the lock waited on a writer.
+	err := tx.QueryRow(ctx, `SELECT role,kind FROM (
+		SELECT role,kind,revoked_at,expires_at FROM device_tokens WHERE id=$1 FOR SHARE
+	) AS locked WHERE `+webBundleLiveDevice, caller.CredentialID).Scan(&role, &kind)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !ordinaryOwnerCredential(role, kind) {
 		return ErrOwnerAdmission
 	}
-	if err != nil {
+	if err != nil || single {
 		return err
 	}
 	b, err := bindingIn(ctx, tx, caller.Issuer, string(caller.CredentialID))
@@ -321,6 +396,9 @@ func revokeWebBundleGrant(ctx context.Context, tx pgx.Tx, activation extwire.Web
 // receipt. An old open instance or confirmation cannot use a subsequent grant.
 func (d *DB) CheckWebBundleUse(ctx context.Context, use extwire.WebBundleUse) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := lockWebBundleSubject(ctx, tx, use.Identity.Owner); err != nil {
+			return err
+		}
 		p, err := lockWebBundlePage(ctx, tx, use.Identity.PageSnapshotRef, false)
 		if err != nil {
 			return err

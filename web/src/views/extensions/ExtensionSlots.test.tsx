@@ -9,7 +9,7 @@ import { MachineExtensionSections, OverviewCards } from "./ExtensionPlaces";
 
 type Place = { extension: string; id: string; title?: string; extension_name?: string; placement?: string; opens?: string };
 const data = vi.hoisted(() => ({ place: undefined as Place | undefined, slots: {} as Record<string, Place[]> }));
-vi.mock("../../lib/extension-slots", () => ({ useExtensionPlace: () => data.place, useExtensionSlot: (slot: string) => data.slots[slot] ?? [] }));
+vi.mock("../../lib/extension-slots", () => ({ useExtensionPlaceLookup: () => () => data.place, useExtensionSlot: (slot: string) => data.slots[slot] ?? [] }));
 const seen = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 vi.mock("../settings/ExtensionView", () => ({
   ExtensionUI: ({ extension, ui, compact, remember }: Record<string, unknown>) => {
