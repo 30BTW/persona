@@ -438,6 +438,9 @@
     <string name="chat_work_thoughts">思考 %1$d</string>
     <string name="chat_work_replies">回复 %1$d</string>
     <string name="chat_work_reading_files">正在读取 %1$d 个文件</string>
+    <plurals name="chat_work_subagents_working">
+        <item quantity="other">%1$d 个子 Agent 正在工作</item>
+    </plurals>
     <plurals name="chat_work_done_steps">
         <item quantity="other">做了 %1$d 步</item>
     </plurals>

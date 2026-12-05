@@ -438,6 +438,9 @@
     <string name="chat_work_thoughts">思考%1$d</string>
     <string name="chat_work_replies">返信%1$d</string>
     <string name="chat_work_reading_files">%1$d件のファイルを読み込み中</string>
+    <plurals name="chat_work_subagents_working">
+        <item quantity="other">%1$d個のサブエージェントが作業中</item>
+    </plurals>
     <plurals name="chat_work_done_steps">
         <item quantity="other">%1$dステップ</item>
     </plurals>

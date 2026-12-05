@@ -252,6 +252,8 @@ fun WorkGroup(
     trailing: (@Composable () -> Unit)? = null,
     onTerminal: (() -> Unit)? = null,
     terminalLabel: String = "",
+    /** A meaningful [trailing] value, such as a working count, joined to the row's spoken summary; clocks leave it null. */
+    spokenTrailing: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Content under the header fades over the space it takes (iOS ToolGroupView ForEach.unfolding, ToolViews.swift:342,
@@ -263,7 +265,7 @@ fun WorkGroup(
     }
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
-    val spoken = stringResource(R.string.designsystem_with_state, summary,
+    val spoken = stringResource(R.string.designsystem_with_state, listOfNotNull(summary, spokenTrailing).joinToString(" · "),
         stringResource(if (expanded || peek != null) R.string.designsystem_expanded else R.string.designsystem_collapsed))
     val header: @Composable () -> Unit = {
         Row(

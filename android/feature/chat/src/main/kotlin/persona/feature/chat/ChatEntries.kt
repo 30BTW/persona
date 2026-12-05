@@ -16,6 +16,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import persona.core.contracts.SessionKey
+import persona.core.contracts.Item
 import persona.core.contracts.Session
 import persona.core.contracts.HubScope
 import kotlinx.coroutines.CoroutineScope
@@ -199,6 +200,7 @@ fun ChatDestination(
     historySession: Session? = null,
     /** A Health conversation identified by its host even while its live session row is still loading. */
     healthChat: Boolean = false,
+    onLatestItemChanged: ((Item?) -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
     val services = remember(context) { EntryPointAccessors.fromApplication(context, ChatServices::class.java) }
@@ -325,7 +327,8 @@ fun ChatDestination(
                 composerState = composer, onDraftChanged = editor?.let { it::changed },
                 composerService = wiring?.composer.takeUnless { historyReadOnly },
                 statusBindings = ChatStatusBindings(recovery = wiring?.recovery.takeUnless { historyReadOnly }, draftSaveError = error?.let { stringResource(it) }),
-                onContextCleared = { navigator.navigate(ChatRoute(it.machineId, it.sessionId)) })
+                onContextCleared = { navigator.navigate(ChatRoute(it.machineId, it.sessionId)) },
+                onLatestItemChanged = onLatestItemChanged)
             if (openedPath != null && (canOpenFilePath || (openedFileMachine != null && canOpenMachineFile))) {
                 BackHandler { close() }
                 val targetMachine = openedFileMachine ?: session.machineId

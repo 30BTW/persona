@@ -567,14 +567,25 @@ internal fun ChatLineContent(
         is ChatLine.Work -> Column(Modifier.fillMaxWidth()) {
             // No live preview: ordinary tools, thoughts and intermediate text stay inside the expandable summary. On Glass
             // Persona's work line is the Agent chat's, ticking while it runs (iOS has one `WorkLine`, #4339 C13).
-            if (style.compactToolSummary && PersonaTheme.style != AppStyle.Glass) AssistantWorkSummary(line, style.hidesThoughts(), onToggle)
+            if (style.compactToolSummary && PersonaTheme.style != AppStyle.Glass) AssistantWorkSummary(
+                line, style.hidesThoughts(), active = line.live && !waiting, onToggle = onToggle)
             else {
                 // Waiting on you, the turn stays the live one (it folds and opens as while it runs), but its line says it
                 // waits: no "Working", no clock, no spinner, as the header says "Waiting for you".
                 val waits = waiting && line.live
+                val agents = LocalChatSubagents.current?.agents.orEmpty()
+                val answered = LocalChatAnsweredCalls.current
+                val taskIndex = LocalChatTaskIndex.current
+                val working = remember(agents, answered, taskIndex) {
+                    if (answered == null) 0 else agentsWorking(agents.values, answered, taskIndex)
+                }
+                val workingLabel = if (style == ChatRenderStyle.Assistant && line.live && !waits && working > 0)
+                    pluralStringResource(R.plurals.chat_work_subagents_working, working, working) else null
                 val now by rememberNow(1_000, enabled = line.live && !waits)
                 WorkGroup(workSummary(res, line, recordedDuration, now.takeIf { line.live }, waiting = waits, names = LocalToolNames.current), line.open,
                     { onToggle(line.id) }, running = line.live && !waits,
+                    trailing = if (workingLabel != null) ({ Text(workingLabel) }) else null,
+                    spokenTrailing = workingLabel,
                     onTerminal = onTerminal?.takeIf { ChatTerminalPlaces.onWorkLine(line.live, PersonaTheme.style) },
                     terminalLabel = stringResource(R.string.chat_screen_open_terminal)) {}
             }
@@ -614,7 +625,7 @@ internal fun ChatLine.Work.hasVisibleCompactSteps(hidesThoughts: Boolean): Boole
 }
 
 @Composable
-private fun AssistantWorkSummary(line: ChatLine.Work, hidesThoughts: Boolean, onToggle: (String) -> Unit) {
+private fun AssistantWorkSummary(line: ChatLine.Work, hidesThoughts: Boolean, active: Boolean, onToggle: (String) -> Unit) {
     val label = when {
         line.tools > 0 -> pluralStringResource(R.plurals.chat_assistant_checked, line.tools, line.tools)
         !line.hasVisibleCompactSteps(hidesThoughts) -> return
@@ -625,18 +636,19 @@ private fun AssistantWorkSummary(line: ChatLine.Work, hidesThoughts: Boolean, on
             else stringResource(R.string.chat_work_done)
         }
     }
-    AssistantFoldLine(label, line.open) { onToggle(line.id) }
+    AssistantFoldLine(label, line.open, onToggle = { onToggle(line.id) }, active = active)
 }
 
 /** One muted line that opens and closes what it stands for: the work summary, a folded background round (#4314). */
 @Composable
-internal fun AssistantFoldLine(label: String, open: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+internal fun AssistantFoldLine(label: String, open: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit, active: Boolean = false) {
     val state = stringResource(if (open) R.string.chat_tasks_expanded else R.string.chat_tasks_collapsed)
     val spoken = stringResource(persona.core.designsystem.R.string.designsystem_with_state, label, state)
     Row(modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onToggle)
         .then(Modifier.semantics { stateDescription = state; contentDescription = spoken })
         .padding(vertical = Tokens.Space.s), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+        if (active) JSpinner(Modifier.size(Tokens.Space.m), color = PersonaTheme.palette.ink3, stroke = SpinnerTokens.compactStroke)
         JIcon(if (open) PhIcons.CaretDown else PhIcons.CaretRight, decorative = true,
             size = Tokens.Space.m, tint = PersonaTheme.palette.ink3)
         Text(label,

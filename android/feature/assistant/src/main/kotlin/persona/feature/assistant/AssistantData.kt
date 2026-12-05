@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import persona.core.contracts.Session
+import persona.core.contracts.Item
 import persona.core.contracts.AgentState
 import persona.core.contracts.SessionKey
 import persona.core.contracts.ExternalDirection
@@ -421,6 +422,8 @@ data class AssistantChatOptions(
     val readOnlyNote: String? = null,
     /** Known before the live session row arrives: ordinary files still upload to Health storage. */
     val healthChat: Boolean = false,
+    /** The shared chat's newest item drives the host's Thinking / Working face without a second transcript subscription. */
+    val onLatestItemChanged: ((Item?) -> Unit)? = null,
 )
 
 /**

@@ -398,6 +398,7 @@ private class AssistantPageContext(
     val scope: CoroutineScope,
     val conversationWriteScope: CoroutineScope,
     val sharedSidebar: AssistantSidebarHost?,
+    val onLatestItemChanged: ((persona.core.contracts.Item?) -> Unit)? = null,
     val toast: persona.core.designsystem.JToastState,
     val feedback: persona.core.designsystem.AppFeedback?,
     val archivedWords: String,
@@ -795,9 +796,10 @@ private fun AssistantScreenContent(inputs: AssistantScreenInputs) {
         conversationWriteScope, history, view.ended.value, view.archived.value, view.query.value, { view.query.value = it },
         words, resources, feedback, toast, "${managerChoice.hubId.orEmpty()}|${managerChoice.shown}",
     )
-    val faceState = personaState(
-        active?.let { key -> snapshot.conversations.firstOrNull { it.key == key } }, inputs.hubOnline,
-        inputs.machines, view.assistantMachine.value,
+    val (faceState, onLatestItemChanged) = assistantFaceState(
+        active,
+        active?.let { key -> snapshot.conversations.firstOrNull { it.key == key } },
+        inputs.hubOnline, inputs.machines, view.assistantMachine.value,
     )
     val navigationActions = remember(
         view.newChat, view.openedMain, view.viewingMainQueue, view.activeMachine, view.activeSession,
@@ -842,6 +844,7 @@ private fun AssistantScreenContent(inputs: AssistantScreenInputs) {
         mainConversation = mainConversation, conversationPreparation = conversationPreparation,
         faceState = faceState, navigationActions = navigationActions, mainChatClear = mainChatClear,
         mutations = mutations, needsRoom = needsRoom, focusTarget = focusTarget, latestMain = latestMain,
+        onLatestItemChanged = onLatestItemChanged,
     )
     latestPerformClearHolder.value = { onFailed -> ctx.performClearMain(onFailed) }
     SideEffect {
@@ -1497,7 +1500,10 @@ private fun AssistantMainBodyContent(
                         persona.feature.chat.LocalAssistantChatPlaceholder provides chatPlaceholder,
                     ) {
                         if (inputs.assistantChatContent != null) inputs.assistantChatContent.invoke(
-                            active, AssistantChatOptions(readOnlyNote = ctx.managers.offline, healthChat = ctx.onHealthChat),
+                            active, AssistantChatOptions(
+                                readOnlyNote = ctx.managers.offline, healthChat = ctx.onHealthChat,
+                                onLatestItemChanged = ctx.onLatestItemChanged,
+                            ),
                         )
                         else inputs.chatContent?.invoke(active)
                     }

@@ -87,6 +87,7 @@ internal fun ChatPageReaderContent(
     onNotice: (String) -> Unit,
     errorLine: String?,
     readyLine: String?,
+    assistantStatus: StatusLineState?,
     projectedFrom: List<Item>?,
     messages: List<OutboxMessage>,
     textUpdates: Map<String, ChatTextUpdate>,
@@ -249,7 +250,7 @@ internal fun ChatPageReaderContent(
                     }
                 }
             }
-            ChatList(state = chatList, modifier = Modifier.fillMaxSize().endSelectionOnTapOutside(messageMenu), contentPadding = PaddingValues(
+            ChatList(state = chatList, modifier = Modifier.fillMaxSize().testTag("chat-message-list").endSelectionOnTapOutside(messageMenu), contentPadding = PaddingValues(
                 start = horizontalPadding, end = horizontalPadding,
                 top = padding.calculateTopPadding() + Tokens.Space.m.dense,
                 bottom = listBottomInset + Tokens.Space.m.dense,
@@ -261,6 +262,13 @@ internal fun ChatPageReaderContent(
                     item(key = READY_ROW, contentType = READY_ROW) {
                         Box(Modifier.fillMaxWidth().animateItem(fadeInSpec = null, placementSpec = listPlacementSpec, fadeOutSpec = null)) {
                             TypingLine(words)
+                        }
+                    }
+                }
+                assistantStatus?.let { state ->
+                    item(key = STATUS_ROW, contentType = STATUS_ROW) {
+                        Box(Modifier.fillMaxWidth().animateItem(fadeInSpec = null, placementSpec = listPlacementSpec, fadeOutSpec = null)) {
+                            StatusLine(state)
                         }
                     }
                 }

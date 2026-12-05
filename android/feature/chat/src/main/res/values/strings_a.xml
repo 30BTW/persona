@@ -462,6 +462,10 @@
     <string name="chat_work_thoughts">Thinking %1$d</string>
     <string name="chat_work_replies">Replies %1$d</string>
     <string name="chat_work_reading_files">Reading %1$d files</string>
+    <plurals name="chat_work_subagents_working">
+        <item quantity="one">%1$d subagent working</item>
+        <item quantity="other">%1$d subagents working</item>
+    </plurals>
     <plurals name="chat_work_done_steps">
         <item quantity="one">%1$d step</item>
         <item quantity="other">%1$d steps</item>
