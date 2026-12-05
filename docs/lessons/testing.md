@@ -135,6 +135,8 @@ Pitfalls, odd behavior, and the tradeoffs made at the time (originally in `CLAUD
 
 - `synctest.Wait` is not a general goroutine barrier (#1836): mutex contention and real socket I/O, including an `httptest` server's accept loop, do not count as durably blocked. A test waiting for quiescence can hang even though its target operation is waiting as intended. For these integration tests, use explicit entered/release/completed channels and bounded waits; reserve `synctest` for fixtures whose blocking operations it can track.
 
+- When a test reads a log before a timer fires, use a buffer that locks both writes and reads (`TestBusStatsFlushesPerMinute`, #23689). `synctest.Wait` orders completed work before the test resumes. Elapsed fake time does not order the test's read before a later timer write. [Go issue 74352](https://github.com/golang/go/issues/74352)
+
 - A channel created in a `synctest` bubble belongs to that bubble: closing it, sending on it or waiting on it from
   another bubble is a runtime fatal that stops the whole test binary (#18498, #18525). Process-wide state a test reaches
   from a bubble must not keep such a channel after the bubble ends. The ai rate-limit gates (`server/internal/ai/limit.go`,

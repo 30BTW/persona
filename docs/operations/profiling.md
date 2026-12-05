@@ -68,6 +68,15 @@ memory per call site); `.goroutines.txt` lists stacks without argument values. T
 data the process handles. They are written readable by your user alone (0600); keep them on the machine or share them
 only with maintainers.
 
+## Manager bus traffic
+
+Manager bus traffic summaries are off by default. Set `PERSONA_BUS_STATS=1` in the hub's environment and restart it to
+log `bus traffic minute=…` lines. Each line gives the manager ID, connection generation, direction from the hub, and
+RPC method or event for a UTC minute. Replies use the request's method with `:resp` and unmatched replies use
+`unknown:resp`. The count, total bytes and largest envelope measure serialized RPC messages before WebSocket compression,
+excluding transport headers. The hub includes route templates and known device operations where available. The summaries
+contain only metadata. Remove the variable and restart the hub to turn them off.
+
 ## Memory guard
 
 The manager (`persona-manager assistant`, `personad assistant`) also guards its own memory, always on

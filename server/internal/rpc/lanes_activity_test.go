@@ -301,7 +301,7 @@ func TestLanesActivityAnswersAroundADeadline(t *testing.T) {
 			}
 		})
 		p.mu.Lock()
-		p.pending["h9"] = pendingCall{held, "ping"}
+		p.pending["h9"] = pendingCall{reply: held, method: "ping"}
 		p.mu.Unlock()
 		w1, seq := frames(0, LaneInteractive, 8<<10, d)
 		w2, _ := frames(seq, LaneInteractive, 8<<10, e)

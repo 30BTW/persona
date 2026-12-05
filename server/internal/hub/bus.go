@@ -118,6 +118,7 @@ type busState struct {
 	// Tests shorten these; zero is the protocol's (internal/bus).
 	pingEvery, pingTimeout, helloTimeout time.Duration
 	maxMessage                           int
+	stats                                *busStats
 	// idents keeps the identities instead of h.store (tests without Postgres).
 	idents busStore
 	// A failed lookup backs off new dials until storeDown (UnixNano).
@@ -318,6 +319,7 @@ func (h *Hub) serveBus(w http.ResponseWriter, r *http.Request) {
 	conn := bus.NewConn(ctx, ws)
 	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ") // the one busCaller took
 	c := &busConn{ctx: ctx, ident: ident, proofKey: extwire.ProofKey(tok), ws: ws, peer: rpc.New("h", conn), helloed: make(chan struct{})}
+	h.observeBus(c)
 	bus.EnableManagerLanes(c.peer)
 	c.peer.AcceptLanes = func() bool { return c.lanesAllowed.Load() && h.busCurrent(c) }
 	c.peer.ReadLimit = limit
@@ -707,29 +709,41 @@ func (c *busConn) rosterSender() {
 
 // callBus supplies a default deadline for ordinary manager calls.
 func (h *Hub) callBus(ctx context.Context, id, method string, params, out any) error {
+	return h.callBusDetail(ctx, id, method, params, out, "")
+}
+
+func (h *Hub) callBusDetail(ctx context.Context, id, method string, params, out any, detail string) error {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, busCallTimeout)
 		defer cancel()
 	}
-	return h.callBusAsIs(ctx, id, method, params, out)
+	return h.callBusAsIsDetail(ctx, id, method, params, out, detail)
 }
 
 // callBusAsIs preserves caller-owned deadlines, including unbounded human waits.
 func (h *Hub) callBusAsIs(ctx context.Context, id, method string, params, out any) error {
+	return h.callBusAsIsDetail(ctx, id, method, params, out, "")
+}
+
+func (h *Hub) callBusAsIsDetail(ctx context.Context, id, method string, params, out any, detail string) error {
 	c := h.busConnOf(id)
 	if c == nil {
 		return fmt.Errorf("%s: %w", id, errBusOffline)
 	}
-	return c.Call(ctx, method, params, out)
+	return c.callWithFrameDetail(ctx, method, params, out, detail)
 }
 
 // Call uses this exact connection and the caller's deadline.
 func (c *busConn) Call(ctx context.Context, method string, params, out any) error {
+	return c.callWithFrameDetail(ctx, method, params, out, "")
+}
+
+func (c *busConn) callWithFrameDetail(ctx context.Context, method string, params, out any, detail string) error {
 	if params == nil {
 		params = map[string]any{}
 	}
-	err := c.peer.Call(ctx, method, params, out)
+	err := c.peer.CallWithFrameDetail(ctx, method, params, out, detail)
 	switch {
 	case errors.Is(err, rpc.ErrDropped):
 		// The manager may already have read the request while its writer is still returning.
@@ -962,10 +976,10 @@ const (
 )
 
 func (h *Hub) callHTTP(ctx context.Context, id string, req assistantwire.HTTPRequest, res *assistantwire.HTTPResponse) error {
-	return h.callBufferedHTTP(ctx, id, req, nil, res)
+	return h.callBufferedHTTP(ctx, id, "", req, nil, res)
 }
 
-func (h *Hub) callBufferedHTTP(ctx context.Context, id string, req assistantwire.HTTPRequest, blocks *inlineRelayBody, res *assistantwire.HTTPResponse) error {
+func (h *Hub) callBufferedHTTP(ctx context.Context, id, route string, req assistantwire.HTTPRequest, blocks *inlineRelayBody, res *assistantwire.HTTPResponse) error {
 	size := len(req.Body)
 	if blocks != nil {
 		size = blocks.size
@@ -996,7 +1010,7 @@ func (h *Hub) callBufferedHTTP(ctx context.Context, id string, req assistantwire
 		}
 		h.logBodyRefusal(id, req, code)
 	}
-	return caller.Call(ctx, assistantwire.MethodHTTP, encodedHTTPBody(req, blocks), res)
+	return h.callHTTPEnvelope(ctx, caller, route, encodedHTTPBody(req, blocks), res, true)
 }
 
 func (h *Hub) httpCaller(ctx context.Context, id string, large bool) (buswire.Caller, bool) {
@@ -1264,5 +1278,5 @@ func (h *Hub) relayUpload(ctx context.Context, caller buswire.Caller, id string,
 		ctx, cancel = context.WithTimeout(ctx, relayHTTPTimeout(r.Pattern))
 		defer cancel()
 	}
-	return caller.Call(ctx, assistantwire.MethodHTTP, encodedHTTPBody(req, nil), res), nil
+	return h.callHTTPEnvelope(ctx, caller, r.Pattern, encodedHTTPBody(req, nil), res, false), nil
 }

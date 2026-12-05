@@ -210,7 +210,7 @@ func TestRuntimeFrameAndPendingBudgets(t *testing.T) {
 	p := New("h", io.Discard)
 	p.Limits = Limits{FrameBytes: 64, PendingCalls: 1}
 	require(t, p.Notify("large", strings.Repeat("x", 65)) != nil, "oversized outgoing frame accepted")
-	p.pending["already"] = pendingCall{make(chan message, 1), "held"}
+	p.pending["already"] = pendingCall{reply: make(chan message, 1), method: "held"}
 	ctx := testTimeout(t, time.Second)
 	if err := p.Call(ctx, "next", nil, nil); err == nil || !strings.Contains(err.Error(), "budget") {
 		t.Fatal(err)

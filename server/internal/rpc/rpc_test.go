@@ -345,7 +345,7 @@ func TestPingActivityClassifiesReadAheadBeforeReply(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := New("h", io.Discard)
 			reply := make(chan message, 1)
-			p.pending["h1"] = pendingCall{reply, "ping"}
+			p.pending["h1"] = pendingCall{reply: reply, method: "ping"}
 			w := serveInput(t, p, time.Second)
 			writeDone := async(func() error { _, err := io.WriteString(w, deadline+"\n"+tc.tail); return err })
 			receiveWithin(t, reply, time.Second, "deadline reply was not delivered")

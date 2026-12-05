@@ -375,7 +375,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	if direct {
 		err, bodyErr = h.relayUpload(ctx, caller, id, req, &res, w, r)
 	} else {
-		err = h.callBufferedHTTP(ctx, id, req, legacy, &res)
+		err = h.callBufferedHTTP(ctx, id, r.Pattern, req, legacy, &res)
 	}
 	if changes {
 		h.inboxAnswers.changed(id)

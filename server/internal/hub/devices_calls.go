@@ -82,6 +82,13 @@ func (b *busNode) Call(ctx context.Context, method string, params, out any) erro
 	}
 	busMethod := deviceBusMethod(method)
 	caller := managerBusCaller{id: owner, call: b.h.callBusAsIs}
+	if b.h.bus.stats != nil {
+		if op := busStatsDeviceOp(ctx, method); op != "" {
+			caller.call = func(ctx context.Context, id, method string, params, out any) error {
+				return b.h.callBusAsIsDetail(ctx, id, method, params, out, op)
+			}
+		}
+	}
 	res, err := buswire.Call(ctx, caller, busMethod, p)
 	var rpcErr *rpc.Error
 	if (busMethod == devicewire.FileCallMethod || busMethod == devicewire.ReadCallMethod) && errors.As(err, &rpcErr) && rpcErr.Code == bus.CodeUnknownMethod {

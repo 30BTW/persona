@@ -236,7 +236,7 @@ func TestServeHandsOnLongLines(t *testing.T) {
 				got[event] = params
 			}
 			reply := make(chan message, 1)
-			p.pending["h7"] = pendingCall{reply, "http.request"}
+			p.pending["h7"] = pendingCall{reply: reply, method: "http.request"}
 			r := &chunks{data: bytes.Clone(stream.Bytes()), sizes: reads, scale: 1024, end: io.EOF}
 			requireEqual(t, p.Serve(context.Background(), r), io.EOF)
 			for i := range 7 { // their handlers run on goroutines of their own

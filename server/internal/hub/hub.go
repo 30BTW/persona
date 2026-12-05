@@ -331,6 +331,10 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 		slot: slot,
 	}
 	defer func() { h.flushTraffic(time.Now(), true) }()
+	h.bus.stats = newBusStats(h.logf)
+	if h.bus.stats != nil {
+		defer h.bus.stats.flush(true)
+	}
 	h.extLost.started = time.Now() // managers' extensions may call before their managers are back (extensions_proof.go)
 	h.teeErrors()                  // the log's error lines become reports while an extension takes them (error_reports.go)
 	h.builtinLooks = builtinPersonaFS()

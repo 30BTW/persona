@@ -20,15 +20,6 @@ type Handler func(ctx context.Context, method string, params json.RawMessage) (a
 
 type EventHandler func(event string, params json.RawMessage)
 
-type writeOpKind string
-
-const (
-	writeOpRequest writeOpKind = "request"
-	writeOpEvent   writeOpKind = "event"
-	writeOpReply   writeOpKind = "reply"
-	writeOpMessage writeOpKind = "message"
-)
-
 // MessageID correlates an RPC request with its reply or resume exchange. Its wire form remains a JSON string.
 type MessageID string
 
@@ -63,7 +54,7 @@ var errFrameBudget = errors.New("rpc: runtime frame budget exceeded")
 var ErrMessageTooLarge = errors.New("rpc: message exceeds write limit")
 
 type writeLimitError struct {
-	kind        writeOpKind
+	kind        FrameKind
 	op          string
 	size, limit int
 }
@@ -162,6 +153,11 @@ type Peer struct {
 
 	OnRequest Handler
 	OnEvent   EventHandler
+
+	// ObserveFrame receives metadata for decoded input and successfully written output.
+	// Set it before use. It can run concurrently and must return promptly.
+	ObserveFrame func(FrameObservation)
+
 	// Cancels names methods for which a caller's cancellation is sent to the remote handler.
 	Cancels map[string]bool
 
@@ -274,6 +270,9 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 			lastReply = readAt
 			p.pingActivity.Store(lastReply)
 			continue
+		}
+		if observe := p.ObserveFrame; observe != nil {
+			p.observeInput(observe, m, len(sc.Bytes()))
 		}
 		// Publish activity before any synchronous event callback can hold the reader.
 		if p.lanes != nil && m.Event == lanesMethod {
@@ -405,7 +404,7 @@ func (p *Peer) handle(ctx context.Context, m message) {
 		res, err = p.OnRequest(ctx, m.Method, json.RawMessage(m.Params))
 	}
 	send := func(makeLine func() ([]byte, error)) error {
-		_, writeErr := p.sendPrepared(context.Background(), p.replyRoute(m.Method), writeOpReply, m.Method, false, makeLine)
+		_, writeErr := p.sendPrepared(context.Background(), p.replyRoute(m.Method), frameLabel{kind: FrameReply, name: m.Method}, false, makeLine)
 		return writeErr
 	}
 	writeErr := send(func() ([]byte, error) {
@@ -420,7 +419,7 @@ func (p *Peer) handle(ctx context.Context, m message) {
 				layout := rawEnvelope{head: callHead, id: string(m.ID), field: replyResult}
 				size := layout.size(len(reply.Result))
 				if limit := p.writeLimit(); limit > 0 && size > limit {
-					return nil, p.writeTooLarge(writeOpReply, m.Method, size, limit)
+					return nil, p.writeTooLarge(FrameReply, m.Method, size, limit)
 				}
 				return layout.withPayload(reply.Result, size), nil
 			}
@@ -444,7 +443,7 @@ func (p *Peer) writeLimit() int {
 	return p.WriteLimit
 }
 
-func (p *Peer) writeTooLarge(kind writeOpKind, op string, size, limit int) error {
+func (p *Peer) writeTooLarge(kind FrameKind, op string, size, limit int) error {
 	if p.OnWriteRejected != nil {
 		p.OnWriteRejected(string(kind), op, size, limit)
 	}
@@ -477,24 +476,11 @@ func (o *writeObservation) observePingDrain(deadline time.Time) {
 }
 
 func (p *Peer) writeMessage(ctx context.Context, m message, r route) (writeObservation, error) {
-	kind, op := m.writeOp()
-	return p.sendPrepared(ctx, r, kind, op, kind == writeOpRequest, func() ([]byte, error) { return encodeLine(m) })
+	label := m.writeLabel("")
+	return p.sendPrepared(ctx, r, label, label.kind == FrameRequest, func() ([]byte, error) { return encodeLine(m) })
 }
 
-func (m message) writeOp() (writeOpKind, string) {
-	kind, op := writeOpMessage, ""
-	switch {
-	case m.Method != "":
-		kind, op = writeOpRequest, m.Method
-	case m.Event != "":
-		kind, op = writeOpEvent, m.Event
-	case m.ID != "":
-		kind, op = writeOpReply, string(m.ID)
-	}
-	return kind, op
-}
-
-func (p *Peer) sendPrepared(ctx context.Context, r route, kind writeOpKind, op string, detach bool, prepare func() ([]byte, error)) (writeObservation, error) {
+func (p *Peer) sendPrepared(ctx context.Context, r route, label frameLabel, detach bool, prepare func() ([]byte, error)) (writeObservation, error) {
 	group := &p.outgoing[r.lane]
 	if r.lane == LaneInteractive && !r.credit {
 		group = &p.outgoing[laneCount]
@@ -511,7 +497,7 @@ func (p *Peer) sendPrepared(ctx context.Context, r route, kind writeOpKind, op s
 	}()
 	b, err := prepare()
 	if limit := p.writeLimit(); err == nil && limit > 0 && len(b) > limit {
-		err = p.writeTooLarge(kind, op, len(b), limit)
+		err = p.writeTooLarge(label.kind, label.rejectedOp(), len(b), limit)
 	}
 	if err != nil {
 		return admission, err
@@ -520,20 +506,20 @@ func (p *Peer) sendPrepared(ctx context.Context, r route, kind writeOpKind, op s
 		return admission, NotSent(err)
 	}
 	encoding = false // the physical writer now owns the reservation
-	obs, err := p.writeWire(ctx, b, r, detach, group)
+	obs, err := p.writeWire(ctx, b, r, label, detach, group)
 	obs.delayed = obs.delayed || admission.delayed
 	if e, ok := err.(writePanic); ok {
 		panic(e.value)
 	}
 	if e, ok := err.(writeLimitError); ok {
-		err = p.writeTooLarge(kind, op, e.size, e.limit)
+		err = p.writeTooLarge(label.kind, label.rejectedOp(), e.size, e.limit)
 	}
 	return obs, err
 }
 
-func (p *Peer) writeWire(ctx context.Context, b []byte, r route, detach bool, group *writeGroup) (writeObservation, error) {
+func (p *Peer) writeWire(ctx context.Context, b []byte, r route, label frameLabel, detach bool, group *writeGroup) (writeObservation, error) {
 	if lw := p.out.Load(); lw != nil {
-		return p.writeFramed(ctx, lw, b, r, detach, group)
+		return p.writeFramed(ctx, lw, b, r, label, detach, group)
 	}
 	var observation writeObservation
 	select {
@@ -557,7 +543,7 @@ func (p *Peer) writeWire(ctx context.Context, b []byte, r route, detach bool, gr
 	}
 	if lw := p.out.Load(); lw != nil { // framed while this line waited: it goes as frames
 		<-p.wsem
-		framedObservation, err := p.writeFramed(ctx, lw, b, r, detach, group)
+		framedObservation, err := p.writeFramed(ctx, lw, b, r, label, detach, group)
 		framedObservation.delayed = framedObservation.delayed || observation.delayed
 		return framedObservation, err
 	}
@@ -567,10 +553,10 @@ func (p *Peer) writeWire(ctx context.Context, b []byte, r route, detach bool, gr
 	}
 	var err error
 	if detach {
-		observation.completion, err = p.writeCallLine(ctx, b, group)
+		observation.completion, err = p.writeCallLine(ctx, b, label, group)
 	} else {
 		defer p.releasePlain(group, len(b))
-		_, err = p.writeLine(ctx, b, true)
+		_, err = p.writeLine(ctx, b, label, true)
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		observation.remaining = time.Until(deadline)
@@ -605,7 +591,7 @@ func catchWritePanic(err *error) {
 }
 
 // Leave the writer occupied until the physical operation and its hooks return.
-func (p *Peer) writeCallLine(ctx context.Context, b []byte, group *writeGroup) (<-chan error, error) {
+func (p *Peer) writeCallLine(ctx context.Context, b []byte, label frameLabel, group *writeGroup) (<-chan error, error) {
 	done := make(chan error, 1)
 	var mu sync.Mutex
 	var started bool
@@ -626,7 +612,7 @@ func (p *Peer) writeCallLine(ctx context.Context, b []byte, group *writeGroup) (
 			return
 		}
 		var complete bool
-		complete, err = p.writeLine(ctx, b, false)
+		complete, err = p.writeLine(ctx, b, label, false)
 		if complete && err != nil {
 			err = completeWriteError{err}
 		}
@@ -679,12 +665,12 @@ func startedWriteCause(err error) error {
 	return err
 }
 
-func (p *Peer) writeLine(ctx context.Context, b []byte, markZero bool) (bool, error) {
+func (p *Peer) writeLine(ctx context.Context, b []byte, label frameLabel, markZero bool) (bool, error) {
 	line := p.filteredLine(b)
 	if limit := p.writeLimit(); limit > 0 && len(line) > limit {
 		return false, writeLimitError{size: len(line), limit: limit}
 	}
-	return p.writePlain(ctx, b, line, markZero)
+	return p.writePlain(ctx, b, line, label, markZero)
 }
 
 func (p *Peer) filteredLine(b []byte) []byte {
@@ -694,7 +680,7 @@ func (p *Peer) filteredLine(b []byte) []byte {
 	return b
 }
 
-func (p *Peer) writePlain(ctx context.Context, b, line []byte, markZero bool) (bool, error) {
+func (p *Peer) writePlain(ctx context.Context, b, line []byte, label frameLabel, markZero bool) (bool, error) {
 	n, err := p.w.Write(line)
 	if err == nil && n != len(line) {
 		err = io.ErrShortWrite
@@ -713,6 +699,9 @@ func (p *Peer) writePlain(ctx context.Context, b, line []byte, markZero bool) (b
 		return n > 0 && n == len(line), err
 	}
 	p.lastWrite.Store(time.Now().UnixNano())
+	if observe := p.ObserveFrame; observe != nil {
+		observe(label.output(len(trimLineBreak(line))))
+	}
 	if p.LineWritten != nil {
 		runLineWritten(ctx, p.LineWritten, b)
 	}
@@ -741,17 +730,27 @@ func (p *Peer) Call(ctx context.Context, method string, params any, out any) err
 
 // CallWithCancelGrace can accept a late reply after sending an ordered cancellation.
 func (p *Peer) CallWithCancelGrace(ctx context.Context, method string, params any, out any, grace time.Duration) error {
+	return p.call(ctx, method, params, out, grace, "")
+}
+
+// CallWithFrameDetail associates a trusted, local diagnostic label with a call and its reply.
+// The detail is never serialized. Use Call when there is no detail.
+func (p *Peer) CallWithFrameDetail(ctx context.Context, method string, params, out any, detail string) error {
+	return p.call(ctx, method, params, out, 0, detail)
+}
+
+func (p *Peer) call(ctx context.Context, method string, params, out any, grace time.Duration, detail string) error {
 	if err := ctx.Err(); err != nil {
 		return NotSent(err)
 	}
-	id, ch, err := p.register(method, false)
+	id, ch, err := p.register(method, detail, false)
 	if err != nil {
 		return err
 	}
 	var writing <-chan error
 	defer func() { p.retireAfter(id, writing, nil) }()
-	kind, op := (message{ID: MessageID(id), Method: method}).writeOp()
-	obs, writeErr := p.sendPrepared(ctx, p.lanes.request(method), kind, op, true, func() ([]byte, error) {
+	label := (message{ID: MessageID(id), Method: method}).writeLabel(detail)
+	obs, writeErr := p.sendPrepared(ctx, p.lanes.request(method), label, true, func() ([]byte, error) {
 		return p.prepareCall(id, method, params)
 	})
 	writing = obs.completion
@@ -1104,11 +1103,12 @@ func (p *Peer) WaitPending(ctx context.Context) error {
 type pendingCall struct {
 	reply  chan message
 	method string
+	detail string
 }
 
 func (p *Peer) nextCallID() string { return p.prefix + strconv.FormatInt(p.nextID.Add(1), 10) }
 
-func (p *Peer) register(method string, upgrade bool) (string, chan message, error) {
+func (p *Peer) register(method, detail string, upgrade bool) (string, chan message, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
@@ -1122,7 +1122,7 @@ func (p *Peer) register(method string, upgrade bool) (string, chan message, erro
 		return "", nil, errors.New("rpc: lanes already negotiated")
 	}
 	id, ch := p.nextCallID(), make(chan message, 1)
-	p.pending[id] = pendingCall{ch, method}
+	p.pending[id] = pendingCall{reply: ch, method: method, detail: detail}
 	if upgrade {
 		p.lanesCall = id
 	}

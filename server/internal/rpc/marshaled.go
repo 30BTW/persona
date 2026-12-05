@@ -102,14 +102,14 @@ func (p *Peer) prepareCall(id, method string, params any) ([]byte, error) {
 		if a.Size > 0 && plain(id) && plain(method) {
 			size := layout.size(a.Size)
 			if limit > 0 && size > limit {
-				return nil, p.writeTooLarge(writeOpRequest, method, size, limit)
+				return nil, p.writeTooLarge(FrameRequest, method, size, limit)
 			}
 			return append(a.Append(layout.begin(size)), eventTail...), nil
 		}
 		params = json.RawMessage(a.Append(make([]byte, 0, a.Size)))
 	}
 	if raw, ok := params.(Marshaled); ok && limit > 0 && len(raw) > 0 && plain(id) && plain(method) && layout.size(len(raw)) > limit {
-		return nil, p.writeTooLarge(writeOpRequest, method, layout.size(len(raw)), limit)
+		return nil, p.writeTooLarge(FrameRequest, method, layout.size(len(raw)), limit)
 	}
 	return p.encodeParams(message{ID: MessageID(id), Method: method}, layout, params)
 }
@@ -123,8 +123,8 @@ func (p *Peer) encodeParams(m message, layout rawEnvelope, params any) ([]byte, 
 	if plain(layout.name) && (m.ID == "" || plain(layout.id)) {
 		size := layout.size(len(raw))
 		if limit := p.writeLimit(); limit > 0 && size > limit {
-			kind, op := m.writeOp()
-			return nil, p.writeTooLarge(kind, op, size, limit)
+			label := m.writeLabel("")
+			return nil, p.writeTooLarge(label.kind, label.rejectedOp(), size, limit)
 		}
 		// Marshal owns raw. If its backing array fits the envelope, move the payload once in place.
 		if cap(raw) >= size {
@@ -150,16 +150,16 @@ func (p *Peer) notifyRoute(ctx context.Context, event string, params any, r rout
 	case json.RawMessage:
 		body = v
 	}
-	kind := writeOpEvent
+	kind := FrameEvent
 	if event == "" {
-		kind = writeOpMessage
+		kind = frameMessage
 	}
-	_, err := p.sendPrepared(ctx, r, kind, event, false, func() ([]byte, error) {
+	_, err := p.sendPrepared(ctx, r, frameLabel{kind: kind, name: event}, false, func() ([]byte, error) {
 		layout := rawEnvelope{head: eventHead, name: event, field: eventMid}
 		if len(body) > 0 && plain(event) && (trusted || compactValue(body, 0) == len(body)) {
 			size := layout.size(len(body))
 			if limit := p.writeLimit(); limit > 0 && size > limit {
-				return nil, p.writeTooLarge(writeOpEvent, event, size, limit)
+				return nil, p.writeTooLarge(FrameEvent, event, size, limit)
 			}
 			return layout.withPayload(body, size), nil
 		}

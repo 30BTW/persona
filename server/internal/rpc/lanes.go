@@ -208,7 +208,7 @@ func (p *Peer) UpgradeLanes(ctx context.Context) error {
 	if p.lanes == nil {
 		return errors.New("rpc: lanes not enabled")
 	}
-	id, ch, err := p.register(lanesMethod, true)
+	id, ch, err := p.register(lanesMethod, "", true)
 	if err != nil {
 		return err
 	}
@@ -258,7 +258,7 @@ func (p *Peer) answerLanes(m message) {
 		return
 	}
 	refusal := message{ID: m.ID, Error: &Error{Message: "rpc: lanes refused", Code: CodeLanesRefused}}
-	if _, err := p.sendPrepared(context.Background(), controlRoute, writeOpReply, lanesMethod, false, func() ([]byte, error) {
+	if _, err := p.sendPrepared(context.Background(), controlRoute, frameLabel{kind: FrameReply, name: lanesMethod}, false, func() ([]byte, error) {
 		return encodeLine(refusal)
 	}); err != nil && !retryableRefusal(err) {
 		p.Close(err)
@@ -332,7 +332,7 @@ func (p *Peer) switchOutput(id MessageID, wantResume bool) bool {
 			if id != "" {
 				return false
 			}
-			p.Close(p.writeTooLarge(writeOpEvent, lanesMethod, max(len(b), len(line)), limit))
+			p.Close(p.writeTooLarge(FrameEvent, lanesMethod, max(len(b), len(line)), limit))
 			return true
 		}
 		break
@@ -349,7 +349,11 @@ func (p *Peer) switchOutput(id MessageID, wantResume bool) bool {
 		}
 		p.mu.Unlock()
 	}
-	if _, err := p.writePlain(context.Background(), b, line, false); err != nil {
+	kind := FrameEvent
+	if id != "" {
+		kind = FrameReply
+	}
+	if _, err := p.writePlain(context.Background(), b, line, frameLabel{kind: kind, name: lanesMethod}, false); err != nil {
 		p.Close(err)
 		return true
 	}
@@ -397,9 +401,10 @@ type errReader struct{ err error }
 func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 
 // Queued lines can be withdrawn until their first frame starts.
-func (p *Peer) writeFramed(ctx context.Context, lw *laneWriter, b []byte, r route, detach bool, group *writeGroup) (writeObservation, error) {
+func (p *Peer) writeFramed(ctx context.Context, lw *laneWriter, b []byte, r route, label frameLabel, detach bool, group *writeGroup) (writeObservation, error) {
 	l := &outLine{b: b, group: group, charge: int64(len(b)), lane: r.lane, credit: r.credit, queued: time.Now(), done: make(chan error, 1)}
 	hook := p.LineWritten
+	observe := p.ObserveFrame
 	l.keepOriginal = hook != nil
 	if hook == nil {
 		b = nil // the scheduler can release the original once it commits a replacement
@@ -426,7 +431,7 @@ func (p *Peer) writeFramed(ctx context.Context, lw *laneWriter, b []byte, r rout
 			err = <-l.done
 		} else {
 			obs.completion = l.done
-			if hook != nil {
+			if hook != nil || observe != nil {
 				done := make(chan error, 1)
 				obs.completion = done
 				go func() {
@@ -435,15 +440,25 @@ func (p *Peer) writeFramed(ctx context.Context, lw *laneWriter, b []byte, r rout
 					defer catchWritePanic(&physical)
 					physical = <-l.done
 					if physical == nil {
-						hook(b)
+						if observe != nil {
+							observe(label.output(len(l.b)))
+						}
+						if hook != nil {
+							hook(b)
+						}
 					}
 				}()
 			}
 			return obs, p.incompleteWrite(err)
 		}
 	}
-	if err == nil && hook != nil {
-		runLineWritten(ctx, hook, b)
+	if err == nil {
+		if observe != nil {
+			observe(label.output(len(l.b)))
+		}
+		if hook != nil {
+			runLineWritten(ctx, hook, b)
+		}
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		obs.remaining = time.Until(deadline)

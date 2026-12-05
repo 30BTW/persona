@@ -721,7 +721,7 @@ func TestOutgoingAdmissionAndNegotiation(t *testing.T) {
 		}
 		p.EnableLanes(nil, nil)
 		p.Limits.PendingCalls = 1
-		id, _, err := p.register("held", false)
+		id, _, err := p.register("held", "", false)
 		if err != nil {
 			t.Fatal(err)
 		}
