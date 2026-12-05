@@ -204,7 +204,8 @@ export function buildKanbanBoardData(
   directionLabels: ReadonlyMap<string, string>,
   optimisticMoves: Readonly<Record<string, string>>,
   unassignedLabel: string,
-  statusTitleResolver: (key: string) => string
+  statusTitleResolver: (key: string) => string,
+  allowedTodoIds?: ReadonlySet<string>
 ): KanbanBoardData {
   const itemById = new Map<string, KanbanTodoLookup>();
   for (const item of items) {
@@ -253,13 +254,15 @@ export function buildKanbanBoardData(
     const dirId = asStr(dg, 'direction_id').trim();
     const label = asStr(dg, 'label').trim();
     const countsObj = asObj(dg['counts']);
-    const done = asInt(countsObj, 'done');
+    const done = allowedTodoIds ? 0 : asInt(countsObj, 'done');
     if (!dirId) {
       unassignedDone += done;
     } else {
       ensureDirectionOrder(dirId);
       if (label) resolvedDirLabels.set(dirId, label);
-      directionDoneCounts.set(dirId, Math.max(directionDoneCounts.get(dirId) || 0, done));
+      if (!allowedTodoIds) {
+        directionDoneCounts.set(dirId, Math.max(directionDoneCounts.get(dirId) || 0, done));
+      }
     }
     const todoIds = Array.isArray(dg['todo_ids']) ? (dg['todo_ids'] as Object[]) : [];
     for (const rawTid of todoIds) {
@@ -302,6 +305,7 @@ export function buildKanbanBoardData(
         if (!entry) continue;
         const todoId = asStr(entry, 'todo_id').trim();
         if (!todoId) continue;
+        if (allowedTodoIds && !allowedTodoIds.has(todoId)) continue;
         const lookup = itemById.get(todoId);
         const dirId = effectiveDirectionOf(todoId, lookup?.directionId || '');
         const dirLabel = dirId ? (resolvedDirLabels.get(dirId) || lookup?.directionName || dirId) : unassignedLabel;
@@ -328,11 +332,14 @@ export function buildKanbanBoardData(
         if (key !== 'done' && key !== 'cancelled' && !placedOpenIds.has(todoId)) {
           placedOpenIds.add(todoId);
           allOpenCards.push(card);
+        } else if (allowedTodoIds && key === 'done') {
+          if (!dirId) unassignedDone++;
+          else directionDoneCounts.set(dirId, (directionDoneCounts.get(dirId) || 0) + 1);
         }
       }
       groupsByKey.set(key, {
-        totalCount: Math.max(totalCount, cards.length),
-        visibleCount: Math.max(visibleCount, cards.length),
+        totalCount: allowedTodoIds ? cards.length : Math.max(totalCount, cards.length),
+        visibleCount: allowedTodoIds ? cards.length : Math.max(visibleCount, cards.length),
         cards
       });
     }
@@ -457,7 +464,7 @@ export function buildKanbanBoardData(
     directionOptions.push({ directionId: dirId, label, isUnassigned: false });
   }
 
-  const countsObj = boardObj ? asObj(boardObj['counts']) : null;
+  const countsObj = !allowedTodoIds && boardObj ? asObj(boardObj['counts']) : null;
   const counts: KanbanSummaryCounts = countsObj
     ? {
       openTotal: asInt(countsObj, 'open_total'),

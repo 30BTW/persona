@@ -248,6 +248,23 @@ function managerHeaderMap(managerId: string): Record<string, string> {
   return headers;
 }
 
+function isTasksKernelSupported(raw: Record<string, Object> | undefined): boolean {
+  return !!raw && typeof raw['tasks_kernel'] === 'boolean';
+}
+
+function resolveTasksKernelEnabled(raw: Record<string, Object> | undefined, fallback: boolean = false): boolean {
+  if (!raw) return fallback;
+  const flag = raw['tasks_kernel'];
+  return typeof flag === 'boolean' ? flag : fallback;
+}
+
+function buildTasksKernelTogglePayload(value: boolean, expected: boolean): Record<string, Object> {
+  const payload: Record<string, Object> = {};
+  payload['tasks_kernel'] = value;
+  payload['expected_tasks_kernel'] = expected;
+  return payload;
+}
+
 function parseAssistantLabsSeen(raw: Record<string, Object> | undefined): string[] | null {
   if (!raw || !Array.isArray(raw['labs_seen'])) return null;
   const out: string[] = [];
@@ -445,6 +462,11 @@ export class ClientModel {
   @Trace integrationsV2Conflict: boolean = false;
   @Trace integrationsV2Error: string = '';
   @Trace integrationsProjectionCapable: boolean = false;
+  @Trace tasksKernel: boolean = false;
+  @Trace tasksKernelSupported: boolean = false;
+  @Trace tasksKernelSaving: boolean = false;
+  @Trace tasksKernelConflict: boolean = false;
+  @Trace tasksKernelError: string = '';
   @Trace assistantSettingsRevision: number = 0;
   private assistantLabsRevision: number = 0;
   private assistantSettingsReadRev: number = 0;
@@ -2114,6 +2136,7 @@ export class ClientModel {
       this.todosV2 = true; this.todosV2Supported = false; this.todosV2Prefs = defaultClientTodosV2Prefs();
       this.labsSeen = null; this.todosV2Saving = false; this.todosV2Conflict = false; this.todosV2Error = '';
       this.integrationsV2 = true; this.integrationsV2Supported = false; this.integrationsV2Saving = false; this.integrationsV2Conflict = false; this.integrationsV2Error = ''; this.integrationsProjectionCapable = false;
+      this.tasksKernel = false; this.tasksKernelSupported = false; this.tasksKernelSaving = false; this.tasksKernelConflict = false; this.tasksKernelError = '';
       this.assistantSettingsRevision++; this.assistantLabsRevision++;
     }
     this.namingAgentKeys = [];
@@ -2390,7 +2413,7 @@ export class ClientModel {
       this.clearDelegatedState();
       this.messages = []; this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; this.detail = ''; this.reply = ''; this.mainId = ''; this.mainMachineId = ''; this.sidebarConfig = ''; this.navigationSyncStatus = 'unknown'; this.navigationError = ''; this.startPageKey = ''; this.navAuthoritativeConfig = ''; this.navPendingUpload = false; this.navPagesPendingUpload = false; this.navStartPendingUpload = false; this.todayTokens = 0; this.todayTokensRefreshing = false; this.todayTokensEpoch++; this.questionReadsBook.reset(); this.questionReadsRevision++;
       this.unresolvedWrites = []; this.operationState = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = ''; this.pendingContinuation = ''; this.pendingContinuationDraft = undefined; this.pendingComposeDraft = undefined; this.draftLoading = false; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.keepSeenUnread = false; this.keepSeenUnreadSupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.hideAgentIntroducedUnreadSaving = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
-      this.todosV2 = true; this.todosV2Supported = false; this.todosV2Prefs = defaultClientTodosV2Prefs(); this.labsSeen = null; this.todosV2Saving = false; this.todosV2Conflict = false; this.todosV2Error = ''; this.integrationsV2 = true; this.integrationsV2Supported = false; this.integrationsV2Saving = false; this.integrationsV2Conflict = false; this.integrationsV2Error = ''; this.integrationsProjectionCapable = false; this.assistantSettingsRevision++; this.assistantLabsRevision++; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; if (!this.detached) replyTranslationStore.resetAll();
+      this.todosV2 = true; this.todosV2Supported = false; this.todosV2Prefs = defaultClientTodosV2Prefs(); this.labsSeen = null; this.todosV2Saving = false; this.todosV2Conflict = false; this.todosV2Error = ''; this.integrationsV2 = true; this.integrationsV2Supported = false; this.integrationsV2Saving = false; this.integrationsV2Conflict = false; this.integrationsV2Error = ''; this.integrationsProjectionCapable = false; this.tasksKernel = false; this.tasksKernelSupported = false; this.tasksKernelSaving = false; this.tasksKernelConflict = false; this.tasksKernelError = ''; this.assistantSettingsRevision++; this.assistantLabsRevision++; this.error = ''; this.hubCompat = 'ok'; this.hubCompatNoticeDismissed = false; if (!this.detached) replyTranslationStore.resetAll();
       this.namingAgentKeys = [];
       this.publishedImageLimits = {};
       this.pushGradingEnabled = undefined;
@@ -3035,6 +3058,8 @@ export class ClientModel {
     const nextTodosV2 = supported ? assistant['todos_v2'] === true : true;
     const intSupported = typeof assistant['integrations_v2'] === 'boolean';
     const nextIntegrationsV2 = intSupported ? assistant['integrations_v2'] === true : true;
+    const kernelSupported = isTasksKernelSupported(assistant);
+    const nextTasksKernel = resolveTasksKernelEnabled(assistant, false);
     const nextPrefs = resolveClientTodosV2Prefs(assistant, this.todosV2Prefs);
     const nextSeen = parseAssistantLabsSeen(assistant);
     if (fullSnapshot || Wire.has(assistant, 'todos_v2') || supported) {
@@ -3049,6 +3074,12 @@ export class ClientModel {
     } else if (!this.integrationsV2Supported) {
       this.integrationsV2 = true;
     }
+    if (fullSnapshot || Wire.has(assistant, 'tasks_kernel') || kernelSupported) {
+      this.tasksKernelSupported = kernelSupported;
+      this.tasksKernel = nextTasksKernel;
+    } else if (!this.tasksKernelSupported) {
+      this.tasksKernel = false;
+    }
     this.todosV2Prefs = nextPrefs;
     if (nextSeen !== null) this.labsSeen = nextSeen;
     const parent = this.directoryParent;
@@ -3058,6 +3089,8 @@ export class ClientModel {
       parent.todosV2Prefs = this.todosV2Prefs;
       parent.integrationsV2Supported = this.integrationsV2Supported;
       parent.integrationsV2 = this.integrationsV2;
+      parent.tasksKernelSupported = this.tasksKernelSupported;
+      parent.tasksKernel = this.tasksKernel;
       if (this.labsSeen !== null) parent.labsSeen = this.labsSeen;
       parent.assistantSettingsRevision++;
     }
@@ -3072,7 +3105,53 @@ export class ClientModel {
     this.acceptAssistantSettings(result, false, true);
     this.assistantSettingsRevision++;
     if (!this.todosV2Conflict) this.todosV2Error = '';
+    if (!this.tasksKernelConflict) this.tasksKernelError = '';
     return result;
+  }
+  clearTasksKernelConflict(): void { this.tasksKernelConflict = false; }
+  async setTasksKernel(value: boolean): Promise<boolean> {
+    if ((!this.connected && !this.demo) || !this.repository || this.tasksKernelSaving) return false;
+    if (!this.tasksKernelSupported) return false;
+    const expected = this.tasksKernel;
+    if (expected === value) return true;
+    const generation = this.generation, scope = this.scope(), repo = this.repository, manager = this.profile.manager || this.rosterDefaultId || '';
+    const rev = ++this.assistantLabsRevision;
+    const path = '/api/v1/assistant' + (manager ? '?manager=' + segment(manager) : '');
+    const payload = buildTasksKernelTogglePayload(value, expected);
+    this.tasksKernelSaving = true;
+    this.tasksKernelError = '';
+    this.tasksKernelConflict = false;
+    this.tasksKernel = value;
+    try {
+      const result = await repo.call(path, 'PUT', payload, '', undefined, false, undefined, false, undefined, managerHeaderMap(manager));
+      if (!this.owns(generation, scope) || this.repository !== repo || rev !== this.assistantLabsRevision) return false;
+      const resultManager = Wire.text(result, 'manager');
+      if (manager && resultManager && resultManager !== manager || result['tasks_kernel'] !== value) {
+        this.tasksKernel = expected;
+        this.tasksKernelError = 'failed';
+        return false;
+      }
+      this.acceptAssistantSettings(result, true);
+      this.assistantSettingsRevision++;
+      this.todoRead.change++;
+      if (this.demo) this.refreshDemo();
+      else this.queueRefresh(true);
+      return true;
+    } catch (error) {
+      if (!this.owns(generation, scope) || this.repository !== repo || rev !== this.assistantLabsRevision) return false;
+      this.tasksKernel = expected;
+      if (error instanceof HttpFailure && (error.status === 409 || error.code === 'configuration_conflict')) {
+        this.tasksKernelConflict = true;
+        this.tasksKernelError = 'labs_conflict_notice';
+        this.refreshAssistantSettings().catch(() => {});
+      } else {
+        this.tasksKernelError = error instanceof Error ? error.message : 'failed';
+        this.failure(error as Error);
+      }
+      return false;
+    } finally {
+      if (this.owns(generation, scope) && rev === this.assistantLabsRevision) this.tasksKernelSaving = false;
+    }
   }
   clearTodosV2Conflict(): void { this.todosV2Conflict = false; }
   async setTodosV2(value: boolean): Promise<boolean> {
@@ -5804,6 +5883,8 @@ export class ClientModel {
     this.integrationsProjectionCapable = true;
     this.integrationsV2Supported = true;
     this.integrationsV2 = demo.integrationsV2Enabled();
+    this.tasksKernelSupported = true;
+    this.tasksKernel = demo.tasksKernelEnabled();
     const demoPrefs = demo.todosV2PrefsSnapshot();
     this.todosV2Prefs = {
       todos_v2_auto_seen: demoPrefs.todos_v2_auto_seen,
@@ -5838,6 +5919,8 @@ export class ClientModel {
     this.todosV2 = true; this.todosV2Supported = true; this.todosV2Prefs = defaultClientTodosV2Prefs();
     this.integrationsV2 = true; this.integrationsV2Supported = true; this.integrationsProjectionCapable = true;
     this.integrationsV2Saving = false; this.integrationsV2Conflict = false; this.integrationsV2Error = '';
+    this.tasksKernel = false; this.tasksKernelSupported = true;
+    this.tasksKernelSaving = false; this.tasksKernelConflict = false; this.tasksKernelError = '';
     this.labsSeen = null; this.todosV2Saving = false; this.todosV2Conflict = false; this.todosV2Error = ''; this.assistantSettingsRevision++; this.assistantLabsRevision++;
     this.sendAttempts.clear(); this.feedbackChanged();
     this.demoRepository = new DemoRepository(this.local); this.repository = this.demoRepository;

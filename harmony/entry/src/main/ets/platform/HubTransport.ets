@@ -158,6 +158,14 @@ function numericFamily(address: string): number {
 export interface BytesResponse {
   data: ArrayBuffer;
   contentType: string;
+  status?: number;
+  headers?: Record<string, string>;
+}
+
+export interface HttpTextResponse {
+  status: number;
+  body: string;
+  headers: Record<string, string>;
 }
 
 function normalizePin(pin: string): string {
@@ -482,7 +490,7 @@ export class HubTransport {
     }
   }
 
-  private async requestData(path: string, method: string, body: rcp.RequestContent | undefined, contentType: string, limit: number, opId: string, acceptTransfer: boolean = false, transferTimeout: number = REQUEST_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<BytesResponse> {
+  private async requestData(path: string, method: string, body: rcp.RequestContent | undefined, contentType: string, limit: number, opId: string, acceptTransfer: boolean = false, transferTimeout: number = REQUEST_TIMEOUT_MS, extraHeaders?: Record<string, string>, allowNotModified: boolean = false): Promise<BytesResponse> {
     const generation = this.generation; this.assertLive(generation);
     const verb = method.toUpperCase();
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(verb)) throw new Error('invalid_method');
@@ -567,6 +575,15 @@ export class HubTransport {
       };
       const denied = this.accessDenial(response.statusCode, header, bytes);
       if (denied) throw new HttpFailure(denied.status, denied.code, !['GET','HEAD'].includes(verb) && denied.status >= 200 && denied.status < 300);
+      const collectedHeaders: Record<string, string> = {};
+      for (const hKey of Object.keys(response.headers)) {
+        const rawVal = response.headers[hKey];
+        const strVal = typeof rawVal === 'string' ? rawVal : Array.isArray(rawVal) ? rawVal.join(', ') : '';
+        if (strVal) collectedHeaders[hKey.toLowerCase()] = strVal;
+      }
+      if (response.statusCode === 304 && allowNotModified && (verb === 'GET' || verb === 'HEAD')) {
+        return { data: new ArrayBuffer(0), contentType: '', status: 304, headers: collectedHeaders };
+      }
       if (response.statusCode >= 300 && response.statusCode < 400) throw new HttpFailure(response.statusCode, 'redirect_refused');
       const text = response.statusCode < 200 || response.statusCode >= 300 ? utf8String(bytes, false) : '';
       if (response.statusCode === 202 && !['GET', 'HEAD'].includes(verb) && !acceptTransfer && !offloadRunRequest) {
@@ -582,7 +599,12 @@ export class HubTransport {
           overlap?.todoId || '', overlap?.todoTitle || '', overlap?.todoUrl || '', text);
       }
       const responseType = response.headers['content-type'] || response.headers['Content-Type'];
-      return { data: toArrayBuffer(bytes), contentType: typeof responseType === 'string' ? responseType : '' };
+      return {
+        data: toArrayBuffer(bytes),
+        contentType: typeof responseType === 'string' ? responseType : '',
+        status: response.statusCode,
+        headers: collectedHeaders
+      };
     } catch (error) {
       if (error instanceof HttpFailure) throw new HttpFailure(error.status, error.code, error.resultUnknown || (dispatched && !['GET', 'HEAD'].includes(verb) && (error.status === 0 || error.status >= 300 && error.status < 400)), error.resultPending, error.userMessage, error.requestId, error.todoId, error.todoTitle, error.todoUrl, error.rawBody);
       const fields = error as Object as Record<string, Object>, code = fields ? fields['code'] : undefined;
@@ -591,6 +613,29 @@ export class HubTransport {
     } finally { this.requests.delete(session); try { session.close(); } catch (_) {} }
   }
 
+  async requestWithResponse(
+    path: string,
+    method: string = 'GET',
+    body: string = '',
+    opId: string = '',
+    allowNotModified: boolean = false,
+    transferTimeout: number = REQUEST_TIMEOUT_MS,
+    extraHeaders?: Record<string, string>
+  ): Promise<HttpTextResponse> {
+    const verb = method.toUpperCase();
+    const requestLimit = isAgentMessagePost(verb, path) ? MAX_HTTP_BYTES : MAX_HTTP_BYTES;
+    if (utf8(body).length > requestLimit) throw new HttpFailure(0, 'request_too_large');
+    const responseLimit = verb === 'GET' && path.split('?')[0] === '/api/v1/sessions' ? MAX_HUB_EVENT_BYTES : MAX_HTTP_BYTES;
+    const response = await this.requestData(path, method, body || undefined, 'application/json', responseLimit, opId, false, transferTimeout, extraHeaders, allowNotModified);
+    let text = '';
+    try { text = response.status === 304 ? '' : utf8String(new Uint8Array(response.data), true); }
+    catch (_) { throw new HttpFailure(0, 'response_invalid', !['GET', 'HEAD'].includes(verb)); }
+    return {
+      status: response.status || 200,
+      body: text,
+      headers: response.headers || {}
+    };
+  }
   async request(path: string, method: string = 'GET', body: string = '', opId: string = '', messageRequestBytes: number = MAX_HTTP_BYTES, transferTimeout: number = REQUEST_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<string> {
     const verb = method.toUpperCase();
     const requestLimit = isAgentMessagePost(verb, path) ? messageRequestBytes : MAX_HTTP_BYTES;

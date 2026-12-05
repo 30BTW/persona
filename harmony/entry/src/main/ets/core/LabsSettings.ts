@@ -13,6 +13,7 @@
 export type TodosV2AutoSeen = 'off' | 'subtasks' | 'all_autonomous';
 
 export const LAB_ID_TODOS_V2: string = 'todos_v2';
+export const LAB_ID_TASKS_KERNEL: string = 'tasks_kernel';
 export const TODOS_V2_MANAGER_HEADER: string = 'X-Persona-Manager';
 
 export const TODOS_V2_AUTO_SEEN_OPTIONS: readonly TodosV2AutoSeen[] = ['off', 'subtasks', 'all_autonomous'];
@@ -140,6 +141,29 @@ export function buildTodosV2TogglePayload(value: boolean, expected: boolean): Re
   const payload: Record<string, Object> = {};
   payload['todos_v2'] = value;
   payload['expected_todos_v2'] = expected;
+  return payload;
+}
+
+export function isTasksKernelSupported(raw: Record<string, Object> | undefined): boolean {
+  if (!raw) return false;
+  return typeof raw['tasks_kernel'] === 'boolean';
+}
+
+/**
+ * Core Tasks Kernel (`tasks_kernel`, #19908) is strictly opt-in (`false` by default).
+ * Older hubs omitting `tasks_kernel` remain on the standard `/todos` workflow.
+ */
+export function resolveTasksKernelEnabled(raw: Record<string, Object> | undefined, fallback: boolean = false): boolean {
+  if (!raw) return fallback;
+  const flag = raw['tasks_kernel'];
+  if (typeof flag === 'boolean') return flag;
+  return fallback;
+}
+
+export function buildTasksKernelTogglePayload(value: boolean, expected: boolean): Record<string, Object> {
+  const payload: Record<string, Object> = {};
+  payload['tasks_kernel'] = value;
+  payload['expected_tasks_kernel'] = expected;
   return payload;
 }
 

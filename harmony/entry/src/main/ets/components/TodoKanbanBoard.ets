@@ -56,7 +56,9 @@ export struct TodoKanbanBoard {
     for (const d of this.workspace.directions as TodoDirectionNode[]) {
       if (d.id) dirLabels.set(d.id, d.name || d.id);
     }
-    const lookups: KanbanTodoLookup[] = this.workspace.items.map((item: TodoWorkspaceItem): KanbanTodoLookup => {
+    const scoped = this.workspace.scopedItems();
+    const allowedIds = this.workspace.scopeFilter === 'all' ? undefined : this.workspace.scopedTodoIdSet();
+    const lookups: KanbanTodoLookup[] = scoped.map((item: TodoWorkspaceItem): KanbanTodoLookup => {
       const rawStatus = item.hubView?.section || todoWorkspaceStatus(item, this.workspace.sessions);
       return {
         id: item.id,
@@ -80,7 +82,8 @@ export struct TodoKanbanBoard {
       dirLabels,
       this.workspace.boardOptimisticMoves,
       tr('kanban_unassigned'),
-      (key: string): string => tr(kanbanStatusLabelKey(key))
+      (key: string): string => tr(kanbanStatusLabelKey(key)),
+      allowedIds
     );
   }
 

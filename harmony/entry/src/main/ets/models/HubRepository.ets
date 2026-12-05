@@ -27,6 +27,12 @@ function completeSessionRow(row: Record<string, Object>): boolean {
   return Array.isArray(row['undelivered']) && Wire.rows(row, 'undelivered').every((item: Record<string, Object>) => !!Wire.text(item, 'id'));
 }
 
+export interface HttpCallHeadersResponse {
+  status: number;
+  data: Record<string, Object>;
+  headers: Record<string, string>;
+}
+
 export class HubRepository {
   readonly transport: HubTransport;
   private owner: string;
@@ -83,6 +89,27 @@ export class HubRepository {
       if (error instanceof HttpFailure) throw error;
       throw new HttpFailure(0, 'result_unknown', true);
     } finally { this.changed(); }
+  }
+  async callWithHeaders(
+    path: string,
+    method: string = 'GET',
+    body: Record<string, Object> = {},
+    op: string = '',
+    extraHeaders?: Record<string, string>,
+    allowNotModified: boolean = true
+  ): Promise<HttpCallHeadersResponse> {
+    const verb = method.toUpperCase();
+    const payload = verb === 'GET' || !Object.keys(body).length ? '' : JSON.stringify(body);
+    if (verb === 'GET' && typeof this.transport.requestWithResponse === 'function') {
+      const res = await this.transport.requestWithResponse(path, verb, payload, op, allowNotModified, undefined, extraHeaders);
+      return {
+        status: res.status,
+        data: res.status === 304 ? {} : Wire.parse(res.body),
+        headers: res.headers
+      };
+    }
+    const data = await this.call(path, verb, body, op, undefined, false, undefined, false, undefined, extraHeaders);
+    return { status: 200, data, headers: {} };
   }
   async requestDirect(
     path: string,

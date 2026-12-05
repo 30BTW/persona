@@ -6,6 +6,7 @@ import type { BotmuxAttachmentMeta, BotmuxMessage } from '../core/BotmuxPresenta
 import { isValidMeetingLimitMinutes, isValidMeetingQuietMinutes } from '../core/SupervisionFleet';
 import { TODO_LIST_SECTIONS } from './TodoViewWire';
 import { HubRepository } from './HubRepository';
+import type { HttpCallHeadersResponse } from './HubRepository';
 import { DemoTransport } from './DemoTransport';
 import { clientLocale } from '../core/ClientLocale';
 import {
@@ -381,7 +382,9 @@ export class DemoRepository extends HubRepository {
     'assistant_segments',
     'launcher_switch',
     'engine_switch',
-    'code_intelligence'
+    'code_intelligence',
+    'tasks_contracts_v1',
+    'tasks_write_routes_v1'
   ];
   private sessionsData: DemoRecord[] = [];
   private conversationsData: DemoRecord[] = [];
@@ -410,6 +413,7 @@ export class DemoRepository extends HubRepository {
   private nextSuggestionsEnabled: boolean = true;
   private todosV2Flag: boolean = true;
   private integrationsV2Flag: boolean = true;
+  private tasksKernelFlag: boolean = false;
   private demoChannelsData: Map<string, DemoRecord> = new Map();
   private demoInboxFoldersEnabled: boolean = true;
   private demoInboxFolderRules: string = '';
@@ -534,6 +538,7 @@ export class DemoRepository extends HubRepository {
     this.nextSuggestionsEnabled = true; this.settledRuleSuggestions = new Set(); this.todoDecisionsData = new Map();
     this.todosV2Flag = true;
     this.integrationsV2Flag = true;
+    this.tasksKernelFlag = false;
     this.demoInboxFoldersEnabled = true;
     this.demoInboxFolderRules = 'File release alerts under work/alerts and design notes under work/design.';
     this.demoClaudeTakeoverPlans = new Map();
@@ -1784,6 +1789,7 @@ export class DemoRepository extends HubRepository {
 
   todosV2Enabled(): boolean { return this.todosV2Flag; }
   integrationsV2Enabled(): boolean { return this.integrationsV2Flag; }
+  tasksKernelEnabled(): boolean { return this.tasksKernelFlag; }
   todosV2PrefsSnapshot(): DemoTodosV2AttentionPrefs {
     return {
       todos_v2_auto_seen: this.todosV2AutoSeenMode,
@@ -1834,6 +1840,7 @@ export class DemoRepository extends HubRepository {
     if (resource === 'interactions') return this.interactions(parts, query, verb, input, extraHeaders);
     if (resource === 'pins' || resource === 'mutes') return this.preferences(resource, parts, verb, input);
     if (resource === 'todos') return this.todosRoute(parts, query, verb, input);
+    if (resource === 'tasks') return this.tasksRoute(parts, query, verb, input);
     if (resource === 'modules') return this.modulesRoute(parts, query, verb, input);
     if (resource === 'auth') return this.authRoute(parts, verb, input);
     if (resource === 'kb-search') return this.searchKnowledge(query, verb);
@@ -1846,6 +1853,37 @@ export class DemoRepository extends HubRepository {
     if (resource === 'bots') return this.botsRoute(parts, verb, input);
     if (resource === 'mail') return this.mail(parts, query, verb, input);
     throw new HttpFailure(404, 'demo_unsupported');
+  }
+
+  async callWithHeaders(
+    path: string,
+    method: string = 'GET',
+    body: DemoRecord = {},
+    op: string = '',
+    extraHeaders?: Record<string, string>,
+    allowNotModified: boolean = true
+  ): Promise<HttpCallHeadersResponse> {
+    const req = parsePath(path);
+    if (req.parts[0] === 'tasks' && method.toUpperCase() === 'GET') {
+      const rev = 'demo-tasks-rev-' + String(this.todosData.length) + '-' + String(this.counter);
+      const etag = '"' + rev + '"';
+      const inm = extraHeaders ? (extraHeaders['If-None-Match'] || '') : '';
+      if (allowNotModified && inm && inm === etag) {
+        return {
+          status: 304,
+          data: {},
+          headers: { 'etag': etag, 'x-persona-tasks-revision': rev }
+        };
+      }
+      const data = await this.call(path, method, body, op, undefined, false, undefined, false, undefined, extraHeaders);
+      return {
+        status: 200,
+        data,
+        headers: { 'etag': etag, 'x-persona-tasks-revision': rev }
+      };
+    }
+    const data = await this.call(path, method, body, op, undefined, false, undefined, false, undefined, extraHeaders);
+    return { status: 200, data, headers: {} };
   }
 
   /** Direct HTTP requests (streaming reply translation, device prefs) route into the synthetic demo handler cleanly. */
@@ -2156,6 +2194,8 @@ export class DemoRepository extends HubRepository {
         'expected_todos_v2',
         'integrations_v2',
         'expected_integrations_v2',
+        'tasks_kernel',
+        'expected_tasks_kernel',
         'todos_v2_auto_seen',
         'todos_v2_pending_review_sla_hours',
         'todos_v2_can_wait_sla_hours',
@@ -2186,6 +2226,14 @@ export class DemoRepository extends HubRepository {
       if (Wire.has(body, 'integrations_v2')) {
         if (typeof body['integrations_v2'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
         this.integrationsV2Flag = body['integrations_v2'] === true;
+      }
+      if (Wire.has(body, 'expected_tasks_kernel')) {
+        if (typeof body['expected_tasks_kernel'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
+        if (body['expected_tasks_kernel'] !== this.tasksKernelFlag) throw new HttpFailure(409, 'configuration_conflict');
+      }
+      if (Wire.has(body, 'tasks_kernel')) {
+        if (typeof body['tasks_kernel'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
+        this.tasksKernelFlag = body['tasks_kernel'] === true;
       }
       if (Wire.has(body, 'todos_v2_auto_seen')) {
         const mode = Wire.text(body, 'todos_v2_auto_seen');
@@ -2297,6 +2345,7 @@ export class DemoRepository extends HubRepository {
           'owner_reply_approval_phrases',
           'todos_v2',
           'integrations_v2',
+          'tasks_kernel',
           'todos_v2_auto_seen',
           'todos_v2_pending_review_sla_hours',
           'todos_v2_can_wait_sla_hours',
@@ -2323,6 +2372,7 @@ export class DemoRepository extends HubRepository {
           this.ownerReplyApprovalPhrases.slice(),
           this.todosV2Flag,
           this.integrationsV2Flag,
+          this.tasksKernelFlag,
           this.todosV2AutoSeenMode,
           this.todosV2PendingReviewSLAHours,
           this.todosV2CanWaitSLAHours,
@@ -6549,6 +6599,125 @@ export class DemoRepository extends HubRepository {
       if (method === 'PUT') rows.push(demoRecord(['machine_id', 'session_id', 'title', 'cwd', 'agent', 'source', 'linked_at'],
         [machine, sessionId, Wire.text(agent, 'title'), Wire.text(agent, 'cwd'), Wire.text(agent, 'launcher'), 'manual', '2026-11-11T09:30:00Z']));
       todo['agents'] = rows; return demoRecord(['todo'], [cloneRecord(todo)]);
+    }
+    throw new HttpFailure(404, 'demo_unsupported');
+  }
+
+  private demoTaskPhase(todo: DemoRecord): string {
+    if (Wire.text(todo, 'cancelled_at') || Wire.text(todo, 'done_by') === 'cancelled') return 'cancelled';
+    if (Wire.text(todo, 'done_at') && !Wire.text(todo, 'start_error')) return 'done';
+    const sup = Wire.object(todo, 'supervision');
+    const supState = Wire.text(sup, 'state');
+    const ask = Wire.object(todo, 'ask');
+    if (Wire.text(todo, 'start_error') || supState === 'needs_user' || supState === 'user_check' ||
+      (Wire.text(ask, 'asked_at') && ['decide', 'cannot'].includes(Wire.text(ask, 'outcome')))) {
+      return 'needs_you';
+    }
+    if (supState === 'pending_review') return 'pending_review';
+    const rawState = Wire.text(todo, 'state', Wire.text(todo, 'status'));
+    if (rawState === 'working') return 'working';
+    if (rawState === 'waiting' || Object.keys(Wire.object(todo, 'wait')).length > 0) return 'waiting';
+    return 'idle';
+  }
+
+  private tasksRoute(parts: string[], query: Record<string, string>, method: string, body: DemoRecord): DemoRecord {
+    if (!this.tasksKernelFlag) {
+      throw new HttpFailure(409, 'tasks_contracts_unavailable');
+    }
+    if (parts.length === 2 && parts[1] === 'revision' && method === 'GET') {
+      return demoRecord(['revision'], ['demo-tasks-rev-' + String(this.todosData.length) + '-' + String(this.counter)]);
+    }
+    if (parts.length === 1 && method === 'GET') {
+      const summaries: DemoRecord[] = this.todosData.map((row: DemoRecord) => {
+        const phase = this.demoTaskPhase(row);
+        const rec = demoRecord(
+          ['id', 'manager', 'title', 'phase', 'updated_at'],
+          [Wire.text(row, 'id'), Wire.text(row, 'manager', DEMO_MANAGER), Wire.text(row, 'title'), phase, Wire.text(row, 'updated_at', Wire.text(row, 'created_at', '2026-11-11T09:00:00Z'))]
+        );
+        const waitObj = Wire.object(row, 'wait');
+        if (Wire.text(waitObj, 'kind')) rec['wait'] = cloneRecord(waitObj);
+        return rec;
+      });
+      let openCount = 0;
+      let closedCount = 0;
+      let needsYouCount = 0;
+      for (const s of summaries) {
+        const ph = Wire.text(s, 'phase');
+        if (ph === 'done' || ph === 'cancelled') closedCount++;
+        else openCount++;
+        if (ph === 'needs_you') needsYouCount++;
+      }
+      const filter = (query['filter'] || '').trim();
+      const filtered = summaries.filter((s: DemoRecord) => {
+        const ph = Wire.text(s, 'phase');
+        if (filter === 'active') return ph !== 'done' && ph !== 'cancelled';
+        if (filter === 'needs_you') return ph === 'needs_you';
+        if (filter === 'closed') return ph === 'done' || ph === 'cancelled';
+        return true;
+      });
+      return demoRecord(
+        ['tasks', 'counts'],
+        [filtered, demoRecord(['open', 'closed', 'needs_you'], [openCount, closedCount, needsYouCount])]
+      );
+    }
+    if (parts.length === 1 && method === 'POST') {
+      this.ensureRoom(this.todosData);
+      const title = nonEmpty(Wire.text(body, 'title'));
+      const notes = textWithin(Wire.text(body, 'notes'), 20000);
+      const now = new Date().toISOString();
+      const created = demoRecord(
+        ['id', 'manager', 'title', 'notes', 'state', 'status', 'item_type', 'created_at', 'updated_at', 'quiet', 'agents', 'spaces'],
+        ['demo-task-' + (++this.counter), DEMO_MANAGER, title, notes, 'not_started', 'not_started', 'task', now, now, false, [], []]
+      );
+      this.todosData.unshift(created);
+      return demoRecord(['task'], [cloneRecord(created)]);
+    }
+    const id = parts[1];
+    const todo = this.todosData.find((item: DemoRecord) => Wire.text(item, 'id') === id);
+    if (!todo) throw new HttpFailure(404, 'task_not_found');
+    if (parts.length === 2 && method === 'GET') {
+      const detailTask = cloneRecord(todo);
+      detailTask['phase'] = this.demoTaskPhase(todo);
+      detailTask['manager'] = Wire.text(todo, 'manager', DEMO_MANAGER);
+      detailTask['notes'] = Wire.text(todo, 'notes');
+      detailTask['quiet'] = Wire.bool(todo, 'quiet');
+      detailTask['agents'] = Wire.rows(todo, 'agents');
+      return demoRecord(
+        ['task', 'criteria', 'rounds', 'decisions', 'links', 'gates', 'handoffs'],
+        [detailTask, [], [], cloneRecords(this.todoDecisionsData.get(id) || []), [], [], []]
+      );
+    }
+    if (parts.length === 2 && method === 'PATCH') {
+      const updated = cloneRecord(todo);
+      if (Wire.has(body, 'title')) updated['title'] = nonEmpty(Wire.text(body, 'title'));
+      if (Wire.has(body, 'notes')) updated['notes'] = textWithin(Wire.text(body, 'notes'), 20000);
+      if (Wire.has(body, 'done')) {
+        const isDone = Wire.bool(body, 'done');
+        updated['done_at'] = isDone ? new Date().toISOString() : '';
+        updated['state'] = isDone ? 'done' : 'not_started';
+        updated['status'] = isDone ? 'done' : 'not_started';
+      }
+      updated['updated_at'] = new Date().toISOString();
+      this.todosData = this.todosData.map((row: DemoRecord) => Wire.text(row, 'id') === id ? updated : row);
+      return demoRecord(['task'], [cloneRecord(updated)]);
+    }
+    if (parts.length === 2 && method === 'DELETE') {
+      this.todosData = this.todosData.filter((row: DemoRecord) => Wire.text(row, 'id') !== id);
+      return demoRecord(['ok'], [true]);
+    }
+    if (parts.length === 3 && parts[2] === 'quiet' && method === 'PUT') {
+      const updated = cloneRecord(todo);
+      updated['quiet'] = Wire.bool(body, 'quiet');
+      updated['updated_at'] = new Date().toISOString();
+      this.todosData = this.todosData.map((row: DemoRecord) => Wire.text(row, 'id') === id ? updated : row);
+      return demoRecord(['task'], [cloneRecord(updated)]);
+    }
+    if (parts.length === 3 && parts[2] === 'seen' && (method === 'PUT' || method === 'DELETE')) {
+      const updated = cloneRecord(todo);
+      updated['seen_at'] = method === 'PUT' ? new Date().toISOString() : '';
+      updated['updated_at'] = new Date().toISOString();
+      this.todosData = this.todosData.map((row: DemoRecord) => Wire.text(row, 'id') === id ? updated : row);
+      return demoRecord(['task'], [cloneRecord(updated)]);
     }
     throw new HttpFailure(404, 'demo_unsupported');
   }

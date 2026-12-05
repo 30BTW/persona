@@ -12,6 +12,8 @@ registerHooks({
       return { url: 'persona-lunar-todo:repository', shortCircuit: true };
     if (specifier === '../platform/HubTransport' && context.parentURL?.endsWith('/TodoWorkspace.ets'))
       return { url: 'persona-lunar-todo:transport', shortCircuit: true };
+    if (specifier === '../core/TodoScopeFilter' && context.parentURL?.endsWith('/TodoWorkspace.ets'))
+      return { url: new URL('../core/TodoScopeFilter.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.'))
       return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('.ts') && specifier.startsWith('.'))

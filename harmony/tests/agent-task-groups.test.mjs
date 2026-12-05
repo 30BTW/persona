@@ -7,6 +7,8 @@ registerHooks({
   resolve(name,ctx,next) {
     if (ctx.parentURL?.endsWith('.ets') && ['../platform/HubTransport','./HubRepository','./ClientModel'].includes(name))
       return {url:'group-test:'+name,shortCircuit:true};
+    if (ctx.parentURL?.endsWith('.ets') && name === '../core/TodoScopeFilter')
+      return {url:new URL(name+'.ts',ctx.parentURL).href,shortCircuit:true};
     if (ctx.parentURL?.endsWith('.ets') && name.startsWith('.')) return {url:new URL(name+'.ets',ctx.parentURL).href,shortCircuit:true};
     return next(name,ctx);
   },

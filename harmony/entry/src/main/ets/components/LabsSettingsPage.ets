@@ -2,6 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import {
   buildTodosV2AttentionPatchPayload,
   isValidTodosV2QuietHours,
+  LAB_ID_TASKS_KERNEL,
   LAB_ID_TODOS_V2,
   TODOS_V2_AUTO_SEEN_OPTIONS,
   TODOS_V2_CAN_WAIT_SLA_OPTIONS,
@@ -85,6 +86,7 @@ export struct LabsSettingsPage {
       if (!this.quietHoursDirty) this.syncQuietHoursFromModel();
       const seenToMark: string[] = [];
       if (owner.todosV2Supported) seenToMark.push(LAB_ID_TODOS_V2);
+      if (owner.tasksKernelSupported) seenToMark.push(LAB_ID_TASKS_KERNEL);
       if (owner.integrationsV2Supported) seenToMark.push(LAB_ID_INTEGRATIONS_V2);
       if (seenToMark.length > 0) {
         owner.markLabsSeen(seenToMark).catch(() => undefined);
@@ -117,6 +119,18 @@ export struct LabsSettingsPage {
       toastCenter.success(tr('labs_integrations_v2_saved'));
     } else if (!this.model.integrationsV2Conflict) {
       toastCenter.error(trError(this.model.integrationsV2Error || 'failed'));
+    }
+  }
+
+  private async toggleTasksKernel(nextValue: boolean): Promise<void> {
+    if (!this.model.tasksKernelSupported || this.model.tasksKernelSaving || nextValue === this.model.tasksKernel) return;
+    Haptics.tap();
+    const ok = await this.model.setTasksKernel(nextValue);
+    if (!this.mounted) return;
+    if (ok) {
+      toastCenter.success(tr('labs_tasks_kernel_saved'));
+    } else if (!this.model.tasksKernelConflict) {
+      toastCenter.error(trError(this.model.tasksKernelError || 'failed'));
     }
   }
 
@@ -294,7 +308,7 @@ export struct LabsSettingsPage {
           .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs })
       }
 
-      if (this.model.todosV2Conflict || this.model.integrationsV2Conflict) {
+      if (this.model.todosV2Conflict || this.model.integrationsV2Conflict || this.model.tasksKernelConflict) {
         ListItem() {
           Column({ space: Tokens.spaceS }) {
             Row({ space: Tokens.spaceS }) {
@@ -325,6 +339,7 @@ export struct LabsSettingsPage {
                   Haptics.tap();
                   this.model.clearTodosV2Conflict();
                   this.model.clearIntegrationsV2Conflict();
+                  this.model.clearTasksKernelConflict();
                   this.loadAndMarkSeen();
                 })
                 .id('settings.labs.conflict.reload')
@@ -341,6 +356,7 @@ export struct LabsSettingsPage {
                   Haptics.selection();
                   this.model.clearTodosV2Conflict();
                   this.model.clearIntegrationsV2Conflict();
+                  this.model.clearTasksKernelConflict();
                 })
                 .id('settings.labs.conflict.dismiss')
             }
@@ -354,14 +370,14 @@ export struct LabsSettingsPage {
         }
       }
 
-      if (this.model.todosV2Error && !this.model.todosV2Conflict) {
+      if ((this.model.todosV2Error && !this.model.todosV2Conflict) || (this.model.tasksKernelError && !this.model.tasksKernelConflict)) {
         ListItem() {
           Row({ space: Tokens.spaceS }) {
             SymbolGlyph($r('sys.symbol.exclamationmark_circle_fill'))
               .fontSize('18vp')
               .fontColor([Colors.danger])
               .accessibilityLevel('no')
-            Text(trError(this.model.todosV2Error))
+            Text(trError(this.model.tasksKernelError && !this.model.tasksKernelConflict ? this.model.tasksKernelError : this.model.todosV2Error))
               .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('secondary'))
               .maxFontScale(Tokens.typeMaxScale('secondary'))
@@ -726,6 +742,112 @@ export struct LabsSettingsPage {
               this.detailLine(tr('labs_scope_label'), tr('labs_integrations_v2_scope'))
               this.detailLine(tr('labs_activation_label'), tr('labs_integrations_v2_activation'))
               this.detailLine(tr('labs_rollback_label'), tr('labs_integrations_v2_rollback'))
+            }
+            .width('100%')
+            .padding(Tokens.spaceL)
+          }
+          .width('100%')
+          .backgroundColor(Colors.surface)
+          .borderRadius(PhoneStyle.cardRadius)
+          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
+          .shadow(PhoneStyle.cardElevation(this.env.dark))
+        }
+        .width('100%')
+      }
+
+      ListItem() {
+        Column({ space: 0 }) {
+          PersonaSectionLabel({ text: tr('labs_tasks_kernel_section') })
+          Column({ space: 0 }) {
+            Row({ space: Tokens.spaceM }) {
+              Column({ space: Tokens.spaceXxs }) {
+                Flex({
+                  wrap: FlexWrap.Wrap,
+                  alignItems: ItemAlign.Center,
+                  alignContent: FlexAlign.Center,
+                  space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+                }) {
+                  Text(tr('labs_tasks_kernel_title'))
+                    .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('cardTitle'))
+                    .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                    .fontWeight(600)
+                    .fontColor(Colors.ink)
+                  if (this.model.tasksKernelSupported && this.model.labsSeen !== null && !this.model.labsSeen.includes(LAB_ID_TASKS_KERNEL)) {
+                    Text(tr('labs_new_badge'))
+                      .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('badge'))
+                      .maxFontScale(Tokens.typeMaxScale('badge'))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Colors.ai)
+                      .padding({ left: Tokens.spaceSm, right: Tokens.spaceSm, top: 2, bottom: 2 })
+                      .backgroundColor(Colors.aiWash)
+                      .borderRadius(Tokens.radiusCapsule)
+                  }
+                  if (!this.model.tasksKernelSupported && !this.loading) {
+                    Text(tr('labs_hub_update_needed'))
+                      .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('badge'))
+                      .maxFontScale(Tokens.typeMaxScale('badge'))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Colors.secondary)
+                      .padding({ left: Tokens.spaceSm, right: Tokens.spaceSm, top: 2, bottom: 2 })
+                      .backgroundColor(Colors.control)
+                      .borderRadius(Tokens.radiusCapsule)
+                      .id('settings.labs.tasks_kernel.badge')
+                  }
+                }
+                .width('100%')
+                Text(tr('labs_tasks_kernel_hint'))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              if (this.loading && !this.model.tasksKernelSupported) {
+                LoadingProgress().width(24).height(24)
+              } else {
+                Toggle({ type: ToggleType.Switch, isOn: this.model.tasksKernel })
+                  .selectedColor(Colors.positive)
+                  .enabled(this.model.tasksKernelSupported && !this.model.tasksKernelSaving)
+                  .accessibilityText(tr('labs_tasks_kernel_title'))
+                  .onChange((isOn: boolean) => {
+                    void this.toggleTasksKernel(isOn);
+                  })
+                  .id('settings.labs.tasks_kernel')
+              }
+            }
+            .width('100%')
+            .constraintSize({ minHeight: Tokens.controlBar })
+            .padding(Tokens.spaceL)
+
+            if (!this.model.tasksKernelSupported && !this.loading) {
+              Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
+              Row({ space: Tokens.spaceS }) {
+                SymbolGlyph($r('sys.symbol.info_circle'))
+                  .fontSize('15vp')
+                  .fontColor([Colors.secondary])
+                  .accessibilityLevel('no')
+                Text(tr('labs_tasks_kernel_unsupported'))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceM, bottom: Tokens.spaceM })
+              .id('settings.labs.tasks_kernel.unsupported')
+            }
+
+            Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.spaceL })
+            Column({ space: Tokens.spaceS }) {
+              this.detailLine(tr('labs_scope_label'), tr('labs_tasks_kernel_scope'))
+              this.detailLine(tr('labs_activation_label'), tr('labs_tasks_kernel_activation'))
+              this.detailLine(tr('labs_rollback_label'), tr('labs_tasks_kernel_rollback'))
             }
             .width('100%')
             .padding(Tokens.spaceL)
