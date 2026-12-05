@@ -1,4 +1,4 @@
-Message another conversation; it waits for a running turn or 2 min of user quiet. Replies use conversation_send. Few hops per user message (main: no cap; a wake-up resets; a first reply adds none). Past the rate it queues: the result says when. Ack or FYI only: wake false. Follow policy refusals; don't retry. Owner-verbatim words to main: start with them. Handing on a user request: set quote (free once).{{template "shared/mcp_language" .}}
+Message another conversation; waits for a running turn or 2 min of user quiet. Replies use this tool. Few hops per user message (main: no cap; a wake-up resets; a first reply adds none). Past the rate it queues: the result says when. Ack or FYI only: wake false. Policy refusal: don't retry. Owner-verbatim words to main: start with them. Handing on a user request: set quote (free once). Name to-dos and tasks by title, not id.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -7,7 +7,7 @@ Message another conversation; it waits for a running turn or 2 min of user quiet
   "properties": {
     "id": {
       "type": "string",
-      "description": "full id or its first 8 characters"
+      "description": "id or 8-char prefix"
     },
     "text": {
       "type": "string"
@@ -18,7 +18,7 @@ Message another conversation; it waits for a running turn or 2 min of user quiet
     },
     "wake": {
       "type": "boolean",
-      "description": "false: no turn; read with the next one"
+      "description": "false: read with the next turn"
     }
   }
 }
