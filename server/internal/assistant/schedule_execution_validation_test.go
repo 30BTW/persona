@@ -83,7 +83,7 @@ func TestTaskExecutionSavedLauncherCatalogAuthority(t *testing.T) {
 			setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 			setModel(t, s, "task.job", ModelBinding{Provider: "launcher.saved"})
 			if catalog == "unknown-managed" {
-				st.failKey(launchersManagedKey, errors.New("provider catalog unavailable"))
+				st.FailKey(launchersManagedKey, errors.New("provider catalog unavailable"))
 			}
 			_, err := runNow(t, s, "job")
 			allowed := catalog == "unknown" || catalog == "omitted" || catalog == "null" || catalog == "unknown-managed" || catalog == "legacy" || catalog == "configured"

@@ -155,16 +155,12 @@ func TestBriefFallbackDeduplicatesOccurrenceAcrossRetryAndRestart(t *testing.T) 
 	storeFailure.RefID, storeFailure.SessionID = "store-failure", "s-store-failure"
 	storeTask := Task{ID: storeFailure.RefID, Title: "Store failure", Facts: true}
 	attachBriefFallback(restarted, storeFailure.SessionID, storeTask.Title, false)
-	st.mu.Lock()
-	st.failPut = errors.New("database unavailable")
-	st.mu.Unlock()
+	st.FailPuts(errors.New("database unavailable"))
 	restarted.briefFallback(ctx, storeFailure, storeTask, machine)
 	if got := len(f.pushed()); got != 4 {
 		t.Fatalf("an unremembered fallback went out: %d notifications", got)
 	}
-	st.mu.Lock()
-	st.failPut = nil
-	st.mu.Unlock()
+	st.FailPuts(nil)
 	restarted.briefFallback(ctx, storeFailure, storeTask, machine)
 	waitFor(t, "the retry after the receipt write recovered", func() bool { return len(f.pushed()) == 5 })
 

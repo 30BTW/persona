@@ -259,11 +259,11 @@ func TestLaterHandledStoreFailureIsNotHandled(t *testing.T) {
 	ctx := context.Background()
 	a, _, _ := e.s.laterQueue(ctx, "todo_a", "box", "ag1", "要不要先停写？", e.clk.Now())
 
-	e.st.setFailPut(errors.New("database unavailable"))
+	e.st.FailPuts(errors.New("database unavailable"))
 	if ok, err := e.s.laterHandled(ctx, a.ID, e.clk.Now()); ok || err == nil {
 		t.Fatalf("not written: %v %v, want an error", ok, err)
 	}
-	e.st.setFailPut(nil)
+	e.st.FailPuts(nil)
 	if open := e.s.laterOpen(ctx, e.clk.Now()); len(open) != 1 || open[0].ID != a.ID {
 		t.Fatalf("queue: %+v", open)
 	}
@@ -273,7 +273,7 @@ func TestLaterHandledStoreFailureIsNotHandled(t *testing.T) {
 	}
 
 	fresh := newBoardEnvOn(t, e.st)
-	e.st.setFailSetting(errors.New("database unavailable"))
+	e.st.FailSettings(errors.New("database unavailable"))
 	if ok, err := fresh.s.laterHandled(ctx, a.ID, e.clk.Now()); ok || err == nil {
 		t.Fatalf("not read: %v %v, want an error", ok, err)
 	}

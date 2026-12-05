@@ -72,13 +72,9 @@ func TestTaskExecutionOverridePinsAcrossRestart(t *testing.T) {
 						t.Fatal(err)
 					}
 					// Run now saves first. Refuse its separate admission, leaving the same editor open.
-					st.memStore.mu.Lock()
-					st.failPut = errors.New("synthetic admission unavailable")
-					st.memStore.mu.Unlock()
+					st.FailPuts(errors.New("synthetic admission unavailable"))
 					failed := request(s, "POST", "/api/v1/assistant/tasks/"+id+"/run", `{}`)
-					st.memStore.mu.Lock()
-					st.failPut = nil
-					st.memStore.mu.Unlock()
+					st.FailPuts(nil)
 					if failed.Code != 503 || scheduleSendCount(f) != 0 {
 						t.Fatalf("failed admission dispatched work: %d %s", failed.Code, failed.Body.String())
 					}

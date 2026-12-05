@@ -159,7 +159,7 @@ func TestContinuationKeepsTheCandidate(t *testing.T) {
 	if got := continueOn(t, s, f, todo, nil); got != [3]string{"first", "model-one", "high"} {
 		t.Fatalf("continuation started %v, want the kept candidate [first model-one high]", got)
 	}
-	rows := s.store().(restartHistoryStore).memStore.modelRoutings()
+	rows := s.store().(restartHistoryStore).memStore.ModelRoutings()
 	if last := rows[len(rows)-1]; last.Reason != dispatchKept || last.Launcher != "first" || last.TodoID != todo {
 		t.Fatalf("the continuation's model_routing row: %+v", last)
 	}

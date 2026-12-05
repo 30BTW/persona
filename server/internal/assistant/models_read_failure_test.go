@@ -292,9 +292,7 @@ func TestProviderReadFailureMissingSettingAllowsFirstCreation(t *testing.T) {
 
 func TestProviderReadFailureInvalidJSONIsNotEmpty(t *testing.T) {
 	s, f, st := providerReadFixture(t)
-	st.mu.Lock()
-	st.vals[launchersManagedKey] = []byte(`[{"name":"partial"},`)
-	st.mu.Unlock()
+	st.SetRaw(launchersManagedKey, []byte(`[{"name":"partial"},`))
 	before, writes := providerSettings(st.memStore)
 	pushes := providerPushes(f)
 	for _, call := range []struct{ method, path, body string }{

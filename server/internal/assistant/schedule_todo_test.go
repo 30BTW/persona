@@ -159,7 +159,7 @@ func TestScheduledTodoNewAgentAdvancesWithUnreadableHistory(t *testing.T) {
 
 func TestScheduledTodoAdvancedWithIncompleteBaseline(t *testing.T) {
 	store := &memStore{}
-	store.failKey(originsKey, errors.New("conversation origins unavailable"))
+	store.FailKey(originsKey, errors.New("conversation origins unavailable"))
 	s := New(Options{Hub: newFakeHub(), Store: func() Store { return store }, Logf: testLogf(t)})
 	worker := TodoAgent{MachineID: "box", SessionID: "worker"}
 	todo := Todo{ID: "backfill", Origin: "conv1", Supervision: &Supervision{Supervisor: "conv1"}, Agents: []TodoAgent{worker}}

@@ -1014,7 +1014,7 @@ func TestModelPickErrorsAreTranslated(t *testing.T) {
 		t.Fatalf("bad id (DELETE): %d %s", r.Code, r.Body.String())
 	}
 	st := s.store().(*memStore)
-	st.failKey(modelPicksKey, errors.New("database down"))
+	st.FailKey(modelPicksKey, errors.New("database down"))
 	s.modelPicks = modelPickBook{}
 	if r := appRequest(t, s, "PUT", "/api/v1/assistant/conversations/main/model", `{"launcher":"claude"}`, "zh-Hans"); r.Code != http.StatusInternalServerError || !strings.Contains(r.Body.String(), "模型") {
 		t.Fatalf("unreadable book: %d %s", r.Code, r.Body.String())

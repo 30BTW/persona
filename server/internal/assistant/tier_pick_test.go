@@ -268,9 +268,9 @@ func TestTaskStartRecordsTheDispatch(t *testing.T) {
 		t.Fatalf("start: %d %s", w.Code, w.Body)
 	}
 	waitFor(t, "the dispatch record and linked agent", func() bool {
-		return len(st.memStore.modelRoutings()) >= 2 && len(onlyTodo(s).Agents) == 1
+		return len(st.memStore.ModelRoutings()) >= 2 && len(onlyTodo(s).Agents) == 1
 	})
-	rows := st.memStore.modelRoutings()
+	rows := st.memStore.ModelRoutings()
 	todo := onlyTodo(s)
 	if len(rows) != 2 || len(todo.Agents) != 1 {
 		t.Fatalf("rows %+v todo %+v", rows, todo)

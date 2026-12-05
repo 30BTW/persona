@@ -283,15 +283,15 @@ func TestBriefLaterRouteOnAStoreFailure(t *testing.T) {
 		}
 	}
 
-	e.st.setFailPut(errors.New("database unavailable"))
+	e.st.FailPuts(errors.New("database unavailable"))
 	failed(e.s, "not written")
-	e.st.setFailPut(nil)
+	e.st.FailPuts(nil)
 
 	restarted := newBoardEnvOn(t, e.st) // its to-dos are in memory: the question's one is still open
 	restarted.s.todos.todos["todo_a"] = &Todo{ID: "todo_a", Title: "todo_a", Origin: "conv1"}
-	e.st.setFailSetting(errors.New("database unavailable"))
+	e.st.FailSettings(errors.New("database unavailable"))
 	failed(restarted.s, "not read")
-	e.st.setFailSetting(nil)
+	e.st.FailSettings(nil)
 
 	if code := post(restarted.s, a.ID); code != http.StatusOK {
 		t.Fatalf("the press after the store is back: %d", code)

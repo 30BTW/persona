@@ -300,7 +300,7 @@ func TestOrderedProfileTrialRecordsPolicy(t *testing.T) {
 	}
 	active := db.ModelRoutingRow{ProfileID: "active", Tier: "dev", At: time.Now().UTC(), Detail: json.RawMessage(`{"machine":"server"}`)}
 	s.recordTrialRoutings(ctx, active)
-	rows := s.store().(*memStore).modelRoutings()
+	rows := s.store().(*memStore).ModelRoutings()
 	if len(rows) != 1 || rows[0].ProfileID != "trial" || rows[0].Candidate != 0 {
 		t.Fatalf("trial rows = %+v", rows)
 	}

@@ -537,24 +537,22 @@ func TestChatSaveTierAliasFailuresWriteNothing(t *testing.T) {
 			st.setFailPrefix(errors.New("prefix unavailable"))
 		}},
 		{name: "hidden launchers", key: modelRecordKey("kb"), bind: ModelBinding{Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.failKey(launchersHiddenKey, errors.New("hidden unavailable"))
+			st.FailKey(launchersHiddenKey, errors.New("hidden unavailable"))
 		}},
 		{name: "assistant settings", key: modelRecordKey("task.t1"), bind: ModelBinding{Model: "sonnet"}, setup: func(s *Service, st *settingsFaultStore) {
-			st.failKey(settingsKey, errors.New("settings unavailable"))
+			st.FailKey(settingsKey, errors.New("settings unavailable"))
 			s.prefs.mu.Lock()
 			s.prefs.cached = nil
 			s.prefs.mu.Unlock()
 		}},
 		{name: "profiles", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.failKey(modelProfilesKey, errors.New("profiles unavailable"))
+			st.FailKey(modelProfilesKey, errors.New("profiles unavailable"))
 		}},
 		{name: "rollback", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.failKey(modelProfileStateKey, errors.New("state unavailable"))
+			st.FailKey(modelProfileStateKey, errors.New("state unavailable"))
 		}},
 		{name: "raw JSON", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.memStore.mu.Lock()
-			st.memStore.vals[modelKey("broken")] = []byte("{")
-			st.memStore.mu.Unlock()
+			st.memStore.SetRaw(modelKey("broken"), []byte("{"))
 		}},
 		{name: "unknown inherited purpose", key: modelKey("unknown.inherited"), bind: ModelBinding{Model: "sonnet"}},
 		{name: "batch", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {

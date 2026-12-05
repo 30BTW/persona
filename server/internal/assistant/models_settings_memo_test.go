@@ -242,8 +242,8 @@ func TestSettingsMemoKeepsNoFailure(t *testing.T) {
 	if withSettingsMemo(ctx) != ctx {
 		t.Fatal("a second withSettingsMemo started another memo")
 	}
-	st.failKey(launchersManagedKey, errors.New("database unavailable"))
-	st.failKey(modelRecordKey("kb"), errors.New("database unavailable"))
+	st.FailKey(launchersManagedKey, errors.New("database unavailable"))
+	st.FailKey(modelRecordKey("kb"), errors.New("database unavailable"))
 	var list []storedLauncher
 	if _, err := memoSetting(ctx, counter, launchersManagedKey, &list); err == nil {
 		t.Fatal("the failure was not returned")
@@ -254,8 +254,8 @@ func TestSettingsMemoKeepsNoFailure(t *testing.T) {
 	if _, err := s.modelRecord(ctx, "kb"); err == nil {
 		t.Fatal("the record's failure was not returned")
 	}
-	st.failKey(launchersManagedKey, nil)
-	st.failKey(modelRecordKey("kb"), nil)
+	st.FailKey(launchersManagedKey, nil)
+	st.FailKey(modelRecordKey("kb"), nil)
 	if r, err := s.modelRecord(ctx, "kb"); err != nil || r.Binding.Provider != "launcher.api2" {
 		t.Fatalf("the failure was kept: %+v %v", r, err)
 	}
