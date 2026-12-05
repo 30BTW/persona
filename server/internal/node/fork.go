@@ -318,12 +318,24 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 		ID      string         `json:"session_id"`
 		Session *proto.Session `json:"session"`
 	}
+	var st sessionState
+	if n.state != nil {
+		st, _ = n.state.get(source.SessionID)
+	}
 	assistant := n.runtimeAssistant(source.SessionID)
 	params := map[string]any{"session_id": source.SessionID, "at_item_id": at, "assistant": assistant}
 	if assistant {
-		st, _ := n.state.get(source.SessionID)
 		if env := n.assistantEnvForRuntime(h, n.runtimeAssistantCwd(source.SessionID, source.Cwd, st), source.SessionID); env != nil {
 			params["env"] = env
+		}
+	}
+	if h.agent() == agyAgent && st.Launcher != "" {
+		ch, err := n.agyChannelForRuntime(ctx, h, st.Launcher)
+		if err != nil {
+			return "", err
+		}
+		if ch != nil {
+			params["channel"] = ch
 		}
 	}
 	finishAgy := n.runtimes.agyWorkBegin(h, "session.fork", source.SessionID)
@@ -337,7 +349,6 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 	}
 	n.runtimes.claim(h, out.ID)
 	if assistant || out.Session != nil && identity.IsAssistantDir(out.Session.Cwd) {
-		st, _ := n.state.get(source.SessionID)
 		st.Cwd = firstNonEmpty(st.Cwd, source.Cwd)
 		st.Launcher = firstNonEmpty(st.Launcher, source.Launcher)
 		st.Model = firstNonEmpty(st.Model, source.Model)
@@ -345,15 +356,34 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 			st.Cwd = firstNonEmpty(st.Cwd, out.Session.Cwd)
 			st.Launcher = firstNonEmpty(st.Launcher, out.Session.Launcher)
 		}
-		n.state.put(out.ID, sessionState{Cwd: st.Cwd, Launcher: st.Launcher, Model: st.Model,
-			ModelFingerprint: st.ModelFingerprint, ModelEffort: st.ModelEffort, AppMode: st.AppMode, AppModeExplicit: st.AppModeExplicit, AppEffort: st.AppEffort,
-			RuntimeAssistant: true, Origin: st.Origin, OriginKnown: true, StartedAt: time.Now().UTC()})
+		if n.state != nil {
+			n.state.put(out.ID, sessionState{Cwd: st.Cwd, Launcher: st.Launcher, Model: st.Model,
+				ModelFingerprint: st.ModelFingerprint, ModelEffort: st.ModelEffort, AppMode: st.AppMode, AppModeExplicit: st.AppModeExplicit, AppEffort: st.AppEffort,
+				RuntimeAssistant: true, RemoteAgent: st.RemoteAgent || h.remoteAgent(), Origin: st.Origin, OriginKnown: true, StartedAt: time.Now().UTC()})
+		}
 	} else if !h.isDaemon() {
 		branch := out.Session
 		if branch == nil {
 			branch = &proto.Session{SessionID: out.ID}
 		}
-		n.recordRuntimeStart(h, branch, runtimeStartParams{Cwd: source.Cwd, Launcher: source.Launcher}, "")
+		startParams := runtimeStartParams{
+			Cwd:            firstNonEmpty(st.Cwd, source.Cwd),
+			Launcher:       firstNonEmpty(st.Launcher, source.Launcher),
+			Model:          firstNonEmpty(st.Model, source.Model),
+			Effort:         firstNonEmpty(st.ModelEffort, source.Effort),
+			PermissionMode: st.AppMode,
+		}
+		n.recordAgyRuntimeStart(h, branch, startParams)
+		n.recordRuntimeStart(h, branch, startParams, "")
+		if st.RemoteAgent && n.state != nil {
+			n.state.update(out.ID, func(forked *sessionState) bool {
+				if forked.RemoteAgent {
+					return false
+				}
+				forked.RemoteAgent = true
+				return true
+			})
+		}
 	}
 	if out.Session != nil {
 		if _, err := n.listStarted(h, *out.Session, ""); err != nil {

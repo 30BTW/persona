@@ -215,6 +215,17 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 		if o.Reason != "" {
 			params["reason"] = string(o.Reason)
 		}
+		if h.agent() == agyAgent && n.state != nil {
+			if st, ok := n.state.get(id); ok && st.Launcher != "" {
+				ch, err := n.agyChannelForRuntime(cctx, h, st.Launcher)
+				if err != nil {
+					return nil, err
+				}
+				if ch != nil {
+					params["channel"] = ch
+				}
+			}
+		}
 		finishAgy := n.runtimes.agyWorkBegin(h, "session.rewind", id)
 		err := h.peer.Call(cctx, "session.rewind", params, &res)
 		finishAgy(err, false)

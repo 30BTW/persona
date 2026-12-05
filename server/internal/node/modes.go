@@ -491,11 +491,23 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 						map[string]any{"retryable": false, "reason": "inbox_launcher_unsupported"},
 					)
 				}
-				st, _ := n.state.get(id)
+				var st sessionState
+				if n.state != nil {
+					st, _ = n.state.get(id)
+				}
 				cwd := n.runtimeAssistantCwd(id, "", st)
 				params := map[string]any{"session_id": id, "permission_mode": mode, "effort": effort, "assistant": true}
 				if env := n.assistantEnvForRuntime(h, cwd, id); env != nil {
 					params["env"] = env
+				}
+				if h.agent() == agyAgent && st.Launcher != "" {
+					ch, err := n.agyChannelForRuntime(ctx, h, st.Launcher)
+					if err != nil {
+						return err
+					}
+					if ch != nil {
+						params["channel"] = ch
+					}
 				}
 				if isInbox {
 					modeToken := randHex(16)

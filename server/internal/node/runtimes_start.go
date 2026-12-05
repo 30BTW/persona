@@ -276,6 +276,10 @@ func (n *Node) recordAgyRuntimeStart(h *runtimeConn, s *proto.Session, p runtime
 			st.Launcher = launcher
 			changed = true
 		}
+		if h.remoteAgent() && !st.RemoteAgent {
+			st.RemoteAgent = true
+			changed = true
+		}
 		return changed
 	}) {
 		return
@@ -287,6 +291,7 @@ func (n *Node) recordAgyRuntimeStart(h *runtimeConn, s *proto.Session, p runtime
 		ModelEffort:  cmp.Or(s.Effort, p.Effort),
 		AppMode:      mode,
 		AutoDegraded: autoDegraded,
+		RemoteAgent:  h.remoteAgent(),
 		StartedAt:    time.Now().UTC(),
 	})
 }
@@ -298,12 +303,17 @@ func (n *Node) recordRuntimeStart(h *runtimeConn, s *proto.Session, p runtimeSta
 		return
 	}
 	if n.state.update(s.SessionID, func(st *sessionState) bool {
-		if transcript == "" || st.LaunchTranscript != "" {
-			return false
+		changed := false
+		if h.remoteAgent() && !st.RemoteAgent {
+			st.RemoteAgent = true
+			changed = true
 		}
-		st.LaunchTranscript = transcript
-		n.state.indexStartAlias(s.SessionID, transcript)
-		return true
+		if transcript != "" && st.LaunchTranscript == "" {
+			st.LaunchTranscript = transcript
+			n.state.indexStartAlias(s.SessionID, transcript)
+			changed = true
+		}
+		return changed
 	}) {
 		return
 	}

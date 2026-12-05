@@ -652,15 +652,27 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if orch := p.Orchestrator.Normalized(); orch != nil {
 			modeParams["orchestrator"] = orch
 		}
-		if isInbox {
-			if !n.runtimeSupportsInbox(h) {
-				return nil, refusal(
-					proto.CodeLauncherIncompatible,
-					i18n.T(i18n.From(ctx), "rpc-errors.inbox_launcher_unsupported"),
-					map[string]any{"retryable": false, "reason": "inbox_launcher_unsupported"},
-				), true
+		var st sessionState
+		if n.state != nil {
+			st, _ = n.state.get(p.SessionID)
+		}
+		if isInbox && !n.runtimeSupportsInbox(h) {
+			return nil, refusal(
+				proto.CodeLauncherIncompatible,
+				i18n.T(i18n.From(ctx), "rpc-errors.inbox_launcher_unsupported"),
+				map[string]any{"retryable": false, "reason": "inbox_launcher_unsupported"},
+			), true
+		}
+		if h.agent() == agyAgent && st.Launcher != "" {
+			ch, err := n.agyChannelForRuntime(ctx, h, st.Launcher)
+			if err != nil {
+				return nil, err, true
 			}
-			st, _ := n.state.get(p.SessionID)
+			if ch != nil {
+				modeParams["channel"] = ch
+			}
+		}
+		if isInbox {
 			cwd := n.runtimeAssistantCwd(p.SessionID, "", st)
 			modeToken := randHex(16)
 			n.runtimes.beginOriginStart(h, modeToken, originInbox, st.Launcher, cwd, p.SessionID)

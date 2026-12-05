@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"os"
@@ -720,4 +721,343 @@ func TestDiscoveredAgyWrappersUseAssistantRuntimeChannels(t *testing.T) {
 	if got := byName(listed.Launchers); got["agy-acct-a"].Assistant || got["agy-acct-b"].Assistant {
 		t.Fatalf("wrappers remained Assistant after companion disconnect: a=%+v b=%+v", got["agy-acct-a"], got["agy-acct-b"])
 	}
+}
+
+func TestAgyManagedChannelForwardedOnModesRewindAndFork(t *testing.T) {
+	n, hub := runtimeNode(t)
+	assistantHub(hub)
+	n.setManaged([]proto.ManagedLauncher{{
+		Name:    "agy-work",
+		Agent:   agyAgent,
+		BaseURL: "https://gw.example.com",
+		APIKey:  "work-key-1",
+		Rev:     "rev-1",
+	}})
+
+	hello := assistantRuntimeHello()
+	hello["runtime"], hello["agent"], hello["launcher"] = agyRuntimeID, agyAgent, agyAgent
+	caps := hello["caps"].(map[string]any)
+	caps["modes"] = true
+	caps["rewind"] = true
+	caps["fork"] = true
+	caps["models"] = true
+	host := dialRuntime(t, n, hello)
+
+	const (
+		extID           = "agy-11111111-2222-4333-8444-555555555501"
+		extForkID       = "agy-11111111-2222-4333-8444-555555555502"
+		asstID          = "agy-11111111-2222-4333-8444-555555555503"
+		asstForkID      = "agy-11111111-2222-4333-8444-555555555504"
+		extNoModeID     = "agy-11111111-2222-4333-8444-555555555505"
+		extNoModeForkID = "agy-11111111-2222-4333-8444-555555555506"
+		wantChannel     = "agy-work"
+	)
+	extCwd := filepath.Join(n.home, "work")
+	asstCwd := filepath.Join(n.home, ".persona", "assistant")
+	n.state.put(extID, sessionState{Launcher: wantChannel, Cwd: extCwd, AppMode: "acceptEdits"})
+	n.state.put(extNoModeID, sessionState{Launcher: wantChannel, Cwd: extCwd})
+	n.state.put(asstID, sessionState{Launcher: wantChannel, Cwd: asstCwd, RuntimeAssistant: true, AppMode: "default"})
+
+	host.mu.Lock()
+	host.answer = func(method string, params json.RawMessage) (any, error) {
+		var p map[string]any
+		_ = json.Unmarshal(params, &p)
+		switch method {
+		case "session.modes":
+			return map[string]any{"permission_mode": p["permission_mode"]}, nil
+		case "session.rewind":
+			return map[string]any{"ok": true}, nil
+		case "session.fork":
+			switch p["session_id"] {
+			case asstID:
+				return map[string]any{
+					"session_id": asstForkID,
+					"session": map[string]any{
+						"session_id": asstForkID,
+						"agent":      agyAgent,
+						"launcher":   agyAgent,
+						"cwd":        asstCwd,
+						"status":     proto.StatusIdle,
+					},
+				}, nil
+			case extNoModeID:
+				return map[string]any{
+					"session_id": extNoModeForkID,
+					"session": map[string]any{
+						"session_id": extNoModeForkID,
+						"agent":      agyAgent,
+						"launcher":   agyAgent,
+						"cwd":        extCwd,
+						"status":     proto.StatusIdle,
+					},
+				}, nil
+			default:
+				return map[string]any{
+					"session_id": extForkID,
+					"session": map[string]any{
+						"session_id":      extForkID,
+						"agent":           agyAgent,
+						"launcher":        agyAgent,
+						"cwd":             extCwd,
+						"status":          proto.StatusIdle,
+						"permission_mode": "acceptEdits",
+					},
+				}, nil
+			}
+		default:
+			return map[string]any{"ok": true}, nil
+		}
+	}
+	host.mu.Unlock()
+
+	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+		{"session_id": extID, "agent": agyAgent, "launcher": agyAgent, "cwd": extCwd, "status": proto.StatusIdle, "can_fork": true, "capabilities": map[string]any{"rewind": true}},
+		{"session_id": extNoModeID, "agent": agyAgent, "launcher": agyAgent, "cwd": extCwd, "status": proto.StatusIdle, "can_fork": true, "capabilities": map[string]any{"rewind": true}},
+		{"session_id": asstID, "agent": agyAgent, "launcher": agyAgent, "cwd": asstCwd, "status": proto.StatusIdle, "can_fork": true, "capabilities": map[string]any{"rewind": true}},
+	}})
+	waitFor(t, "managed sessions listed", func() bool {
+		m := listed(t, n)
+		_, okExt := m[extID]
+		_, okExtNoMode := m[extNoModeID]
+		_, okAsst := m[asstID]
+		return okExt && okExtNoMode && okAsst
+	})
+
+	checkChannel := func(t *testing.T, label string, raw json.RawMessage) {
+		t.Helper()
+		var p map[string]any
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatalf("%s unmarshal: %v", label, err)
+		}
+		ch, _ := p["channel"].(map[string]any)
+		if ch["id"] != wantChannel || ch["auth_mode"] != "gemini-api-key" {
+			t.Fatalf("%s channel = %+v (full params: %s), want id=%q auth_mode=gemini-api-key", label, ch, raw, wantChannel)
+		}
+	}
+
+	// 1. Non-assistant session.modes
+	if _, err := nodeCall(t, n, "session.modes", map[string]any{"session_id": extID, "permission_mode": "default"}); err != nil {
+		t.Fatalf("non-assistant session.modes: %v", err)
+	}
+	modeCalls := host.got("session.modes")
+	if len(modeCalls) != 1 {
+		t.Fatalf("session.modes count = %d, want 1", len(modeCalls))
+	}
+	checkChannel(t, "non-assistant session.modes", modeCalls[0])
+
+	// 2. Assistant session.modes
+	if err := n.setModes(context.Background(), asstID, "acceptEdits", ""); err != nil {
+		t.Fatalf("assistant setModes: %v", err)
+	}
+	modeCalls = host.got("session.modes")
+	if len(modeCalls) != 2 {
+		t.Fatalf("assistant session.modes count = %d, want 2", len(modeCalls))
+	}
+	checkChannel(t, "assistant session.modes", modeCalls[1])
+
+	// 3. Non-assistant session.rewind
+	if _, err := n.rewind(context.Background(), extID, rewindOpts{TargetItemID: "item-1", Restore: RestoreConversation}); err != nil {
+		t.Fatalf("non-assistant rewind: %v", err)
+	}
+	rewindCalls := host.got("session.rewind")
+	if len(rewindCalls) != 1 {
+		t.Fatalf("session.rewind count = %d, want 1", len(rewindCalls))
+	}
+	checkChannel(t, "non-assistant session.rewind", rewindCalls[0])
+
+	// 4. Assistant session.rewind (assistant_rewind.go)
+	if _, err := n.rewind(context.Background(), asstID, rewindOpts{TargetItemID: "item-1", Restore: RestoreConversation}); err != nil {
+		t.Fatalf("assistant rewind: %v", err)
+	}
+	rewindCalls = host.got("session.rewind")
+	if len(rewindCalls) != 2 {
+		t.Fatalf("assistant session.rewind count = %d, want 2", len(rewindCalls))
+	}
+	checkChannel(t, "assistant session.rewind", rewindCalls[1])
+
+	// 5. Non-assistant session.fork preserves channel on call, managed Launcher in state, and follow-up RPCs
+	if _, err := nodeCall(t, n, "session.fork", map[string]any{"session_id": extID}); err != nil {
+		t.Fatalf("non-assistant session.fork: %v", err)
+	}
+	forkCalls := host.got("session.fork")
+	if len(forkCalls) != 1 {
+		t.Fatalf("session.fork count = %d, want 1", len(forkCalls))
+	}
+	checkChannel(t, "non-assistant session.fork", forkCalls[0])
+	if st, ok := n.state.get(extForkID); !ok || st.Launcher != wantChannel {
+		t.Fatalf("forked non-assistant state = (%+v, ok=%v), want Launcher=%q", st, ok, wantChannel)
+	}
+	if _, err := nodeCall(t, n, "session.modes", map[string]any{"session_id": extForkID, "permission_mode": "default"}); err != nil {
+		t.Fatalf("follow-up session.modes on forked non-assistant session: %v", err)
+	}
+	modeCalls = host.got("session.modes")
+	if len(modeCalls) != 3 {
+		t.Fatalf("follow-up non-assistant session.modes count = %d, want 3", len(modeCalls))
+	}
+	checkChannel(t, "follow-up forked non-assistant session.modes", modeCalls[2])
+
+	// 6. Non-assistant session.fork with empty AppMode preserves Launcher without fabricating AppMode
+	if _, err := nodeCall(t, n, "session.fork", map[string]any{"session_id": extNoModeID}); err != nil {
+		t.Fatalf("non-assistant empty-mode session.fork: %v", err)
+	}
+	if st, ok := n.state.get(extNoModeForkID); !ok || st.Launcher != wantChannel || st.AppMode != "" {
+		t.Fatalf("forked empty-mode non-assistant state = (%+v, ok=%v), want Launcher=%q AppMode=\"\"", st, ok, wantChannel)
+	}
+
+	// 7. Assistant session.fork preserves channel on call, managed Launcher in state, and follow-up RPCs
+	if _, err := nodeCall(t, n, "session.fork", map[string]any{"session_id": asstID}); err != nil {
+		t.Fatalf("assistant session.fork: %v", err)
+	}
+	forkCalls = host.got("session.fork")
+	if len(forkCalls) != 3 {
+		t.Fatalf("assistant session.fork count = %d, want 3", len(forkCalls))
+	}
+	checkChannel(t, "assistant session.fork", forkCalls[2])
+	if st, ok := n.state.get(asstForkID); !ok || st.Launcher != wantChannel {
+		t.Fatalf("forked assistant state = (%+v, ok=%v), want Launcher=%q", st, ok, wantChannel)
+	}
+	if err := n.setModes(context.Background(), asstForkID, "acceptEdits", ""); err != nil {
+		t.Fatalf("follow-up setModes on forked assistant session: %v", err)
+	}
+	modeCalls = host.got("session.modes")
+	if len(modeCalls) != 4 {
+		t.Fatalf("follow-up assistant session.modes count = %d, want 4", len(modeCalls))
+	}
+	checkChannel(t, "follow-up forked assistant session.modes", modeCalls[3])
+}
+
+func TestAgyManagedChannelFailClosedAndRemoteLatch(t *testing.T) {
+	t.Run("channel error fails closed on all five RPC sites", func(t *testing.T) {
+		n, hub := runtimeNode(t)
+		hub.mu.Lock()
+		hub.answer = func(method string, params json.RawMessage) (any, error, bool) {
+			if method == "launchers.pull" {
+				return nil, errors.New("launcher pull refused"), true
+			}
+			return nil, nil, false
+		}
+		hub.mu.Unlock()
+		n.setCatalog([]proto.ManagedLauncher{{
+			Name:     "agy-locked",
+			Agent:    agyAgent,
+			Delivery: proto.DeliveryOnDemand,
+			Withheld: true,
+			Rev:      "rev-locked",
+		}})
+
+		hello := assistantRuntimeHello()
+		hello["runtime"], hello["agent"], hello["launcher"] = agyRuntimeID, agyAgent, agyAgent
+		caps := hello["caps"].(map[string]any)
+		caps["modes"] = true
+		caps["rewind"] = true
+		caps["fork"] = true
+		host := dialRuntime(t, n, hello)
+
+		const (
+			extID  = "agy-22222222-2222-4333-8444-555555555501"
+			asstID = "agy-22222222-2222-4333-8444-555555555502"
+		)
+		extCwd := filepath.Join(n.home, "work")
+		asstCwd := filepath.Join(n.home, ".persona", "assistant")
+		n.state.put(extID, sessionState{Launcher: "agy-locked", Cwd: extCwd, AppMode: "default"})
+		n.state.put(asstID, sessionState{Launcher: "agy-locked", Cwd: asstCwd, RuntimeAssistant: true, AppMode: "default"})
+
+		_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+			{"session_id": extID, "agent": agyAgent, "launcher": agyAgent, "cwd": extCwd, "status": proto.StatusIdle, "can_fork": true, "capabilities": map[string]any{"rewind": true}},
+			{"session_id": asstID, "agent": agyAgent, "launcher": agyAgent, "cwd": asstCwd, "status": proto.StatusIdle, "can_fork": true, "capabilities": map[string]any{"rewind": true}},
+		}})
+		waitFor(t, "locked sessions listed", func() bool {
+			m := listed(t, n)
+			_, okExt := m[extID]
+			_, okAsst := m[asstID]
+			return okExt && okAsst
+		})
+
+		if _, err := nodeCall(t, n, "session.modes", map[string]any{"session_id": extID, "permission_mode": "acceptEdits"}); err == nil {
+			t.Fatal("non-assistant session.modes succeeded when channel resolution failed")
+		}
+		if err := n.setModes(context.Background(), asstID, "acceptEdits", ""); err == nil {
+			t.Fatal("assistant setModes succeeded when channel resolution failed")
+		}
+		if st, _ := n.state.get(asstID); st.AppMode != "default" {
+			t.Fatalf("assistant AppMode mutated to %q on failed channel resolution, want default", st.AppMode)
+		}
+		if _, err := n.rewind(context.Background(), extID, rewindOpts{TargetItemID: "item-1", Restore: RestoreConversation}); err == nil {
+			t.Fatal("non-assistant rewind succeeded when channel resolution failed")
+		}
+		if _, err := n.rewind(context.Background(), asstID, rewindOpts{TargetItemID: "item-1", Restore: RestoreConversation}); err == nil {
+			t.Fatal("assistant rewind succeeded when channel resolution failed")
+		}
+		if _, err := nodeCall(t, n, "session.fork", map[string]any{"session_id": extID}); err == nil {
+			t.Fatal("non-assistant fork succeeded when channel resolution failed")
+		}
+		if got := host.got("session.modes"); len(got) != 0 {
+			t.Fatalf("session.modes unexpectedly called %d times without channel", len(got))
+		}
+		if got := host.got("session.rewind"); len(got) != 0 {
+			t.Fatalf("session.rewind unexpectedly called %d times without channel", len(got))
+		}
+		if got := host.got("session.fork"); len(got) != 0 {
+			t.Fatalf("session.fork unexpectedly called %d times without channel", len(got))
+		}
+	})
+
+	t.Run("remote antigravity non-assistant fork preserves RemoteAgent security latch", func(t *testing.T) {
+		n, hub := runtimeNode(t)
+		assistantHub(hub)
+		n.setManaged([]proto.ManagedLauncher{{
+			Name:    "agy-work",
+			Agent:   agyAgent,
+			BaseURL: "https://gw.example.com",
+			APIKey:  "work-key-1",
+			Rev:     "rev-1",
+		}})
+
+		hello := assistantRuntimeHello()
+		hello["runtime"], hello["agent"], hello["launcher"] = "agy-remote", agyAgent, agyAgent
+		caps := hello["caps"].(map[string]any)
+		caps["remote_agent"] = true
+		caps["fork"] = true
+		host := dialRuntime(t, n, hello)
+
+		const (
+			srcID  = "agy-33333333-2222-4333-8444-555555555501"
+			forkID = "agy-33333333-2222-4333-8444-555555555502"
+		)
+		cwd := filepath.Join(n.home, "remote-work")
+		n.state.put(srcID, sessionState{Launcher: "agy-work", Cwd: cwd, RemoteAgent: true})
+
+		host.mu.Lock()
+		host.answer = func(method string, params json.RawMessage) (any, error) {
+			if method == "session.fork" {
+				return map[string]any{
+					"session_id": forkID,
+					"session": map[string]any{
+						"session_id": forkID,
+						"agent":      agyAgent,
+						"launcher":   agyAgent,
+						"cwd":        cwd,
+						"status":     proto.StatusIdle,
+					},
+				}, nil
+			}
+			return map[string]any{"ok": true}, nil
+		}
+		host.mu.Unlock()
+
+		_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{
+			{"session_id": srcID, "agent": agyAgent, "launcher": agyAgent, "cwd": cwd, "status": proto.StatusIdle, "can_fork": true},
+		}})
+		waitFor(t, "remote session listed", func() bool {
+			_, ok := listed(t, n)[srcID]
+			return ok
+		})
+
+		if _, err := nodeCall(t, n, "session.fork", map[string]any{"session_id": srcID}); err != nil {
+			t.Fatalf("remote non-assistant fork: %v", err)
+		}
+		if st, ok := n.state.get(forkID); !ok || st.Launcher != "agy-work" || !st.RemoteAgent {
+			t.Fatalf("remote forked state = (%+v, ok=%v), want Launcher=agy-work RemoteAgent=true", st, ok)
+		}
+	})
 }
