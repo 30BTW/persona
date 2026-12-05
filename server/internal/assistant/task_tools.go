@@ -15,13 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-// The Task Kernel tools join the ordinary assistant catalog while the experiment is on.
-// Existing planning, review and legacy to-do tools are registered independently.
-var taskKernelToolNames = []string{
-	"task_list", "task_get", "task_create", "task_update", "task_complete", "task_reopen", "task_delete",
-	"task_gates", "task_links", "task_decisions", "task_external_run",
-}
-
 type taskToolTarget struct {
 	ID assistantwire.TaskID `json:"id"`
 }

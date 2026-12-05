@@ -118,6 +118,7 @@ go server/internal/assistant/fleetcount core
 go server/internal/assistant/fleetcount/fleetcountadapt core
 go server/internal/assistant/fleetcount/fleetcounttest core
 go server/internal/assistant/fleetview core
+go server/internal/assistant/foldadapt core
 go server/internal/assistant/handoffstats core
 go server/internal/assistant/histguard core
 go server/internal/assistant/inboxage core
@@ -396,6 +397,7 @@ go server/internal/textlang core
 go server/internal/tmux core
 go server/internal/tokenuse core
 go server/internal/toolcli core
+go server/internal/toolfold core
 go server/internal/toolschema core
 go server/internal/transcribejob core
 go server/internal/transcript core

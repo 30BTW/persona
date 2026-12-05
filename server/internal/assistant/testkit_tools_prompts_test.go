@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/mcptoolgolden"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -173,8 +174,8 @@ const promptSizeBaseline = "testdata/prompt_sizes.json"
 
 // fixedPrefixKey starts the keys of the per-role fixed prefixes: what every request of a role's conversation carries
 // before the owner's first word, summed from the pieces (the shared instructions golden the role runs on, its
-// guided supervision policy as supervisionPolicy renders it, and every eager tool of the assistant list: coreTools, plus
-// leaderCoreTools for a leader). A prefix is a sum of other entries, so it stays out of the pieces' total, and it may
+// guided supervision policy as supervisionPolicy renders it, and every eager tool of the assistant list: toolfold.LegacyCoreTools, plus
+// toolfold.LegacyLeaderCoreTools for a leader). A prefix is a sum of other entries, so it stays out of the pieces' total, and it may
 // never grow, not even by a move: text moved between pieces of one role must not make that role's requests heavier.
 const fixedPrefixKey = "fixed_prefix."
 
@@ -309,10 +310,10 @@ func promptSizePieces(t *testing.T) map[string]int {
 		role          supervisionrole.Role
 		tools         [][]string
 	}{
-		{"main", "full", supervisionrole.RoleMain(), [][]string{coreTools}},
-		{"leader", "full", supervisionrole.RoleLeader(), [][]string{coreTools, leaderCoreTools}},
-		{"side", "full", supervisionrole.RoleSide(), [][]string{coreTools}},
-		{"background", "background", supervisionrole.RoleBackground(), [][]string{coreTools}},
+		{"main", "full", supervisionrole.RoleMain(), [][]string{toolfold.LegacyCoreTools}},
+		{"leader", "full", supervisionrole.RoleLeader(), [][]string{toolfold.LegacyCoreTools, toolfold.LegacyLeaderCoreTools}},
+		{"side", "full", supervisionrole.RoleSide(), [][]string{toolfold.LegacyCoreTools}},
+		{"background", "background", supervisionrole.RoleBackground(), [][]string{toolfold.LegacyCoreTools}},
 	} {
 		set(fixedPrefixKey+r.name, md(r.variant)+len(supervisionPolicy(r.role))+eager(r.tools...))
 	}

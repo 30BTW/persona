@@ -31,6 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 // Tools only the assistant (the "Chat" tab's headless Claude) gets: asking on the phone (headless claude has no
@@ -78,7 +79,7 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 		tools = append(tools, toolsNamed([]string{"todo_split", "todo_merge", "todo_external_run"})...)
 	}
 	if s.tasksKernelEnabled(ctx) {
-		tools = append(tools, toolsNamed(taskKernelToolNames)...)
+		tools = append(tools, toolsNamed(toolfold.TaskKernelToolNames)...)
 	}
 	if s.urgentOn(ctx) {
 		tools = append(tools, toolsNamed([]string{"urgent_call"})...)
@@ -1374,7 +1375,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		return finish(fmt.Sprintf("Started on %s in %s: session %s, a task of this conversation (its card is in the conversation; "+
 			"%s).%s", am.Name, a.Cwd, res.Session.SessionID, told, note) + warning), nil
 	}
-	if slices.Contains(taskKernelToolNames, name) && s.tasksKernelEnabled(ctx) {
+	if slices.Contains(toolfold.TaskKernelToolNames, name) && s.tasksKernelEnabled(ctx) {
 		return s.toolKernelTask(ctx, machine, self, name, args)
 	}
 	if s.kernel != nil { // the components' tools (kernel/seam): owner_messages (owner_agent_words.go)

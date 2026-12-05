@@ -3135,6 +3135,23 @@ The manager holds discovery closed during invalidation and publication. A resume
 cached decisions. Manager hello and `manager.updated` refresh policy behind the same invalidation boundary, and
 the extension manager's hello omits the policy document.
 
+## MCP tool folding
+
+The unified cross-runtime MCP tool folding design is tracked in
+[nwverse/persona#23568](https://github.com/nwverse/persona/issues/23568) and implemented in stages. Stage ST1 adds
+the pure decision library `server/internal/toolfold` and the manager-side decision and settings; the `personad mcp`
+`tools/list` and `tools/call` output is unchanged in ST1 (the protocol meta-tools arrive in ST2).
+
+The `mcp.tools` reply (`assistantwire.MCPToolsReply`) gains an optional `folding` boolean (`json:"folding,omitempty"`).
+It is absent (false) when `assistant.tool_folding` is off (the default), when `assistant.load_all_tools` is on, when
+the scene's permitted list fits its core byte budget, or for the Background/Aside/Guest scenes. When the ST1 scene
+policy engages, the manager marks the scene core set direct and every other permitted tool `defer_loading` (coding
+Agents are marked too, unlike the legacy path) and sets `folding: true`. Older nodes and the ST1 MCP server ignore
+the unknown field; the legacy `defer_loading` marks on Agent replies are likewise ignored by older MCP servers that
+only read the flag for assistant callers. The switch and the orthogonal `assistant.tool_folding_sensitive`
+(`exclude` default / `fold`) are saved through `persona_settings` and wake the tool watch via the same
+`mcpChanges.Notify()` path as `assistant.load_all_tools`; S2 exclusion itself is wired in ST4.
+
 ## External source bindings
 
 Owners can opt into connecting external updates to directions and to-dos. These routes use full credentials and the

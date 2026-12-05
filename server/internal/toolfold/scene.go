@@ -1,0 +1,158 @@
+package toolfold
+
+import "slices"
+
+// Scene is the conversation role a folding decision is made for. The manager derives it from session facts it
+// already holds (role, guest, supervise/aside tool set, caller space, Agent leader tools); the scene never crosses
+// the wire as a protocol value.
+//
+// Scene is a closed set of comparable values rather than a string alias: the domain-layer ratchets count named
+// primitive types in a new library with zero allowance, and the closed set also makes an unknown scene explicit
+// (the zero Scene is "no scene", handled as the safe legacy path).
+type Scene struct{ name string }
+
+// Name returns the stable scene name used in logs, tests and the settings/docs vocabulary.
+func (s Scene) Name() string { return s.name }
+
+// String implements fmt.Stringer with the stable scene name.
+func (s Scene) String() string { return s.name }
+
+// Valid reports whether s is one of the declared scenes.
+func (s Scene) Valid() bool {
+	switch s {
+	case SceneMain, SceneLeader, SceneBackground, SceneOrdinary, SceneSpace, SceneAside,
+		SceneAgent, SceneAgentLeader, SceneGuest:
+		return true
+	default:
+		return false
+	}
+}
+
+// ParseScene returns the declared scene for a stable name. It returns the zero Scene and false for an unknown name.
+func ParseScene(name string) (Scene, bool) {
+	for _, s := range AllScenes() {
+		if s.name == name {
+			return s, true
+		}
+	}
+	return Scene{}, false
+}
+
+// AllScenes returns every declared scene in a stable order.
+func AllScenes() []Scene {
+	return []Scene{
+		SceneMain, SceneLeader, SceneBackground, SceneOrdinary, SceneSpace,
+		SceneAside, SceneAgent, SceneAgentLeader, SceneGuest,
+	}
+}
+
+// The declared scenes, matching the role table in the #23568 design.
+var (
+	// SceneMain is the owner's main assistant conversation (toolVisibilityRole == main).
+	SceneMain = Scene{name: "main"}
+	// SceneLeader is a direction leader conversation (toolVisibilityRole == leader).
+	SceneLeader = Scene{name: "leader"}
+	// SceneBackground is a background supervisor round (tool_set == supervise); its list is already narrow (roundTools).
+	SceneBackground = Scene{name: "background"}
+	// SceneOrdinary is an ordinary assistant side conversation outside a Space.
+	SceneOrdinary = Scene{name: "ordinary"}
+	// SceneSpace is an ordinary assistant conversation whose caller works inside a Space.
+	SceneSpace = Scene{name: "space"}
+	// SceneAside is a side chat listing its read-only aside tools.
+	SceneAside = Scene{name: "aside"}
+	// SceneAgent is a Persona-started coding Agent or other non-assistant session without leader tools.
+	SceneAgent = Scene{name: "agent"}
+	// SceneAgentLeader is an Agent session that also holds a task leader's plan/review tools.
+	SceneAgentLeader = Scene{name: "agent_leader"}
+	// SceneGuest is a guest, meeting-room or group-visitor session; it is never folded.
+	SceneGuest = Scene{name: "guest"}
+)
+
+// Scene byte budgets for the fixed core sets (the #23568 design). The budget test measures the real compact
+// definitions with prompts.Tool and fails if a core grows past its cap. Caps are in bytes (KiB). The AgentLeader
+// cap was re-baselined to 28 KiB at merge base 5773b594: its six contract-fixed tools (== assistantwire.AgentOwnTools)
+// measure 25,575 en compact bytes there (the design's 20,357 was measured at the older f674b2ed base; the growth
+// is upstream task_plan/task_review schema content, not a change to the core list). The cap still blocks growth.
+const (
+	MainCoreBudget        = 40 * 1024
+	LeaderCoreBudget      = 60 * 1024
+	OrdinaryCoreBudget    = 18 * 1024
+	SpaceCoreBudget       = 18 * 1024
+	AgentCoreBudget       = 12 * 1024
+	AgentLeaderCoreBudget = 28 * 1024
+)
+
+// SceneBudget returns the pinned core byte budget for a folding scene, or 0 for scenes that do not use a new core
+// (Background, Aside, Guest).
+func SceneBudget(scene Scene) int {
+	switch scene {
+	case SceneMain:
+		return MainCoreBudget
+	case SceneLeader:
+		return LeaderCoreBudget
+	case SceneOrdinary:
+		return OrdinaryCoreBudget
+	case SceneSpace:
+		return SpaceCoreBudget
+	case SceneAgent:
+		return AgentCoreBudget
+	case SceneAgentLeader:
+		return AgentLeaderCoreBudget
+	default:
+		return 0
+	}
+}
+
+// foldingScene reports whether the ST1 folding policy owns the scene's core set. Background and Aside keep their
+// existing narrow-list semantics and Guest is never folded (design #23568).
+func foldingScene(scene Scene) bool {
+	return SceneBudget(scene) > 0
+}
+
+// Stable role/tool-set string values shared with the assistant adapter (the wire role constants live in
+// assistantwire; the adapter passes their string form so this package stays standard-library only).
+const (
+	roleMain         = "main"
+	roleLeader       = "leader"
+	roleBackground   = "background"
+	toolSetSupervise = "supervise"
+	toolSetAside     = "aside"
+)
+
+// ResolveScene is the pure scene classification for one mcp.tools reply. The assistant adapter gathers the facts
+// from Service state: guest (caller or manager record), assistant (the query flag), asideListing (the aside
+// policy), toolSet (the narrowed tool set context), role (the visibility role string, "" when unknown), space (the
+// caller Space id, "" outside a Space) and names (the permitted tool names, used to detect a leader Agent's
+// plan/review pair). It never reads sessions or imports a contract package.
+func ResolveScene(guest, assistant, asideListing bool, toolSet, role, space string, names []string) Scene {
+	if guest {
+		return SceneGuest
+	}
+	if !assistant {
+		if slices.Contains(names, "task_plan") && slices.Contains(names, "task_review") {
+			return SceneAgentLeader
+		}
+		return SceneAgent
+	}
+	switch toolSet {
+	case toolSetSupervise:
+		return SceneBackground
+	case toolSetAside:
+		return SceneAside
+	}
+	if asideListing {
+		return SceneAside
+	}
+	switch role {
+	case roleLeader:
+		return SceneLeader
+	case roleBackground:
+		return SceneBackground
+	case roleMain:
+		return SceneMain
+	}
+	if space != "" {
+		return SceneSpace
+	}
+	return SceneOrdinary
+}

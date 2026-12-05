@@ -12,38 +12,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
-
-// The tools that load up front, pinned: adding or dropping one is a reviewed change (#7317). Each is still a tool here
-// under that name (a rename would silently defer it), but for the Lark extension's lark_*, which are not in this repository.
-func TestCoreToolsPinned(t *testing.T) {
-	want := []string{
-		"agent_archive", "agent_interrupt", "agent_read", "agent_send", "agent_start", "agent_supervise", "agents_list",
-		"ask_user", "cancel_followup", "conversation_read", "conversation_send", "conversations_list", "interaction_answer",
-		"kb_get", "kb_list", "kb_search", "kb_update", "lark_chats", "lark_image", "lark_messages", "lark_search", "larkcli_chats",
-		"larkcli_messages", "larkcli_search", "list_followups", "machines_list", "model_profiles_list", "notify_user",
-		"persona_settings", "schedule_followup", "schedule_routine", "supervision_finish", "task_plan", "task_review",
-		"task_scope", "todo_get", "todo_list", "todo_update",
-	}
-	if !slices.Equal(coreTools, want) {
-		t.Fatalf("core tools changed:\n got %q\nwant %q", coreTools, want)
-	}
-	for _, name := range coreTools {
-		if strings.HasPrefix(name, "lark_") {
-			continue
-		}
-		func() {
-			defer func() {
-				if recover() != nil {
-					t.Errorf("core tool %s is no MCP tool here: renamed or removed?", name)
-				}
-			}()
-			prompts.Tool(name)
-		}()
-	}
-}
 
 // deferringExt is guestExt with every tool arriving deferred, as a connector program sending defer_loading would
 // have it: the manager's rule alone decides.
@@ -103,7 +74,7 @@ func TestToolLoadingMarksAssistantTools(t *testing.T) {
 		}
 	}
 	for name, deferred := range got {
-		if deferred == slices.Contains(coreTools, name) {
+		if deferred == slices.Contains(toolfold.LegacyCoreTools, name) {
 			t.Errorf("%s: deferred %v", name, deferred)
 		}
 	}
@@ -251,8 +222,8 @@ func TestToolLoadingUsesTheConversationRole(t *testing.T) {
 		v.Leaders = []string{"lead0001", "main0001"} // main is still main even if present here
 	})
 	wantLeader := []string{"agent_transfer", "leader_progress", "todo_create", "ask_escalate", "direction_name"}
-	if !slices.Equal(leaderCoreTools, wantLeader) {
-		t.Fatalf("leader tool defaults changed: %v", leaderCoreTools)
+	if !slices.Equal(toolfold.LegacyLeaderCoreTools, wantLeader) {
+		t.Fatalf("leader tool defaults changed: %v", toolfold.LegacyLeaderCoreTools)
 	}
 	for _, tc := range []struct {
 		name, session string
@@ -282,7 +253,7 @@ func TestToolLoadingUsesTheConversationRole(t *testing.T) {
 				}
 			}
 			for _, tool := range res.Tools {
-				if slices.Contains(coreTools, tool.Name) && tool.DeferLoading {
+				if slices.Contains(toolfold.LegacyCoreTools, tool.Name) && tool.DeferLoading {
 					t.Errorf("shared core tool %s was deferred", tool.Name)
 				}
 			}
@@ -339,7 +310,7 @@ func TestWorkGuideScheduledPreflightKeepsOriginalTools(t *testing.T) {
 	ctx := t.Context()
 	s.noteCleanRound("grant", "task")
 	tools := []proto.Tool{{Name: "task_plan"}}
-	for name := range grantSafeTools {
+	for name := range toolfold.GrantSafeTools {
 		tools = append(tools, proto.Tool{Name: name})
 	}
 	on := s.withToolLoading(ctx, "grant", tools, true)
@@ -350,7 +321,7 @@ func TestWorkGuideScheduledPreflightKeepsOriginalTools(t *testing.T) {
 	if string(onJSON) != string(offJSON) {
 		t.Fatalf("grant preflight differs between default and opt-out: %s vs %s", onJSON, offJSON)
 	}
-	if grantSafeTools["work_tools_search"] {
+	if toolfold.GrantSafeTools["work_tools_search"] {
 		t.Fatal("discovery should not authorize a scheduled dispatch")
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 func TestCoreTaskToolLoading(t *testing.T) {
@@ -55,7 +56,7 @@ func TestCoreTaskToolLoading(t *testing.T) {
 		t.Fatal("enabling Task Kernel did not refresh discovery")
 	}
 	leader, _ := discover(ctx, "lead0001", "")
-	for _, name := range taskKernelToolNames {
+	for _, name := range toolfold.TaskKernelToolNames {
 		if !toolListed(main, name) || !s.isOwnTool(ctx, name) {
 			t.Errorf("Task Kernel tool %s is unavailable", name)
 		}
@@ -68,8 +69,8 @@ func TestCoreTaskToolLoading(t *testing.T) {
 		before, on  []proto.Tool
 		legacyEager []string
 	}{
-		{"main", beforeMain, main, coreTools},
-		{"leader", beforeLeader, leader, slices.Concat(coreTools, leaderCoreTools)},
+		{"main", beforeMain, main, toolfold.LegacyCoreTools},
+		{"leader", beforeLeader, leader, slices.Concat(toolfold.LegacyCoreTools, toolfold.LegacyLeaderCoreTools)},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
 			var want []string

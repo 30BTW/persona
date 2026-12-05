@@ -131,10 +131,14 @@ type MCPToolsQuery struct {
 }
 
 type MCPToolsReply struct {
-	Tools          []proto.Tool            `json:"tools,omitzero"`
-	Revision       string                  `json:"revision,omitempty"`
-	Unchanged      bool                    `json:"unchanged,omitempty"`
-	OpIDDedup      bool                    `json:"op_id_dedup,omitempty"`
+	Tools     []proto.Tool `json:"tools,omitzero"`
+	Revision  string       `json:"revision,omitempty"`
+	Unchanged bool         `json:"unchanged,omitempty"`
+	OpIDDedup bool         `json:"op_id_dedup,omitempty"`
+	// Folding is true when the manager applied the ST1 scene-core folding decision (assistant.tool_folding on and
+	// the scene's list exceeds its core budget). Older nodes and the ST1 MCP server ignore it; ST2's personad mcp
+	// advertises the fixed core plus the persona_tools_search/persona_tool_call meta-tools when it is set.
+	Folding        bool                    `json:"folding,omitempty"`
 	Error          MCPDiscoveryFailure     `json:"error,omitempty"`
 	ToolVisibility *ToolVisibilityDecision `json:"tool_visibility,omitempty"`
 }
