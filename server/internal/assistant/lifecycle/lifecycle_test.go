@@ -16,16 +16,17 @@ import (
 var testNow = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 
 type fakeLifecycleStore struct {
-	mu          sync.Mutex
-	rows        map[string]*db.TodoRow
-	decisions   map[string][]db.TodoDecisionRow
-	hasPolicy   bool
-	policy      policy
-	claimCalls  int
-	lastLimit   int
-	completed   []string
-	claimErr    error
-	decisionErr error
+	mu           sync.Mutex
+	rows         map[string]*db.TodoRow
+	decisions    map[string][]db.TodoDecisionRow
+	hasPolicy    bool
+	policy       policy
+	claimCalls   int
+	lastLimit    int
+	completed    []string
+	claimErr     error
+	decisionErr  error
+	beforeUpdate func()
 }
 
 func newFakeStore(rows ...*db.TodoRow) *fakeLifecycleStore {
@@ -99,6 +100,9 @@ func (f *fakeLifecycleStore) GetTodo(_ context.Context, id string) (*db.TodoRow,
 }
 
 func (f *fakeLifecycleStore) UpdateTodoLifecycle(_ context.Context, id string, claimedReviewAt time.Time, u db.TodoLifecycleUpdate) (bool, error) {
+	if f.beforeUpdate != nil {
+		f.beforeUpdate()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	row := f.rows[id]
@@ -383,6 +387,44 @@ func TestSweepDetectsManualDecisionWriteback(t *testing.T) {
 	}
 	if store.row("todo_ask_decision").DoneAt != nil {
 		t.Fatal("lifecycle closed the item itself")
+	}
+}
+
+func TestSweepLostCASNeverDrivesManualDecisionRepair(t *testing.T) {
+	for _, firstClock := range []bool{false, true} {
+		name := "renewal"
+		row := dueAsk("todo_ask_lost_cas")
+		if firstClock {
+			name = "first clock"
+			created := testNow.Add(-time.Hour)
+			row = &db.TodoRow{ID: "todo_ask_lost_cas", Title: "question", CreatedAt: created, UpdatedAt: created}
+		}
+		t.Run(name, func(t *testing.T) {
+			store := newFakeStore(row)
+			store.decisions[row.ID] = []db.TodoDecisionRow{{ID: "dec_stale", TodoID: row.ID, Source: db.DecisionManual}}
+			store.beforeUpdate = func() {
+				store.mu.Lock()
+				current := store.rows[row.ID]
+				next := testNow.Add(time.Hour)
+				reopened := testNow.Add(-time.Second)
+				current.ReviewAt = &next // a reopen or another writer takes over before this worker's CAS
+				current.ReopenedAt = &reopened
+				store.mu.Unlock()
+			}
+			called := 0
+			runner := NewRunner(store, store, WithNow(func() time.Time { return testNow }),
+				WithManualDecisionReconciler(func(context.Context, db.TodoDecisionRow) { called++ }))
+			result, err := runner.Sweep(context.Background(), testNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.completed != 0 || result.repairSignals != 0 || called != 0 {
+				t.Fatalf("a worker that lost the CAS drove a stale repair: result=%+v calls=%d", result, called)
+			}
+			if store.row(row.ID).DoneAt != nil {
+				t.Fatal("the lost-CAS worker closed the todo")
+			}
+		})
 	}
 }
 

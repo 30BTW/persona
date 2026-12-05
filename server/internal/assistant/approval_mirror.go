@@ -10,7 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/approvalexplain"
-	"github.com/nwverse/persona/server/internal/assistant/commandgate"
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -204,41 +204,12 @@ func (s *Service) mainApprovalMirror(ctx context.Context, ix proto.Interaction) 
 	return mirror, true
 }
 
-// sameApprovalOccurrence distinguishes a resumed card from a later operation
-// whose runtime happened to reuse its ID. Ordinary cards use their creation
-// timestamp. A detachable original replay may refresh it, so exact call bytes
-// are its occurrence identity instead.
-func sameApprovalOccurrence(a, b proto.Interaction) bool {
-	if a.ID != b.ID || a.MachineID != b.MachineID || a.SessionID != b.SessionID {
-		return false
-	}
-	if a.Detachable || b.Detachable {
-		if !a.Detachable || !b.Detachable {
-			return false
-		}
-		af, aerr := commandgate.Fingerprint(a)
-		bf, berr := commandgate.Fingerprint(b)
-		return aerr == nil && berr == nil && af == bf
-	}
-	return !a.CreatedAt.IsZero() && a.CreatedAt.Equal(b.CreatedAt)
-}
+// sameApprovalOccurrence distinguishes a resumed card from a later operation whose runtime reused its ID.
+func sameApprovalOccurrence(a, b proto.Interaction) bool { return askround.SameOccurrence(a, b) }
 
-// sameDurableApprovalOccurrence is the strict-finalization counterpart. Zero
-// timestamps are equal for legacy tombstones; detachable calls retain exact
-// fingerprint identity even when a replay refreshed its display timestamp.
+// sameDurableApprovalOccurrence is the strict-finalization counterpart.
 func sameDurableApprovalOccurrence(a, b proto.Interaction) bool {
-	if a.ID != b.ID || a.MachineID != b.MachineID || a.SessionID != b.SessionID {
-		return false
-	}
-	if a.Detachable || b.Detachable {
-		if !a.Detachable || !b.Detachable {
-			return false
-		}
-		af, aerr := commandgate.Fingerprint(a)
-		bf, berr := commandgate.Fingerprint(b)
-		return aerr == nil && berr == nil && af == bf
-	}
-	return a.CreatedAt.Equal(b.CreatedAt)
+	return askround.SameDurableOccurrence(a, b)
 }
 
 // recordedApprovalMirrorIntent restores both true and false for the same

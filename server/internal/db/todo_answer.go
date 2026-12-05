@@ -66,7 +66,7 @@ func (d *DB) CommitTodoAnswer(ctx context.Context, id string, decisions []TodoDe
 			}
 			done := true
 			TodoEdit{Done: &done}.Apply(&cur, at)
-			if err := writeTodoDoneEdit(ctx, tx, &cur, true, false, d.todoState); err != nil {
+			if err := writeTodoDoneEdit(ctx, tx, &cur, true, false, d.todoState, nil); err != nil {
 				return err
 			}
 			row = &cur

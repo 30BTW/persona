@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Interaction kinds.
@@ -143,15 +144,18 @@ type Interaction struct {
 	MirrorOf string `json:"mirror_of,omitempty"`
 	// MirrorMain is manager-owned intent on the authoritative card: it has a main-conversation display copy.
 	// It lets reconnects preserve that copy after the preference changes. Nodes cannot declare either mirror field.
-	MirrorMain   bool      `json:"mirror_main,omitempty"`
-	MachineID    string    `json:"machine_id"`
-	SessionID    string    `json:"session_id"`
-	SessionTitle string    `json:"session_title,omitempty"`
-	TaskTitle    string    `json:"task_title,omitempty"` // the task its agent works for (docs/assistant/unified-entry.md), set when sent to clients
-	Cwd          string    `json:"cwd,omitempty"`
-	Kind         string    `json:"kind"`
-	CreatedAt    time.Time `json:"created_at"`
-	ExpiresAt    time.Time `json:"expires_at"`
+	MirrorMain   bool   `json:"mirror_main,omitempty"`
+	MachineID    string `json:"machine_id"`
+	SessionID    string `json:"session_id"`
+	SessionTitle string `json:"session_title,omitempty"`
+	TaskTitle    string `json:"task_title,omitempty"` // the task its agent works for (docs/assistant/unified-entry.md), set when sent to clients
+	// TodoID is the manager-owned binding of this interaction's creation to a todo. It never follows a later
+	// session reassignment; empty on legacy interactions, whose answers cannot be attributed to a todo.
+	TodoID    wireids.TodoID `json:"todo_id,omitempty"`
+	Cwd       string         `json:"cwd,omitempty"`
+	Kind      string         `json:"kind"`
+	CreatedAt time.Time      `json:"created_at"`
+	ExpiresAt time.Time      `json:"expires_at"`
 	// SeenAt is when the user first viewed an owner-only timed card in an app; nil while unseen.
 	SeenAt *time.Time `json:"seen_at,omitempty"`
 	// SeenTTLSeconds is the countdown length (in seconds) that starts once SeenAt is recorded.

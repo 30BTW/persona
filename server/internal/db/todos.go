@@ -516,6 +516,8 @@ type TodoEdit struct {
 	Title, Notes *string
 	InboxItem    *string
 	Done         *bool
+	// ExpectedRun binds a done transition to the reopen/run identity observed before an asynchronous boundary.
+	ExpectedRun *TodoRun
 	// DoneReason optionally records the owner's evidence summary when Done is true; existing edits leave it empty.
 	DoneReason *string
 	Quiet      *bool
@@ -732,7 +734,7 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 		return nil, err
 	}
 	if e.Done != nil {
-		if err := writeTodoDoneEdit(ctx, tx, cur, *e.Done, reopening, machine); err != nil {
+		if err := writeTodoDoneEdit(ctx, tx, cur, *e.Done, reopening, machine, e.ExpectedRun); err != nil {
 			return nil, err
 		}
 	}
@@ -766,9 +768,12 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	return cur, nil
 }
 
-func writeTodoDoneEdit(ctx context.Context, tx pgx.Tx, row *TodoRow, done, reopening bool, machine TodoStateMachine) error {
+func writeTodoDoneEdit(ctx context.Context, tx pgx.Tx, row *TodoRow, done, reopening bool, machine TodoStateMachine, expectedRun *TodoRun) error {
 	edit, err := readTodoStateEdit(ctx, tx, row.ID, machine)
 	if err != nil {
+		return err
+	}
+	if err := edit.checkRun(expectedRun); err != nil {
 		return err
 	}
 	var change TodoStateRecord

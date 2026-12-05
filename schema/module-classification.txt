@@ -94,6 +94,7 @@ go server/internal/assistant/approvalexplain core
 go server/internal/assistant/agentview core
 go server/internal/assistant/archiverecovery core
 go server/internal/assistant/asktimeout core
+go server/internal/assistant/askround core
 go server/internal/assistant/attentionmetrics core
 go server/internal/assistant/autopull core
 go server/internal/assistant/capability core

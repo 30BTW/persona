@@ -189,8 +189,6 @@ func (r *Runner) processClaim(ctx context.Context, policy policy, now time.Time,
 		return // the lease changed after the claim; only its current owner may finish this round.
 	}
 
-	r.checkAskWriteback(ctx, row, result, policy.Mode != ModeObserve)
-
 	// A row whose pre-claim review_at was NULL (PreviousReviewAt nil), never reviewed and still in the initial
 	// state reached the sweep through a path that bypassed creation defaults (e.g. a direct CreateTodoTx).
 	// Establish its kind-based clocks from CreatedAt and stay Active: do not escalate it to needs_recheck or
@@ -214,6 +212,7 @@ func (r *Runner) processClaim(ctx context.Context, policy policy, now time.Time,
 		if updated {
 			result.completed++
 			row.LifecycleState = db.ItemLifecycleActive
+			r.checkAskWriteback(ctx, row, result, policy.Mode != ModeObserve)
 			r.runReconciler(ctx, *row, policy)
 		}
 		return
@@ -269,6 +268,7 @@ func (r *Runner) processClaim(ctx context.Context, policy policy, now time.Time,
 	if updated {
 		result.completed++
 		row.LifecycleState = state
+		r.checkAskWriteback(ctx, row, result, policy.Mode != ModeObserve)
 		r.runReconciler(ctx, *row, policy)
 	}
 }

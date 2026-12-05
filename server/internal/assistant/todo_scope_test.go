@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // What an extension's token is shown of the to-dos (todo_scope.go, #10941): nothing of a to-do whose history may hold
@@ -119,6 +120,7 @@ func TestTodoRowsToAnExtension(t *testing.T) {
 		if database != nil { // the owner answers each asking run's card: a decision of its to-do
 			for _, c := range []struct{ sid, q, a string }{{"h1", scopeAsk, scopeAnswer}, {"s1", form, "The blue one"}} {
 				e.s.cardDecisions(ctx, proto.Interaction{ID: "ix_" + c.sid, MachineID: "server", SessionID: c.sid, Kind: proto.IxQuestion,
+					TodoID:    wireids.TodoID(map[string]string{"h1": asking, "s1": plain}[c.sid]),
 					Questions: []proto.Question{{Question: c.q, Options: []proto.QuestionOption{{Label: c.a}, {Label: "Not yet"}}}}},
 					proto.Resolution{Answers: map[string]string{c.q: c.a}}, "resolved")
 			}
@@ -333,6 +335,7 @@ func TestTodoEventsLeaveOutHiddenTodos(t *testing.T) {
 		if database != nil {
 			for _, c := range []struct{ sid, q, a string }{{"h1", scopeAsk, scopeAnswer}, {"s1", "Which form?", "The blue one"}} {
 				e.s.cardDecisions(ctx, proto.Interaction{ID: "ix_" + c.sid, MachineID: "server", SessionID: c.sid, Kind: proto.IxQuestion,
+					TodoID:    wireids.TodoID(map[string]string{"h1": hidden, "s1": plain}[c.sid]),
 					Questions: []proto.Question{{Question: c.q, Options: []proto.QuestionOption{{Label: c.a}, {Label: "Not yet"}}}}},
 					proto.Resolution{Answers: map[string]string{c.q: c.a}}, "resolved")
 			}

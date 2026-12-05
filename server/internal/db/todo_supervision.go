@@ -351,6 +351,11 @@ func reviewDoneTodo(ctx context.Context, tx pgx.Tx, id, reason string, accepted 
 		return nil, false, err
 	}
 	if expected.OwnerPassAt != nil {
+		// Acceptance belongs to the round that asked for it. Closing and reopening
+		// starts another round even when the old ask remains in settings.
+		if cur.ReopenedAt != nil && cur.ReopenedAt.After(*expected.OwnerPassAt) {
+			return nil, false, ErrTodoStateConflict
+		}
 		var raw json.RawMessage
 		if err := tx.QueryRow(ctx, `SELECT value->$1::text FROM settings
 			WHERE key = 'assistant.acceptance' FOR UPDATE`, id).Scan(&raw); err != nil {

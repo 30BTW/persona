@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -416,6 +417,11 @@ func (s *Service) askTodoDecided(ctx context.Context, row db.TodoDecisionRow) {
 	if !ok || t.DoneAt != nil {
 		return
 	}
+	run, err := s.readTodoRun(ctx, row.TodoID)
+	if err != nil {
+		s.logf("ask_user to-do %s: read the answer's run: %v", row.TodoID, err)
+		return
+	}
 	a, ok := s.claimAskTodo(ctx, row.TodoID, true)
 	if !ok {
 		return
@@ -424,7 +430,7 @@ func (s *Service) askTodoDecided(ctx context.Context, row db.TodoDecisionRow) {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		choice := askChoice{Question: row.Question, Choice: row.Choice, Reason: row.Reason}
-		if err := s.returnAskTodoAnswer(ctx, a, t.Title, []askChoice{choice}); err != nil {
+		if err := s.returnAskTodoAnswer(ctx, a, t.Title, []askChoice{choice}, run); err != nil {
 			s.logf("ask_user to-do %s: the decision goes nowhere: %v", row.TodoID, err)
 			s.settleAskClaim(ctx, row.TodoID, false)
 		}
@@ -433,14 +439,15 @@ func (s *Service) askTodoDecided(ctx context.Context, row db.TodoDecisionRow) {
 
 // returnAskTodoAnswer is the manual decision form's background delivery. Inline choices instead commit their entire
 // answer, completion and relay together (commitExpiredQuestionAnswer), before starting delivery.
-func (s *Service) returnAskTodoAnswer(ctx context.Context, a askTodo, title string, choices []askChoice) error {
+func (s *Service) returnAskTodoAnswer(ctx context.Context, a askTodo, title string, choices []askChoice, runs ...*db.TodoRun) error {
 	if err := s.tellAsker(ctx, a, title, renderAskAnswer(a, s.location(ctx), choices, false, false)); err != nil {
 		return err
 	}
-	s.recordLateAnswer(a, choices, "", "")
-	s.settleAskClaim(ctx, a.TodoID, true)
-	s.closeAskTodo(ctx, a.TodoID)
-	return nil
+	return askround.FinishAnswer(
+		func() { s.recordLateAnswer(a, choices, "", "") },
+		func() error { return s.closeAskTodo(ctx, a.TodoID, runs...) },
+		func() { s.settleAskClaim(ctx, a.TodoID, true) },
+	)
 }
 
 // askTodoTopicAnswer is the message a reply in the topic of to-do t hands its conversation when t came from a question
@@ -475,19 +482,28 @@ func (s *Service) askTodoClosed(ctx context.Context, id, title string) {
 
 // ownerDoneTodo closes through the normal owner edit path and returns store/validation failures to confirm retries.
 func (s *Service) ownerDoneTodo(ctx context.Context, id, reason string) error {
+	return s.ownerDoneTodoRun(ctx, id, reason, nil)
+}
+
+func (s *Service) ownerDoneTodoRun(ctx context.Context, id, reason string, run *db.TodoRun) error {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}
-	done := true
-	_, err := s.editTodo(ctx, id, db.TodoEdit{Done: &done, DoneReason: &reason})
+	_, err := s.editTodo(ctx, id, askround.OwnerDoneEdit(reason, run))
 	return err
 }
 
 // closeAskTodo closes to-do id once its question's answer went to the conversation, as the owner's PATCH done would.
-func (s *Service) closeAskTodo(ctx context.Context, id string) {
-	if err := s.ownerDoneTodo(ctx, id, ""); err != nil {
+func (s *Service) closeAskTodo(ctx context.Context, id string, runs ...*db.TodoRun) error {
+	var run *db.TodoRun
+	if len(runs) > 0 {
+		run = runs[0]
+	}
+	err := s.ownerDoneTodoRun(ctx, id, "", run)
+	if err != nil {
 		s.logf("ask_user to-do %s: close: %v", id, err)
 	}
+	return err
 }
 
 // snapshotAsked are the open to-dos that came from questions, for the live snapshot, the oldest first.
