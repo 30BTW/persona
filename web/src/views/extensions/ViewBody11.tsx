@@ -8,6 +8,7 @@ import { ownerContext } from "../../lib/extension-owner";
 import { toneOf, type UIAction, type UIItem } from "../../lib/extension-ui";
 import { hue } from "../../lib/extension-ui-v6";
 import type { ScenePin } from "../../lib/extension-wire";
+import { literalAction } from "../../lib/extension-wire-bindable";
 import { cx, IconButton, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { useDark } from "../../ui/use-dark";
@@ -173,7 +174,7 @@ function SceneView({ item, camera, interactive, busy, onPress, canPress, onCamer
         {placedPins.map(({ pin, at }) => {
           const color = pinColor(pin);
           const glyph = glyphOf(pin.icon, ROW_ICON);
-          const action = interactive ? pin.action : undefined;
+          const action = interactive && pin.action ? literalAction(pin.action) : undefined;
           const label = [pin.label, pin.state].filter(Boolean).join(t("extensions-viewbody.read_sep"));
           const content = <>
             {busy === action?.id ? <Spinner size={12} /> : glyph ? <Icon name={glyph} size={13} style={color ? { color } : undefined} /> : <span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: color ?? "var(--ink-3)" }} />}

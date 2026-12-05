@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { Component, ImageComponent, RowComponent, RowControl, Tile, View, UIStreamEvent } from "../../lib/extension-wire";
+import type { Badge, BindableString, Component, ImageComponent, RowComponent, RowControl, Tile, View, UIStreamEvent } from "../../lib/extension-wire";
+import { literalAction, literalString } from "../../lib/extension-wire-bindable";
 import type { UIAction, UIItem } from "../../lib/extension-ui";
 import { imageURL, isHttps, toneOf } from "../../lib/extension-ui";
 import { openLink } from "../../lib/links";
@@ -18,6 +19,7 @@ export type NativeNavigation = (action: UIAction, displayed: Readonly<DisplayedN
 export function nativeRenderGap(view: View, media?: NativeMedia, navigate?: NativeNavigation, readResult = false): string | undefined {
   const inspect = (value: unknown): string | undefined => {
     if (!value || typeof value !== "object") return;
+    if ("$expr" in value) return "UI v14 binding";
     for (const [name, child] of Object.entries(value)) {
       if (name === "values") continue; // scalar callback maps are data, not native component properties
       if (name === "color" && "text" in value) return "badge.color";
@@ -33,7 +35,9 @@ export function nativeRenderGap(view: View, media?: NativeMedia, navigate?: Nati
   return inspect(view);
 }
 const iconOf = nativeIcon;
-const badge = (b?: { text: string; tone?: string }) => b && <Pill tone={PILL[toneOf(b.tone)]}>{b.text}</Pill>;
+// Match the server's downgrade for required text.
+const requiredText = (value: BindableString) => literalString(value) ?? "—";
+const badge = (b?: Badge) => b && <Pill tone={PILL[toneOf(literalString(b.tone))]}>{requiredText(b.text)}</Pill>;
 
 function Picture({ item, media }: { item: ImageComponent; media?: NativeMedia }) {
   const [zoom, setZoom] = useState(false);
@@ -64,11 +68,12 @@ function Control({ control: c, handlers: h }: { control: RowControl; handlers: V
   useEffect(() => { if (previous.current !== authoritative) { previous.current = authoritative; local?.clear("value"); } }, [authoritative]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const disabled = c.disabled || h.locked || !!h.busy || !h.canPress?.(c.action);
+  const action = literalAction(c.action);
+  const disabled = c.disabled || h.locked || !!h.busy || !h.canPress?.(action);
   const send = async (next: string) => {
     if (disabled) return;
     const previous = c.kind === "switch" ? String(c.on ?? false) : String(c.value ?? 0);
-    const success = await h.onNativeAct?.(c.action, { [c.name]: next });
+    const success = await h.onNativeAct?.(action, { [c.name]: next });
     if (success === false) setValue(previous);
   };
   const gesture = useRef<((next: string) => Promise<void>) | null>(null);
@@ -101,24 +106,31 @@ function NativeRow({ item: it, handlers: h, media }: { item: RowComponent | Tile
   const touch = useRef<{ x: number; y: number; timer?: ReturnType<typeof setTimeout> } | null>(null);
   const cancelTouch = () => { clearTimeout(touch.current?.timer); touch.current = null; };
   useEffect(() => cancelTouch, []);
-  const disabled = !!h.busy || h.locked || (it.action && !h.canPress?.(it.action));
+  const action = it.action && literalAction(it.action);
+  const disabled = !!h.busy || h.locked || (action && !h.canPress?.(action));
+  const title = requiredText(it.title);
+  const subtitle = literalString(it.subtitle);
+  const value = literalString(it.value);
   const thumbnail = "thumbnail" in it && it.thumbnail;
   const thumbnailURL = thumbnail ? thumbnail.ref ? media?.(thumbnail) : imageURL(thumbnail.url) : undefined;
-  const lead = "avatar" in it && it.avatar ? <Avatar avatar={it.avatar} name={it.title} /> : thumbnail ? <Thumbnail url={thumbnailURL} title={it.title} aspect={thumbnail.aspect} /> : it.icon ? <Icon name={iconOf(it.icon)} className="shrink-0" style={{ color: nativeColor("icon_color" in it ? it.icon_color : "color" in it ? it.color : undefined) }} /> : null;
-  const body = <>{lead}<span className="min-w-0 flex-1"><span className="block truncate text-sm text-ink">{it.title}</span>{it.subtitle !== undefined && <span className="block truncate text-xs text-ink-3">{it.subtitle}</span>}</span>{it.value !== undefined && <span className="text-sm text-ink-2 tabular-nums">{it.value}</span>}{badge(it.badge)}</>;
+  const lead = "avatar" in it && it.avatar ? <Avatar avatar={it.avatar} name={title} /> : thumbnail ? <Thumbnail url={thumbnailURL} title={title} aspect={thumbnail.aspect} /> : it.icon ? <Icon name={iconOf(it.icon)} className="shrink-0" style={{ color: nativeColor("icon_color" in it ? it.icon_color : "color" in it ? it.color : undefined) }} /> : null;
+  const body = <>{lead}<span className="min-w-0 flex-1"><span className="block truncate text-sm text-ink">{title}</span>{subtitle !== undefined && <span className="block truncate text-xs text-ink-3">{subtitle}</span>}</span>{value !== undefined && <span className="text-sm text-ink-2 tabular-nums">{value}</span>}{badge(it.badge)}</>;
   return <div style={"active" in it && it.active ? nativeActiveStyle(it.color) : undefined} className={cx("min-w-0", "active" in it && it.active && "bg-accent-tint")} onContextMenu={(e) => { if (it.actions?.length) { e.preventDefault(); setMore(true); } }}
     onPointerDown={(e) => { if (e.pointerType === "touch" && it.actions?.length && !(e.target as HTMLElement).closest("input,[role=switch]")) touch.current = { x: e.clientX, y: e.clientY, timer: setTimeout(() => setMore(true), NATIVE.longPressDelay) }; }}
     onPointerMove={(e) => { if (touch.current && Math.abs(e.clientY - touch.current.y) > NATIVE.swipeDistance) cancelTouch(); }}
     onPointerCancel={cancelTouch}
     onPointerUp={(e) => { if (touch.current && touch.current.x - e.clientX >= NATIVE.swipeDistance && it.actions?.some((a) => a.swipe)) setMore(true); cancelTouch(); }}>
-    {"image" in it && it.image && <Picture item={{ type: "image", src: it.image, alt: it.title, no_zoom: true }} media={media} />}
+    {"image" in it && it.image && <Picture item={{ type: "image", src: it.image, alt: title, no_zoom: true }} media={media} />}
     <div className={NATIVE.row}>
-      {it.action ? <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-60" disabled={!!disabled} onClick={() => h.onPress(it.action!)}>{body}</button> : <div className="flex min-w-0 flex-1 items-center gap-3">{body}</div>}
+      {action ? <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-60" disabled={!!disabled} onClick={() => h.onPress(action)}>{body}</button> : <div className="flex min-w-0 flex-1 items-center gap-3">{body}</div>}
       {it.control && <Control control={it.control} handlers={h} />}
       {it.actions?.length ? <IconButton icon="more" label={t("extensions-native.actions")} active={more} onClick={() => setMore((v) => !v)} /> : null}
     </div>
-    {it.spark && <div className="px-4 pb-2"><NativeSpark spark={it.spark} label={it.title} /></div>}
-    {more && <div className="flex flex-wrap gap-2 px-4 pb-3">{it.actions?.map((a, i) => <Button key={`${a.action.id}/${i}`} icon={a.icon ? iconOf(a.icon) : undefined} tone={a.role === "destructive" ? "danger" : "secondary"} disabled={!!h.busy || h.locked || !h.canPress?.(a.action)} onClick={() => h.onPress(a.action)}>{a.title}</Button>)}</div>}
+    {it.spark && <div className="px-4 pb-2"><NativeSpark spark={it.spark} label={title} /></div>}
+    {more && <div className="flex flex-wrap gap-2 px-4 pb-3">{it.actions?.map((a, i) => {
+      const action = literalAction(a.action);
+      return <Button key={`${action.id}/${i}`} icon={a.icon ? iconOf(a.icon) : undefined} tone={a.role === "destructive" ? "danger" : "secondary"} disabled={!!h.busy || h.locked || !h.canPress?.(action)} onClick={() => h.onPress(action)}>{a.title}</Button>;
+    })}</div>}
   </div>;
 }
 
@@ -141,8 +153,11 @@ export function streamItemRenderer(media?: NativeMedia) {
   return (item: UIItem, h: ViewHandlers): React.ReactNode | undefined => {
     const it = item as Component;
     switch (it.type) {
-      case "text": if (it.style === "title" || it.style === "headline") return <p className={cx("px-4 py-3 font-semibold text-ink", it.style === "title" ? "text-xl" : "text-lg")}>{it.text}</p>; break;
-      case "empty": return <div className="flex flex-col items-center gap-2 px-4 py-6">{it.icon && <Icon name={iconOf(it.icon)} style={{ color: nativeColor(it.icon_color) }} />}<p className={NATIVE.label}>{it.title}</p>{it.detail !== undefined && <p className={NATIVE.detail}>{it.detail}</p>}{it.button && <Button disabled={h.locked || !!h.busy || !h.canPress?.(it.button.action)} onClick={() => h.onPress(it.button!.action)}>{it.button.title}</Button>}</div>;
+      case "text": if (it.style === "title" || it.style === "headline") return <p className={cx("px-4 py-3 font-semibold text-ink", it.style === "title" ? "text-xl" : "text-lg")}>{requiredText(it.text)}</p>; break;
+      case "empty": {
+        const action = it.button && literalAction(it.button.action);
+        return <div className="flex flex-col items-center gap-2 px-4 py-6">{it.icon && <Icon name={iconOf(it.icon)} style={{ color: nativeColor(it.icon_color) }} />}<p className={NATIVE.label}>{it.title}</p>{it.detail !== undefined && <p className={NATIVE.detail}>{it.detail}</p>}{it.button && action && <Button disabled={h.locked || !!h.busy || !h.canPress?.(action)} onClick={() => h.onPress(action)}>{it.button.title}</Button>}</div>;
+      }
       case "row": return <NativeRow item={it} handlers={h} media={media} />;
       case "grid": case "carousel": return <div className="p-3">
         {it.type === "carousel" && it.title !== undefined && <h3 className={NATIVE.label}>{it.title}</h3>}
@@ -152,8 +167,30 @@ export function streamItemRenderer(media?: NativeMedia) {
       </div>;
       case "image": return <div className="p-3"><Picture item={it} media={media} /></div>;
       case "field": if (["date", "time", "datetime", "multichoice", "multiline"].includes(it.kind)) return <NativeField item={it} handlers={h} />; break;
-      case "metric": return <div className={NATIVE.row}>{it.icon && <Icon name={iconOf(it.icon)} style={{ color: nativeColor(it.icon_color) }} />}<div className="min-w-0 flex-1"><span className={NATIVE.detail}>{it.label}</span><div className={cx("text-xl font-semibold", NATIVE.tone[toneOf(it.tone)])}>{it.value}</div>{it.detail !== undefined && <p className={NATIVE.detail}>{it.detail}</p>}</div>{it.spark && <NativeSpark spark={it.spark} label={it.label} />}</div>;
-      case "stat_grid": return <div className={cx("grid gap-3 p-4", NATIVE.grid[it.stats.length])}>{it.stats.map((stat, i) => <div key={i} className="min-w-0"><span className={NATIVE.detail}>{stat.label}</span><div className={cx("truncate text-xl font-semibold", NATIVE.tone[toneOf(stat.tone)])} title={stat.value}>{stat.value}</div>{stat.detail !== undefined && <p className={NATIVE.detail}>{stat.detail}</p>}{stat.spark && <NativeSpark spark={stat.spark} label={stat.label} />}</div>)}</div>;
+      case "metric": {
+        const label = requiredText(it.label);
+        const detail = literalString(it.detail);
+        return <div className={NATIVE.row}>
+          {it.icon && <Icon name={iconOf(it.icon)} style={{ color: nativeColor(literalString(it.icon_color)) }} />}
+          <div className="min-w-0 flex-1">
+            <span className={NATIVE.detail}>{label}</span>
+            <div className={cx("text-xl font-semibold", NATIVE.tone[toneOf(literalString(it.tone))])}>{requiredText(it.value)}</div>
+            {detail !== undefined && <p className={NATIVE.detail}>{detail}</p>}
+          </div>
+          {it.spark && <NativeSpark spark={it.spark} label={label} />}
+        </div>;
+      }
+      case "stat_grid": return <div className={cx("grid gap-3 p-4", NATIVE.grid[it.stats.length])}>{it.stats.map((stat, i) => {
+        const label = requiredText(stat.label);
+        const value = requiredText(stat.value);
+        const detail = literalString(stat.detail);
+        return <div key={i} className="min-w-0">
+          <span className={NATIVE.detail}>{label}</span>
+          <div className={cx("truncate text-xl font-semibold", NATIVE.tone[toneOf(literalString(stat.tone))])} title={value}>{value}</div>
+          {detail !== undefined && <p className={NATIVE.detail}>{detail}</p>}
+          {stat.spark && <NativeSpark spark={stat.spark} label={label} />}
+        </div>;
+      })}</div>;
       case "link": if (!isHttps(it.url)) return null; return <div className={NATIVE.row}><Button tone="quiet" onClick={() => openLink(it.url, it.title)}>{it.title || new URL(it.url).host}</Button></div>;
     }
     return undefined;
