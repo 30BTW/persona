@@ -520,6 +520,9 @@ func (h *Hub) managerRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/managers", func(w http.ResponseWriter, r *http.Request) {
 		list, err := h.managerList(r.Context())
 		if err != nil {
+			if writeClientClosedRequest(w, r) {
+				return
+			}
 			writeErr(w, http.StatusServiceUnavailable, err)
 			return
 		}

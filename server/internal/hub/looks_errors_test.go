@@ -20,10 +20,21 @@ type lookReadErrorStore struct {
 }
 
 func (s *lookReadErrorStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == lookKey && s.readErr != nil {
-		return false, s.readErr
+	if key == lookKey {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if s.readErr != nil {
+			return false, s.readErr
+		}
 	}
 	return s.settingsStore.Setting(ctx, key, out)
+}
+
+func TestLooksClientCanceledRequestIs499(t *testing.T) {
+	h := newTestHub(t)
+	h.store = &lookReadErrorStore{readErr: context.Canceled}
+	testGETReadCancellation(t, h, "/api/v1/looks", http.StatusInternalServerError, "look: read choice: context canceled")
 }
 
 func TestLookChoiceDistinguishesReadFailure(t *testing.T) {

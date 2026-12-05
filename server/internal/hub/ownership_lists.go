@@ -164,6 +164,9 @@ func (h *Hub) mergedAsk(w http.ResponseWriter, r *http.Request) ([]string, []byt
 	} else if r.Method == http.MethodGet && slices.Contains(extwire.KeptRoutes, r.URL.Path) {
 		ids, err = h.retainedListManagers(r.Context())
 		if err != nil {
+			if writeClientClosedRequest(w, r) {
+				return nil, nil, false
+			}
 			writeErr(w, http.StatusServiceUnavailable, err)
 			return nil, nil, false
 		}

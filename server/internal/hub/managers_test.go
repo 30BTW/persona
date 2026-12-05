@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -24,6 +25,21 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+type rosterReadErrorStore struct{ *memManagerStore }
+
+func (s *rosterReadErrorStore) BusIdentities(ctx context.Context) ([]db.BusIdentity, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("roster read: %w", context.Canceled)
+}
+
+func TestManagersClientCanceledRequestIs499(t *testing.T) {
+	h := newTestHub(t)
+	h.bus.idents = &rosterReadErrorStore{newMemManagerStore()}
+	testGETReadCancellation(t, h, "/api/v1/managers", http.StatusServiceUnavailable, `code=internal detail="roster read: context canceled"`)
+}
 
 // managersHub is newBusHub with no install codes and no default picked.
 func managersHub(t *testing.T) (*Hub, *httptest.Server, *db.DB) {

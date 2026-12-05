@@ -342,6 +342,9 @@ func (h *Hub) lookRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/looks", func(w http.ResponseWriter, r *http.Request) {
 		chosen, err := h.lookChoice(r.Context())
 		if err != nil {
+			if writeClientClosedRequest(w, r) {
+				return
+			}
 			h.logf("look: read choice: %v", err)
 			writeErr(w, http.StatusInternalServerError, i18n.Err("http-status.internal"))
 			return
