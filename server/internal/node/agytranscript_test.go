@@ -554,3 +554,40 @@ func TestAgyUserTextPreservesAttributedQuoteWithLiteralContextTag(t *testing.T) 
 		}
 	}
 }
+
+func TestAgyLocalFileURLToPathParityWithFileLinks(t *testing.T) {
+	blocked := []string{
+		"file:///foo/../api/v1/sessions",
+		"file:///api/./v1/sessions",
+		"file:///api//v1/sessions",
+		"file:///api/%761/%ZZ",
+		"file:///%2f/evil.com",
+		"file:///%2f",
+		"file:///tmp/a%0ab",
+		"file:///tmp/a%1fb",
+		"file:///tmp/a%7fb",
+		"file:///api/v1",
+		"file:///API/V1/sessions",
+		"file://localhost/foo/../api/v1/sessions",
+	}
+	for _, raw := range blocked {
+		if got := agyLocalFileURLToPath(raw); got != "" {
+			t.Errorf("agyLocalFileURLToPath(%q) = %q, want empty (blocked)", raw, got)
+		}
+	}
+
+	allowed := []struct {
+		raw, want string
+	}{
+		{"file:///Users/demo/project/main.go", "/Users/demo/project/main.go"},
+		{"file:///Users/demo/project/main.go#L10", "/Users/demo/project/main.go#L10"},
+		{"file://localhost/Users/demo/file%20name.txt", "/Users/demo/file%20name.txt"},
+		{"file:///C:/Users/demo/main.go#L5", "C:/Users/demo/main.go#L5"},
+		{"file:///C%3a/Users/demo/main.go", "C:/Users/demo/main.go"},
+	}
+	for _, tc := range allowed {
+		if got := agyLocalFileURLToPath(tc.raw); got != tc.want {
+			t.Errorf("agyLocalFileURLToPath(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -645,6 +645,43 @@ var (
 	agyWinDriveRe = lazyre.New(`^/([A-Za-z])(?::|%3[Aa])/(.+)$`)
 )
 
+func agyHexNibble(b byte) (byte, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+// agyDecodeSafe decodes every valid %XX escape piecewise without failing open on unrelated invalid % sequences,
+// matching decodeSafe in integrations/antigravity/src/file-links.ts.
+func agyDecodeSafe(s string) string {
+	if !strings.ContainsRune(s, '%') {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '%' && i+2 < len(s) {
+			if hi, ok1 := agyHexNibble(s[i+1]); ok1 {
+				if lo, ok2 := agyHexNibble(s[i+2]); ok2 {
+					out.WriteByte((hi << 4) | lo)
+					i += 3
+					continue
+				}
+			}
+		}
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String()
+}
+
 func agyLocalFileURLToPath(dest string) string {
 	if len(dest) <= 8 || !strings.EqualFold(dest[:7], "file://") {
 		return ""
@@ -673,15 +710,17 @@ func agyLocalFileURLToPath(dest string) string {
 	default:
 		return ""
 	}
-	if p == "/" || strings.HasPrefix(p, "//") {
+	decoded := agyDecodeSafe(p)
+	if p == "/" || strings.HasPrefix(p, "//") || decoded == "/" || strings.HasPrefix(decoded, "//") {
 		return ""
 	}
-	decoded := p
-	if u, err := url.PathUnescape(p); err == nil {
-		decoded = u
+	for i := 0; i < len(decoded); i++ {
+		if decoded[i] < 0x20 || decoded[i] == 0x7f {
+			return ""
+		}
 	}
-	lower := strings.ToLower(decoded)
-	if lower == "/api/v1" || strings.HasPrefix(lower, "/api/v1/") {
+	norm := strings.ToLower(path.Clean(decoded))
+	if norm == "/api/v1" || strings.HasPrefix(norm, "/api/v1/") {
 		return ""
 	}
 	if m := agyWinDriveRe.FindStringSubmatch(p); m != nil {
