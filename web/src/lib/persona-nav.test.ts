@@ -40,6 +40,7 @@ describe("Persona is the front door (#1239)", () => {
     expect(sidebarActiveKey({ name: "persona" }, undefined)).toBe("persona");
     expect(sidebarActiveKey({ name: "persona-new" }, "main")).toBe("j:new");
     expect(sidebarActiveKey({ name: "history" }, "main")).toBe("history");
+    expect(sidebarActiveKey({ name: "history", origin: "archived" }, "main")).toBe("history");
     expect(sidebarActiveKey({ name: "history", origin: "inbox" }, "main")).toBe("auto:inbox");
     expect(sidebarActiveKey({ name: "home" }, "main")).toBe("home");
     expect(sidebarActiveKey({ name: "machine", mid: "mac" }, "main")).toBe("machines");

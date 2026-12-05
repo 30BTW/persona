@@ -29,7 +29,8 @@ export function sidebarActiveKey(route: Route, main?: string, from?: string): st
     case "track":
       return spaceNavKey(r.slug);
     case "history":
-      return r.origin ? `auto:${r.origin}` : "history";
+      // /history/archived is the All chats page's own Archived view (#21060), not an automatic-origin group.
+      return !r.origin || r.origin === "archived" ? "history" : `auto:${r.origin}`;
     case "machine":
       return "machines";
     case "agents":
