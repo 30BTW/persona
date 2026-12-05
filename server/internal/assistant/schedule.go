@@ -2388,8 +2388,6 @@ func (s *Service) Run(ctx context.Context) {
 	go s.urgentLoop(ctx)                   // urgent calls' retries and reminders (urgent_call_loop.go)
 	go s.attentionLoop(ctx)                // the attention mode's end (attention.go)
 	go s.channelLoop(ctx)                  // the channels' runs that lost their watcher (channels.go)
-	go s.knowledge.Loop(ctx)               // the knowledge base (kb.go)
-	go s.knowledge.HistoryLoop(ctx)        // importing chats' older history into it, off by default (kbhistory/history.go)
 	go s.memoryDreamLoop(ctx)              // consolidating assistant memory, off by default
 	go s.mainAutoRotateLoop(ctx)           // archiving idle main chats with a summary handoff, off by default
 	go s.autoFreshSegmentLoop(ctx)         // opt-in idle fresh_segment rotation keeping logical IDs, off by default
@@ -2415,6 +2413,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.failureNoticeLoop(ctx) // retrying scheduled failure/recovery notices (schedule_failure_notices.go)
 	go s.wakeOnLoop(ctx)        // follow-ups that wait for a reply in a chat (schedule_wake_on.go)
 	go s.commandGate.Run(ctx)
+	s.kernel.StartLoops(ctx) // the loops the modules registered through the kernel (kernel/seam: the knowledge base's)
 	s.scheduleLoop(ctx)
 	s.todoViewsStop() // the To-dos view's timers (todo_view_push.go)
 	s.stopIdleArchiveAuditRetry()

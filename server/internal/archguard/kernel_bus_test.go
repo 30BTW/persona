@@ -22,19 +22,30 @@ import (
 // module. This guard reads the dispatch's cases from the source, so it holds without running package assistant's
 // tests (TestTheCentralSwitchLeavesTheKernelsBusMethods there sends each listed name through BusHub.request).
 
-// busDispatch are the functions that answer the assistant's bus calls besides its kernel, by package, receiver and
-// name: BusHub.request, with each function of its package it hands the method name to, the knowledge component's
-// Request, which it hands the name to across packages (#22547), and the Request of the extension manager and of the
-// devices, which BusHub.request calls through its Options (assistant/main.go makes them with extmgr.New and
-// devices.New).
-var busDispatch = []struct{ dir, recv, name string }{
-	{"internal/assistant", "BusHub", "request"},
-	{"internal/assistant/knowledge", "Component", "Request"},
-	{"internal/extmgr", "Manager", "Request"},
-	{"internal/devices", "Devices", "Request"},
+// A dispatchEntry is a function that answers the assistant's bus calls or takes the hub's events besides its kernel,
+// by package, receiver and name, and the expression its body reads the call's or event's name from (its second
+// parameter, or a field of it).
+type dispatchEntry struct{ dir, recv, name, expr string }
+
+// busDispatch are the functions that answer the assistant's bus calls besides its kernel: BusHub.request, with each
+// function of its package it hands the method name to, and the Request of the extension manager and of the devices,
+// which BusHub.request calls through its Options (assistant/main.go makes them with extmgr.New and devices.New). The
+// knowledge base's kb.* calls are its kernel module's since #22702, so its Request is no longer among them.
+var busDispatch = []dispatchEntry{
+	{"internal/assistant", "BusHub", "request", "method"},
+	{"internal/extmgr", "Manager", "Request", "method"},
+	{"internal/devices", "Devices", "Request", "method"},
 }
 
-// moduleMethodsDir is the package whose addModuleMethods calls list the modules' bus methods.
+// eventDispatch are the functions that take the hub's events besides the assistant's kernel: BusHub.event, with each
+// function of its package it hands the event's name to (Service.FleetEvent). A module's event (assistantwire's
+// addModuleEvents, which seam.NewBusEvent reads) is taken in BusHub.event's default branch, after its own cases.
+var eventDispatch = []dispatchEntry{
+	{"internal/assistant", "BusHub", "event", "ev.name"},
+}
+
+// moduleMethodsDir is the package whose addModuleMethods and addModuleEvents calls list the modules' bus methods and
+// events.
 const moduleMethodsDir = "internal/assistantwire"
 
 const moduleMethodsHint = "a module's bus method is a name nothing else answers: drop the central case, or take the " +
@@ -53,6 +64,126 @@ func TestModuleBusMethodsAreNoCentralCase(t *testing.T) {
 	}
 }
 
+// TestModuleBusEventsAreNoCentralCase is TestModuleBusMethodsAreNoCentralCase for the hub's events: a name a domain
+// lists as a module's event (addModuleEvents) is no case of BusHub.event or of a function it hands the name to, since
+// such a case would take the event first and leave the module's dead.
+func TestModuleBusEventsAreNoCentralCase(t *testing.T) {
+	failures, err := checkModuleList(newSourceTree(nil), moduleEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range failures {
+		t.Error(f)
+	}
+}
+
+// The events guard on planted sources: a case for a listed event in BusHub.event, a comparison in a function it hands
+// the name to and a name listed twice each fail, and it reads the cases of BusHub.event and of FleetEvent.
+func TestModuleBusEventsGuardFindsPlantedCases(t *testing.T) {
+	cases, unread, err := newSourceTree(nil).casesOf(eventDispatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unread) > 0 {
+		t.Errorf("cases the guard cannot read on the tree as it is: %v", unread)
+	}
+	for _, want := range []string{"session.user_spoke", "managers", "fleet.clients"} {
+		if !slices.ContainsFunc(cases, func(c busCase) bool { return c.value == want && !c.prefix }) {
+			t.Errorf("the guard does not read %s among BusHub.event's cases", want)
+		}
+	}
+	plant := func(path, old, new string) map[string]string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(serverDir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), old) {
+			t.Fatalf("%s no longer has %q: plant the case elsewhere", path, old)
+		}
+		return map[string]string{path: strings.Replace(string(b), old, new, 1)}
+	}
+	const managers = "\tcase \"managers\":"
+	const clients = "\tcase assistantwire.EventClients:\n"
+	for _, c := range []struct {
+		name    string
+		planted map[string]string
+		want    string
+	}{
+		{"a case in BusHub.event", plant("internal/assistant/bus.go", managers, "\tcase assistantwire.EventKBKick:\n"+managers),
+			"kb.kick is listed as a module's bus event"},
+		{"a case in a function it hands the name to", plant("internal/assistant/fleet_events.go", clients,
+			"\tcase assistantwire.EventKBAgentTurn:\n\t\treturn true\n"+clients), "kb.agent_turn is listed as a module's bus event"},
+		{"a name listed twice", map[string]string{"internal/assistantwire/planted_events.go": "package assistantwire\n\n" +
+			"func init() { addModuleEvents(EventKBKick) }\n"}, "kb.kick is listed as a module's bus event twice"},
+	} {
+		failures, err := checkModuleList(newSourceTree(c.planted), moduleEvents)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !slices.ContainsFunc(failures, func(f string) bool { return strings.Contains(f, c.want) }) {
+			t.Errorf("%s: the guard reports %q, want one with %q", c.name, failures, c.want)
+		}
+	}
+}
+
+// The knowledge base's bus calls, events, loops and hello and stop hooks come through its kernel module (#22702,
+// internal/assistant/knowledge/module.go), so the central lines that wired them name it no more: bus.go (BusHub.request,
+// event, onHello and Serve) and Service.Run (schedule.go) use no identifier with "knowledge" in it, in any case.
+// Comments do not count. The rest of the root may still call the component as the port it is (s.knowledge.Get, Dir).
+const knowledgeCentralHint = "register the knowledge base's entry through its module instead " +
+	"(internal/assistant/knowledge/module.go: Kernel.Bus, Event, Loop, Helloed, Stopped; " +
+	"docs/server/architecture.md \"Validated and sealed\")"
+
+// TestCentralLinesNameNoKnowledgeCode fails on an identifier with "knowledge" in it in bus.go or in Service.Run.
+func TestCentralLinesNameNoKnowledgeCode(t *testing.T) {
+	fset := token.NewFileSet()
+	files := assistantFiles(t, fset)
+	bus, schedule := files["bus.go"], files["schedule.go"]
+	if bus == nil || schedule == nil {
+		t.Fatalf("%s/bus.go or schedule.go is gone: move this guard with its lines", assistantDir)
+	}
+	var run *ast.FuncDecl
+	for _, d := range schedule.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "Run" && fn.Recv != nil && len(fn.Recv.List) == 1 &&
+			receiverType(fn.Recv.List[0].Type) == "Service" {
+			run = fn
+		}
+	}
+	if run == nil {
+		t.Fatalf("%s/schedule.go has no Service.Run: move this guard with its loops", assistantDir)
+	}
+	for _, c := range []struct {
+		where string
+		n     ast.Node
+	}{{"bus.go", bus}, {"Service.Run", run}} {
+		for _, id := range knowledgeIdents(c.n) {
+			t.Errorf("%s: %s names the knowledge base's %s: %s", pos(fset, id), c.where, id.Name, knowledgeCentralHint)
+		}
+	}
+	// Planted: the central line #22702 removed from BusHub.request is found again.
+	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", "package assistant\n\nfunc (b *BusHub) request() {\n"+
+		"\tif out, ok, err := s.knowledge.Request(ctx, method, params); ok {\n\t\treturn out, err\n\t}\n}\n", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := knowledgeIdents(f); len(got) != 1 || got[0].Name != "knowledge" {
+		t.Errorf("the guard finds %v in a planted s.knowledge.Request, want the one knowledge", got)
+	}
+}
+
+// knowledgeIdents are the identifiers under n with "knowledge" in their name, in any case.
+func knowledgeIdents(n ast.Node) []*ast.Ident {
+	var out []*ast.Ident
+	ast.Inspect(n, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && strings.Contains(strings.ToLower(id.Name), "knowledge") {
+			out = append(out, id)
+		}
+		return true
+	})
+	return out
+}
+
 // The guard on planted sources: a case for a listed name in BusHub.request, a comparison in a function it hands the
 // name to, a listed name the devices answer, a name listed twice and a case it cannot read each fail. It reads the
 // cases of every part of the dispatch, the functions it is handed to included.
@@ -66,7 +197,6 @@ func TestModuleBusMethodsGuardFindsPlantedCases(t *testing.T) {
 	}
 	for _, want := range []string{
 		"http.request",              // BusHub.request's own switch
-		"kb.owner",                  // the knowledge component's Request, which it hands the name to
 		"assistant.extension_event", // extensionEventRequest's comparison
 		"devices.call",              // its comparison after the kernel
 		"extensions.accept",         // the extension manager's Request
@@ -125,17 +255,32 @@ func TestModuleBusMethodsGuardFindsPlantedCases(t *testing.T) {
 	}
 }
 
+// A moduleList is one list of the names the kernel's modules take (assistantwire's addModuleMethods or
+// addModuleEvents), and the central dispatch that may not take them itself.
+type moduleList struct {
+	add, kind string
+	dispatch  []dispatchEntry
+}
+
+var (
+	moduleMethods = moduleList{"addModuleMethods", "bus method", busDispatch}
+	moduleEvents  = moduleList{"addModuleEvents", "bus event", eventDispatch}
+)
+
 // checkModuleBusMethods is what the guard reports of the tree s: each listed module bus method that the central
 // dispatch answers, by a case or a prefix it routes, each name listed twice, and each case whose name it cannot read.
-func checkModuleBusMethods(s *sourceTree) ([]string, error) {
-	listed, err := s.moduleMethods()
+func checkModuleBusMethods(s *sourceTree) ([]string, error) { return checkModuleList(s, moduleMethods) }
+
+// checkModuleList is checkModuleBusMethods for the names l lists and the dispatch it keeps them off.
+func checkModuleList(s *sourceTree, l moduleList) ([]string, error) {
+	listed, err := s.listed(l.add)
 	if err != nil {
 		return nil, err
 	}
 	if len(listed) == 0 {
-		return nil, fmt.Errorf("%s lists no module bus method (addModuleMethods): point the guard at the list", moduleMethodsDir)
+		return nil, fmt.Errorf("%s lists no module %s (%s): point the guard at the list", moduleMethodsDir, l.kind, l.add)
 	}
-	cases, unread, err := s.dispatchCases()
+	cases, unread, err := s.casesOf(l.dispatch)
 	if err != nil {
 		return nil, err
 	}
@@ -147,15 +292,15 @@ func checkModuleBusMethods(s *sourceTree) ([]string, error) {
 	first := map[string]string{}
 	for _, m := range listed {
 		if at, twice := first[m.value]; twice {
-			failures = append(failures, fmt.Sprintf("%s: %s is listed as a module's bus method twice (first at %s)",
-				m.at, m.value, at))
+			failures = append(failures, fmt.Sprintf("%s: %s is listed as a module's %s twice (first at %s)",
+				m.at, m.value, l.kind, at))
 			continue
 		}
 		first[m.value] = m.at
 		for _, c := range cases {
 			if c.value == m.value && !c.prefix || c.prefix && strings.HasPrefix(m.value, c.value) {
-				failures = append(failures, fmt.Sprintf("%s: %s is listed as a module's bus method, and the central "+
-					"dispatch answers it at %s (%s): %s", m.at, m.value, c.at, c.text, moduleMethodsHint))
+				failures = append(failures, fmt.Sprintf("%s: %s is listed as a module's %s, and the central "+
+					"dispatch answers it at %s (%s): %s", m.at, m.value, l.kind, c.at, c.text, moduleMethodsHint))
 			}
 		}
 	}
@@ -165,8 +310,9 @@ func checkModuleBusMethods(s *sourceTree) ([]string, error) {
 // A listedMethod is a name a domain lists as a module's bus method, and where.
 type listedMethod struct{ value, at string }
 
-// moduleMethods are the names moduleMethodsDir's addModuleMethods calls list, each a string literal or constant.
-func (s *sourceTree) moduleMethods() ([]listedMethod, error) {
+// listed are the names moduleMethodsDir's calls of add (addModuleMethods, addModuleEvents) list, each a string literal
+// or constant.
+func (s *sourceTree) listed(add string) ([]listedMethod, error) {
 	p, err := s.pkg(moduleMethodsDir)
 	if err != nil {
 		return nil, err
@@ -179,7 +325,7 @@ func (s *sourceTree) moduleMethods() ([]listedMethod, error) {
 			if !ok {
 				return true
 			}
-			if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "addModuleMethods" {
+			if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != add {
 				return true
 			}
 			for _, a := range call.Args {
@@ -194,7 +340,7 @@ func (s *sourceTree) moduleMethods() ([]listedMethod, error) {
 		})
 	}
 	if len(bad) > 0 {
-		return nil, fmt.Errorf("list each module bus method as a string constant, so the guard reads it: %s", strings.Join(bad, ", "))
+		return nil, fmt.Errorf("list each module bus method and event as a string constant, so the guard reads it: %s", strings.Join(bad, ", "))
 	}
 	return out, nil
 }
@@ -207,12 +353,17 @@ type busCase struct {
 	text   string
 }
 
-// dispatchCases reads the cases of busDispatch's functions: the labels of a switch on the method name, the names it is
-// compared with (== and !=) and the prefixes it is routed on (strings.HasPrefix and the like); and the same in each
-// function of the package the name is handed to as an argument, under that function's own name for the parameter.
-// unread are the cases whose name the guard cannot read: it compares names, so a case is a string literal or constant.
+// dispatchCases reads the cases of busDispatch's functions (casesOf).
 func (s *sourceTree) dispatchCases() (cases []busCase, unread []string, err error) {
-	for _, d := range busDispatch {
+	return s.casesOf(busDispatch)
+}
+
+// casesOf reads the cases of dispatch's functions: the labels of a switch on the name, the names it is compared with
+// (== and !=) and the prefixes it is routed on (strings.HasPrefix and the like); and the same in each function of the
+// package the name is handed to as an argument, under that function's own name for the parameter. unread are the
+// cases whose name the guard cannot read: it compares names, so a case is a string literal or constant.
+func (s *sourceTree) casesOf(dispatch []dispatchEntry) (cases []busCase, unread []string, err error) {
+	for _, d := range dispatch {
 		p, err := s.pkg(d.dir)
 		if err != nil {
 			return nil, nil, err
@@ -246,7 +397,7 @@ func (s *sourceTree) dispatchCases() (cases []busCase, unread []string, err erro
 				seen[r.fn] = map[string]bool{}
 			}
 			seen[r.fn][param] = true
-			isParam := func(e ast.Expr) bool { id, ok := e.(*ast.Ident); return ok && id.Name == param }
+			isParam := func(e ast.Expr) bool { return types.ExprString(e) == param }
 			add := func(e ast.Expr, prefix bool) {
 				text := types.ExprString(e)
 				v, ok := s.value(p, r.file, e)
@@ -295,11 +446,11 @@ func (s *sourceTree) dispatchCases() (cases []busCase, unread []string, err erro
 			})
 		}
 		entry := byName[d.name][i]
-		if paramName(entry.fn, 1) != "method" {
-			return nil, nil, fmt.Errorf("(*%s).%s in %s no longer takes the method name second, as method: point the "+
-				"guard at the parameter", d.recv, d.name, d.dir)
+		if root, _, _ := strings.Cut(d.expr, "."); paramName(entry.fn, 1) != root {
+			return nil, nil, fmt.Errorf("(*%s).%s in %s no longer takes the name second, as %s: point the guard at "+
+				"the parameter", d.recv, d.name, d.dir, d.expr)
 		}
-		walk(entry, "method")
+		walk(entry, d.expr)
 	}
 	return cases, unread, nil
 }

@@ -18,12 +18,24 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// What the hub asks of the knowledge base and tells it (assistantwire.MethodKB*, EventKB*; BusHub passes them here):
-// the hub's own features that read it (the inbox's AI twin, the agents' triage), deleting a source's data, the posts
-// of the connectors' programs; a source with something new, an agent's finished turn.
+// What the hub asks of the knowledge base and tells it (assistantwire.MethodKB*, EventKB*; the kernel hands them to
+// the functions below, module.go): the hub's own features that read it (the inbox's AI twin, the agents' triage),
+// deleting a source's data, the posts of the connectors' programs; a source with something new, an agent's finished
+// turn.
 
-// Request answers one of the hub's kb.* calls; false for any other method.
+// Request answers one of the hub's kb.* calls with the functions the kernel answers it with (module.go); false for any
+// other method, a kb.* one assistantwire does not list as the module's (kb.go) included, so a case added here alone
+// fails its own tests, and TestModuleAnswersTheHubsCallsAsRequestDoes holds the listed ones to the kernel's answers.
+//
+// Only tests call Request, Event and RPCRequest since the bus answers through the kernel (#22702): the root's kb tests
+// and knowledge_ui_test.go, and this package's. They are test hooks, with End, that cannot live in hooks.go (other
+// code uses their names: http.Request, Registry.Event), so archguard's componentTestEntries lists them by name and
+// keeps production code off them: unexport or delete them once those tests ask the kernel (Registry.Answer, Event
+// and Stopped) or move into this package (#22701).
 func (c *Component) Request(ctx context.Context, method string, params json.RawMessage) (any, bool, error) {
+	if !assistantwire.IsModuleMethod(method) {
+		return nil, false, nil
+	}
 	if out, ok, err := c.RPCRequest(ctx, method, params); ok {
 		return out, true, err
 	}
@@ -37,72 +49,110 @@ func (c *Component) Request(ctx context.Context, method string, params json.RawM
 	case assistantwire.MethodKBOwner:
 		return answerRequest(ctx, assistantwire.KBOwnerMethod, func(out any) error {
 			return DecodeParams(method, params, out)
-		}, func(ctx context.Context, _ buswire.None) (assistantwire.KBOwner, error) {
-			out, err := c.kbOwner(ctx)
-			return out, kbError(err)
-		})
+		}, c.kbOwnerCall)
 	case assistantwire.MethodKBContext:
-		return answerRequest(ctx, assistantwire.KBContextMethod, decode, func(ctx context.Context, p assistantwire.KBContextParams) (assistantwire.KBContextResult, error) {
-			return assistantwire.KBContextResult{Context: c.ChatContext(ctx, string(p.ChatID))}, nil
-		})
+		return answerRequest(ctx, assistantwire.KBContextMethod, decode, c.kbContextCall)
 	case assistantwire.MethodKBProjects:
-		return answerRequest(ctx, assistantwire.KBProjectsMethod, decode, func(ctx context.Context, p assistantwire.KBProjectsParams) (assistantwire.KBProjectsResult, error) {
-			out := assistantwire.KBProjectsResult{Projects: []assistantwire.KBProject{}}
-			if e, _ := c.Get(ctx); e != nil {
-				for _, pr := range e.ProjectsForDir(string(p.MachineID), p.Cwd) {
-					out.Projects = append(out.Projects, assistantwire.KBProject{Slug: pr.Slug, Name: pr.Name})
-				}
-			}
-			return out, nil
-		})
+		return answerRequest(ctx, assistantwire.KBProjectsMethod, decode, c.kbProjectsCall)
 	case assistantwire.MethodKBForget:
-		return answerRequest(ctx, assistantwire.KBForgetMethod, decode, func(ctx context.Context, p assistantwire.KBForget) (assistantwire.KBForgotten, error) {
-			out, err := c.Forget(ctx, p.Source, p.ArchiveSources...)
-			return out, kbError(err)
-		})
+		return answerRequest(ctx, assistantwire.KBForgetMethod, decode, c.kbForgetCall)
 	case assistantwire.MethodKBPostsPut:
-		return answerRequest(ctx, assistantwire.KBPostsPutMethod, decode, func(ctx context.Context, p assistantwire.KBPosts) (assistantwire.KBPostsPutResult, error) {
-			statuses, err := c.PutPosts(ctx, p)
-			return assistantwire.KBPostsPutResult{Statuses: statuses}, err
-		})
+		return answerRequest(ctx, assistantwire.KBPostsPutMethod, decode, c.kbPostsPutCall)
 	case assistantwire.MethodKBPostsComments:
-		return answerRequest(ctx, assistantwire.KBPostsCommentsMethod, decode, func(ctx context.Context, p assistantwire.KBPosts) (assistantwire.KBPostsCommentsAck, error) {
-			return assistantwire.KBPostsCommentsAck{}, c.kbPutComments(ctx, p)
-		})
+		return answerRequest(ctx, assistantwire.KBPostsCommentsMethod, decode, c.kbPostsCommentsCall)
 	case assistantwire.MethodKBPostsPending:
-		return answerRequest(ctx, assistantwire.KBPostsPendingMethod, decode, func(ctx context.Context, p assistantwire.KBPosts) (assistantwire.KBPostsPendingResult, error) {
-			posts, err := c.kbPendingPosts(ctx, p)
-			return assistantwire.KBPostsPendingResult{Posts: posts}, err
-		})
+		return answerRequest(ctx, assistantwire.KBPostsPendingMethod, decode, c.kbPostsPendingCall)
 	case assistantwire.MethodKBArchivedChats:
-		return answerRequest(ctx, assistantwire.KBArchivedChatsMethod, decode, func(ctx context.Context, p assistantwire.KBPosts) (assistantwire.KBArchivedChatsResult, error) {
-			chats, err := c.kbArchivedChats(ctx, p)
-			return assistantwire.KBArchivedChatsResult{Chats: chats}, err
-		})
+		return answerRequest(ctx, assistantwire.KBArchivedChatsMethod, decode, c.kbArchivedChatsCall)
 	}
 	return nil, false, nil
 }
 
-// Event takes one of the hub's kb.* events; false for any other.
+// kbOwnerCall is kb.owner: the owner's identities the knowledge base keeps.
+func (c *Component) kbOwnerCall(ctx context.Context, _ buswire.None) (assistantwire.KBOwner, error) {
+	out, err := c.kbOwner(ctx)
+	return out, kbError(err)
+}
+
+// kbContextCall is kb.context: what the knowledge base knows about one chat (ChatContext).
+func (c *Component) kbContextCall(ctx context.Context, p assistantwire.KBContextParams) (assistantwire.KBContextResult, error) {
+	return assistantwire.KBContextResult{Context: c.ChatContext(ctx, string(p.ChatID))}, nil
+}
+
+// kbProjectsCall is kb.projects: the projects whose code directories hold a directory on a machine.
+func (c *Component) kbProjectsCall(ctx context.Context, p assistantwire.KBProjectsParams) (assistantwire.KBProjectsResult, error) {
+	out := assistantwire.KBProjectsResult{Projects: []assistantwire.KBProject{}}
+	if e, _ := c.Get(ctx); e != nil {
+		for _, pr := range e.ProjectsForDir(string(p.MachineID), p.Cwd) {
+			out.Projects = append(out.Projects, assistantwire.KBProject{Slug: pr.Slug, Name: pr.Name})
+		}
+	}
+	return out, nil
+}
+
+// kbForgetCall is kb.forget: a connector's knowledge content goes (Forget).
+func (c *Component) kbForgetCall(ctx context.Context, p assistantwire.KBForget) (assistantwire.KBForgotten, error) {
+	out, err := c.Forget(ctx, p.Source, p.ArchiveSources...)
+	return out, kbError(err)
+}
+
+// kbPostsPutCall is kb.posts_put: the posts a connector's program hands the hub (PutPosts).
+func (c *Component) kbPostsPutCall(ctx context.Context, p assistantwire.KBPosts) (assistantwire.KBPostsPutResult, error) {
+	statuses, err := c.PutPosts(ctx, p)
+	return assistantwire.KBPostsPutResult{Statuses: statuses}, err
+}
+
+// kbPostsCommentsCall is kb.posts_comments: a post's comments.
+func (c *Component) kbPostsCommentsCall(ctx context.Context, p assistantwire.KBPosts) (assistantwire.KBPostsCommentsAck, error) {
+	return assistantwire.KBPostsCommentsAck{}, c.kbPutComments(ctx, p)
+}
+
+// kbPostsPendingCall is kb.posts_pending: the posts still to be read whole.
+func (c *Component) kbPostsPendingCall(ctx context.Context, p assistantwire.KBPosts) (assistantwire.KBPostsPendingResult, error) {
+	posts, err := c.kbPendingPosts(ctx, p)
+	return assistantwire.KBPostsPendingResult{Posts: posts}, err
+}
+
+// kbArchivedChatsCall is kb.archived_chats: the chats a connector's sources have archived.
+func (c *Component) kbArchivedChatsCall(ctx context.Context, p assistantwire.KBPosts) (assistantwire.KBArchivedChatsResult, error) {
+	chats, err := c.kbArchivedChats(ctx, p)
+	return assistantwire.KBArchivedChatsResult{Chats: chats}, err
+}
+
+// Event takes one of the hub's kb.* events with the functions the kernel takes it with (module.go); false for any
+// other, one assistantwire does not list as the module's (kb.go) included. A test hook, as Request is.
 func (c *Component) Event(ctx context.Context, name string, params json.RawMessage) (bool, error) {
-	switch name {
-	case assistantwire.EventKBKick:
-		var k assistantwire.KBKick
-		if len(params) > 0 {
-			_ = json.Unmarshal(params, &k) // a manager before #1562 sends {}: only the round
-		}
-		c.kbNoteKick(k)
-		c.kbKick()
-	case assistantwire.EventKBAgentTurn:
-		var t assistantwire.KBAgentTurn
-		if err := json.Unmarshal(params, &t); err != nil {
-			return true, err
-		}
-		c.AgentTurn(ctx, t)
-	default:
+	if !assistantwire.IsModuleEvent(name) {
 		return false, nil
 	}
-	return true, nil
+	switch name {
+	case assistantwire.EventKBKick:
+		return true, c.kickEvent(ctx, params)
+	case assistantwire.EventKBAgentTurn:
+		return true, c.agentTurnEvent(ctx, params)
+	}
+	return false, nil
+}
+
+// kickEvent takes kb.kick: the loop goes round soon, and reads what the kick names at that round.
+func (c *Component) kickEvent(_ context.Context, params json.RawMessage) error {
+	var k assistantwire.KBKick
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &k) // a manager before #1562 sends {}: only the round
+	}
+	c.kbNoteKick(k)
+	c.kbKick()
+	return nil
+}
+
+// agentTurnEvent takes kb.agent_turn: an agent's finished turn (AgentTurn); params that do not decode are the error.
+func (c *Component) agentTurnEvent(ctx context.Context, params json.RawMessage) error {
+	var t assistantwire.KBAgentTurn
+	if err := json.Unmarshal(params, &t); err != nil {
+		return err
+	}
+	c.AgentTurn(ctx, t)
+	return nil
 }
 
 // ChatContext is what the knowledge base knows about a chat and its first three projects (shared/kb_blocks.md):

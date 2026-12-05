@@ -17,7 +17,8 @@ import (
 // part of the component's surface, so each one has to go as the tests that use it move into the component. Two rules
 // hold that: production code never calls one, and a PR may only remove them.
 //
-// The hooks of one component live in one file of their own, hooks.go, so the rules read them from the source.
+// The hooks of one component live in one file of their own, hooks.go, so the rules read them from the source; the few
+// whose names production code also uses for other things are listed by name instead (componentTestEntries).
 
 // componentHooks are the components whose hooks.go a PR may only shrink: the file, and how many declarations it has
 // now (top-level functions and methods, each counted once). Lower the count in the PR that removes one; never raise
@@ -54,26 +55,7 @@ func TestComponentTestHooksOnlyShrink(t *testing.T) {
 func TestComponentTestHooksAreNotCalledInProduction(t *testing.T) {
 	for _, c := range componentHooks {
 		names := componentHookNames(t, c.file)
-		pkgDir := filepath.Dir(filepath.Join(serverDir, c.file))
-		root := filepath.Join(serverDir, "internal")
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if d.Name() == "testdata" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || filepath.Dir(path) == pkgDir {
-				return nil
-			}
-			f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			rel, _ := filepath.Rel(serverDir, path)
+		productionFilesOutside(t, filepath.Dir(c.file), func(rel string, f *ast.File) {
 			ast.Inspect(f, func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
 				if !ok || !slices.Contains(names, sel.Sel.Name) {
@@ -83,11 +65,38 @@ func TestComponentTestHooksAreNotCalledInProduction(t *testing.T) {
 					"hook keeps it alive forever FIX %s", rel, sel.Sel.Name, c.file, componentHooksHint)
 				return true
 			})
-			return nil
 		})
+	}
+}
+
+// productionFilesOutside hands fn each non-test Go file under internal/ outside pkg (relative to the server module),
+// parsed, with its path relative to the server module; testdata is skipped.
+func productionFilesOutside(t *testing.T, pkg string, fn func(rel string, f *ast.File)) {
+	t.Helper()
+	pkgDir := filepath.Join(serverDir, pkg)
+	err := filepath.WalkDir(filepath.Join(serverDir, "internal"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
+		if d.IsDir() {
+			if d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || filepath.Dir(path) == pkgDir {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(serverDir, path)
+		fn(rel, f)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -125,6 +134,107 @@ func componentHookNames(t *testing.T, file string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// Some test hooks cannot live in hooks.go: entry points production code called until the kernel took their calls
+// over (#22702), so their callers outside the component are now only the root's integration tests, and whose names
+// production code also uses for other things (http.Request, Registry.Event, a span's End), where the name check above
+// would report them all. They are listed here by name instead, and the same two rules hold: a PR may only take one
+// off, and production code outside the component never calls one on the field the root package keeps it in.
+
+// componentTestEntries are the components' test hooks outside hooks.go: the component's package, the root Service's
+// field that holds it, and exactly the names. Take a name off in the PR that deletes or unexports it; never add one.
+var componentTestEntries = []struct {
+	pkg   string
+	field string
+	names []string
+}{
+	// The root's kb tests and knowledge_ui_test.go ask Request, Event and RPCRequest what the kernel answers since
+	// #22702, and its tests that build a Service end the knowledge base with End, which the kernel runs as BusHub.Serve
+	// returns: they go once those tests ask the kernel (Registry.Answer, Event, Stopped) or move into the component.
+	{"internal/assistant/knowledge", "knowledge", []string{"End", "Event", "RPCRequest", "Request"}},
+}
+
+const componentTestEntriesHint = "call the kernel's slot instead (seam.Registry.Answer, Event, Stopped; " +
+	"docs/server/architecture.md \"The assistant root package\")"
+
+// TestComponentTestEntriesOnlyShrink fails when the component's package no longer declares a listed name as a
+// function or method, so the list is lowered as the entries go.
+func TestComponentTestEntriesOnlyShrink(t *testing.T) {
+	for _, c := range componentTestEntries {
+		declared := packageFuncNames(t, c.pkg)
+		for _, name := range c.names {
+			if !slices.Contains(declared, name) {
+				t.Errorf("%s no longer declares %s: take it off componentTestEntries, so it cannot come back", c.pkg, name)
+			}
+		}
+	}
+}
+
+// TestComponentTestEntriesAreNotCalledInProduction fails when a non-test file outside the component's package names
+// one of its listed entries on the root's field for it (s.knowledge.Request): an entry production code calls can never
+// be deleted. The guard finds a planted call, and not the same names on anything else.
+func TestComponentTestEntriesAreNotCalledInProduction(t *testing.T) {
+	for _, c := range componentTestEntries {
+		productionFilesOutside(t, c.pkg, func(rel string, f *ast.File) {
+			for _, sel := range testEntryCalls(f, c.field, c.names) {
+				t.Errorf("RULE component-test-hooks %s names %s.%s, a test hook of %s WHY production code that calls "+
+					"a hook keeps it alive forever FIX %s", rel, c.field, sel.Sel.Name, c.pkg, componentTestEntriesHint)
+			}
+		})
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", "package assistant\n\n"+
+		"func (b *BusHub) Serve(r *http.Request) {\n\tdefer b.svc.knowledge.End()\n"+
+		"\tb.svc.kernel.Event(r.Context(), \"x\", nil)\n\tspan.End()\n}\n", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := testEntryCalls(f, "knowledge", []string{"End", "Event", "Request"})
+	if len(got) != 1 || got[0].Sel.Name != "End" {
+		t.Errorf("the guard finds %d calls in a planted b.svc.knowledge.End, want that one alone", len(got))
+	}
+}
+
+// testEntryCalls are the selectors under f that name one of names on a field called field (x.field.Name).
+func testEntryCalls(f *ast.File, field string, names []string) []*ast.SelectorExpr {
+	var out []*ast.SelectorExpr
+	ast.Inspect(f, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok || !slices.Contains(names, sel.Sel.Name) {
+			return true
+		}
+		if x, ok := sel.X.(*ast.SelectorExpr); ok && x.Sel.Name == field {
+			out = append(out, sel)
+		}
+		return true
+	})
+	return out
+}
+
+// packageFuncNames are the functions and methods the non-test files of pkg (relative to the server module) declare.
+func packageFuncNames(t *testing.T, pkg string) []string {
+	t.Helper()
+	dir := filepath.Join(serverDir, pkg)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("%s: %v (a component that has no test entries left takes its row off componentTestEntries)", pkg, err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, e.Name()), nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok {
+				out = append(out, fn.Name.Name)
+			}
+		}
+	}
+	return out
 }
 
 // The names the root package still re-exports from a component's package, in the one file that holds them: the file

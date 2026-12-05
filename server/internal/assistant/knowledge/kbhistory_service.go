@@ -29,9 +29,9 @@ func (c *Component) HistoryWake() {
 	}
 }
 
-// HistoryLoop runs the import while ctx lasts, looking every minute (at once when woken). Without the knowledge-history
+// historyLoop runs the import while ctx lasts, looking every minute (at once when woken). Without the knowledge-history
 // module there is no import and it returns at once.
-func (c *Component) HistoryLoop(ctx context.Context) {
+func (c *Component) historyLoop(ctx context.Context) {
 	if c.kb.dir == "" || c.host.UI() == nil {
 		return
 	}

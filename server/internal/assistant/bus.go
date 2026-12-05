@@ -281,7 +281,8 @@ func (b *BusHub) Run(ctx context.Context, svc *Service) error {
 	return err
 }
 
-// Serve is Run without svc's own work: the connection alone. It lets svc's knowledge base go for good when it ends.
+// Serve is Run without svc's own work: the connection alone. When it ends, svc's modules stop (kernel/seam: the
+// knowledge base lets its data directory go for good).
 func (b *BusHub) Serve(ctx context.Context, svc *Service) error {
 	if svc.devs != nil {
 		b.opts.Devices = svc.devs
@@ -299,7 +300,7 @@ func (b *BusHub) Serve(ctx context.Context, svc *Service) error {
 	b.mu.Lock()
 	b.svc, b.ctx = svc, ctx
 	b.mu.Unlock()
-	defer svc.knowledge.End()
+	defer svc.kernel.Stopped()
 	defer svc.larkWait(2 * time.Second) // the Feishu agent messages' workers end with the connection's last calls
 	go b.takeEvents(ctx)
 	go b.runOutbox(ctx) // what was made while the hub was away, once it is back (outbox.go)
@@ -425,9 +426,9 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 		}()
 		// The conversations the channels follow (channels_handler.go).
 		go svc.channelsReconnected(context.WithoutCancel(ctx))
-		// Turns the hub sent as it connected can be taken before this answer is kept (events come on their own
-		// goroutine): without the hub's kb settings they could not be filed and wait — now they can.
-		go svc.knowledge.FileWaiting(context.WithoutCancel(ctx))
+		// The modules' hooks for a kept hello (kernel/seam: turns the hub sent as it connected can be taken before
+		// this answer is kept; without the hub's kb settings they could not be filed and wait — now they can).
+		go svc.kernel.Helloed(context.WithoutCancel(ctx))
 	}
 	return nil
 }
@@ -890,9 +891,6 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				return s.healthDeepReport(ctx, b.opts.Extensions), nil
 			})
 	}
-	if out, ok, err := s.knowledge.Request(ctx, method, params); ok { // the knowledge base's (kb_bus.go)
-		return out, err
-	}
 	if out, ok, err := s.conversationsRequest(ctx, method, params); ok { // extensions' assistant.read (conversations_rpc.go)
 		return out, err
 	}
@@ -902,7 +900,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 	if out, ok, err := s.extensionEventRequest(ctx, method, params); ok { // extensions' assistant.event (extension_event.go)
 		return out, err
 	}
-	if out, ok, err := s.kernel.Answer(ctx, method, params); ok { // the modules' (kernel/seam: the Inbox's)
+	if out, ok, err := s.kernel.Answer(ctx, method, params); ok { // the modules' (kernel/seam: the Inbox's, kb.*)
 		return out, err
 	}
 	if e := b.opts.Extensions; e != nil {
@@ -1383,7 +1381,7 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		if s.FleetEvent(ctx, ev.name, ev.params) { // the hub's fleet.* (fleet_events.go)
 			return nil
 		}
-		if ok, err := s.knowledge.Event(ctx, ev.name, ev.params); ok { // the knowledge base's (kb_bus.go)
+		if ok, err := s.kernel.Event(ctx, ev.name, ev.params); ok { // the modules' (kernel/seam: kb.*)
 			return err
 		}
 		return fmt.Errorf("unknown event")

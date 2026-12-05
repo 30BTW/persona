@@ -1101,9 +1101,10 @@ of entry goes through the same design. The central lists keep the entries they h
 ### One registry per Service
 
 - **The registry**: package `seam`, under `server/internal/assistant/kernel`, holds one registry per assistant
-  `Service`, with a slot for each kind of entry. Routes (installed through `Service.handle`), bus methods, the answers
-  to tools, the hooks for a settled turn and a new connection, and snapshot parts are there; listing a tool (each
-  placed after a named anchor tool) and loops come with the steps below. `Kernel.Bus` is where any domain adds a new bus method, not only the
+  `Service`, with a slot for each kind of entry. Routes (installed through `Service.handle`), bus methods and the
+  hub's events, the answers to tools, a module's loops, the hooks for a settled turn, a kept hello, a new connection
+  and the service's stop, and snapshot parts are there; listing a tool (each placed after a named anchor tool) and the
+  package-level front doors come with the steps below. `Kernel.Bus` is where any domain adds a new bus method, not only the
   Inbox.
   Package `kernel` itself hosts the built-in feature modules (`docs/architecture/core-and-modules.md`), which a build
   may leave out and the owner may switch off; the modules registered here are part of Persona Core.
@@ -1128,8 +1129,12 @@ of entry goes through the same design. The central lists keep the entries they h
   1. the registry, with `saved` (S1, #15182);
   2. the Inbox's routes, bus methods, hooks and snapshot part (S4, #15418), as the module "inbox"
      (`server/internal/assistant/inbox_module.go`);
-  3. `registerRoutes` and `registerLoop` (#7891);
-  4. `registerTools`, with or just before the Inbox's tools (S5).
+  3. the knowledge base's bus methods, events, loops and hello and stop hooks (#22702), as the module "knowledge"
+     (`server/internal/assistant/knowledge/module.go`), with the raw bus method and the event, hello and stop slots.
+     Its loops take the `Loop` slot #16163 designed, `server/internal/assistant/kernel/seam/loops.go` as draft
+     #16183 wrote it, which `registerLoop` then adds the listed loops through;
+  4. `registerRoutes` and `registerLoop` (#7891);
+  5. `registerTools`, with or just before the Inbox's tools (S5).
 
   Until a slot exists, its entries go where they went before. The route calls already in `New`, and the tools and
   loops already listed, stay where they are.
@@ -1167,7 +1172,8 @@ func (Module) Name() seam.ModuleName { return seam.NewModuleName("saved") }
   registered. Only their constructors make a `ModuleName` or a `Route`: a zero one is a defect wherever it is used.
 - **The Kernel.** Only `Registry.Register` makes one, for the module it registers, and any method of a zero `Kernel`
   is a defect. It offers the services every module uses (`Route`, `Full` and `BodyError`) and the slots that replace
-  central lines (`Bus`, `Tool`, `TurnSettled`, `Connected` and `Snapshot` below; loops with later steps); never a
+  central lines (`Bus`, `Event`, `Tool`, `Loop`, `TurnSettled`, `Connected`, `Helloed`, `Stopped` and `Snapshot`
+  below); never a
   store, an untyped event or a domain method. `Kernel.Publish(ctx, assistantwire.Event)`, the service that publishes
   contract events to the apps, comes with its first user, saved's events (#15222, with `assistantwire.Event` and a
   golden per event kind): no module of the kernel builds a `map[string]any` event yet. A module takes its own
@@ -1181,17 +1187,35 @@ func (Module) Name() seam.ModuleName { return seam.NewModuleName("saved") }
   by dots (`inbox.repo_mutes`), a name no domain lists as a module's, and a nil `fn`; `Kernel.Bus` refuses a name
   another module registered. A domain lists its modules' methods from an init() in its own wire file,
   `func init() { addModuleMethods(…) }` (`server/internal/assistantwire/module_methods.go`; the Inbox's are in
-  `server/internal/assistantwire/inbox_bus.go`), so a module cannot take a name the central dispatch answers.
+  `server/internal/assistantwire/inbox_bus.go`, the knowledge base's in `server/internal/assistantwire/kb.go`), so a
+  module cannot take a name the central dispatch answers.
   `BusHub.request` asks `Registry.Answer` after its own cases, where the Inbox's switch was, and before the extension
   manager and the devices: the params are decoded into `P` once (a field `P` lacks is ignored), a body that does not
   decode is answered `invalid_params` as the switch answered it, and the reply is encoded as the bus encodes answers.
   `P` and `R` are contract types (`typed-seam-contract` in `TestDomainTyped` checks every instantiation, inferred type
-  arguments included). archguard's `TestModuleBusMethodsAreNoCentralCase` keeps the list off the central
+  arguments included). `seam.NewRawBusMethod[R](name, fn)`, or `NewTypedRawBusMethod` bound to a descriptor, takes
+  the same names and hands `fn` the params as they came, for a module whose calls decode the way an entry of its own
+  decodes them: the knowledge base's kb.* calls share `DecodeParams` with the apps' and MCP's entry, which refuses an
+  unknown field, more than 1 MiB and more than one object, and `NewBusMethod`'s decoder would loosen that; `fn`
+  answers what it refuses itself. archguard's `TestModuleBusMethodsAreNoCentralCase` keeps the list off the central
   dispatch: it reads the cases of `BusHub.request`, of each function in package assistant it hands the method name
   to, and of the extension manager's and the devices' `Request`, and fails on a listed name among them or on a case
   whose name is not a string literal or constant. `TestTheCentralSwitchLeavesTheKernelsBusMethods`
   (`server/internal/assistant/inbox_module_test.go`) sends each listed name through `BusHub.request` with a kernel
   that has no module.
+- **Events.** `seam.NewBusEvent(name, fn)` refuses an empty name, one that is not lower-case words joined by dots
+  (`kb.kick`), a name no domain lists as a module's event and a nil `fn`; `Kernel.Event` refuses a name another module
+  registered. A domain lists its modules' events beside their methods, `func init() { addModuleEvents(…) }`.
+  `BusHub.event` asks `Registry.Event` in its default branch, after its own cases and `FleetEvent`, where the knowledge
+  base's events were taken: `fn` decodes the params as they came (a `kb.kick` from an older hub carries none), and its
+  error is logged with the event's name, as one of the central cases' is. archguard's
+  `TestModuleBusEventsAreNoCentralCase` reads the cases of `BusHub.event` and of each function it hands the name to,
+  and fails on a listed name among them.
+- **Loops.** `seam.NewLoopName(name)` refuses what `seam.NewModuleName` does; `Kernel.Loop(name, run)` refuses a
+  zero name, a name another loop took (whichever module registered it) and a nil `run`. `Service.Run` calls
+  `Registry.StartLoops` once, after the loops it lists and before `scheduleLoop`, and each registered loop runs on a
+  goroutine of its own until Run's context ends, with no recover around it, as the listed ones have none: the knowledge
+  base's `knowledge-archive` and `knowledge-history` loops.
 - **Tools.** `seam.NewTool(name, fn)` refuses an empty name, one that is not lower-case words of `[a-z0-9]` joined by
   single underscores (`owner_messages`), and a nil `fn`; `Kernel.Tool` refuses a name another module registered.
   `Service.runTool` asks `Registry.RunTool` after its own cases and before the feature modules' tools, so a call has
@@ -1204,7 +1228,11 @@ func (Module) Name() seam.ModuleName { return seam.NewModuleName("saved") }
   (`server/internal/assistant/seam_slots.go`). Ids that name no session run no hook and are logged as they came: that
   is the hub's bad input, not a defect. No hook takes `(machine, session string)`.
 - **Handshake.** `Kernel.Connected(func(ctx))`: after each handshake with the hub, once the connection counts as up,
-  on a goroutine of its own (`BusHub.onHello`).
+  on a goroutine of its own (`BusHub.onHello`). `Kernel.Helloed(func(ctx))` runs earlier, once the hello is kept and
+  before the connection counts as up, on a goroutine of its own: the knowledge base files there the agents' turns that
+  waited for the hub's kb settings.
+- **Stop.** `Kernel.Stopped(func())`: as `BusHub.Serve` returns, after the connection's last calls; the knowledge base
+  lets its data directory go for good there.
 - **Snapshot part.** `Kernel.Snapshot(func(ctx, *assistantwire.Snapshot))`: where `Service.snapshot` filled the
   Inbox's part, before `snap.Work`, because `fleetTakeSnapshot` reads the parts back.
 - **One hook of a kind per module.** A hook has no name of its own, so its module is its key: a second hook of a
@@ -1214,10 +1242,10 @@ func (Module) Name() seam.ModuleName { return seam.NewModuleName("saved") }
   with each `Service.handle` in them registering through `k`, so the Inbox's `inboxRoutes` stays as it was; a new
   module calls `Kernel.Route` itself. archguard's `TestCentralFilesNameNoInboxCode` keeps the Inbox's names out of
   `bus.go` and `handler.go`, and in `service.go` to a shrink-only list.
-- **Sealed.** `New` seals the registry before it returns. `Register`, any slot (`Route`, `Bus`, `Tool`, `TurnSettled`,
-  `Connected`, `Snapshot`) or `Seal` after that is a defect; `Full` and `BodyError` stay open, because requests use
-  them, and so do the `Registry` methods that run the slots (`Answer`, `RunTool`, `TurnSettled`, `Connected`,
-  `Snapshot`).
+- **Sealed.** `New` seals the registry before it returns. `Register`, any slot (`Route`, `Bus`, `Event`, `Tool`,
+  `Loop`, `TurnSettled`, `Connected`, `Helloed`, `Stopped`, `Snapshot`) or `Seal` after that is a defect; `Full` and
+  `BodyError` stay open, because requests use them, and so do the `Registry` methods that run the slots (`Answer`,
+  `Event`, `RunTool`, `StartLoops`, `TurnSettled`, `Connected`, `Helloed`, `Stopped`, `Snapshot`).
 - **One catch site.** Each route registered through the kernel is served under `defer defect.Catch(…)` in
   `server/internal/assistant/kernel/seam/dispatch.go`: a defect raised while serving is reported (the assistant logs it
   with its stack) and answered with 500 (`internal`), so that request fails alone and the manager goes on. Any other
@@ -1341,12 +1369,22 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   from its own package.
 - **The first component** is `assistant/knowledge` (#22547): the knowledge base, 27 files moved out of the root with
   the codemod `server/scripts/assistant_extract` (a `report`, `host` and `rewrite` mode over `go/types`; its doc
-  comment says how to replay a move). It is built with `knowledge.New(host, options)` and registers its routes
-  through the kernel as `knowledge.Module` (`server/internal/assistant/kernel/seam`); `knowledge_wire.go` is its
-  `Host` in the root, one line per method. What it still takes centrally, and why, is in its `module.go`.
+  comment says how to replay a move). The root builds it with `knowledge.New(host, options)` (`newKnowledge` in
+  `knowledge_wire.go`, its `Host` in the root, one line per method), and it registers its routes, the hub's kb.* calls
+  and events, its loops and its hello and stop hooks through the kernel as `knowledge.Module`
+  (`server/internal/assistant/kernel/seam`, #22702): `New`'s `reg.Register(knowledge.NewModule(…))` is the only
+  central line for those. The root's features still call the component directly, as the port it is (`Get`, `Dir`,
+  `Writable`; `AgentTurn` for an agent's turn the manager saw end itself; `Wake`), and archguard's
+  `TestCentralLinesNameNoKnowledgeCode` keeps it out of `bus.go` and `Service.Run`. What it still takes through its
+  `Host` that the kernel could carry, and why, is in its `module.go`.
   A component's test hooks, the entry points only the root's integration tests still use, live in one `hooks.go` and
   only shrink: `TestComponentTestHooksOnlyShrink` holds their number and
-  `TestComponentTestHooksAreNotCalledInProduction` keeps production code off them.
+  `TestComponentTestHooksAreNotCalledInProduction` keeps production code off them. The few whose names production
+  code also uses for other things (`http.Request`, `Registry.Event`), entry points it called until the kernel took
+  their calls over, are listed by name in archguard's `componentTestEntries` instead, and
+  `TestComponentTestEntriesOnlyShrink` and `TestComponentTestEntriesAreNotCalledInProduction` hold them the same way:
+  the knowledge base's `Request`, `Event`, `RPCRequest` and `End` (#22702), which go once the root's tests ask the
+  kernel (`Registry.Answer`, `Event`, `Stopped`) or move into the component.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

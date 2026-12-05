@@ -65,15 +65,25 @@ func handleKBRPC[P, R any](ctx context.Context, _ buswire.Method[P, R], errorMet
 	if err := DecodeParams(errorMethod, raw, &params); err != nil {
 		return nil, true, err
 	}
-	result, err := run(ctx, params)
+	return rpcAnswer(run(ctx, params))
+}
+
+// rpcAnswer is RPCRequest's answer of a call's result and error: the result when there is one, with the error.
+func rpcAnswer[R any](result *R, err error) (any, bool, error) {
 	if result == nil {
 		return nil, true, err
 	}
 	return *result, true, err
 }
 
-// RPCRequest shares the engine with the apps and MCP tools, without invoking an HTTP handler or exposing agents.
+// RPCRequest shares the engine with the apps and MCP tools, without invoking an HTTP handler or exposing agents: the
+// kb.* calls that decode as their entry does (DecodeParams), answered with the functions the kernel answers them with
+// (module.go); false for any other, one assistantwire does not list as the module's included. A test hook, as Request
+// is (kb_bus.go).
 func (c *Component) RPCRequest(ctx context.Context, method string, raw json.RawMessage) (any, bool, error) {
+	if !assistantwire.IsModuleMethod(method) {
+		return nil, false, nil
+	}
 	switch method {
 	case assistantwire.MethodKBProviderCheckpoint:
 		return handleKBRPC(ctx, assistantwire.KBProviderCheckpointMethod, method, raw, c.kbProviderCheckpointRPC)
@@ -87,34 +97,24 @@ func (c *Component) RPCRequest(ctx context.Context, method string, raw json.RawM
 		return handleKBRPC(ctx, assistantwire.KBRecentMethod, method, raw, c.kbRecentRPC)
 	case assistantwire.MethodKBGet:
 		return handleKBRPC(ctx, assistantwire.KBGetMethod, method, raw, c.kbGetRPC)
-	case assistantwire.MethodKBDay, assistantwire.MethodKBExtensionDay:
-		descriptor := assistantwire.KBDayMethod
-		sentOrigin := method == assistantwire.MethodKBExtensionDay
-		if sentOrigin {
-			descriptor = assistantwire.KBExtensionDayMethod
-		}
-		return handleKBRPC(ctx, descriptor, assistantwire.MethodKBDay, raw, func(ctx context.Context, p assistantwire.KBDayParams) (*assistantwire.KBDayResult, error) {
-			return c.kbDayRPC(ctx, p, sentOrigin)
-		})
+	case assistantwire.MethodKBDay:
+		return handleKBRPC(ctx, assistantwire.KBDayMethod, method, raw, c.kbDayOwnRPC)
+	case assistantwire.MethodKBExtensionDay: // its errors name kb.day, the call the extension made
+		return handleKBRPC(ctx, assistantwire.KBExtensionDayMethod, assistantwire.MethodKBDay, raw, c.kbDaySentRPC)
 	case assistantwire.MethodKBSearch:
 		return handleKBRPC(ctx, assistantwire.KBSearchMethod, method, raw, c.kbSearchRPC)
 	case assistantwire.MethodKBUpdate:
-		if c.ReadOnly(ctx) {
-			return nil, true, kbError(kb.ErrReadOnly)
-		}
-		return handleKBRPC(ctx, assistantwire.KBUpdateMethod, method, raw, func(ctx context.Context, p assistantwire.KBUpdateParams) (*assistantwire.KBUpdateResult, error) {
-			return c.kbUpdateRPC(ctx, p, "")
-		})
+		return rpcAnswer(c.kbUpdateCall(ctx, raw))
 	case assistantwire.MethodKBExtensionUpdate:
 		return handleKBRPC(ctx, assistantwire.KBExtensionUpdateMethod, method, raw, c.kbExtensionUpdateRPC)
 	case assistantwire.MethodKBExtensionPutRecording:
 		return handleKBRPC(ctx, assistantwire.KBExtensionPutRecordingMethod, assistantwire.MethodKBPutRecording, raw, c.kbPutRecording)
-	case assistantwire.MethodKBPutRecording: // without the envelope it is nobody's: the apps and the hub have no such write
-		return nil, true, kbInvalidParams(method, "only an extension writes its own recordings")
+	case assistantwire.MethodKBPutRecording:
+		return rpcAnswer(c.kbBarePutRecording(ctx, raw))
 	case assistantwire.MethodKBExtensionPutDoc:
 		return handleKBRPC(ctx, assistantwire.KBExtensionPutDocMethod, assistantwire.MethodKBPutDoc, raw, c.kbPutDoc)
 	case assistantwire.MethodKBPutDoc:
-		return nil, true, kbInvalidParams(method, "only an extension writes its own documents over RPC")
+		return rpcAnswer(c.kbBarePutDoc(ctx, raw))
 	default:
 		return nil, false, nil
 	}
@@ -125,6 +125,40 @@ func entryTime(en kb.Entry, byModified bool) time.Time {
 		return en.ModifiedAt
 	}
 	return en.Updated
+}
+
+// kbDayOwnRPC is kb.day: a chat's messages of one day as the knowledge base keeps them.
+func (c *Component) kbDayOwnRPC(ctx context.Context, p assistantwire.KBDayParams) (*assistantwire.KBDayResult, error) {
+	return c.kbDayRPC(ctx, p, false)
+}
+
+// kbDaySentRPC is kb.extension_day: kb.day with the marks of what the owner sent (kbDayRPC's sentOrigin).
+func (c *Component) kbDaySentRPC(ctx context.Context, p assistantwire.KBDayParams) (*assistantwire.KBDayResult, error) {
+	return c.kbDayRPC(ctx, p, true)
+}
+
+// kbUpdateCall is kb.update from the hub or an app, refused while the knowledge base is read-only before its params
+// are read.
+func (c *Component) kbUpdateCall(ctx context.Context, raw json.RawMessage) (*assistantwire.KBUpdateResult, error) {
+	if c.ReadOnly(ctx) {
+		return nil, kbError(kb.ErrReadOnly)
+	}
+	var p assistantwire.KBUpdateParams
+	if err := DecodeParams(assistantwire.MethodKBUpdate, raw, &p); err != nil {
+		return nil, err
+	}
+	return c.kbUpdateRPC(ctx, p, "")
+}
+
+// kbBarePutRecording is kb.put_recording without the manager's envelope: nobody's, so refused (the apps and the hub
+// have no such write; an extension's comes as kb.extension_put_recording).
+func (c *Component) kbBarePutRecording(context.Context, json.RawMessage) (*recordingwire.RecordingWriteResult, error) {
+	return nil, kbInvalidParams(assistantwire.MethodKBPutRecording, "only an extension writes its own recordings")
+}
+
+// kbBarePutDoc is kb.put_doc without the manager's envelope, refused as kbBarePutRecording is.
+func (c *Component) kbBarePutDoc(context.Context, json.RawMessage) (*kbwire.DocWriteResult, error) {
+	return nil, kbInvalidParams(assistantwire.MethodKBPutDoc, "only an extension writes its own documents over RPC")
 }
 
 func (c *Component) kbListRPC(ctx context.Context, list assistantwire.KBListParams) (*assistantwire.KBListResult, error) {

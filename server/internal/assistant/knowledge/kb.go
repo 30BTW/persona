@@ -266,7 +266,9 @@ func (c *Component) Close() {
 // End lets the knowledge base go for good: the service stops (BusHub.Serve ends). A call after it finds the knowledge
 // base not open instead of opening it again: a debounced timer that fires late (the directions, the direction tree, a
 // meeting's live event, an attending look) would otherwise take the data directory's lock back while the process
-// winds down, from the manager taking over, and write into the directory after the hand-over (#5510).
+// winds down, from the manager taking over, and write into the directory after the hand-over (#5510). The kernel runs
+// it as the module's stop hook (module.go); outside this package only tests call it, a test hook as Request is
+// (kb_bus.go).
 func (c *Component) End() {
 	c.host.RecordingWait(5 * time.Second) // the recording module's sockets, runs and answers first (they write into it)
 	k := &c.kb
@@ -345,9 +347,9 @@ func (c *Component) kbRezone(st *kb.Store, loc *time.Location) {
 	}
 }
 
-// FileWaiting files the agents' turns that wait for the knowledge base, when it can open now (the hub's settings
+// fileWaiting files the agents' turns that wait for the knowledge base, when it can open now (the hub's settings
 // just came, kept from the hello).
-func (c *Component) FileWaiting(ctx context.Context) {
+func (c *Component) fileWaiting(ctx context.Context) {
 	if !c.Waiting() {
 		return
 	}
@@ -415,12 +417,12 @@ func (c *Component) kbKick() {
 // Connected: the assistant is connected to the hub now (true for a hub that cannot tell, the unit tests' fake).
 func (c *Component) Connected() bool { return c.host.Connected() }
 
-// Loop archives, compresses and keeps up the knowledge base, every two minutes (five seconds after a kick, which
+// loop archives, compresses and keeps up the knowledge base, every two minutes (five seconds after a kick, which
 // also has the connector that changed read then), from when the assistant first connected until ctx ends. Each round
 // starts the lanes (kb_lanes.go) that are not still running. While it is not connected the knowledge base is closed,
 // once no lane runs (a lane started goes on to the end of its run with the engine it started with, as a round did). A
 // mesh member's waits: the center's knowledge base is the group's (docs/server/mesh.md), this one's stays as it was.
-func (c *Component) Loop(ctx context.Context) {
+func (c *Component) loop(ctx context.Context) {
 	if c.kb.dir == "" {
 		return
 	}
