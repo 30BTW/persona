@@ -68709,6 +68709,29 @@
         }
       }
     },
+    "Current Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current Default"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前默认"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のデフォルト"
+          }
+        }
+      }
+    },
     "Current Only": {
       "extractionState": "manual",
       "localizations": {

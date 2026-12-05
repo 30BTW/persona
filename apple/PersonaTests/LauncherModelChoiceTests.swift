@@ -327,4 +327,106 @@ import PersonaWire
         #expect(choice.suggestedCustomID("gpt-6.2-sol") == nil)
         #expect(choice.suggestedCustomID("a;b") == nil)
     }
+
+    @Test func concreteDefaultModelStaysSelectableAndCanBePinned() throws {
+        let codex = try list("""
+        {"agent":"codex","models":[
+          {"id":"gpt-6.1","name":"GPT-6.1","default":true,"efforts":["low","medium","high"]},
+          {"id":"gpt-6.1-sol","name":"GPT-6.1-Sol","efforts":["high"]},
+          {"id":"vendor/custom-default","name":"vendor/custom-default","default":true,"custom":true}
+        ]}
+        """)
+        var c = LauncherModelChoice(list: codex)
+        #expect(c.choices.map(\.id) == ["gpt-6.1", "gpt-6.1-sol", "vendor/custom-default"])
+        #expect(c.hasCatalogModels)
+        #expect(c.isCurrentDefault(codex.models[0]))
+        #expect(!c.isCurrentDefault(codex.models[1]))
+        #expect(!c.isCurrentDefault(codex.models[2]), "custom models do not get the current-default badge")
+
+        // Follow-default: picked == "" sends nil and displays Default + what runs.
+        #expect(c.picked.isEmpty && c.selected == nil && c.sent == nil)
+        #expect(c.title == "默认" && c.detail == "GPT-6.1" && c.efforts == ["low", "medium", "high"])
+
+        // Explicitly pinning the launcher's current default keeps its concrete ID in sent and visually distinguishes it.
+        c.picked = "gpt-6.1"
+        #expect(c.selected?.id == "gpt-6.1")
+        #expect(c.sent == "gpt-6.1")
+        #expect(c.title == "GPT-6.1" && c.detail == "gpt-6.1")
+        #expect(c.unlisted == nil && c.typed == nil)
+        #expect(c.efforts == ["low", "medium", "high"])
+
+        // Search finds the concrete default model by both raw ID and formatted display name, and never offers it as unlisted.
+        #expect(c.matching("").map(\.id) == ["gpt-6.1", "gpt-6.1-sol", "vendor/custom-default"])
+        #expect(c.matching("gpt-6.1").map(\.id) == ["gpt-6.1", "gpt-6.1-sol"])
+        #expect(c.matching("GPT-6.1").map(\.id) == ["gpt-6.1", "gpt-6.1-sol"])
+        #expect(c.customModelID("gpt-6.1") == nil)
+
+        // Switching back to follow-default clears sent back to nil.
+        c.picked = ""
+        #expect(c.sent == nil && c.selected == nil && c.title == "默认" && c.detail == "GPT-6.1")
+
+        // A catalog with only a single concrete default model still counts as having catalog models.
+        let single = LauncherModels(agent: "codex", models: [AgentModel(id: "gpt-6.1", name: "GPT-6.1", isDefault: true)])
+        let singleChoice = LauncherModelChoice(list: single, picked: "gpt-6.1")
+        #expect(singleChoice.choices.map(\.id) == ["gpt-6.1"] && singleChoice.hasCatalogModels && singleChoice.sent == "gpt-6.1")
+
+        // A locked launcher still blocks sending a pinned concrete default model.
+        var locked = codex
+        locked.locked = "fixed"
+        let lockedChoice = LauncherModelChoice(list: locked, picked: "gpt-6.1")
+        #expect(!lockedChoice.canPick && lockedChoice.sent == nil)
+    }
+
+    @Test func concreteDefaultPinningWorksWithPresetsAndModelSettings() throws {
+        let codex = try list("""
+        {"agent":"codex","models":[
+          {"id":"gpt-6.1","name":"GPT-6.1","default":true,"efforts":["low","medium","high"]},
+          {"id":"gpt-6.1-sol","name":"GPT-6.1-Sol","efforts":["high"]}
+        ]}
+        """)
+        // Model Settings sets another model: follow-default uses it, while explicitly pinning the launcher default overrides it.
+        var configured = LauncherModelChoice(list: codex, configured: "gpt-6.1-sol")
+        #expect(configured.sent == nil && configured.detail == "模型配置：GPT-6.1 Sol" && configured.efforts == ["high"])
+        configured.picked = "gpt-6.1"
+        #expect(configured.sent == "gpt-6.1" && configured.title == "GPT-6.1" && configured.detail == "gpt-6.1")
+        #expect(configured.efforts == ["low", "medium", "high"])
+
+        // Model Settings inherits/matches the launcher's current default: follow-default stays nil, explicit pin sends concrete ID.
+        var inherited = LauncherModelChoice(list: codex, configured: "gpt-6.1", configuredLabel: "继承")
+        #expect(inherited.sent == nil && inherited.detail == "继承：GPT-6.1")
+        inherited.picked = "gpt-6.1"
+        #expect(inherited.sent == "gpt-6.1" && inherited.title == "GPT-6.1" && inherited.detail == "gpt-6.1")
+
+        // A preset choosing a concrete default sends its concrete ID whether or not presetDefault is set.
+        let presetConcrete = LauncherModelChoice(list: codex, picked: "gpt-6.1", configured: "gpt-6.1-sol", presetDefault: true)
+        #expect(presetConcrete.sent == "gpt-6.1")
+
+        // Claude Code's synthetic `default` placeholder stays out of choices and collapses to nil unless overriding Model Settings or chosen by a preset.
+        let claudeList = try claude
+        #expect(!LauncherModelChoice(list: claudeList).isCurrentDefault(claudeList.models[0]))
+        #expect(LauncherModelChoice(list: claudeList, picked: "default").sent == nil)
+        #expect(LauncherModelChoice(list: claudeList, picked: "default", configured: "model-chat").sent == "default")
+        #expect(LauncherModelChoice(list: claudeList, picked: "default", presetDefault: true).sent == "default")
+
+        // A catalog carrying both a synthetic `default` placeholder and a concrete default model keeps only the concrete row pickable.
+        let mixed = try list("""
+        {"agent":"claude","models":[
+          {"id":"default","name":"Follow Default","default":true},
+          {"id":"claude-sonnet","name":"Claude Sonnet","default":true,"efforts":["low","high"]},
+          {"id":"claude-opus","name":"Claude Opus"}
+        ]}
+        """)
+        var mixedChoice = LauncherModelChoice(list: mixed)
+        #expect(mixedChoice.choices.map(\.id) == ["claude-sonnet", "claude-opus"])
+        #expect(mixedChoice.defaultModel?.id == "claude-sonnet")
+        #expect(mixedChoice.defaultDetail == "Claude Sonnet")
+        #expect(mixedChoice.sent == nil)
+        mixedChoice.picked = "claude-sonnet"
+        #expect(mixedChoice.sent == "claude-sonnet" && mixedChoice.title == "Claude Sonnet" && mixedChoice.detail == "claude-sonnet")
+
+        // A synthetic `default` placeholder with no resolved model does not repeat "Default" as its own detail.
+        let placeholderOnly = LauncherModels(agent: "claude", models: [AgentModel(id: "default", name: "Default", isDefault: true)])
+        let placeholderChoice = LauncherModelChoice(list: placeholderOnly)
+        #expect(placeholderChoice.defaultDetail == nil && !placeholderChoice.hasCatalogModels && placeholderChoice.choices.isEmpty)
+    }
 }

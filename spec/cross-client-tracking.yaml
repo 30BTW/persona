@@ -609,8 +609,8 @@ items:
         status: shipped
         note: "`launcher-models.ts` and `NewAgent.tsx` keep the current default's concrete ID selectable alongside follow-default so pinned starts do not drift."
       ios:
-        status: gap
-        note: "`LauncherModelPicker.swift` filters out `isDefault` entries from `choices` and clears selected default IDs back to `nil`."
+        status: shipped
+        note: "`LauncherModelPicker.swift` keeps concrete `isDefault` models selectable with a Current Default badge alongside follow-default (`picked == \"\"`) and preserves their concrete ID in `LauncherModelChoice.sent`."
       android:
         status: gap
         note: "`NewAgentViewModel.kt` strips `entry.isDefault` selections back to empty string instead of pinning the concrete model ID."
