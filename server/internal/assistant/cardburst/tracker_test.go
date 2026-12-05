@@ -390,10 +390,10 @@ func TestTrackerNeverRefusesCardsOnlyTheOwnerMayDecide(t *testing.T) {
 	tr := NewWith(5*time.Minute, 3*time.Minute, 3, 6, func() time.Time { return now })
 	const scope = "session:host-a\x00s1"
 	owners := map[string]func(i int) proto.Interaction{
-		"assistant message to a different chat each time": func(i int) proto.Interaction {
+		"assistant message to one chat, a different text each time": func(i int) proto.Interaction {
 			return proto.Interaction{ID: fmt.Sprintf("msg-%d", i), MachineID: "host-a", SessionID: "s1", Kind: proto.IxPermission,
 				ToolName: "message_send", OutwardWrite: true, DecisionClass: proto.DecisionOutward,
-				ToolInput: []byte(fmt.Sprintf(`{"channel":"chat","target":"oc_example_%d","text":"Hello %d"}`, i, i))}
+				ToolInput: []byte(fmt.Sprintf(`{"channel":"chat","target":"oc_example_group","text":"Hello %d"}`, i))}
 		},
 		"the same connector mail again and again": func(i int) proto.Interaction {
 			return proto.Interaction{ID: fmt.Sprintf("mail-%d", i), MachineID: "host-a", SessionID: "s1", Kind: proto.IxPermission,

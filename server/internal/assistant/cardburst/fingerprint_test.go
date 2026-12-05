@@ -2,6 +2,7 @@ package cardburst
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
@@ -273,5 +274,49 @@ func TestPositiveResolutionSemantics(t *testing.T) {
 	}
 	if !PositiveResolution(scr, proto.Resolution{Option: "1"}, "resolved") {
 		t.Fatal("answered screen dialog must be positive")
+	}
+}
+
+// An outward send's fingerprint keeps where it goes and drops what it says (#23404): sends to different chats or
+// people never count as one repeated request, and repeated sends to one place still do.
+func TestPatternKeepsOutwardRecipientButNotText(t *testing.T) {
+	message := func(chat, text string) proto.Interaction {
+		return proto.Interaction{Kind: proto.IxPermission, SessionID: "s1", ToolName: "message_send", OutwardWrite: true,
+			DecisionClass: proto.DecisionOutward, EditableText: text,
+			Summary: "Send this message?\nChannel: chat\nChat: " + chat + "\nSender: Bot\n\nMessage:\n" + text}
+	}
+	mail := func(to, body, key string) proto.Interaction {
+		raw, _ := json.Marshal(map[string]string{"to": to, "subject": "Hi " + body, "body": body, "idempotency_key": key})
+		return proto.Interaction{Kind: proto.IxPermission, SessionID: "s1", ToolName: "mail_send", ToolInput: raw}
+	}
+	fp := func(ix proto.Interaction) string { f, _, _ := Pattern(ix); return f }
+
+	for _, tc := range []struct {
+		name string
+		a, b proto.Interaction
+		same bool
+	}{
+		{"one chat, two texts", message("Release Group", "Build is green."), message("Release Group", "Deploy starts now."), true},
+		{"two chats, one text", message("Release Group", "Build is green."), message("Design Group", "Build is green."), false},
+		{"a text naming the chat", message("Release Group", "Release Group"), message("Release Group", "Other words"), true},
+		{"one address, two mails", mail("a@example.test", "first", "k1"), mail("a@example.test", "second", "k2"), true},
+		{"two addresses, one mail", mail("a@example.test", "same", "k1"), mail("b@example.test", "same", "k1"), false},
+	} {
+		if got := fp(tc.a) == fp(tc.b); got != tc.same {
+			t.Errorf("%s: same fingerprint = %v, want %v", tc.name, got, tc.same)
+		}
+	}
+
+	// Not an outward send: two targets of one ordinary tool still coalesce as before.
+	read := func(target string) proto.Interaction {
+		raw, _ := json.Marshal(map[string]string{"target": target})
+		return proto.Interaction{Kind: proto.IxPermission, SessionID: "s1", ToolName: "inspect_status", ToolInput: raw}
+	}
+	if fp(read("one")) != fp(read("two")) {
+		t.Error("a non-outward tool's targets now split its pattern")
+	}
+	// The hash, not the address, is what the fingerprint holds.
+	if f := fp(mail("a@example.test", "x", "k")); strings.Contains(f, "example.test") {
+		t.Errorf("fingerprint carries the recipient in clear: %q", f)
 	}
 }

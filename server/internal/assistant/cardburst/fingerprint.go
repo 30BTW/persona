@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
@@ -119,6 +120,9 @@ func permissionPattern(ix proto.Interaction) (semantic, label, sample string) {
 	if actionSig != "" {
 		semantic += "|" + actionSig
 	}
+	if to := outwardRecipient(ix); to != "" {
+		semantic += "|to=" + to
+	}
 	if tool == "" {
 		tool = "unknown"
 	}
@@ -128,6 +132,52 @@ func permissionPattern(ix proto.Interaction) (semantic, label, sample string) {
 	}
 	sample = clipOneLine(firstNonEmpty(ix.Summary, cmd, ix.ToolName), maxSampleRunes)
 	return semantic, label, sample
+}
+
+// outwardContentKey reports whether tool-input field k of an outward send carries what is said, not where it goes, or
+// is a per-call key. outwardRecipient leaves those out; every other field counts as part of the recipient, so an
+// unknown field keeps sends apart rather than coalescing two recipients.
+func outwardContentKey(k string) bool {
+	switch strings.ToLower(k) {
+	case "text", "body", "message", "content", "subject", "title", "html", "markdown", "md", "comment", "note",
+		"description", "caption", "attachment", "attachments", "file", "files", "image", "images",
+		"idempotency_key", "client_msg_id", "request_id", "dedupe_key", "nonce":
+		return true
+	}
+	return false
+}
+
+// outwardRecipient is a short hash of where an outward-send permission card goes, so sends to different chats or
+// people never coalesce into one "similar request" (#23404); "" for any other card. The text stays out, so repeated
+// sends to one place still coalesce. The manager's own message card names its recipient (channel, chat, sender, reply,
+// mentions) in its summary around the editable text; any other card in its tool input's fields but its content.
+func outwardRecipient(ix proto.Interaction) string {
+	if !ix.OutwardWrite && ix.DecisionClass != proto.DecisionOutward && ownercard.PermissionClass(ix) != proto.DecisionOutward {
+		return ""
+	}
+	where := ix.Summary
+	if ix.EditableText != "" {
+		if i := strings.LastIndex(where, ix.EditableText); i >= 0 {
+			where = where[:i] + where[i+len(ix.EditableText):]
+		}
+	} else {
+		var in map[string]json.RawMessage
+		if json.Unmarshal(ix.ToolInput, &in) != nil || len(in) == 0 {
+			return ""
+		}
+		for k := range in {
+			if outwardContentKey(k) {
+				delete(in, k)
+			}
+		}
+		raw, err := json.Marshal(in) // sorted keys
+		if err != nil {
+			return ""
+		}
+		where = string(raw)
+	}
+	sum := sha256.Sum256([]byte(where))
+	return hex.EncodeToString(sum[:8])
 }
 
 func isShellTool(name string) bool {

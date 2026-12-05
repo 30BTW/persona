@@ -1465,8 +1465,12 @@ method flags (`-X DELETE`, `-rf`, `--force`, redirections, command substitutions
 - **Never refused on the owner's behalf (#23403)**: a permission or plan card only the owner may allow
   (`ownercard.Approval`: it sends, replies or comments in their name, spends money, deletes, is an owner action, or asks
   for a form or a secret) never trips the breaker. Past the threshold it stays coalesced: the card is shown with its
-  repeat note and duplicate alerts are folded, so the owner still decides it. Outward-send fingerprints drop the
-  recipient for now, so sends to different people coalesce together (#23404).
+  repeat note and duplicate alerts are folded, so the owner still decides it.
+- **Outward sends keep their recipient (#23404)**: the pattern of an outward-send permission card adds a hash of where
+  it goes, so sends to different chats or people never count as one repeated request and their repeat note and folded
+  pushes never mix recipients. The text stays out: repeated sends to one place still coalesce. The manager's own message
+  card names its recipient (channel, chat, sender, reply, mentions) in its summary around the editable text; any other
+  outward card in its tool-input fields except the content (text, body, subject, attachments) and per-call keys.
 - **Clean reset and non-interference**: different tools, different risk classes, different interaction kinds, and
   different tasks or sessions are unaffected. Explicit approval or answering a card resets that pattern's burst state
   immediately, and open breakers reset automatically once the cooldown window expires; denials, cancellations, and
