@@ -27,7 +27,20 @@ var (
 	errOffLimits = errors.New("this path holds secrets and is not readable remotely")
 	// errTooManyLinks: more than maxLinks links on the way (a loop of links): the file tree calls such a link broken.
 	errTooManyLinks = errors.New("too many links")
+	// errClimbsMissing: the path climbs (..) out of a folder that is not there, as a link's target can. Where it leads
+	// depends on what that folder turns out to be, so nothing on it can be checked: it is refused as off limits
+	// (errors.Is matches errOffLimits), never reported missing, or a caller that lets a missing path through would check
+	// nothing (#23852).
+	errClimbsMissing error = climbsMissing{}
 )
+
+type climbsMissing struct{}
+
+func (climbsMissing) Error() string {
+	return "the path climbs (..) out of a folder that is not there, so where it leads cannot be checked"
+}
+
+func (climbsMissing) Is(target error) bool { return target == errOffLimits }
 
 // maxLinks bounds the links one path may go through (a loop of links ends here).
 const maxLinks = 40
@@ -328,7 +341,8 @@ func homeRel(p, home string) (string, bool) {
 
 // realPath follows the links in an absolute, clean path one component at a time, checking each step with offLimits
 // before looking at it. A component that is not there ends the walk: the rest is joined on as written, and the error
-// is the one looking at it gave (fs.ErrNotExist, fs.ErrPermission).
+// is the one looking at it gave (fs.ErrNotExist, fs.ErrPermission); when the rest climbs (..), there is no path and the
+// error is errClimbsMissing.
 func (n *Node) realPath(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("path is not absolute: %s", path)
@@ -372,9 +386,10 @@ func (n *Node) realPath(path string) (string, error) {
 			// What is left is not there to follow: as named, it is still not a manager's folder's credential (a file
 			// a Git panel reads from a commit, gone from the working tree).
 			// A remainder that climbs (..) cannot be lexically collapsed across a nonexistent component without
-			// skipping symlink resolution on the climbed-into ancestor, so return no path.
+			// skipping symlink resolution on the climbed-into ancestor, so return no path, and refuse it: reported
+			// missing, the callers that accept a missing path would check the empty one (#23852).
 			if slices.Contains(pending, "..") {
-				return "", err
+				return "", fmt.Errorf("%w: %s", errClimbsMissing, next)
 			}
 			rest := filepath.Join(append([]string{next}, pending...)...)
 			if err := n.offLimitsResolved(rest); err != nil {
