@@ -409,6 +409,8 @@ func describe(d *Dialog, lines []string, first int) {
 			break
 		}
 	}
+	// No rule above the options: the dialog is taller than the read (or than the pane), which starts inside it.
+	cut := top == 0
 	var quoted, plain []string
 	var box command // the rows between the dashed rules around a command (╌╌╌)
 	above := -1     // how many plain rows were above that box (-1: no box)
@@ -418,6 +420,21 @@ func describe(d *Dialog, lines []string, first int) {
 		l := rows[i]
 		t := strings.TrimSpace(l)
 		if dashedRE.MatchString(t) {
+			if !box.open && above < 0 && cut && len(plain) == 0 && len(quoted) > 0 {
+				// The box's closing rule, its opening one (and the prompt's title) above the read: the │ rows over it
+				// are the command's last rows, what is asked. Taken for an opening rule, it made them the warning,
+				// which is not in Rev (another command ending in the same description and question passed for this
+				// one), and every row under it a command row: the countdown with them, which moved Rev every second
+				// (#23309). Not a Command: without the title it may be another box (a diff), and it is only the end of it.
+				above, d.CommandCut = 0, true
+				for _, row := range quoted {
+					if row != "" {
+						plain = append(plain, row)
+					}
+				}
+				quoted = nil
+				continue
+			}
 			if !box.open && above < 0 {
 				above = len(plain)
 			}
@@ -594,7 +611,7 @@ func displayWidth(s string) int {
 // refused.
 func hash(d *Dialog, asked, window string) {
 	h := sha256.New()
-	h.Write([]byte(squash(d.Header) + "\x00" + squash(asked)))
+	h.Write([]byte(squash(d.Header) + "\x00" + stoppedClocks(squash(asked))))
 	if window != "" {
 		h.Write([]byte("\x00" + window))
 	}
@@ -607,6 +624,19 @@ func hash(d *Dialog, asked, window string) {
 	}
 	d.Rev = hex.EncodeToString(h.Sum(nil))[:12]
 	legacyHash(d, window)
+}
+
+// countdownClockRE is the clock of Claude Code's countdown (deadlineRE) in what a dialog asks, white space squashed out:
+// "willautomaticallyblockthisrequestin1:58". Only a few letters may stand between the verb and "in", so a clock further on
+// in a command is not one.
+var countdownClockRE = lazyre.New(`(?i)(willautomatically(?:block|deny|allow|approve|accept|reject).{0,24}?in)\d+:\d{2}`)
+
+// stoppedClocks is asked (squashed) with the clock of every countdown in it stopped. describe keeps the countdown out of
+// what is asked; a row of it read as anything else (a layout describe does not know yet) would move Rev every second, and
+// every answer would be refused until the countdown answered for the user (#5265, #23309). Only the clock is left out:
+// the rest of the row is compared as before, and a dialog without a countdown hashes as it always has.
+func stoppedClocks(asked string) string {
+	return countdownClockRE.ReplaceAllString(asked, "${1}-:--")
 }
 
 // legacyHash sets LegacyRev: Rev as hubs and nodes before #5538 compute it, wrapped rows and all.

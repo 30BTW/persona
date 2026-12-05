@@ -1,0 +1,67 @@
+package screencard
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/screen"
+)
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "screen", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// #23309: a command whose start is above the read. The card leads with Claude Code's warning (only a command card shows
+// it on its own), then says the command is cut, in the reader's language, right above its last rows. What is compared
+// before a key is pressed (Rev, the node's) is the same in every language and with or without those words.
+func TestCutCommandSaysSoUnderItsWarning(t *testing.T) {
+	const warning = "Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal. Read the command, and don't go ahead if you can't tell what it does."
+	text := fixture(t, "claude-2.1.337-danger-cut-127.txt")
+	parsed := screen.ParseDialog(text)
+	before := time.Now()
+	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		d := Dialog(text, "noderev00001", l)
+		rows := strings.Split(d.Detail, "\n")
+		if len(rows) < 3 || rows[0] != warning || rows[1] != i18n.T(l, "assistant-screen_cards.command_cut") ||
+			strings.Join(rows[2:], "\n") != parsed.Detail || strings.Contains(d.Detail, "unattended") {
+			t.Fatalf("%s: detail %q", l, d.Detail)
+		}
+		if d.Rev != "noderev00001" || d.Command != "" || d.Warning != warning || d.Question != "Do you want to proceed?" || len(d.Options) != 2 {
+			t.Fatalf("%s: %+v", l, d)
+		}
+		if left := d.DeadlineAt.Sub(before); left < 117*time.Second || left > 119*time.Second+time.Minute {
+			t.Errorf("%s: the countdown ends in %s, want about 1:58", l, left)
+		}
+	}
+	if en, zh := Dialog(text, "", i18n.En), Dialog(text, "", i18n.ZhHans); en.Rev != parsed.LegacyRev || zh.Rev != en.Rev {
+		t.Errorf("without the node's revision: %s / %s, want the old formula %s", en.Rev, zh.Rev, parsed.LegacyRev)
+	}
+	// No boxed warning (a 24-row pane): the words lead.
+	narrow := Dialog(fixture(t, "claude-2.1.337-danger-cut-80.txt"), "noderev00002", i18n.ZhHans)
+	if !strings.HasPrefix(narrow.Detail, i18n.T(i18n.ZhHans, "assistant-screen_cards.command_cut")+"\n") || !strings.Contains(narrow.Detail, "echo done") {
+		t.Errorf("narrow: detail %q", narrow.Detail)
+	}
+}
+
+// A whole prompt (its command card shows the command, the warning and the countdown) and a dialog without a command
+// read as before; no dialog is none.
+func TestWholeDialogsAsBefore(t *testing.T) {
+	for _, name := range []string{"claude-2.1.322-danger-shell-120.txt", "claude-2.1.312-trust-162.txt"} {
+		text := fixture(t, name)
+		if d, want := Dialog(text, "noderev00003", i18n.ZhHans), screen.ParseDialog(text); d == nil || d.Detail != want.Detail || d.Command != want.Command || d.Rev != "noderev00003" {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+	if d := Dialog(fixture(t, "claude-2.1.312-empty-162.txt"), "noderev00004", i18n.En); d != nil {
+		t.Errorf("a dialog on an empty prompt: %+v", d)
+	}
+}

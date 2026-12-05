@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -464,10 +465,8 @@ func (s *Service) recheckScreen(machine, session, answered string) {
 	}
 }
 
-// screenDialog reads a session's screen as a screen card shows it, and the dialog on it. The dialog's revision is the
-// one the node will check the answer against: the node's own (dialog_rev), so a hub and a node of different builds,
-// whose parsing may differ, still agree (#5538). A node from before it sends none and checks the old formula
-// (LegacyRev).
+// screenDialog reads a session's screen as a screen card shows it, and the dialog on it (screencard.Dialog: its
+// revision is the node's own, the one it will check the answer against).
 func (s *Service) screenDialog(ctx context.Context, machine, session string) (string, *screen.Dialog, error) {
 	var scr struct {
 		Text      string `json:"text"`
@@ -476,14 +475,7 @@ func (s *Service) screenDialog(ctx context.Context, machine, session string) (st
 	if err := s.nodeCall(ctx, machine, "session.screen", map[string]any{"session_id": session, "lines": screen.DialogLines}, &scr); err != nil {
 		return "", nil, err
 	}
-	d := screen.ParseDialog(scr.Text)
-	if d != nil {
-		d.Rev = cmp.Or(scr.DialogRev, d.LegacyRev)
-		if d.DeadlineIn > 0 { // the countdown's end, for the apps to count down to (it is not in Rev: the card stays)
-			d.DeadlineAt = time.Now().Add(time.Duration(d.DeadlineIn) * time.Second).UTC().Truncate(time.Second)
-		}
-	}
-	return scr.Text, d, nil
+	return scr.Text, screencard.Dialog(scr.Text, scr.DialogRev, s.lang(ctx)), nil
 }
 
 // screenCardCodexWait and screenCardHookWait are screenCardWait's head starts (TestMain shortens them).

@@ -23,6 +23,9 @@ type Dialog struct {
 	// in Rev.
 	Command     string `json:"command,omitempty"`
 	Description string `json:"description,omitempty"`
+	// CommandCut: the command's box starts above the rows the dialog is read from (#23309). Detail has only its last
+	// rows, and no Command is made of them. Not on the wire: the hub says so in Detail, in the reader's words.
+	CommandCut bool `json:"-"`
 	// Risk is what the Warning is about, for the apps to say in plain words: RiskDelete, or "" for a warning they show
 	// as it is.
 	Risk string `json:"risk,omitempty"`
