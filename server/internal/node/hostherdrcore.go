@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -398,27 +399,27 @@ var hcAgents = map[string]string{
 
 // hcStatus maps OSC 7501 states to the node's; error has no counterpart (the program said something failed, not what
 // it does now). Keep blocked here: liveStatus cross-checks AGY hooks, summary and screen before healing it.
-var hcStatus = map[host.OSC7501State]string{
-	host.OSC7501Idle: proto.StatusIdle, host.OSC7501Working: proto.StatusWorking,
-	host.OSC7501Blocked: proto.StatusBlocked, host.OSC7501Done: proto.StatusDone,
+var hcStatus = map[dialogwire.OSC7501State]string{
+	dialogwire.OSC7501Idle: proto.StatusIdle, dialogwire.OSC7501Working: proto.StatusWorking,
+	dialogwire.OSC7501Blocked: proto.StatusBlocked, dialogwire.OSC7501Done: proto.StatusDone,
 }
 
 // hcProgramStatus keeps the protocol's closed values and maps newer ones to unknown.
-func hcProgramStatus(s *herdrcore.Status) *host.OSC7501Status {
+func hcProgramStatus(s *herdrcore.Status) *dialogwire.OSC7501Status {
 	if s == nil {
 		return nil
 	}
-	state := host.OSC7501State(s.State)
-	if hcStatus[state] == "" && state != host.OSC7501Error {
-		state = host.OSC7501Unknown
+	state := dialogwire.OSC7501State(s.State)
+	if hcStatus[state] == "" && state != dialogwire.OSC7501Error {
+		state = dialogwire.OSC7501Unknown
 	}
-	kind := host.OSC7501Kind(s.Kind)
+	kind := dialogwire.OSC7501Kind(s.Kind)
 	switch kind {
-	case host.OSC7501Permission, host.OSC7501Question, host.OSC7501Auth:
+	case dialogwire.OSC7501Permission, dialogwire.OSC7501Question, dialogwire.OSC7501Auth:
 	default:
-		kind = host.OSC7501KindUnknown
+		kind = dialogwire.OSC7501KindUnknown
 	}
-	return &host.OSC7501Status{App: s.App, State: state, Kind: kind, Message: s.Msg}
+	return &dialogwire.OSC7501Status{App: s.App, State: state, Kind: kind, Message: s.Msg}
 }
 
 // fromTerminal is a terminal as an agent pane. Its agent is what its status names (claude, codex, agy, or traex), else
@@ -474,7 +475,7 @@ func fromTerminal(t herdrcore.Terminal) host.Agent {
 		state := a.OSC7501.State
 		status := hcStatus[state]
 		a.OSC7501.Authoritative = t.Foreground.Pid > 0 && k == fgAgent && (k == "claude" || k == "codex") &&
-			status != "" && (state == host.OSC7501Blocked || t.Status.Kind == "")
+			status != "" && (state == dialogwire.OSC7501Blocked || t.Status.Kind == "")
 		if fgAgent != "" && fgAgent != k {
 			// A report can survive the program that emitted it while the pane's foreground changes.
 			a.Agent, a.AgentStatus = fgAgent, proto.StatusUnknown

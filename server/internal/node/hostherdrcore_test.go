@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -153,18 +154,18 @@ func TestHerdrCoreOSC7501Metadata(t *testing.T) {
 	h := hcHost(hc)
 	for _, tc := range []struct {
 		state, kind, foreground string
-		wantState               host.OSC7501State
-		wantKind                host.OSC7501Kind
+		wantState               dialogwire.OSC7501State
+		wantKind                dialogwire.OSC7501Kind
 		authoritative           bool
 	}{
-		{"blocked", "permission", "claude", host.OSC7501Blocked, host.OSC7501Permission, true},
-		{"blocked", "question", "claude", host.OSC7501Blocked, host.OSC7501Question, true},
-		{"blocked", "auth", "claude", host.OSC7501Blocked, host.OSC7501Auth, true},
-		{"blocked", "future", "claude", host.OSC7501Blocked, host.OSC7501KindUnknown, true},
-		{"future", "", "claude", host.OSC7501Unknown, host.OSC7501KindUnknown, false},
-		{"working", "permission", "claude", host.OSC7501Working, host.OSC7501Permission, false},
-		{"error", "", "claude", host.OSC7501Error, host.OSC7501KindUnknown, false},
-		{"idle", "", "codex", host.OSC7501Idle, host.OSC7501KindUnknown, false},
+		{"blocked", "permission", "claude", dialogwire.OSC7501Blocked, dialogwire.OSC7501Permission, true},
+		{"blocked", "question", "claude", dialogwire.OSC7501Blocked, dialogwire.OSC7501Question, true},
+		{"blocked", "auth", "claude", dialogwire.OSC7501Blocked, dialogwire.OSC7501Auth, true},
+		{"blocked", "future", "claude", dialogwire.OSC7501Blocked, dialogwire.OSC7501KindUnknown, true},
+		{"future", "", "claude", dialogwire.OSC7501Unknown, dialogwire.OSC7501KindUnknown, false},
+		{"working", "permission", "claude", dialogwire.OSC7501Working, dialogwire.OSC7501Permission, false},
+		{"error", "", "claude", dialogwire.OSC7501Error, dialogwire.OSC7501KindUnknown, false},
+		{"idle", "", "codex", dialogwire.OSC7501Idle, dialogwire.OSC7501KindUnknown, false},
 	} {
 		t.Run(tc.state+"/"+tc.kind+"/"+tc.foreground, func(t *testing.T) {
 			terminal := hcTerminal("t1", "claude-code", tc.state, 4242, tc.foreground, hcCwd, "", "", "")
@@ -175,7 +176,7 @@ func TestHerdrCoreOSC7501Metadata(t *testing.T) {
 			if err != nil || len(agents) != 1 {
 				t.Fatalf("agents: %+v, %v", agents, err)
 			}
-			want := host.OSC7501Status{App: "claude-code", State: tc.wantState, Kind: tc.wantKind,
+			want := dialogwire.OSC7501Status{App: "claude-code", State: tc.wantState, Kind: tc.wantKind,
 				Message: message, Authoritative: tc.authoritative}
 			if got := agents[0].OSC7501; got == nil || *got != want {
 				t.Fatalf("OSC 7501 = %+v, want %+v", got, want)

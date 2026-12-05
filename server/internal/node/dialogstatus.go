@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -27,7 +28,7 @@ type paneDialog struct {
 	head    string    // the dialog's first line on the last read, "" when none
 	reading bool
 	session string // the session in the pane, for terminalrewind.go
-	report  host.OSC7501Status
+	report  dialogwire.OSC7501Status
 	pid     int
 	// rewindLooked: what the last look for a rewind in the terminal was made on (terminalrewind.go): the same is not
 	// looked at again.
@@ -44,7 +45,7 @@ type paneDialogs struct {
 // read comes once the pane has rested paneDialogEvery (a turn that just ended is not read at once), then each read
 // older than that starts a new one in the background; a change it finds pushes the list again.
 func (n *Node) dialogOn(id, pane string) string {
-	return n.pollDialog(id, pane, 0, host.OSC7501Status{}, true)
+	return n.pollDialog(id, pane, 0, dialogwire.OSC7501Status{}, true)
 }
 
 // claudeDialogOn reads promptly when a foreground Claude reports blocked. Resting panes without a usable report
@@ -53,24 +54,24 @@ func (n *Node) claudeDialogOn(id string, a host.Agent, resting bool) string {
 	if a.OSC7501 != nil && a.OSC7501.Authoritative {
 		return n.pollDialog(id, a.PaneID, a.ForegroundPID, *a.OSC7501, resting)
 	}
-	return n.pollDialog(id, a.PaneID, 0, host.OSC7501Status{}, resting)
+	return n.pollDialog(id, a.PaneID, 0, dialogwire.OSC7501Status{}, resting)
 }
 
 // codexDialogDue uses the program's state for screen cards, with the legacy host status as fallback.
 // Rollout and app-server questions do not depend on the screen.
 func codexDialogDue(a host.Agent) bool {
 	if a.OSC7501 != nil && a.OSC7501.Authoritative {
-		return a.OSC7501.State == host.OSC7501Blocked
+		return a.OSC7501.State == dialogwire.OSC7501Blocked
 	}
 	return a.AgentStatus == proto.StatusBlocked
 }
 
-func (n *Node) pollDialog(id, pane string, pid int, report host.OSC7501Status, resting bool) string {
+func (n *Node) pollDialog(id, pane string, pid int, report dialogwire.OSC7501Status, resting bool) string {
 	d := &n.dialogs
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	blocked := report.State == host.OSC7501Blocked
-	if report.State == host.OSC7501Working || !resting && !blocked {
+	blocked := report.State == dialogwire.OSC7501Blocked
+	if report.State == dialogwire.OSC7501Working || !resting && !blocked {
 		delete(d.m, pane)
 		return ""
 	}
@@ -107,8 +108,8 @@ func (n *Node) readDialog(pane string, p *paneDialog) {
 	cancel()
 	head := ""
 	if err == nil {
-		if p.report.State == host.OSC7501Blocked &&
-			(p.report.Kind == host.OSC7501Permission || p.report.Kind == host.OSC7501Question) {
+		if p.report.State == dialogwire.OSC7501Blocked &&
+			(p.report.Kind == dialogwire.OSC7501Permission || p.report.Kind == dialogwire.OSC7501Question) {
 			if dialog := screen.ParseDialog(text); dialog != nil && len(dialog.Options) > 0 {
 				head = dialog.Question
 			}
@@ -117,7 +118,7 @@ func (n *Node) readDialog(pane string, p *paneDialog) {
 			head = screen.DialogHead(text)
 		}
 	}
-	if err == nil && head == "" && p.report.State != host.OSC7501Blocked {
+	if err == nil && head == "" && p.report.State != dialogwire.OSC7501Blocked {
 		n.dialogs.mu.Lock()
 		current := n.dialogs.m[pane] == p
 		n.dialogs.mu.Unlock()

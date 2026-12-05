@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -167,13 +168,13 @@ func TestOSC7501GatesPeriodicCodexApprovalReads(t *testing.T) {
 	f.setScreen(cxPane, screenFixture(t, "codex-0.163.0-exec-approval-120.txt"))
 	for _, tc := range []struct {
 		name    string
-		report  *host.OSC7501Status
+		report  *dialogwire.OSC7501Status
 		approve bool
 	}{
-		{"working", &host.OSC7501Status{State: host.OSC7501Working, Authoritative: true}, false},
-		{"idle", &host.OSC7501Status{State: host.OSC7501Idle, Authoritative: true}, false},
-		{"permission", &host.OSC7501Status{State: host.OSC7501Blocked, Kind: host.OSC7501Permission, Authoritative: true}, true},
-		{"unverified", &host.OSC7501Status{State: host.OSC7501Idle}, true},
+		{"working", &dialogwire.OSC7501Status{State: dialogwire.OSC7501Working, Authoritative: true}, false},
+		{"idle", &dialogwire.OSC7501Status{State: dialogwire.OSC7501Idle, Authoritative: true}, false},
+		{"permission", &dialogwire.OSC7501Status{State: dialogwire.OSC7501Blocked, Kind: dialogwire.OSC7501Permission, Authoritative: true}, true},
+		{"unverified", &dialogwire.OSC7501Status{State: dialogwire.OSC7501Idle}, true},
 		{"cleared", nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

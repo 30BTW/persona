@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/closeout"
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -230,7 +231,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			s.Status, s.AttentionReason = proto.StatusBlocked, why
 		}
 		oscBlocked := a.Agent == "claude" && a.OSC7501 != nil && a.OSC7501.Authoritative &&
-			a.OSC7501.State == host.OSC7501Blocked
+			a.OSC7501.State == dialogwire.OSC7501Blocked
 		if (resting || oscBlocked) && !onList[id] && !n.isDriving(id) {
 			livePanes[a.PaneID] = true
 			if head := n.claudeDialogOn(id, a, resting); head != "" {

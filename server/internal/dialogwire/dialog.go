@@ -1,6 +1,7 @@
 // Package dialogwire is a terminal dialog as the node protocol and the client API carry it (docs/server/architecture.md
 // "Contract packages"): internal/screen reads it off a screen, the node checks it before pressing keys, the apps show
-// it as a card. Types, constants and trivial pure helpers only.
+// it as a card. It also holds the program's own status report (OSC 7501) a terminal host relays, which tells the node
+// when there is a dialog to read (program_status.go). Types, constants and trivial pure helpers only.
 package dialogwire
 
 import "time"

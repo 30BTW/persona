@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -126,8 +127,8 @@ func TestOSC7501DiscardsReadFromPreviousBlock(t *testing.T) {
 		<-release
 		return map[string]string{"text": old}
 	})
-	a := host.Agent{Agent: "claude", PaneID: pane, OSC7501: &host.OSC7501Status{
-		State: host.OSC7501Blocked, Kind: host.OSC7501Permission, Authoritative: true,
+	a := host.Agent{Agent: "claude", PaneID: pane, OSC7501: &dialogwire.OSC7501Status{
+		State: dialogwire.OSC7501Blocked, Kind: dialogwire.OSC7501Permission, Authoritative: true,
 	}}
 	n.claudeDialogOn(sidA, a, false)
 	select {
@@ -138,7 +139,7 @@ func TestOSC7501DiscardsReadFromPreviousBlock(t *testing.T) {
 	n.dialogs.mu.Lock()
 	p := n.dialogs.m[pane]
 	n.dialogs.mu.Unlock()
-	a.OSC7501 = &host.OSC7501Status{State: host.OSC7501Idle, Authoritative: true}
+	a.OSC7501 = &dialogwire.OSC7501Status{State: dialogwire.OSC7501Idle, Authoritative: true}
 	n.claudeDialogOn(sidA, a, true)
 	unblock()
 	eventually(t, "previous read finished", func() bool {

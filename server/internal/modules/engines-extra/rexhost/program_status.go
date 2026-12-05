@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modules/engines-extra/rexcli"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -50,14 +51,14 @@ func (h *Host) applyProgramStatus(ctx context.Context, sessionID, blockID string
 		return
 	}
 	state, status := rexProgramState(selected.State())
-	kind := host.OSC7501Kind(selected.Kind().String())
+	kind := dialogwire.OSC7501Kind(selected.Kind().String())
 	message := rexStatusMessage(selected.Message())
 	a.Agent, a.AgentStatus = agent, status
 	a.ForegroundPID = fg.Pid()
-	a.OSC7501 = &host.OSC7501Status{
+	a.OSC7501 = &dialogwire.OSC7501Status{
 		App: selected.App(), State: state, Kind: kind, Message: message,
 		Authoritative: (agent == "claude" || agent == "codex") && status != proto.StatusUnknown &&
-			(state == host.OSC7501Blocked || kind == host.OSC7501KindUnknown),
+			(state == dialogwire.OSC7501Blocked || kind == dialogwire.OSC7501KindUnknown),
 	}
 	if selected.State().Blocked() {
 		a.Attention = message
@@ -94,20 +95,20 @@ func rexReportedAgent(app, foreground string) string {
 	return ""
 }
 
-func rexProgramState(state rexcli.ProgramState) (host.OSC7501State, string) {
+func rexProgramState(state rexcli.ProgramState) (dialogwire.OSC7501State, string) {
 	switch {
 	case state.Idle():
-		return host.OSC7501Idle, proto.StatusIdle
+		return dialogwire.OSC7501Idle, proto.StatusIdle
 	case state.Working():
-		return host.OSC7501Working, proto.StatusWorking
+		return dialogwire.OSC7501Working, proto.StatusWorking
 	case state.Blocked():
-		return host.OSC7501Blocked, proto.StatusBlocked
+		return dialogwire.OSC7501Blocked, proto.StatusBlocked
 	case state.Done():
-		return host.OSC7501Done, proto.StatusDone
+		return dialogwire.OSC7501Done, proto.StatusDone
 	case state.Failed():
-		return host.OSC7501Error, proto.StatusUnknown
+		return dialogwire.OSC7501Error, proto.StatusUnknown
 	default:
-		return host.OSC7501Unknown, proto.StatusUnknown
+		return dialogwire.OSC7501Unknown, proto.StatusUnknown
 	}
 }
 

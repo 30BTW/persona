@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modules/engines-extra/rexcli"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,18 +19,18 @@ import (
 func TestRexNativeProgramStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name, program, argv0, record, agent, state, attention string
-		reportState                                           host.OSC7501State
-		reportKind                                            host.OSC7501Kind
+		reportState                                           dialogwire.OSC7501State
+		reportKind                                            dialogwire.OSC7501Kind
 		authoritative                                         bool
 	}{
-		{"idle", "2.1.329", "claude", `"app":"claude-code","state":"idle"`, "claude", proto.StatusIdle, "", host.OSC7501Idle, host.OSC7501KindUnknown, true},
-		{"working", "node", "node", `"app":"pi","state":"working"`, "pi", proto.StatusWorking, "", host.OSC7501Working, host.OSC7501KindUnknown, false},
-		{"blocked message", "opencode", "opencode", `"app":"opencode","state":"blocked","kind":"permission","msg":"Approve?\nAnother line"`, "opencode", proto.StatusBlocked, "Approve?", host.OSC7501Blocked, host.OSC7501Permission, false},
-		{"blocked kind", "amp", "amp", `"app":"amp","state":"blocked","kind":"auth"`, "amp", proto.StatusBlocked, "auth", host.OSC7501Blocked, host.OSC7501Auth, false},
-		{"done", "droid", "droid", `"app":"droid","state":"done"`, "droid", proto.StatusDone, "", host.OSC7501Done, host.OSC7501KindUnknown, false},
-		{"error", "claude", "claude", `"app":"claude-code","state":"error","msg":"failed"`, "claude", proto.StatusUnknown, "", host.OSC7501Error, host.OSC7501KindUnknown, false},
-		{"TRAE reports as Codex", "traex", "traex", `"app":"codex","state":"working"`, "traex", proto.StatusWorking, "", host.OSC7501Working, host.OSC7501KindUnknown, false},
-		{"app omitted", "codex", "codex", `"state":"done"`, "codex", proto.StatusDone, "", host.OSC7501Done, host.OSC7501KindUnknown, true},
+		{"idle", "2.1.329", "claude", `"app":"claude-code","state":"idle"`, "claude", proto.StatusIdle, "", dialogwire.OSC7501Idle, dialogwire.OSC7501KindUnknown, true},
+		{"working", "node", "node", `"app":"pi","state":"working"`, "pi", proto.StatusWorking, "", dialogwire.OSC7501Working, dialogwire.OSC7501KindUnknown, false},
+		{"blocked message", "opencode", "opencode", `"app":"opencode","state":"blocked","kind":"permission","msg":"Approve?\nAnother line"`, "opencode", proto.StatusBlocked, "Approve?", dialogwire.OSC7501Blocked, dialogwire.OSC7501Permission, false},
+		{"blocked kind", "amp", "amp", `"app":"amp","state":"blocked","kind":"auth"`, "amp", proto.StatusBlocked, "auth", dialogwire.OSC7501Blocked, dialogwire.OSC7501Auth, false},
+		{"done", "droid", "droid", `"app":"droid","state":"done"`, "droid", proto.StatusDone, "", dialogwire.OSC7501Done, dialogwire.OSC7501KindUnknown, false},
+		{"error", "claude", "claude", `"app":"claude-code","state":"error","msg":"failed"`, "claude", proto.StatusUnknown, "", dialogwire.OSC7501Error, dialogwire.OSC7501KindUnknown, false},
+		{"TRAE reports as Codex", "traex", "traex", `"app":"codex","state":"working"`, "traex", proto.StatusWorking, "", dialogwire.OSC7501Working, dialogwire.OSC7501KindUnknown, false},
+		{"app omitted", "codex", "codex", `"state":"done"`, "codex", proto.StatusDone, "", dialogwire.OSC7501Done, dialogwire.OSC7501KindUnknown, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := sampleRex()
@@ -124,7 +125,7 @@ func TestRexBlockedChildProgramStatus(t *testing.T) {
 	if err != nil || a.Agent != "claude" || a.AgentStatus != proto.StatusBlocked || a.Attention != "question" {
 		t.Fatalf("agent = %+v, %v", a, err)
 	}
-	want := host.OSC7501Status{App: "claude-code", State: host.OSC7501Blocked, Kind: host.OSC7501Question, Authoritative: true}
+	want := dialogwire.OSC7501Status{App: "claude-code", State: dialogwire.OSC7501Blocked, Kind: dialogwire.OSC7501Question, Authoritative: true}
 	if a.OSC7501 == nil || *a.OSC7501 != want {
 		t.Fatalf("OSC report = %+v, want %+v", a.OSC7501, want)
 	}
