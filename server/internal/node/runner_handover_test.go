@@ -567,6 +567,40 @@ func TestRunnerGateLeasesRestore(t *testing.T) {
 	}
 }
 
+func TestRunnerGateLeasesRestoreRemoteLatch(t *testing.T) {
+	p := newGateProxy()
+	t.Cleanup(p.close)
+	base, release, err := p.openIn("larkcmd", "conv-remote", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leases := p.leasesOf("conv-remote")
+	if len(leases) != 1 || !strings.HasSuffix(base, "/"+leases[0].Key) || !leases[0].Remote || leases[0].Space {
+		t.Fatalf("leases = %+v, want single remote=true space=false lease", leases)
+	}
+	release()
+
+	q := newGateProxy()
+	t.Cleanup(q.close)
+	back, err := q.restoreLeases("conv-remote", leases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back()
+	if gk := q.keys[leases[0].Key]; !gk.remote || !q.remoteSession("conv-remote") {
+		t.Fatalf("restored remote lease = %+v, remoteSession = %v, want remote=true and remoteSession=true", gk, q.remoteSession("conv-remote"))
+	}
+	// A later lease opened for the same conversation without explicit remote=true must inherit the restored latch.
+	nextBase, err := q.openSession("othercmd", "conv-remote", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextKey := nextBase[strings.LastIndex(nextBase, "/")+1:]
+	if gk := q.keys[nextKey]; !gk.remote {
+		t.Fatalf("subsequent session lease = %+v, want inherited remote=true", gk)
+	}
+}
+
 // The hot commit waits a bounded time for starting work and admitted RPCs, then refuses as busy.
 func TestHotCommitBounds(t *testing.T) {
 	n := &Node{reload: &ResidentReload{}, logger: log.New(io.Discard, "", 0)}

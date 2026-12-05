@@ -1438,6 +1438,12 @@ func (p *gateProxy) restoreLeases(session string, leases []runnerGateLease) (fun
 			}
 			p.spaces[session] = struct{}{}
 		}
+		if l.Remote {
+			if p.remotes == nil {
+				p.remotes = map[string]struct{}{}
+			}
+			p.remotes[session] = struct{}{}
+		}
 		keys = append(keys, l.Key)
 	}
 	return func() {
