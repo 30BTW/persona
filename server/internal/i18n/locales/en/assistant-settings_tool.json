@@ -74,6 +74,8 @@
   "change_auto_supervision_messages": "“Automatic supervision messages”: {before} → {after}",
   "title_auto_supervision_mode": "Automatic supervision messages",
   "change_auto_supervision_mode": "“Automatic supervision messages”: {before} → {after}",
+  "title_approval_plain_explain": "AI explanations for approvals",
+  "change_approval_plain_explain": "AI explanations for approvals: {before} → {after}",
   "title_supervision_triage": "Review routine follow-ups in briefings",
   "change_supervision_triage": "“Review routine follow-ups in briefings”: {before} → {after}",
   "auto_supervision_mode_all": "All",

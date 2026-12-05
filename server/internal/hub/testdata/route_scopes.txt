@@ -652,6 +652,7 @@ agents.control       POST /api/v1/agents/sessions/{id}/messages
 agents.control       POST /api/v1/agents/sessions/{id}/read
 -                    POST /api/v1/agents/sessions/{id}/unhide
 -                    POST /api/v1/assistant/agents/{mid}/{sid}/supervisor
+-                    POST /api/v1/assistant/approvals/{id}/explanation
 -                    POST /api/v1/assistant/calls/{id}/state
 -                    POST /api/v1/assistant/captures
 -                    POST /api/v1/assistant/conversation-switches

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -132,7 +133,7 @@ func (s *Service) approvalJournalGrantRecord(ctx context.Context, id string, gra
 	if !s.loadApprovalJournalLocked(ctx) {
 		return approvalJournalEntry{}, false, errors.New("the clarification journal is unavailable")
 	}
-	digest, _ := detachedStoredFingerprintDigest(grant.Fingerprint)
+	digest, _ := commandgate.StoredFingerprintDigest(grant.Fingerprint)
 	for i := len(b.list) - 1; i >= 0; i-- {
 		a := b.list[i]
 		if a.ID == id && (a.Fingerprint != "" && digest != "" && a.Fingerprint == digest ||
@@ -156,7 +157,7 @@ func (s *Service) saveApprovalJournalLocked(ctx context.Context) error {
 
 func approvalJournalOccurrence(ix proto.Interaction) (time.Time, string, error) {
 	if ix.Detachable {
-		fingerprint, err := detachedFingerprintDigest(ix)
+		fingerprint, err := commandgate.FingerprintDigest(ix)
 		return ix.CreatedAt, fingerprint, err
 	}
 	return ix.CreatedAt, "", nil
@@ -614,8 +615,8 @@ func (s *Service) deliverApprovalResult(a approvalJournalEntry) error {
 		// Serialize with grant consumption through the actual conversation/queue
 		// handoff. If another call consumed first, the late result must not tell
 		// the model to execute that same call again (especially under Always).
-		s.detached.mu.Lock()
-		defer s.detached.mu.Unlock()
+		s.approvals.detached.mu.Lock()
+		defer s.approvals.detached.mu.Unlock()
 		pending, err := s.detachedContinuationPendingLocked(ctx, a.ID, a.Fingerprint, a.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("check detached continuation before delivery: %w", err)
@@ -707,8 +708,8 @@ func (s *Service) tryQueuedApprovalRelay(ctx context.Context, machine, to string
 		return s.tryQueuedRelay(ctx, machine, to, original)
 	}
 	msg := *original
-	s.detached.mu.Lock()
-	defer s.detached.mu.Unlock()
+	s.approvals.detached.mu.Lock()
+	defer s.approvals.detached.mu.Unlock()
 	id := strings.TrimPrefix(msg.From, approvalResultFrom)
 	pending, err := s.detachedContinuationPendingLocked(ctx, id, msg.ContinuationDigest, msg.At)
 	if err != nil {
@@ -1184,7 +1185,7 @@ func approvalJournalMatches(entry approvalJournalEntry, ix proto.Interaction) bo
 		return false
 	}
 	if entry.Fingerprint != "" {
-		fingerprint, err := detachedFingerprintDigest(ix)
+		fingerprint, err := commandgate.FingerprintDigest(ix)
 		return err == nil && fingerprint == entry.Fingerprint
 	}
 	if entry.CreatedAt.IsZero() {

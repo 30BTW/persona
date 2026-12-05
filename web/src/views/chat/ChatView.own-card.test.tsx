@@ -215,8 +215,9 @@ describe("a Persona conversation's own approval card (#4883)", () => {
     expect(host.querySelector("[data-tray-list]")).toBeNull();
     expect(card()).not.toBeNull();
     expect(host.querySelector("[data-decision-pager]")?.contains(card())).toBe(true);
-    expect(card()?.textContent).toContain(t("chat-interactions.permission_title", { tool: "Bash" }));
-    expect(card()?.textContent).toContain("ssh vps");
+    expect(card()?.textContent).toContain(t("approval-action.action_remote_command"));
+    act(() => card()!.querySelector<HTMLButtonElement>("button[aria-controls]")!.click());
+    expect(card()?.querySelector("[data-approval-command]")?.textContent).toContain("ssh vps");
     expect(button(t("chat-interactions.allow"))).toBeDefined();
     expect(button(t("chat-interactions.deny"))).toBeDefined();
   });

@@ -5,8 +5,9 @@ import { MANAGER_HEADER, onDefaultManager, onManagerChoice, useShownManager } fr
 import { modelPurpose, providerAgent, type ModelConfigurationBody, type ModelProvider, type ModelPurpose } from "../../lib/model-config";
 import { modelConfiguration, permissionModesForLauncher, permissionModesForProvider, saveModelPurpose, supportsField } from "../../lib/model-config-execution";
 import { BYPASS_MODE, BYPASS_WARNING, listedModeOption, modeTitle, PERMISSION_MODES } from "../../lib/session-actions";
-import { Button, Dialog, Loading, toast } from "../../ui/atoms";
+import { Button, Dialog, Loading, Switch, toast } from "../../ui/atoms";
 import { onDemand } from "../../lib/on-demand";
+import { getState, patchAssistant } from "../../lib/store";
 import { Group, Row } from "./SettingsParts";
 
 let managerGeneration = 0;
@@ -162,6 +163,7 @@ function SafetyApprovalsForContext({ manager, owner, context }: { manager?: stri
             </Row>
           </div>
         )}
+        {manager && <ApprovalExplanationSetting manager={manager} isCurrent={current} />}
         {data && editable.length === 0 && (
           <p className="px-4 py-3 text-label text-ink-3">{t("settings-modelconfiguration.safety_approvals_empty")}</p>
         )}
@@ -212,6 +214,48 @@ function SafetyApprovalsForContext({ manager, owner, context }: { manager?: stri
       )}
     </div>
   );
+}
+
+type ApprovalPreference = { manager?: string; approval_plain_explain?: boolean };
+
+function ApprovalExplanationSetting({ manager, isCurrent }: { manager: string; isCurrent: () => boolean }) {
+  const [on, setOn] = useState<boolean>();
+  const [busy, setBusy] = useState(false);
+  const headers = { [MANAGER_HEADER]: manager };
+  const confirmed = (value: boolean) => {
+    setOn(value);
+    if (getState().assistant?.manager === manager) patchAssistant({ approval_plain_explain: value });
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<ApprovalPreference>("/assistant", { headers, signal: controller.signal }).then(profile => {
+      if (!controller.signal.aborted && isCurrent() && profile.manager === manager && typeof profile.approval_plain_explain === "boolean") {
+        confirmed(profile.approval_plain_explain);
+      }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [manager]);
+  if (on === undefined) return null;
+  const label = t("approval-action.setting_title");
+  const save = async (value: boolean) => {
+    if (busy || !isCurrent()) return;
+    setBusy(true);
+    try {
+      const result = await api<ApprovalPreference>("/assistant", { method: "PUT", headers, json: { approval_plain_explain: value } });
+      if (!isCurrent()) return;
+      if (result.manager !== manager || result.approval_plain_explain !== value) {
+        throw new Error(t("settings-assistantsettings.default_permissions_unconfirmed"));
+      }
+      confirmed(value);
+    } catch (error) {
+      if (isCurrent()) toast(errorText(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <Row label={label} hint={t("approval-action.setting_hint")} wrapHint>
+    <Switch on={on} onChange={value => void save(value)} disabled={busy} label={label} />
+  </Row>;
 }
 
 function SafetyPurposeEditor({ manager, purpose: p, purposes, providers, defaultPermissionMode, onChanged, isCurrent, onClose }: {

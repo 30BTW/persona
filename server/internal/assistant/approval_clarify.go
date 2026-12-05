@@ -989,9 +989,9 @@ func (s *Service) approvalAnswerTurnEnded(r SessionRef) {
 	s.clarificationTurnEnded(r.MachineID, r.SessionID)
 }
 
-// approvalBook is defined here; its durable journal implementation is in
-// approval_journal.go.
+// approvalBook holds approval delivery and one-time continuation grants.
 type approvalBook struct {
+	detached      detachedGrantBook // approval_detached.go owns the grant lifecycle.
 	mu            sync.Mutex
 	loaded        bool
 	list          []approvalJournalEntry

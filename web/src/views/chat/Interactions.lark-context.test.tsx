@@ -51,7 +51,7 @@ describe("a Lark reply approval card", () => {
     expect(text).not.toContain("internal-client");
     expect(text).not.toContain("expectedSenderId");
     expect(text).not.toContain("clientId");
-    const show = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === t("chat-interactions.show_input"));
+    const show = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === t("approval-action.show_details"));
     expect(show).toBeDefined();
     act(() => show!.click());
     expect(host.textContent).toContain("internal-client");

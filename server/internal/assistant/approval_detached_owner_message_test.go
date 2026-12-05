@@ -667,9 +667,9 @@ func TestOwnerMessageConcurrentWithResolveHasNoRace(t *testing.T) {
 	// OR early detach won first and then Allow minted one continuation grant (Allow=nil, Dismiss=true).
 	immediateAllow := got.res.Allow != nil && *got.res.Allow
 	if immediateAllow {
-		ft.s.detached.mu.Lock()
-		_, hasGrant := ft.s.detached.grants[ix.ID]
-		ft.s.detached.mu.Unlock()
+		ft.s.approvals.detached.mu.Lock()
+		_, hasGrant := ft.s.approvals.detached.grants[ix.ID]
+		ft.s.approvals.detached.mu.Unlock()
 		if hasGrant {
 			t.Fatal("immediate Allow also minted a duplicate detached grant")
 		}

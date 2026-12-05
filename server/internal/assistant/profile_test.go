@@ -61,12 +61,12 @@ func TestPutSettings(t *testing.T) {
 	s := newTestService(t, f)
 	put := func(body string) (int, map[string]any) {
 		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(body)))
+		s.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/assistant?manager=assistant", strings.NewReader(body)))
 		out := map[string]any{}
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return rec.Code, out
 	}
-	for _, bad := range []string{`{"machine_id":"nowhere"}`, `{"timezone":"Mars/Base"}`, `{"launcher":"gemini-l"}`} {
+	for _, bad := range []string{`{"machine_id":"nowhere"}`, `{"timezone":"Mars/Base"}`, `{"launcher":"gemini-l"}`, `{"approval_plain_explain":"true"}`} {
 		if code, out := put(bad); code != http.StatusBadRequest {
 			t.Fatalf("%s: %d %v", bad, code, out)
 		}
@@ -88,19 +88,19 @@ func TestPutSettings(t *testing.T) {
 	if code, out := put(`{"main_background_folded":false}`); code != http.StatusOK || out["main_background_folded"] != false {
 		t.Fatalf("main_background_folded off: %d %v", code, out["main_background_folded"])
 	}
-	// The sidebar's Recent leaves the scheduled tasks' chats out until the user says otherwise (#8324); the answer says
-	// what is in effect, a write the field is missing from keeps it.
-	if code, out := put(`{}`); code != http.StatusOK || out["recent_task_chats"] != false {
-		t.Fatalf("recent_task_chats default: %d %v", code, out["recent_task_chats"])
+	// Unset opt-ins default off. Patching another setting keeps both opted-in values.
+	const explainKey = "approval_plain_explain"
+	if code, out := put(`{}`); code != http.StatusOK || out["recent_task_chats"] != false || out[explainKey] != false {
+		t.Fatalf("assistant opt-ins default: %d %v", code, out)
 	}
-	if code, out := put(`{"recent_task_chats":true}`); code != http.StatusOK || out["recent_task_chats"] != true {
-		t.Fatalf("recent_task_chats on: %d %v", code, out["recent_task_chats"])
+	if code, out := put(`{"recent_task_chats":true,"approval_plain_explain":true}`); code != http.StatusOK || out["recent_task_chats"] != true || out[explainKey] != true {
+		t.Fatalf("assistant opt-ins on: %d %v", code, out)
 	}
-	if code, out := put(`{"main_background_folded":true}`); code != http.StatusOK || out["recent_task_chats"] != true {
-		t.Fatalf("recent_task_chats kept by another write: %d %v", code, out["recent_task_chats"])
+	if code, out := put(`{"main_background_folded":true}`); code != http.StatusOK || out["recent_task_chats"] != true || out[explainKey] != true {
+		t.Fatalf("assistant opt-ins kept by another write: %d %v", code, out)
 	}
-	if code, out := put(`{"recent_task_chats":false}`); code != http.StatusOK || out["recent_task_chats"] != false {
-		t.Fatalf("recent_task_chats off: %d %v", code, out["recent_task_chats"])
+	if code, out := put(`{"recent_task_chats":false,"approval_plain_explain":false}`); code != http.StatusOK || out["recent_task_chats"] != false || out[explainKey] != false {
+		t.Fatalf("assistant opt-ins off: %d %v", code, out)
 	}
 	if code, out := put(`{"main":"-"}`); code != http.StatusOK || out["main"] != nil {
 		t.Fatalf("clear main: %d %v", code, out)
@@ -454,7 +454,7 @@ func TestBoolSettingsSet(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		def  bool
-	}{{"main_tasks_quiet", true}, {"approval_mirror_main", true}, {"start_requested_tasks", true}, {"interject_background", false}, {"agent_tasks", false}, {"task_lessons", false}, {"memory_dreaming", false}, {"close_ended_terminals", false}, {"main_background_folded", true}, {"fold_routine_relay_replies", false}, {"recent_task_chats", false}, {"inbox_signals", false}, {"main_supervises_own_tasks", false}} {
+	}{{"main_tasks_quiet", true}, {"approval_mirror_main", true}, {"approval_plain_explain", false}, {"start_requested_tasks", true}, {"interject_background", false}, {"agent_tasks", false}, {"task_lessons", false}, {"memory_dreaming", false}, {"close_ended_terminals", false}, {"main_background_folded", true}, {"fold_routine_relay_replies", false}, {"recent_task_chats", false}, {"inbox_signals", false}, {"main_supervises_own_tasks", false}} {
 		key := "assistant." + c.name
 		get := func() string { out, _ := tool(`{"action":"get","key":"` + key + `"}`); return out }
 		set := func(value string) (string, bool) {

@@ -88,7 +88,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
 		in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.MemoryExtensionStandingBytes != nil ||
-		in.MemoryDreaming != nil) && !s.explicitSettingsTarget(w, r) {
+		in.MemoryDreaming != nil || in.ApprovalPlainExplain != nil) && !s.explicitSettingsTarget(w, r) {
 		return
 	}
 	if in.Readonly != nil {
@@ -458,6 +458,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.SupervisedTasksQuietUnread != nil {
 			v.SupervisedTasksQuietUnread = in.SupervisedTasksQuietUnread
+		}
+		if in.ApprovalPlainExplain != nil {
+			v.ApprovalPlainExplain = in.ApprovalPlainExplain
 		}
 		if in.ApprovalMirrorMain != nil {
 			v.ApprovalMirrorMain = in.ApprovalMirrorMain

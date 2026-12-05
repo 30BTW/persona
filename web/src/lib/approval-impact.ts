@@ -69,29 +69,38 @@ function commandImpact([program, ...args]: string[]): Impact {
   return "unknown";
 }
 
-// Read literal shell words, joined quotes and simple command lists. Anything requiring shell evaluation,
-// including substitutions, redirection or an unmatched quote, must still go through confirmation.
-function shellImpact(source: string): Impact {
-  const normalized = source.replace(/^[ \t\n]+|[ \t\n]+$/g, "").replace(/\$\{IFS\}|\$IFS\b/g, " ");
+// Read literal shell words, joined quotes and simple command lists. Substitution, redirection and other
+// shell evaluation are outside this grammar. Keep argv boundaries, including an empty quoted argument.
+export function literalShellCommands(source: string): string[][] | null {
   const tokens = /[ \t]+|&&|\|\||[;|\n]|(?:[\w./:@%,+=*-]+|'[^']*'|"[^"\\$`]*"|\\[\w-])+/gy;
-  const words: string[] = [];
-  let impact: Impact = null;
+  const commands: string[][] = [];
+  let words: string[] = [];
   let offset = 0;
-  for (const match of normalized.matchAll(tokens)) {
-    const [token] = match;
+  for (const [token] of source.matchAll(tokens)) {
     offset += token.length;
     if (/^[ \t]/.test(token)) continue;
     if (/^[;&|\n]/.test(token)) {
-      if (!words.length) return "unknown";
-      impact ??= commandImpact(words);
-      words.length = 0;
+      if (!words.length) return null;
+      commands.push(words);
+      words = [];
     } else {
       words.push(token.replace(/'([^']*)'|"([^"]*)"|\\([\w-])/g, (_, single, double, escaped) => single ?? double ?? escaped));
     }
   }
-  if (offset !== normalized.length || (!words.length && !normalized.endsWith(";"))) return "unknown";
-  if (words.length) impact ??= commandImpact(words);
-  return impact ?? (normalized !== source && source.includes("$") ? "unknown" : null);
+  if (offset !== source.length || (!words.length && !source.endsWith(";"))) return null;
+  if (words.length) commands.push(words);
+  return commands;
+}
+
+function shellImpact(source: string): Impact {
+  const normalized = source.replace(/^[ \t\n]+|[ \t\n]+$/g, "").replace(/\$\{IFS\}|\$IFS\b/g, " ");
+  const commands = literalShellCommands(normalized);
+  if (!commands) return "unknown";
+  for (const words of commands) {
+    const impact = commandImpact(words);
+    if (impact) return impact;
+  }
+  return normalized !== source && source.includes("$") ? "unknown" : null;
 }
 
 export function approvalImpact(ix: Interaction): Impact {

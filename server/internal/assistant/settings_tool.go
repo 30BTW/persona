@@ -339,6 +339,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: "true or false"},
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.approvalMirrorMain(ctx)), nil },
 			set: s.setApprovalMirrorMain},
+		{Setting: Setting{Key: approvalPlainExplainKey, Title: i18n.T(i18n.Default, "assistant-settings_tool.title_approval_plain_explain"), Actions: getSet,
+			About: "Off by default. When on, the Sorting model receives the tool name and arguments of hard-to-summarize Web approvals to explain their effects.",
+			Value: "true or false"},
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.approvalPlainExplainOn(ctx)), nil },
+			set: s.setApprovalPlainExplain},
 		{Setting: Setting{Key: "assistant.start_requested_tasks", Title: "我在对话里说过的，直接开始", Actions: getSet,
 			About: "on (the default): task_plan tasks marked user_requested (the user asked for that very task in this turn) start at once " +
 				"instead of waiting for 开始 on the plan card; off: only read-only tasks and remembered kinds start without asking",
@@ -1279,6 +1284,7 @@ var settingTitles = map[string]string{modulesKey: "title_modules", standingAutho
 	"assistant.review_sample_percent": "title_review_sample_percent", "assistant.leaders": "title_leaders", "assistant.briefing_waits": "title_briefing_waits", "assistant.background_supervisor_keeps_context": "title_background_supervisor_keeps_context", "assistant.main_handoff_skips_background": "title_main_handoff_skips_background", "assistant.chat_reply_relay": "title_chat_reply_relay", chatReplyMutedChatsKey: "title_chat_reply_relay_muted_chats",
 	"assistant.interject_background": "title_interject_background", "assistant.claude_interactive": "title_claude_interactive", "assistant.agent_tasks": "title_agent_tasks", "assistant.task_lessons": "title_task_lessons", "assistant.memory_dreaming": "title_memory_dreaming", "assistant.close_ended_terminals": "title_close_ended_terminals", "assistant.agent_card_supervision": "title_agent_card_supervision", "assistant.agent_cards_to_owner": "title_agent_cards_to_owner", "assistant.inbox_signals": "title_inbox_signals", "assistant.auto_supervision_messages": "title_auto_supervision_messages", "assistant.auto_supervision_mode": "title_auto_supervision_mode", "inbox.todo_forward.enabled": "title_inbox_todo_forward", "assistant.pr_events_route_to_agent": "title_pr_events_route_to_agent", "assistant.main_supervises_own_tasks": "title_main_supervises_own_tasks", "assistant.supervision_batch_minutes": "title_supervision_batch_minutes", "assistant.question_timeout_minutes": "title_question_timeout_minutes", modelProfileBindingsKey: "title_model_bindings", "model_profiles.tiers": "title_model_tiers",
 	supervisionTriageSettingKey:               "title_supervision_triage",
+	approvalPlainExplainKey:                   "title_approval_plain_explain",
 	"assistant.load_all_tools":                "title_load_all_tools",
 	"assistant.meeting_transcription_default": "title_meeting_transcription_default",
 	"assistant.meeting_attendance_default":    "title_meeting_attendance_default", "assistant.minutes_days": "title_minutes_days",
@@ -1647,6 +1653,22 @@ func (s *Service) setSupervisedTasksQuietUnread(ctx context.Context, v json.RawM
 		return i18n.T(l, "assistant-settings_tool.change_supervised_tasks_quiet_unread", i18n.Args{"before": before, "after": after})
 	}, func(v *Settings) **bool { return &v.SupervisedTasksQuietUnread },
 		"assistant.supervised_tasks_quiet_unread is %v now.")
+}
+
+const approvalPlainExplainKey = "assistant.approval_plain_explain"
+
+func (s *Service) approvalPlainExplainOn(ctx context.Context) bool {
+	on := s.settings(ctx).ApprovalPlainExplain
+	return on != nil && *on
+}
+
+func (s *Service) setApprovalPlainExplain(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		return nil, errors.New("value must be true or false")
+	}
+	return s.setBoolSetting(ctx, v, s.approvalPlainExplainOn, approvalPlainExplainKey+" is unchanged", func(l i18n.Lang, before, after string) string {
+		return i18n.T(l, "assistant-settings_tool.change_approval_plain_explain", i18n.Args{"before": before, "after": after})
+	}, func(v *Settings) **bool { return &v.ApprovalPlainExplain }, approvalPlainExplainKey+" is %v.")
 }
 
 func (s *Service) setApprovalMirrorMain(ctx context.Context, v json.RawMessage) (*ownChange, error) {

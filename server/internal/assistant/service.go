@@ -471,7 +471,6 @@ type Service struct {
 	askTodos           askTodoBook                  // ask_todo.go: the questions nobody answered, now to-dos
 	askLaters          askLaterBook                 // ask_later.go: the questions asked without waiting, still out
 	approvals          approvalBook                 // approval_clarify.go: clarified prepared approvals and their result delivery
-	detached           detachedGrantBook            // approval_detached.go: one-time continuation grants for command gates
 	cards              cardLedger                   // card_layers.go: the cards pushed to the owner, counted by day, source and which of the six kinds
 	cardAsks           sync.Map                     // card_layers.go: the source of each card ask has up (interaction id → source)
 	ownerQuestionMu    sync.Mutex                   // fleet_ix.go: ownerQuestionRings

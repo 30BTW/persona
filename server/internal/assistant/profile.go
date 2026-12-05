@@ -85,7 +85,8 @@ type Settings struct {
 	SupervisedTasksQuietUnread *bool `json:"supervised_tasks_quiet_unread,omitempty"`
 	// ApprovalMirrorMain shows eligible non-main assistant permission cards in Main too. Nil is on;
 	// changing it applies to new cards, and every existing copy still resolves with its authoritative card.
-	ApprovalMirrorMain *bool `json:"approval_mirror_main,omitempty"`
+	ApprovalMirrorMain   *bool `json:"approval_mirror_main,omitempty"`
+	ApprovalPlainExplain *bool `json:"approval_plain_explain,omitempty"`
 	// ApprovalMirrorTools replaces the write-tool allowlist for new main-conversation and direct-bot
 	// copies. Nil uses the default; an empty list disables both routes. Existing copies still finish.
 	ApprovalMirrorTools    *[]string `json:"approval_mirror_tools,omitempty"`
@@ -1146,6 +1147,7 @@ type assistantView struct {
 	NotesEffective             string             `json:"notes_effective"`  // what the assistant is told about the user
 	MainTasksQuiet             bool               `json:"main_tasks_quiet"` // in effect (the setting's own is left out while unset)
 	SupervisedTasksQuietUnread bool               `json:"supervised_tasks_quiet_unread"`
+	ApprovalPlainExplain       bool               `json:"approval_plain_explain"`
 	ApprovalMirrorMain         bool               `json:"approval_mirror_main"`
 	ApprovalMirrorTools        []string           `json:"approval_mirror_tools"`
 	IdleAutoCompact            bool               `json:"idle_auto_compact"`
@@ -1299,10 +1301,11 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	_, machineHandoffs := s.store().(machineHandoffStore)
 	rotation := idleAutoRotateOf(v)
 	out := assistantView{MachineHandoffs: machineHandoffs && sp == "", WorkspaceNamingVersion: workspacenaming.Version, EffectiveWorkspaceRules: effectiveRules, SystemDefaults: new(workspacenaming.Defaults()), Settings: v, Manager: s.managerIdentity(), PermissionDefaults: s.permissionDefaults(), Conversations: []proto.Session{}, NotesEffective: s.notes(ctx), MainTasksQuiet: quietOn(v.MainTasksQuiet), SupervisedTasksQuietUnread: v.supervisedTasksQuietUnreadOn(),
-		TodoReadMetadata:    todoReadMetadataOf(v),
-		ApprovalMirrorMain:  quietOn(v.ApprovalMirrorMain),
-		ApprovalMirrorTools: approvalMirrorToolNames(v),
-		StartRequestedTasks: quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
+		TodoReadMetadata:     todoReadMetadataOf(v),
+		ApprovalPlainExplain: v.ApprovalPlainExplain != nil && *v.ApprovalPlainExplain,
+		ApprovalMirrorMain:   quietOn(v.ApprovalMirrorMain),
+		ApprovalMirrorTools:  approvalMirrorToolNames(v),
+		StartRequestedTasks:  quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
 		RecordingTextDays: recordingTextDaysOf(v), MinutesDays: kb.MinutesDaysFor(minutesDaysSetting(v), recordingTextDaysOf(v)),
 		IdleAutoCompact: idleAutoCompactOf(v), IdleAutoCompactMinutes: idleAutoCompactMinutesOf(v), IdleAutoCompactTokens: idleAutoCompactTokensOf(v),
 		MainAutoCompactTokens: mainAutoCompactTokensOf(v),
@@ -1509,6 +1512,7 @@ func (s *Service) profileRoutes() {
 		apierr.WriteJSON(w, out)
 	})
 	s.handle("PUT /api/v1/assistant", s.putSettings)
+	s.approvalExplanationRoute()
 	// warm: the app opened the chat tab; get a process ready so the first message skips claude's startup, and say what
 	// the main conversation still needs.
 	s.handle("POST /api/v1/assistant/warm", func(w http.ResponseWriter, r *http.Request) {

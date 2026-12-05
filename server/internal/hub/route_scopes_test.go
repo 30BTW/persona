@@ -238,3 +238,13 @@ func TestOutboundToneAdaptRequiresFullCredentials(t *testing.T) {
 		t.Fatalf("outbound tone adapt must not grant extension tokens: %s", scope)
 	}
 }
+
+func TestApprovalExplanationRequiresFullCredentials(t *testing.T) {
+	pattern := assistantwire.RouteApprovalExplanation
+	if !slices.Contains(routePatterns(t), pattern) {
+		t.Fatalf("missing approval explanation route: %s", pattern)
+	}
+	if scope := extwire.RouteScopes[pattern]; scope != "" || readOnlyAllowedRoutes[pattern] || allowed(principal{Role: roleAnswer}, "POST", "/api/v1/assistant/approvals/example/explanation") {
+		t.Fatalf("approval explanations must require full credentials: %s", pattern)
+	}
+}

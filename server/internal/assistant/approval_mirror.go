@@ -2,10 +2,16 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/approvalexplain"
+	"github.com/nwverse/persona/server/internal/assistant/commandgate"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -210,8 +216,8 @@ func sameApprovalOccurrence(a, b proto.Interaction) bool {
 		if !a.Detachable || !b.Detachable {
 			return false
 		}
-		af, aerr := detachedFingerprint(a)
-		bf, berr := detachedFingerprint(b)
+		af, aerr := commandgate.Fingerprint(a)
+		bf, berr := commandgate.Fingerprint(b)
 		return aerr == nil && berr == nil && af == bf
 	}
 	return !a.CreatedAt.IsZero() && a.CreatedAt.Equal(b.CreatedAt)
@@ -228,8 +234,8 @@ func sameDurableApprovalOccurrence(a, b proto.Interaction) bool {
 		if !a.Detachable || !b.Detachable {
 			return false
 		}
-		af, aerr := detachedFingerprint(a)
-		bf, berr := detachedFingerprint(b)
+		af, aerr := commandgate.Fingerprint(a)
+		bf, berr := commandgate.Fingerprint(b)
 		return aerr == nil && berr == nil && af == bf
 	}
 	return a.CreatedAt.Equal(b.CreatedAt)
@@ -288,4 +294,36 @@ func (s *Service) pendingDisplayInteractions(ctx context.Context) []proto.Intera
 		}
 	}
 	return out
+}
+
+// approvalExplanationInput returns arguments from a currently pending owner card.
+func (s *Service) approvalExplanationInput(ctx context.Context, id string, created time.Time) (string, json.RawMessage) {
+	if !s.approvalPlainExplainOn(ctx) {
+		return "", nil
+	}
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	p := s.fleet.interactions[id]
+	if p == nil || p.claimed || !p.told || !p.ix.CreatedAt.Equal(created) {
+		return "", nil
+	}
+	ix := p.ix
+	if ix.Kind != proto.IxPermission || ix.Private || ix.Secret || len(ix.Fields) != 0 || ix.EditableText != "" {
+		return "", nil
+	}
+	return ix.ToolName, ix.ToolInput
+}
+
+func (s *Service) approvalExplanationRoute() {
+	s.handle(assistantwire.RouteApprovalExplanation, approvalexplain.Handler(fullRole, s.approvalExplanationInput,
+		func(ctx context.Context, req ai.Request, out any) error {
+			client, _, err := s.resolveDirectPurposeClientFailFast(ctx, "inbox.triage", "approval_explanation")
+			if err != nil {
+				return err
+			}
+			if client == nil {
+				return errors.New("approval explanation model unavailable")
+			}
+			return client.JSONRequest(ctx, req, out)
+		}))
 }
