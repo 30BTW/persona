@@ -32,4 +32,10 @@
     <string name="settings_card_html_open_text">アシスタントが描いたページがアプリ内で次を開こうとしています：\n\n%1$s</string>
     <string name="settings_card_html_open">開く</string>
     <string name="settings_card_search">検索</string>
+    <string name="settings_card_visual_badge">アシスタント描画</string>
+    <string name="settings_card_expand">展開</string>
+    <string name="settings_card_collapse">折りたたむ</string>
+    <string name="settings_card_fullscreen">全画面で表示</string>
+    <string name="settings_card_close_fullscreen">全画面を閉じる</string>
+    <string name="settings_card_streaming">更新中…</string>
 </resources>

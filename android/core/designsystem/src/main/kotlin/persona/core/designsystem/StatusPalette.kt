@@ -345,7 +345,17 @@ internal object Palettes {
         AppStyle.Brief -> if (dark) BriefDark else BriefLight
         AppStyle.Board -> if (dark) BoardDark else BoardLight
     }
+
+    internal fun isDefaultStyleAccent(accent: Color, dark: Boolean): Boolean =
+        if (dark) {
+            accent == GlassDark.accent || accent == BriefDark.accent || accent == BoardDark.accent
+        } else {
+            accent == GlassLight.accent || accent == BriefLight.accent || accent == BoardLight.accent
+        }
 }
+
+/** True when an explicit [ThemeColor] or extension role theme replaced the style's default accent. */
+fun PersonaPalette.hasCustomAccent(): Boolean = customRoles || !Palettes.isDefaultStyleAccent(accent, dark)
 
 @Immutable
 data class PersonaColors(

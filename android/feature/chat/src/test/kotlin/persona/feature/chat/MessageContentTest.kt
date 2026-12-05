@@ -245,4 +245,22 @@ class MessageContentTest {
         assertEquals("3.4 MB", formatBytes(3_400_000, res))
         assertEquals("999 字节", formatBytes(999, res))
     }
+
+    @Test fun prettyPrintedPersonaViewReplacesRawJsonWithFallbackForReaderEntry() {
+        val longJson = buildString {
+            appendLine("{")
+            appendLine("""  "fallback": "7B BF16 on A100: B=256 is 198.05 FLOP/B.",""")
+            appendLine("""  "sections": [""")
+            repeat(50) { appendLine("    {}") }
+            appendLine("  ]")
+            append("}")
+        }
+        val reply = "Intro line.\n\n```persona-view\n$longJson\n```\n\nFollow-up line."
+        val stripped = readerTextWithoutCards(reply)
+        assertTrue(stripped.contains("Intro line."))
+        assertTrue(stripped.contains("7B BF16 on A100: B=256 is 198.05 FLOP/B."))
+        assertTrue(stripped.contains("Follow-up line."))
+        assertFalse(stripped.contains("\"sections\""))
+        assertTrue("stripped reader text should stay well below 40 lines", stripped.count { it == '\n' } < 40)
+    }
 }

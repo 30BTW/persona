@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import persona.core.contracts.AssistantSurfaceStreamEvent
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.AssistantViewAnswer
 import persona.core.contracts.api.TasksApi
@@ -26,16 +27,18 @@ import persona.core.contracts.generated.ExtensionViewActionInput
 /** A live card as the hub keeps it: [view] is the whole AssistantView JSON, [version] orders its replacements. */
 data class LiveCard(val id: String, val version: Long, val view: JsonElement, val updatedAt: String? = null)
 
-/** One conversation's cards: live ones by id, answers by card key, and the reply blocks the hub registered. */
+/** One conversation's cards: live ones by id, answers by card key, registered reply blocks, and streaming v14 surfaces. */
 data class ConversationCards(
     val views: Map<String, LiveCard> = emptyMap(),
     val answers: Map<String, ExtensionViewAction> = emptyMap(),
     val blocks: Set<String> = emptySet(),
+    val surfaces: Map<String, StreamingSurface> = emptyMap(),
 )
 
 class AssistantViewStore {
     private val _state = MutableStateFlow<Map<String, ConversationCards>>(emptyMap())
     val state: StateFlow<Map<String, ConversationCards>> = _state.asStateFlow()
+    private val reducers = HashMap<Pair<String, String>, SurfaceStreamReducer>()
 
     fun of(conversation: String): ConversationCards = _state.value[conversation] ?: ConversationCards()
 
@@ -72,6 +75,27 @@ class AssistantViewStore {
     /** `assistant_view_block`: the hub registered a reply block from a trusted transcript. */
     fun block(conversation: String, key: String) {
         if (key.isNotEmpty()) change(conversation) { it.copy(blocks = it.blocks + key) }
+    }
+
+    /** `assistant_surface_stream`: incremental stream protocol 2 patch for a UI v14 card. */
+    @Synchronized
+    fun surfaceStream(event: AssistantSurfaceStreamEvent) {
+        val conversation = event.conversation
+        val surfaceId = event.surfaceId
+        if (conversation.isEmpty() || surfaceId.isEmpty()) return
+        val reducer = reducers.getOrPut(conversation to surfaceId) { SurfaceStreamReducer(surfaceId) }
+        val applied = reducer.applyEnvelope(event)
+        val snap = reducer.snapshot()
+        if (!applied && snap.state != SurfaceStreamState.Aborted) return
+        change(conversation) { c ->
+            val nextViews = if (snap.state == SurfaceStreamState.Committed && snap.registered && snap.viewJson != null) {
+                val id = snap.viewKey ?: surfaceId
+                putView(c.views, LiveCard(id, snap.version.coerceAtLeast(1L), snap.viewJson))
+            } else {
+                c.views
+            }
+            c.copy(views = nextViews, surfaces = c.surfaces + (surfaceId to snap))
+        }
     }
 
     private fun change(conversation: String, f: (ConversationCards) -> ConversationCards) {

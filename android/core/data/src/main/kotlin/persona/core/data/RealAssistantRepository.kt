@@ -101,6 +101,8 @@ class RealAssistantRepository(
             todosV2 = data.strictBooleanOrNull("todos_v2"),
             timelineHighlights = data.strictBooleanOrNull("timeline_highlights"),
             agentsHighlights = data.strictBooleanOrNull("agents_highlights"),
+            visualAnswersDensity = (data["visual_answers_density"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
+            intelligentUiV1 = data.strictBooleanOrNull("intelligent_ui_v1"),
         )
     }
 
@@ -438,6 +440,8 @@ class RealAssistantRepository(
                 todosV2 = config.todosV2,
                 timelineHighlights = config.timelineHighlights,
                 agentsHighlights = config.agentsHighlights,
+                visualAnswersDensity = config.visualAnswersDensity ?: snapshot.visualAnswersDensity,
+                intelligentUiV1 = config.intelligentUiV1 ?: snapshot.intelligentUiV1,
             )
             cached[key] = updated
             if (isSelected) {

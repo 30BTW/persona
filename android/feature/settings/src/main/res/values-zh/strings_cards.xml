@@ -32,4 +32,10 @@
     <string name="settings_card_html_open_text">助手画的页面要在 App 里打开：\n\n%1$s</string>
     <string name="settings_card_html_open">打开</string>
     <string name="settings_card_search">搜索</string>
+    <string name="settings_card_visual_badge">助手绘制</string>
+    <string name="settings_card_expand">展开</string>
+    <string name="settings_card_collapse">收起</string>
+    <string name="settings_card_fullscreen">全屏查看</string>
+    <string name="settings_card_close_fullscreen">关闭全屏</string>
+    <string name="settings_card_streaming">正在生成…</string>
 </resources>

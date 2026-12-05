@@ -381,19 +381,22 @@ private fun ExtensionRow(item: ExtensionViewItem, state: ExtensionViewState, han
 internal fun StandaloneItem(item: ExtensionViewItem, state: ExtensionViewState, handle: ExtensionViewHandle, first: Boolean) {
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
-    val top = if (first) Modifier else Modifier.padding(top = Tokens.Space.s)
+    val intelligent = LocalIntelligentCardSurface.current
+    val top = if (first) Modifier else Modifier.padding(top = if (intelligent) Tokens.Space.l else Tokens.Space.s)
     if (handle.nativeItem?.invoke(item, state, top) == true) return
     when (item.type) {
         "text" -> {
             val text = item.text.orEmpty()
+            val v35 = if (intelligent) EditorialV35.of(palette.dark) else null
+            val textMod = if (intelligent) top else top.padding(horizontal = rowPadding)
             when (item.style) {
                 "code" -> JCodeBlock(text, top, small = true)
-                "caption" -> Text(text, top.padding(horizontal = rowPadding), style = type.caption, color = palette.ink3)
-                "secondary" -> Text(text, top.padding(horizontal = rowPadding), style = type.callout, color = palette.ink2)
+                "caption" -> Text(text, textMod, style = type.caption, color = v35?.ink3 ?: palette.ink3)
+                "secondary" -> Text(text, textMod, style = type.callout, color = v35?.ink2 ?: palette.ink2)
                 // UI version 6: a section's big title and a small heading
-                "title" -> Text(text, top.padding(horizontal = rowPadding), style = type.title, color = palette.ink)
-                "headline" -> Text(text, top.padding(horizontal = rowPadding), style = type.headline, color = palette.ink)
-                else -> Text(text, top.padding(horizontal = rowPadding), style = type.body, color = palette.ink)
+                "title" -> Text(text, textMod, style = type.title, color = v35?.ink ?: palette.ink)
+                "headline" -> Text(text, textMod, style = type.headline, color = v35?.ink ?: palette.ink)
+                else -> Text(text, textMod, style = type.body, color = v35?.ink ?: palette.ink)
             }
         }
         "metric" -> ItemPanel(top) {
@@ -426,19 +429,35 @@ internal fun StandaloneItem(item: ExtensionViewItem, state: ExtensionViewState, 
         }
         "button" -> {
             val action = item.action ?: return
-            JButton(item.title.orEmpty(), { handle.press(item, action) }, top.fillMaxWidth(),
-                kind = when {
-                    item.role == "destructive" -> JButtonKind.Destructive
-                    action.submit -> JButtonKind.Primary
-                    else -> JButtonKind.Secondary
-                },
-                loading = state.acting == action.id, enabled = !state.busy)
+            if (intelligent) {
+                EditorialCardButton(
+                    text = item.title.orEmpty(),
+                    onClick = { handle.press(item, action) },
+                    modifier = top,
+                    primary = action.submit,
+                    destructive = item.role == "destructive",
+                    loading = state.acting == action.id,
+                    enabled = !state.busy,
+                )
+            } else {
+                JButton(item.title.orEmpty(), { handle.press(item, action) }, top.fillMaxWidth(),
+                    kind = when {
+                        item.role == "destructive" -> JButtonKind.Destructive
+                        action.submit -> JButtonKind.Primary
+                        else -> JButtonKind.Secondary
+                    },
+                    loading = state.acting == action.id, enabled = !state.busy)
+            }
         }
         "field" -> FieldBox(item, state, handle, top)
-        "divider" -> JDivider(top.padding(vertical = Tokens.Space.s))
+        "divider" -> if (!intelligent) JDivider(top.padding(vertical = Tokens.Space.s))
         "chart" -> ItemPanel(top) { ChartItem(item, Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.m), compact = false) }
-        "stat_grid" -> ItemPanel(top) {
-            JStatGrid(ExtensionViewText.stats(item), Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.m))
+        "stat_grid" -> if (intelligent) {
+            ExtensionStatGridV35(ExtensionViewText.stats(item), top)
+        } else {
+            ItemPanel(top) {
+                JStatGrid(ExtensionViewText.stats(item), Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.m))
+            }
         }
         "segmented" -> SegmentedItem(item, state, handle, top)
         "markdown" -> ExtensionMarkdown(item.text.orEmpty(), top.padding(horizontal = rowPadding))
@@ -466,6 +485,12 @@ internal fun StandaloneItem(item: ExtensionViewItem, state: ExtensionViewState, 
         "graph" -> ExtensionGraph(item, state, handle, top, compact = LocalExtensionCard.current || LocalExtensionPreviewCompact.current)
         "map" -> ExtensionMap(item, state, handle, top, compact = LocalExtensionCard.current || LocalExtensionPreviewCompact.current)
         "scene" -> ExtensionScene(item, state, handle, top, compact = LocalExtensionCard.current || LocalExtensionPreviewCompact.current)
+        // UI version 14: native reactive visual primitives and controls.
+        "cell_strip" -> ExtensionCellStrip(item, top)
+        "matrix_grid" -> ExtensionMatrixGrid(item, top)
+        "diagram" -> ExtensionDiagram(item, top)
+        "formula" -> ExtensionFormula(item, top)
+        "control_bar" -> ExtensionControlBar(item, top)
     }
 }
 
@@ -487,13 +512,18 @@ internal fun ExtensionViewColumn(state: ExtensionViewState, handle: ExtensionVie
     val view = state.view ?: return
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
+    val intelligent = LocalIntelligentCardSurface.current
+    val v35 = if (intelligent) EditorialV35.of(palette.dark) else null
+    val sectionGap = if (intelligent) Tokens.Space.l else Tokens.Space.s
     CompositionLocalProvider(LocalExtensionPreviewCompact provides true) {
-        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-            view.title?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.headline, color = palette.ink) }
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(sectionGap)) {
+            view.title?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.headline, color = v35?.ink ?: palette.ink) }
             view.sections.forEach { section ->
                 // UI version 8: the section's icon and link beside its title, and its rows side by side where there is room
                 if (ExtensionColumns.head(section)) SectionCardHead(section, state, handle)
-                else section.title?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.caption, color = palette.ink2) }
+                else section.title?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = if (intelligent) type.micro else type.caption, color = v35?.ink3 ?: palette.ink2)
+                }
                 val items = section.items.filter(ExtensionViewText::drawable)
                 var i = 0
                 while (i < items.size) {
@@ -504,7 +534,7 @@ internal fun ExtensionViewColumn(state: ExtensionViewState, handle: ExtensionVie
                     else if (ExtensionViewText.grouped(run.first())) JGroup(rows = run.map { item -> { GroupedItem(item, state, handle) } })
                     else run.forEach { StandaloneItem(it, state, handle, first = true) }
                 }
-                section.footer?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.caption, color = palette.ink3) }
+                section.footer?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.caption, color = v35?.ink3 ?: palette.ink3) }
             }
         }
     }
@@ -611,6 +641,12 @@ private fun CardItem(item: ExtensionViewItem, state: ExtensionViewState, handle:
         "graph" -> ExtensionGraph(item, state, handle, compact = true)
         "map" -> ExtensionMap(item, state, handle, compact = true)
         "scene" -> ExtensionScene(item, state, handle, compact = true)
+        // UI version 14: native reactive visual primitives and controls.
+        "cell_strip" -> ExtensionCellStrip(item, compact = true)
+        "matrix_grid" -> ExtensionMatrixGrid(item, compact = true)
+        "diagram" -> ExtensionDiagram(item, compact = true)
+        "formula" -> ExtensionFormula(item, compact = true)
+        "control_bar" -> ExtensionControlBar(item, compact = true)
     }
 }
 

@@ -557,9 +557,10 @@ class HttpExtensionManagement internal constructor(
          * date / time / multichoice / multiline fields, title styles, named colours and more icons (#5464); 7 a section's
          * key, which only the native stream reads; 8 the columns layout of a dashboard page and a section's span, icon,
          * link and rows side by side (#9158); 9 gauge rings on grid and carousel tiles (#9337); 10 native graph canvases
-         * (#9727); 11 native scenes (#12544); 12 interactive maps. The client draws scenes and maps directly.
+         * (#9727); 11 native scenes (#12544); 12 interactive maps; 13 code go-to-definition; 14 reactive DataModel,
+         * $expr bindings, Action.set, cell_strip, matrix_grid, diagram, formula, control_bar, and stream protocol 2.
          */
-        const val UI_VERSION = 12
+        const val UI_VERSION = 14
         /** Exceeds the hub's 20 s uiTimeout (server/internal/extmgr/extension_ui.go) and matches iOS APIClient / ExtensionUIStreamController (30 s). */
         internal const val UI_READ_TIMEOUT_SECONDS = 30L
 

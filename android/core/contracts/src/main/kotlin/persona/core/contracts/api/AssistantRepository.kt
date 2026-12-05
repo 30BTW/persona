@@ -66,6 +66,10 @@ data class AssistantSnapshot(
     val timelineHighlights: Boolean? = null,
     /** Agents Highlights tab flag (`agents_highlights` on `GET /api/v1/assistant`, #18803); null when omitted by an older hub. */
     val agentsHighlights: Boolean? = null,
+    /** Visual answers density (`visual_answers_density` on `GET /api/v1/assistant`); null when omitted by an older hub. */
+    val visualAnswersDensity: String? = null,
+    /** Borderless intelligent UI v1 Lab flag (`intelligent_ui_v1` on `GET /api/v1/assistant`); null when omitted by an older hub. */
+    val intelligentUiV1: Boolean? = null,
 ) {
     /**
      * What each current leader's row shows (the tree's `running` and `counts.needs_you`, #4352, #6626), by conversation
@@ -86,6 +90,11 @@ data class AssistantSnapshot(
     val timelineHighlightsEnabled: Boolean get() = timelineHighlights == true
     /** Effective Agents Highlights tab mode; absent/null on older hubs safely degrades to false. */
     val agentsHighlightsEnabled: Boolean get() = agentsHighlights == true
+    /** Effective Phase 1 intelligent UI v1 container mode; absent/null on older hubs safely degrades to false. */
+    val intelligentUiV1Enabled: Boolean get() = intelligentUiV1 == true
+    /** Effective visual answers density (`auto`, `compact`, `text_only`). */
+    val effectiveVisualAnswersDensity: VisualAnswersDensity
+        get() = VisualAnswersDensity.fromWire(visualAnswersDensity)
 }
 
 /** The assistant's spaces besides its own (docs/assistant/health.md): their names on the wire (`space`). */

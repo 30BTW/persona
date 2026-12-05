@@ -55,6 +55,29 @@ internal fun Map<String, String>.canonicalItemId(id: String): String = this[id] 
 internal fun Map<String, String>.displayItemId(id: String): String = entries.firstOrNull { it.value == id }?.key ?: id
 
 /**
+ * Replaces rendered `persona-view` / `persona-card` fences with their plain `fallback` text before deciding whether
+ * [ReaderEntry] should offer "View full text", so pretty-printed inline card JSON does not trigger a spurious reader
+ * button or expose raw JSON source to Assistant users.
+ */
+internal fun readerTextWithoutCards(text: String): String {
+    if (!persona.core.domain.views.AssistantFences.mentions(text)) return text
+    val fences = persona.core.domain.views.AssistantFences.blocks(text)
+    if (fences.isEmpty()) return text
+    val out = StringBuilder(text.length)
+    var at = 0
+    for (fence in fences) {
+        out.append(text, at, fence.start)
+        persona.core.domain.views.AssistantFences.fallback(fence.raw)?.trim()?.takeIf { it.isNotEmpty() }?.let { fb ->
+            if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+            out.append(fb)
+        }
+        at = fence.end
+    }
+    if (at < text.length) out.append(text, at, text.length)
+    return out.toString()
+}
+
+/**
  * An agent's words (a reply, or narration inside a work line): Markdown, its file paths as chips, a long press for the
  * message menu. A text the hub cut (`full_size`) shows the part the page carries and "Show full text (N KB)", which loads the
  * rest in place (R3).
@@ -99,7 +122,11 @@ internal fun MessageContent(item: Item, user: Boolean, update: ChatTextUpdate? =
                     }
                 }
                 StarredChatMark(item)
-                if (cut) FullTextButton(item) { whole = it } else ReadingContent { ReaderEntry(text) }
+                val viewBlocks = LocalViewBlocks.current
+                val readerText = remember(text, viewBlocks != null) {
+                    if (viewBlocks == null) text else readerTextWithoutCards(text)
+                }
+                if (cut) FullTextButton(item) { whole = it } else ReadingContent { ReaderEntry(readerText) }
                 if (update?.streaming == true) StreamingCursor()
                 // An answer's documents as cards with their first page (iOS #1543), the rest as chips.
                 if (user) FileChips(model.files, alignEnd = true)

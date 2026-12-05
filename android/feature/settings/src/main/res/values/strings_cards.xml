@@ -32,4 +32,10 @@
     <string name="settings_card_html_open_text">A page the assistant drew wants to open this in the app:\n\n%1$s</string>
     <string name="settings_card_html_open">Open</string>
     <string name="settings_card_search">Search</string>
+    <string name="settings_card_visual_badge">Assistant visual</string>
+    <string name="settings_card_expand">Expand</string>
+    <string name="settings_card_collapse">Collapse</string>
+    <string name="settings_card_fullscreen">Full screen</string>
+    <string name="settings_card_close_fullscreen">Close full screen</string>
+    <string name="settings_card_streaming">Updating…</string>
 </resources>

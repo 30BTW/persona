@@ -145,6 +145,17 @@ data class AssistantConfig(
     @Serializable(with = StrictOptionalBooleanSerializer::class)
     @SerialName("agents_highlights") val agentsHighlights: Boolean? = null,
     /**
+     * Visual answers density preference (`visual_answers_density` on `GET` / `PUT /api/v1/assistant`):
+     * `auto` (default), `compact` (collapse complex visuals behind an expand control), or `text_only` (plain-text fallback).
+     */
+    @SerialName("visual_answers_density") val visualAnswersDensity: String? = null,
+    /**
+     * Experimental borderless visual card container and semantic theme token injection (`intelligent_ui_v1`):
+     * off by default; null from an older hub that omits it.
+     */
+    @Serializable(with = StrictOptionalBooleanSerializer::class)
+    @SerialName("intelligent_ui_v1") val intelligentUiV1: Boolean? = null,
+    /**
      * Background curation of durable knowledge points by topic (`kb_topics` on `GET` / `PUT /api/v1/assistant`,
      * docs/assistant/knowledge.md "Topics"): on by default; null from an older hub that omits it.
      */
@@ -198,6 +209,28 @@ data class AssistantConfig(
 
     /** Whether the Agents Highlights tab is active; safely degrades to false when omitted by an older hub. */
     val agentsHighlightsEnabled: Boolean get() = agentsHighlights == true
+
+    /** Whether Phase 1 borderless intelligent UI container is active; safely degrades to false when omitted. */
+    val intelligentUiV1Enabled: Boolean get() = intelligentUiV1 == true
+
+    /** Effective visual answers density (`auto`, `compact`, `text_only`). */
+    val effectiveVisualAnswersDensity: VisualAnswersDensity
+        get() = VisualAnswersDensity.fromWire(visualAnswersDensity)
+}
+
+/** Visual card presentation density in assistant replies (`visual_answers_density`). */
+enum class VisualAnswersDensity(val wire: String) {
+    Auto("auto"),
+    Compact("compact"),
+    TextOnly("text_only");
+
+    companion object {
+        fun fromWire(value: String?): VisualAnswersDensity = when (value) {
+            Compact.wire -> Compact
+            TextOnly.wire -> TextOnly
+            else -> Auto
+        }
+    }
 }
 
 /**
@@ -268,6 +301,14 @@ data class AssistantConfigUpdate(
     @SerialName("agents_highlights") val agentsHighlights: Boolean? = null,
     /** Optimistic-lock expected current value for `agents_highlights`; serialized only when non-null. */
     @SerialName("expected_agents_highlights") val expectedAgentsHighlights: Boolean? = null,
+    /** Visual answers density (`auto` / `compact` / `text_only`); null leaves the setting unchanged. */
+    @SerialName("visual_answers_density") val visualAnswersDensity: String? = null,
+    /** Optimistic-lock expected current value for `visual_answers_density`. */
+    @SerialName("expected_visual_answers_density") val expectedVisualAnswersDensity: String? = null,
+    /** Borderless intelligent UI v1 container Lab toggle (`intelligent_ui_v1`); null leaves the setting unchanged. */
+    @SerialName("intelligent_ui_v1") val intelligentUiV1: Boolean? = null,
+    /** Optimistic-lock expected current value for `intelligent_ui_v1`. */
+    @SerialName("expected_intelligent_ui_v1") val expectedIntelligentUiV1: Boolean? = null,
     /** Background knowledge-point topic curation (`kb_topics`); null leaves the setting unchanged. */
     @SerialName("kb_topics") val kbTopics: Boolean? = null,
     /** Auto-clear unseen badge policy (`off` / `subtasks` / `all_autonomous`); null leaves unchanged. */

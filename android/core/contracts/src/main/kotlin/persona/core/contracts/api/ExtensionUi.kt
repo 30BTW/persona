@@ -12,6 +12,14 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import persona.core.contracts.generated.ExtensionCellStripComponent
+import persona.core.contracts.generated.ExtensionControlBarComponent
+import persona.core.contracts.generated.ExtensionDiagramComponent
+import persona.core.contracts.generated.ExtensionFormulaComponent
 import persona.core.contracts.generated.ExtensionGauge
 import persona.core.contracts.generated.ExtensionGraphEdge
 import persona.core.contracts.generated.ExtensionGraphNode
@@ -19,6 +27,7 @@ import persona.core.contracts.generated.ExtensionMapLink
 import persona.core.contracts.generated.ExtensionMapMarker
 import persona.core.contracts.generated.ExtensionMapRoute
 import persona.core.contracts.generated.ExtensionMapViewport
+import persona.core.contracts.generated.ExtensionMatrixGridComponent
 import persona.core.contracts.generated.ExtensionSceneCamera
 import persona.core.contracts.generated.ExtensionSceneLabel
 import persona.core.contracts.generated.ExtensionScenePin
@@ -143,6 +152,10 @@ data class ExtensionView(
     val layout: String? = null,
     /** UI version 5: the pending review's bar at the page's foot. */
     val review: ExtensionViewReview? = null,
+    /** UI version 14: bounded client-local reactive DataModel. */
+    val model: JsonObject? = null,
+    /** UI version 14: preferred presentation mode (`inline` | `side_panel` | `fullscreen`). */
+    @SerialName("display_mode") val displayMode: String? = null,
 )
 
 /** The pending review (UI version 5): [count] drafts; a summary sent under [name] with the button pressed; [discard]. */
@@ -225,9 +238,36 @@ internal object LenientItemsSerializer : KSerializer<List<ExtensionViewItem>> {
         val input = decoder as? JsonDecoder ?: return list.deserialize(decoder)
         val array = input.decodeJsonElement() as? JsonArray ?: throw SerializationException("items: expected an array")
         return array.mapNotNull { element ->
-            try { input.json.decodeFromJsonElement(ExtensionViewItem.serializer(), element) }
-            catch (_: SerializationException) { null }
-            catch (_: IllegalArgumentException) { null }
+            try {
+                val obj = element as? JsonObject
+                when ((obj?.get("type") as? JsonPrimitive)?.contentOrNull) {
+                    "cell_strip" -> {
+                        val c = input.json.decodeFromJsonElement(ExtensionCellStripComponent.serializer(), element)
+                        ExtensionViewItem(type = "cell_strip", key = c.key, title = c.title, caption = c.caption, cellStrip = c)
+                    }
+                    "matrix_grid" -> {
+                        val c = input.json.decodeFromJsonElement(ExtensionMatrixGridComponent.serializer(), element)
+                        ExtensionViewItem(type = "matrix_grid", key = c.key, title = c.title, matrixGrid = c)
+                    }
+                    "diagram" -> {
+                        val c = input.json.decodeFromJsonElement(ExtensionDiagramComponent.serializer(), element)
+                        ExtensionViewItem(type = "diagram", key = c.key, alt = c.alt, aspect = c.aspect, diagram = c)
+                    }
+                    "formula" -> {
+                        val c = input.json.decodeFromJsonElement(ExtensionFormulaComponent.serializer(), element)
+                        ExtensionViewItem(type = "formula", key = c.key, title = c.title, caption = c.caption, formula = c)
+                    }
+                    "control_bar" -> {
+                        val c = input.json.decodeFromJsonElement(ExtensionControlBarComponent.serializer(), element)
+                        ExtensionViewItem(type = "control_bar", key = c.key, kind = c.kind, label = c.label, unit = c.unit, controlBar = c)
+                    }
+                    else -> input.json.decodeFromJsonElement(ExtensionViewItem.serializer(), element)
+                }
+            } catch (_: SerializationException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
         }
     }
 
@@ -398,6 +438,12 @@ data class ExtensionViewItem(
     val pins: List<ExtensionScenePin>? = null,
     val camera: ExtensionSceneCamera? = null,
     val poster: ExtensionImageSource? = null,
+    // UI version 14: declarative visual primitives and reactive local controls (decoded by type to avoid field collisions).
+    val cellStrip: ExtensionCellStripComponent? = null,
+    val matrixGrid: ExtensionMatrixGridComponent? = null,
+    val diagram: ExtensionDiagramComponent? = null,
+    val formula: ExtensionFormulaComponent? = null,
+    val controlBar: ExtensionControlBarComponent? = null,
 )
 
 /**
@@ -592,6 +638,8 @@ data class ExtensionViewAction(
     val pop: Boolean = false,
     /** UI version 4: values it carries, sent with the fields' and the component's (these win on a name they share). */
     val values: Map<String, String>? = null,
+    /** UI version 14: zero-roundtrip local DataModel mutation map (`set`). */
+    val set: Map<String, JsonElement>? = null,
 )
 
 /**
