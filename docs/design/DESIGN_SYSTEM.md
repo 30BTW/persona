@@ -3431,9 +3431,17 @@ When something happened reads one way on every screen and client (the card audit
 - The exact time (date and minute) is the long-press (Apple, Android), the tooltip (web) and the screen-reader label.
 - Not covered: times ahead (a deadline, a next run) and durations keep their own wording.
 
+The rule fixes the form, not the letters: relative words within today, the date before today, the exact time on hover
+or long-press. Each client writes those words in its own localization style, and the case table pins the form only.
+Apple's "18 min. ago" is the system formatter's; the web's Chinese keeps the space its text puts everywhere between a
+number and a word. Matching one client's letters to another's would set it against the text around it, so neither is a
+mistake to fix.
+
 `spec/fixtures/time-rule/cases.json` pins the rule (the audit's eight moments and the edges); Apple's `WhenText`
-(`apple/Persona/DesignSystem/WhenText.swift`, `PersonaTests/WhenTextTests`) replays it. The Inbox History list uses it
-first; the other time formats move over in batches, each with its own issue.
+(`apple/Persona/DesignSystem/WhenText.swift`, `PersonaTests/WhenTextTests`) replays it, and so does the web's `when()`
+(`web/src/lib/format.ts`, drawn by `web/src/ui/When.tsx`; `web/src/lib/when.test.ts`, #23234). The Inbox History list
+uses it first (on the web also the Inbox list and its detail); the other time formats move over in batches, each with
+its own issue.
 
 ## 6. Dark mode, Dynamic Type, accessibility baseline
 

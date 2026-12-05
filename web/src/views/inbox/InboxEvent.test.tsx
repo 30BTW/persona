@@ -55,7 +55,8 @@ vi.mock("../../lib/extension-slots", () => ({ useInboxItemPlace: () => undefined
 vi.mock("../../lib/translate", () => ({ useTranslatePrefs: () => ({ enabled: false }), hubTranslation: () => undefined, translatesChat: () => false, translatesMail: () => false, languageName: () => "" }));
 
 import type { InboxItem } from "../../lib/inbox";
-import { getInbox, itemKey, replaceItem, resetInboxForTests, shortTime, useInbox } from "../../lib/inbox";
+import { getInbox, itemKey, replaceItem, resetInboxForTests, useInbox } from "../../lib/inbox";
+import { when, whenExact } from "../../lib/format";
 import { inboxReturnTo } from "../../lib/inbox-nav";
 import { sourceLine } from "../../lib/inbox-page";
 import { rowMeta } from "../../lib/inbox-now";
@@ -626,7 +627,7 @@ describe("收件箱事件：详情", () => {
     act(() => root.render(<InboxDetail item={withWhere} loaded />));
     const current = host.querySelector("[data-detail-meta]")!;
     expect(current.querySelector("span")?.textContent).toBe(rowMeta(withWhere));
-    expect(current.textContent).not.toContain(shortTime(withWhere.updated_at));
+    expect(current.querySelector("time")).toBeNull();
     expect(current.querySelector("button")?.textContent).toBe("看原文");
     expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "看原文")).toHaveLength(1);
 
@@ -634,8 +635,9 @@ describe("收件箱事件：详情", () => {
     act(() => root.render(<InboxDetail item={old} loaded />));
     const legacy = host.querySelector("[data-detail-meta]")!;
     expect(legacy.querySelector("span")?.textContent).toBe(sourceLine(old));
-    const time = shortTime(old.updated_at);
-    expect(legacy.textContent).toBe(`${sourceLine(old)}${sourceLine(old) && time ? ` · ${time}` : time}看原文`);
+    // the time by the one time rule (#23234), its exact form for screen readers after it
+    const time = when(old.updated_at);
+    expect(legacy.textContent).toBe(`${sourceLine(old)}${sourceLine(old) && time ? ` · ${time}` : time}${whenExact(old.updated_at)}看原文`);
     expect(legacy.querySelector("button")?.textContent).toBe("看原文");
   });
   it("renders showcase sc-1 folded and expanded, with reported apart and the Agent's live state", async () => {

@@ -370,6 +370,51 @@ export function shortTime(iso?: string, now = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** How a past moment is written by the one time rule (docs/design/DESIGN_SYSTEM.md "5.8 Times", #23234), before
+ *  words: within today (the local calendar day) "just now" under 45 seconds, else whole minutes, else whole hours
+ *  (each rounded to the nearest, a unit stepping up once it reaches the next, hours stopping at 23); before today its
+ *  date, with the year when that is another year. A moment ahead of now (another computer's clock) is "just now". Days
+ *  split by the calendar, not by 24 hours: yesterday afternoon and yesterday early morning read the same date. Future
+ *  moments (deadlines, next runs) and durations are not this rule's. The cases are spec/fixtures/time-rule/cases.json. */
+export type WhenForm =
+  | { form: "just_now" }
+  | { form: "minutes" | "hours"; count: number }
+  | { form: "date"; showsYear: boolean };
+
+export function whenForm(at: number, now: number): WhenForm {
+  const s = (now - at) / 1000;
+  if (s < 45) return { form: "just_now" };
+  const a = new Date(at);
+  const n = new Date(now);
+  if (a.toDateString() !== n.toDateString()) return { form: "date", showsYear: a.getFullYear() !== n.getFullYear() };
+  const minutes = Math.round(s / 60);
+  if (minutes < 60) return { form: "minutes", count: minutes };
+  return { form: "hours", count: Math.min(23, Math.round(s / 3600)) };
+}
+
+/** A past moment in words by the one time rule (whenForm): "Just now", "18 minutes ago", "3 hours ago", "Dec 4",
+ *  "Dec 30, 2025". "" when there is no valid time. The exact time goes in its hover text and spoken label (whenExact). */
+export function when(iso?: string, now = Date.now()): string {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(at)) return "";
+  const w = whenForm(at, now);
+  switch (w.form) {
+    case "just_now":
+      return t("lib-format.just_now");
+    case "minutes":
+      return t("lib-format.minutes_ago", { count: w.count });
+    case "hours":
+      return t("lib-format.hours_ago", { count: w.count });
+    case "date":
+      return formatDate(at, w.showsYear ? { year: "numeric", month: "short", day: "numeric" } : { month: "short", day: "numeric" });
+  }
+}
+
+/** The exact moment behind `when`, for its hover text and spoken label: "Dec 4, 2026, 14:41". */
+export function whenExact(iso?: string): string {
+  return iso ? formatDate(iso, { dateStyle: "medium", timeStyle: "short" }) : "";
+}
+
 /** "512 B", "1.5 KB", "250 MB". The unit and the decimal follow the figure as it is shown, after rounding, as the
  *  machine pages' bytesBin does: 1023.5 KB is "1.0 MB", not "1024 KB"; 99.95 KB is "100 KB", not "100.0 KB" (#9969). */
 export function bytes(n?: number): string {

@@ -4,11 +4,10 @@
 // waiting are Needs you's and not drawn here; nothing is counted. Unhandled / Handled / All and the kind chips filter it,
 // All first; `focus` lands on one record.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { formatDate, t } from "../../i18n";
+import { t } from "../../i18n";
 import { api, ApiError, credentialOwner, enc, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
 import { useScopedAgentSessions, useScopedInteractions, useScopedMachines, useScopedTodos } from "../../lib/current-assistant";
 import { useCachedDirectionNames } from "../../lib/direction-names";
-import { ago } from "../../lib/format";
 import { chosenManager, onManagerChoice, shownManager, stampedHeaders } from "../../lib/manager-choice";
 import {
   buildUnifiedNotifications,
@@ -27,9 +26,10 @@ import { href, onLinkClick } from "../../lib/router";
 import type { Run } from "../../lib/routines";
 import { onHubEvent, useStore } from "../../lib/store";
 import { userCards } from "../../lib/supervisor-held";
-import { Button, cx, Loading, toast, useNow } from "../../ui/atoms";
+import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
+import { When } from "../../ui/When";
 
 let notificationsScope = 0;
 const currentNotificationsScope = () => notificationsScope;
@@ -146,13 +146,11 @@ function routineSummaryFallback(item: UnifiedNotificationItem): string | undefin
 
 function NotificationRow({
   item,
-  nowMs,
   busy,
   focused,
   onToggleAck,
 }: {
   item: UnifiedNotificationItem;
-  nowMs: number;
   busy: boolean;
   /** The record a link named (`focus`): scrolled to and outlined. */
   focused: boolean;
@@ -164,9 +162,6 @@ function NotificationRow({
   const heldReasonKey = notificationHeldReasonKey(item.held, item.heldReason);
   const outcome = item.status === "handled" ? itemOutcomeText(item) : undefined;
   const answeredVia = item.status === "handled" ? itemAnsweredViaText(item) : undefined;
-  const parsedAt = item.at ? Date.parse(item.at) : NaN;
-  const timeText = Number.isNaN(parsedAt) ? "" : ago(item.at, nowMs);
-  const fullTime = Number.isNaN(parsedAt) ? "" : formatDate(new Date(parsedAt), { dateStyle: "medium", timeStyle: "short" });
   const isUnhandled = item.status === "unhandled";
 
   return (
@@ -219,11 +214,7 @@ function NotificationRow({
             <span className={cx("ml-auto shrink-0 text-submeta font-medium", isUnhandled ? "text-attention" : "text-green")}>
               {isUnhandled ? t("notifications.status_unhandled") : t("notifications.status_handled")}
             </span>
-            {timeText && (
-              <time dateTime={item.at} title={fullTime} className="shrink-0 text-submeta tabular-nums text-ink-3">
-                {timeText}
-              </time>
-            )}
+            <When at={item.at} className="shrink-0 text-submeta text-ink-3" />
           </div>
 
           <h2 className="mt-1 break-words text-meta font-medium text-ink">{title}</h2>
@@ -335,7 +326,6 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
   const agentSessions = useScopedAgentSessions();
   const assistant = useStore((s) => s.assistant);
   const directionNames = useCachedDirectionNames();
-  const nowMs = useNow(30_000);
 
   const [notifications, setNotifications] = useState<AssistantNotification[]>([]);
   const [interactionHistory, setInteractionHistory] = useState<InteractionHistoryRecord[]>([]);
@@ -603,7 +593,6 @@ function HistoryPanel({ scope, focus, reload }: { scope: number; focus?: string;
                 <NotificationRow
                   key={item.id}
                   item={item}
-                  nowMs={nowMs}
                   busy={Boolean(item.ackId && busyIds[item.ackId])}
                   focused={item.id === target?.id}
                   onToggleAck={(id, handled) => void toggleAck(id, handled)}

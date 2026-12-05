@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ItemManager, useKnownDefault } from "../../lib/manager-choice";
 import { hasEvent, itemAtUid } from "../../lib/inbox-events";
-import { agentDraft, isDone, itemKey, kindLabel, muteItem, setDone, shortTime, useInbox, useUnsentReply, type InboxItem } from "../../lib/inbox";
+import { agentDraft, isDone, itemKey, kindLabel, muteItem, setDone, useInbox, useUnsentReply, type InboxItem } from "../../lib/inbox";
 import { lineSummary } from "../../lib/inbox-markdown";
 import { agentWorking, canDraft, labelIsUrgent, muteShortName, muteTitle, openTitle, openURL, policyMenuTitle, sourceLine } from "../../lib/inbox-page";
 import { rowMeta } from "../../lib/inbox-now";
@@ -29,6 +29,8 @@ import { useCloseOnBack } from "../../lib/back-close";
 import { useInboxView } from "../../lib/inbox-view-memory";
 import { hubTranslation, useTranslatePrefs } from "../../lib/translate";
 import { t } from "../../i18n";
+import { when } from "../../lib/format";
+import { When } from "../../ui/When";
 import { Button, cx, IconButton, Loading, Menu, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ConnectorBody, openSystem, safeSystemURL } from "./ConnectorThread";
@@ -185,7 +187,6 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
   const draft = item.suggestion ? undefined : agentDraft(item);
   const hasDraft = Boolean((draft && !done) || unsentDraft);
   const translated = hubTranslation(item, prefs);
-  const time = shortTime(item.updated_at);
   const detailMeta = item.where ? rowMeta(item) : sourceLine(item);
   const canPin = Boolean(item.lark) && (chatAside || ((!embed || originalOpen) && (embed || !place || ownShown) && (!showEvent || embed)));
   const toggleOriginal = () => {
@@ -283,12 +284,12 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
                   {label && <Tag urgent={labelIsUrgent(item)}>{label}</Tag>}
                 </h2>
                 {/* with a place, the small line gives way to Original / Handling (at its end); an older item keeps its
-                    time right after where it came from, "Lark · DM · 08:29": the words take only their width, so the
-                    time no longer sits at the far end as a stray " · 08:29" (audit item 60), and on a narrow screen the
+                    time right after where it came from, "Lark · DM · 3 hours ago": the words take only their width, so the
+                    time no longer sits at the far end as a stray " · 3 hours ago" (audit item 60), and on a narrow screen the
                     words are cut before it, which stays whole */}
                 <p className="mt-0.5 flex min-w-0 items-center text-[12px] text-ink-3" data-detail-meta>
                   <span className="min-w-0 truncate">{detailMeta}</span>
-                  {!item.where && time && <span className="shrink-0 whitespace-pre">{detailMeta ? ` · ${time}` : time}</span>}
+                  {!item.where && when(item.updated_at) && <span className="shrink-0 whitespace-pre">{detailMeta && " · "}<When at={item.updated_at} /></span>}
                   {sourceToggle}
                 </p>
               </div>

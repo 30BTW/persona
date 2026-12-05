@@ -3,7 +3,7 @@ import { ConnectorPicture } from "./ConnectorPicture";
 // "Section bar", #9053), filters by source and kind, search, then the section chosen; under All every section stacked,
 // Needs you (agents waiting on you first), In progress, FYI, Collapsed and Done, each opening / closing from its title.
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { agentDraft, conversationRoute, interactionAsk, interactionTitle, isDone, isLark, itemKey, itemRoute, muteItem, sameItem, matches, reloadInbox, sections, sendReply, setAllDone, setDone, shortTime, TIERS, useInbox, waitingAgents, type InboxItem, type InboxMute, type SectionKey, doneWithHistory, loadOlderDone, loadDoneDays, loadDoneGroup } from "../../lib/inbox";
+import { agentDraft, conversationRoute, interactionAsk, interactionTitle, isDone, isLark, itemKey, itemRoute, muteItem, sameItem, matches, reloadInbox, sections, sendReply, setAllDone, setDone, TIERS, useInbox, waitingAgents, type InboxItem, type InboxMute, type SectionKey, doneWithHistory, loadOlderDone, loadDoneDays, loadDoneGroup } from "../../lib/inbox";
 import { lineSummary, markdownInSummary, withoutMarks } from "../../lib/inbox-markdown";
 import { canAddInboxTodo, canLinkInboxTask, readPersonalTodoSections, singleManagerOf, useInboxWorkScope } from "../../lib/inbox-work";
 import { agentWorking, connectorSources, KIND_FILTERS, labelIsUrgent, mailAccounts, repeatsSummary, interactionAgentTitle, listInboxMutes, muteLine, muteShortName, muteTitle, policyMenuTitle, unmuteInbox, BULK_CONFIRM_AT, bulkScope, bulkScopeName, mailShort } from "../../lib/inbox-page";
@@ -29,6 +29,7 @@ import { inboxSourceVisibility, visibleInboxKinds } from "../../lib/inbox-source
 import { directoryVisibleCards } from "../../lib/sessions";
 import type { Interaction } from "../../lib/types";
 import { t } from "../../i18n";
+import { When } from "../../ui/When";
 import { cardState, requestRoute } from "../../lib/card-focus";
 import { useDirectionName } from "../../lib/direction-names";
 import { resolveInteractionFallbackTitle } from "../../lib/interaction-title";
@@ -1115,7 +1116,7 @@ const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdi
             {unread && <span className="sr-only">{t("inbox-inboxlist.unread")}</span>}
             {translated && <span role="img" aria-label={t("inbox-inboxlist.translated")} title={t("inbox-inboxlist.translated")} className="shrink-0 text-ink-3"><Icon name="translate" size={12} /></span>}
             <span className="flex-1" />
-            <span className={cx("shrink-0 text-submeta text-ink-3 tabular-nums group-focus-within:invisible group-hover:invisible", touchRoom(done))}>{shortTime(it.updated_at)}</span>
+            <When at={it.updated_at} className={cx("shrink-0 text-submeta text-ink-3 group-focus-within:invisible group-hover:invisible", touchRoom(done))} />
           </span>
           {it.summary ? (
             <>
@@ -1403,7 +1404,7 @@ const AgentRow = memo(function AgentRow({ ix, off = false }: { ix: Interaction; 
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-meta font-semibold text-ink">{interactionAgentTitle(ix, fallbackTitle)}</span>
           <span className="flex-1" />
-          <span className="shrink-0 text-submeta text-ink-3 tabular-nums">{shortTime(ix.created_at)}</span>
+          <When at={ix.created_at} className="shrink-0 text-submeta text-ink-3" />
         </span>
         {ask ? (
           <>
