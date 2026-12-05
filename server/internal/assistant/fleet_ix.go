@@ -89,9 +89,6 @@ type pending struct {
 	pushed bool
 	// handedToOwner blocks assistant answers that were in flight during an explicit standalone handoff.
 	handedToOwner bool
-	// standingFallback: the owner's standing-authorization judge could not decide on this card (unavailable, too slow,
-	// or no usable verdict), so it goes back to the owner as an escalated card, past the internal-card hold (#21546).
-	standingFallback bool
 	// route: on its way up to the user through its task's supervisors (ask_route.go); nil once it is the user's.
 	route *askRoute
 	// seenTTL and deadlineChanged govern owner-only timed cards whose short countdown starts only
@@ -195,7 +192,7 @@ func (s *Service) noteCardBurstTripped(ix proto.Interaction, v cardburst.Verdict
 // holdUnroutedInternalAgentCard keeps a non-six-class Agent card on the apps when no supervisor route can hold it.
 // Explicit owner-facing routes bypass this guard. A stale internal announcement also never becomes owner work.
 func (s *Service) holdUnroutedInternalAgentCard(ix proto.Interaction, reason string) bool {
-	if !s.unroutedInternalAgentCard(ix) || s.standingFallbackCard(ix) {
+	if !s.unroutedInternalAgentCard(ix) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -219,14 +216,6 @@ func (s *Service) holdUnroutedInternalAgentCard(ix proto.Interaction, reason str
 		"id": ix.ID, "source": src, "reason": reason,
 	})
 	return true
-}
-
-// standingFallbackCard reports whether the standing-authorization judge handed card ix back to the owner.
-func (s *Service) standingFallbackCard(ix proto.Interaction) bool {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	p := s.fleet.interactions[ix.ID]
-	return p != nil && p.standingFallback && p.ix.CreatedAt.Equal(ix.CreatedAt)
 }
 
 // ownerQuestionRingFor is how long a pushed owner-turn question still counts as that session's open ask after its

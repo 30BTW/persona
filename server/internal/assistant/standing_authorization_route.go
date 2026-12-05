@@ -147,6 +147,8 @@ type standingInteractionStore interface {
 	GetTodo(context.Context, string) (*db.TodoRow, error)
 }
 
+// approveStandingInteraction answers card ix under one of the owner's standing authorizations, or tells the owner a
+// card the judge could not decide; false leaves ix to the other routes.
 func (s *Service) approveStandingInteraction(ix proto.Interaction) bool {
 	if !standingCardCandidate(ix) {
 		return false
@@ -211,7 +213,10 @@ func (s *Service) approveStandingInteraction(ix proto.Interaction) bool {
 	assessment, err := s.assessStandingInteraction(ctx, ix, task.Title+"\n"+task.Notes, directories...)
 	if err != nil {
 		if _, _, _, plain := standingInteractionAction(ix); !plain {
-			s.markStandingFallback(ix) // the judge could not decide: the card is the owner's, as the grant promised
+			// The judge could not decide: the card is the owner's, as the grant promised, and counts as escalated to
+			// them (#21628). It waits on no supervisor's ladder (which parks a plan until ask_escalate) and no assistant.
+			s.tell(ix)
+			return true
 		}
 		return false
 	}
@@ -530,15 +535,4 @@ func (s *Service) standingTaskAllows(ctx context.Context, task Todo, action stri
 		}
 	}
 	return false
-}
-
-// markStandingFallback records that the standing-authorization judge could not decide on card ix (its model was
-// unavailable, too slow, or gave no usable verdict). The card goes back to the owner as an escalated card, so the hold
-// on unrouted internal Agent cards (holdUnroutedInternalAgentCard, #21546) does not keep it from them.
-func (s *Service) markStandingFallback(ix proto.Interaction) {
-	s.fleet.mu.Lock()
-	defer s.fleet.mu.Unlock()
-	if p := s.fleet.interactions[ix.ID]; p != nil && p.ix.CreatedAt.Equal(ix.CreatedAt) {
-		p.standingFallback = true
-	}
 }
