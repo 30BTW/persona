@@ -195,6 +195,8 @@ export interface Transcript {
   loading: boolean;
   /** The hub's first page came or failed: until then a cached page says nothing about what went in since. */
   firstRead: boolean;
+  /** The first page settled. Call when the timeline has a visible message. */
+  onFirstVisibleItems?: () => void;
   /** The latest page came from a degraded durable-history fallback (`ItemsPage.fallback`) and may lag behind live items. */
   partial?: boolean;
   error: string;
@@ -262,6 +264,8 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
   const [items, setItems] = useState<Item[]>(initial?.items ?? []);
   const [loading, setLoading] = useState(!initial);
   const [firstRead, setFirstRead] = useState(false);
+  const [onFirstVisibleItems, setOnFirstVisibleItems] = useState<() => void>();
+  const pendingFirstItemsRead = useRef<() => void>(undefined);
   const [partial, setPartial] = useState(false);
   const [error, setError] = useState("");
   const [pageError, setPageError] = useState("");
@@ -378,6 +382,14 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     let dead = false;
     let pageRequest = 0;
     let onFirstItemsRead = opts.onFirstItemsRead;
+    const finishFirstItemsRead = () => {
+      if (dead || !onFirstItemsRead) return;
+      const callback = onFirstItemsRead;
+      onFirstItemsRead = undefined;
+      pendingFirstItemsRead.current = undefined;
+      setOnFirstVisibleItems(undefined);
+      callback();
+    };
     let subscribed = false;
     let pendingResubscribe = false;
     let refused: number | undefined;
@@ -496,6 +508,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     setTailBranches(NO_TAIL_BRANCHES);
     setLoading(!seed);
     setFirstRead(false);
+    setOnFirstVisibleItems(undefined);
     setPartial(false);
     setPageEpoch(0);
     setReconcileEpoch(0);
@@ -1555,10 +1568,12 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       }
       if (replacing.current || history.current) void preloadReconcile();
       let autoAborted = false;
+      let receivedItems = false;
       pageHub.reading.add(pageCtl.signal);
       try {
         const p = await api<ItemsPage>(`${pageReadKey}/items?${PAGE}`, { signal: pageCtl.signal, dedupe: false });
         if (dead || version !== pageRequest) return;
+        receivedItems = Boolean(p.items?.length);
         publishPageRead(pageReadKey, ticket, p);
         if (dead || version !== pageRequest) return;
         if (p.fallback || emptyConfirmTimer !== undefined) {
@@ -1617,10 +1632,12 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         if (activePageCtl === pageCtl) activePageCtl = undefined;
         if (autoRetryCtl === pageCtl) autoRetryCtl = undefined;
         if (!dead && version === pageRequest) {
-          // Even a refused first page can release the sidebar while the transcript recovers.
           if (onFirstItemsRead && !pageCtl.signal.aborted) {
-            onFirstItemsRead();
-            onFirstItemsRead = undefined;
+            if (!receivedItems || historyMissing.current) finishFirstItemsRead();
+            else {
+              pendingFirstItemsRead.current = finishFirstItemsRead;
+              setOnFirstVisibleItems(() => finishFirstItemsRead);
+            }
           }
           if (!refused) { setLoading(false); setFirstRead(true); }
           lastArrival = Date.now();
@@ -1689,6 +1706,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         clearFloor: clearFloor.current,
       } : null;
       dead = true;
+      pendingFirstItemsRead.current = undefined;
       stopAutoRetry(true);
       clearTimeout(emptyConfirmTimer);
       emptyConfirmTimer = undefined;
@@ -1725,6 +1743,10 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mid, sid, cacheScope, memoryScope, cacheManager, assistant, readOnly, invalidateHistoryReads, updateHasMore]);
 
+  useEffect(() => {
+    if (!hasMore) onFirstVisibleItems?.();
+  }, [hasMore, onFirstVisibleItems]);
+
   // After the effect above, which starts each conversation's watch from the rev it has then.
   useEffect(() => {
     revWatch.current?.heard(opts.rev, Date.now());
@@ -1754,6 +1776,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
           if (p.fallback) {
             setPartial(true);
             setNotLive(true);
+            pendingFirstItemsRead.current?.();
             return;
           }
           rewrite.current(p.history);
@@ -1787,6 +1810,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         if (read.page) return read.page;
       } catch (e) {
         if (!current()) return;
+        pendingFirstItemsRead.current?.();
         // Kept in state for the caller to show; the next try waits instead of firing on every scroll tick.
         earlierWait.current = Math.min(earlierWait.current ? earlierWait.current * 2 : EARLIER_RETRY_MS, EARLIER_RETRY_MAX_MS);
         earlierRetryAt.current = Date.now() + earlierWait.current;
@@ -1835,6 +1859,6 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     [mid, sid, apply],
   );
 
-  return { items, history: history.current, clearFloorSeq: clearFloor.current, beforeClear, applyClear, replaceEpoch, reconcileEpoch, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, partial, error, pageError, pageErrorKind, anchored, retrying, autoRetryPending, hasMore, loadingEarlier, earlierPage,
+  return { items, history: history.current, clearFloorSeq: clearFloor.current, beforeClear, applyClear, replaceEpoch, reconcileEpoch, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, onFirstVisibleItems, partial, error, pageError, pageErrorKind, anchored, retrying, autoRetryPending, hasMore, loadingEarlier, earlierPage,
     loadEarlier, expandFold, streaming, streamEnded: streamEndedThrough !== undefined, streamEndedThrough, notLive, reloading, tailBranches, reload: () => { void reread.current(false); }, refresh: () => reread.current(true) };
 }

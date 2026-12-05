@@ -112,19 +112,79 @@ async function connectHub(lines: Item[]) {
 }
 
 /** Opens the main chat on a reload: the cached page holds the question and its work, not the reply. */
-async function reload(lines: Item[]) {
+async function reload(lines: Item[], onFirstItemsRead?: () => void) {
   await connectHub(lines);
   const scope = feedCacheScope()!;
   expect(writeFeedCache(scope, { machineID: MID, sessionID: SID, items: [question, search, found], hasMore: false, history: "h1" })).toBe(true);
   hub.hold("/items"); // the hub answers the newest page only at the release
   root = createRoot(host);
-  await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant mainCache={{ scope }} />));
+  await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant mainCache={{ scope }} onFirstItemsRead={onFirstItemsRead} />));
   await settle(100);
 }
 
 const noReply = () => host.textContent?.includes(t("chat-empty-response.no_response")) ?? false;
 const retry = () => [...host.querySelectorAll("button")].find((b) => b.textContent === t("chat-lines.retry"));
 const shown = () => project(host, []).messages;
+
+describe("opening the first-screen gate", () => {
+  it("waits for the first read even with a visible cached message", async () => {
+    const onFirstItemsRead = vi.fn();
+    const older = [
+      { ...question, id: "older-1#0", seq: 1, ts: "2026-01-02T02:58:00Z" },
+      { ...question, id: "older-2#0", seq: 2, ts: "2026-01-02T02:59:00Z" },
+    ];
+    await reload([...older, question, search, found, reply], onFirstItemsRead);
+    expect(shown()).toHaveLength(1);
+    expect(onFirstItemsRead).not.toHaveBeenCalled();
+    expect(hub.truth.latest(2).has_more).toBe(true);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(4_000);
+    await act(async () => hub.release("/items"));
+    await settle();
+    expect(onFirstItemsRead).toHaveBeenCalledOnce();
+    expect(hub.seen.filter((request) => request.get === "/items")).toHaveLength(1);
+  });
+
+  it.each(["work steps", "background round", "work steps with an error banner"])("waits for an older message after folded %s", async (kind) => {
+    const folded: Item = {
+      id: "fold:work#0", seq: 15, role: "assistant", kind: "fold", ts: "2026-01-02T03:01:01Z",
+      fold: { items: 3, tools: 1, thoughts: 1, through_seq: 17 },
+    };
+    const background: Item = {
+      id: "relay#0", seq: 14, role: "user", kind: "text", ts: "2026-01-02T03:01:00Z",
+      text: '<persona-context kind="message-source">{"kind":"conversation","conversation_id":"side-1"}</persona-context>Check the release notes.',
+    };
+    const error: Item = { ...reply, id: "error#0", seq: 18, ts: "2026-01-02T03:01:05Z", text: "API Error: 529 overloaded" };
+    const newest = kind === "background round" ? [background, folded] :
+      kind === "work steps with an error banner" ? [folded, error] : [folded];
+    hub = new SyncHub(chat([question, reply, ...newest]), "a");
+    if (newest.includes(error)) store.upsertSession({ machine_id: MID, session_id: SID, title: "Chat", cwd: "", status: "idle", assistant: true });
+    let resolveEarlier!: (response: Response) => void;
+    const pageEarlier = vi.fn(() => new Promise<Response>((resolve) => { resolveEarlier = resolve; }));
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init: RequestInit) => {
+      const url = new URL(String(input), location.origin);
+      if (!url.pathname.endsWith("/items") || url.searchParams.has("after_seq")) return hub.fetch(input, init);
+      const before = url.searchParams.get("before_seq");
+      if (!before) return Promise.resolve(Response.json({ items: newest, history: "h1", has_more: true }));
+      if (Number(before) === newest[0].seq) return pageEarlier();
+      return new Promise<Response>(() => {}); // More history still exists after the page with a message.
+    });
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(200);
+    const onFirstItemsRead = vi.fn(shown);
+    root = createRoot(host);
+    await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant mainCache={{ scope: feedCacheScope()! }} onFirstItemsRead={onFirstItemsRead} />));
+    await settle();
+    expect(shown()).toEqual([]);
+    if (newest.includes(error)) expect(host.querySelector("[data-error-banner]")).not.toBeNull();
+    expect(pageEarlier).toHaveBeenCalledOnce();
+    expect(onFirstItemsRead).not.toHaveBeenCalled();
+
+    await act(async () => resolveEarlier(Response.json({ items: [question, reply], history: "h1", has_more: true })));
+    await settle();
+    expect(onFirstItemsRead).toHaveBeenCalledOnce();
+    expect(onFirstItemsRead.mock.results[0].value).toContainEqual({ from: "agent", text: reply.text });
+  });
+});
 
 describe("a cached page before the hub's newest page", () => {
   it("does not say its last turn has no reply, nor offer Retry, while the newest page is on its way", async () => {

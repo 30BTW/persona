@@ -3159,6 +3159,16 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const tailKey = tailError ? `${errorChat}|${errorKey(tailError)}` : "";
   const bannerError =
     tailError && !working && canCompose && !stoppedLine && !failureNote && errorKey(tailError) !== errorClosed && tailKey !== errorRetried ? tailError : undefined;
+  const onFirstVisibleItems = live.onFirstVisibleItems;
+  useEffect(() => {
+    if (!onFirstVisibleItems) return;
+    if (groupedAssistantLines.some((row) => {
+      if (row.kind !== "chat" || row.line.kind === "supervision" || row.line.id === bannerError?.id) return false;
+      // A page can hold just the folded steps of an exchange whose messages are on other pages.
+      return row.line.kind !== "segment" || row.line.seg.user || row.line.seg.answer ||
+        row.line.seg.steps.some((step) => step.kind === "image" || step.kind === "visualization");
+    })) onFirstVisibleItems();
+  }, [onFirstVisibleItems, groupedAssistantLines, bannerError?.id]);
   // the banner's buttons go with it: the keyboard goes back to the composer, not on a touch screen alone (that would raise
   // the keyboard). Called on a press, by when the composer's box (declared below) is there.
   const backToComposer = () => {

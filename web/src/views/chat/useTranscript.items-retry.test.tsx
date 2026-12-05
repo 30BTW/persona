@@ -120,20 +120,92 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each(["messages", "empty", "failure"])("signals the first items read once with %s", async (result) => {
+it.each(["empty", "failure", "refusal"])("signals the first items read once on %s", async (result) => {
   const onFirstItemsRead = vi.fn();
-  act(() => root.render(<Probe onFirstItemsRead={onFirstItemsRead} />));
+  localStorage.setItem("persona.token", "tok");
+  const scope = feedCacheScope()!;
+  expect(writeFeedCache(scope, { machineID: "m1", sessionID: "s1", items: [item("cached", 1)], hasMore: true, history: "h1" })).toBe(true);
+  act(() => root.render(<Probe cacheScope={scope} onFirstItemsRead={onFirstItemsRead} />));
   expect(onFirstItemsRead).not.toHaveBeenCalled();
 
   await act(async () => {
-    if (result === "failure") calls[0].reject(new ApiError(409, "not loaded", { code: "not_loaded" }));
-    else calls[0].resolve({ items: result === "empty" ? [] : [item("one", 1)], has_more: false });
+    if (result === "failure") calls[0].reject(new HubTimeoutError());
+    else if (result === "refusal") calls[0].reject(new ApiError(409, "not loaded", { code: "not_loaded" }));
+    else calls[0].resolve({ items: [], has_more: true });
   });
   expect(onFirstItemsRead).toHaveBeenCalledOnce();
 
   act(() => tr.reload());
   await act(async () => calls[1].resolve({ items: [], has_more: false }));
   expect(onFirstItemsRead).toHaveBeenCalledOnce();
+});
+
+const fold: Item = { id: "work", seq: 20, role: "assistant", kind: "fold", fold: { items: 1, tools: 1, thoughts: 0, through_seq: 20 } };
+
+it.each([false, true])("signals when folded history runs out (earlier page: %s)", async (hasMore) => {
+  const onFirstItemsRead = vi.fn();
+  act(() => root.render(<Probe onFirstItemsRead={onFirstItemsRead} />));
+  await act(async () => calls.shift()!.resolve({ items: [fold], has_more: hasMore }));
+  if (hasMore) {
+    expect(onFirstItemsRead).not.toHaveBeenCalled();
+    act(() => { void tr.loadEarlier(); });
+    await act(async () => calls.shift()!.resolve({ items: [], has_more: false }));
+  }
+  expect(onFirstItemsRead).toHaveBeenCalledOnce();
+});
+
+it("signals when a stale reply leaves history that cannot be paged", async () => {
+  const onFirstItemsRead = vi.fn();
+  act(() => root.render(<Probe onFirstItemsRead={onFirstItemsRead} />));
+  await act(async () => calls.shift()!.resolve({ items: [fold], history: "h1", has_more: true, clear_floor_seq: 19 }));
+  expect(onFirstItemsRead).not.toHaveBeenCalled();
+  act(() => tr.reload());
+  await act(async () => calls.shift()!.resolve({ items: [item("before-clear", 10)], history: "h0", has_more: true }));
+  expect(tr.items).toEqual([fold]);
+  expect(tr.hasMore).toBe(true);
+  expect(onFirstItemsRead).toHaveBeenCalledOnce();
+});
+
+it.each(["failure", "refusal", "stale fallback"])("signals on earlier page %s", async (result) => {
+  const onFirstItemsRead = vi.fn();
+  act(() => root.render(<Probe onFirstItemsRead={onFirstItemsRead} />));
+  await act(async () => calls.shift()!.resolve({ items: [fold], history: "h1", has_more: true }));
+  expect(onFirstItemsRead).not.toHaveBeenCalled();
+  act(() => { void tr.loadEarlier(); });
+  expect(calls[0].path).toContain("before_seq=20");
+  expect(onFirstItemsRead).not.toHaveBeenCalled();
+  await act(async () => {
+    if (result === "failure") calls.shift()!.reject(new HubTimeoutError());
+    else if (result === "refusal") calls.shift()!.reject(new ApiError(409, "not loaded", { code: "not_loaded" }));
+    else calls.shift()!.resolve({ items: [], history: "h0", has_more: true, fallback: true });
+  });
+  expect(onFirstItemsRead).toHaveBeenCalledOnce();
+});
+
+it("signals once when the same rendered page is reported twice", async () => {
+  const onFirstItemsRead = vi.fn();
+  act(() => root.render(<Probe onFirstItemsRead={onFirstItemsRead} />));
+  await act(async () => calls.shift()!.resolve({ items: [item("one", 1)], has_more: true }));
+  const show = tr.onFirstVisibleItems!;
+  act(() => { show(); show(); });
+  expect(onFirstItemsRead).toHaveBeenCalledOnce();
+});
+
+it("ignores a previous conversation's rendered page and aborted earlier read", async () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  act(() => root.render(<Probe onFirstItemsRead={first} />));
+  await act(async () => calls.shift()!.resolve({ items: [fold], has_more: true }));
+  const show = tr.onFirstVisibleItems!;
+  act(() => { void tr.loadEarlier(); });
+  const earlier = calls.shift()!;
+  act(() => root.render(<Probe sid="next" onFirstItemsRead={second} />));
+  expect(earlier.signal?.aborted).toBe(true);
+  await act(async () => show());
+  expect(first).not.toHaveBeenCalled();
+  expect(second).not.toHaveBeenCalled();
+  await act(async () => calls.shift()!.resolve({ items: [], has_more: false }));
+  expect(second).toHaveBeenCalledOnce();
 });
 
 it("waits for a current items read when the initial request is superseded", async () => {
