@@ -381,8 +381,9 @@ public nonisolated struct ExtensionScheduleRun: Codable, Hashable, Sendable {
 
 /// One row of the owner-facing Automatic runs section on an extension's page (#13402, design section 8): the
 /// translated title, the typed rule with its server-worded `rule_text`, the server-computed state, the next due time
-/// while on, and the newest run. The section lists every manifest job, including switched-off ones; the per-job
-/// switch is the existing contribution switch elsewhere on the page.
+/// while on with its server-worded `next_text` in the owner's zone and language, and the newest run. The section
+/// lists every manifest job, including switched-off ones; the per-job switch is the existing contribution switch
+/// elsewhere on the page.
 public nonisolated struct ExtensionScheduleView: Codable, Hashable, Sendable {
     /// The job's contribution id, unique within the extension.
     public var id: ExtensionScheduleID
@@ -402,11 +403,20 @@ public nonisolated struct ExtensionScheduleView: Codable, Hashable, Sendable {
     /// The next due time as RFC 3339 UTC while the job is `on`; absent when the job is off or held and the schedule
     /// is paused.
     public var nextRun: String?
+    /// The next run as one owner-facing phrase written by the server in the request language and in the owner's time
+    /// zone — the same zone the scheduler reads the cron rule in (the manager's configured owner zone, falling back
+    /// to the machine zone), and the same language as `rule_text`. It carries a short unambiguous zone label (the UTC
+    /// offset, for example `GMT+8` or `GMT-5`), so a reader on a device in another zone is never misled; for example
+    /// `Next: Mon, Dec 7, 07:00 GMT+8`, `下次：12月7日 周一 07:00 GMT+8` or `次回：12月7日（月）07:00 GMT+8`. Present exactly when
+    /// `next_run` is present (state `on` with a due pointer); absent for `off`, `held` and paused rows and when the
+    /// store has no row. Clients show this verbatim and never derive the owner's zone; `next_run` stays unchanged as
+    /// the RFC 3339 UTC instant for older clients and for the older-hub fallback.
+    public var nextText: String?
     /// The newest run record, or absent when the job has never run (for example an interval job armed before its
     /// first occurrence).
     public var lastRun: ExtensionScheduleRun?
 
-    public init(id: ExtensionScheduleID = ExtensionScheduleID(""), title: String = "", rule: ExtensionScheduleRule = ExtensionScheduleRule(), ruleText: String = "", durable: Bool? = nil, state: ExtensionScheduleState = .unknown(""), nextRun: String? = nil, lastRun: ExtensionScheduleRun? = nil) {
+    public init(id: ExtensionScheduleID = ExtensionScheduleID(""), title: String = "", rule: ExtensionScheduleRule = ExtensionScheduleRule(), ruleText: String = "", durable: Bool? = nil, state: ExtensionScheduleState = .unknown(""), nextRun: String? = nil, nextText: String? = nil, lastRun: ExtensionScheduleRun? = nil) {
         self.id = id
         self.title = title
         self.rule = rule
@@ -414,6 +424,7 @@ public nonisolated struct ExtensionScheduleView: Codable, Hashable, Sendable {
         self.durable = durable
         self.state = state
         self.nextRun = nextRun
+        self.nextText = nextText
         self.lastRun = lastRun
     }
 
@@ -425,6 +436,7 @@ public nonisolated struct ExtensionScheduleView: Codable, Hashable, Sendable {
         case durable
         case state
         case nextRun = "next_run"
+        case nextText = "next_text"
         case lastRun = "last_run"
     }
 
@@ -437,6 +449,7 @@ public nonisolated struct ExtensionScheduleView: Codable, Hashable, Sendable {
         self.durable = try? c.decodeIfPresent(Bool.self, forKey: .durable)
         self.state = (try? c.decodeIfPresent(ExtensionScheduleState.self, forKey: .state)) ?? .unknown("")
         self.nextRun = try? c.decodeIfPresent(String.self, forKey: .nextRun)
+        self.nextText = try? c.decodeIfPresent(String.self, forKey: .nextText)
         self.lastRun = try? c.decodeIfPresent(ExtensionScheduleRun.self, forKey: .lastRun)
     }
 }

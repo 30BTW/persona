@@ -10,6 +10,7 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -75,6 +76,9 @@ func (ps *extensions) scheduleViews(ctx context.Context, p *extension.Extension,
 			// its next_due cleared or must not advertise a run.
 			if view.State == extwire.ExtensionScheduleStateOn && !row.NextDue.IsZero() {
 				view.NextRun = row.NextDue
+				// next_text words the same instant in the owner's zone and the request language with a zone label,
+				// so clients never format the UTC timestamp in the device's zone. It is additive: next_run stays.
+				view.NextText = scheduleNextText(l, row.NextDue, ps.scheduleOwnerLocation())
 			}
 			view.LastRun = scheduleLastRun(row, now, l)
 		}
@@ -206,4 +210,61 @@ func scheduleStatusText(l i18n.Lang, status extwire.ExtensionScheduleRunStatus) 
 	default:
 		return i18n.T(l, "extension-schedules.status_"+string(status))
 	}
+}
+
+// scheduleOwnerLocation is the owner's time zone the scheduler reads every rule in (Manager.userLocation: the
+// configured owner zone, else this machine's) — the exact zone the planner matches cron rules in and the zone the
+// next-run words must use, so rule_text and next_text agree. A nil manager in a unit-built view falls back to
+// time.Local, the same default userLocation applies.
+func (ps *extensions) scheduleOwnerLocation() *time.Location {
+	if ps != nil && ps.h != nil {
+		return ps.h.userLocation()
+	}
+	return time.Local
+}
+
+// scheduleNextText words a next-run instant as one owner-facing phrase in l and loc: the localized weekday, month,
+// day and 24-hour clock in the owner's zone, followed by a short unambiguous UTC-offset label (GMT+8, GMT-5,
+// GMT+5:30), wrapped by the catalog's extension-schedules.next_at phrase ("Next: …", "下次：…", "次回：…"). The
+// weekday and month names are catalog words so the phrase follows the request language; Go's own time names are
+// English and are deliberately not used. The offset is read from the instant after converting to loc, so a DST
+// transition carries the offset actually in effect at the next run.
+func scheduleNextText(l i18n.Lang, next time.Time, loc *time.Location) string {
+	if loc == nil {
+		loc = time.Local
+	}
+	t := next.In(loc)
+	when := i18n.T(l, "extension-schedules.next_when", i18n.Args{
+		"weekday": i18n.T(l, "extension-schedules.weekday_"+scheduleWeekdayKey(t.Weekday())),
+		"month":   i18n.T(l, "extension-schedules.month_"+strconv.Itoa(int(t.Month()))),
+		"day":     t.Day(),
+		"time":    t.Format("15:04"),
+	})
+	return i18n.T(l, "extension-schedules.next_at", i18n.Args{"when": when, "zone": scheduleZoneLabel(t)})
+}
+
+// scheduleWeekdayKey maps Go's Sunday=0..Saturday=6 weekday to the catalog's ISO ordering Monday=1..Sunday=7, the
+// same numbering the manifest's weekday fields and the cron describer use.
+func scheduleWeekdayKey(w time.Weekday) string {
+	if w == time.Sunday {
+		return "7"
+	}
+	return strconv.Itoa(int(w))
+}
+
+// scheduleZoneLabel renders the instant's UTC offset as a short label that cannot be read as a locale-specific
+// abbreviation: GMT+8, GMT-5 or GMT+5:30 (GMT+0 for UTC). It is a label for a reader on another device, not the
+// zone name; the wall-clock fields already are the owner zone's.
+func scheduleZoneLabel(t time.Time) string {
+	_, offset := t.Zone()
+	sign := "+"
+	if offset < 0 {
+		sign = "-"
+		offset = -offset
+	}
+	hours, minutes := offset/3600, (offset%3600)/60
+	if minutes == 0 {
+		return "GMT" + sign + strconv.Itoa(hours)
+	}
+	return "GMT" + sign + strconv.Itoa(hours) + ":" + strconv.Itoa(minutes)
 }

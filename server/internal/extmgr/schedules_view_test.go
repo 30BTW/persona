@@ -636,6 +636,146 @@ func TestScheduleDetailRouteServesSchedulesAndHoldsSchema(t *testing.T) {
 	}
 }
 
+// TestScheduleNextTextFormatting pins the pure wording helper: the instant is converted into the owner zone, the
+// weekday/month/clock follow the request language from the extension-schedules catalog, and the zone label is the
+// unambiguous UTC offset (including a half-hour zone and the December New York offset). Go's English time names
+// must not leak into zh-Hans or ja.
+func TestScheduleNextTextFormatting(t *testing.T) {
+	// Monday 2026-12-07 12:00 UTC.
+	utc := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		lang i18n.Lang
+		zone string
+		want string
+	}{
+		{"shanghai-en", i18n.En, "Asia/Shanghai", "Next: Mon, Dec 7, 20:00 GMT+8"},
+		{"newyork-en-dst-off", i18n.En, "America/New_York", "Next: Mon, Dec 7, 07:00 GMT-5"},
+		{"kolkata-ja-half-hour", i18n.Ja, "Asia/Kolkata", "次回：12月7日（月）17:30 GMT+5:30"},
+		{"shanghai-zh", i18n.ZhHans, "Asia/Shanghai", "下次：12月7日 周一 20:00 GMT+8"},
+		{"tokyo-ja", i18n.Ja, "Asia/Tokyo", "次回：12月7日（月）21:00 GMT+9"},
+		{"utc-en", i18n.En, "UTC", "Next: Mon, Dec 7, 12:00 GMT+0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := scheduleNextText(tc.lang, utc, loc); got != tc.want {
+				t.Errorf("scheduleNextText(%s, %s) = %q, want %q", tc.lang, tc.zone, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestScheduleViewsNextText wires the wording into the owner view: an on row with a next run carries next_text in
+// the owner's zone (the same Manager.userLocation the scheduler and rule words use) and the request language with
+// a zone label, while next_run stays the unchanged UTC instant. Off, held and paused rows carry no next_text.
+func TestScheduleViewsNextText(t *testing.T) {
+	ctx := context.Background()
+	h, _ := extensionTestHub(t)
+	h.opts.Timezone = func() string { return "Asia/Shanghai" }
+	_, mem, clk := newTestScheduleScheduler(t, h)
+	const id = "view-next-text"
+	schedulesJSON := `[
+		{"id":"digest","title":"Morning job","cron":"0 7 * * 1-5"},
+		{"id":"water","title":"Water job","every_minutes":30}]`
+	titles := map[i18n.Lang]map[string]string{
+		i18n.En:     {"digest": "Morning check", "water": "Water reminders"},
+		i18n.ZhHans: {"digest": "晨间检查", "water": "浇水提醒"},
+		i18n.Ja:     {"digest": "朝の確認", "water": "水やりリマインダー"},
+	}
+	dir := scheduleViewPackageDir(t, id, schedulesJSON, titles)
+	installForTest(t, h, dir)
+	p := h.extensions.reg.Get(id)
+	if p == nil {
+		t.Fatal("installed extension missing")
+	}
+
+	// 2026-12-06T23:00:00Z is Monday 2026-12-07 07:00 in Asia/Shanghai (UTC+8): the cron's weekday 07:00 match.
+	nextUTC := time.Date(2026, 12, 6, 23, 0, 0, 0, time.UTC)
+	seedScheduleViewRow(t, mem, db.ExtensionScheduleRow{
+		ExtensionScheduleKey: scheduleKey(id, "digest"),
+		InstalledAt:          clk.now(), Trigger: "cron:0 7 * * 1-5", NextDue: nextUTC,
+	})
+	seedScheduleViewRow(t, mem, db.ExtensionScheduleRow{
+		ExtensionScheduleKey: scheduleKey(id, "water"),
+		InstalledAt:          clk.now(), Trigger: "every:30", NextDue: clk.now().Add(30 * time.Minute),
+	})
+
+	wantDigestText := map[i18n.Lang]string{
+		i18n.En:     "Next: Mon, Dec 7, 07:00 GMT+8",
+		i18n.ZhHans: "下次：12月7日 周一 07:00 GMT+8",
+		i18n.Ja:     "次回：12月7日（月）07:00 GMT+8",
+	}
+	root := scheduleViewSchemaRoot(t)
+	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		views := h.extensions.scheduleViews(ctx, p, l)
+		digest := scheduleViewByID(t, views, "digest")
+		if !digest.NextRun.Equal(nextUTC) {
+			t.Errorf("%s next_run = %v, want unchanged UTC instant %v", l, digest.NextRun, nextUTC)
+		}
+		if digest.NextText != wantDigestText[l] {
+			t.Errorf("%s digest next_text = %q, want %q", l, digest.NextText, wantDigestText[l])
+		}
+		water := scheduleViewByID(t, views, "water")
+		if water.NextText == "" {
+			t.Errorf("%s water on row with next_run must carry next_text", l)
+		}
+		for _, v := range views {
+			raw, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if problem := checkScheduleViewSchema(t, root, raw); problem != "" {
+				t.Errorf("%s/%s schema violation: %s\n%s", l, v.ID, problem, raw)
+			}
+		}
+	}
+
+	// The job's own contribution switch off: state off, and neither next_run nor next_text is advertised even though
+	// the stored row still carries its due pointer.
+	if err := h.extensions.reg.SetContribution(ctx, id, "schedules", "digest", false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	pOff := h.extensions.reg.Get(id)
+	off := scheduleViewByID(t, h.extensions.scheduleViews(ctx, pOff, i18n.En), "digest")
+	if off.State != extwire.ExtensionScheduleStateOff {
+		t.Fatalf("switched-off digest state = %q, want off", off.State)
+	}
+	if !off.NextRun.IsZero() || off.NextText != "" {
+		t.Errorf("off row must omit next_run/next_text, got next_run=%v next_text=%q", off.NextRun, off.NextText)
+	}
+
+	// A mesh member holds every job: the still-on water row loses its next text.
+	h.isMemberNow.Store(true)
+	t.Cleanup(func() { h.isMemberNow.Store(false) })
+	held := scheduleViewByID(t, h.extensions.scheduleViews(ctx, pOff, i18n.En), "water")
+	if held.State != extwire.ExtensionScheduleStateHeld {
+		t.Fatalf("mesh water state = %q, want held", held.State)
+	}
+	if !held.NextRun.IsZero() || held.NextText != "" {
+		t.Errorf("held row must omit next_run/next_text, got next_run=%v next_text=%q", held.NextRun, held.NextText)
+	}
+	h.isMemberNow.Store(false)
+
+	// A paused row (next_due cleared by reconcile) while the registry still lists the job on: no next text.
+	seedScheduleViewRow(t, mem, db.ExtensionScheduleRow{
+		ExtensionScheduleKey: scheduleKey(id, "water"),
+		InstalledAt:          clk.now(), Trigger: "every:30",
+		PausedAt: clk.now(), NextDue: time.Time{},
+	})
+	pOn := h.extensions.reg.Get(id)
+	paused := scheduleViewByID(t, h.extensions.scheduleViews(ctx, pOn, i18n.En), "water")
+	if paused.State != extwire.ExtensionScheduleStateOn {
+		t.Fatalf("registry-on water with a paused store row state = %q, want on", paused.State)
+	}
+	if !paused.NextRun.IsZero() || paused.NextText != "" {
+		t.Errorf("paused row must omit next_run/next_text, got next_run=%v next_text=%q", paused.NextRun, paused.NextText)
+	}
+}
+
 // mustRecordsJSON marshals stored run records into the runs JSON array shape.
 func mustRecordsJSON(t *testing.T, records ...json.RawMessage) json.RawMessage {
 	t.Helper()

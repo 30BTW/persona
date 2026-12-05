@@ -193,8 +193,9 @@ type ExtensionScheduleRun struct {
 
 // ExtensionScheduleView: one row of the owner-facing Automatic runs section on an extension's page (#13402, design
 // section 8): the translated title, the typed rule with its server-worded `rule_text`, the server-computed state, the
-// next due time while on, and the newest run. The section lists every manifest job, including switched-off ones; the
-// per-job switch is the existing contribution switch elsewhere on the page.
+// next due time while on with its server-worded `next_text` in the owner's zone and language, and the newest run. The
+// section lists every manifest job, including switched-off ones; the per-job switch is the existing contribution
+// switch elsewhere on the page.
 type ExtensionScheduleView struct {
 	// The job's contribution id, unique within the extension.
 	ID ExtensionScheduleID `json:"id"`
@@ -214,6 +215,15 @@ type ExtensionScheduleView struct {
 	// The next due time as RFC 3339 UTC while the job is `on`; absent when the job is off or held and the schedule is
 	// paused.
 	NextRun time.Time `json:"next_run,omitzero"`
+	// The next run as one owner-facing phrase written by the server in the request language and in the owner's time zone
+	// — the same zone the scheduler reads the cron rule in (the manager's configured owner zone, falling back to the
+	// machine zone), and the same language as `rule_text`. It carries a short unambiguous zone label (the UTC offset,
+	// for example `GMT+8` or `GMT-5`), so a reader on a device in another zone is never misled; for example `Next: Mon,
+	// Dec 7, 07:00 GMT+8`, `下次：12月7日 周一 07:00 GMT+8` or `次回：12月7日（月）07:00 GMT+8`. Present exactly when `next_run` is
+	// present (state `on` with a due pointer); absent for `off`, `held` and paused rows and when the store has no row.
+	// Clients show this verbatim and never derive the owner's zone; `next_run` stays unchanged as the RFC 3339 UTC
+	// instant for older clients and for the older-hub fallback.
+	NextText string `json:"next_text,omitempty"`
 	// The newest run record, or absent when the job has never run (for example an interval job armed before its first
 	// occurrence).
 	LastRun *ExtensionScheduleRun `json:"last_run,omitempty"`
