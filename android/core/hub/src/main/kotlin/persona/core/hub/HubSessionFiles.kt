@@ -21,8 +21,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.decodeFromStream
 import okhttp3.HttpUrl
 import okhttp3.Response
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -49,6 +54,9 @@ class HubSessionFiles internal constructor(
         { _, _ -> throw UnsupportedOperationException("log tail") },
     /** Unbuffered streaming download with an explicit read timeout ([DOWNLOAD_TIMEOUT_SECONDS]). */
     private val downloadStream: suspend (String, Long) -> Response = { path, _ -> stream(path) },
+    private val readInline: suspend (String, InlineFileBudget) -> SessionFileContent = { path, budget ->
+        stream(path).use { response -> withContext(decoding) { readInlineFile(response, budget) } }
+    },
 ) : SessionFiles {
     constructor(connection: OkHttpHubConnection, decoding: CoroutineDispatcher = Dispatchers.Default) :
         this(
@@ -61,6 +69,7 @@ class HubSessionFiles internal constructor(
             { path, body -> connection.request(path, "POST", body.toRequestBody(JSON), readTimeoutSeconds = EDIT_TIMEOUT_SECONDS) },
             { path, headers -> connection.consumeStream(path, headers, ::readSessionLogTail) },
             { path, seconds -> connection.request(path, "GET", null, buffered = false, readTimeoutSeconds = seconds) },
+            { path, budget -> connection.consumeStream(path, emptyMap()) { readInlineFile(it, budget) } },
         )
 
     companion object {
@@ -83,6 +92,12 @@ class HubSessionFiles internal constructor(
         get<SessionFileContent>(machineId, "file", cwd, "path" to path)
     override suspend fun filePreview(machineId: String, cwd: String, path: String) =
         get<SessionFileContent>(machineId, "file", cwd, "path" to path, "stream" to "1")
+    override suspend fun boundedFile(machineId: String, cwd: String, path: String, budget: InlineFileBudget, preview: Boolean): SessionFileContent {
+        require(machineId.isNotBlank() && cwd.isNotBlank())
+        val url = if (preview) apiUrl(machineId, "file", cwd, "path" to path, "stream" to "1")
+            else apiUrl(machineId, "file", cwd, "path" to path)
+        return readInline(url, budget)
+    }
     override suspend fun status(machineId: String, cwd: String) =
         get<SessionGitStatus>(machineId, "git/status", cwd)
     override suspend fun diff(machineId: String, cwd: String, path: String, staged: Boolean) =
@@ -316,3 +331,27 @@ class HubSessionFiles internal constructor(
 }
 
 private val JSON = "application/json".toMediaType()
+
+@OptIn(ExperimentalSerializationApi::class)
+private fun readInlineFile(response: Response, budget: InlineFileBudget): SessionFileContent {
+    if (!response.isSuccessful) throw HubFailure.from(response)
+    val body = requireNotNull(response.body)
+    if (body.contentLength() > budget.maxResponseBytes) throw InlineFileTooLarge()
+    var remaining = budget.maxResponseBytes
+    val limited = object : ForwardingSource(body.source()) {
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            val count = super.read(sink, minOf(byteCount, remaining + 1))
+            if (count > 0) remaining -= count
+            if (remaining < 0) throw InlineFileTooLarge()
+            return count
+        }
+    }
+    return limited.buffer().inputStream().use { input ->
+        try {
+            budget.check(JsonCodec.decodeFromStream(SessionFileContent.serializer(), input))
+        } catch (error: SerializationException) {
+            if (remaining < 0) throw InlineFileTooLarge()
+            throw HubFailure(HubError.Protocol, retryable = false, cause = error)
+        }
+    }
+}

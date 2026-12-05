@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,69 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+func TestBoundedSocketWritesOversizedItemSnapshotAsPageRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &client{out: make(chan []byte, 2), urlFeatures: map[string]bool{"ws_snapshot_pages_v1": true}}
+	socket := &heartbeatSocket{writes: make(chan []byte, 2)}
+	done := make(chan error, 1)
+	go func() { done <- client.writeWS(ctx, socket, func(heartbeatConfig) {}) }()
+	makeFrame := func(size int) []byte {
+		payload, err := json.Marshal(map[string]any{"type": "items", "machine_id": "m", "session_id": "s",
+			"items": []map[string]any{{"id": "item", "text": strings.Repeat("a", size)}}, "event_seq": 51})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	}
+	small := makeFrame(512 << 10)
+	client.out <- small
+	if written := <-socket.writes; !bytes.Equal(written, small) {
+		t.Fatal("an ordinary snapshot changed")
+	}
+	client.out <- makeFrame(4 << 20)
+	written := <-socket.writes
+	cancel()
+	<-done
+	if len(written) > 1024 {
+		t.Fatalf("expected a small page invalidation, wrote %d bytes", len(written))
+	}
+	var hint map[string]any
+	if err := json.Unmarshal(written, &hint); err != nil || hint["type"] != "error" ||
+		hint["code"] != "ws_items_page_required" || hint["session_id"] != "s" || hint["machine_id"] != "m" || hint["event_seq"] != 51.0 {
+		t.Fatalf("invalid page hint: %s", written)
+	}
+}
+
+func TestSocketRecoveryHintWireFields(t *testing.T) {
+	paged := &client{urlFeatures: map[string]bool{featureSnapshotPages: true}}
+	padding := bytes.Repeat([]byte(" "), socketFrameBytes)
+	for _, tc := range []struct {
+		name, frame, code string
+		fields            map[string]any
+	}{
+		{"items", `{"type":"items","machine_id":"m","session_id":"s","event_seq":51}`, "ws_items_page_required", map[string]any{"machine_id": "m", "session_id": "s", "event_seq": 51.0}},
+		{"sessions", `{"type":"sessions_list","machine_id":"m","session_id":"` + strings.Repeat("s", 4097) + `"}`, "ws_sessions_page_required", map[string]any{"machine_id": "m"}},
+		{"hello", `{"type":"hello","event_seq":-1}`, "ws_hello_too_large", nil},
+		{"unknown", `{"type":"future","machine_id":"` + strings.Repeat("m", 1025) + `","session_id":"s"}`, "ws_frame_unavailable", nil},
+		{"no machine", `{"type":"delta","session_id":"s"}`, "ws_items_page_required", nil},
+		{"malformed", `{"type":"items","machine_id":"m","event_seq":"invalid"}`, "ws_frame_unavailable", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := append(padding, tc.frame...)
+			want := map[string]any{"type": "error", "code": tc.code, "retryable": false}
+			maps.Copy(want, tc.fields)
+			var got map[string]any
+			if err := json.Unmarshal(paged.boundedSocketFrame(frame), &got); err != nil || !maps.Equal(got, want) {
+				t.Fatalf("got %v (%v), want %v", got, err, want)
+			}
+			if !bytes.Equal((&client{}).boundedSocketFrame(frame), frame) {
+				t.Fatal("legacy socket changed the original frame")
+			}
+		})
+	}
+}
 
 type decodedItemsFrame struct {
 	Type      string       `json:"type"`

@@ -269,11 +269,23 @@ class HubChatRepository(
                         requestSync(entry.key)
                     }
                     // The hub's own failure for the chat (a backlog it could not read): said, and a first page no longer awaited.
-                    is ErrorEvent -> event.sessionKey?.let { key -> update(key) {
-                        if (it.continuity.asynchronous) recordAsyncError(it, event.error.ifBlank { DataText.of(Key.UnknownError) })
-                        else it.eventError = event.error.ifBlank { DataText.of(Key.UnknownError) }
-                        firstPageIn(it)
-                    } }
+                    is ErrorEvent -> when (event.code) {
+                        SocketSnapshot.ItemsPageRequired, SocketSnapshot.RefreshVisible -> {
+                            val keys = synchronized(entries) {
+                                entries.values.filter {
+                                    (it.references > 0 || it.lingering || it.awaited) &&
+                                        (event.machineId == null || event.machineId == it.key.machineId) &&
+                                        (event.sessionKey == null || event.sessionKey == it.key)
+                                }.map { it.key }
+                            }
+                            keys.forEach(::requestSync)
+                        }
+                        else -> event.sessionKey?.let { key -> update(key) {
+                            if (it.continuity.asynchronous) recordAsyncError(it, event.error.ifBlank { DataText.of(Key.UnknownError) })
+                            else it.eventError = event.error.ifBlank { DataText.of(Key.UnknownError) }
+                            firstPageIn(it)
+                        } }
+                    }
                     is SessionsEvent -> retainedEntries().filter { it.key.machineId == event.machineId }.forEach { entry ->
                         entry.lock.withLock {
                             if (sessions !is HubSessionsRepository && connection.state.value == ConnectionState.Online)

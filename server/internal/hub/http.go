@@ -2435,6 +2435,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		MachineID     string          `json:"machine_id"`
 		SessionID     string          `json:"session_id"`
 		InteractionID string          `json:"interaction_id"`
+		DeliveryID    string          `json:"delivery_id"`
 		SinceSeq      int             `json:"since_seq"`
 		LazyImages    bool            `json:"lazy_images"`
 		FoldWork      bool            `json:"fold_work"`
@@ -2490,6 +2491,8 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 	case "client_hello":
 		h.onClientHello(c, data)
 		c.rotateSocketTraffic(time.Now(), false)
+	case "notify_ack":
+		h.ackNotify(c, msg.DeliveryID)
 	case "ping":
 		h.onAppPing(c, data)
 	case "terminal_subscribe":

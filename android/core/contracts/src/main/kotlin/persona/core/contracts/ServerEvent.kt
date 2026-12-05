@@ -247,6 +247,7 @@ data class NotifyEvent(
     val quiet: Boolean = false,
     /** An extension's page and declared notification buttons; absent on older hubs and ordinary alerts. */
     @SerialName("extension_notification") val extensionNotification: ExtensionNotification? = null,
+    @SerialName("delivery_id") val deliveryId: String? = null,
 ) : ServerEvent
 
 /**

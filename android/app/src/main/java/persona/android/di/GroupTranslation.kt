@@ -14,6 +14,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 
+internal fun acknowledgeGroupNotify(deliveryId: String, connection: (String?) -> HubConnection?): Boolean =
+    connection(GroupKeys.namespaceOf(deliveryId))?.acknowledgeNotify(GroupKeys.raw(deliveryId)) ?: false
+
 /**
  * Moves one group's values between its own plain machine ids (what its hubs, data and repositories use) and the ids
  * the merged lists show (GroupKeys: `~<group id>` on every group but the primary one). A null [namespace] is the
@@ -75,7 +78,7 @@ internal class GroupNames(val namespace: String?) {
         is InteractionResolvedEvent -> value.copy(id = interactionId(value.id))
         is InteractionReansweredEvent -> value.copy(id = interactionId(value.id))
         is NotifyEvent -> value.copy(machineId = machineId(value.machineId), interactionId = value.interactionId?.let(::interactionId),
-            id = value.id?.let(::interactionId))
+            id = value.id?.let(::interactionId), deliveryId = value.deliveryId?.let(::interactionId))
         is FleetEvent -> value.copy(fleet = fleet(value.fleet))
         is DeltaEvent -> value.copy(machineId = machineId(value.machineId))
         is ScreenEvent -> value.copy(machineId = machineId(value.machineId))
@@ -582,6 +585,8 @@ internal fun SessionFiles.inGroup(names: GroupNames): SessionFiles {
         override suspend fun directory(machineId: String, cwd: String, path: String) = source.directory(names.rawMachine(machineId), cwd, path)
         override suspend fun file(machineId: String, cwd: String, path: String) = source.file(names.rawMachine(machineId), cwd, path)
         override suspend fun filePreview(machineId: String, cwd: String, path: String) = source.filePreview(names.rawMachine(machineId), cwd, path)
+        override suspend fun boundedFile(machineId: String, cwd: String, path: String, budget: InlineFileBudget, preview: Boolean) =
+            source.boundedFile(names.rawMachine(machineId), cwd, path, budget, preview)
         override suspend fun status(machineId: String, cwd: String) = source.status(names.rawMachine(machineId), cwd)
         override suspend fun diff(machineId: String, cwd: String, path: String, staged: Boolean) =
             source.diff(names.rawMachine(machineId), cwd, path, staged)

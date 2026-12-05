@@ -15,6 +15,9 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.buffer
+import okio.source
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
@@ -29,6 +32,45 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 class HubSessionFilesTest {
+    @Test fun boundedFileStopsAtTheWireLimitAndClosesUnknownOrUnderstatedBodies() = runBlocking {
+        val json = """{"path":"a","name":"a","data":"AQID"}"""
+        val limit = persona.core.contracts.api.InlineFileBudget(3, metadataBytes = json.length - 4)
+        var declared = -1L
+        var content = json
+        var closed = false
+        var consumed = 0
+        var requestPath = ""
+        val response = { path: String ->
+            requestPath = path
+            val input = object : java.io.ByteArrayInputStream(content.toByteArray()) {
+                override fun read(target: ByteArray, offset: Int, length: Int): Int =
+                    super.read(target, offset, minOf(length, 4)).also { if (it > 0) consumed += it }
+                override fun close() { closed = true; super.close() }
+            }
+            val body = input.source().buffer().asResponseBody(contentLength = declared)
+            Response.Builder().request(Request.Builder().url("https://example.com$path").build())
+                .protocol(Protocol.HTTP_1_1).code(200).message("ok").body(body).build()
+        }
+        val api = HubSessionFiles({ path -> response(path) }, stream = { path -> response(path) })
+        for (preview in listOf(false, true)) {
+            content = json
+            declared = -1
+            assertEquals("AQID", api.boundedFile("m", "/w", "a", limit, preview).data)
+            assertEquals(preview, requestPath.contains("stream=1"))
+            content = json + " ".repeat(1024)
+            for (length in listOf(-1L, 1L, content.length.toLong())) {
+                closed = false
+                consumed = 0
+                declared = length
+                val failure = runCatching { api.boundedFile("m", "/w", "a", limit, preview) }.exceptionOrNull()
+                assertTrue("length=$length: $failure", failure is persona.core.contracts.api.InlineFileTooLarge)
+                assertTrue(closed)
+                assertTrue("read $consumed", consumed <= limit.maxResponseBytes + 4)
+                if (length > limit.maxResponseBytes) assertEquals(0, consumed)
+            }
+        }
+    }
+
     @Test fun fileAndGitRequestsEncodePathsAndAcceptEmptyAndPartialResponses() = runBlocking {
         val requests = mutableListOf<String>()
         var body = """{"path":"/workspace/a b#%.kt","name":"a b#%.kt","text":"val a = 1","future":true}"""

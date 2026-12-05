@@ -7,8 +7,9 @@ import "github.com/nwverse/persona/server/internal/nodeproto"
 // (features cover everything finer). MinAppBuild is the oldest app build (CFBundleVersion) this hub works with; 0:
 // any. Both are in /api/v1/health and the WebSocket hello (docs/operations/hub-update.md "Compatibility").
 const (
-	Protocol    = 1
-	MinAppBuild = 0
+	Protocol            = 1
+	MinAppBuild         = 0
+	FeatureNotifyReplay = "ws_notify_replay_v1"
 )
 
 // Features are what this hub supports beyond the first protocol, listed in the WebSocket hello and /health for
@@ -30,55 +31,56 @@ var Features = []string{
 	"heartbeat",                // per-connection heartbeat negotiation
 	"app_ping",                 // application ping/pong with a string id
 	"ws_notify",                // notification alerts for capable connected clients
-	"elicitation",              // MCP forms and URLs for opted-in clients
-	"lock_test",                // scheduled device notification tests with durable receipts
-	"ultracode",                // session-only Claude Code workflow switch, queued changes and resume-loss notices
-	"model_configuration",      // unified per-purpose models and provider selection
-	"typed_models",             // a model ID the launcher's list lacks: starts, POST …/modes, the Persona chat's pick; custom rows, DELETE …/models/custom (#1644)
-	"assistant_model_pick",     // PUT / DELETE /api/v1/assistant/conversations/{id}/model, model_pick on assistant conversations, unavailable on …/launchers?purpose=assistant (#5033)
-	"launcher_switch",          // POST …/modes {launcher, model?, effort?} switches a running Claude Code Agent to another launcher with its next message; Session.pending_switch (#5035)
-	"engine_switch",            // POST …/modes with a launcher of the other engine: the next message moves the conversation between Claude Code and Codex with a handoff; pending_switch.agent, engine_history (#5054)
-	"client_msg_id",            // session.send dedupes retries
-	FeatureMessageSendState,    // informational receipt support; trust only authenticated hello.message_send_state == 1
-	FeatureTodoSendState,       // informational: a to-do write's receipts (#10465); trust only authenticated hello.todo_send_state == 1
-	"client_ops",               // durable operation receipts and read-only status queries
-	FeatureAgentTerminalSend,   // paired terminal sends to exact Agent sessions
-	"send_refusals",            // 409 dialog_open / input_draft, clear_draft
-	"screen_dialog",            // interaction.dialog, Resolution.option, 409 prompt_changed
-	"resumable_interactions",   // hook questions survive hub / node restarts
-	"secret_prompts",           // interaction.secret
-	"request_id",               // X-Request-Id
-	"terminal_stream",          // WebSocket terminal_subscribe: the pane's live frames (docs/integrations/terminal.md)
-	"terminal_control",         // terminal_subscribe with control: the phone drives the terminal at its size; terminal_input
-	"terminal_scroll",          // terminal_input with scroll: the wheel over a terminal the app drives, to herdr (docs/integrations/terminal.md)
-	"terminal_click",           // terminal_input with click: a tap on a terminal the app drives, a left click there (docs/integrations/terminal.md)
-	"terminal_mouse",           // terminal_input with mouse: press / release / drag / move, a button and modifiers at a cell (docs/integrations/terminal.md "Mouse")
-	"herdr_client",             // WebSocket herdr_open / herdr_input / herdr_resize / herdr_ack / herdr_close: herdr's own client in a PTY for the web, full devices only (docs/integrations/terminal.md "Full herdr UI")
-	"herdr_focus",              // WebSocket herdr_focus (browser -> hub) and herdr_focus (hub -> browser): the full herdr view moves herdr's focus and follows it, full devices only (docs/integrations/terminal.md "Focus synchronization")
-	"terminal_panes",           // GET/POST /api/v1/machines/{mid}/panes, terminal ids "pane:<id>": any pane as a terminal (docs/integrations/terminal.md "Standalone terminal")
-	"file_download",            // GET /api/v1/machines/{mid}/file/download
-	"file_stream",              // file?stream=1 (binary described, bytes by Range), file/download?inline=1, sniffed MIME
-	"file_thumb",               // GET /api/v1/machines/{mid}/file/thumb (docs/protocol/protocol.md "File preview")
-	"file_convert",             // GET /api/v1/machines/{mid}/file/convert: LibreOffice → PDF on the machine
-	"git_blob",                 // GET /api/v1/machines/{mid}/git/blob: a file at a version, for comparing
-	"git_write",                // the Git panel's writes and the branch's pull request under /api/v1/machines/{mid}/git/ (#6121)
-	"git_review",               // GET /api/v1/machines/{mid}/git/review: every file a scope changed, with its hunks (#151)
-	"session_review",           // POST/GET /api/v1/sessions/{mid}/{sid}/review: explicit independent read-only reviewer (#1808)
-	"preview",                  // GET …/preview/servers, POST …/preview/start, WebSocket …/preview/connect: dev server previews in a headless browser on the computer (docs/web/preview.md)
-	"file_upload",              // POST /api/v1/machines/{mid}/files (docs/protocol/protocol.md "Sending files")
-	"machine_trust",            // machines' trust and error_code, POST /api/v1/machines/{id}/confirm|reject (docs/assistant/onboarding.md 5.3)
-	"machines_add",             // POST /api/v1/auth/pair-codes with add / machine from a signed-in device: it adds a computer and pairs it (docs/assistant/onboarding.md 5.3)
-	"todo_threads",             // a to-do's chat thread: PUT/DELETE /api/v1/todos/{id}/thread, and `thread` on the to-dos GET returns (docs/assistant/todos.md "Chat thread")
-	"todo_seen",                // Got it on a Just finished to-do: PUT/DELETE /api/v1/todos/{id}/seen, and `seen_at` on the to-dos GET returns (docs/assistant/todo-status-sop.md "Seen")
-	"task_retry_launcher",      // POST /api/v1/todos/{id}/retry takes {launcher, model}: a failed start again on another launcher of its computer; a failed plan task's retry_with (docs/assistant/todos.md "Retrying on another launcher")
-	"tls",                      // optional TLS listener and SPKI pin (hub-changes.md 1.1)
-	"endpoints",                // authenticated address discovery and capability-gated updates
-	"plugins",                  // GET /api/v1/plugins and the relay under /api/v1/plugins/{id}/ (docs/extensions/extensions.md)
-	"plugin_manager",           // a plugin's detail, form, settings, secrets and switch under /api/v1/plugins/{id}/-/ (docs/extensions/extensions.md)
-	"plugin_ui_slots",          // plugins' UI slots (nav_page, overview_card, machine_section), UI version 2, plugin_ui events (docs/extensions/extensions.md "UI slots")
-	"extension_operations",     // installs, upgrades and uninstalls as operations with steps: /api/v1/extensions/-/operations, extension_operation events, async: true (docs/protocol/protocol.md "Extension install, upgrade and uninstall progress")
-	"extension_auth",           // extensions that sign in (manifest.auth): /api/v1/extensions/{id}/-/auth…, extension_auth events, the tools install step (docs/extensions/extensions.md "Sign-in (auth)")
-	"plugin_auto_upgrade",      // market plugins upgrade themselves: /api/v1/plugins/-/upgrades, …/{id}/-/auto-upgrade, plugin_upgrade events (docs/extensions/extensions.md "Auto-upgrade")
+	FeatureNotifyReplay,
+	"elicitation",            // MCP forms and URLs for opted-in clients
+	"lock_test",              // scheduled device notification tests with durable receipts
+	"ultracode",              // session-only Claude Code workflow switch, queued changes and resume-loss notices
+	"model_configuration",    // unified per-purpose models and provider selection
+	"typed_models",           // a model ID the launcher's list lacks: starts, POST …/modes, the Persona chat's pick; custom rows, DELETE …/models/custom (#1644)
+	"assistant_model_pick",   // PUT / DELETE /api/v1/assistant/conversations/{id}/model, model_pick on assistant conversations, unavailable on …/launchers?purpose=assistant (#5033)
+	"launcher_switch",        // POST …/modes {launcher, model?, effort?} switches a running Claude Code Agent to another launcher with its next message; Session.pending_switch (#5035)
+	"engine_switch",          // POST …/modes with a launcher of the other engine: the next message moves the conversation between Claude Code and Codex with a handoff; pending_switch.agent, engine_history (#5054)
+	"client_msg_id",          // session.send dedupes retries
+	FeatureMessageSendState,  // informational receipt support; trust only authenticated hello.message_send_state == 1
+	FeatureTodoSendState,     // informational: a to-do write's receipts (#10465); trust only authenticated hello.todo_send_state == 1
+	"client_ops",             // durable operation receipts and read-only status queries
+	FeatureAgentTerminalSend, // paired terminal sends to exact Agent sessions
+	"send_refusals",          // 409 dialog_open / input_draft, clear_draft
+	"screen_dialog",          // interaction.dialog, Resolution.option, 409 prompt_changed
+	"resumable_interactions", // hook questions survive hub / node restarts
+	"secret_prompts",         // interaction.secret
+	"request_id",             // X-Request-Id
+	"terminal_stream",        // WebSocket terminal_subscribe: the pane's live frames (docs/integrations/terminal.md)
+	"terminal_control",       // terminal_subscribe with control: the phone drives the terminal at its size; terminal_input
+	"terminal_scroll",        // terminal_input with scroll: the wheel over a terminal the app drives, to herdr (docs/integrations/terminal.md)
+	"terminal_click",         // terminal_input with click: a tap on a terminal the app drives, a left click there (docs/integrations/terminal.md)
+	"terminal_mouse",         // terminal_input with mouse: press / release / drag / move, a button and modifiers at a cell (docs/integrations/terminal.md "Mouse")
+	"herdr_client",           // WebSocket herdr_open / herdr_input / herdr_resize / herdr_ack / herdr_close: herdr's own client in a PTY for the web, full devices only (docs/integrations/terminal.md "Full herdr UI")
+	"herdr_focus",            // WebSocket herdr_focus (browser -> hub) and herdr_focus (hub -> browser): the full herdr view moves herdr's focus and follows it, full devices only (docs/integrations/terminal.md "Focus synchronization")
+	"terminal_panes",         // GET/POST /api/v1/machines/{mid}/panes, terminal ids "pane:<id>": any pane as a terminal (docs/integrations/terminal.md "Standalone terminal")
+	"file_download",          // GET /api/v1/machines/{mid}/file/download
+	"file_stream",            // file?stream=1 (binary described, bytes by Range), file/download?inline=1, sniffed MIME
+	"file_thumb",             // GET /api/v1/machines/{mid}/file/thumb (docs/protocol/protocol.md "File preview")
+	"file_convert",           // GET /api/v1/machines/{mid}/file/convert: LibreOffice → PDF on the machine
+	"git_blob",               // GET /api/v1/machines/{mid}/git/blob: a file at a version, for comparing
+	"git_write",              // the Git panel's writes and the branch's pull request under /api/v1/machines/{mid}/git/ (#6121)
+	"git_review",             // GET /api/v1/machines/{mid}/git/review: every file a scope changed, with its hunks (#151)
+	"session_review",         // POST/GET /api/v1/sessions/{mid}/{sid}/review: explicit independent read-only reviewer (#1808)
+	"preview",                // GET …/preview/servers, POST …/preview/start, WebSocket …/preview/connect: dev server previews in a headless browser on the computer (docs/web/preview.md)
+	"file_upload",            // POST /api/v1/machines/{mid}/files (docs/protocol/protocol.md "Sending files")
+	"machine_trust",          // machines' trust and error_code, POST /api/v1/machines/{id}/confirm|reject (docs/assistant/onboarding.md 5.3)
+	"machines_add",           // POST /api/v1/auth/pair-codes with add / machine from a signed-in device: it adds a computer and pairs it (docs/assistant/onboarding.md 5.3)
+	"todo_threads",           // a to-do's chat thread: PUT/DELETE /api/v1/todos/{id}/thread, and `thread` on the to-dos GET returns (docs/assistant/todos.md "Chat thread")
+	"todo_seen",              // Got it on a Just finished to-do: PUT/DELETE /api/v1/todos/{id}/seen, and `seen_at` on the to-dos GET returns (docs/assistant/todo-status-sop.md "Seen")
+	"task_retry_launcher",    // POST /api/v1/todos/{id}/retry takes {launcher, model}: a failed start again on another launcher of its computer; a failed plan task's retry_with (docs/assistant/todos.md "Retrying on another launcher")
+	"tls",                    // optional TLS listener and SPKI pin (hub-changes.md 1.1)
+	"endpoints",              // authenticated address discovery and capability-gated updates
+	"plugins",                // GET /api/v1/plugins and the relay under /api/v1/plugins/{id}/ (docs/extensions/extensions.md)
+	"plugin_manager",         // a plugin's detail, form, settings, secrets and switch under /api/v1/plugins/{id}/-/ (docs/extensions/extensions.md)
+	"plugin_ui_slots",        // plugins' UI slots (nav_page, overview_card, machine_section), UI version 2, plugin_ui events (docs/extensions/extensions.md "UI slots")
+	"extension_operations",   // installs, upgrades and uninstalls as operations with steps: /api/v1/extensions/-/operations, extension_operation events, async: true (docs/protocol/protocol.md "Extension install, upgrade and uninstall progress")
+	"extension_auth",         // extensions that sign in (manifest.auth): /api/v1/extensions/{id}/-/auth…, extension_auth events, the tools install step (docs/extensions/extensions.md "Sign-in (auth)")
+	"plugin_auto_upgrade",    // market plugins upgrade themselves: /api/v1/plugins/-/upgrades, …/{id}/-/auto-upgrade, plugin_upgrade events (docs/extensions/extensions.md "Auto-upgrade")
 	// The same under the new names (docs/extensions/extensions.md "Naming and compatibility", #1844): /api/v1/extensions/… answering with the
 	// keys extensions / extension / extension_name, extension_ui and extension_upgrade events. The plugin ones above
 	// stay for the apps out there (until at least 2027-05-05).

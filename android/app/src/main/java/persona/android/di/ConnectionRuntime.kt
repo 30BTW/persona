@@ -777,6 +777,10 @@ class ConnectionRuntime @Inject constructor(application: Application) : HubConne
 
     override fun send(message: JsonObject): Boolean = selected.value?.connectionOrNull?.send(message) ?: false
 
+    override fun acknowledgeNotify(deliveryId: String): Boolean = acknowledgeGroupNotify(deliveryId) { namespace ->
+        groups.value.firstOrNull { it.namespace == namespace }?.connectionOrNull
+    }
+
     override fun onStart(owner: LifecycleOwner) {
         appForeground = true
         applyForeground(wake = true)

@@ -84,6 +84,7 @@ func (h *Hub) onClientHello(c *client, data []byte) {
 	wasLiveTools := c.wants(proto.FeatureSessionLiveTools)
 	wasCounts := c.wants(proto.FeatureCountsView)
 	wasLang := c.lang()
+	h.mu.Lock()
 	c.mu.Lock()
 	hb := c.meta.heartbeat
 	if hb.Interval == 0 {
@@ -112,6 +113,8 @@ func (h *Hub) onClientHello(c *client, data []byte) {
 	c.canonicalContracts.Store(msg.features[compat.Feature])
 	c.meta = msg.clientMeta
 	c.mu.Unlock()
+	ring := h.rememberNotify(c, msg.features)
+	h.mu.Unlock()
 	if osName := strings.TrimSpace(msg.OS.Name); osName != "" && c.device != "" && !strings.HasPrefix(c.device, "pair_") {
 		h.mu.Lock()
 		if h.clientOS == nil {
@@ -122,7 +125,7 @@ func (h *Hub) onClientHello(c *client, data []byte) {
 	}
 	if c.role != roleReadOnly {
 		// Last, after the cards it can now answer: the notify events kept while it had no ws_notify socket (notifyring.go).
-		defer h.replayNotifyRing(c)
+		defer h.replayNotifyRing(c, ring, msg.features)
 		go h.fleetClientsChanged() // its features (elicitation) count now (fleet_link.go)
 		h.noteClientApp(c)         // its version, for the assistant (client_apps.go)
 		if c.role == roleFull && c.hub != nil {

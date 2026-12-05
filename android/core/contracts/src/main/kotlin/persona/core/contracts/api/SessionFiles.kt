@@ -11,6 +11,23 @@ import persona.core.contracts.GitReviewTargetSpec
 import java.io.File
 import java.io.OutputStream
 
+class InlineFileTooLarge : Exception()
+
+class InlineFileBudget(val maxBytes: Int, metadataBytes: Int = 16 * 1024) {
+    init { require(maxBytes >= 0 && metadataBytes >= 0) }
+    val maxEncodedChars = (maxBytes + 2L) / 3 * 4
+    val maxResponseBytes = maxEncodedChars + metadataBytes
+
+    fun check(content: SessionFileContent): SessionFileContent {
+        if ((content.data?.length ?: 0) > maxEncodedChars) throw InlineFileTooLarge()
+        return content
+    }
+
+    companion object {
+        val MarkdownImage = InlineFileBudget(20 shl 20)
+    }
+}
+
 /** Access to the machine hosting a session: reads and file changes where the hub offers them. */
 interface SessionFiles {
     suspend fun directory(machineId: String, cwd: String, path: String): SessionDirectory
@@ -21,6 +38,8 @@ interface SessionFiles {
      * from [download]. An older hub ignores the flag and sends the base64 as before; transports without it read [file].
      */
     suspend fun filePreview(machineId: String, cwd: String, path: String): SessionFileContent = file(machineId, cwd, path)
+    suspend fun boundedFile(machineId: String, cwd: String, path: String, budget: InlineFileBudget, preview: Boolean): SessionFileContent =
+        budget.check(if (preview) filePreview(machineId, cwd, path) else file(machineId, cwd, path))
     suspend fun status(machineId: String, cwd: String): SessionGitStatus
     suspend fun diff(machineId: String, cwd: String, path: String, staged: Boolean): SessionGitDiff
     suspend fun log(machineId: String, cwd: String, skip: Int, limit: Int = 50): SessionGitLog

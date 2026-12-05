@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import persona.core.contracts.api.SessionFileContent
+import persona.core.contracts.api.InlineFileBudget
 import persona.core.contracts.api.SessionFiles
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
@@ -263,10 +264,13 @@ internal class MarkdownImages(private val api: SessionFiles, private val machine
 
     suspend fun load(path: String): ByteArray? {
         synchronized(cache) { cache[path] }?.let { return it }
-        val file = runCatching { api.file(machineId, cwd, path) }.getOrNull() ?: return null
+        val budget = InlineFileBudget.MarkdownImage
+        val file = runCatching { api.boundedFile(machineId, cwd, path, budget, preview = false) }.getOrNull() ?: return null
         val mime = file.mime.orEmpty()
-        if (file.data == null || !mime.startsWith("image/") || mime.startsWith("image/svg")) return null
-        val bytes = withContext(Dispatchers.Default) { runCatching { Base64.getMimeDecoder().decode(file.data) }.getOrNull() } ?: return null
+        val data = file.data ?: return null
+        if (data.length > budget.maxEncodedChars || !mime.startsWith("image/") || mime.startsWith("image/svg")) return null
+        val bytes = withContext(Dispatchers.Default) { runCatching { Base64.getMimeDecoder().decode(data) }.getOrNull() } ?: return null
+        if (bytes.size > budget.maxBytes) return null
         synchronized(cache) { cache[path] = bytes }
         return bytes
     }

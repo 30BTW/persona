@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.decodeFromStream
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -20,6 +21,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody
 
 /** Shares the selected connection's authenticated HTTP client and route. */
 class HubChatTransport internal constructor(
@@ -33,6 +35,7 @@ class HubChatTransport internal constructor(
     private val hierarchy: () -> Boolean = { false },
     private val crossMachineHierarchy: () -> Boolean = { false },
     private val spaceOrder: () -> Boolean = { false },
+    private val snapshotPageBytes: Long = 16L shl 20,
 ) : ChatTransport {
     constructor(connection: OkHttpHubConnection) : this(
         { path, method, body, headers -> connection.request(path, method, body, headers) },
@@ -59,11 +62,17 @@ class HubChatTransport internal constructor(
     private val ownerApprovalAttempts = mutableMapOf<String, String>()
     private fun ownerApprovalAttemptKey(interaction: Interaction) = interaction.id + "\u0000" + (interaction.createdAt ?: "")
 
-    override suspend fun machines() = get<MachinesResponse>(api("machines")).machines
-    override suspend fun sessions() = get<SessionsResponse>(api("sessions")).sessions
+    override suspend fun machines() = getPage<MachinesResponse>(api("machines")).machines
+    override suspend fun sessions() = getPage<SessionsResponse>(api("sessions")).sessions
 
-    override suspend fun sessionPage(filter: SessionListFilter, cursor: String?, since: String?): SessionListPage =
-        bounded(sessionListPath(filter, cursor, since), setOf("sessions", "has_more", "total"))
+    override suspend fun sessionPage(filter: SessionListFilter, cursor: String?, since: String?): SessionListPage {
+        val envelope = setOf("sessions", "has_more", "total")
+        return try { bounded(sessionListPath(filter, cursor, since), envelope) }
+        catch (failure: HubFailure) {
+            if (failure.code != PAGE_TOO_LARGE) throw failure
+            bounded(sessionListPath(filter, cursor, since, pageLimit = 1), envelope)
+        }
+    }
 
     override suspend fun sessionCounts(filter: SessionListFilter): SessionListCounts =
         bounded(sessionListPath(filter, counts = true), setOf("total", "machine", "project", "group", "state"))
@@ -73,12 +82,13 @@ class HubChatTransport internal constructor(
         cursor: String? = null,
         since: String? = null,
         counts: Boolean = false,
+        pageLimit: Int? = null,
     ): String {
         val url = path("sessions").apply {
             // A complete-membership view holds whole rows (`summary=0`), read in the largest pages the hub allows.
             val complete = filter.requiresCompleteMembership && !counts
             addQueryParameter("summary", if (complete) "0" else "1")
-            addQueryParameter("limit", if (complete) "200" else "50")
+            addQueryParameter("limit", (pageLimit ?: if (complete) 200 else 50).toString())
             if (counts) addQueryParameter("counts", "1")
             if (!counts && spaceOrder()) addQueryParameter("with_space_order", "1")
             if (hierarchy()) {
@@ -109,10 +119,10 @@ class HubChatTransport internal constructor(
 
     /** Only capability failures permit legacy fallback; all other failures remain observable. */
     private suspend inline fun <reified T> bounded(path: String, envelope: Set<String>): T {
-        val body = try {
+        val element = try {
             request(path, "GET", null).use { response ->
                 if (!response.isSuccessful) throw HubFailure.from(response)
-                response.body!!.string()
+                decodePage<kotlinx.serialization.json.JsonElement>(response.body!!)
             }
         } catch (failure: HubFailure) {
             when {
@@ -122,8 +132,6 @@ class HubChatTransport internal constructor(
                 else -> throw failure
             }
         }
-        val element = try { JsonCodec.parseToJsonElement(body) }
-        catch (error: Exception) { throw HubFailure(HubError.Protocol, retryable = false, cause = error) }
         val obj = element as? JsonObject ?: throw SessionListsUnsupported()
         val revision = (obj["revision"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (revision.isNullOrEmpty() || !obj.keys.containsAll(envelope)) throw SessionListsUnsupported()
@@ -148,7 +156,12 @@ class HubChatTransport internal constructor(
                 }
             }
         }.build()
-        return get(url.encodedPath + "?" + url.encodedQuery, ToolViewsHeader)
+        return try { getPage(url.encodedPath + "?" + url.encodedQuery, ToolViewsHeader) }
+        catch (failure: HubFailure) {
+            if (failure.code != PAGE_TOO_LARGE) throw failure
+            val one = url.newBuilder().removeAllQueryParameters("turns").setQueryParameter("limit", "1").build()
+            getPage(one.encodedPath + "?" + one.encodedQuery, ToolViewsHeader)
+        }
     }
 
     override suspend fun modeChanges(session: SessionKey): List<ModeChange> {
@@ -295,6 +308,7 @@ class HubChatTransport internal constructor(
     }
 
     companion object {
+        private const val PAGE_TOO_LARGE = "snapshot_page_too_large"
         private val ToolViewsHeader = mapOf("X-Persona-Features" to ExtensionHubCapability.TOOL_VIEWS)
         private val MODE_CHANGE_KINDS = setOf("set", "restart_done", "restart_failed", "restart_dropped")
         const val OP_ID_HEADER = "X-Persona-Op-Id"
@@ -333,6 +347,18 @@ class HubChatTransport internal constructor(
     private suspend inline fun <reified T> get(path: String, headers: Map<String, String> = emptyMap()): T = send(path, "GET", null, headers).use {
         try { JsonCodec.decodeFromString<T>(it.body!!.string()) }
         catch (error: Exception) { throw HubFailure(HubError.Protocol, retryable = false, cause = error) }
+    }
+
+    private suspend inline fun <reified T> getPage(path: String, headers: Map<String, String> = emptyMap()): T =
+        send(path, "GET", null, headers).use { decodePage<T>(it.body!!) }
+
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    private inline fun <reified T> decodePage(body: ResponseBody): T {
+        if (body.contentLength() > snapshotPageBytes || body.source().request(snapshotPageBytes + 1)) {
+            throw HubFailure(HubError.Protocol, code = PAGE_TOO_LARGE, retryable = false)
+        }
+        return try { JsonCodec.decodeFromStream<T>(body.byteStream()) }
+        catch (failure: Exception) { throw HubFailure(HubError.Protocol, retryable = false, cause = failure) }
     }
 
     // Only the encoded path/query are used; the authenticated caller chooses the actual origin.

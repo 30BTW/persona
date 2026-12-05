@@ -432,6 +432,8 @@ internal fun routedFiles(lookup: (machineId: String) -> SessionFiles?): SessionF
     override suspend fun directory(machineId: String, cwd: String, path: String) = of(machineId).directory(machineId, cwd, path)
     override suspend fun file(machineId: String, cwd: String, path: String) = of(machineId).file(machineId, cwd, path)
     override suspend fun filePreview(machineId: String, cwd: String, path: String) = of(machineId).filePreview(machineId, cwd, path)
+    override suspend fun boundedFile(machineId: String, cwd: String, path: String, budget: InlineFileBudget, preview: Boolean) =
+        of(machineId).boundedFile(machineId, cwd, path, budget, preview)
     override suspend fun status(machineId: String, cwd: String) = of(machineId).status(machineId, cwd)
     override suspend fun diff(machineId: String, cwd: String, path: String, staged: Boolean) = of(machineId).diff(machineId, cwd, path, staged)
     override suspend fun log(machineId: String, cwd: String, skip: Int, limit: Int) = of(machineId).log(machineId, cwd, skip, limit)

@@ -71,6 +71,7 @@ class HubSessionsRepository(
     private val loadedPages = ArrayDeque<LoadedPage>()
     /** A hint's revision (plus whether space order changed with no row change), or "" for a local invalidation. */
     private val invalidations = Channel<ListInvalidation>(Channel.CONFLATED)
+    private val snapshotRefreshPending = java.util.concurrent.atomic.AtomicBoolean()
 
     private val restored = scope.async {
         val machines = snapshots.restore<List<Machine>>("machines")
@@ -106,6 +107,11 @@ class HubSessionsRepository(
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             connection.events.collect { event ->
+                if (event is ErrorEvent && (event.code == SocketSnapshot.SessionsPageRequired || event.code == SocketSnapshot.RefreshVisible)) {
+                    snapshotRefreshPending.set(true)
+                    invalidations.trySend(ListInvalidation(""))
+                    return@collect
+                }
                 if (event is SessionsListEvent) {
                     invalidations.trySend(ListInvalidation(event.revision, event.spaceOrder))
                     return@collect
@@ -208,7 +214,7 @@ class HubSessionsRepository(
                         spaceOrder = hint.spaceOrder || next.spaceOrder,
                     )
                 }
-                try { quietly { recoverDelta(hint) } }
+                try { quietly { if (snapshotRefreshPending.getAndSet(false)) refresh() else recoverDelta(hint) } }
                 catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive() }
             }
         }

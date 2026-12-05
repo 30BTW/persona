@@ -1,6 +1,7 @@
 package persona.platform.notify
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -75,6 +76,19 @@ class ExtensionAlertChannelNotifierTest {
 
         val notice = manager.activeNotifications.single { it.tag == "alert:id:plain-1" }.notification
         assertEquals(Notifier.CH_ALERT, notice.channelId)
+    }
+
+    @Test fun categorizedAlertUsesTheDeliveringGroupsLockScreenPreference() {
+        app.setNotificationPreferences(DeviceNotificationPreferences(input = true, lockDetails = true))
+        app.notifier().postNotify(
+            categorizedEvent("private-alert"),
+            DeviceNotificationPreferences(input = true, lockDetails = false),
+        )
+
+        val notice = manager.activeNotifications.single { it.tag == "alert:id:private-alert" }.notification
+        assertEquals("ext.example-gateway.digest", notice.channelId)
+        assertEquals(Notification.VISIBILITY_PRIVATE, notice.visibility)
+        assertNotNull(notice.publicVersion)
     }
 
     @Test fun theInputGateStillBlocksCategorizedAlerts() {

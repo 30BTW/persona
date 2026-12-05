@@ -148,7 +148,7 @@ class PersonaApp : Application() {
         // are taken off the event flow first, so the download holds up no other live event (#4038).
         scope.launch {
             connection.events.filter { it is persona.core.contracts.PersonasEvent || it is persona.core.contracts.LookEvent }
-                .buffer(kotlinx.coroutines.channels.Channel.UNLIMITED).collect { event ->
+                .buffer(64).collect { event ->
                     if (event is persona.core.contracts.PersonasEvent) { val _ = runCatching { personas.refresh() } }
                     // Another device chose a look (#3200): this phone shows it too.
                     if (event is persona.core.contracts.LookEvent) { val _ = runCatching { personas.follow(event.id) } }

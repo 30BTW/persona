@@ -34,6 +34,7 @@ import javax.inject.Singleton
 
 /** The composition root supplies the shared WS stream, never a second hub connection. */
 object Notify {
+    internal val receipts = NotificationReceipts()
     @Volatile internal var events: Flow<ServerEvent> = emptyFlow()
         private set
     internal val visibleSession = MutableStateFlow<SessionKey?>(null)

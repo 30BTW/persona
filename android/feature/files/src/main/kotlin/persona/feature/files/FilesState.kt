@@ -334,7 +334,9 @@ class FilesController(
             try {
                 when (top) {
                     is FileSelection.File -> {
-                        val file = api.filePreview(machineId, cwd, top.path)
+                        val file = if (TableFiles.isWorkbook(top.path) || TableFiles.isDelimited(top.path)) {
+                            api.boundedFile(machineId, cwd, top.path, InlineFileBudget(MaxDocumentBytes.toInt()), preview = true)
+                        } else api.filePreview(machineId, cwd, top.path)
                         if (generation != previewGeneration) return@launch
                         // A folder opens in the browser: opened from the conversation, as the breadcrumb's top (back
                         // returns to the conversation from there); from a page here, where the browser can reach it.

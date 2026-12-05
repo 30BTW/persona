@@ -18,10 +18,15 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 import okhttp3.*
+import okio.utf8Size
 import kotlin.random.Random
 import persona.core.hub.tunnel.HubTunnel
 import persona.core.hub.tunnel.HubWay
 import persona.core.hub.tunnel.HubWays
+
+private const val MAX_FRAME_BYTES = 4 * 1024 * 1024
+private const val MAX_BACKLOG_COST = 8 * 1024 * 1024L
+private const val BACKPRESSURE_TIMEOUT_MS = 10_000L
 
 data class HubNetwork(
     val id: String,
@@ -144,8 +149,23 @@ class OkHttpHubConnection(
      * subscribers that are keeping up took it at once, before any refetch, and only the slow one gets it late.
      * (Cancelling an emit that waits on a slow subscriber is not an option: it breaks the flow, the collector fails.)
      */
-    private val outgoing = Channel<Pair<Long, ServerEvent>>(Channel.UNLIMITED).also { queue ->
-        scope.launch { for ((socket, event) in queue) if (socket >= startedOver.get()) _events.emit(event) }
+    private val inputBudget = BacklogBudget()
+    private val deliveryBudget = BacklogBudget()
+    private val boundaryBudget = BacklogBudget()
+    private val lastOverloadedSocket = AtomicLong()
+    private var lastDrain: CompletableDeferred<Unit>? = null
+    private sealed interface Outgoing
+    private data class Drained(val done: CompletableDeferred<Unit>) : Outgoing
+    private data class Delivery(val socket: Long, val event: ServerEvent, val cost: Long, val budget: BacklogBudget) : Outgoing
+    private val outgoing = Channel<Outgoing>(Channel.UNLIMITED).also { queue ->
+        scope.launch {
+            for (work in queue) when (work) {
+                is Drained -> work.done.complete(Unit)
+                is Delivery -> try {
+                    if (work.socket >= startedOver.get() || work.event is NotifyEvent) _events.emit(work.event)
+                } finally { work.budget.release(work.cost) }
+            }
+        }
     }
     private val _endpoints = MutableStateFlow(config.endpoints)
     /** The pairing's candidates until the hub sends its own list (hello, endpoints events); manual ones are separate. */
@@ -695,7 +715,17 @@ class OkHttpHubConnection(
     }
 
     private suspend fun runSocket(selected: HubRoute, ready: () -> Unit): Unit = coroutineScope {
-        val messages = Channel<Signal>(Channel.UNLIMITED)
+        val messages = Channel<Signal>(Channel.UNLIMITED, onUndeliveredElement = { (it as? Signal.Text)?.finish() })
+        val admission = Any()
+        val draining = AtomicBoolean()
+        val previousDrain = lastDrain?.takeUnless { it.isCompleted }
+        var queuedDelivery = false
+        val inputFull = AtomicBoolean()
+        val canReplayOverflow = AtomicBoolean()
+        val oversizedQueued = AtomicBoolean()
+        val readerLifetime = Job()
+        var replayThrough: Long? = null
+        var notifyReplay = false
         val activity = Channel<Unit>(Channel.CONFLATED)
         val lastReceived = AtomicLong(clockMillis())
         fun received() {
@@ -714,6 +744,24 @@ class OkHttpHubConnection(
         val resumeFrom = resumePoint
         val socketNumber = socketCount.incrementAndGet()
         var ended = false // Under lock: a queued hello must not revive proof after an OkHttp failure callback.
+        fun retire(webSocket: WebSocket) {
+            synchronized(admission) {
+                if (!readerLifetime.isActive || !draining.compareAndSet(false, true)) return
+                inputFull.set(true)
+                lastOverloadedSocket.accumulateAndGet(socketNumber, ::maxOf)
+                messages.trySend(Signal.Failed(HubFailure(HubError.Timeout)))
+                synchronized(lock) {
+                    ended = true
+                    if (socket === webSocket && !closed && !revoked) {
+                        _currentHello.value = null
+                        _failure.value = HubFailure(HubError.Timeout)
+                        setState(ConnectionState.Connecting)
+                    }
+                }
+                webSocket.cancel()
+                readerLifetime.cancel()
+            }
+        }
         val ws = webSocketFactory.newWebSocket(
             authorized(socketUrl(selected.endpoint.baseUrl(), resumeFrom), owner).build(),
             object : WebSocketListener() {
@@ -729,14 +777,40 @@ class OkHttpHubConnection(
                     messages.trySend(Signal.Open)
                 }
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    val boundary = synchronized(admission) {
+                        if (inputFull.get() || !readerLifetime.isActive) return
+                        received()
+                        if (text.length > MAX_FRAME_BYTES || text.utf8Size() > MAX_FRAME_BYTES) {
+                            if (oversizedQueued.compareAndSet(false, true)) messages.trySend(Signal.Oversized)
+                            return
+                        }
+                        val cost = (text.length * 2L).coerceAtLeast(16 * 1024L)
+                        val budget = inputBudget.takeIf { it.reserve(cost) }
+                        if (budget == null && canReplayOverflow.get() && cost <= MAX_BACKLOG_COST / 2) {
+                            inputFull.set(true)
+                            lastOverloadedSocket.accumulateAndGet(socketNumber, ::maxOf)
+                            messages.trySend(Signal.Failed(HubFailure(HubError.Transport)))
+                            return
+                        }
+                        val consumed = if (budget == null) CompletableDeferred<Unit>() else null
+                        val frame = Signal.Text(text, cost, budget, consumed)
+                        if (messages.trySend(frame).isFailure) frame.finish()
+                        consumed
+                    }
                     persona.core.contracts.DevProbe.frame {
                         val type = runCatching {
                             JsonCodec.parseToJsonElement(text).jsonObject["type"]?.jsonPrimitive?.contentOrNull ?: "unknown"
                         }.getOrDefault("unknown")
                         frame(type, text.toByteArray(Charsets.UTF_8).size.toLong())
                     }
-                    received()
-                    messages.trySend(Signal.Text(text))
+                    if (boundary != null) {
+                        try {
+                            val consumed = runBlocking(readerLifetime) {
+                                withTimeoutOrNull(BACKPRESSURE_TIMEOUT_MS) { boundary.await() }
+                            }
+                            if (consumed == null) retire(webSocket)
+                        } catch (_: CancellationException) { return }
+                    }
                 }
                 override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
                     persona.core.contracts.DevProbe.frame("binary", bytes.size.toLong())
@@ -779,6 +853,11 @@ class OkHttpHubConnection(
         /** A stream this socket started over in: resumable once the data is in sync. */
         var freshStream: String? = null
 
+        fun heartbeatTimedOut() {
+            if (inputBudget.hasPending) retire(ws)
+            else messages.trySend(Signal.Failed(HubFailure(HubError.Timeout)))
+        }
+
         fun probe(reconnectOnTimeout: Boolean = false, immediate: Boolean = true) {
             if (pingJob?.isActive == true || "app_ping" !in features) return
             pingJob = launch {
@@ -799,7 +878,7 @@ class OkHttpHubConnection(
                     pendingPing.set(null)
                     messages.send(Signal.ProbeResult(timely))
                     if (!timely && reconnectOnTimeout) {
-                        messages.send(Signal.Failed(HubFailure(HubError.Timeout)))
+                        heartbeatTimedOut()
                         return@launch
                     }
                     val interval = _heartbeat.value.interval * 1000L
@@ -837,7 +916,7 @@ class OkHttpHubConnection(
             while (isActive) {
                 val remaining = remainingLifetime()
                 if (remaining <= 0) {
-                    messages.send(Signal.Failed(HubFailure(HubError.Timeout)))
+                    heartbeatTimedOut()
                     break
                 }
                 withTimeoutOrNull(remaining) { activity.receive() }
@@ -896,6 +975,31 @@ class OkHttpHubConnection(
                 break
             }
         }
+        fun enqueue(event: ServerEvent, cost: Long, budget: BacklogBudget) {
+            outgoing.trySend(Delivery(socketNumber, event, cost, budget)).getOrThrow()
+            queuedDelivery = true
+        }
+        suspend fun refreshVisibleSnapshots() {
+            if (draining.get()) return
+            val cost = 16 * 1024L
+            if (!deliveryBudget.reserveWithinDeadline(cost)) {
+                retire(ws)
+                return
+            }
+            enqueue(ErrorEvent(code = SocketSnapshot.RefreshVisible), cost, deliveryBudget)
+        }
+        suspend fun recoverUnavailableFrame() {
+            _failure.value = HubFailure(HubError.Protocol, code = SocketSnapshot.FrameUnavailable)
+            eventStream = null
+            freshStream = null
+            refreshVisibleSnapshots()
+        }
+        fun onlineIfLive() = synchronized(lock) {
+            if (socket === ws && !draining.get()) {
+                _failure.value = null
+                publishState(ConnectionState.Online)
+            }
+        }
         try {
             for (signal in messages) when (signal) {
                 Signal.Open -> {
@@ -922,20 +1026,23 @@ class OkHttpHubConnection(
                     else if (receivedHello) throw HubFailure(HubError.Transport)
                 }
                 Signal.Synced -> {
+                    if (draining.get()) continue
                     synchronizedData = true
                     ready()
                     restartSince = null
                     freshStream?.let { eventStream = it; freshStream = null }
-                    if (!_weakNetwork.value) {
-                        _failure.value = null
-                        publishState(ConnectionState.Online)
+                    if (!_weakNetwork.value) onlineIfLive()
+                    val previous = lastOverloadedSocket.get()
+                    if (previous in 1L until socketNumber) {
+                        refreshVisibleSnapshots()
+                        lastOverloadedSocket.compareAndSet(previous, 0)
                     }
                 }
                 is Signal.ProbeResult -> {
+                    if (draining.get()) continue
                     _weakNetwork.value = !signal.timely
                     if (signal.timely && synchronizedData) {
-                        _failure.value = null
-                        publishState(ConnectionState.Online)
+                        onlineIfLive()
                     } else if (!signal.timely) {
                         _failure.value = HubFailure(HubError.Timeout)
                         // A slow answer on a live socket, not a drop: shown as soon as it always was.
@@ -943,7 +1050,32 @@ class OkHttpHubConnection(
                     }
                 }
                 is Signal.Failed -> throw signal.error
-                is Signal.Text -> {
+                Signal.Oversized -> {
+                    if (!receivedHello) throw HubFailure(HubError.Protocol, code = SocketSnapshot.HelloTooLarge, retryable = false)
+                    recoverUnavailableFrame()
+                    oversizedQueued.set(false)
+                }
+                is Signal.Text -> try {
+                    val previousSeq = lastEventSeq.get()
+                    suspend fun deliver(event: ServerEvent) {
+                        val budget = if (deliveryBudget.reserve(signal.cost)) deliveryBudget else {
+                            if (!draining.get() && canReplayOverflow.get() && event !is Hello && signal.cost <= MAX_BACKLOG_COST / 2) {
+                                lastOverloadedSocket.accumulateAndGet(socketNumber, ::maxOf)
+                                lastEventSeq.set(previousSeq)
+                                throw HubFailure(HubError.Transport)
+                            }
+                            if (!draining.get() && deliveryBudget.reserveWithinDeadline(signal.cost)) deliveryBudget
+                            else {
+                                retire(ws)
+                                signal.transferBudget() ?: boundaryBudget.also { it.awaitReserve(signal.cost) }
+                            }
+                        }
+                        enqueue(event, signal.cost, budget)
+                        if (replayThrough?.let { lastEventSeq.get() >= it } == true) {
+                            replayThrough = null
+                            canReplayOverflow.set(notifyReplay)
+                        }
+                    }
                     val raw = runCatching { JsonCodec.parseToJsonElement(signal.value) as? JsonObject }.getOrNull()
                     val type = (raw?.get("type") as? JsonPrimitive)?.contentOrNull
                     // Every broadcast carries its number (the hello's is where the stream stood, handled with it).
@@ -977,10 +1109,12 @@ class OkHttpHubConnection(
                             synchronized(lock) { if (socket === ws && !ended) _currentHello.value = SocketHello(socketNumber, event) }
                             helloDeadline.cancel()
                             resumed = event.resumed == true && resumeFrom != null && event.eventStream == resumeFrom.first
+                            val waitToStartOver = !resumed && previousDrain?.isCompleted == false
+                            replayThrough = event.eventSeq?.takeIf { resumed && it > lastEventSeq.get() }
                             if (!resumed) {
                                 // Starting over: what the gap missed is refetched, so the stream counts from here. It is
                                 // not resumable until that is done; a drop before then starts over again.
-                                startedOver.set(socketNumber)
+                                if (!waitToStartOver) startedOver.set(socketNumber)
                                 eventStream = null
                                 lastEventSeq.set(event.eventSeq ?: 0)
                                 freshStream = event.eventStream
@@ -994,11 +1128,17 @@ class OkHttpHubConnection(
                                     _advertised.value = event.endpoints.mapTo(HashSet()) { endpointKey(it.url) }
                                 } else _memberEndpoints.update { it + (owner.hubId!! to event.endpoints) }
                             }
-                            if ("client_hello" in features) ws.send(clientHello(features).toString())
+                            if ("client_hello" in features) {
+                                notifyReplay = ws.send(clientHello(features).toString()) &&
+                                    "ws_notify_replay_v1" in features && (raw["notify_replay"] as? JsonPrimitive)?.booleanOrNull == true
+                                canReplayOverflow.set(notifyReplay && replayThrough == null)
+                            }
                             if (foreground) probe()
                             else probe(immediate = false)
-                            if (syncing == null) syncing = launch {
+                            if (syncing == null && !draining.get()) syncing = launch {
                                 try {
+                                    previousDrain?.await()
+                                    if (waitToStartOver) startedOver.accumulateAndGet(socketNumber, ::maxOf)
                                     withTimeoutOrNull(8000) { onReady(this@OkHttpHubConnection) }
                                     messages.send(Signal.Synced)
                                 } catch (cancelled: CancellationException) { throw cancelled }
@@ -1029,7 +1169,7 @@ class OkHttpHubConnection(
                                 }
                                 continue
                             }
-                            outgoing.send(socketNumber to event)
+                            deliver(event)
                             _advertised.value = event.endpoints.mapTo(HashSet()) { endpointKey(it.url) }
                             if (_endpoints.value != event.endpoints) {
                                 _endpoints.value = event.endpoints
@@ -1049,10 +1189,14 @@ class OkHttpHubConnection(
                             }
                         }
                         is Pong -> pendingPing.get()?.takeIf { it.first == event.id }?.second?.complete(Unit)
+                        is ErrorEvent -> when (event.code) {
+                            SocketSnapshot.HelloTooLarge -> throw HubFailure(HubError.Protocol, code = event.code, retryable = false)
+                            SocketSnapshot.FrameUnavailable -> recoverUnavailableFrame()
+                        }
                         else -> Unit
                     }
-                    outgoing.send(socketNumber to if (event is MessageSendStateEvent) event.copy(socketGeneration = socketNumber) else event)
-                }
+                    deliver(if (event is MessageSendStateEvent) event.copy(socketGeneration = socketNumber) else event)
+                } finally { signal.finish() }
             }
         } finally {
             languageWatch.cancel()
@@ -1064,8 +1208,14 @@ class OkHttpHubConnection(
             // OkHttp's failure callback is asynchronous and the outer close also shuts down its dispatcher. Record
             // this terminal socket locally before cancellation; the listener's later callback shares the same guard.
             recordDrop()
+            readerLifetime.cancel()
             ws.cancel()
-            messages.close()
+            messages.cancel()
+            if (draining.get() && queuedDelivery) {
+                val drained = CompletableDeferred<Unit>()
+                lastDrain = drained
+                outgoing.trySend(Drained(drained))
+            }
             activity.close()
             synchronized(lock) { if (socket === ws) { socket = null; _currentHello.value = null } }
             if (mailbox === messages) mailbox = null
@@ -1086,6 +1236,7 @@ class OkHttpHubConnection(
         putJsonArray("features") {
             (setOf("endpoints", "ws_notify", "app_ping", "elicitation", "approval_mirrors", persona.core.contracts.api.AgentMessageHoldFeature,
                 persona.core.contracts.generated.ExtensionHubCapability.TOOL_VIEWS, ProtocolCompatibility.CAPABILITY, CountsViewFeature) + config.clientFeatures).forEach { add(it) }
+            if ("ws_notify_replay_v1" in features) add("ws_notify_replay_v1")
         }
         if ("heartbeat" in features) {
             putJsonObject("heartbeat") {
@@ -1098,7 +1249,7 @@ class OkHttpHubConnection(
     /** The socket's URL; with the stream and last broadcast seen, so the hub replays what was missed (#1574). */
     internal fun socketUrl(base: HttpUrl, resumeFrom: Pair<String, Long>?): HttpUrl =
         base.hubUrl("/api/v1/ws").newBuilder().apply {
-            addQueryParameter("features", "sessions_list,sessions_hierarchy,extension_ui_stream_v1,approval_mirrors,${ProtocolCompatibility.CAPABILITY},${persona.core.contracts.generated.ExtensionHubCapability.TOOL_VIEWS},$CountsViewFeature")
+            addQueryParameter("features", "sessions_list,sessions_hierarchy,extension_ui_stream_v1,approval_mirrors,${ProtocolCompatibility.CAPABILITY},${persona.core.contracts.generated.ExtensionHubCapability.TOOL_VIEWS},$CountsViewFeature,${SocketSnapshot.Feature}")
             resumeFrom?.let { (stream, seq) ->
                 addQueryParameter("event_stream", stream)
                 addQueryParameter("event_seq", seq.toString())
@@ -1390,15 +1541,49 @@ class OkHttpHubConnection(
         )
     }
 
+    private class BacklogBudget {
+        private val used = MutableStateFlow(0L)
+        val hasPending: Boolean get() = used.value > 0
+        fun reserve(cost: Long): Boolean {
+            while (true) {
+                val before = used.value
+                if (cost > MAX_BACKLOG_COST - before) return false
+                if (used.compareAndSet(before, before + cost)) return true
+            }
+        }
+        suspend fun awaitReserve(cost: Long) {
+            check(cost <= MAX_BACKLOG_COST)
+            while (!reserve(cost)) used.first { it <= MAX_BACKLOG_COST - cost }
+        }
+        suspend fun reserveWithinDeadline(cost: Long): Boolean {
+            var acquired = false
+            try {
+                withTimeoutOrNull(BACKPRESSURE_TIMEOUT_MS) { awaitReserve(cost); acquired = true }
+                return acquired
+            } catch (cancelled: CancellationException) {
+                if (acquired) release(cost)
+                throw cancelled
+            }
+        }
+        fun release(cost: Long) { used.update { it - cost } }
+    }
+
     private sealed interface Signal {
         data object Open : Signal
+        data object Oversized : Signal
         data object Foreground : Signal
         data object Wake : Signal
         /** Settings › Language or the phone's language changed: say hello again with the new locale. */
         data object Language : Signal
         data object Synced : Signal
         data class ProbeResult(val timely: Boolean) : Signal
-        data class Text(val value: String) : Signal
+        class Text(val value: String, val cost: Long, private var budget: BacklogBudget?, private val consumed: CompletableDeferred<Unit>?) : Signal {
+            fun transferBudget() = budget.also { budget = null }
+            fun finish() {
+                transferBudget()?.release(cost)
+                consumed?.complete(Unit)
+            }
+        }
         data class Failed(val error: HubFailure) : Signal
     }
 }

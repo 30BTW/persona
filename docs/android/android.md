@@ -818,6 +818,31 @@ the captures cover all three styles in light and dark and are explicitly JVM UI 
 
 ## Connection details and haptics (#3054, aligned with iOS)
 
+Android requests `ws_snapshot_pages_v1` in the WebSocket upgrade URL. After projecting the response for that credential,
+the hub limits each text message to 4 MiB of UTF-8. Item snapshots still use the ordinary contiguous 512 KiB batches.
+If even a single item frame exceeds the wire limit, the hub sends an `error` with `code=ws_items_page_required`,
+the original chat identifiers and any broadcast cursor. The open chat follows its HTTP item pages from its held coverage.
+An oversized sessions or machines snapshot sends `ws_sessions_page_required` and refreshes the selected session list
+through its page API. HTTP snapshot responses have a 16 MiB limit, including responses without Content-Length; oversized
+item or session pages get one smaller, single-row request. An indivisible row that still exceeds this budget produces a
+recoverable page error. Other event families without a page API report `ws_frame_unavailable`; an oversized hello
+reports a non-retryable protocol failure.
+
+The two queue budgets are 8 MiB apiece. Overflow can restart a socket after the hub confirms per-device notification
+replay in its hello and Android sends its feature advertisement. A replay in progress uses backpressure through the
+advertised broadcast sequence, so a stalled subscriber can drain accepted events before replay continues. A valid frame
+that needs more than half a stage's budget waits for room. If a reader or delivery wait lasts 10 seconds, Android
+closes the transport and retries. Heartbeat deadlines continue during the wait. Already accepted frames keep their
+ingress budget until a subscriber takes them. A separate 8 MiB allowance shared across reconnects covers callback
+frames caught at the boundary. A fresh connection reconciles after the accepted events have drained.
+After an overload, Android also refreshes the visible HTTP windows to recover per-socket snapshots outside the
+broadcast log. During a live connection Android makes up to three attempts to handle and acknowledge an identified
+notification, waiting 250 ms and 500 ms between attempts. A failed acknowledgment reuses the handled delivery ID.
+If an older hub sends a text message larger than 4 MiB, OkHttp has already constructed that string; Android skips
+JSON parsing, clears resumability and requests refreshed visible state. A hub's `ws_frame_unavailable` hint triggers
+the same recovery. The sender-side cap protects the allocation before OkHttp's callback when the hub supports the
+upgrade feature.
+
 - **Connection details**: when the hub can't be reached, the titles of Agents, Inbox, Lark chats and the Lark document reader turn into the connection state (the Agents page used to always show the machine name), and a tap pops up a **Connection details** sheet in place (design system `ConnectionDetails.kt`, modeled on iOS `ConnectionDetails`) instead of jumping to the Settings tab. The sheet gives the current state and reason (Waiting for network / Connecting… / Updating…, plus local network permission, certificate changed, pairing invalid), followed by a few facts: the last failure's reason and "Retrying in N seconds" (only while connecting), "Last connected: N seconds ago / N minutes ago / time", "N messages send once connected". States where retrying helps have **Retry now** (`HubConnection.reconnect()`, then refresh this page) and **Connection settings**; for certificate, pairing and permission, retrying is useless, so only **Connection settings** is offered. Online, the title isn't tappable (the Agents page used to jump to Settings even when online).
   - Data: `ConnectionDiagnostics.nextRetryAt` is the next attempt time `OkHttpHubConnection` writes while waiting between two attempts; "Last failure" reads `lastAttemptFailure` (localized text per failure kind, the same set as candidate address results in Settings; cleared on the first successful connection; like iOS, shown only for the most recent failure; the diagnostics page in Settings still shows the raw `lastDisconnectReason`); "Last connected" uses `lastReceivedAt` (the last message received from the hub); the pending count is the number of outbox entries sending / queued / waiting for network. The shell provides `LocalConnectionDetails` for the selected group (`Root.kt`); demo mode has no diagnostics and shows only the state.
   - Screenshots: `ConnectionDetailsShotsTest` in `core:designsystem`, connecting in three styles × light / dark, plus waiting for network and pairing invalid, output to `build/connection-details-shots/`.

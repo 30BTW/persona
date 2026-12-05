@@ -11,11 +11,22 @@ import persona.core.contracts.api.DeviceNotificationPreferences
 import persona.core.contracts.api.DoneNotification
 import persona.core.contracts.api.InteractionCenter
 import persona.core.contracts.api.SessionsRepository
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
+
+private const val NOTIFICATION_TIMEOUT_MS = 8_000L
+private const val NOTIFICATION_RETRIES = 2
 
 /**
  * The events [NotificationDelivery.accept] acts on, taken off the hub's event flow at once and handed on in order (#4038).
@@ -24,7 +35,44 @@ import java.time.Instant
  * streaming included, until it was done.
  */
 internal fun Flow<ServerEvent>.notificationEvents(): Flow<ServerEvent> =
-    filter { it is NotifyEvent || it is InteractionEvent || it is InteractionResolvedEvent }.buffer(Channel.UNLIMITED)
+    filter { it is NotifyEvent || it is InteractionEvent || it is InteractionResolvedEvent }.buffer(64)
+
+internal class NotificationReceipts {
+    private val mutex = Mutex()
+    private val handled = mutableMapOf<String?, LinkedHashSet<String>>()
+
+    suspend fun deliver(id: String?, acknowledge: (String) -> Boolean, handle: suspend () -> Boolean) {
+        if (id.isNullOrEmpty()) {
+            val _ = handle()
+            return
+        }
+        for (attempt in 0..NOTIFICATION_RETRIES) {
+            if (attempt > 0) delay(250L shl (attempt - 1))
+            try {
+                val complete = mutex.withLock {
+                    val recent = handled.getOrPut(GroupKeys.namespaceOf(id)) { linkedSetOf() }
+                    if (id !in recent) {
+                        withTimeoutOrNull(NOTIFICATION_TIMEOUT_MS) {
+                            if (handle()) {
+                                recent.add(id)
+                                if (recent.size > 512) recent.remove(recent.first())
+                            }
+                        }
+                        if (id !in recent) return@withLock false
+                    }
+                    acknowledge(id)
+                }
+                if (complete) return
+            } catch (failure: Exception) {
+                if (failure is CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    if (failure !is TimeoutCancellationException) throw failure
+                }
+                if (attempt == NOTIFICATION_RETRIES) throw failure
+            }
+        }
+    }
+}
 
 /** Live alerts require hub-approved notify events; [catchUp] is the bounded fallback when no live service can run. */
 internal class NotificationDelivery(
@@ -46,12 +94,21 @@ internal class NotificationDelivery(
     private val showing: () -> Set<String> = notified,
     private val retractOccurrence: ((String, String) -> Unit)? = null,
     private val notifiedOccurrences: () -> Map<String, String?> = { emptyMap() },
+    private val receipts: NotificationReceipts = NotificationReceipts(),
+    private val acknowledge: (String) -> Boolean = { false },
+    private val groupPreferences: suspend (String?) -> DeviceNotificationPreferences? = { preferences() },
+    private val postWithPreferences: (NotifyEvent, DeviceNotificationPreferences) -> Unit = { event, _ -> postNotify(event) },
 ) {
     private fun retractCard(id: String, createdAt: String?) {
         if (createdAt != null && retractOccurrence != null) retractOccurrence.invoke(id, createdAt) else retract(id)
     }
 
     suspend fun accept(event: ServerEvent) {
+        if (event is NotifyEvent && !event.deliveryId.isNullOrEmpty()) acceptOnce(event)
+        else withTimeout(NOTIFICATION_TIMEOUT_MS) { acceptOnce(event) }
+    }
+
+    private suspend fun acceptOnce(event: ServerEvent) {
         when (event) {
             is InteractionResolvedEvent -> retractCard(event.id, event.createdAt)
             is InteractionEvent -> {
@@ -64,26 +121,31 @@ internal class NotificationDelivery(
                 val session = current.sessionKey.takeIf { it.machineId.isNotBlank() && it.sessionId.isNotBlank() }
                 if (session == null || !suppressed(session)) postInteraction(current, false, null)
             }
-            is NotifyEvent -> {
+            is NotifyEvent -> receipts.deliver(event.deliveryId, acknowledge) {
                 val session = NotificationPolicy.session(event)
-                if (session != null && (suppressed(session) || quiet(session))) return
-                if (event.kind != "interaction" && NotificationPolicy.channel(event) == null) return
-                val settings = preferences() ?: return
-                if ((event.kind == "interaction" || event.kind == "alert" || event.kind == "reply") && !settings.input) return
-                if (event.kind == "done" && settings.done == DoneNotification.Off) return
+                if (session != null && (suppressed(session) || quiet(session))) return@deliver true
+                if (event.kind != "interaction" && NotificationPolicy.channel(event) == null) return@deliver true
+                val deliveryId = event.deliveryId
+                val settings = if (deliveryId == null) preferences() else groupPreferences(GroupKeys.namespaceOf(deliveryId))
+                if (settings == null) return@deliver false
+                if ((event.kind == "interaction" || event.kind == "alert" || event.kind == "reply") && !settings.input) return@deliver true
+                if (event.kind == "done" && settings.done == DoneNotification.Off) return@deliver true
                 // Long/Always and session mute/seen suppression remain the hub's decision.
                 if (session != null && event.kind != "assistant" && sessions.sessions.value.none { it.key == session }) sessions.refresh()
                 if (event.kind == "interaction") {
-                    val id = event.interactionId ?: return
+                    val id = event.interactionId ?: return@deliver true
                     interactions.refresh()
                     // A card outside any session (`personad ask` in a plain terminal, #4515) has an empty session id: it
                     // is found by the event's own ids, and with no conversation of its own to be looking at, never held back.
                     val key = SessionKey(event.machineId, event.sessionId)
-                    val ix = interactions.pending.value.firstOrNull { it.id == id && it.sessionKey == key } ?: return
-                    if (ix.isDisplayMirror) return
-                    if (NotificationPolicy.expired(ix)) { retractCard(id, ix.createdAt); return }
-                    if (session == null || !suppressed(session)) postInteraction(ix, event.quiet, null)
-                } else if (session == null || !suppressed(session)) postNotify(event)
+                    val ix = interactions.pending.value.firstOrNull { it.id == id && it.sessionKey == key } ?: return@deliver true
+                    if (ix.isDisplayMirror) return@deliver true
+                    if (NotificationPolicy.expired(ix)) { retractCard(id, ix.createdAt); return@deliver true }
+                    if (session == null || !suppressed(session)) postInteraction(ix, event.quiet, settings.takeIf { deliveryId != null })
+                } else if (session == null || !suppressed(session)) {
+                    if (deliveryId == null) postNotify(event) else postWithPreferences(event, settings)
+                }
+                true
             }
             else -> Unit
         }

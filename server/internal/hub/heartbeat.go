@@ -207,6 +207,7 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 			// Drain until the slow-client close goes out without advancing a cursor past the lost frame.
 			continue
 		}
+		b = c.boundedSocketFrame(b)
 		writeCtx, stopWrite := context.WithTimeout(ctx, 20*time.Second)
 		err := conn.Write(writeCtx, websocket.MessageText, b)
 		stopWrite()

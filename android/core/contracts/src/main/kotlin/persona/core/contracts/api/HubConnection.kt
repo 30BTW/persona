@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 enum class ConnectionState {
     Online, Connecting, Updating, WaitingForNetwork, NeedsLocalNetworkPermission, CertificateMismatch, Revoked,
@@ -55,6 +57,11 @@ interface HubConnection {
 
     /** Sends one client message (subscribe, seen, register_phone…) over the open WebSocket; false when not connected. */
     fun send(message: JsonObject): Boolean
+
+    fun acknowledgeNotify(deliveryId: String): Boolean = send(buildJsonObject {
+        put("type", "notify_ack")
+        put("delivery_id", deliveryId)
+    })
 }
 
 /**

@@ -97,6 +97,9 @@ class WiredDeviceSettings @Inject constructor(
 
     override suspend fun refreshPreferences(): DeviceNotificationPreferences? = binding.value?.deviceSettings?.preferences()
 
+    override suspend fun refreshPreferencesForGroup(namespace: String?): DeviceNotificationPreferences? =
+        runtime.groups.value.firstOrNull { it.namespace == namespace }?.let { catchUpPreferences(it) }
+
     override suspend fun refreshPreferencesForCatchUp(): Map<String?, DeviceNotificationPreferences> =
         runtime.groups.value.associate { group -> group.namespace to catchUpPreferences(group) }
 

@@ -193,6 +193,11 @@ class GroupRoutingTest {
             override suspend fun filePreview(machineId: String, cwd: String, path: String): SessionFileContent {
                 calls += "preview $machineId $path"; return SessionFileContent(path, path, stream = true)
             }
+            override suspend fun boundedFile(machineId: String, cwd: String, path: String,
+                budget: persona.core.contracts.api.InlineFileBudget, preview: Boolean): SessionFileContent {
+                calls += "$machineId $cwd $path ${budget.maxBytes} $preview"
+                return SessionFileContent(path, path)
+            }
         }
         // The methods with a default implementation are the ones a hand-written forwarder can silently drop.
         val wrapped = files.inGroup(other)
@@ -202,6 +207,9 @@ class GroupRoutingTest {
         assertEquals("/cache/a.pdf", wrapped.convertToPdf("macbook~g0a1b2c3d", "/w", "a.docx").path)
         assertTrue(wrapped.filePreview("macbook~g0a1b2c3d", "/w", "a.mp4").stream)
         assertEquals(listOf("download macbook a.mp3", "stat macbook", "thumbnail macbook a.pdf 256", "convert macbook a.docx", "preview macbook a.mp4"), calls)
+        val routed = routedFiles { wrapped }
+        routed.boundedFile("macbook~g0a1b2c3d", "/w", "a.xlsx", persona.core.contracts.api.InlineFileBudget(12), true)
+        assertEquals("macbook /w a.xlsx 12 true", calls.last())
     }
 
     /** Both wrappers forward the file changes supported by the hub. */
