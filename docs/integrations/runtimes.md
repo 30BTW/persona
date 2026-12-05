@@ -913,7 +913,12 @@ runs (`--attach` or `--stdio`), `agy` is installed, Node.js 22.5+ (`node:sqlite`
 runtime is connected on `runtime.sock`, the node automatically writes out the embedded `persona-antigravity-runtime`
 package and supervises `antigravity/companion.mjs` (passing `--no-update --parent-stdin`, and its own program as
 `--personad-bin`), yielding whenever an external
-`agy` runtime connects (`server/internal/node/agybridge.go`). The built-in package is unpacked under the separate
+`agy` runtime connects (`server/internal/node/agybridge.go`). The companion runs in a stdio session host runner of
+its own (`server/internal/node/sessionhost_external.go`), not as the node's child, so `--parent-stdin` watches its
+runner: a node update's hot exit lists it as a companion of the handover snapshot, with its instance and `runtime.sock`
+registration as adapter state, and the next node process's bridge takes it over under the same instance instead of
+starting another one, so its agy turns go on. New starts are never refused while a restart waits; a companion taken
+over from an image that carried another package is replaced once it is idle. The built-in package is unpacked under the separate
 `runtime-packages/persona-antigravity-runtime-builtin/<hash>/` store, so its cleanup never scans external companions'
 generations or changes their `current`. The sibling layout also keeps built-in files out of legacy external-store pruning. Go writes and pruning use the same `.install.lock` and process-start identity format as JavaScript registration, so a reused PID cannot strand a lock or inherit a lease. The node reserves the generation with its own process lease before launching the companion; a cached launch refreshes that reservation and retries cleanup. Once the companion registers its own lease, it releases the node's reservation for that generation. Reserving a newly launched generation also removes this node's reservations from other generations, which is necessary after a Unix `exec` upgrade retains both PID and start identity. This closes the window before the companion can register its own lease, while idle generations and dead-process leases remain reclaimable. The node resolves `agy` when it starts the companion and
 looks again every 30 seconds while it runs (#14533): when the path or the file there changed (replaced by an update,

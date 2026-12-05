@@ -821,8 +821,7 @@ func TestAgyBridgeRestartWaitsForAWorkingSession(t *testing.T) {
 
 	writeAgy(t, bin, "v2")
 	waitFor(t, "the restart to wait for the session", func() bool {
-		return strings.Contains(logs.String(), "agy at "+bin+" was replaced; restarting once no agy session is working") &&
-			host.agyDraining(instance)
+		return strings.Contains(logs.String(), "agy at "+bin+" was replaced; restarting once no agy session is working")
 	})
 	if got := starts(marks); !slices.Equal(got, []string{"start"}) {
 		t.Fatalf("the companion was stopped while its session was working: %v", got)
@@ -830,9 +829,6 @@ func TestAgyBridgeRestartWaitsForAWorkingSession(t *testing.T) {
 
 	status(proto.StatusIdle)
 	waitFor(t, "the restart once the session is idle", func() bool { return slices.Contains(starts(marks), "stopped") })
-	if host.agyDraining(instance) {
-		t.Fatal("draining flag was not cleared after switching generations")
-	}
 	_ = client.Close() // the old companion's connection goes with it
 	waitFor(t, "the companion started again", func() bool { m := starts(marks); return len(m) >= 3 && m[2] == "start" })
 }
@@ -1041,8 +1037,7 @@ func TestAgyBridgeRestartWaitsForFiniteBackgroundWork(t *testing.T) {
 	background(monitor, command)
 	writeAgy(t, bin, "v2")
 	waitFor(t, "the restart to wait for the background command", func() bool {
-		return strings.Contains(logs.String(), "agy at "+bin+" was replaced; restarting once no agy session is working or running background work") &&
-			host.agyDraining(instance)
+		return strings.Contains(logs.String(), "agy at "+bin+" was replaced; restarting once no agy session is working or running background work")
 	})
 	// Two more probes found the command still running. Had one restarted, it would have stopped the companion (and its
 	// trap written "stopped") before the next lookup of agy, the one for the companion's next start.
@@ -1633,9 +1628,6 @@ func TestAgyBridgeLiveBinaryCutoverWhileBusy(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatalf("live binary cutover was not sent while busy; log:\n%s", logs.String())
 	}
-	if host.agyDraining(instance) {
-		t.Fatal("live binary cutover must not leave companion draining")
-	}
 	if got := starts(marks); !slices.Equal(got, []string{"start"}) {
 		t.Fatalf("live binary cutover restarted the companion process: %v", got)
 	}
@@ -1644,9 +1636,10 @@ func TestAgyBridgeLiveBinaryCutoverWhileBusy(t *testing.T) {
 	})
 }
 
-// A legacy companion without live binary cutover fails new starts promptly with agy_upgrading while draining and
-// restarts once agyBridgeDrainMax elapses instead of stalling indefinitely behind long sessions (#21106).
-func TestAgyBridgeDrainLimitRestartsLegacyCompanionAndFailsStartsFast(t *testing.T) {
+// A legacy companion without live binary cutover restarts once agyBridgeDrainMax elapses instead of stalling
+// indefinitely behind long sessions (#21106). Meanwhile new starts are not refused: the companion keeps serving them
+// on the old binary until the restart, with no draining state on the node.
+func TestAgyBridgeDrainLimitRestartsLegacyCompanion(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script fixture")
 	}
@@ -1686,13 +1679,9 @@ func TestAgyBridgeDrainLimitRestartsLegacyCompanionAndFailsStartsFast(t *testing
 	builtin.mu.Unlock()
 
 	writeAgy(t, bin, "v2")
-	waitFor(t, "legacy companion entered draining", func() bool { return n.runtimeHost.agyDraining(instance) })
-
-	_, _, err := n.runtimeStartOn(ctx, builtin, runtimeStartParams{Cwd: dir, Launcher: agyAgent})
-	var rpcErr *rpc.Error
-	if !errors.As(err, &rpcErr) || rpcErr.Code != "agy_upgrading" {
-		t.Fatalf("runtimeStartOn while draining = %v, want agy_upgrading", err)
-	}
+	waitFor(t, "the restart to wait for the session", func() bool {
+		return strings.Contains(logs.String(), "restarting once no agy session is working")
+	})
 
 	waitFor(t, "drain limit forced restart despite active session", func() bool {
 		return slices.Contains(starts(marks), "stopped") && strings.Contains(logs.String(), "drain limit")

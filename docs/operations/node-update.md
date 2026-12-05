@@ -316,8 +316,9 @@ Audience: maintainers operating nodes with `PERSONA_NODE_RUNNER_HOST=1`; nothing
   machine before anything else: its snapshot stage closes each control connection, lets the line readers finish what
   they hold (3 s bound), takes the runtime's state at that exact cursor and writes generation N+1; its spawn stage is the
   exit itself, so `stopAll` goes on once it is there, and stops nothing of what was handed over; the gate socket's
-  listener goes with the process. An external adapter is runner-hosted too (runtime `external:<adapter id>`) but is
-  stopped at the exit until its runtime adapter exists; direct spawning and every other process keep the existing
+  listener goes with the process. The Antigravity companion and runner-hosted external adapter conversations
+  (runtime `external:<adapter id>`) are handed over the same way ("Session host handover"); direct spawning and every
+  other process keep the existing
   `node_update_busy` / stop behavior, as does any exit that is not armed.
 - **Startup.** `AdoptOrReclaimRunners` keeps the sessions of the generation no node took over yet (or of the one made
   from the records), drops every other record, and reclaims every other runner name. The first connection's Node then
@@ -356,6 +357,15 @@ Audience: maintainers of the node's handover (`server/internal/node/runner_hando
   replacement's `node-update-check` says `pty_handover`; a node includes the pty host in a take over only when the
   generation lists panes, so a generation from an image without it is verified on its headless sessions alone. A take
   back that fails drops the panes and retries the headless sessions alone.
+- **Companions and external adapters** (`server/internal/node/sessionhost_external.go`). The Antigravity companion
+  (`companion.mjs`) runs in a runner of its own (runtime `agy-companion`) and is listed under the snapshot's
+  `companions`; its adapter state (`persona.agy-companion/v1`) is its instance id, its `runtime.sock` path, the `agy`
+  it runs and its package hash. A node taking the generation over has its bridge wait for the take over instead of
+  launching another companion (one it launched would be a runner the generation does not list), and supervises the
+  companion under the same instance from then on. An external adapter conversation (`persona_ext_*`) launched through
+  `startExternalHosted` runs under runtime `external:<adapter id>`; its adapter state (`persona.external-adapter/v1`) is
+  the adapter protocol version, adapter and target ids and the target's revision around the conversation's handover
+  record, and an image that speaks another protocol, or a record bound to another launcher, releases it instead.
 - **Input sequence.** The node numbers each input of a runner-hosted conversation one above the last the runner wrote
   (`runnerInputs`), and a node that takes a session over starts from the higher of the generation's and the runner's
   own (`in_seq`), so an input replayed after a handover or a rollback never reaches the CLI twice.

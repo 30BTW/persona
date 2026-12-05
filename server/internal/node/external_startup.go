@@ -6,7 +6,9 @@ import (
 	"os/exec"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // externalStarts holds only pending sends. Stop cancels the current generation before waiting for the typing lock;
@@ -20,8 +22,9 @@ type externalStartup struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	mu     sync.Mutex
-	cmd    *exec.Cmd
-	stdin  io.Closer
+	// kill ends the adapter this startup launched while it has not detached yet (nil: none launched): the hosted
+	// adapter's child through its runner, or a directly started one's process group.
+	kill func()
 	// detached is the atomic handoff from initialization to a live conversation. Cancellation after that handoff must
 	// not kill a process simply because the RPC that started it ended.
 	detached bool
@@ -85,10 +88,55 @@ func externalStartContext(execution modelExecution) context.Context {
 	return context.Background()
 }
 
-func startExternalCommand(ctx context.Context, cmd *exec.Cmd, stdin io.Closer) error {
+// startExternalHosted launches an external adapter's command for conversation id in the stdio session host: the
+// runner that runner holds (prepared by the caller, as for every runner-hosted conversation) runs it, so the adapter
+// outlives this node process and a hot exit hands it over like any runner (runtime external:<adapter id>, adapter
+// state externalAdapterState). Until the conversation is live (finishExternalStartup), a cancelled startup kills it.
+func (n *Node) startExternalHosted(ctx context.Context, runner *runnerProcess, id, launcher string, cmd *exec.Cmd) error {
+	target, ok := n.external.lookup(launcher)
+	if !ok {
+		return externalRefusal(ctx, "adapter_unavailable")
+	}
+	runner.runtime = externalRuntime(target.AdapterID)
+	release := runner.cleanup
+	runner.cleanup = func() {
+		externalTargets.Delete(id)
+		release()
+	}
+	launch := func() error {
+		if err := runner.start(ctx, noderunner.CommandSpec(cmd)); err != nil {
+			return err
+		}
+		externalTargets.Store(id, externalAdapterTarget{protocol: proto.ExternalAdapterProtocol, adapter: target.AdapterID,
+			target: target.ID, revision: target.Revision})
+		return nil
+	}
+	kill := func() { _ = runner.signal(true) }
 	var err error
 	if startup := externalStartupOf(ctx); startup != nil {
-		err = startup.start(cmd, stdin)
+		err = startup.launch(launch, kill)
+	} else if ctx.Err() != nil {
+		err = ctx.Err()
+	} else {
+		err = launch()
+	}
+	return externalAdapterError(ctx, err)
+}
+
+// startExternalCommand starts an external adapter as this node's own child: the path of a node without runner
+// hosting only, which E1 of the session host plan removes with runnerHostingEnabled.
+func startExternalCommand(ctx context.Context, cmd *exec.Cmd, stdin io.Closer) error {
+	kill := func() {
+		if stdin != nil {
+			_ = stdin.Close()
+		}
+		if cmd.Process != nil {
+			_ = osproc.StopGroup(cmd.Process.Pid, true)
+		}
+	}
+	var err error
+	if startup := externalStartupOf(ctx); startup != nil {
+		err = startup.launch(cmd.Start, kill)
 	} else if ctx.Err() != nil {
 		err = ctx.Err()
 	} else {
@@ -97,29 +145,28 @@ func startExternalCommand(ctx context.Context, cmd *exec.Cmd, stdin io.Closer) e
 	return externalAdapterError(ctx, err)
 }
 
-func (s *externalStartup) start(cmd *exec.Cmd, stdin io.Closer) error {
+// launch runs start under the startup's lock, so a cancellation racing it either prevents it or kills what it started.
+func (s *externalStartup) launch(start func() error, kill func()) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	s.cmd, s.stdin = cmd, stdin
-	return cmd.Start()
+	if err := start(); err != nil {
+		return err
+	}
+	s.kill = kill
+	return nil
 }
 
 func (s *externalStartup) killPending() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.detached || s.cmd == nil {
+	if s.detached || s.kill == nil {
 		return
 	}
-	if s.stdin != nil {
-		_ = s.stdin.Close()
-	}
-	if s.cmd.Process != nil {
-		_ = osproc.StopGroup(s.cmd.Process.Pid, true)
-	}
-	s.cmd, s.stdin = nil, nil
+	s.kill()
+	s.kill = nil
 }
 
 func (s *externalStartup) detach() error {
@@ -128,7 +175,7 @@ func (s *externalStartup) detach() error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	s.detached, s.cmd, s.stdin = true, nil, nil
+	s.detached, s.kill = true, nil
 	return nil
 }
 

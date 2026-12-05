@@ -179,7 +179,7 @@ func writePrivateFile(path string, data []byte) error {
 // CLI that ended) keeps the existing behavior.
 func (p *assistantProc) handoverCapable() bool {
 	r := p.runner
-	if r == nil || runnerRuntimes[r.runtime] == nil || r.client == nil || r.handedOff.Load() || r.childFinished() || p.stopped.Load() || !p.attributable() {
+	if r == nil || runnerRuntimeOf(r.runtime) == nil || r.client == nil || r.handedOff.Load() || r.childFinished() || p.stopped.Load() || !p.attributable() {
 		return false
 	}
 	select {
@@ -710,6 +710,7 @@ func (h *runnerExitHost) List(ctx context.Context) ([]sessionhost.Hosted, error)
 			h.outcomes[p.id] = "stopped"
 		}
 	}
+	companions := handOffCompanions() // beside them (sessionhost_external.go)
 	// In parallel: each runner may take runnerHandoverWithin for its line readers to finish.
 	results := make([]handedOff, len(candidates))
 	var wg sync.WaitGroup
@@ -748,7 +749,7 @@ func (h *runnerExitHost) List(ctx context.Context) ([]sessionhost.Hosted, error)
 		var blob []byte
 		err := fmt.Errorf("runner of %s not found", short(p.id))
 		if ok {
-			blob, err = runnerRuntimes[p.runner.runtime].handOff(h.dataDir, p, x.cursor, h.gp)
+			blob, err = runnerRuntimeOf(p.runner.runtime).handOff(h.dataDir, p, x.cursor, h.gp)
 		}
 		if err != nil {
 			log.Printf("node: runner conv=%s: not handed over: %v (it will be reclaimed)", short(p.id), err)
@@ -764,7 +765,12 @@ func (h *runnerExitHost) List(ctx context.Context) ([]sessionhost.Hosted, error)
 		out = append(out, e)
 		log.Printf("node: runner conv=%s: handed over at seq %d", short(p.id), x.cursor)
 	}
-	return out, nil
+	entries, release := companions(byConv)
+	for _, e := range entries {
+		h.cursors[e.Conv] = e.Cursor()
+	}
+	h.released = append(h.released, release...)
+	return append(out, entries...), nil
 }
 
 func (h *runnerExitHost) Probe(ctx context.Context, ref sessionhost.Ref) (sessionhost.Health, error) {
@@ -1266,13 +1272,16 @@ func (n *Node) salvageRunnerHandover(ctx context.Context, c *handover.Coordinato
 // restoreRunner rebuilds one attached session through its runtime and puts it in the keeper. A session no runtime
 // can rebuild is released: nothing else would ever read it.
 func (n *Node) restoreRunner(ctx context.Context, host sessionhost.Host, e sessionhost.Hosted, s sessionhost.Stream) bool {
+	if e.Companion {
+		return n.restoreCompanion(ctx, host, e, s) // sessionhost_external.go
+	}
 	conv := string(e.Conv)
 	var p *assistantProc
 	err := fmt.Errorf("no runtime %q", e.Runtime)
 	rs, ok := s.(*runnerHostStream)
 	if !ok {
 		err = errors.New("not a runner stream")
-	} else if rt := runnerRuntimes[e.Runtime]; rt != nil {
+	} else if rt := runnerRuntimeOf(e.Runtime); rt != nil {
 		p, err = rt.restore(ctx, n, e, rs)
 	}
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 )
 
@@ -159,12 +158,5 @@ func TestRunnerEntrySessionOfOtherRuntimes(t *testing.T) {
 	unreadable := sessionhost.Hosted{Conv: "proc-1", Runtime: runnerRuntimeCodex, AdapterBlob: []byte(`{`)}
 	if got := runnerEntrySession(unreadable); got != "proc-1" {
 		t.Fatalf("unreadable Codex entry = %q, want its runner name", got)
-	}
-}
-
-func TestExternalRunnerRuntime(t *testing.T) {
-	launcher := proto.ExternalLauncherPrefix + strings.Repeat("ab", 16)
-	if got, want := externalRunnerRuntime(launcher), "external:"+strings.Repeat("ab", 16); got != want {
-		t.Fatalf("externalRunnerRuntime = %q, want %q", got, want)
 	}
 }

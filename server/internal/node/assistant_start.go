@@ -321,12 +321,6 @@ func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, arg
 	return cmd
 }
 
-// externalRunnerRuntime is the runtime name of an external adapter's runner-hosted conversation (the runner's
-// metadata, the handover entry): external:<adapter id>.
-func externalRunnerRuntime(launcher string) string {
-	return "external:" + strings.TrimPrefix(launcher, proto.ExternalLauncherPrefix)
-}
-
 func (n *Node) spawnClaude(id, cwd, launcher string, resume, spare bool, options ...modelExecution) (*assistantProc, error) {
 	return n.spawnClaudeWith(id, cwd, launcher, resume, spare, spawnRound{}, options...)
 }
@@ -404,11 +398,6 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		runner, cacheProxy, cacheNoProxyUpper, cacheNoProxyLower, err = n.prepareClaudeRunner(startCtx, id, launcher, cwd, settings, configPath, compaction, execution, spare || guest || round.anchor != "")
 		if err != nil {
 			return nil, err
-		}
-		if proto.IsExternalLauncher(launcher) {
-			// An external adapter speaks Claude's stream-json but is its own runtime: it is handed over only once its
-			// runtime adapter is registered (runnerRuntimes), and stopped at a hot exit until then.
-			runner.runtime = externalRunnerRuntime(launcher)
 		}
 		defer func() {
 			runner.abort()
@@ -585,7 +574,12 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	instructions := instructionsDigest(cwd)
 	if runner != nil {
 		ctx, cancel := context.WithTimeout(startCtx, 30*time.Second)
-		err = runner.start(ctx, noderunner.CommandSpec(cmd))
+		if proto.IsExternalLauncher(launcher) {
+			// Its own runtime (external:<adapter id>), handed over with its adapter's target (sessionhost_external.go).
+			err = n.startExternalHosted(ctx, runner, id, launcher, cmd)
+		} else {
+			err = runner.start(ctx, noderunner.CommandSpec(cmd))
+		}
 		cancel()
 		if err != nil {
 			if proto.IsExternalLauncher(launcher) {
