@@ -45,7 +45,7 @@ func taskWorktree(t *testing.T, w worktreeFixture, todo string) proto.WorktreeAd
 	return a
 }
 
-func listedWorktree(t *testing.T, repo, path string) bool {
+func gitListsWorktree(t *testing.T, repo, path string) bool {
 	t.Helper()
 	out := runPullGit(t, repo, "worktree", "list", "--porcelain")
 	return strings.Contains(out, "worktree "+resolved(t, filepath.Dir(path))+string(filepath.Separator)+filepath.Base(path)) ||
@@ -78,7 +78,7 @@ func TestWorktreeReclaimRemovesCleanPushedWorktree(t *testing.T) {
 	if !branchExists(ctx, w.repo, "task/todo_a") {
 		t.Fatal("the branch went with the worktree")
 	}
-	if listedWorktree(t, w.repo, a.Path) || listedWorktree(t, w.repo, stale.Path) {
+	if gitListsWorktree(t, w.repo, a.Path) || gitListsWorktree(t, w.repo, stale.Path) {
 		t.Fatalf("git still lists them:\n%s", runPullGit(t, w.repo, "worktree", "list", "--porcelain"))
 	}
 }
