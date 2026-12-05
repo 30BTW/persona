@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { Item } from "../../lib/types";
 import type { Step } from "../../lib/turns";
 import type { ToolStep, WorkGroupNode } from "../../lib/work-groups";
+import { Icon } from "../../ui/icons";
 import { ActionRow, argumentLines, computeIntralineDiff, DIFF_FOLD_LINES, DiffBlocks, diffStats, editDiffs, foldDiffs, formatUnifiedDiff, inlineInput, lineDiff, presentAction, truncateParam } from "./ActionRow";
 import { inOpenedFold, MAX_EXPANDED_ENTRIES, openFoldRange } from "./expanded";
 import { PlanCard } from "./PlanCard";
@@ -101,19 +102,28 @@ describe("WorkGroup", () => {
     expect(html).not.toContain("echo 6");
   });
 
-  it("thinking-only nested group omits the fallback layers icon and keeps spinner when live (#14866, #20097)", () => {
+  it("nested thinking-only groups show a light icon when done and a spinner when live", () => {
     const thought: Step = { kind: "thinking", id: "th#0", item: { id: "th#0", seq: 1, role: "assistant", kind: "thinking", text: "Checking details" } };
     const doneHtml = renderToStaticMarkup(<WorkGroup g={group([thought], false, 1000)} p={{ ...props, nested: true }} />);
     // #20097: a finished thinking-only nested run gets the static Thinking label,
     // not the redundant duration title ("Worked for 1s" / "已工作 1 秒").
     expect(doneHtml).toContain(">正在思考<");
     expect(doneHtml).not.toContain(">已工作 1 秒<");
-    expect(doneHtml.match(/<svg\b/g)).toHaveLength(1); // chevron only, no leading layers icon
+    expect(doneHtml).toContain(renderToStaticMarkup(<Icon name="light" size={14} />));
+    expect(doneHtml.match(/<svg\b/g)).toHaveLength(2);
     expect(doneHtml).not.toContain("border-l-2");
     expect(doneHtml).toContain("pl-3");
 
     const liveHtml = renderToStaticMarkup(<WorkGroup g={group([thought], true)} p={{ ...props, nested: true }} />);
-    expect(liveHtml).toContain("animation:spin");
+    expect(liveHtml).toMatch(/width:14px;height:14px;animation:spin/);
+    expect(liveHtml.match(/<svg\b/g)).toHaveLength(1);
+  });
+
+  it("a generic nested group without tool actions shows only the chevron (#14866)", () => {
+    const text: Step = { kind: "text", id: "txt#0", item: { id: "txt#0", seq: 1, role: "assistant", kind: "text", text: "Checking details" } };
+    const html = renderToStaticMarkup(<WorkGroup g={group([text], false, 1000)} p={{ ...props, nested: true, rowsLive: true }} />);
+    expect(html).toMatch(/>已工作 1 秒<\/span><svg/);
+    expect(html.match(/<svg\b/g)).toHaveLength(1);
   });
 });
 

@@ -168,7 +168,8 @@ export const WorkGroup = memo(function WorkGroup({ g, p, limit, liveAnswerTarget
   // A finished nested run of only thinking steps gets the static Thinking label
   // instead of the duration title, avoiding a redundant "Worked for Ns" wrapper
   // under a live "Working…" capsule (#20097).
-  const thinkingOnlyHeading = p.nested && isThinkingOnlyGroup(g) ? thinkingOnlyTitle() : "";
+  const thinkingOnly = p.nested && isThinkingOnlyGroup(g);
+  const thinkingOnlyHeading = thinkingOnly ? thinkingOnlyTitle() : "";
   const heading = p.nested && actions?.text ? actions.text : topLiveCapsule && p.liveLabel ? p.liveLabel : thinkingOnlyHeading || groupTitle(g);
   const [loading, setLoading] = useState(false);
   // a fetch that failed (the hub restarting, the network): the group says so, and "Retry" runs it again
@@ -245,7 +246,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, limit, liveAnswerTarget
     ? <Icon name={actions.icon} size={14} />
     : g.live
       ? <Spinner size={14} />
-      : null;
+      : thinkingOnly ? <Icon name="light" size={14} /> : null;
   const titleText = p.nested && actions?.text ? actions.text : g.clock ? t(g.clock === "run" ? "chat-workgroup.run_clock" : "chat-workgroup.exchange_clock") : undefined;
   return (
     <div className="flex w-full min-w-0 flex-col" data-work-group={g.live ? "live" : "done"} data-group-id={g.id}>
