@@ -247,6 +247,21 @@ rules. The fallbacks are deleted at step 13 on conditions, not a date (D14):
   needing an update or offline: never a sum that silently leaves it out.
 - `count_skew` stays for good; `counts_shadow` and `count_fallback` go with the fallbacks.
 
+## Apple projection foundation
+
+The first Apple change for #18022 adds `CountsViewMessage` and `CountsViewStore` to PersonaWire. The app owner
+restores the snapshot for its pairing and credential before processing socket frames. The full-role socket asks
+for `counts_view` and feeds the store each authenticated hello and ordered `counts` message. A successful full roster
+read sets the installed managers in scope and removes views that D10 and D13 discard. Save the changed snapshot
+through the app's background state cache and clear it on sign-out or credential replacement. Discard frames and
+roster responses from superseded connections.
+
+A surface passes its count IDs and manager scope per hub to `resolve`. For this Apple rollout, `number(legacy:)`
+calls the existing whole-surface fallback only when every hub in scope has sent a hello without `counts_view`.
+On a hub that advertises the feature, an absent manager or count ID leaves its surface unknown. A combined
+number needs every requested ID, including Inbox IDs once the manager publishes them. Counts outside the current
+view, such as the Inbox's own number, keep their existing carrier.
+
 ## Checks
 
 ```sh
