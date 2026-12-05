@@ -222,6 +222,15 @@
     transition: opacity 150ms ease;
   }
 
+  /* A row whose end shows a plan chip or a reading's age keeps the actions' room instead (#23729): drawn over its end,
+   * they hid that chip or age while the pointer was on the card. */
+  :is([data-usage-plan], [data-usage-card-age]) ~ .usage-acct-actions[data-has-pinned="false"] {
+    position: static;
+    transform: none;
+    padding-left: 0;
+    background: none;
+  }
+
   [data-usage-table-row]:hover .usage-acct-actions[data-has-pinned="false"],
   [data-usage-table-row]:focus-within .usage-acct-actions[data-has-pinned="false"],
   .usage-popover-card:hover .usage-acct-actions[data-has-pinned="false"],
