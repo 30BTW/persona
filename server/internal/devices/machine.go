@@ -110,14 +110,17 @@ type Machine struct {
 	warmed    chan struct{}
 	err       string
 	// dialErrAt: when err last said why connecting failed (markOffline, noPath), not why a connection ended.
-	dialErrAt       time.Time
-	lastSeen        time.Time
-	sessions        []proto.Session
-	sessionsListed  bool                     // the current connection has really supplied a snapshot, successful empty ones included
-	sessionsReady   chan struct{}            // closed once the current connection's first sessions.list has been handled
-	lists           proto.SessionListDecoder // decodes the node's lists, only the sessions whose bytes changed (onEvent)
-	listBase        listBase                 // the node's last list as it wrote it: what its sessions.patch applies to
-	sessionRevision uint64                   // advanced by sessions.changed, independent of node transcript revisions
+	dialErrAt           time.Time
+	lastSeen            time.Time
+	sessions            []proto.Session
+	sessionsListed      bool                     // the current connection has really supplied a snapshot, successful empty ones included
+	sessionsReady       chan struct{}            // closed once the current connection's first sessions.list has been handled
+	lists               proto.SessionListDecoder // decodes the node's lists, only the sessions whose bytes changed (onEvent)
+	listBase            listBase                 // the node's last list as it wrote it: what its sessions.patch applies to
+	sessionRevision     uint64                   // advanced by sessions.changed, independent of node transcript revisions
+	sessionListSeq      uint64                   // allocated in sessions.list request order
+	appliedListSeq      uint64                   // greatest request sequence accepted into sessions
+	sessionsUnforwarded bool                     // an accepted sessions.list response still needs a forwarding pass
 	// sessionsEventMu serializes sessions.list response and sessions.changed cache application and forwarding.
 	sessionsEventMu sync.Mutex
 	watched         map[string]bool // sessions the hub watches (session.watch): watched again on a new connection
@@ -878,7 +881,7 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 	}
 	if snapshot != nil {
 		m.mu.Lock()
-		snapshot.peer, snapshot.revision = p, m.sessionRevision
+		*snapshot = *m.beginSessionSnapshotLocked(p)
 		m.mu.Unlock()
 	}
 	if method == proto.MethodSessionEchoStatus && !nodeHas(info, nodeproto.SessionEchoStatus) {
@@ -1039,6 +1042,7 @@ func (m *Machine) setSessions(list []proto.Session) bool {
 	m.sessions = list
 	m.sessionsListed = true
 	m.sessionRevision++
+	m.sessionsUnforwarded = false
 	m.lastSeen = time.Now().UTC()
 	m.mu.Unlock()
 	m.lanes.observeSessions(list)

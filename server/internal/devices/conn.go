@@ -389,6 +389,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 	m.mu.Lock()
 	m.peer, m.info, m.online, m.err, m.lastSeen, m.connectedAt = c.peer, c.info, true, "", now, now
 	m.launchersReady, m.sessionsListed, m.sessionsReady = launchersReady, false, listed
+	m.sessionsUnforwarded = false
 	m.reloadUntil, m.herdrAsked, m.via, m.path = time.Time{}, time.Time{}, via, ""
 	m.active, m.transport, m.uid, m.routeRev = p, via, c.info.MachineUID, rev
 	m.forgetOpenedLocked()
@@ -454,7 +455,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 		if nodeHas(info, nodeproto.NetTunnel) {
 			m.fetchNetExposed(sctx, c.peer)
 		}
-		snap := &sessionSnapshot{peer: c.peer, revision: m.sessionsRevision()}
+		snap := m.beginSessionSnapshot(c.peer)
 		lctx, lcancel := context.WithTimeout(ctx, initialListWait)
 		list, err := buswire.Call(lctx, c.peer, devicewire.SessionsListMethod, buswire.None{})
 		lcancel()
@@ -600,7 +601,7 @@ func (m *Machine) retryInitialSessionGate(ctx context.Context, peer *rpc.Peer, i
 			if alreadyListed {
 				listedOK = true
 			} else {
-				snapshot := &sessionSnapshot{peer: peer, revision: m.sessionsRevision()}
+				snapshot := m.beginSessionSnapshot(peer)
 				lctx, lcancel := context.WithTimeout(ctx, initialListWait)
 				list, err := buswire.Call(lctx, peer, devicewire.SessionsListMethod, buswire.None{})
 				lcancel()
