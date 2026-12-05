@@ -140,13 +140,8 @@ struct IntegrationEditorSheet: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        Task { await store.send(.closeEditor(editor.ref)) }
-                    } label: {
-                        Text("Close").lineLimit(1)
-                    }
-                    .accessibilityIdentifier("integration-editor-close")
+                SheetClose(id: "integration-editor-close") {
+                    Task { await store.send(.closeEditor(editor.ref)) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if editor.activity == .saving {

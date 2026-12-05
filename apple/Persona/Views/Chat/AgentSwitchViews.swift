@@ -289,11 +289,7 @@ struct AgentEngineSwitchSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .lineLimit(1)
-                        .accessibilityIdentifier("agentSwitch.close")
-                }
+                SheetClose(id: "agentSwitch.close") { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         beginSelection()

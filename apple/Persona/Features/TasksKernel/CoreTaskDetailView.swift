@@ -563,10 +563,7 @@ private struct CoreTaskEditSheet: View {
             .navigationTitle(String(localized: "Edit Task [Tasks Kernel]"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel [Tasks Kernel]")) { dismiss() }
-                        .disabled(saving)
-                }
+                SheetClose(disabled: saving) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         RowProgress()

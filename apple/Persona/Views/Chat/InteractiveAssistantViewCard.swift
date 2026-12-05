@@ -224,11 +224,7 @@ struct InteractiveAssistantViewCard: View {
                 .navigationTitle(model.view.title ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { fullscreenPresented = false } label: { ThemedIcon(Theme.Icon.close) }
-                            .accessibilityLabel(String(localized: "Close"))
-                            .accessibilityIdentifier("assistant-view-fullscreen-close")
-                    }
+                    SheetClose(id: "assistant-view-fullscreen-close") { fullscreenPresented = false }
                 }
             }
             .accessibilityIdentifier("assistant-view-fullscreen")

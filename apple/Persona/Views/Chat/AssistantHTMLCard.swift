@@ -436,13 +436,7 @@ struct AssistantHTMLCard: View {
                 .navigationTitle(title ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { fullscreenPresented = false } label: {
-                            ThemedIcon(Theme.Icon.close)
-                        }
-                        .accessibilityLabel(String(localized: "Close"))
-                        .accessibilityIdentifier("html-card-fullscreen-close")
-                    }
+                    SheetClose(id: "html-card-fullscreen-close") { fullscreenPresented = false }
                 }
         }
         .accessibilityIdentifier("html-card-fullscreen")

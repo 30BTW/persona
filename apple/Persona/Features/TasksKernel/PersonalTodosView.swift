@@ -1288,10 +1288,7 @@ struct PersonalTodoEditorSheet: View {
             .navigationTitle(isEditing ? String(localized: "Edit Personal To-Do [Tasks Kernel]") : String(localized: "New Personal To-Do [Tasks Kernel]"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel [Tasks Kernel]")) { dismiss() }
-                        .disabled(saving)
-                }
+                SheetClose(disabled: saving) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         RowProgress()
@@ -1427,10 +1424,7 @@ private struct PersonalTodoHandoffSheet: View {
             .navigationTitle(String(localized: "Send to Main Chat [Tasks Kernel]"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel [Tasks Kernel]")) { dismiss() }
-                        .disabled(sending)
-                }
+                SheetClose(disabled: sending) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     if sending {
                         RowProgress()

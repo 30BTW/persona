@@ -410,10 +410,7 @@ struct CoreTaskComposerSheet: View {
             .navigationTitle(String(localized: "New Task [Tasks Kernel]"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel [Tasks Kernel]")) { dismiss() }
-                        .disabled(submitting)
-                }
+                SheetClose(disabled: submitting) { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     if submitting {
                         RowProgress()
