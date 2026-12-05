@@ -302,7 +302,7 @@ func (n *Node) dataDirs() []string {
 		}
 		dir = filepath.Clean(dir)
 		n.dataDirList = []string{fold(dir)}
-		if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		if real := evalExistingPrefix(dir); real != "" && fold(real) != fold(dir) {
 			n.dataDirList = append(n.dataDirList, fold(real))
 		}
 	})
@@ -354,12 +354,14 @@ func (n *Node) realPath(path string) (string, error) {
 		if err != nil {
 			// What is left is not there to follow: as named, it is still not a manager's folder's credential (a file
 			// a Git panel reads from a commit, gone from the working tree).
-			// A remainder that climbs (..) could lead anywhere once cleaned, so only one below next is looked at.
+			// A remainder that climbs (..) cannot be lexically collapsed across a nonexistent component without
+			// skipping symlink resolution on the climbed-into ancestor, so return no path.
+			if slices.Contains(pending, "..") {
+				return "", err
+			}
 			rest := filepath.Join(append([]string{next}, pending...)...)
-			if !slices.Contains(pending, "..") {
-				if err := n.offLimitsResolved(rest); err != nil {
-					return "", err
-				}
+			if err := n.offLimitsResolved(rest); err != nil {
+				return "", err
 			}
 			return rest, err
 		}

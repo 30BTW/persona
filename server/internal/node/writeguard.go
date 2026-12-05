@@ -71,8 +71,13 @@ func (n *Node) writable(real string) error {
 	// The data folder wherever PERSONA_HOME puts it (its extensions, knowledge base, managers), as the read guard
 	// finds it (#5694). With PERSONA_HOME=~ it is the home itself, which stays writable.
 	for _, dir := range n.dataDirs() {
-		if !isHome(dir, n.home) && (p == dir || strings.HasPrefix(p, dir+"/")) {
-			return errReadOnly(real)
+		if !isHome(dir, n.home) {
+			if p == dir || strings.HasPrefix(p, dir+"/") {
+				return errReadOnly(real)
+			}
+			if drel, ok := homeRel(dir, n.home); ok && (rel == drel || strings.HasPrefix(rel, drel+"/")) {
+				return errReadOnly(real)
+			}
 		}
 	}
 	return nil

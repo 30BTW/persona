@@ -59,7 +59,7 @@ func secretIn(dir, base string, dirs, names []string) bool {
 		if fold(c) == d {
 			return true
 		}
-		if real, err := filepath.EvalSymlinks(c); err == nil && fold(real) == d {
+		if real := evalExistingPrefix(c); real != "" && fold(real) == d {
 			return true
 		}
 	}

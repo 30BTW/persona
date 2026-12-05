@@ -31,14 +31,21 @@ func errUnsafeEntry(name string) error {
 
 // zipEntryPath is a zip entry's path inside its top folder (slash-separated, clean; "" for the top folder itself), or
 // false when it is not one an unpack may make: absolute, with a "..", a backslash or a NUL, on Windows a ":" (a drive,
-// or a file's alternate stream), or not under a top folder.
+// or a file's alternate stream) or trailing dot/space, or not under a top folder.
 func zipEntryPath(name string) (string, bool) {
+	return zipEntryPathForOS(name, runtime.GOOS == "windows")
+}
+
+func zipEntryPathForOS(name string, windows bool) (string, bool) {
 	if name == "" || strings.ContainsAny(name, "\\\x00") || strings.HasPrefix(name, "/") ||
-		runtime.GOOS == "windows" && strings.Contains(name, ":") {
+		windows && strings.Contains(name, ":") {
 		return "", false
 	}
 	for _, part := range strings.Split(strings.TrimSuffix(name, "/"), "/") {
 		if part == ".." || part == "." || part == "" {
+			return "", false
+		}
+		if windows && (strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") || isWindowsReservedName(part)) {
 			return "", false
 		}
 	}
@@ -138,11 +145,54 @@ func unpackFile(f *zip.File, dst string, room int64) (int64, error) {
 	return n, err
 }
 
+// validateUnpacked verifies every entry in staging against check (write guard / agent guard) at its final destination
+// under target before any rename or merge mutates target. When merging into an existing folder, it also checks that no
+// directory entry would collide with a non-directory (file or link) and no file entry would collide with a directory,
+// so a refused merge leaves target untouched.
+func validateUnpacked(staging, target string, merging bool, check func(string) error) error {
+	return filepath.WalkDir(staging, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(staging, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		dst := filepath.Join(target, rel)
+		if merging {
+			st, lerr := os.Lstat(dst)
+			if d.IsDir() {
+				switch {
+				case lerr == nil && !st.IsDir():
+					return errNotAFolder(filepath.ToSlash(rel))
+				case lerr != nil && !errors.Is(lerr, fs.ErrNotExist):
+					return lerr
+				}
+			} else if lerr == nil && st.IsDir() {
+				return errExists(filepath.ToSlash(rel))
+			} else if lerr != nil && !errors.Is(lerr, fs.ErrNotExist) {
+				return lerr
+			}
+		}
+		if check != nil {
+			if err := check(dst); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // placeUnpacked gives the unpacked folder staging (in dir) the name it goes under, by conflict: "" only when the name
 // is free (CodeExists otherwise); keep the first free of "name", "name 2"… (the whole name numbered, not split at a dot); replace merged into the folder of that
 // name, its files of the same name replaced. Answers where it is.
-func placeUnpacked(staging, dir, name, conflict string) (string, error) {
-	target := filepath.Join(dir, name)
+func placeUnpacked(staging, dir, name, conflict string, check func(string) error) (string, error) {
+	target := longPath(filepath.Join(dir, name))
+	if check != nil {
+		if err := check(target); err != nil {
+			return "", err
+		}
+	}
 	switch conflict {
 	case proto.UploadConflictKeep:
 		for i := 1; i < 1000; i++ {
@@ -150,7 +200,22 @@ func placeUnpacked(staging, dir, name, conflict string) (string, error) {
 			if i > 1 {
 				n = fmt.Sprintf("%s %d", name, i) // a folder's whole name, as Finder numbers one: "v1.2 2"
 			}
-			p := filepath.Join(dir, n)
+			p := longPath(filepath.Join(dir, n))
+			if i > 1 && check != nil && check(p) != nil {
+				continue
+			}
+			if _, err := os.Lstat(p); err == nil {
+				continue
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return "", err
+			}
+			if err := validateUnpacked(staging, p, false, check); err != nil {
+				// If p appeared concurrently as a regular file, treat as taken and try the next candidate.
+				if _, lerr := os.Lstat(p); lerr == nil {
+					continue
+				}
+				return "", err
+			}
 			err := renameExcl(staging, p)
 			if err == nil {
 				return p, nil
@@ -171,7 +236,21 @@ func placeUnpacked(staging, dir, name, conflict string) (string, error) {
 		if !st.IsDir() { // a file, or a link: never followed
 			return "", errNotAFolder(name)
 		}
-		return target, mergeUnpacked(staging, target)
+		if err := validateUnpacked(staging, target, true, check); err != nil {
+			return "", err
+		}
+		return target, mergeUnpacked(staging, target, check)
+	}
+	if _, err := os.Lstat(target); err == nil {
+		return "", errExists(name)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if err := validateUnpacked(staging, target, false, check); err != nil {
+		if _, lerr := os.Lstat(target); lerr == nil {
+			return "", errExists(name)
+		}
+		return "", err
 	}
 	if err := renameExcl(staging, target); err != nil {
 		if errors.Is(err, fs.ErrExist) {
@@ -182,10 +261,39 @@ func placeUnpacked(staging, dir, name, conflict string) (string, error) {
 	return target, nil
 }
 
+// verifyMergeParents checks without following symlinks that target and every directory component from target down to
+// parent is still a real directory, preventing a concurrent symlink swap on target or an intermediate folder.
+func verifyMergeParents(target, parent string) error {
+	st, err := os.Lstat(target)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return errNotAFolder(filepath.Base(target))
+	}
+	rel, err := filepath.Rel(target, parent)
+	if err != nil || rel == "." {
+		return err
+	}
+	cur := target
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		cur = filepath.Join(cur, part)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() {
+			r, _ := filepath.Rel(target, cur)
+			return errNotAFolder(filepath.ToSlash(r))
+		}
+	}
+	return nil
+}
+
 // mergeUnpacked moves what staging holds into the folder target, replacing a file of the same name. Every folder on
-// the way is looked at without following links: one that is a link or a file stops the merge there (what was moved
-// stays), so nothing is ever written through a link.
-func mergeUnpacked(staging, target string) error {
+// the way is looked at without following links: one that is a link or a file stops the merge there, so nothing is ever
+// written through a link, and check re-verifies each destination against concurrent changes.
+func mergeUnpacked(staging, target string, check func(string) error) error {
 	return filepath.WalkDir(staging, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -195,20 +303,41 @@ func mergeUnpacked(staging, target string) error {
 			return err
 		}
 		dst := filepath.Join(target, rel)
+		if err := verifyMergeParents(target, filepath.Dir(dst)); err != nil {
+			return err
+		}
 		st, lerr := os.Lstat(dst)
 		if d.IsDir() {
 			switch {
 			case lerr == nil && st.IsDir():
+				if check != nil {
+					if err := check(dst); err != nil {
+						return err
+					}
+				}
 				return nil
 			case lerr == nil:
 				return errNotAFolder(filepath.ToSlash(rel))
 			case !errors.Is(lerr, fs.ErrNotExist):
 				return lerr
 			}
+			if check != nil {
+				if err := check(dst); err != nil {
+					return err
+				}
+			}
 			return os.Mkdir(dst, 0o755)
 		}
 		if lerr == nil && st.IsDir() {
 			return errExists(filepath.ToSlash(rel))
+		}
+		if lerr != nil && !errors.Is(lerr, fs.ErrNotExist) {
+			return lerr
+		}
+		if check != nil {
+			if err := check(dst); err != nil {
+				return err
+			}
 		}
 		return os.Rename(p, dst)
 	})
@@ -230,7 +359,7 @@ func (u *uploads) finishUnpack(id string, up *upload) (proto.UploadedFile, error
 	if up.retired {
 		return proto.UploadedFile{}, errUploadRetired
 	}
-	placed, err := placeUnpacked(staging, dir, up.name, up.conflict)
+	placed, err := placeUnpacked(staging, dir, up.name, up.conflict, up.check)
 	if err != nil {
 		return proto.UploadedFile{}, err
 	}
