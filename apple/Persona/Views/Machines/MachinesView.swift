@@ -147,7 +147,7 @@ struct MachinesView: View {
 
                     // Section 1: Token Usage
                     VStack(alignment: .leading, spacing: Theme.Space.m) {
-                        ResourcesSectionHeading(String(localized: "Token Usage"))
+                        ResourcesSectionHeading(String(localized: "Usage"))
                         TokenUsageContent(usage: tokenUsage, projectRange: $projectRange,
                                           pickedDay: $pickedDay, pickedHour: $pickedHour)
                     }
