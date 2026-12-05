@@ -870,6 +870,7 @@ func (s *Service) applyPRStatus(ctx context.Context, t Todo, status TodoPRStatus
 		}
 	}
 	b.stageWriting.Unlock()
+	s.refreshTodoFreshness(ctx, t.ID)
 	if s.store() == nil {
 		return s.applyPRStatusClaim(ctx, claim)
 	}

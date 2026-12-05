@@ -138,6 +138,7 @@ go server/internal/assistant/launch core
 go server/internal/assistant/launcherlist core
 go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
+go server/internal/assistant/freshness core
 go server/internal/assistant/lifecycle core
 go server/internal/assistant/mcpdedup core
 go server/internal/assistant/memrecall core

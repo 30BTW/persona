@@ -22,8 +22,9 @@ func Build(in Input) assistantwire.TodoJourney {
 			State: in.Todo.LifecycleState, LastReviewedAt: in.Todo.LastReviewedAt, ReviewCount: in.Todo.ReviewCount,
 			ReviewAt: in.Todo.ReviewAt, ExpiresAt: in.Todo.ExpiresAt, ReviewIntervalSec: in.Todo.ReviewIntervalSec,
 		},
-		Graph:          buildGraph(in),
-		AdaptiveVisual: in.AdaptiveVisual,
+		Graph:            buildGraph(in),
+		AdaptiveVisual:   in.AdaptiveVisual,
+		FreshnessSignals: in.FreshnessSignals,
 		HistoryLimits: []assistantwire.TodoJourneyHistoryLimit{
 			assistantwire.TodoJourneyHistoryReopensLatestOnly,
 			assistantwire.TodoJourneyHistoryReviewsBounded,

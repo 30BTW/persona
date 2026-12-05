@@ -12,17 +12,18 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/freshness"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
 var (
-	errTodoExternalRunLinked    = errors.New("the to-do is linked to a different external run; unlink it first")
+	errTodoExternalRunLinked    = db.ErrTodoExternalRunLinked
 	errTodoExternalRunNotLinked = errors.New("the to-do is not linked to this external run")
-	errTodoExternalRunStale     = errors.New("a newer external-run update is already stored")
-	errTodoExternalRunConflict  = errors.New("the same external-run timestamp carries different fields")
-	errTodoExternalRunTerminal  = errors.New("the external run is terminal; use a new run_id for a later attempt")
+	errTodoExternalRunStale     = db.ErrTodoExternalRunStale
+	errTodoExternalRunConflict  = db.ErrTodoExternalRunConflict
+	errTodoExternalRunTerminal  = db.ErrTodoExternalRunTerminal
 )
 
 const (
@@ -37,11 +38,7 @@ func (e externalRunInputError) Error() string { return e.err.Error() }
 func (e externalRunInputError) Unwrap() error { return e.err }
 
 func cloneExternalRun(run *assistantwire.TodoExternalRun) *assistantwire.TodoExternalRun {
-	if run == nil {
-		return nil
-	}
-	out := *run
-	return &out
+	return freshness.CloneExternalRun(run)
 }
 
 func externalRunActive(run *assistantwire.TodoExternalRun) bool {
@@ -55,30 +52,6 @@ func externalRunTerminal(run *assistantwire.TodoExternalRun) bool {
 
 func sameExternalRun(a, b *assistantwire.TodoExternalRun) bool {
 	return a != nil && b != nil && a.Source == b.Source && a.RunID == b.RunID
-}
-
-// externalRunChange decides whether next changes the stored binding. A repeated exact update is a no-op; an older
-// timestamp and a terminal run never move backwards.
-func externalRunChange(current *assistantwire.TodoExternalRun, next assistantwire.TodoExternalRun) (bool, error) {
-	if current == nil {
-		return true, nil
-	}
-	if current.Source != next.Source || current.RunID != next.RunID {
-		return false, errTodoExternalRunLinked
-	}
-	switch {
-	case next.UpdatedAt.Before(current.UpdatedAt):
-		return false, errTodoExternalRunStale
-	case next.UpdatedAt.Equal(current.UpdatedAt):
-		if *current == next {
-			return false, nil
-		}
-		return false, errTodoExternalRunConflict
-	case externalRunTerminal(current):
-		return false, errTodoExternalRunTerminal
-	default:
-		return true, nil
-	}
 }
 
 func (s *Service) externalRunSupervisionEnabled(ctx context.Context) bool {
@@ -129,7 +102,7 @@ func (s *Service) putTodoExternalRun(ctx context.Context, id string, run assista
 		}
 	}
 	before := cloneExternalRun(current.ExternalRun)
-	changed, err := externalRunChange(before, normalized)
+	changed, err := freshness.ExternalRunChange(before, normalized)
 	if err != nil || !changed {
 		out := copyTodoLocked(current)
 		s.todos.mu.RUnlock()
@@ -150,6 +123,7 @@ func (s *Service) putTodoExternalRun(ctx context.Context, id string, run assista
 		if reviewed {
 			out, _ := s.todoNow(id)
 			s.todos.writing.Unlock()
+			s.refreshTodoFreshness(ctx, id)
 			s.externalRunTerminalNotice(ctx, out, before, normalized)
 			return formatTodo(out), true, nil
 		}
@@ -189,6 +163,7 @@ func (s *Service) putTodoExternalRun(ctx context.Context, id string, run assista
 	}
 	s.todos.writing.Unlock()
 	s.todoRowSet(ctx, doneKeys)
+	s.refreshTodoFreshness(ctx, id)
 	if signal.Key != "" && s.externalRunFollowUpCurrent(signal) && !s.externalRunFollowUpPaused(ctx, signal) {
 		s.signal(signal)
 	}
@@ -228,7 +203,7 @@ func externalRunWaitingSignal(t Todo, run assistantwire.TodoExternalRun) (superv
 	return superviseSignal{
 		Todo: t.ID, Kind: sigIdle,
 		Key:    fmt.Sprintf("external-run:%s/%s@%s:%s", run.Source, run.RunID, run.Status, run.UpdatedAt.UTC().Format(time.RFC3339Nano)),
-		Detail: externalRunNotice(run),
+		Detail: freshness.ExternalRunNotice(run),
 	}, true
 }
 
@@ -348,7 +323,7 @@ func (s *Service) externalRunTerminalNotice(ctx context.Context, t Todo, before 
 	}
 	if after.Status == assistantwire.TodoExternalRunStatusDone {
 		if current.Supervision.State == reviewPending {
-			s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(current.Supervision), Detail: externalRunNotice(after)})
+			s.signal(superviseSignal{Todo: t.ID, Kind: sigReview, Key: reviewKey(current.Supervision), Detail: freshness.ExternalRunNotice(after)})
 		}
 		return
 	}
@@ -369,7 +344,7 @@ func externalRunFailureSignal(t Todo, run assistantwire.TodoExternalRun) (superv
 	return superviseSignal{
 		Todo: t.ID, Kind: sigIdle,
 		Key:    fmt.Sprintf("external-run:%s/%s@%s:%s", run.Source, run.RunID, run.Status, run.UpdatedAt.UTC().Format(time.RFC3339Nano)),
-		Detail: externalRunNotice(run),
+		Detail: freshness.ExternalRunNotice(run),
 	}, true
 }
 
@@ -390,23 +365,6 @@ func (s *Service) externalRunFollowUpPaused(ctx context.Context, g superviseSign
 	}
 	t, ok := s.todoNow(g.Todo)
 	return !s.externalRunSupervisionEnabled(ctx) || ok && s.reporterStopped(ctx, t.Origin)
-}
-
-func externalRunNotice(run assistantwire.TodoExternalRun) string {
-	text := fmt.Sprintf("External run %s/%s is %s", run.Source, clip(oneLine(string(run.RunID)), 160), run.Status)
-	if run.Summary != "" {
-		text += ": " + clip(oneLine(run.Summary), 500)
-	}
-	if run.URL != "" {
-		text += " (" + clip(oneLine(run.URL), 500) + ")"
-	}
-	if run.Status == assistantwire.TodoExternalRunStatusDone {
-		return text + ". Review its result before accepting the to-do."
-	}
-	if run.Status == assistantwire.TodoExternalRunStatusWaiting {
-		return text + ". It waits for a confirmation: check what it asks, then approve it or ask the owner."
-	}
-	return text + ". Follow up on why it stopped."
 }
 
 func externalRunRouteError(w http.ResponseWriter, err error) {
@@ -450,7 +408,7 @@ func (s *Service) todoExternalRunRoute() {
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 		dec.DisallowUnknownFields()
-		in, err := readExternalRunWrite(dec, taskItemRequest(r))
+		in, err := freshness.ReadExternalRunWrite(dec, taskItemRequest(r))
 		if err != nil {
 			writeBodyErr(w, err, err)
 			return
@@ -479,26 +437,6 @@ func (s *Service) todoExternalRunRoute() {
 		}
 		s.writeExternalRunReply(w, r, todo, changed)
 	})
-}
-
-func readExternalRunWrite(dec *json.Decoder, core bool) (assistantwire.TodoExternalRun, error) {
-	if !core {
-		var run assistantwire.TodoExternalRun
-		err := dec.Decode(&run)
-		return run, err
-	}
-	var run assistantwire.TaskExternalRun
-	if err := dec.Decode(&run); err != nil {
-		return assistantwire.TodoExternalRun{}, err
-	}
-	return todoExternalRunFromTask(run), nil
-}
-
-func todoExternalRunFromTask(run assistantwire.TaskExternalRun) assistantwire.TodoExternalRun {
-	return assistantwire.TodoExternalRun{
-		Source: run.Source.String(), RunID: assistantwire.TodoExternalRunID(run.RunID), Status: assistantwire.TodoExternalRunStatus(run.Status),
-		UpdatedAt: run.UpdatedAt, Summary: string(run.Summary), URL: string(run.URL),
-	}
 }
 
 func (s *Service) writeExternalRunReply(w http.ResponseWriter, r *http.Request, todo Todo, changed bool) {

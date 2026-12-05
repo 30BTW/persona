@@ -208,6 +208,7 @@ func (s *Service) nodeConnectedAt(ctx context.Context, machine string, now time.
 	if connectedAt.IsZero() {
 		connectedAt = now
 	}
+	s.observeMachineFreshness(ctx, id, connectedAt)
 
 	b.mu.Lock()
 	idx := b.indexLocked(id)

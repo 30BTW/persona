@@ -18,12 +18,17 @@ type ItemStore interface {
 	ListTodoDecisions(ctx context.Context, todoID string, all bool) ([]db.TodoDecisionRow, error)
 }
 
+type FreshnessReviewer interface {
+	Refresh(context.Context, string, time.Time) (db.TodoFreshnessReview, error)
+}
+
 type runnerDeps struct {
 	items                   ItemStore
 	settings                SettingsReader
 	standby                 func(ctx context.Context) bool
 	reconcileManualDecision func(ctx context.Context, row db.TodoDecisionRow)
 	reconcile               func(ctx context.Context, row db.TodoRow, mode string, autoCloseGradeA bool) error
+	freshness               FreshnessReviewer
 	logf                    func(format string, args ...any)
 }
 
@@ -52,6 +57,11 @@ func WithManualDecisionReconciler(reconcile func(ctx context.Context, row db.Tod
 // The callback owns all close-safety policy; lifecycle continues to write no completion fields itself.
 func WithReconciler(reconcile func(ctx context.Context, row db.TodoRow, mode string, autoCloseGradeA bool) error) RunnerOption {
 	return func(r *Runner) { r.deps.reconcile = reconcile }
+}
+
+// WithFreshness adds deterministic source review before any needs_recheck transition.
+func WithFreshness(reviewer FreshnessReviewer) RunnerOption {
+	return func(r *Runner) { r.deps.freshness = reviewer }
 }
 
 // WithLogger supplies best-effort diagnostics.
@@ -84,13 +94,14 @@ func WithInterval(interval time.Duration) RunnerOption {
 // Result describes one sweep for tests and logs. Its fields are package-internal so the application package does not
 // export another data record.
 type Result struct {
-	skipped         bool
-	claimed         int
-	completed       int
-	expired         int
-	needsRecheck    int
-	decisionBacklog int
-	repairSignals   int
+	skipped          bool
+	claimed          int
+	completed        int
+	expired          int
+	needsRecheck     int
+	decisionBacklog  int
+	repairSignals    int
+	freshnessRenewed int
 }
 
 // NewRunner wires the database and settings. Optional host behaviour comes through RunnerOption.
@@ -208,6 +219,16 @@ func (r *Runner) processClaim(ctx context.Context, policy policy, now time.Time,
 		return
 	}
 
+	keepActive := false
+	if r.deps.freshness != nil {
+		review, err := r.deps.freshness.Refresh(ctx, row.ID, now)
+		if err != nil {
+			r.logf("todo %s: freshness inconclusive: %v", row.ID, err)
+			return // leave the claim to expire; an unreadable source is never grounds for escalation.
+		}
+		keepActive = review.KeepActive
+	}
+
 	state := row.LifecycleState
 	expired := IsAskTodo(row.ID) && row.ExpiresAt != nil && !row.ExpiresAt.After(now)
 	if policy.Mode != ModeObserve && state != db.ItemLifecycleRecipientInvalid {
@@ -215,6 +236,9 @@ func (r *Runner) processClaim(ctx context.Context, policy policy, now time.Time,
 		case expired:
 			state = db.ItemLifecycleExpired
 			result.expired++
+		case IsAskTodo(row.ID) && keepActive:
+			state = db.ItemLifecycleActive
+			result.freshnessRenewed++
 		case IsAskTodo(row.ID):
 			state = db.ItemLifecycleNeedsRecheck
 			result.needsRecheck++

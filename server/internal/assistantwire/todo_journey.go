@@ -14,16 +14,17 @@ func init() { Routes = append(Routes, RouteTodoJourney, RouteTodoVisual) }
 // TodoJourney is the on-demand, read-only projection of one to-do's causes, progress and current next action.
 // Events contain machine-readable codes and typed parameters; clients render their own localized text.
 type TodoJourney struct {
-	TodoID         TodoJourneyID             `json:"todo_id"`
-	Title          string                    `json:"title"`
-	Events         []TodoJourneyEvent        `json:"events"`
-	Count          int                       `json:"count"`
-	Lifecycle      TodoJourneyLifecycle      `json:"lifecycle"`
-	Progress       TodoJourneyProgress       `json:"progress"`
-	NextAction     TodoJourneyNextAction     `json:"next_action"`
-	Graph          TodoJourneyGraph          `json:"graph"`
-	HistoryLimits  []TodoJourneyHistoryLimit `json:"history_limits"`
-	AdaptiveVisual *TodoAdaptiveVisual       `json:"adaptive_visual,omitempty"`
+	TodoID           TodoJourneyID                `json:"todo_id"`
+	Title            string                       `json:"title"`
+	Events           []TodoJourneyEvent           `json:"events"`
+	Count            int                          `json:"count"`
+	Lifecycle        TodoJourneyLifecycle         `json:"lifecycle"`
+	Progress         TodoJourneyProgress          `json:"progress"`
+	NextAction       TodoJourneyNextAction        `json:"next_action"`
+	Graph            TodoJourneyGraph             `json:"graph"`
+	HistoryLimits    []TodoJourneyHistoryLimit    `json:"history_limits"`
+	AdaptiveVisual   *TodoAdaptiveVisual          `json:"adaptive_visual,omitempty"`
+	FreshnessSignals []TodoJourneyFreshnessSignal `json:"freshness_signals,omitempty"`
 }
 
 // TodoAdaptiveVisual is a validated UI v14 view with its mandatory text fallback and source freshness.
@@ -57,6 +58,25 @@ type TodoVisualInput struct {
 	SourceRev            time.Time     `json:"source_rev,omitzero"`
 	SourceConversationID *string       `json:"source_conversation_id,omitempty"`
 	GeneratedBy          string        `json:"generated_by,omitempty"`
+}
+
+// TodoJourneyFreshnessSourceKind is the closed set of deterministic local observations.
+type TodoJourneyFreshnessSourceKind string
+
+const (
+	TodoJourneyFreshnessSourcePRStatus        TodoJourneyFreshnessSourceKind = "pr_status"
+	TodoJourneyFreshnessSourceExternalRun     TodoJourneyFreshnessSourceKind = "external_run"
+	TodoJourneyFreshnessSourceBlockerResolved TodoJourneyFreshnessSourceKind = "blocker_resolved"
+	TodoJourneyFreshnessSourceMachineOnline   TodoJourneyFreshnessSourceKind = "machine_online"
+)
+
+// TodoJourneyFreshnessSignal exposes deterministic local progress without its internal fingerprint or raw payload.
+type TodoJourneyFreshnessSignal struct {
+	SourceKind        TodoJourneyFreshnessSourceKind `json:"source_kind"`
+	SourceRef         string                         `json:"source_ref"`
+	Summary           string                         `json:"summary"`
+	ObservedAt        time.Time                      `json:"observed_at"`
+	MaterialChangedAt time.Time                      `json:"material_changed_at"`
 }
 
 type TodoJourneyEventCategory string

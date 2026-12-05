@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -478,6 +479,84 @@ func TestAgedBriefLinesFormatsAndGuards(t *testing.T) {
 	longLine := strings.TrimPrefix(got[1], "• ")
 	if !strings.HasSuffix(longLine, "…") || len([]rune(longLine)) != 101 {
 		t.Fatalf("long title not clipped to 100 runes plus ellipsis: %d runes %q", len([]rune(longLine)), longLine)
+	}
+}
+
+type fakeFreshnessReviewer struct {
+	review db.TodoFreshnessReview
+	err    error
+	calls  int
+}
+
+func (f *fakeFreshnessReviewer) Refresh(context.Context, string, time.Time) (db.TodoFreshnessReview, error) {
+	f.calls++
+	return f.review, f.err
+}
+
+func TestSweepFreshnessSuppressesNeedsRecheck(t *testing.T) {
+	store := newFakeStore(dueAsk("todo_ask_fresh"))
+	reviewer := &fakeFreshnessReviewer{review: db.TodoFreshnessReview{KeepActive: true}}
+	runner := NewRunner(store, store, WithFreshness(reviewer))
+	result, err := runner.Sweep(context.Background(), testNow)
+	if err != nil || result.claimed != 1 || result.completed != 1 || result.needsRecheck != 0 || result.freshnessRenewed != 1 {
+		t.Fatalf("result = %+v, err %v", result, err)
+	}
+	row := store.row("todo_ask_fresh")
+	if row.LifecycleState != db.ItemLifecycleActive || row.ReviewAt == nil || !row.ReviewAt.Equal(testNow.Add(24*time.Hour)) {
+		t.Fatalf("renewed row = %+v", row)
+	}
+	if row.DoneAt != nil || row.DoneBy != "" || row.DoneReason != "" || reviewer.calls != 1 {
+		t.Fatalf("freshness closed or skipped the row: %+v, calls %d", row, reviewer.calls)
+	}
+}
+
+func TestSweepFreshnessRenewalStillRunsReconcilerAfterCAS(t *testing.T) {
+	store := newFakeStore(dueAsk("todo_ask_fresh_reconcile"))
+	reviewer := &fakeFreshnessReviewer{review: db.TodoFreshnessReview{KeepActive: true}}
+	called := 0
+	runner := NewRunner(store, store, WithFreshness(reviewer), WithReconciler(func(_ context.Context, row db.TodoRow, _ string, _ bool) error {
+		called++
+		if row.LifecycleState != db.ItemLifecycleActive {
+			t.Fatalf("reconciler row state = %q", row.LifecycleState)
+		}
+		return nil
+	}))
+	result, err := runner.Sweep(context.Background(), testNow)
+	if err != nil || result.completed != 1 || result.freshnessRenewed != 1 || called != 1 {
+		t.Fatalf("result = %+v, reconcile calls %d, err %v", result, called, err)
+	}
+}
+
+func TestSweepFreshnessReadErrorIsInconclusive(t *testing.T) {
+	store := newFakeStore(dueAsk("todo_ask_inconclusive"))
+	reviewer := &fakeFreshnessReviewer{err: errors.New("source timeout")}
+	called := 0
+	runner := NewRunner(store, store, WithFreshness(reviewer), WithReconciler(func(context.Context, db.TodoRow, string, bool) error {
+		called++
+		return nil
+	}))
+	result, err := runner.Sweep(context.Background(), testNow)
+	if err != nil || result.claimed != 1 || result.completed != 0 || result.needsRecheck != 0 || called != 0 {
+		t.Fatalf("result = %+v, err %v", result, err)
+	}
+	row := store.row("todo_ask_inconclusive")
+	if row.LifecycleState != db.ItemLifecycleActive || row.DoneAt != nil {
+		t.Fatalf("inconclusive row escalated or closed: %+v", row)
+	}
+}
+
+func TestSweepFreshnessDoesNotOverrideExpiry(t *testing.T) {
+	row := dueAsk("todo_ask_expired_fresh")
+	row.ExpiresAt = timePtr(testNow.Add(-time.Hour))
+	store := newFakeStore(row)
+	reviewer := &fakeFreshnessReviewer{review: db.TodoFreshnessReview{KeepActive: true}}
+	runner := NewRunner(store, store, WithFreshness(reviewer))
+	result, err := runner.Sweep(context.Background(), testNow)
+	if err != nil || result.expired != 1 || result.freshnessRenewed != 0 {
+		t.Fatalf("result = %+v, err %v", result, err)
+	}
+	if got := store.row(row.ID).LifecycleState; got != db.ItemLifecycleExpired {
+		t.Fatalf("state = %q", got)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/freshness"
 	"github.com/nwverse/persona/server/internal/assistant/todo/journey"
 	todovisual "github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -100,7 +101,7 @@ func (s *Service) buildTodoJourney(ctx context.Context, todo Todo, full, extensi
 		return assistantwire.TodoJourney{}, err
 	}
 	in.Now = s.todoViewNow().UTC()
-	in.AdaptiveVisual = todovisual.ReadAuxiliary(ctx, s.store(), in.Todo, full, s.logf)
+	in.AdaptiveVisual, in.FreshnessSignals = todovisual.ReadAuxiliary(ctx, s.store(), in.Todo, full, s.logf), freshness.ReadAuxiliary(ctx, s.store(), todo.ID, full, s.logf)
 	return journey.Build(in), nil
 }
 

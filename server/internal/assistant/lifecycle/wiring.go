@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/assistant/freshness"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -23,5 +24,8 @@ func RunRootLoop(ctx context.Context, store any, standby func(context.Context) b
 		return
 	}
 	opts = append([]RunnerOption{WithStandby(standby), WithManualDecisionReconciler(reconcileManualDecision), WithLogger(logf)}, opts...)
+	if sources, ok := store.(freshness.Store); ok {
+		opts = append(opts, WithFreshness(freshness.New(sources, nil)))
+	}
 	NewRunner(items, settings, opts...).Run(ctx)
 }

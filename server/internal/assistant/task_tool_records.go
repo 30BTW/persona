@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/freshness"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -159,7 +160,7 @@ func (s *Service) toolTaskExternalRun(ctx context.Context, machine, self string,
 	if in.Action == "unlink" {
 		task, changed, err = s.clearTodoExternalRun(ctx, task.ID)
 	} else {
-		task, changed, err = s.putTodoExternalRun(ctx, task.ID, todoExternalRunFromTask(in.Run), in.Action)
+		task, changed, err = s.putTodoExternalRun(ctx, task.ID, freshness.TodoExternalRunFromTask(in.Run), in.Action)
 	}
 	return taskToolJSON(assistantwire.TaskExternalRunReply{Task: s.taskWritten(task), Changed: changed}, err)
 }
