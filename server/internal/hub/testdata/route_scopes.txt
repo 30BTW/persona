@@ -502,6 +502,7 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/mutes
 -                    GET /api/v1/navigation
 -                    GET /api/v1/ops/{id}
+-                    GET /api/v1/overview/attention-metrics
 -                    GET /api/v1/personas
 -                    GET /api/v1/personas/{id}/{file...}
 -                    GET /api/v1/phone/write-queue

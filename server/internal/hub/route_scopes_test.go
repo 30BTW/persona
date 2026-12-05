@@ -111,6 +111,15 @@ func TestRouteScopes(t *testing.T) {
 			t.Fatalf("an extension token must not authorize input settlement or replay: %s has scope %s", pattern, scope)
 		}
 	})
+	t.Run("attention_metrics_requires_full_credentials", func(t *testing.T) {
+		pattern := assistantwire.RouteAttentionMetrics
+		if !slices.Contains(patterns, pattern) {
+			t.Fatalf("missing attention-metrics route: %s", pattern)
+		}
+		if scope := extwire.RouteScopes[pattern]; scope != "" {
+			t.Fatalf("attention metrics must require full credentials: %s has scope %s", pattern, scope)
+		}
+	})
 	for p := range extwire.RouteScopes {
 		if !slices.Contains(patterns, p) {
 			t.Errorf("RouteScopes names %q, which neither the hub nor the manager registers", p)

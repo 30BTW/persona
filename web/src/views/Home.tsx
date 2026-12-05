@@ -31,6 +31,7 @@ import { OverviewBody, type OverviewSections } from "./OverviewBody";
 import { Rule } from "./overview/MorningParts";
 import { FollowUps, Today, Yesterday } from "./overview/MorningStory";
 import { Computers, Knowledge, PersonaRunning, Tokens } from "./overview/MorningSystem";
+import { AttentionCard } from "./overview/attention/AttentionCard.lazy";
 import { OverviewDigest } from "./overview/digest/OverviewDigest";
 
 const OverviewNeedsYouDecisions = lazyPage(() => import("./OverviewNeedsYouDecisions").then((m) => m.default));
@@ -144,6 +145,9 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
             </div>
           </div>
           <OverviewDigest />
+          <Suspense fallback={null}>
+            <AttentionCard />
+          </Suspense>
         </div>
       </div>
     </div>

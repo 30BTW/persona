@@ -467,12 +467,12 @@ func (s *Service) todoReconcileRoutes() {
 	s.handle(assistantwire.RouteTodoReconcileDismiss, reconcile.DismissHandler(store, fullRole))
 }
 
-// overviewDigestRoutes registers the server-owned overview digest (PR-D2). Scoring, clustering and the HTTP
-// handler live in internal/assistant/overviewdigest; this is the thin root seam that supplies the hydrated read
-// rows, category/direction names, open-row lifecycle columns and schedule backoff state. The route pattern is
-// assistantwire.RouteOverviewDigest, so the hub relays it and TestRoutesAreTheWireOnes stays exact.
+// overviewDigestRoutes registers the Overview's manager-owned read pair. Scoring/clustering and
+// attention aggregation stay in their application packages; this root seam supplies the digest's
+// hydrated input and the shared store/clock accessors. overviewdigest.Register owns both wire-route
+// registrations, so the hub standard-relays them and the assistant root does not grow.
 func (s *Service) overviewDigestRoutes() {
-	s.handle(assistantwire.RouteOverviewDigest, overviewdigest.Handler(s))
+	overviewdigest.Register(s, s.handle, func() any { return s.store() }, s.todoViewNow)
 }
 
 // OverviewDigestInput implements overviewdigest.Source over the same hydrated read as GET /api/v1/todos.

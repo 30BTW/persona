@@ -6,8 +6,8 @@
 // GET /api/v1/assistant/overview-digest route. Web, iOS, Android and the Feishu summary share this one口径.
 //
 // The JSON shapes are the contract types in internal/assistantwire (aliased here as Digest, PriorityItem,
-// Cluster and Reason) so the wire contract stays in the contract package; this package holds only the pure logic
-// and the HTTP handler.
+// Cluster and Reason). Register also installs the sibling manager-owned attentionmetrics read through
+// the same root routing seam, without importing the assistant root.
 //
 //persona:layer application
 package overviewdigest

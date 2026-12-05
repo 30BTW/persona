@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/attentionmetrics"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -14,6 +15,13 @@ import (
 // DTOs. The component never imports the assistant root, so there is no import cycle.
 type Source interface {
 	OverviewDigestInput(ctx context.Context) (assistantwire.OverviewDigestInput, error)
+}
+
+// Register installs the Overview's two manager-owned read routes through the root's existing routing seam.
+// Keeping the pair here holds the assistant root flat while both handlers retain their own application packages.
+func Register(src Source, handle func(string, http.HandlerFunc), store func() any, now func() time.Time) {
+	handle(assistantwire.RouteOverviewDigest, Handler(src))
+	handle(assistantwire.RouteAttentionMetrics, attentionmetrics.Handler(store, now))
 }
 
 // Handler returns the read-only HTTP handler for GET /api/v1/assistant/overview-digest. The hub authenticates and
