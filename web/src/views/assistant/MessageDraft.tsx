@@ -1,7 +1,7 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../lib/api";
 import { cardDismissed, cardFiled, cardSent, dismissMessage, draftHeaders, draftPlaceholder, field, later, sendMessage, undoDismissMessage, useFeed, type FeedItem } from "../../lib/feed";
-import { getInbox } from "../../lib/inbox";
+import { loadRoutedItem, useInbox } from "../../lib/inbox";
 import { MANAGER_HEADER, sameManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { statusWord, type WaitReason } from "../../lib/todo-wait-reason";
@@ -35,7 +35,6 @@ export default function MessageDraft({ item, tasks }: { item: FeedItem; tasks: D
   const dismissed = cardDismissed(item);
   const resolved = !!(sent || filed || dismissed);
   const busy = useFeed((s) => !!s.busy[item.id]);
-  const inboxItems = getInbox().items;
   const sessionManager = useStore((s) => {
     for (const list of Object.values(s.sessions)) {
       const match = list.find((x) => x.session_id === item.conversation);
@@ -48,13 +47,16 @@ export default function MessageDraft({ item, tasks }: { item: FeedItem; tasks: D
   const headingId = useId();
   const itemId = item.ref;
   const source = field(item, "source");
-  const inboxMatches = itemId ? inboxItems.filter((x) => x.id === itemId) : [];
+  const inboxMatches = useInbox((s) => s.items.filter((x) => x.id === itemId));
   const fallbackManager = sessionManager ?? (inboxMatches.length === 1 ? inboxMatches[0].manager : undefined);
   const senderHeaders = draftHeaders(item, fallbackManager);
   const manager = senderHeaders[MANAGER_HEADER];
-  const inboxItem = manager
-    ? inboxMatches.find((x) => sameManager(x.manager, manager))
-    : (inboxMatches.length === 1 ? inboxMatches[0] : undefined);
+  const routedItem = useInbox((s) => s.history.find((x) => x.id === itemId && sameManager(x.manager, manager)));
+  const inboxItem = inboxMatches.find((x) => sameManager(x.manager, manager)) ?? routedItem;
+  const inboxLoaded = useInbox((s) => s.loaded);
+  useEffect(() => {
+    if (itemId && inboxLoaded && !resolved && !inboxItem) void loadRoutedItem(itemId, manager);
+  }, [itemId, inboxLoaded, resolved, inboxItem, manager]);
   const eligibleSenders = !resolved && Boolean(itemId) && (
     inboxItem ? isEligibleInboxSenderItem(inboxItem) : isEligibleSenderSource(source)
   );

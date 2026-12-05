@@ -9,14 +9,14 @@ import type { InboxSuggestionAttempt } from "../../lib/inbox-events";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const box = vi.hoisted(() => ({ items: [] as unknown[], acted: [] as unknown[][], handed: [] as unknown[][], uncertain: {} as Record<string, InboxSuggestionAttempt> }));
+const box = vi.hoisted(() => ({ items: [] as unknown[], history: [] as unknown[], loadRoutedItem: vi.fn(), acted: [] as unknown[][], handed: [] as unknown[][], uncertain: {} as Record<string, InboxSuggestionAttempt> }));
 vi.mock("../../lib/inbox", async (load) => {
   const real = await load<typeof import("../../lib/inbox")>();
-  const state = () => ({ items: box.items as InboxItem[], history: [], loaded: true, routing: [], sending: [], uncertainReplies: box.uncertain });
+  const state = () => ({ items: box.items as InboxItem[], history: box.history as InboxItem[], loaded: true, routing: [], sending: [], uncertainReplies: box.uncertain });
   return {
     ...real,
     useInbox: <T,>(select: (s: ReturnType<typeof state>) => T) => select(state()),
-    loadRoutedItem: () => undefined,
+    loadRoutedItem: box.loadRoutedItem,
     suggestionAct: (...a: unknown[]) => {
       box.acted.push(a);
       return Promise.resolve(true);
@@ -51,6 +51,8 @@ beforeEach(() => {
   root = createRoot(host);
   resetManagerChoice();
   box.items = [];
+  box.history = [];
+  box.loadRoutedItem.mockClear();
   box.acted = [];
   box.handed = [];
   box.uncertain = {};
@@ -63,6 +65,23 @@ afterEach(() => {
 const draw = (node: React.ReactNode) => act(() => root.render(node));
 
 describe("the hand-off card", () => {
+  it("recovers the card and wrap-up chip by id if an older hub omits a folded hand-off", () => {
+    const view = (key: string) => <div key={key}><HandoffCard item={feed} /><WrapUpChips conversation="m1" /></div>;
+    draw(view("loading"));
+    expect(box.loadRoutedItem).toHaveBeenCalledWith(feed.ref, undefined);
+    box.history = [open({ status: "noise", now: "folded" })];
+    draw(view("loaded"));
+    expect(host.querySelector('[data-testid="handoff-card-confirm"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="wrap-up-chip"]')).not.toBeNull();
+  });
+
+  it("shows the wrap-up chip for a folded hand-off in the attention list", () => {
+    box.items = [open({ status: "noise", now: "folded" })];
+    draw(<WrapUpChips conversation="m1" />);
+    expect(host.querySelector('[data-testid="wrap-up-chip"]')).not.toBeNull();
+    expect(box.loadRoutedItem).not.toHaveBeenCalled();
+  });
+
   it("shows the summary and an editable reply while the item waits for it, and Send confirms the item's suggestion with the edit", async () => {
     box.items = [open()];
     draw(<HandoffCard item={feed} />);

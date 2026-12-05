@@ -33,12 +33,14 @@ vi.mock("../lib/assistant-search", async (importOriginal) => ({
 }));
 const { closePalette, openPalette, setPaletteQuery } = await import("../lib/palette");
 const { Palette } = await import("./Palette");
+const { resetInboxForTests } = await import("../lib/inbox");
 await import("../lib/assistant-search");
 await import("../lib/agent-search");
 
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  resetInboxForTests();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   fake.asked = [];
   fake.features = ["assistant_search"];
@@ -51,6 +53,7 @@ afterEach(() => {
   host.remove();
   closePalette();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 async function search(query: string) {
   openPalette("jump");
@@ -65,6 +68,21 @@ async function search(query: string) {
 }
 
 describe("⌘K with the manager's chat search", () => {
+  it("asks for the full Inbox on search, keeping the command palette on attention", async () => {
+    fake.features = [];
+    const folded = { id: "example:folded", title: "Folded release", preview: "", status: "noise", now: "folded" };
+    const fetcher = vi.fn(async (path: string) => Response.json(path.startsWith("/api/v1/inbox?")
+      ? path.includes("folded=omit") ? { items: [], cursor: "attention" } : { items: [folded], cursor: "full" }
+      : {}));
+    vi.stubGlobal("fetch", fetcher);
+    const lists = () => fetcher.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/v1/inbox?"));
+    await search(">Folded release");
+    expect(lists()).toEqual(["/api/v1/inbox?sources=all&folded=omit&since=0"]);
+    const body = await search("Folded release");
+    expect(lists().slice(1)).toEqual(["/api/v1/inbox?sources=all&since=0"]);
+    expect(body.textContent).toContain(folded.title);
+  });
+
   it("lists a chat found by a message with that sentence, the match marked", async () => {
     fake.answer = {
       results: [{ session_id: "trip", machine_id: "server", title: "对话 trip", hits: [{ item_id: "i1#0", seq: 1, role: "user", snippet: "我想去青石巷 BlueLane 看看", ranges: [[7, 15]] }] }],

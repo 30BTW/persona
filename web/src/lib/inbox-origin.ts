@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { useInbox, type InboxItem } from "./inbox";
+import { useEffect, useMemo } from "react";
+import { loadRoutedItem, useInbox, type InboxItem } from "./inbox";
 import { sameManager } from "./manager-choice";
 import { useStore } from "./store";
 import type { AssistantInfo, Session } from "./types";
@@ -107,6 +107,14 @@ export function useInboxOrigin(mid: string, sid: string, session: Session | unde
   const assistant = useStore((state) => state.assistant);
   const items = useInbox((state) => state.items);
   const history = useInbox((state) => state.history);
-  return useMemo(() => inboxOriginForSession(mid, sid, { session, sessions, assistant, items, history }),
+  const loaded = useInbox((state) => state.loaded);
+  const origin = useMemo(() => inboxOriginForSession(mid, sid, { session, sessions, assistant, items, history }),
     [mid, sid, session, sessions, assistant, items, history]);
+  const id = origin?.id;
+  const manager = origin?.manager;
+  const found = origin && [items, history].some((rows) => rows.some((row) => row.id === id && sameManager(row.manager, manager)));
+  useEffect(() => {
+    if (id && loaded && !found) void loadRoutedItem(id, manager);
+  }, [id, manager, loaded, found]);
+  return origin;
 }

@@ -15,6 +15,7 @@ vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../..
 import { ApiError } from "../../lib/api";
 import { assistantEntries, messageWaits } from "../../lib/assistant-entries";
 import { cardDismissed, dismissMessage, getFeedState, later, loadFeed, sendMessage, undoDismissMessage, useFeed, type FeedItem } from "../../lib/feed";
+import { resetInboxForTests } from "../../lib/inbox";
 import { chooseManager, noteConversation, resetManagerChoice } from "../../lib/manager-choice";
 import { reset } from "../../lib/store";
 import { FeedLineView } from "./Tasks";
@@ -38,12 +39,25 @@ function Pending() {
   return <>{feed.filter((it) => messageWaits(it)).map((item) => <FeedLineView key={item.id} item={item} />)}</>;
 }
 
+async function openDraft() {
+  api.mockResolvedValueOnce({ items: [], cursor: "attention" })
+    .mockResolvedValueOnce({ id: draft.ref, status: "noise", now: "folded" });
+  await act(async () => {
+    root.render(<Pending />);
+    await import("./MessageDraft");
+  });
+  await vi.waitFor(() => expect(api.mock.calls.map(([path]) => path))
+    .toEqual(["/inbox?sources=all&folded=omit&since=0", "/inbox/demo-inbox"]));
+  api.mockClear();
+}
+
 beforeEach(() => {
   draft = { ...BASE_DRAFT, body: { ...BASE_DRAFT.body } };
   dismissed = { ...draft, body: { ...draft.body, dismissed_at: "2026-11-10T08:01:00Z", dismissal_id: "demo-receipt" } };
-  api.mockReset();
+  api.mockReset().mockResolvedValue({});
   toast.mockReset();
   reset();
+  resetInboxForTests();
   resetManagerChoice();
   Object.assign(getFeedState(), { feeds: { [draft.conversation]: [draft] }, later: {}, busy: {} });
   host = document.createElement("div");
@@ -60,11 +74,8 @@ afterEach(() => {
 
 describe("dismiss a task-progress reply draft", () => {
   it("offers one primary Send and secondary Later / Don't handle, with Undo", async () => {
+    await openDraft();
     api.mockResolvedValueOnce({ item: dismissed, dismissal_id: "demo-receipt" });
-    await act(async () => {
-      root.render(<Pending />);
-      await import("./MessageDraft");
-    });
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(button("发送")).toBeDefined();
@@ -105,21 +116,19 @@ describe("dismiss a task-progress reply draft", () => {
 
   it("does not dismiss while Send is admitted", async () => {
     let finish!: (value: unknown) => void;
-    api.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    api.mockResolvedValueOnce({ id: draft.ref })
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const sending = sendMessage(draft, "Send this once");
     expect(await dismissMessage(draft)).toBeUndefined();
-    expect(api).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
     finish({});
     await sending;
-    expect(api.mock.calls[0][0]).toContain("/reply");
+    expect(api.mock.calls[1][0]).toContain("/reply");
   });
 
   it("keeps the card on failure and permits retry without modifying the task", async () => {
+    await openDraft();
     api.mockRejectedValueOnce(new ApiError(409, "Synthetic stale draft", {}));
-    await act(async () => {
-      root.render(<Pending />);
-      await import("./MessageDraft");
-    });
     { const dismiss = menuItem("不处理"); await act(async () => dismiss.click()); }
     expect(needs()).toHaveLength(1);
     expect(menuItem("不处理").disabled).toBe(false);

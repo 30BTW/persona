@@ -114,6 +114,7 @@ vi.mock("../lib/palette", async (importOriginal) => ({
 
 vi.mock("../lib/inbox", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/inbox")>()),
+  needFullInbox: vi.fn(),
   useInbox: (...args: unknown[]) => mocks.useInbox(...args),
   itemRoute: (...args: unknown[]) => mocks.itemRoute(...(args as [{ id: string }])),
 }));

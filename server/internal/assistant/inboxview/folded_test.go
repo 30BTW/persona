@@ -103,6 +103,45 @@ func TestInboxFoldedOmitList(t *testing.T) {
 	}
 }
 
+func TestInboxFoldedOmitKeepsHandoff(t *testing.T) {
+	s := assistant.New(assistant.Options{Hub: testHub{}, Modules: []modapi.Module{}})
+	now := time.Now().UTC()
+	handed := foldedTestItem("handed off", connectorwire.TierNoise, now)
+	collectFoldedTestItems(t, s, handed, foldedTestItem("without handoff", connectorwire.TierNoise, now))
+
+	full := request[foldedPage](t, s, "GET", foldedListPath, "", "", 200)
+	var id string
+	for _, raw := range full.Items {
+		item := readFoldedRow(t, raw)
+		if item.DoneAt != nil || item.Status != assistant.StatusNoise || item.Now != assistant.NowFolded || len(item.Handoffs) != 0 {
+			t.Fatalf("expected open folded noise without a handoff: %s", raw)
+		}
+		if item.Title == handed.Title {
+			id = item.ID
+		}
+	}
+	if len(full.Items) != 2 || id == "" {
+		t.Fatalf("expected both folded items in the full list: %s", full.Items)
+	}
+
+	const omit = foldedListPath + "&folded=omit"
+	if before := request[foldedPage](t, s, "GET", omit, "", "", 200); len(before.Items) != 0 {
+		t.Fatalf("expected both folded items to be omitted before handoff: %s", before.Items)
+	}
+	request[json.RawMessage](t, s, "POST", "/api/v1/inbox/"+id+"/handoff",
+		`{"kind":"conversation","session":{"machine_id":"server","session_id":"main"}}`, "", 200)
+
+	after := request[foldedPage](t, s, "GET", omit, "", "", 200)
+	if len(after.Items) != 1 {
+		t.Fatalf("expected one item after handoff: %s", after.Items)
+	}
+	item := readFoldedRow(t, after.Items[0])
+	if item.ID != id || item.DoneAt != nil || item.Status != assistant.StatusNoise || item.Now != assistant.NowFolded ||
+		len(item.Handoffs) != 1 || item.Handoffs[0].SessionID != "main" {
+		t.Fatalf("expected the handed-off item to remain open folded noise: %s", after.Items[0])
+	}
+}
+
 func TestInboxFoldedOmitDelta(t *testing.T) {
 	s := assistant.New(assistant.Options{Hub: testHub{}, Modules: []modapi.Module{}})
 	now := time.Now().UTC()

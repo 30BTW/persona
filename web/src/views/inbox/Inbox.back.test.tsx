@@ -8,18 +8,42 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: query.includes("max-width: 1023px"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 
-const calls = vi.hoisted(() => ({ items: [] as unknown[] }));
+const calls = vi.hoisted(() => ({
+  items: [] as unknown[],
+  lists: [] as string[],
+  reads: [] as string[],
+  beforeFull: undefined as Promise<void> | undefined,
+  events: new Map<string, (message: Record<string, unknown>) => void>(),
+}));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   api: (path: string) => {
-    if (path.startsWith("/inbox?")) return Promise.resolve({ items: calls.items });
+    if (path.startsWith("/inbox?")) {
+      calls.lists.push(path);
+      const attention = path.includes("folded=omit");
+      const items = (calls.items as InboxItem[]).filter((item) =>
+        !attention || item.status !== "noise" || item.now !== "folded" || (item.handoffs?.length ?? 0) > 0);
+      const answer = { items, cursor: attention ? "attention" : "full" };
+      return !attention && calls.beforeFull ? calls.beforeFull.then(() => answer) : Promise.resolve(answer);
+    }
+    if (path === "/inbox/folded") {
+      calls.reads.push(path);
+      return Promise.resolve((calls.items as InboxItem[]).find((item) => item.id === "folded"));
+    }
     if (path === "/mail/accounts") return Promise.resolve({ accounts: [] });
     return Promise.resolve({});
   },
 }));
 vi.mock("../../lib/store", async (orig) => {
   const m = await orig<typeof import("../../lib/store")>();
-  return { ...m, useStore: <T,>(sel: (s: ReturnType<typeof m.getState>) => T) => m.useStore((s) => sel({ ...s, loaded: true })) };
+  return {
+    ...m,
+    useStore: <T,>(sel: (s: ReturnType<typeof m.getState>) => T) => m.useStore((s) => sel({ ...s, loaded: true })),
+    onHubEvent: (type: string, listen: (message: Record<string, unknown>) => void) => {
+      if (type === "inbox" || type === "hello") calls.events.set(type, listen);
+      return m.onHubEvent(type, listen);
+    },
+  };
 });
 vi.mock("../../lib/extension-slots", () => ({
   useInboxItemPlace: (source?: string) => source === "docs" ? { extension: "document-extension", extension_name: "Document extension", id: "event", title: "Event", placement: "inbox_item", size: "full", connector: "docs" } : undefined,
@@ -27,10 +51,12 @@ vi.mock("../../lib/extension-slots", () => ({
 vi.mock("../../lib/translate", () => ({ useTranslatePrefs: () => ({ enabled: false }), hubTranslation: () => undefined }));
 vi.mock("./LarkThread", () => ({ LarkThread: () => null, chatOfItem: () => ({}) }));
 
-import { resetInboxForTests, type InboxItem } from "../../lib/inbox";
+import { resetInboxForTests, useInboxBadge, type InboxItem } from "../../lib/inbox";
 import { onOverlayEntry, overlayDepth } from "../../lib/back-close";
 import { stepsToInbox } from "../../lib/inbox-nav";
+import { useInboxOrigin } from "../../lib/inbox-origin";
 import { settleRosterDefault } from "../../lib/manager-choice";
+import type { Session } from "../../lib/types";
 import { t } from "../../i18n";
 import { Inbox } from "./Inbox";
 
@@ -86,6 +112,9 @@ const openOriginalAndMenu = async () => {
 
 beforeEach(async () => {
   calls.items = [item("a1"), item("a2"), documentItem("d1")];
+  calls.lists = [];
+  calls.reads = [];
+  calls.beforeFull = undefined;
   resetInboxForTests();
   vi.stubGlobal("CSS", { escape: (v: string) => v });
   Element.prototype.scrollIntoView = vi.fn();
@@ -105,6 +134,44 @@ afterEach(() => {
 });
 
 describe("Back from an Inbox item (#3329)", () => {
+  it("opens the full list from the Inbox route while the sidebar badge alone uses attention", async () => {
+    expect(calls.lists).toEqual(["/inbox?sources=all&since=0"]);
+    act(() => root.render(null));
+    resetInboxForTests();
+    calls.lists = [];
+    calls.items.push({ ...item("folded"), tier: "noise", status: "noise", now: "folded" });
+    const Badge = () => <span>{useInboxBadge()}</span>;
+    await act(async () => root.render(<Badge />));
+    expect(calls.lists).toEqual(["/inbox?sources=all&folded=omit&since=0"]);
+    expect(host.textContent).toBe("3");
+    await act(async () => calls.events.get("inbox")?.({}));
+    await act(async () => calls.events.get("hello")?.({}));
+    expect(calls.lists.slice(1)).toEqual(Array(2).fill("/inbox?sources=all&folded=omit&since=attention"));
+    let finishFull!: () => void;
+    calls.beforeFull = new Promise((resolve) => { finishFull = resolve; });
+    await act(async () => root.render(<Inbox onToggleSidebar={() => {}} />));
+    expect(calls.lists.slice(3)).toEqual(["/inbox?sources=all&since=0"]);
+    expect(rowLink("a1")).toBeTruthy();
+    const clean = host.querySelector<HTMLButtonElement>("button[data-clean-all]")!;
+    expect(clean.disabled).toBe(true);
+    await act(async () => finishFull());
+    expect(clean.disabled).toBe(false);
+  });
+
+  it("finds a folded conversation origin by id with the attention list", async () => {
+    act(() => root.render(null));
+    resetInboxForTests();
+    calls.lists = [];
+    const folded = { ...item("folded"), tier: "noise", status: "noise", now: "folded" } satisfies InboxItem;
+    calls.items.push(folded);
+    const session = { session_id: "session", machine_id: "machine", origin: "inbox", origin_ref: folded.id } as Session;
+    const Origin = () => <span>{useInboxOrigin("machine", "session", session)?.title}</span>;
+    await act(async () => root.render(<Origin />));
+    expect(host.textContent).toBe(folded.title);
+    expect(calls.lists).toEqual(["/inbox?sources=all&folded=omit&since=0"]);
+    expect(calls.reads).toEqual(["/inbox/folded"]);
+  });
+
   it("‹ on an item opened from the list goes back to the list's entry", async () => {
     const start = history.length;
     act(() => rowLink("a2").click());

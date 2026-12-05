@@ -8,7 +8,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { TodoDialogHost } from "./InboxTodoDialog";
 import { InboxTaskDialogsHost } from "./InboxTaskDialogsHost";
-import { useInbox, refreshInbox, loadRoutedItem, type InboxItem } from "../../lib/inbox";
+import { useInbox, refreshInbox, loadRoutedItem, needFullInbox, type InboxItem } from "../../lib/inbox";
 import { useScope } from "../../lib/current-assistant";
 import { ItemManager, otherManager, sameManager } from "../../lib/manager-choice";
 import { useMailbox, useMailAccounts } from "../../lib/mail";
@@ -63,6 +63,7 @@ export function routedItem(items: InboxItem[], id: string | undefined, manager: 
 }
 
 export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?: string; manager?: string; view?: "history"; focus?: string; onToggleSidebar: () => void }) {
+  useLayoutEffect(needFullInbox, []);
   // the History tab: never with an item open (an item's address is the list's)
   const history = tab === "history" && !id;
   // its refresh, from the header's button
@@ -75,7 +76,7 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
   // neither has it (a link to an item done past what the list carries): the hub's copy, once
   const routing = useInbox((s) => s.routing.length > 0);
   useEffect(() => {
-    if (id && loaded && !item) loadRoutedItem(id, manager);
+    if (id && loaded && !item) void loadRoutedItem(id, manager);
   }, [id, manager, loaded, item]);
   // a new mail is the current assistant's (docs/assistant/managers.md "Clients"): its own mail accounts, sent through it
   const scope = useScope();

@@ -67,9 +67,9 @@ func leanListed(c *InboxItem) *InboxItem {
 	return &l
 }
 
-// keepWithoutFoldedNoise uses the same state as listed. Done items have no open-list status.
+// keepWithoutFoldedNoise keeps handoffs so conversations can show their wrap-up chips.
 func (it *InboxItem) keepWithoutFoldedNoise() bool {
-	return it.status() != StatusNoise || it.nowKey() != NowFolded
+	return len(it.Handoffs) > 0 || it.status() != StatusNoise || it.nowKey() != NowFolded
 }
 
 // forgetListed drops the kept bytes of the items changed, under b.mu.

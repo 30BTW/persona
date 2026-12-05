@@ -32,6 +32,7 @@ import { conversationCards } from "./assistant-views";
 import { retryOnLauncher, TASK_RETRY_LAUNCHER_FEATURE } from "./start-retry";
 import { getPanel, openPanel } from "./panel";
 import { getState, markConversationDeleted, refreshTodos, reset } from "./store";
+import { resetInboxForTests } from "./inbox";
 import type { Todo } from "./todos";
 import type { ChatLine, Segment } from "./turns";
 import type { Item } from "./types";
@@ -438,14 +439,18 @@ describe("a message card's 发送 (#1519)", () => {
   });
 
   it("sends once however many taps, with the card, and draws it sent", async () => {
+    resetInboxForTests();
     let answer: (v: unknown) => void = () => {};
-    const fetcher = vi.fn((_url: string, init?: RequestInit) => (init?.method === "POST" ? new Promise((r) => (answer = r)) : Promise.resolve(ok({}))));
+    const fetcher = vi.fn((_url: string, init?: RequestInit) => (init?.method === "POST"
+      ? new Promise((r) => (answer = r)) : Promise.resolve(ok({ id: "example:1", status: "noise", now: "folded" }))));
     vi.stubGlobal("localStorage", { getItem: () => "jd_test" });
     vi.stubGlobal("fetch", fetcher);
     const c = card("m1");
     const first = sendMessage(c, "修好了");
     const second = sendMessage(c, "修好了");
     expect(getFeedState().busy.m1).toBe(true);
+    expect(fetcher.mock.calls[0][0]).toBe("/api/v1/inbox/example:1");
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     answer(ok({ id: "example:1", done_by: "replied" }));
     await Promise.all([first, second]);
     const posts = fetcher.mock.calls.filter(([, init]) => init?.method === "POST");

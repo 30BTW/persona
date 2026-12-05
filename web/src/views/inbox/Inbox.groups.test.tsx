@@ -55,7 +55,7 @@ vi.mock("../../lib/store", async (orig) => {
   return { ...m, useStore: <T,>(sel: (s: ReturnType<typeof m.getState>) => T) => m.useStore((s) => sel({ ...s, loaded: true })) };
 });
 
-import { resetInboxForTests, type InboxItem } from "../../lib/inbox";
+import { loadRoutedItem, reloadInbox, resetInboxForTests, setDone, type InboxItem } from "../../lib/inbox";
 import { getState } from "../../lib/store";
 import { resetMailForTests } from "../../lib/mail";
 import { Inbox } from "./Inbox";
@@ -152,6 +152,37 @@ describe("inbox groups (#2059)", () => {
     expect(calls.list.some((c) => c.path.startsWith("/inbox/done?") && c.path.includes("sources=all"))).toBe(true);
     expect(groups("done")).toEqual(["just", "week", "month"]);
     expect(head("done", "month").textContent).toContain("1 个月前1");
+  });
+
+  it("shows only the full list copy when a routed Done item later arrives open", async () => {
+    const folded = lark("folded", { status: "noise", now: "folded" });
+    calls.byId[folded.id] = folded;
+    await act(() => loadRoutedItem(folded.id, undefined));
+    await act(async () => { expect(await setDone(folded, true)).toBe(true); });
+    const rows = () => [...host.querySelectorAll('[data-item="folded"]')];
+    expect(rows().map((row) => row.closest("[data-section]")?.getAttribute("data-section"))).toEqual(["done"]);
+
+    calls.items.push(lark(folded.id, { manager: "assistant", title: "Newer list title" }));
+    await act(() => reloadInbox());
+    expect(rows().map((row) => row.closest("[data-section]")?.getAttribute("data-section"))).toEqual(["action"]);
+    expect(rows()[0].textContent).toContain("Newer list title");
+    await act(async () => root.render(<Inbox id={folded.id} onToggleSidebar={() => {}} />));
+    expect(host.querySelector("[data-item-title]")?.textContent).toContain("Newer list title");
+  });
+
+  it("still fetches the first Done page when history has only an open routed item", async () => {
+    act(() => root.unmount());
+    resetInboxForTests();
+    calls.list = [];
+    const folded = lark("folded", { status: "noise", now: "folded" });
+    calls.byId[folded.id] = folded;
+    await loadRoutedItem(folded.id, undefined);
+    root = createRoot(host);
+    act(() => root.render(<Inbox onToggleSidebar={() => {}} />));
+    await flush();
+    showAll();
+    expect(calls.list.some((c) => c.path.startsWith("/inbox/done?"))).toBe(true);
+    expect(groups("done")).toEqual(["just", "week", "month"]);
   });
 
   it("draws the Jump to down arrow and still opens its groups menu", async () => {
