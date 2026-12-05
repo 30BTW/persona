@@ -9,7 +9,7 @@ import { LANG_MATCHES, LANGS, preferredLanguage } from "./i18n";
 import { rememberHubModules } from "./core/module-hub-storage";
 import {
   brotliCopies, BROTLI_MIN_SIZE, EXPORT_NAME_PLACEHOLDER, FIRST_SCREEN_LOW_ROOM, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes,
-  HASH_PLACEHOLDER, idleImports, localeDirs, nameHashes, placeholderExportNames, placeholderHashes, preloadScript, standalonePages, startupGaps,
+  HASH_PLACEHOLDER, idleImports, localeDirs, nameHashes, placeholderExportNames, placeholderHashes, preloadScript, standalonePages, startupGaps, startupSurplus,
 } from "./startup-preload";
 
 const langs = localeDirs(join(__dirname, "i18n/locales"));
@@ -472,6 +472,33 @@ describe("startup catalog check", () => {
 
   it("passes a string that only looks like a key", () => {
     expect(startupGaps(['y("settings.json");z("unread.")'], keys, ["unread"])).toEqual([]);
+  });
+});
+
+describe("startup catalog surplus (#23435)", () => {
+  const keys = ["common.ok", "common.cancel", "page.title", "page.title_other", "page.step_a", "menu.open", "menu.close", "health.auth_title", "health.timeout_title"];
+
+  it("names the entries none of whose keys the first screen's code could read, in the list's order", () => {
+    const code = ['t("common.ok");t("page.title",{count:n})'];
+    expect(startupSurplus(code, keys, ["common", "menu", "page.step_", "page.title", "health.auth_"])).toEqual(["menu", "page.step_", "health.auth_"]);
+  });
+
+  it("reads every key a literal could begin, as startupGaps does", () => {
+    expect(startupSurplus(['x(`page.step_${n}`)', 'y("health.")'], keys, ["page.step_", "health.auth_", "health.timeout_"])).toEqual([]);
+  });
+
+  it("counts a bare namespace literal as reading all of it, since code could add the name at run time", () => {
+    expect(startupSurplus(['const ns = "menu"'], keys, ["menu", "menu.open"])).toEqual([]);
+  });
+
+  it("does not judge an entry whose namespace has no key among the client's (a module's)", () => {
+    expect(startupSurplus([""], keys, ["module-x", "module-x.a"])).toEqual([]);
+  });
+
+  it("is the mirror of startupGaps: what one asks for the other never calls surplus", () => {
+    const code = ['t("common.ok");t("menu.open");t("page."+k)'];
+    const gaps = startupGaps(code, keys, []);
+    expect(startupSurplus(code, keys, gaps)).toEqual([]);
   });
 });
 

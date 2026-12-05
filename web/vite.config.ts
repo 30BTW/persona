@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, normalizePath, transformWithEsbuild, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { brotliCopies, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, localeDirs, preloadScript, standalonePages, startupGaps } from "./src/startup-preload";
+import { brotliCopies, firstScreenBytes, firstScreenOverBudget, firstScreenRoom, fontStartupScript, gzipBytes, IDLE_TIER_BUDGET, idleImports, localeDirs, preloadScript, standalonePages, startupGaps, startupSurplus } from "./src/startup-preload";
 import { textScale } from "./src/lib/text-scale";
 import { classicWorkerProblem } from "./src/sw-entry-check";
 import { clientKeys, i18nCatalogs, i18nTestCatalogs, moduleIds, namespaceModule, startupEntries } from "./i18n-catalogs";
@@ -189,7 +189,13 @@ function startupPreload(): Plugin {
         // a module's own strings load with its code (core/module-host.ts loadModule), before a page of its own draws
         const modules = moduleIds(meta("en"));
         const keys = clientKeys(meta("en")).filter((key) => !namespaceModule(key.slice(0, key.indexOf(".")), modules));
-        const gaps = startupGaps(chunks.filter((c) => first.has(c.fileName)).map((c) => c.code), keys, startupEntries(meta("en")));
+        const firstCode = chunks.filter((c) => first.has(c.fileName)).map((c) => c.code);
+        const gaps = startupGaps(firstCode, keys, startupEntries(meta("en")));
+        // the other way (#23435): entries whose words the first screen carries though none of its code can read them
+        const surplus = startupSurplus(firstCode, keys, startupEntries(meta("en")));
+        if (surplus.length) {
+          logger?.warn(`startup-preload: src/i18n/startup-namespaces.json lists ${surplus.length} entries the first screen's code cannot read (their words could load with the rest): ${surplus.join(", ")}`);
+        }
         if (gaps.length) {
           throw new Error(`startup-preload: the first screen's code names ${gaps.join(", ")}, which the page reads before the rest of the catalog is in: add them to src/i18n/startup-namespaces.json (a key there takes every key that begins with it, a namespace all of it; list a namespace whole only when the first screen reads most of it)`);
         }

@@ -997,3 +997,36 @@ export function startupGaps(code: string[], keys: Iterable<string>, startup: rea
   const covers = (wider: string, entry: string) => wider !== entry && (wider.includes(".") ? entry.startsWith(wider) : entry.startsWith(`${wider}.`));
   return [...gaps].filter((entry) => ![...gaps].some((wider) => covers(wider, entry))).sort();
 }
+
+/**
+ * The mirror of startupGaps (#23435): the entries of the startup list that hold no key the first screen's chunks
+ * (`code`) could read, by the same rule (a key literal reads every key that begins with it), so that the first screen
+ * carries their words for nothing: the code that reads them runs only after the rest of the catalog is in. A bare
+ * namespace literal ("ns") counts as reading the whole namespace, since code could put a name after it at run time
+ * (client keys begin with a literal namespace, src/i18n/key-literals.test.ts, so nothing else can). An entry whose
+ * namespace has no key among `keys` (a module's, which loads with its code) is not judged. Build time only.
+ */
+export function startupSurplus(code: string[], keys: Iterable<string>, startup: readonly string[]): string[] {
+  const byNamespace = new Map<string, string[]>();
+  for (const key of keys) {
+    const ns = key.slice(0, key.indexOf("."));
+    const list = byNamespace.get(ns);
+    if (list) list.push(key);
+    else byNamespace.set(ns, [key]);
+  }
+  const read = new Set<string>();
+  const whole = new Set<string>();
+  for (const c of code) {
+    for (const [, ns, name] of c.matchAll(/["'`]([a-z0-9][a-z0-9-]*)\.(\w*)/g)) {
+      for (const key of byNamespace.get(ns) ?? []) if (key.startsWith(`${ns}.${name}`)) read.add(key);
+    }
+    for (const [, ns] of c.matchAll(/["'`]([a-z0-9][a-z0-9-]*)["'`]/g)) if (byNamespace.has(ns)) whole.add(ns);
+  }
+  return startup.filter((entry) => {
+    const ns = entry.includes(".") ? entry.slice(0, entry.indexOf(".")) : entry;
+    const own = byNamespace.get(ns);
+    if (!own || whole.has(ns)) return false;
+    const holds = startupMatcher([entry]);
+    return !own.some((key) => holds(key) && read.has(key));
+  });
+}
