@@ -16,6 +16,7 @@ import { getTasksKernelState, subscribeTasksKernelState, tasksKernelLabsSource }
 import { SIDEBAR_KEEP_PLACE_ID, sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { CODE_PROJECTS_LABS_ID, codeProjectsLabsSource } from "../../lib/labs-code-projects";
 import { SIDEBAR_MAIN_TASKS_ID, sidebarMainTasksLabsSource } from "../../lib/labs-sidebar-main-tasks";
+import { settingsV2LabsSource } from "../../lib/labs-settings-v2";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
 import { getTodosV2State, subscribeTodosV2State, todosV2LabsSource } from "../../lib/labs-todos-v2";
 import { sameManager, shownManager, useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
@@ -45,6 +46,7 @@ const assistantSources = {
   tasks_kernel: tasksKernelLabsSource,
   timeline_highlights: timelineHighlightsLabsSource,
   agents_highlights: agentsHighlightsLabsSource,
+  settings_v2: settingsV2LabsSource,
 };
 
 function TodosV2AfterFields({ manager }: { manager: string }) {
@@ -92,6 +94,8 @@ function TodosV2AfterFields({ manager }: { manager: string }) {
 }
 
 function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly LabId[] }) {
+  const offersSettingsV2 = useStore(({ assistant }) =>
+    labsProfileMatches(assistant, manager) && typeof assistant.settings_v2 === "boolean");
   const card = (id: LabId, source: ConfigurationSource) => (
     <div key={source.key} className="mb-6">
       <ConfigurationForm
@@ -112,7 +116,8 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
   );
   return (
     <>
-      {manager ? ASSISTANT_LABS.map((id) => card(id, assistantSources[id](manager))) : <Loading />}
+      {manager ? ASSISTANT_LABS.map((id) => id === "settings_v2" && !offersSettingsV2
+        ? null : card(id, assistantSources[id](manager))) : <Loading />}
       {card(TERMINAL_LABS_ID, terminal)}
       <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} /></div>
       <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} /></div>

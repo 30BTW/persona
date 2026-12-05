@@ -1,6 +1,6 @@
 import type { AssistantInfo } from "./types";
 
-export const ASSISTANT_LABS = ["todos_v2", "tasks_kernel", "timeline_highlights", "agents_highlights"] as const;
+export const ASSISTANT_LABS = ["todos_v2", "tasks_kernel", "timeline_highlights", "agents_highlights", "settings_v2"] as const;
 export const TERMINAL_LABS_ID = "terminal";
 export const LABS_CATALOG = [...ASSISTANT_LABS, TERMINAL_LABS_ID] as const;
 export type LabId = (typeof LABS_CATALOG)[number];

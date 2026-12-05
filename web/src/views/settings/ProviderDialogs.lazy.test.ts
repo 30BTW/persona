@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Settings draws the provider list, never the wizard or the import until a click opens one: their code (and
 // ProviderPaste / ProviderScope, which only the wizard uses) loads on that first open, not with every Settings page
-// (Settings.tsx, lazyOverlay / lazyDialog).
+// (SettingsLegacy.tsx, lazyOverlay / lazyDialog).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -32,7 +32,7 @@ describe("the provider dialogs boundary", () => {
   });
 
   it("loads them in Settings on the first open", () => {
-    const settings = readFileSync(new URL("../Settings.tsx", import.meta.url), "utf8");
+    const settings = readFileSync(new URL("../SettingsLegacy.tsx", import.meta.url), "utf8");
     expect(settings).toMatch(/lazyOverlay\(\(\) => import\("\.\/settings\/ProviderWizard"\)\.then\(\(m\) => m\.ProviderWizard\)\)/);
     expect(settings).toMatch(/lazyDialog\(\(\) => import\("\.\/settings\/ProviderImport"\)\.then\(\(m\) => m\.ProviderImport\)\)/);
     expect(settings).toMatch(/useOpened\(editing !== null\)/);

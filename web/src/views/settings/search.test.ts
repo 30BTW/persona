@@ -9,7 +9,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 // The pages the search covers, by the files that draw their rows. Lists of things (connectors, channels, extensions,
 // assistants, purposes, profiles) are named by what is in them, not by fixed labels, and are left out.
 const PAGES = [
-  "../Settings.tsx",
+  "../SettingsLegacy.tsx",
   "./LookSettings.tsx",
   "./LanguageRow.tsx",
   "./AccountLanguageRow.tsx",

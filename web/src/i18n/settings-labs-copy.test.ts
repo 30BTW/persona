@@ -18,6 +18,14 @@ describe("Settings › Labs copy", () => {
     expect(Object.keys(copy).some(key => key.startsWith("integrations_v2_"))).toBe(false);
   });
 
+  it.each(Object.entries(locales))("%s explains the Settings preview and how to turn it off", (_language, copy) => {
+    expect(copy.settings_v2_title).toMatch(/\S/);
+    expect(copy.settings_v2_hint).toMatch(/\S/);
+    expect(copy.settings_v2_scope).toMatch(/\S/);
+    expect(copy.settings_v2_activation).toMatch(/\S/);
+    expect(copy.settings_v2_rollback).toMatch(/\S/);
+  });
+
   it("unifies Todos v2 glossary across en, zh-Hans, and ja (#18345)", () => {
     // Needs you: Japanese unifies to 要対応 across todos + labs
     expect(jaTodos.section_waiting).toBe("要対応");

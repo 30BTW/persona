@@ -58,7 +58,7 @@ describe("page top bars (#16462)", () => {
     const read = new Set(bars.map((bar) => bar.file));
     for (const page of [
       "features/todos/TodoViewHeader.tsx", "views/inbox/Inbox.tsx", "views/assistant/Routines.tsx", "views/knowledge/KBList.tsx", "views/Home.tsx",
-      "views/Machines.tsx", "views/StarredMessages.tsx", "views/WorkspaceBoard.tsx", "views/Settings.tsx",
+      "views/Machines.tsx", "views/StarredMessages.tsx", "views/WorkspaceBoard.tsx", "views/SettingsLegacy.tsx",
     ]) {
       expect(read).toContain(page);
     }

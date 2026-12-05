@@ -226,6 +226,14 @@ export interface ModuleSettingsSearch {
   anchors?: readonly string[];
 }
 
+/** A Settings mount declared by an enabled module. Each descriptor keeps its existing renderer contract. */
+export type SettingsContribution = Readonly<{ module: string } & (
+  | { kind: "tab"; tab: Readonly<ModuleSettingsTab> }
+  | { kind: "row"; place: SettingsRowPlace }
+  | { kind: "models-page"; page: Readonly<ModuleModelsPage> }
+  | { kind: "search"; entry: Readonly<ModuleSettingsSearch> }
+)>;
+
 /** The typed slots a module may fill in the New Agent dialog (#19426). */
 export type NewAgentSlot = "advanced.options";
 export const NEW_AGENT_SLOTS: readonly NewAgentSlot[] = ["advanced.options"];
@@ -909,6 +917,16 @@ export async function takeAnsweredCall(call: AnsweredCall, s?: Pick<State, "feat
 }
 
 export { enabledSettingsTabs } from "./module-settings";
+
+/** Project the enabled descriptors on read. The registry and its module loaders still own the mounts. */
+export function enabledSettingsContributions(s?: HubState): readonly SettingsContribution[] {
+  return enabledModules(s).flatMap((d) => [
+    ...(d.settingsTabs ?? []).map((tab) => ({ kind: "tab" as const, module: d.id, tab })),
+    ...(d.settingsRows ?? []).map((place) => ({ kind: "row" as const, module: d.id, place })),
+    ...(d.modelsPages ?? []).map((page) => ({ kind: "models-page" as const, module: d.id, page })),
+    ...(d.settingsSearch ?? []).map((entry) => ({ kind: "search" as const, module: d.id, entry })),
+  ]);
+}
 
 /** The enabled modules' Settings › Models sub-pages. */
 export function enabledModelsPages(s?: Pick<State, "features" | "loaded">): (ModuleModelsPage & { module: string })[] {

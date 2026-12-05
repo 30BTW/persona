@@ -7,7 +7,7 @@ import { href, parse } from "../lib/router";
 import { getState, reset, subscribe } from "../lib/store";
 
 const setState = (patch: Partial<ReturnType<typeof getState>>) => Object.assign(getState(), patch);
-import { cardRendererOf, CHAT_SLOTS, chatSlotFillers, SHELL_SLOTS, shellSlotFillers, connectModuleHub, CORE_CARD_KINDS, enabledSettingsTabs, hubServes, loadedModule, MODULE_API, MODULES_FEATURE, moduleFeature, enabledNavItems, moduleExtensionAt, moduleKBKindAt, loadModule, moduleNavKey, moduleRouteAt, moduleState, moduleTitle, registeredModules, registerModule, resetModulesForTest, settingsRowFillers, standaloneAt, standaloneOn, subscribeModules, takeAnsweredCall, TASKS_SLOTS, tasksSlotFillers, type ModuleDescriptor } from "./module-host";
+import { cardRendererOf, CHAT_SLOTS, chatSlotFillers, SHELL_SLOTS, shellSlotFillers, connectModuleHub, CORE_CARD_KINDS, enabledSettingsContributions, enabledSettingsTabs, hubServes, loadedModule, MODULE_API, MODULES_FEATURE, moduleFeature, enabledNavItems, moduleExtensionAt, moduleKBKindAt, loadModule, moduleNavKey, moduleRouteAt, moduleState, moduleTitle, registeredModules, registerModule, resetModulesForTest, settingsRowFillers, standaloneAt, standaloneOn, subscribeModules, takeAnsweredCall, TASKS_SLOTS, tasksSlotFillers, type ModuleDescriptor } from "./module-host";
 import { forgetModuleSwitches, moduleSwitchedOff, setModuleSwitchedOff } from "./module-switch";
 
 const code = vi.fn(async () => ({ Page: () => null }));
@@ -434,6 +434,32 @@ describe("chat slots, Settings categories and card renderers", () => {
     setState({ loaded: true, features: [MODULES_FEATURE] });
     expect(enabledSettingsTabs()).toEqual([]);
     expect(cardRendererOf("garden-card")).toBeUndefined();
+  });
+
+  it("projects the four Settings mounts from enabled descriptors without loading module code", () => {
+    const tab = { key: "garden", label: () => "Garden", hint: () => "Garden preferences", icon: "heart", group: "device" } as const;
+    const page = { key: "garden", label: tab.label, hint: tab.hint, anchors: ["garden-models"] } as const;
+    const entry = { tab: "models", group: tab.label, anchor: "garden-models", modelsPage: page.key } as const;
+    registerModule(garden({ settingsTabs: [tab], settingsRows: ["models.computers"], modelsPages: [page], settingsSearch: [entry] }));
+    const contributions = enabledSettingsContributions();
+    expect(contributions).toEqual([
+      { kind: "tab", module: "garden", tab },
+      { kind: "row", module: "garden", place: "models.computers" },
+      { kind: "models-page", module: "garden", page },
+      { kind: "search", module: "garden", entry },
+    ]);
+    const first = contributions[0];
+    expect(first?.kind === "tab" && first.tab).toBe(tab);
+    expect(code).not.toHaveBeenCalled();
+    expect(strings).not.toHaveBeenCalled();
+
+    setModuleSwitchedOff("garden", true);
+    expect(enabledSettingsContributions()).toEqual([]);
+    setModuleSwitchedOff("garden", false);
+    setState({ loaded: true, features: [MODULES_FEATURE] });
+    expect(enabledSettingsContributions()).toEqual([]);
+    setState({ features: [MODULES_FEATURE, moduleFeature("garden")] });
+    expect(enabledSettingsContributions()).toEqual(contributions);
   });
 
   it("keeps CORE_CARD_KINDS to the pending-card kinds lib/types.ts names", async () => {

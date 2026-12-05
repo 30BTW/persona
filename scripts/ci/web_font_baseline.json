@@ -81,7 +81,7 @@
  "web/src/views/Palette.tsx": 13,
  "web/src/views/PasswordLogin.tsx": 8,
  "web/src/views/PersonaAssistant.tsx": 8,
- "web/src/views/Settings.tsx": 47,
+ "web/src/views/SettingsLegacy.tsx": 47,
  "web/src/views/ShellSwitch.tsx": 2,
  "web/src/views/ShortcutHelp.tsx": 6,
  "web/src/views/Sidebar.tsx": 20,

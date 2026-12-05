@@ -7,6 +7,7 @@ const root = new URL("../../", import.meta.url);
 const retiredPages = ["Extensions", "Channels", "Connectors", "HubConnector", "FeishuBot", "ChannelResource"];
 // each module, and the modules allowed to import it statically (admin/ is an entry of its own)
 const pages: Record<string, string[]> = {
+  SettingsV2Entry: [],
   IntegrationDetail: [],
   Integrations: [],
   ExtensionMarket: ["admin/pages/Extensions.tsx"],
@@ -57,7 +58,7 @@ describe("Settings loading boundaries", () => {
       const text = readFileSync(file, "utf8");
       for (const [name, allowed] of Object.entries(pages)) {
         if (allowed.includes(rel)) continue;
-        const staticImport = new RegExp(`^(?:import|export)\\s+(?!type\\b)[^;]*from\\s+["'](?:\\.{1,2}/)+(?:views/)?(?:settings/)?(?:integrations/)?${name}["']`, "m");
+        const staticImport = new RegExp(`^(?:import|export)\\s+(?!type\\b)[^;]*from\\s+["'](?:\\.{1,2}/)+(?:views/)?(?:settings(?:-v2)?/)?(?:integrations/)?${name}["']`, "m");
         expect(text, `${rel} imports ${name}`).not.toMatch(staticImport);
       }
     }
@@ -70,7 +71,7 @@ describe("Settings loading boundaries", () => {
   });
 
   it("loads Integrations from Settings and its detail from the catalog on demand", () => {
-    const settings = readFileSync(new URL("../Settings.tsx", import.meta.url), "utf8");
+    const settings = readFileSync(new URL("../SettingsLegacy.tsx", import.meta.url), "utf8");
     expect(settings).toContain('const Integrations = lazyPage(() => import("./settings/Integrations").then((m) => m.Integrations))');
     expect(settings).not.toMatch(new RegExp(`["']\\./settings/(?:${retiredPages.join("|")})(?:\\.tsx)?["']`));
     const integrations = readFileSync(new URL("./Integrations.tsx", import.meta.url), "utf8");
@@ -78,7 +79,7 @@ describe("Settings loading boundaries", () => {
   });
 
   it("loads extension UI when a launcher's extension sections mount", () => {
-    const settings = readFileSync(new URL("../Settings.tsx", import.meta.url), "utf8");
+    const settings = readFileSync(new URL("../SettingsLegacy.tsx", import.meta.url), "utf8");
     expect(settings).not.toMatch(/^import\s+[^;]*from\s+["']\.\/settings\/ExtensionView["']/m);
     expect(settings).toContain('lazyPage(() => import("./settings/ExtensionView").then((m) => m.LauncherExtensionSections))');
   });
@@ -93,18 +94,18 @@ describe("Settings loading boundaries", () => {
   it("keeps the Sources renderer and graph on demand in every host", () => {
     const loader = readFileSync(new URL("../subscriptions/lazy-sources.ts", import.meta.url), "utf8");
     expect(loader).toMatch(/lazyPage\(\(\) => import\("\.\/SourcesUI"\)/);
-    for (const path of ["../Settings.tsx", "./Integrations.tsx", "./IntegrationDetail.tsx", "./integrations/IntegrationsFlow.tsx", "../subscriptions/SubscriptionsPage.tsx"]) {
+    for (const path of ["../SettingsLegacy.tsx", "./Integrations.tsx", "./IntegrationDetail.tsx", "./integrations/IntegrationsFlow.tsx", "../subscriptions/SubscriptionsPage.tsx"]) {
       const source = readFileSync(new URL(path, import.meta.url), "utf8");
       expect(source, path).not.toMatch(/^import\s+(?!type\b)[^;]*from\s+["'][^"']*\/Sources(?:UI|Graph)["']/m);
     }
   });
 
   it("keeps Labs and its forms off the sidebar's import path", () => {
-    const settings = readFileSync(new URL("../Settings.tsx", import.meta.url), "utf8");
+    const settings = readFileSync(new URL("../SettingsLegacy.tsx", import.meta.url), "utf8");
     expect(settings).toMatch(/const LabsSettings = lazyPage\(\(\) => import\("\.\/settings\/Labs"\)/);
     for (const path of ["views/SidebarParts.tsx", "lib/labs-catalog.ts", "lib/labs-seen.ts"]) {
       const source = readFileSync(new URL(path, root), "utf8");
-      expect(source, path).not.toMatch(/^import\s+(?!type\b)[^;]*from\s+["'][^"']*\/(?:Labs|ConfigurationForm|labs-seen-write|labs-(?:terminal|todos-v2|integrations-v2|timeline-highlights|agents-highlights))["']/m);
+      expect(source, path).not.toMatch(/^import\s+(?!type\b)[^;]*from\s+["'][^"']*\/(?:Labs|ConfigurationForm|labs-seen-write|labs-(?:terminal|todos-v2|integrations-v2|timeline-highlights|agents-highlights|settings-v2))["']/m);
     }
   });
 });
