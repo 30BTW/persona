@@ -14,8 +14,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/netproxy"
 	"github.com/nwverse/persona/server/internal/proto"
-	"golang.org/x/net/http/httpproxy"
 )
 
 const discoveryPageLimit = 100
@@ -307,15 +307,11 @@ func (s *Service) discoverChannel(ctx context.Context, c *storedChannel) error {
 	if err != nil {
 		return errModelDiscovery
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	if c.Proxy != "" {
-		proxy, err := url.Parse(c.Proxy)
-		if err != nil || proxy.Host == "" {
-			return errModelDiscovery
-		}
-		proxyFor := (&httpproxy.Config{HTTPProxy: proxy.String(), HTTPSProxy: proxy.String(), NoProxy: c.NoProxy}).ProxyFunc()
-		transport.Proxy = func(r *http.Request) (*url.URL, error) { return proxyFor(r.URL) }
+	// A channel without its own proxy follows the hub process's proxy environment; a channel proxy overrides it and
+	// applies the channel's NoProxy. The helper owns parsing and keeps a malformed proxy a generic discovery failure.
+	transport, err := netproxy.ChannelTransport(c.Proxy, c.NoProxy)
+	if err != nil {
+		return errModelDiscovery
 	}
 	defer transport.CloseIdleConnections()
 	models, err := fetchDiscoveredModels(ctx, &http.Client{Transport: transport, Timeout: discoveryTimeout}, address, key, c.Auth, headers)
