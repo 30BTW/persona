@@ -95,19 +95,7 @@ func (k *inboxSnapshots) find(cursor string, shape inboxShape, now time.Time) *i
 // same items, used again, else a new one, the oldest going past inboxSnapshotsMax.
 func (k *inboxSnapshots) note(shape inboxShape, ids []string, raw [][]byte, now time.Time) *inboxSnapshot {
 	k.start()
-	items := make(map[string]uint64, len(ids))
-	var whole maphash.Hash
-	whole.SetSeed(k.seed)
-	var num [8]byte
-	for i, id := range ids {
-		sum := maphash.Bytes(k.seed, raw[i])
-		items[id] = sum
-		_, _ = whole.WriteString(id)
-		_ = whole.WriteByte(0)
-		_, _ = whole.Write(strconv.AppendUint(num[:0], sum, 16))
-		_ = whole.WriteByte(0)
-	}
-	sum := whole.Sum64()
+	items, sum := inboxview.HashItems(k.seed, ids, raw)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.expire(now)

@@ -34,6 +34,7 @@
   "concluded": "Assistant’s conclusion",
   "done_user": "You marked it done",
   "done_dismissed": "You dismissed it",
+  "done_aged_out": "Archived after inactivity",
   "done_todo": "Added to your to-dos",
   "merged_from": "Merged from {n} rows",
   "unmerged": "Split into separate rows again",

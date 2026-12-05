@@ -78,6 +78,12 @@ for (const lang of LANGS) {
       });
     }
 
+    it("labels automatically archived noise", async () => {
+      await initI18n(lang);
+      const words = { en: "Archived after inactivity", "zh-Hans": "因长时间无更新已归档", ja: "更新がないためアーカイブ済み" };
+      expect(nowText(item({ now: "done_aged_out", done_by: "aged_out", done_at: "2026-12-05T00:00:00Z" }))).toBe(words[lang]);
+    });
+
     it("uses the local clock today, tomorrow, and a date farther ahead", async () => {
       await initI18n(lang);
       vi.useFakeTimers();

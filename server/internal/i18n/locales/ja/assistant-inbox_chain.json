@@ -30,6 +30,7 @@
   "concluded": "アシスタントの結論",
   "done_user": "処理済みにしました",
   "done_dismissed": "無視しました",
+  "done_aged_out": "更新がないためアーカイブ済み",
   "done_todo": "ToDoに追加しました",
   "merged_from": "{n}件をまとめました",
   "unmerged": "元の項目に戻しました",

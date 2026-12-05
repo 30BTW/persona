@@ -2,6 +2,7 @@ package inboxview
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -118,4 +119,83 @@ func ThingTag(tags []connector.Tag, key string) string {
 		}
 	}
 	return ""
+}
+
+// SourceReadErrors retains the read errors still applicable after a collection
+// round and reports whether the set changed. Mail account errors are tracked separately.
+func SourceReadErrors(previous map[string]string, r assistantwire.InboxRound) (map[string]string, bool) {
+	next := map[string]string{}
+	for id, code := range previous {
+		if _, there := r.Names[id]; r.Names == nil || there {
+			next[id] = code
+		}
+	}
+	for _, src := range r.Sources {
+		if src.ReadError != "" {
+			next[src.ID] = src.ReadError
+		} else {
+			delete(next, src.ID)
+		}
+	}
+	if r.MailReadError != "" {
+		next["mail"] = string(r.MailReadError)
+	} else if r.Round == assistantwire.RoundFull {
+		delete(next, "mail")
+	}
+	changed := len(next) != len(previous)
+	for id, code := range next {
+		changed = changed || previous[id] != code
+	}
+	return next, changed
+}
+
+// MailReadNotices computes the visible notices and legacy failure counts for a
+// completed mail read. A nil read clears the notices and counts when mail is removed.
+func MailReadNotices(mail *assistantwire.InboxMailRead, previousNotices map[string]assistantwire.InboxMailFailed,
+	previousFailures map[string]int, failureLimit int,
+) (map[string]assistantwire.InboxMailFailed, map[string]int) {
+	notices := map[string]assistantwire.InboxMailFailed{}
+	failures := map[string]int{}
+	if mail != nil {
+		for _, f := range mail.Failed {
+			if f.ID == "" || f.ReadError == "" {
+				continue
+			}
+			switch f.Notice {
+			case assistantwire.MailReadVisible:
+				notices[f.ID] = f
+				continue
+			case assistantwire.MailReadPending:
+				continue
+			}
+			n := min(previousFailures[f.ID]+1, failureLimit)
+			failures[f.ID] = n
+			_, alreadyShown := previousNotices[f.ID]
+			if f.ReadError == assistantwire.ReadLoginRefused || n == failureLimit || alreadyShown {
+				notices[f.ID] = f
+			}
+		}
+	}
+	return notices, failures
+}
+
+// WithoutCounts clears extra.count for a source that does not define it
+// (InboxSource.Counts), so each move counts once.
+func WithoutCounts(things []connector.InboxThing) []connector.InboxThing {
+	var out []connector.InboxThing
+	for i, t := range things {
+		if t.Extra == nil || t.Extra.Count == 0 {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(things)
+		}
+		x := *t.Extra
+		x.Count = 0
+		out[i].Extra = &x
+	}
+	if out == nil {
+		return things
+	}
+	return out
 }

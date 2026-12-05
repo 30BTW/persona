@@ -3,6 +3,7 @@ package assistant
 import (
 	"maps"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -17,28 +18,7 @@ func (b *inboxBook) recordMailReads(r assistantwire.InboxRound) bool {
 	if _, there := r.Names["mail"]; r.MailReadError != "" || r.Mail == nil && (r.Names == nil || there) {
 		return false
 	}
-	notices := map[string]assistantwire.InboxMailFailed{}
-	failures := map[string]int{}
-	if r.Mail != nil {
-		for _, f := range r.Mail.Failed {
-			if f.ID == "" || f.ReadError == "" {
-				continue
-			}
-			switch f.Notice {
-			case assistantwire.MailReadVisible:
-				notices[f.ID] = f
-				continue
-			case assistantwire.MailReadPending:
-				continue
-			}
-			n := min(b.mailReadFailures[f.ID]+1, mailNoticeFailures)
-			failures[f.ID] = n
-			_, alreadyShown := b.mailReadErrs[f.ID]
-			if f.ReadError == assistantwire.ReadLoginRefused || n == mailNoticeFailures || alreadyShown {
-				notices[f.ID] = f
-			}
-		}
-	}
+	notices, failures := inboxview.MailReadNotices(r.Mail, b.mailReadErrs, b.mailReadFailures, mailNoticeFailures)
 	changed := !maps.Equal(notices, b.mailReadErrs)
 	b.mailReadErrs, b.mailReadFailures = notices, failures
 	return changed

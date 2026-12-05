@@ -6,6 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxage"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 )
@@ -175,6 +177,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		// Recovery must not wake or maintain any unrelated Inbox item.
 		return nil
 	}
+	s.ageOutInboxNoise(ctx, now)
 	s.handoffLarkMentions(ctx)
 	if st := s.inboxDB(); st != nil {
 		s.purgeInboxHistory(ctx, st, now)
@@ -190,6 +193,66 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	s.translateInbox(ctx)
 	s.admitInbox(ctx, batch, todo)
 	return nil
+}
+
+func (it *InboxItem) noiseCanAgeOut(cutoff time.Time) bool {
+	if !inboxage.PastCutoff(it.UpdatedAt, cutoff) {
+		return false
+	}
+	noise := it.status() == StatusNoise
+	folded := noise && it.nowKey() == NowFolded
+	// Reopening clears the done fields but keeps the filing event in the chain.
+	agedOutBefore := folded && slices.ContainsFunc(it.Chain, func(e InboxChainEntry) bool {
+		return e.Kind == ChainDone && e.By == inboxage.Reason
+	})
+	return inboxage.NewCandidate(it.UpdatedAt, noise, folded,
+		it.Folder != "" && it.FolderBy != FolderByModel, len(it.Handoffs) > 0, it.Follow != nil, it.handled(),
+		it.TodoForward != nil, it.Parent != nil && it.Parent.Kind == ParentTodo,
+		it.Agent != nil && it.Agent.TodoID != "", it.Agent != nil && it.Agent.DeferredAt != nil, agedOutBefore,
+	).Eligible(cutoff)
+}
+
+func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
+	b := &s.inbox
+	cutoff := inboxage.Cutoff(now, inboxWindow)
+	var candidates []string
+	b.mu.Lock()
+	for id, it := range b.items {
+		if it.noiseCanAgeOut(cutoff) {
+			candidates = append(candidates, id)
+		}
+	}
+	b.mu.Unlock()
+	if len(candidates) == 0 {
+		return
+	}
+	// To-do backlinks and task links may live outside the Inbox row.
+	linked := map[string]bool{}
+	if read := s.inboxTodoLinkReader(); read != nil {
+		links, err := read(ctx, candidates)
+		if err != nil {
+			s.logf("inbox: read task links before aging out noise: %v", err)
+			return
+		}
+		for _, link := range links {
+			linked[link.InboxItem] = true
+		}
+	}
+	var writes []*inboxFiling
+	b.mu.Lock()
+	for _, id := range candidates {
+		it := b.items[id]
+		if linked[id] || it == nil || !it.noiseCanAgeOut(cutoff) || b.filing[id] != nil {
+			continue
+		}
+		w := b.beginFiling(it, now, inboxage.Reason)
+		b.file(it, now, w.why)
+		w.close = true
+		b.settleFiling(w)
+		writes = append(writes, w)
+	}
+	b.mu.Unlock()
+	s.saveInboxFilings(ctx, writes)
 }
 
 // inboxMove identifies one activity even if ordinary polling advances its row.
@@ -258,55 +321,13 @@ func (s *Service) handleRecoveredInbox(ctx context.Context, moves []inboxMove) {
 // round's (those it names as failed; a round without mail keeps them, and they go with mail itself). It says whether
 // that changed.
 func (b *inboxBook) recordReads(r assistantwire.InboxRound) bool {
-	next := map[string]string{}
-	for id, code := range b.readErrs {
-		if _, there := r.Names[id]; r.Names == nil || there {
-			next[id] = code
-		}
-	}
-	for _, src := range r.Sources {
-		if src.ReadError != "" {
-			next[src.ID] = src.ReadError
-		} else {
-			delete(next, src.ID)
-		}
-	}
-	if r.MailReadError != "" {
-		next["mail"] = string(r.MailReadError)
-	} else if r.Round == assistantwire.RoundFull {
-		delete(next, "mail")
-	}
-	changed := len(next) != len(b.readErrs)
-	for id, code := range next {
-		changed = changed || b.readErrs[id] != code
-	}
+	next, changed := inboxview.SourceReadErrors(b.readErrs, r)
 	b.readErrs = next
 	mailChanged := b.recordMailReads(r)
 	return changed || mailChanged
 }
 
 // ---- the connectors' ----
-
-// withoutCounts are a source's generic things with no extra.count, for one that does not say what it means there
-// (InboxSource.Counts): each of their moves counts one, as it always did.
-func withoutCounts(things []connector.InboxThing) []connector.InboxThing {
-	var out []connector.InboxThing
-	for i, t := range things {
-		if t.Extra == nil || t.Extra.Count == 0 {
-			continue
-		}
-		if out == nil {
-			out = slices.Clone(things)
-		}
-		x := *t.Extra
-		x.Count = 0
-		out[i].Extra = &x
-	}
-	if out == nil {
-		return things
-	}
-	return out
-}
 
 // collectSource applies one connector's things: its batches go to be related to events (in the background), a
 // migrated connector's things with extra keep the items' own blocks, the others become generic items; then the open
@@ -337,7 +358,7 @@ func (s *Service) collectSource(ctx context.Context, src assistantwire.InboxSour
 		things = generic
 	}
 	if !src.Counts {
-		things = withoutCounts(things)
+		things = inboxview.WithoutCounts(things)
 	}
 	b.mu.Lock()
 	changed = append(changed, b.applyConnector(src.ID, src.Name, things, time.Now())...)

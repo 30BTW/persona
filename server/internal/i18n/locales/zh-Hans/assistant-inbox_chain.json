@@ -30,6 +30,7 @@
   "concluded": "助手的结论",
   "done_user": "你标了已处理",
   "done_dismissed": "你忽略了",
+  "done_aged_out": "因长时间无更新已归档",
   "done_todo": "已转成待办",
   "merged_from": "由 {n} 行合并",
   "unmerged": "已重新拆成单独的行",
