@@ -336,8 +336,10 @@ func TestNotifyUsage(t *testing.T) {
 		"no title":      {},
 		"empty title":   {" "},
 		"three words":   {"a", "b", "c"},
-		"unknown flag":  {"a", "--loud"},
-		"strict, empty": {"--strict"},
+		"unknown flag":     {"a", "--loud"},
+		"strict, empty":    {"--strict"},
+		"bad push level":   {"a", "--push-level", "P9"},
+		"lower push level": {"a", "--push-level", "p0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fake{reply: `{"sent":true}`}
@@ -382,5 +384,32 @@ func TestNotifyDeploymentOnlyConfirmsReportWithoutPhone(t *testing.T) {
 	}
 	if r = notify(&fake{}, "failed", "--deployment-only"); r.code != ExitUsage {
 		t.Fatalf("report only without report: %+v", r)
+	}
+}
+
+func TestNotifyPushLevelFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		wantLevel string
+		wantError bool
+	}{
+		{"plain omits push_level", []string{"Build done"}, "", false},
+		{"explicit P0", []string{"Alert", "disk full", "--push-level", "P0"}, "P0", false},
+		{"error with explicit P1 override", []string{"Deploy failed", "--error", "--push-level", "P1"}, "P1", true},
+		{"explicit P2", []string{"Digest", "--push-level", "P2"}, "P2", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fake{reply: `{"sent":true}`}
+			if r := notify(f, tc.args...); r.code != ExitOK {
+				t.Fatalf("unexpected result: %+v", r)
+			}
+			in := input(t, f)
+			gotLevel, _ := in["push_level"].(string)
+			gotErr, _ := in["error"].(bool)
+			if gotLevel != tc.wantLevel || gotErr != tc.wantError {
+				t.Fatalf("input = %v, want push_level=%q error=%v", in, tc.wantLevel, tc.wantError)
+			}
+		})
 	}
 }

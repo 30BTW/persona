@@ -690,7 +690,10 @@ func TestScriptNotify(t *testing.T) {
 	if a["title"] != "Build done" || a["body"] != "all green" || a["level"] != "active" || a["silent"] != true || a["session_id"] != "sess-1" {
 		t.Fatalf("first %v", a)
 	}
-	if b["title"] != "⚠️ Tests failed" || b["level"] != "time-sensitive" || b["silent"] != false {
+	if _, has := a["push_level"]; has {
+		t.Fatalf("plain notify must omit push_level so hub default P1 grading applies: %v", a)
+	}
+	if b["title"] != "⚠️ Tests failed" || b["level"] != "time-sensitive" || b["silent"] != false || b["push_level"] != assistantwire.LevelP0 {
 		t.Fatalf("second %v", b)
 	}
 	if _, has := b["session_id"]; has {
@@ -698,6 +701,34 @@ func TestScriptNotify(t *testing.T) {
 	}
 	if got := len([]rune(b["body"].(string))); got != notifyBodyMost {
 		t.Fatalf("body of %d characters, want it cut to %d", got, notifyBodyMost)
+	}
+}
+
+func TestScriptNotifyPushLevelPrecedence(t *testing.T) {
+	h := newScriptHub(t, answerWith(proto.Resolution{}), notifyOK)
+	// Explicit P0 without --error keeps active interruption level and forwards P0.
+	if _, err := nodeclient.NotifyNode(context.Background(), h.dial, nodeclient.NotifyRequest{Title: "Heads up", PushLevel: "P0"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Explicit P1 with --error keeps time-sensitive + warning prefix while honoring explicit P1 override.
+	if _, err := nodeclient.NotifyNode(context.Background(), h.dial, nodeclient.NotifyRequest{Title: "Minor err", Error: true, PushLevel: "P1"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Invalid push_level is rejected locally before reaching the hub.
+	rep, err := nodeclient.NotifyNode(context.Background(), h.dial, nodeclient.NotifyRequest{Title: "Bad", PushLevel: "P9"}, "")
+	if err != nil || rep.Sent || rep.Error == "" {
+		t.Fatalf("invalid push_level = %+v, %v", rep, err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.notified) != 2 {
+		t.Fatalf("notified %v, want 2", h.notified)
+	}
+	if h.notified[0]["level"] != "active" || h.notified[0]["push_level"] != "P0" {
+		t.Fatalf("explicit P0 = %v", h.notified[0])
+	}
+	if h.notified[1]["level"] != "time-sensitive" || h.notified[1]["push_level"] != "P1" {
+		t.Fatalf("error + explicit P1 = %v", h.notified[1])
 	}
 }
 

@@ -69,7 +69,7 @@ one wake, deduplication and the device-only fallback. Never fail a serving healt
 
 ```
 personad ask "question" [--options a,b,c] [--timeout 10m] [--require-remote]
-personad notify "title" [body] [--silent] [--error] [--strict]
+personad notify "title" [body] [--silent] [--error] [--push-level P0|P1|P2] [--strict]
 personad create-direction <name> --project <slug> [--machine <machine-id> --session <session-id>]
 personad write-progress <direction-id> [--reached <text>] [--doing <text>] [--needs-you <text>] [--link <url> ...]
 personad file-session [--machine <machine-id>] --session <session-id> (--direction <direction-id> | --own | --remove)
@@ -94,6 +94,7 @@ Human-readable diagnostics after the `personad ask: ` / `personad notify: ` pref
   or `[y/N]` without options. EOF counts as deny, and Ctrl-C / SIGTERM at that question exits 130. A timeout or a denial is an answer, so neither falls back to the terminal.
 - Without `--strict`, a failure only writes one line to stderr, `Not sent: <reason>` (localized), and the exit code stays 0, so a `set -e` script is never broken by a notification.
   A queued notification (`{"queued":true}`, a resident node in standby) writes nothing and exits 0; with `--strict` it writes `Not sent: <reason>` and exits 1, because nothing was sent yet.
+- Under default-on push grading, plain `personad notify` omits `push_level` (hub default `P1`, held as `ln_p1_held`). `--error` marks the alert `⚠️ ` / `time-sensitive` and defaults `push_level` to `P0` so failure alerts deliver unless overridden. `--push-level P0|P1|P2` explicitly sets the grading urgency and always takes precedence over `--error`.
 - The "confirmation" of `--strict` means it was handed to push or a capable WebSocket connection (`{"sent":true}`), not that the phone displayed it: notification delivery has no receipt anyway (see `../protocol/protocol.md` ("Notifications over the persistent connection (ws_notify)")).
 
 ## Direction writes from outside an Agent session

@@ -6,7 +6,7 @@
 //	    printed; without, an allow / deny card. Exit codes: 0 allowed / an option chosen, 1 denied or handed back,
 //	    2 usage, 3 timeout, 4 the phone cannot be reached, 130 interrupted. On 4 (and on a card handed back to the computer) the question
 //	    is asked in the terminal when stdin is one, unless --require-remote.
-//	personad notify "title" [body] [--silent] [--error] [--strict]
+//	personad notify "title" [body] [--silent] [--error] [--push-level P0|P1|P2] [--strict]
 //	    one notification. Best effort: exit 0 whatever happens, unless --strict (the hub must take it, else exit 1).
 //
 // Both are attributed to the herdr pane the caller runs in (HERDR_PANE_ID and its siblings, nodeclient.HookPane).
@@ -43,7 +43,7 @@ const (
 const askUsage = `usage: personad ask "question" [--options a,b,c] [--timeout 10m] [--require-remote]
   exit: 0 allowed / option chosen (printed), 1 denied, 2 usage, 3 timeout, 4 phone unreachable`
 
-const notifyUsage = `usage: personad notify "title" [body] [--silent] [--error] [--strict] [--deployment-failure JSON] [--deployment-only]
+const notifyUsage = `usage: personad notify "title" [body] [--silent] [--error] [--push-level P0|P1|P2] [--strict] [--deployment-failure JSON] [--deployment-only]
   exit: 0 always (best effort), with --strict 1 when the hub did not take it, 2 usage`
 
 // Runner is what the commands need from the machine they run on (replaced by tests).
@@ -270,6 +270,7 @@ func (r Runner) Notify(ctx context.Context, args []string, stdout, stderr io.Wri
 	fs := newFlags("notify")
 	silent := fs.Bool("silent", false, "")
 	isErr := fs.Bool("error", false, "")
+	pushLevel := fs.String("push-level", "", "")
 	strict := fs.Bool("strict", false, "")
 	deployment := fs.String("deployment-failure", "", "")
 	deploymentOnly := fs.Bool("deployment-only", false, "")
@@ -290,7 +291,14 @@ func (r Runner) Notify(ctx context.Context, args []string, stdout, stderr io.Wri
 		fmt.Fprintln(stderr, "personad notify: --deployment-only requires --deployment-failure")
 		return ExitUsage
 	}
-	req := nodeclient.NotifyRequest{Title: pos[0], Silent: *silent, Error: *isErr, DeploymentOnly: *deploymentOnly}
+	level := strings.TrimSpace(*pushLevel)
+	switch level {
+	case "", "P0", "P1", "P2":
+	default:
+		fmt.Fprintln(stderr, "personad notify: --push-level must be P0, P1 or P2")
+		return ExitUsage
+	}
+	req := nodeclient.NotifyRequest{Title: pos[0], Silent: *silent, Error: *isErr, PushLevel: level, DeploymentOnly: *deploymentOnly}
 	if len(pos) == 2 {
 		req.Body = pos[1]
 	}

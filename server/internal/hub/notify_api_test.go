@@ -561,3 +561,32 @@ func TestNodeScriptNotifyCutsToFit(t *testing.T) {
 		t.Fatal("a body that fits was cut")
 	}
 }
+
+func TestNodeScriptNotifyUnderDefaultPushGrading(t *testing.T) {
+	h := newTestHub(t)
+	c := &client{device: "phone-1", out: make(chan []byte, 8)}
+	addTestClient(h, c)
+	h.onClientMessage(context.Background(), c, []byte(`{"type":"client_hello","features":["ws_notify"]}`))
+	<-c.out
+	m := &Machine{hub: h, cfg: MachineConfig{ID: "box1", Name: "Studio"}}
+	call := func(params string) map[string]any {
+		t.Helper()
+		out, err := m.onRequest(context.Background(), "notify", json.RawMessage(params))
+		if err != nil {
+			t.Fatalf("scriptNotify(%s): %v", params, err)
+		}
+		return out.(map[string]any)
+	}
+	// Plain notify omits push_level -> hub defaults to P1 and holds under default-on push grading.
+	if out := call(`{"title":"Build done","level":"active"}`); out["sent"] != false || out["held"] != true || out["reason"] != interceptReasonP1 {
+		t.Fatalf("plain notify under grading = %v, want held/%s", out, interceptReasonP1)
+	}
+	// --error defaults push_level to P0 on the node -> delivers immediately under default-on push grading.
+	if out := call(`{"title":"⚠️ Deploy failed","body":"exit 1","level":"time-sensitive","push_level":"P0"}`); out["sent"] != true {
+		t.Fatalf("P0 error notify under grading = %v, want sent=true", out)
+	}
+	// Explicit P1 override stays held even when level is time-sensitive.
+	if out := call(`{"title":"⚠️ Minor error","level":"time-sensitive","push_level":"P1"}`); out["sent"] != false || out["held"] != true || out["reason"] != interceptReasonP1 {
+		t.Fatalf("explicit P1 notify under grading = %v, want held/%s", out, interceptReasonP1)
+	}
+}

@@ -104,8 +104,9 @@ type NotifyRequest struct {
 	DeploymentFailure *assistantwire.DeploymentFailure `json:"deployment_failure,omitempty"`
 	Title             string                           `json:"title"`
 	Body              string                           `json:"body,omitempty"`
-	Silent            bool                             `json:"silent,omitempty"` // no sound
-	Error             bool                             `json:"error,omitempty"`  // time-sensitive, marked ⚠️
+	Silent            bool                             `json:"silent,omitempty"`     // no sound
+	Error             bool                             `json:"error,omitempty"`      // time-sensitive, marked ⚠️, defaults push_level to P0
+	PushLevel         string                           `json:"push_level,omitempty"` // optional push grading urgency: P0, P1, or P2
 }
 
 // NotifyReply is the node's answer to a notification: Sent is the hub having taken it (not the phone showing it).
