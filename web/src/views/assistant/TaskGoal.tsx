@@ -4,19 +4,18 @@ import { credentialOwner, errorText } from "../../lib/api";
 import { defaultManager } from "../../lib/manager-choice";
 import { sendRouted } from "../../lib/feed";
 import { personalVerificationAsk, type Todo } from "../../lib/todos";
-import { Icon } from "../../ui/icons";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Button, Dialog, toast } from "../../ui/atoms";
 
 /** The manager has classified this as a goal, never a countable acceptance criterion. */
 export function TaskGoal({ todo }: { todo: Todo }) {
   const goal = todo.goal_review;
   if (!goal) return null;
-  return <details data-task-goal className="group mt-2 min-w-0 text-meta">
-    <summary className="touch-hit flex cursor-pointer items-baseline gap-2 text-ink-2">
-      <span className="shrink-0">{t("assistant-taskbrief.goal")}</span><span className="min-w-0 truncate">{goal.text}</span><Icon name="chevron" size={14} className="ml-auto shrink-0 text-ink-3 group-open:rotate-180" />
-    </summary>
+  return <DisclosureSection data-task-goal className="mt-2 min-w-0 text-meta" chevron="end" chevronSize={14} chevronClassName="ml-auto text-ink-3"
+    headerClassName="touch-hit flex w-full min-w-0 items-baseline gap-2 text-ink-2"
+    header={<><span className="shrink-0">{t("assistant-taskbrief.goal")}</span><span className="min-w-0 truncate">{goal.text}</span></>}>
     <p className="mt-2 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{todo.brief?.request?.text || goal.text}</p>
-  </details>;
+  </DisclosureSection>;
 }
 
 /** Task-level feedback uses the existing round-bound route, never a synthetic criterion write. */

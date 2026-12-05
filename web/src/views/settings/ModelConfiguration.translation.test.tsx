@@ -71,6 +71,8 @@ describe("independent translation model setting", () => {
       return <ModelConfiguration open={open} onOpen={onOpen} onProviders={() => {}} />;
     }
     await act(async () => root.render(<Harness />)); await flush();
+    // the fine-grained uses are a fold (Advanced overrides) whose rows mount when it opens
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="model-config-advanced-overrides"] > button[aria-expanded="false"]')?.click()); await flush();
     const translationRow = host.querySelector<HTMLElement>('[data-model-purpose="translate"]');
     expect(translationRow).not.toBeNull();
     await act(async () => translationRow!.querySelector("button")!.click()); await flush();

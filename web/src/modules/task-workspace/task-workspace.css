@@ -1798,15 +1798,10 @@
   align-items: center;
   gap: 4px;
   cursor: pointer;
-  list-style: none;
   font-size: var(--text-submeta);
   font-weight: 500;
   color: var(--accent-ink);
   user-select: none;
-}
-
-.tw-hierarchy-parent-trigger::-webkit-details-marker {
-  display: none;
 }
 
 .tw-hierarchy-parent-trigger:hover {

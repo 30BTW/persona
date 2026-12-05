@@ -42,7 +42,12 @@ const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
 const button = (text: string) => [...dialog().parentElement!.querySelectorAll("button")].find((b) => b.textContent === text)!;
 const add = () => button("添加");
 const title = () => dialog().querySelector<HTMLInputElement>("input:not([type])")!;
-const stateNote = () => dialog().querySelector<HTMLTextAreaElement>("details textarea")!;
+/** The state note is under the run continuity fold, mounted when it opens: this opens it first. */
+const stateNote = () => {
+  const header = dialog().querySelector<HTMLButtonElement>("[data-task-continuity] > button[aria-expanded]")!;
+  if (header.getAttribute("aria-expanded") === "false") act(() => header.click());
+  return dialog().querySelector<HTMLTextAreaElement>("[data-task-continuity] textarea")!;
+};
 const type = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);

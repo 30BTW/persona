@@ -90,7 +90,6 @@
   "blocked_other_body": "このコンピューターでの最新のチェックに失敗し、自動修復でも直りませんでした。",
   "blocked_other_fix": "そのコンピューターでキー、ゲートウェイ、CLI を直すか、別のランチャーを選んでください。",
   "blocked_other_clears": "チェックか起動に一度成功すると、この表示は消えます。",
-  "details": "詳細",
   "add_provider": "モデルプロバイダーを追加",
   "manage_launchers": "ランチャーを管理",
   "try_anyway": "それでも使う",

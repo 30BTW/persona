@@ -90,7 +90,6 @@
   "blocked_other_body": "它在这台电脑上最近一次检查未通过，且自动修复未能解决。",
   "blocked_other_fix": "请在该电脑上修复其 Key、网关或命令行工具，或改用其他启动器。",
   "blocked_other_clears": "使用它检查或启动成功一次后，此提示将自动清除。",
-  "details": "详情",
   "add_provider": "添加模型供应商",
   "manage_launchers": "管理启动器",
   "try_anyway": "仍然使用",

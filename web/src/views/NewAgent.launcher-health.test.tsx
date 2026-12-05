@@ -133,6 +133,10 @@ describe("New agent's launcher health", () => {
     expect(help.textContent).toContain("终端中不可用");
     expect(help.textContent).toContain("「work_gw」");
     expect(help.textContent).toContain("~/.bashrc");
+    // the hub's own words are under Original, mounted when it opens
+    const original = q<HTMLButtonElement>('[data-testid="launcher-blocked-detail"] > button[aria-expanded]')!;
+    expect(original.getAttribute("aria-expanded")).toBe("false");
+    act(() => original.click());
     expect(q('[data-testid="launcher-blocked-detail"]')!.textContent).toContain("bash: work_gw: command not found");
     act(() => button("仍然使用").click());
     await flush();

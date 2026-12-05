@@ -151,11 +151,14 @@ describe("ViewMarkdown fenced mermaid blocks", () => {
       root.render(<ViewMarkdown text={md} />);
     });
 
+    // the plain summary shows; the parser's words are the Original fold, mounted when it opens
     await flushUntil(() => {
-      const details = host.querySelector("[data-mermaid] details");
-      expect(details).not.toBeNull();
-      expect(details?.textContent).toContain("Parse error on line 2");
+      expect(host.querySelector("[data-mermaid]")?.textContent).toContain("Syntax error");
     });
+    const original = host.querySelector<HTMLButtonElement>("[data-mermaid] button[aria-expanded]")!;
+    expect(original.getAttribute("aria-expanded")).toBe("false");
+    act(() => original.click());
+    expect(host.querySelector("[data-mermaid]")?.textContent).toContain("Parse error on line 2");
 
     expect(host.querySelector("[data-mermaid-diagram]")).toBeNull();
     expect(host.querySelector("[data-mermaid] pre code")?.textContent).toBe("INVALID diagram -->");

@@ -127,13 +127,19 @@ async function open() {
   await act(async () => row().click());
   await flush();
 }
-async function render() {
+/** The fine-grained uses are a fold (Advanced overrides) whose rows mount when it opens: render() opens it. */
+async function openOverrides() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="model-config-advanced-overrides"] > button[aria-expanded="false"]');
+  if (header) await act(async () => header.click());
+}
+async function render(overrides = true) {
   function Harness() {
     const [open, onOpen] = useState<string | null>(null);
     return <ModelConfiguration open={open} onOpen={onOpen} onProviders={() => {}} />;
   }
   await act(async () => root.render(<Harness />));
   await flush();
+  if (overrides) await openOverrides();
 }
 beforeEach(async () => {
   await initI18n("zh-Hans");
@@ -167,7 +173,7 @@ describe.each([
   });
 
   it("keeps three everyday roles on the main screen and folds the other execution groups", async () => {
-    await render();
+    await render(false);
     const primary = [...host.querySelectorAll<HTMLElement>("[data-primary-purpose]")];
     expect(primary.map((el) => el.dataset.primaryPurpose)).toEqual(["assistant", "agent.new", "kb"]);
     expect(primary.map((el) => el.textContent)).toEqual([
@@ -175,8 +181,9 @@ describe.each([
       expect.stringContaining("编程"),
       expect.stringContaining("轻量后台任务"),
     ]);
-    const advanced = host.querySelector<HTMLDetailsElement>('[data-testid="model-config-advanced-overrides"]')!;
-    expect(advanced.open).toBe(false);
+    const advanced = host.querySelector<HTMLElement>('[data-testid="model-config-advanced-overrides"]')!;
+    expect(advanced.querySelector(":scope > button")!.getAttribute("aria-expanded")).toBe("false");
+    await openOverrides();
     expect(advanced.textContent).toContain("后台进程 · claude -p");
     expect(row().textContent).toContain("后台进程 · claude -p");
     expect(row().querySelector(".rounded-full")?.classList.contains("whitespace-normal")).toBe(true);
@@ -704,10 +711,13 @@ describe("Server-resolved defaults, origins, warnings, and jump links (#18754)",
         expect(Boolean(overview.compareDocumentPosition(profilesGroup) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
       }
 
-      const advanced = host.querySelector<HTMLDetailsElement>('[data-testid="model-config-advanced"]');
+      const advanced = host.querySelector<HTMLElement>('[data-testid="model-config-advanced"]');
       expect(advanced).not.toBeNull();
-      expect(advanced?.open).toBe(false);
+      const advancedHeader = advanced!.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")!;
+      expect(advancedHeader.getAttribute("aria-expanded")).toBe("false");
+      await act(async () => advancedHeader.click());
       expect(advanced?.textContent).toContain(t("settings-modelconfiguration.manage_providers"));
+      await openOverrides();
 
       const childRow = host.querySelector(`[data-model-purpose="${current.id}"]`)!;
       expect(childRow.querySelector('[data-testid="purpose-pinned-badge"]')?.textContent).toBe(t("settings-modelconfiguration.pinned_badge"));

@@ -60,7 +60,9 @@ beforeEach(()=>{
  host=document.createElement('div');document.body.append(host);root=createRoot(host);
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();resetManagerChoice();vi.unstubAllGlobals();});
-const expand=async(open=true)=>{await act(async()=>{document.querySelector<HTMLDetailsElement>('details')!.open=open;document.querySelector('details')!.dispatchEvent(new Event('toggle'));});await flush();};
+// the execution options are a fold (DisclosureSection): its header says whether it is open, its fields mount when it opens
+const executionHeader=()=>document.querySelector<HTMLButtonElement>('[data-task-execution] > button[aria-expanded]')!;
+const expand=async(open=true)=>{if((executionHeader().getAttribute('aria-expanded')==='true')!==open)await act(async()=>executionHeader().click());await flush();};
 const render=async(task=saved,key='initial',expanded=true)=>{await act(async()=>root.render(<><TaskEditor key={key} task={task} onSaved={onSaved} onClose={onClose} onDeleted={()=>{}}/><Toasts/></>));await flush();if(expanded)await expand();};
 
 it('reads execution defaults and catalogs through the same chosen assistant as the task PUT',async()=>{
@@ -86,9 +88,9 @@ it('reads execution defaults and catalogs through the same chosen assistant as t
 
 it('previews inherited execution above the prompt while collapsed and keeps defaults inherited on save',async()=>{
  await render(saved,'defaults',false);
- const details=document.querySelector<HTMLDetailsElement>('details')!;
- expect(details.open).toBe(false);
- expect(details.querySelector('summary')!.textContent).toContain('Assistant · claude · main-model · high');
+ const details=document.querySelector<HTMLElement>('[data-task-execution]')!;
+ expect(executionHeader().getAttribute('aria-expanded')).toBe('false');
+ expect(executionHeader().textContent).toContain('Assistant · claude · main-model · high');
  expect(details.compareDocumentPosition(document.querySelector('textarea')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  await expand();
  for(const label of ['execution_computer','execution_directory']) expect(field(t(`assistant-taskeditor.${label}`)).value).toBe('');
@@ -104,7 +106,7 @@ it('saves an agent, a model and a directory without changing Main chat; reopens 
  await render();
  await pickAgent('codex');
  await expand(false);
- expect(document.querySelector('summary')!.textContent).toContain('agents · codex · agent-default · high');
+ expect(executionHeader().textContent).toContain('agents · codex · agent-default · high');
  await expand();
  const modelButton=[...document.querySelectorAll('button')].find((b)=>b.getAttribute('aria-expanded')==='false'&&b.querySelector('span'))!;
  await act(async()=>modelButton.click());await flush();
@@ -112,7 +114,7 @@ it('saves an agent, a model and a directory without changing Main chat; reopens 
  expect(modelChoice).toBeTruthy();await act(async()=>modelChoice.click());await flush();
  await change(field(t('settings-modelconfiguration.effort')),'high');
  await expand(false);
- expect(document.querySelector('summary')!.textContent).toContain('agents · codex · test-model · high');
+ expect(executionHeader().textContent).toContain('agents · codex · test-model · high');
  await expand();
  await change(field(t('assistant-taskeditor.execution_directory')),'/work/project');
  await click(t('common.save'));
@@ -265,6 +267,7 @@ it('saves execution choices for a fresh recurring task while retaining its sourc
  await change(field(t('assistant-taskeditor.execution_directory')), '/work/project');
  const save = () => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === t('common.save'))!;
  expect(save().disabled).toBe(true);
+ await act(async () => document.querySelector<HTMLButtonElement>('[data-task-continuity] > button[aria-expanded]')!.click());
  const fresh = field(t('assistant-taskeditor.fresh_each_run'));
  await act(async () => fresh.click());
  await flush();
@@ -303,8 +306,8 @@ it.each(['missing','failed','omitted'] as const)('clears a saved launcher to inh
  await pickAgent('');
  expect(save().disabled).toBe(false);
  // the launcher's title already names the engine: it is said once (no "Claude Code · claude")
- expect(document.querySelector('summary')!.textContent).toContain('Claude Code · main-model · high');
- expect(document.querySelector('summary')!.textContent).not.toContain('Claude Code · claude');
+ expect(executionHeader().textContent).toContain('Claude Code · main-model · high');
+ expect(executionHeader().textContent).not.toContain('Claude Code · claude');
  await click(t('common.save'));
  expect(writes).toEqual([expect.objectContaining({session_id:'origin',launcher:'',model:'',effort:''})]);
  expect(onSaved).toHaveBeenCalledOnce();

@@ -76,7 +76,6 @@
   "public_origin_unavailable": "独立したHTTPまたはHTTPS共有サイトが未設定です。リンク作成前に信頼できる管理者に設定を依頼してください。",
   "unavailable": "この会話は共有できません。",
   "unselected": "メッセージを1件以上選んでください。",
-  "execution": "作業の詳細",
   "agent_work": "子タスクの報告",
   "arguments": "引数",
   "results": "結果",

@@ -76,7 +76,6 @@
   "public_origin_unavailable": "An independent HTTP or HTTPS sharing site hasn't been configured. Ask a trusted administrator to configure it before creating links.",
   "unavailable": "Sharing isn't available for this conversation.",
   "unselected": "Choose at least one message.",
-  "execution": "Work details",
   "agent_work": "Agent report",
   "arguments": "Arguments",
   "results": "Results",

@@ -29,8 +29,17 @@ const field = (label: string) => {
   const el = [...document.querySelectorAll("label")].find((l) => l.textContent === label)!;
   return document.getElementById(el.htmlFor) as HTMLInputElement;
 };
-const click = async (label: string) => { await act(async () => button(label).click()); await flush(); };
+/** The composer's GitHub, Advanced and New sparse preset folds mount their fields when they open: this opens each
+ *  one that is folded (New sparse preset is inside Advanced, so after it). */
+async function unfold() {
+  for (const key of ["github", "advanced", "new_preset"]) {
+    const header = [...document.querySelectorAll<HTMLButtonElement>("button[aria-expanded='false']")].find((b) => b.textContent?.trim() === t(`worktree-composer.${key}`));
+    if (header) await act(async () => header.click());
+  }
+}
+const click = async (label: string) => { if (!button(label)) await unfold(); await act(async () => button(label).click()); await flush(); };
 async function input(label: string, value: string) {
+  await unfold();
   await act(async () => {
     const el = field(label); const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
@@ -142,6 +151,7 @@ it("rejects stale prepare and provider responses without wiping name/branch or a
   await input(t("worktree-composer.git_source"), JSON.stringify(["assistant", "computer", "orca", "source-a"])); await flush();
   await input(t("worktree-composer.git_source"), JSON.stringify(["assistant", "computer", "orca", "source-b"])); await flush();
   await act(async () => { oldPrepare(response({ ...info, composer: { ...info.composer, base_ref: "stale-base" } })); oldSearch(response({ items: [{ type: "issue", number: 1, title: "Stale source", url: "https://github.com/example/demo/issues/1" }] })); }); await flush();
+  await unfold();
   expect(field(t("worktree-composer.name")).value).toBe("My name"); expect(field(t("worktree-composer.branch")).value).toBe("feature/intended");
   expect(field(t("worktree-composer.base")).value).toBe("origin/main"); expect(document.body.textContent).not.toContain("Stale source");
   await click(t("worktree-composer.create")); expect(creates()[0].body?.workspace_id).toBe("source-b");

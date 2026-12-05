@@ -137,7 +137,6 @@
   "directory_hint": "请填写所选电脑上已存在的绝对路径或 ~/ 路径。保存及每次运行前都会在该电脑上检查该路径，不会自动创建目录。",
   "execution_sessions": "更改 Agent、模型、电脑或工作目录后，系统会在需要时为任务新建对话，原有对话与运行记录均会保留。",
   "execution_own_chat": "请先关闭「继续原对话」，再配置任务执行选项。",
-  "execution_used": "执行配置",
   "conversation_source": "继续原对话运行",
   "conversation_resumed": "复用已有任务对话",
   "conversation_new": "新建任务对话",

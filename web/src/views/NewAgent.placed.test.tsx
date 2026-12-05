@@ -30,6 +30,10 @@ async function open(preset: NewAgentPreset | null) {
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 }
 
+// Advanced options are a fold (DisclosureHeader) whose fields mount when it opens; a click on it moves no focus here
+const advancedHeader = () => host.querySelector<HTMLButtonElement>('[data-testid="new-agent-advanced"] > button[aria-expanded]')!;
+const openAdvanced = () => { if (advancedHeader().getAttribute("aria-expanded") === "false") act(() => advancedHeader().click()); };
+
 beforeEach(() => {
   vi.useFakeTimers();
   state.machines = [{ id: "laptop", name: "Laptop", online: true }, { id: "server", name: "Server", online: true }];
@@ -57,6 +61,7 @@ afterEach(() => {
 describe("New agent opened on a place (#13523)", () => {
   it("fills in the computer and the folder and puts the caret in the first message", async () => {
     await open({ machineId: "server", cwd: "/srv/site" });
+    openAdvanced();
     expect(folderField().value).toBe("/srv/site");
     // the computer picked is the one drawn chosen
     const chip = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(name))!;
@@ -68,6 +73,7 @@ describe("New agent opened on a place (#13523)", () => {
   it("focuses the task on a touch screen too", async () => {
     state.fine = false;
     await open({ machineId: "server", cwd: "/srv/site" });
+    openAdvanced();
     expect(folderField().value).toBe("/srv/site");
     expect(document.activeElement).toBe(firstMessage());
   });
@@ -81,9 +87,9 @@ describe("New agent opened on a place (#13523)", () => {
 
   it("resets Advanced options when reopened during the close animation", async () => {
     await open(null);
-    const details = host.querySelector<HTMLDetailsElement>('[data-testid="new-agent-advanced"]')!;
-    act(() => details.querySelector("summary")!.click());
-    expect(details.open).toBe(true);
+    const details = host.querySelector<HTMLElement>('[data-testid="new-agent-advanced"]')!;
+    act(() => advancedHeader().click());
+    expect(advancedHeader().getAttribute("aria-expanded")).toBe("true");
     const animate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
     Object.defineProperty(Element.prototype, "animate", {
       configurable: true,
@@ -94,7 +100,7 @@ describe("New agent opened on a place (#13523)", () => {
       expect(host.querySelector('[role="dialog"]')).not.toBeNull();
       expect(details.isConnected).toBe(true);
       await open(null);
-      expect(host.querySelector<HTMLDetailsElement>('[data-testid="new-agent-advanced"]')!.open).toBe(false);
+      expect(advancedHeader().getAttribute("aria-expanded")).toBe("false");
       expect(document.activeElement).toBe(firstMessage());
     } finally {
       if (animate) Object.defineProperty(Element.prototype, "animate", animate);

@@ -141,7 +141,6 @@
   "directory_hint": "Use an existing absolute path or ~/ path on the selected computer. Persona checks it there when saving and before every run; it does not create the directory.",
   "execution_sessions": "Changing the agent, model, computer or directory starts a new task conversation when needed. Earlier conversations and run history are kept.",
   "execution_own_chat": "Turn off “Continue the original chat” to use task execution options.",
-  "execution_used": "Execution configuration",
   "conversation_source": "Continued the original chat",
   "conversation_resumed": "Reused the task conversation",
   "conversation_new": "Started a new task conversation",

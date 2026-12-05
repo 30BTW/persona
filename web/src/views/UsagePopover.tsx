@@ -39,6 +39,7 @@ import { canAliasUsageAccount, canonicalUsageProvider, isBalanceAccount, isPinna
 import { mediaMatches, NARROW } from "../lib/viewport";
 import { AgentMark } from "../ui/AgentMark";
 import { Collapse, cx, IconButton, toast } from "../ui/atoms";
+import { DisclosureSection } from "../ui/DisclosureSection";
 import { Icon } from "../ui/icons";
 import { reducedMotion } from "../ui/motion";
 import { NARROW_QUERY, returnFocus, useMedia } from "../ui/overlay";
@@ -1382,10 +1383,8 @@ function PinToggle({
 /** A file sample is inspectable even when the hub has no current subscription reading. */
 function HistoricalReading({ a, now }: { a: UsageAccount; now: number }) {
   return (
-    <details className="rounded-control bg-inset px-2.5 text-submeta text-ink-2">
-      <summary className="min-h-11 cursor-pointer break-words py-3.5 font-medium">
-        {[tr("usage.codex_local_reading"), sourceNames(a).join(" · "), sampleAge(a.sampled_at, now)].filter(Boolean).join(" · ")}
-      </summary>
+    <DisclosureSection data-usage-historical-reading className="rounded-control bg-inset px-2.5 text-submeta text-ink-2" headerClassName="flex min-h-11 w-full min-w-0 items-center gap-2 py-3.5 font-medium"
+      header={<span className="min-w-0 break-words">{[tr("usage.codex_local_reading"), sourceNames(a).join(" · "), sampleAge(a.sampled_at, now)].filter(Boolean).join(" · ")}</span>}>
       <p className="mt-1 leading-snug">{tr("usage.codex_local_explanation")}</p>
       <time dateTime={a.sampled_at} className="text-ink-3">{formatDate(a.sampled_at, { dateStyle: "medium", timeStyle: "short" })}</time>
       <dl className="mt-1 flex flex-col gap-1 pb-2">
@@ -1403,7 +1402,7 @@ function HistoricalReading({ a, now }: { a: UsageAccount; now: number }) {
           </div>
         ))}
       </dl>
-    </details>
+    </DisclosureSection>
   );
 }
 

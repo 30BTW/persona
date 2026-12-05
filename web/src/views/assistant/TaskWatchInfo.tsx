@@ -4,6 +4,8 @@ import { formatDate, t } from "../../i18n";
 import type { Todo } from "../../lib/todos";
 import type { TodoWaitWatch } from "../../lib/todo-wait-wire";
 import { Button } from "../../ui/atoms";
+import { Disclosure } from "../../ui/Disclosure";
+import { ErrorDetailsText } from "../../ui/ErrorNotice";
 
 /** Command controls load only when a watch card is rendered, never at startup or idle. */
 export function TaskWatchInfo({ todo, watch, condition, until, expanded }: {
@@ -54,14 +56,14 @@ export function TaskWatchInfo({ todo, watch, condition, until, expanded }: {
       {watchError && noticeIdentity === watchIdentity.current && <p role="alert" className="text-red">{watchError}</p>}
       {watchNotice && noticeIdentity === watchIdentity.current && !watchStopped && <p role="status">{watchNotice}</p>}
     </div>
-    {expanded && <details data-watch-details className="space-y-1">
-      <summary className="touch-hit cursor-pointer text-ink-3">{t("task-wait.watch_details")}</summary>
-      <pre className="whitespace-pre-wrap break-all font-mono text-xs">{watch.command}</pre>
+    {/* the check's facts first, the command it runs under Original (3.10.1) */}
+    {expanded && <Disclosure data-watch-details panelClassName="space-y-1">
       <p>{watchCondition}</p>
       <p>{t("task-wait.watch_timeout", { seconds: watch.timeout_s ?? "—" })}</p>
-          {observation?.result && <p>{t("task-wait.watch_exit", { code: observation.result.exit_code })}</p>}
-          {observation?.result?.output_hash && <p className="break-all font-mono">{t("task-wait.watch_hash", { hash: observation.result.output_hash })}</p>}
-          {!!observation?.failures && <p>{t("task-wait.watch_failures", { count: observation.failures })}</p>}
-    </details>}
+      {observation?.result && <p>{t("task-wait.watch_exit", { code: observation.result.exit_code })}</p>}
+      {observation?.result?.output_hash && <p className="break-all font-mono">{t("task-wait.watch_hash", { hash: observation.result.output_hash })}</p>}
+      {!!observation?.failures && <p>{t("task-wait.watch_failures", { count: observation.failures })}</p>}
+      <Disclosure kind="raw"><ErrorDetailsText text={watch.command} /></Disclosure>
+    </Disclosure>}
   </>;
 }

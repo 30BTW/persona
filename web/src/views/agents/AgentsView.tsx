@@ -35,6 +35,7 @@ import { ApiError, errorText } from "../../lib/api";
 import { ago, clock, uuid } from "../../lib/format";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { Button, Collapse, cx, EASE, IconButton, Loading, Spinner } from "../../ui/atoms";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { Empty } from "../session/files/parts";
@@ -418,10 +419,10 @@ function MessageRow({ m }: { m: AgentMessage }) {
           );
         if (v.kind === "tool")
           return (
-            <details key={i} className="max-w-full rounded-control bg-inset px-2.5 py-1 text-[12px] text-ink-2 shadow-hairline">
-              <summary className="flex cursor-pointer items-center gap-1.5 select-none"><Icon name="tool" size={11} /> {v.name}</summary>
+            <DisclosureSection key={i} className="max-w-full rounded-control bg-inset px-2.5 py-1 text-[12px] text-ink-2 shadow-hairline"
+              headerClassName="flex min-w-0 items-center gap-1.5 select-none" chevronSize={11} header={<><Icon name="tool" size={11} /> {v.name}</>}>
               {v.detail ? <pre className="mt-1 max-h-60 overflow-auto text-[11px] whitespace-pre-wrap text-ink-3">{v.detail}</pre> : <p className="mt-1 text-[11px] text-ink-3">{t("agents-agentsview.no_detail")}</p>}
-            </details>
+            </DisclosureSection>
           );
         return (
           <pre key={i} className="max-w-full overflow-auto rounded-control bg-inset px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-ink-3 shadow-hairline">{v.json}</pre>

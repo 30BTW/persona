@@ -31,6 +31,11 @@ let root: Root;
 let fetchMock: ReturnType<typeof vi.fn>;
 const render = async (todo: Todo) => act(async () => { root.render(<TaskWaitInfo todo={todo} expanded />); });
 const text = (selector: string) => host.querySelector<HTMLElement>(selector)?.textContent ?? "";
+/** Opens a watch's Details fold and the Original fold inside it (the command), each mounted when it opens. */
+const openWatchDetails = async () => {
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-watch-details] > button[aria-expanded]")!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-watch-details] button[aria-expanded='false']")!.click());
+};
 
 beforeAll(() => loadPages(), 60_000);
 
@@ -681,9 +686,11 @@ describe("watch evidence", () => {
     await render(todo);
     expect(text("[data-watch-summary]")).toContain("Still building");
     expect(text("[data-watch-summary]")).toContain("The build completes");
-    expect(text("[data-watch-details]")).toContain("check-build");
     expect(text("[data-watch-summary]")).toContain("computer");
-    expect(host.querySelector("[data-watch-details]")?.hasAttribute("open")).toBe(false);
+    expect(host.querySelector("[data-watch-details] > button")?.getAttribute("aria-expanded")).toBe("false");
+    expect(text("[data-watch-details]")).not.toContain("check-build");
+    await openWatchDetails();
+    expect(text("[data-watch-details]")).toContain("check-build");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -714,6 +721,7 @@ describe("watch controls", () => {
     expect(host.querySelector('[data-testid="watch-check"]')).toBeNull();
     expect(host.querySelector('[data-testid="watch-stop"]')).toBeNull();
     expect(text("[data-watch-summary]")).toContain("The build completes");
+    await openWatchDetails();
     expect(text("[data-watch-details]")).toContain(watch.command);
     await act(async () => root.unmount());
     root = createRoot(host);

@@ -52,7 +52,6 @@
   "parked_subtasks_one": "サブタスク {count} 件",
   "parked_subtasks_other": "サブタスク {count} 件",
   "kind_watch": "変化を待っています",
-  "watch_details": "確認の詳細",
   "watch_machine": "{machine} · {seconds} 秒ごと",
   "watch_timeout": "確認の制限時間：{seconds} 秒",
   "watch_risk": "リスク：{risk}",

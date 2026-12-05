@@ -158,13 +158,19 @@ const modelField = () => dialog().querySelector<HTMLInputElement>(`input[aria-la
 const picker = () => dialog().querySelector<HTMLButtonElement>("button[aria-expanded]");
 const option = (name: string) => [...dialog().querySelectorAll<HTMLButtonElement>('[role="option"]')].find((b) => b.textContent?.startsWith(name));
 /** The page, with the editor of `opened` open from the start (a link to it). */
-async function render(opened: string | null = null) {
+/** The fine-grained uses are a fold (Advanced overrides) whose rows mount when it opens: render() opens it. */
+async function openOverrides() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="model-config-advanced-overrides"] > button[aria-expanded="false"]');
+  if (header) await act(async () => header.click());
+}
+async function render(opened: string | null = null, overrides = true) {
   function Harness() {
     const [open, onOpen] = useState<string | null>(opened);
     return <ModelConfiguration open={open} onOpen={onOpen} onProviders={() => {}} />;
   }
   await act(async () => root.render(<Harness />));
   await flush();
+  if (overrides) await openOverrides();
 }
 async function open(id: string) {
   await act(async () => row(id).querySelector("button")!.click());
@@ -697,6 +703,7 @@ describe("the meeting uses' models (#7980)", () => {
     type(modelField()!, "own-model");
     await act(async () => button("Save", dialog())!.click());
     await flush();
+    await openOverrides(); // the rows came with the save's reload, folded
     expect(row("meeting.room").textContent).toContain("Separately configured");
     release(); // the GET from before the save, at last
     await flush();

@@ -4,7 +4,7 @@ import { PLAN_PERMISSIONS, planEditsChanged, planEditsOf, planEditsToSend, type 
 import { getState, hubHas, useStore } from "../../lib/store";
 import { machineStartBlocked, planOffersUltracode, ULTRACODE_FEATURE } from "../../lib/ultracode";
 import { Button, Dialog } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { askConfirm } from "../../ui/confirm";
 import { UltracodeStartRow } from "../chat/UltracodeControls";
 import { t } from "../../i18n";
@@ -111,16 +111,14 @@ export function PlanEditDialog({ plan, original, coveredIndices, ultracode, onCl
                   </select>
                 </div>
               </div>
-              <details data-testid={`plan-edit-advanced-${i}`} className="group w-full min-w-0 rounded-card bg-inset shadow-hairline">
-                <summary aria-controls={`${id}-advanced`} className="flex cursor-pointer list-none items-center gap-3 px-4 py-2.5 pointer-coarse:min-h-11">
+              <DisclosureSection testId={`plan-edit-advanced-${i}`} className="w-full min-w-0 rounded-card bg-inset shadow-hairline" bodyId={`${id}-advanced`} bodyClassName="border-t border-line bg-inset"
+                headerClassName="flex w-full min-w-0 items-center gap-3 px-4 py-2.5 pointer-coarse:min-h-11" chevron="end" chevronClassName="text-ink-3" header={<>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-meta text-ink">{t("assistant-taskeditor.plan_edit_advanced_options")}</span>
                     <span className="mt-0.5 block truncate text-submeta text-ink-3">{advancedSummary || t("assistant-taskeditor.plan_edit_advanced_summary")}</span>
                   </span>
                   {advancedSummary && <span className="shrink-0 text-submeta text-ink-3">{t("assistant-taskeditor.plan_edit_advanced_configured")}</span>}
-                  <Icon name="chevron" size={12} stroke={2} className="shrink-0 -rotate-90 text-ink-3 transition-transform duration-150 group-open:rotate-0" />
-                </summary>
-                <div id={`${id}-advanced`} className="border-t border-line bg-inset">
+                </>}>
                 <div className="flex flex-col gap-3 p-3">
                   <div>
                     <label htmlFor={`${id}-cwd`} className={LABEL}>{t("assistant-taskeditor.plan_edit_cwd")}</label>
@@ -148,8 +146,7 @@ export function PlanEditDialog({ plan, original, coveredIndices, ultracode, onCl
                     </div>
                   )}
                 </div>
-                </div>
-              </details>
+              </DisclosureSection>
             </fieldset>
           );
         })}

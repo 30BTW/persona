@@ -2219,8 +2219,10 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     // Active gate is promoted in Tier 1; satisfied historical gate is folded at bottom near timeline.
     expect(host.querySelector('[data-testid="task-gates-section"]')?.textContent).toContain("pull/22512");
     expect(host.querySelector('[data-testid="task-gates-section"]')?.textContent).not.toContain("todo_prereq_1");
-    const gatesHistory = host.querySelector<HTMLDetailsElement>('[data-testid="task-gates-history"]')!;
-    expect(gatesHistory.open).toBe(false);
+    const gatesHistory = host.querySelector<HTMLElement>('[data-testid="task-gates-history"]')!;
+    const gatesHeader = gatesHistory.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")!;
+    expect(gatesHeader.getAttribute("aria-expanded")).toBe("false");
+    act(() => gatesHeader.click()); // the past gates mount when the fold opens
     expect(gatesHistory.textContent).toContain("todo_prereq_1");
 
     // 3. Tier 2: GitHub & GitLab grouped repo cards + Feishu/Web typed cards + quick-paste URL mount.

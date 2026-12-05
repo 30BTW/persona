@@ -1,8 +1,8 @@
 // Fixed native recipes, isolated from legacy extension pages. No extension styles or scripts.
 import { useState } from "react";
 import type { Color, Spark } from "../lib/extension-wire";
-import { t } from "../i18n";
 import { cx } from "./atoms";
+import { Disclosure } from "./Disclosure";
 import { type IconName } from "./icons";
 const NATIVE_ICON_ALIASES: Record<string, IconName> = { plugin: "extension", doc: "read", settings: "gear", pull_request: "pullRequest", refresh: "retry", edit: "pencil", robot: "agent", speaker: "volume", location: "target", trend_up: "up", trend_down: "arrowDown" };
 export const nativeIcon = (name?: string): IconName => name ? NATIVE_ICON_ALIASES[name] ?? name : "extension";
@@ -48,6 +48,6 @@ export function NativeSpark({ spark, label }: { spark: Spark; label: string }) {
       {points.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r={4} fill="transparent" tabIndex={0} aria-label={String(spark.values[i])} onFocus={() => setAt(i)} onBlur={() => setAt(null)} onMouseEnter={() => setAt(i)} onMouseLeave={() => setAt(null)}><title>{spark.values[i]}</title></circle>)}
     </svg>
     {at !== null && <span role="tooltip" className="absolute bottom-full rounded-control bg-tooltip-bg px-2 py-1 text-xs text-tooltip-fg">{spark.values[at]}</span>}
-    <details className="text-xs"><summary className="cursor-pointer">{t("extensions-native.values")}</summary><span className={cx(NATIVE.detail, "select-text")}>{spark.values.join(", ")}</span></details>
+    <Disclosure className="text-xs" panelClassName={cx(NATIVE.detail, "select-text")}>{spark.values.join(", ")}</Disclosure>
   </span>;
 }

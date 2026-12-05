@@ -8,6 +8,7 @@ import { type TaskDetailsResponse } from "../../features/tasks";
 import { formatDate, t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { Button, Loading, toast } from "../../ui/atoms";
+import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { SegmentedTrack } from "../../ui/Segmented";
 import {
@@ -257,6 +258,7 @@ export function TaskWorkspaceOrchestration({
   // ── Hierarchy actions ──────────────────────────────────────
   const currentParentId = hierarchy?.part_of?.trim() || "";
   const effectiveParentInput = (parentCustom.trim() || parentPick.trim()).trim();
+  const parentEditorShown = parentEditorOpen || Boolean(hierarchyError);
 
   const handleSaveParent = async () => {
     if (!canWrite || hierarchyBusy) return;
@@ -665,20 +667,22 @@ export function TaskWorkspaceOrchestration({
               </div>
 
               {canWrite && (
-                <details
-                  className="tw-hierarchy-parent-details"
-                  open={parentEditorOpen || Boolean(hierarchyError)}
-                  onToggle={(e) => setParentEditorOpen(e.currentTarget.open)}
-                >
-                  <summary
+                <div className="tw-hierarchy-parent-details">
+                  <DisclosureHeader
                     className="tw-hierarchy-parent-trigger"
-                    data-testid="tw-hierarchy-edit-parent-trigger"
+                    testId="tw-hierarchy-edit-parent-trigger"
+                    open={parentEditorShown}
+                    onToggle={() => {
+                      // closing it puts away what went wrong with it too; the error would otherwise hold it open
+                      if (parentEditorShown) setHierarchyError(null);
+                      setParentEditorOpen(!parentEditorShown);
+                    }}
                   >
                     {currentParentId
                       ? t("task-workspace.hierarchy_edit_parent")
                       : t("task-workspace.hierarchy_set_parent")}
-                  </summary>
-                  <div className="mt-2 flex flex-col gap-2 rounded-control border border-line bg-inset p-2.5">
+                  </DisclosureHeader>
+                  <DisclosureBody open={parentEditorShown} className="mt-2 flex flex-col gap-2 rounded-control border border-line bg-inset p-2.5">
                     <label className="text-submeta font-medium text-ink-2">
                       {t("task-workspace.hierarchy_change_parent")}
                     </label>
@@ -745,8 +749,8 @@ export function TaskWorkspaceOrchestration({
                         {t("task-workspace.hierarchy_save_parent")}
                       </Button>
                     </div>
-                  </div>
-                </details>
+                  </DisclosureBody>
+                </div>
               )}
             </div>
 

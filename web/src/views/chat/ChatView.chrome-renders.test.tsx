@@ -749,18 +749,19 @@ it("shows the native Antigravity Swarm status in the session overview", async ()
     { name: "Review", state: "waiting" },
   ] };
   await act(() => vi.advanceTimersByTimeAsync(3000));
-  const roster = overview.querySelector<HTMLDetailsElement>("[data-swarm-roster]")!;
-  expect(roster.open).toBe(false);
-  expect(roster.querySelector("summary")?.textContent).toContain(t("chat-sessionoverview.swarm_workers", { count: 2 }));
-  act(() => roster.querySelector("summary")!.click());
-  expect(roster.open).toBe(true);
+  const roster = overview.querySelector<HTMLElement>("[data-swarm-roster]")!;
+  const header = roster.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")!;
+  expect(header.getAttribute("aria-expanded")).toBe("false");
+  expect(header.textContent).toContain(t("chat-sessionoverview.swarm_workers", { count: 2 }));
+  act(() => header.click());
+  expect(header.getAttribute("aria-expanded")).toBe("true");
   expect([...roster.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
     "Build" + t("lib-state-labels.working"),
     "Review" + t("chat-sessionoverview.swarm_waiting"),
   ]);
   info = { swarm_workers: [{ name: "Review", state: "stopped" }] };
   await act(() => vi.advanceTimersByTimeAsync(3000));
-  expect(roster.open).toBe(true);
+  expect(header.getAttribute("aria-expanded")).toBe("true");
   expect(roster.querySelector("li")?.textContent).toContain(t("chat-sessionoverview.swarm_stopped"));
 });
 

@@ -42,7 +42,6 @@
   "verification_unsupported": "Database verification unavailable",
   "database_not_verified": "Database restore not verified",
   "not_drill": "Both dumps restored into temporary databases. This is not a restore drill and no services were started.",
-  "inspection_details": "Inspection details",
   "created": "Created",
   "archive": "Archive size",
   "knowledge": "Knowledge base",

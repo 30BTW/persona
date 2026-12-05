@@ -80,6 +80,9 @@ describe("NewAgent directory requests", () => {
     const first = pending[0]!;
     clickMachine("Second computer");
     await flush();
+    // the folder field is under Advanced options, a fold that mounts its fields when it opens
+    const advanced = host.querySelector<HTMLButtonElement>('[data-testid="new-agent-advanced"] > button[aria-expanded]')!;
+    if (advanced.getAttribute("aria-expanded") === "false") act(() => advanced.click());
     const spinner = () => host.querySelector('span[style*="width: 10px"]');
     expect(spinner()).not.toBeNull();
     await act(async () => first.reject(new DOMException("Aborted", "AbortError")));

@@ -12,7 +12,7 @@ import { LauncherEffortSelect } from "../../ui/LauncherEffortSelect";
 import { ModelPicker, type ModelList } from "../../ui/ModelPicker";
 import { RouteAxisFields } from "../../ui/RouteAxisFields";
 import { Button } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Field, inputClass } from "./parts";
 import { t } from "../../i18n";
 
@@ -85,13 +85,12 @@ export function TaskExecutionFields({ draft, saved, disabled, onChange }: { draf
   const defaultLabel = t(inheritsAssistant ? "assistant-taskeditor.follow_assistant" : "assistant-taskeditor.follow_launcher");
   const summary = taskExecutionSummary({ launcher, agent, model: binding.effectiveModel, effort: binding.value || binding.defaultEffort }, known, defaultLabel);
   const incompatibleOrigin = taskExecutionNeedsOwnChat(draft, saved);
-  return <details onToggle={(e) => setExpanded(e.currentTarget.open)} className="rounded-card bg-inset p-3 shadow-hairline">
-    <summary className="flex cursor-pointer list-none items-center gap-2 text-meta font-medium text-ink [&::-webkit-details-marker]:hidden">
-      <Icon name="chevron" size={13} className={expanded ? "shrink-0" : "shrink-0 -rotate-90"} />
+  return <div data-task-execution className="rounded-card bg-inset p-3 shadow-hairline">
+    <DisclosureHeader open={expanded} onToggle={() => setExpanded(!expanded)} chevronSize={13} className="flex w-full min-w-0 items-center gap-2 text-meta font-medium text-ink">
       <span className="shrink-0">{t("assistant-taskeditor.execution_options")}</span>
       <span className="min-w-0 flex-1 truncate text-label font-normal text-ink-2" title={summary}>{summary}</span>
-    </summary>
-    <div className="mt-3 flex flex-col gap-3">
+    </DisclosureHeader>
+    <DisclosureBody open={expanded} className="mt-3 flex flex-col gap-3">
       <p className="text-submeta leading-relaxed text-ink-3">{t("assistant-taskeditor.execution_inheritance")}</p>
       <Field label={t("assistant-taskeditor.execution_computer")}>
         <select className={inputClass} value={draft.execution_machine_id ?? ""} disabled={disabled} onChange={(e) => onChange({ execution_machine_id: e.target.value })}>
@@ -121,6 +120,6 @@ export function TaskExecutionFields({ draft, saved, disabled, onChange }: { draf
       <p className="text-submeta leading-relaxed text-ink-3">{t("assistant-taskeditor.execution_sessions")}</p>
       {incompatibleOrigin && <p role="alert" className="text-label text-red">{t("assistant-taskeditor.execution_own_chat")}</p>}
       {(problem || draft.execution_error) && <div role="alert" className="text-label text-red">{problem || draft.execution_error}<Button tone="quiet" onClick={() => setReload((v) => v + 1)}>{t("settings-modelconfiguration.retry")}</Button></div>}
-    </div>
-  </details>;
+    </DisclosureBody>
+  </div>;
 }

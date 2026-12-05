@@ -56,7 +56,16 @@ let host: HTMLDivElement;
 let root: Root;
 let rootResponses: Record<string, { body: unknown; status?: number; defer?: boolean }>;
 let deferredRoots: Array<(response: Response) => void>;
-const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+/** Advanced options are a fold whose fields mount when it opens: the folder field is in it. */
+async function openAdvanced() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="new-agent-advanced"] > button[aria-expanded]');
+  if (header?.getAttribute("aria-expanded") === "false") await act(async () => header.click());
+}
+// each step leaves Advanced options open, as these tests work in its folder field
+const tick = async (ms = 0) => {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await openAdvanced();
+};
 const field = () => [...host.querySelectorAll<HTMLInputElement>("input")].find((i) =>
   i.placeholder === t("newagent.folder_placeholder") || i.placeholder === t("newagent.folder_placeholder_windows"))!;
 async function typeFolder(value: string) {

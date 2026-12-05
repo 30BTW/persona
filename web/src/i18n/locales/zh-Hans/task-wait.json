@@ -52,7 +52,6 @@
   "parked_subtasks_one": "含 {count} 项子任务",
   "parked_subtasks_other": "含 {count} 项子任务",
   "kind_watch": "等待检查条件",
-  "watch_details": "检查详情",
   "watch_machine": "在 {machine} · 每 {seconds} 秒",
   "watch_timeout": "每次检查限时：{seconds} 秒",
   "watch_risk": "风险：{risk}",

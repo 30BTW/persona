@@ -28,6 +28,7 @@ import { todoStageIndex } from "../../lib/todo-stage";
 import { askOptions, askTake, openAsk, type AskResponse, type TodoAgent, type TodoImage } from "../../lib/todos";
 import { Button, cx, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { AttachmentTray } from "../../ui/AttachmentTray";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import type { MenuItem } from "../../ui/menu-model";
@@ -2554,11 +2555,8 @@ export function TaskDetailView({
                         ))}
                       </div>
                     </div>
-                    <details className="text-submeta text-ink-3">
-                      <summary className="cursor-pointer select-none py-0.5 font-medium text-ink-2">
-                        {t("tasks-core.link_advanced_fields")}
-                      </summary>
-                      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <DisclosureSection className="text-submeta text-ink-3" bodyClassName="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2"
+                      headerClassName="flex w-full min-w-0 select-none items-center gap-1.5 py-0.5 font-medium text-ink-2" header={t("tasks-core.link_advanced_fields")}>
                         <input
                           type="text"
                           value={linkKind}
@@ -2573,8 +2571,7 @@ export function TaskDetailView({
                           onChange={(e) => setLinkRef(e.target.value)}
                           className="tasks-core-input"
                         />
-                      </div>
-                    </details>
+                    </DisclosureSection>
                     <div className="flex flex-wrap justify-end gap-2">
                       <Button tone="quiet" size="sm" onClick={() => setLinkFormOpen(false)}>
                         {t("tasks-core.cancel")}
@@ -2657,10 +2654,8 @@ export function TaskDetailView({
                 )}
 
                 {rounds.length > 0 && (
-                  <details className="rounded-control border border-line bg-inset/70 px-3 py-2">
-                    <summary className="cursor-pointer text-tree-row font-medium text-ink-2">
-                      {t("tasks-core.brief_rounds", { count: rounds.length })}
-                    </summary>
+                  <DisclosureSection className="rounded-control border border-line bg-inset/70 px-3 py-2"
+                    headerClassName="flex w-full min-w-0 items-center gap-1.5 text-tree-row font-medium text-ink-2" header={t("tasks-core.brief_rounds", { count: rounds.length })}>
                     <ul className="mt-2 flex flex-col gap-1.5">
                       {rounds.map((r, idx) => (
                         <li key={idx} className="flex flex-wrap items-baseline justify-between gap-2 border-t border-line pt-1.5 text-label text-ink-2">
@@ -2678,7 +2673,7 @@ export function TaskDetailView({
                         </li>
                       ))}
                     </ul>
-                  </details>
+                  </DisclosureSection>
                 )}
               </section>
             )}
@@ -3299,10 +3294,8 @@ export function TaskDetailView({
 
             {/* Tier 5 audit: Resolved/cancelled historical gates (collapsed by default near timeline) */}
             {historicalGates.length > 0 && (
-              <details className="task-detail-gates-history" data-testid="task-gates-history">
-                <summary className="task-detail-gates-history-summary">
-                  {t("tasks-core.section_gates_history", { count: historicalGates.length })}
-                </summary>
+              <DisclosureSection className="task-detail-gates-history" testId="task-gates-history"
+                headerClassName="task-detail-gates-history-summary flex w-full min-w-0 items-center gap-1.5" header={t("tasks-core.section_gates_history", { count: historicalGates.length })}>
                 <ul className="mt-2 flex flex-col gap-1.5">
                   {historicalGates.map((g) => (
                     <li key={g.id} className="tasks-core-item-row">
@@ -3319,7 +3312,7 @@ export function TaskDetailView({
                     </li>
                   ))}
                 </ul>
-              </details>
+              </DisclosureSection>
             )}
 
             {/* Tier 5 audit: Lifecycle Timeline with cause_ref at very bottom */}

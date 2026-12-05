@@ -119,9 +119,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Advanced options are a fold whose fields mount when it opens: these tests reach into it, so open() opens it. */
+async function openAdvanced() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="new-agent-advanced"] > button[aria-expanded]');
+  if (header?.getAttribute("aria-expanded") === "false") await act(async () => header.click());
+}
+
 async function open(key = "a", preset?: { machineId?: string; cwd?: string }) {
   act(() => root.render(<NewAgent key={key} open preset={preset} onClose={() => {}} />));
   await flush();
+  await openAdvanced();
 }
 
 describe("New agent's first message for Codex (#4961)", () => {

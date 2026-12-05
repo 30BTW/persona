@@ -15,6 +15,7 @@ import { tsMs, workDuration } from "../../lib/work-groups";
 import type { Item, Session } from "../../lib/types";
 import { AgentMark } from "../../ui/AgentMark";
 import { cx, useNow } from "../../ui/atoms";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon, type IconName } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 import { usePanelMotion } from "../../ui/use-panel-motion";
@@ -158,20 +159,19 @@ function SwarmRoster({ mid, sid }: { mid: string; sid: string }) {
     unknown: t("chat-sessionoverview.swarm_unknown"),
   };
   return (
-    <details data-swarm-roster className="group border-t border-line py-2">
-      <summary className="flex min-h-11 w-full cursor-pointer list-none items-center gap-2 rounded-control px-1 text-left text-xs hover:bg-hover [&::-webkit-details-marker]:hidden">
+    <DisclosureSection data-swarm-roster className="border-t border-line py-2" chevron="end" chevronSize={13} chevronClassName="text-ink-3"
+      headerClassName="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-control px-1 text-xs hover:bg-hover" header={<>
         <Icon name="agent" size={15} className="shrink-0 text-ink-3" />
         <span className="flex-1 font-semibold text-ink-2">{t("chat-sessionoverview.swarm")}</span>
         <span className="shrink-0 text-ink-3 tabular-nums">{t("chat-sessionoverview.swarm_workers", { count: workers.length })}</span>
-        <Icon name="chevron" size={13} className="shrink-0 text-ink-3 group-open:rotate-180" />
-      </summary>
+      </>}>
       <ul className="mt-1 flex flex-col gap-0.5">
         {workers.map(({ name, state }) => <li key={name} className="flex min-h-9 items-center gap-2 px-2 py-1.5 text-xs">
           <span className="min-w-0 flex-1 truncate text-ink" title={name}>{name}</span>
           <span className={cx("shrink-0", state === "working" ? "text-accent-ink" : "text-ink-3")}>{labels[state] ?? labels.unknown}</span>
         </li>)}
       </ul>
-    </details>
+    </DisclosureSection>
   );
 }
 

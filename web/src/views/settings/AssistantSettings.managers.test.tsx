@@ -128,6 +128,8 @@ it("pins model configuration reads and edits to the current assistant", async ()
   function Harness() { const [open, onOpen] = useState<string | null>(null); return <ModelConfiguration open={open} onOpen={onOpen} onProviders={() => {}} />; }
   await act(async () => root.render(<Harness />)); await flush();
   await current("work");
+  // the fine-grained uses are a fold (Advanced overrides) whose rows mount when it opens
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="model-config-advanced-overrides"] > button[aria-expanded="false"]')?.click()); await flush();
   expect(host.querySelector('[data-model-purpose="agent.new"]')!.textContent).toContain("work");
   await act(async () => host.querySelector<HTMLButtonElement>('[data-model-purpose="agent.new"] button')!.click()); await flush();
   await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === t("common.save"))!.click()); await flush();

@@ -2072,17 +2072,22 @@ describe("Codex historical rollout readings", () => {
       count: host.querySelector('[data-usage-provider="codex"] > header')?.textContent?.match(/\d+ 个账号/)?.[0],
       resets: [...host.querySelectorAll("[data-timeline-row]")].map(row => row.getAttribute("data-timeline-row")),
     }).toEqual({ count: "1 个账号", resets: ["verified"] });
+    // the old sample is a fold (DisclosureSection) whose facts mount when it opens: drawn live to open it
     for (const mode of ["cards", "table"] as const) {
-      const view = panel([live, old], mode);
-      const source = view.querySelector("details")!;
-      expect(source.open).toBe(false);
-      source.querySelector("summary")!.click();
-      expect(source.open).toBe(true);
-      expect(source.textContent).toContain("Machine B");
+      const view = document.createElement("div");
+      const root = createRoot(view);
+      act(() => root.render(<UsagePopover accounts={[live, old]} defaultViewMode={mode} now={NOW} defaultTimelineOpen />));
+      const source = view.querySelector<HTMLElement>("[data-usage-historical-reading]")!;
+      const header = source.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")!;
+      expect(header.getAttribute("aria-expanded")).toBe("false");
+      expect(header.textContent).toContain("Machine B");
+      act(() => header.click());
+      expect(header.getAttribute("aria-expanded")).toBe("true");
       expect(source.querySelector("time")?.dateTime).toBe(iso(-H));
       expect(source.textContent).toContain("32%");
       expect(source.querySelector("dd time")?.getAttribute("datetime")).toBe(old.windows[0].resets_at);
       if (mode === "table") expect(view.querySelectorAll("[data-usage-table-row]")).toHaveLength(1);
+      act(() => root.unmount());
     }
   });
 
@@ -2093,7 +2098,7 @@ describe("Codex historical rollout readings", () => {
     expect(sidebar.querySelector('[role="progressbar"]')).toBeNull();
     for (const mode of ["cards", "table"] as const) {
       const host = panel([old], mode);
-      expect(host.querySelector("details")?.textContent).toContain("Machine B");
+      expect(host.querySelector("[data-usage-historical-reading]")?.textContent).toContain("Machine B");
       expect(host.querySelector("[data-timeline-row], [data-usage-table-row]")).toBeNull();
     }
   });
@@ -2104,7 +2109,7 @@ describe("Codex historical rollout readings", () => {
       const host = panel([live, other]);
       expect(host.querySelector('[data-usage-provider="codex"] > header')?.textContent).toContain("2 个账号");
       expect(host.querySelectorAll("[data-timeline-row]")).toHaveLength(2);
-      expect(host.querySelector("details")).toBeNull();
+      expect(host.querySelector("[data-usage-historical-reading]")).toBeNull();
     }
   });
 });

@@ -41,6 +41,7 @@ import { namedLauncher, namesFromProviders, providerIdNote, providerLabel, provi
 import { EFFORT_LEVELS, type ProviderView } from "../../lib/providers";
 import { effortTitle } from "../../lib/session-actions";
 import { Button, cx, Switch } from "../../ui/atoms";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { useAnyBlocked } from "../../lib/execution";
 import { ExecutionCheck } from "../execution/ExecutionCheck";
 import {
@@ -987,11 +988,8 @@ function LauncherOverrideCard({
             {!binding.choices.length && <span className="mt-1 block text-submeta text-ink-3">{t("settings-modelconfiguration.api_effort_unsupported")}</span>}
           </label>
 
-          <details open={hasExtraFields}>
-            <summary className="cursor-pointer text-label font-medium text-ink-2">
-              {t("settings-modelprofiles.more_launcher_fields")}
-            </summary>
-            <div className="mt-2.5 flex flex-col gap-3">
+          <DisclosureSection data-launcher-extra-fields defaultOpen={hasExtraFields} bodyClassName="mt-2.5 flex flex-col gap-3"
+            headerClassName="flex w-full min-w-0 items-center gap-2 text-label font-medium text-ink-2" header={t("settings-modelprofiles.more_launcher_fields")}>
               {LAUNCHER_EXTRA_MODEL_FIELDS.map((field) => {
                 const val = entry[field];
                 const isClearing = val === "";
@@ -1035,8 +1033,7 @@ function LauncherOverrideCard({
                   </div>
                 );
               })}
-            </div>
-          </details>
+          </DisclosureSection>
         </>
       )}
     </div>

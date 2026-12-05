@@ -3,6 +3,7 @@
 import { t } from "../../i18n";
 import { momentLabel, parseTime, runDetail, runStatusWord, type Run } from "../../lib/routines";
 import { cx } from "../../ui/atoms";
+import { Disclosure } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 
 /** One run in a task's history: when, how it went. */
@@ -29,11 +30,10 @@ export function RunLine({ run, now, onOpen, showTitle }: { run: Run; now: Date; 
   ) : (
     <div className="flex items-center gap-2.5 px-3.5 py-2">{body}</div>
   )}
-    {run.execution && <details className="px-3.5 pb-2 text-submeta text-ink-3">
-      <summary className="cursor-pointer">{t("assistant-taskeditor.execution_used")}</summary>
+    {run.execution && <Disclosure className="px-3.5 pb-2 text-submeta text-ink-3">
       {run.conversation && <p>{t(`assistant-taskeditor.conversation_${run.conversation}`)}{run.conversation_reason ? ` · ${t("assistant-taskeditor.conversation_changed")}` : ""}</p>}
       <p className="break-all">{[run.execution.agent, run.execution.launcher, run.execution.model || t("settings-modelconfiguration.provider_default"), run.execution.effort, run.execution.machine_id, run.execution.cwd, run.execution.permission_mode].filter(Boolean).join(" · ")}</p>
-    </details>}
+    </Disclosure>}
   </div>;
 }
 

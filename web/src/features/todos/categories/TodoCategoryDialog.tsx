@@ -3,6 +3,7 @@ import { t } from "../../../i18n";
 import { ApiError, credentialOwner, errorText } from "../../../lib/api";
 import { refreshTodos } from "../../../lib/store";
 import { Button, cx, Dialog, IconButton, Switch } from "../../../ui/atoms";
+import { DisclosureSection } from "../../../ui/DisclosureSection";
 import {
   CATEGORY_ORIGINS, CATEGORY_RULE_KINDS, MAX_CATEGORY_RULES, MAX_TODO_CATEGORIES, readTodoCategories, writeTodoCategories,
   type TodoCategoryDraft, type TodoCategoryRule, type TodoCategoryRuleKind, type TodoCategorySettings,
@@ -179,11 +180,8 @@ function CategoryRules({ category, disabled, onChange }: {
   const rules = category.rules ?? [];
   const setRule = (index: number, rule: TodoCategoryRule) => onChange({ ...category, rules: rules.map((old, at) => at === index ? rule : old) });
   return (
-    <details className="mt-1.5 text-meta text-ink-2">
-      <summary className="touch-hit cursor-pointer rounded-control px-1 py-1.5 focus-visible:outline-2 focus-visible:outline-accent">
-        {t("todo-categories.rules")}
-      </summary>
-      <div className="flex flex-col gap-2.5 pt-2">
+    <DisclosureSection className="mt-1.5 text-meta text-ink-2" headerClassName="touch-hit flex w-full min-w-0 items-center gap-1.5 rounded-control px-1 py-1.5"
+      bodyClassName="flex flex-col gap-2.5 pt-2" header={t("todo-categories.rules")}>
         <label className="flex flex-col gap-1">
           <span>{t("todo-categories.hint")}</span>
           <input className={cx(CATEGORY_FIELD, "w-full")} value={category.hint ?? ""} maxLength={240} disabled={disabled}
@@ -218,7 +216,6 @@ function CategoryRules({ category, disabled, onChange }: {
         ))}
         <Button className="self-start" size="sm" icon="plus" onClick={() => onChange({ ...category, rules: [...rules, { kind: "keyword", value: "" }] })}
           disabled={disabled || rules.length >= MAX_CATEGORY_RULES}>{t("todo-categories.add_rule")}</Button>
-      </div>
-    </details>
+    </DisclosureSection>
   );
 }

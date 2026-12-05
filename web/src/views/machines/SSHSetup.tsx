@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { t } from "../../i18n";
 import { lazyPage } from "../../lib/lazy-page";
 import { cx, Spinner } from "../../ui/atoms";
+import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { OverlayBoundary } from "../LazyOverlay";
 
 export interface SSHSetupInput {
@@ -26,17 +27,18 @@ export function SSHSetup({ open, onToggle, className, ...actions }: SSHSetupActi
   className?: string;
 }) {
   return (
-    <details className={cx("rounded-control bg-inset px-3", className)} open={open} onToggle={(e) => onToggle(e.currentTarget.open)}>
-      <summary className="min-h-11 cursor-pointer content-center rounded-control text-label font-medium text-ink">
+    <div className={cx("rounded-control bg-inset px-3", className)} data-ssh-setup>
+      <DisclosureHeader open={open} onToggle={() => onToggle(!open)} className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-control text-label font-medium text-ink">
         {t("machines-ssh.advanced")}
-      </summary>
-      {open && (
+      </DisclosureHeader>
+      {/* lazy: the form's own chunk loads only once Advanced is opened */}
+      <DisclosureBody open={open} lazy>
         <OverlayBoundary open={open} onClose={() => onToggle(false)}>
           <Suspense fallback={<div className="pb-3" role="status" aria-label={t("machines-ssh.loading")}><Spinner /></div>}>
             <SSHSetupForm {...actions} />
           </Suspense>
         </OverlayBoundary>
-      )}
-    </details>
+      </DisclosureBody>
+    </div>
   );
 }

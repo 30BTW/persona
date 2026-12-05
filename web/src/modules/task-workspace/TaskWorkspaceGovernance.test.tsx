@@ -727,6 +727,12 @@ describe("TaskWorkspaceDetailContext orchestration, causal trace, and abort-safe
     // 1. Hierarchy: test self-loop rejection, server cycle error, valid PUT, and DELETE
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-orch-btn-hierarchy"]')!.click());
     await flush();
+    // the parent editor is a fold, mounted when it opens
+    const openParentEditor = () => {
+      const trigger = host.querySelector<HTMLButtonElement>('[data-testid="tw-hierarchy-edit-parent-trigger"]')!;
+      if (trigger.getAttribute("aria-expanded") === "false") act(() => trigger.click());
+    };
+    openParentEditor();
     act(() => setInputValue(host.querySelector<HTMLInputElement>('[data-testid="tw-hierarchy-parent-input"]')!, "todo_b"));
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-hierarchy-save"]')!.click());
     await flush();
@@ -745,6 +751,7 @@ describe("TaskWorkspaceDetailContext orchestration, causal trace, and abort-safe
     await flush();
     expect(hierarchyCalls.at(-1)).toEqual({ method: "PUT", body: { part_of: "todo_c" } });
 
+    openParentEditor();
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-hierarchy-detach"]')!.click());
     await flush();
     expect(hierarchyCalls.at(-1)).toEqual({ method: "DELETE" });

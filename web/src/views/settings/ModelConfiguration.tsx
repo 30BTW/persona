@@ -24,6 +24,7 @@ import { onDemand } from "../../lib/on-demand";
 import { formatNumber, t } from "../../i18n";
 import { Button, Dialog, IconButton, Loading, toast } from "../../ui/atoms";
 import { Segmented } from "../assistant/parts";
+import { DisclosureBody, DisclosureHeader, DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { LauncherEffortSelect } from "../../ui/LauncherEffortSelect";
 import { Group, Pill, Row } from "./SettingsParts";
@@ -238,7 +239,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
       <div className="mb-4 flex items-center gap-2">
         <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
           <Icon name="search" size={13} stroke={2} className="text-ink-3" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("settings-modelconfiguration.search_placeholder")} aria-label={t("settings-modelconfiguration.search_label")}
+          <input value={query} onChange={(e) => { if (e.target.value && !query) setAdvancedOpen(true); setQuery(e.target.value); }} placeholder={t("settings-modelconfiguration.search_placeholder")} aria-label={t("settings-modelconfiguration.search_label")}
             className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3" />
           {query && <IconButton icon="x" label={t("settings-modelconfiguration.clear")} size={22} iconSize={12} onClick={() => setQuery("")} />}
         </label>
@@ -251,20 +252,18 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
         <p className="py-10 text-center text-[13px] text-ink-3">{query ? t("settings-modelconfiguration.no_match", { query }) : t("settings-modelconfiguration.no_purposes")}</p>
       )}
       {advancedGroups.length > 0 && (
-        <details
-          data-testid="model-config-advanced-overrides"
-          open={advancedOpen || Boolean(query)}
-          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-          className="mb-5 rounded-card bg-surface px-3.5 py-2.5 shadow-card"
-        >
-          <summary className="flex cursor-pointer select-none items-center gap-2 text-label font-medium text-ink-2 pointer-coarse:min-h-11">
+        // a search opens the overrides as it starts (the input above), so what it finds shows; they close as asked
+        <div data-testid="model-config-advanced-overrides" className="mb-5 rounded-card bg-surface px-3.5 py-2.5 shadow-card">
+          <DisclosureHeader open={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}
+            className="flex w-full min-w-0 select-none items-center gap-2 text-label font-medium text-ink-2 pointer-coarse:min-h-11">
             <span className="min-w-0 flex-1">{t("settings-modelconfiguration.advanced_overrides")}</span>
             <span data-testid="advanced-configured-count" className="shrink-0 text-submeta font-normal text-ink-3">
               {configuredCount > 0
                 ? t("settings-modelconfiguration.advanced_configured", { count: configuredCount })
                 : t("settings-modelconfiguration.advanced_not_configured")}
             </span>
-          </summary>
+          </DisclosureHeader>
+          <DisclosureBody open={advancedOpen}>
           <p className="mb-3 text-submeta leading-relaxed text-ink-3">{t("settings-modelconfiguration.advanced_overrides_hint")}</p>
           <div>
             {advancedGroups.map(([group, purposes]) => (
@@ -286,17 +285,14 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
               </Group>
             ))}
           </div>
-        </details>
+          </DisclosureBody>
+        </div>
       )}
       <SafetyApprovalsSettings manager={manager} />
-      <details data-testid="model-config-advanced" className="mt-4 rounded-card bg-surface px-3.5 py-2.5 shadow-card">
-        <summary className="cursor-pointer select-none text-label font-medium text-ink-2">
-          {t("settings-modelconfiguration.advanced_section")}
-        </summary>
-        <div className="pt-2.5">
-          <Button tone="quiet" onClick={onProviders}>{t("settings-modelconfiguration.manage_providers")}</Button>
-        </div>
-      </details>
+      <DisclosureSection testId="model-config-advanced" className="mt-4 rounded-card bg-surface px-3.5 py-2.5 shadow-card" bodyClassName="pt-2.5"
+        headerClassName="flex w-full min-w-0 select-none items-center gap-2 text-label font-medium text-ink-2" header={t("settings-modelconfiguration.advanced_section")}>
+        <Button tone="quiet" onClick={onProviders}>{t("settings-modelconfiguration.manage_providers")}</Button>
+      </DisclosureSection>
       <PurposeEditor manager={manager} key={open} id={open} sourceName={sourceName} catalog={data?.purposes} onOpen={onOpen} onProviders={onProviders} onJump={onJump} onClose={() => onOpen(null)} onSaved={() => void load()} />
     </>
   );

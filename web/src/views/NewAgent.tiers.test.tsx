@@ -113,9 +113,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Advanced options are a fold whose fields mount when it opens: open() opens it, as these tests work in its fields. */
+async function openAdvanced() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="new-agent-advanced"] > button[aria-expanded]');
+  if (header?.getAttribute("aria-expanded") === "false") await act(async () => header.click());
+}
+
 async function open() {
   act(() => root.render(<><NewAgent open onClose={() => {}} /><Toasts /></>));
   await flush();
+  await openAdvanced();
 }
 
 async function openPanel() {
@@ -333,7 +340,7 @@ describe("New agent: presets (#2225)", () => {
     await open();
     await pick("preset:deepest");
     expect(hint()?.textContent).toBe("以下设置在此不适用：Max，将沿用启动器或模型自身的设置。");
-    expect(document.querySelector('[data-testid="new-agent-advanced"] summary')!.textContent).not.toContain("Max");
+    expect(document.querySelector('[data-testid="new-agent-advanced"] > button[aria-expanded]')!.textContent).not.toContain("Max");
     act(() => button("启动").click());
     expect(launched[0]).toMatchObject({ launcher: "fast", model: "m-review" });
     expect(launched[0]?.effort).toBeUndefined();

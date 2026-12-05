@@ -40,7 +40,11 @@ const click = async (el: Element | undefined | null) => {
 const byText = (label: string, sel = "button") => [...document.querySelectorAll<HTMLElement>(sel)].filter((b) => b.textContent?.trim() === label);
 const chips = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="plan-ultracode"]')];
 const sent = () => startPlan.mock.calls.at(-1)?.[2] as Partial<PlanTask>[] | undefined;
+/** Each task's ultracode switch is under its Advanced options fold, mounted when it opens: these open every one. */
 const editSwitches = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="plan-edit-ultracode"] [role="switch"]')];
+const openAdvanced = async () => {
+  for (const header of document.querySelectorAll<HTMLButtonElement>('[data-testid^="plan-edit-advanced-"] > button[aria-expanded="false"]')) await click(header);
+};
 const startInDialog = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].filter((b) => b.textContent?.trim() === "开始").at(-1);
 const pickMachine = async (id: string, task = 0) => {
   const select = document.querySelector<HTMLSelectElement>(`#plan-p1-${task}-machine`);
@@ -95,6 +99,7 @@ describe("ultracode on the plan card", () => {
     await render(<PlanCard plan={plan([task({ launcher: "codex", effort: "high" })])} />);
     expect(chips()).toHaveLength(0);
     await click(byText("编辑")[0]);
+    await openAdvanced();
     expect(editSwitches()).toHaveLength(0);
     await click(startInDialog());
     expect(sent()?.[0]).not.toHaveProperty("ultracode");
@@ -132,6 +137,7 @@ describe("ultracode on the plan card", () => {
     await render(<PlanCard plan={plan([task(), task({ title: "重构", ultracode: true })])} />);
     await click(chips()[0]); // on, from the card
     await click(byText("编辑")[0]);
+    await openAdvanced();
     expect(editSwitches().map((s) => s.getAttribute("aria-checked"))).toEqual(["true", "true"]);
     await click(editSwitches()[1]); // off, in the dialog
     await click(startInDialog());
@@ -141,6 +147,7 @@ describe("ultracode on the plan card", () => {
   it("keeps the choice in 改一下 for a task moved off a computer that can't", async () => {
     await render(<PlanCard plan={plan([task({ machine: "m2", ultracode: true })])} />);
     await click(byText("编辑")[0]);
+    await openAdvanced();
     expect(editSwitches()[0].getAttribute("aria-checked")).toBe("false"); // drawn off on the old computer
     await pickMachine("m1");
     expect(editSwitches()[0].getAttribute("aria-checked")).toBe("true"); // the assistant's choice again

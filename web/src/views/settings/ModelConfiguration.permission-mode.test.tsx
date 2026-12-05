@@ -137,13 +137,19 @@ const modelPicker = () => dialog().querySelector<HTMLButtonElement>("button[aria
 const effortSelect = () => [...dialog().querySelectorAll("select")]
   .find((el) => el.closest("label")?.querySelector("span")?.textContent === t("settings-modelconfiguration.effort"))!;
 
-async function render(initialOpen: string | null = null) {
+/** The fine-grained uses are a fold (Advanced overrides) whose rows mount when it opens: render() opens it. */
+async function openOverrides() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="model-config-advanced-overrides"] > button[aria-expanded="false"]');
+  if (header) await act(async () => header.click());
+}
+async function render(initialOpen: string | null = null, overrides = true) {
   function Harness() {
     const [open, onOpen] = useState<string | null>(initialOpen);
     return <ModelConfiguration open={open} onOpen={onOpen} onProviders={() => {}} />;
   }
   await act(async () => root.render(<Harness />));
   await flush();
+  if (overrides) await openOverrides();
 }
 
 async function openPurpose(id: string) {
@@ -410,9 +416,9 @@ describe("Safety & approvals permission mode", () => {
 
 describe("Advanced overrides", () => {
   it("does not expand when a deep link opens one of the three primary roles", async () => {
-    await render("agent.new");
+    await render("agent.new", false);
     expect(dialog()).not.toBeNull();
-    expect(host.querySelector<HTMLDetailsElement>('[data-testid="model-config-advanced-overrides"]')!.open).toBe(false);
+    expect(host.querySelector('[data-testid="model-config-advanced-overrides"] > button')!.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("folds 24 fine-grained uses, counts custom choices, and preserves the full saved binding while closed", async () => {
@@ -431,9 +437,15 @@ describe("Advanced overrides", () => {
         provider_ids: ["launcher.claude", "launcher.codex"],
       };
     });
-    await render();
-    const advanced = host.querySelector<HTMLDetailsElement>('[data-testid="model-config-advanced-overrides"]')!;
-    expect(advanced.open).toBe(false);
+    await render(null, false);
+    const advanced = host.querySelector<HTMLElement>('[data-testid="model-config-advanced-overrides"]')!;
+    const header = advanced.querySelector<HTMLButtonElement>(":scope > button[aria-expanded]")!;
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    // folded, its rows stay mounted but inert
+    expect(advanced.querySelector("[data-model-purpose]")?.closest("[inert]")).not.toBeNull();
+    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe(t("settings-modelconfiguration.advanced_configured", { count: 4 }));
+    await act(async () => header.click());
+    await flush();
     expect(advanced.querySelectorAll("[data-model-purpose]")).toHaveLength(28); // the four catalog rows and 24 added uses
     expect(advanced.querySelector('[data-model-purpose="kb.dedupe"]')).not.toBeNull();
     expect(advanced.querySelector('[data-model-purpose="todo.title"]')).not.toBeNull();
@@ -441,21 +453,16 @@ describe("Advanced overrides", () => {
     expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe(t("settings-modelconfiguration.advanced_configured", { count: 4 }));
     expect(host.querySelectorAll("[data-primary-purpose]")).toHaveLength(2); // Coding and Background lightweight in this catalog
 
-    await act(async () => advanced.querySelector<HTMLElement>("summary")!.click());
-    await flush();
-    expect(advanced.open).toBe(true);
+    expect(header.getAttribute("aria-expanded")).toBe("true");
     for (const p of extraPurposes) {
       expect(advanced.querySelector<HTMLButtonElement>(`[data-model-purpose="${p.id}"] button`)?.disabled).toBe(false);
     }
 
     await openPurpose("kb.dedupe");
     expect(dialog().querySelector("[data-permission-mode-select]")).toBeNull();
-    await act(async () => {
-      advanced.open = false;
-      advanced.dispatchEvent(new Event("toggle"));
-    });
+    await act(async () => header.click());
     await flush();
-    expect(advanced.open).toBe(false);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
     await act(async () => button(t("common.save"), dialog()).click());
     await flush();
     expect(writes[0]).toEqual({

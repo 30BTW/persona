@@ -90,7 +90,6 @@
   "blocked_other_body": "Its latest check on this computer failed, and automatic repair didn't fix it.",
   "blocked_other_fix": "Fix its key, gateway or CLI on that computer, or pick another launcher.",
   "blocked_other_clears": "A check or start with it that works clears this.",
-  "details": "Details",
   "add_provider": "Add model provider",
   "manage_launchers": "Manage launchers",
   "try_anyway": "Try anyway",

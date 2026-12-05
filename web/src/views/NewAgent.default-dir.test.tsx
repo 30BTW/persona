@@ -69,11 +69,22 @@ const flush = async () => {
 const startButton = () =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("newagent.start"))!;
 const startReason = () => host.querySelector<HTMLElement>('[data-testid="new-agent-start-reason"]');
-const advancedDetails = () => host.querySelector<HTMLDetailsElement>('[data-testid="new-agent-advanced"]')!;
+// Advanced options are a fold (DisclosureHeader): aria-expanded says whether it is open; its fields mount when it opens
+const advancedHeader = () => host.querySelector<HTMLButtonElement>('[data-testid="new-agent-advanced"] > button[aria-expanded]')!;
+const advancedOpen = () => advancedHeader().getAttribute("aria-expanded") === "true";
+const toggleAdvanced = () => act(async () => advancedHeader().click());
 const folderInput = () =>
   [...host.querySelectorAll<HTMLInputElement>("input")].find(
     (i) => i.placeholder === t("newagent.folder_placeholder") || i.placeholder === t("newagent.folder_placeholder_windows"),
   )!;
+/** The folder filled in: a folded Advanced is opened to read its field, and folded again. */
+async function folderValue() {
+  if (advancedOpen()) return folderInput().value;
+  await toggleAdvanced();
+  const value = folderInput().value;
+  await toggleAdvanced();
+  return value;
+}
 const clearFolderButton = () => host.querySelector<HTMLButtonElement>(`[aria-label="${t("newagent.clear_folder")}"]`);
 const machineChip = (name: string) =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name)!;
@@ -129,9 +140,9 @@ describe("NewAgent default directory fallback on a new computer (#21299)", () =>
 
     await openDialog();
 
-    expect(folderInput().value).toBe("/home/me/code/persona");
-    expect(advancedDetails().open).toBe(false);
-    expect(advancedDetails().textContent).toContain("~/code/persona");
+    expect(await folderValue()).toBe("/home/me/code/persona");
+    expect(advancedOpen()).toBe(false);
+    expect(advancedHeader().textContent).toContain("~/code/persona");
     expect(startButton().disabled).toBe(false);
     expect(startReason()).toBeNull();
 
@@ -151,8 +162,8 @@ describe("NewAgent default directory fallback on a new computer (#21299)", () =>
 
     await openDialog();
 
-    expect(folderInput().value).toBe("/home/me/code/latest");
-    expect(advancedDetails().open).toBe(false);
+    expect(await folderValue()).toBe("/home/me/code/latest");
+    expect(advancedOpen()).toBe(false);
     expect(startButton().disabled).toBe(false);
     expect(startReason()).toBeNull();
   });
@@ -160,8 +171,8 @@ describe("NewAgent default directory fallback on a new computer (#21299)", () =>
   it("falls back to node-reported Machine.home on a brand-new computer with no recent folders or sessions", async () => {
     await openDialog();
 
-    expect(folderInput().value).toBe("/home/me");
-    expect(advancedDetails().open).toBe(false);
+    expect(await folderValue()).toBe("/home/me");
+    expect(advancedOpen()).toBe(false);
     expect(startButton().disabled).toBe(false);
     expect(startReason()).toBeNull();
 
@@ -180,15 +191,15 @@ describe("NewAgent default directory fallback on a new computer (#21299)", () =>
     // Still waiting for /dirs: Start shows loading reason without flashing Advanced open.
     expect(startButton().disabled).toBe(true);
     expect(startReason()?.textContent?.trim()).toBeTruthy();
-    expect(advancedDetails().open).toBe(false);
+    expect(advancedOpen()).toBe(false);
 
     await act(async () => {
       pendingDirs[0]!.resolve(json({ path: "/Users/alice", parent: "/Users", entries: [], recent: [] }));
     });
     await flush();
 
-    expect(folderInput().value).toBe("/Users/alice");
-    expect(advancedDetails().open).toBe(false);
+    expect(await folderValue()).toBe("/Users/alice");
+    expect(advancedOpen()).toBe(false);
     expect(startButton().disabled).toBe(false);
     expect(startReason()).toBeNull();
   });
@@ -206,13 +217,13 @@ describe("NewAgent default directory fallback on a new computer (#21299)", () =>
         : json({ path: "/work/old-project", parent: "/work", entries: [], recent: [] });
 
     await openDialog();
-    expect(folderInput().value).toBe("/work/old-project");
+    expect(await folderValue()).toBe("/work/old-project");
 
     await act(async () => machineChip("Fresh PC").click());
     await flush();
 
-    expect(folderInput().value).toBe("/home/fresh/app");
-    expect(advancedDetails().open).toBe(false);
+    expect(await folderValue()).toBe("/home/fresh/app");
+    expect(advancedOpen()).toBe(false);
     expect(startButton().disabled).toBe(false);
     expect(startReason()).toBeNull();
   });
@@ -227,7 +238,7 @@ describe("NewAgent disabled Start reasons and Advanced auto-expand (#21299)", ()
 
     expect(startButton().disabled).toBe(true);
     expect(startReason()?.textContent?.trim()).toBeTruthy();
-    expect(advancedDetails().open).toBe(false);
+    expect(advancedOpen()).toBe(false);
 
     // Codex requiring a first message
     state.machines = [{ id: "fresh", name: "Fresh PC", online: true, home: "/home/me" }];
@@ -236,7 +247,7 @@ describe("NewAgent disabled Start reasons and Advanced auto-expand (#21299)", ()
 
     expect(startButton().disabled).toBe(true);
     expect(startReason()?.textContent?.trim()).toBeTruthy();
-    expect(advancedDetails().open).toBe(false);
+    expect(advancedOpen()).toBe(false);
 
     const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
     await act(async () => {
@@ -257,7 +268,7 @@ describe("NewAgent disabled Start reasons and Advanced auto-expand (#21299)", ()
 
     expect(startButton().disabled).toBe(true);
     expect(startReason()?.textContent?.trim()).toBeTruthy();
-    expect(advancedDetails().open).toBe(false);
+    expect(advancedOpen()).toBe(false);
 
     await act(async () => {
       pendingLaunchers[0]!.resolve(json({ launchers: [{ name: "claude", agent: "claude" }] }));
@@ -276,7 +287,7 @@ describe("NewAgent disabled Start reasons and Advanced auto-expand (#21299)", ()
 
     expect(startButton().disabled).toBe(true);
     expect(startReason()?.textContent?.trim()).toBeTruthy();
-    expect(advancedDetails().open).toBe(true);
+    expect(advancedOpen()).toBe(true);
     expect(folderInput().getAttribute("data-start-blocker-field")).toBe("folder");
     expect(folderInput().getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(folderInput());
@@ -284,16 +295,17 @@ describe("NewAgent disabled Start reasons and Advanced auto-expand (#21299)", ()
 
   it("keeps folder empty when manually cleared, explains why Start is disabled, and highlights Folder", async () => {
     await openDialog();
-    expect(folderInput().value).toBe("/home/me");
+    expect(await folderValue()).toBe("/home/me");
     expect(startButton().disabled).toBe(false);
 
+    if (!advancedOpen()) await toggleAdvanced();
     await act(async () => clearFolderButton()!.click());
     await flush();
 
-    expect(folderInput().value).toBe("");
+    expect(await folderValue()).toBe("");
     expect(startButton().disabled).toBe(true);
     expect(startReason()?.textContent?.trim()).toBeTruthy();
-    expect(advancedDetails().open).toBe(true);
+    expect(advancedOpen()).toBe(true);
     expect(folderInput().getAttribute("data-start-blocker-field")).toBe("folder");
   });
 
@@ -304,7 +316,7 @@ describe("NewAgent disabled Start reasons and Advanced auto-expand (#21299)", ()
 
     expect(startButton().disabled).toBe(true);
     expect(startReason()?.textContent).toContain(t("newagent.folder_absolute_required"));
-    expect(advancedDetails().open).toBe(true);
+    expect(advancedOpen()).toBe(true);
     expect(folderInput().getAttribute("data-start-blocker-field")).toBe("folder");
     expect(folderInput().getAttribute("aria-invalid")).toBe("true");
   });

@@ -287,26 +287,24 @@ describe("AddComputer", () => {
 });
 
 describe("SSH setup in Add Computer", () => {
-  const sshForm = () => document.querySelector<HTMLFormElement>("details form");
+  // Advanced is a fold (DisclosureHeader): the form mounts when it opens and leaves once it has closed
+  const sshHeader = () => document.querySelector<HTMLButtonElement>("[data-ssh-setup] > button[aria-expanded]");
+  const sshForm = () => document.querySelector<HTMLFormElement>("[data-ssh-setup] form");
   const expand = async (open: boolean) => {
-    const details = document.querySelector("details")!;
-    await act(async () => {
-      details.open = open;
-      details.dispatchEvent(new Event("toggle"));
-    });
-    if (open) await vi.waitFor(() => expect(sshForm()).not.toBeNull());
+    if ((sshHeader()!.getAttribute("aria-expanded") === "true") !== open) await act(async () => sshHeader()!.click());
+    await vi.waitFor(() => open ? expect(sshForm()).not.toBeNull() : expect(sshForm()).toBeNull());
   };
 
   it("offers no Advanced entry on an older hub", async () => {
     await act(async () => root.render(<AddComputer open onClose={() => {}} />));
-    expect(document.querySelector("summary")).toBeNull();
+    expect(sshHeader()).toBeNull();
     expect(button("下一步")).toBeDefined();
   });
 
   it("loads the SSH form on expansion and keeps the standard draft when it is closed", async () => {
     Object.assign(getState(), { features: ["machines_add", "machines_ssh"] });
     await act(async () => root.render(<AddComputer open onClose={() => {}} />));
-    expect(document.querySelector("summary")?.textContent?.trim()).toBe("高级");
+    expect(sshHeader()?.textContent?.trim()).toBe("高级");
     expect(sshForm()).toBeNull();
     expect(button("下一步")).toBeDefined();
     await type("Laptop");

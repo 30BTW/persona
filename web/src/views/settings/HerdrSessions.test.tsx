@@ -35,18 +35,20 @@ const initial: HerdrSessionsState = {
   live: true,
 };
 
-async function show(state: HerdrSessionsState = initial) {
+const header = () => host.querySelector<HTMLButtonElement>("#settings-herdr-sessions > button[aria-expanded]")!;
+/** Renders the section with its first answer, and opens its fold (whose rows mount when it opens) unless `open` is false. */
+async function show(state: HerdrSessionsState = initial, open = true) {
   await act(async () => root.render(<HerdrSessions />));
   await act(async () => calls[0].resolve(state));
+  if (open) await act(async () => header().click());
 }
 
 describe("HerdrSessions", () => {
   it("loads detected named sessions and blocks or unblocks one", async () => {
-    await show();
-    const disclosure = host.querySelector<HTMLDetailsElement>("#settings-herdr-sessions")!;
-    expect(disclosure.open).toBe(false);
-    expect(disclosure.querySelector("summary")?.textContent).toBe(t("herdr-sessions.title"));
-    disclosure.open = true;
+    await show(initial, false);
+    expect(header().getAttribute("aria-expanded")).toBe("false");
+    expect(header().textContent).toBe(t("herdr-sessions.title"));
+    await act(async () => header().click());
     expect(calls[0].path).toBe("/machines/computer/herdr/sessions");
     expect(host.textContent).toContain("agent");
     expect(host.textContent).toContain(t("herdr-sessions.running_visible"));

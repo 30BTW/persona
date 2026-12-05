@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { cachedMermaid, mermaidProblem, renderMermaid } from "../lib/mermaid";
 import { isNoHover } from "./media-query";
 import { copyText, cx } from "./atoms";
+import { Disclosure } from "./Disclosure";
 import { t } from "../i18n";
 import { Icon } from "./icons";
 import { useDark } from "./use-dark";
@@ -66,11 +67,14 @@ export function MermaidBlock({ code }: { code: string }) {
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       )}
+      {/* what went wrong in plain words, the parser's own under Original (3.10.1) */}
       {error && (
-        <details className="mt-1 text-[12px]">
-          <summary className="cursor-pointer text-red select-none">{error.summary}</summary>
-          <pre className="mt-1 overflow-x-auto rounded-[6px] bg-inset px-2 py-1.5 font-mono text-[11.5px] whitespace-pre text-ink-2">{error.detail}</pre>
-        </details>
+        <div className="mt-1 text-label">
+          <p className="text-red">{error.summary}</p>
+          <Disclosure kind="raw">
+            <pre className="overflow-x-auto rounded-[6px] bg-inset px-2 py-1.5 font-mono text-submeta whitespace-pre text-ink-2">{error.detail}</pre>
+          </Disclosure>
+        </div>
       )}
       <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/code:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
         {svg && (

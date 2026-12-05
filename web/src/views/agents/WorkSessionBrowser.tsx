@@ -18,6 +18,7 @@ import { WORK_DIMENSIONS, WORK_SESSION_DIMENSIONS_FEATURE, WORK_SORTS, workSessi
 import { defaultWorkSessionView, readWorkSessionView, writeWorkSessionView, type WorkSessionView } from "../../lib/work-session-preferences";
 import { SessionMark } from "../../ui/AgentMark";
 import { Button, cx, useNow } from "../../ui/atoms";
+import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { SESSION_LIST_METRICS } from "../../ui/list-metrics";
 import { SearchField } from "../../ui/SearchField";
@@ -72,12 +73,15 @@ function useScopedCounts(path: string | null) {
 }
 
 function Panel({ label, children, onToggle }: { label: string; children: ReactNode; onToggle?: (open: boolean) => void }) {
-  return <details onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined} className="group min-w-0 rounded-control bg-inset open:basis-full">
-    <summary className={cx(chip, "cursor-pointer select-none list-none shadow-none")}>
-      {label}<Icon name="chevron" size={12} className="group-open:rotate-180" />
-    </summary>
-    <div className="space-y-2 px-2 pb-2">{children}</div>
-  </details>;
+  const [open, setOpen] = useState(false);
+  const toggle = () => {
+    setOpen(!open);
+    onToggle?.(!open);
+  };
+  return <div className={cx("min-w-0 rounded-control bg-inset", open && "basis-full")}>
+    <DisclosureHeader open={open} onToggle={toggle} chevron="end" className={cx(chip, "select-none shadow-none")}>{label}</DisclosureHeader>
+    <DisclosureBody open={open} className="space-y-2 px-2 pb-2">{children}</DisclosureBody>
+  </div>;
 }
 
 function ViewControls({ view, change }: { view: WorkSessionView; change: (next: WorkSessionView) => void }) {

@@ -37,7 +37,11 @@ let unauthorized: ReturnType<typeof vi.fn<() => void>>;
 // the hub's workspace catalog (#7259); empty unless a test lists some
 let catalogRows: Record<string, unknown>[] = [];
 const flush = () => act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
-const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(0); await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(ms); });
+// each step leaves Advanced options open (a fold whose fields mount when it opens): these tests reach into it
+const tick = async (ms = 0) => {
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(ms); });
+  await openAdvanced();
+};
 const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text)!;
 const textarea = () => document.querySelector<HTMLTextAreaElement>("textarea")!;
 const starts = () => calls.filter((c) => c.url.endsWith("/sessions"));
@@ -51,7 +55,16 @@ async function input(el: HTMLInputElement | HTMLTextAreaElement, value: string) 
   });
 }
 const type = (text: string) => input(textarea(), text);
-const click = (text: string) => act(async () => button(text).click());
+/** Advanced options are a fold whose fields mount when it opens: this opens it when it is folded. */
+async function openAdvanced() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="new-agent-advanced"] > button[aria-expanded]');
+  if (header?.getAttribute("aria-expanded") === "false") await act(async () => header.click());
+}
+// a button under Advanced options opens the fold first
+const click = async (text: string) => {
+  if (!button(text)) await openAdvanced();
+  await act(async () => button(text).click());
+};
 function Harness() {
   const [open, setOpen] = useState(true);
   const [preset, setPreset] = useState<NewAgentPreset>();
@@ -66,9 +79,11 @@ const workspace = (overrides: Partial<WorkspaceTarget> = {}): WorkspaceTarget =>
 async function target(next: WorkspaceTarget) {
   await act(async () => openNewAgent({ workspace: next }));
   await flush();
+  await openAdvanced();
 }
 async function prepare() {
   await tick(401);
+  await openAdvanced();
   const sw = document.querySelector<HTMLButtonElement>('[data-testid="new-agent-worktree"] [role="switch"]');
   expect(sw).not.toBeNull();
   if (sw!.getAttribute("aria-checked") !== "true") await act(async () => sw!.click());
@@ -494,6 +509,7 @@ describe("New Agent workspace list (#7259)", () => {
     catalogRows = rows;
     await act(async () => { await refreshWorkspaceCatalog(); });
     await flush();
+    await openAdvanced();
   }
   const choices = () => [...document.querySelectorAll<HTMLButtonElement>("[data-workspace-choice]")];
   afterEach(async () => {

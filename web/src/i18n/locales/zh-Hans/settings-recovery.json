@@ -42,7 +42,6 @@
   "verification_unsupported": "数据库验证不可用",
   "database_not_verified": "尚未验证数据库恢复",
   "not_drill": "两个数据库转储均已恢复到临时数据库。这不是恢复演练，也未启动任何服务。",
-  "inspection_details": "检查详情",
   "created": "创建时间",
   "archive": "归档大小",
   "knowledge": "知识库",

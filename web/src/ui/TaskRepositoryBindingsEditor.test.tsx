@@ -47,6 +47,10 @@ const typedSet: TaskRepositorySet = { ...set, repositories: [{ ...set.repositori
 
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label)!;
 const click = async (label: string) => act(async () => { expect(button(label), label).toBeTruthy(); button(label).click(); });
+/** Each repository's source options are a fold, mounted when it opens. */
+const openSourceOptions = async () => act(async () => {
+  document.querySelectorAll<HTMLButtonElement>('[data-repository-source-options] > button[aria-expanded="false"]').forEach((b) => b.click());
+});
 const answer = async (call: Call, body: unknown, status = 200) => { call.answered = true; await act(async () => call.answer(body, status)); };
 const pendingCall = (path: string) => [...calls].reverse().find((c) => c.path === path && !c.answered);
 /** The editor reads the catalog and the store in parallel: both are answered by their path, never by arrival order. */
@@ -576,6 +580,7 @@ it("keeps an empty alias, default ref and a controlled creation draft without re
   await answer(calls[0], catalog);
   await act(async () => { button("Add repository").click(); });
   await act(async () => { document.querySelector<HTMLElement>('[role="option"]')!.click(); });
+  await openSourceOptions();
   expect(document.querySelector<HTMLInputElement>('input[maxlength="64"]')!.value).toBe("");
   await click("Add issue or PR");
   await typeInto(linkInput(), identity.canonical_url + "/pull/7");
@@ -643,9 +648,10 @@ it("disables the editor save on an invalid source ref and recovers when it is co
   await click("Manage links");
   await answerEditor(catalog, set);
   await settle();
+  await openSourceOptions();
   const dialog = document.querySelector('[role="dialog"]')!;
-  await choose(dialog.querySelector("select")!, "branch");
-  const refInput = [...dialog.querySelectorAll<HTMLInputElement>("details input")].find((input) => input.maxLength !== 64)!;
+  await choose(dialog.querySelector("[data-repository-source-options] select")!, "branch");
+  const refInput = [...dialog.querySelectorAll<HTMLInputElement>("[data-repository-source-options] input")].find((input) => input.maxLength !== 64)!;
   expect(refInput).toBeTruthy();
   expect(dialog.textContent).toContain("Use a valid branch, tag, commit or Git ref.");
   expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
@@ -665,6 +671,7 @@ it("rejects duplicate directory names case-insensitively before saving", async (
   await click("Manage links");
   await answerEditor(twoCatalog, twoSet);
   await settle();
+  await openSourceOptions();
   const aliases = [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[maxlength="64"]')];
   expect(aliases).toHaveLength(2);
   await typeInto(aliases[0], "Web");
@@ -687,9 +694,10 @@ it("shows and preserves a saved tag ref instead of resetting it", async () => {
   await click("Manage links");
   await answerEditor(catalog, typedSet);
   await settle();
+  await openSourceOptions();
   const dialog = document.querySelector('[role="dialog"]')!;
-  expect(dialog.querySelector<HTMLSelectElement>("select")!.value).toBe("tag");
-  const refInput = [...dialog.querySelectorAll<HTMLInputElement>("details input")].find((input) => input.maxLength !== 64)!;
+  expect(dialog.querySelector<HTMLSelectElement>("[data-repository-source-options] select")!.value).toBe("tag");
+  const refInput = [...dialog.querySelectorAll<HTMLInputElement>("[data-repository-source-options] input")].find((input) => input.maxLength !== 64)!;
   expect(refInput.value).toBe("v1.0");
   expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
 });

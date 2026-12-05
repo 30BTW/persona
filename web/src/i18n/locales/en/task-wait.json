@@ -52,7 +52,6 @@
   "parked_subtasks_one": "{count} subtask",
   "parked_subtasks_other": "{count} subtasks",
   "kind_watch": "Watching for a change",
-  "watch_details": "Check details",
   "watch_machine": "On {machine} · every {seconds} s",
   "watch_timeout": "Time limit per check: {seconds} s",
   "watch_risk": "Risk: {risk}",

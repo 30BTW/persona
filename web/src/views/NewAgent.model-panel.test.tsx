@@ -142,9 +142,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Advanced options are a fold whose fields mount when it opens: these tests reach into it, so open() opens it. */
+async function openAdvanced() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="new-agent-advanced"] > button[aria-expanded]');
+  if (header?.getAttribute("aria-expanded") === "false") await act(async () => header.click());
+}
+
 async function open() {
   await act(async () => root.render(<NewAgent open onClose={() => {}} />));
   await flush();
+  await openAdvanced();
 }
 
 async function openPanel() {

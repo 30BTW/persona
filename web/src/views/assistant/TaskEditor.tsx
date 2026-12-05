@@ -15,6 +15,7 @@ import {
 } from "../../lib/routines";
 import { hubHas, useStore } from "../../lib/store";
 import { Button, cx, Dialog, Spinner, toast, useNow } from "../../ui/atoms";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { Field, inputClass, Segmented, SectionTitle, Switch, textareaClass } from "./parts";
@@ -318,8 +319,7 @@ export function TaskEditor({
           <section>
             <SectionTitle>{t("assistant-taskeditor.section_run")}</SectionTitle>
             {draft.repeat !== "once" && (
-              <details className="mb-3">
-                <summary className="cursor-pointer">{t("assistant-taskeditor.continuity")}</summary>
+              <DisclosureSection data-task-continuity className="mb-3" headerClassName="touch-hit flex w-full min-w-0 items-center gap-2" header={t("assistant-taskeditor.continuity")}>
                 <label className="mt-2 flex min-h-11 items-center gap-2">
                   <input
                     type="checkbox"
@@ -340,7 +340,7 @@ export function TaskEditor({
                   />
                 </Field>
                 <p className={HINT}>{t("assistant-taskeditor.state_note_hint")}</p>
-              </details>
+              </DisclosureSection>
             )}
             <div>
               <Field label={t("assistant-taskeditor.permission_label")}>

@@ -58,6 +58,11 @@ let host: HTMLDivElement;
 let root: Root;
 const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
 const rows = () => [...host.querySelectorAll<HTMLElement>("[data-model-purpose]")];
+/** The fine-grained uses are a fold (Advanced overrides) whose rows mount when it opens: render() opens it. */
+async function openOverrides() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="model-config-advanced-overrides"] > button[aria-expanded="false"]');
+  if (header) await act(async () => header.click());
+}
 async function render() {
   function Harness() {
     const [open, onOpen] = useState<string | null>(null);
@@ -65,6 +70,7 @@ async function render() {
   }
   await act(async () => root.render(<Harness />));
   await flush();
+  await openOverrides();
 }
 beforeEach(async () => {
   await initI18n("en");

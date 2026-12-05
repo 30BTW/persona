@@ -48,10 +48,12 @@ describe("the Mermaid block's chunk", () => {
     act(() => root.render(<Markdown text={text} />));
     expect(host.querySelector("[data-mermaid] pre.opacity-60")?.textContent).toBe("graph TD; A-->B");
     expect(host.querySelector(`button[aria-label="${t("ui-mermaid.zoom")}"]`)).toBeNull();
+    // the chunk's first load transforms its modules (the shared fold among them): longer than waitFor's 1 s default
+    // on a busy machine
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(host.querySelector("[data-mermaid-diagram] svg[data-drawn]")).not.toBeNull();
-    });
+    }, { timeout: 5000 });
     expect(host.querySelector(`button[aria-label="${t("ui-mermaid.zoom")}"]`)).not.toBeNull();
     act(() => root.unmount());
 

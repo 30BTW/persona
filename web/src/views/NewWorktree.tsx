@@ -12,6 +12,7 @@ import { createdWorkspace, creationSession, repositoryDraft, samePlacement, sour
 import { openCreated, prepareWorktree, saveWorktreePreset, suggestedPath, typeBranch, typePath, worktreeAdmission,
   worktreeProblem, worktreeSources, WORKTREE_COPY, type SparsePreset, type WorktreeCreated, type WorktreePrepare, type WorktreeRequest, type WorktreeSource, type WorktreeTarget } from "../lib/worktree";
 import { Button, cx, Dialog, Spinner } from "../ui/atoms";
+import { DisclosureSection } from "../ui/DisclosureSection";
 
 export interface WorktreeComposerSession {
   subscribe: (listener: () => void) => () => void; getSnapshot: () => CreationSnapshot;
@@ -35,6 +36,8 @@ type MachinesProps = OwnerProps & { resolvedMachines: readonly Machine[]; machin
 type CatalogProps = MachinesProps & { resolvedCatalog: WorkspaceCatalogSnapshot };
 type ComposerProps = CatalogProps & { resolvedDefaultManager?: string };
 
+// the composer's folds name what they hold (GitHub, Advanced), in the accent its links had
+const FOLD_HEADER = "flex w-full min-w-0 items-center gap-1.5 py-1 text-accent";
 const sessionIds = new WeakMap<WorktreeComposerSession, number>();
 let nextSessionId = 1;
 const sessionKey = (session: WorktreeComposerSession, request: WorktreeRequest) => {
@@ -417,18 +420,16 @@ function Composer({
               {[...new Set([composer.base_ref, ...composer.refs, ...(repo.baseRef ? [repo.baseRef] : [])])].map((ref) => <option key={ref} value={ref}>{ref}</option>)}
             </Select>
             <Input label={t("worktree-composer.name")} value={draft.name} onChange={(name) => session.update({ name })} placeholder={t("worktree-composer.generated")} hint={t("worktree-composer.location_help")} />
-            {has("source.github") && <details><summary className="cursor-pointer py-1 text-accent">{t("worktree-composer.github")}</summary>
-              <div className="mt-2 flex flex-col gap-2">
+            {has("source.github") && <DisclosureSection headerClassName={FOLD_HEADER} bodyClassName="mt-2 flex flex-col gap-2" header={t("worktree-composer.github")}>
                 <Input label={t("worktree-composer.search_source")} value={providerQuery} onChange={setProviderQuery} onEnter={() => void search()} />
                 <Button busy={searching} onClick={() => void search()}>{t("worktree-composer.search")}</Button>
                 {providerRead.key === key && providerRead.scopeKey === scopeKey && providerRead.message && <Notice error>{providerRead.message}</Notice>}
                 {providerRead.key === key && providerRead.scopeKey === scopeKey && providerRead.items.map((item) => <Button key={`${item.type}:${item.number}`} onClick={() => { if (!captureScope(source, { unlockedOnly: true })) return; searchGeneration.current++; searchAbort.current?.abort(); setSearching(false); session.updateRepository({ provider: item }); }}>
                   <span className="truncate">{`#${item.number} · ${item.title}`}</span>
                 </Button>)}
-              </div>
-            </details>}
+            </DisclosureSection>}
             {repo.provider && <div className="flex min-w-0 items-center gap-2"><span className="min-w-0 flex-1 truncate">{`#${repo.provider.number} · ${repo.provider.title}`}</span><Button tone="quiet" onClick={() => session.updateRepository({ provider: undefined })}>{t("worktree-composer.clear")}</Button></div>}
-            <details><summary className="cursor-pointer py-1 text-accent">{t("worktree-composer.advanced")}</summary><div className="mt-2 flex flex-col gap-3">
+            <DisclosureSection headerClassName={FOLD_HEADER} bodyClassName="mt-2 flex flex-col gap-3" header={t("worktree-composer.advanced")}>
               {has("branch_override") && <Input label={t("worktree-composer.branch")} value={draft.branch} onChange={(branch) => session.update({ branch })} hint={t("worktree-composer.branch_help")} />}
               {!has("branch_override") && draft.branch && <div className="flex flex-col gap-2"><Notice error>{t("worktree-composer.unsupported")}</Notice><Button tone="quiet" onClick={() => session.update({ branch: "" })}>{t("worktree-composer.clear_branch")}</Button></div>}
               {parentField()}
@@ -438,13 +439,13 @@ function Composer({
                   <option value="">{t("worktree-composer.full_checkout")}</option>
                   {composer.presets.map((p) => <option key={p.id} value={p.id}>{p.name || p.directories.join(", ")}</option>)}
                 </Select>
-                {has("sparse_presets") && <details><summary className="cursor-pointer text-accent">{t("worktree-composer.new_preset")}</summary><div className="mt-2 flex flex-col gap-2">
+                {has("sparse_presets") && <DisclosureSection headerClassName="flex w-full min-w-0 items-center gap-1.5 text-accent" bodyClassName="mt-2 flex flex-col gap-2" header={t("worktree-composer.new_preset")}>
                   <Input label={t("worktree-composer.preset_name")} value={presetName} onChange={setPresetName} />
                   <Input label={t("worktree-composer.directories")} multiline value={directories} onChange={setDirectories} hint={t("worktree-composer.directories_help")} />
                   <Button busy={savingPreset} disabled={!presetName.trim() || !directories.trim()} onClick={() => void savePreset()}>{t("worktree-composer.save_preset")}</Button>
-                </div></details>}
+                </DisclosureSection>}
               </>}
-            </div></details>
+            </DisclosureSection>
             <p className="text-xs text-ink-3">{t("worktree-composer.agent_help")}</p>
           </> : <>
             {/* only Orca has the advanced options an update would bring */}

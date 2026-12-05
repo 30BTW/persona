@@ -19,6 +19,7 @@ import { repoGatePRLabel, repoGateReasonLabel, repoGateTone, type RepoGateTone }
 import type { RepositoryIdentity } from "../lib/repository-identity";
 import { Group, Pill, Row, RowFailed, settingsInputClass } from "../views/settings/SettingsParts";
 import { Button, Collapse, Dialog, IconButton, Loading, Menu, toast, useMenu } from "./atoms";
+import { DisclosureSection } from "./DisclosureSection";
 import { Icon } from "./icons";
 import { RepositoryMark } from "./RepositoryMark";
 import { SearchField } from "./SearchField";
@@ -197,14 +198,12 @@ function RepositoryDraftRow({ row, entry, saved, pending, duplicateAlias, onChan
     {!!saved?.catalog_state && saved.catalog_state !== "current" && <p role="status" data-repository-note className="py-2 pr-4 pl-10 text-submeta leading-snug text-ink-3">
       {t(saved.catalog_state === "removed" ? "task-repositories.catalog_removed" : saved.catalog_state === "identity_changed" ? "task-repositories.identity_changed" : "task-repositories.unlisted")}
     </p>}
-    <details className="pr-4 pl-10 text-submeta text-ink-3">
-      <summary className="flex min-h-11 cursor-pointer items-center gap-2">
+    <DisclosureSection data-repository-source-options="" className="pr-4 pl-10 text-submeta text-ink-3" chevron="end" chevronSize={11} bodyClassName="space-y-3 pt-1 pb-4"
+      headerClassName="flex min-h-11 w-full min-w-0 items-center gap-2" header={<>
         <Icon name="branch" size={13} />
         <span className="min-w-0 flex-1 truncate">{t("task-repositories.source_options")}</span>
         <span className="truncate" style={{ maxWidth: "50%" }}>{ref.kind === "default" ? t("task-repositories.default") : ref.value}</span>
-        <Icon name="chevron" size={11} />
-      </summary>
-      <div className="space-y-3 pt-1 pb-4">
+      </>}>
         <label className="block">{t("task-repositories.alias")}
           <input className={`${settingsInputClass} mt-1 min-h-11`} maxLength={64} value={row.directory_alias ?? ""} aria-invalid={!aliasValid} disabled={pending}
             onChange={(e) => onChange({ directory_alias: e.target.value })} />
@@ -224,8 +223,7 @@ function RepositoryDraftRow({ row, entry, saved, pending, duplicateAlias, onChan
             onChange={(e) => onChange({ requested_ref: { kind: ref.kind, value: e.target.value } as RequestedRef })} />
         </label>}
         {ref.kind !== "default" && !refValid && <p role="alert" className="text-red">{t("task-repositories.ref_invalid")}</p>}
-      </div>
-    </details>
+    </DisclosureSection>
   </Group>;
 }
 

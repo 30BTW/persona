@@ -42,7 +42,6 @@
   "verification_unsupported": "データベース検証は利用不可",
   "database_not_verified": "データベース復元は未検証",
   "not_drill": "両方のダンプを一時データベースに復元しました。これは復元ドリルではなく、サービスは起動していません。",
-  "inspection_details": "検査の詳細",
   "created": "作成日時",
   "archive": "アーカイブサイズ",
   "knowledge": "ナレッジベース",
