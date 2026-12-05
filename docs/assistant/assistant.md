@@ -2205,19 +2205,22 @@ operation then read as accepted and the bubble waited for the transcript and wen
 - **Device signed out** (#10708). The hub gives the manager the sending device's credential ID when it keeps a
   message. Signing out that device fails its kept messages. Their rows say why and offer Delete. Messages kept
   before the hub recorded the sending credential have no device to match.
-- **Messages that need no reply** (#11614, #12867, `server/internal/assistant/relay_later.go`). `conversation_send` with
-  `wake: false` is for acknowledgements and information the receiver does not have to act on. The message is kept
-  for the receiver (`relayState.Later`, kept across a restart, at most 20 per conversation and 7 days) and goes in,
+- **Messages that need no reply** (#11614, #12867, #22979, `server/internal/assistant/relay_later.go`,
+  `server/internal/assistant/keptwatch/store.go`). `conversation_send` with `wake: false` is for acknowledgements and
+  information the receiver does not have to act on. The message is kept for the receiver (stored per item in
+  `assistant_relay_later`, with per-delivery carry reservations in `assistant_relay_later_sends` — migrated lazily and
+  idempotently out of the legacy `assistant.relay` settings JSON blob on first load so single enqueue, reservation,
+  consumption, and expiry operations touch only the target rows; at most 20 per conversation and 7 days) and goes in,
   as a context block in front (`prompts/assistant/relay_later.md`), with the next message delivered to that
   conversation for anything else: a supervision message, another conversation's message, a scheduled follow-up,
   a notice, or an owner message sent from an app or web client (`assistant.send_params` and `session.assistant_sent`,
   or kept undelivered retries). It starts no turn of its own, costs no hop and no place in the relay rate, and is
   dropped (publishing the refreshed queue state immediately) only once the message carrying it went in. Before a manager
-  send with a `once_id`, its quiet-message context (including an empty one) is saved in `relayState.LaterSends` for
+  send with a `once_id`, its quiet-message context (including an empty one) is saved in `assistant_relay_later_sends` for
   seven days and reused on retries, including after restart. For an owner send with a `client_msg_id` (unnamed sends
   without a `client_msg_id` leave `Later` untouched so every carry has a durable settlement key), a reservation is saved
   only when quiet messages are actually waiting to be carried (empty queues do zero relay writes), is deleted in the
-  same save once delivery is confirmed (or when a kept undelivered message is deleted), and expires after 24 hours
+  same transaction once delivery is confirmed (or when a kept undelivered message is deleted), and expires after 24 hours
   (`ownerLaterKeep`, matching `undeliveredGiveUp`) if never settled; reusing a `client_msg_id` for a non-carrying send
   (such as a slash command or approval reply) clears any unkept stale reservation without dropping `Later`, and an owner
   Retry of an earlier in-doubt kept send only reuses an existing reservation without picking up later arrivals. If the

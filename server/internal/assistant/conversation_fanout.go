@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -339,7 +340,14 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 		b.mu.Unlock()
 		return false, delayedWaitRetryAt(), false, true
 	}
-	s.pruneRelayLaterLocked(now)
+	ls := s.relayLaterStore()
+	if ls != nil {
+		if expiredIDs, noted := s.pruneRelayLaterConvLocked(target, now); len(expiredIDs) > 0 {
+			s.deleteRelayLaterBestEffortLocked(ls, expiredIDs, nil, noted)
+		}
+	} else {
+		s.pruneRelayLaterLocked(now)
+	}
 	q := b.st.Later[target]
 	var matched []relayMsg
 	var rest []relayMsg
@@ -356,7 +364,7 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 	}
 	// If another delivery into target is in flight right now, it may already have reserved Later[target]. Wait for it
 	// to settle before deciding whether a wake is still needed so we never double-wake.
-	if b.draining[target] || s.hasInFlightOwnerLaterLocked(target, now) {
+	if b.draining[target] || b.laterTrack.HasOwnerInFlight(target, now) {
 		b.mu.Unlock()
 		return false, now.Add(fanoutInFlightDelay), false, true
 	}
@@ -378,6 +386,7 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 		}
 		// Permanent relay refusal (hop cap or round-trip cut): keep the messages in Later without retrying deferred
 		// wakes forever; the sender, promised the wake, is told, and the look-by still applies (keptwatch, #22428).
+		var updates []db.RelayLaterRow
 		for i := range q {
 			if q[i].DeferredWake && q[i].From == sender {
 				q[i].DeferredWake = false
@@ -385,9 +394,23 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 					q[i].LookBy = now.Add(keptwatch.LookBy)
 				}
 				s.noteKeptLocked(keptwatch.WakeRefused, target, q[i], err.Error())
+				if ls != nil && q[i].laterID > 0 {
+					if row, encErr := encodeRelayLaterRow(target, q[i], ""); encErr == nil {
+						updates = append(updates, row)
+					}
+				}
 			}
 		}
 		b.st.Later[target] = q
+		if ls != nil && len(updates) > 0 {
+			wctx, cancel := s.relayLaterWriteCtx()
+			updErr := ls.UpdateRelayLaterItems(wctx, updates)
+			cancel()
+			if updErr != nil {
+				s.observeStoreWriteErr(updErr)
+				b.loaded = false
+			}
+		}
 		if saveErr := s.saveRelayLocked(); saveErr != nil {
 			b.loaded = false
 		}
@@ -422,14 +445,7 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 
 	prevLater := b.st.Later[target]
 	prevQueue, hadQueue := b.st.Queue[target]
-	if len(rest) == 0 {
-		delete(b.st.Later, target)
-	} else {
-		b.st.Later[target] = rest
-	}
-	b.st.Queue[target] = append(slices.Clone(prevQueue), msg)
-	if err := s.saveRelayLocked(); err != nil {
-		// Roll back every in-memory mutation so a later retry sees the untouched state.
+	rollback := func() {
 		b.st.Later[target] = prevLater
 		if hadQueue {
 			b.st.Queue[target] = prevQueue
@@ -448,6 +464,47 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 		}
 		s.sendFanout.Restore(sender, target, prevFanout, hadPrevFanout, now)
 		b.loaded = false
+	}
+	if ls != nil {
+		// Commit Queue[target] first so a crash before deleting Later[target] is at-least-once and never loses messages.
+		b.st.Queue[target] = append(slices.Clone(prevQueue), msg)
+		if err := s.saveRelayLocked(); err != nil {
+			rollback()
+			b.mu.Unlock()
+			return false, delayedWaitRetryAt(), false, true
+		}
+		var delIDs []int64
+		for _, m := range matched {
+			if m.laterID > 0 {
+				delIDs = append(delIDs, m.laterID)
+			}
+		}
+		if len(rest) == 0 {
+			delete(b.st.Later, target)
+		} else {
+			b.st.Later[target] = rest
+		}
+		if len(delIDs) > 0 {
+			wctx, cancel := s.relayLaterWriteCtx()
+			delErr := ls.DeleteRelayLaterItems(wctx, delIDs, nil)
+			cancel()
+			if delErr != nil {
+				s.observeStoreWriteErr(delErr)
+				b.loaded = false
+			}
+		}
+		b.mu.Unlock()
+		return true, time.Time{}, false, false
+	}
+	if len(rest) == 0 {
+		delete(b.st.Later, target)
+	} else {
+		b.st.Later[target] = rest
+	}
+	b.st.Queue[target] = append(slices.Clone(prevQueue), msg)
+	if err := s.saveRelayLocked(); err != nil {
+		// Roll back every in-memory mutation so a later retry sees the untouched state.
+		rollback()
 		b.mu.Unlock()
 		return false, delayedWaitRetryAt(), false, true
 	}

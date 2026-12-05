@@ -389,6 +389,8 @@ type relayMsg struct {
 	// custodian was told it was not (keptwatch, #22428). An older version drops them: the message waits unwatched.
 	LookBy     time.Time `json:"look_by,omitzero"`
 	LookByTold bool      `json:"look_by_told,omitempty"`
+	// laterID is the row id in assistant_relay_later when dedicated persistence is active; unexported so JSON and sameRelayValue ignore it.
+	laterID int64
 }
 
 type relayHop struct {
@@ -506,17 +508,9 @@ type relayBook struct {
 	// before that are not counted. In memory like sent.
 	quoted     map[string]time.Time
 	roundsFrom map[string]time.Time
-	// ownerLaterInFlight tracks active owner sends carrying relayState.Later[sid] so deferred fanout wakes wait
-	// before deciding whether a wake is still needed (conversation_fanout.go, #14381). It never performs settlement
-	// (settlement is always durable via LaterSends[owner:<client_msg_id>]).
-	ownerLaterInFlight map[string]map[string]time.Time
-	// ownerLaterDegraded tracks (session, client_msg_id) owner sends that degraded without quiet relays during a
-	// relay state read outage so storage recovery before session.assistant_sent cannot drop an older reservation
-	// unread (relay_later.go, #12867).
-	ownerLaterDegraded map[[2]string]time.Time
-	// quietConsumed remembers recently settled external quiet notes by (conversation, idempotency_key) so retries
-	// arriving shortly after delivery deduplicate instead of re-queueing (relay_later.go). In memory, bounded.
-	quietConsumed map[[2]string]time.Time
+	// laterTrack holds bounded in-memory tracking for active owner carries, degraded read-outage sends, and recently
+	// consumed external quiet note keys (relay_later.go, keptwatch.CarryTrack).
+	laterTrack keptwatch.CarryTrack
 }
 
 // ownerTurn is one conversation's owner-turn gate (#6394).
@@ -603,7 +597,14 @@ func (s *Service) relayLocked(ctx context.Context) bool {
 			}
 		}
 	}
-	b.st, b.rev, b.persisted, b.loaded = rs, rev, cloneRelayState(rs), true
+	if !s.loadRelayLaterLocked(ctx, &rs, &rev) {
+		return false
+	}
+	persisted := cloneRelayState(rs)
+	if s.relayLaterStore() != nil {
+		persisted.Later, persisted.LaterSends = nil, nil
+	}
+	b.st, b.rev, b.persisted, b.loaded = rs, rev, persisted, true
 	if len(rs.Fanout) > 0 {
 		s.sendFanout.Merge(rs.Fanout, time.Now())
 	}
@@ -717,7 +718,9 @@ func (s *Service) writeRelayLocked(ctx context.Context) error {
 		}
 	}
 	now := time.Now()
-	s.pruneRelayLaterLocked(now)
+	if s.relayLaterStore() == nil {
+		s.pruneRelayLaterLocked(now)
+	}
 	for id, wake := range s.relays.st.CardWakes {
 		if now.Sub(wake.Msg.At) >= cardWakeKeep {
 			delete(s.relays.st.CardWakes, id)
