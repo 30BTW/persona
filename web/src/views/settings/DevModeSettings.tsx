@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { t } from "../../i18n";
+import { formatDate, t } from "../../i18n";
 import { devModeSince } from "../../lib/dev-probe";
 import { bytes } from "../../lib/format";
 import { Button, Dialog } from "../../ui/atoms";
@@ -49,7 +49,7 @@ export function DevModeRows() {
     setSince(null);
   };
 
-  const when = since ? new Date(since).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  const when = since ? formatDate(since, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
   return (
     <>
       <Row label={t("settings-devmode.title")} hint={t("settings-devmode.hint")} wrapHint anchor="developing-persona">

@@ -6,7 +6,7 @@ import type { Machine } from "../../lib/types";
 import { MachineTool, type MachineToolProps } from "./MachinePicker";
 import { Button, cx, Dialog, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { t } from "../../i18n";
+import { formatDate, t } from "../../i18n";
 
 export interface ListeningPort {
   protocol: string;
@@ -95,7 +95,7 @@ function formatUptime(seconds: number): string {
 function formatTime(unixSec: number): string {
   if (!unixSec) return "";
   try {
-    return new Date(unixSec * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return formatDate(unixSec * 1000, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   } catch {
     return "";
   }

@@ -4,7 +4,7 @@
 // the page says so before the first one, and says why when the hub can't. Above it, a meeting this browser did not finish
 // (a tab closed, the hub out of reach at the end) is being finished, or how that went (recorder.ts finishKeptMeetings).
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { t } from "../../../i18n";
+import { formatDate, t } from "../../../i18n";
 import { api } from "../../../lib/api";
 import type { KBEntry, KBList } from "../../../lib/kb";
 import { navigate } from "../../../lib/router";
@@ -424,5 +424,5 @@ function MeetingList() {
 
 function ago(now: number, iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, now - d.getTime() < 6 * 864e5 ? { weekday: "short" } : { month: "short", day: "numeric" });
+  return Number.isNaN(d.getTime()) ? "" : formatDate(d, now - d.getTime() < 6 * 864e5 ? { weekday: "short" } : { month: "short", day: "numeric" });
 }

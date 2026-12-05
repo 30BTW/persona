@@ -15,7 +15,7 @@ import {
   type Comment, type DiffRow, type Hunk, type Thread, type Token,
 } from "../../lib/code-view";
 import { toneOf, type UIAction, type UIItem, type UIView } from "../../lib/extension-ui";
-import { ago } from "../../lib/format";
+import { When } from "../../ui/When";
 import { useMedia } from "../../lib/viewport";
 import { t } from "../../i18n";
 import { Button, cx, Dialog, Pill, Spinner } from "../../ui/atoms";
@@ -604,7 +604,7 @@ function ReviewComment({ c, original }: { c: Comment; original: string[] }) {
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
           <span className="truncate text-[12.5px] font-semibold text-ink">{c.author}</span>
-          {c.at && <time dateTime={c.at} title={new Date(c.at).toLocaleString()} className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{ago(c.at)}</time>}
+          <When at={c.at} className="shrink-0 text-[11.5px] text-ink-3" />
           {c.badge?.text && <Pill tone={PILL[toneOf(c.badge.tone)]}>{c.badge.text}</Pill>}
         </div>
         {c.body && (

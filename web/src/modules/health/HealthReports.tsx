@@ -8,7 +8,7 @@ import { Button, Dialog, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { SectionTitle } from "../../views/assistant/parts";
-import { t } from "../../i18n";
+import { formatDate, t } from "../../i18n";
 import { reportsPath, type HealthReport } from "./reports";
 
 /** `mid`: the health space's machine as the space's own list names it, where uploads go; never the machine of the
@@ -53,7 +53,7 @@ export function HealthReports({ mid, unavailable = "", version }: { mid?: string
                   <span className="block truncate text-[13.5px] font-medium text-ink">{r.title}</span>
                   <span className="block truncate text-[12px] text-ink-3">{r.record_path ? t("health.report_recorded") : t("health.report_unrecorded")} · {bytes(r.size)}</span>
                 </span>
-                <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{new Date(r.modified_at).toLocaleDateString(undefined, { year: "numeric", month: "numeric", day: "numeric" })}</span>
+                <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{formatDate(r.modified_at, { year: "numeric", month: "numeric", day: "numeric" })}</span>
               </button>
             ))}
           </div>

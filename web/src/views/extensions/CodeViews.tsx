@@ -6,7 +6,7 @@
 import { Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { NativeMediaContext } from "./native-media";
 import type { Avatar as WireAvatar } from "../../lib/extension-wire";
-import { ago } from "../../lib/format";
+import { When } from "../../ui/When";
 import { ancestors, buildTree, filterEntries, highlightLines, languageOf, statusMark, useHighlighter, type Comment, type Token, type TreeNode } from "../../lib/code-view";
 import { findIn, isGenerated, lineLink, lineTyped, overlay, type Span } from "../../lib/code-review";
 import { composing } from "../../lib/send-history";
@@ -556,7 +556,7 @@ export function CommentLine({ c }: { c: Comment }) {
         <span className="min-w-0 flex-1 break-words">
           <span className="font-medium text-ink-2">{c.author}</span> {c.body}
         </span>
-        {c.at && <time dateTime={c.at} className="shrink-0 tabular-nums">{ago(c.at)}</time>}
+        <When at={c.at} className="shrink-0" />
       </div>
     );
   return (
@@ -565,7 +565,7 @@ export function CommentLine({ c }: { c: Comment }) {
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
           <span className="truncate text-[12.5px] font-semibold text-ink">{c.author}</span>
-          {c.at && <time dateTime={c.at} title={new Date(c.at).toLocaleString()} className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{ago(c.at)}</time>}
+          <When at={c.at} className="shrink-0 text-[11.5px] text-ink-3" />
           {c.badge?.text && <Pill tone={PILL[toneOf(c.badge.tone as UITone)]}>{c.badge.text}</Pill>}
         </div>
         {c.body && (

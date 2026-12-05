@@ -10,7 +10,7 @@ import { Button, Dialog, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { SectionTitle } from "../assistant/parts";
-import { t } from "../../i18n";
+import { formatDate, t } from "../../i18n";
 
 export function HealthReadOnlyData({ mid, unavailable = "" }: { mid?: string; unavailable?: string }) {
   return (
@@ -54,7 +54,7 @@ function ReadOnlyReports({ mid, unavailable }: { mid?: string; unavailable: stri
                   <span className="block truncate text-meta font-medium text-ink">{r.title}</span>
                   <span className="block truncate text-label text-ink-3">{r.record_path ? t("spaces.report_recorded") : t("spaces.report_unrecorded")} · {bytes(r.size)}</span>
                 </span>
-                <span className="shrink-0 text-submeta text-ink-3 tabular-nums">{new Date(r.modified_at).toLocaleDateString(undefined, { year: "numeric", month: "numeric", day: "numeric" })}</span>
+                <span className="shrink-0 text-submeta text-ink-3 tabular-nums">{formatDate(r.modified_at, { year: "numeric", month: "numeric", day: "numeric" })}</span>
               </button>
             ))}
           </div>

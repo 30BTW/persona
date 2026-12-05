@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { t } from "../i18n";
+import { formatDate, t } from "../i18n";
 import { credentialOwner, onCredentialChange } from "../lib/api";
 import { defaultKnown, defaultManager, onManagerChoice, shownManager } from "../lib/manager-choice";
 import { getState, onHubEvent, subscribe } from "../lib/store";
@@ -137,7 +137,7 @@ function SharingForm({ model }: { model: SharingModel }) {
 /** The hub's localized warning is plain text rendered escaped; a missing or oversized one falls back to the catalog. */
 function transportWarning(text: string | null | undefined) { return text && text.length <= 1000 ? text : label("transport_warning"); }
 const LOCAL_DT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
-export function displayTime(iso: string) { const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleString() : "—"; }
+export function displayTime(iso: string) { return formatDate(iso, { dateStyle: "medium", timeStyle: "short" }) || "—"; }
 export function isoTime(raw: string | number) {
   if (typeof raw === "number") { const d = new Date(raw); return Number.isFinite(d.getTime()) ? d.toISOString() : ""; }
   const s = raw.trim(); const m = LOCAL_DT_RE.exec(s);

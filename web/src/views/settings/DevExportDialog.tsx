@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { t } from "../../i18n";
+import { formatDate, t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { addFiles } from "../../lib/composer-files";
 import { devRecorder, startDevMode, webBuild } from "../../lib/dev-mode";
@@ -50,7 +50,7 @@ export function DevExportDialog({ since, size, onClose }: { since: string | null
   const [busy, setBusy] = useState<"send" | "download" | "">("");
   const [file, setFile] = useState<File | null>(null);
   const [query, setQuery] = useState("");
-  const when = since ? new Date(since).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
+  const when = since ? formatDate(since, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
   const device = useMemo(() => thisDevice(webBuild(), getState().version), []);
   const system = [device.browser, device.os && `${device.os}${device.os_version ? ` ${device.os_version}` : ""}`].filter(Boolean).join(" · ");
 

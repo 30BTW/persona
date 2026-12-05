@@ -1,6 +1,7 @@
 // Assistant-owned references, not checkout locations or task authorization.
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
+import { whenExact } from "../../lib/format";
 import { api, credentialOwner, errorText, getToken, HubTimeoutError, pastHub } from "../../lib/api";
 import { sendDraft } from "../../lib/drafts";
 import { parseRepository, remoteHost, type RepositoryIdentity as Identity } from "../../lib/repository-identity";
@@ -286,7 +287,7 @@ export function Repositories({ manager, owner, transport, defaultExpanded = fals
         {value.purpose && <p className="break-words text-xs text-ink-2">{value.purpose}</p>}
         {value.task_workflow === "shared_branch" && <p data-repository-workflow className="text-xs text-ink-2">{t("settings-repositories.task_workflow_row", { value: t("settings-repositories.task_workflow_shared_branch") })}</p>}
         {value.verification_status === "unverified" ? <Pill>{t("settings-repositories.unverified")}</Pill>
-          : value.verified_at && <p className="text-xs text-ink-3">{t("settings-repositories.verified", { time: new Date(value.verified_at).toLocaleString() })}</p>}
+          : value.verified_at && <p className="text-xs text-ink-3">{t("settings-repositories.verified", { time: whenExact(value.verified_at) })}</p>}
         {value.agent_check_url && <p><a className="touch-hit text-xs text-accent-ink underline" href={value.agent_check_url} target="_blank" rel="noreferrer">{t("settings-repositories.agent_checked")}</a></p>}
       </div>)}
       <div className="space-y-2 border-t border-line pt-3" data-repository-sources={showSources ? "" : undefined}>

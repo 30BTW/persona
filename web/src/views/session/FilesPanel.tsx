@@ -17,7 +17,8 @@ import { aheadBehind, dirName, fileName, gitMark, isImagePath, joinPath, type Fs
 import { revealDirs } from "../../lib/files-tree";
 import { historyBack, historyForward, historyGo, parentPath, pathSegments, writableHere, type FilesHistory } from "../../lib/files-nav";
 import { hitFolder, hitName, nameEntries, searchNames, type NameHit } from "../../lib/files-find-name";
-import { ago, bytes, shortPath } from "../../lib/format";
+import { bytes, shortPath } from "../../lib/format";
+import { When } from "../../ui/When";
 import { openPanel, useSidePanelBack } from "../../lib/panel";
 import { navigate } from "../../lib/router";
 import { notePlace } from "../../lib/panel-memory";
@@ -764,7 +765,7 @@ function EntryRow({ mid, e, full, mark, marked, onOpen, ops }: { mid: string; e:
           ) : (
             <span className="flex gap-2 text-xs whitespace-nowrap text-ink-3 tabular-nums">
               {!e.dir && <span>{bytes(e.size)}</span>}
-              {e.mtime && <span title={new Date(e.mtime).toLocaleString("zh-CN")}>{ago(e.mtime)}</span>}
+              <When at={e.mtime} />
             </span>
           )}
         </span>
