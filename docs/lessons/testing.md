@@ -4,6 +4,10 @@
   A text reader can decode several lines at once and raise before handing the bad line to the parser. Decode UTF-8
   inside the numbered row loop so both failures identify the damaged line without an incomplete report.
 
+- Validate explicit transcript selections against physical lines before publishing a redacted fixture (#23367).
+  A range may extend past the end if it starts inside the source. A selection entirely past the end is an input error,
+  even when an earlier source produced rows. Existing lines still count when their records are skipped.
+
 - A manager route's response contract is also asserted by hub relay tests (#13234). When making a closed plan's
   dismiss response idempotent, update both the manager's route test and the hub's end-to-end plan lifecycle test;
   verify the returned state and persisted state, rather than only replacing the expected HTTP status.

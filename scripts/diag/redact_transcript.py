@@ -12,7 +12,8 @@ An enum-like value that names a host or URL (git.example.invalid:team/repo, http
 After running it, review the output by hand before committing: no internal domains / IPs, host names, people, emails,
 repository names or tokens. `--words` lists every string kept as is: vocabulary words on the first line, then one line
 each for object keys, enum values, versions, model names, the mcp__ prefix, tag and attribute names, file extensions.
-The output file is replaced only when the conversion finishes successfully.
+The output file is replaced only when the conversion finishes successfully. An explicit line selection must include
+an existing physical line. A range that starts inside the file may extend past its end.
 """
 from __future__ import annotations
 
@@ -253,6 +254,7 @@ def redact_sources(sources, out, redactor, skip_types):
     for path, want in sources:
         ranges = iter(want or ())
         active = next(ranges, None)
+        i = 0
         with open(path, errors="replace") as f:
             for i, line in enumerate(f, 1):
                 if want is not None:
@@ -270,6 +272,8 @@ def redact_sources(sources, out, redactor, skip_types):
                     continue
                 out.write(json.dumps(redactor.obj(entry), ensure_ascii=False, separators=(",", ":")) + "\n")
                 count += 1
+        if want and i < want[0].start:
+            raise ValueError(f"selection starts at line {want[0].start}, but {path!r} has {i} physical lines")
     return count
 
 
@@ -302,7 +306,7 @@ def main():
             if mode is not None:
                 os.chmod(pending, stat.S_IMODE(mode))
             os.replace(pending, output)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         ap.error(f"cannot redact transcript: {error}")
     print(f"wrote {n} lines to {args.out}", file=sys.stderr)
     if args.words:

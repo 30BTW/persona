@@ -140,6 +140,37 @@ class RangeTests(unittest.TestCase):
 
 
 class OutputTests(unittest.TestCase):
+    def test_selection_entirely_past_eof_does_not_replace_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, source, output = (root / name for name in ("first.jsonl", "short.jsonl", "output.jsonl"))
+            first.write_text('{"line":1}\n')
+            command = [sys.executable, "-B", redact.__file__, "-o", str(output), str(first), f"{source}:4,3-6"]
+            for data, lines, existing in (("", 0, False), ('{"line":1}\ninvalid', 2, True)):
+                with self.subTest(lines=lines):
+                    source.write_text(data)
+                    output.unlink(missing_ok=True)
+                    if existing:
+                        output.write_text("keep this output\n")
+                    before = set(root.iterdir())
+                    run = subprocess.run(command, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(run.returncode, 2, run.stderr)
+                    self.assertIn(f"has {lines} physical lines", run.stderr)
+                    self.assertIn("starts at line 3", run.stderr)
+                    self.assertEqual(set(root.iterdir()), before)
+                    if existing:
+                        self.assertEqual(output.read_text(), "keep this output\n")
+
+    def test_selection_of_a_physical_line_can_produce_no_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, output = root / "input.jsonl", root / "output.jsonl"
+            source.write_text('{"line":1}\ninvalid')
+            run = subprocess.run([sys.executable, "-B", redact.__file__, "-o", str(output), f"{source}:2-3"],
+                                 capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(output.read_text(), "")
+
     def test_failed_later_source_never_publishes_a_partial_fixture(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
