@@ -135,15 +135,54 @@ func machineBoundaryError(msg string) error {
 	return &rpc.Error{Code: proto.CodeMachineFileBoundary, Message: msg}
 }
 
-// validateRawMachinePath rejects empty or control-character-injected paths before any filesystem touch.
+// validateRawMachinePath rejects empty, control-character-injected, or unsafe Windows device/ADS/trailing-dot paths
+// before any filesystem touch.
 func validateRawMachinePath(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	return validateRawMachinePathForOS(raw, runtime.GOOS == "windows")
+}
+
+func validateRawMachinePathForOS(raw string, isWin bool) (string, error) {
+	if strings.TrimSpace(raw) == "" {
 		return "", fmt.Errorf("path is required")
 	}
-	for _, r := range trimmed {
+	for _, r := range raw {
 		if r == 0 || r < 0x20 || r == 0x7f {
 			return "", machineBoundaryError("path contains invalid control characters")
+		}
+	}
+	if isWin {
+		if strings.TrimRight(raw, ". ") != raw {
+			return "", machineBoundaryError("path component must not end with a dot or space on Windows")
+		}
+	}
+	trimmed := strings.TrimSpace(raw)
+	if isWin {
+		slashed := strings.ReplaceAll(trimmed, `\`, `/`)
+		// Block UNC paths (\\server\share, //127.0.0.1/C$/...) as well as device/verbatim prefixes (\\?\, \\.\, \??\).
+		if strings.HasPrefix(slashed, "//") || slashed == "/??" || strings.HasPrefix(slashed, "/??/") {
+			return "", machineBoundaryError("UNC, device, and verbatim paths are not allowed")
+		}
+		rest := slashed
+		// Permit only a full drive-rooted prefix ("C:/..."); reject drive-relative forms ("C:", "C:foo", "a:stream").
+		if len(rest) >= 2 && ((rest[0] >= 'a' && rest[0] <= 'z') || (rest[0] >= 'A' && rest[0] <= 'Z')) && rest[1] == ':' {
+			if len(rest) < 3 || rest[2] != '/' {
+				return "", machineBoundaryError("drive-relative paths are not allowed on Windows")
+			}
+			rest = rest[2:]
+		}
+		if strings.ContainsRune(rest, ':') {
+			return "", machineBoundaryError("path contains invalid colon or alternate data stream")
+		}
+		for _, seg := range strings.Split(rest, "/") {
+			if seg == "" || seg == "." || seg == ".." {
+				continue
+			}
+			if strings.TrimRight(seg, ". ") != seg {
+				return "", machineBoundaryError("path component must not end with a dot or space on Windows")
+			}
+			if isWindowsReservedName(seg) {
+				return "", machineBoundaryError("path component uses a reserved Windows device name")
+			}
 		}
 	}
 	return trimmed, nil

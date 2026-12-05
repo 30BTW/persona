@@ -1,6 +1,7 @@
 package node
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -70,8 +71,11 @@ func secretIn(dir, base string, dirs, names []string) bool {
 // absolute: the defaults, the session scope's, those seen in running processes and those the hub configured.
 func (n *Node) knownAgentDirs() (claude, codex []string) {
 	add := func(list []string, p string) []string {
-		if p = proto.ExpandHome(p, n.home); p != "" && filepath.IsAbs(p) {
-			return append(list, filepath.Clean(p))
+		if p = proto.ExpandHome(strings.TrimSpace(p), n.home); p != "" && filepath.IsAbs(p) {
+			p = filepath.Clean(p)
+			if !slices.Contains(list, p) {
+				list = append(list, p)
+			}
 		}
 		return list
 	}
@@ -79,8 +83,11 @@ func (n *Node) knownAgentDirs() (claude, codex []string) {
 		claude = add(claude, n.sessionScope.claude)
 		codex = add(codex, n.sessionScope.codex)
 	}
+	claude = add(claude, os.Getenv("CLAUDE_CONFIG_DIR"))
+	codex = add(codex, os.Getenv("CODEX_HOME"))
 	if n.home != "" {
 		claude = add(claude, claudeDirOf(n.home))
+		claude = add(claude, filepath.Join(n.home, ".claude"))
 		codex = add(codex, filepath.Join(n.home, ".codex"))
 	}
 	if d := n.cdirs; d != nil {
