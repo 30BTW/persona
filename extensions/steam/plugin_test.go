@@ -43,7 +43,7 @@ func TestManifestAndTranslations(t *testing.T) {
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	const release = "0.3.32"
+	const release = "0.3.33"
 	if m.Version != release || version != release {
 		t.Fatalf("manifest version = %q, runtime version = %q, want %q", m.Version, version, release)
 	}
@@ -71,9 +71,9 @@ func TestManifestAndTranslations(t *testing.T) {
 		card.ID != summaryID || card.Placement != wire.PlacementOverviewCard || card.Opens != page.ID {
 		t.Fatal("navigation and card declarations do not match")
 	}
-	if mahjong.ID != "mahjong-table" || mahjong.Title != "雀魂牌桌" || mahjong.Placement != wire.PlacementNavPage ||
-		mahjong.Icon != "star" || mahjong.Group == nil || *mahjong.Group != *page.Group {
-		t.Fatalf("invalid Mahjong navigation: %+v", mahjong)
+	if mahjong.ID != "mahjong-table" || mahjong.Title != "雀魂牌桌" || mahjong.Placement != wire.PlacementExtensionPage ||
+		mahjong.Icon != "" || mahjong.Group != nil {
+		t.Fatalf("invalid Mahjong subpage: %+v", mahjong)
 	}
 	if bundle := mahjong.WebBundle; !slices.Equal(mahjong.Clients, []string{"web"}) || mahjong.FallbackUI != page.ID ||
 		bundle == nil || bundle.Tier != wire.WebBundleTierStatic || bundle.Entry != "index.html" || len(bundle.Files) == 0 {
