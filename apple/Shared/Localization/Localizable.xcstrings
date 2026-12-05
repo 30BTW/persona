@@ -95,6 +95,42 @@
         }
       }
     },
+    "All %lld runs done [History]": {
+      "comment": "Inbox History rows (#23228)",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "All %lld run done"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "All %lld runs done"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld回すべて完了"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 次都已完成"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Apple Watch [Meeting Device]": {
       "localizations": {
         "en": {
@@ -662,6 +698,30 @@
         }
       }
     },
+    "Done [History]": {
+      "comment": "Inbox History rows (#23228)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "End Meeting [Meeting Reminder Push]": {
       "localizations": {
         "en": {
@@ -893,6 +953,30 @@
         }
       }
     },
+    "Failed [History]": {
+      "comment": "Inbox History rows (#23228)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失敗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失败"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Files Persona has open": {
       "extractionState": "manual",
       "localizations": {
@@ -959,6 +1043,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "固定顺序"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "From [History]": {
+      "comment": "Inbox History details: where a line came from (#23228)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信元"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来自"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Held [History]": {
+      "comment": "Inbox History rows (#23228)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Held"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已暂存"
           }
         }
       },
@@ -1123,29 +1255,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Nothing here is waiting on you. [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing here is waiting on you."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "対応を待っているものはありません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这里没有在等你的事。"
-          }
-        }
-      }
     },
     "Output [Reply Usage]": {
       "comment": "A reply's cost card (#22903): the legend of the output tokens.",
@@ -1711,6 +1820,30 @@
           }
         }
       }
+    },
+    "Skipped [History]": {
+      "comment": "Inbox History rows (#23228)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skipped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキップ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已跳过"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Start Fresh (/clear)": {
       "extractionState": "manual",
@@ -3381,6 +3514,30 @@
           }
         }
       }
+    },
+    "When [History]": {
+      "comment": "Inbox History details: when exactly it happened (#23228)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日時"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "什么时候"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "When you book a time to go through a review, Persona calls your iPhone then. If you miss it, Persona doesn’t call again.": {
       "comment": "Settings › Weekly Review: the review meeting's call (#19127).",
@@ -259965,75 +260122,6 @@
       },
       "comment": "Generic plain-language fallback when a notification was held for an unknown reason."
     },
-    "Unhandled [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unhandled"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未処理"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未处理"
-          }
-        }
-      }
-    },
-    "Handled [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Handled"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "処理済み"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已处理"
-          }
-        }
-      }
-    },
-    "All [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべて"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全部"
-          }
-        }
-      }
-    },
     "Notifications Unavailable [Notifications]": {
       "extractionState": "manual",
       "localizations": {
@@ -260122,75 +260210,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "请检查连接后重试。"
-          }
-        }
-      }
-    },
-    "All Caught Up [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All Caught Up"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未処理の通知はありません"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全部已处理"
-          }
-        }
-      }
-    },
-    "No Handled Notifications [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Handled Notifications"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "処理済みの通知はありません"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无已处理通知"
-          }
-        }
-      }
-    },
-    "Notifications you mark as handled will appear here. [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notifications you mark as handled will appear here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "処理済みにした通知がここに表示されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你标记为已处理的通知会显示在这里。"
           }
         }
       }
@@ -260306,75 +260325,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开待办"
-          }
-        }
-      }
-    },
-    "Mark Handled [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mark Handled"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "処理済みにする"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "标为已处理"
-          }
-        }
-      }
-    },
-    "Reopen [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reopen"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未処理に戻す"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新打开"
-          }
-        }
-      }
-    },
-    "Couldn't update notification. [Notifications]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't update notification."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知を更新できませんでした。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未能更新通知。"
           }
         }
       }

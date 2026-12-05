@@ -1,19 +1,6 @@
 import Foundation
 import PersonaWire
 
-/// Persisted acknowledgment state on one record from `GET /api/v1/assistant/notifications`.
-nonisolated struct AssistantNotificationAck: Codable, Equatable, Sendable {
-    var state: String
-    var at: String?
-
-    var isHandled: Bool { state == "handled" }
-
-    init(state: String = "unhandled", at: String? = nil) {
-        self.state = state
-        self.at = at
-    }
-}
-
 /// One record returned by `GET /api/v1/assistant/notifications` (`notify_user` alert or `routine_push`).
 nonisolated struct AssistantNotification: Codable, Equatable, Sendable, Identifiable {
     var id: String
@@ -33,13 +20,11 @@ nonisolated struct AssistantNotification: Codable, Equatable, Sendable, Identifi
     var space: String?
     var held: Bool?
     var heldReason: String?
-    var ack: AssistantNotificationAck?
 
     var isHeld: Bool { held == true }
-    var isHandled: Bool { ack?.isHandled == true }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, source, title, body, at, space, held, ack
+        case id, kind, source, title, body, at, space, held
         case machineID = "machine_id"
         case sessionID = "session_id"
         case conversationTitle = "conversation_title"
@@ -54,8 +39,7 @@ nonisolated struct AssistantNotification: Codable, Equatable, Sendable, Identifi
     init(id: String, kind: String = "notify_user", source: String? = nil, title: String = "", body: String? = nil,
          at: String = "", machineID: String? = nil, sessionID: String? = nil, conversationTitle: String? = nil,
          todoID: String? = nil, taskID: String? = nil, taskTitle: String? = nil, runID: String? = nil,
-         runStatus: String? = nil, space: String? = nil, held: Bool? = nil, heldReason: String? = nil,
-         ack: AssistantNotificationAck? = nil) {
+         runStatus: String? = nil, space: String? = nil, held: Bool? = nil, heldReason: String? = nil) {
         self.id = id
         self.kind = kind
         self.source = source
@@ -73,7 +57,6 @@ nonisolated struct AssistantNotification: Codable, Equatable, Sendable, Identifi
         self.space = space
         self.held = held
         self.heldReason = heldReason
-        self.ack = ack
     }
 
     init(from decoder: Decoder) throws {
@@ -95,7 +78,6 @@ nonisolated struct AssistantNotification: Codable, Equatable, Sendable, Identifi
         space = try? c.decodeIfPresent(String.self, forKey: .space)
         held = try? c.decodeIfPresent(Bool.self, forKey: .held)
         heldReason = try? c.decodeIfPresent(String.self, forKey: .heldReason)
-        ack = try? c.decodeIfPresent(AssistantNotificationAck.self, forKey: .ack)
     }
 }
 
@@ -114,14 +96,6 @@ nonisolated struct AssistantNotificationsResponse: Decodable, Sendable {
         notifications = ((try? c.decodeIfPresent([Lossy<AssistantNotification>].self, forKey: .notifications)) ?? nil)?
             .compactMap(\.value) ?? []
     }
-}
-
-nonisolated struct AssistantNotificationAckRequest: Encodable, Sendable {
-    var state: String
-}
-
-nonisolated struct AssistantNotificationAckResponse: Decodable, Sendable {
-    var notification: AssistantNotification?
 }
 
 /// Plain-language reason a held notification stayed silent. Maps wire `held_reason` values without exposing internal terms.
@@ -191,12 +165,6 @@ nonisolated enum AssistantNotificationDestination: Equatable, Sendable {
     case url(URL)
 }
 
-nonisolated enum AssistantNotificationsFilter: String, CaseIterable, Identifiable, Sendable {
-    case unhandled, handled, all
-
-    var id: String { rawValue }
-}
-
 /// Pre-derived row data so SwiftUI views render without sorting, filtering, or date parsing in `body`.
 nonisolated struct AssistantNotificationEntry: Identifiable, Equatable, Sendable {
     var id: String
@@ -207,15 +175,13 @@ nonisolated struct AssistantNotificationEntry: Identifiable, Equatable, Sendable
     var summary: String?
     var extraLines: [String]
     var sourceLabel: String?
-    var isHandled: Bool
-    var canAck: Bool
     var isRoutine: Bool
     var heldReason: AssistantNotificationHeldReason?
     var destination: AssistantNotificationDestination?
 
     init(id: String, record: AssistantNotification? = nil, intercept: PushIntercept? = nil, date: Date?,
          title: String, summary: String? = nil, extraLines: [String] = [], sourceLabel: String? = nil,
-         isHandled: Bool = false, canAck: Bool = true, isRoutine: Bool = false,
+         isRoutine: Bool = false,
          heldReason: AssistantNotificationHeldReason? = nil, destination: AssistantNotificationDestination? = nil) {
         self.id = id
         self.record = record
@@ -225,8 +191,6 @@ nonisolated struct AssistantNotificationEntry: Identifiable, Equatable, Sendable
         self.summary = summary
         self.extraLines = extraLines
         self.sourceLabel = sourceLabel
-        self.isHandled = isHandled
-        self.canAck = canAck
         self.isRoutine = isRoutine
         self.heldReason = heldReason
         self.destination = destination
@@ -297,8 +261,6 @@ nonisolated enum AssistantNotificationsLogic {
                 title: title,
                 summary: summary,
                 sourceLabel: sourceLabel,
-                isHandled: rec.isHandled,
-                canAck: true,
                 isRoutine: rec.kind == "routine_push",
                 heldReason: AssistantNotificationHeldReason.resolve(held: rec.isHeld, reason: rec.heldReason),
                 destination: destination(for: rec, defaultMachineID: defaultMachineID)
@@ -396,8 +358,6 @@ nonisolated enum AssistantNotificationsLogic {
                 summary: displaySummary,
                 extraLines: extraLines,
                 sourceLabel: nil,
-                isHandled: false,
-                canAck: false,
                 isRoutine: false,
                 heldReason: AssistantNotificationHeldReason.resolve(held: true, reason: rec.reason),
                 destination: interceptDestination(rec, knownTodoIDs: knownTodoIDs)
@@ -458,27 +418,10 @@ nonisolated enum AssistantNotificationsLogic {
             return a.id > b.id
         }
     }
-
-    static func filter(_ entries: [AssistantNotificationEntry], by filter: AssistantNotificationsFilter) -> [AssistantNotificationEntry] {
-        switch filter {
-        case .unhandled: entries.filter { !$0.isHandled }
-        case .handled: entries.filter(\.isHandled)
-        case .all: entries
-        }
-    }
 }
 
 extension APIClient {
-    private static let notificationIDAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-
     func assistantNotifications(limit: Int = 150) async throws -> AssistantNotificationsResponse {
         try await getDecodedOffMain("/api/v1/assistant/notifications", query: ["limit": "\(limit)"])
-    }
-
-    func ackAssistantNotification(_ id: String, state: String = "handled") async throws -> AssistantNotificationAckResponse {
-        let escaped = id.addingPercentEncoding(withAllowedCharacters: Self.notificationIDAllowed) ?? id
-        let data = try await request("POST", "/api/v1/assistant/notifications/\(escaped)/ack",
-                                     body: AssistantNotificationAckRequest(state: state))
-        return try JSON.decoder.decode(AssistantNotificationAckResponse.self, from: data)
     }
 }

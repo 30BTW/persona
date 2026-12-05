@@ -59,14 +59,12 @@ struct AssistantNotificationsTests {
 
         let routine = entries[0]
         #expect(routine.isRoutine)
-        #expect(routine.isHandled)
         #expect(routine.heldReason == nil)
         #expect(routine.sourceLabel == "Morning Brief")
         #expect(routine.destination == .conversation(machineID: "mac-1", sessionID: "conv-brief"))
 
         let held = entries[1]
         #expect(!held.isRoutine)
-        #expect(!held.isHandled)
         #expect(held.title == "Build completed")
         #expect(held.summary == "All checks finished without needing approval.")
         #expect(held.sourceLabel == "Release Watch")
@@ -164,7 +162,6 @@ struct AssistantNotificationsTests {
         let store = AssistantNotificationsStore(deps: .init(api: { hub.client }, report: { _ in }, toast: { _ in }, open: { _ in }))
         store.configure(group: "g1", manager: "mgr-a", defaultManager: "mgr-a")
         await store.load()
-        #expect(store.unhandledEntries.count == 1)
         #expect(store.entries.map(\.id) == ["ntf_1"])
 
         // Unrelated manager event must not trigger a reload.
@@ -174,45 +171,7 @@ struct AssistantNotificationsTests {
         // Matching manager event reloads live without losing existing items mid-flight.
         await store.invalidateAndWait(manager: "mgr-a")
         #expect(hub.sent("GET", listPath).count == 2)
-        #expect(store.unhandledEntries.count == 2)
         #expect(store.entries.map(\.id) == ["ntf_2", "ntf_1"])
-    }
-
-    @Test func ackUpdatesStateEscapesRunIDAndRollsBackOnFailure() async throws {
-        let hub = FakeHub()
-        hub.on("GET", listPath, json: #"""
-        {"notifications":[
-          {"id":"run:r7","kind":"routine_push","title":"Nightly scan","at":"2026-12-03T08:00:00Z","held":true,"held_reason":"ln_p1_held","ack":{"state":"unhandled"}}
-        ]}
-        """#)
-        hub.on("POST", "/api/v1/assistant/notifications/run%3Ar7/ack") { req in
-            let body = try JSONSerialization.jsonObject(with: try #require(req.body)) as? [String: Any]
-            let state = body?["state"] as? String ?? "handled"
-            return Data(#"""
-            {"notification":{"id":"run:r7","kind":"routine_push","title":"Nightly scan","at":"2026-12-03T08:00:00Z","held":true,"held_reason":"ln_p1_held","ack":{"state":"\#(state)"}}}
-            """#.utf8)
-        }
-
-        var toasts: [Toast] = []
-        let store = AssistantNotificationsStore(deps: .init(api: { hub.client }, report: { _ in }, toast: { toasts.append($0) }, open: { _ in }))
-        store.configure(group: "g1")
-        await store.load()
-        #expect(store.unhandledEntries.count == 1)
-        #expect(store.handledEntries.count == 0)
-
-        await store.setAck(id: "run:r7", handled: true)
-        #expect(store.unhandledEntries.count == 0)
-        #expect(store.handledEntries.count == 1)
-        #expect(hub.sent("POST", "/api/v1/assistant/notifications/run%3Ar7/ack").count == 1)
-
-        // Failure rolls back to previous ack state and notifies with a toast.
-        hub.on("POST", "/api/v1/assistant/notifications/run%3Ar7/ack") { _ in
-            throw APIError(status: 500, message: "server error")
-        }
-        await store.setAck(id: "run:r7", handled: false)
-        #expect(store.unhandledEntries.count == 0)
-        #expect(store.handledEntries.count == 1)
-        #expect(!toasts.isEmpty)
     }
 
     @Test func resolvingDefaultManagerRosterDoesNotFlickerUnreadCount() async throws {
@@ -225,20 +184,20 @@ struct AssistantNotificationsTests {
         let store = AssistantNotificationsStore(deps: .init(api: { hub.client }, report: { _ in }, toast: { _ in }, open: { _ in }))
         #expect(store.configure(group: "g1", manager: nil, defaultManager: nil))
         await store.load()
-        #expect(store.unhandledEntries.count == 1)
+        #expect(store.entries.count == 1)
         #expect(store.state == .ready)
 
-        // When the manager roster arrives naming the same default manager, keep loaded rows and badge count steady.
+        // When the manager roster arrives naming the same default manager, keep loaded rows steady.
         let changed = store.configure(group: "g1", manager: "assistant", defaultManager: "assistant")
         #expect(!changed)
-        #expect(store.unhandledEntries.count == 1)
+        #expect(store.entries.count == 1)
         #expect(store.state == .ready)
         #expect(store.entries.map(\.id) == ["ntf_1"])
 
         // Switching to a different assistant clears the previous assistant's rows.
         let switched = store.configure(group: "g1", manager: "work", defaultManager: "assistant")
         #expect(switched)
-        #expect(store.unhandledEntries.count == 0)
+        #expect(store.entries.isEmpty)
     }
 
     @Test func mergesHubOnlyPushInterceptsWhenLowDistractionIsOnAndResolvesDestinations() async throws {
@@ -268,10 +227,7 @@ struct AssistantNotificationsTests {
         await store.load()
 
         #expect(store.lowDistractionEnabled)
-        // held pushes cannot be marked: All only, never Unhandled (#22964)
-        #expect(store.unhandledEntries.isEmpty)
         #expect(store.entries.count == 3)
-        #expect(store.entries.allSatisfy { !$0.canAck })
 
         #expect(store.entries[0].title == "Please verify fix")
         #expect(store.entries[0].heldReason == .briefing)
@@ -307,12 +263,6 @@ struct AssistantNotificationsTests {
           {"at":"2026-12-03T09:50:00Z","level":"P2","reason":"ln_p2_silent","title":"Agent finished: tests","body":"All green","machine_id":"mac-1","session_id":"agent-2","manager":"assistant"}
         ]}
         """#)
-        hub.on("POST", "/api/v1/assistant/notifications/ntf_ln_1/ack") { _ in
-            Data(#"""
-            {"notification":{"id":"ntf_ln_1","kind":"notify_user","title":"Deploy ready","body":"Release candidate passed staging.","at":"2026-12-03T09:55:02Z","machine_id":"server","session_id":"s1","held":true,"held_reason":"ln_p1_held","ack":{"state":"handled","at":"2026-12-03T09:56:00Z"}}}
-            """#.utf8)
-        }
-
         let store = AssistantNotificationsStore(
             deps: .init(api: { hub.client }, report: { _ in }, toast: { _ in }, open: { _ in }),
             knownTodoIDs: { [] },
@@ -322,22 +272,13 @@ struct AssistantNotificationsTests {
         store.configure(group: "g1", manager: "assistant", defaultManager: "assistant")
         await store.load()
 
-        // Deploy ready appears once (from assistant/notifications, ackable); Build retried stays only in Handled;
-        // merged also strips Deploy ready and keeps Verification pending; hub-only Agent finished appears once.
+        // Deploy ready appears once (its record, not its push intercept); Build retried once; merged also strips Deploy
+        // ready and keeps Verification pending; hub-only Agent finished appears once.
         let deployMatches = store.entries.filter { $0.title == "Deploy ready" }
         #expect(deployMatches.count == 1)
         #expect(deployMatches.first?.id == "ntf_ln_1")
-        #expect(deployMatches.first?.canAck == true)
-
-        // the held pushes (Verification pending, Agent finished) are in All only (#22964)
         #expect(store.entries.map(\.title) == ["Verification pending", "Deploy ready", "Agent finished: tests", "Build retried"])
-        #expect(store.unhandledEntries.map(\.title) == ["Deploy ready"])
-        #expect(store.handledEntries.map(\.id) == ["ntf_ln_done"])
-
-        // Marking ntf_ln_1 handled moves it to Handled without resurrecting its duplicate push intercept.
-        await store.setAck(id: "ntf_ln_1", handled: true)
-        #expect(store.unhandledEntries.isEmpty)
-        #expect(store.handledEntries.map(\.id) == ["ntf_ln_1", "ntf_ln_done"])
+        #expect(store.entries.filter { $0.intercept == nil }.map(\.id) == ["ntf_ln_1", "ntf_ln_done"])
     }
 
     @Test func hidesPushInterceptsWhenLowDistractionIsOffAndReactsToPushGradingEvent() async throws {

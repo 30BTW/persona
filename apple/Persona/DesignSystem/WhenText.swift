@@ -55,7 +55,7 @@ enum WhenText {
 
     /// The exact time, to the minute ("Dec 4, 2026 at 2:41 PM"). The long-press shows it and VoiceOver reads it in place
     /// of the short text.
-    static func exact(_ date: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale? = nil) -> String {
+    nonisolated static func exact(_ date: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale? = nil) -> String {
         date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale ?? .interface,
                                         calendar: calendar, timeZone: calendar.timeZone))
     }
