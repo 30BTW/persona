@@ -56,10 +56,12 @@ func (v *matchVisitor) VisitModelMatchMeta(
 
 // NoticeSnapshot captures one launch.ResolutionNotice for assertions.
 type NoticeSnapshot struct {
-	Kind          string
-	Original      string
-	Replacement   string
-	DroppedEffort string
+	Kind           string
+	Original       string
+	Replacement    string
+	DroppedEffort  string
+	SkippedRuntime string
+	SkippedChannel string
 }
 
 // ResolvedSnapshot captures a launch.ResolvedLaunch for assertions.
@@ -269,12 +271,14 @@ func (v *failureVisitor) VisitFailureLimits(
 	ceilingCap opt.Option[launch.Capability],
 	requestedEff opt.Option[launch.Effort],
 	supportedEffs launch.EffortList,
+	requestedSpeed opt.Option[launch.Speed],
 ) {
 	ceilingCap.Match(func(c launch.Capability) { v.out.CeilingCap = readCapability(c) }, func() {})
 	v.out.RequestedEffort = optEffort(requestedEff)
 	ev := &effortListVisitor{}
 	supportedEffs.Accept(ev)
 	v.out.SupportedEfforts = ev.items
+	_ = requestedSpeed
 }
 
 // CatalogModelSnapshot captures one projected catalog model.
@@ -481,6 +485,14 @@ func (v *noticeVisitor) VisitResolutionNotice(
 	v.out.DroppedEffort = optEffort(droppedEffort)
 }
 
+func (v *noticeVisitor) VisitResolutionNoticeSwitch(
+	skippedRuntime opt.Option[launch.RuntimeName],
+	skippedChannel opt.Option[launch.ChannelName],
+) {
+	skippedRuntime.Match(func(r launch.RuntimeName) { v.out.SkippedRuntime = r.Wire() }, func() {})
+	skippedChannel.Match(func(c launch.ChannelName) { v.out.SkippedChannel = c.Wire() }, func() {})
+}
+
 type modelIDListVisitor struct{ items []string }
 
 func (v *modelIDListVisitor) VisitModelIDItem(id launch.ModelID) {
@@ -633,8 +645,9 @@ func readSource(s launch.Source) string {
 
 type speedWord struct{ s string }
 
-func (w *speedWord) VisitSpeedStandard() { w.s = "standard" }
-func (w *speedWord) VisitSpeedFast()     { w.s = "fast" }
+func (w *speedWord) VisitSpeedStandard()  { w.s = "standard" }
+func (w *speedWord) VisitSpeedFast()      { w.s = "fast" }
+func (w *speedWord) VisitSpeedUltrafast() { w.s = "ultrafast" }
 
 func readSpeed(s launch.Speed) string {
 	var w speedWord
@@ -646,6 +659,10 @@ type hostWord struct{ s string }
 
 func (w *hostWord) VisitHostEngine()    { w.s = "engine" }
 func (w *hostWord) VisitHostCompanion() { w.s = "companion" }
+func (w *hostWord) VisitHostHerdr()     { w.s = "herdr" }
+func (w *hostWord) VisitHostOrca()      { w.s = "orca" }
+func (w *hostWord) VisitHostTern()      { w.s = "tern" }
+func (w *hostWord) VisitHostPaseo()     { w.s = "paseo" }
 
 func readHost(h launch.Host) string {
 	var w hostWord
@@ -696,6 +713,8 @@ func (w *noticeKindWord) VisitNoticeDefaultEffortDropped()   { w.s = "default_ef
 func (w *noticeKindWord) VisitNoticeDefaultSpeedDowngraded() { w.s = "default_speed_downgraded" }
 func (w *noticeKindWord) VisitNoticeCapabilityClamped()      { w.s = "capability_clamped" }
 func (w *noticeKindWord) VisitNoticeBridgedExperimental()    { w.s = "bridged_experimental" }
+func (w *noticeKindWord) VisitNoticePairSwitchedReadonly()   { w.s = "pair_switched_readonly" }
+func (w *noticeKindWord) VisitNoticePairSwitchedUnhealthy()  { w.s = "pair_switched_unhealthy" }
 
 func readNoticeKind(k launch.NoticeKind) string {
 	var w noticeKindWord

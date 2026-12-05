@@ -1213,15 +1213,15 @@ func TestAgentNewModelIsExplicit(t *testing.T) {
 	s, _, _ := modelService(t)
 	ctx := context.Background()
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.ag", Model: "claude-opus-5-5"})
-	params := map[string]any{}
-	if err := s.applyModel(ctx, "agent.new", params); err != nil {
+	params, err := s.AgentStartParams(ctx, AgentStartParams{MachineID: "server", Params: map[string]any{}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if params["model"] != "claude-opus-5-5" || params["explicit_model"] != "claude-opus-5-5" {
 		t.Fatalf("model %v, explicit_model %v, want claude-opus-5-5", params["model"], params["explicit_model"])
 	}
-	params = map[string]any{"model": "claude-sonnet-5-5", "explicit_model": "claude-sonnet-5-5"}
-	if err := s.applyModel(ctx, "agent.new", params); err != nil {
+	params, err = s.AgentStartParams(ctx, AgentStartParams{MachineID: "server", Params: map[string]any{"model": "claude-sonnet-5-5"}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if params["explicit_model"] != "claude-sonnet-5-5" {

@@ -1029,6 +1029,8 @@ type sessionStartRequest struct {
 	// Runtime and Channel are the requested execution dimensions; the manager resolves their legacy launcher.
 	Runtime          string             `json:"runtime,omitempty"`
 	Channel          string             `json:"channel,omitempty"`
+	Tier             string             `json:"tier,omitempty"`
+	Capability       string             `json:"capability,omitempty"`
 	ModelAliases     proto.ModelAliases `json:"model_aliases,omitempty"`
 	MachineID        string             `json:"machine_id"`
 	Cwd              string             `json:"cwd"`
@@ -1414,6 +1416,8 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		params["require_launcher"] = true
 	}
 	note, err := h.agentStartParams(ctx, m, params, name)
+	delete(params, "tier")
+	delete(params, "capability")
 	cancel()
 	if err != nil {
 		var refused *startRefused

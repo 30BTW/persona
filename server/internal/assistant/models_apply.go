@@ -51,11 +51,9 @@ func (s *Service) applyModelBinding(ctx context.Context, id string, params map[s
 			b.Model = "" // the parent explicitly ran without a model override
 		}
 	}
-	if id == "agent.new" && b.Model != "" {
-		if _, set := params["explicit_model"]; !set {
-			// The model new Agents run on is named for this start as concretely as a tier's: a managed gateway node
-			// keeps it instead of dropping a Claude ID it only took for a default (node launcher_settings.go).
-			params["explicit_model"] = b.Model
+	if id != "agent.new" {
+		if rt, _ := params["runtime"].(string); rt == "agentsdk" || rt == "cli" {
+			delete(params, "runtime")
 		}
 	}
 	if rawOrch, hasOrch := params["orchestrator"]; hasOrch {
@@ -162,6 +160,11 @@ func (s *Service) applyPickedModel(ctx context.Context, params map[string]any) e
 			b.Orchestrator = orch.Value()
 		}
 	}
+	if !externalProvider(b.Provider) {
+		if rt, _ := params["runtime"].(string); rt == "agentsdk" || rt == "cli" {
+			delete(params, "runtime")
+		}
+	}
 	return s.finishModel(ctx, "assistant", params, b)
 }
 
@@ -193,9 +196,6 @@ func (s *Service) finishModel(ctx context.Context, id string, params map[string]
 			return i18n.Err("assistant-models.err_api_as_launcher")
 		}
 	}
-	// Every assistant conversation runs on Claude Code's CLI: a "runtime" a caller left never reaches the node (an
-	// older node would read "agentsdk" as the Agent SDK).
-	delete(params, "runtime")
 	params["launcher"] = name
 	if b.Model != "" {
 		params["model"] = b.Model
@@ -223,6 +223,11 @@ func (s *Service) finishModel(ctx context.Context, id string, params map[string]
 	if _, done := params["exec"]; !done && !externalProvider(b.Provider) {
 		s.withBindingTurn(ctx, params, name, b.Model, b.Effort)
 	}
+	s.stampBindingFingerprints(ctx, params, b)
+	return nil
+}
+
+func (s *Service) stampBindingFingerprints(ctx context.Context, params map[string]any, b ModelBinding) {
 	// The profile and permission mode new conversations start in are not what a running process runs on (#4633): choosing one restarts nothing.
 	b.ConfigDir = ""
 	b.PermissionMode = ""
@@ -236,5 +241,4 @@ func (s *Service) finishModel(ctx context.Context, id string, params map[string]
 	raw, _ = json.Marshal(b)
 	sum = sha256.Sum256(append([]byte(s.processBindingFingerprint(ctx, b)), raw...))
 	params["proc_fingerprint"] = hex.EncodeToString(sum[:])
-	return nil
 }

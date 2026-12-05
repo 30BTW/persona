@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -217,9 +219,6 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 		}
 		return nil
 	}
-	if err := checkModelID(model); err != nil {
-		return planInvalid{err}
-	}
 	// Compared with what the failed start ran (ranLauncher), not with the plan's launcher: a task whose tier or
 	// start-defaults policy chose the launcher names none itself, and kept so, it would start on that one again.
 	if name == t.Launcher && t.Tier == "" && model == "" && t.Model == "" {
@@ -230,27 +229,30 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 	alternatives := func() string {
 		return cmp.Or(strings.Join(s.launcherAlternatives(ctx, m, *t, name), ", "), "—")
 	}
-	params := map[string]any{"launcher": name}
-	if t.Host != "" {
-		params["host"] = t.Host
-	}
-	if model != "" {
-		params["model"] = model
-	}
-	_, agent, err := s.fitLauncher(ctx, m, startPick{launcher: name, model: model}, params)
+	resolved, _, err := s.resolveLaunch(ctx, launchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine: m.ID, Host: t.Host, Launcher: name, Model: model, ReadonlyWork: t.Readonly,
+			LegacyPermissionMode: t.Permission, Todo: t.TodoID,
+		},
+		DraftFn: launchadapt.DraftFromTaskPlan, SkipModelDefaults: model == "",
+		Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+	})
 	if err != nil {
+		var lr *assistantwire.LaunchRefusalError
+		if errors.As(err, &lr) && lr.Code == assistantwire.LaunchFailInvalid {
+			return planInvalid{err}
+		}
 		return retryRefused{err}
 	}
 	if r, bad := s.launcherUnusableNow(ctx, m.ID, name); bad && r.Kind != errKindNotInTerminal && name != from {
 		return retryRefused{i18n.Err("assistant-tasks.retry_launcher_unusable", i18n.Args{
 			"launcher": name, "machine": machine, "reason": r.Error, "launchers": alternatives()})}
 	}
-	if t.Readonly {
-		s.companionStartHost(ctx, m, agent, params)
-		if err := s.readonlyLauncherRefusal(ctx, m, params, agent); err != nil {
-			return retryRefused{err}
-		}
+	agent := startAgent{agent: resolved.Runtime, autoAccept: resolved.Runtime == "claude"}
+	if l, ok := s.managedNamed(ctx, name); ok {
+		agent.source, agent.autoAccept = "persona", agent.autoAccept || l.AgentType() == "claude"
 	}
+	t.Resolved = nil
 	t.Launcher, t.Model, t.Tier = name, model, ""
 	t.LauncherDefaultModel = model == ""
 	modes := startTakesModes(agent.agent)

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"testing"
 )
 
@@ -17,19 +18,20 @@ func TestCustodyRecordsReplaceAndList(t *testing.T) {
 		}
 	}
 	put(CustodyRow{ChildMachine: "box", ChildSession: "child", ParentKind: CustodyParentConversation,
-		ParentSession: "space-conversation", Origin: "a2a", A2ATaskID: "task_1"})
+		ParentSession: "space-conversation", Origin: "a2a", A2ATaskID: "task_1",
+		ResolvedLaunch: json.RawMessage(`{"machine_id":"box","runtime":"claude","channel":"gw-alpha","capability":"readonly"}`)})
 	put(CustodyRow{ChildMachine: "box", ChildSession: "helper", ParentKind: CustodyParentAgent,
 		ParentMachine: "box", ParentSession: "child", Origin: "spawned", TodoID: "todo_1"})
 	got, err := d.Custody(ctx, "box", "child")
 	if err != nil || got == nil || got.ParentKind != CustodyParentConversation || got.ParentSession != "space-conversation" ||
-		got.ParentMachine != "" || got.Origin != "a2a" || got.A2ATaskID != "task_1" || got.UpdatedAt.IsZero() {
+		got.ParentMachine != "" || got.Origin != "a2a" || got.A2ATaskID != "task_1" || len(got.ResolvedLaunch) == 0 || got.UpdatedAt.IsZero() {
 		t.Fatalf("stored record: %+v, %v", got, err)
 	}
 
-	// A transfer names the new parent and keeps how the agent was started.
+	// A transfer names the new parent and keeps how the agent was started and its resolved launch.
 	put(CustodyRow{ChildMachine: "box", ChildSession: "child", ParentKind: CustodyParentConversation, ParentSession: "main"})
 	got, err = d.Custody(ctx, "box", "child")
-	if err != nil || got == nil || got.ParentSession != "main" || got.Origin != "a2a" || got.A2ATaskID != "task_1" {
+	if err != nil || got == nil || got.ParentSession != "main" || got.Origin != "a2a" || got.A2ATaskID != "task_1" || len(got.ResolvedLaunch) == 0 {
 		t.Fatalf("transferred record: %+v, %v", got, err)
 	}
 

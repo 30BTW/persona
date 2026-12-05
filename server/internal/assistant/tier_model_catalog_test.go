@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -97,22 +98,20 @@ func TestTierExplicitOverridesBeforeModelValidation(t *testing.T) {
 		"fast": {{ID: "canonical"}},
 	})
 
-	ctx, slot := withTierStart(context.Background(), "server")
-	params := map[string]any{"tier": "dev", "model": "canonical"}
-	if err := s.applyStartTier(ctx, params); err != nil {
+	r, pick, err := s.testResolve(context.Background(), assistantwire.LaunchDraftInput{Machine: "server", Preset: "dev", Model: "canonical"}, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if params["model"] != "canonical" || slot.pick == nil || slot.pick.Candidate != 0 {
-		t.Fatalf("explicit model was not applied through the catalog check: %v %+v", params, slot.pick)
+	if r.Model != "canonical" || pick == nil || pick.Candidate != 0 {
+		t.Fatalf("explicit model was not applied through the catalog check: %+v %+v", r, pick)
 	}
 
-	ctx, slot = withTierStart(context.Background(), "server")
-	params = map[string]any{"tier": "dev", "launcher": "other", "model": "not-catalogued"}
-	if err := s.applyStartTier(ctx, params); err != nil {
+	r, pick, err = s.testResolve(context.Background(), assistantwire.LaunchDraftInput{Machine: "server", Preset: "dev", Launcher: "other", Model: "not-catalogued"}, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if slot.pick != nil || params["launcher"] != "other" || params["model"] != "not-catalogued" {
-		t.Fatalf("an explicit launcher did not bypass the tier: %v %+v", params, slot.pick)
+	if pick != nil || r.LegacyLauncher != "other" || r.Model != "not-catalogued" {
+		t.Fatalf("an explicit launcher did not bypass the tier: %+v %+v", r, pick)
 	}
 }
 
@@ -143,18 +142,14 @@ func TestExplicitLauncherBypassesTierCatalogInAgentStarts(t *testing.T) {
 		}
 	})
 
-	t.Run("agentStartTier", func(t *testing.T) {
+	t.Run("a2a_send_resolve", func(t *testing.T) {
 		s, _ := newService(t)
-		dev, ok := s.machineByName(context.Background(), "server")
-		if !ok {
-			t.Fatal("no server")
-		}
-		run, err := s.agentStartTier(context.Background(), dev, "dev", "own")
+		r, pick, err := s.testResolve(context.Background(), assistantwire.LaunchDraftInput{Machine: "server", Preset: "dev", Launcher: "own"}, false)
 		if err != nil {
 			t.Fatalf("an explicit launcher was held to the tier's model catalog: %v", err)
 		}
-		if run != (a2aRun{}) {
-			t.Fatalf("a launcher of the caller's own took from the tier: %+v", run)
+		if pick != nil || r.LegacyLauncher != "own" {
+			t.Fatalf("a launcher of the caller's own took from the tier: %+v %+v", r, pick)
 		}
 	})
 }
@@ -166,12 +161,12 @@ func TestTierGivesNothingLeavesTheCallersModelAlone(t *testing.T) {
 		}},
 	})
 	s.tierRank = func(context.Context, tierRankInput) (int, string, bool) { return 1, "score", true }
-	params := map[string]any{"tier": "dev", "launcher": "fast", "model": "m0[1m]"}
-	if err := s.applyStartTier(context.Background(), params); err != nil {
+	r, _, err := s.testResolve(context.Background(), assistantwire.LaunchDraftInput{Machine: "server", Preset: "dev", Launcher: "fast", Model: "m0[1m]"}, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if params["launcher"] != "fast" || params["model"] != "m0[1m]" || params["effort"] != "" || params["speed"] != "" {
-		t.Fatalf("a tier that gives nothing changed the caller's fields: %v", params)
+	if r.LegacyLauncher != "fast" || r.Model != "m0[1m]" || r.Effort != "" || r.Speed != "standard" {
+		t.Fatalf("a tier that gives nothing changed the caller's fields: %+v", r)
 	}
 }
 

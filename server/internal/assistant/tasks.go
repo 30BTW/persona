@@ -90,10 +90,15 @@ type PlanTask struct {
 	backendRequest     *taskworkspace.Request
 	WorkspaceInferred  bool   `json:"workspace_inferred,omitempty"`
 	Launcher           string `json:"launcher,omitempty"`
+	Runtime            string `json:"runtime,omitempty"`
+	Channel            string `json:"channel,omitempty"`
 	Model              string `json:"model,omitempty"`
 	Effort             string `json:"effort,omitempty"`
 	Speed              string `json:"speed,omitempty"`
+	Capability         string `json:"capability,omitempty"`
 	Tier               string `json:"tier,omitempty"`
+	// Resolved holds the canonical launch.ResolvedLaunch snapshot computed at plan/preview time and reused at start.
+	Resolved *assistantwire.ResolvedLaunchWire `json:"resolved,omitempty"`
 	// Pool names an execution pool (internal/modules/execution-pools) that resolves the target machine and execution spec.
 	Pool       string `json:"pool,omitempty"`
 	Permission string `json:"permission,omitempty"`

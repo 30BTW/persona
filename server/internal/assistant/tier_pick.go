@@ -286,29 +286,6 @@ func (s *Service) tierCandidatesRejected(ctx context.Context, tier string, check
 	})
 }
 
-// ---- a start's pick, carried through resolveStart ----
-
-type tierStartKey struct{}
-
-// tierStart carries a start's computer into applyStartTier and its pick back out, so resolveStart's signature stays
-// as every caller has it.
-type tierStart struct {
-	machine      string
-	taskDispatch bool
-	keep         *tierKeep // the previous Agent's candidate a continuation or retry keeps (candidate_keep.go)
-	pick         *tierPick // the tier's pick when the tier gave the start its launcher; nil otherwise
-}
-
-func withTierStart(ctx context.Context, machine string) (context.Context, *tierStart) {
-	slot := &tierStart{machine: machine}
-	return context.WithValue(ctx, tierStartKey{}, slot), slot
-}
-
-func tierStartOf(ctx context.Context) *tierStart {
-	slot, _ := ctx.Value(tierStartKey{}).(*tierStart)
-	return slot
-}
-
 // ---- what a dispatch records ----
 
 // TaskDispatch is the hub's record of how a plan task's tier was resolved at its latest start (PlanTask.Dispatch): the

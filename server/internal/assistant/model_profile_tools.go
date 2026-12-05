@@ -11,7 +11,6 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Profile tools expose the same operations as settings, without copying credentials into model context.
@@ -198,109 +197,6 @@ func (s *Service) applyApprovedModelProfileRemoval(ctx context.Context, tool str
 		return "", ownerActionCompletedError{err: err}
 	}
 	return string(raw), nil
-}
-
-func (s *Service) applyStartTier(ctx context.Context, params map[string]any) error {
-	if _, err := validateStartSpeed(params); err != nil {
-		return err
-	}
-	tier, _ := params["tier"].(string)
-	delete(params, "tier") // node runtimes need only the resolved fields
-	if tier == "" {
-		return nil
-	}
-	launcher, _ := params["launcher"].(string)
-	model, _ := params["model"].(string)
-	effort, _ := params["effort"].(string)
-	speed, _ := params["speed"].(string)
-	mode, _ := params["permission_mode"].(string)
-	_, hasOrch := params["orchestrator"]
-	slot := tierStartOf(ctx)
-	facts := tierFacts{Launcher: launcher, Model: model}
-	if slot != nil {
-		facts.Machine, facts.Keep, facts.taskDispatch = slot.machine, slot.keep, slot.taskDispatch
-	}
-	pick, err := s.pickTierCandidate(ctx, tier, facts)
-	if err != nil {
-		return err
-	}
-	if pick.Bypass {
-		return nil
-	}
-	t := pick.Tier
-	layModel := model
-	if facts.Model != "" && pick.ResolvedModel != "" {
-		layModel = pick.ResolvedModel
-	}
-	if layTier(t, &launcher, &layModel, &effort) {
-		if model == "" && layModel != "" {
-			if _, set := params["explicit_model"]; !set {
-				// The tier names this model for the start as concretely as the caller would: a managed gateway node
-				// keeps an explicit Claude ID instead of its non-Claude dispatch fallback (node control.go).
-				params["explicit_model"] = layModel
-			}
-		}
-		model = layModel
-		if speed == "" && (model == "" || proto.SameLauncherModel(model, t.Model)) {
-			speed = t.Speed
-		}
-		if mode == "" && t.PermissionMode != "" {
-			mode = t.PermissionMode
-		}
-		if !hasOrch && !(&t.Orchestrator).Empty() && (model == "" || proto.IsOrchestratorModelID(model)) {
-			params["orchestrator"] = t.Orchestrator.Ptr()
-		}
-		if asked, _ := params["host"].(string); asked == "" && t.Host != nil {
-			params["host"] = *t.Host
-		}
-		if slot != nil {
-			slot.pick = &pick // the tier gave the start its launcher: its pick is the dispatch's
-		}
-	}
-	if model != "" && !proto.IsOrchestratorModelID(model) && !hasOrch {
-		delete(params, "orchestrator")
-	}
-	params["launcher"], params["model"], params["effort"], params["speed"] = launcher, model, effort, speed
-	if mode != "" {
-		params["permission_mode"] = mode
-	}
-	return nil
-}
-
-// layTier lays tier t over a start's launcher, model and effort, and says whether it gave them anything: not when the
-// start names a launcher of its own (withTier). An explicit different model does not inherit effort intended for the
-// tier's model.
-func layTier(t ModelTier, launcher, model, effort *string) bool {
-	if *launcher != "" && *launcher != t.Launcher {
-		return false
-	}
-	if *model != "" && !proto.SameLauncherModel(*model, t.Model) {
-		t.Effort = ""
-	}
-	withTier(t, launcher, model, effort)
-	return true
-}
-
-func (s *Service) applyTaskTier(ctx context.Context, t *PlanTask) error {
-	_, err := s.previewTaskTier(ctx, t)
-	return err
-}
-
-func (s *Service) previewTaskTier(ctx context.Context, t *PlanTask) (*tierPick, error) {
-	ctx, slot := withTierStart(ctx, t.Machine) // the preview picks the candidate the start on t.Machine would
-	slot.taskDispatch = true
-	p := map[string]any{"tier": t.Tier, "launcher": t.Launcher, "model": t.Model, "effort": t.Effort, "speed": t.Speed, "permission_mode": t.Permission}
-	if err := s.applyStartTier(ctx, p); err != nil {
-		return nil, err
-	}
-	t.Launcher, _ = p["launcher"].(string)
-	t.Model, _ = p["model"].(string)
-	t.Effort, _ = p["effort"].(string)
-	t.Speed, _ = p["speed"].(string)
-	if mode, _ := p["permission_mode"].(string); mode != "" && !t.Readonly {
-		t.Permission = mode
-	}
-	return slot.pick, nil
 }
 
 // modelProfileContext is the snapshot's model profile line: read outside the ordinary source cache so every turn

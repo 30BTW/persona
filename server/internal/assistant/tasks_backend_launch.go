@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -470,6 +471,14 @@ func (s *Service) startBackendTask(ctx context.Context, t *PlanTask, params map[
 	}
 	if _, err := s.CheckBackendWorkspaceUse(ctx, t.TodoID, req.OperationID, req.UseID); err != nil {
 		return err
+	}
+	if t.Resolved == nil {
+		if _, _, _, _, rerr := s.resolvePlanTask(ctx, t, launchadapt.DraftFromBackendWorkspace, nil); rerr != nil {
+			return rerr
+		}
+	}
+	if t.Resolved != nil {
+		s.applyResolvedToParams(ctx, *t.Resolved, params)
 	}
 	envelope := *req
 	envelope.TaskDispatch = t.nodeDispatchedWorkspace()

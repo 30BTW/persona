@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -930,9 +931,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			SkipProjectMemory bool               `json:"skip_project_memory"`
 			ModelAliases      proto.ModelAliases `json:"model_aliases"`
 			Launcher          string             `json:"launcher"`
+			Runtime           string             `json:"runtime"`
+			Channel           string             `json:"channel"`
 			Model             string             `json:"model"`
 			Effort            string             `json:"effort"`
 			Speed             string             `json:"speed"`
+			Capability        string             `json:"capability"`
 			PermissionMode    string             `json:"permission_mode"`
 			Tier              string             `json:"tier"`
 			Pool              string             `json:"pool"`
@@ -1011,10 +1015,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if !ok {
 			return "", fmt.Errorf("unknown machine %q (machines: %s)", a.Machine, s.machineIDs(ctx))
 		}
-		// Refused before the user is asked: a model goes to the agent as --model (#1644).
-		if a.Model = strings.TrimSpace(a.Model); a.Model != "" && !proto.ValidModelID(a.Model) {
-			return "", fmt.Errorf("model %q is not a model id: %s; no agent was started", a.Model, proto.ModelIDRule)
-		}
 		atts, err := cleanAttachments(a.Attachments)
 		if err == nil {
 			atts, err = s.checkAttachments(ctx, machine, self, atts)
@@ -1026,59 +1026,28 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if assistantWorkspace(am, a.Cwd) {
 			return "", i18n.Err("rpc-errors.agent_assistant_workspace")
 		}
-		own := startPick{launcher: strings.TrimSpace(a.Launcher), model: a.Model, effort: strings.TrimSpace(a.Effort), speed: strings.TrimSpace(a.Speed), permission: a.PermissionMode} // before the tier
-		// The tier is resolved first (an unknown one asks and starts nothing), then Model Settings' Agents laid over it as
-		// the start lays it: what runs is said on the card (a hand-off from a space that confirms what leaves it asks) and in the answer.
-		tier := strings.TrimSpace(a.Tier)
-		var tierChoice *tierPick // the tier's candidate when the tier gives the start its launcher
-		if tier != "" {
-			pick, err := s.pickTierCandidate(ctx, tier, tierFacts{
-				Machine: am.ID, Launcher: strings.TrimSpace(a.Launcher), Model: a.Model,
-			})
-			if err != nil {
-				return "", fmt.Errorf("%w; no agent was started", err)
-			}
-			t := pick.Tier
-			model := a.Model
-			layModel := a.Model
-			if a.Model != "" && pick.ResolvedModel != "" {
-				layModel = pick.ResolvedModel
-			}
-			if !layTier(t, &a.Launcher, &layModel, &a.Effort) {
-				tier = "" // a launcher of its own: the tier gives it nothing
-			} else {
-				model, a.Model = layModel, layModel
-				tierChoice = &pick
-				a.Host = cmp.Or(a.Host, t.StartHost())
-				if a.Speed == "" && (model == "" || proto.SameLauncherModel(model, t.Model)) {
-					a.Speed = t.Speed
-				}
-				if a.PermissionMode == "" && t.PermissionMode != "" {
-					a.PermissionMode = t.PermissionMode
-				}
-			}
+		callerSpace := ""
+		if self != "" && s.settings(ctx).Main != self {
+			callerSpace, _ = s.selfSpace(ctx, self)
 		}
-		// The tier that actually contributed a launcher is a caller choice: fitLauncher refuses where its launcher is
-		// absent instead of substituting another one and dropping the preset (#12032). A tier that gave nothing
-		// (a launcher of the caller's own) leaves this "".
-		own.tier = tier
-		own.ompModelDefault = a.Launcher == "omp" && a.Model == ""
-		// What it runs on this computer, before the user is asked (#2640, launcher_fit.go): a launcher named here that
-		// the computer lacks starts nothing; a default it lacks gives way to one it has, and the card and answer say so.
-		run := map[string]any{"launcher": a.Launcher, "model": a.Model, "effort": a.Effort, "speed": a.Speed, "permission_mode": a.PermissionMode}
-		if a.Host != "" {
-			run["host"] = a.Host // an engine host's runtime runs its own launchers (#8140)
-		}
-		if a.Pool != "" {
-			run["require_launcher"] = true // the pool's launcher, named or chosen by it, is never swapped for another
-		}
-		if err := s.applyModel(ctx, "agent.new", run); err != nil {
-			return "", err
+		draftIn := assistantwire.LaunchDraftInput{
+			Machine: am.ID, Pool: a.Pool, Workdir: a.Cwd, Branch: strings.TrimSpace(a.Worktree.Branch), Host: a.Host,
+			Preset: strings.TrimSpace(a.Tier), Runtime: strings.TrimSpace(a.Runtime), Channel: strings.TrimSpace(a.Channel),
+			Launcher: strings.TrimSpace(a.Launcher), Model: strings.TrimSpace(a.Model), Effort: strings.TrimSpace(a.Effort),
+			Speed: strings.TrimSpace(a.Speed), Capability: strings.TrimSpace(a.Capability), LegacyPermissionMode: a.PermissionMode,
 		}
 		decision := newPlacement(am.ID, "enforce")
 		ctx = context.WithValue(ctx, placementKey{}, decision)
-		laid, _ := run["model"].(string) // the caller's, the tier's or Model configuration's, before the fit
-		swapped, fit, err := s.fitNewLauncher(ctx, am, own, run)
+		var fit startAgent
+		resolved, tierChoice, err := s.resolveLaunch(ctx, launchResolveReq{
+			Draft:           draftIn,
+			DraftFn:         launchadapt.DraftFromAgentStart,
+			Space:           callerSpace,
+			Target:          &am,
+			OutAgent:        &fit,
+			RequireLauncher: a.Pool != "",
+			Caller:          assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+		})
 		if err != nil {
 			if len(decision.candidate(am.ID).Hits) > 0 {
 				decision.ReasonKey = "launcher_missing"
@@ -1087,49 +1056,14 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			}
 			return "", fmt.Errorf("%w; no agent was started", err)
 		}
+		tier := resolved.Preset
 		if err := checkAliasAgent(a.ModelAliases, fit); err != nil {
 			return "", err
 		}
-		if err := checkHostLauncher(run, fit); err != nil {
-			return "", fmt.Errorf("%w; no agent was started", err)
+		if resolved.Host == "companion" && resolved.Runtime != "agy" {
+			return "", fmt.Errorf("host agy (the Antigravity companion) runs only the Antigravity CLI, and runtime %s runs %s; no agent was started", resolved.Runtime, kindName(resolved.Runtime))
 		}
-		a.Speed, _ = run["speed"].(string)
-		if err := checkStartSpeed(run, fit, ""); err != nil {
-			return "", fmt.Errorf("%w; no agent was started", err)
-		}
-		// The model as fitted on this computer, whether or not the launcher was swapped: a bare family name
-		// ("gemini") the caller, a tier or Model configuration gave is now a model the launcher runs, or left out
-		// for its own default (fitStartModel), and that is what the node is sent below, never the bare name.
-		_, bareLaid := bareModelFamily(laid)
-		if bareLaid {
-			a.Model, _ = run["model"].(string)
-		}
-		if swapped != "" {
-			a.Launcher, _ = run["launcher"].(string)
-			a.Model, _ = run["model"].(string)
-			a.Effort, _ = run["effort"].(string)
-			a.Speed, _ = run["speed"].(string)
-			a.PermissionMode, _ = run["permission_mode"].(string)
-			tier = "" // the tier's launcher is not what runs
-			tierChoice = nil
-		}
-		// Check the caller's choices before approval. Drop unsupported settings inherited from the tier or purpose.
-		if !startTakesModes(fit.agent) {
-			launcher, _ := run["launcher"].(string)
-			if err := startModesRefused(launcher, fit.agent, own.permission, own.effort); err != nil {
-				return "", fmt.Errorf("%w; no agent was started", err)
-			}
-			a.PermissionMode = ""
-			delete(run, "permission_mode")
-		} else if mode, _ := run["permission_mode"].(string); mode != "" && own.permission == "" && !fit.supportsPermissionMode(mode) {
-			delete(run, "permission_mode")
-		}
-		if !startTakesEffort(fit.agent) {
-			a.Effort = ""
-			delete(run, "effort")
-		}
-		// The admission gate refuses a too-busy computer before the user is asked to approve anything.
-		gated, _ := run["launcher"].(string)
+		gated := cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
 		if err := s.checkAgentStartInPool(ctx, am.ID, s.startLauncher(ctx, gated), a.Pool); err != nil {
 			decision.markFailed(am.ID, err.Error())
 			s.savePlacement(ctx, decision)
@@ -1138,25 +1072,25 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		branch := strings.TrimSpace(a.Worktree.Branch)
 		where := am.Name + " · " + a.Cwd
 		var runs string
+		swapped := formatLaunchNotices(resolved, s.lang(ctx))
 		if branch != "" {
 			where += i18n.T(s.lang(ctx), "assistant-tools.new_worktree", i18n.Args{"branch": branch})
 		}
+		effModel, effMode := resolved.EffectiveModel(), resolved.EffectiveLegacyMode()
 		switch { // the user sees what it will run on before saying yes
-		case swapped != "":
-			where += " · " + swapped
 		case tier != "":
-			selected := pickOf(run)
-			runs = ModelTier{Launcher: selected.launcher, Model: selected.model, Effort: selected.effort, Speed: selected.speed, PermissionMode: selected.permission, Host: &a.Host}.Runs()
+			runs = ModelTier{Launcher: gated, Model: effModel, Effort: resolved.Effort, Speed: resolved.Speed, PermissionMode: effMode, Host: &a.Host}.Runs()
 			where += i18n.T(s.lang(ctx), "assistant-tools.with_tier", i18n.Args{"tier": tier, "runs": runs})
-		case a.Model != "":
-			where += i18n.T(s.lang(ctx), "assistant-tools.with_model", i18n.Args{"model": a.Model})
-		case proto.FasterSpeed(a.Speed):
-			where += " · " + a.Speed
+		case effModel != "":
+			where += i18n.T(s.lang(ctx), "assistant-tools.with_model", i18n.Args{"model": effModel})
+		case proto.FasterSpeed(resolved.Speed):
+			where += " · " + resolved.Speed
 		}
-		if tier == "" {
-			if perm, _ := run["permission_mode"].(string); perm != "" {
-				where += " · " + perm
-			}
+		if swapped != "" {
+			where += " · " + swapped
+		}
+		if tier == "" && effMode != "" {
+			where += " · " + effMode
 		}
 		if a.Ultracode {
 			where += " · ultracode"
@@ -1181,21 +1115,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		defer cancel()
 		// Start with a local placeholder; the model names the returned session in the background.
 		title := localTabName(a.Prompt)
-		params := map[string]any{"cwd": a.Cwd, "launcher": a.Launcher, "model": a.Model, "effort": a.Effort, "speed": a.Speed, "permission_mode": a.PermissionMode, "tab_name": title, "title": title}
-		if own.model != "" {
-			params["explicit_model"] = own.model
-			if _, bare := bareModelFamily(own.model); bare {
-				params["explicit_model"] = a.Model // as fitted above; "" with the launcher's own default
-				if a.Model == "" {
-					delete(params, "explicit_model")
-				}
-			}
-		}
+		params := map[string]any{"cwd": a.Cwd, "tab_name": title, "title": title}
 		if len(a.ModelAliases) != 0 {
 			params["model_aliases"] = a.ModelAliases
-		}
-		if a.Host != "" {
-			params["host"] = a.Host
 		}
 		if a.Pool != "" {
 			params["require_launcher"] = true // as fitted above: the node does not swap the pool's launcher either
@@ -1204,12 +1126,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if a.Ultracode {
 			params["ultracode"] = true
 		}
-		// A bare family name left out for the launcher's own default stays out: Model configuration does not fill it in.
-		if err := s.applyModelBinding(sctx, "agent.new", params, bareLaid && a.Model == ""); err != nil {
-			return "", err
-		}
 		// A launcher that failed its health check here runs on a machine where it works (launcher_health_check.go).
-		picked, _ := params["launcher"].(string)
+		picked := gated
 		launcher := s.startLauncher(ctx, picked)
 		alt, note, moved := am, "", false
 		if a.Pool == "" { // a pool chose the computer among its own: the detour chooses among every computer
@@ -1220,49 +1138,42 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			decision.markPending(alt.ID)
 			a.Cwd = rehome(a.Cwd, am, alt)
 			params["cwd"], am = a.Cwd, alt
-			// The same launcher name may mean a different agent on the destination. Reuse its list before choosing permissions.
-			if _, fit, err = s.fitLauncher(ctx, am, own, params); err == nil {
-				err = checkHostLauncher(params, fit)
+			detourDraft := draftIn
+			detourDraft.Machine, detourDraft.Workdir = alt.ID, a.Cwd
+			reResolved, _, rerr := s.resolveLaunch(sctx, launchResolveReq{
+				Draft:           detourDraft,
+				DraftFn:         launchadapt.DraftFromAgentStart,
+				Space:           callerSpace,
+				Target:          &alt,
+				OutAgent:        &fit,
+				RequireLauncher: a.Pool != "",
+				Caller:          assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+			})
+			if rerr != nil {
+				return "", fmt.Errorf("%w; no agent was started", rerr)
 			}
-			if err != nil {
-				return "", fmt.Errorf("%w; no agent was started", err)
+			if !resolved.SameExplicitChoices(reResolved) {
+				return "", fmt.Errorf("detour computer %s cannot preserve explicit launch choices; no agent was started", alt.Name)
 			}
+			resolved = reResolved
+			picked = cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
 		}
-		// An agy Agent that names no host starts on the computer's Antigravity companion where that runs its launcher
-		// (start_host.go, #13447), on the computer it really starts on.
-		companion := s.companionStartHost(sctx, am, fit, params)
-		if err := s.applyOmpStartDefaults(sctx, am, own, fit, params); err != nil {
-			return "", err
-		}
+		s.applyResolvedToParams(sctx, resolved, params)
+		companion := resolved.Host == "companion" && strings.TrimSpace(a.Host) == ""
 		prompt = agentprompt.ApplyAgyMode(fit.agent, a.AgyMode, prompt)
 		if !a.SkipProjectMemory {
 			prompt = s.withProjectContextForAgent(sctx, am.ID, a.Cwd, self, fit.agent, prompt)
 		}
 		params["prompt"] = s.withCloseoutBrief(sctx, am.ID, prompt, false)
-		if err := checkStartSpeed(params, fit, ""); err != nil {
-			return "", fmt.Errorf("%w; no agent was started", err)
-		}
-		// Precedence: explicit permission_mode > tier preset > agent.new binding > Allow all (Claude / Auto Accept) > CLI default.
-		if !startTakesModes(fit.agent) { // the machine a health detour landed on may run another agent under this name
-			if err := startModesRefused(picked, fit.agent, own.permission, own.effort); err != nil {
-				return "", fmt.Errorf("%w; no agent was started", err)
-			}
-			delete(params, "permission_mode") // Model configuration's or tier's, not this call's
-		} else {
-			mode, _ := params["permission_mode"].(string)
-			if mode != "" && own.permission == "" && !fit.supportsPermissionMode(mode) {
-				delete(params, "permission_mode")
-				mode = ""
-			}
-			if mode == "" && fit.allowAll() {
-				// Allow all for Claude Code and for a provider whose approval is an Auto Accept switch (startAgent.allowAll, #8141).
-				params["permission_mode"] = "bypassPermissions"
-			} else if mode == "" {
-				delete(params, "permission_mode")
-			}
+		if !startTakesModes(fit.agent) {
+			delete(params, "permission_mode")
+		} else if resolved.Sources.Capability == "launcher_default" && resolved.Capability != "readonly" && fit.allowAll() {
+			params["permission_mode"] = "bypassPermissions"
 		}
 		if !startTakesEffort(fit.agent) {
 			delete(params, "effort")
+		} else if _, set := params["effort"]; !set {
+			params["effort"] = ""
 		}
 		params["prompt"] = params["prompt"].(string) + "\n\n" + s.taskHandoff(sctx, am.ID, fit)
 		if note != "" {
@@ -1377,7 +1288,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", fmt.Errorf("%w; no agent was started", err)
 		}
 		defer release()
-		clearStandardSpeed(params)
 		s.setPlanThen(ctx, am.ID, params)
 		var values *handoffValues
 		if hand != nil {
@@ -1444,6 +1354,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		s.nameStartedAgent(sctx, am.ID, res.Session, title)
 		s.nameAgentTabLater(agentTabNameStart(am.ID, res.Session, title, a.Prompt))
 		s.recordStartSuccess(ctx, am.ID, ranLauncher(launcher, res.Instead, res.Session))
+		s.recordCustodyResolvedLaunch(sctx, am.ID, res.Session.SessionID, resolved, launchCustodyMeta{
+			ParentKind: db.CustodyParentConversation, ParentSession: self, Origin: "assistant_start", TodoID: task.ID,
+		})
 		if tierChoice != nil {
 			row := modelRoutingOf(*tierChoice, am.ID)
 			row.TodoID, row.SessionID = task.ID, res.Session.SessionID

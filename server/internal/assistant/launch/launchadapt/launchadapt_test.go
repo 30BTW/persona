@@ -1,122 +1,309 @@
 package launchadapt_test
 
 import (
-	"strconv"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
-	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestFactsProjectCatalogAndWireCatalog(t *testing.T) {
+func buildAdapterFacts(t *testing.T, unhealthyPairs [][2]string) launch.LaunchFacts {
+	t.Helper()
 	var f launchadapt.Facts
 	f.AddRuntime(proto.RuntimeCapability{
 		Runtime:   "claude",
 		Protocols: []proto.WireProtocol{proto.ProtocolAnthropicMessages},
-		EffortVia: proto.EffortCLIFlag,
-		Efforts:   []string{"low", "medium", "high"},
-		Families:  []string{"claude"},
 		Managed:   true,
+		Efforts:   []string{"low", "medium", "high", "max"},
+		EffortVia: proto.EffortCLIFlag,
+		Families:  []string{"claude"},
 	})
 	f.AddRuntime(proto.RuntimeCapability{
 		Runtime:   "codex",
 		Protocols: []proto.WireProtocol{proto.ProtocolOpenAIResponses},
-		EffortVia: proto.EffortCLIFlag,
-		Efforts:   []string{"medium", "high"},
-		Families:  []string{"gpt"},
 		Managed:   true,
+		Efforts:   []string{"low", "medium", "high", "xhigh"},
+		EffortVia: proto.EffortCLIFlag,
+		Families:  []string{"gpt"},
 	})
-
-	models := make([]proto.ChannelModel, 0, 18)
-	for i := 1; i <= 18; i++ {
-		tier := proto.EdgeNative
-		if i == 2 {
-			tier = proto.EdgeBridgedExperimental
-		}
-		models = append(models, proto.ChannelModel{
-			Canonical: "synth-model-" + strconv.Itoa(i),
-			Efforts:   []string{"low", "high"},
-			Edges:     []proto.ChannelEdge{{Protocol: proto.ProtocolAnthropicMessages, Tier: tier}},
-		})
-	}
+	f.AddRuntime(proto.RuntimeCapability{
+		Runtime:   "agy",
+		Protocols: []proto.WireProtocol{proto.ProtocolAnthropicMessages},
+		Managed:   true,
+		Efforts:   []string{"low", "medium", "high"},
+		EffortVia: proto.EffortACPConfig,
+		Families:  []string{"gemini"},
+	})
 	f.AddChannel(proto.ChannelSupply{
-		Name:        "gw-main",
-		DisplayName: "Main Gateway",
+		Name:        "gw-alpha",
+		DisplayName: "Gateway Alpha",
 		Kind:        proto.ChannelManaged,
-		Endpoints:   []proto.WireProtocol{proto.ProtocolAnthropicMessages},
+		Endpoints:   []proto.WireProtocol{proto.ProtocolAnthropicMessages, proto.ProtocolOpenAIResponses},
 		ModelPolicy: &proto.ModelPolicy{Mode: proto.ModelPolicyFixed},
-		Models:      models,
+		Models: []proto.ChannelModel{
+			{Canonical: "claude-opus-5-5", Efforts: []string{"low", "medium", "high"}},
+			{Canonical: "gpt-6.2-sol", Efforts: []string{"low", "medium", "high"}},
+			{Canonical: "gemini-4-neon", Efforts: []string{"low", "medium", "high"}, Edges: []proto.ChannelEdge{{Tier: proto.EdgeBridgedStable}}},
+		},
 	})
 	f.AddChannel(proto.ChannelSupply{
-		Name:    proto.NativeChannel("codex"),
-		Kind:    proto.ChannelNative,
-		Runtime: "codex",
+		Name:        "native:agy",
+		Kind:        proto.ChannelNative,
+		Runtime:     "agy",
+		ModelPolicy: &proto.ModelPolicy{Mode: proto.ModelPolicyFixed},
+		Models:      []proto.ChannelModel{{Canonical: "gemini-4-neon"}},
 	})
-
+	f.AddAlias(proto.LauncherAlias{
+		Launcher: "gw-claude",
+		Spec:     proto.ExecutionSpec{Runtime: "claude", Channel: "gw-alpha", Model: "claude-opus-5-5"},
+	})
 	f.AddMachine(proto.MachineReadiness{
-		Machine:  "node-a",
-		Name:     "Node A",
+		Machine:  "alpha",
+		Name:     "Alpha",
 		Online:   true,
 		Known:    true,
-		Runtimes: []string{"claude", "codex"},
-		Channels: []string{"gw-main", proto.NativeChannel("codex")},
+		Runtimes: []string{"claude", "codex", "agy"},
+		Channels: []string{"gw-alpha", "native:agy"},
 	})
-	f.MarkNotLoggedIn("node-a", proto.NativeChannel("codex"))
-	f.AddMachine(proto.MachineReadiness{
-		Machine: "node-off",
-		Name:    "Node Offline",
-		Online:  false,
+	f.AddMachinePool("alpha", "research")
+	for _, up := range unhealthyPairs {
+		f.MarkUnhealthyPair("alpha", up[0], up[1])
+	}
+	f.AddPreset(assistantwire.LaunchPresetInput{
+		Name:     "core",
+		Launcher: "gw-claude",
+		Effort:   "high",
 	})
+	f.SetCaller(assistantwire.LaunchCallerInput{
+		Ceiling:        "workspace",
+		ParentMachine:  "alpha",
+		ParentSession:  "sess-parent",
+		Outbound:       "allowed",
+		PromptReadonly: false,
+	})
+	return domaintest.Ok(t, f.Build())
+}
 
-	facts := domaintest.Ok(t, f.Build())
-	all := launchadapt.WireCatalog(launchadapt.ProjectCatalog(facts, ""))
-	if len(all) != 1 || all[0].Machine != "node-a" {
-		t.Fatalf("all machines = %+v, want only online node-a", all)
-	}
-	if len(all[0].Runtimes) != 1 || all[0].Runtimes[0].Runtime != "claude" {
-		t.Fatalf("node-a runtimes = %+v, want only claude (codex native not logged in)", all[0].Runtimes)
-	}
-	ch := all[0].Runtimes[0].Channels[0]
-	if ch.Channel != "gw-main" || len(ch.Models) != 16 || ch.MoreModels != 2 {
-		t.Fatalf("gw-main channel = %+v, want 16 models + 2 more", ch)
-	}
-	if ch.Models[0].Bridged || !ch.Models[0].Recommended {
-		t.Fatalf("model 0 = %+v, want native recommended", ch.Models[0])
-	}
-	if !ch.Models[1].Bridged || ch.Models[1].Tier != proto.EdgeBridgedExperimental || ch.Models[1].Recommended {
-		t.Fatalf("model 1 = %+v, want bridged_experimental non-recommended", ch.Models[1])
+func TestDraftTranslatorsAndWireResolvedRoundTrip(t *testing.T) {
+	facts := buildAdapterFacts(t, nil)
+
+	translators := []struct {
+		name string
+		fn   func(assistantwire.LaunchDraftInput) outcome.Of[launch.LaunchDraft, launch.Fail]
+		in   assistantwire.LaunchDraftInput
+		cap  string
+	}{
+		{"agent_start", launchadapt.DraftFromAgentStart, assistantwire.LaunchDraftInput{Machine: "alpha", Preset: "core"}, "workspace"},
+		{"task_plan", launchadapt.DraftFromTaskPlan, assistantwire.LaunchDraftInput{Pool: "research", Runtime: "claude", Channel: "gw-alpha"}, "workspace"},
+		{"a2a_send", launchadapt.DraftFromA2ASend, assistantwire.LaunchDraftInput{Machine: "alpha", Model: "gemini-4-neon"}, "readonly"},
+		{"dispatch_start", launchadapt.DraftFromDispatchStart, assistantwire.LaunchDraftInput{Machine: "alpha", Runtime: "codex", Channel: "gw-alpha", Speed: "ultrafast"}, "workspace"},
+		{"task_spawn", launchadapt.DraftFromTaskSpawn, assistantwire.LaunchDraftInput{Machine: "alpha", Runtime: "claude", Channel: "gw-alpha"}, "workspace"},
+		{"http_sessions", launchadapt.DraftFromHTTPSession, assistantwire.LaunchDraftInput{Machine: "alpha", Preset: "core"}, "workspace"},
+		{"todo_handoff", launchadapt.DraftFromHandoff, assistantwire.LaunchDraftInput{Machine: "alpha", Launcher: "gw-claude"}, "workspace"},
+		{"backend_workspace", launchadapt.DraftFromBackendWorkspace, assistantwire.LaunchDraftInput{Machine: "alpha", Launcher: "gw-claude"}, "workspace"},
+		{"lark_start", launchadapt.DraftFromLarkStart, assistantwire.LaunchDraftInput{Machine: "alpha", Launcher: "gw-claude"}, "workspace"},
+		{"session_review", launchadapt.DraftFromSessionReview, assistantwire.LaunchDraftInput{Machine: "alpha", Model: "gemini-4-neon"}, "readonly"},
+		{"auto_review", launchadapt.DraftFromAutoReview, assistantwire.LaunchDraftInput{Machine: "alpha", Model: "gemini-4-neon"}, "readonly"},
+		{"timeout_continue", launchadapt.DraftFromTimeoutContinue, assistantwire.LaunchDraftInput{Machine: "alpha", Launcher: "gw-claude"}, "workspace"},
+		{"launcher_repair", launchadapt.DraftFromLauncherRepair, assistantwire.LaunchDraftInput{Machine: "alpha", Launcher: "gw-claude"}, "workspace"},
+		{"task_successor", launchadapt.DraftFromTaskSuccessor, assistantwire.LaunchDraftInput{Machine: "alpha", Launcher: "gw-claude"}, "workspace"},
 	}
 
-	none := launchadapt.WireCatalog(launchadapt.ProjectCatalog(facts, "node-off"))
-	if len(none) != 0 {
-		t.Fatalf("filtered offline machine = %+v, want empty", none)
+	for _, tc := range translators {
+		t.Run(tc.name, func(t *testing.T) {
+			draft := domaintest.Ok(t, tc.fn(tc.in))
+			resolved := domaintest.Ok(t, launch.Resolve(draft, facts))
+			wire := launchadapt.WireResolved(resolved)
+			if string(wire.Machine) != "alpha" {
+				t.Fatalf("machine = %q, want alpha", wire.Machine)
+			}
+			if wire.Capability != tc.cap {
+				t.Fatalf("capability = %q, want %q", wire.Capability, tc.cap)
+			}
+			if !wire.SameExplicitChoices(wire) {
+				t.Fatalf("SameExplicitChoices(self) = false")
+			}
+			if tc.name == "a2a_send" || tc.name == "session_review" || tc.name == "auto_review" {
+				if wire.Runtime != "claude" || wire.Channel != "gw-alpha" || wire.Model != "gemini-4-neon" {
+					t.Fatalf("readonly reroute got %+v", wire)
+				}
+				if len(wire.Notices) == 0 || wire.Notices[0].Kind != "pair_switched_readonly" || wire.Notices[0].SkippedRuntime != "agy" {
+					t.Fatalf("notices = %+v, want pair_switched_readonly(agy)", wire.Notices)
+				}
+			}
+			if tc.name == "dispatch_start" && wire.Speed != "ultrafast" {
+				t.Fatalf("codex ultrafast got speed=%q", wire.Speed)
+			}
+		})
 	}
 }
 
-func TestInspectFailureCapsAt8WithOverflow(t *testing.T) {
-	var offers []launch.ModelOffer
-	for i := 1; i <= 10; i++ {
-		id := domaintest.Ok(t, launch.ParseModelID("synth-m-"+strconv.Itoa(i)))
-		offers = append(offers, domaintest.Ok(t, launch.NewModelOfferBuilder(id).Build()))
+func TestUnhealthyPairNoticeInWireResolved(t *testing.T) {
+	facts := buildAdapterFacts(t, [][2]string{{"claude", "gw-alpha"}})
+	draft := domaintest.Ok(t, launchadapt.DraftFromA2ASend(assistantwire.LaunchDraftInput{
+		Machine:    "alpha",
+		Model:      "gemini-4-neon",
+		Capability: "readonly",
+	}))
+	resolved := domaintest.Ok(t, launch.Resolve(draft, facts))
+	wire := launchadapt.WireResolved(resolved)
+	if wire.Runtime != "codex" || wire.Channel != "gw-alpha" {
+		t.Fatalf("got %+v, want codex+gw-alpha", wire)
 	}
-	cands := domaintest.Ok(t, launch.NewModelCandidatesBuilder(launch.CatalogStateKnown(), launch.ModelPolicyFixed()).
-		WithOffers(launch.NewModelOfferList(offers)).
-		Build())
-	query := domaintest.Ok(t, launch.ParseModelQuery("unknown-model"))
-	_, fail := outcome.Unpack(launch.MatchModel(query, opt.None[launch.Effort](), cands))
-	if fail == nil {
-		t.Fatal("expected model_not_found failure")
+}
+
+func TestPlaceholderMachineIncludesManagedChannels(t *testing.T) {
+	wire := domaintest.Ok(t, launchadapt.ResolveDraft(launchadapt.DraftFromHTTPSession, assistantwire.LaunchResolveInput{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine:  "_",
+			Runtime:  "codex",
+			Channel:  "gw",
+			Launcher: "gw-codex",
+			Model:    "custom-model",
+		},
+		Facts: assistantwire.LaunchFactsSnapshot{
+			Runtimes: []proto.RuntimeCapability{{
+				Runtime:   "codex",
+				Protocols: []proto.WireProtocol{proto.ProtocolOpenAIResponses},
+				Managed:   true,
+			}},
+			Channels: []proto.ChannelSupply{{
+				Name:        "gw",
+				Kind:        proto.ChannelManaged,
+				Endpoints:   []proto.WireProtocol{proto.ProtocolOpenAIResponses},
+				ModelPolicy: &proto.ModelPolicy{Mode: proto.ModelPolicyPassthrough},
+				Models:      []proto.ChannelModel{{Canonical: "m1"}},
+			}},
+			Aliases: []proto.LauncherAlias{{
+				Launcher: "gw-codex",
+				Spec:     proto.ExecutionSpec{Runtime: "codex", Channel: "gw", Model: "m1"},
+			}},
+			Machines: []proto.MachineReadiness{{
+				Machine: "_",
+				Name:    "_",
+				Online:  true,
+			}},
+			Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+		},
+	}))
+	if wire.Runtime != "codex" || wire.Channel != "gw" || wire.WireModel != "custom-model" || wire.LegacyLauncher != "gw-codex" {
+		t.Fatalf("unexpected resolved placeholder launch: %+v", wire)
 	}
-	detail := launchadapt.InspectFailure(fail)
-	if detail.Code != assistantwire.LaunchFailModelNotFound {
-		t.Fatalf("code = %q, want model_not_found", detail.Code)
+}
+
+func TestSameExplicitChoicesAllowsSameRuntimeStandIn(t *testing.T) {
+	preflight := assistantwire.ResolvedLaunchWire{
+		Runtime:        "codex",
+		Channel:        "native:codex",
+		Model:          "model-three",
+		LegacyLauncher: "codex",
+		Sources: assistantwire.LaunchSourcesWire{
+			Runtime: "explicit",
+			Channel: "explicit",
+			Model:   "explicit",
+		},
 	}
-	if len(detail.Available) != 8 || detail.MoreModels != 2 {
-		t.Fatalf("available = %d, more = %d; want 8 and 2", len(detail.Available), detail.MoreModels)
+	standIn := preflight
+	standIn.Channel = "shell:codex-cpa"
+	standIn.LegacyLauncher = "codex-cpa"
+	standIn.Notices = []assistantwire.LaunchNoticeWire{{
+		Kind:        "launcher_swapped",
+		Original:    "codex",
+		Replacement: "codex-cpa",
+		Text:        "started on codex-cpa instead of codex",
+	}}
+	if !preflight.SameExplicitChoices(standIn) {
+		t.Fatalf("expected same-runtime stand-in to satisfy SameExplicitChoices")
 	}
+	driftedModel := standIn
+	driftedModel.Model = "other-model"
+	if preflight.SameExplicitChoices(driftedModel) {
+		t.Fatalf("expected explicit model drift to be rejected")
+	}
+	driftedChannel := preflight
+	driftedChannel.Channel = "other-gw"
+	if preflight.SameExplicitChoices(driftedChannel) {
+		t.Fatalf("expected non-stand-in explicit channel drift to be rejected")
+	}
+}
+
+func TestNoModeAndWorkRuntimeEffortPoliciesInBuildLaunchFacts(t *testing.T) {
+	baseFacts := func(host string, deferExplicit bool) assistantwire.LaunchFactsSnapshot {
+		return assistantwire.LaunchFactsSnapshot{
+			Runtimes: []proto.RuntimeCapability{
+				{Runtime: "omp", EffortVia: proto.EffortNone, Managed: true},
+				{Runtime: "pi"},
+			},
+			Channels: []proto.ChannelSupply{
+				{Name: proto.NativeChannel("omp"), Kind: proto.ChannelNative, Runtime: "omp"},
+				{Name: proto.NativeChannel("pi"), Kind: proto.ChannelNative, Runtime: "pi"},
+			},
+			Aliases: []proto.LauncherAlias{
+				{Launcher: "omp", Spec: proto.ExecutionSpec{Runtime: "omp", Channel: proto.NativeChannel("omp")}},
+				{Launcher: "pi", Spec: proto.ExecutionSpec{Runtime: "pi", Channel: proto.NativeChannel("pi")}},
+			},
+			Machines: []proto.MachineReadiness{{
+				Machine:  "box",
+				Name:     "box",
+				Online:   true,
+				Known:    true,
+				Runtimes: []string{"omp", "pi"},
+				Channels: []string{proto.NativeChannel("omp"), proto.NativeChannel("pi")},
+			}},
+			ModelDefaults:             assistantwire.LaunchDefaultsInput{Launcher: "omp", Model: "provider/settings-model", Effort: "high"},
+			Caller:                    assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+			EffectiveHost:             host,
+			DeferNoModeExplicitEffort: deferExplicit,
+		}
+	}
+
+	t.Run("omp on herdr defers explicit effort for direct app start and drops default", func(t *testing.T) {
+		gotExplicit := domaintest.Ok(t, launchadapt.ResolveDraft(launchadapt.DraftFromHTTPSession, assistantwire.LaunchResolveInput{
+			Draft: assistantwire.LaunchDraftInput{Machine: "box", Launcher: "omp", Effort: "low"},
+			Facts: baseFacts(proto.EngineHerdr, true),
+		}))
+		if gotExplicit.WireEffort != "low" {
+			t.Fatalf("explicit omp effort = %+v, want low", gotExplicit)
+		}
+		gotDefault := domaintest.Ok(t, launchadapt.ResolveDraft(launchadapt.DraftFromHTTPSession, assistantwire.LaunchResolveInput{
+			Draft: assistantwire.LaunchDraftInput{Machine: "box"},
+			Facts: baseFacts(proto.EngineHerdr, true),
+		}))
+		if gotDefault.WireEffort != "" || gotDefault.WireModel != "provider/settings-model" {
+			t.Fatalf("default omp on herdr = %+v, want dropped effort and settings model", gotDefault)
+		}
+	})
+
+	t.Run("omp on herdr refuses explicit effort for assistant tool calls", func(t *testing.T) {
+		if code := domaintest.Fails(t, launchadapt.ResolveDraft(launchadapt.DraftFromAgentStart, assistantwire.LaunchResolveInput{
+			Draft: assistantwire.LaunchDraftInput{Machine: "box", Launcher: "omp", Effort: "high"},
+			Facts: baseFacts(proto.EngineHerdr, false),
+		})); code != "refused launch.effort.unsupported" {
+			t.Fatalf("omp explicit effort on agent_start = %q", code)
+		}
+	})
+
+	t.Run("omp on tern keeps model settings effort", func(t *testing.T) {
+		got := domaintest.Ok(t, launchadapt.ResolveDraft(launchadapt.DraftFromHTTPSession, assistantwire.LaunchResolveInput{
+			Draft: assistantwire.LaunchDraftInput{Machine: "box", Launcher: "omp"},
+			Facts: baseFacts(proto.EngineTern, true),
+		}))
+		if got.WireEffort != "high" || got.WireModel != "provider/settings-model" {
+			t.Fatalf("omp on tern = %+v, want model+effort kept", got)
+		}
+	})
+
+	t.Run("work agent pi drops explicit effort without refusing", func(t *testing.T) {
+		got := domaintest.Ok(t, launchadapt.ResolveDraft(launchadapt.DraftFromAgentStart, assistantwire.LaunchResolveInput{
+			Draft: assistantwire.LaunchDraftInput{Machine: "box", Launcher: "pi", Effort: "high"},
+			Facts: baseFacts(proto.EngineHerdr, false),
+		}))
+		if got.WireEffort != "" {
+			t.Fatalf("pi explicit effort = %+v, want dropped", got)
+		}
+	})
 }

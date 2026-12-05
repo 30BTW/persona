@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -73,11 +75,50 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 		}
 	}
 	assignmentLauncherDefault := assignment != nil && assignment.LauncherDefaultModel && s.startLauncher(ctx, assignment.Launcher) == parent.Launcher
+	parentModel := s.taskSpawnModel(ctx, machine, parent, assignment)
+	parentDefaults := assistantwire.LaunchDefaultsInput{
+		Machine:    machine,
+		Workdir:    parent.Cwd,
+		Launcher:   parent.Launcher,
+		Model:      parentModel,
+		Effort:     parent.Effort,
+		Capability: mode,
+	}
+	if parentResolved, ok := s.resolvedLaunchFor(ctx, machine, session); ok && (parent.Launcher == "" || parentResolved.LegacyLauncher == "" || parentResolved.LegacyLauncher == parent.Launcher) {
+		parentDefaults = parentResolved.DefaultsInput()
+		parentDefaults.Machine = machine
+		parentDefaults.Workdir = parent.Cwd
+		parentDefaults.Launcher = firstNonEmpty(parent.Launcher, parentResolved.LegacyLauncher)
+		parentDefaults.Model = firstNonEmpty(parentModel, parentResolved.EffectiveModel())
+		parentDefaults.Effort = firstNonEmpty(parent.Effort, parentResolved.Effort)
+		parentDefaults.Capability = mode
+	}
+	launcherDefault := assignmentLauncherDefault || parent.RequestedModel != nil && *parent.RequestedModel == ""
+	if launcherDefault {
+		parentDefaults.Model = ""
+	}
+	resolved, _, rerr := s.resolveLaunch(ctx, launchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine: machine, Workdir: parent.Cwd, Todo: t.ID,
+			LegacyPermissionMode: mode, ReadonlyWork: mode == "plan",
+		},
+		DraftFn:       launchadapt.DraftFromTaskSpawn,
+		SpaceDefaults: &parentDefaults,
+		Caller: assistantwire.LaunchCallerInput{
+			Ceiling: mode, ParentMachine: machine, ParentSession: session, Outbound: "allowed",
+		},
+		SkipModelDefaults: launcherDefault,
+	})
 	child := PlanTask{TodoID: t.ID, Project: project, Supervisor: t.Supervision.Supervisor,
 		Title: a.Title, Prompt: a.Prompt, Machine: machine, Cwd: parent.Cwd,
-		Launcher: parent.Launcher, Model: s.taskSpawnModel(ctx, machine, parent, assignment), Effort: parent.Effort,
+		Launcher: parent.Launcher, Model: parentDefaults.Model, Effort: parent.Effort,
 		Permission: mode, Readonly: mode == "plan", preservePermission: true,
-		LauncherDefaultModel: assignmentLauncherDefault || parent.RequestedModel != nil && *parent.RequestedModel == ""}
+		LauncherDefaultModel: launcherDefault}
+	if rerr == nil {
+		child.Resolved = &resolved
+		child.Launcher = firstNonEmpty(resolved.LegacyLauncher, parent.Launcher)
+		child.Model, child.Effort = firstNonEmpty(parentDefaults.Model, resolved.EffectiveModel()), resolved.Effort
+	}
 	// A caller disconnecting must not abandon a start before its ownership is recorded.
 	startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -159,30 +160,33 @@ func (s *Service) startRepairAgent(ctx context.Context, broken Device, left []La
 		names = append(names, r.Launcher)
 	}
 	prompt := prompts.RenderLauncherRepair(in)
-	params := map[string]any{"cwd": cwd, "launcher": launcher, "prompt": prompt, "tab_name": "launcher-repair"}
-	params["permission_mode"] = cfg.repair.Permission // healthConfig's default when unset
+	params := map[string]any{"cwd": cwd, "prompt": prompt, "tab_name": "launcher-repair", "permission_mode": cfg.repair.Permission}
 	sctx, cancel := context.WithTimeout(ctx, taskStartTimeout)
 	defer cancel()
-	if err := s.applyModel(sctx, "agent.new", params); err != nil {
+	memo := &requestDeviceMemo{reply: devicesListReply{Devices: []Device{am}}}
+	memo.once.Do(func() {})
+	resolved, _, err := s.resolveLaunch(context.WithValue(sctx, requestDeviceMemoKey{}, memo), launchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine: am.ID, Workdir: cwd, Launcher: launcher, LegacyPermissionMode: cfg.repair.Permission,
+		},
+		DraftFn: launchadapt.DraftFromLauncherRepair, Target: &am,
+		Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+	})
+	if err != nil {
 		return err
 	}
-	if err := s.holdFamilyModel(sctx, am, params); err != nil { // never a bare "gemini" to the node (launcher_model_fit.go)
-		return err
-	}
-	var res struct {
-		Session proto.Session `json:"session"`
-	}
-	if err := s.call(sctx, am.ID, DeviceSessionStart, params, &res); err != nil {
+	started, err := s.startResolved(sctx, resolved, params, launchCustodyMeta{Origin: "launcher_repair"})
+	if err != nil {
 		s.recordStartFailure(ctx, am.ID, launcher, err)
 		return err
 	}
 	s.recordStartSuccess(ctx, am.ID, launcher)
-	sid := res.Session.SessionID
+	sid := started.SessionID
 	// A quiet todo with no conversation: the hub pushes nothing about its agent, and nothing tells a conversation.
 	title := fmt.Sprintf("修复 %s 上的启动器", broken.Name)
 	todo, err := s.newTodo(ctx, title, prompt, "", "", true)
 	if err == nil {
-		err = s.linkTodoAgent(ctx, todo.ID, am.ID, sid, title, cwd, res.Session.Agent)
+		err = s.linkTodoAgent(ctx, todo.ID, am.ID, sid, title, cwd, started.Agent)
 	}
 	if err != nil {
 		s.logf("launcher health: %s: repair todo: %v", broken.ID, err)

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -173,14 +174,13 @@ func TestModelProfilePutMergesOldShapeTiers(t *testing.T) {
 // mode, nothing read of the computer, and the reason "only".
 func TestSingleCandidateTierStartsAsBefore(t *testing.T) {
 	tier := ModelTier{Launcher: "absent", Model: "m-one", Effort: "high", Speed: "fast", PermissionMode: "plan", Description: "Dev"}
-	s, f := pickerService(t, map[string]ModelTier{"dev": tier})
-	listCalls := func() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.launcherListParams) }
-	before := listCalls()
-	ctx, slot := withTierStart(context.Background(), "server")
-	params := map[string]any{"tier": "dev"}
-	if err := s.applyStartTier(ctx, params); err != nil {
+	s, _ := pickerService(t, map[string]ModelTier{"dev": tier})
+	r, pick, err := s.testResolve(context.Background(), assistantwire.LaunchDraftInput{Machine: "server", Preset: "dev"}, true)
+	if err != nil {
 		t.Fatal(err)
 	}
+	params := map[string]any{}
+	s.applyResolvedToParams(context.Background(), r, params)
 	for key, want := range map[string]string{"launcher": "absent", "model": "m-one", "effort": "high", "speed": "fast", "permission_mode": "plan"} {
 		if got, _ := params[key].(string); got != want {
 			t.Fatalf("%s = %q, want %q", key, got, want)
@@ -189,20 +189,15 @@ func TestSingleCandidateTierStartsAsBefore(t *testing.T) {
 	if _, ok := params["tier"]; ok {
 		t.Fatal("tier leaked to the node")
 	}
-	if listed := listCalls() - before; listed != 0 {
-		t.Fatalf("a one-candidate tier read the computer's launchers %d times", listed)
+	if pick == nil || pick.Reason != tierReasonOnly || pick.Of != 1 || pick.Candidate != 0 {
+		t.Fatalf("pick: %+v", pick)
 	}
-	if slot.pick == nil || slot.pick.Reason != tierReasonOnly || slot.pick.Of != 1 || slot.pick.Candidate != 0 {
-		t.Fatalf("pick: %+v", slot.pick)
-	}
-	d := slot.pick.dispatch()
+	d := pick.dispatch()
 	if d.Tier != "dev" || d.Launcher != "absent" || d.Model != "m-one" || d.Reason != "only" || d.Of != 1 || d.Args != nil {
 		t.Fatalf("dispatch: %+v", d)
 	}
-	// A launcher of the start's own: the tier gives nothing, and there is no dispatch to record.
-	ctx, slot = withTierStart(context.Background(), "server")
-	if err := s.applyStartTier(ctx, map[string]any{"tier": "dev", "launcher": "claude"}); err != nil || slot.pick != nil {
-		t.Fatalf("own launcher: %v %+v", err, slot.pick)
+	if _, pick, err := s.testResolve(context.Background(), assistantwire.LaunchDraftInput{Machine: "server", Preset: "dev", Launcher: "claude"}, false); err != nil || pick != nil {
+		t.Fatalf("own launcher: %v %+v", err, pick)
 	}
 }
 

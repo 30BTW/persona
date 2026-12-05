@@ -110,7 +110,7 @@ func TestDiscoveredDefaultShieldingAcrossAllFourHooks(t *testing.T) {
 	}
 
 	// 3. execDeclOf (must not pollute mr.Runtimes or mr.Channels)
-	decl := s.execDeclOf(ctx, true, "")
+	decl := s.execDeclOf(ctx, true, "", nil)
 	mr := decl.machines["box-a"]
 	for _, coreRT := range []string{"claude", "codex", "agy"} {
 		if !slices.Contains(mr.Runtimes, coreRT) {

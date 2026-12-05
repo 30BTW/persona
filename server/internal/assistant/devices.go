@@ -202,7 +202,7 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 			// The main conversation may still run on its confirmed computer after the
 			// default computer changes. Only its kept external pick grants this scope.
 			pick, kept := s.modelPickOf(ctx, machine, p.SessionID)
-			allowed = kept && proto.IsExternalLauncher(pick.Launcher) && s.externalMainScope(ctx, machine, p.SessionID)
+			allowed = kept && proto.IsExternalLauncher(pick.Launcher) && s.externalScope(ctx, machine, p.SessionID)
 		}
 		if !allowed {
 			return map[string]any{}, true, nil

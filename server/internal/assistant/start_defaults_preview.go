@@ -11,6 +11,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -170,9 +172,13 @@ func startDefaultsPreviewErrorStatus(err error) int {
 	if errors.As(err, &re) {
 		return http.StatusBadRequest
 	}
+	var lr *assistantwire.LaunchRefusalError
+	if errors.As(err, &lr) {
+		return http.StatusBadRequest
+	}
 	var msg *i18n.Message
 	if errors.As(err, &msg) {
-		if strings.HasPrefix(msg.Key, "external-adapter.") {
+		if strings.HasPrefix(msg.Key, "external-adapter.") || strings.HasPrefix(msg.Key, "assistant-execution.launch_") {
 			return http.StatusBadRequest
 		}
 		switch msg.Key {
@@ -228,31 +234,29 @@ func (s *Service) previewStartDefaults(ctx context.Context, policy *StartDefault
 
 	// Mirror applyStartPreset before the real resolve: a matched rule clears blank caller launch fields even when it
 	// offers only extras. With no matching rule the raw caller fields stay, exactly as startTaskAgent leaves them.
-	previewTask := PlanTask{Machine: facts.Machine, Launcher: launcher, Model: model, Tier: tier, Effort: effort, Readonly: facts.Readonly}
+	rawEffort := effort
+	previewTask := PlanTask{Machine: facts.Machine, Launcher: launcher, Model: model, Tier: tier, Readonly: facts.Readonly}
 	if matched && !callerNamedLaunch {
 		previewTask.Launcher, previewTask.Model, previewTask.Tier = "", "", ""
-		previewTask.Effort = strings.TrimSpace(effort)
+		rawEffort = strings.TrimSpace(effort)
 		if sampled != "" {
 			previewTask.Tier = sampled
 		}
 	}
-	fit, params, machineFound, err := s.resolveFitPlanTask(ctx, &previewTask)
+	if _, ok := s.machineByName(ctx, facts.Machine); !ok {
+		return nil, http.StatusNotFound, errUnknownMachine
+	}
+	resolved, _, fit, params, err := s.resolvePlanTask(ctx, &previewTask, launchadapt.DraftFromTaskPlan, nil)
 	if err != nil {
 		return nil, startDefaultsPreviewErrorStatus(err), err
 	}
-	if !machineFound {
-		return nil, http.StatusNotFound, errUnknownMachine
-	}
-	if err := checkStartSpeed(params, fit, ""); err != nil {
-		return nil, http.StatusBadRequest, err
-	}
 	if facts.Permission == "" && !facts.Readonly {
-		if configuredMode, _ := params["permission_mode"].(string); configuredMode == "plan" && fit.supportsPermissionMode("plan") {
+		if resolved.EffectiveLegacyMode() == "plan" && fit.supportsPermissionMode("plan") {
 			facts.Permission = "plan"
 		}
 	}
 	agent := fit.agent
-	if vocab := previewEffortVocab(agent); previewTask.Effort != "" && !slices.Contains(vocab, previewTask.Effort) {
+	if vocab := previewEffortVocab(agent); rawEffort != "" && !slices.Contains(vocab, rawEffort) {
 		return nil, http.StatusBadRequest, i18n.ErrEnglish("assistant-start_defaults_preview.field_one_of", i18n.Args{
 			"field": i18n.Verbatim("caller.effort"), "values": i18n.Verbatim(strings.Join(vocab, ", ")),
 		})

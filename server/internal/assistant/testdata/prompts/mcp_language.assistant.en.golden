@@ -952,7 +952,7 @@
   },
   {
     "name": "agent_start",
-    "description": "Start a development Agent with a directory and first prompt. Check machines_list. Returns the session ID. A failed launcher check may move the Agent and its home-relative path. The receipt names the machine. Claude-family launchers and Paseo Auto Accept use bypassPermissions. TRAE CLI takes model and effort overrides. Omp takes no effort.\n\nSend to the existing Agent, or replace it using task_plan with continues. Separate work needs distinct_from (todo_id and reason).\n\nThe launcher decides the agent: Claude Code's starts Claude Code; pi or cursor (or one listed as that agent) starts pi or the Cursor CLI in a herdr pane with the model you give; agy starts the Antigravity CLI on the computer's companion when connected, else in a pane. Those three take no permission mode and no ultracode; their effort is their own.\n\nFor parallel work, worktree.branch uses the machine engine to create a visible checkout. Never ask the Agent to run git worktree add. Existing branches are checked out, new ones start at the workspace HEAD, and a branch checked out elsewhere is refused.\n\nClaude Code only: `secret_env` maps variable names to secret references (e.g. `op://vault/item/field`), never values. The owner approves before launch; values reach only this Agent on a connected computer. The receipt lists the grant status. Tell the Agent the names, never ask it to print values.\n\nGive `ultracode: true` for a large task: one that spans many files or needs checking from several angles (design, tests, review). Claude Code then runs every substantial step as a multi-agent workflow: slower and costlier: off for small work. Do not write the word \"ultracode\" into the prompt instead. Claude Code 2.1.284+ on a current node only; otherwise it starts without it and the answer says so. Once Claude Code confirms it, agents_list shows `ultracode=on`. In a conversation an organization policy keeps read-only, the call is refused with its reason: do not retry.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.\n\n`wait_seconds` observes up to 50 seconds after dispatch, appending `Inline observation` JSON: `completed`(this input's `reply`), `question`(pending `interaction_id`), `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`, with known input/session ids. Observation never answers questions, accepts tasks, resends or cancels work; normal supervision/`task_review` applies. Older nodes may time out rather than return an unrelated reply.",
+    "description": "Start a development Agent with a directory and first prompt. Check machines_list. Returns the session ID. A failed launcher check may move the Agent and its home-relative path. The receipt names the machine. Claude-family launchers and Paseo Auto Accept use bypassPermissions. TRAE CLI takes model and effort overrides. Omp takes no effort.\n\nSend to the existing Agent, or replace it using task_plan with continues. Separate work needs distinct_from (todo_id and reason).\n\nPick `runtime`/`channel` (or legacy `launcher`) with optional `model`, `effort`, `speed`, `capability`, or `tier` shortcut; Persona resolves against that computer's catalog and refuses mismatches with alternatives.\n\nFor parallel work, worktree.branch uses the machine engine to create a visible checkout. Never ask the Agent to run git worktree add. Existing branches are checked out, new ones start at the workspace HEAD, and a branch checked out elsewhere is refused.\n\nClaude Code only: `secret_env` maps variable names to secret references (e.g. `op://vault/item/field`), never values. The owner approves before launch; values reach only this Agent on a connected computer. The receipt lists the grant status. Tell the Agent the names, never ask it to print values.\n\nGive `ultracode: true` for a large task: one that spans many files or needs checking from several angles (design, tests, review). Claude Code then runs every substantial step as a multi-agent workflow: slower and costlier: off for small work. Do not write the word \"ultracode\" into the prompt instead. Claude Code 2.1.284+ on a current node only; otherwise it starts without it and the answer says so. Once Claude Code confirms it, agents_list shows `ultracode=on`. In a conversation an organization policy keeps read-only, the call is refused with its reason: do not retry.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.\n\n`wait_seconds` observes up to 50 seconds after dispatch, appending `Inline observation` JSON: `completed`(this input's `reply`), `question`(pending `interaction_id`), `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`, with known input/session ids. Observation never answers questions, accepts tasks, resends or cancels work; normal supervision/`task_review` applies. Older nodes may time out rather than return an unrelated reply.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1011,9 +1011,27 @@
           },
           "description": "abs paths of chat files/images; copied and appended with mentions updated; others refused"
         },
+        "runtime": {
+          "type": "string",
+          "description": "runtime (claude, codex, agy, etc.)"
+        },
+        "channel": {
+          "type": "string",
+          "description": "channel on that computer"
+        },
+        "capability": {
+          "type": "string",
+          "enum": [
+            "readonly",
+            "plan",
+            "workspace",
+            "full"
+          ],
+          "description": "capability level"
+        },
         "launcher": {
           "type": "string",
-          "description": "listed launcher (Claude Code, agy, pi, cursor); unknown refused with choices; omit for Coding default, answer says which"
+          "description": "legacy launcher alias; omit for default"
         },
         "secret_env": {
           "type": "object",
@@ -1051,11 +1069,11 @@
         },
         "tier": {
           "type": "string",
-          "description": "Preset shortcut (old names work); explicit launcher/model/effort/speed override it."
+          "description": "optional preset shortcut; explicit launcher/model/effort/speed override"
         },
         "host": {
           "type": "string",
-          "description": "agy (Antigravity companion) or an enabled engine"
+          "description": "agy (companion) or enabled engine"
         },
         "speed": {
           "type": "string",
@@ -1064,11 +1082,11 @@
             "fast",
             "ultrafast"
           ],
-          "description": "new-start speed; explicit choice overrides the tier. standard/omitted: launcher default. Codex: fast, ultrafast; Claude Code: fast only"
+          "description": "standard default; Codex fast/ultrafast, Claude fast"
         },
         "effort": {
           "type": "string",
-          "description": "Explicit effort; omit for tier/purpose default."
+          "description": "explicit effort; omit for default"
         },
         "model_aliases": {
           "type": "object",
@@ -1079,7 +1097,7 @@
         },
         "model": {
           "type": "string",
-          "description": "Explicit model id or alias the agent takes; omit for the tier or purpose default."
+          "description": "explicit model id/alias; omit for default"
         }
       }
     },
@@ -2869,7 +2887,7 @@
   },
   {
     "name": "task_plan",
-    "description": "Plan multi-step work. Main/lead, readonly, user_requested and preapproved tasks start now; others and owner_step wait for 开始. Queued = dispatched, not started. Reuse live Agents via agent_send; reminders/events aren't tasks. Writable tasks need done_when; read-only ones need goal. Edits need readonly=false + write permission. Respect org read-only refusals; only the owner closes terminals on acceptance. An explicit repository URL or path takes precedence. Non-repository tasks need no lookup (not a mandatory dispatch preflight). Use task_retry for failed starts. Field rules (placement, leads, overlap, continues, workspace, readonly launchers): persona-work references/task-plan.md.\n\n`wait_seconds` observes up to 50 seconds after dispatch. Inline observation: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. It records known input and session ids and never answers questions, accepts tasks, resends or cancels work. Normal supervision and `task_review` apply. Older nodes may time out instead of an unrelated reply. Only an immediately dispatchable single task waits.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Plan work. Main/lead, readonly, user_requested, preapproved start now; others/owner_step wait for 开始. Queued≠started. Reuse live Agents via agent_send. Writable: done_when; readonly: goal. Edits: readonly=false + write mode. Honor org readonly; owner closes terminals. An explicit repository URL or path takes precedence. Non-repository tasks need no lookup (not a mandatory dispatch preflight). Retry failed starts via task_retry. Rules: persona-work references/task-plan.md.\n\n`wait_seconds` observes up to 50 seconds after dispatch. Inline observation: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. Observation records known input and session references; never answers questions, accepts tasks, resends, or cancels work; normal supervision and `task_review` still apply. Older nodes time out rather than return an unrelated reply. Only an immediately dispatchable single-task plan waits.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3083,9 +3101,27 @@
                   }
                 ]
               },
+              "runtime": {
+                "type": "string",
+                "description": "runtime"
+              },
+              "channel": {
+                "type": "string",
+                "description": "channel"
+              },
+              "capability": {
+                "type": "string",
+                "enum": [
+                  "readonly",
+                  "plan",
+                  "workspace",
+                  "full"
+                ],
+                "description": "capability"
+              },
               "launcher": {
                 "type": "string",
-                "description": "listed launcher"
+                "description": "legacy alias"
               },
               "host": {
                 "type": "string",
@@ -3290,7 +3326,7 @@
               },
               "tier": {
                 "type": "string",
-                "description": "preset shortcut; launcher/model/effort/speed override it"
+                "description": "optional preset; explicit launcher/model/effort/speed override"
               },
               "speed": {
                 "type": "string",
@@ -3299,7 +3335,7 @@
                   "fast",
                   "ultrafast"
                 ],
-                "description": "new-start speed; standard default; Codex fast/ultrafast, Claude Code fast"
+                "description": "speed: standard/fast/ultrafast"
               },
               "effort": {
                 "type": "string",

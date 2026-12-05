@@ -404,18 +404,35 @@ func (s *Service) refreshInstructions(ctx context.Context) {
 // the main chat's) applied, then the node's assistant.send (headless: no herdr tab, streamed tokens, any launcher per message).
 func (s *Service) startOn(ctx context.Context, machine string, p StartParams, main bool) (proto.Session, error) {
 	preparing := time.Now()
+	if p.Space != "" && p.Purpose == "" && p.GuestTools == nil && strings.TrimSpace(cmp.Or(p.Launcher, p.Runtime, p.Channel, p.Model)) == "" {
+		if e, ok := s.spaceTrack(ctx, p.Space); ok && e.Config.Dispatch != nil {
+			dp := e.Config.Dispatch
+			p.Launcher, p.Runtime, p.Channel, p.Model, p.Effort = dp.Launcher, dp.Runtime, dp.Channel, dp.Model, cmp.Or(strings.TrimSpace(p.Effort), dp.Effort)
+		}
+	}
 	p, err := s.projectConversationStart(ctx, machine, p)
 	if err != nil {
 		return proto.Session{}, refusePick(http.StatusBadRequest, err)
 	}
+	var externalSpacePick *modelPick
+	var cleanupExternal func()
 	if proto.IsExternalLauncher(p.Launcher) {
-		scope, ok := ctx.Value(externalPickKey{}).(externalPickScope)
-		if !main || p.GuestTools != nil || p.Space != "" || p.Purpose != "" || !ok ||
+		if !main && p.Space != "" {
+			if ctx, p, externalSpacePick, cleanupExternal, err = s.prepareExternalSpace(ctx, machine, p); err != nil {
+				return proto.Session{}, refusePick(http.StatusBadRequest, err)
+			}
+		} else if scope, ok := ctx.Value(externalPickKey{}).(externalPickScope); !main || p.GuestTools != nil || p.Space != "" || p.Purpose != "" || !ok ||
 			p.Launcher != scope.pick.Launcher || p.Model != scope.pick.Model || p.NewSessionID != scope.execution.SessionID ||
 			!s.externalMainStartScope(ctx, machine, p.NewSessionID, scope.pick) {
 			return proto.Session{}, refusePick(http.StatusBadRequest, i18n.Err("external-adapter.scope_required"))
 		}
 	}
+	started := false
+	defer func() {
+		if !started && cleanupExternal != nil {
+			cleanupExternal()
+		}
+	}()
 	if p.RequireLauncher {
 		if err := s.modelPickRefusal(ctx, machine, p.Launcher, s.lang(ctx), true); err != nil {
 			return proto.Session{}, err
@@ -635,7 +652,10 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 		}
 	}
 	sess.Model, _ = params["model"].(string) // what it was started with ("": the launcher's default)
-	if (p.Runtime != "" || p.Channel != "") && p.Purpose == "" && p.GuestTools == nil {
+	started = true
+	if externalSpacePick != nil {
+		sess.ModelPick = externalSpacePick.wire()
+	} else if (p.Runtime != "" || p.Channel != "") && p.Purpose == "" && p.GuestTools == nil {
 		// An explicit route remains this conversation's choice, including a new Space conversation.
 		pick := modelPick{MachineID: machine, Launcher: used, Runtime: p.Runtime, Channel: p.Channel, Model: p.Model, Effort: p.Effort, At: time.Now().UTC()}
 		if err := s.setModelPick(ctx, sess.SessionID, &pick); err != nil {

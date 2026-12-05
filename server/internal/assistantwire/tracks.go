@@ -59,6 +59,25 @@ type TrackKindConfig struct {
 	Sidebar TrackSidebar `json:"sidebar"`
 	// WorkDirRoot is the relative subdirectory inside a space's directory where agents may run (default "work").
 	WorkDirRoot string `json:"workdir_root,omitempty"`
+	// Dispatch holds optional space-scoped defaults for agent dispatch resolution (SpaceDefault layer)
+	// and external adapter availability in registered domain spaces.
+	Dispatch *TrackDispatchDefaults `json:"dispatch,omitempty"`
+}
+
+// TrackDispatchDefaults holds space-scoped defaults for agent dispatch resolution and external adapter policy.
+type TrackDispatchDefaults struct {
+	Machine               string `json:"machine,omitempty"`
+	Pool                  string `json:"pool,omitempty"`
+	Workdir               string `json:"workdir,omitempty"`
+	Host                  string `json:"host,omitempty"`
+	Runtime               string `json:"runtime,omitempty"`
+	Channel               string `json:"channel,omitempty"`
+	Launcher              string `json:"launcher,omitempty"`
+	Model                 string `json:"model,omitempty"`
+	Effort                string `json:"effort,omitempty"`
+	Speed                 string `json:"speed,omitempty"`
+	Capability            string `json:"capability,omitempty"`
+	AllowExternalAdapters *bool  `json:"allow_external_adapters,omitempty"`
 }
 
 // TrackRhythm is one scheduled task a new track gets.

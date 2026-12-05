@@ -39,6 +39,8 @@ var startWrappers = map[string]string{
 	// The app's first turn of a new conversation (#22192): the POST route runs it at once, the queued turn later, and a
 	// queued inbox handoff to a new conversation reuses it. Each caller says whose start it is.
 	"launchAppConversation": "an app's new conversation start (start.go), called by startRoutes, executeInteractiveTurn and deliverQueuedInboxHandoff",
+	// The single unified resolved launch executor (launch_catalog.go): every dispatch entry resolves via launch.Resolve and executes through it.
+	"startResolved": "unified resolved launch executor (launch_catalog.go), called by dispatch entry points",
 }
 
 // supervisedStarts are the entry points that give their work a ledger, and the function that does it: it must call

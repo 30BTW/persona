@@ -56,5 +56,21 @@
   "refusal_more_models": "还有 {count} 个，用 a2a_sessions 查",
   "refusal_model_not_found": "模型 {model} 在此不可用。可选模型：{models}。",
   "refusal_model_ambiguous": "{model} 对应多个模型：{candidates}。请选其中一个重发。可选模型：{models}。",
-  "refusal_alternatives": "其他可运行组合：{alternatives}。"
+  "refusal_alternatives": "其他可运行组合：{alternatives}。",
+  "refusal_effort_conflict": "模型 {model} 与显式指定的思考等级 {effort} 冲突。",
+  "refusal_effort_unsupported": "「{runtime}」不支持思考等级 {effort}（支持：{supported}）。",
+  "refusal_speed_unsupported": "「{runtime}」不支持速度档位「{speed}」。",
+  "refusal_capability_exceeded": "请求的能力等级「{requested}」超出调用方上限「{ceiling}」。",
+  "refusal_readonly_unsupported": "{machine} 上的「{runtime}」无法强制只读模式。",
+  "refusal_preset_unknown": "找不到智能体预设「{preset}」。",
+  "refusal_launcher_unknown": "这台电脑上没有启动器「{launcher}」。",
+  "refusal_machine_no_candidate": "目前没有在线且可运行此次启动的电脑。",
+  "notice_pair_switched_readonly": "已跳过无法强制只读的 {skipped}，改由 {runtime} / {channel} 运行。",
+  "notice_pair_switched_unhealthy": "已跳过不健康的 {skipped}，改由 {runtime} / {channel} 运行。",
+  "notice_default_model_replaced": "默认模型 {original} 在此不可用，已改用 {replacement}。",
+  "notice_default_effort_dropped": "已省略「{runtime}」不支持的默认思考等级 {effort}。",
+  "notice_default_speed_downgraded": "「{runtime}」不支持该默认速度档位，已降回标准速度。",
+  "notice_capability_clamped": "默认能力等级已按调用方上限收束为 {capability}。",
+  "notice_model_unverified": "模型 {model} 不在已校验清单中，将原样透传。",
+  "notice_bridged_experimental": "当前通过兼容桥（实验）运行（{runtime} / {channel}）。"
 }

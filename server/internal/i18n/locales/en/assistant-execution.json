@@ -56,5 +56,21 @@
   "refusal_more_models": "{count} more (check with a2a_sessions)",
   "refusal_model_not_found": "Model {model} is not available here. Available models: {models}.",
   "refusal_model_ambiguous": "{model} matches multiple models: {candidates}. Pick one and retry. Available models: {models}.",
-  "refusal_alternatives": "Other runnable combinations: {alternatives}."
+  "refusal_alternatives": "Other runnable combinations: {alternatives}.",
+  "refusal_effort_conflict": "Model {model} and explicit thinking level {effort} conflict.",
+  "refusal_effort_unsupported": "Thinking level {effort} is not supported on \"{runtime}\" (supported: {supported}).",
+  "refusal_speed_unsupported": "Runtime \"{runtime}\" cannot apply speed \"{speed}\".",
+  "refusal_capability_exceeded": "Requested capability \"{requested}\" exceeds caller ceiling \"{ceiling}\".",
+  "refusal_readonly_unsupported": "\"{runtime}\" cannot enforce read-only mode on {machine}.",
+  "refusal_preset_unknown": "Agent preset \"{preset}\" was not found.",
+  "refusal_launcher_unknown": "Launcher \"{launcher}\" is not available on this computer.",
+  "refusal_machine_no_candidate": "No online computer can run this launch right now.",
+  "notice_pair_switched_readonly": "Switched from {skipped} (cannot enforce read-only) to {runtime} / {channel}.",
+  "notice_pair_switched_unhealthy": "Skipped unhealthy {skipped} and routed to {runtime} / {channel}.",
+  "notice_default_model_replaced": "Default model {original} is unavailable here; using {replacement}.",
+  "notice_default_effort_dropped": "Dropped default thinking level {effort} (unsupported on {runtime}).",
+  "notice_default_speed_downgraded": "Downgraded default speed to standard on {runtime}.",
+  "notice_capability_clamped": "Clamped default capability level to caller ceiling ({capability}).",
+  "notice_model_unverified": "Model {model} is not on the verified list and will be passed through.",
+  "notice_bridged_experimental": "Running over an experimental compatibility bridge ({runtime} / {channel})."
 }

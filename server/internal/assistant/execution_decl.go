@@ -79,6 +79,7 @@ func agentModelsToChannelModels(models []proto.AgentModel) []proto.ChannelModel 
 	seen := map[string]bool{}
 	var concrete []proto.ChannelModel
 	var defRow *proto.AgentModel
+	defaultIdx := -1
 	for i := range models {
 		m := models[i]
 		if m.Custom || strings.TrimSpace(m.ID) == "" {
@@ -96,12 +97,20 @@ func agentModelsToChannelModels(models []proto.AgentModel) []proto.ChannelModel 
 			continue
 		}
 		seen[key] = true
+		if m.Default && defaultIdx < 0 {
+			defaultIdx = len(concrete)
+		}
 		concrete = append(concrete, proto.ChannelModel{
 			Canonical:     m.ID,
 			Name:          m.Name,
 			Efforts:       slices.Clone(m.Efforts),
 			DefaultEffort: m.DefaultEffort,
 		})
+	}
+	if defaultIdx > 0 {
+		def := concrete[defaultIdx]
+		copy(concrete[1:defaultIdx+1], concrete[:defaultIdx])
+		concrete[0] = def
 	}
 	if defRow != nil && defRow.Resolved != "" && !seen[strings.ToLower(defRow.Resolved)] {
 		// Resolved concrete target of "default" when not separately listed; let client format raw ID if Name was generic.
@@ -139,21 +148,21 @@ func hydrateChannelModels(ch proto.ChannelSupply, rows []proto.AgentModel) proto
 // sign-ins are the launchers the hub last saw there (as launcherProvider reads them), a managed channel's scope is
 // its own. A store that cannot be read gives what could be read.
 func (s *Service) execDecl(ctx context.Context) execDecl {
-	return s.execDeclOf(ctx, true, "")
+	return s.execDeclOf(ctx, true, "", nil)
 }
 
 // execDeclStored is execDecl from the hub's own launchers alone: no computer's readiness and no launcher a computer
 // reported, so it lists no devices. A turn on a managed channel needs no more; the turn paths use it first and
 // read the whole declarations only for a launcher or channel it does not know (withExecTurn, withBindingTurn).
 func (s *Service) execDeclStored(ctx context.Context) execDecl {
-	return s.execDeclOf(ctx, false, "")
+	return s.execDeclOf(ctx, false, "", nil)
 }
 
 func (s *Service) execDeclFor(ctx context.Context, purpose string) execDecl {
-	return s.execDeclOf(ctx, true, purpose)
+	return s.execDeclOf(ctx, true, purpose, nil)
 }
 
-func (s *Service) execDeclOf(ctx context.Context, computers bool, purpose string) execDecl {
+func (s *Service) execDeclOf(ctx context.Context, computers bool, purpose string, preloaded []Device) execDecl {
 	ctx = withSettingsMemo(ctx)
 	modelCtx := withLauncherPurpose(ctx, purpose)
 	d := execDecl{
@@ -243,12 +252,16 @@ func (s *Service) execDeclOf(ctx context.Context, computers bool, purpose string
 	var seen []zshrcLaunchers
 	var devs []Device
 	if computers {
-		seen, _ = s.zshrcLaunchersLastSeen(ctx)
-		devs = s.devices(ctx)
+		seen, _ = s.zshrcLaunchersLastSeen(ctx, preloaded...)
+		if len(preloaded) > 0 {
+			devs = preloaded
+		} else {
+			devs = s.devices(ctx)
+		}
 	}
 	_, managedClaude := storedByName["claude"]
 	for _, dev := range devs {
-		mr := proto.MachineReadiness{Machine: dev.ID, Name: dev.Name, Online: dev.Online}
+		mr := proto.MachineReadiness{Machine: dev.ID, Name: dev.Name, Online: dev.Online || dev.Reachable || dev.Kind == "local"}
 		localChannels := map[string]proto.ChannelSupply{}
 		d.machineChannels[dev.ID] = localChannels
 		learnModels := func(ch proto.ChannelSupply, runtime, launcher string) {
@@ -362,17 +375,30 @@ func (s *Service) execDeclOf(ctx context.Context, computers bool, purpose string
 		d.aliases = append(d.aliases, aliases[name])
 	}
 	if computers {
-		for _, rec := range s.healthRecordsFor(ctx, healthNotLoggedIn, "", "") {
-			if rec.ChannelKind != proto.ChannelNative || rec.Channel == "" {
+		for _, rec := range s.healthRecords(ctx, "", "") {
+			if rec.State == healthNotLoggedIn {
+				if rec.ChannelKind == proto.ChannelNative && rec.Channel != "" {
+					if d.channelNotLoggedIn == nil {
+						d.channelNotLoggedIn = map[string]map[string]bool{}
+					}
+					if d.channelNotLoggedIn[rec.Machine] == nil {
+						d.channelNotLoggedIn[rec.Machine] = map[string]bool{}
+					}
+					d.channelNotLoggedIn[rec.Machine][rec.Channel] = true
+				}
 				continue
 			}
-			if d.channelNotLoggedIn == nil {
-				d.channelNotLoggedIn = map[string]map[string]bool{}
+			if !rec.failing() || rec.Machine == "" {
+				continue
 			}
-			if d.channelNotLoggedIn[rec.Machine] == nil {
-				d.channelNotLoggedIn[rec.Machine] = map[string]bool{}
+			rt, ch := d.unhealthyPairOf(rec)
+			if ch == "" {
+				continue
 			}
-			d.channelNotLoggedIn[rec.Machine][rec.Channel] = true
+			if d.unhealthyPairs == nil {
+				d.unhealthyPairs = map[string][][2]string{}
+			}
+			d.unhealthyPairs[rec.Machine] = append(d.unhealthyPairs[rec.Machine], [2]string{rt, ch})
 		}
 	}
 	d.channels = runnableRuntimes(d.channels, d.runtimes)
@@ -428,4 +454,27 @@ func (d execDecl) catalog(machine string) proto.ExecutionCatalog {
 		out.Aliases = append(out.Aliases, proto.LauncherAlias{Launcher: a.name, Spec: a.spec})
 	}
 	return out
+}
+
+// unhealthyPairOf maps one failing LauncherHealth record to the (runtime, channel) pair it affects,
+// keeping the exact same health source as machines_list failing_launchers. Empty runtime marks the whole channel.
+func (d execDecl) unhealthyPairOf(rec LauncherHealth) (string, string) {
+	rt := strings.TrimSpace(rec.Agent)
+	ch := strings.TrimSpace(rec.Channel)
+	if a, ok := d.alias(strings.TrimSpace(rec.Launcher)); ok {
+		if ch == "" {
+			ch = a.spec.Channel
+		}
+		if rt == "" && strings.TrimSpace(rec.Launcher) != ch {
+			rt = a.spec.Runtime
+		}
+	}
+	if ch == "" {
+		if rt != "" && strings.TrimSpace(rec.Launcher) == rt {
+			ch = proto.NativeChannel(rt)
+		} else if l := strings.TrimSpace(rec.Launcher); l != "" {
+			ch = proto.ShellChannel(l)
+		}
+	}
+	return rt, ch
 }

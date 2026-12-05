@@ -14,6 +14,7 @@ type RuntimeDecl struct {
 	protocols        ProtocolList
 	effortVia        EffortWire
 	efforts          EffortList
+	effortPolicy     EffortPolicy
 	families         ModelFamilyList
 	managed          Managed
 	fastSpeed        FastSpeed
@@ -29,6 +30,7 @@ func NewRuntimeDeclBuilder(name RuntimeName) RuntimeDeclBuilder {
 		runtimeDeclBuilder: RuntimeDecl{
 			name:             name,
 			effortVia:        EffortWireCLIFlag(),
+			effortPolicy:     EffortPolicyRefuseExplicit(),
 			managed:          ManagedNo(),
 			fastSpeed:        FastSpeedUnsupported(),
 			enforcesReadonly: ReadonlyEnforced(),
@@ -52,6 +54,13 @@ func (b RuntimeDeclBuilder) WithEfforts(via EffortWire, efforts EffortList) Runt
 	return RuntimeDeclBuilder{runtimeDeclBuilder: r}
 }
 
+// WithEffortPolicy sets how the runtime handles an unsupported thinking effort.
+func (b RuntimeDeclBuilder) WithEffortPolicy(policy EffortPolicy) RuntimeDeclBuilder {
+	r := b.runtimeDeclBuilder
+	r.effortPolicy = policy
+	return RuntimeDeclBuilder{runtimeDeclBuilder: r}
+}
+
 // WithCapabilities sets the runtime's native model families, fast speed support, and readonly enforcement level.
 func (b RuntimeDeclBuilder) WithCapabilities(
 	families ModelFamilyList,
@@ -71,6 +80,7 @@ func (b RuntimeDeclBuilder) Build() (out outcome.Of[RuntimeDecl, Fail]) {
 	var parts []fail.Invalid
 	parts = wrong(parts, r.name != (RuntimeName{}), "launch.runtime.no_name", "runtime")
 	parts = wrong(parts, r.effortVia != (EffortWire{}), "launch.runtime.no_effort_via", "effortVia")
+	parts = wrong(parts, r.effortPolicy != (EffortPolicy{}), "launch.runtime.no_effort_policy", "effortPolicy")
 	parts = wrong(parts, r.managed != (Managed{}), "launch.runtime.no_managed", "managed")
 	parts = wrong(parts, r.fastSpeed != (FastSpeed{}), "launch.runtime.no_fast_speed", "fastSpeed")
 	parts = wrong(parts, r.enforcesReadonly != (Readonly{}), "launch.runtime.no_readonly", "readonly")
@@ -232,7 +242,33 @@ func NewMachinePairOffer(
 	return out.Ok(MachinePairOffer{runtime: runtime, channel: channel, state: state, offers: offers})
 }
 
-// MachineFact captures one computer's live readiness, installed runtimes, ready/not-logged-in channels, pools, and catalogs.
+// UnhealthyPair marks one (optional runtime, channel) pair on a computer as actively failing (same source as
+// machines_list failing_launchers). When runtime is None, the entire channel is unhealthy on that computer.
+// The zero UnhealthyPair is unset; only NewUnhealthyPair makes one.
+type UnhealthyPair struct {
+	runtime opt.Option[RuntimeName]
+	channel ChannelName
+}
+
+// NewUnhealthyPair builds a validated UnhealthyPair; an unset channel is invalid.
+func NewUnhealthyPair(runtime opt.Option[RuntimeName], channel ChannelName) (out outcome.Of[UnhealthyPair, Fail]) {
+	if channel == (ChannelName{}) {
+		return out.Err(invalidOne("launch.unhealthy.no_channel", "channel"))
+	}
+	return out.Ok(UnhealthyPair{runtime: runtime, channel: channel})
+}
+
+func (u UnhealthyPair) matches(r RuntimeName, c ChannelName) bool {
+	if u.channel != c {
+		return false
+	}
+	if u.runtime.IsNone() {
+		return true
+	}
+	return unwrapRuntimeName(u.runtime) == r
+}
+
+// MachineFact captures one computer's live readiness, installed runtimes, ready/not-logged-in channels, pools, catalogs, and unhealthy pairs.
 // The zero MachineFact is unset; only MachineFactBuilder.Build makes one.
 type MachineFact struct {
 	id                  agentref.MachineID
@@ -244,6 +280,7 @@ type MachineFact struct {
 	notLoggedInChannels ChannelNameList
 	pools               PoolNameList
 	pairOffers          MachinePairOfferList
+	unhealthyPairs      UnhealthyPairList
 }
 
 // MachineFactBuilder builds a MachineFact. The zero MachineFactBuilder is an incomplete builder that Build refuses.
@@ -295,6 +332,13 @@ func (b MachineFactBuilder) WithPools(pools PoolNameList) MachineFactBuilder {
 func (b MachineFactBuilder) WithPairOffers(offers MachinePairOfferList) MachineFactBuilder {
 	m := b.machineFactBuilder
 	m.pairOffers = offers
+	return MachineFactBuilder{machineFactBuilder: m}
+}
+
+// WithUnhealthyPairs sets actively failing (runtime, channel) pairs on this computer so default candidate selection skips them.
+func (b MachineFactBuilder) WithUnhealthyPairs(unhealthy UnhealthyPairList) MachineFactBuilder {
+	m := b.machineFactBuilder
+	m.unhealthyPairs = unhealthy
 	return MachineFactBuilder{machineFactBuilder: m}
 }
 
@@ -355,6 +399,15 @@ func (m MachineFact) findPairOffer(r RuntimeName, c ChannelName) (MachinePairOff
 		}
 	}
 	return MachinePairOffer{}, false
+}
+
+func (m MachineFact) isPairUnhealthy(r RuntimeName, c ChannelName) bool {
+	for _, up := range m.unhealthyPairs.unhealthyPairList {
+		if up.matches(r, c) {
+			return true
+		}
+	}
+	return false
 }
 
 // PresetDecl is one named tier preset shortcut (expands defaults without ever overriding explicit draft values).

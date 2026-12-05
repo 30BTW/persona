@@ -508,6 +508,14 @@ func MatchModel(query ModelQuery, explicitEffort opt.Option[Effort], candidates 
 		})
 	}
 	if candidates.policy == ModelPolicyPassthrough() {
+		if familyMismatch(raw, offers) {
+			return out.Err(modelNotFoundFailure{
+				Absence:      fail.NewAbsence(fail.NewCode("launch.model.not_found")),
+				query:        query,
+				available:    candidates.offers,
+				alternatives: candidates.alternatives,
+			})
+		}
 		id := ModelID{modelID: raw}
 		return out.Ok(ModelMatch{
 			canonical:     opt.Some(id),
@@ -644,6 +652,30 @@ func matchStep5Prefix(raw string, offers []ModelOffer) []ModelOffer {
 		}
 	}
 	return hits
+}
+
+func familyMismatch(raw string, offers []ModelOffer) bool {
+	if len(offers) == 0 {
+		return false
+	}
+	qf := inferModelFamily(raw)
+	if qf.IsNone() {
+		return false
+	}
+	var want ModelFamily
+	qf.Match(func(f ModelFamily) { want = f }, func() {})
+	for _, o := range offers {
+		of := o.effectiveFamily()
+		if of.IsNone() {
+			return false
+		}
+		matched := false
+		of.Match(func(f ModelFamily) { matched = f == want }, func() {})
+		if matched {
+			return false
+		}
+	}
+	return true
 }
 
 func resolveBareFamilyOffer(family ModelFamily, offers []ModelOffer) (ModelOffer, bool) {

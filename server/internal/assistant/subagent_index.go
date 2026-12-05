@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -13,10 +14,11 @@ import (
 // (A2A launch, cross-machine dispatch, or task_spawn) so decoration and cross-machine
 // folding survive manager restarts without age or row-count truncation.
 type subagentLink struct {
-	ParentMachine string
-	ParentSession string
-	A2ATaskID     string
-	Origin        string
+	ParentMachine  string
+	ParentSession  string
+	A2ATaskID      string
+	Origin         string
+	ResolvedLaunch *assistantwire.ResolvedLaunchWire
 }
 
 func (s *Service) ensureLegacySubagentsLoaded(ctx context.Context) {

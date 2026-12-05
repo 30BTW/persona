@@ -44,8 +44,10 @@ func (s *Service) trackLaunchers(w http.ResponseWriter, r *http.Request) {
 	}
 	shown, _ := s.withHealth(ctx, mid, list, defLauncher)
 	stored := s.storedLaunchers(ctx)
+	space := strings.TrimSpace(r.URL.Query().Get("space"))
 	for _, l := range shown {
-		if proto.IsExternalLauncher(l.Name) || l.Source == proto.ExternalLauncherSource {
+		isExt := proto.IsExternalLauncher(l.Name) || l.Source == proto.ExternalLauncherSource
+		if isExt && space != "" && !s.externalSpaceAllowed(ctx, space) {
 			continue
 		}
 		display := l.DisplayName
@@ -53,14 +55,24 @@ func (s *Service) trackLaunchers(w http.ResponseWriter, r *http.Request) {
 			display = stored[j].DisplayName
 		}
 		var models []string
-		if m := strings.TrimSpace(l.Model); m != "" {
-			models = append(models, m)
+		defModel := strings.TrimSpace(l.Model)
+		if isExt && l.External != nil {
+			for _, m := range l.External.Models {
+				if proto.ValidModelID(m.ID) {
+					models = append(models, m.ID)
+					if m.Default && defModel == "" {
+						defModel = m.ID
+					}
+				}
+			}
+		} else if defModel != "" {
+			models = append(models, defModel)
 		}
 		out.Launchers = append(out.Launchers, assistantwire.TrackLauncher{
 			Name:         l.Name,
 			DisplayName:  display,
 			Agent:        l.AgentType,
-			DefaultModel: strings.TrimSpace(l.Model),
+			DefaultModel: defModel,
 			Models:       models,
 		})
 	}

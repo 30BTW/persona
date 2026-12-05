@@ -197,13 +197,12 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 	if _, err := s.applyModelProfile(ctx, "orch-profile", ProfileActor{}); err != nil {
 		t.Fatalf("applyModelProfile: %v", err)
 	}
-	tierParams := map[string]any{"tier": "orch"}
-	if err := s.applyStartTier(ctx, tierParams); err != nil {
-		t.Fatalf("applyStartTier: %v", err)
+	pick, err := s.pickTierCandidate(ctx, "orch", tierFacts{})
+	if err != nil {
+		t.Fatalf("pickTierCandidate: %v", err)
 	}
-	tierOrch, _ := tierParams["orchestrator"].(*proto.OrchestratorConfig)
-	if tierOrch == nil || tierOrch.Planner != "gemini-4-neon-xhigh" || tierOrch.Executor != "gemini-4-hydrogen-high" {
-		t.Fatalf("applyStartTier orchestrator = %+v", tierParams["orchestrator"])
+	if pick.Tier.Orchestrator.Planner != "gemini-4-neon-xhigh" || pick.Tier.Orchestrator.Executor != "gemini-4-hydrogen-high" {
+		t.Fatalf("tier orchestrator = %+v", pick.Tier.Orchestrator)
 	}
 
 	// pin_resolved freezes concrete orchestrator on capture.

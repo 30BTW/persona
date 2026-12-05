@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/webbundlereview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -60,41 +62,53 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 	}
 	inDesktopApp := false // the launcher starts it in Claude's desktop app, which has no tab to name
 	if resume, _ := params["resume_session_id"].(string); resume != "" {
-		if err := checkStartSpeed(params, startAgent{}, resume); err != nil {
+		if sp, _ := params["speed"].(string); proto.FasterSpeed(strings.TrimSpace(sp)) {
+			return nil, badRequest(i18n.ErrEnglish("assistant-tasks.speed_resume", i18n.Args{"speed": fmt.Sprintf("%q", strings.TrimSpace(sp))}), s.appLang(ctx, p.Lang))
+		}
+		delete(params, "speed")
+	} else {
+		if idx := slices.IndexFunc(modelPurposes, func(mp ModelPurpose) bool { return mp.ID == "agent.new" }); idx >= 0 && modelPurposes[idx].launch() != "engine" {
+			return nil, badRequest(fmt.Errorf("purpose agent.new requires an engine launcher"), s.appLang(ctx, p.Lang))
+		}
+		str := func(k string) string { v, _ := params[k].(string); return strings.TrimSpace(v) }
+		own := startPick{
+			launcher: str("launcher"), model: str("model"), effort: str("effort"),
+			speed: str("speed"), tier: str("tier"), permission: str("permission_mode"),
+		}
+		var agent startAgent
+		req := launchResolveReq{
+			Draft: assistantwire.LaunchDraftInput{
+				Machine: p.MachineID, Workdir: str("cwd"), Host: str("host"), Preset: own.tier,
+				Runtime: str("runtime"), Channel: str("channel"), Launcher: own.launcher,
+				Model: own.model, Effort: own.effort, Speed: own.speed,
+				Capability: str("capability"), LegacyPermissionMode: own.permission, Todo: str("todo_id"),
+			},
+			DraftFn:               launchadapt.DraftFromHTTPSession,
+			Caller:                assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+			Lang:                  s.appLang(ctx, p.Lang),
+			OutAgent:              &agent,
+			AllowUnlistedMachine:  true,
+			RequireLauncher:       params["require_launcher"] == true,
+			LauncherDefaultEffort: params["launcher_default_effort"] == true,
+		}
+		resolved, _, err := s.resolveLaunch(withPersonStart(ctx), req)
+		if err != nil {
+			if code, _ := relayErrCode(err); code == proto.CodeLauncherOutOfScope || code == proto.CodeLauncherOwnService {
+				return nil, err
+			}
 			return nil, badRequest(err, s.appLang(ctx, p.Lang))
 		}
-		clearStandardSpeed(params)
-	} else {
-		if model, _ := params["model"].(string); model != "" {
-			params["explicit_model"] = model
+		s.applyResolvedToParams(ctx, resolved, params)
+		delete(params, "capability")
+		delete(params, "channel")
+		note := formatLaunchNotices(resolved, s.appLang(ctx, p.Lang))
+		if agent.agent == "" && resolved.Runtime != "unknown" {
+			agent.agent = resolved.Runtime
 		}
-		tierCtx, _ := withTierStart(ctx, p.MachineID)
-		own, err := s.resolveStart(tierCtx, params, false)
-		if err != nil {
-			return nil, badRequest(err, s.appLang(ctx, p.Lang)) // a typed model that is no id among them
-		}
-		if params["launch"] != "engine" {
-			return nil, badRequest(fmt.Errorf("purpose %q requires engine launch for session.start", "agent.new"), s.appLang(ctx, p.Lang))
-		}
-		// Held to what the computer has (#2640): a launcher picked that it lacks is refused, a default it lacks gives
-		// way to one it has. A person's New Agent start: a default of Claude's desktop app opens in the app where the
-		// computer has it (models_desktop.go).
 		if m, ok := s.device(ctx, p.MachineID); ok {
-			note, agent, err := s.fitNewLauncher(withPersonStart(ctx), m, own, params)
-			if err != nil {
-				if code, _ := relayErrCode(err); code == proto.CodeLauncherOutOfScope || code == proto.CodeLauncherOwnService {
-					return nil, err
-				}
-				return nil, badRequest(err, s.appLang(ctx, p.Lang))
-			}
-			// With the computer's switch on, a start that keeps the default Claude Code or Codex opens as its Orca chat
-			// (orca_chat_default.go, #17650).
 			var routed string
 			agent, routed = s.routeOrcaChat(ctx, m, own, params, agent)
 			note = strings.TrimSpace(note + " " + routed)
-			if err := checkStartSpeed(params, agent, ""); err != nil {
-				return nil, badRequest(err, s.appLang(ctx, p.Lang))
-			}
 			if params["model_aliases"] != nil {
 				raw, err := json.Marshal(params["model_aliases"])
 				var aliases proto.ModelAliases
@@ -113,9 +127,6 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 					return nil, badRequest(err, s.appLang(ctx, p.Lang))
 				}
 			}
-			if mode, _ := params["permission_mode"].(string); mode != "" && own.permission == "" && !agent.supportsPermissionMode(mode) {
-				delete(params, "permission_mode")
-			}
 			leaveLauncherNote(ctx, note) // the app says so (agents_bus.go launcher_note, #4661)
 			inDesktopApp = startsInDesktopApp(agent, params)
 			// AGY returns a session only after startup, including for a launcher resolved from Model settings.
@@ -132,12 +143,11 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 		}
 		if name, _ := params["launcher"].(string); name != "" {
 			if err := s.launcherScopeErr(ctx, p.MachineID, name); err != nil {
-				return nil, err // a provider out of this computer's scope (models_launchers_scope.go)
+				return nil, err
 			}
 		}
 	}
 	delete(params, "launcher_default_effort")
-	clearStandardSpeed(params)
 	s.setPlanThen(ctx, p.MachineID, params)
 	// A session in Claude's desktop app has no tab: its manager names it from its first message with the model once the
 	// start has ended, off the start's path (desktop_start_naming.go).
@@ -163,10 +173,10 @@ func (s *Service) AgentResumeParams(ctx context.Context, p AgentResumeParams) (m
 	if launcher, _ := params["launcher"].(string); proto.IsExternalLauncher(launcher) {
 		return nil, badRequest(i18n.Err("external-adapter.purpose_unsupported"), s.requestCtxLang(ctx))
 	}
-	if err := checkStartSpeed(params, startAgent{}, p.SessionID); err != nil {
-		return nil, badRequest(err, s.requestCtxLang(ctx))
+	if sp, _ := params["speed"].(string); proto.FasterSpeed(strings.TrimSpace(sp)) {
+		return nil, badRequest(i18n.ErrEnglish("assistant-tasks.speed_resume", i18n.Args{"speed": fmt.Sprintf("%q", strings.TrimSpace(sp))}), s.requestCtxLang(ctx))
 	}
-	clearStandardSpeed(params)
+	delete(params, "speed")
 	q := map[string]any{}
 	if err := s.applyModel(ctx, "agent.new", q); err != nil {
 		s.logf("resume %s: 新建 Agent's launcher not applied: %v", p.SessionID, err)
@@ -174,9 +184,13 @@ func (s *Service) AgentResumeParams(ctx context.Context, p AgentResumeParams) (m
 	}
 	// One the computer lacks gives way to one it has (#2640; a default is never refused).
 	if m, ok := s.device(ctx, p.MachineID); ok {
+		savedLauncher, savedEffort := q["launcher"], q["effort"]
 		if _, _, err := s.fitLauncher(ctx, m, startPick{}, q); err != nil {
 			s.logf("resume %s: the New Agent launcher not applied: %v", p.SessionID, err)
 			return params, nil
+		}
+		if q["launcher"] == savedLauncher && savedEffort != nil && q["effort"] == nil {
+			q["effort"] = savedEffort
 		}
 	}
 	if name, _ := q["launcher"].(string); s.launcherScopeErr(ctx, p.MachineID, name) != nil {

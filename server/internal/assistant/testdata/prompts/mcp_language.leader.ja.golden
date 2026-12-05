@@ -54,21 +54,39 @@
                 "type": "string",
                 "description": "the project directory: absolute path or ~/…; empty: your own directory when the worker runs on your computer"
               },
+              "runtime": {
+                "type": "string",
+                "description": "runtime (claude, codex, agy, etc.)"
+              },
+              "channel": {
+                "type": "string",
+                "description": "channel on that computer"
+              },
+              "capability": {
+                "type": "string",
+                "enum": [
+                  "readonly",
+                  "plan",
+                  "workspace",
+                  "full"
+                ],
+                "description": "capability ceiling"
+              },
               "launcher": {
                 "type": "string",
-                "description": "launcher name, one that machine has; empty: the default"
+                "description": "legacy launcher alias; empty: default"
               },
               "host": {
                 "type": "string",
-                "description": "agy (companion) or an enabled engine such as herdr. Overrides the preset host."
+                "description": "agy (companion) or enabled engine"
               },
               "model": {
                 "type": "string",
-                "description": "model id; empty: the launcher's default"
+                "description": "model id; empty: default"
               },
               "tier": {
                 "type": "string",
-                "description": "a preset shortcut; explicit launcher, model, effort and speed override it"
+                "description": "optional preset shortcut; explicit launcher/model/effort/speed override"
               },
               "speed": {
                 "type": "string",
@@ -77,11 +95,11 @@
                   "fast",
                   "ultrafast"
                 ],
-                "description": "new-start speed; explicit choice overrides the tier. standard/omitted: launcher default. Codex: fast, ultrafast; Claude Code: fast only"
+                "description": "speed: standard default; Codex fast/ultrafast, Claude fast"
               },
               "effort": {
                 "type": "string",
-                "description": "explicit effort override; omit to use the tier's"
+                "description": "explicit effort; omit for default"
               },
               "permission": {
                 "type": "string",
@@ -89,7 +107,7 @@
                   "bypassPermissions",
                   "plan"
                 ],
-                "description": "empty: the default mode for a writable task. Claude-family launchers always use bypassPermissions; readonly=true adds a first-prompt constraint; Codex keeps plan; TRAE CLI and omp take none"
+                "description": "legacy mode; empty: default"
               },
               "multi_issue_report": {
                 "type": "boolean",
@@ -97,7 +115,7 @@
               },
               "readonly": {
                 "type": "boolean",
-                "description": "true when the worker only reads (looks things up, reads code, changes no project files); false when it changes files. The first message automatically adds the read-only constraint. Claude-family launchers use bypassPermissions; Codex keeps its plan sandbox"
+                "description": "true when the worker only reads (no project file edits); false when it writes files"
               },
               "done_when": {
                 "type": "array",

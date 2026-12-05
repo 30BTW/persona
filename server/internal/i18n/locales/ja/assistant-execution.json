@@ -56,5 +56,21 @@
   "refusal_more_models": "ほか {count} 件（a2a_sessions で確認）",
   "refusal_model_not_found": "モデル {model} はここでは利用できません。利用可能なモデル：{models}。",
   "refusal_model_ambiguous": "{model} は複数のモデルに一致します：{candidates}。いずれかを選んで再送してください。利用可能なモデル：{models}。",
-  "refusal_alternatives": "他に実行できる組み合わせ：{alternatives}。"
+  "refusal_alternatives": "他に実行できる組み合わせ：{alternatives}。",
+  "refusal_effort_conflict": "モデル {model} と明示的な思考レベル {effort} が競合しています。",
+  "refusal_effort_unsupported": "「{runtime}」は思考レベル {effort} に対応していません（対応：{supported}）。",
+  "refusal_speed_unsupported": "「{runtime}」は速度「{speed}」に対応していません。",
+  "refusal_capability_exceeded": "要求された権限レベル「{requested}」は呼び出し元の上限「{ceiling}」を超えています。",
+  "refusal_readonly_unsupported": "{machine} の「{runtime}」は読み取り専用モードを強制できません。",
+  "refusal_preset_unknown": "エージェントプリセット「{preset}」が見つかりません。",
+  "refusal_launcher_unknown": "このコンピュータにランチャー「{launcher}」はありません。",
+  "refusal_machine_no_candidate": "この起動を実行できるオンラインのコンピュータがありません。",
+  "notice_pair_switched_readonly": "読み取り専用を強制できない {skipped} をスキップし、{runtime} / {channel} に切り替えました。",
+  "notice_pair_switched_unhealthy": "不健全な {skipped} をスキップし、{runtime} / {channel} に切り替えました。",
+  "notice_default_model_replaced": "既定モデル {original} はここでは利用できないため、{replacement} を使用します。",
+  "notice_default_effort_dropped": "「{runtime}」で未対応の既定思考レベル {effort} を省略しました。",
+  "notice_default_speed_downgraded": "「{runtime}」の既定速度を標準に下げました。",
+  "notice_capability_clamped": "既定の権限レベルを呼び出し元の上限（{capability}）に制限しました。",
+  "notice_model_unverified": "モデル {model} は検証済み一覧にないため、そのまま渡されます。",
+  "notice_bridged_experimental": "実験的な互換ブリッジ（{runtime} / {channel}）で実行します。"
 }

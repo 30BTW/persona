@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -297,35 +298,40 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	prompt := prompts.RenderAgentReview(prompts.AgentReview{Language: answerLanguage(s.hello(ctx).Locale), Title: t.Title,
 		Ask: clipMiddle(strings.TrimSpace(t.Notes), reviewAskBudget), DoneWhen: t.Supervision.DoneWhen, Scope: scope, Diff: diff,
 		Omitted: omitted, Focus: s.settings(ctx).AutoReviewFocusPrompt})
-	params := map[string]any{"cwd": snap.Path, "launcher": cfg.Launcher, "prompt": prompt,
+	params := map[string]any{"cwd": snap.Path, "prompt": prompt,
 		"permission_mode": cfg.PermissionMode(), "tab_name": "review-" + short(todoID)}
-	if cfg.Model != "" {
-		params["model"] = cfg.Model
-	}
-	if cfg.Effort != "" {
-		params["effort"] = cfg.Effort
-	}
-	var res struct {
-		Session proto.Session `json:"session"`
-	}
 	sctx, cancel := context.WithTimeout(ctx, taskStartTimeout)
 	sctx = context.WithValue(sctx, placementTaskKey{}, todoID)
-	err = s.call(sctx, run.MachineID, DeviceSessionStart, params, &res)
+	resolved, _, err := s.resolveLaunch(sctx, launchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine: run.MachineID, Workdir: snap.Path, Launcher: cfg.Launcher,
+			Model: cfg.Model, Effort: cfg.Effort, Capability: "readonly", ReadonlyWork: true, Todo: todoID,
+		},
+		DraftFn:           launchadapt.DraftFromAutoReview,
+		Caller:            assistantwire.LaunchCallerInput{Ceiling: "readonly", Outbound: "denied"},
+		SkipModelDefaults: cfg.Launcher != "",
+	})
+	var started proto.Session
+	if err == nil {
+		started, err = s.startResolved(sctx, resolved, params, launchCustodyMeta{
+			ParentKind: db.CustodyParentConversation, ParentSession: t.Supervision.Supervisor, Origin: sourceReview, TodoID: todoID,
+		})
+	}
 	cancel()
-	if err == nil && (res.Session.SessionID == "" || res.Session.StartError != "") {
-		err = errors.New(cmp.Or(res.Session.StartError, "no session"))
+	if err == nil && (started.SessionID == "" || started.StartError != "") {
+		err = errors.New(cmp.Or(started.StartError, "no session"))
 	}
 	if err != nil {
 		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyNoReviewerErr + err.Error()})
 		return
 	}
-	sid := res.Session.SessionID
+	sid := started.SessionID
 	if !s.updateAutoReview(ctx, todoID, run.ID, func(a *AutoReview) { a.SessionID = sid }) {
 		run.State, run.SessionID = autoCancelled, sid
 		s.cleanAutoReview(ctx, run)
 		return
 	}
-	if err := s.linkReviewer(ctx, todoID, run.MachineID, sid, snap.Path, res.Session.Agent, run.ID); err != nil {
+	if err := s.linkReviewer(ctx, todoID, run.MachineID, sid, snap.Path, started.Agent, run.ID); err != nil {
 		s.logf("task %s: review %s: link %s: %v", todoID, run.ID, short(sid), err)
 	}
 	s.publishSoon() // the reviewer leaves the session lists

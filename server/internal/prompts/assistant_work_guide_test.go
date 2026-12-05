@@ -10,17 +10,25 @@ func TestWorkGuideStaticInstructions(t *testing.T) {
 		name  string
 		md    string
 		guide bool
+		space bool
 	}{
-		{"guided", RenderAssistantClaudeMD(AssistantClaudeMD{WorkGuide: true}), true},
-		{"model-led", RenderAssistantClaudeMD(AssistantClaudeMD{WorkGuide: true, ModelLed: true}), true},
-		{"space", RenderAssistantSpaceClaudeMD(AssistantSpaceClaudeMD{WorkGuide: true}), true},
-		{"full", RenderAssistantClaudeMD(AssistantClaudeMD{FullViewGuide: true}), false},
-		{"space-without-guide", RenderAssistantSpaceClaudeMD(AssistantSpaceClaudeMD{}), false},
+		{"guided", RenderAssistantClaudeMD(AssistantClaudeMD{WorkGuide: true}), true, false},
+		{"model-led", RenderAssistantClaudeMD(AssistantClaudeMD{WorkGuide: true, ModelLed: true}), true, false},
+		{"space", RenderAssistantSpaceClaudeMD(AssistantSpaceClaudeMD{WorkGuide: true}), true, true},
+		{"full", RenderAssistantClaudeMD(AssistantClaudeMD{FullViewGuide: true}), false, false},
+		{"space-without-guide", RenderAssistantSpaceClaudeMD(AssistantSpaceClaudeMD{}), false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			readGuidance := "use the snapshot or eager read tools directly"
+			if tc.space {
+				readGuidance = "call the read tools directly"
+				if strings.Contains(tc.md, "use the snapshot") {
+					t.Error("space instructions claim Agents or computers are in the snapshot")
+				}
+			}
 			for _, want := range []string{
 				"task and to-do lists or details", "Agent status or transcripts", "computer availability",
-				"use the snapshot or eager read tools directly",
+				readGuidance,
 				"Never use `agent_send` for status", "Reuse the live Agent with `agent_send`",
 				"Require owner confirmation before outward or production writes, deletion, or spending",
 			} {

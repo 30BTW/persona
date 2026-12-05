@@ -1152,3 +1152,26 @@ func TestExternalFailureDoesNotTriggerHealthChecks(t *testing.T) {
 		t.Fatal("an arbitrary modelPick struct granted external scope")
 	}
 }
+
+func TestExternalSpaceConversationAllowedAndScoped(t *testing.T) {
+	s, f := spaceTrackService(t)
+	s.devs = spaceDevs{fleetDevs: newFleetDevs()}
+	l := externalTestLauncher()
+	f.mu.Lock()
+	f.launcherList, f.devices[0].Reachable, f.devices[0].ExternalInventory = append(f.launcherList, l), true, true
+	f.agentModels = map[string][]proto.AgentModel{l.Name: l.External.Models}
+	f.mu.Unlock()
+	sess, err := s.Start(t.Context(), StartParams{Space: "qa-plain", Launcher: l.Name, Model: "vendor/model-two", Text: "hi"})
+	if err != nil || sess.ModelPick == nil || sess.ModelPick.Launcher != l.Name || sess.ModelPick.Model != "vendor/model-two" {
+		t.Fatalf("space external start: sess=%+v err=%v", sess, err)
+	}
+	if _, err := send(t, s, sess.SessionID, map[string]any{}); err != nil {
+		t.Fatalf("space external follow-up send: %v", err)
+	}
+	if _, handled, err := s.NodeAnswer(t.Context(), "server", "assistant.model", json.RawMessage(fmt.Sprintf(`{"session_id":%q}`, sess.SessionID))); err != nil || !handled {
+		t.Fatalf("space assistant.model readback: handled=%v err=%v", handled, err)
+	}
+	if _, err := s.Start(t.Context(), StartParams{Space: SpaceHealth, Launcher: l.Name, Model: "vendor/model-one", Text: "hi"}); err == nil {
+		t.Fatal("health space acquired external adapter scope")
+	}
+}

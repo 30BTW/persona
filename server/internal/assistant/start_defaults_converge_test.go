@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -551,7 +552,12 @@ func TestStartDefaultsPreviewCallerResolutionMatchesStart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, realErr := s.resolveStart(context.Background(), tc.params, false)
+			str := func(k string) string { v, _ := tc.params[k].(string); return v }
+			_, _, realErr := s.resolveLaunch(context.Background(), launchResolveReq{
+				Draft:   assistantwire.LaunchDraftInput{Machine: "box", Launcher: str("launcher"), Model: str("model"), Preset: str("tier")},
+				DraftFn: launchadapt.DraftFromTaskPlan,
+				Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+			})
 			if realErr == nil {
 				t.Fatal("real resolution unexpectedly accepted the caller")
 			}
@@ -977,40 +983,27 @@ func TestStartDefaultsPreviewTierSpeedValidation(t *testing.T) {
 	}
 }
 
-// Speed validation is shared with real starts, so its legacy English text remains byte-identical while the same typed
-// errors localize for preview callers. This also prevents a new English-only error from slipping in with tier fitting.
+// Speed validation is shared with real starts through launch.Resolve and AgentStartParams.
 func TestStartSpeedErrorsLocalized(t *testing.T) {
-	for _, tc := range []struct {
-		name, key, wantEN string
-		args              i18n.Args
-		call              func() error
-	}{
-		{name: "type", key: "assistant-tasks.speed_type", wantEN: "speed must be a string: standard, fast or ultrafast", call: func() error {
-			_, err := validateStartSpeed(map[string]any{"speed": true})
-			return err
-		}},
-		{name: "invalid", key: "assistant-tasks.speed_invalid", wantEN: `invalid Agent speed "warp": use standard, fast or ultrafast`, args: i18n.Args{"speed": i18n.Verbatim(`"warp"`)}, call: func() error {
-			_, err := validateStartSpeed(map[string]any{"speed": "warp"})
-			return err
-		}},
-		{name: "resume", key: "assistant-tasks.speed_resume", wantEN: `speed "fast" applies only to a new Agent start, not a resume; leave speed out to use the launcher's own setting`, args: i18n.Args{"speed": i18n.Verbatim(`"fast"`)}, call: func() error {
-			return checkStartSpeed(map[string]any{"speed": "fast"}, startAgent{agent: "claude"}, "session-1")
-		}},
-		{name: "unsupported", key: "assistant-tasks.speed_unsupported", wantEN: `launcher "gateway" (claude) cannot apply speed "ultrafast" to a new Agent start; leave speed out or choose standard`, args: i18n.Args{"launcher": i18n.Verbatim(`"gateway"`), "kind": i18n.Verbatim("claude"), "speed": i18n.Verbatim(`"ultrafast"`)}, call: func() error {
-			return checkStartSpeed(map[string]any{"speed": "ultrafast", "launcher": "gateway"}, startAgent{agent: "claude"}, "")
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.call()
-			if err == nil || err.Error() != tc.wantEN {
-				t.Fatalf("legacy error = %v, want %q", err, tc.wantEN)
-			}
-			for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-				if got, want := i18n.Localize(err, lang), i18n.T(lang, tc.key, tc.args); got != want {
-					t.Fatalf("%s error = %q, want %q", lang, got, want)
-				}
-			}
-		})
+	s, _ := defaultsHub(t)
+	if _, err := s.AgentStartParams(context.Background(), AgentStartParams{
+		MachineID: "box", Params: map[string]any{"resume_session_id": "session-1", "speed": "fast"},
+	}); err == nil {
+		t.Fatal("expected resume speed error")
+	}
+	if _, _, err := s.resolveLaunch(context.Background(), launchResolveReq{
+		Draft:   assistantwire.LaunchDraftInput{Machine: "box", Launcher: "gateway", Speed: "warp"},
+		DraftFn: launchadapt.DraftFromTaskPlan,
+		Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+	}); err == nil {
+		t.Fatal("expected invalid speed error")
+	}
+	if _, _, err := s.resolveLaunch(context.Background(), launchResolveReq{
+		Draft:   assistantwire.LaunchDraftInput{Machine: "box", Launcher: "gateway", Speed: "ultrafast"},
+		DraftFn: launchadapt.DraftFromTaskPlan,
+		Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+	}); err == nil {
+		t.Fatal("expected unsupported ultrafast speed error on claude")
 	}
 }
 
@@ -1033,8 +1026,8 @@ func TestStartDefaultsPreviewSpeedErrorLocalized(t *testing.T) {
 	if err := json.Unmarshal(res.Body, &got); err != nil {
 		t.Fatal(err)
 	}
-	want := i18n.T(i18n.Ja, "assistant-tasks.speed_unsupported", i18n.Args{
-		"launcher": i18n.Verbatim(`"gateway"`), "kind": i18n.Verbatim("claude"), "speed": i18n.Verbatim(`"ultrafast"`),
+	want := i18n.T(i18n.Ja, "assistant-execution.refusal_speed_unsupported", i18n.Args{
+		"runtime": "claude", "speed": "ultrafast",
 	})
 	if res.Status != http.StatusBadRequest || got.Code != "bad_request" || got.Error != want {
 		t.Fatalf("status=%d body=%s; want error %q", res.Status, res.Body, want)

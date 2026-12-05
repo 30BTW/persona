@@ -93,18 +93,24 @@ type a2aBody struct {
 }
 
 type a2aLaunch struct {
-	CWD            string `json:"cwd"`
-	Worktree       string `json:"worktree,omitempty"`
-	Launcher       string `json:"launcher,omitempty"`
-	Tier           string `json:"tier,omitempty"` // the Agent preset the caller named; a retry by message_id names it too
-	Run            a2aRun `json:"run,omitzero"`   // what Tier resolved to when the launch was accepted (agent_presets.go)
-	PermissionMode string `json:"permission_mode,omitempty"`
-	Pending        bool   `json:"pending"`
-	Dispatch       bool   `json:"dispatch,omitempty"`
-	Subagent       bool   `json:"subagent,omitempty"`
-	Branch         string `json:"branch,omitempty"`
-	Title          string `json:"title,omitempty"`
-	PromptHash     string `json:"prompt_hash,omitempty"`
+	CWD            string                            `json:"cwd"`
+	Worktree       string                            `json:"worktree,omitempty"`
+	Launcher       string                            `json:"launcher,omitempty"`
+	Runtime        string                            `json:"runtime,omitempty"`
+	Channel        string                            `json:"channel,omitempty"`
+	Model          string                            `json:"model,omitempty"`
+	Effort         string                            `json:"effort,omitempty"`
+	Speed          string                            `json:"speed,omitempty"`
+	Capability     string                            `json:"capability,omitempty"`
+	Tier           string                            `json:"tier,omitempty"` // the Agent preset the caller named; a retry by message_id names it too
+	Resolved       *assistantwire.ResolvedLaunchWire `json:"resolved,omitempty"`
+	PermissionMode string                            `json:"permission_mode,omitempty"`
+	Pending        bool                              `json:"pending"`
+	Dispatch       bool                              `json:"dispatch,omitempty"`
+	Subagent       bool                              `json:"subagent,omitempty"`
+	Branch         string                            `json:"branch,omitempty"`
+	Title          string                            `json:"title,omitempty"`
+	PromptHash     string                            `json:"prompt_hash,omitempty"`
 }
 
 type a2aTask struct {
@@ -583,6 +589,8 @@ func a2aCheckRetry(t *a2aTask, err error, to a2aRef, contextID, text string, wak
 	textMatches := t.Events[0].Text == text
 	if t.Launch != nil && launch != nil {
 		targetMatches = t.TargetMachine == to.Machine && t.Launch.CWD == launch.CWD && t.Launch.Launcher == launch.Launcher &&
+			t.Launch.Runtime == launch.Runtime && t.Launch.Channel == launch.Channel && t.Launch.Model == launch.Model &&
+			t.Launch.Effort == launch.Effort && t.Launch.Speed == launch.Speed && t.Launch.Capability == launch.Capability &&
 			t.Launch.PermissionMode == launch.PermissionMode && t.Launch.Dispatch == launch.Dispatch && t.Launch.Branch == launch.Branch
 		targetMatches = targetMatches && t.Launch.Tier == launch.Tier // the tier as named, not what it resolved to
 		if t.Launch.Dispatch {

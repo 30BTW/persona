@@ -26,6 +26,11 @@ type PlacementSpec struct {
 	pool    opt.Option[PoolName]
 }
 
+// FailInvalidMachine returns a launch.Fail indicating an invalid machine identifier.
+func FailInvalidMachine() Fail {
+	return invalidOne("launch.machine.invalid", "machine")
+}
+
 // NewPlacementMachine targets one explicit computer. A zero machine is a defect.
 func NewPlacementMachine(machine agentref.MachineID) PlacementSpec {
 	var zero agentref.MachineID

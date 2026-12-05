@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -316,13 +317,37 @@ func externalModel(e *proto.ExternalLauncher, model string) (string, error) {
 	return "", i18n.Err("external-adapter.model_not_found")
 }
 
+func (s *Service) externalSpaceAllowed(ctx context.Context, space string) bool {
+	e, ok := s.spaceTrack(ctx, space)
+	return ok && (e.Config.Dispatch == nil || e.Config.Dispatch.AllowExternalAdapters == nil || *e.Config.Dispatch.AllowExternalAdapters)
+}
+
 func (s *Service) externalMainScope(ctx context.Context, machine, sid string) bool {
 	cfg, known := s.savedSettings(ctx)
 	cfg = s.effective(ctx, cfg)
-	if !known || sid == "" || cfg.Main != sid || cfg.mainRouteMachine() != machine {
+	return known && sid != "" && cfg.Main == sid && cfg.mainRouteMachine() == machine && s.externalSessionScope(ctx, machine, sid)
+}
+
+func (s *Service) externalSpaceScope(ctx context.Context, machine, sid string) bool {
+	if sid == "" || machine == "" {
 		return false
 	}
-	return s.externalSessionScope(ctx, machine, sid)
+	space := ""
+	if sess, ok := s.nodeSession(machine, sid); ok {
+		space = sess.Space
+	} else if sess, ok := s.session(ctx, machine, sid); ok && sess.Assistant && sess.PaneID == "" && sess.Origin != OriginMeeting {
+		space = sess.Space
+	} else if s.settings(ctx).MachineID != machine {
+		return false
+	}
+	if space == "" {
+		space, _ = s.conversationSpace(ctx, sid)
+	}
+	return s.externalSpaceAllowed(ctx, space) && s.externalSessionScope(ctx, machine, sid)
+}
+
+func (s *Service) externalScope(ctx context.Context, machine, sid string) bool {
+	return s.externalMainScope(ctx, machine, sid) || s.externalSpaceScope(ctx, machine, sid)
 }
 
 func (s *Service) externalSessionScope(ctx context.Context, machine, sid string) bool {
@@ -331,7 +356,10 @@ func (s *Service) externalSessionScope(ctx context.Context, machine, sid string)
 		return false
 	}
 	if sess, ok := s.nodeSession(machine, sid); ok {
-		if sess.PaneID != "" || sess.Origin == OriginMeeting || sess.Space != "" {
+		if sess.PaneID != "" || sess.Origin == OriginMeeting {
+			return false
+		}
+		if sess.Space != "" && !s.externalSpaceAllowed(ctx, sess.Space) {
 			return false
 		}
 		if sess.Cwd != "" {
@@ -404,8 +432,49 @@ func (s *Service) prepareExternalMain(ctx context.Context, p StartParams, h main
 	return ctx, p, h, nil
 }
 
+type externalSpaceStartKey struct{}
+type externalSpaceStart struct {
+	machine, session, space string
+	pick                    modelPick
+}
+
+func (s *Service) externalSpaceStartScope(ctx context.Context, machine, sid string, pick modelPick) bool {
+	st, ok := ctx.Value(externalSpaceStartKey{}).(externalSpaceStart)
+	return ok && st.machine == machine && st.session == sid && st.pick == pick && pick.MachineID == machine && sid != "" &&
+		s.externalSpaceAllowed(ctx, st.space) && s.externalSessionScope(ctx, machine, sid)
+}
+
+func (s *Service) externalStartScope(ctx context.Context, machine, sid string, pick modelPick) bool {
+	return s.externalMainStartScope(ctx, machine, sid, pick) || s.externalSpaceStartScope(ctx, machine, sid, pick)
+}
+
+func (s *Service) prepareExternalSpace(ctx context.Context, machine string, p StartParams) (context.Context, StartParams, *modelPick, func(), error) {
+	if p.GuestTools != nil || p.Purpose != "" || !s.externalSpaceAllowed(ctx, p.Space) {
+		return ctx, p, nil, nil, i18n.Err("external-adapter.scope_required")
+	}
+	e, err := s.externalTarget(ctx, machine, p.Launcher)
+	if err != nil {
+		return ctx, p, nil, nil, err
+	}
+	if p.Model, err = externalModel(e, p.Model); err != nil {
+		return ctx, p, nil, nil, err
+	}
+	p.NewSessionID = cmp.Or(p.NewSessionID, newGuestSessionID())
+	pick := modelPick{MachineID: machine, Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, Runtime: p.Runtime, Channel: p.Channel, At: time.Now().UTC()}
+	ctx = context.WithValue(ctx, externalSpaceStartKey{}, externalSpaceStart{machine: machine, session: p.NewSessionID, space: p.Space, pick: pick})
+	if err := s.setModelPick(ctx, p.NewSessionID, &pick); err != nil {
+		return ctx, p, nil, nil, err
+	}
+	cleanup := func() { _ = s.setModelPick(context.WithoutCancel(ctx), p.NewSessionID, nil) }
+	if ctx, err = s.externalPickContext(ctx, machine, p.NewSessionID, pick); err != nil {
+		cleanup()
+		return ctx, p, nil, nil, err
+	}
+	return ctx, p, &pick, cleanup, nil
+}
+
 func (s *Service) resolveExternalPick(ctx context.Context, sid string, pick modelPick) (modelPick, error) {
-	if !s.externalMainScope(ctx, pick.MachineID, sid) && !s.externalMainStartScope(ctx, pick.MachineID, sid, pick) {
+	if !s.externalScope(ctx, pick.MachineID, sid) && !s.externalStartScope(ctx, pick.MachineID, sid, pick) {
 		return pick, i18n.Err("external-adapter.scope_required")
 	}
 	e, err := s.externalTarget(ctx, pick.MachineID, pick.Launcher)
@@ -429,7 +498,7 @@ type externalPickScope struct {
 // Neither a request's external/source/is_main nor a carried prewarm pick is authority.
 func (s *Service) externalPickContext(ctx context.Context, machine, sid string, pick modelPick) (context.Context, error) {
 	kept, ok := s.modelPickOf(ctx, machine, sid)
-	if !ok || kept != pick || !s.externalMainScope(ctx, machine, sid) && !s.externalMainStartScope(ctx, machine, sid, pick) {
+	if !ok || kept != pick || !s.externalScope(ctx, machine, sid) && !s.externalStartScope(ctx, machine, sid, pick) {
 		return ctx, i18n.Err("external-adapter.scope_required")
 	}
 	if pick.Model == "" {
@@ -454,9 +523,9 @@ func (s *Service) externalPickContext(ctx context.Context, machine, sid string, 
 // restart a live process. The node pins the actual recipe until that process ends.
 func (s *Service) applyExternalScope(ctx context.Context, id string, params map[string]any, b ModelBinding) error {
 	scope, ok := ctx.Value(externalPickKey{}).(externalPickScope)
-	starting := ok && s.externalMainStartScope(ctx, scope.pick.MachineID, scope.execution.SessionID, scope.pick)
+	starting := ok && s.externalStartScope(ctx, scope.pick.MachineID, scope.execution.SessionID, scope.pick)
 	if !ok || (id != "assistant" && id != purposeMain) || launcherProvider(scope.pick.Launcher) != b.Provider || scope.pick.Model != b.Model ||
-		!s.externalMainScope(ctx, scope.pick.MachineID, scope.execution.SessionID) && !starting {
+		!s.externalScope(ctx, scope.pick.MachineID, scope.execution.SessionID) && !starting {
 		return i18n.Err("external-adapter.scope_required")
 	}
 	kept, persisted := s.modelPickOf(ctx, scope.pick.MachineID, scope.execution.SessionID)
@@ -467,6 +536,7 @@ func (s *Service) applyExternalScope(ctx context.Context, id string, params map[
 		if runtime, ok := raw.(string); !ok || runtime != "" && runtime != "cli" {
 			return i18n.Err("external-adapter.runtime_unsupported")
 		}
+		delete(params, "runtime")
 	}
 	if _, guest := params["guest"]; guest {
 		return i18n.Err("external-adapter.scope_required")

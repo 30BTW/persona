@@ -362,6 +362,7 @@ type FailureDetail struct {
 	ceilingCap     opt.Option[Capability]
 	requestedEff   opt.Option[Effort]
 	supportedEffs  EffortList
+	requestedSpeed opt.Option[Speed]
 }
 
 // FailureDetailVisitor is told the structured details of a launch failure.
@@ -388,6 +389,7 @@ type FailureDetailVisitor interface {
 		ceilingCap opt.Option[Capability],
 		requestedEff opt.Option[Effort],
 		supportedEffs EffortList,
+		requestedSpeed opt.Option[Speed],
 	)
 }
 
@@ -399,7 +401,7 @@ func (d FailureDetail) Accept(v FailureDetailVisitor) {
 	v.VisitFailureSummary(d.kind, d.query, d.candidates, d.alternatives)
 	v.VisitFailureContext(d.refusalCatalog, d.machine, d.runtime, d.channel)
 	v.VisitFailureConstraints(d.machineReason, d.runtimeReason, d.channelReason, d.requestedCap)
-	v.VisitFailureLimits(d.ceilingCap, d.requestedEff, d.supportedEffs)
+	v.VisitFailureLimits(d.ceilingCap, d.requestedEff, d.supportedEffs, d.requestedSpeed)
 }
 
 // InspectFailure extracts the structured FailureDetail from any launch Fail; a nil Fail is a defect.
@@ -472,13 +474,20 @@ func InspectFailure(f Fail) FailureDetail {
 		}
 	case speedUnsupportedFailure:
 		return FailureDetail{
-			kind:    FailureKindSpeedUnsupported(),
-			runtime: opt.Some(x.runtime),
+			kind:           FailureKindSpeedUnsupported(),
+			runtime:        opt.Some(x.runtime),
+			requestedSpeed: opt.Some(x.speed),
 		}
 	case presetUnknownFailure:
-		return FailureDetail{kind: FailureKindPresetUnknown()}
+		return FailureDetail{
+			kind:  FailureKindPresetUnknown(),
+			query: opt.Some(ModelQuery{modelQuery: x.preset.presetName}),
+		}
 	case launcherUnknownFailure:
-		return FailureDetail{kind: FailureKindLauncherUnknown()}
+		return FailureDetail{
+			kind:  FailureKindLauncherUnknown(),
+			query: opt.Some(ModelQuery{modelQuery: x.launcher.launcherAlias}),
+		}
 	default:
 		defect.Raise("launch.InspectFailure", "unknown launch.Fail implementation")
 		return FailureDetail{}

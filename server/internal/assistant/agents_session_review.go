@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -326,16 +328,26 @@ func (s *Service) startSessionReview(w http.ResponseWriter, r *http.Request) {
 	}
 	prompt := prompts.RenderAgentReview(prompts.AgentReview{Language: answerLanguage(string(lang)), Title: c.Title,
 		Ask: ask, Scope: scope, Diff: diff, Omitted: omitted})
-	params := map[string]any{"cwd": snap.Path, "launcher": e.Launcher, "permission_mode": "plan", "prompt": prompt,
+	params := map[string]any{"cwd": snap.Path, "permission_mode": "plan", "prompt": prompt,
 		"tab_name": "review-" + short(c.SessionID), "async": true, "session_id": e.ReviewerID}
-	var res struct {
-		Session proto.Session `json:"session"`
-	}
 	sctx, cancel := context.WithTimeout(ctx, sessionReviewStartWait)
-	err = s.call(sctx, m.ID, DeviceSessionStart, params, &res)
+	resolved, _, err := s.resolveLaunch(sctx, launchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine: m.ID, Workdir: snap.Path, Launcher: e.Launcher, Capability: "readonly", ReadonlyWork: true,
+		},
+		DraftFn:           launchadapt.DraftFromSessionReview,
+		Caller:            assistantwire.LaunchCallerInput{Ceiling: "readonly", ParentMachine: m.ID, ParentSession: c.SessionID, Outbound: "denied"},
+		SkipModelDefaults: true,
+	})
+	var started proto.Session
+	if err == nil {
+		started, err = s.startResolved(sctx, resolved, params, launchCustodyMeta{
+			ParentMachine: m.ID, ParentSession: c.SessionID, Origin: sourceReview,
+		})
+	}
 	cancel()
-	if err == nil && (res.Session.SessionID == "" || res.Session.StartError != "") {
-		err = errors.New(cmp.Or(res.Session.StartError, "no session"))
+	if err == nil && (started.SessionID == "" || started.StartError != "") {
+		err = errors.New(cmp.Or(started.StartError, "no session"))
 	}
 	if err != nil {
 		s.abortSessionReview(ctx, e, "start")
@@ -347,7 +359,7 @@ func (s *Service) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	e.ReviewerID = res.Session.SessionID // a node that assigned its own id is correlated by this acknowledged answer
+	e.ReviewerID = started.SessionID // a node that assigned its own id is correlated by this acknowledged answer
 	if err := s.mutateSessionReview(ctx, e.ID, func(v *sessionReview) error {
 		if v.State != sessionReviewRunning {
 			return errGone(v.ID)

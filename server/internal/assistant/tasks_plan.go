@@ -14,10 +14,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -165,6 +167,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		// real health detour and its first-detour guard keeps the true original machine (#2271).
 		t.Reroute, t.Placement = nil, nil
 		t.Dispatch = nil // the hub's: written by the start that resolves the tier
+		t.Resolved = nil // the hub's: written by launch.Resolve
 		t.Title, t.Prompt, t.Cwd = strings.TrimSpace(t.Title), strings.TrimSpace(t.Prompt), strings.TrimSpace(t.Cwd)
 		t.Machine = strings.TrimSpace(t.Machine)
 		if err := validatePlacementForceReason(t); err != nil {
@@ -290,9 +293,6 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if err := s.planInboxSource(ctx, machine, sessionID, t); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
-		if t.Model != "" && !proto.ValidModelID(t.Model) { // it goes to the agent as --model (#1644)
-			return "", fmt.Errorf("task %d: model %q is not a model id: %s", i+1, t.Model, proto.ModelIDRule)
-		}
 		if err := t.ModelAliases.Validate(); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
@@ -319,12 +319,20 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			if err := s.checkPlanDirectory(ctx, *t); err != nil {
 				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}
-			if _, err := validateStartSpeed(map[string]any{"speed": t.Speed}); err != nil {
-				return "", fmt.Errorf("task %d: %w", i+1, err)
+			draftIn := assistantwire.LaunchDraftInput{
+				Pool: t.Pool, Workdir: t.Cwd, Host: t.Host, Preset: t.Tier,
+				Runtime: t.Runtime, Channel: t.Channel, Launcher: t.Launcher,
+				Model: t.Model, Effort: t.Effort, Speed: t.Speed,
+				Capability: t.Capability, LegacyPermissionMode: t.Permission,
+				ReadonlyWork: t.Readonly, Todo: t.TodoID,
 			}
-			preview := *t
-			if err := s.applyTaskTier(ctx, &preview); err != nil {
-				return "", fmt.Errorf("task %d: %w", i+1, err)
+			if _, df := kitoutcome.Unpack(launchadapt.DraftFromTaskPlan(draftIn)); df != nil {
+				return "", fmt.Errorf("task %d: %w", i+1, formatLaunchFailure(df, s.lang(ctx)))
+			}
+			if t.Tier != "" {
+				if _, err := s.pickTierCandidate(ctx, t.Tier, tierFacts{Launcher: t.Launcher, Model: t.Model, taskDispatch: true}); err != nil {
+					return "", fmt.Errorf("task %d: %w", i+1, err)
+				}
 			}
 			if t.Continues != "" {
 				if prevTodo, ok := s.todoNow(t.Continues); ok {
@@ -341,59 +349,58 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if !s.placeTask(ctx, t) {
 			return "", fmt.Errorf("task %d: unknown machine %q (machines: %s)", i+1, t.Machine, s.machineIDs(ctx))
 		}
-		if m, ok := s.machineByName(ctx, t.Machine); ok && assistantWorkspace(m, t.Cwd) {
+		fitMachine, fitOK := s.machineByName(ctx, t.Machine)
+		if fitOK && assistantWorkspace(fitMachine, t.Cwd) {
 			return "", fmt.Errorf("task %d: %w", i+1, i18n.Err("rpc-errors.agent_assistant_workspace"))
 		}
 		if err := s.preflightPlacementMachineVerdict(ctx, t, t.Machine, true); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
-		// Validate the tier now without pinning its route: it is resolved again at dispatch.
-		preview := *t
-		pick, err := s.previewTaskTier(ctx, &preview)
+		if strings.TrimSpace(t.Launcher) == "" {
+			t.defaulted = true
+		}
+		preview, targetPtr := *t, (*Device)(nil)
+		if fitOK {
+			targetPtr = &fitMachine
+		}
+		resolved, pick, fit, _, err := s.resolvePlanTask(ctx, &preview, launchadapt.DraftFromTaskPlan, nil, targetPtr)
 		if err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
 		if pick != nil && pick.quotaNote != "" {
 			quotaPreviews[i] = pick.quotaNote
 		}
+		preview.Launcher = cmp.Or(resolved.LegacyLauncher, resolved.Runtime)
 		if s.previewHealthPlacement(ctx, &preview) {
 			t.Placement = preview.Placement
 		}
-		t.Machine, t.Cwd, t.Why = preview.Machine, preview.Cwd, preview.Why
-		t.Reroute = preview.Reroute
-		if m, ok := s.machineByName(ctx, t.Machine); ok && assistantWorkspace(m, t.Cwd) {
+		t.Machine, t.Cwd, t.Why, t.Reroute = preview.Machine, preview.Cwd, preview.Why, preview.Reroute
+		if t.Machine != fitMachine.ID {
+			fitMachine, fitOK = s.machineByName(ctx, t.Machine)
+		}
+		if fitOK && assistantWorkspace(fitMachine, t.Cwd) {
 			return "", fmt.Errorf("task %d: %w", i+1, i18n.Err("rpc-errors.agent_assistant_workspace"))
 		}
 		if err := s.checkPlanDirectory(ctx, *t); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
-		// What it runs on the computer it lands on (#2640): a default that computer lacks is swapped now, so the card
-		// names the launcher that will run and its why says so; a launcher this plan names that it lacks is refused.
-		takesModes := true
-		own := t.launchPick()
-		resolvedLauncher := cmp.Or(t.Launcher, preview.Launcher)
-		var fit startAgent
-		var configuredMode string
-		var fitParams map[string]any
-		var fitMachine Device
-		var fitOK bool
-		if m, ok := s.machineByName(ctx, t.Machine); ok {
-			var err error
-			fit, fitParams, fitOK, err = s.resolveFitPlanTask(ctx, t)
-			if err != nil {
+		takesModes, own := true, t.launchPick()
+		if t.Machine != string(resolved.Machine) {
+			targetPtr = nil
+			if fitOK {
+				targetPtr = &fitMachine
+			}
+			if resolved, _, fit, _, err = s.resolvePlanTask(ctx, t, launchadapt.DraftFromTaskPlan, nil, targetPtr); err != nil {
 				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}
-			configuredMode, _ = fitParams["permission_mode"].(string)
-			if fitOK {
-				if err := checkStartSpeed(fitParams, fit, ""); err != nil {
-					return "", fmt.Errorf("task %d: %w", i+1, err)
-				}
-				fitMachine = m
-			}
-			if lp, _ := fitParams["launcher"].(string); lp != "" {
-				resolvedLauncher = lp
-			}
+		} else {
+			t.Resolved = preview.Resolved
 		}
+		if notice := formatLaunchNotices(resolved, s.lang(ctx)); notice != "" {
+			t.Launcher, t.Model, t.Effort = cmp.Or(resolved.LegacyLauncher, resolved.Runtime), resolved.EffectiveModel(), resolved.Effort
+			t.noteWhy(notice)
+		}
+		resolvedLauncher, configuredMode := cmp.Or(resolved.LegacyLauncher, resolved.Runtime), resolved.ConfiguredLegacyMode()
 		// Evaluate continuation blockers and provider-switch handoff guards after healthyPlace and fitPlanTask have
 		// resolved the actual landing machine and launcher (#12980).
 		if t.Continues != "" {
@@ -420,6 +427,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 							t.Permission = srcPerm
 							cp := t.Permission
 							t.CallerPermission = &cp
+							t.Resolved = nil
 						}
 					}
 					if t.Permission == "plan" {
@@ -432,8 +440,8 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				if err := s.checkContinuationBlockers(ctx, prevTodo, t.Permission, t.Readonly, providerSwitch); err != nil {
 					return "", fmt.Errorf("task %d: %w", i+1, err)
 				}
-				if t.Readonly && fitOK {
-					if err := s.readonlyLauncherRefusal(ctx, fitMachine, fitParams, fit); err != nil {
+				if t.Readonly && fitOK && t.Resolved == nil {
+					if _, _, _, _, err := s.resolvePlanTask(ctx, t, launchadapt.DraftFromTaskPlan, nil, &fitMachine); err != nil {
 						return "", fmt.Errorf("task %d: %w", i+1, err)
 					}
 				}

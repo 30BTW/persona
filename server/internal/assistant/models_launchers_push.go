@@ -189,13 +189,16 @@ func zshrcLauncherSnapshot(devices []Device, seen map[string][]proto.Launcher, s
 
 // zshrcLaunchersLastSeen answers the persisted snapshot without asking a node, and whether one existed. Sync's state
 // stays empty until a refresh has one, while its persisted shell, rc file and time still describe the last answer.
-func (s *Service) zshrcLaunchersLastSeen(ctx context.Context) ([]zshrcLaunchers, bool) {
+func (s *Service) zshrcLaunchersLastSeen(ctx context.Context, preloaded ...Device) ([]zshrcLaunchers, bool) {
 	st := &s.models
 	st.zshrcMu.Lock()
 	seen, states := st.zshrc, st.zshrcSync
 	st.zshrcMu.Unlock()
 	cached := seen != nil
-	devices := s.devices(ctx)
+	devices := preloaded
+	if len(devices) == 0 {
+		devices = s.devices(ctx)
+	}
 	if seen == nil {
 		seen = map[string][]proto.Launcher{}
 		meta := map[string]launcherMeta{}

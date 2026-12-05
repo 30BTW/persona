@@ -17,16 +17,28 @@ import (
 // live model catalogs from application state into a launch.LaunchFacts snapshot. Entries that do not parse are skipped.
 // The zero Facts holds nothing.
 type Facts struct {
-	runtimes    []launch.RuntimeDecl
-	channels    []launch.ChannelDecl
-	launchers   []launch.LauncherBinding
-	machines    []proto.MachineReadiness
-	notLoggedIn map[string][]launch.ChannelName
-	pairOffers  map[string][]launch.MachinePairOffer
+	runtimes      []launch.RuntimeDecl
+	channels      []launch.ChannelDecl
+	launchers     []launch.LauncherBinding
+	machines      []proto.MachineReadiness
+	notLoggedIn   map[string][]launch.ChannelName
+	pools         map[string][]launch.PoolName
+	pairOffers    map[string][]launch.MachinePairOffer
+	unhealthy     map[string][]launch.UnhealthyPair
+	presets       []launch.PresetDecl
+	spaceDefaults launch.DefaultsLayer
+	modelDefaults launch.DefaultsLayer
+	caller        launch.CallerAuthority
+	hasCaller     bool
 }
 
-// AddRuntime adds one runtime capability declaration.
+// AddRuntime adds one runtime capability declaration with default host/policy context.
 func (f *Facts) AddRuntime(cap proto.RuntimeCapability) {
+	f.AddRuntimeFor(cap, "", false)
+}
+
+// AddRuntimeFor adds one runtime capability declaration using the effective target host and caller effort-refusal policy.
+func (f *Facts) AddRuntimeFor(cap proto.RuntimeCapability, effectiveHost string, deferNoModeExplicitEffort bool) {
 	rt, rf := outcome.Unpack(launch.ParseRuntimeName(cap.Runtime))
 	if rf != nil {
 		return
@@ -54,18 +66,37 @@ func (f *Facts) AddRuntime(cap proto.RuntimeCapability) {
 		}
 	}
 	fast := launch.FastSpeedUnsupported()
-	if rt.Wire() == "claude" || rt.Wire() == "codex" {
+	switch rt.Wire() {
+	case "claude":
 		fast = launch.FastSpeedSupported()
+	case "codex":
+		fast = launch.FastSpeedUltrafast()
 	}
 	ro := launch.ReadonlyEnforced()
-	switch rt.Wire() {
-	case "agy", "pi", "cursor":
+	if rt.Wire() == "agy" || proto.IsWorkAgentType(rt.Wire()) {
 		ro = launch.ReadonlyPromptOnly()
+	}
+	effortVia := toEffortWire(cap.EffortVia)
+	effortPolicy := launch.EffortPolicyRefuseExplicit()
+	switch {
+	case proto.IsWorkAgentType(rt.Wire()):
+		if cap.EffortVia == "" && len(efforts) == 0 {
+			effortVia = launch.EffortWireNone()
+		}
+		effortPolicy = launch.EffortPolicyDrop()
+	case proto.IsNoModeAgentType(rt.Wire()) && effortVia == launch.EffortWireNone():
+		nonNativeHost := effectiveHost != "" && effectiveHost != proto.EngineHerdr && effectiveHost != proto.EngineOrca
+		if nonNativeHost {
+			effortVia = launch.EffortWireCLIFlag()
+		} else if deferNoModeExplicitEffort {
+			effortPolicy = launch.EffortPolicyPassthroughExplicit()
+		}
 	}
 	decl, df := outcome.Unpack(
 		launch.NewRuntimeDeclBuilder(rt).
 			WithProtocols(launch.NewProtocolList(protocols), managed).
-			WithEfforts(toEffortWire(cap.EffortVia), launch.NewEffortList(efforts)).
+			WithEfforts(effortVia, launch.NewEffortList(efforts)).
+			WithEffortPolicy(effortPolicy).
 			WithCapabilities(launch.NewModelFamilyList(families), fast, ro).
 			Build(),
 	)
@@ -148,6 +179,109 @@ func (f *Facts) MarkNotLoggedIn(machine, channel string) {
 	f.notLoggedIn[machine] = append(f.notLoggedIn[machine], ch)
 }
 
+// AddMachinePool records that machine belongs to execution pool.
+func (f *Facts) AddMachinePool(machine, pool string) {
+	p, pf := outcome.Unpack(launch.ParsePoolName(pool))
+	if pf != nil || strings.TrimSpace(machine) == "" {
+		return
+	}
+	if f.pools == nil {
+		f.pools = map[string][]launch.PoolName{}
+	}
+	f.pools[machine] = append(f.pools[machine], p)
+}
+
+// MarkUnhealthyPair records an actively failing (optional runtime, channel) pair on machine
+// from the same health source as machines_list failing_launchers.
+func (f *Facts) MarkUnhealthyPair(machine, runtime, channel string) {
+	ch, cf := outcome.Unpack(launch.ParseChannelName(channel))
+	if cf != nil || strings.TrimSpace(machine) == "" {
+		return
+	}
+	var rt opt.Option[launch.RuntimeName]
+	if strings.TrimSpace(runtime) != "" {
+		parsed, rf := outcome.Unpack(launch.ParseRuntimeName(runtime))
+		if rf != nil {
+			return
+		}
+		rt = opt.Some(parsed)
+	}
+	pair, pf := outcome.Unpack(launch.NewUnhealthyPair(rt, ch))
+	if pf != nil {
+		return
+	}
+	if f.unhealthy == nil {
+		f.unhealthy = map[string][]launch.UnhealthyPair{}
+	}
+	f.unhealthy[machine] = append(f.unhealthy[machine], pair)
+}
+
+// AddPreset adds one named preset candidate (tier) to the facts snapshot.
+func (f *Facts) AddPreset(in assistantwire.LaunchPresetInput) {
+	name, nf := outcome.Unpack(launch.ParsePresetName(in.Name))
+	if nf != nil {
+		return
+	}
+	b := launch.NewPresetDeclBuilder(name).WithExecution(
+		optRuntime(in.Runtime),
+		optChannel(in.Channel),
+		optModelQuery(in.Model),
+		optEffortParse(in.Effort),
+	)
+	if la, af := outcome.Unpack(launch.ParseLauncherAlias(in.Launcher)); af == nil {
+		b = b.WithLauncher(la)
+	}
+	b = b.WithOptions(
+		optSpeed(in.Speed),
+		optCapability(in.Capability),
+		optHost(in.Host),
+		optLabelParse(in.Description),
+	)
+	if decl, df := outcome.Unpack(b.Build()); df == nil {
+		f.presets = append(f.presets, decl)
+	}
+}
+
+// SetSpaceDefaults sets the SpaceProfile defaults layer (higher priority than ModelConfig).
+func (f *Facts) SetSpaceDefaults(in assistantwire.LaunchDefaultsInput) {
+	if layer, ok := buildDefaultsLayer(in); ok {
+		f.spaceDefaults = layer
+	}
+}
+
+// SetModelDefaults sets the Model configuration › Agents defaults layer.
+func (f *Facts) SetModelDefaults(in assistantwire.LaunchDefaultsInput) {
+	if layer, ok := buildDefaultsLayer(in); ok {
+		f.modelDefaults = layer
+	}
+}
+
+// SetCaller sets the caller's proven authority ceiling, parent session, outbound policy, and prompt-readonly policy.
+func (f *Facts) SetCaller(in assistantwire.LaunchCallerInput) {
+	ceiling, cf := outcome.Unpack(parseCapabilityString(in.Ceiling))
+	if cf != nil {
+		ceiling = launch.CapabilityReadonly()
+	}
+	var parent opt.Option[agentref.Ref]
+	if strings.TrimSpace(in.ParentMachine) != "" && strings.TrimSpace(in.ParentSession) != "" {
+		if ref, rf := outcome.Unpack(agentref.ParseRef(in.ParentMachine, in.ParentSession)); rf == nil {
+			parent = opt.Some(ref)
+		}
+	}
+	outbound := launch.OutboundAllowed()
+	if strings.EqualFold(strings.TrimSpace(in.Outbound), "denied") {
+		outbound = launch.OutboundDenied()
+	}
+	promptRO := launch.PromptReadonlyDenied()
+	if in.PromptReadonly {
+		promptRO = launch.PromptReadonlyAllowed()
+	}
+	if auth, af := outcome.Unpack(launch.NewCallerAuthority(ceiling, parent, outbound, promptRO)); af == nil {
+		f.caller = auth
+		f.hasCaller = true
+	}
+}
+
 // AddPairCatalog attaches the per-machine live/hydrated model catalog for one (runtime, channel) pair.
 func (f *Facts) AddPairCatalog(machine, runtime, channel string, known bool, supply proto.ChannelSupply) {
 	rt, rf := outcome.Unpack(launch.ParseRuntimeName(runtime))
@@ -206,22 +340,33 @@ func (f *Facts) Build() outcome.Of[launch.LaunchFacts, launch.Fail] {
 		if label, lf := outcome.Unpack(launch.ParseLabelText(mr.Name)); lf == nil {
 			b = b.WithDisplayName(label)
 		}
+		if pools := f.pools[mr.Machine]; len(pools) > 0 {
+			b = b.WithPools(launch.NewPoolNameList(pools))
+		}
 		if offers := f.pairOffers[mr.Machine]; len(offers) > 0 {
 			b = b.WithPairOffers(launch.NewMachinePairOfferList(offers))
+		}
+		if unhealthy := f.unhealthy[mr.Machine]; len(unhealthy) > 0 {
+			b = b.WithUnhealthyPairs(launch.NewUnhealthyPairList(unhealthy))
 		}
 		built, bf := outcome.Unpack(b.Build())
 		if bf == nil {
 			machines = append(machines, built)
 		}
 	}
-	return launch.NewLaunchFactsBuilder().
+	fb := launch.NewLaunchFactsBuilder().
 		WithDeclarations(
 			launch.NewRuntimeDeclList(f.runtimes),
 			launch.NewChannelDeclList(f.channels),
 			launch.NewLauncherBindingList(f.launchers),
 		).
 		WithMachines(launch.NewMachineFactList(machines)).
-		Build()
+		WithPresets(launch.NewPresetDeclList(f.presets)).
+		WithDefaults(f.spaceDefaults, f.modelDefaults)
+	if f.hasCaller {
+		fb = fb.WithCaller(f.caller)
+	}
+	return fb.Build()
 }
 
 // ProjectCatalog runs launch.ProjectCatalog with an optional single-computer filter.
@@ -539,10 +684,14 @@ func (v *failureDetailVisitor) VisitFailureLimits(
 	ceilingCap opt.Option[launch.Capability],
 	requestedEff opt.Option[launch.Effort],
 	supportedEffs launch.EffortList,
+	requestedSpeed opt.Option[launch.Speed],
 ) {
 	v.out.CeilingCap = opt.Fold(ceilingCap, readCapability, func() string { return "" })
 	v.out.RequestedEffort = optEffort(requestedEff)
 	v.out.SupportedEfforts = readEffortList(supportedEffs)
+	if !requestedSpeed.IsNone() {
+		v.out.BlockReason = opt.Fold(requestedSpeed, readSpeed, func() string { return "" })
+	}
 }
 
 type modelIDListVisitor struct{ ids []string }

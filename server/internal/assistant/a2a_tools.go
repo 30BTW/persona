@@ -57,6 +57,12 @@ type a2aToolArgs struct {
 	Before         string `json:"before"`
 	CWD            string `json:"cwd"`
 	Launcher       string `json:"launcher"`
+	Runtime        string `json:"runtime"`
+	Channel        string `json:"channel"`
+	Model          string `json:"model"`
+	Effort         string `json:"effort"`
+	Speed          string `json:"speed"`
+	Capability     string `json:"capability"`
 	Tier           string `json:"tier"`
 	PermissionMode string `json:"permission_mode"`
 	Presets        bool   `json:"presets"`
@@ -64,21 +70,26 @@ type a2aToolArgs struct {
 }
 
 type a2aTaskView struct {
-	ID             string     `json:"task_id"`
-	Context        string     `json:"context_id"`
-	Source         a2aRef     `json:"source"`
-	Target         a2aRef     `json:"target"`
-	State          string     `json:"state"`
-	Queued         bool       `json:"queued,omitempty"`
-	Events         []a2aEvent `json:"events"`
-	Disconnected   bool       `json:"target_disconnected,omitempty"`
-	WaitingSince   time.Time  `json:"waiting_since,omitzero"`
-	WaitingSeconds int64      `json:"waiting_seconds,omitempty"`
-	WaitingReason  string     `json:"waiting_reason,omitempty"`
+	ID             string                           `json:"task_id"`
+	Context        string                           `json:"context_id"`
+	Source         a2aRef                           `json:"source"`
+	Target         a2aRef                           `json:"target"`
+	State          string                           `json:"state"`
+	Queued         bool                             `json:"queued,omitempty"`
+	Events         []a2aEvent                       `json:"events"`
+	Disconnected   bool                             `json:"target_disconnected,omitempty"`
+	WaitingSince   time.Time                        `json:"waiting_since,omitzero"`
+	WaitingSeconds int64                            `json:"waiting_seconds,omitempty"`
+	WaitingReason  string                           `json:"waiting_reason,omitempty"`
+	Notices        []assistantwire.LaunchNoticeWire `json:"notices,omitempty"`
+	LaunchNote     string                           `json:"launch_note,omitempty"`
 }
 
 func (t *a2aTask) view() a2aTaskView {
 	out := a2aTaskView{ID: t.ID, Context: t.Context, Source: t.source(), Target: t.target(), State: t.State, Queued: t.State == a2aQueued, Events: t.Events, Disconnected: t.Disconnected}
+	if t.Launch != nil && t.Launch.Resolved != nil && len(t.Launch.Resolved.Notices) > 0 {
+		out.Notices = t.Launch.Resolved.Notices
+	}
 	if !a2aTerminal(t.State) {
 		for i := len(t.Events) - 1; i >= 0; i-- {
 			e := t.Events[i]
@@ -140,17 +151,21 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 			} else if err := s.a2aCanSendMessage(ctx, c.Ref, a.a2aRef, a.Text); err != nil {
 				return nil, err
 			}
+			if launch != nil {
+				launch.Runtime = strings.TrimSpace(a.Runtime)
+				launch.Channel = strings.TrimSpace(a.Channel)
+				launch.Model = strings.TrimSpace(a.Model)
+				launch.Effort = strings.TrimSpace(a.Effort)
+				launch.Speed = strings.TrimSpace(a.Speed)
+				launch.Capability = strings.TrimSpace(a.Capability)
+			}
 			if old, err := decodeA2A(st.A2ARequest(ctx, c.Owner, a.ID)); err == nil && old == nil && a2aValidID(a.ID) && a2aValidText(a.Text) &&
 				a.a2aRef != c.Ref && (launch != nil || !s.a2aTargetHiddenByPrivacy(ctx, c.Ref, a.a2aRef) && s.a2aAllowed(ctx, cfg, a.a2aRef)) {
-				// A new hand-off, not a retry of one already made (a2aStart answers those). Its tier is resolved, or
-				// refused, before anything is asked or recorded (agent_presets.go), and a launch that could not start
-				// read-only where it would go is refused there too (start_host.go).
+				// A new hand-off, not a retry of one already made (a2aStart answers those). Resolve ONCE via
+				// DraftFromA2ASend -> launch.Resolve before confirmation and persistence so a2aLaunch reuses it.
 				where := a.CWD
 				if launch != nil {
-					if err := s.a2aLaunchTier(ctx, cfg, a.Machine, launch); err != nil {
-						return nil, err
-					}
-					if err := s.a2aLaunchCheck(ctx, cfg, a.a2aRef, a.Context, launch); err != nil {
+					if err := s.resolveA2ALaunch(ctx, cfg, c.Ref, a.a2aRef, a.Context, launch); err != nil {
 						return nil, err
 					}
 					where = s.a2aLaunchWhere(ctx, launch)
@@ -196,7 +211,11 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 	if err != nil {
 		return nil, err
 	}
-	return t.view(), nil
+	view := t.view()
+	if t != nil && t.Launch != nil && t.Launch.Resolved != nil {
+		view.LaunchNote = formatLaunchNotices(*t.Launch.Resolved, s.lang(ctx))
+	}
+	return view, nil
 }
 
 // errA2ADeclined: the user themselves declined a hand-off on the phone. A card nobody answered is not that

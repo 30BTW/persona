@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // stallCloseAfter is how long a stalled terminal Agent may go with no supervisor action or real progress before the
@@ -284,15 +287,27 @@ func (s *Service) continueTimedOut(ctx context.Context, task Todo) (json.RawMess
 		if !ok || !m.Reachable {
 			return nil, machineOffline(cmp.Or(m.Name, a.MachineID))
 		}
-		var result struct {
-			Session proto.Session `json:"session"`
-		}
 		sctx, cancel := context.WithTimeout(ctx, agentStartTimeout)
 		sctx = context.WithValue(sctx, placementTaskKey{}, task.ID)
-		err := s.call(sctx, a.MachineID, DeviceSessionStart, map[string]any{
+		var prevDefs *assistantwire.LaunchDefaultsInput
+		if prev, ok := s.resolvedLaunchFor(sctx, a.MachineID, a.SessionID); ok {
+			d := prev.DefaultsInput()
+			prevDefs = &d
+		}
+		resolved, _, err := s.resolveLaunch(sctx, launchResolveReq{
+			Draft:         assistantwire.LaunchDraftInput{Machine: a.MachineID, Todo: task.ID},
+			DraftFn:       launchadapt.DraftFromTimeoutContinue,
+			SpaceDefaults: prevDefs,
+			Caller:        assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+		})
+		if err != nil {
+			// Original session resumes on its node even if no fresh launcher defaults are configured.
+			resolved = assistantwire.ResolvedLaunchWire{Machine: wireids.MachineID(a.MachineID)}
+		}
+		_, err = s.startResolved(sctx, resolved, map[string]any{
 			"resume_session_id": a.SessionID,
 			"prompt":            continueText,
-		}, &result)
+		}, launchCustodyMeta{Origin: "timeout_continue", TodoID: task.ID})
 		cancel()
 		if err != nil {
 			return nil, fmt.Errorf("continue timed-out task in its original session: %w", err)

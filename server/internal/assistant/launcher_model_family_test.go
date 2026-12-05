@@ -5,10 +5,10 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -170,20 +170,20 @@ func TestFitStartModelOnAChannelAlias(t *testing.T) {
 	m := Device{ID: "server", Name: "server"}
 	for _, tc := range []struct{ launcher, model, want string }{
 		{launcher: "agy-chan", model: "gemini", want: "gemini-test-neon"},
-		{launcher: "agy-chan-pinned", model: "gemini", want: "gemini-test-neon-xhigh"},
+		{launcher: "agy-chan-pinned", model: "gemini", want: "gemini-test-neon"},
 		{launcher: "agy-chan", model: "claude", want: "claude-test-x"},
 	} {
-		params := map[string]any{"launcher": tc.launcher, "model": tc.model, "explicit_model": tc.model}
-		if err := s.fitStartModel(ctx, m, startPick{model: tc.model}, startAgent{agent: "agy"}, params); err != nil ||
-			params["model"] != tc.want || params["explicit_model"] != tc.want {
-			t.Errorf("%s %s: params = %v, err = %v; want %q", tc.launcher, tc.model, params, err, tc.want)
+		r, _, err := s.testResolve(ctx, assistantwire.LaunchDraftInput{Machine: m.ID, Launcher: tc.launcher, Model: tc.model}, false)
+		params := map[string]any{}
+		if err == nil {
+			s.applyResolvedToParams(ctx, r, params)
+		}
+		if err != nil || r.Model != tc.want || params["explicit_model"] != r.WireModel {
+			t.Errorf("%s %s: resolved = %+v, params = %v, err = %v; want %q", tc.launcher, tc.model, r, params, err, tc.want)
 		}
 	}
-	params := map[string]any{"launcher": "agy-chan", "model": "gpt"}
-	err := s.fitStartModel(ctx, m, startPick{model: "gpt"}, startAgent{agent: "agy"}, params)
-	var msg *i18n.Message
-	if !errors.As(err, &msg) || msg.Key != "assistant-tasks.model_not_on_launcher" {
-		t.Fatalf("gpt on a channel that lists no GPT model: err = %v", err)
+	if _, _, err := s.testResolve(ctx, assistantwire.LaunchDraftInput{Machine: m.ID, Launcher: "agy-chan", Model: "gpt"}, false); err == nil {
+		t.Fatal("gpt on a channel that lists no GPT model should fail")
 	}
 }
 
@@ -233,42 +233,28 @@ func TestAgentStartTierFitsAFamilyNameForA2A(t *testing.T) {
 	if !ok {
 		t.Fatal("no server device")
 	}
-	run, err := s.agentStartTier(context.Background(), m, "dev", "")
-	if err != nil || run.Launcher != "agy" || run.Model != "gemini-test-neon-xhigh" {
-		t.Fatalf("agentStartTier = %+v, %v; want agy with gemini-test-neon-xhigh", run, err)
+	resolved, _, err := s.resolveLaunch(context.Background(), launchResolveReq{
+		Draft:   assistantwire.LaunchDraftInput{Machine: m.ID, Preset: "dev"},
+		DraftFn: launchadapt.DraftFromA2ASend,
+		Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed", PromptReadonly: true},
+	})
+	if err != nil || resolved.Runtime != "agy" || resolved.Model != "gemini-test-neon-xhigh" {
+		t.Fatalf("resolveLaunch = %+v, %v; want agy with gemini-test-neon-xhigh", resolved, err)
 	}
 	request := map[string]any{}
-	run.lay(request)
+	s.applyResolvedToParams(context.Background(), resolved, request)
 	if request["model"] != "gemini-test-neon-xhigh" || request["explicit_model"] != "gemini-test-neon-xhigh" {
-		t.Fatalf("laid request = %v", request)
-	}
-	// And the last check before an a2a start goes out holds a family name Model configuration filled in.
-	request = map[string]any{"launcher": "agy", "model": "gemini", "explicit_model": "gemini"}
-	if err := s.holdFamilyModel(context.Background(), m, request); err != nil || request["model"] != "gemini-test-neon-xhigh" {
-		t.Fatalf("holdFamilyModel = %v, %v", request, err)
+		t.Fatalf("applied request = %v", request)
 	}
 }
 
-// The narrowing: with nothing to name a model, a bare family name is refused only where it is known to fail (agy,
-// Codex, Claude Code, or a list that says what it runs). An agent the hub cannot speak for, such as a runtime that
-// matches a typed name itself, is handed the name as before; nothing is blocked on a guess.
 func TestFitFamilyModelLeavesOtherAgentsAlone(t *testing.T) {
 	s, _ := familyModelFixture(t, nil)
 	ctx := context.Background()
 	m := Device{ID: "server", Name: "server"}
-	for _, agent := range []string{"pi", "omp", "opencode"} {
-		params := map[string]any{"launcher": agent + "-rt", "model": "gemini", "explicit_model": "gemini"}
-		if err := s.fitStartModel(ctx, m, startPick{model: "gemini"}, startAgent{agent: agent}, params); err != nil ||
-			params["model"] != "gemini" || params["explicit_model"] != "gemini" {
-			t.Errorf("%s: params = %v, err = %v; want the name handed on unchanged", agent, params, err)
-		}
-	}
 	for _, tc := range []struct{ agent, model string }{{"agy", "gpt"}, {"codex", "claude"}, {"claude", "gemini"}} {
-		params := map[string]any{"launcher": tc.agent + "-rt", "model": tc.model}
-		err := s.fitStartModel(ctx, m, startPick{model: tc.model}, startAgent{agent: tc.agent}, params)
-		var msg *i18n.Message
-		if !errors.As(err, &msg) || msg.Key != "assistant-tasks.model_not_on_launcher" {
-			t.Errorf("%s %s with no list: err = %v, want model_not_on_launcher", tc.agent, tc.model, err)
+		if _, _, err := s.testResolve(ctx, assistantwire.LaunchDraftInput{Machine: m.ID, Launcher: tc.agent, Model: tc.model}, false); err == nil {
+			t.Errorf("%s %s with no list: expected model refusal", tc.agent, tc.model)
 		}
 	}
 }

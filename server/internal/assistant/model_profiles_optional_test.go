@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -35,10 +36,10 @@ func TestModelProfilesEmptyCatalogAndFirstSave(t *testing.T) {
 	if s.modelProfileContext(ctx) != nil {
 		t.Fatal("snapshot advertised a profile on an unconfigured hub")
 	}
-	if _, err := s.agentStartTier(ctx, Device{}, "", ""); err != nil {
+	if _, _, err := s.testResolve(ctx, assistantwire.LaunchDraftInput{Machine: "box"}, false); err != nil {
 		t.Fatalf("start without a tier: %v", err)
 	}
-	if _, err := s.agentStartTier(ctx, Device{}, "dev", ""); err == nil {
+	if _, _, err := s.testResolve(ctx, assistantwire.LaunchDraftInput{Machine: "box", Preset: "dev"}, false); err == nil {
 		t.Fatal("a tier was resolved without an active profile")
 	}
 	if r := request(s, http.MethodGet, path+"/performance/candidates", ""); r.Code != http.StatusNotFound {

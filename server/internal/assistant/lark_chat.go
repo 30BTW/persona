@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -485,16 +487,27 @@ func (h larkHost) StartAgent(ctx context.Context, machine string, params map[str
 
 // startChatAgent starts the coding agent the owner asked for on the Lark bot's /start card.
 func (s *Service) startChatAgent(ctx context.Context, machine string, params map[string]any) (proto.Session, error) {
-	var res struct {
-		Session proto.Session `json:"session"`
+	str := func(k string) string { v, _ := params[k].(string); return strings.TrimSpace(v) }
+	resolved, _, err := s.resolveLaunch(ctx, launchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine: machine, Workdir: str("cwd"), Host: str("host"), Preset: str("tier"),
+			Runtime: str("runtime"), Channel: str("channel"), Launcher: str("launcher"),
+			Model: str("model"), Effort: str("effort"), Speed: str("speed"),
+			Capability: str("capability"), LegacyPermissionMode: str("permission_mode"),
+		},
+		DraftFn: launchadapt.DraftFromLarkStart,
+		Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+	})
+	if err != nil {
+		return proto.Session{}, err
 	}
-	err := s.call(ctx, machine, DeviceSessionStart, params, &res)
+	sess, err := s.startResolved(ctx, resolved, params, launchCustodyMeta{Origin: "lark_start"})
 	if err == nil {
 		nameFrom, _ := params["prompt"].(string)
 		requested, _ := params["tab_name"].(string)
-		s.nameAgentTabLater(agentTabNameStart(machine, res.Session, requested, nameFrom))
+		s.nameAgentTabLater(agentTabNameStart(machine, sess, requested, nameFrom))
 	}
-	return res.Session, err
+	return sess, err
 }
 
 func (h larkHost) StartChannelRun(r *channel.Run) { h.s.startChannelRun(r) }

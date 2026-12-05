@@ -85,7 +85,9 @@ type execDecl struct {
 	claudeOAuthManaged map[string]bool
 	// channelNotLoggedIn tracks (machine -> native channel -> true) for native channels in the neutral not_logged_in
 	// state. Installed runtimes stay in mr.Runtimes so managed channels on the same computer remain 100% allowed.
-	channelNotLoggedIn   map[string]map[string]bool
+	channelNotLoggedIn map[string]map[string]bool
+	// unhealthyPairs tracks (machine -> [][2]{runtime, channel}) from the same failing health source as machines_list.
+	unhealthyPairs       map[string][][2]string
 	modelAliases         map[execModelScope]execModelAliases
 	noAliasContextMarker map[string]bool
 	machineChannels      map[string]map[string]proto.ChannelSupply

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -23,26 +24,31 @@ type CustodyRow struct {
 	ParentKind                   string
 	ParentMachine, ParentSession string
 	Origin, A2ATaskID, TodoID    string
+	ResolvedLaunch               json.RawMessage
 	UpdatedAt                    time.Time
 }
 
-const custodyColumns = `child_machine, child_session, parent_kind, parent_machine, parent_session, origin, a2a_task_id, todo_id, updated_at`
+const custodyColumns = `child_machine, child_session, parent_kind, parent_machine, parent_session, origin, a2a_task_id, todo_id, resolved_launch, updated_at`
 
 func scanCustody(row pgx.Row) (*CustodyRow, error) {
 	var r CustodyRow
+	var resolved []byte
 	err := row.Scan(&r.ChildMachine, &r.ChildSession, &r.ParentKind, &r.ParentMachine, &r.ParentSession, &r.Origin,
-		&r.A2ATaskID, &r.TodoID, &r.UpdatedAt)
+		&r.A2ATaskID, &r.TodoID, &resolved, &r.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if len(resolved) > 0 {
+		r.ResolvedLaunch = json.RawMessage(resolved)
+	}
 	return &r, nil
 }
 
 // PutCustody records r, replacing the record of the same agent: a later launch or a custody transfer names the party
-// that answers for it now. An empty origin, A2A task or to-do keeps what was stored.
+// that answers for it now. An empty origin, A2A task, to-do, or resolved launch keeps what was stored.
 func (d *DB) PutCustody(ctx context.Context, r CustodyRow) error {
 	if r.ChildMachine == "" || r.ChildSession == "" || r.ParentSession == "" {
 		return errors.New("custody: a record needs the agent and its parent")
@@ -50,9 +56,13 @@ func (d *DB) PutCustody(ctx context.Context, r CustodyRow) error {
 	if r.ParentKind != CustodyParentConversation && r.ParentKind != CustodyParentAgent {
 		return errors.New("custody: parent kind must be conversation or agent")
 	}
+	var resolved any
+	if len(r.ResolvedLaunch) > 0 {
+		resolved = []byte(r.ResolvedLaunch)
+	}
 	_, err := d.pool.Exec(ctx, `INSERT INTO assistant_custody
-		(child_machine, child_session, parent_kind, parent_machine, parent_session, origin, a2a_task_id, todo_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		(child_machine, child_session, parent_kind, parent_machine, parent_session, origin, a2a_task_id, todo_id, resolved_launch)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (child_machine, child_session) DO UPDATE SET
 		  parent_kind = EXCLUDED.parent_kind,
 		  parent_machine = EXCLUDED.parent_machine,
@@ -60,8 +70,9 @@ func (d *DB) PutCustody(ctx context.Context, r CustodyRow) error {
 		  origin = COALESCE(NULLIF(EXCLUDED.origin, ''), assistant_custody.origin),
 		  a2a_task_id = COALESCE(NULLIF(EXCLUDED.a2a_task_id, ''), assistant_custody.a2a_task_id),
 		  todo_id = COALESCE(NULLIF(EXCLUDED.todo_id, ''), assistant_custody.todo_id),
+		  resolved_launch = COALESCE(EXCLUDED.resolved_launch, assistant_custody.resolved_launch),
 		  updated_at = now()`,
-		r.ChildMachine, r.ChildSession, r.ParentKind, r.ParentMachine, r.ParentSession, r.Origin, r.A2ATaskID, r.TodoID)
+		r.ChildMachine, r.ChildSession, r.ParentKind, r.ParentMachine, r.ParentSession, r.Origin, r.A2ATaskID, r.TodoID, resolved)
 	return err
 }
 

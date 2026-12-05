@@ -269,6 +269,20 @@ func NewMachinePairOfferList(items []MachinePairOffer) MachinePairOfferList {
 	return MachinePairOfferList{machinePairOfferList: slices.Clone(items)}
 }
 
+// UnhealthyPairList is an ordered collection of actively failing (runtime, channel) pairs on a computer.
+// The zero UnhealthyPairList is empty.
+type UnhealthyPairList struct{ unhealthyPairList []UnhealthyPair }
+
+// NewUnhealthyPairList builds an UnhealthyPairList; a zero UnhealthyPair in items is a defect.
+func NewUnhealthyPairList(items []UnhealthyPair) UnhealthyPairList {
+	for _, item := range items {
+		if item.channel == (ChannelName{}) {
+			defect.Raise("launch.NewUnhealthyPairList", "a zero UnhealthyPair")
+		}
+	}
+	return UnhealthyPairList{unhealthyPairList: slices.Clone(items)}
+}
+
 // MachineFactList is an ordered collection of computer readiness facts. The zero MachineFactList is empty.
 type MachineFactList struct{ machineFactList []MachineFact }
 
